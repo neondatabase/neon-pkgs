@@ -15,6 +15,16 @@ Created At     2026-06-03T00:00:00Z
 "
 `;
 
+exports[`functions > deploy --config encodes config as JSON 1`] = `
+"id: 1
+status: building
+memory_mib: 256
+runtime: nodejs24
+created_at: 2026-06-03T00:00:00Z
+invocation_url: https://configfunc.functions.neon.tech
+"
+`;
+
 exports[`functions > deploy --env encodes environment as JSON 1`] = `
 "id: 1
 status: building
@@ -177,7 +187,11 @@ invocation_url: https://tsoverjs.functions.neon.tech
 
 exports[`functions > deploy rejects a hyphenated slug 1`] = `""`;
 
+exports[`functions > deploy rejects a key given to both --env and --config 1`] = `""`;
+
 exports[`functions > deploy rejects an invalid slug 1`] = `""`;
+
+exports[`functions > deploy rejects malformed --config 1`] = `""`;
 
 exports[`functions > deploy rejects malformed --env 1`] = `""`;
 
@@ -321,6 +335,10 @@ current_deployment:
   environment:
     - DATABASE_URL
     - LOG_LEVEL
+  secrets:
+    - DATABASE_URL
+  config:
+    LOG_LEVEL: info
 active_deployment:
   id: 1
   status: completed
@@ -330,6 +348,10 @@ active_deployment:
   environment:
     - DATABASE_URL
     - LOG_LEVEL
+  secrets:
+    - DATABASE_URL
+  config:
+    LOG_LEVEL: info
 "
 `;
 
@@ -369,6 +391,10 @@ current_deployment:
   environment:
     - DATABASE_URL
     - LOG_LEVEL
+  secrets:
+    - DATABASE_URL
+  config:
+    LOG_LEVEL: info
 active_deployment:
   id: 1
   status: completed
@@ -378,6 +404,10 @@ active_deployment:
   environment:
     - DATABASE_URL
     - LOG_LEVEL
+  secrets:
+    - DATABASE_URL
+  config:
+    LOG_LEVEL: info
 "
 `;
 
@@ -403,7 +433,7 @@ active_deployment:
 "
 `;
 
-exports[`functions > get --list-env-variables lists env variable names 1`] = `
+exports[`functions > get --list-env-variables lists each variable with its class and config value 1`] = `
 "Function
 Slug        envnames
 Name        Envnames
@@ -418,9 +448,9 @@ Memory         256 MiB
 Created At     2026-06-03T00:00:00Z
 
 Environment
-Name
-DATABASE_URL
-LOG_LEVEL
+Name          Class   Value
+DATABASE_URL  secret
+LOG_LEVEL     config  info
 "
 `;
 
