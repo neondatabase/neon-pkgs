@@ -216,7 +216,7 @@ describe("functions", () => {
 		);
 	});
 
-	test("get --list-env-variables lists env variable names", async ({
+	test("get --list-env-variables lists each variable with its class and config value", async ({
 		testCliCommand,
 	}) => {
 		await testCliCommand(
@@ -513,6 +513,40 @@ describe("functions", () => {
 		);
 	});
 
+	test("deploy --config encodes config as JSON", async ({
+		testCliCommand,
+	}) => {
+		await testCliCommand(
+			[
+				"functions",
+				"deploy",
+				"configfunc",
+				"--src",
+				fnDir,
+				"--no-wait",
+				"--config",
+				"LOG_LEVEL=debug",
+				"--config",
+				"A=B",
+				"--project-id",
+				"test-project-123456",
+				"--branch",
+				"main",
+			],
+			{
+				mockDir: "single_org",
+				env: {
+					NEON_FUNCTIONS_POLL_INTERVAL_MS: "1",
+					NEON_ESBUILD_PATH: esbuildBin,
+				},
+				stderr:
+					"Function deployment triggered for function configfunc. " +
+					"Check status with: neon function get configfunc " +
+					"--project-id test-project-123456 --branch br-main-branch-123456",
+			},
+		);
+	});
+
 	test("deploy rejects malformed --env", async ({ testCliCommand }) => {
 		await testCliCommand(
 			[
@@ -533,6 +567,60 @@ describe("functions", () => {
 				mockDir: "single_org",
 				code: 1,
 				stderr: "ERROR: Invalid --env value <redacted invalid value>. Expected KEY=VALUE.",
+			},
+		);
+	});
+
+	test("deploy rejects malformed --config", async ({ testCliCommand }) => {
+		await testCliCommand(
+			[
+				"functions",
+				"deploy",
+				"myfunc",
+				"--src",
+				fnDir,
+				"--no-wait",
+				"--config",
+				"NOEQUALS",
+				"--project-id",
+				"test-project-123456",
+				"--branch",
+				"main",
+			],
+			{
+				mockDir: "single_org",
+				code: 1,
+				stderr: "ERROR: Invalid --config value <redacted invalid value>. Expected KEY=VALUE.",
+			},
+		);
+	});
+
+	test("deploy rejects a key given to both --env and --config", async ({
+		testCliCommand,
+	}) => {
+		await testCliCommand(
+			[
+				"functions",
+				"deploy",
+				"myfunc",
+				"--src",
+				fnDir,
+				"--no-wait",
+				"--env",
+				"LOG_LEVEL=debug",
+				"--config",
+				"LOG_LEVEL=info",
+				"--project-id",
+				"test-project-123456",
+				"--branch",
+				"main",
+			],
+			{
+				mockDir: "single_org",
+				code: 1,
+				stderr:
+					'ERROR: "LOG_LEVEL" is given to both --env and --config. ' +
+					"A variable is either a secret (--env) or config (--config), not both.",
 			},
 		);
 	});
