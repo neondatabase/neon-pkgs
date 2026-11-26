@@ -14,8 +14,10 @@ export function runCommand(
 	command: string,
 	args: readonly string[],
 	options: {
-		cwd: string;
+		cwd?: string | undefined;
 		env?: NodeJS.ProcessEnv | undefined;
+		/** Written to the program's stdin, which is closed either way. */
+		input?: string | undefined;
 		/** Called with output as it arrives, for steps long enough to show progress. */
 		onOutput?: ((chunk: string) => void) | undefined;
 	},
@@ -24,8 +26,12 @@ export function runCommand(
 		const child = spawn(command, args, {
 			cwd: options.cwd,
 			env: options.env ?? process.env,
-			stdio: ["ignore", "pipe", "pipe"],
+			stdio: "pipe",
 		});
+		// A program that exits without reading all of its input makes the write fail with
+		// EPIPE. Its exit code and stderr already say what went wrong.
+		child.stdin.on("error", () => {});
+		child.stdin.end(options.input);
 		const stdout: Buffer[] = [];
 		const stderr: Buffer[] = [];
 		child.stdout.on("data", (chunk: Buffer) => {
