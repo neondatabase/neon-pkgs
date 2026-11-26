@@ -103,3 +103,34 @@ export const writeWheel = (
 		),
 	);
 };
+
+/**
+ * A Python 3.14 for the tests that run the CLI's Python helper: `NEON_TEST_PYTHON`, else
+ * `python3.14` on PATH, else the one uv (`NEON_TEST_UV` or PATH) finds. Undefined skips
+ * those tests, with {@link PYTHON_SKIP_REASON}.
+ */
+export const findTestPython = (): string | undefined => {
+	const uvFound = spawnSync(
+		process.env.NEON_TEST_UV ?? "uv",
+		["python", "find", "3.14"],
+		{ encoding: "utf8" },
+	);
+	const candidates = [
+		process.env.NEON_TEST_PYTHON,
+		"python3.14",
+		uvFound.status === 0 ? uvFound.stdout.trim() : undefined,
+	].filter((candidate): candidate is string => Boolean(candidate));
+	for (const candidate of candidates) {
+		const version = spawnSync(
+			candidate,
+			["-I", "-c", "import sys; print('%d.%d' % sys.version_info[:2])"],
+			{ encoding: "utf8" },
+		);
+		if (version.status === 0 && version.stdout.trim() === "3.14")
+			return candidate;
+	}
+	return undefined;
+};
+
+export const PYTHON_SKIP_REASON =
+	"(skipped: no Python 3.14; set NEON_TEST_PYTHON or NEON_TEST_UV, or put python3.14 or uv on PATH)";
