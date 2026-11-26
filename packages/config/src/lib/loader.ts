@@ -1,4 +1,5 @@
 import { existsSync, statSync } from "node:fs";
+import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -208,9 +209,19 @@ async function importModule(
 	absPath: string,
 	forceJiti = false,
 ): Promise<unknown> {
+	// A repository with no `node_modules`, such as one holding only Python functions, can't
+	// resolve the `@neon/config` import at the top of its config. Serve this copy instead:
+	// it is the one the CLI (or other caller) runs, so it is always there, including inside
+	// the standalone binary where it exists only in the bundle.
+	const virtualModules = projectResolvesNeonConfig(absPath)
+		? undefined
+		: await ownNeonConfigModules();
 	const lower = absPath.toLowerCase();
 	const needsJiti =
 		forceJiti ||
+		// Native `import()` has no way to substitute a module, so a `.js`/`.mjs` config goes
+		// through jiti whenever this copy has to stand in.
+		virtualModules !== undefined ||
 		lower.endsWith(".ts") ||
 		lower.endsWith(".mts") ||
 		lower.endsWith(".cts");
@@ -232,8 +243,39 @@ async function importModule(
 	const jiti = createJiti(pathToFileURL(absPath).href, {
 		interopDefault: true,
 		moduleCache: false,
+		...(virtualModules === undefined ? {} : { virtualModules }),
 	});
 	return jiti.import(absPath);
+}
+
+/**
+ * Whether the config's own directory resolves an installed `@neon/config`.
+ *
+ * A project that has one keeps using it: that is the version it pinned and type-checks
+ * against, and loading it is what every earlier release did. The loader validates the
+ * exported config with its own `defineConfig` either way, so mixing copies is already safe.
+ */
+function projectResolvesNeonConfig(configPath: string): boolean {
+	try {
+		createRequire(configPath).resolve("@neon/config");
+		return true;
+	} catch (err) {
+		// Any other failure, such as an exports map without a `require`/`default` condition,
+		// still means a copy is installed, and jiti will find it the same way.
+		return (err as NodeJS.ErrnoException).code !== "MODULE_NOT_FOUND";
+	}
+}
+
+/**
+ * This package's own entry points, keyed by the specifier a config imports them by. One
+ * per subpath in package.json `exports`; a test keeps the two in step.
+ */
+export async function ownNeonConfigModules(): Promise<Record<string, unknown>> {
+	const [root, v1] = await Promise.all([
+		import("../index.js"),
+		import("../v1.js"),
+	]);
+	return { "@neon/config": root, "@neon/config/v1": v1 };
 }
 
 function extractCreateJiti(
