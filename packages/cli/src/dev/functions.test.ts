@@ -42,6 +42,22 @@ describe("resolveFunctionsFromConfig", () => {
 		await expect(resolveFunctionsFromConfig(cwd)).resolves.toBeNull();
 	});
 
+	it("refuses a python314 function rather than serving it as Node", async () => {
+		writeWorkspace(
+			cwd,
+			`export default {
+        functions: {
+          api: { name: 'API', source: './api', runtime: 'python314', entrypoint: 'main:app' },
+        },
+      };\n`,
+			[],
+		);
+		mkdirSync(join(cwd, "api"));
+		await expect(resolveFunctionsFromConfig(cwd)).rejects.toThrow(
+			'Function "api" is a python314 function. Python functions aren\'t supported in this version yet.',
+		);
+	});
+
 	it("returns an empty list when neon.ts declares no functions", async () => {
 		writeWorkspace(cwd, "export default {};\n", []);
 		const resolved = await resolveFunctionsFromConfig(cwd);

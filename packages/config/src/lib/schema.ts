@@ -428,7 +428,41 @@ const externalPackageEntrySchema = z.union([
  */
 const functionExternalPackagesSchema = z.array(externalPackageEntrySchema);
 
-const runtimeSchema = z.literal("nodejs24");
+const runtimeSchema = z.enum(["nodejs24", "python314"]);
+
+/** Python names, which `entrypoint` must be made of. */
+const PYTHON_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+// Python's reserved words, which `ast` would reject as a module or attribute name.
+const PYTHON_KEYWORDS = new Set(
+	"False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield".split(
+		" ",
+	),
+);
+
+const isPythonName = (part: string): boolean =>
+	PYTHON_NAME.test(part) && !PYTHON_KEYWORDS.has(part);
+
+/** `module:attr`: a dotted module path and one top-level name, as the runtime loads it. */
+const entrypointSchema = z.string().refine(
+	(value) => {
+		const [modulePath, attr, ...rest] = value.split(":");
+		return (
+			rest.length === 0 &&
+			modulePath !== undefined &&
+			attr !== undefined &&
+			modulePath.split(".").every(isPythonName) &&
+			isPythonName(attr)
+		);
+	},
+	{
+		error: 'entrypoint must be module:attr, for example "main:app" or "mysite.asgi:application"',
+	},
+);
+
+const buildCommandSchema = z.string().refine((value) => value.trim() !== "", {
+	error: "build must be a non-empty shell command",
+});
 
 const bundlerSchema = z.custom<FunctionBundlerInput>(
 	(value) =>
@@ -455,8 +489,8 @@ const entryIncludesFiles = (
 
 /**
  * Static definition of a function (existence). The slug is the record key (validated by
- * {@link functionSlugSchema}), so it is not a field here. Deploy tuning (`runtime`) lives
- * in the `branch` closure, not here.
+ * {@link functionSlugSchema}), so it is not a field here. `runtime` is static: the `branch`
+ * closure can only restate it.
  *
  * `externalPackages` entries are checked for contradictions: the same package named twice,
  * or named once bare and once through a subpath with a different `includeFiles`. Both state
@@ -474,12 +508,57 @@ export const functionDefSchema = z
 			}),
 		source: z.string().min(1),
 		env: functionEnvSchema.optional(),
+		runtime: runtimeSchema.optional(),
+		entrypoint: entrypointSchema.optional(),
+		build: buildCommandSchema.optional(),
 		externalPackages: functionExternalPackagesSchema.optional(),
 		bundler: bundlerSchema.optional(),
 		dev: functionDevConfigSchema.optional(),
 		customDomains: customDomainsSchema.optional(),
 	})
 	.check((ctx) => {
+		// The type-level split into NodeFunctionDef and PythonFunctionDef, for plain-JS callers.
+		const nodeOnly = (["bundler", "externalPackages"] as const).filter(
+			(key) => ctx.value[key] !== undefined,
+		);
+		const pythonOnly = (["entrypoint", "build"] as const).filter(
+			(key) => ctx.value[key] !== undefined,
+		);
+		if (ctx.value.runtime === "python314") {
+			for (const key of nodeOnly) {
+				ctx.issues.push({
+					code: "custom",
+					input: ctx.value[key],
+					path: [key],
+					message: `${key} only applies to Node functions, which esbuild bundles. Remove it from this python314 function`,
+				});
+			}
+			// Deploys never search the project for the app, so it has to be named.
+			if (ctx.value.entrypoint === undefined) {
+				ctx.issues.push({
+					code: "custom",
+					input: ctx.value,
+					path: ["entrypoint"],
+					message:
+						'a python314 function needs an entrypoint: its ASGI app as module:attr, for example "main:app"',
+				});
+			}
+			return;
+		}
+		// Without a runtime a function is Node, so Python's options need it said explicitly.
+		for (const key of pythonOnly) {
+			ctx.issues.push({
+				code: "custom",
+				input: ctx.value[key],
+				path: [key],
+				message:
+					ctx.value.runtime === "nodejs24"
+						? `${key} only applies to Python functions, but this function's runtime is nodejs24`
+						: `${key} only applies to Python functions. Set runtime: "python314" on this function, or remove ${key}`,
+			});
+		}
+		if (pythonOnly.length > 0) return;
+
 		const entries = ctx.value.externalPackages ?? [];
 
 		// Other bundlers own their output, so `externalPackages` would be ignored.

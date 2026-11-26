@@ -123,6 +123,13 @@ const toPlannedFunction = (
 	fn: ResolvedFunctionConfig,
 	source: string,
 ): PlannedFunction => {
+	// neon.ts can declare a Python function before this version can run one; refuse it
+	// rather than serving it as Node.
+	if (fn.runtime === "python314") {
+		throw new Error(
+			`Function "${fn.slug}" is a python314 function. Python functions aren't supported in this version yet.`,
+		);
+	}
 	const port = devPort(fn.dev);
 	const declaredEnv = resolveFunctionEnv(fn.envVars, "development").env;
 	const unsetEnv = Object.entries(fn.envVars ?? {})
