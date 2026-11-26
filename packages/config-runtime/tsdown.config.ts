@@ -11,6 +11,7 @@ export default defineConfig({
 		"src/lib/**/*.ts",
 		"!src/**/*.test.*",
 		"!src/lib/fake-neon-api.ts",
+		"!src/lib/python/test-utils.ts",
 	],
 	format: "esm",
 	outDir: "dist",
