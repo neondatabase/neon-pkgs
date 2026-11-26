@@ -1,0 +1,88 @@
+name: Publish neon-functions to PyPI
+
+# Run by hand from main once the version bump has merged. See python/neon-functions/RELEASING.md.
+on:
+    workflow_dispatch: ~
+
+permissions:
+    contents: read
+
+concurrency:
+    group: neon-functions-publish
+    cancel-in-progress: false
+
+defaults:
+    run:
+        working-directory: python/neon-functions
+
+jobs:
+    build:
+        name: Build
+        if: github.ref == 'refs/heads/main'
+        permissions:
+            contents: read
+            id-token: write # mint the JFrog OIDC token for the PyPI mirror
+        runs-on:
+            group: databricks-ghec-untrusted-runner-group
+            labels: linux-ubuntu-latest-untrusted-2core-8gb
+        steps:
+            - name: Harden the runner (Audit all outbound calls)
+              uses: step-security/harden-runner@0634a2670c59f64b4a01f0f96f84700a4088b9f0 # v2.12.0
+              with:
+                  egress-policy: audit
+
+            - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+            - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+              with:
+                  version: '0.12.17'
+                  enable-cache: false
+            # The protected runners can't reach pypi.org; packages (the build backend) come
+            # through the JFrog PyPI mirror instead, as npm packages do in ./.github/actions/prepare.
+            - name: Set up JFrog CLI with OIDC
+              id: jfrog
+              uses: jfrog/setup-jfrog-cli@279b1f629f43dd5bc658d8361ac4802a7ef8d2d5 # v4.9.1
+              env:
+                  JF_URL: https://databricks.jfrog.io
+              with:
+                  oidc-provider-name: github-actions
+            - name: Point uv at the JFrog PyPI mirror
+              working-directory: .
+              run: echo "UV_INDEX_URL=https://${{ steps.jfrog.outputs.oidc-user }}:${{ steps.jfrog.outputs.oidc-token }}@databricks.jfrog.io/artifactory/api/pypi/db-pypi/simple" >> "$GITHUB_ENV"
+            - run: uv run --locked --python 3.14 -m unittest discover -s tests -v
+            - run: uv build --python 3.14 --out-dir dist
+            - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+              with:
+                  name: neon-functions-dist
+                  path: python/neon-functions/dist
+                  if-no-files-found: error
+    publish:
+        name: Publish
+        needs: build
+        # Uploading needs pypi.org itself, which the protected runners can't reach, so this one
+        # job runs on a GitHub-hosted runner. It only downloads the built files and uploads them.
+        runs-on: ubuntu-latest
+        # PyPI's trusted publisher for neon-functions names this workflow file and this
+        # environment, so a token is minted only for this job.
+        environment:
+            name: pypi
+            url: https://pypi.org/project/neon-functions/
+        permissions:
+            id-token: write
+        steps:
+            - name: Harden the runner (Audit all outbound calls)
+              uses: step-security/harden-runner@0634a2670c59f64b4a01f0f96f84700a4088b9f0 # v2.12.0
+              with:
+                  egress-policy: audit
+
+            - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+              with:
+                  name: neon-functions-dist
+                  path: dist
+            - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+              with:
+                  version: '0.12.17'
+                  enable-cache: false
+            # --check-url skips files PyPI already has, so re-running after a partial upload is
+            # safe, and fails if a file with the same name but different contents is there.
+            - run: uv publish --trusted-publishing always --check-url https://pypi.org/simple/ dist/*
+              working-directory: .

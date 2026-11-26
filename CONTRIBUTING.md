@@ -54,6 +54,7 @@ pnpm --filter @neon/env test:ci
 | Directory | Holds |
 | --- | --- |
 | `packages/` | Everything published to npm, one directory per package |
+| `python/` | Packages published to PyPI. Each is a uv project with its own CI workflow and release steps, outside the pnpm workspace and Changesets |
 | `internals/` | `@neon-internals/*` — private, never published, bundled into the packages that use them. Currently the credential and env-resolution code shared by the `neon` CLI and `@neon/env`; each has its own README |
 | `tests/` | Test-only workspace packages, currently the live e2e harness |
 
