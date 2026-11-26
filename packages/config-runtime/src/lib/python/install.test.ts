@@ -1,0 +1,401 @@
+import { spawnSync } from "node:child_process";
+import {
+	chmodSync,
+	existsSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	statSync,
+} from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import {
+	assertNoBuildMachinePaths,
+	checkInstalledWheels,
+	installDependencies,
+	removeLocalPathRecords,
+	rewriteConsoleScripts,
+} from "./install.js";
+import {
+	failure,
+	findTestUv,
+	offlineUvEnv,
+	UV_SKIP_REASON,
+	writeTree,
+	writeWheel,
+} from "./test-utils.js";
+
+let root: string;
+beforeEach(() => {
+	root = mkdtempSync(join(tmpdir(), "neon-install-"));
+});
+afterEach(() => {
+	rmSync(root, { recursive: true, force: true });
+});
+
+/** A `.dist-info` as an installer leaves it, for the checks that read them. */
+const distInfo = (
+	site: string,
+	name: string,
+	version: string,
+	tags: string[],
+	extra: Record<string, string> = {},
+) => {
+	const dir = `${name.replace(/-/g, "_")}-${version}.dist-info`;
+	writeTree(site, {
+		[`${dir}/METADATA`]: `Metadata-Version: 2.1\nName: ${name}\nVersion: ${version}\n`,
+		[`${dir}/WHEEL`]: `Wheel-Version: 1.0\n${tags.map((tag) => `Tag: ${tag}`).join("\n")}\n`,
+		...Object.fromEntries(
+			Object.entries(extra).map(([file, text]) => [
+				`${dir}/${file}`,
+				text,
+			]),
+		),
+	});
+};
+
+describe("checkInstalledWheels", () => {
+	test("accepts pure-Python wheels and manylinux arm64 wheels", async () => {
+		const site = join(root, "site");
+		distInfo(site, "six", "1.17.0", ["py2-none-any", "py3-none-any"]);
+		distInfo(site, "SQLAlchemy", "2.1.9", [
+			"cp314-cp314-manylinux_2_17_aarch64",
+			"cp314-cp314-manylinux2014_aarch64",
+		]);
+		distInfo(site, "ruff", "0.9.0", ["py3-none-manylinux_2_28_aarch64"]);
+		distInfo(site, "built-pure", "1.0", ["py3-none-any"], {
+			"uv_build.json": "{}",
+		});
+		const distributions = await checkInstalledWheels("api", site);
+		expect(distributions.map(({ name, built }) => [name, built])).toEqual([
+			["built-pure", true],
+			["ruff", false],
+			["six", false],
+			["SQLAlchemy", false],
+		]);
+	});
+
+	test("rejects every wheel the runtime can't load, naming each", async () => {
+		const site = join(root, "site");
+		distInfo(site, "psycopg2", "2.9.11", ["cp314-cp314-linux_aarch64"], {
+			"uv_build.json": "{}",
+		});
+		distInfo(site, "macos-only", "1.0", ["cp314-cp314-macosx_15_0_arm64"]);
+		distInfo(site, "x86", "1.0", ["cp314-cp314-manylinux_2_17_x86_64"]);
+		distInfo(site, "musl", "1.0", ["cp314-cp314-musllinux_1_2_aarch64"]);
+		distInfo(site, "fine", "1.0", ["py3-none-any"]);
+		const message = await failure(checkInstalledWheels("api", site));
+		expect(message).toContain("these packages can't run on Neon");
+		expect(message).toContain(
+			"- psycopg2 2.9.11 has no wheel for Linux arm64 and Python 3.14. It was built from source on this machine, and the result isn't pure Python (cp314-cp314-linux_aarch64).",
+		);
+		expect(message).toContain(
+			"  Use psycopg (which uses the runtime's libpq) or psycopg2-binary instead.",
+		);
+		expect(message).toContain(
+			"- macos-only 1.0 isn't a Linux arm64 or pure-Python wheel",
+		);
+		expect(message).toContain("- x86 1.0");
+		expect(message).toContain("- musl 1.0");
+		expect(message).not.toContain("fine");
+	});
+
+	test.each([
+		["mysqlclient", "pymysql"],
+		["cx_Oracle", "oracledb"],
+	])("suggests a replacement for %s", async (name, replacement) => {
+		const site = join(root, "site");
+		distInfo(site, name, "1.0", ["cp314-cp314-macosx_15_0_arm64"]);
+		const message = await failure(checkInstalledWheels("api", site));
+		expect(message).toContain(`Use ${replacement} instead.`);
+	});
+});
+
+describe("rewriteConsoleScripts", () => {
+	test("points every Python script at the runtime's interpreter, keeping its mode", async () => {
+		const bin = join(root, "bin");
+		const home = homedir();
+		writeTree(bin, {
+			alembic: `#!${home}/.local/share/uv/python/cpython-3.14/bin/python3.14\n# -*- coding: utf-8 -*-\nimport sys\n`,
+			"env-style": "#!/usr/bin/env python3\nprint(1)\n",
+			trampoline: `#!/bin/sh\n'''exec' "${home}/my python/bin/python3.14" "$0" "$@"\n' '''\nimport sys\n`,
+			"shell-script": "#!/bin/sh\necho hi\n",
+			binary: "\u007fELF...",
+		});
+		chmodSync(join(bin, "alembic"), 0o755);
+		const rewritten = await rewriteConsoleScripts(bin);
+		expect(rewritten).toEqual(["alembic", "env-style", "trampoline"]);
+		expect(readFileSync(join(bin, "alembic"), "utf8")).toBe(
+			"#!/usr/bin/python3.14\n# -*- coding: utf-8 -*-\nimport sys\n",
+		);
+		expect(statSync(join(bin, "alembic")).mode & 0o777).toBe(0o755);
+		expect(readFileSync(join(bin, "trampoline"), "utf8")).toBe(
+			"#!/usr/bin/python3.14\nimport sys\n",
+		);
+		expect(readFileSync(join(bin, "shell-script"), "utf8")).toBe(
+			"#!/bin/sh\necho hi\n",
+		);
+	});
+
+	test("does nothing without a bin directory", async () => {
+		await expect(
+			rewriteConsoleScripts(join(root, "missing")),
+		).resolves.toEqual([]);
+	});
+});
+
+describe("removeLocalPathRecords and assertNoBuildMachinePaths", () => {
+	test("drops records of local installs and keeps the others", async () => {
+		const site = join(root, "site");
+		distInfo(site, "shared", "0.1.0", ["py3-none-any"], {
+			"direct_url.json": JSON.stringify({
+				url: `file://${root}/libs/shared`,
+				dir_info: {},
+			}),
+		});
+		distInfo(site, "fromgit", "1.0", ["py3-none-any"], {
+			"direct_url.json": JSON.stringify({
+				url: "https://github.com/example/fromgit",
+			}),
+		});
+		await removeLocalPathRecords(site);
+		expect(
+			existsSync(join(site, "shared-0.1.0.dist-info/direct_url.json")),
+		).toBe(false);
+		expect(
+			existsSync(join(site, "fromgit-1.0.dist-info/direct_url.json")),
+		).toBe(true);
+		await expect(
+			assertNoBuildMachinePaths("api", site, [root]),
+		).resolves.toBeUndefined();
+	});
+
+	test("fails naming the file and the path it still holds", async () => {
+		const site = join(root, "site");
+		writeTree(site, {
+			"bin/tool": `#!${root}/python\n`,
+			"leftover.pth": `${root}/libs/shared\n`,
+		});
+		const message = await failure(
+			assertNoBuildMachinePaths("api", site, [root]),
+		);
+		expect(message).toContain("still refer to paths on this machine");
+		expect(message).toContain(`  bin/tool contains ${root}`);
+		expect(message).toContain(`  leftover.pth contains ${root}`);
+	});
+});
+
+const uv = findTestUv();
+
+describe.skipIf(uv === undefined)(
+	`installDependencies ${uv ? "" : UV_SKIP_REASON}`,
+	() => {
+		let wheels: string;
+		let env: NodeJS.ProcessEnv;
+		beforeEach(() => {
+			wheels = join(root, "wheels");
+			env = offlineUvEnv(wheels, join(root, "uv-cache"));
+			writeWheel(wheels, { name: "purelib", version: "1.0" });
+			writeWheel(wheels, {
+				name: "nativelib",
+				version: "2.0",
+				tag: "cp314-cp314-manylinux_2_17_aarch64",
+				files: {
+					"nativelib/__init__.py": "",
+					"nativelib/_ext.so": "\u007fELF",
+				},
+			});
+			writeWheel(wheels, {
+				name: "toolbox",
+				version: "3.0",
+				entryPoints: "[console_scripts]\ntoolbox = toolbox:main\n",
+				files: { "toolbox/__init__.py": "def main(): pass\n" },
+			});
+		});
+
+		const lock = (dir: string) => {
+			const result = spawnSync(uv ?? "uv", ["lock"], {
+				cwd: dir,
+				env,
+				encoding: "utf8",
+			});
+			expect(result.stderr).not.toMatch(/^error/m);
+			expect(result.status).toBe(0);
+		};
+
+		const install = (
+			project: string,
+			target = join(root, "bundle/.neon/site-packages"),
+		) =>
+			installDependencies({
+				slug: "api",
+				uv: uv ?? "uv",
+				project,
+				target,
+				env,
+			});
+
+		const pyproject = (name: string, deps: string[], extra = "") =>
+			`[project]\nname = "${name}"\nversion = "0.1.0"\nrequires-python = ">=3.14"\ndependencies = [${deps.map((dep) => `"${dep}"`).join(", ")}]\n${extra}`;
+
+		const UV_BUILD =
+			'[build-system]\nrequires = ["uv_build>=0.9,<1"]\nbuild-backend = "uv_build"\n';
+
+		test("installs a project's locked dependencies", async () => {
+			const project = join(root, "api");
+			writeTree(project, {
+				"pyproject.toml": pyproject("api", [
+					"purelib",
+					"nativelib",
+					"toolbox",
+				]),
+				"main.py": "app = 1\n",
+			});
+			lock(project);
+			const target = join(root, "bundle/.neon/site-packages");
+			const result = await install(project, target);
+			expect(result.name).toBe("api");
+			expect(result.workspaceRoot).toBe(project);
+			expect(result.packaged).toBeUndefined();
+			expect(
+				result.distributions.map(
+					({ name, version }) => `${name}==${version}`,
+				),
+			).toEqual(["nativelib==2.0", "purelib==1.0", "toolbox==3.0"]);
+			expect(existsSync(join(target, "nativelib/_ext.so"))).toBe(true);
+			// The project's own code isn't installed: it ships as the copied source.
+			expect(existsSync(join(target, "main.py"))).toBe(false);
+			expect(
+				readFileSync(join(target, "bin/toolbox"), "utf8").split(
+					"\n",
+				)[0],
+			).toBe("#!/usr/bin/python3.14");
+		}, 120_000);
+
+		test("fails with uv's error when uv.lock is out of date", async () => {
+			const project = join(root, "api");
+			writeTree(project, {
+				"pyproject.toml": pyproject("api", ["purelib"]),
+			});
+			lock(project);
+			writeTree(project, {
+				"pyproject.toml": pyproject("api", ["purelib", "toolbox"]),
+			});
+			const message = await failure(install(project));
+			expect(message).toContain('Function "api": `uv export');
+			expect(message).toContain(
+				"The lockfile at `uv.lock` needs to be updated, but `--locked` was provided.",
+			);
+			expect(message).not.toContain("Using CPython");
+		}, 120_000);
+
+		test("installs workspace and path dependencies as real packages", async () => {
+			writeTree(root, {
+				"repo/pyproject.toml":
+					'[project]\nname = "repo"\nversion = "0"\nrequires-python = ">=3.14"\n[tool.uv]\npackage = false\n[tool.uv.workspace]\nmembers = ["functions/*", "libs/*"]\n',
+				"repo/functions/api/pyproject.toml": pyproject(
+					"api",
+					["shared", "purelib"],
+					"[tool.uv.sources]\nshared = { workspace = true }\n",
+				),
+				"repo/functions/api/main.py": "from shared import X\napp = X\n",
+				"repo/libs/shared/pyproject.toml":
+					pyproject("shared", []) + UV_BUILD,
+				"repo/libs/shared/src/shared/__init__.py": "X = 1\n",
+			});
+			lock(join(root, "repo"));
+			const target = join(root, "bundle/.neon/site-packages");
+			const result = await install(
+				join(root, "repo/functions/api"),
+				target,
+			);
+			expect(result.workspaceRoot).toBe(join(root, "repo"));
+			expect(result.distributions.map(({ name }) => name)).toEqual([
+				"purelib",
+				"shared",
+			]);
+			expect(
+				readFileSync(join(target, "shared/__init__.py"), "utf8"),
+			).toBe("X = 1\n");
+			// No editable install, and no record of where it was built from.
+			expect(
+				readdirSync(target).filter((name) => name.endsWith(".pth")),
+			).toEqual([]);
+			expect(
+				existsSync(
+					join(target, "shared-0.1.0.dist-info/direct_url.json"),
+				),
+			).toBe(false);
+		}, 120_000);
+
+		test("installs a packaged project's metadata, scripts and a .pth for its source root", async () => {
+			const project = join(root, "pkgfn");
+			writeTree(project, {
+				"pyproject.toml": `${pyproject("pkgfn", ["purelib"], '[project.scripts]\npkgfn-cli = "pkgfn:cli"\n')}${UV_BUILD}`,
+				"src/pkgfn/__init__.py": "def cli(): pass\napp = 1\n",
+				"src/pkgfn/templates/index.html": "<p>",
+			});
+			lock(project);
+			const target = join(root, "bundle/.neon/site-packages");
+			const result = await install(project, target);
+			expect(result.packaged).toEqual({
+				pth: join(target, "pkgfn.pth"),
+				sourceRoot: "/opt/function/src",
+			});
+			expect(readFileSync(join(target, "pkgfn.pth"), "utf8")).toBe(
+				"/opt/function/src\n",
+			);
+			expect(
+				existsSync(join(target, "pkgfn-0.1.0.dist-info/METADATA")),
+			).toBe(true);
+			expect(
+				existsSync(
+					join(target, "pkgfn-0.1.0.dist-info/entry_points.txt"),
+				),
+			).toBe(true);
+			// The code runs from the copied source, so the wheel's copy isn't installed.
+			expect(existsSync(join(target, "pkgfn"))).toBe(false);
+			expect(
+				readFileSync(join(target, "bin/pkgfn-cli"), "utf8").split(
+					"\n",
+				)[0],
+			).toBe("#!/usr/bin/python3.14");
+		}, 120_000);
+
+		test("a flat packaged project's .pth names the function's directory", async () => {
+			const project = join(root, "flat");
+			writeTree(project, {
+				"pyproject.toml": `${pyproject("flat", [])}${UV_BUILD}[tool.uv.build-backend]\nmodule-root = ""\n`,
+				"flat/__init__.py": "app = 1\n",
+			});
+			lock(project);
+			const result = await install(project);
+			expect(result.packaged?.sourceRoot).toBe("/opt/function");
+		}, 120_000);
+
+		test("a package with no Linux arm64 wheel fails with uv's error and a replacement", async () => {
+			writeWheel(wheels, {
+				name: "psycopg2",
+				version: "2.9.0",
+				tag: "cp314-cp314-macosx_15_0_arm64",
+			});
+			const project = join(root, "api");
+			writeTree(project, {
+				"pyproject.toml": pyproject("api", ["psycopg2"]),
+			});
+			lock(project);
+			const message = await failure(install(project));
+			expect(message).toContain(
+				"installing its dependencies for Linux arm64 and Python 3.14 failed",
+			);
+			expect(message).toContain(
+				"has no wheels with a matching platform tag",
+			);
+			expect(message).toContain(
+				"psycopg2 can't be built for Linux arm64 here. Use psycopg (which uses the runtime's libpq) or psycopg2-binary instead.",
+			);
+		}, 120_000);
+	},
+);
