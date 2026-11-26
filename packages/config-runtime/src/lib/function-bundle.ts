@@ -15,6 +15,7 @@ import {
 	type NativeTraceDeps,
 	traceNativePackages,
 } from "./native-packages.js";
+import { pythonNotSupportedError } from "./python-not-supported.js";
 
 /** Deploy-level ZIP. `@neon/config`'s FunctionBundler returns a file map. */
 export type FunctionBundler = (
@@ -45,6 +46,7 @@ export async function buildFunctionBundle(
 	fn: ResolvedFunctionConfig,
 	options: FunctionBundleOptions = {},
 ): Promise<Uint8Array> {
+	if (fn.runtime === "python314") throw pythonNotSupportedError(fn.slug);
 	const { bundler } = fn;
 	if (bundler === undefined || bundler === "esbuild") {
 		return bundleWithEsbuild(fn, options);

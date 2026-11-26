@@ -4,6 +4,7 @@ import { join } from "node:path";
 import {
 	defineConfig,
 	ErrorCode,
+	isPlatformError,
 	type NeonFunctionDeploymentSnapshot,
 	PlatformError,
 	PushConflictError,
@@ -918,6 +919,65 @@ describe("pushConfig", () => {
 		expect(deploys).toHaveLength(1);
 		const input = (deploys[0].args[3] as { bundle: Uint8Array }).bundle;
 		expect(Array.from(input)).toEqual([1, 2, 3, 4]);
+	});
+
+	test("refuses a python314 function before changing anything", async () => {
+		const { api, projectId } = seededFake();
+		const config = defineConfig({
+			functions: {
+				fn1: { name: "Hello World", source: fnSource },
+				api: {
+					name: "API",
+					source: "./api",
+					runtime: "python314",
+					entrypoint: "main:app",
+				},
+			},
+			buckets: { uploads: {} },
+		});
+		const bundled: string[] = [];
+		const error = await pushConfig(config, {
+			api,
+			projectId,
+			branchId: "br-main",
+			bundleFunction: async (fn) => {
+				bundled.push(fn.slug);
+				return new Uint8Array();
+			},
+		}).then(
+			() => undefined,
+			(err: unknown) => err,
+		);
+		expect(isPlatformError(error)).toBe(true);
+		expect((error as Error).message).toBe(
+			'Function "api" is a python314 function. Python functions aren\'t supported in this version yet.',
+		);
+		expect(bundled).toEqual([]);
+		const mutations = api.history.filter((h) =>
+			/^(create|deploy|update|delete|enable|disable)/.test(h.method),
+		);
+		expect(mutations).toEqual([]);
+	});
+
+	test("still plans a python314 function on a dry run", async () => {
+		const { api, projectId } = seededFake();
+		const config = defineConfig({
+			functions: {
+				api: {
+					name: "API",
+					source: "./api",
+					runtime: "python314",
+					entrypoint: "main:app",
+				},
+			},
+		});
+		const result = await pushConfig(config, {
+			api,
+			projectId,
+			branchId: "br-main",
+			dryRun: true,
+		});
+		expect(JSON.stringify(result)).toContain("python314");
 	});
 
 	describe("declared function env", () => {

@@ -129,6 +129,17 @@ const pkgJson = (
 	);
 
 describe("buildFunctionBundle", () => {
+	test("refuses a python314 function instead of bundling it as Node", async () => {
+		await expect(
+			buildFunctionBundle({
+				...fn(join(dir, "api")),
+				runtime: "python314",
+			}),
+		).rejects.toThrow(
+			'Function "fn1" is a python314 function. Python functions aren\'t supported in this version yet.',
+		);
+	});
+
 	test("bundles a handler with esbuild and returns a ZIP containing index.mjs (no sourcemap)", async () => {
 		const helper = join(dir, "shared.ts");
 		writeFileSync(helper, "export const greeting = 'hello from neon';\n");

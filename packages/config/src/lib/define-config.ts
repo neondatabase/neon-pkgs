@@ -435,7 +435,9 @@ function resolveFunctionConfig(
 		name: def.name,
 		source: def.source,
 		...splitFunctionEnv(def.env),
-		runtime: tuning.runtime ?? DEFAULT_FUNCTION_RUNTIME,
+		runtime: resolveFunctionRuntime(slug, def, tuning, branch),
+		...(def.entrypoint !== undefined ? { entrypoint: def.entrypoint } : {}),
+		...(def.build !== undefined ? { build: def.build } : {}),
 		bundler: def.bundler ?? DEFAULT_FUNCTION_BUNDLER,
 		// Normalized only when declared, so a policy without it resolves unchanged and takes
 		// the pre-existing bundling path. Both bundlers read it; `neon dev` mirrors it so a
@@ -497,6 +499,31 @@ function resolveFunctionCustomDomains(
 		return def.customDomains.map(normalizeCustomDomain);
 	}
 	return undefined;
+}
+
+/**
+ * A function's runtime is fixed for its lifetime, so a branch can only restate it. The
+ * static `runtime` wins; without one, a branch may still say `nodejs24`, as it always could,
+ * but can't make a function Python.
+ */
+function resolveFunctionRuntime(
+	slug: string,
+	def: FunctionDef,
+	tuning: FunctionTuning,
+	branch: BranchTarget,
+): ResolvedFunctionConfig["runtime"] {
+	if (tuning.runtime !== undefined && def.runtime !== undefined) {
+		if (tuning.runtime !== def.runtime) {
+			throw new ConfigValidationError([
+				`functions.${slug}.runtime: the branch closure sets "${tuning.runtime}" for branch "${branch.name}", but the function's runtime is "${def.runtime}". A branch can't change a function's runtime`,
+			]);
+		}
+	} else if (tuning.runtime === "python314") {
+		throw new ConfigValidationError([
+			`functions.${slug}.runtime: the branch closure sets "python314" for branch "${branch.name}", but a branch can't change a function's runtime. Set runtime: "python314" on the function itself`,
+		]);
+	}
+	return def.runtime ?? tuning.runtime ?? DEFAULT_FUNCTION_RUNTIME;
 }
 
 function assertUniqueResolvedCustomDomains(

@@ -32,6 +32,7 @@ import {
 	type UpdateTriggerInput,
 } from "@neon/config";
 import type { FunctionBundler } from "./function-bundle.js";
+import { pythonNotSupportedError } from "./python-not-supported.js";
 
 // Eager loading would evaluate esbuild for callers that provide their own bundler.
 const makeDefaultBundleFunction =
@@ -317,6 +318,7 @@ export async function pushConfig(
 	if (!dryRun && diff.conflicts.length > 0) {
 		throw new PushConflictError(diff.conflicts);
 	}
+	if (!dryRun) assertDeployableRuntimes(diff.plan);
 
 	if (!dryRun && (needsOverrideConfirm || needsProtectedConfirm)) {
 		if (options.confirm) {
@@ -766,6 +768,21 @@ async function pickServiceDatabaseName(
 	const neondb = databases.find((d) => d.name === "neondb");
 	if (neondb) return neondb.name;
 	return databases[0]?.name ?? "neondb";
+}
+
+/**
+ * neon.ts can declare Python functions before this version can deploy them. Refuse before
+ * anything is applied, rather than bundling one as a Node function.
+ */
+function assertDeployableRuntimes(plan: readonly PlanStep[]): void {
+	for (const step of plan) {
+		if (
+			step.kind === "deploy-function" &&
+			step.fn.runtime === "python314"
+		) {
+			throw pythonNotSupportedError(step.fn.slug);
+		}
+	}
 }
 
 interface ApplyContext {
