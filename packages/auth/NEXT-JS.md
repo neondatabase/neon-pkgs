@@ -107,6 +107,8 @@ The middleware lets signed-out users reach the auth API (`/api/auth`) and every 
 
 `publicRoutes` adds your own public pages to those defaults. Each entry matches the exact path and its slash-delimited subpaths (`/pricing` matches `/pricing` and `/pricing/team`, but not `/pricing-internal`). `'/'` matches only the home page, not the whole site. Trailing slashes are trimmed (`/pricing/` is the same as `/pricing`). Entries must start with `/`; invalid entries (`''`, `'//'`, or no leading `/`) throw when the middleware is created.
 
+If you mount the auth route handler somewhere other than `app/api/auth/[...path]`, set `basePath` to that path (for example `auth.middleware({ basePath: '/auth' })`). The middleware then skips authentication under that path instead of `/api/auth`, and it leaves session verifiers on requests under it to the route handler, so the client receives the server's response. `basePath` must start with `/`, name a route other than `/`, contain no `?` or `#`, and have no trailing slash.
+
 **Server Components:**
 ```typescript
 // app/dashboard/page.tsx
