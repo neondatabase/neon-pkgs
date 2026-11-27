@@ -1,12 +1,14 @@
 import {
 	type AppFramework,
-	defineConfig,
 	ensureCliPython,
 	type FoundApp,
 	inspectPythonProject,
 	type PythonProjectInspection,
 } from "@neon/config-runtime";
 import prompts from "prompts";
+import { entrypointProblem } from "./entrypoint.js";
+
+export { entrypointProblem };
 
 /**
  * Adding a Python function to neon.ts. The CLI looks at the project once, here, and the
@@ -108,30 +110,6 @@ export const terminalPrompter: Prompter = {
 const answered = <T>(value: T | undefined): T => {
 	if (value === undefined) throw new Error("Cancelled; nothing was written.");
 	return value;
-};
-
-/**
- * Whether `entrypoint` is one neon.ts accepts, checked by the same schema `defineConfig`
- * applies when neon.ts loads. The message is the schema's own.
- */
-export const entrypointProblem = (entrypoint: string): string | undefined => {
-	try {
-		defineConfig({
-			functions: {
-				check: {
-					name: "check",
-					source: ".",
-					runtime: "python314",
-					entrypoint,
-				},
-			},
-		});
-		return undefined;
-	} catch (error) {
-		return error instanceof Error
-			? error.message.replace(/^.*?functions\.check\.entrypoint: /s, "")
-			: String(error);
-	}
 };
 
 /**
