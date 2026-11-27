@@ -14,9 +14,12 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import {
 	assertNoBuildMachinePaths,
 	checkInstalledWheels,
+	consoleScripts,
 	installDependencies,
 	removeLocalPathRecords,
 	rewriteConsoleScripts,
+	spellings,
+	writeConsoleScripts,
 } from "./install.js";
 import {
 	failure,
@@ -144,6 +147,109 @@ describe("rewriteConsoleScripts", () => {
 			rewriteConsoleScripts(join(root, "missing")),
 		).resolves.toEqual([]);
 	});
+
+	test("rewrites a Windows interpreter path too", async () => {
+		const bin = join(root, "bin");
+		writeTree(bin, {
+			plain: "#!C:\\Users\\dev\\python\\python.exe\r\nimport sys\r\n",
+			quoted: '#!"C:\\Program Files\\Python314\\python.exe"\nimport sys\n',
+		});
+		await expect(rewriteConsoleScripts(bin)).resolves.toEqual([
+			"plain",
+			"quoted",
+		]);
+		expect(readFileSync(join(bin, "quoted"), "utf8")).toBe(
+			"#!/usr/bin/python3.14\nimport sys\n",
+		);
+	});
+});
+
+describe("writeConsoleScripts", () => {
+	test("writes every entry point's script from entry_points.txt, for the runtime", async () => {
+		writeTree(root, {
+			"alembic-1.0.dist-info/entry_points.txt":
+				"[console_scripts]\nalembic = alembic.config:main\n\n[alembic.plugins]\nignored = x:y\n",
+			"tool-2.0.dist-info/entry_points.txt":
+				"[gui_scripts]\ntool-gui = tool.app:App.run [gui]\n",
+			"plain-1.0.dist-info/METADATA": "Name: plain\n",
+		});
+		await expect(writeConsoleScripts(root)).resolves.toEqual([
+			"alembic",
+			"tool-gui",
+		]);
+		const alembic = join(root, "bin/alembic");
+		expect(readFileSync(alembic, "utf8")).toBe(
+			[
+				"#!/usr/bin/python3.14",
+				"# -*- coding: utf-8 -*-",
+				"import sys",
+				"from alembic.config import main",
+				'if __name__ == "__main__":',
+				'    if sys.argv[0].endswith("-script.pyw"):',
+				"        sys.argv[0] = sys.argv[0][:-11]",
+				'    elif sys.argv[0].endswith(".exe"):',
+				"        sys.argv[0] = sys.argv[0][:-4]",
+				"    sys.exit(main())",
+				"",
+			].join("\n"),
+		);
+		expect(statSync(alembic).mode & 0o777).toBe(0o755);
+		expect(readFileSync(join(root, "bin/tool-gui"), "utf8")).toContain(
+			"from tool.app import App\nif",
+		);
+		expect(readFileSync(join(root, "bin/tool-gui"), "utf8")).toContain(
+			"sys.exit(App.run())",
+		);
+	});
+
+	test("replaces what uv wrote on Windows: .exe launchers, and a Scripts directory", async () => {
+		writeTree(root, {
+			"alembic-1.0.dist-info/entry_points.txt":
+				"[console_scripts]\nalembic = alembic.config:main\n",
+			"Scripts/alembic.exe": "MZ launcher",
+			"Scripts/alembic-script.py": "launcher half",
+			"Scripts/helper.sh": "#!/bin/sh\necho data script\n",
+			"bin/other.exe": "MZ",
+		});
+		await writeConsoleScripts(root);
+		expect(existsSync(join(root, "Scripts"))).toBe(false);
+		expect(readdirSync(join(root, "bin")).sort()).toEqual([
+			"alembic",
+			"helper.sh",
+			"other.exe",
+		]);
+		expect(readFileSync(join(root, "bin/helper.sh"), "utf8")).toBe(
+			"#!/bin/sh\necho data script\n",
+		);
+	});
+
+	test("reads entry points the way the spec writes them", () => {
+		expect(
+			consoleScripts(
+				"# comment\r\n[console_scripts]\r\n  my-tool=pkg.cli:main\r\nspaced = pkg.cli : run\r\nbroken = no_attr\r\n[other]\r\nx = y:z\r\n",
+			),
+		).toEqual([
+			{ name: "my-tool", module: "pkg.cli", attr: "main" },
+			{ name: "spaced", module: "pkg.cli", attr: "run" },
+		]);
+	});
+});
+
+describe("spellings", () => {
+	test("a POSIX path is written one way", () => {
+		expect(spellings("/home/dev/api")).toEqual(["/home/dev/api"]);
+	});
+
+	test("a Windows path also with forward slashes and either drive-letter case", () => {
+		expect(new Set(spellings("C:\\Users\\dev\\api"))).toEqual(
+			new Set([
+				"C:\\Users\\dev\\api",
+				"c:\\Users\\dev\\api",
+				"C:/Users/dev/api",
+				"c:/Users/dev/api",
+			]),
+		);
+	});
 });
 
 describe("removeLocalPathRecords and assertNoBuildMachinePaths", () => {
@@ -170,6 +276,18 @@ describe("removeLocalPathRecords and assertNoBuildMachinePaths", () => {
 		await expect(
 			assertNoBuildMachinePaths("api", site, [root]),
 		).resolves.toBeUndefined();
+	});
+
+	test("finds a Windows path written with forward slashes", async () => {
+		const site = join(root, "site");
+		writeTree(site, {
+			"tool-1.0.dist-info/direct_url.json":
+				'{"url": "file:///c:/Users/dev/api/libs/tool"}',
+		});
+		const message = await failure(
+			assertNoBuildMachinePaths("api", site, ["C:\\Users\\dev\\api"]),
+		);
+		expect(message).toContain("contains c:/Users/dev/api");
 	});
 
 	test("fails naming the file and the path it still holds", async () => {

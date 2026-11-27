@@ -33,7 +33,9 @@ export type UvPlatform =
 	| "darwin-x64"
 	| "linux-arm64"
 	| "linux-x64"
-	| "linux-x64-musl";
+	| "linux-x64-musl"
+	| "win32-arm64"
+	| "win32-x64";
 
 /**
  * The pinned uv's wheel for each platform. On Linux arm64 one wheel serves both glibc and
@@ -66,20 +68,44 @@ export const PINNED_UV_DOWNLOADS: Readonly<Record<UvPlatform, UvDownload>> = {
 		sha256: "2c45530751517d6c3bbc69a19473f6effe47cce047bede01ffd8af7ea7b36b25",
 		size: 19295638,
 	},
+	"win32-arm64": {
+		url: "https://files.pythonhosted.org/packages/da/d1/d97a5db1f27e077e4d6329223f6b3f719c02c97e4092043f13e628558d05/uv-0.13.9-py3-none-win_arm64.whl",
+		sha256: "eeb92051c2123b9730c46b04cc843cfa4bc7d7b0aec56df431a2215ef4cb0273",
+		size: 15841844,
+	},
+	"win32-x64": {
+		url: "https://files.pythonhosted.org/packages/dd/ef/ceeabf3631117f7354787d9fb1ffe943899e59ed4b887a696ed547e47e76/uv-0.13.9-py3-none-win_amd64.whl",
+		sha256: "6a44b2ed8111d2f60d2b92627c5dccda3f7ed7570b18ce115e569cd68c28246b",
+		size: 15662317,
+	},
 };
 
-/** Where in the wheel the uv binary is. */
-const WHEEL_BINARY = `uv-${PINNED_UV_VERSION}.data/scripts/uv`;
+/** The uv binary's file name, in the wheel's scripts and in the cache. */
+const binaryName = (platform: UvPlatform): string =>
+	platform.startsWith("win32-") ? "uv.exe" : "uv";
 
 /**
- * The per-user cache directory: `~/Library/Caches/neon` on macOS, `$XDG_CACHE_HOME/neon` or
- * `~/.cache/neon` elsewhere.
+ * The per-user cache directory: `~/Library/Caches/neon` on macOS, `%LOCALAPPDATA%\neon\cache`
+ * on Windows, `$XDG_CACHE_HOME/neon` or `~/.cache/neon` elsewhere.
  */
-export function defaultCacheDir(): string {
-	if (process.platform === "darwin") {
+export function defaultCacheDir(
+	platform: NodeJS.Platform = process.platform,
+	env: NodeJS.ProcessEnv = process.env,
+): string {
+	if (platform === "darwin") {
 		return join(homedir(), "Library", "Caches", "neon");
 	}
-	const xdg = process.env.XDG_CACHE_HOME;
+	if (platform === "win32") {
+		const local = env.LOCALAPPDATA;
+		return join(
+			local !== undefined && local !== ""
+				? local
+				: join(homedir(), "AppData", "Local"),
+			"neon",
+			"cache",
+		);
+	}
+	const xdg = env.XDG_CACHE_HOME;
 	return join(
 		xdg !== undefined && xdg !== "" ? xdg : join(homedir(), ".cache"),
 		"neon",
@@ -87,10 +113,15 @@ export function defaultCacheDir(): string {
 }
 
 /** This machine's platform, or `undefined` when the CLI has no uv for it. */
-export function currentUvPlatform(): UvPlatform | undefined {
-	const { platform, arch } = process;
+export function currentUvPlatform(
+	platform: NodeJS.Platform = process.platform,
+	arch: string = process.arch,
+): UvPlatform | undefined {
 	if (platform === "darwin" && (arch === "arm64" || arch === "x64")) {
 		return `darwin-${arch}`;
+	}
+	if (platform === "win32" && (arch === "arm64" || arch === "x64")) {
+		return `win32-${arch}`;
 	}
 	if (platform === "linux" && arch === "arm64") return "linux-arm64";
 	if (platform === "linux" && arch === "x64") {
@@ -147,7 +178,7 @@ export async function ensurePinnedUv(
 		throw new PlatformError(
 			ErrorCode.InvalidConfig,
 			[
-				`Packaging Python functions needs uv ${PINNED_UV_VERSION}, which the CLI downloads for macOS and Linux on x64 and arm64. This machine is ${process.platform}-${process.arch}.`,
+				`Packaging Python functions needs uv ${PINNED_UV_VERSION}, which the CLI downloads for macOS, Linux and Windows on x64 and arm64. This machine is ${process.platform}-${process.arch}.`,
 				`To use your own copy of uv ${PINNED_UV_VERSION}, set NEON_UV to its path.`,
 			].join("\n"),
 		);
@@ -159,7 +190,7 @@ export async function ensurePinnedUv(
 		PINNED_UV_VERSION,
 		platform,
 	);
-	const binary = join(dir, "uv");
+	const binary = join(dir, binaryName(platform));
 	const marker = join(dir, "uv.sha256");
 	const cached = await readCached(binary, marker);
 	if (cached) return binary;
@@ -194,15 +225,16 @@ export async function ensurePinnedUv(
 		);
 	}
 
+	const wheelBinary = `uv-${PINNED_UV_VERSION}.data/scripts/${binaryName(platform)}`;
 	const { unzipSync } = await import("fflate");
 	const files = unzipSync(wheel, {
-		filter: (file) => file.name === WHEEL_BINARY,
+		filter: (file) => file.name === wheelBinary,
 	});
-	const contents = files[WHEEL_BINARY];
+	const contents = files[wheelBinary];
 	if (contents === undefined) {
 		throw new PlatformError(
 			ErrorCode.InternalError,
-			`The uv ${PINNED_UV_VERSION} wheel has no ${WHEEL_BINARY}.`,
+			`The uv ${PINNED_UV_VERSION} wheel has no ${wheelBinary}.`,
 		);
 	}
 	await mkdir(dir, { recursive: true });
@@ -225,8 +257,11 @@ async function readCached(binary: string, marker: string): Promise<boolean> {
 	if (expected === "") return false;
 	const contents = await readFile(binary).catch(() => undefined);
 	if (contents === undefined || sha256(contents) !== expected) return false;
-	const mode = (await stat(binary)).mode;
-	if ((mode & 0o111) === 0) await chmod(binary, 0o755);
+	// Windows keeps no executable bit; there the .exe name is what makes it runnable.
+	if (process.platform !== "win32") {
+		const mode = (await stat(binary)).mode;
+		if ((mode & 0o111) === 0) await chmod(binary, 0o755);
+	}
 	return true;
 }
 
