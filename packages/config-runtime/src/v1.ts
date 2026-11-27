@@ -123,6 +123,15 @@ export type {
 	PushConfirmContext,
 } from "./lib/push-config.js";
 export { pushConfig } from "./lib/push-config.js";
+// ─── Python functions: inspecting a project when it is added (consumed by the CLI) ─
+export type { AppFramework, AppSource, FoundApp } from "./lib/python/app.js";
+export type { SourceRuntime } from "./lib/python/detect.js";
+export { detectSourceRuntime } from "./lib/python/detect.js";
+export type { PythonProjectInspection } from "./lib/python/inspect.js";
+export {
+	ensureCliPython,
+	inspectPythonProject,
+} from "./lib/python/inspect.js";
 // ─── Lifecycle hook runner (function | shell; consumed by the CLI) ────────────
 export type { RunHookOptions } from "./lib/run-hook.js";
 export { HookExecutionError, runHook, runShellHook } from "./lib/run-hook.js";
