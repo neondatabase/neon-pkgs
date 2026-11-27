@@ -1,4 +1,4 @@
-import { lstat, mkdtemp, readdir, rm } from "node:fs/promises";
+import { lstat, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ErrorCode, PlatformError } from "@neon/config";
@@ -16,7 +16,7 @@ export type BuildStepOptions = {
 	 * uv.lock define the environment the command runs in; nothing is written there.
 	 */
 	project: string;
-	/** The function's `build` command from neon.ts, run with `sh -c`. */
+	/** The function's `build` command from neon.ts, run with `sh -c` (cmd.exe on Windows). */
 	build?: string | undefined;
 	/** The command's environment: the function's environment from neon.ts over the CLI's. */
 	env: NodeJS.ProcessEnv;
@@ -38,8 +38,8 @@ export type BuildStepResult = {
  * Nothing runs that neon.ts doesn't name: a Django project's `collectstatic` is its `build`
  * command, written in when the function is added.
  *
- * The command runs with `sh -c` through `uv run` in the project's environment, as `uv run`
- * would run it locally, but that environment is created in a scratch directory
+ * The command runs in a shell (`sh -c`, or cmd.exe on Windows) through `uv run` in the
+ * project's environment, as `uv run` would run it locally, but that environment is created in a scratch directory
  * (`UV_PROJECT_ENVIRONMENT`) rather than the project's `.venv`, and `--locked` holds it to
  * uv.lock.
  *
@@ -64,7 +64,11 @@ export async function runBuildStep(
 	const warnings: string[] = [];
 	try {
 		const before = await snapshot(options.staged);
-		const run = await uvRun(options, env, ["sh", "-c", build]);
+		const run = await uvRun(
+			options,
+			env,
+			await shellCommand(build, scratch, process.platform, env),
+		);
 		if (run.code !== 0) {
 			throw new PlatformError(
 				ErrorCode.InvalidConfig,
@@ -92,6 +96,23 @@ export async function runBuildStep(
 	} finally {
 		await rm(scratch, { recursive: true, force: true });
 	}
+}
+
+/**
+ * The command line that runs `build` in a shell: `sh -c` on macOS and Linux. On Windows it
+ * runs from a `.cmd` file in `scratch`, through cmd.exe, because cmd.exe doesn't parse the
+ * quoting other programs use to pass it arguments.
+ */
+export async function shellCommand(
+	build: string,
+	scratch: string,
+	platform: NodeJS.Platform,
+	env: NodeJS.ProcessEnv,
+): Promise<string[]> {
+	if (platform !== "win32") return ["sh", "-c", build];
+	const script = join(scratch, "build.cmd");
+	await writeFile(script, `@echo off\r\n${build}\r\n`);
+	return [env.ComSpec ?? "cmd.exe", "/d", "/c", script];
 }
 
 async function uvRun(
