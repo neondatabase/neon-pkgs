@@ -7,10 +7,13 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveConfig } from "@neon/config";
-import { loadConfigFromFile } from "@neon/config-runtime";
+import {
+	loadConfigFromFile,
+	type PythonProjectInspection,
+} from "@neon/config-runtime";
 import { afterEach, beforeEach, describe, expect } from "vitest";
 import { renderNeonConfig } from "../config_template";
 import { test } from "../test_utils/fixtures";
@@ -490,6 +493,274 @@ describe("config add", () => {
 
 		expect(stderr).toContain("--services was ignored");
 		expect(stderr).toContain("config add");
+		expect(read("neon.ts")).toBe(renderNeonConfig([]));
+	});
+});
+
+describe("config add function with a source directory", () => {
+	let workspace: string;
+
+	beforeEach(() => {
+		workspace = mkdtempSync(join(tmpdir(), "neonctl-config-add-dir-"));
+	});
+
+	afterEach(() => {
+		rmSync(workspace, { recursive: true, force: true });
+	});
+
+	const read = (name: string) => readFileSync(join(workspace, name), "utf8");
+	const tree = (files: Record<string, string>) => {
+		for (const [path, contents] of Object.entries(files)) {
+			mkdirSync(dirname(join(workspace, path)), { recursive: true });
+			writeFileSync(join(workspace, path), contents);
+		}
+	};
+
+	/** What reading the project finds, standing in for the CLI's own Python. */
+	const finds =
+		(found: PythonProjectInspection) =>
+		async (options: { entrypoint?: string | undefined }) =>
+			options.entrypoint === undefined
+				? found
+				: { ...found, app: { error: "not checked" } };
+
+	const DJANGO: PythonProjectInspection = {
+		lock: { path: "uv.lock" },
+		app: {
+			app: "mysite.asgi:application",
+			via: "django",
+			file: "mysite/asgi.py",
+			framework: {
+				name: "django",
+				wsgi: false,
+				file: "mysite/asgi.py",
+				line: 3,
+			},
+		},
+	};
+
+	test("declares a Python project with what it found, one property per line", async () => {
+		writeFileSync(join(workspace, "neon.ts"), renderNeonConfig([]));
+		tree({ "site/pyproject.toml": "", "site/manage.py": "" });
+
+		await addCmd({
+			cwd: workspace,
+			target: { kind: "function", slug: "site", source: "site" },
+			prompter: null,
+			inspectPython: finds(DJANGO),
+		});
+
+		expect(read("neon.ts")).toContain(
+			[
+				"    site: {",
+				'      name: "site",',
+				'      source: "./site",',
+				'      runtime: "python314",',
+				'      entrypoint: "mysite.asgi:application",',
+				'      build: "python manage.py collectstatic --noinput",',
+				"    },",
+			].join("\n"),
+		);
+		// No Node handler is written for a Python function.
+		expect(existsSync(join(workspace, "functions"))).toBe(false);
+	});
+
+	test("creating neon.ts for a Python function installs nothing", async () => {
+		tree({ "api/pyproject.toml": "" });
+		const calls: string[][] = [];
+
+		await addCmd({
+			cwd: workspace,
+			target: {
+				kind: "function",
+				slug: "api",
+				source: "./api/",
+				python: { entrypoint: "main:app" },
+			},
+			prompter: null,
+			inspectPython: finds(DJANGO),
+			run: (_cmd, args) => {
+				calls.push(args);
+				return Promise.resolve({ ok: true });
+			},
+		});
+
+		expect(calls).toEqual([]);
+		expect(read("neon.ts")).toContain('entrypoint: "main:app",');
+	});
+
+	test("asks which runtime, proposing what the directory looks like", async () => {
+		writeFileSync(join(workspace, "neon.ts"), renderNeonConfig([]));
+		tree({ "api/pyproject.toml": "" });
+		const questions: { message: string; initial: string }[] = [];
+
+		await addCmd({
+			cwd: workspace,
+			target: { kind: "function", slug: "api", source: "api" },
+			prompter: {
+				async select(message, choices, initial) {
+					questions.push({ message, initial });
+					if (message === "Runtime") {
+						expect(choices[0]).toMatchObject({
+							value: "python314",
+							description: "./api has pyproject.toml",
+						});
+					}
+					return initial;
+				},
+				async text(message, initial) {
+					questions.push({ message, initial });
+					return initial;
+				},
+			},
+			inspectPython: finds(DJANGO),
+		});
+
+		expect(questions.map((question) => question.message)).toEqual([
+			"Runtime",
+			"Framework",
+			"App entrypoint (module:attr)",
+			"Build command, run before each deploy (empty for none)",
+		]);
+		expect(questions[0].initial).toBe("python314");
+	});
+
+	test("declares a Node project directory without writing a handler", async () => {
+		writeFileSync(join(workspace, "neon.ts"), renderNeonConfig([]));
+		tree({
+			"web/index.ts": "export default {};\n",
+			"web/pyproject.toml": "",
+		});
+
+		await addCmd({
+			cwd: workspace,
+			target: { kind: "function", slug: "web", source: "web" },
+			prompter: null,
+		});
+
+		expect(read("neon.ts")).toContain(
+			'web: { name: "web", source: "./web" }',
+		);
+	});
+
+	test.each([
+		[
+			"a directory with neither kind of project",
+			{ "empty/README.md": "" },
+			{ source: "empty" },
+			"./empty has no index.ts, index.js or index.mjs for a Node function to start from, and no pyproject.toml for a Python one.",
+		],
+		[
+			"--runtime python314 without a pyproject.toml",
+			{ "web/index.ts": "" },
+			{ source: "web", runtime: "python314" as const },
+			"./web has no pyproject.toml. A Python function's source is a uv project",
+		],
+		[
+			"Python flags on a Node project",
+			{ "web/index.ts": "" },
+			{ source: "web", python: { entrypoint: "main:app" } },
+			"--entrypoint, --framework and --build are for Python functions.",
+		],
+		[
+			"a Python function from a handler file",
+			{},
+			{ source: "send.ts", runtime: "python314" as const },
+			"A Python function's --source is its project directory, the one with its pyproject.toml, and send.ts isn't a directory.",
+		],
+		[
+			"only a requirements.txt",
+			{ "api/requirements.txt": "fastapi\n" },
+			{ source: "api" },
+			"Python functions need a uv project",
+		],
+	])("refuses %s, writing nothing", async (_case, files, target, message) => {
+		const original = renderNeonConfig([]);
+		writeFileSync(join(workspace, "neon.ts"), original);
+		tree(files);
+
+		await expect(
+			addCmd({
+				cwd: workspace,
+				target: { kind: "function", slug: "fn", ...target },
+				prompter: null,
+				inspectPython: finds(DJANGO),
+			}),
+		).rejects.toThrow(message);
+		expect(read("neon.ts")).toBe(original);
+	});
+
+	test("a Python function it writes loads and resolves", async () => {
+		const packageRoot = fileURLToPath(new URL("../../", import.meta.url));
+		const project = mkdtempSync(
+			join(packageRoot, "node_modules", ".neon-config-add-python-"),
+		);
+		try {
+			writeFileSync(join(project, "neon.ts"), renderNeonConfig([]));
+			mkdirSync(join(project, "site"));
+			writeFileSync(join(project, "site/pyproject.toml"), "");
+			await addCmd({
+				cwd: project,
+				target: { kind: "function", slug: "site", source: "site" },
+				prompter: null,
+				inspectPython: finds(DJANGO),
+			});
+			const { config } = await loadConfigFromFile({
+				path: join(project, "neon.ts"),
+			});
+			const resolved = resolveConfig(config, {
+				name: "dev",
+				exists: false,
+				isDefault: false,
+			});
+			expect(resolved.preview?.functions).toEqual([
+				expect.objectContaining({
+					slug: "site",
+					source: "./site",
+					runtime: "python314",
+					entrypoint: "mysite.asgi:application",
+					build: "python manage.py collectstatic --noinput",
+				}),
+			]);
+		} finally {
+			rmSync(project, { recursive: true, force: true });
+		}
+	});
+
+	test("functions add is the same command, flags included", async ({
+		testCliCommand,
+	}) => {
+		writeFileSync(join(workspace, "neon.ts"), renderNeonConfig([]));
+		tree({ "web/index.ts": "export default {};\n" });
+
+		await testCliCommand(
+			[
+				"functions",
+				"add",
+				"web",
+				"--source",
+				"web",
+				"--name",
+				"Web",
+				"-y",
+			],
+			{ unreachableHost: true, code: 0, cwd: workspace, snapshot: false },
+		);
+
+		expect(read("neon.ts")).toContain(
+			'web: { name: "Web", source: "./web" }',
+		);
+	});
+
+	test("a bare --build is refused", async ({ testCliCommand }) => {
+		writeFileSync(join(workspace, "neon.ts"), renderNeonConfig([]));
+		tree({ "api/pyproject.toml": "" });
+
+		const { stderr } = await testCliCommand(
+			["config", "add", "function", "api", "--source", "api", "--build"],
+			{ unreachableHost: true, code: 1, cwd: workspace, snapshot: false },
+		);
+		expect(stderr).toContain("--build needs a command");
 		expect(read("neon.ts")).toBe(renderNeonConfig([]));
 	});
 });

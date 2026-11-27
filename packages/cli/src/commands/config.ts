@@ -1,4 +1,10 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import {
 	type BranchTarget,
@@ -18,6 +24,7 @@ import {
 	type ConflictReport,
 	createBranch as createBranchFromPolicy,
 	describeNativeFinding,
+	detectSourceRuntime,
 	enforceLimits,
 	type FunctionBundler,
 	findUndeclaredNativePackages,
@@ -67,6 +74,14 @@ import {
 import { isCi, isInteractiveTerminal } from "../env.js";
 import { loadEnvFileIntoProcess } from "../env_file.js";
 import { DetailedError } from "../errors.js";
+import {
+	type Prompter,
+	type PythonAddFlags,
+	type PythonFunctionPlan,
+	type PythonInspector,
+	planPythonFunction,
+	terminalPrompter,
+} from "../functions/add_python.js";
 import { log } from "../log.js";
 import {
 	deprecatedServiceMessage,
@@ -113,6 +128,12 @@ import { pickServicesInteractively } from "../utils/service_picker.js";
 import { zipBundle } from "../utils/zip.js";
 import { writer } from "../writer.js";
 import { existingApiClient } from "./auth.js";
+import {
+	addProps,
+	addSharedOptions,
+	functionAddBuilder,
+	functionAddHandler,
+} from "./config_add_options.js";
 import { autoPullEnvAfterPin } from "./env.js";
 
 // A static esbuild import would make pkg snapshot its native binary.
@@ -759,7 +780,17 @@ export type ConfigAddTarget =
 			kind: "realtime";
 			allowedOrigins?: readonly string[];
 	  }
-	| { kind: "function"; slug: string; name?: string; source?: string }
+	| {
+			kind: "function";
+			slug: string;
+			name?: string;
+			/** A handler file, or a source directory (a Node one, or a Python uv project). */
+			source?: string;
+			/** For a directory source: skips the runtime question. */
+			runtime?: "nodejs24" | "python314";
+			/** For a Python function: answers its questions without a prompt. */
+			python?: PythonAddFlags;
+	  }
 	| { kind: "bucket"; name: string; access?: "private" | "public_read" };
 
 export type ConfigAddProps = {
@@ -774,6 +805,15 @@ export type ConfigAddProps = {
 	install?: boolean;
 	run?: typeof runCommandWithDetail;
 	packageManager?: PackageManager;
+	/** Take what the CLI finds without asking (`--yes`). */
+	yes?: boolean;
+	/**
+	 * Who answers questions about a directory source. Defaults to the terminal when there is
+	 * one and `yes` isn't set; `null` asks nothing, as without a terminal.
+	 */
+	prompter?: Prompter | null;
+	/** Reads a Python project; tests substitute their own Python. */
+	inspectPython?: PythonInspector;
 };
 
 const SCRIPT_EXTENSION = /\.(?:ts|mts|cts|js|mjs|cjs)$/;
@@ -782,6 +822,8 @@ type PlannedAdd = {
 	edit: ConfigEdit;
 	/** The handler file to create beside neon.ts, for a function. */
 	sourceFile?: string;
+	/** What was decided for a Python function, and what to tell the developer about it. */
+	python?: PythonFunctionPlan;
 	next: string;
 };
 
@@ -846,19 +888,13 @@ const planAdd = (
 				next: provision,
 			};
 		case "function": {
-			if (!FUNCTION_SLUG_PATTERN.test(target.slug)) {
-				const suggestion = deriveFunctionSlug(target.slug);
-				throw new Error(
-					`"${target.slug}" is not a valid function slug: use 1-20 lowercase letters and digits, no hyphens.` +
-						(suggestion ? ` Try "${suggestion}".` : ""),
-				);
-			}
+			assertFunctionSlug(target.slug);
 			if (
 				target.source !== undefined &&
 				!SCRIPT_EXTENSION.test(target.source)
 			) {
 				throw new Error(
-					`--source must be a .ts or .js file, got "${target.source}". Declare a directory source in neon.ts by hand.`,
+					`--source must be a .ts or .js file or an existing directory, got "${target.source}".`,
 				);
 			}
 			const source = asRelativeModulePath(
@@ -872,12 +908,154 @@ const planAdd = (
 					source,
 				},
 				sourceFile: resolve(dirname(configPath), source),
-				next: explicitConfig
-					? `Next: \`${cli} config apply${flag}\` to deploy.`
-					: `Next: \`${cli} dev\` to run it locally, \`${cli} config apply\` to deploy.`,
+				next: functionNext(explicitConfig),
 			};
 		}
 	}
+};
+
+const functionNext = (explicitConfig: string | undefined): string => {
+	const cli = getCliName();
+	return explicitConfig
+		? `Next: \`${cli} config apply --config ${shellQuote(explicitConfig)}\` to deploy.`
+		: `Next: \`${cli} dev\` to run it locally, \`${cli} config apply\` to deploy.`;
+};
+
+const assertFunctionSlug = (slug: string): void => {
+	if (FUNCTION_SLUG_PATTERN.test(slug)) return;
+	const suggestion = deriveFunctionSlug(slug);
+	throw new Error(
+		`"${slug}" is not a valid function slug: use 1-20 lowercase letters and digits, no hyphens.` +
+			(suggestion ? ` Try "${suggestion}".` : ""),
+	);
+};
+
+const PYTHON_ONLY_FLAGS = "--entrypoint, --framework and --build";
+
+const hasPythonFlags = (flags: PythonAddFlags | undefined): boolean =>
+	flags !== undefined &&
+	(flags.entrypoint !== undefined ||
+		flags.framework !== undefined ||
+		flags.build !== undefined);
+
+/**
+ * A function, from a handler file (as {@link planAdd} plans it) or from a source directory.
+ * A directory is looked at once, here: what it looks like proposes a runtime, and for a
+ * Python project an app and a build command, which the developer confirms. neon.ts then
+ * says all of it, so deploys don't look again.
+ */
+const planFunctionAdd = async (
+	target: Extract<ConfigAddTarget, { kind: "function" }>,
+	configPath: string,
+	explicitConfig: string | undefined,
+	prompter: Prompter | undefined,
+	inspectPython: PythonInspector | undefined,
+): Promise<PlannedAdd> => {
+	assertFunctionSlug(target.slug);
+	const base = dirname(configPath);
+	const dir =
+		target.source !== undefined ? resolve(base, target.source) : undefined;
+	if (
+		dir === undefined ||
+		!statSync(dir, { throwIfNoEntry: false })?.isDirectory()
+	) {
+		if (target.runtime === "python314" || hasPythonFlags(target.python)) {
+			throw new Error(
+				`A Python function's --source is its project directory, the one with its pyproject.toml${target.source !== undefined ? `, and ${target.source} isn't a directory` : ""}.`,
+			);
+		}
+		return planAdd(target, configPath, explicitConfig);
+	}
+	const rel = relative(base, dir);
+	const source = rel === "" ? "." : asRelativeModulePath(rel);
+	const edit = {
+		kind: "function" as const,
+		slug: target.slug,
+		name: target.name ?? target.slug,
+		source,
+	};
+
+	const suggestion = await detectSourceRuntime({
+		slug: target.slug,
+		source: dir,
+	});
+	let runtime = target.runtime ?? suggestion?.runtime;
+	if (prompter && target.runtime === undefined) {
+		const because = (value: string) =>
+			suggestion?.runtime === value
+				? { description: `${source} has ${suggestion.found}` }
+				: {};
+		runtime = await prompter.select(
+			"Runtime",
+			[
+				{
+					title: "Python 3.14 (python314)",
+					value: "python314" as const,
+					...because("python314"),
+				},
+				{
+					title: "Node.js 24 (nodejs24)",
+					value: "nodejs24" as const,
+					...because("nodejs24"),
+				},
+			],
+			runtime ?? "python314",
+		);
+	}
+
+	if (runtime !== "python314") {
+		if (suggestion?.runtime !== "nodejs24") {
+			throw new Error(
+				`${source} has no index.ts, index.js or index.mjs for a Node function to start from${suggestion === undefined ? ", and no pyproject.toml for a Python one" : ""}.`,
+			);
+		}
+		if (hasPythonFlags(target.python)) {
+			throw new Error(`${PYTHON_ONLY_FLAGS} are for Python functions.`);
+		}
+		return { edit, next: functionNext(explicitConfig) };
+	}
+
+	if (
+		!statSync(join(dir, "pyproject.toml"), {
+			throwIfNoEntry: false,
+		})?.isFile()
+	) {
+		throw new Error(
+			`${source} has no pyproject.toml. A Python function's source is a uv project: run \`uv init --bare --python 3.14\` in it first.`,
+		);
+	}
+	const python = await planPythonFunction({
+		slug: target.slug,
+		source: dir,
+		shown: source,
+		flags: target.python ?? {},
+		prompter,
+		...(inspectPython
+			? {
+					inspect: (entrypoint?: string) =>
+						inspectPython({
+							slug: target.slug,
+							source: dir,
+							entrypoint,
+						}),
+				}
+			: {}),
+		onDownload: () =>
+			log.info(
+				"Getting uv and Python 3.14 to read the project. This happens once per machine.",
+			),
+	});
+	return {
+		edit: {
+			...edit,
+			python: {
+				entrypoint: python.entrypoint,
+				...(python.build !== undefined ? { build: python.build } : {}),
+			},
+		},
+		python,
+		next: functionNext(explicitConfig),
+	};
 };
 
 /**
@@ -903,7 +1081,22 @@ export const addCmd = async (props: ConfigAddProps): Promise<void> => {
 	const configPath = existing ?? join(projectDir(location), "neon.ts");
 	const shown = (path: string) => relative(cwd, path) || path;
 
-	const plan = planAdd(props.target, configPath, props.config);
+	const prompter =
+		props.prompter === undefined
+			? props.yes !== true && isInteractiveTerminal()
+				? terminalPrompter
+				: undefined
+			: (props.prompter ?? undefined);
+	const plan =
+		props.target.kind === "function"
+			? await planFunctionAdd(
+					props.target,
+					configPath,
+					props.config,
+					prompter,
+					props.inspectPython,
+				)
+			: planAdd(props.target, configPath, props.config);
 	const { source, changes } = editNeonConfig(
 		existing ? readFileSync(existing, "utf8") : renderNeonConfig([]),
 		plan.edit,
@@ -958,52 +1151,23 @@ export const addCmd = async (props: ConfigAddProps): Promise<void> => {
 		shown(configPath),
 		changes.join(", "),
 	);
+	for (const warning of plan.python?.warnings ?? [])
+		log.warning("%s", warning);
+	for (const note of plan.python?.notes ?? []) log.info("%s", note);
 
 	if (!existing) {
-		await ensureConfigPackages(dirname(configPath), props);
+		if (plan.python) {
+			// The CLI loads neon.ts with its own @neon/config, so a Python-only repository
+			// stays free of node_modules.
+			log.info(
+				"neon.ts needs no packages installed: the CLI brings its own @neon/config.",
+			);
+		} else {
+			await ensureConfigPackages(dirname(configPath), props);
+		}
 	}
 	log.info("%s", plan.next);
 };
-
-/**
- * Options every `config add` sub-command takes. `--project-id` and `--branch` are inherited
- * from `config` but mean nothing to a command that never leaves the working tree, so they are
- * hidden from its help.
- */
-const addSharedOptions = (yargs: yargs.Argv) =>
-	yargs
-		// A misspelled flag such as `--src` for `--source` otherwise falls through silently and
-		// the command declares something other than what was asked for.
-		.strict()
-		.options({
-			"project-id": { hidden: true },
-			branch: { hidden: true },
-			config: {
-				describe:
-					"Path to the neon.ts to edit (defaults to the neon.ts next to .neon, or in cwd without one; created there when missing)",
-				type: "string",
-			},
-			install: {
-				describe:
-					"Install @neon/config and @neon/env when creating neon.ts. " +
-					"On by default; use --no-install to just print the command.",
-				type: "boolean",
-				default: true,
-			},
-		});
-
-/** The `config add` props for a sub-command's parsed flags. */
-const addProps = (
-	args: { config?: string; install: boolean; contextFile?: string },
-	target: ConfigAddTarget,
-): ConfigAddProps => ({
-	target,
-	install: args.install,
-	...(args.config !== undefined ? { config: args.config } : {}),
-	...(args.contextFile !== undefined
-		? { contextFile: args.contextFile }
-		: {}),
-});
 
 export const command = "config";
 export const describe = "Manage a branch with a neon.ts policy";
@@ -1140,49 +1304,9 @@ export const builder = (argv: yargs.Argv) =>
 					)
 					.command(
 						"function <slug>",
-						"Declare a Neon Function and create its handler file",
-						(yargs) =>
-							addSharedOptions(yargs)
-								.example(
-									"$0 config add function sendemail",
-									"Creates functions/sendemail.ts and declares it",
-								)
-								.example(
-									"$0 config add function sendemail --source src/send.ts",
-									"Declares an existing handler",
-								)
-								.positional("slug", {
-									describe:
-										"Function slug: 1-20 lowercase letters and digits",
-									type: "string",
-									demandOption: true,
-								})
-								.options({
-									name: {
-										describe:
-											"Display name. Defaults to the slug",
-										type: "string",
-									},
-									source: {
-										describe:
-											"Handler file, relative to neon.ts. Defaults to functions/<slug>.ts. " +
-											"Created when missing, left alone when it exists",
-										type: "string",
-									},
-								}),
-						(args) =>
-							addCmd(
-								addProps(args, {
-									kind: "function",
-									slug: args.slug,
-									...(args.name !== undefined
-										? { name: args.name }
-										: {}),
-									...(args.source !== undefined
-										? { source: args.source }
-										: {}),
-								}),
-							),
+						"Declare a Neon Function: a new handler file, or an existing Node or Python project",
+						functionAddBuilder,
+						functionAddHandler,
 					)
 					.command(
 						"bucket <name>",

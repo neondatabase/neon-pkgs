@@ -781,6 +781,7 @@ neon config add data-api                    # dataApi: true, and auth: true (the
 neon config add ai-gateway                  # aiGateway: true
 neon config add function sendemail          # functions.sendemail + functions/sendemail.ts
 neon config add function sendemail --name "Send email" --source ./src/send.ts
+neon functions add api --source ./api       # the same command: a Node or Python project directory
 neon config add bucket uploads              # buckets.uploads = { access: 'private' }
 neon config add bucket assets --access public_read
 ```
@@ -795,6 +796,20 @@ Next: `neon dev` to run it locally, `neon config apply` to deploy.
 ```
 
 - **Functions** take a slug of 1-20 lowercase letters and digits, the same rule `plan` enforces. The handler file is written first and an existing file is never overwritten, so pointing `--source` at code you already have works. A `.js` `neon.ts` gets a `.js` handler.
+- **A source directory** (`--source ./api`) is a Node project, with an `index.ts`, `index.js` or `index.mjs`, or a Python one, with a `pyproject.toml`. `neon functions add` is the same command. A terminal asks which runtime, proposing what the directory looks like; `--runtime` answers it.
+- **A Python project** is read once, here, without running any of it: the CLI finds its ASGI app (`[tool.fastapi] entrypoint`, a Django project's `asgi.py`, or FastAPI's `main.py`/`app.py`/`api.py` convention) and the framework that creates it, then asks you to confirm the framework, the `entrypoint` and a `build` command (Django proposes `python manage.py collectstatic --noinput`). What you confirm is written to `neon.ts`, and deploys and `neon dev` use exactly that, never looking at the project again. `--entrypoint`, `--framework` and `--build` (or `--no-build`) answer the questions, and `-y` takes what was found. A Flask app gets told how to wrap it with a2wsgi. Reading the project uses the CLI's own uv and Python 3.14, downloaded into its cache the first time; `NEON_UV` points it at a uv you provide.
+
+```
+$ neon functions add site --source ./site
+✔ Runtime › Python 3.14 (python314)
+✔ Framework › Django
+✔ App entrypoint (module:attr) … mysite.asgi:application
+✔ Build command, run before each deploy (empty for none) … python manage.py collectstatic --noinput
+Updated neon.ts: added functions.site.
+collectstatic needs STATIC_ROOT in the project's settings, for example STATIC_ROOT = BASE_DIR / "staticfiles".
+Next: `neon dev` to run it locally, `neon config apply` to deploy.
+```
+
 - Enabling a service that `neon.ts` already enables changes nothing and exits 0. Adding a function slug or bucket name that already exists is an error.
 - `--config <path>` edits a specific file; otherwise the closest `neon.ts` above the current directory is used, and the suggested `plan` / `apply` commands repeat the flag.
 - `--no-install` applies when the command had to create `neon.ts`; editing an existing file never installs anything.

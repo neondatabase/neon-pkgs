@@ -36,6 +36,10 @@ import {
 } from "../utils/function_slug.js";
 import { zipBundle } from "../utils/zip.js";
 import { writer } from "../writer.js";
+import {
+	functionAddBuilder,
+	functionAddHandler,
+} from "./config_add_options.js";
 import { DEPLOY_COMMANDS_EPILOGUE } from "./deploy_help.js";
 import { handleNew, listTemplates } from "./functions_new.js";
 
@@ -213,6 +217,16 @@ export const builder = (argv: yargs.Argv) =>
 						},
 					}),
 			(args) => handleNew(args as any),
+		)
+		.command(
+			"add <slug>",
+			"Add a function to neon.ts from a handler file or an existing Node or Python project (the same as `config add function`)",
+			(yargs) =>
+				functionAddBuilder(yargs).options({
+					"project-id": { hidden: true },
+					branch: { hidden: true },
+				}),
+			(args) => functionAddHandler(args as any),
 		)
 		.command("templates", "Browse Function Registry templates", (yargs) =>
 			yargs.command(

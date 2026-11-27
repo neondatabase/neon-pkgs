@@ -59,6 +59,8 @@ export type ConfigEdit =
 			 */
 			envForm?: "declaration" | "process-env";
 			typescript?: boolean;
+			/** A Python function: written one property per line, with its app and build. */
+			python?: { entrypoint: string; build?: string };
 	  }
 	| { kind: "bucket"; name: string; access?: "private" | "public_read" }
 	| ({ kind: "trigger"; name: string } & FunctionTriggerDef);
@@ -588,18 +590,41 @@ const apply = (source: string, edit: ConfigEdit): ConfigEditResult => {
 		case "function": {
 			const assertion = edit.typescript === false ? "" : "!";
 			const env = edit.env?.length
-				? `, env: { ${edit.env
+				? `{ ${edit.env
 						.map(({ name, required }) =>
 							edit.envForm === "process-env"
 								? `${renderKey(name)}: process.env.${name}${assertion}`
 								: `${renderKey(name)}: { value: process.env.${name}, required: ${JSON.stringify(required)} }`,
 						)
 						.join(", ")} }`
-				: "";
+				: undefined;
+			const { python } = edit;
 			run((parsed) =>
-				addNamed(parsed, "functions", edit.slug, [
-					`${renderKey(edit.slug)}: { name: ${JSON.stringify(edit.name)}, source: ${JSON.stringify(edit.source)}${env} },`,
-				]),
+				addNamed(
+					parsed,
+					"functions",
+					edit.slug,
+					python
+						? [
+								`${renderKey(edit.slug)}: {`,
+								...[
+									`name: ${JSON.stringify(edit.name)},`,
+									`source: ${JSON.stringify(edit.source)},`,
+									'runtime: "python314",',
+									`entrypoint: ${JSON.stringify(python.entrypoint)},`,
+									...(python.build !== undefined
+										? [
+												`build: ${JSON.stringify(python.build)},`,
+											]
+										: []),
+									...(env ? [`env: ${env},`] : []),
+								].map((line) => parsed.unit + line),
+								"},",
+							]
+						: [
+								`${renderKey(edit.slug)}: { name: ${JSON.stringify(edit.name)}, source: ${JSON.stringify(edit.source)}${env ? `, env: ${env}` : ""} },`,
+							],
+				),
 			);
 			break;
 		}
