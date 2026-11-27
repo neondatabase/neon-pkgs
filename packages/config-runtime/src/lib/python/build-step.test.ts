@@ -10,7 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { runBuildStep } from "./build-step.js";
+import { runBuildStep, shellCommand } from "./build-step.js";
 import {
 	failure,
 	findTestUv,
@@ -171,3 +171,33 @@ describe.skipIf(uv === undefined)(
 		}, 120_000);
 	},
 );
+
+describe("shellCommand", () => {
+	test("is sh -c on macOS and Linux", async () => {
+		await expect(
+			shellCommand("npm run build", root, "linux", {}),
+		).resolves.toEqual(["sh", "-c", "npm run build"]);
+	});
+
+	test("runs a .cmd file through cmd.exe on Windows, so the command keeps its quotes", async () => {
+		const build = "python -c \"print('built')\" && npm run build";
+		const argv = await shellCommand(build, root, "win32", {
+			ComSpec: "C:\\Windows\\system32\\cmd.exe",
+		});
+		expect(argv).toEqual([
+			"C:\\Windows\\system32\\cmd.exe",
+			"/d",
+			"/c",
+			join(root, "build.cmd"),
+		]);
+		expect(readFileSync(join(root, "build.cmd"), "utf8")).toBe(
+			`@echo off\r\n${build}\r\n`,
+		);
+		await expect(shellCommand(build, root, "win32", {})).resolves.toEqual([
+			"cmd.exe",
+			"/d",
+			"/c",
+			join(root, "build.cmd"),
+		]);
+	});
+});

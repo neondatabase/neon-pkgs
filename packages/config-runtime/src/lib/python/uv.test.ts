@@ -6,16 +6,18 @@ import {
 	mkdirSync,
 	mkdtempSync,
 	readdirSync,
+	readFileSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { zipSync } from "fflate";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { failure } from "./test-utils.js";
 import {
 	currentUvPlatform,
+	defaultCacheDir,
 	ensurePinnedUv,
 	ensureUvPython,
 	PINNED_UV_DOWNLOADS,
@@ -37,10 +39,11 @@ const FAKE_UV = `#!/bin/sh\necho "uv ${PINNED_UV_VERSION} (test)"\n`;
 /** A wheel laid out like uv's, holding the stand-in binary, and its download entry. */
 const fakeWheel = (
 	binary = FAKE_UV,
+	name = "uv",
 ): { bytes: Uint8Array; download: UvDownload } => {
 	const encode = (text: string) => new TextEncoder().encode(text);
 	const bytes = zipSync({
-		[`uv-${PINNED_UV_VERSION}.data/scripts/uv`]: encode(binary),
+		[`uv-${PINNED_UV_VERSION}.data/scripts/${name}`]: encode(binary),
 		[`uv-${PINNED_UV_VERSION}.data/scripts/uvx`]: encode("#!/bin/sh\n"),
 		[`uv-${PINNED_UV_VERSION}.dist-info/METADATA`]: encode("Name: uv\n"),
 	});
@@ -75,6 +78,8 @@ describe("the pinned uv", () => {
 			"linux-arm64",
 			"linux-x64",
 			"linux-x64-musl",
+			"win32-arm64",
+			"win32-x64",
 		]);
 		const tags: Record<string, RegExp> = {
 			"darwin-arm64": /macosx_\d+_\d+_arm64\.whl$/,
@@ -83,6 +88,8 @@ describe("the pinned uv", () => {
 				/manylinux_2_17_aarch64\..*musllinux_1_1_aarch64\.whl$/,
 			"linux-x64": /manylinux_2_17_x86_64\.manylinux2014_x86_64\.whl$/,
 			"linux-x64-musl": /musllinux_1_1_x86_64\.whl$/,
+			"win32-arm64": /-win_arm64\.whl$/,
+			"win32-x64": /-win_amd64\.whl$/,
 		};
 		for (const [platform, download] of Object.entries(
 			PINNED_UV_DOWNLOADS,
@@ -107,6 +114,47 @@ describe("the pinned uv", () => {
 		}
 		if (process.platform === "darwin") expect(platform).toMatch(/^darwin-/);
 		if (process.platform === "win32") expect(platform).toBeUndefined();
+	});
+});
+
+describe("platforms", () => {
+	test.each([
+		["darwin", "arm64", "darwin-arm64"],
+		["darwin", "x64", "darwin-x64"],
+		["linux", "arm64", "linux-arm64"],
+		["win32", "x64", "win32-x64"],
+		["win32", "arm64", "win32-arm64"],
+		["win32", "ia32", undefined],
+		["freebsd", "x64", undefined],
+	] as const)("%s on %s is %s", (platform, arch, expected) => {
+		expect(currentUvPlatform(platform, arch)).toBe(expected);
+	});
+
+	test("caches under LOCALAPPDATA on Windows, and under XDG_CACHE_HOME on Linux", () => {
+		expect(
+			defaultCacheDir("win32", { LOCALAPPDATA: join(root, "Local") }),
+		).toBe(join(root, "Local", "neon", "cache"));
+		expect(defaultCacheDir("win32", {})).toBe(
+			join(homedir(), "AppData", "Local", "neon", "cache"),
+		);
+		expect(
+			defaultCacheDir("linux", { XDG_CACHE_HOME: join(root, "xdg") }),
+		).toBe(join(root, "xdg", "neon"));
+	});
+
+	test("on Windows, unpacks uv.exe from the wheel and caches it under that name", async () => {
+		const { bytes, download } = fakeWheel("MZ stand-in", "uv.exe");
+		const { fetch } = serving(bytes);
+		const uv = await ensurePinnedUv({
+			cacheDir: join(root, "cache"),
+			platform: "win32-x64",
+			downloads: { "win32-x64": download },
+			fetch,
+		});
+		expect(uv).toBe(
+			join(root, "cache", "uv", PINNED_UV_VERSION, "win32-x64", "uv.exe"),
+		);
+		expect(readFileSync(uv, "utf8")).toBe("MZ stand-in");
 	});
 });
 
@@ -219,7 +267,7 @@ describe("ensurePinnedUv", () => {
 			}),
 		);
 		expect(message).toContain(
-			"downloads for macOS and Linux on x64 and arm64",
+			"downloads for macOS, Linux and Windows on x64 and arm64",
 		);
 		expect(message).toContain("set NEON_UV");
 	});

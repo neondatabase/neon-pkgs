@@ -4,6 +4,7 @@ import {
 	mkdtemp,
 	readdir,
 	readFile,
+	rename,
 	rm,
 	stat,
 	writeFile,
@@ -188,6 +189,7 @@ export async function installDependencies(
 		}
 
 		const distributions = await checkInstalledWheels(slug, target, name);
+		await writeConsoleScripts(target);
 		await rewriteConsoleScripts(join(target, "bin"));
 		await removeLocalPathRecords(target);
 		await assertNoBuildMachinePaths(slug, target, [
@@ -297,6 +299,7 @@ async function installProjectMetadata(args: {
 			(entry) =>
 				entry !== distInfo &&
 				entry.name !== "bin" &&
+				entry.name !== "Scripts" &&
 				!entry.name.endsWith(".data") &&
 				entry.name !== "__pycache__",
 		)
@@ -306,8 +309,12 @@ async function installProjectMetadata(args: {
 	await cp(join(built, distInfo.name), join(target, distInfo.name), {
 		recursive: true,
 	});
-	if (entries.some((entry) => entry.name === "bin")) {
-		await cp(join(built, "bin"), join(target, "bin"), { recursive: true });
+	for (const scripts of ["bin", "Scripts"]) {
+		if (entries.some((entry) => entry.name === scripts)) {
+			await cp(join(built, scripts), join(target, scripts), {
+				recursive: true,
+			});
+		}
 	}
 	const relativeRoot = relative(project, sourceRoot).split(sep).join("/");
 	const inVm =
@@ -453,6 +460,99 @@ function isRuntimeCompatibleTag(tag: string): boolean {
  * Point console scripts at the runtime's interpreter. `uv pip install --target` writes this
  * machine's Python into each script's shebang, often under the developer's home directory.
  */
+/**
+ * Write every installed package's console scripts into `bin/` as the runtime runs them: a
+ * Python file with `#!/usr/bin/python3.14` that calls the entry point, the script pip and uv
+ * write. They come from each `*.dist-info/entry_points.txt` rather than from what uv wrote,
+ * because uv writes them for this machine: on Windows, `.exe` launchers, possibly under
+ * `Scripts/`, that Linux can't run. A `Scripts/` directory's other files (scripts a wheel
+ * ships as data) move into `bin/`, where {@link rewriteConsoleScripts} fixes their shebangs.
+ */
+export async function writeConsoleScripts(target: string): Promise<string[]> {
+	const bin = join(target, "bin");
+	const windowsScripts = join(target, "Scripts");
+	const launchers = /(\.exe|-script\.pyw?)$/i;
+	for (const entry of await readdir(windowsScripts, {
+		withFileTypes: true,
+	}).catch(() => [])) {
+		if (!entry.isFile() || launchers.test(entry.name)) continue;
+		await mkdir(bin, { recursive: true });
+		await rename(join(windowsScripts, entry.name), join(bin, entry.name));
+	}
+	await rm(windowsScripts, { recursive: true, force: true });
+
+	const written: string[] = [];
+	for (const entry of await readdir(target, { withFileTypes: true })) {
+		if (!entry.isDirectory() || !entry.name.endsWith(".dist-info"))
+			continue;
+		const text = await readFile(
+			join(target, entry.name, "entry_points.txt"),
+			"utf8",
+		).catch(() => undefined);
+		if (text === undefined) continue;
+		for (const script of consoleScripts(text)) {
+			await mkdir(bin, { recursive: true });
+			for (const leftover of [
+				`${script.name}.exe`,
+				`${script.name}-script.py`,
+				`${script.name}-script.pyw`,
+			]) {
+				await rm(join(bin, leftover), { force: true });
+			}
+			const path = join(bin, script.name);
+			// A new file rather than an edit in place, in case uv linked it to another copy.
+			await rm(path, { force: true });
+			await writeFile(path, consoleScriptSource(script), { mode: 0o755 });
+			written.push(script.name);
+		}
+	}
+	return written.sort();
+}
+
+type ConsoleScript = { name: string; module: string; attr: string };
+
+/** The `[console_scripts]` and `[gui_scripts]` entries of an `entry_points.txt`. */
+export function consoleScripts(text: string): ConsoleScript[] {
+	const scripts: ConsoleScript[] = [];
+	let section = "";
+	for (const raw of text.split(/\r?\n/)) {
+		const line = raw.trim();
+		if (line === "" || line.startsWith("#") || line.startsWith(";"))
+			continue;
+		const header = /^\[(.+)\]$/.exec(line);
+		if (header) {
+			section = header[1]?.trim() ?? "";
+			continue;
+		}
+		if (section !== "console_scripts" && section !== "gui_scripts")
+			continue;
+		const match =
+			/^([^=\s][^=]*?)\s*=\s*([\w.]+)\s*:\s*([\w.]+)\s*(\[.*\])?$/.exec(
+				line,
+			);
+		if (!match?.[1] || !match[2] || !match[3]) continue;
+		scripts.push({ name: match[1], module: match[2], attr: match[3] });
+	}
+	return scripts;
+}
+
+function consoleScriptSource({ module, attr }: ConsoleScript): string {
+	const [head = attr] = attr.split(".");
+	return [
+		`#!${RUNTIME_PYTHON}`,
+		"# -*- coding: utf-8 -*-",
+		"import sys",
+		`from ${module} import ${head}`,
+		'if __name__ == "__main__":',
+		'    if sys.argv[0].endswith("-script.pyw"):',
+		"        sys.argv[0] = sys.argv[0][:-11]",
+		'    elif sys.argv[0].endswith(".exe"):',
+		"        sys.argv[0] = sys.argv[0][:-4]",
+		`    sys.exit(${attr}())`,
+		"",
+	].join("\n");
+}
+
 export async function rewriteConsoleScripts(bin: string): Promise<string[]> {
 	const entries = await readdir(bin, { withFileTypes: true }).catch(() => []);
 	const rewritten: string[] = [];
@@ -465,7 +565,10 @@ export async function rewriteConsoleScripts(bin: string): Promise<string[]> {
 		const lines = text.split("\n");
 		const first = lines[0] ?? "";
 		let rest: string[] | undefined;
-		if (/^#!.*python[0-9.]*(\s|$)/.test(first)) {
+		// Also a Windows interpreter path, such as #!"C:\Program Files\Python314\python.exe".
+		if (
+			/^#!.*python[0-9.]*(\.exe)?"?\s*$|^#!.*python[0-9.]*\s/i.test(first)
+		) {
 			rest = lines.slice(1);
 		} else if (
 			/^#!\/bin\/sh\s*$/.test(first) &&
@@ -512,7 +615,9 @@ export async function assertNoBuildMachinePaths(
 	target: string,
 	paths: readonly string[],
 ): Promise<void> {
-	const needles = [...new Set(paths.filter((path) => path.length > 1))]
+	const needles = [
+		...new Set(paths.filter((path) => path.length > 1).flatMap(spellings)),
+	]
 		.sort((a, b) => b.length - a.length)
 		.map((path) => ({ path, bytes: Buffer.from(path) }));
 	const files: string[] = [];
@@ -604,6 +709,20 @@ async function runUv(
 }
 
 /** PEP 503 normalization: lowercase, with runs of `-`, `_` and `.` as one `-`. */
+/**
+ * The ways a path can be written into a file. A Windows path also appears with forward
+ * slashes (in `file:` URLs and some records) and with either case of drive letter.
+ */
+export function spellings(path: string): string[] {
+	if (!/^[A-Za-z]:[\\/]/.test(path)) return [path];
+	const forward = path.replace(/\\/g, "/");
+	return [path, forward].flatMap((written) => [
+		written,
+		`${written[0]?.toUpperCase()}${written.slice(1)}`,
+		`${written[0]?.toLowerCase()}${written.slice(1)}`,
+	]);
+}
+
 export function normalizeName(name: string): string {
 	return name.toLowerCase().replace(/[-_.]+/g, "-");
 }
