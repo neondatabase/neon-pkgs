@@ -68,8 +68,11 @@ export type ScaffoldFunction = {
 	slug: string;
 	name: string;
 	operation?: string;
+	/** The function's source, relative to the target directory: a file, or `.` for it. */
 	file: string;
 	env: FunctionEnvEntry[];
+	/** A Python function's app, declared in neon.ts with `runtime: "python314"`. */
+	python?: { entrypoint: string };
 };
 
 /** A selected module's `neon.ts`, and where that module lands. */
@@ -164,6 +167,26 @@ export const planScaffold = (
 		const config = loaded.configs.get(module);
 		return config ? [{ module, ...at, config }] : [];
 	};
+	if (template.python) {
+		// Only a `.ts` module can ship a neon.ts, so a Python template has no needs.
+		return {
+			layout: template.layout,
+			files: template.python.files.map((file) => ({
+				path: file,
+				contents: sourceOf(loaded, `functions/${file}`),
+			})),
+			functions: [
+				{
+					slug,
+					name: template.title,
+					file: ".",
+					env,
+					python: { entrypoint: template.python.entrypoint },
+				},
+			],
+			needs: [],
+		};
+	}
 	if ((template.operations?.length ?? 0) === 0) {
 		return {
 			layout: template.layout,
@@ -334,6 +357,7 @@ export const writeScaffold = (
 ): void => {
 	mkdirSync(targetDir, { recursive: true });
 	for (const { path, contents } of files) {
+		mkdirSync(dirname(join(targetDir, path)), { recursive: true });
 		writeFileSync(join(targetDir, path), contents);
 	}
 };
@@ -408,6 +432,7 @@ export const planConfigRegistration = (
 			env: fn.env,
 			envForm,
 			typescript: TYPESCRIPT_EXTENSION.test(configPath),
+			...(fn.python ? { python: fn.python } : {}),
 		});
 		if (result.changes.length === 0) {
 			alreadyDeclared.push(fn.slug);

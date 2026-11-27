@@ -63,21 +63,27 @@ export async function inspectPythonProject(options: {
 	return { lock, app, ...(wsgiWarning ? { wsgiWarning } : {}) };
 }
 
-/**
- * The CLI's own Python 3.14, for reading Python projects: the pinned uv (downloaded on first
- * use, or `uvOverride`), then a uv-managed CPython 3.14 in the CLI's cache.
- */
-export async function ensureCliPython(
-	options: {
-		/** A uv binary to use instead of downloading the pinned one; the CLI passes `NEON_UV`. */
-		uvOverride?: string | undefined;
-		/** Called before uv is downloaded, which only happens once per machine. */
-		onDownload?: (download: UvDownload) => void;
-	} = {},
-): Promise<string> {
-	const uv = await ensurePinnedUv({
+export type CliUvOptions = {
+	/** A uv binary to use instead of downloading the pinned one; the CLI passes `NEON_UV`. */
+	uvOverride?: string | undefined;
+	/** Called before uv is downloaded, which only happens once per machine. */
+	onDownload?: (download: UvDownload) => void;
+};
+
+/** The CLI's pinned uv: `uvOverride`, or the pinned release, downloaded on first use. */
+export function ensureCliUv(options: CliUvOptions = {}): Promise<string> {
+	return ensurePinnedUv({
 		override: options.uvOverride,
 		...(options.onDownload ? { onDownload: options.onDownload } : {}),
 	});
-	return ensureUvPython({ uv });
+}
+
+/**
+ * The CLI's own Python 3.14, for reading Python projects: the pinned uv (see
+ * {@link ensureCliUv}), then a uv-managed CPython 3.14 in the CLI's cache.
+ */
+export async function ensureCliPython(
+	options: CliUvOptions = {},
+): Promise<string> {
+	return ensureUvPython({ uv: await ensureCliUv(options) });
 }
