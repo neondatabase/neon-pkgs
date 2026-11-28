@@ -228,7 +228,7 @@ export const authClient = createAuthClient();
 import { auth } from '@/lib/auth/server';
 // Server components using `auth` methods must be rendered dynamically
 export const dynamic = 'force-dynamic';
-const { data: session } = await auth.getSession();
+const { data } = await auth.getSession(); // { session, user }, or null when signed out
 
 // Server Actions
 import { auth } from '@/lib/auth/server';

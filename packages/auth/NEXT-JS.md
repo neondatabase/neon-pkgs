@@ -42,7 +42,7 @@ NEON_AUTH_BASE_URL=https://your-neon-auth-url.neon.tech
 NEON_AUTH_COOKIE_SECRET=your-secret-at-least-32-characters-long
 ```
 
-**Important**: All required Neon Auth variables, including `NEON_AUTH_COOKIE_SECRET`, must also be set when you run `next build`, not only at runtime. The auth server module is evaluated while Next.js collects page data, so a missing secret fails the build with `Missing required config: cookies.secret. You must provide the cookie secret in the config object.`
+**Important**: `NEON_AUTH_COOKIE_SECRET` must also be set when you run `next build`, not only at runtime. `createNeonAuth()` validates the cookie config as soon as the server module is evaluated, which happens while Next.js collects page data, so a missing secret fails the build with `Missing required config: cookies.secret. You must provide the cookie secret in the config object.` A secret shorter than 32 characters fails the same way. `NEON_AUTH_BASE_URL` is not checked at that point; it is read when a request is made.
 
 The `NEON_AUTH_COOKIE_SECRET` must be at least 32 characters long. Generate a secure random string for production:
 
@@ -118,9 +118,9 @@ import { auth } from '@/lib/auth/server';
 export const dynamic = 'force-dynamic'
 
 export default async function Page() {
-  const { data: session } = await auth.getSession();
-  if (!session?.user) return <div>Not logged in</div>;
-  return <div>Hello {session.user.name}</div>;
+  const { data } = await auth.getSession();
+  if (!data?.user) return <div>Not logged in</div>;
+  return <div>Hello {data.user.name}</div>;
 }
 ```
 
@@ -454,8 +454,8 @@ export default function LoginPage() {
 
     (async () => {
       try {
-        const { data: session } = await authClient.getSession();
-        if (!session || mustSignInAgain) return setChecking(false);
+        const { data } = await authClient.getSession();
+        if (!data || mustSignInAgain) return setChecking(false);
         if (!isOAuthVisit) return router.replace('/');
         // Keeps the loading state: the SDK navigates to the consent page or back to the client.
         await authClient.oauth2.continue({ selected: true });
