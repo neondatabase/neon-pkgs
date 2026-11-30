@@ -22,7 +22,7 @@ npm i @neon/auth @better-auth-ui/core @better-auth-ui/react @tanstack/react-quer
 npx shadcn@latest init
 npx shadcn@latest add @better-auth-ui/auth @better-auth-ui/settings @better-auth-ui/user-button
 # add @better-auth-ui/email-otp as well if you use Email OTP
-npm i better-auth@~1.7.12
+npm i better-auth@~1.7.16
 ```
 
 [Better Auth UI](https://better-auth-ui.com) 1.7 copies its components into your app with the shadcn CLI; `@better-auth-ui/react` is the data layer behind them. Run the last command after your final `shadcn add`: the registry items list a bare `better-auth`, which installs the npm `latest` tag (which can be a pre-release) as a second copy next to the version `@neon/auth` uses.
