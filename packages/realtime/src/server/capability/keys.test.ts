@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { defined } from "../../defined.test-helpers.js";
 import type { FixtureKey } from "./envelope.test-helpers.js";
 import {
 	cachedRealtimeKey,
@@ -451,6 +452,36 @@ describe("Realtime key cache", () => {
 				.mockImplementationOnce(async () => timeout())
 				.mockImplementation(async () => keysResponse([jwk(primary)]));
 			const lookup = cachedRealtimeKey(KEYS_URL, fetchImpl);
+			await vi.advanceTimersByTimeAsync(1_000);
+			expect((await lookup)?.kid).toBe(primary.kid);
+			expect(fetchImpl).toHaveBeenCalledTimes(2);
+		});
+
+		it("retries once when the body times out after the headers", async () => {
+			const timeouts = [new AbortController(), new AbortController()];
+			vi.spyOn(AbortSignal, "timeout")
+				.mockReturnValueOnce(defined(timeouts[0]).signal)
+				.mockReturnValueOnce(defined(timeouts[1]).signal);
+			const fetchImpl = vi
+				.fn<RealtimeFetch>()
+				.mockImplementationOnce(async (_, init) => {
+					// The headers arrive, then the VM stalls until the timeout.
+					const body = new ReadableStream({
+						start(controller) {
+							init.signal?.addEventListener("abort", () =>
+								controller.error(init.signal?.reason),
+							);
+						},
+					});
+					return new Response(body, { status: 200 });
+				})
+				.mockImplementation(async () => keysResponse([jwk(primary)]));
+
+			const lookup = cachedRealtimeKey(KEYS_URL, fetchImpl);
+			await vi.advanceTimersByTimeAsync(0);
+			defined(timeouts[0]).abort(
+				new DOMException("The operation timed out.", "TimeoutError"),
+			);
 			await vi.advanceTimersByTimeAsync(1_000);
 			expect((await lookup)?.kid).toBe(primary.kid);
 			expect(fetchImpl).toHaveBeenCalledTimes(2);

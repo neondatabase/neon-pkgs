@@ -227,7 +227,10 @@ export async function loadRealtimeKeys(
 	readonly keys: RealtimeKeySet;
 	readonly cacheSeconds: number;
 }> {
-	const response = await fetchWithRetry(keysUrl, resolveFetch(fetchImpl));
+	const { response, body: text } = await fetchWithRetry(
+		keysUrl,
+		resolveFetch(fetchImpl),
+	);
 	// A proxy from before v3 has no keys endpoint. It sends every path to its
 	// WebSocket upgrade, which refuses a plain GET with 400. Every v3 proxy
 	// answers 200 here, so 400 and 404 both mean the branch has no key.
@@ -243,7 +246,7 @@ export async function loadRealtimeKeys(
 	}
 	let body: unknown;
 	try {
-		body = await response.json();
+		body = JSON.parse(text ?? "");
 	} catch (cause) {
 		throw new Error(`The Realtime keys from ${keysUrl} are not JSON`, {
 			cause,
@@ -274,10 +277,16 @@ function resolveFetch(fetchImpl: RealtimeFetch | undefined): RealtimeFetch {
 	return fetchFunction;
 }
 
+/** A keys answer, with the body of a 200 already read. */
+interface KeysAnswer {
+	readonly response: Response;
+	readonly body?: string;
+}
+
 async function fetchWithRetry(
 	keysUrl: string,
 	fetchFunction: RealtimeFetch,
-): Promise<Response> {
+): Promise<KeysAnswer> {
 	for (let attempt = 1; ; attempt += 1) {
 		const signal =
 			typeof AbortSignal !== "undefined" &&
@@ -286,6 +295,7 @@ async function fetchWithRetry(
 				: undefined;
 		const retry = attempt === 1;
 		let response: Response;
+		let body: string | undefined;
 		try {
 			response = await fetchFunction(keysUrl, {
 				method: "GET",
@@ -298,6 +308,11 @@ async function fetchWithRetry(
 				redirect: "error",
 				...(signal ? { signal } : {}),
 			});
+			// The body comes after the headers, within the same 30 s, so a VM
+			// that stalls mid-answer is retried too.
+			if (response.status === 200 && !response.redirected) {
+				body = await response.text();
+			}
 		} catch (cause) {
 			if (retry && isTimeout(cause, signal)) {
 				await delay(RETRY_DELAY_MS);
@@ -322,7 +337,7 @@ async function fetchWithRetry(
 			await delay(RETRY_DELAY_MS);
 			continue;
 		}
-		return response;
+		return { response, ...(body === undefined ? {} : { body }) };
 	}
 }
 
