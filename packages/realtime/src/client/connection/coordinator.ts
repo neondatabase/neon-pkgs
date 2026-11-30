@@ -802,7 +802,7 @@ export class ConnectionCoordinator {
 		if (subscription.queuedRenewals.length > 0) {
 			subscription.events.renewalStarted();
 		}
-		this.send({
+		this.sendOrReconnect({
 			type: "subscribe",
 			request_id: requestId,
 			authorization: subscription.query.capability,
@@ -821,7 +821,7 @@ export class ConnectionCoordinator {
 		if (!renewal) return;
 		subscription.renewing = renewal;
 		subscription.events.renewalStarted();
-		this.send({
+		this.sendOrReconnect({
 			type: "renew",
 			live_id: subscription.liveId,
 			authorization: renewal.query.capability,
@@ -1099,6 +1099,20 @@ export class ConnectionCoordinator {
 			return false;
 		this.socket.send(encodeClientMessage(message));
 		return true;
+	}
+
+	/**
+	 * Send a subscribe or renew that a subscription waits on. If the socket
+	 * stopped being open without reporting close, retire it, so the reconnect
+	 * sends it again instead of the subscription waiting for a heartbeat that
+	 * may be off.
+	 */
+	private sendOrReconnect(
+		message: Parameters<typeof encodeClientMessage>[0],
+	): void {
+		if (!this.send(message)) {
+			this.closeSocket(APPLICATION_CLOSE, "connection not open");
+		}
 	}
 
 	private closeSocket(code: number, reason: string): void {
