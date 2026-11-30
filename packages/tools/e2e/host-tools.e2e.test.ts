@@ -331,7 +331,7 @@ describe.sequential("e2e — @neon/tools SQL tools", () => {
 			const failure = call();
 			await expect(failure).rejects.toBeInstanceOf(NeonClientError);
 			await expect(failure).rejects.toThrow(
-				`Neon reserves the "postgres" database and does not list it on this branch, so the tools cannot look up its owner to log in as. Pass role_name to connect to it anyway, or one of the branch's databases as database_name: "neondb".`,
+				`Neon reserves the "postgres" database and does not list it on this branch. Pass one of the branch's databases as database_name: "neondb".`,
 			);
 		}
 

@@ -92,7 +92,7 @@ describe("resolveConnection with a database the branch does not list", () => {
 	test.each([
 		[
 			"postgres",
-			'Neon reserves the "postgres" database and does not list it on this branch, so the tools cannot look up its owner to log in as. Pass role_name to connect to it anyway, or one of the branch\'s databases as database_name: "neondb", "analytics".',
+			'Neon reserves the "postgres" database and does not list it on this branch. Pass one of the branch\'s databases as database_name: "neondb", "analytics".',
 		],
 		[
 			"nedb",
