@@ -685,14 +685,19 @@ export async function fetchEnv(
 	options: FetchEnvOptions & { keys?: readonly string[] },
 ): Promise<unknown> {
 	if (options.keys) assertStorageCredentialKeyPair(options.keys);
-	// Options beyond `FetchEnvOptions` are internal to the CLI. Drop any an untyped caller
-	// passes, so the public call resolves, and requires, what it always has.
-	const {
-		functionHostSuffix: _functionHostSuffix,
-		omitKeys: _omitKeys,
-		optionalKeys: _optionalKeys,
-		...publicOptions
-	} = options as FetchEnvKeysOptions;
+	// Options beyond `FetchEnvOptions` are internal to the CLI. Pass only the public ones,
+	// so an untyped caller gets what the public call has always resolved, and required. The
+	// type makes a new public option fail to compile until it's listed here.
+	const publicOptions = {
+		projectId: options.projectId,
+		branch: options.branch,
+		branchId: options.branchId,
+		apiKey: options.apiKey,
+		apiHost: options.apiHost,
+		api: options.api,
+		roleName: options.roleName,
+		databaseName: options.databaseName,
+	} satisfies Record<keyof FetchEnvOptions, unknown>;
 	return fetchEnvKeys(config, publicOptions, options.keys ?? null);
 }
 
