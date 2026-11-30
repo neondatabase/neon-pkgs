@@ -101,7 +101,7 @@ export const saveKeyCommand = (cli: string, profile: string): string =>
 export const API_KEYS_CONSOLE_URL =
 	"https://console.neon.tech/app/settings/api-keys";
 
-/** --profile overrides NEON_API_KEY, so a key for an explicitly chosen profile is saved on that profile. */
+/** A profile chosen with --profile or NEON_PROFILE gets the key saved on it: --profile outranks NEON_API_KEY, and NEON_API_KEY would displace NEON_PROFILE. */
 export const ciKeyGuidance = (
 	cli: string,
 	profile: string,
