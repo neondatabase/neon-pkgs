@@ -194,7 +194,7 @@ export interface RealtimeEndpointOptions<Query> {
 	/**
 	 * `fetch` used to get the branch's public key. Defaults to the global
 	 * `fetch`. Pass one for custom TLS, or for runtimes that reject the
-	 * request's `cache: "no-store"`.
+	 * request's `cache: "no-store"`. Keys are cached per `fetch` function.
 	 */
 	readonly fetch?: RealtimeFetch;
 }

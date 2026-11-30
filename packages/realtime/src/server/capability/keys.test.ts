@@ -216,6 +216,23 @@ describe("Realtime key cache", () => {
 		expect((await keyFrom(fetchImpl)).kid).toBe(secondary.kid);
 	});
 
+	it("keeps one fetch's answers from callers that pass another", async () => {
+		const notFound = fetchReturning(
+			() => new Response("", { status: 404 }),
+		);
+		const working = fetchReturning(() => keysResponse([jwk(primary)]));
+
+		await expect(
+			cachedRealtimeKey(KEYS_URL, notFound),
+		).resolves.toBeUndefined();
+		expect((await keyFrom(working)).kid).toBe(primary.kid);
+		await expect(
+			cachedRealtimeKey(KEYS_URL, notFound),
+		).resolves.toBeUndefined();
+		expect(notFound).toHaveBeenCalledOnce();
+		expect(working).toHaveBeenCalledOnce();
+	});
+
 	it("keeps no entry for a failure or an answer it may not reuse", async () => {
 		const fetchImpl = fetchReturning(
 			() => new Response("", { status: 500 }),
@@ -225,11 +242,11 @@ describe("Realtime key cache", () => {
 		await expect(cachedRealtimeKey(KEYS_URL, fetchImpl)).rejects.toThrow(
 			"HTTP 500",
 		);
-		expect(realtimeKeyCacheSize()).toBe(0);
+		expect(realtimeKeyCacheSize(fetchImpl)).toBe(0);
 		await keyFrom(fetchImpl);
-		expect(realtimeKeyCacheSize()).toBe(0);
+		expect(realtimeKeyCacheSize(fetchImpl)).toBe(0);
 		await keyFrom(fetchImpl);
-		expect(realtimeKeyCacheSize()).toBe(1);
+		expect(realtimeKeyCacheSize(fetchImpl)).toBe(1);
 	});
 
 	it("drops expired key lists of branches it doesn't see again", async () => {
@@ -240,10 +257,10 @@ describe("Realtime key cache", () => {
 				fetchImpl,
 			);
 		await Promise.all([branch("a"), branch("b"), branch("c")]);
-		expect(realtimeKeyCacheSize()).toBe(3);
+		expect(realtimeKeyCacheSize(fetchImpl)).toBe(3);
 		vi.advanceTimersByTime(600_000);
 		await branch("d");
-		expect(realtimeKeyCacheSize()).toBe(1);
+		expect(realtimeKeyCacheSize(fetchImpl)).toBe(1);
 	});
 
 	it("keeps at most 1,000 key lists, forgetting the oldest", async () => {
@@ -254,7 +271,7 @@ describe("Realtime key cache", () => {
 				fetchImpl,
 			);
 		for (let index = 0; index <= 1_000; index += 1) await branch(index);
-		expect(realtimeKeyCacheSize()).toBe(1_000);
+		expect(realtimeKeyCacheSize(fetchImpl)).toBe(1_000);
 		expect(fetchImpl).toHaveBeenCalledTimes(1_001);
 		await branch(1);
 		expect(fetchImpl).toHaveBeenCalledTimes(1_001);

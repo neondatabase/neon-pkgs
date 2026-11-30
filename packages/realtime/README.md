@@ -129,6 +129,8 @@ apply to Realtime too. No Realtime secret is involved.
   a timeout or a `502`, `503` or `504` is retried once after a second.
   Concurrent seals share one request. Pass `fetch` to use your own, for
   example for a custom CA, or on a runtime that rejects `cache: "no-store"`.
+  The cache is kept per `fetch` function, so pass the same function to SDK
+  instances that should share it.
 - **Legacy secret.** Without `databaseUrl`, `createRealtime({ secret, db })`
   keeps sealing the previous token format with the shared Realtime secret, and
   makes no network request.
