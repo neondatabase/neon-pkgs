@@ -20,14 +20,16 @@ export function manageDirectSubscription<
 >(
 	subscription: Subscription,
 	query: SealedLiveQuery<Row>,
-	refreshQuery: () => Promise<SealedLiveQuery<Row>>,
+	/** `replacing` is true while the subscription waits for a replacement. */
+	refreshQuery: (replacing: boolean) => Promise<SealedLiveQuery<Row>>,
 	removed: () => void,
 ): ManagedDirectSubscription<Subscription> {
 	let stopped = false;
 	let detachStateListener: () => void = () => undefined;
 	const refresh = new QueryRefreshController({
 		query,
-		refreshQuery,
+		refreshQuery: () =>
+			refreshQuery(subscription.getState().status === "stale"),
 		renewSubscription: (query) => subscription.renew(query),
 		onRefreshExhausted: () => undefined,
 		subscription,

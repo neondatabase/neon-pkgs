@@ -103,7 +103,9 @@ apply to Realtime too. No Realtime secret is involved.
   runtime token: the request's `x-vercel-oidc-token` header, then
   `VERCEL_OIDC_TOKEN`. Pass `oidcToken` to supply tokens yourself. An empty
   password never means "send no credential". The SDK reuses a token until 60
-  seconds before its `exp`, so Realtime's login cache keeps working.
+  seconds before its `exp`, so Realtime's login cache keeps working. It keeps
+  tokens apart per branch, and a direct subscription that needs a replacement
+  envelope, for example after a rejection, gets a new token.
 
   ```ts
   const realtime = createRealtime({
