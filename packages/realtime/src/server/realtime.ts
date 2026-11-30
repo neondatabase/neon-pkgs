@@ -19,6 +19,7 @@ import {
 	createCapabilityIssuer,
 	createEnvelopeIssuer,
 	createLoginSource,
+	type IssueOptions,
 	noRealtimeKeyError,
 	type OidcTokenSource,
 	parseDatabaseUrl,
@@ -298,8 +299,15 @@ export function createRealtime<Query = RawSqlQuery<unknown>>(
 	};
 	const sealPrepared = async <Row>(
 		prepared: PreparedQuery,
+		issueOptions?: IssueOptions,
 	): Promise<SealedLiveQuery<Row>> =>
-		Object.freeze(await issueCapability(prepared.query, prepared.source));
+		Object.freeze(
+			await issueCapability(
+				prepared.query,
+				prepared.source,
+				issueOptions,
+			),
+		);
 	const seal = async <ConcreteQuery extends SealableQuery<Query>>(
 		input: SealInput<ConcreteQuery>,
 	): Promise<SealedLiveQuery<QueryRow<ConcreteQuery>>> =>
@@ -326,8 +334,15 @@ export function createRealtime<Query = RawSqlQuery<unknown>>(
 		const prepared = prepare(query);
 		const sealedQuery =
 			await sealPrepared<QueryRow<ConcreteQuery>>(prepared);
-		return directClient.subscribe(sealedQuery, subscriptionOptions, () =>
-			sealPrepared<QueryRow<ConcreteQuery>>(prepared),
+		// A subscription waiting for a replacement may have had its envelope
+		// rejected, so its replacement doesn't reuse the OIDC token.
+		return directClient.subscribe(
+			sealedQuery,
+			subscriptionOptions,
+			(replacing) =>
+				sealPrepared<QueryRow<ConcreteQuery>>(prepared, {
+					freshLogin: replacing,
+				}),
 		);
 	};
 
@@ -389,9 +404,9 @@ function createIssuer<Query>(
 		errorDetails,
 	});
 	const fetchImpl = options.fetch;
-	return async (query, querySource = "custom") => {
+	return async (query, querySource = "custom", issueOptions) => {
 		const key = await cachedRealtimeKey(keysUrl, fetchImpl);
-		if (key) return sealEnvelope(query, querySource, key);
+		if (key) return sealEnvelope(query, querySource, key, issueOptions);
 		if (legacy) return legacy(query, querySource);
 		throw noRealtimeKeyError(keysUrl);
 	};

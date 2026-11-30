@@ -11,6 +11,12 @@ const TOKEN_REFRESH_MARGIN_SECONDS = 60;
 /** Returns the OIDC token sent when the database URL has no password. */
 export type OidcTokenSource = () => string | Promise<string>;
 
+/**
+ * Supplies the login sealed into each envelope. `fresh` skips a reused OIDC
+ * token, for when the last envelope may have been rejected.
+ */
+export type LoginSource = (fresh?: boolean) => Promise<EnvelopeLogin>;
+
 export interface DatabaseUrlParts {
 	readonly user: string;
 	/** Empty when the URL has no password: the credential is an OIDC token. */
@@ -112,7 +118,7 @@ export function createLoginSource(
 	oidcToken: OidcTokenSource | undefined,
 	destination: string,
 	clock: () => number = Date.now,
-): () => Promise<EnvelopeLogin> {
+): LoginSource {
 	validateLoginUser(parts.user);
 	if (oidcToken !== undefined && typeof oidcToken !== "function") {
 		throw new Error("Realtime oidcToken must be a function");
@@ -139,23 +145,25 @@ export function createLoginSource(
 		`${destination}\0${parts.user}`,
 		clock,
 	);
-	return async () => ({ user: parts.user, credential: await tokens() });
+	return async (fresh) => ({
+		user: parts.user,
+		credential: await tokens(fresh),
+	});
 }
 
 // Bounds the destinations one source keeps tokens for. Forgetting one only
 // costs it a new token.
 const MAX_SHARED_DESTINATIONS = 1_000;
-const reusers = new WeakMap<
-	OidcTokenSource,
-	Map<string, () => Promise<string>>
->();
+type TokenReuse = (fresh?: boolean) => Promise<string>;
+
+const reusers = new WeakMap<OidcTokenSource, Map<string, TokenReuse>>();
 
 /** Share one cache per token source and destination, across SDK instances. */
 function reusableTokens(
 	source: OidcTokenSource,
 	destination: string,
 	clock: () => number,
-): () => Promise<string> {
+): TokenReuse {
 	let byDestination = reusers.get(source);
 	if (!byDestination) {
 		byDestination = new Map();
@@ -173,11 +181,16 @@ function reusableTokens(
 	return reuse;
 }
 
-/** @internal Exported for tests. */
+/**
+ * Reuse a token until 60 s before its `exp`. `fresh` drops the kept token
+ * first, though a request already in flight is still shared.
+ *
+ * @internal Exported for tests.
+ */
 export function createTokenReuse(
 	source: OidcTokenSource,
 	clock: () => number = Date.now,
-): () => Promise<string> {
+): TokenReuse {
 	let cached:
 		| { readonly token: string; readonly refreshAt: number }
 		| undefined;
@@ -203,7 +216,8 @@ export function createTokenReuse(
 		cached = clock() < refreshAt ? { token, refreshAt } : undefined;
 		return token;
 	};
-	return () => {
+	return (fresh = false) => {
+		if (fresh) cached = undefined;
 		if (cached && clock() < cached.refreshAt)
 			return Promise.resolve(cached.token);
 		if (pending) return pending;

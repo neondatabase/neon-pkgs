@@ -48,7 +48,8 @@ export class DirectLiveQueryClient {
 			| MaterializedLiveQueryOptions<Row>
 			| RawLiveQueryOptions
 			| undefined,
-		refreshQuery: () => Promise<SealedLiveQuery<Row>>,
+		/** `replacing` is true while the subscription waits for a replacement. */
+		refreshQuery: (replacing: boolean) => Promise<SealedLiveQuery<Row>>,
 	): Promise<
 		MaterializedLiveQuerySubscription<Row> | RawLiveQuerySubscription<Row>
 	> {

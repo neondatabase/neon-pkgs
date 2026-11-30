@@ -1,14 +1,32 @@
+import { readFileSync } from "node:fs";
+
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import type {
 	MaterializedLiveQuerySubscription,
 	RawLiveQuerySubscription,
 } from "../client/types.js";
 import { defined } from "../defined.test-helpers.js";
+import {
+	type FixtureKey,
+	openEnvelope,
+} from "./capability/envelope.test-helpers.js";
+import { clearRealtimeKeyCache } from "./capability/keys.js";
 import { createRealtime, type RawSqlQuery, rawSql } from "./realtime.js";
 
 const KEY = Uint8Array.from({ length: 32 }, (_, index) => index);
 const SECRET = encodeSecret(KEY);
 const ROW_KEY = "a".repeat(64);
+const [primary] = (
+	JSON.parse(
+		readFileSync(
+			new URL(
+				"../../schema/realtime-envelope-v3.fixtures.json",
+				import.meta.url,
+			),
+			"utf8",
+		),
+	) as { readonly keys: readonly FixtureKey[] }
+).keys as [FixtureKey];
 
 interface MessageRow {
 	readonly id: number;
@@ -286,6 +304,63 @@ describe("trusted direct subscriptions", () => {
 		realtime.close();
 	});
 
+	it("seals a rejected envelope's replacement with a new OIDC token", async () => {
+		vi.useFakeTimers();
+		useFakeWebSocket();
+		clearRealtimeKeyCache();
+		const exp = Math.floor(Date.now() / 1_000) + 3_600;
+		const rejectedToken = jwt(exp);
+		const newToken = jwt(exp + 1);
+		const oidcToken = vi
+			.fn<() => string>()
+			.mockReturnValueOnce(rejectedToken)
+			.mockReturnValue(newToken);
+		const realtime = createRealtime({
+			databaseUrl:
+				"postgresql://neondb_owner@ep-test.example.test/neondb",
+			oidcToken,
+			url: "ws://live.test/v1",
+			fetch: async () =>
+				new Response(JSON.stringify({ keys: [publicJwk(primary)] }), {
+					headers: { "cache-control": "public, max-age=600" },
+				}),
+		});
+		const subscription = await realtime.subscribe(messagesByOwner("alice"));
+		const socket = connectAndAdmit();
+		baselineSync(socket, "before");
+
+		// The session ends, and the held envelope's token is now rejected.
+		socket.receive({
+			type: "connection_error",
+			code: "backend_session_lost",
+			message: "backend session ended",
+		});
+		await vi.advanceTimersByTimeAsync(1_000);
+		const reconnected = defined(FakeWebSocket.instances.at(-1));
+		reconnected.open();
+		reconnected.receive({ type: "ready" });
+		const subscribes = () =>
+			reconnected.sent.filter((message) => message.type === "subscribe");
+		reconnected.receive({
+			type: "subscribe_rejected",
+			request_id: defined(subscribes()[0]).request_id,
+			code: "authorization_failed",
+			message: "token rejected",
+		});
+		expect(subscription.getState().status).toBe("stale");
+
+		await vi.advanceTimersByTimeAsync(0);
+		await flushWebCrypto(() => subscribes().length === 2);
+		const retry = defined(subscribes()[1]);
+		const { plaintext } = await openEnvelope(
+			retry.authorization as string,
+			primary,
+		);
+		expect(JSON.parse(plaintext).auth.credential).toBe(newToken);
+		expect(oidcToken).toHaveBeenCalledTimes(2);
+		realtime.close();
+	});
+
 	it("keeps sealing-only instances free of direct client methods", () => {
 		const realtime = createRealtime({ secret: SECRET, db: "app" });
 
@@ -365,6 +440,24 @@ function baselineSync(
 		baseline_sync_attempt: "1",
 		batch_count: 1,
 	});
+}
+
+function publicJwk(key: FixtureKey) {
+	return {
+		kid: key.kid,
+		kty: "EC",
+		crv: "P-256",
+		x: key.x,
+		y: key.y,
+		alg: "HPKE-P256-SHA256-A256GCM",
+		use: "enc",
+	};
+}
+
+function jwt(exp: number): string {
+	const encode = (value: unknown) =>
+		Buffer.from(JSON.stringify(value)).toString("base64url");
+	return `${encode({ alg: "RS256" })}.${encode({ exp })}.c2ln`;
 }
 
 function messagesByOwner(owner: string): RawSqlQuery<MessageRow> {

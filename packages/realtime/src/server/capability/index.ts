@@ -14,6 +14,7 @@ export {
 	createEnvelopeIssuer,
 	type EnvelopeIssuer,
 	type IssuedSealedLiveQuery,
+	type IssueOptions,
 } from "./issuer.js";
 export {
 	cachedRealtimeKey,
