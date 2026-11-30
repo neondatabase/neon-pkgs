@@ -305,6 +305,11 @@ export class ConnectionCoordinator {
 		};
 		subscription.queuedRenewals.push(pending);
 		if (subscription.state === "awaiting_query") {
+			if (refusesInRecovery(subscription)) {
+				// Fail now, rather than open a socket only to refuse it there.
+				this.failSubscription(subscription, legacyRecoveryRefused());
+				return renewal.promise;
+			}
 			subscription.state = "active";
 			this.activeSubscriptions.add(subscription);
 			subscription.callbacks.connecting();
@@ -797,18 +802,8 @@ export class ConnectionCoordinator {
 			subscription.liveId
 		)
 			return;
-		if (
-			subscription.sessionRecovery?.requireEnvelope &&
-			!isEnvelopeCapability(subscription.query.capability)
-		) {
-			this.failSubscription(
-				subscription,
-				new ConnectionCoordinatorError(
-					"authorization_failed",
-					false,
-					"Realtime does not recover a subscription on an envelope with the legacy secret",
-				),
-			);
+		if (refusesInRecovery(subscription)) {
+			this.failSubscription(subscription, legacyRecoveryRefused());
 			return;
 		}
 		this.requestId += 1n;
@@ -1233,6 +1228,22 @@ function validateSealedQuery(query: ConnectionSealedQuery): void {
 	if (!query || typeof query.capability !== "string" || !query.capability) {
 		throw new Error("Invalid sealed live query");
 	}
+}
+
+/** Whether recovery requires an envelope and the capability held is legacy. */
+function refusesInRecovery(subscription: ManagedSubscription): boolean {
+	return (
+		subscription.sessionRecovery?.requireEnvelope === true &&
+		!isEnvelopeCapability(subscription.query.capability)
+	);
+}
+
+function legacyRecoveryRefused(): ConnectionCoordinatorError {
+	return new ConnectionCoordinatorError(
+		"authorization_failed",
+		false,
+		"Realtime does not recover a subscription on an envelope with the legacy secret",
+	);
 }
 
 function requiresReplacementQuery(code: string): boolean {

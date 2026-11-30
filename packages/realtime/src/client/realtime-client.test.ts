@@ -2280,11 +2280,9 @@ describe("RealtimeClient credential recovery", () => {
 		});
 		release(legacyV2Query("secret"));
 		await vi.advanceTimersByTimeAsync(1_000);
-		const next = defined(FakeWebSocket.instances.at(-1));
-		next.open();
-		next.receive({ type: "ready" });
 
-		expect(subscribes(next)).toHaveLength(0);
+		// It fails at once, without opening a socket to refuse it on.
+		expect(FakeWebSocket.instances.at(-1)).toBe(reconnected);
 		expect(subscription.getState()).toMatchObject({
 			status: "error",
 			error: { code: "authorization_failed", retryable: false },
@@ -2314,11 +2312,9 @@ describe("RealtimeClient credential recovery", () => {
 		});
 		await vi.advanceTimersByTimeAsync(0);
 		expect(refreshQuery).toHaveBeenCalledTimes(1);
-		const reconnected = defined(FakeWebSocket.instances.at(-1));
-		reconnected.open();
-		reconnected.receive({ type: "ready" });
 
-		expect(subscribes(reconnected)).toHaveLength(0);
+		// It fails at once, without opening a socket to refuse it on.
+		expect(FakeWebSocket.instances.at(-1)).toBe(socket);
 		expect(subscription.getState()).toMatchObject({
 			status: "error",
 			error: { code: "authorization_failed", retryable: false },
