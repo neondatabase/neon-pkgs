@@ -29,7 +29,7 @@ export const describeBranchInputSchema = z.strictObject({
 // current database's schemas and objects as an indented tree. It creates
 // nothing, so it needs no CREATE privilege and runs in a READ ONLY transaction.
 // The Neon API hides postgres, and the other tools resolve database_name
-// through it, so they would 404 on that name.
+// through it, so without role_name they reject that name.
 const DESCRIBE_DATABASE_QUERY = `
 WITH RECURSIVE
     schemas AS (

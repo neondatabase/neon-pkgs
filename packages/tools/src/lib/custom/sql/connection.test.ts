@@ -1,9 +1,15 @@
+import { NeonClientError } from "@neon/sdk";
 import { types } from "@neondatabase/serverless";
 import { describe, expect, test } from "vitest";
 import { createNeonTools } from "../../../index.js";
 import { sqlTypes } from "./connection.js";
 
-const connectionStringTool = () => {
+const DATABASES = [
+	{ name: "neondb", owner_name: "neondb_owner" },
+	{ name: "analytics", owner_name: "analyst" },
+];
+
+const connectionStringTool = (databases = DATABASES) => {
 	const requests: URL[] = [];
 	const tools = createNeonTools({
 		apiKey: "test-key",
@@ -16,10 +22,8 @@ const connectionStringTool = () => {
 					branches: [{ id: "br-default", default: true }],
 				});
 			}
-			if (url.pathname.endsWith("/databases/neondb")) {
-				return Response.json({
-					database: { name: "neondb", owner_name: "neondb_owner" },
-				});
+			if (url.pathname.endsWith("/databases")) {
+				return Response.json({ databases });
 			}
 			return Response.json({ uri: "postgresql://example" });
 		},
@@ -67,11 +71,70 @@ describe("resolveConnection without a branch_id", () => {
 
 		expect(requests.map((url) => url.pathname)).toEqual([
 			"/api/v2/projects/project-id/branches",
-			"/api/v2/projects/project-id/branches/br-default/databases/neondb",
+			"/api/v2/projects/project-id/branches/br-default/databases",
 			"/api/v2/projects/project-id/connection_uri",
 		]);
 		expect(requests[2].searchParams.get("branch_id")).toBe("br-default");
 		expect(requests[2].searchParams.get("role_name")).toBe("neondb_owner");
+	});
+
+	test("logs in as the owner of the database it names", async () => {
+		const { requests, tool } = connectionStringTool();
+
+		await tool.execute({
+			project_id: "project-id",
+			database_name: "analytics",
+		});
+
+		expect(requests.at(-1)?.searchParams.get("role_name")).toBe("analyst");
+	});
+});
+
+describe("resolveConnection with a database the branch does not list", () => {
+	test.each([
+		[
+			"postgres",
+			'Neon reserves the "postgres" database and does not list it on this branch. Pass one of the branch\'s databases as database_name: "neondb", "analytics".',
+		],
+		[
+			"nedb",
+			'The Neon API does not list database "nedb" on this branch. Pass one of the branch\'s databases as database_name: "neondb", "analytics".',
+		],
+	])("names the branch's databases for %s", async (databaseName, message) => {
+		const { requests, tool } = connectionStringTool();
+
+		const call = tool.execute({
+			project_id: "project-id",
+			branch_id: "br-default",
+			database_name: databaseName,
+		});
+
+		await expect(call).rejects.toBeInstanceOf(NeonClientError);
+		await expect(call).rejects.toThrow(message);
+		expect(
+			requests.some((url) => url.pathname.endsWith("/connection_uri")),
+		).toBe(false);
+	});
+
+	test("names the first 20 databases and counts the rest", async () => {
+		const databases = Array.from({ length: 25 }, (_, i) => ({
+			name: `db${i + 1}`,
+			owner_name: "owner",
+		}));
+		const { tool } = connectionStringTool(databases);
+
+		await expect(
+			tool.execute({
+				project_id: "project-id",
+				branch_id: "br-default",
+				database_name: "nedb",
+			}),
+		).rejects.toThrow(
+			`as database_name: ${databases
+				.slice(0, 20)
+				.map(({ name }) => `"${name}"`)
+				.join(", ")}, and 5 more.`,
+		);
 	});
 });
 
