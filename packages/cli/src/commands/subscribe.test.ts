@@ -286,20 +286,14 @@ describe("subscribe command", () => {
 		const subscription = new FakeSubscription();
 		const setupResult = setup(subscription);
 		const { vars } = realtimeEnv;
-		setupResult.resolveEnv
-			.mockRejectedValueOnce(
-				new PlatformError(
-					ErrorCode.NotFound,
-					"getProjectBranchRealtimeSecret failed: resource not found on Neon.",
-				),
-			)
-			.mockResolvedValueOnce({
-				...realtimeEnv,
-				vars: {
-					DATABASE_URL: vars.DATABASE_URL,
-					NEON_REALTIME_URL: vars.NEON_REALTIME_URL,
-				},
-			} as unknown as typeof realtimeEnv);
+		// The env resolution leaves out a secret the branch has turned off.
+		setupResult.resolveEnv.mockResolvedValueOnce({
+			...realtimeEnv,
+			vars: {
+				DATABASE_URL: vars.DATABASE_URL,
+				NEON_REALTIME_URL: vars.NEON_REALTIME_URL,
+			},
+		} as unknown as typeof realtimeEnv);
 		const controller = new AbortController();
 		const run = subscribe(
 			props(false, controller.signal, capture().out),
@@ -309,12 +303,7 @@ describe("subscribe command", () => {
 		controller.abort();
 		await run;
 
-		expect(setupResult.resolveEnv).toHaveBeenCalledTimes(2);
-		expect(setupResult.resolveEnv).toHaveBeenLastCalledWith(
-			expect.objectContaining({
-				envKeys: ["DATABASE_URL", "NEON_REALTIME_URL"],
-			}),
-		);
+		expect(setupResult.resolveEnv).toHaveBeenCalledOnce();
 		expect(setupResult.connectionOptions()).toEqual({
 			url: "wss://realtime.example/v1",
 			databaseUrl: vars.DATABASE_URL,
@@ -323,10 +312,10 @@ describe("subscribe command", () => {
 		});
 	});
 
-	it("does not hide other errors while resolving the secret", async () => {
+	it("passes an error resolving the env through, without retrying", async () => {
 		const setupResult = setup(new FakeSubscription());
 		setupResult.resolveEnv.mockRejectedValueOnce(
-			new PlatformError(ErrorCode.Unauthorized, "API key rejected"),
+			new PlatformError(ErrorCode.NotFound, "Realtime is disabled"),
 		);
 		const controller = new AbortController();
 
@@ -335,7 +324,7 @@ describe("subscribe command", () => {
 				props(false, controller.signal, capture().out),
 				setupResult.dependencies,
 			),
-		).rejects.toThrow("API key rejected");
+		).rejects.toThrow("Realtime is disabled");
 		expect(setupResult.resolveEnv).toHaveBeenCalledOnce();
 		expect(setupResult.connectionOptions()).toBeUndefined();
 	});

@@ -1,4 +1,4 @@
-import { ErrorCode, isPlatformError, type NeonApi } from "@neon/config";
+import type { NeonApi } from "@neon/config";
 import type {
 	LiveQueryChange,
 	LiveQueryState,
@@ -138,7 +138,10 @@ export const subscribe = async (
 	const connect = dependencies.connect ?? connectRealtime;
 	const now = dependencies.now ?? (() => new Date());
 	const branchId = await resolveBranchId(props);
-	const vars = await resolveRealtimeVars(resolveEnv, {
+	// The SDK seals envelopes with DATABASE_URL's login when the branch
+	// publishes a key, and needs the legacy secret only for a server that
+	// predates them. The secret is left out when the branch has turned it off.
+	const { vars } = await resolveEnv({
 		cwd: props.cwd ?? process.cwd(),
 		contextFile: props.contextFile,
 		projectId: props.projectId,
@@ -146,6 +149,7 @@ export const subscribe = async (
 		apiKey: props.apiKey,
 		apiHost: props.apiHost,
 		...(props.runtimeApi ? { api: props.runtimeApi } : {}),
+		envKeys: ["DATABASE_URL", "NEON_REALTIME_URL", "NEON_REALTIME_SECRET"],
 	});
 
 	const url = requiredEnv(vars, "NEON_REALTIME_URL");
@@ -189,43 +193,6 @@ export const subscribe = async (
 		subscription?.unsubscribe();
 		realtime.close();
 	}
-};
-
-type ResolveEnvContext = Omit<
-	Parameters<typeof resolveNeonEnvVars>[0],
-	"services" | "envKeys"
->;
-
-/**
- * DATABASE_URL and the Realtime URL, plus the legacy secret when the branch
- * still has one. The SDK seals envelopes when the branch publishes a key, and
- * needs the secret only for a server that predates them. A branch whose
- * secret is off answers 404 for it, so retry without the secret then.
- */
-const resolveRealtimeVars = async (
-	resolveEnv: typeof resolveNeonEnvVars,
-	context: ResolveEnvContext,
-): Promise<Record<string, string>> => {
-	try {
-		const { vars } = await resolveEnv({
-			...context,
-			envKeys: [
-				"DATABASE_URL",
-				"NEON_REALTIME_URL",
-				"NEON_REALTIME_SECRET",
-			],
-		});
-		return vars;
-	} catch (error) {
-		if (!isPlatformError(error) || error.code !== ErrorCode.NotFound) {
-			throw error;
-		}
-	}
-	const { vars } = await resolveEnv({
-		...context,
-		envKeys: ["DATABASE_URL", "NEON_REALTIME_URL"],
-	});
-	return vars;
 };
 
 /**
