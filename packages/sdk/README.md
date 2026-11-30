@@ -175,6 +175,9 @@ if (error instanceof NeonNetworkError) {
 }
 ```
 
+`describeTransportFailure(error)` reads the same reason from any other `fetch` failure, such as
+the `TypeError: fetch failed` a SQL driver reports.
+
 A project-scoped API key reaches one project. `GET /auth` reports it as `api_key_org`, the same
 as an organization key, and the API refuses it everything outside that project, listing projects
 included, with a `NeonNotFoundError` that names the project only in its message.
