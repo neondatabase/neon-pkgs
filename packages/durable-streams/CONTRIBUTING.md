@@ -24,7 +24,7 @@ Automatic unit, distribution, and actual-Neon test selection requires changes un
 
 The pinned upstream `@durable-streams/server-conformance-tests@0.3.7` imports Vitest 4 at runtime. This package, its coverage provider, and Vite 8 use the named `durable-streams` catalog so that the upstream cases share one runner. Vite 8 uses the WASI compiler in Functions, where spawning a bundled esbuild executable is rejected. Other workspace packages keep the default catalog. Biome's scoped non-null-assertion exception preserves checked SQL/codec array boundaries; other workspace lint rules apply.
 
-Root pnpm overrides constrain the S3 SDK's AWS/Smithy dependencies to a compatible release set: the CI mirror rejected newer transitive releases with HTTP 403. Independent packed consumers inherit these overrides. Update them together with the lockfile and verify both mirror installation and actual-Neon qualification; do not switch registries to bypass a rejection.
+Root pnpm overrides constrain the S3 SDK and selected test-tool dependencies to compatible release sets: the CI mirror rejected newer transitive releases with HTTP 403. Independent packed consumers inherit these overrides. Update them together with the lockfile and verify both mirror installation and actual-Neon qualification; do not switch registries to bypass a rejection.
 
 ## Full actual-Neon qualification
 
