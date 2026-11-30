@@ -189,7 +189,7 @@ const withTransportReason = (error: unknown, signal?: AbortSignal) => {
 	}
 	const reason = describeTransportFailure(error.sourceError);
 	const described = new NeonDbError(
-		`Network error: no response received from the database's SQL endpoint (${reason}). A statement that changes data may have run anyway, so check before you retry it.`,
+		`Network error: no response received from the database's SQL endpoint (${reason}). Retrying a read is safe; a statement that changes data may or may not have run, so check its effect with a read query before you retry it.`,
 	);
 	described.sourceError = error.sourceError;
 	described.cause = error.sourceError;

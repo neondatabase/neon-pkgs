@@ -106,7 +106,7 @@ const rejection = async (pending: Promise<unknown>) => {
 };
 
 const TRANSPORT_MESSAGE =
-	/^Network error: no response received from the database's SQL endpoint \((ECONNRESET|EPIPE|UND_ERR_SOCKET)\)\. A statement that changes data may have run anyway, so check before you retry it\.$/;
+	/^Network error: no response received from the database's SQL endpoint \((ECONNRESET|EPIPE|UND_ERR_SOCKET)\)\. Retrying a read is safe; a statement that changes data may or may not have run, so check its effect with a read query before you retry it\.$/;
 
 const expectTransportFailure = (error: unknown) => {
 	expect(error).toBeInstanceOf(NeonDbError);
