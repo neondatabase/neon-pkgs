@@ -62,10 +62,18 @@ interface CacheEntry {
 // Shared per keys URL, so apps that create the SDK per request still fetch the
 // key at most once per cache period.
 const cache = new Map<string, CacheEntry>();
+// Bounds the branches one process keeps key lists for. Forgetting one only
+// costs it a fetch.
+const MAX_CACHED_KEY_LISTS = 1_000;
 
 /** @internal Tests only. */
 export function clearRealtimeKeyCache(): void {
 	cache.clear();
+}
+
+/** @internal Tests only. */
+export function realtimeKeyCacheSize(): number {
+	return cache.size;
 }
 
 /**
@@ -111,34 +119,47 @@ async function cachedRealtimeKeys(
 	fetchImpl: RealtimeFetch | undefined,
 	clock: () => number,
 ): Promise<RealtimeKeySet> {
-	let entry = cache.get(keysUrl);
-	if (entry && entry.expiresAt > 0 && clock() < entry.expiresAt) {
-		return entry.value;
-	}
+	const entry = cache.get(keysUrl);
 	if (entry?.pending) return entry.pending;
-	entry ??= { expiresAt: 0 };
-	cache.set(keysUrl, entry);
-	const current = entry;
+	if (entry && clock() < entry.expiresAt) return entry.value;
 	// The answer may be older than the request, never newer, so its cache
 	// period counts from when the request started.
 	const startedAt = clock();
+	const current: CacheEntry = { expiresAt: 0 };
+	// Keep only an answer that can be reused.
+	const forget = () => {
+		if (cache.get(keysUrl) === current) cache.delete(keysUrl);
+	};
 	const pending = loadRealtimeKeys(keysUrl, fetchImpl).then(
 		({ keys, cacheSeconds }) => {
 			current.pending = undefined;
 			current.value = keys;
-			current.expiresAt =
-				cacheSeconds > 0 ? startedAt + cacheSeconds * 1_000 : 0;
+			current.expiresAt = startedAt + cacheSeconds * 1_000;
+			if (cacheSeconds === 0) forget();
 			return keys;
 		},
 		(error: unknown) => {
 			current.pending = undefined;
-			current.value = undefined;
-			current.expiresAt = 0;
+			forget();
 			throw error;
 		},
 	);
 	current.pending = pending;
+	remember(keysUrl, current, startedAt);
 	return pending;
+}
+
+/** Add an entry, first dropping expired ones and then the oldest. */
+function remember(keysUrl: string, entry: CacheEntry, now: number): void {
+	cache.delete(keysUrl);
+	for (const [url, cached] of cache) {
+		if (!cached.pending && cached.expiresAt <= now) cache.delete(url);
+	}
+	if (cache.size >= MAX_CACHED_KEY_LISTS) {
+		const oldest = cache.keys().next();
+		if (!oldest.done) cache.delete(oldest.value);
+	}
+	cache.set(keysUrl, entry);
 }
 
 /** The error when a branch publishes no key and no secret is configured. */
