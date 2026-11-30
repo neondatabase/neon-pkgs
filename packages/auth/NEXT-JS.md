@@ -42,7 +42,9 @@ NEON_AUTH_BASE_URL=https://your-neon-auth-url.neon.tech
 NEON_AUTH_COOKIE_SECRET=your-secret-at-least-32-characters-long
 ```
 
-**Important**: The `NEON_AUTH_COOKIE_SECRET` must be at least 32 characters long. Generate a secure random string for production:
+**Important**: `NEON_AUTH_COOKIE_SECRET` must also be set when you run `next build`, not only at runtime. `createNeonAuth()` validates the cookie config as soon as the server module is evaluated, which happens while Next.js collects page data, so a missing secret fails the build with `Missing required config: cookies.secret. You must provide the cookie secret in the config object.` A secret shorter than 32 characters fails the same way. `NEON_AUTH_BASE_URL` is not checked at that point; it is read when a request is made.
+
+The `NEON_AUTH_COOKIE_SECRET` must be at least 32 characters long. Generate a secure random string for production:
 
 ```bash
 # Generate a secure secret
@@ -107,6 +109,37 @@ The middleware lets signed-out users reach the auth API (`/api/auth`) and every 
 
 `publicRoutes` adds your own public pages to those defaults. Each entry matches the exact path and its slash-delimited subpaths (`/pricing` matches `/pricing` and `/pricing/team`, but not `/pricing-internal`). `'/'` matches only the home page, not the whole site. Trailing slashes are trimmed (`/pricing/` is the same as `/pricing`). Entries must start with `/`; invalid entries (`''`, `'//'`, or no leading `/`) throw when the middleware is created.
 
+If you mount the auth route handler somewhere other than `app/api/auth/[...path]`, set `basePath` to that path. The middleware then skips authentication under that path instead of `/api/auth`, and it leaves session verifiers on requests under it to the route handler, so the client receives the server's response. `basePath` must start with `/`, name a route other than `/`, contain no `?` or `#`, and have no trailing slash.
+
+Keep three things on the same prefix: the route handler directory, the middleware `basePath`, and the browser client's base URL. Use a dedicated API prefix such as `/api/identity`, not `/auth`, which the Better Auth UI views use. For example, with the handler at `app/api/identity/[...path]/route.ts`:
+
+```typescript
+// proxy.ts
+import { auth } from '@/lib/auth/server';
+
+export default auth.middleware({
+  loginUrl: '/auth/sign-in',
+  basePath: '/api/identity',
+});
+```
+
+`createAuthClient()` from `@neon/auth/next` takes no URL, so in the browser it calls `/api/auth` on the current origin. With `basePath` set, `/api/auth` is no longer skipped, so a signed-out `get-session` there is redirected to `/auth/sign-in`. Point the client at the custom prefix with `createAuthClient` from `@neon/auth` and the React adapter instead, passing the full URL including the path:
+
+```typescript
+// lib/auth/client.ts
+"use client"
+
+import { createAuthClient } from "@neon/auth"
+import { BetterAuthReactAdapter } from "@neon/auth/react/adapters"
+
+// NEXT_PUBLIC_AUTH_URL=https://app.example.com/api/identity
+export const authClient = createAuthClient(process.env.NEXT_PUBLIC_AUTH_URL!, {
+  adapter: BetterAuthReactAdapter(),
+})
+```
+
+**Upgrading a custom mount:** if you already mount the handler outside `/api/auth` and list it in `publicRoutes` (for example `publicRoutes: ['/identity']` with the handler at `/identity`), add `basePath: '/identity'`. `publicRoutes` only skips authentication. Without `basePath`, the middleware treats a `get-session` that carries a spent session verifier and a challenge cookie as a page navigation: it redirects, and the client gets a 200 with no session instead of the 400 `VERIFICATION_NOT_FOUND`.
+
 **Server Components:**
 ```typescript
 // app/dashboard/page.tsx
@@ -116,9 +149,9 @@ import { auth } from '@/lib/auth/server';
 export const dynamic = 'force-dynamic'
 
 export default async function Page() {
-  const { data: session } = await auth.getSession();
-  if (!session?.user) return <div>Not logged in</div>;
-  return <div>Hello {session.user.name}</div>;
+  const { data } = await auth.getSession();
+  if (!data?.user) return <div>Not logged in</div>;
+  return <div>Hello {data.user.name}</div>;
 }
 ```
 
@@ -318,17 +351,18 @@ export function Header() {
 
 ### React Server Components
 
-Use the `auth.getSession()` function to access session and user data in React Server Components:
+Use the `auth.getSession()` function to access session and user data in React Server Components. It resolves to `{ data, error }`; `data` holds the `session` and its `user`:
 
 ```typescript
 // app/components/session-card.tsx
 import { auth } from "@/lib/auth/server"
 
 export async function SessionCard() {
-  const { session, user } = await auth.getSession()
-  const isLoggedIn = !!session && !!user
+  const { data } = await auth.getSession()
+  const session = data?.session
+  const user = data?.user
 
-  if (!isLoggedIn) {
+  if (!session || !user) {
     return <div>Not logged in</div>
   }
 
@@ -451,8 +485,8 @@ export default function LoginPage() {
 
     (async () => {
       try {
-        const { data: session } = await authClient.getSession();
-        if (!session || mustSignInAgain) return setChecking(false);
+        const { data } = await authClient.getSession();
+        if (!data || mustSignInAgain) return setChecking(false);
         if (!isOAuthVisit) return router.replace('/');
         // Keeps the loading state: the SDK navigates to the consent page or back to the client.
         await authClient.oauth2.continue({ selected: true });
