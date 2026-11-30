@@ -1,5 +1,14 @@
 # neon
 
+## 9.10.2
+
+### Patch Changes
+
+- 8c094a6: `neon config plan` and `neon deploy` list the env keys each function deploy sets and unsets under its `function <slug>` line, so a declared variable that `neon.ts` read as unset is visible before it is removed. `pushConfig` reports the same key names as `envSet` and `envUnset` in the `details` of each `function:<slug>` change.
+- f6e7260: `neon skills status` now says which GitHub host it could not read when a request times out or the connection fails, instead of printing a bare abort message or "Could not reach the Neon API".
+- Updated dependencies [8c094a6]
+  - @neon/config-runtime@1.14.0
+
 ## 9.10.1
 
 ### Patch Changes
