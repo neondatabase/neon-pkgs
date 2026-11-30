@@ -2290,6 +2290,42 @@ describe("RealtimeClient credential recovery", () => {
 		client.close();
 	});
 
+	it("fails at once on an expired v3 envelope when the legacy token queued behind it can't recover", async () => {
+		vi.useFakeTimers();
+		useFakeWebSocket();
+		const { client, subscription, states } = refreshedSubscription(
+			envelopeQuery("held"),
+			() => new Promise(() => undefined),
+		);
+		const socket = connectAndAdmit();
+		baselineSync(socket, "before");
+
+		// The app hands over a legacy token while the resubscribe is in flight,
+		// and the proxy then finds the envelope expired.
+		const reconnected = await loseSession(socket);
+		const renewal = subscription
+			.renew(legacyV2Query("secret"))
+			.catch((error: unknown) => error);
+		states.length = 0;
+		reconnected.receive({
+			type: "subscribe_rejected",
+			request_id: lastSubscribe(reconnected).request_id,
+			code: "authorization_expired",
+			message: "envelope expired",
+		});
+
+		expect(states).toEqual(["stale", "error"]);
+		expect(subscribes(reconnected)).toHaveLength(1);
+		expect(subscription.getState()).toMatchObject({
+			status: "error",
+			error: { code: "authorization_failed", retryable: false },
+		});
+		await expect(renewal).resolves.toMatchObject({
+			code: "authorization_failed",
+		});
+		client.close();
+	});
+
 	it("never replaces a v3 envelope with 30 s or less left by a legacy token after a session loss", async () => {
 		vi.useFakeTimers();
 		useFakeWebSocket();

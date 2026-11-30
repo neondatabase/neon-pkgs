@@ -1039,6 +1039,11 @@ export class ConnectionCoordinator {
 			rejectedCapability !== undefined &&
 			subscription.query.capability !== rejectedCapability
 		) {
+			if (refusesInRecovery(subscription)) {
+				// As in `renew()`: fail now, rather than connect only to refuse it.
+				this.failSubscription(subscription, legacyRecoveryRefused());
+				return;
+			}
 			subscription.state = "active";
 			this.activeSubscriptions.add(subscription);
 			subscription.callbacks.connecting();
