@@ -294,7 +294,7 @@ export const MemberUserInfo = z.looseObject({ email: z.string(), has_mfa: z.bool
 
 export const MemberWithUser = z.looseObject({ member: Member, user: MemberUserInfo });
 
-export const Organization = z.looseObject({ id: z.string(), name: z.string(), handle: z.string(), plan: z.string(), created_at: z.string(), managed_by: z.string(), updated_at: z.string(), allow_hipaa_projects: z.boolean().nullish(), require_mfa: z.boolean().nullish() });
+export const Organization = z.looseObject({ id: z.string(), name: z.string(), handle: z.string(), plan: z.string(), created_at: z.string(), managed_by: z.string(), updated_at: z.string(), allow_hipaa_projects: z.boolean().nullish(), require_mfa: z.boolean().nullish(), sso_enforcement_grace_until: z.string().nullable().nullish() });
 
 export const OrganizationsResponse = z.looseObject({ organizations: z.array(Organization) });
 
@@ -307,6 +307,8 @@ export const OrganizationInvitesCreateRequest = z.looseObject({ invitations: z.a
 export const OrganizationMemberUpdateRequest = z.looseObject({ role: MemberRole });
 
 export const OrganizationMembersResponse = z.looseObject({ members: z.array(MemberWithUser) });
+
+export const RegionVPCEndpointServicesResponse = z.looseObject({ region_id: z.string(), vpc_endpoint_service_names: z.array(z.string()) });
 
 export const RegionResponse = z.looseObject({ region_id: z.string(), name: z.string(), default: z.boolean(), geo_lat: z.string(), geo_long: z.string() });
 

@@ -24,7 +24,7 @@
 	"getConsumptionHistoryPerBranchV2": {
 		"org_id": "Organization id from {{user.organizations}}.",
 		"granularity": "hourly reaches back 168 hours, daily 60 days, monthly one year.",
-		"metrics": "Metric names from the tool description; any other returns HTTP 400. extra_branches_month and snapshot_storage_bytes_month are only on {{consumption.perProjectV2}}.",
+		"metrics": "Metric names from the tool description; any other returns HTTP 400.",
 		"from": "Period start, rounded to granularity.",
 		"to": "Period end, rounded to granularity."
 	},
@@ -63,6 +63,9 @@
 	},
 	"revokePermissionFromProject": {
 		"permission_id": "The permission id from {{projects.permissions.list}}."
+	},
+	"setOrganizationSpendingLimit": {
+		"spending_limit_cents": "Monthly threshold in cents."
 	},
 	"setProjectMemberRole": {
 		"member_id": "The organization member ID",
