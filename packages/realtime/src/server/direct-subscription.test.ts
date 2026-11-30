@@ -435,6 +435,75 @@ describe("trusted direct subscriptions", () => {
 		realtime.close();
 	});
 
+	it("seals the fresh retry with a new OIDC token when a refresh finished just before the rejection", async () => {
+		vi.useFakeTimers();
+		useFakeWebSocket();
+		clearRealtimeKeyCache();
+		const exp = Math.floor(Date.now() / 1_000) + 3_600;
+		const rejectedToken = jwt(exp);
+		const newToken = jwt(exp + 1);
+		const oidcToken = vi
+			.fn<() => string>()
+			.mockReturnValueOnce(rejectedToken)
+			.mockReturnValue(newToken);
+		const realtime = createRealtime({
+			databaseUrl:
+				"postgresql://neondb_owner@ep-test.example.test/neondb",
+			oidcToken,
+			url: "ws://live.test/v1",
+			fetch: async () =>
+				new Response(JSON.stringify({ keys: [publicJwk(primary)] }), {
+					headers: { "cache-control": "public, max-age=600" },
+				}),
+		});
+		const credential = async (capability: unknown) =>
+			JSON.parse(
+				(await openEnvelope(capability as string, primary)).plaintext,
+			).auth.credential;
+		const subscription = await realtime.subscribe(messagesByOwner("alice"));
+		const socket = connectAndAdmit();
+		baselineSync(socket, "before");
+
+		// The session ends, and the proxy is slow to answer the resubscribe.
+		socket.receive({
+			type: "connection_error",
+			code: "backend_session_lost",
+			message: "backend session ended",
+		});
+		await vi.advanceTimersByTimeAsync(1_000);
+		const reconnected = defined(FakeWebSocket.instances.at(-1));
+		reconnected.open();
+		reconnected.receive({ type: "ready" });
+		const subscribes = () =>
+			reconnected.sent.filter((message) => message.type === "subscribe");
+
+		// The scheduled refresh finishes from the cached keys and token before
+		// the proxy rejects that token.
+		await vi.advanceTimersByTimeAsync(49_000);
+		await flushWebCrypto(() => false);
+		reconnected.receive({
+			type: "subscribe_rejected",
+			request_id: defined(subscribes()[0]).request_id,
+			code: "authorization_failed",
+			message: "token rejected",
+		});
+		expect(subscription.getState().status).toBe("stale");
+		// The token is dropped as soon as the subscription waits.
+		expect(
+			await credential(
+				(await realtime.seal({ query: messagesByOwner("alice") }))
+					.capability,
+			),
+		).toBe(newToken);
+
+		await vi.advanceTimersByTimeAsync(1_000);
+		await flushWebCrypto(() => subscribes().length === 2);
+		expect(await credential(defined(subscribes()[1]).authorization)).toBe(
+			newToken,
+		);
+		realtime.close();
+	});
+
 	it("drops the OIDC token after a renewal's envelope is rejected", async () => {
 		vi.useFakeTimers();
 		useFakeWebSocket();

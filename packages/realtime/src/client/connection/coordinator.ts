@@ -593,9 +593,13 @@ export class ConnectionCoordinator {
 		if (replacementRequired) {
 			// The held envelope may carry a password that just changed. Wait in
 			// `stale` for one from the app, unless a newer one is already here.
+			// For the fresh retry, one queued before this rejection doesn't
+			// count: it may carry the login that was just rejected.
 			this.awaitReplacementQuery(
 				subscription,
-				subscription.requestedCapability,
+				retryWithFreshQuery
+					? subscription.query.capability
+					: subscription.requestedCapability,
 				error,
 			);
 			return;
