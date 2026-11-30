@@ -16,6 +16,8 @@ import { InspectDiagnosticError } from "./inspect/inspect.js";
 const PROJECT = "proj-transport";
 const BRANCH = { id: "br-main", default: true };
 const DATABASE = { name: "neondb", owner_name: "neondb_owner" };
+const CONNECTION_URI = new URL("postgresql://ep-test.example.test/neondb");
+CONNECTION_URI.username = DATABASE.owner_name;
 
 const API_ROUTES = new Map<string, unknown>([
 	[`/api/v2/projects/${PROJECT}/branches`, { branches: [BRANCH] }],
@@ -29,7 +31,7 @@ const API_ROUTES = new Map<string, unknown>([
 	],
 	[
 		`/api/v2/projects/${PROJECT}/connection_uri`,
-		{ uri: "postgresql://neondb_owner:pw@ep-test.example.test/neondb" },
+		{ uri: CONNECTION_URI.href },
 	],
 ]);
 
