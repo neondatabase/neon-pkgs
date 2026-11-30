@@ -251,6 +251,9 @@ async function fetchWithRetry(
 				// The SDK caches the key itself, by Cache-Control. A framework's
 				// fetch cache could otherwise keep a rotated key indefinitely.
 				cache: "no-store",
+				// Only the Realtime host may supply the key the login is sealed
+				// to, and a redirect's 404 must not read as "no key".
+				redirect: "error",
 				...(signal ? { signal } : {}),
 			});
 		} catch (cause) {
@@ -263,6 +266,13 @@ async function fetchWithRetry(
 				{
 					cause,
 				},
+			);
+		}
+		// A custom fetch may follow redirects anyway.
+		if (response.redirected) {
+			await response.body?.cancel().catch(() => undefined);
+			throw new Error(
+				`Could not fetch the Realtime keys from ${keysUrl}: it redirected`,
 			);
 		}
 		if (retry && RETRY_STATUSES.has(response.status)) {
