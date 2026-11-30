@@ -430,6 +430,21 @@ describe("Realtime key cache", () => {
 			expect(fetchImpl).toHaveBeenCalledTimes(2);
 		});
 
+		it("retries a gateway error from a fetch whose body is not a web stream", async () => {
+			const fetchImpl = fetchReturning(
+				() => {
+					const response = new Response("", { status: 503 });
+					// Like node-fetch 2, whose body is a Node.js stream.
+					Object.defineProperty(response, "body", { value: {} });
+					return response;
+				},
+				() => keysResponse([jwk(primary)]),
+			);
+			const lookup = cachedRealtimeKey(KEYS_URL, fetchImpl);
+			await vi.advanceTimersByTimeAsync(1_000);
+			expect((await lookup)?.kid).toBe(primary.kid);
+		});
+
 		it("retries a timeout once", async () => {
 			const fetchImpl = vi
 				.fn<RealtimeFetch>()
@@ -566,6 +581,17 @@ describe("Realtime key cache", () => {
 		await expect(cachedRealtimeKey(KEYS_URL, fetchImpl)).rejects.toThrow(
 			`The Realtime keys from ${KEYS_URL} are not a key list`,
 		);
+	});
+
+	it.each([
+		400, 404, 403, 500,
+	])("releases the unread body of an HTTP %i", async (status) => {
+		const cancel = vi.fn();
+		const fetchImpl = fetchReturning(
+			() => new Response(new ReadableStream({ cancel }), { status }),
+		);
+		await cachedRealtimeKey(KEYS_URL, fetchImpl).catch(() => undefined);
+		expect(cancel).toHaveBeenCalledOnce();
 	});
 
 	it("does not cache a no-key answer past a failure", async () => {
