@@ -156,7 +156,10 @@ async function cachedRealtimeKeys(
 	return pending;
 }
 
-/** Add an entry, first dropping expired ones and then the oldest. */
+/**
+ * Add an entry, first dropping expired ones and then the oldest. A lookup in
+ * flight is never dropped, so its callers keep sharing it.
+ */
 function remember(
 	cache: Map<string, CacheEntry>,
 	keysUrl: string,
@@ -167,9 +170,9 @@ function remember(
 	for (const [url, cached] of cache) {
 		if (!cached.pending && cached.expiresAt <= now) cache.delete(url);
 	}
-	if (cache.size >= MAX_CACHED_KEY_LISTS) {
-		const oldest = cache.keys().next();
-		if (!oldest.done) cache.delete(oldest.value);
+	for (const [url, cached] of cache) {
+		if (cache.size < MAX_CACHED_KEY_LISTS) break;
+		if (!cached.pending) cache.delete(url);
 	}
 	cache.set(keysUrl, entry);
 }
