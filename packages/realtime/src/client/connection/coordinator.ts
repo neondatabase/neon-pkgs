@@ -1111,7 +1111,13 @@ export class ConnectionCoordinator {
 	private send(message: Parameters<typeof encodeClientMessage>[0]): boolean {
 		if (!this.socket || this.socket.readyState !== SOCKET_OPEN)
 			return false;
-		this.socket.send(encodeClientMessage(message));
+		const encoded = encodeClientMessage(message);
+		try {
+			this.socket.send(encoded);
+		} catch {
+			// A transport that died while still reporting open can throw.
+			return false;
+		}
 		return true;
 	}
 
