@@ -61,6 +61,7 @@ export {
 	type NeonAuthMiddlewareConfig,
 	type SessionCookieConfig,
 	type SessionCookieSameSite,
+	validateBasePath,
 	validateCookieConfig,
 } from "./config";
 
