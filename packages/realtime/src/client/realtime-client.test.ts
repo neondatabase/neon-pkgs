@@ -2212,6 +2212,38 @@ describe("RealtimeClient credential recovery", () => {
 		client.close();
 	});
 
+	it("never retries a rejected v3 envelope with a legacy token", async () => {
+		vi.useFakeTimers();
+		useFakeWebSocket();
+		// The branch's keys endpoint answers "no key" during the recovery, so
+		// the app's refresh falls back to the secret.
+		const refreshQuery = vi.fn(async () => legacyV2Query("secret"));
+		const { client, subscription } = refreshedSubscription(
+			envelopeQuery("held"),
+			refreshQuery,
+		);
+		const socket = connectAndAdmit();
+		baselineSync(socket, "before");
+
+		const reconnected = await loseSession(socket);
+		reconnected.receive({
+			type: "subscribe_rejected",
+			request_id: lastSubscribe(reconnected).request_id,
+			code: "authorization_failed",
+			message: "password authentication failed",
+		});
+		await vi.advanceTimersByTimeAsync(0);
+
+		expect(refreshQuery).toHaveBeenCalledTimes(1);
+		expect(subscribes(reconnected)).toHaveLength(1);
+		expect(subscription.getSnapshot()).toMatchObject({
+			status: "error",
+			error: { code: "authorization_failed", retryable: false },
+			data: [{ id: 1, title: "before" }],
+		});
+		client.close();
+	});
+
 	it("keeps authorization_failed terminal when no session was lost", async () => {
 		vi.useFakeTimers();
 		useFakeWebSocket();

@@ -17,6 +17,7 @@ import {
 	type ReconciliationEventSink,
 	type ReconciliationTarget,
 } from "../reconciliation/reconciler.js";
+import { isEnvelopeCapability } from "../sealed-query.js";
 import type { WebSocketFactory, WebSocketLike } from "../types.js";
 import { ConnectionHeartbeat, type HeartbeatOptions } from "./heartbeat.js";
 import {
@@ -110,9 +111,11 @@ class ManagedSubscription {
 	/**
 	 * Set when the backend session ends, until re-admission. A password
 	 * change ends the session, so the next `authorization_failed` gets one
-	 * retry with a fresh envelope before it reaches the app.
+	 * retry with a fresh envelope before it reaches the app. If the rejected
+	 * one was a v3 envelope, the retry must be one too: a rejected envelope
+	 * is never retried with the legacy secret.
 	 */
-	sessionRecovery?: { freshRetryUsed: boolean };
+	sessionRecovery?: { freshRetryUsed: boolean; envelopeRejected?: boolean };
 	/** Set after `renewal_failed` until re-admission: one resubscribe only. */
 	resubscribedAfterRenewalFailure = false;
 
@@ -572,7 +575,12 @@ export class ConnectionCoordinator {
 			message.code === "authorization_failed" &&
 			recovery !== undefined &&
 			!recovery.freshRetryUsed;
-		if (recovery && retryWithFreshQuery) recovery.freshRetryUsed = true;
+		if (recovery && retryWithFreshQuery) {
+			recovery.freshRetryUsed = true;
+			recovery.envelopeRejected = isEnvelopeCapability(
+				subscription.requestedCapability ?? "",
+			);
+		}
 		const replacementRequired =
 			retryWithFreshQuery || requiresReplacementQuery(message.code);
 		const error = new ConnectionCoordinatorError(
@@ -769,6 +777,20 @@ export class ConnectionCoordinator {
 			subscription.liveId
 		)
 			return;
+		if (
+			subscription.sessionRecovery?.envelopeRejected &&
+			!isEnvelopeCapability(subscription.query.capability)
+		) {
+			this.failSubscription(
+				subscription,
+				new ConnectionCoordinatorError(
+					"authorization_failed",
+					false,
+					"Realtime rejected the envelope, and its replacement uses the legacy secret",
+				),
+			);
+			return;
+		}
 		this.requestId += 1n;
 		const requestId = this.requestId.toString();
 		subscription.requestId = requestId;
