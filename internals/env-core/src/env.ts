@@ -169,8 +169,12 @@ export interface NeonDataApiEnv {
 export interface NeonRealtimeEnv {
 	/** WebSocket endpoint passed to `createRealtimeClient`. */
 	url: string;
-	/** Server-only key passed to `createRealtime`. Never expose it to browser code. */
-	secret: string;
+	/**
+	 * The legacy shared secret, server-only, for `createRealtime`. Never expose it to browser
+	 * code. Absent when the branch's secret is turned off: `createRealtime` then seals with
+	 * `DATABASE_URL` instead.
+	 */
+	secret?: string;
 }
 
 /**
@@ -403,6 +407,12 @@ export type SelectableEnvKey<C extends Config> =
 	EnvKeysByNamespace[keyof NeonEnv<C> & keyof EnvKeysByNamespace];
 
 /**
+ * Keys a branch may lack even when its policy enables their service, so selecting one doesn't
+ * make it required: the Realtime secret exists only while the branch's secret is on.
+ */
+type MaybeAbsentEnvKey = "NEON_REALTIME_SECRET";
+
+/**
  * The result shape of a **filtered** `parseEnv(config, keys)` call: the namespaced
  * {@link NeonEnv} restricted to exactly the selected OS-level keys `K`. Namespaces with no
  * selected key are dropped, and within a kept namespace only the selected properties survive
@@ -423,12 +433,16 @@ export type FilteredNeonEnv<K extends string> = {
 	] extends [never]
 		? never
 		: N]: {
-		// NonNullable: a selected key is required even where the full namespace leaves it optional.
+		// NonNullable: a selected key is required even where the full namespace leaves it
+		// optional, except one the branch may not have at all.
 		[P in Extract<K, EnvKeysByNamespace[N]> as EnvKeyToProp[P &
-			keyof EnvKeyToProp]]: NonNullable<
-			NamespaceEnv[N][EnvKeyToProp[P & keyof EnvKeyToProp] &
-				keyof NamespaceEnv[N]]
-		>;
+			keyof EnvKeyToProp]]: P extends MaybeAbsentEnvKey
+			? NamespaceEnv[N][EnvKeyToProp[P & keyof EnvKeyToProp] &
+					keyof NamespaceEnv[N]]
+			: NonNullable<
+					NamespaceEnv[N][EnvKeyToProp[P & keyof EnvKeyToProp] &
+						keyof NamespaceEnv[N]]
+				>;
 	};
 };
 
@@ -728,7 +742,8 @@ const REALTIME_POLL_INTERVAL_MS = 1_000;
 /**
  * Wait for asynchronous Realtime provisioning/rotation before reading its secret. The
  * secret endpoint deliberately returns 404 until provisioning finishes, and during a
- * rotation it can still expose the previous key while `pending` is true.
+ * rotation it can still expose the previous key while `pending` is true. Once Realtime is
+ * provisioned, a 404 means the branch's secret is turned off, and the secret is left out.
  */
 async function resolveRealtimeEnv(args: {
 	api: NeonApi;
@@ -778,10 +793,8 @@ async function resolveRealtimeEnv(args: {
 						"fetchEnv cannot resolve NEON_REALTIME_SECRET: this NeonApi adapter does not implement getProjectBranchRealtimeSecret.",
 					);
 				}
-				secret = await getSecret.call(
-					args.api,
-					args.projectId,
-					args.branch.id,
+				secret = await realtimeSecretIfOn(() =>
+					getSecret.call(args.api, args.projectId, args.branch.id),
 				);
 			}
 			if (!secret?.pending) {
@@ -808,6 +821,23 @@ async function resolveRealtimeEnv(args: {
 		}
 	}
 	return resolvedEnv;
+}
+
+/** The branch's Realtime secret, or `undefined` while it is turned off (a 404). */
+async function realtimeSecretIfOn(
+	read: () => Promise<NeonRealtimeSecret>,
+): Promise<NeonRealtimeSecret | undefined> {
+	try {
+		return await read();
+	} catch (error) {
+		if (
+			error instanceof PlatformError &&
+			error.code === ErrorCode.NotFound
+		) {
+			return undefined;
+		}
+		throw error;
+	}
 }
 
 function requiredRealtimeInvocationUrl(
@@ -1089,11 +1119,9 @@ export async function fetchEnvKeysState(
 				"WebSocket URL for enabled Realtime",
 			);
 		}
-		if (wants(K.realtime.secret)) {
-			realtimeEnv.secret = requiredValue(
-				realtime.secret,
-				"shared secret for enabled Realtime",
-			);
+		// The secret is optional even when selected: the branch may have turned it off.
+		if (wants(K.realtime.secret) && realtime.secret !== undefined) {
+			realtimeEnv.secret = realtime.secret;
 		}
 		result.realtime = realtimeEnv;
 	}
