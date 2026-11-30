@@ -1,5 +1,35 @@
 # neon
 
+## 9.10.3
+
+### Patch Changes
+
+- 34b8bed: When the CLI cannot start a browser sign-in (no terminal, CI, or `neon init -y` without a credential), its next steps and `neon login --help` now link https://console.neon.tech/app/settings/api-keys, where you can create an API key from any browser.
+- 9ca32e2: `neon deploy` and `neon config apply` now warn when `neon.ts` declares Neon Auth but the Next.js app next to it doesn't depend on a Neon Auth SDK such as `@neon/auth`. The warning lists the steps that wire Auth into the app and ends with checking that `GET /api/auth/get-session` returns JSON.
+- 9329f5b: When a mutation waits for its operations and one ends `failed`, `error`, or `cancelled`, the error now names the project the operation ran on, plus its branch and compute when it has them. It also says the change may be partly applied, and says to wait for the project's other operations to finish and check the current state before retrying.
+- Updated dependencies [9329f5b]
+  - @neon/sdk@7.17.1
+  - @neon/config@1.14.10
+  - @neon/config-runtime@1.14.1
+
+## 9.10.2
+
+### Patch Changes
+
+- 8c094a6: `neon config plan` and `neon deploy` list the env keys each function deploy sets and unsets under its `function <slug>` line, so a declared variable that `neon.ts` read as unset is visible before it is removed. `pushConfig` reports the same key names as `envSet` and `envUnset` in the `details` of each `function:<slug>` change.
+- f6e7260: `neon skills status` now says which GitHub host it could not read when a request times out or the connection fails, instead of printing a bare abort message or "Could not reach the Neon API".
+- Updated dependencies [8c094a6]
+  - @neon/config-runtime@1.14.0
+
+## 9.10.1
+
+### Patch Changes
+
+- Updated dependencies [489e3be]
+  - @neon/sdk@7.17.0
+  - @neon/config@1.14.9
+  - @neon/config-runtime@1.13.1
+
 ## 9.10.0
 
 ### Minor Changes

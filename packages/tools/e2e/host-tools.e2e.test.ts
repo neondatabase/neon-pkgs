@@ -157,6 +157,34 @@ describe.sequential("e2e — @neon/tools SQL tools", () => {
 		]);
 	});
 
+	it("SQL tools return dates and timestamps a JavaScript Date cannot hold as Postgres text", async () => {
+		const sql = `SELECT '294276-12-31 23:59:59'::timestamp AS last_timestamp,
+			'5874897-12-31'::date AS last_date,
+			'infinity'::timestamptz AS forever,
+			ARRAY['294276-12-31 23:59:59+00'::timestamptz, NULL] AS stamps,
+			'2026-11-25 10:00:00+00'::timestamptz AS today`;
+		const expected = [
+			{
+				last_timestamp: "294276-12-31 23:59:59",
+				last_date: "5874897-12-31",
+				forever: "infinity",
+				stamps: ["294276-12-31 23:59:59+00", null],
+				today: "2026-11-25T10:00:00.000Z",
+			},
+		];
+		expect((await run(sql)).data.rows).toEqual(expected);
+		const readOnly = await tools["sql.run"].execute(
+			{ project_id: projectId, sql },
+			{ readOnly: true },
+		);
+		expect(readOnly.data.rows).toEqual(expected);
+		const transaction = await tools["sql.runTransaction"].execute({
+			project_id: projectId,
+			sql_statements: [sql],
+		});
+		expect(transaction.data[0].rows).toEqual(expected);
+	});
+
 	it("sql.run rejects a syntax error with the Postgres NeonDbError", async () => {
 		const failure = run("SELEC 1");
 		await expect(failure).rejects.toBeInstanceOf(NeonDbError);
@@ -306,6 +334,51 @@ describe.sequential("e2e — @neon/tools SQL tools", () => {
 				{ waitForReadiness: true },
 			);
 		}
+	});
+
+	it("the SQL tools name the branch's databases for postgres, which pg_database lists and the Neon API does not", async () => {
+		const { data } = await run(
+			"SELECT datname FROM pg_database WHERE datname = 'postgres'",
+		);
+		expect(data.rows).toEqual([{ datname: "postgres" }]);
+
+		const target = {
+			project_id: projectId,
+			branch_id: mainBranchId,
+			database_name: "postgres",
+		};
+		for (const call of [
+			() => tools["sql.run"].execute({ ...target, sql: "SELECT 1" }),
+			() =>
+				tools["database.inspect"].execute({
+					...target,
+					check: "locks",
+				}),
+			() => tools["queries.listSlow"].execute(target),
+		]) {
+			const failure = call();
+			await expect(failure).rejects.toBeInstanceOf(NeonClientError);
+			await expect(failure).rejects.toThrow(
+				`Neon reserves the "postgres" database and does not list it on this branch. Pass one of the branch's databases as database_name: "neondb".`,
+			);
+		}
+
+		const { data: withRole } = await tools["sql.run"].execute({
+			...target,
+			role_name: "neondb_owner",
+			sql: "SELECT current_database() AS name",
+		});
+		expect(withRole.rows).toEqual([{ name: "postgres" }]);
+
+		const typo = tools["sql.run"].execute({
+			...target,
+			database_name: "nedb",
+			sql: "SELECT 1",
+		});
+		await expect(typo).rejects.toBeInstanceOf(NeonClientError);
+		await expect(typo).rejects.toThrow(
+			`The Neon API does not list database "nedb" on this branch. Pass one of the branch's databases as database_name: "neondb".`,
+		);
 	});
 
 	it("sql.runTransaction returns rows per statement", async () => {

@@ -1,5 +1,23 @@
 # @neondatabase/config-runtime
 
+## 1.14.1
+
+### Patch Changes
+
+- @neon/config@1.14.10
+
+## 1.14.0
+
+### Minor Changes
+
+- 8c094a6: `neon config plan` and `neon deploy` list the env keys each function deploy sets and unsets under its `function <slug>` line, so a declared variable that `neon.ts` read as unset is visible before it is removed. `pushConfig` reports the same key names as `envSet` and `envUnset` in the `details` of each `function:<slug>` change.
+
+## 1.13.1
+
+### Patch Changes
+
+- @neon/config@1.14.9
+
 ## 1.13.0
 
 ### Minor Changes

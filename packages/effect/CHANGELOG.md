@@ -1,5 +1,20 @@
 # @neon/effect
 
+## 0.5.10
+
+### Patch Changes
+
+- 9329f5b: When a mutation waits for its operations and one ends `failed`, `error`, or `cancelled`, the error now names the project the operation ran on, plus its branch and compute when it has them. It also says the change may be partly applied, and says to wait for the project's other operations to finish and check the current state before retrying.
+- Updated dependencies [9329f5b]
+  - @neon/sdk@7.17.1
+
+## 0.5.9
+
+### Patch Changes
+
+- Updated dependencies [489e3be]
+  - @neon/sdk@7.17.0
+
 ## 0.5.8
 
 ### Patch Changes

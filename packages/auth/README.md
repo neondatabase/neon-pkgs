@@ -373,7 +373,7 @@ Pre-built sign-in, sign-up, settings, and user menu components come from [Better
 npm i @neon/auth @better-auth-ui/core @better-auth-ui/react @tanstack/react-query
 npx shadcn@latest init
 npx shadcn@latest add @better-auth-ui/auth @better-auth-ui/settings @better-auth-ui/user-button
-npm i better-auth@~1.7.12
+npm i better-auth@~1.7.16
 ```
 
 Run the last command after your final `shadcn add`: the registry items list a bare `better-auth`, which installs the npm `latest` tag (which can be a pre-release) as a second copy. Don't add `overrides` or exact pins, and don't call `betterAuth()`: Neon hosts the auth server.

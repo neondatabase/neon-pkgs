@@ -1,5 +1,27 @@
 # @neon/tools
 
+## 2.21.1
+
+### Patch Changes
+
+- 9329f5b: When a mutation waits for its operations and one ends `failed`, `error`, or `cancelled`, the error now names the project the operation ran on, plus its branch and compute when it has them. It also says the change may be partly applied, and says to wait for the project's other operations to finish and check the current state before retrying.
+- 36b5952: SQL tools no longer fail when a result holds a `date`, `timestamp`, or `timestamptz` later than a JavaScript Date can hold (after September 13, 275760). Those values, and `infinity` and `-infinity` (previously `null`), now come back as the text Postgres returns.
+- Updated dependencies [9329f5b]
+  - @neon/sdk@7.17.1
+  - @neon/effect@0.5.10
+
+## 2.21.0
+
+### Minor Changes
+
+- 489e3be: `consumption.perBranchV2` and `consumption.perProjectV2` list the `ai_gateway_*_tokens` and Object Storage metrics, and the spending limit tools describe the value as a notification threshold. `@neon/tools/schemas` exports `zGetRegionVpcEndpointServicesPath` and `zGetRegionVpcEndpointServicesQuery`.
+
+### Patch Changes
+
+- Updated dependencies [489e3be]
+  - @neon/sdk@7.17.0
+  - @neon/effect@0.5.9
+
 ## 2.20.1
 
 ### Patch Changes
