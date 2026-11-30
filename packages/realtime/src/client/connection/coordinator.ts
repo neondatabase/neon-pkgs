@@ -748,9 +748,11 @@ export class ConnectionCoordinator {
 				requireEnvelope: false,
 			};
 			const recovery = subscription.sessionRecovery;
+			// The capability in use: admitted, or awaiting its answer, or held.
 			if (
 				isEnvelopeCapability(
 					subscription.acceptedCapability ??
+						subscription.requestedCapability ??
 						subscription.query.capability,
 				)
 			) {

@@ -2355,6 +2355,33 @@ describe("RealtimeClient credential recovery", () => {
 		client.close();
 	});
 
+	it("still requires an envelope when the session ends during the resubscribe after renewal_failed", async () => {
+		vi.useFakeTimers();
+		useFakeWebSocket();
+		const client = createRealtimeClient({ url: "ws://live.test/v1" });
+		const subscription = client.subscribe(envelopeQuery("first"));
+		const socket = connectAndAdmit();
+		baselineSync(socket, "before");
+		void subscription.renew(envelopeQuery("second")).catch(() => undefined);
+		socket.receive({
+			type: "subscription_error",
+			live_id: "41",
+			code: "renewal_failed",
+			message: "renewal rejected",
+		});
+		// The resubscribe with the renewal's envelope is in flight when a
+		// refresh falls back to the secret, and then the session ends.
+		void subscription.renew(legacyV2Query("secret")).catch(() => undefined);
+		const reconnected = await loseSession(socket);
+
+		expect(subscribes(reconnected)).toHaveLength(0);
+		expect(subscription.getState()).toMatchObject({
+			status: "error",
+			error: { code: "authorization_failed", retryable: false },
+		});
+		client.close();
+	});
+
 	it("keeps authorization_failed terminal when no session was lost", async () => {
 		vi.useFakeTimers();
 		useFakeWebSocket();
