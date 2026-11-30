@@ -110,6 +110,7 @@ import {
 	getProjectEndpoint as _getProjectEndpoint,
 	getProjectJwks as _getProjectJwks,
 	getProjectOperation as _getProjectOperation,
+	getRegionVpcEndpointServices as _getRegionVpcEndpointServices,
 	getSnapshotSchedule as _getSnapshotSchedule,
 	grantPermissionToProject as _grantPermissionToProject,
 	listApiKeys as _listApiKeys,
@@ -306,6 +307,7 @@ export const getProjectBranchTrigger = wrapRaw(_getProjectBranchTrigger);
 export const getProjectEndpoint = wrapRaw(_getProjectEndpoint);
 export const getProjectJwks = wrapRaw(_getProjectJwks);
 export const getProjectOperation = wrapRaw(_getProjectOperation);
+export const getRegionVpcEndpointServices = wrapRaw(_getRegionVpcEndpointServices);
 export const getSnapshotSchedule = wrapRaw(_getSnapshotSchedule);
 export const grantPermissionToProject = wrapRaw(_grantPermissionToProject);
 export const listApiKeys = wrapRaw(_listApiKeys);

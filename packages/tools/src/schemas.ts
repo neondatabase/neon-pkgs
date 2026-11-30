@@ -144,6 +144,8 @@ export {
 	zGetProjectJwksPath,
 	zGetProjectOperationPath,
 	zGetProjectPath,
+	zGetRegionVpcEndpointServicesPath,
+	zGetRegionVpcEndpointServicesQuery,
 	zGetSnapshotSchedulePath,
 	zGrantPermissionToProjectBody,
 	zGrantPermissionToProjectPath,
