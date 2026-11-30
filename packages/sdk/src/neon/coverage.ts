@@ -305,6 +305,7 @@ export const EXPECTED_OPERATIONS: ReadonlySet<string> = new Set([
 	"getProjectEndpoint",
 	"getProjectJwks",
 	"getProjectOperation",
+	"getRegionVpcEndpointServices",
 	"getSnapshotSchedule",
 	"grantPermissionToProject",
 	"listApiKeys",
