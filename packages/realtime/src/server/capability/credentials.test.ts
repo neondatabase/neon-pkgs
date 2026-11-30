@@ -416,21 +416,43 @@ describe("OIDC tokens shared across SDK instances", () => {
 			createLoginSource(parts, source, branch, () => NOW_SECONDS * 1_000);
 		const first = login("branch-a");
 		await first();
-		// The token is rejected and dropped, and SDK instances are created for
-		// another branch and then for this one again.
+		// The token is rejected and dropped. Another branch's first use then
+		// sweeps the idle entry, and a new SDK instance for this branch starts
+		// a new one.
 		first.drop();
-		login("branch-b");
+		await login("branch-b")();
+		expect(sharedTokenDestinations(source)).toBe(1);
 		const second = login("branch-a");
 		const token = (await second()).credential;
 
 		expect((await first()).credential).toBe(token);
-		expect(source).toHaveBeenCalledTimes(2);
+		expect(source).toHaveBeenCalledTimes(3);
 		// A drop from either instance reaches the token both use.
 		first.drop();
 		const next = (await second()).credential;
 		expect(next).not.toBe(token);
 		expect((await first()).credential).toBe(next);
-		expect(source).toHaveBeenCalledTimes(3);
+		expect(source).toHaveBeenCalledTimes(4);
+	});
+
+	it("leaves the shared tokens alone for SDK instances that are never used", async () => {
+		const source = vi.fn(() => jwt({ exp: NOW_SECONDS + 3_600 }));
+		const login = (branch: number) =>
+			createLoginSource(
+				parts,
+				source,
+				`branch-${branch}`,
+				() => NOW_SECONDS * 1_000,
+			);
+		login(0);
+		expect(sharedTokenDestinations(source)).toBe(0);
+		for (let branch = 0; branch < 1_000; branch += 1) await login(branch)();
+
+		for (let branch = 1_000; branch < 1_010; branch += 1) login(branch);
+		expect(sharedTokenDestinations(source)).toBe(1_000);
+		// Branch 0, the least recently used, still has its token.
+		await login(0)();
+		expect(source).toHaveBeenCalledTimes(1_000);
 	});
 
 	it("keeps sharing with a branch's new SDK instances after its token was evicted", async () => {
