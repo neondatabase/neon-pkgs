@@ -59,21 +59,22 @@ interface CacheEntry {
 	pending?: Promise<RealtimeKeySet>;
 }
 
-// Shared per keys URL, so apps that create the SDK per request still fetch the
-// key at most once per cache period.
-const cache = new Map<string, CacheEntry>();
-// Bounds the branches one process keeps key lists for. Forgetting one only
+// Shared per fetch function and keys URL, so apps that create the SDK per
+// request still fetch the key at most once per cache period, and one fetch
+// never gets an answer another one got.
+let caches = new WeakMap<RealtimeFetch, Map<string, CacheEntry>>();
+// Bounds the branches one fetch keeps key lists for. Forgetting one only
 // costs it a fetch.
 const MAX_CACHED_KEY_LISTS = 1_000;
 
 /** @internal Tests only. */
 export function clearRealtimeKeyCache(): void {
-	cache.clear();
+	caches = new WeakMap();
 }
 
 /** @internal Tests only. */
-export function realtimeKeyCacheSize(): number {
-	return cache.size;
+export function realtimeKeyCacheSize(fetchImpl?: RealtimeFetch): number {
+	return caches.get(fetchImpl ?? globalThis.fetch)?.size ?? 0;
 }
 
 /**
@@ -119,6 +120,12 @@ async function cachedRealtimeKeys(
 	fetchImpl: RealtimeFetch | undefined,
 	clock: () => number,
 ): Promise<RealtimeKeySet> {
+	const fetchFunction = resolveFetch(fetchImpl);
+	let cache = caches.get(fetchFunction);
+	if (!cache) {
+		cache = new Map();
+		caches.set(fetchFunction, cache);
+	}
 	const entry = cache.get(keysUrl);
 	if (entry?.pending) return entry.pending;
 	if (entry && clock() < entry.expiresAt) return entry.value;
@@ -130,7 +137,7 @@ async function cachedRealtimeKeys(
 	const forget = () => {
 		if (cache.get(keysUrl) === current) cache.delete(keysUrl);
 	};
-	const pending = loadRealtimeKeys(keysUrl, fetchImpl).then(
+	const pending = loadRealtimeKeys(keysUrl, fetchFunction).then(
 		({ keys, cacheSeconds }) => {
 			current.pending = undefined;
 			current.value = keys;
@@ -145,12 +152,17 @@ async function cachedRealtimeKeys(
 		},
 	);
 	current.pending = pending;
-	remember(keysUrl, current, startedAt);
+	remember(cache, keysUrl, current, startedAt);
 	return pending;
 }
 
 /** Add an entry, first dropping expired ones and then the oldest. */
-function remember(keysUrl: string, entry: CacheEntry, now: number): void {
+function remember(
+	cache: Map<string, CacheEntry>,
+	keysUrl: string,
+	entry: CacheEntry,
+	now: number,
+): void {
 	cache.delete(keysUrl);
 	for (const [url, cached] of cache) {
 		if (!cached.pending && cached.expiresAt <= now) cache.delete(url);
@@ -215,13 +227,7 @@ export async function loadRealtimeKeys(
 	readonly keys: RealtimeKeySet;
 	readonly cacheSeconds: number;
 }> {
-	const fetchFunction = fetchImpl ?? globalThis.fetch;
-	if (typeof fetchFunction !== "function") {
-		throw new Error(
-			"Realtime needs fetch() to get the branch key. Pass the fetch option.",
-		);
-	}
-	const response = await fetchWithRetry(keysUrl, fetchFunction);
+	const response = await fetchWithRetry(keysUrl, resolveFetch(fetchImpl));
 	// A proxy from before v3 has no keys endpoint. It sends every path to its
 	// WebSocket upgrade, which refuses a plain GET with 400. Every v3 proxy
 	// answers 200 here, so 400 and 404 both mean the branch has no key.
@@ -254,6 +260,16 @@ export async function loadRealtimeKeys(
 		);
 	}
 	return { keys, cacheSeconds: cacheSeconds(response.headers) };
+}
+
+function resolveFetch(fetchImpl: RealtimeFetch | undefined): RealtimeFetch {
+	const fetchFunction = fetchImpl ?? globalThis.fetch;
+	if (typeof fetchFunction !== "function") {
+		throw new Error(
+			"Realtime needs fetch() to get the branch key. Pass the fetch option.",
+		);
+	}
+	return fetchFunction;
 }
 
 async function fetchWithRetry(
