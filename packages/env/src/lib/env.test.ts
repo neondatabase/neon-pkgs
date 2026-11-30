@@ -432,18 +432,32 @@ describe("fetchEnv", () => {
 			return { api, projectId, branchId: "br-main" };
 		}
 
-		test("fetches the Realtime URL without the secret", async () => {
-			const env = await fetchEnv(
-				defineConfig({ preview: { realtime: true } }),
-				secretOffBranch(),
-			);
-			expect(env.realtime).toEqual({
-				url: "wss://realtime.example.test/v1",
-			});
-			expect(toEntries(env)).not.toHaveProperty("NEON_REALTIME_SECRET");
+		const turnedOff = {
+			code: ErrorCode.NotFound,
+			message: expect.stringContaining(
+				"branch main (br-main) has its Realtime secret turned off, so there is no NEON_REALTIME_SECRET",
+			),
+		};
+
+		test("fails clearly without a selection, as before", async () => {
+			await expect(
+				fetchEnv(
+					defineConfig({ preview: { realtime: true } }),
+					secretOffBranch(),
+				),
+			).rejects.toMatchObject(turnedOff);
 		});
 
-		test("leaves out the secret when the selection names only the URL", async () => {
+		test("fails clearly when the secret is selected explicitly", async () => {
+			await expect(
+				fetchEnv(defineConfig({ preview: { realtime: true } }), {
+					...secretOffBranch(),
+					keys: ["NEON_REALTIME_URL", "NEON_REALTIME_SECRET"],
+				}),
+			).rejects.toMatchObject(turnedOff);
+		});
+
+		test("works for a selection without the secret", async () => {
 			const env = await fetchEnv(
 				defineConfig({ preview: { realtime: true } }),
 				{ ...secretOffBranch(), keys: ["NEON_REALTIME_URL"] },
@@ -453,18 +467,19 @@ describe("fetchEnv", () => {
 			});
 		});
 
-		test("fails clearly when the secret is selected explicitly", async () => {
-			await expect(
-				fetchEnv(defineConfig({ preview: { realtime: true } }), {
+		test("leaves the secret out for the CLI's internal optionalKeys", async () => {
+			const env = await fetchEnvKeys(
+				defineConfig({ preview: { realtime: true } }),
+				{
 					...secretOffBranch(),
-					keys: ["NEON_REALTIME_URL", "NEON_REALTIME_SECRET"],
-				}),
-			).rejects.toMatchObject({
-				code: ErrorCode.NotFound,
-				message: expect.stringContaining(
-					"NEON_REALTIME_SECRET was selected, but branch main (br-main) has its Realtime secret turned off",
-				),
+					optionalKeys: ["NEON_REALTIME_SECRET"],
+				},
+				null,
+			);
+			expect(env.realtime).toEqual({
+				url: "wss://realtime.example.test/v1",
 			});
+			expect(toEntries(env)).not.toHaveProperty("NEON_REALTIME_SECRET");
 		});
 
 		test("recognizes the 404 from an adapter with its own copy of the package", async () => {
@@ -486,13 +501,13 @@ describe("fetchEnv", () => {
 				pending: false,
 				invocationUrl: "https://realtime.example.test/v1",
 			});
-			const env = await fetchEnv(
-				defineConfig({ preview: { realtime: true } }),
-				{ api, projectId, branchId: "br-main" },
-			);
-			expect(env.realtime).toEqual({
-				url: "wss://realtime.example.test/v1",
-			});
+			await expect(
+				fetchEnv(defineConfig({ preview: { realtime: true } }), {
+					api,
+					projectId,
+					branchId: "br-main",
+				}),
+			).rejects.toMatchObject(turnedOff);
 		});
 
 		test("still reports other errors reading the secret", async () => {
@@ -912,24 +927,23 @@ describe("parseEnv", () => {
 	});
 
 	test.each([
-		["unset", undefined],
-		["empty", ""],
-	])("reads Realtime env without a secret (%s), as after it is turned off", (_, secret) => {
+		["unset", undefined, "NEON_REALTIME_SECRET is missing"],
+		["empty", "", "NEON_REALTIME_SECRET must not be empty"],
+	])("still requires the Realtime secret (%s), selected or not", (_, secret, issue) => {
 		vi.stubEnv("DATABASE_URL", "postgres://pooled");
 		vi.stubEnv("DATABASE_URL_UNPOOLED", "postgres://direct");
 		vi.stubEnv("NEON_REALTIME_URL", "wss://realtime.example.test/v1");
 		if (secret !== undefined) vi.stubEnv("NEON_REALTIME_SECRET", secret);
 
 		const config = defineConfig({ preview: { realtime: true } });
-		expect(parseEnv(config).realtime).toEqual({
-			url: "wss://realtime.example.test/v1",
-		});
-		// Selecting the secret explicitly still requires it.
+		expect(() => parseEnv(config)).toThrowError(issue);
 		expect(() => parseEnv(config, ["NEON_REALTIME_SECRET"])).toThrowError(
-			secret === undefined
-				? "NEON_REALTIME_SECRET is missing"
-				: "NEON_REALTIME_SECRET must not be empty",
+			issue,
 		);
+		// A branch whose secret is off selects its keys without it.
+		expect(parseEnv(config, ["NEON_REALTIME_URL"])).toEqual({
+			realtime: { url: "wss://realtime.example.test/v1" },
+		});
 	});
 
 	describe("key filter", () => {

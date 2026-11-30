@@ -160,9 +160,9 @@ const realtimeEnvSchema = z.object({
 	NEON_REALTIME_URL: z
 		.string({ message: "NEON_REALTIME_URL is missing" })
 		.min(1, "NEON_REALTIME_URL must not be empty"),
-	// Absent once the branch's legacy secret is turned off. Empty counts as absent. Selecting
-	// the key explicitly still requires it.
-	NEON_REALTIME_SECRET: z.string().optional(),
+	NEON_REALTIME_SECRET: z
+		.string({ message: "NEON_REALTIME_SECRET is missing" })
+		.min(1, "NEON_REALTIME_SECRET must not be empty"),
 });
 
 const storageEnvSchema = z.object({
@@ -356,10 +356,9 @@ export function parseEnv(
 			NEON_REALTIME_SECRET: source.NEON_REALTIME_SECRET,
 		});
 		if (realtime.success) {
-			const secret = realtime.data.NEON_REALTIME_SECRET;
 			result.realtime = {
 				url: realtime.data.NEON_REALTIME_URL,
-				...(secret ? { secret } : {}),
+				secret: realtime.data.NEON_REALTIME_SECRET,
 			} satisfies NeonRealtimeEnv;
 		} else {
 			for (const issue of realtime.error.issues)
