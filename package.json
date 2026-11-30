@@ -25,6 +25,11 @@
 		"typescript": "catalog:"
 	},
 	"packageManager": "pnpm@10.30.3",
+	"pnpm": {
+		"overrides": {
+			"@aws-sdk/client-s3>@aws-sdk/checksums": "3.1002.5"
+		}
+	},
 	"engines": {
 		"node": ">=22"
 	}

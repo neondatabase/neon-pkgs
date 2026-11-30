@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { packRuntime } from './workspace-artifacts.mjs'
+import { consumerOverrides, packRuntime } from './workspace-artifacts.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const temporary = await mkdtemp(join(tmpdir(), 'durable-streams-package-'))
@@ -18,7 +18,7 @@ try {
   if (!tarball) throw new Error('No package tarball was produced')
   await writeFile(join(temporary, 'package.json'), JSON.stringify({ private: true, type: 'module',
     dependencies: { ...packed, pg: '8.23.1' },
-    pnpm: { overrides: { '@neon/realtime': packed['@neon/realtime'] } },
+    pnpm: { overrides: await consumerOverrides(packed) },
     devDependencies: { '@types/pg': '8.20.0', '@types/node': '24.10.1' },
   }))
   run('pnpm', ['install', '--prefer-offline', '--ignore-scripts'], temporary)

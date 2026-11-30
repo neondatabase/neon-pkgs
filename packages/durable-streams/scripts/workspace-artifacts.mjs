@@ -12,6 +12,13 @@ export async function command(cmd, args, cwd = packageRoot) {
   return (await run(cmd, args, { cwd, env: buildEnv, timeout: 240_000, maxBuffer: 16 * 1024 * 1024 })).stdout
 }
 
+// Independent consumers must use the same transitive dependency constraints as
+// the workspace, as well as the actual sibling package being qualified.
+export async function consumerOverrides(packed) {
+  const manifest = JSON.parse(await readFile(join(workspaceRoot, 'package.json'), 'utf8'))
+  return { ...manifest.pnpm?.overrides, '@neon/realtime': packed['@neon/realtime'] }
+}
+
 // Snapshot only explicit source/build inputs: never credentials, local ledgers,
 // unrelated packages, or ignored qualification output. Retain the workspace lock
 // and sibling manifests/outputs so workspace:* resolves to the code under review.

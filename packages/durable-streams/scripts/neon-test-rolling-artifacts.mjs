@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { command, packRuntime, packageRoot, workspaceRoot } from './workspace-artifacts.mjs'
+import { command, consumerOverrides, packRuntime, packageRoot, workspaceRoot } from './workspace-artifacts.mjs'
 
 if (process.argv[2]) throw new Error('Only the current workspace build is supported')
 const stateFile = join(packageRoot, '.neon-test-state-rolling-artifacts.json')
@@ -18,7 +18,7 @@ try {
   const packed = await packRuntime(consumer)
   await writeFile(join(consumer, 'package.json'), JSON.stringify({ private: true, type: 'module', dependencies: {
     ...packed, pg: '8.23.1',
-  }, pnpm: { overrides: { '@neon/realtime': packed['@neon/realtime'] } } }))
+  }, pnpm: { overrides: await consumerOverrides(packed) } }))
   await command('pnpm', ['install', '--prefer-offline', '--ignore-scripts'], consumer)
   const hash = createHash('sha256')
   async function include(path) {
