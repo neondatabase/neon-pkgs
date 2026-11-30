@@ -6,6 +6,7 @@ import { admin } from "better-auth/plugins/admin";
 import { emailOTP } from "better-auth/plugins/email-otp";
 import { jwt } from "better-auth/plugins/jwt";
 import { organization } from "better-auth/plugins/organization";
+import { phoneNumber } from "better-auth/plugins/phone-number";
 import { NEON_AUTH_JWKS_PATH } from "../server/endpoints";
 
 export interface ReceivedRequest {
@@ -101,6 +102,7 @@ export async function startLocalBetterAuth(): Promise<LocalBetterAuth> {
 			admin(),
 			organization(),
 			emailOTP({ sendVerificationOTP: async () => {} }),
+			phoneNumber({ sendOTP: async () => {} }),
 			jwt({ jwks: { jwksPath: NEON_AUTH_JWKS_PATH } }),
 			oauthProvider({ loginPage: "/login", consentPage: "/consent" }),
 		],

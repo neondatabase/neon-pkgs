@@ -878,7 +878,7 @@ export const zPaymentSource = z.strictObject({
 });
 
 export const zSpendingLimitUpdateRequest = z.strictObject({
-    spending_limit_cents: z.int().gte(1).describe("Monthly spending cap in cents.")
+    spending_limit_cents: z.int().gte(1).describe("Monthly spending notification threshold in cents.")
 });
 
 export const zSpendingLimitResponse = z.strictObject({
@@ -1083,7 +1083,8 @@ export const zOrganization = z.strictObject({
     managed_by: z.string().describe("Organizations created via the Console or the API are managed by `console`."),
     updated_at: z.iso.datetime().describe("A timestamp indicating when the organization was updated"),
     allow_hipaa_projects: z.boolean().describe("If true, allow account to mark projects as HIPAA").optional(),
-    require_mfa: z.boolean().describe("If true, all members must have MFA enabled to access this organization").optional()
+    require_mfa: z.boolean().describe("If true, all members must have MFA enabled to access this organization").optional(),
+    sso_enforcement_grace_until: z.iso.datetime().nullish()
 });
 
 export const zOrganizationsResponse = z.strictObject({
@@ -1109,6 +1110,11 @@ export const zOrganizationMemberUpdateRequest = z.strictObject({
 
 export const zOrganizationMembersResponse = z.strictObject({
     members: z.array(zMemberWithUser).describe("Members of the organization, each combining membership details (role, status) with the associated user's identity.")
+});
+
+export const zRegionVpcEndpointServicesResponse = z.strictObject({
+    region_id: z.string(),
+    vpc_endpoint_service_names: z.array(z.string()).describe("Fully-qualified AWS VPC endpoint service names.")
 });
 
 export const zRegionResponse = z.strictObject({
@@ -1149,6 +1155,7 @@ export const zIdentityProviderId = z.enum([
     'hasura',
     'microsoft',
     'microsoftv2',
+    'chatgpt',
     'vercelmp',
     'keycloak'
 ]).describe("Identity provider id from keycloak");
@@ -3915,6 +3922,14 @@ export const zAssignOrganizationVpcEndpointPath = z.strictObject({
     org_id: z.string().regex(/^[a-z0-9-]{1,60}$/).describe("The Neon organization ID"),
     region_id: z.string().describe("The Neon region ID."),
     vpc_endpoint_id: z.string().describe("The VPC endpoint ID")
+});
+
+export const zGetRegionVpcEndpointServicesPath = z.strictObject({
+    region_id: z.string().regex(/^[a-z0-9-]{1,60}$/).describe("Cloud region (for example, `aws-us-east-1`).")
+});
+
+export const zGetRegionVpcEndpointServicesQuery = z.strictObject({
+    org_id: z.string().regex(/^[a-z0-9-]{1,60}$/).describe("Organization ID.").optional()
 });
 
 export const zGetActiveRegionsQuery = z.strictObject({
