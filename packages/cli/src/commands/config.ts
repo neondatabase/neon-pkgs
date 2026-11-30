@@ -354,9 +354,8 @@ const NEON_AUTH_SDK_PACKAGES = [
 ];
 
 /**
- * The steps that wire Neon Auth into the Next.js app in `dir`, or undefined when `dir` is not a
- * Next.js app or already depends on a Neon Auth SDK. Provisioning Auth and pulling
- * NEON_AUTH_BASE_URL leaves `/api/auth/*` unmounted until the app does this.
+ * Provisioning Auth and pulling NEON_AUTH_BASE_URL leaves `/api/auth/*` unmounted until the
+ * app does this.
  */
 const authWiringSteps = (dir: string): string[] | undefined => {
 	const declared = declaredDependencies(dir);

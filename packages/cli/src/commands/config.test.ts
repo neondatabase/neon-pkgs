@@ -533,6 +533,21 @@ const captureOut = (): { stream: PassThrough; read: () => string } => {
 	return { stream, read: () => buffer };
 };
 
+const captureStderr = async (run: () => Promise<void>) => {
+	const chunks: string[] = [];
+	const origErr = process.stderr.write.bind(process.stderr);
+	process.stderr.write = ((chunk: string | Uint8Array) => {
+		chunks.push(chunk.toString());
+		return true;
+	}) as typeof process.stderr.write;
+	try {
+		await run();
+	} finally {
+		process.stderr.write = origErr;
+	}
+	return chunks.join("");
+};
+
 const baseProps = (
 	api: FakeNeonApi,
 	out: PassThrough,
@@ -1223,21 +1238,6 @@ describe("config commands", () => {
 			);
 		};
 
-		const captureStderr = async (run: () => Promise<void>) => {
-			const chunks: string[] = [];
-			const origErr = process.stderr.write.bind(process.stderr);
-			process.stderr.write = ((chunk: string | Uint8Array) => {
-				chunks.push(chunk.toString());
-				return true;
-			}) as typeof process.stderr.write;
-			try {
-				await run();
-			} finally {
-				process.stderr.write = origErr;
-			}
-			return chunks.join("");
-		};
-
 		const withPollTimeout = async <T>(
 			run: () => Promise<T>,
 		): Promise<T> => {
@@ -1433,20 +1433,6 @@ describe("config commands", () => {
 	});
 
 	describe("Neon Auth wiring steps after apply", () => {
-		const captureStderr = async (run: () => Promise<void>) => {
-			const chunks: string[] = [];
-			const origErr = process.stderr.write.bind(process.stderr);
-			process.stderr.write = ((chunk: string | Uint8Array) => {
-				chunks.push(chunk.toString());
-				return true;
-			}) as typeof process.stderr.write;
-			try {
-				await run();
-			} finally {
-				process.stderr.write = origErr;
-			}
-			return chunks.join("");
-		};
 		const writePackageJson = (dependencies: Record<string, string>) => {
 			writeFileSync(
 				join(cwd, "package.json"),
