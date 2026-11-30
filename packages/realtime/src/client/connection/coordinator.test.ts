@@ -966,7 +966,7 @@ describe("ConnectionCoordinator", () => {
 			stuck.sent.filter((message) => message.type === "subscribe"),
 		).toHaveLength(1);
 
-		// The heartbeat retires the stuck socket, and the reconnect resubscribes
+		// The client retires the stuck socket, and the reconnect resubscribes
 		// with the envelope the renewal carried.
 		await vi.advanceTimersByTimeAsync(31);
 		expect(FakeWebSocket.instances).toHaveLength(2);
@@ -988,6 +988,75 @@ describe("ConnectionCoordinator", () => {
 		await vi.advanceTimersByTimeAsync(0);
 		expect(renewed).toBe(true);
 		expect(callbacks.admitted).toHaveBeenCalledTimes(2);
+		expect(callbacks.failed).not.toHaveBeenCalled();
+		coordinator.close();
+	});
+
+	it("without a heartbeat, reconnects when the resubscribe after renewal_failed can't be sent", async () => {
+		vi.useFakeTimers();
+		const coordinator = createCoordinator({ heartbeat: false });
+		const handle = coordinator.subscribe(
+			{ capability: "legacy" },
+			target(),
+		);
+		const stuck = admit();
+		void handle.renew({ capability: "envelope" }).catch(() => undefined);
+
+		stuck.emitCloseOnClose = false;
+		stuck.close();
+		stuck.receive({
+			type: "subscription_error",
+			live_id: "41",
+			code: "renewal_failed",
+			message: "renewal must keep the subscription's scheme",
+		});
+		await vi.advanceTimersByTimeAsync(1);
+
+		expect(FakeWebSocket.instances).toHaveLength(2);
+		const replacement = defined(FakeWebSocket.instances[1]);
+		replacement.open();
+		replacement.receive({ type: "ready" });
+		expect(
+			replacement.sent.find((message) => message.type === "subscribe"),
+		).toMatchObject({ authorization: "envelope" });
+		coordinator.close();
+	});
+
+	it("without a heartbeat, reconnects when a renewal can't be sent", async () => {
+		vi.useFakeTimers();
+		const callbacks = target();
+		const coordinator = createCoordinator({ heartbeat: false });
+		const handle = coordinator.subscribe(
+			{ capability: "first" },
+			callbacks,
+		);
+		const stuck = admit();
+		stuck.emitCloseOnClose = false;
+		stuck.close();
+		let renewed = false;
+		void handle.renew({ capability: "second" }).then(() => {
+			renewed = true;
+		});
+		await vi.advanceTimersByTimeAsync(1);
+
+		expect(FakeWebSocket.instances).toHaveLength(2);
+		const replacement = defined(FakeWebSocket.instances[1]);
+		replacement.open();
+		replacement.receive({ type: "ready" });
+		const resubscribe = defined(
+			replacement.sent.find((message) => message.type === "subscribe"),
+		);
+		expect(resubscribe.authorization).toBe("second");
+		replacement.receive({
+			type: "subscribed",
+			request_id: resubscribe.request_id,
+			live_id: "42",
+			epoch: "2",
+			first_sequence: "1",
+			columns: [],
+		});
+		await vi.advanceTimersByTimeAsync(0);
+		expect(renewed).toBe(true);
 		expect(callbacks.failed).not.toHaveBeenCalled();
 		coordinator.close();
 	});
