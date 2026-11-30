@@ -142,7 +142,8 @@ async function cachedRealtimeKeys(
 			current.pending = undefined;
 			current.value = keys;
 			current.expiresAt = startedAt + cacheSeconds * 1_000;
-			if (cacheSeconds === 0) forget();
+			// A slow answer can expire before it arrives.
+			if (current.expiresAt <= clock()) forget();
 			return keys;
 		},
 		(error: unknown) => {

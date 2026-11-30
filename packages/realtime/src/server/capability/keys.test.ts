@@ -250,6 +250,19 @@ describe("Realtime key cache", () => {
 		expect(realtimeKeyCacheSize(fetchImpl)).toBe(1);
 	});
 
+	it("keeps no entry for an answer that expired before it arrived", async () => {
+		const fetchImpl = fetchReturning(() => {
+			// A cold-starting VM answers after 30 s, through a shared cache
+			// that has held the list for 580 of its 600 s.
+			vi.advanceTimersByTime(30_000);
+			const response = keysResponse([jwk(primary)]);
+			response.headers.set("age", "580");
+			return response;
+		});
+		expect((await keyFrom(fetchImpl)).kid).toBe(primary.kid);
+		expect(realtimeKeyCacheSize(fetchImpl)).toBe(0);
+	});
+
 	it("drops expired key lists of branches it doesn't see again", async () => {
 		const fetchImpl = fetchReturning(() => keysResponse([jwk(primary)]));
 		const branch = (name: string) =>
