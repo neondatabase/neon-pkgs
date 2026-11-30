@@ -244,11 +244,8 @@ describe("subscribe command", () => {
 			branchId: "branch-1",
 			apiKey: "api-key",
 			apiHost: "https://console-stage.example/api/v2",
-			envKeys: [
-				"DATABASE_URL",
-				"NEON_REALTIME_URL",
-				"NEON_REALTIME_SECRET",
-			],
+			services: ["realtime"],
+			envKeys: ["DATABASE_URL"],
 		});
 		expect(setupResult.resolveEnv).toHaveBeenCalledOnce();
 		expect(setupResult.connectionOptions()).toEqual({

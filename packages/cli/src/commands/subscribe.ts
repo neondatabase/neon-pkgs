@@ -140,7 +140,8 @@ export const subscribe = async (
 	const branchId = await resolveBranchId(props);
 	// The SDK seals envelopes with DATABASE_URL's login when the branch
 	// publishes a key, and needs the legacy secret only for a server that
-	// predates them. The secret is left out when the branch has turned it off.
+	// predates them. Selecting Realtime as a service, the secret is left out
+	// while the branch has it turned off.
 	const { vars } = await resolveEnv({
 		cwd: props.cwd ?? process.cwd(),
 		contextFile: props.contextFile,
@@ -149,7 +150,8 @@ export const subscribe = async (
 		apiKey: props.apiKey,
 		apiHost: props.apiHost,
 		...(props.runtimeApi ? { api: props.runtimeApi } : {}),
-		envKeys: ["DATABASE_URL", "NEON_REALTIME_URL", "NEON_REALTIME_SECRET"],
+		services: ["realtime"],
+		envKeys: ["DATABASE_URL"],
 	});
 
 	const url = requiredEnv(vars, "NEON_REALTIME_URL");

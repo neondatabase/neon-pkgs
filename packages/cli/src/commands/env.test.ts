@@ -48,6 +48,7 @@ import {
 	type PullOutcome,
 	pull,
 } from "./env.js";
+import { subscribe } from "./subscribe.js";
 
 const PROJECT_ID = "patient-art-12345";
 const BRANCH_ID = "br-snowy-frost-12345";
@@ -934,6 +935,83 @@ describe("env pull --service", () => {
 		const env = readEnvFile(join(cwd, ".env.local"));
 		expect(env.NEON_REALTIME_URL).toBe("wss://realtime.fake.neon.tech/v1");
 		expect(env).not.toHaveProperty("NEON_REALTIME_SECRET");
+	});
+
+	it("fails clearly, and leaves the file alone, when --env selects a secret that is off", async () => {
+		const stale = "stale";
+		writeFileSync(
+			join(cwd, ".env.local"),
+			`NEON_REALTIME_SECRET=${stale}\n`,
+		);
+		const api = new FakeNeonApi({
+			getProjectBranchRealtime: async () => ({
+				enabled: true,
+				pending: false,
+				invocationUrl: "https://realtime.fake.neon.tech/v1",
+			}),
+			getProjectBranchRealtimeSecret: async () => {
+				throw new PlatformError(
+					ErrorCode.NotFound,
+					"getProjectBranchRealtimeSecret failed: resource not found on Neon.",
+				);
+			},
+		});
+
+		await expect(
+			pull({ ...baseProps(api, cwd), envKeys: ["NEON_REALTIME_SECRET"] }),
+		).rejects.toThrow(
+			/NEON_REALTIME_SECRET was selected, but branch .* has its Realtime secret turned off/,
+		);
+		expect(readEnvFile(join(cwd, ".env.local"))).toEqual({
+			NEON_REALTIME_SECRET: stale,
+		});
+	});
+
+	it("subscribes with DATABASE_URL alone on a branch whose Realtime secret is off", async () => {
+		const api = new FakeNeonApi({
+			getProjectBranchRealtime: async () => ({
+				enabled: true,
+				pending: false,
+				invocationUrl: "https://realtime.fake.neon.tech/v1",
+			}),
+			getProjectBranchRealtimeSecret: async () => {
+				throw new PlatformError(
+					ErrorCode.NotFound,
+					"getProjectBranchRealtimeSecret failed: resource not found on Neon.",
+				);
+			},
+		});
+		const getSecret = vi.spyOn(api, "getProjectBranchRealtimeSecret");
+		let connection: unknown;
+		const stop = new Error("connected");
+
+		await expect(
+			subscribe(
+				{
+					...baseProps(api, cwd),
+					query: "SELECT 1",
+					changes: false,
+					signal: new AbortController().signal,
+					out: process.stdout,
+					output: "json",
+				},
+				{
+					resolveBranchId: async () => BRANCH_ID,
+					connect: async (options) => {
+						connection = options;
+						throw stop;
+					},
+				},
+			),
+		).rejects.toBe(stop);
+
+		expect(connection).toEqual({
+			url: "wss://realtime.fake.neon.tech/v1",
+			databaseUrl: expect.stringMatching(/^postgres/),
+			database: expect.any(String),
+			debugMode: false,
+		});
+		expect(getSecret).toHaveBeenCalledOnce();
 	});
 
 	it("fails by name when a selected service is not on the branch", async () => {
