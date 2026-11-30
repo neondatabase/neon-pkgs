@@ -280,6 +280,38 @@ describe("Realtime key cache", () => {
 		expect(fetchImpl).toHaveBeenCalledTimes(1_002);
 	});
 
+	it("never drops a lookup in flight to stay within 1,000 key lists", async () => {
+		const slowUrl = realtimeKeysUrl("wss://ep-starting.example.test");
+		let release!: () => void;
+		const started = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const fetchImpl = vi.fn<RealtimeFetch>(async (url) => {
+			if (url !== slowUrl) return keysResponse([jwk(primary)]);
+			await started;
+			return keysResponse([jwk(secondary)]);
+		});
+		const starting = cachedRealtimeKey(slowUrl, fetchImpl);
+		for (let index = 0; index < 1_000; index += 1) {
+			await cachedRealtimeKey(
+				realtimeKeysUrl(`wss://ep-${index}.example.test`),
+				fetchImpl,
+			);
+		}
+		const joining = cachedRealtimeKey(slowUrl, fetchImpl);
+
+		release();
+		expect((await starting)?.kid).toBe(secondary.kid);
+		expect((await joining)?.kid).toBe(secondary.kid);
+		expect((await cachedRealtimeKey(slowUrl, fetchImpl))?.kid).toBe(
+			secondary.kid,
+		);
+		expect(
+			fetchImpl.mock.calls.filter(([url]) => url === slowUrl),
+		).toHaveLength(1);
+		expect(realtimeKeyCacheSize(fetchImpl)).toBe(1_000);
+	});
+
 	it("caps max-age at 600 seconds", async () => {
 		const fetchImpl = fetchReturning(() =>
 			keysResponse([jwk(primary)], "max-age=86400"),
