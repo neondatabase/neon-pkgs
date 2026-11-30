@@ -391,10 +391,12 @@ describe("OIDC tokens shared across SDK instances", () => {
 				`branch-${branch}`,
 				() => NOW_SECONDS * 1_000,
 			);
-		for (let branch = 0; branch < 1_000; branch += 1) await login(branch)();
-		// Another SDK instance uses branch 0's token, so branch 1 is now the
-		// least recently used.
-		await login(0)();
+		// One long-lived SDK instance for branch 0.
+		const branch0 = login(0);
+		await branch0();
+		for (let branch = 1; branch < 1_000; branch += 1) await login(branch)();
+		// Its next use makes branch 1 the least recently used.
+		await branch0();
 		expect(source).toHaveBeenCalledTimes(1_000);
 
 		await login(1_000)();
@@ -403,6 +405,53 @@ describe("OIDC tokens shared across SDK instances", () => {
 		expect(source).toHaveBeenCalledTimes(1_001);
 		await login(1)();
 		expect(source).toHaveBeenCalledTimes(1_002);
+	});
+
+	it("keeps one shared token per branch after a dropped one is swept", async () => {
+		let issued = 0;
+		const source = vi.fn(() =>
+			jwt({ exp: NOW_SECONDS + 3_600, n: issued++ }),
+		);
+		const login = (branch: string) =>
+			createLoginSource(parts, source, branch, () => NOW_SECONDS * 1_000);
+		const first = login("branch-a");
+		await first();
+		// The token is rejected and dropped, and SDK instances are created for
+		// another branch and then for this one again.
+		first.drop();
+		login("branch-b");
+		const second = login("branch-a");
+		const token = (await second()).credential;
+
+		expect((await first()).credential).toBe(token);
+		expect(source).toHaveBeenCalledTimes(2);
+		// A drop from either instance reaches the token both use.
+		first.drop();
+		const next = (await second()).credential;
+		expect(next).not.toBe(token);
+		expect((await first()).credential).toBe(next);
+		expect(source).toHaveBeenCalledTimes(3);
+	});
+
+	it("keeps sharing with a branch's new SDK instances after its token was evicted", async () => {
+		let issued = 0;
+		const source = vi.fn(() =>
+			jwt({ exp: NOW_SECONDS + 3_600, n: issued++ }),
+		);
+		const login = (branch: number) =>
+			createLoginSource(
+				parts,
+				source,
+				`branch-${branch}`,
+				() => NOW_SECONDS * 1_000,
+			);
+		const longLived = login(0);
+		await longLived();
+		for (let branch = 1; branch <= 1_000; branch += 1)
+			await login(branch)();
+
+		const token = (await login(0)()).credential;
+		expect((await longLived()).credential).toBe(token);
 	});
 
 	it("drops destinations whose tokens have expired", async () => {

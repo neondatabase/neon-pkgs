@@ -165,35 +165,41 @@ interface TokenReuse {
 
 const reusers = new WeakMap<OidcTokenSource, Map<string, TokenReuse>>();
 
+/** A token source's shared tokens for one destination. */
+interface SharedTokens {
+	(): Promise<string>;
+	/** Forget the shared token, for every SDK instance that uses it. */
+	readonly drop: () => void;
+}
+
 /**
  * Share one cache per token source and destination, across SDK instances.
- * Each use marks its destination as recently used.
+ * Each use looks the shared entry up, creating it if it's gone, so every
+ * instance uses and drops the same one. A use marks it recently used.
  */
 function reusableTokens(
 	source: OidcTokenSource,
 	destination: string,
 	clock: () => number,
-): TokenReuse {
-	let byDestination = reusers.get(source);
-	if (!byDestination) {
-		byDestination = new Map();
-		reusers.set(source, byDestination);
-	}
-	const shared = byDestination;
-	const reuse = shared.get(destination) ?? createTokenReuse(source, clock);
-	share(shared, destination, reuse);
+): SharedTokens {
 	return Object.assign(
 		() => {
-			const current = shared.get(destination);
-			if (current === reuse) {
-				shared.delete(destination);
-				shared.set(destination, reuse);
-			} else if (current === undefined) {
-				share(shared, destination, reuse);
+			let byDestination = reusers.get(source);
+			if (!byDestination) {
+				byDestination = new Map();
+				reusers.set(source, byDestination);
+			}
+			let reuse = byDestination.get(destination);
+			if (reuse) {
+				byDestination.delete(destination);
+				byDestination.set(destination, reuse);
+			} else {
+				reuse = createTokenReuse(source, clock);
+				share(byDestination, destination, reuse);
 			}
 			return reuse();
 		},
-		{ drop: reuse.drop, state: reuse.state },
+		{ drop: () => reusers.get(source)?.get(destination)?.drop() },
 	);
 }
 
