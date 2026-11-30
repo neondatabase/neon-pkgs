@@ -39,6 +39,8 @@ let current: SpendingLimitResponse;
 let requests: Request[];
 let error: { code: string; message: string } | undefined;
 let errorStatus: number;
+let failuresRemaining: number;
+let dropConnection: boolean;
 let concurrentAmount: number | null | undefined;
 let replaceRejectedToken: boolean;
 let organizations: { id: string; name: string }[];
@@ -48,6 +50,8 @@ beforeEach(async () => {
 	requests = [];
 	error = undefined;
 	errorStatus = 403;
+	failuresRemaining = Number.POSITIVE_INFINITY;
+	dropConnection = false;
 	concurrentAmount = undefined;
 	replaceRejectedToken = false;
 	organizations = [{ id: "org-test", name: "Test" }];
@@ -70,7 +74,13 @@ beforeEach(async () => {
 				contentType: req.headers["content-type"],
 			});
 			res.setHeader("Content-Type", "application/json");
-			if (error) {
+			if (dropConnection) {
+				res.destroy();
+				return;
+			}
+			if (error && failuresRemaining > 0) {
+				failuresRemaining -= 1;
+				res.setHeader("Retry-After", "0");
 				if (replaceRejectedToken) {
 					replaceRejectedToken = false;
 					await writeFile(
@@ -554,8 +564,8 @@ describe("organization spending-limit CLI", () => {
 	});
 
 	it.each([
-		403, 404, 405, 423, 429, 501, 503,
-	])("disable surfaces HTTP %s without fallback or retry", async (status) => {
+		403, 404, 405, 501,
+	])("disable surfaces permanent HTTP %s without fallback or retry", async (status) => {
 		errorStatus = status;
 		error = {
 			code:
@@ -572,7 +582,42 @@ describe("organization spending-limit CLI", () => {
 		expect(requests[0].rawBody).toBe("");
 	});
 
-	it("does not replay disable after stored OAuth credentials are replaced following a 401", async () => {
+	it.each([
+		423, 429, 503,
+	])("disable recovers from HTTP %s with the same atomic POST", async (status) => {
+		errorStatus = status;
+		error = { code: "TEMPORARILY_UNAVAILABLE", message: "Try again" };
+		failuresRemaining = 1;
+		concurrentAmount = 20000;
+		const result = await spendingLimit(["disable"]);
+		expect(result.code, result.stderr).toBe(0);
+		expect(
+			requests.map((req) => [req.method, req.path, req.rawBody]),
+		).toEqual([
+			[
+				"POST",
+				"/api/v2/organizations/org-test/billing/spending_limit/disable",
+				"",
+			],
+			[
+				"POST",
+				"/api/v2/organizations/org-test/billing/spending_limit/disable",
+				"",
+			],
+		]);
+		expect(current.spending_limit_cents).toBe(20000);
+		expect(current.spending_limit_enabled).toBe(false);
+	});
+
+	it("does not retry an ambiguous network failure during disable", async () => {
+		dropConnection = true;
+		const result = await spendingLimit(["disable"]);
+		expect(result.code).toBe(1);
+		expect(result.stdout).toBe("");
+		expect(requests.map((req) => req.method)).toEqual(["POST"]);
+	});
+
+	it("retries disable with replacement stored OAuth credentials following a 401", async () => {
 		await writeFile(
 			join(configDir, "credentials.json"),
 			JSON.stringify({
@@ -584,6 +629,7 @@ describe("organization spending-limit CLI", () => {
 		errorStatus = 401;
 		error = { code: "UNAUTHORIZED", message: "Unauthorized" };
 		replaceRejectedToken = true;
+		failuresRemaining = 1;
 		const result = await runCli(
 			[
 				"org",
@@ -597,11 +643,14 @@ describe("organization spending-limit CLI", () => {
 			"json",
 			true,
 		);
-		expect(result.code).toBe(1);
-		expect(result.stderr).toContain("Authentication failed");
-		expect(requests.map((req) => req.method)).toEqual(["POST"]);
-		expect(requests[0].authorization).toBe("Bearer rejected-access-token");
-		expect(requests[0].rawBody).toBe("");
+		expect(result.code, result.stderr).toBe(0);
+		expect(
+			requests.map((req) => [req.method, req.authorization, req.rawBody]),
+		).toEqual([
+			["POST", "Bearer rejected-access-token", ""],
+			["POST", "Bearer replacement-access-token", ""],
+		]);
+		expect(current.spending_limit_enabled).toBe(false);
 	});
 
 	it.each([
@@ -783,6 +832,29 @@ describe("organization spending-limit CLI", () => {
 		expect(result.stderr).toContain(error.message);
 		expect(result.stderr).toContain("Organization Admin");
 		expect(requests).toHaveLength(1);
+	});
+
+	it.each([
+		[
+			503,
+			"current invoice usage is not available; retry after the next cost observation",
+		],
+		[404, "spending limit enforcement is not available"],
+	] as const)("explains the notification-only option after an enabling HTTP %s refusal", async (status, message) => {
+		errorStatus = status;
+		error = { code: "TEST_REFUSAL", message };
+		const result = await spendingLimit([
+			"set",
+			"100",
+			"--suspend-on-limit",
+		]);
+		expect(result.code).toBe(1);
+		expect(result.stderr).toContain(message);
+		expect(result.stderr).toContain("--suspend-on-limit=false");
+		expect(result.stderr).toContain("without a usage observation");
+		expect(result.stdout).toBe("");
+		expect(requests).toHaveLength(status === 503 ? 6 : 1);
+		expect(requests.every((req) => req.method === "PUT")).toBe(true);
 	});
 
 	it("prints the spending limit code and Billing guidance for an existing blocked command and exits without retry", async () => {

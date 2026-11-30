@@ -1663,7 +1663,9 @@ options out of the request so the server applies its availability gate and defau
 turns suspension off while preserving the current notification amount, including
 concurrent changes or deletion; an unset threshold stays unset. It requires no
 invoice observation. Older servers can reject the new endpoint; the CLI surfaces
-that error without retrying or falling back to GET/PUT or DELETE.
+that error without falling back to GET/PUT or DELETE. Disable uses the same safe
+423/429/503 retries and 401/SSO authentication recovery as other commands; an
+ambiguous network failure is not retried.
 Spending limit writes require an Organization Admin on an eligible non-free plan.
 
 Table, JSON, and YAML output show the server's current-invoice usage, observation

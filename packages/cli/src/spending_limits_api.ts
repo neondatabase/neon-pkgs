@@ -88,10 +88,7 @@ const request = async (
 	method: "GET" | "PUT" | "POST",
 	body?: SpendingLimitUpdate,
 ): Promise<SpendingLimitResponse> => {
-	const data = await getNeonClient(
-		props,
-		method === "POST" ? { retries: 0 } : undefined,
-	)
+	const data = await getNeonClient(props)
 		.request({
 			path: `${spendingLimitPath(props.orgId)}${method === "POST" ? "/disable" : ""}`,
 			method,
