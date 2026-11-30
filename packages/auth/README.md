@@ -332,7 +332,7 @@ See the [Next.js Setup Guide](./NEXT-JS.md) for comprehensive documentation incl
 - Setting up auth server instance with `createNeonAuth()` for handler, middleware and api methods  
 - Client-side auth with `createAuthClient()` for client components
 - Setting up Better Auth UI 1.7 (`AuthProvider`, `<Auth>`, `<Settings>`) with the shadcn CLI
-- Protecting routes with `auth.middleware({ loginUrl, publicRoutes })`
+- Protecting routes with `auth.middleware({ loginUrl, publicRoutes, basePath })`
 - Using `authClient.useSession()` hook in client components
 
 ## Server toolkit (for framework adapter authors)
