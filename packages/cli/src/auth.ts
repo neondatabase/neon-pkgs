@@ -95,10 +95,27 @@ export const classifyRefreshFailure = (err: unknown): AuthRefreshError => {
 	);
 };
 
+const signInError = (err: unknown): Error => {
+	const rejection = oauthRejection(err);
+	if (!rejection) {
+		return new Error(
+			`Sign-in failed: ${err instanceof Error ? err.message : String(err)}`,
+		);
+	}
+	return new Error(
+		`The Neon authorization server rejected the sign-in: ${rejection.error}${
+			rejection.description ? `: ${rejection.description}` : ""
+		}`,
+	);
+};
+
 const oauthRejection = (
 	err: unknown,
 ): { error: string; description?: string } | null => {
-	if (err instanceof client.ResponseBodyError) {
+	if (
+		err instanceof client.ResponseBodyError ||
+		err instanceof client.AuthorizationResponseError
+	) {
 		return {
 			error: err.error,
 			...(err.error_description
@@ -288,6 +305,10 @@ export const auth = async ({
 			);
 		}, AUTH_TIMEOUT_MINUTES * 60_000);
 
+		// The authorization server accepts a code once, and on reuse revokes the tokens the
+		// first exchange issued. A repeated callback must share that exchange, not redo it.
+		let exchange: Promise<client.TokenEndpointResponse> | undefined;
+
 		const onRequest = async (
 			request: IncomingMessage,
 			response: ServerResponse,
@@ -295,7 +316,10 @@ export const auth = async ({
 			//
 			// Wait for callback and follow oauth flow.
 			//
-			if (!request.url?.startsWith("/callback")) {
+			const callbackUrl = request.url?.startsWith("/callback")
+				? new URL(request.url, `http://127.0.0.1:${listen_port}`)
+				: undefined;
+			if (callbackUrl?.pathname !== "/callback") {
 				response.writeHead(404);
 				response.end();
 				return;
@@ -312,16 +336,39 @@ export const auth = async ({
 				return;
 			}
 
+			if (
+				!callbackUrl.searchParams.has("code") &&
+				!callbackUrl.searchParams.has("error")
+			) {
+				response.writeHead(400);
+				response.end();
+				return;
+			}
+
 			log.debug(`Callback received: ${request.url}`);
-			const tokenSet: client.TokenEndpointResponse =
-				await client.authorizationCodeGrant(
-					configuration,
-					new URL(request.url, `http://127.0.0.1:${listen_port}`),
-					{
-						pkceCodeVerifier: codeVerifier,
-						expectedState: state,
-					},
+			exchange ??= client.authorizationCodeGrant(
+				configuration,
+				callbackUrl,
+				{
+					pkceCodeVerifier: codeVerifier,
+					expectedState: state,
+				},
+			);
+			let tokenSet: client.TokenEndpointResponse;
+			try {
+				tokenSet = await exchange;
+			} catch (err) {
+				response.writeHead(400, {
+					"Content-Type": "text/plain; charset=utf-8",
+				});
+				response.end(
+					"Sign-in failed. Return to the terminal for details.\n",
 				);
+				clearTimeout(timer);
+				reject(signInError(err));
+				server.close();
+				return;
+			}
 
 			response.writeHead(200, { "Content-Type": "text/html" });
 			createReadStream(
