@@ -789,10 +789,10 @@ describe("MCP catalog size", () => {
 				(sum, value) => sum + JSON.stringify(value).length,
 				0,
 			) / 4;
-		// About 43,893 tokens, preserving the original organization and API-key guidance.
+		// About 43,938 tokens, including delete's admin guidance and disable alternative.
 		expect(
 			tokens(listed.map(({ outputSchema: _output, ...tool }) => tool)),
-		).toBeLessThan(43_900);
+		).toBeLessThan(43_950);
 		// About 21,800 tokens: every tool's top-level result fields, typed.
 		expect(tokens(listed.map((tool) => tool.outputSchema))).toBeLessThan(
 			22_000,

@@ -138,7 +138,7 @@ export const toolDescriptions: Readonly<Partial<Record<NeonToolId, string>>> = {
 	"organizations.invitations.list": "Lists an organization's pending and accepted invitations.",
 	"organizations.invitations.create": "Invites people to an organization by email; existing Neon users join at once, others are asked to sign up.",
 	"organizations.spendingLimit.set": "Sets spending limit; admin only.",
-	"organizations.spendingLimit.delete": "Clears amount, emails and suspension.",
+	"organizations.spendingLimit.delete": "Deletes an organization's spending-limit threshold, notification emails, and suspension. Admin only; idempotent. To turn off suspension while keeping the threshold and emails, use {{organizations.spendingLimit.disable}}.",
 	"organizations.apiKeys.list": "Lists an organization's API keys, without their tokens.",
 	"organizations.apiKeys.create": "Creates an organization API key, optionally limited to one project. The key is returned once: show it to the user and tell them to store it.",
 	"organizations.apiKeys.revoke": "Revokes an organization API key. Irreversible.",
