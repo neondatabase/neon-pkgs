@@ -1,5 +1,14 @@
 # neonctl
 
+## 9.10.3
+
+### Patch Changes
+
+- Updated dependencies [34b8bed]
+- Updated dependencies [9ca32e2]
+- Updated dependencies [9329f5b]
+  - neon@9.10.3
+
 ## 9.10.2
 
 ### Patch Changes
