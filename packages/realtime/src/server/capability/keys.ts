@@ -119,12 +119,15 @@ async function cachedRealtimeKeys(
 	entry ??= { expiresAt: 0 };
 	cache.set(keysUrl, entry);
 	const current = entry;
+	// The answer may be older than the request, never newer, so its cache
+	// period counts from when the request started.
+	const startedAt = clock();
 	const pending = loadRealtimeKeys(keysUrl, fetchImpl).then(
 		({ keys, cacheSeconds }) => {
 			current.pending = undefined;
 			current.value = keys;
 			current.expiresAt =
-				cacheSeconds > 0 ? clock() + cacheSeconds * 1_000 : 0;
+				cacheSeconds > 0 ? startedAt + cacheSeconds * 1_000 : 0;
 			return keys;
 		},
 		(error: unknown) => {
@@ -363,7 +366,11 @@ export async function importRealtimePublicKey(
 	}
 }
 
-/** Honour `max-age` up to 600 s; cache nothing for `no-store` or no header. */
+/**
+ * Honour `max-age` up to 600 s, less the `Age` a shared cache reports, so a
+ * key is never kept more than 600 s after the proxy served it. Cache nothing
+ * for `no-store` or no header.
+ */
 function cacheSeconds(headers: Headers): number {
 	const directives = (headers.get("cache-control") ?? "")
 		.toLowerCase()
@@ -374,9 +381,18 @@ function cacheSeconds(headers: Headers): number {
 	}
 	for (const directive of directives) {
 		const match = /^max-age=(\d+)$/.exec(directive);
-		if (match) return Math.min(Number(match[1]), MAX_CACHE_SECONDS);
+		if (match) {
+			const maxAge = Math.min(Number(match[1]), MAX_CACHE_SECONDS);
+			return Math.max(0, maxAge - ageSeconds(headers));
+		}
 	}
 	return 0;
+}
+
+/** The `Age` header, read as RFC 9111 says: its first value, if valid. */
+function ageSeconds(headers: Headers): number {
+	const age = (headers.get("age") ?? "").split(",")[0]?.trim() ?? "";
+	return /^\d+$/.test(age) ? Number(age) : 0;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
