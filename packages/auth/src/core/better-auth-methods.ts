@@ -456,14 +456,21 @@ const OAUTH2_ENDPOINT_TAIL = new RegExp(
 	`/oauth2/(?:${OAUTH2_ENDPOINTS.join("|")})/?$`,
 );
 
+/**
+ * Whether the URL is one of the OAuth provider routes. Only the path tail is
+ * matched, so an `oauth2` host, query string, or earlier path segment does not
+ * count.
+ */
+export function isOAuth2EndpointUrl(url: string): boolean {
+	return OAUTH2_ENDPOINT_TAIL.test(new URL(url, "http://localhost").pathname);
+}
+
 export function deriveBetterAuthMethodFromUrl(
 	url: string,
 ): keyof typeof BETTER_AUTH_METHODS_HOOKS | undefined {
 	// The OAuth provider's `/oauth2/token` would otherwise match the `/token`
-	// session check below and be answered from the session cache. Only the path
-	// tail is matched, so an `oauth2` host, query string, or earlier path segment
-	// does not suppress classification.
-	if (OAUTH2_ENDPOINT_TAIL.test(new URL(url, "http://localhost").pathname)) {
+	// session check below and be answered from the session cache.
+	if (isOAuth2EndpointUrl(url)) {
 		return undefined;
 	}
 	if (url.includes("/sign-in/anonymous")) {

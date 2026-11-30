@@ -30,6 +30,9 @@ class TestAdapter extends NeonAuthAdapterCore {
 }
 
 const TEST_URL = "https://auth.example.com/api/auth/sign-in/email";
+const OAUTH_TOKEN_URL = "https://auth.example.com/api/auth/oauth2/token";
+const OAUTH_CONTINUE_URL = "https://auth.example.com/api/auth/oauth2/continue";
+const NON_OAUTH_NOT_FOUND_URL = "https://auth.example.com/api/auth/get-thing";
 
 describe("NeonAuthAdapterCore customFetchImpl error normalization", () => {
 	const originalFetch = globalThis.fetch;
@@ -45,6 +48,47 @@ describe("NeonAuthAdapterCore customFetchImpl error normalization", () => {
 	});
 
 	describe("main customFetchImpl branch", () => {
+		test("a non-OAuth route with an error body keeps the generic message and exposes no OAuth fields", async () => {
+			const adapter = new TestAdapter({
+				baseURL: "https://auth.example.com",
+			});
+			const customFetchImpl = adapter.getCustomFetchImpl();
+
+			fetchMock.mockResolvedValueOnce(
+				Response.json(
+					{
+						error: "Not Found",
+						error_description: "upstream detail",
+					},
+					{
+						status: 404,
+						statusText: "Not Found",
+						headers: { "Content-Type": "application/json" },
+					},
+				),
+			);
+
+			let thrown: unknown;
+			try {
+				await customFetchImpl(NON_OAUTH_NOT_FOUND_URL, {
+					method: "POST",
+				});
+			} catch (error) {
+				thrown = error;
+			}
+
+			const err = thrown as AuthHttpError;
+			expect(err.message).toBe("HTTP 404 Not Found");
+			expect(err.status).toBe(404);
+			expect(err.oauthError).toBeUndefined();
+			expect(err.oauthErrorDescription).toBeUndefined();
+			expect(err.error).toEqual({
+				error: "Not Found",
+				error_description: "upstream detail",
+				status: 404,
+			});
+		});
+
 		test("surfaces OAuth error and error_description from an RFC 6749 error body", async () => {
 			const adapter = new TestAdapter({
 				baseURL: "https://auth.example.com",
@@ -67,7 +111,7 @@ describe("NeonAuthAdapterCore customFetchImpl error normalization", () => {
 
 			let thrown: unknown;
 			try {
-				await customFetchImpl(TEST_URL, {
+				await customFetchImpl(OAUTH_TOKEN_URL, {
 					method: "POST",
 				});
 			} catch (error) {
@@ -109,7 +153,7 @@ describe("NeonAuthAdapterCore customFetchImpl error normalization", () => {
 
 			let thrown: unknown;
 			try {
-				await customFetchImpl(TEST_URL, {
+				await customFetchImpl(OAUTH_CONTINUE_URL, {
 					method: "POST",
 				});
 			} catch (error) {
@@ -132,14 +176,14 @@ describe("NeonAuthAdapterCore customFetchImpl error normalization", () => {
 			fetchMock.mockResolvedValueOnce(
 				Response.json(
 					{
-						message: "Invalid email or password",
-						code: "INVALID_EMAIL_OR_PASSWORD",
+						message: "User not found",
+						code: "USER_NOT_FOUND",
 						error: "invalid_grant",
 						error_description: "ignored for the message",
 					},
 					{
-						status: 401,
-						statusText: "Unauthorized",
+						status: 400,
+						statusText: "Bad Request",
 						headers: { "Content-Type": "application/json" },
 					},
 				),
@@ -147,7 +191,7 @@ describe("NeonAuthAdapterCore customFetchImpl error normalization", () => {
 
 			let thrown: unknown;
 			try {
-				await customFetchImpl(TEST_URL, {
+				await customFetchImpl(OAUTH_TOKEN_URL, {
 					method: "POST",
 				});
 			} catch (error) {
@@ -155,8 +199,8 @@ describe("NeonAuthAdapterCore customFetchImpl error normalization", () => {
 			}
 
 			const err = thrown as AuthHttpError;
-			expect(err.code).toBe("invalid_credentials");
-			expect(err.message).toBe("Invalid email or password");
+			expect(err.code).toBe("user_not_found");
+			expect(err.message).toBe("User not found");
 			expect(err.oauthError).toBe("invalid_grant");
 			expect(err.oauthErrorDescription).toBe("ignored for the message");
 		});
@@ -285,6 +329,48 @@ describe("NeonAuthAdapterCore customFetchImpl error normalization", () => {
 	});
 
 	describe("force-fetch branch (X-Force-Fetch header)", () => {
+		test("a non-OAuth route with an error body keeps the generic message and exposes no OAuth fields", async () => {
+			const adapter = new TestAdapter({
+				baseURL: "https://auth.example.com",
+			});
+			const customFetchImpl = adapter.getCustomFetchImpl();
+
+			fetchMock.mockResolvedValueOnce(
+				Response.json(
+					{
+						error: "Not Found",
+						error_description: "upstream detail",
+					},
+					{
+						status: 404,
+						statusText: "Not Found",
+						headers: { "Content-Type": "application/json" },
+					},
+				),
+			);
+
+			let thrown: unknown;
+			try {
+				await customFetchImpl(NON_OAUTH_NOT_FOUND_URL, {
+					method: "POST",
+					headers: { [FORCE_FETCH_HEADER]: "1" },
+				});
+			} catch (error) {
+				thrown = error;
+			}
+
+			const err = thrown as AuthHttpError;
+			expect(err.message).toBe("HTTP 404 Not Found");
+			expect(err.status).toBe(404);
+			expect(err.oauthError).toBeUndefined();
+			expect(err.oauthErrorDescription).toBeUndefined();
+			expect(err.error).toEqual({
+				error: "Not Found",
+				error_description: "upstream detail",
+				status: 404,
+			});
+		});
+
 		test("surfaces OAuth error and error_description from an RFC 6749 error body", async () => {
 			const adapter = new TestAdapter({
 				baseURL: "https://auth.example.com",
@@ -307,7 +393,7 @@ describe("NeonAuthAdapterCore customFetchImpl error normalization", () => {
 
 			let thrown: unknown;
 			try {
-				await customFetchImpl(TEST_URL, {
+				await customFetchImpl(OAUTH_TOKEN_URL, {
 					method: "POST",
 					headers: { [FORCE_FETCH_HEADER]: "1" },
 				});
@@ -350,7 +436,7 @@ describe("NeonAuthAdapterCore customFetchImpl error normalization", () => {
 
 			let thrown: unknown;
 			try {
-				await customFetchImpl(TEST_URL, {
+				await customFetchImpl(OAUTH_CONTINUE_URL, {
 					method: "POST",
 					headers: { [FORCE_FETCH_HEADER]: "1" },
 				});
@@ -374,14 +460,14 @@ describe("NeonAuthAdapterCore customFetchImpl error normalization", () => {
 			fetchMock.mockResolvedValueOnce(
 				Response.json(
 					{
-						message: "Invalid email or password",
-						code: "INVALID_EMAIL_OR_PASSWORD",
+						message: "User not found",
+						code: "USER_NOT_FOUND",
 						error: "invalid_grant",
 						error_description: "ignored for the message",
 					},
 					{
-						status: 401,
-						statusText: "Unauthorized",
+						status: 400,
+						statusText: "Bad Request",
 						headers: { "Content-Type": "application/json" },
 					},
 				),
@@ -389,7 +475,7 @@ describe("NeonAuthAdapterCore customFetchImpl error normalization", () => {
 
 			let thrown: unknown;
 			try {
-				await customFetchImpl(TEST_URL, {
+				await customFetchImpl(OAUTH_TOKEN_URL, {
 					method: "POST",
 					headers: { [FORCE_FETCH_HEADER]: "1" },
 				});
@@ -398,8 +484,8 @@ describe("NeonAuthAdapterCore customFetchImpl error normalization", () => {
 			}
 
 			const err = thrown as AuthHttpError;
-			expect(err.code).toBe("invalid_credentials");
-			expect(err.message).toBe("Invalid email or password");
+			expect(err.code).toBe("user_not_found");
+			expect(err.message).toBe("User not found");
 			expect(err.oauthError).toBe("invalid_grant");
 			expect(err.oauthErrorDescription).toBe("ignored for the message");
 		});

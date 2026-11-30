@@ -8,6 +8,7 @@ import {
 } from "../adapters/supabase/errors/definitions";
 import { BETTER_AUTH_ERROR_MAP } from "../adapters/supabase/errors/mappings";
 import { toISOString } from "../utils/date";
+import { isOAuth2EndpointUrl } from "./better-auth-methods";
 import type {
 	BetterAuthErrorResponse,
 	BetterAuthSession,
@@ -121,14 +122,16 @@ export type AuthHttpError = AuthError & {
  * `.status`, to pick the 401, 403 and 429 messages, so `.error.status` carries
  * the raw HTTP status that `.status` does not.
  *
- * For an RFC 6749 OAuth error body (`{ error, error_description }`) the
- * `error` and `error_description` strings are also exposed as `oauthError` and
- * `oauthErrorDescription`, because `.error` is the whole body object and a
- * body without `message` or `code` otherwise leaves only the status-derived
- * message and code on the error itself.
+ * When `url` is one of the OAuth provider routes, an RFC 6749 error body
+ * (`{ error, error_description }`) is interpreted: the strings are exposed as
+ * `oauthError` and `oauthErrorDescription`, and fill in the message (and the
+ * code given to the normalizer) when the body has no `message` or `code`. Other
+ * routes keep the generic message, because a non-OAuth body such as a gateway's
+ * `{ "error": "Not Found" }` is not user-facing text.
  */
 export async function createHttpResponseError(
 	response: Response,
+	url?: string,
 ): Promise<AuthHttpError> {
 	const body: unknown = await response
 		.clone()
@@ -143,8 +146,11 @@ export async function createHttpResponseError(
 					error_description?: unknown;
 				})
 			: {};
-	const oauthError = nonEmptyString(record.error);
-	const oauthErrorDescription = nonEmptyString(record.error_description);
+	const isOAuthRoute = url !== undefined && isOAuth2EndpointUrl(url);
+	const oauthError = isOAuthRoute ? nonEmptyString(record.error) : undefined;
+	const oauthErrorDescription = isOAuthRoute
+		? nonEmptyString(record.error_description)
+		: undefined;
 	const error = normalizeBetterAuthError({
 		status: response.status,
 		statusText: response.statusText,

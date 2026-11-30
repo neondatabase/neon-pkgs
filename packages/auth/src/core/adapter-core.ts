@@ -103,7 +103,10 @@ export abstract class NeonAuthAdapterCore {
 						}
 
 						if (!response.ok) {
-							throw await createHttpResponseError(response);
+							throw await createHttpResponseError(
+								response,
+								url.toString(),
+							);
 						}
 
 						return response;
@@ -135,7 +138,10 @@ export abstract class NeonAuthAdapterCore {
 					}
 
 					if (!response.ok) {
-						throw await createHttpResponseError(response);
+						throw await createHttpResponseError(
+							response,
+							url.toString(),
+						);
 					}
 
 					// Clone the response so each caller gets a fresh body stream
