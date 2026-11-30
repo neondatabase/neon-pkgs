@@ -74,6 +74,22 @@ const roleOption = (describe: string) =>
 export const command = "orgs";
 export const describe = "Manage organizations";
 export const aliases = ["org"];
+// yargs discards invalid boolean literals before validation, turning e.g. `=yes` into false.
+const validateSuspensionOption = (value: boolean): boolean => {
+	for (const arg of process.argv.slice(2)) {
+		if (arg === "--") break;
+		const prefix = ["--suspend-on-limit=", "--suspendOnLimit="].find(
+			(name) => arg.startsWith(name),
+		);
+		if (prefix && !["true", "false"].includes(arg.slice(prefix.length))) {
+			throw new Error(
+				"--suspend-on-limit accepts only true or false. Use --suspend-on-limit to enable suspension or --suspend-on-limit=false for notifications only.",
+			);
+		}
+	}
+	return value;
+};
+
 export const builder = (argv: yargs.Argv) => {
 	return argv
 		.usage("$0 orgs <sub-command> [options]")
@@ -229,6 +245,7 @@ export const builder = (argv: yargs.Argv) => {
 										describe:
 											"true enables service suspension; --suspend-on-limit=false selects email notifications only. Omit to use the new-limit default or preserve an existing setting",
 										type: "boolean",
+										coerce: validateSuspensionOption,
 									})
 									.check((args) => {
 										if (
@@ -510,10 +527,7 @@ export const planName = (plan: string | undefined): string =>
 		.join(" ");
 
 /** Parse dollars as text so floating-point multiplication cannot round a cent. */
-export const parseUsdCents = (
-	value: unknown,
-	command = "spending-limit set",
-): number => {
+export const parseUsdCents = (value: unknown): number => {
 	const match =
 		typeof value === "string"
 			? /^(\d+)(?:\.(\d{1,2}))?$/.exec(value.trim())
@@ -527,7 +541,7 @@ export const parseUsdCents = (
 		cents > BigInt(Number.MAX_SAFE_INTEGER)
 	) {
 		throw new Error(
-			`${command} needs a positive amount in US dollars with at most two decimals, from $0.01 to $90071992547409.91. To remove the notification threshold, run \`neon orgs spending-limit delete\`.`,
+			`neon orgs spending-limit set needs a positive amount in US dollars with at most two decimals, such as 500 or 250.50, from $0.01 to $90071992547409.91. Got ${JSON.stringify(String(value))}. To remove the notification threshold, run \`neon orgs spending-limit delete\`.`,
 		);
 	}
 	return Number(cents);

@@ -100,10 +100,7 @@ export const getSpendingLimit = async (input: SpendingLimitProps) => {
 
 export const setSpendingLimit = async (input: SetSpendingLimitProps) => {
 	const body = {
-		spending_limit_cents: parseUsdCents(
-			input.amount,
-			"org spending-limit set",
-		),
+		spending_limit_cents: parseUsdCents(input.amount),
 		...(input.spendingLimitEnabled !== undefined
 			? { spending_limit_enabled: input.spendingLimitEnabled }
 			: {}),

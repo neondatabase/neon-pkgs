@@ -228,9 +228,45 @@ describe("organization spending-limit CLI", () => {
 	});
 
 	it.each([
+		"yes",
+		"on",
+		"1",
+		"",
+		"TRUE",
+		"FALSE",
+	])("rejects invalid suspension literal %j without a request", async (value) => {
+		const result = await spendingLimit([
+			"set",
+			"--amount",
+			"100",
+			`--suspend-on-limit=${value}`,
+		]);
+		expect(result.code).toBe(1);
+		expect(result.stderr).toContain(
+			"--suspend-on-limit accepts only true or false",
+		);
+		expect(requests).toHaveLength(0);
+	});
+
+	it("validates the camel-case suspension alias before a request", async () => {
+		const result = await spendingLimit([
+			"set",
+			"100",
+			"--suspendOnLimit=yes",
+		]);
+		expect(result.code).toBe(1);
+		expect(result.stderr).toContain(
+			"--suspend-on-limit accepts only true or false",
+		);
+		expect(requests).toHaveLength(0);
+	});
+
+	it.each([
 		["org", "100.25", [], undefined],
 		["orgs", "100.25", ["--suspend-on-limit"], true],
 		["org", "100.25", ["--suspend-on-limit=false"], false],
+		["org", "100.25", ["--suspend-on-limit=true"], true],
+		["org", "100.25", ["--suspend-on-limit", "false"], false],
 		["orgs", "100.25", ["--no-suspend-on-limit"], false],
 	] as const)("%s positional set %s with %j preserves explicit suspension=%s", async (org, amount, flags, enabled) => {
 		const result = await runCli([
@@ -676,6 +712,22 @@ describe("organization spending-limit CLI", () => {
 		const result = await spendingLimit(["set", "--amount", amount]);
 		expect(result.code).toBe(1);
 		expect(result.stderr).toContain("positive amount");
+		expect(requests).toHaveLength(0);
+	});
+
+	it.each([
+		"$500",
+		"1,000",
+		"bad\namount",
+	])("both amount forms explain the rejected value %j", async (amount) => {
+		const positional = await spendingLimit(["set", amount]);
+		const flag = await spendingLimit(["set", "--amount", amount]);
+		expect(positional.code).toBe(1);
+		expect(flag.code).toBe(1);
+		expect(positional.stderr).toBe(flag.stderr);
+		expect(flag.stderr).toContain("neon orgs spending-limit set");
+		expect(flag.stderr).toContain("such as 500 or 250.50");
+		expect(flag.stderr).toContain(`Got ${JSON.stringify(amount)}.`);
 		expect(requests).toHaveLength(0);
 	});
 
