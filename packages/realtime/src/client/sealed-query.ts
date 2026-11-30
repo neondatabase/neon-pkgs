@@ -36,6 +36,20 @@ export function validateSealedQuery<Row>(query: SealedLiveQuery<Row>): void {
 	}
 }
 
+const ENVELOPE_ALG = "HPKE-P256-SHA256-A256GCM";
+
+/** Whether a capability is a v3 envelope rather than a legacy token. */
+export function isEnvelopeCapability(capability: string): boolean {
+	try {
+		return (
+			capabilityHeader(capability.split(".")[0] ?? "")?.alg ===
+			ENVELOPE_ALG
+		);
+	} catch {
+		return false;
+	}
+}
+
 /**
  * Check only the public framing: a v1/v2 `dir` JWE, or a v3 HPKE envelope.
  * Everything past the header stays opaque to the client.
@@ -46,10 +60,8 @@ function validCapabilityShape(capability: string): boolean {
 		if (segments.length !== 5) return false;
 		const [encodedHeader, second, third, fourth, fifth] = segments;
 		if (!encodedHeader || !fourth) return false;
-		const header = JSON.parse(
-			decodeAscii(decodeBase64Url(encodedHeader)),
-		) as unknown;
-		if (!isRecord(header)) return false;
+		const header = capabilityHeader(encodedHeader);
+		if (!header) return false;
 		const keys = Object.keys(header).sort().join(",");
 		if (header.alg === "dir") {
 			return (
@@ -61,7 +73,7 @@ function validCapabilityShape(capability: string): boolean {
 				(header.v === 1 || header.v === 2)
 			);
 		}
-		if (header.alg === "HPKE-P256-SHA256-A256GCM") {
+		if (header.alg === ENVELOPE_ALG) {
 			// enc in segment 2; segments 3 and 5 are empty.
 			return (
 				!!second &&
@@ -77,6 +89,15 @@ function validCapabilityShape(capability: string): boolean {
 	} catch {
 		return false;
 	}
+}
+
+function capabilityHeader(
+	encodedHeader: string,
+): Record<string, unknown> | undefined {
+	const header = JSON.parse(
+		decodeAscii(decodeBase64Url(encodedHeader)),
+	) as unknown;
+	return isRecord(header) ? header : undefined;
 }
 
 function decodeAscii(value: Uint8Array): string {
