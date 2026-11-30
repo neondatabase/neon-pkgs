@@ -446,6 +446,7 @@ describe("trusted direct subscriptions", () => {
 			.fn<() => string>()
 			.mockReturnValueOnce(rejectedToken)
 			.mockReturnValue(newToken);
+		const events: string[] = [];
 		const realtime = createRealtime({
 			databaseUrl:
 				"postgresql://neondb_owner@ep-test.example.test/neondb",
@@ -455,6 +456,8 @@ describe("trusted direct subscriptions", () => {
 				new Response(JSON.stringify({ keys: [publicJwk(primary)] }), {
 					headers: { "cache-control": "public, max-age=600" },
 				}),
+			logLevel: "debug",
+			logger: (entry) => events.push(entry.event),
 		});
 		const credential = async (capability: unknown) =>
 			JSON.parse(
@@ -480,7 +483,10 @@ describe("trusted direct subscriptions", () => {
 		// The scheduled refresh finishes from the cached keys and token before
 		// the proxy rejects that token.
 		await vi.advanceTimersByTimeAsync(49_000);
-		await flushWebCrypto(() => false);
+		await flushWebCrypto(() =>
+			events.includes("query_refresh_callback_succeeded"),
+		);
+		expect(events).toContain("query_refresh_callback_succeeded");
 		reconnected.receive({
 			type: "subscribe_rejected",
 			request_id: defined(subscribes()[0]).request_id,
