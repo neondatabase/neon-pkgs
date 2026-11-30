@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	createLoginSource,
 	createTokenReuse,
+	type OidcTokenSource,
 	parseDatabaseUrl,
+	sharedTokenDestinations,
 	vercelOidcToken,
 } from "./credentials.js";
 
@@ -371,6 +373,77 @@ describe("OIDC token reuse", () => {
 		const token = createTokenReuse(source, () => NOW_SECONDS * 1_000);
 		await expect(token()).rejects.toBe(failure);
 		await expect(token()).resolves.toEqual(expect.any(String));
+	});
+});
+
+describe("OIDC tokens shared across SDK instances", () => {
+	const parts = parseDatabaseUrl("postgresql://neondb_owner@host/neondb");
+
+	it("shares tokens for at most 1,000 destinations, forgetting the least recently used", async () => {
+		let issued = 0;
+		const source = vi.fn(() =>
+			jwt({ exp: NOW_SECONDS + 3_600, n: issued++ }),
+		);
+		const login = (branch: number) =>
+			createLoginSource(
+				parts,
+				source,
+				`branch-${branch}`,
+				() => NOW_SECONDS * 1_000,
+			);
+		for (let branch = 0; branch < 1_000; branch += 1) await login(branch)();
+		// Another SDK instance uses branch 0's token, so branch 1 is now the
+		// least recently used.
+		await login(0)();
+		expect(source).toHaveBeenCalledTimes(1_000);
+
+		await login(1_000)();
+		expect(sharedTokenDestinations(source)).toBe(1_000);
+		await login(0)();
+		expect(source).toHaveBeenCalledTimes(1_001);
+		await login(1)();
+		expect(source).toHaveBeenCalledTimes(1_002);
+	});
+
+	it("drops destinations whose tokens have expired", async () => {
+		let now = NOW_SECONDS * 1_000;
+		const source = vi.fn(() => jwt({ exp: Math.floor(now / 1_000) + 600 }));
+		const login = (branch: number) =>
+			createLoginSource(parts, source, `branch-${branch}`, () => now);
+		for (let branch = 0; branch < 3; branch += 1) await login(branch)();
+		expect(sharedTokenDestinations(source)).toBe(3);
+
+		now += 600_000;
+		await login(3)();
+		expect(sharedTokenDestinations(source)).toBe(1);
+	});
+
+	it("never forgets a destination whose token request is in flight", async () => {
+		let release!: (token: string) => void;
+		const source = vi
+			.fn<OidcTokenSource>()
+			.mockImplementationOnce(
+				() =>
+					new Promise<string>((resolve) => {
+						release = resolve;
+					}),
+			)
+			.mockImplementation(() => jwt({ exp: NOW_SECONDS + 3_600 }));
+		const login = (branch: number) =>
+			createLoginSource(
+				parts,
+				source,
+				`branch-${branch}`,
+				() => NOW_SECONDS * 1_000,
+			);
+		const first = login(0)();
+		for (let branch = 1; branch <= 1_000; branch += 1)
+			await login(branch)();
+
+		const joining = login(0)();
+		release(jwt({ exp: NOW_SECONDS + 3_600, slow: true }));
+		expect(await joining).toEqual(await first);
+		expect(source).toHaveBeenCalledTimes(1_001);
 	});
 });
 

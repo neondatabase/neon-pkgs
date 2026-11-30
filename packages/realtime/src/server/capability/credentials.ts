@@ -152,18 +152,23 @@ export function createLoginSource(
 	);
 }
 
-// Bounds the destinations one source keeps tokens for. Forgetting one only
+// Bounds the destinations one source shares tokens for. Forgetting one only
 // costs it a new token.
 const MAX_SHARED_DESTINATIONS = 1_000;
 interface TokenReuse {
 	(): Promise<string>;
 	/** Forget the kept token. A request already in flight is still shared. */
 	readonly drop: () => void;
+	/** `fetching` while a request is in flight, `kept` while a token is. */
+	readonly state: () => "fetching" | "kept" | "idle";
 }
 
 const reusers = new WeakMap<OidcTokenSource, Map<string, TokenReuse>>();
 
-/** Share one cache per token source and destination, across SDK instances. */
+/**
+ * Share one cache per token source and destination, across SDK instances.
+ * Each use marks its destination as recently used.
+ */
 function reusableTokens(
 	source: OidcTokenSource,
 	destination: string,
@@ -174,16 +179,48 @@ function reusableTokens(
 		byDestination = new Map();
 		reusers.set(source, byDestination);
 	}
-	let reuse = byDestination.get(destination);
-	if (!reuse) {
-		reuse = createTokenReuse(source, clock);
-		if (byDestination.size >= MAX_SHARED_DESTINATIONS) {
-			const oldest = byDestination.keys().next();
-			if (!oldest.done) byDestination.delete(oldest.value);
-		}
-		byDestination.set(destination, reuse);
+	const shared = byDestination;
+	const reuse = shared.get(destination) ?? createTokenReuse(source, clock);
+	share(shared, destination, reuse);
+	return Object.assign(
+		() => {
+			const current = shared.get(destination);
+			if (current === reuse) {
+				shared.delete(destination);
+				shared.set(destination, reuse);
+			} else if (current === undefined) {
+				share(shared, destination, reuse);
+			}
+			return reuse();
+		},
+		{ drop: reuse.drop, state: reuse.state },
+	);
+}
+
+/**
+ * Add a destination as the most recently used, first dropping idle ones,
+ * then the least recently used beyond the bound. A destination whose token
+ * request is in flight is never dropped, so its callers keep sharing it.
+ */
+function share(
+	byDestination: Map<string, TokenReuse>,
+	destination: string,
+	reuse: TokenReuse,
+): void {
+	byDestination.delete(destination);
+	for (const [key, kept] of byDestination) {
+		if (kept.state() === "idle") byDestination.delete(key);
 	}
-	return reuse;
+	for (const [key, kept] of byDestination) {
+		if (byDestination.size < MAX_SHARED_DESTINATIONS) break;
+		if (kept.state() !== "fetching") byDestination.delete(key);
+	}
+	byDestination.set(destination, reuse);
+}
+
+/** @internal Tests only: the destinations a source shares tokens for. */
+export function sharedTokenDestinations(source: OidcTokenSource): number {
+	return reusers.get(source)?.size ?? 0;
 }
 
 /**
@@ -237,6 +274,12 @@ export function createTokenReuse(
 		drop: () => {
 			cached = undefined;
 		},
+		state: () =>
+			pending
+				? ("fetching" as const)
+				: cached && clock() < cached.refreshAt
+					? ("kept" as const)
+					: ("idle" as const),
 	});
 }
 
