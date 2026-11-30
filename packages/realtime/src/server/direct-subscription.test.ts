@@ -10,6 +10,7 @@ import {
 	type FixtureKey,
 	openEnvelope,
 } from "./capability/envelope.test-helpers.js";
+import type { RealtimeFetch } from "./capability/keys.js";
 import { clearRealtimeKeyCache } from "./capability/keys.js";
 import { createRealtime, type RawSqlQuery, rawSql } from "./realtime.js";
 
@@ -358,6 +359,141 @@ describe("trusted direct subscriptions", () => {
 		);
 		expect(JSON.parse(plaintext).auth.credential).toBe(newToken);
 		expect(oidcToken).toHaveBeenCalledTimes(2);
+		realtime.close();
+	});
+
+	it("seals again with a new OIDC token when the envelope is rejected during a refresh", async () => {
+		vi.useFakeTimers();
+		useFakeWebSocket();
+		clearRealtimeKeyCache();
+		const exp = Math.floor(Date.now() / 1_000) + 3_600;
+		const rejectedToken = jwt(exp);
+		const newToken = jwt(exp + 1);
+		const oidcToken = vi
+			.fn<() => string>()
+			.mockReturnValueOnce(rejectedToken)
+			.mockReturnValue(newToken);
+		const keys = () =>
+			new Response(JSON.stringify({ keys: [publicJwk(primary)] }), {
+				headers: { "cache-control": "no-store" },
+			});
+		let releaseKeys!: () => void;
+		const fetch = vi
+			.fn<RealtimeFetch>()
+			.mockImplementationOnce(async () => keys())
+			.mockImplementationOnce(
+				() =>
+					new Promise<Response>((resolve) => {
+						releaseKeys = () => resolve(keys());
+					}),
+			)
+			.mockImplementation(async () => keys());
+		const realtime = createRealtime({
+			databaseUrl:
+				"postgresql://neondb_owner@ep-test.example.test/neondb",
+			oidcToken,
+			url: "ws://live.test/v1",
+			fetch,
+		});
+		const subscription = await realtime.subscribe(messagesByOwner("alice"));
+		const socket = connectAndAdmit();
+		baselineSync(socket, "before");
+
+		// The session ends, and the proxy is slow to answer the resubscribe.
+		socket.receive({
+			type: "connection_error",
+			code: "backend_session_lost",
+			message: "backend session ended",
+		});
+		await vi.advanceTimersByTimeAsync(1_000);
+		const reconnected = defined(FakeWebSocket.instances.at(-1));
+		reconnected.open();
+		reconnected.receive({ type: "ready" });
+		const subscribes = () =>
+			reconnected.sent.filter((message) => message.type === "subscribe");
+
+		// Meanwhile the scheduled refresh starts and waits for the keys. The
+		// token it will seal is the one being rejected.
+		await vi.advanceTimersByTimeAsync(49_000);
+		await flushWebCrypto(() => fetch.mock.calls.length === 2);
+		expect(fetch).toHaveBeenCalledTimes(2);
+		reconnected.receive({
+			type: "subscribe_rejected",
+			request_id: defined(subscribes()[0]).request_id,
+			code: "authorization_failed",
+			message: "token rejected",
+		});
+		expect(subscription.getState().status).toBe("stale");
+
+		releaseKeys();
+		await flushWebCrypto(() => subscribes().length === 2);
+		const { plaintext } = await openEnvelope(
+			defined(subscribes()[1]).authorization as string,
+			primary,
+		);
+		expect(JSON.parse(plaintext).auth.credential).toBe(newToken);
+		realtime.close();
+	});
+
+	it("drops the OIDC token after a renewal's envelope is rejected", async () => {
+		vi.useFakeTimers();
+		useFakeWebSocket();
+		clearRealtimeKeyCache();
+		const exp = Math.floor(Date.now() / 1_000) + 3_600;
+		const rejectedToken = jwt(exp);
+		const newToken = jwt(exp + 1);
+		const oidcToken = vi
+			.fn<() => string>()
+			.mockReturnValueOnce(rejectedToken)
+			.mockReturnValue(newToken);
+		const realtime = createRealtime({
+			databaseUrl:
+				"postgresql://neondb_owner@ep-test.example.test/neondb",
+			oidcToken,
+			url: "ws://live.test/v1",
+			fetch: async () =>
+				new Response(JSON.stringify({ keys: [publicJwk(primary)] }), {
+					headers: { "cache-control": "public, max-age=600" },
+				}),
+		});
+		const subscription = await realtime.subscribe(messagesByOwner("alice"));
+		const socket = connectAndAdmit();
+		baselineSync(socket, "before");
+
+		// The token stops being accepted: the renewal fails, and so does the
+		// resubscribe with the renewal's envelope.
+		await vi.advanceTimersByTimeAsync(50_000);
+		await flushWebCrypto(() =>
+			socket.sent.some((message) => message.type === "renew"),
+		);
+		socket.receive({
+			type: "subscription_error",
+			live_id: "41",
+			code: "renewal_failed",
+			message: "token rejected",
+		});
+		const resubscribe = defined(
+			socket.sent
+				.filter((message) => message.type === "subscribe")
+				.at(-1),
+		);
+		socket.receive({
+			type: "subscribe_rejected",
+			request_id: resubscribe.request_id,
+			code: "authorization_failed",
+			message: "token rejected",
+		});
+		expect(subscription.getState()).toMatchObject({
+			status: "error",
+			error: { code: "authorization_failed" },
+		});
+
+		const { plaintext } = await openEnvelope(
+			(await realtime.seal({ query: messagesByOwner("alice") }))
+				.capability,
+			primary,
+		);
+		expect(JSON.parse(plaintext).auth.credential).toBe(newToken);
 		realtime.close();
 	});
 

@@ -11,11 +11,12 @@ const TOKEN_REFRESH_MARGIN_SECONDS = 60;
 /** Returns the OIDC token sent when the database URL has no password. */
 export type OidcTokenSource = () => string | Promise<string>;
 
-/**
- * Supplies the login sealed into each envelope. `fresh` skips a reused OIDC
- * token, for when the last envelope may have been rejected.
- */
-export type LoginSource = (fresh?: boolean) => Promise<EnvelopeLogin>;
+/** Supplies the login sealed into each envelope. */
+export interface LoginSource {
+	(): Promise<EnvelopeLogin>;
+	/** Forget a reused OIDC token, after an envelope with it was rejected. */
+	readonly drop: () => void;
+}
 
 export interface DatabaseUrlParts {
 	readonly user: string;
@@ -138,23 +139,27 @@ export function createLoginSource(
 			user: parts.user,
 			credential: parts.password,
 		});
-		return async () => login;
+		return Object.assign(async () => login, { drop: () => undefined });
 	}
 	const tokens = reusableTokens(
 		oidcToken ?? vercelOidcToken,
 		`${destination}\0${parts.user}`,
 		clock,
 	);
-	return async (fresh) => ({
-		user: parts.user,
-		credential: await tokens(fresh),
-	});
+	return Object.assign(
+		async () => ({ user: parts.user, credential: await tokens() }),
+		{ drop: () => tokens.drop() },
+	);
 }
 
 // Bounds the destinations one source keeps tokens for. Forgetting one only
 // costs it a new token.
 const MAX_SHARED_DESTINATIONS = 1_000;
-type TokenReuse = (fresh?: boolean) => Promise<string>;
+interface TokenReuse {
+	(): Promise<string>;
+	/** Forget the kept token. A request already in flight is still shared. */
+	readonly drop: () => void;
+}
 
 const reusers = new WeakMap<OidcTokenSource, Map<string, TokenReuse>>();
 
@@ -182,8 +187,7 @@ function reusableTokens(
 }
 
 /**
- * Reuse a token until 60 s before its `exp`. `fresh` drops the kept token
- * first, though a request already in flight is still shared.
+ * Reuse a token until 60 s before its `exp`, or until it is dropped.
  *
  * @internal Exported for tests.
  */
@@ -216,8 +220,7 @@ export function createTokenReuse(
 		cached = clock() < refreshAt ? { token, refreshAt } : undefined;
 		return token;
 	};
-	return (fresh = false) => {
-		if (fresh) cached = undefined;
+	const get = () => {
 		if (cached && clock() < cached.refreshAt)
 			return Promise.resolve(cached.token);
 		if (pending) return pending;
@@ -230,6 +233,11 @@ export function createTokenReuse(
 		attempt.then(settled, settled);
 		return attempt;
 	};
+	return Object.assign(get, {
+		drop: () => {
+			cached = undefined;
+		},
+	});
 }
 
 /** `exp` of a JWT, read without verification; undefined if absent. */

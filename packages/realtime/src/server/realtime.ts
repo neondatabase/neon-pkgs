@@ -19,7 +19,6 @@ import {
 	createCapabilityIssuer,
 	createEnvelopeIssuer,
 	createLoginSource,
-	type IssueOptions,
 	noRealtimeKeyError,
 	type OidcTokenSource,
 	parseDatabaseUrl,
@@ -280,7 +279,9 @@ export function createRealtime<Query = RawSqlQuery<unknown>>(
 	options: RealtimeServerOptions<Query> | RealtimeDirectServerOptions<Query>,
 ): RealtimeServer<Query> | RealtimeDirectServer<Query> {
 	const adapter = options.adapter;
-	const issueCapability = createIssuer(options as AnyRealtimeOptions<Query>);
+	const { issue: issueCapability, dropLogin } = createIssuer(
+		options as AnyRealtimeOptions<Query>,
+	);
 	const prepare = <ConcreteQuery extends SealableQuery<Query>>(
 		query: ConcreteQuery,
 	): PreparedQuery => {
@@ -299,15 +300,8 @@ export function createRealtime<Query = RawSqlQuery<unknown>>(
 	};
 	const sealPrepared = async <Row>(
 		prepared: PreparedQuery,
-		issueOptions?: IssueOptions,
 	): Promise<SealedLiveQuery<Row>> =>
-		Object.freeze(
-			await issueCapability(
-				prepared.query,
-				prepared.source,
-				issueOptions,
-			),
-		);
+		Object.freeze(await issueCapability(prepared.query, prepared.source));
 	const seal = async <ConcreteQuery extends SealableQuery<Query>>(
 		input: SealInput<ConcreteQuery>,
 	): Promise<SealedLiveQuery<QueryRow<ConcreteQuery>>> =>
@@ -334,15 +328,11 @@ export function createRealtime<Query = RawSqlQuery<unknown>>(
 		const prepared = prepare(query);
 		const sealedQuery =
 			await sealPrepared<QueryRow<ConcreteQuery>>(prepared);
-		// A subscription waiting for a replacement may have had its envelope
-		// rejected, so its replacement doesn't reuse the OIDC token.
 		return directClient.subscribe(
 			sealedQuery,
 			subscriptionOptions,
-			(replacing) =>
-				sealPrepared<QueryRow<ConcreteQuery>>(prepared, {
-					freshLogin: replacing,
-				}),
+			() => sealPrepared<QueryRow<ConcreteQuery>>(prepared),
+			dropLogin,
 		);
 	};
 
@@ -357,10 +347,12 @@ export function createRealtime<Query = RawSqlQuery<unknown>>(
  * With a credential, seal v3 when the branch publishes a key, and use the
  * secret only when it definitely publishes none. Without a credential, use
  * the secret. A failed or unreadable key lookup never falls back.
+ * `dropLogin` forgets a reused OIDC token after an envelope is rejected.
  */
-function createIssuer<Query>(
-	options: AnyRealtimeOptions<Query>,
-): CapabilityIssuer {
+function createIssuer<Query>(options: AnyRealtimeOptions<Query>): {
+	readonly issue: CapabilityIssuer;
+	readonly dropLogin: () => void;
+} {
 	const errorDetails = options.debugMode === true ? "full" : "safe";
 	if (options.databaseUrl === undefined) {
 		if (options.oidcToken !== undefined) {
@@ -370,11 +362,14 @@ function createIssuer<Query>(
 			throw new Error("Realtime requires databaseUrl or secret");
 		}
 		validateDatabaseName(options.db);
-		return createCapabilityIssuer(
-			parseRealtimeSecret(options.secret),
-			options.db,
-			errorDetails,
-		);
+		return {
+			issue: createCapabilityIssuer(
+				parseRealtimeSecret(options.secret),
+				options.db,
+				errorDetails,
+			),
+			dropLogin: () => undefined,
+		};
 	}
 	const login = parseDatabaseUrl(options.databaseUrl);
 	if (typeof options.url !== "string" || options.url === "") {
@@ -404,11 +399,14 @@ function createIssuer<Query>(
 		errorDetails,
 	});
 	const fetchImpl = options.fetch;
-	return async (query, querySource = "custom", issueOptions) => {
-		const key = await cachedRealtimeKey(keysUrl, fetchImpl);
-		if (key) return sealEnvelope(query, querySource, key, issueOptions);
-		if (legacy) return legacy(query, querySource);
-		throw noRealtimeKeyError(keysUrl);
+	return {
+		issue: async (query, querySource = "custom") => {
+			const key = await cachedRealtimeKey(keysUrl, fetchImpl);
+			if (key) return sealEnvelope(query, querySource, key);
+			if (legacy) return legacy(query, querySource);
+			throw noRealtimeKeyError(keysUrl);
+		},
+		dropLogin: loginSource.drop,
 	};
 }
 
