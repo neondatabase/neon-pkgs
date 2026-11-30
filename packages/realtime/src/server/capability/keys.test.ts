@@ -156,6 +156,65 @@ describe("Realtime key cache", () => {
 		expect(fetchImpl).toHaveBeenCalledTimes(2);
 	});
 
+	it("counts a shared cache's Age against max-age", async () => {
+		const fetchImpl = fetchReturning(
+			() => {
+				const response = keysResponse([jwk(primary)]);
+				response.headers.set("age", "550");
+				return response;
+			},
+			() => keysResponse([jwk(secondary)]),
+		);
+
+		expect((await keyFrom(fetchImpl)).kid).toBe(primary.kid);
+		vi.advanceTimersByTime(49_000);
+		expect((await keyFrom(fetchImpl)).kid).toBe(primary.kid);
+		vi.advanceTimersByTime(1_000);
+		expect((await keyFrom(fetchImpl)).kid).toBe(secondary.kid);
+		expect(fetchImpl).toHaveBeenCalledTimes(2);
+	});
+
+	it.each([
+		["600", 0],
+		["900", 0],
+		["-5", 600],
+		["ten", 600],
+		["30, 500", 570],
+	])("reads Age %j as leaving %i seconds", async (age, seconds) => {
+		const fetchImpl = fetchReturning(() => {
+			const response = keysResponse([jwk(primary)]);
+			response.headers.set("age", age);
+			return response;
+		});
+		await keyFrom(fetchImpl);
+		if (seconds > 0) {
+			vi.advanceTimersByTime(seconds * 1_000 - 1);
+			await keyFrom(fetchImpl);
+			expect(fetchImpl).toHaveBeenCalledOnce();
+			vi.advanceTimersByTime(1);
+		}
+		await keyFrom(fetchImpl);
+		expect(fetchImpl).toHaveBeenCalledTimes(2);
+	});
+
+	it("counts the cache period from when the request started", async () => {
+		const fetchImpl = fetchReturning(
+			() => {
+				// A cold-starting VM takes 30 s to answer.
+				vi.advanceTimersByTime(30_000);
+				return keysResponse([jwk(primary)]);
+			},
+			() => keysResponse([jwk(secondary)]),
+		);
+
+		const started = Date.now();
+		expect((await keyFrom(fetchImpl)).kid).toBe(primary.kid);
+		vi.setSystemTime(started + 599_000);
+		expect((await keyFrom(fetchImpl)).kid).toBe(primary.kid);
+		vi.setSystemTime(started + 600_000);
+		expect((await keyFrom(fetchImpl)).kid).toBe(secondary.kid);
+	});
+
 	it("caps max-age at 600 seconds", async () => {
 		const fetchImpl = fetchReturning(() =>
 			keysResponse([jwk(primary)], "max-age=86400"),

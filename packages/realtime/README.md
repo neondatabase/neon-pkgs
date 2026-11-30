@@ -118,7 +118,8 @@ apply to Realtime too. No Realtime secret is involved.
 - **Public key.** The SDK fetches the branch's keys from
   `/.well-known/neon-realtime-keys` on the `url` host (`wss://` becomes
   `https://`) and caches them per process as the response's `Cache-Control`
-  allows, at most 10 minutes. The request opts out of framework fetch caches.
+  allows, at most 10 minutes after Realtime served them: the period counts
+  from the request, less any `Age` a shared cache reports. The request opts out of framework fetch caches.
   During a rotation the list holds the current key and the next one, each with
   a `use_since` time. At each seal the SDK takes the newest key whose
   `use_since` is at least a minute old, or the earliest if none is, so a fast
