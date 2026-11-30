@@ -1,4 +1,6 @@
 import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FixtureKey } from "./envelope.test-helpers.js";
@@ -224,6 +226,43 @@ describe("Realtime key cache", () => {
 		});
 		// Only timeouts and gateway errors are retried.
 		expect(fetchImpl).toHaveBeenCalledOnce();
+	});
+
+	it("refuses a redirect, so its target's 404 is not taken for no key", async () => {
+		const server = createServer((request, response) => {
+			if (request.url === "/.well-known/neon-realtime-keys") {
+				response.writeHead(302, { location: "/elsewhere" }).end();
+			} else {
+				response.writeHead(404).end();
+			}
+		});
+		await new Promise<void>((resolve) =>
+			server.listen(0, "127.0.0.1", resolve),
+		);
+		try {
+			const { port } = server.address() as AddressInfo;
+			const keysUrl = realtimeKeysUrl(`ws://127.0.0.1:${port}`);
+			await expect(cachedRealtimeKey(keysUrl)).rejects.toThrow(
+				`Could not fetch the Realtime keys from ${keysUrl}`,
+			);
+		} finally {
+			server.close();
+		}
+	});
+
+	it("refuses an answer that a custom fetch got through a redirect", async () => {
+		const fetchImpl = fetchReturning(() => {
+			const response = new Response("", { status: 404 });
+			Object.defineProperty(response, "redirected", { value: true });
+			return response;
+		});
+		await expect(cachedRealtimeKey(KEYS_URL, fetchImpl)).rejects.toThrow(
+			`Could not fetch the Realtime keys from ${KEYS_URL}: it redirected`,
+		);
+		expect(fetchImpl).toHaveBeenCalledWith(
+			KEYS_URL,
+			expect.objectContaining({ redirect: "error" }),
+		);
 	});
 
 	describe("while the branch's VM may be starting", () => {
