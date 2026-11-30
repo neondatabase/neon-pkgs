@@ -467,6 +467,34 @@ describe("fetchEnv", () => {
 			});
 		});
 
+		test("recognizes the 404 from an adapter with its own copy of the package", async () => {
+			const { api, projectId } = seededFake(
+				new (class extends FakeNeonApi {
+					override async getProjectBranchRealtimeSecret(): Promise<never> {
+						// Not this realm's PlatformError, so `instanceof` misses it.
+						throw Object.assign(
+							new Error("resource not found on Neon."),
+							{
+								code: ErrorCode.NotFound,
+							},
+						);
+					}
+				})(),
+			);
+			api.seedRealtime(projectId, "br-main", {
+				enabled: true,
+				pending: false,
+				invocationUrl: "https://realtime.example.test/v1",
+			});
+			const env = await fetchEnv(
+				defineConfig({ preview: { realtime: true } }),
+				{ api, projectId, branchId: "br-main" },
+			);
+			expect(env.realtime).toEqual({
+				url: "wss://realtime.example.test/v1",
+			});
+		});
+
 		test("still reports other errors reading the secret", async () => {
 			const { api, projectId } = seededFake(
 				new (class extends FakeNeonApi {
