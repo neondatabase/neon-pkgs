@@ -104,6 +104,9 @@ const pickDefaultDatabase = (
 	);
 };
 
+/** A branch can hold hundreds of databases; the error names this many. */
+const LISTED_DATABASES_LIMIT = 20;
+
 /**
  * Every branch has a `postgres` database that `pg_database` lists and the Neon
  * API does not, so the API cannot name its owner.
@@ -115,14 +118,17 @@ const findNamedDatabase = (
 	const database = databases.find(({ name }) => name === databaseName);
 	if (database !== undefined) return database;
 	if (databases.length === 0) throw noDatabases();
-	const listed = databases.map(({ name }) => `"${name}"`).join(", ");
+	const shown = databases
+		.slice(0, LISTED_DATABASES_LIMIT)
+		.map(({ name }) => `"${name}"`)
+		.join(", ");
+	const hidden = databases.length - LISTED_DATABASES_LIMIT;
+	const listed = hidden > 0 ? `${shown}, and ${hidden} more` : shown;
 	const problem =
 		databaseName === "postgres"
-			? 'Neon reserves the "postgres" database and does not list it on this branch, so the tools cannot look up its owner to log in as. Pass role_name to connect to it anyway.'
-			: `The Neon API does not list database "${databaseName}" on this branch.`;
-	throw new NeonToolCallerError(
-		`${problem} The branch's databases: ${listed}.`,
-	);
+			? 'Neon reserves the "postgres" database and does not list it on this branch, so the tools cannot look up its owner to log in as. Pass role_name to connect to it anyway, or one of the branch\'s databases as database_name'
+			: `The Neon API does not list database "${databaseName}" on this branch. Pass one of the branch's databases as database_name`;
+	throw new NeonToolCallerError(`${problem}: ${listed}.`);
 };
 
 /**

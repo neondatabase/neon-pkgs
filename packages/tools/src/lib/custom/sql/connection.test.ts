@@ -7,7 +7,7 @@ const DATABASES = [
 	{ name: "analytics", owner_name: "analyst" },
 ];
 
-const connectionStringTool = () => {
+const connectionStringTool = (databases = DATABASES) => {
 	const requests: URL[] = [];
 	const tools = createNeonTools({
 		apiKey: "test-key",
@@ -21,7 +21,7 @@ const connectionStringTool = () => {
 				});
 			}
 			if (url.pathname.endsWith("/databases")) {
-				return Response.json({ databases: DATABASES });
+				return Response.json({ databases });
 			}
 			return Response.json({ uri: "postgresql://example" });
 		},
@@ -92,11 +92,11 @@ describe("resolveConnection with a database the branch does not list", () => {
 	test.each([
 		[
 			"postgres",
-			'Neon reserves the "postgres" database and does not list it on this branch, so the tools cannot look up its owner to log in as. Pass role_name to connect to it anyway. The branch\'s databases: "neondb", "analytics".',
+			'Neon reserves the "postgres" database and does not list it on this branch, so the tools cannot look up its owner to log in as. Pass role_name to connect to it anyway, or one of the branch\'s databases as database_name: "neondb", "analytics".',
 		],
 		[
 			"nedb",
-			'The Neon API does not list database "nedb" on this branch. The branch\'s databases: "neondb", "analytics".',
+			'The Neon API does not list database "nedb" on this branch. Pass one of the branch\'s databases as database_name: "neondb", "analytics".',
 		],
 	])("names the branch's databases for %s", async (databaseName, message) => {
 		const { requests, tool } = connectionStringTool();
@@ -112,5 +112,26 @@ describe("resolveConnection with a database the branch does not list", () => {
 		expect(
 			requests.some((url) => url.pathname.endsWith("/connection_uri")),
 		).toBe(false);
+	});
+
+	test("names the first 20 databases and counts the rest", async () => {
+		const databases = Array.from({ length: 25 }, (_, i) => ({
+			name: `db${i + 1}`,
+			owner_name: "owner",
+		}));
+		const { tool } = connectionStringTool(databases);
+
+		await expect(
+			tool.execute({
+				project_id: "project-id",
+				branch_id: "br-default",
+				database_name: "nedb",
+			}),
+		).rejects.toThrow(
+			`as database_name: ${databases
+				.slice(0, 20)
+				.map(({ name }) => `"${name}"`)
+				.join(", ")}, and 5 more.`,
+		);
 	});
 });
