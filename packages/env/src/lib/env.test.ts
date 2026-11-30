@@ -2,6 +2,7 @@ import {
 	defineConfig,
 	ErrorCode,
 	type GetConnectionUriInput,
+	PlatformError,
 } from "@neon/config/v1";
 import {
 	fetchEnv,
@@ -410,6 +411,77 @@ describe("fetchEnv", () => {
 		expect(entries).not.toHaveProperty("NEON_REALTIME_DATABASE_NAME");
 	});
 
+	describe("on a branch whose Realtime secret is turned off", () => {
+		/** The API answers 404 for the secret while it is turned off. */
+		class SecretOffApi extends FakeNeonApi {
+			override async getProjectBranchRealtimeSecret(): Promise<never> {
+				throw new PlatformError(
+					ErrorCode.NotFound,
+					"getProjectBranchRealtimeSecret failed: resource not found on Neon.",
+				);
+			}
+		}
+
+		function secretOffBranch() {
+			const { api, projectId } = seededFake(new SecretOffApi());
+			api.seedRealtime(projectId, "br-main", {
+				enabled: true,
+				pending: false,
+				invocationUrl: "https://realtime.example.test/v1",
+			});
+			return { api, projectId, branchId: "br-main" };
+		}
+
+		test("fetches the Realtime URL without the secret", async () => {
+			const env = await fetchEnv(
+				defineConfig({ preview: { realtime: true } }),
+				secretOffBranch(),
+			);
+			expect(env.realtime).toEqual({
+				url: "wss://realtime.example.test/v1",
+			});
+			expect(toEntries(env)).not.toHaveProperty("NEON_REALTIME_SECRET");
+		});
+
+		test("leaves out the secret even when it is selected", async () => {
+			const env = await fetchEnv(
+				defineConfig({ preview: { realtime: true } }),
+				{
+					...secretOffBranch(),
+					keys: ["NEON_REALTIME_URL", "NEON_REALTIME_SECRET"],
+				},
+			);
+			expect(env).toEqual({
+				realtime: { url: "wss://realtime.example.test/v1" },
+			});
+		});
+
+		test("still reports other errors reading the secret", async () => {
+			const { api, projectId } = seededFake(
+				new (class extends FakeNeonApi {
+					override async getProjectBranchRealtimeSecret(): Promise<never> {
+						throw new PlatformError(
+							ErrorCode.Unauthorized,
+							"API key rejected",
+						);
+					}
+				})(),
+			);
+			api.seedRealtime(projectId, "br-main", {
+				enabled: true,
+				pending: false,
+				invocationUrl: "https://realtime.example.test/v1",
+			});
+			await expect(
+				fetchEnv(defineConfig({ preview: { realtime: true } }), {
+					api,
+					projectId,
+					branchId: "br-main",
+				}),
+			).rejects.toMatchObject({ code: ErrorCode.Unauthorized });
+		});
+	});
+
 	test("waits for pending Realtime provisioning before reading the secret", async () => {
 		vi.useFakeTimers();
 		try {
@@ -798,6 +870,24 @@ describe("parseEnv", () => {
 		);
 		// @ts-expect-error disabled Realtime must not add its namespace.
 		disabled.realtime;
+	});
+
+	test.each([
+		["unset", undefined],
+		["empty", ""],
+	])("reads Realtime env without a secret (%s), as after it is turned off", (_, secret) => {
+		vi.stubEnv("DATABASE_URL", "postgres://pooled");
+		vi.stubEnv("DATABASE_URL_UNPOOLED", "postgres://direct");
+		vi.stubEnv("NEON_REALTIME_URL", "wss://realtime.example.test/v1");
+		if (secret !== undefined) vi.stubEnv("NEON_REALTIME_SECRET", secret);
+
+		const config = defineConfig({ preview: { realtime: true } });
+		expect(parseEnv(config).realtime).toEqual({
+			url: "wss://realtime.example.test/v1",
+		});
+		expect(parseEnv(config, ["NEON_REALTIME_SECRET"])).toEqual({
+			realtime: {},
+		});
 	});
 
 	describe("key filter", () => {

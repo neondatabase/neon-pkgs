@@ -160,9 +160,8 @@ const realtimeEnvSchema = z.object({
 	NEON_REALTIME_URL: z
 		.string({ message: "NEON_REALTIME_URL is missing" })
 		.min(1, "NEON_REALTIME_URL must not be empty"),
-	NEON_REALTIME_SECRET: z
-		.string({ message: "NEON_REALTIME_SECRET is missing" })
-		.min(1, "NEON_REALTIME_SECRET must not be empty"),
+	// Absent once the branch's legacy secret is turned off. Empty counts as absent.
+	NEON_REALTIME_SECRET: z.string().optional(),
 });
 
 const storageEnvSchema = z.object({
@@ -356,9 +355,10 @@ export function parseEnv(
 			NEON_REALTIME_SECRET: source.NEON_REALTIME_SECRET,
 		});
 		if (realtime.success) {
+			const secret = realtime.data.NEON_REALTIME_SECRET;
 			result.realtime = {
 				url: realtime.data.NEON_REALTIME_URL,
-				secret: realtime.data.NEON_REALTIME_SECRET,
+				...(secret ? { secret } : {}),
 			} satisfies NeonRealtimeEnv;
 		} else {
 			for (const issue of realtime.error.issues)
@@ -499,6 +499,14 @@ const FILTERABLE_ENV_KEYS: Record<string, readonly [string, string]> = {
 };
 
 /**
+ * Keys that may be absent even when selected: the Realtime secret exists only while the
+ * branch's secret is on.
+ */
+const OPTIONAL_FILTERABLE_ENV_KEYS: ReadonlySet<string> = new Set([
+	"NEON_REALTIME_SECRET",
+]);
+
+/**
  * Filtered counterpart to the {@link parseEnv} body: validate and return only the explicitly
  * selected OS-level env-var keys, projected back into the narrowed namespaced shape. Unlike
  * the full reader it never consults the policy — the selection alone decides what's required —
@@ -518,7 +526,13 @@ function parseFilteredEnv(
 			issues.push(`${key} is not a selectable Neon env variable`);
 			continue;
 		}
+		const [namespace, property] = FILTERABLE_ENV_KEYS[key];
 		const value = source[key];
+		if (OPTIONAL_FILTERABLE_ENV_KEYS.has(key) && !value) {
+			// Selected but absent: keep the namespace so the result has its shape.
+			result[namespace] ??= {};
+			continue;
+		}
 		if (value === undefined) {
 			issues.push(`${key} is missing`);
 			continue;
@@ -527,7 +541,6 @@ function parseFilteredEnv(
 			issues.push(`${key} must not be empty`);
 			continue;
 		}
-		const [namespace, property] = FILTERABLE_ENV_KEYS[key];
 		const bucket = result[namespace] ?? {};
 		bucket[property] = value;
 		result[namespace] = bucket;

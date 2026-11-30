@@ -75,8 +75,9 @@ describe("parseEnv key filter (types)", () => {
 	test("Realtime keys are selectable only when the policy enables Realtime", () => {
 		const config = defineConfig({ preview: { realtime: true } });
 		const env = parseEnv(config, ["NEON_REALTIME_SECRET"]);
+		// The branch's secret may be turned off, so even a selected one may be absent.
 		expectTypeOf(env).toEqualTypeOf<{
-			realtime: { secret: string };
+			realtime: { secret: string | undefined };
 		}>();
 		// @ts-expect-error Realtime is not enabled by an empty policy.
 		parseEnv(defineConfig({}), ["NEON_REALTIME_SECRET"]);
