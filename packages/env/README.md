@@ -127,7 +127,7 @@ These are the OS-level vars `fetchEnv` / `parseEnv` read and `toEntries` (so `ne
 | Key | From |
 | --- | --- |
 | `NEON_REALTIME_URL` | WebSocket endpoint passed to `createRealtimeClient` |
-| `NEON_REALTIME_SECRET` | the legacy shared key for server-side `createRealtime`; never expose it to browser code. Optional: it's left out while the branch's secret is turned off, and `createRealtime` then seals with `DATABASE_URL`. Selecting it explicitly in `keys` requires it, and fails when the secret is off |
+| `NEON_REALTIME_SECRET` | shared key passed to server-side `createRealtime`; never expose it to browser code. A branch whose Realtime secret is turned off has none, and reading it fails: select your keys without it, and seal with `DATABASE_URL` |
 
 Derive the database passed to `createRealtime` from `DATABASE_URL` so the two cannot drift out of sync.
 

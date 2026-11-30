@@ -170,12 +170,8 @@ export interface NeonDataApiEnv {
 export interface NeonRealtimeEnv {
 	/** WebSocket endpoint passed to `createRealtimeClient`. */
 	url: string;
-	/**
-	 * The legacy shared secret, server-only, for `createRealtime`. Never expose it to browser
-	 * code. Absent when the branch's secret is turned off: `createRealtime` then seals with
-	 * `DATABASE_URL` instead. Select `NEON_REALTIME_SECRET` explicitly to require it.
-	 */
-	secret?: string;
+	/** Server-only key passed to `createRealtime`. Never expose it to browser code. */
+	secret: string;
 }
 
 /**
@@ -734,7 +730,7 @@ const REALTIME_POLL_INTERVAL_MS = 1_000;
  * Wait for asynchronous Realtime provisioning/rotation before reading its secret. The
  * secret endpoint deliberately returns 404 until provisioning finishes, and during a
  * rotation it can still expose the previous key while `pending` is true. Once Realtime is
- * provisioned, a 404 means the branch's secret is turned off, and the secret is left out.
+ * provisioned, a 404 means the branch's secret is turned off.
  */
 async function resolveRealtimeEnv(args: {
 	api: NeonApi;
@@ -896,9 +892,9 @@ export type FetchEnvKeysOptions = FetchEnvOptions & {
 	 */
 	omitKeys?: readonly string[];
 	/**
-	 * Selected keys to leave out, rather than fail, when the branch lacks them. For a
-	 * selection that a service implies: the Realtime secret exists only while the branch's
-	 * secret is on, and is required when the caller selects it explicitly.
+	 * Keys to leave out, rather than fail, when the branch lacks them. Internal to the CLI's
+	 * service-level pulls: the Realtime secret exists only while the branch's secret is on.
+	 * Public callers always get the secret, or an error.
 	 */
 	optionalKeys?: readonly "NEON_REALTIME_SECRET"[];
 };
@@ -1117,17 +1113,12 @@ export async function fetchEnvKeysState(
 		if (wants(K.realtime.secret)) {
 			if (realtime.secret !== undefined) {
 				realtimeEnv.secret = realtime.secret;
-			} else if (
-				selection !== null &&
-				!options.optionalKeys?.includes(K.realtime.secret)
-			) {
-				// An explicit selection requires it. Without one, the secret comes with Realtime
-				// and is left out while the branch has it turned off.
+			} else if (!options.optionalKeys?.includes(K.realtime.secret)) {
 				throw new PlatformError(
 					ErrorCode.NotFound,
 					[
-						`fetchEnv: NEON_REALTIME_SECRET was selected, but branch ${branch.name} (${branch.id}) has its Realtime secret turned off.`,
-						"Seal Realtime queries with DATABASE_URL instead, or stop selecting NEON_REALTIME_SECRET.",
+						`fetchEnv: branch ${branch.name} (${branch.id}) has its Realtime secret turned off, so there is no NEON_REALTIME_SECRET.`,
+						"Seal Realtime queries with DATABASE_URL instead, and leave NEON_REALTIME_SECRET out of the selected keys.",
 					].join(" "),
 					{ details: { projectId, branchId: branch.id } },
 				);
