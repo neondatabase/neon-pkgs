@@ -191,13 +191,10 @@ export function spendingLimitErrorMessage(
 		context?.requestPath?.match(
 			/\/organizations\/[^/]+\/billing\/spending_limit$/,
 		) &&
-		((context.status === 503 &&
-			message ===
-				"current invoice usage is not available; retry after the next cost observation") ||
-			(context.status === 404 &&
-				message === "spending limit enforcement is not available"))
+		context.status === 404 &&
+		message === "spending limit enforcement is not available"
 	) {
-		return `${code ? `${code}: ` : ""}${message} Use \`--suspend-on-limit=false\` with \`neon orgs spending-limit set\` to save a notification-only limit without a usage observation.`;
+		return `${code ? `${code}: ` : ""}${message} Use \`--suspend-on-limit=false\` with \`neon orgs spending-limit set\` to save a notification-only limit when suspension is unavailable.`;
 	}
 	return undefined;
 }

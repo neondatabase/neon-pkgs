@@ -1651,9 +1651,16 @@ existing configured limit's saved setting. Use `--suspend-on-limit` to explicitl
 enable suspension, or `--suspend-on-limit=false` to create or update a
 notification-only limit, including when suspension is available. Creating a limit
 with suspension enabled, enabling suspension on an existing notification-only limit,
-and lowering a limit while suspension is enabled all require observed current-invoice
-usage; without an observation the API returns 503. Explicit false does not require a
-usage observation. Both positional `set <usd>` and `set --amount <usd>` accept
+and lowering a limit while suspension is enabled all succeed before current-invoice
+usage is observed. The configured amount and suspension setting are retained.
+For enabled limits awaiting an evaluable current-invoice usage observation,
+`current_usage_cents` and `usage_observed_at` are null, and `status` and
+`enforcement_status` stay `pending` until evaluation. An existing unexpired
+spending-limit block stays `reached` while usage is unavailable. New notification-only
+limits have limit status `off`. Increases and disables need no fresh observation and
+retain existing recovery behavior; safe increases can use the last observation to
+stay `active` or await recovery acknowledgement.
+Both positional `set <usd>` and `set --amount <usd>` accept
 `--suspend-on-limit=false` for notification-only configuration. Pass exactly one
 amount, using either the positional argument or the option. The CLI leaves omitted
 options out of the request so the server applies its availability gate and defaults.
@@ -1680,9 +1687,10 @@ detection can lag by 1–2 hours and actual spending can exceed the spending lim
 charges continue; lift the spending limit before deleting stored data to reduce those charges.
 Choose a threshold below your maximum acceptable bill.
 
-Successful saves accept configuration asynchronously. `pending` means control
-planes have not acknowledged the current restriction or clear. `applied` confirms
-acknowledgements, not that every running workload has finished stopping or
+Successful saves accept configuration asynchronously. A `pending` limit status applies
+to enabled limits awaiting an evaluable current-invoice usage observation. Enforcement status can
+also be `pending` while control planes acknowledge the current restriction or clear.
+`applied` confirms acknowledgements, not that every running workload has finished stopping or
 resuming. Raising or disabling the spending limit clears only spending-limit restrictions; other
 restrictions may remain. Use `get` to check later status. Existing commands that
 are blocked by the spending limit exit unsuccessfully with `SPENDING_LIMIT_EXCEEDED` and Organization

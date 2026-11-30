@@ -36,6 +36,7 @@ let server: Server;
 let configDir: string;
 let baseURL: string;
 let current: SpendingLimitResponse;
+let savedResponse: SpendingLimitResponse | undefined;
 let requests: Request[];
 let error: { code: string; message: string } | undefined;
 let errorStatus: number;
@@ -47,6 +48,7 @@ let organizations: { id: string; name: string }[];
 
 beforeEach(async () => {
 	current = { ...reachedLimit };
+	savedResponse = undefined;
 	requests = [];
 	error = undefined;
 	errorStatus = 403;
@@ -123,6 +125,7 @@ beforeEach(async () => {
 								}
 							: {}),
 					};
+					if (savedResponse) current = { ...savedResponse };
 				}
 				res.end(
 					JSON.stringify(req.method === "GET" ? snapshot : current),
@@ -366,19 +369,146 @@ describe("organization spending-limit CLI", () => {
 		expect(requests[0].body).toEqual({ spending_limit_cents: 10000 });
 	});
 
-	it("can explicitly create a notification-only limit without observed usage", async () => {
+	it.each([
+		"table",
+		"json",
+		"yaml",
+	])("creates a notification-only limit with off status and no observed usage in %s", async (output) => {
 		current = { spending_limit_cents: null, current_usage_cents: null };
-		const result = await spendingLimit([
-			"set",
-			"--amount",
-			"100",
-			"--suspend-on-limit=false",
-		]);
+		savedResponse = {
+			spending_limit_cents: 10000,
+			spending_limit_enabled: false,
+			current_usage_cents: null,
+			usage_observed_at: null,
+			status: "off",
+			enforcement_status: "off",
+		};
+		const result = await spendingLimit(
+			["set", "--amount", "100", "--suspend-on-limit=false"],
+			output,
+		);
 		expect(result.code, result.stderr).toBe(0);
 		expect(requests.map((req) => req.method)).toEqual(["PUT"]);
 		expect(requests[0].body).toEqual({
 			spending_limit_cents: 10000,
 			spending_limit_enabled: false,
+		});
+		if (output === "table") {
+			expect(result.stdout).toMatch(/^Status +off$/m);
+			expect(result.stdout).toMatch(/^Enforcement Status +off$/m);
+			expect(result.stdout).toMatch(/Current Invoice Usage +Unavailable/);
+			expect(result.stdout).toContain(
+				"New notification-only limits have limit status off",
+			);
+		} else {
+			const data =
+				output === "json"
+					? JSON.parse(result.stdout)
+					: YAML.parse(result.stdout);
+			expect(data).toEqual(savedResponse);
+		}
+	});
+
+	it.each([
+		"off",
+		"pending",
+	])("retains a safe increase's active status and %s recovery acknowledgement using the last observation", async (enforcement) => {
+		savedResponse = {
+			spending_limit_cents: 20000,
+			spending_limit_enabled: true,
+			current_usage_cents: reachedLimit.current_usage_cents,
+			usage_observed_at: reachedLimit.usage_observed_at,
+			status: "active",
+			enforcement_status: enforcement,
+		};
+		const result = await spendingLimit(["set", "200"]);
+		expect(result.code, result.stderr).toBe(0);
+		expect(JSON.parse(result.stdout)).toEqual(savedResponse);
+		expect(requests.map((request) => request.method)).toEqual(["PUT"]);
+		expect(requests[0].body).toEqual({ spending_limit_cents: 20000 });
+	});
+
+	describe.each([
+		{
+			name: "a new default-on limit",
+			amount: null,
+			enabled: false,
+			args: ["100.25"],
+			body: { spending_limit_cents: 10025 },
+		},
+		{
+			name: "a new explicitly enforced limit",
+			amount: null,
+			enabled: false,
+			args: ["--amount", "100.25", "--suspend-on-limit"],
+			body: { spending_limit_cents: 10025, spending_limit_enabled: true },
+		},
+		{
+			name: "enabling an existing notification-only limit",
+			amount: 10025,
+			enabled: false,
+			args: ["--amount", "100.25", "--suspend-on-limit"],
+			body: { spending_limit_cents: 10025, spending_limit_enabled: true },
+		},
+		{
+			name: "lowering an enforced limit",
+			amount: 20000,
+			enabled: true,
+			args: ["--amount", "100.25"],
+			body: { spending_limit_cents: 10025 },
+		},
+	])("$name before the first usage observation", ({
+		amount,
+		enabled,
+		args,
+		body,
+	}) => {
+		it.each([
+			"table",
+			"json",
+			"yaml",
+		])("saves successfully and retains the pending configuration in %s", async (output) => {
+			current = {
+				spending_limit_cents: amount,
+				spending_limit_enabled: enabled,
+				current_usage_cents: null,
+				usage_observed_at: null,
+			};
+			savedResponse = {
+				spending_limit_cents: 10025,
+				spending_limit_enabled: true,
+				current_usage_cents: null,
+				usage_observed_at: null,
+				status: "pending",
+				enforcement_status: "pending",
+			};
+			const result = await spendingLimit(["set", ...args], output);
+			expect(result.code, result.stderr).toBe(0);
+			expect(result.stderr).toBe("");
+			expect(requests.map((request) => request.method)).toEqual(["PUT"]);
+			expect(requests[0].body).toEqual(body);
+			if (output === "table") {
+				expect(result.stdout).toMatch(/Spending Limit +\$100\.25/);
+				expect(result.stdout).toMatch(
+					/Service Suspension Enabled +true/,
+				);
+				expect(result.stdout).toMatch(
+					/Current Invoice Usage +Unavailable/,
+				);
+				expect(result.stdout).toMatch(/Usage Observed At +Unavailable/);
+				expect(result.stdout).toMatch(/^Status +pending$/m);
+				expect(result.stdout).toMatch(/^Enforcement Status +pending$/m);
+				expect(result.stdout).toContain("Configuration accepted");
+				expect(result.stdout).toContain(
+					"enabled limits awaiting an evaluable current-invoice usage observation",
+				);
+			} else {
+				const data =
+					output === "json"
+						? JSON.parse(result.stdout)
+						: YAML.parse(result.stdout);
+				expect(data).toEqual(savedResponse);
+			}
 		});
 	});
 
@@ -705,14 +835,17 @@ describe("organization spending-limit CLI", () => {
 	it.each([
 		null,
 		0,
-	])("retains unavailable versus zero observed usage (%s)", async (usage) => {
+	])("retains reached state and unavailable versus zero observed usage (%s)", async (usage) => {
 		current.current_usage_cents = usage;
 		current.usage_observed_at = null;
 		const result = await spendingLimit(["get"]);
 		expect(result.code, result.stderr).toBe(0);
 		expect(JSON.parse(result.stdout)).toMatchObject({
+			spending_limit_cents: 10000,
+			spending_limit_enabled: true,
 			current_usage_cents: usage,
 			usage_observed_at: null,
+			status: "reached",
 		});
 	});
 
@@ -834,26 +967,23 @@ describe("organization spending-limit CLI", () => {
 		expect(requests).toHaveLength(1);
 	});
 
-	it.each([
-		[
-			503,
-			"current invoice usage is not available; retry after the next cost observation",
-		],
-		[404, "spending limit enforcement is not available"],
-	] as const)("explains the notification-only option after an enabling HTTP %s refusal", async (status, message) => {
-		errorStatus = status;
-		error = { code: "TEST_REFUSAL", message };
+	it("explains the notification-only option when suspension is unavailable for the organization", async () => {
+		errorStatus = 404;
+		error = {
+			code: "TEST_REFUSAL",
+			message: "spending limit enforcement is not available",
+		};
 		const result = await spendingLimit([
 			"set",
 			"100",
 			"--suspend-on-limit",
 		]);
 		expect(result.code).toBe(1);
-		expect(result.stderr).toContain(message);
+		expect(result.stderr).toContain(error.message);
 		expect(result.stderr).toContain("--suspend-on-limit=false");
-		expect(result.stderr).toContain("without a usage observation");
+		expect(result.stderr).toContain("when suspension is unavailable");
 		expect(result.stdout).toBe("");
-		expect(requests).toHaveLength(status === 503 ? 6 : 1);
+		expect(requests).toHaveLength(1);
 		expect(requests.every((req) => req.method === "PUT")).toBe(true);
 	});
 

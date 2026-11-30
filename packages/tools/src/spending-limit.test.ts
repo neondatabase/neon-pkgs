@@ -61,10 +61,7 @@ describe("organization spending limits", () => {
 		expect(data.notice).toContain("Storage charges continue");
 		expect(data.notice).toContain("first UTC calendar day");
 		expect(data.notice).toContain(
-			"Enabling suspension on a new or existing limit, or lowering an enforced amount, requires observed current-invoice usage.",
-		);
-		expect(data.notice).toContain(
-			"Increasing the amount, disabling suspension, or explicit false (notifications only) requires no fresh observation.",
+			"An existing unexpired block stays reached while usage is unavailable.",
 		);
 	});
 
@@ -103,7 +100,7 @@ describe("organization spending limits", () => {
 		expect(requests.map((request) => request.method)).toEqual(["PUT"]);
 	});
 
-	test("retains null usage instead of treating missing observations as zero", async () => {
+	test("retains a reached limit with null usage instead of fabricating zero or clearing the block", async () => {
 		const { tools } = setup({
 			...fullStatus,
 			current_usage_cents: null,
@@ -114,6 +111,120 @@ describe("organization spending limits", () => {
 		);
 		expect(data.current_usage_cents).toBeNull();
 		expect(data.usage_observed_at).toBeNull();
+		expect(data.status).toBe("reached");
+		expect(data.spending_limit_cents).toBe(10000);
+		expect(data.spending_limit_enabled).toBe(true);
+	});
+
+	test.each([
+		["new default-on", 10025, undefined],
+		["new explicitly enforced", 10025, true],
+		["enabling", 10000, true],
+		["lowered enforced", 5000, undefined],
+	] as const)("accepts a %s pending save without observed usage or a notification-only downgrade", async (_name, amount, enabled) => {
+		const pendingStatus = {
+			spending_limit_cents: amount,
+			spending_limit_enabled: true,
+			current_usage_cents: null,
+			usage_observed_at: null,
+			status: "pending",
+			enforcement_status: "pending",
+		};
+		const { tools, requests } = setup(pendingStatus);
+		const body = {
+			spending_limit_cents: amount,
+			...(enabled === undefined
+				? {}
+				: { spending_limit_enabled: enabled }),
+		};
+		const tool = tools["organizations.spendingLimit.set"];
+		const { data } = await tool.execute({ org_id: "org-1", ...body });
+		const { notice, ...saved } = data;
+		expect(saved).toEqual(pendingStatus);
+		expect(notice).toContain("Configuration accepted");
+		expect(notice).toContain("retains the amount and suspension setting");
+		expect(notice).toContain(
+			"pending limit and enforcement status until evaluation",
+		);
+		expect(notice).toContain(
+			"For enabled limits awaiting an evaluable current-invoice usage observation",
+		);
+		expect(requests.map((request) => request.method)).toEqual(["PUT"]);
+		expect(await requests[0].json()).toEqual(body);
+		expect(tool.requiresApproval).toBe(true);
+	});
+
+	test.each([
+		{
+			name: "a new notification-only limit",
+			amount: 10000,
+			enabled: false,
+			usage: null,
+			observed: null,
+			status: "off",
+			enforcement: "off",
+		},
+		{
+			name: "a safe increase without recovery pending",
+			amount: 20000,
+			enabled: true,
+			usage: fullStatus.current_usage_cents,
+			observed: fullStatus.usage_observed_at,
+			status: "active",
+			enforcement: "off",
+		},
+		{
+			name: "a safe increase with recovery pending",
+			amount: 20000,
+			enabled: true,
+			usage: fullStatus.current_usage_cents,
+			observed: fullStatus.usage_observed_at,
+			status: "active",
+			enforcement: "pending",
+		},
+	])("preserves $name and explains the pending-status exceptions", async ({
+		amount,
+		enabled,
+		usage,
+		observed,
+		status,
+		enforcement,
+	}) => {
+		const response = {
+			spending_limit_cents: amount,
+			spending_limit_enabled: enabled,
+			current_usage_cents: usage,
+			usage_observed_at: observed,
+			status,
+			enforcement_status: enforcement,
+		};
+		const { tools, requests } = setup(response);
+		const body = {
+			spending_limit_cents: amount,
+			spending_limit_enabled: enabled,
+		};
+		const { data } = await tools["organizations.spendingLimit.set"].execute(
+			{ org_id: "org-1", ...body },
+		);
+		const { notice, ...saved } = data;
+		expect(saved).toEqual(response);
+		expect(notice).toContain(
+			"For enabled limits awaiting an evaluable current-invoice usage observation",
+		);
+		expect(notice).toContain(
+			"New notification-only limits have limit status off",
+		);
+		expect(notice).toContain(
+			"An existing unexpired block stays reached while usage is unavailable",
+		);
+		expect(notice).toContain(
+			"Increases and disables need no fresh observation",
+		);
+		expect(notice).toContain(
+			"safe increases can use the last observation to stay active or await recovery acknowledgement",
+		);
+		expect(requests.map((request) => request.method)).toEqual(["PUT"]);
+		expect(await requests[0].json()).toEqual(body);
 	});
 
 	test.each([

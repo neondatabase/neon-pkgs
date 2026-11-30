@@ -13,7 +13,8 @@ import {
 } from "./spending-limit-api.js";
 
 const notices = [
-	"For new limits, omitted spending_limit_enabled defaults to suspension when spending limits are available for the organization. For existing limits, omission preserves saved enforcement, including notifications-only limits. Enabling suspension on a new or existing limit, or lowering an enforced amount, requires observed current-invoice usage. Increasing the amount, disabling suspension, or explicit false (notifications only) requires no fresh observation.",
+	"For new limits, omitted spending_limit_enabled defaults to suspension when spending limits are available for the organization. For existing limits, omission preserves saved enforcement, including notifications-only limits. Explicit false saves notifications only.",
+	"For enabled limits awaiting an evaluable current-invoice usage observation, a save retains the amount and suspension setting, with null usage and observation time and pending limit and enforcement status until evaluation. An existing unexpired block stays reached while usage is unavailable. New notification-only limits have limit status off. Increases and disables need no fresh observation and retain existing recovery behavior; safe increases can use the last observation to stay active or await recovery acknowledgement.",
 	"Usage detection can lag by 1-2 hours; this is not a guaranteed maximum bill. Storage charges continue during suspension.",
 	"Billing resets on the first UTC calendar day of each month. Only the current open invoice counts, including when plan changes create multiple invoices in one month.",
 	"Missing status fields are unavailable or unsupported; they do not prove enforcement is off or applied.",
@@ -27,7 +28,7 @@ const result = (
 	...data,
 	notice: (updated
 		? [
-				"Configuration accepted; check enforcement_status for pending restriction or recovery acknowledgement.",
+				"Configuration accepted; check status and enforcement_status for usage evaluation and restriction or recovery acknowledgement.",
 				...notices,
 			]
 		: [...notices]

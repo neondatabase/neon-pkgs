@@ -35,7 +35,7 @@ const SPENDING_LIMIT_TABLE_FIELDS = [
 ] as const;
 
 export const SPENDING_LIMIT_ACKNOWLEDGEMENT_NOTICE =
-	"Restrictions and clears are acknowledged asynchronously; pending means control planes have not yet acknowledged the current decision. Applied does not confirm every workload has finished stopping or resuming.";
+	"For enabled limits awaiting an evaluable current-invoice usage observation, limit and enforcement status stay pending until evaluation. An existing unexpired block stays reached while usage is unavailable. New notification-only limits have limit status off. Increases and disables need no fresh observation and retain existing recovery behavior; safe increases can use the last observation to stay active or await recovery acknowledgement. Restrictions and clears are acknowledged asynchronously; enforcement status can also be pending while control planes acknowledge the current decision. Applied does not confirm every workload has finished stopping or resuming.";
 
 const MEMBER_ROLES = [
 	"admin",
