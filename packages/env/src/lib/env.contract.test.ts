@@ -48,8 +48,6 @@ const INPUT_ENV_KEYS = [
 		key: "NEON_REALTIME_SECRET",
 		namespace: "realtime",
 		prop: "secret",
-		// Absent while the branch's secret is turned off, even when selected.
-		optional: true,
 	},
 	{ key: "AWS_ACCESS_KEY_ID", namespace: "storage", prop: "accessKeyId" },
 	{
@@ -157,7 +155,7 @@ describe("env-var map consistency (names ↔ schemas ↔ filter)", () => {
 	});
 
 	test.each(
-		INPUT_ENV_KEYS.filter((entry) => !("optional" in entry)),
+		INPUT_ENV_KEYS,
 	)("$key is required when selected (unset → EnvNotInjected naming it)", (entry) => {
 		// No stub: the var is unset, so selecting it must throw and name it (this drives
 		// the per-namespace zod `min(1)` / required check via the filter path).

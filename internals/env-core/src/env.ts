@@ -172,7 +172,7 @@ export interface NeonRealtimeEnv {
 	/**
 	 * The legacy shared secret, server-only, for `createRealtime`. Never expose it to browser
 	 * code. Absent when the branch's secret is turned off: `createRealtime` then seals with
-	 * `DATABASE_URL` instead.
+	 * `DATABASE_URL` instead. Select `NEON_REALTIME_SECRET` explicitly to require it.
 	 */
 	secret?: string;
 }
@@ -407,12 +407,6 @@ export type SelectableEnvKey<C extends Config> =
 	EnvKeysByNamespace[keyof NeonEnv<C> & keyof EnvKeysByNamespace];
 
 /**
- * Keys a branch may lack even when its policy enables their service, so selecting one doesn't
- * make it required: the Realtime secret exists only while the branch's secret is on.
- */
-type MaybeAbsentEnvKey = "NEON_REALTIME_SECRET";
-
-/**
  * The result shape of a **filtered** `parseEnv(config, keys)` call: the namespaced
  * {@link NeonEnv} restricted to exactly the selected OS-level keys `K`. Namespaces with no
  * selected key are dropped, and within a kept namespace only the selected properties survive
@@ -433,16 +427,12 @@ export type FilteredNeonEnv<K extends string> = {
 	] extends [never]
 		? never
 		: N]: {
-		// NonNullable: a selected key is required even where the full namespace leaves it
-		// optional, except one the branch may not have at all.
+		// NonNullable: a selected key is required even where the full namespace leaves it optional.
 		[P in Extract<K, EnvKeysByNamespace[N]> as EnvKeyToProp[P &
-			keyof EnvKeyToProp]]: P extends MaybeAbsentEnvKey
-			? NamespaceEnv[N][EnvKeyToProp[P & keyof EnvKeyToProp] &
-					keyof NamespaceEnv[N]]
-			: NonNullable<
-					NamespaceEnv[N][EnvKeyToProp[P & keyof EnvKeyToProp] &
-						keyof NamespaceEnv[N]]
-				>;
+			keyof EnvKeyToProp]]: NonNullable<
+			NamespaceEnv[N][EnvKeyToProp[P & keyof EnvKeyToProp] &
+				keyof NamespaceEnv[N]]
+		>;
 	};
 };
 
@@ -906,6 +896,12 @@ export type FetchEnvKeysOptions = FetchEnvOptions & {
 	 * without converting an unscoped fetch into a static policy-key list.
 	 */
 	omitKeys?: readonly string[];
+	/**
+	 * Selected keys to leave out, rather than fail, when the branch lacks them. For a
+	 * selection that a service implies: the Realtime secret exists only while the branch's
+	 * secret is on, and is required when the caller selects it explicitly.
+	 */
+	optionalKeys?: readonly "NEON_REALTIME_SECRET"[];
 };
 
 /**
@@ -1119,9 +1115,24 @@ export async function fetchEnvKeysState(
 				"WebSocket URL for enabled Realtime",
 			);
 		}
-		// The secret is optional even when selected: the branch may have turned it off.
-		if (wants(K.realtime.secret) && realtime.secret !== undefined) {
-			realtimeEnv.secret = realtime.secret;
+		if (wants(K.realtime.secret)) {
+			if (realtime.secret !== undefined) {
+				realtimeEnv.secret = realtime.secret;
+			} else if (
+				selection !== null &&
+				!options.optionalKeys?.includes(K.realtime.secret)
+			) {
+				// An explicit selection requires it. Without one, the secret comes with Realtime
+				// and is left out while the branch has it turned off.
+				throw new PlatformError(
+					ErrorCode.NotFound,
+					[
+						`fetchEnv: NEON_REALTIME_SECRET was selected, but branch ${branch.name} (${branch.id}) has its Realtime secret turned off.`,
+						"Seal Realtime queries with DATABASE_URL instead, or stop selecting NEON_REALTIME_SECRET.",
+					].join(" "),
+					{ details: { projectId, branchId: branch.id } },
+				);
+			}
 		}
 		result.realtime = realtimeEnv;
 	}

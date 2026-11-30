@@ -75,12 +75,43 @@ describe("parseEnv key filter (types)", () => {
 	test("Realtime keys are selectable only when the policy enables Realtime", () => {
 		const config = defineConfig({ preview: { realtime: true } });
 		const env = parseEnv(config, ["NEON_REALTIME_SECRET"]);
-		// The branch's secret may be turned off, so even a selected one may be absent.
+		// Selecting the secret explicitly makes it required, as before.
 		expectTypeOf(env).toEqualTypeOf<{
-			realtime: { secret: string | undefined };
+			realtime: { secret: string };
 		}>();
 		// @ts-expect-error Realtime is not enabled by an empty policy.
 		parseEnv(defineConfig({}), ["NEON_REALTIME_SECRET"]);
+	});
+
+	test("the Realtime secret is optional unless selected explicitly", () => {
+		const config = defineConfig({ preview: { realtime: true } });
+		// Implicitly, with Realtime: absent while the branch's secret is off.
+		expectTypeOf(
+			parseEnv(config).realtime,
+		).toEqualTypeOf<NeonRealtimeEnv>();
+		expectTypeOf<NeonRealtimeEnv>().toEqualTypeOf<{
+			url: string;
+			secret?: string;
+		}>();
+		// Explicitly selected: required, so it still passes as a plain string.
+		const selected = parseEnv(config, [
+			"NEON_REALTIME_URL",
+			"NEON_REALTIME_SECRET",
+		]);
+		expectTypeOf(selected).toEqualTypeOf<{
+			realtime: { url: string; secret: string };
+		}>();
+		const secret: string = selected.realtime.secret;
+		void secret;
+		expectTypeOf(
+			fetchEnv(config, {
+				projectId: "proj",
+				branch: "main",
+				keys: ["NEON_REALTIME_URL", "NEON_REALTIME_SECRET"],
+			}),
+		).toEqualTypeOf<
+			Promise<{ realtime: { url: string; secret: string } }>
+		>();
 	});
 
 	test("SelectableEnvKey reflects exactly the policy's namespaces", () => {

@@ -731,6 +731,11 @@ const resolveSelectedServices = async (
 	const resolved = await fetchAndProject(config, ctx, {
 		keys: selectedKeys,
 		revokeSuperseded: false,
+		// The Realtime secret that comes with the service is left out while the branch has
+		// it turned off. Named with `--env`, it is required.
+		...(envKeys.includes(NEON_ENV_VAR_KEYS.realtime.secret)
+			? {}
+			: { optionalKeys: [NEON_ENV_VAR_KEYS.realtime.secret] }),
 	});
 	return skipped.length > 0 ? { ...resolved, skipped } : resolved;
 };
@@ -1098,6 +1103,7 @@ const fetchAndProject = async (
 		keys?: readonly string[];
 		revokeSuperseded?: boolean;
 		resolvedBranch?: NeonBranchSnapshot;
+		optionalKeys?: readonly "NEON_REALTIME_SECRET"[];
 	} = {},
 ): Promise<ResolvedNeonEnvVars> => {
 	const result = await fetchEnvReusingSecrets(config, {
@@ -1109,6 +1115,7 @@ const fetchAndProject = async (
 		...(opts.keys ? { keys: opts.keys } : {}),
 		...(opts.revokeSuperseded === false ? { revokeSuperseded: false } : {}),
 		...(opts.resolvedBranch ? { resolvedBranch: opts.resolvedBranch } : {}),
+		...(opts.optionalKeys ? { optionalKeys: opts.optionalKeys } : {}),
 		// Deployed functions get NEON_FUNCTION_HOST_SUFFIX whether or not neon.ts declares
 		// any, so local env carries it too.
 		functionHostSuffix: "always",
