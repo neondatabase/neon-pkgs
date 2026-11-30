@@ -27,6 +27,9 @@ flag_management:
         - name: convex-to-postgres
           paths:
               - packages/convex-to-postgres/
+        - name: durable-streams
+          paths:
+              - packages/durable-streams/
         - name: effect
           paths:
               - packages/effect/

@@ -1,0 +1,66 @@
+{
+  "target": "linux/arm64/glibc",
+  "testCompiler": "rolldown-wasi",
+  "nativeFiles": [
+    "native/630753f910bd6235aad7d702a984c109aa723563342b8057b88f34306702b626.node"
+  ],
+  "sourceCommit": "413a50caad84f5cfea49ba132cc4fa2a70f8728c",
+  "sourceDirty": true,
+  "sourceSnapshotSha256": "852f0c747296c9f33142fa25fe5341ef11cff78bdc9a907008e5208c10219294",
+  "payloadSha256": "2681dc994e28889e9dc0f3398724842ec7a7a9be1a443736deb6688726f4ab4d",
+  "payloadBytes": 12408876,
+  "expandedBytes": 39889442,
+  "lockSha256": "3803a86a02221765b9447a654ebe1b3f2b960470aadc2bcce223402511f43b4c",
+  "upstreamVersion": "0.3.7",
+  "upstreamSha256": "947661c1ed02be223f7f85c7a5f9babdfe859095717a7e368d926ad14b63b3d7",
+  "subscriptions": true,
+  "reclamation": {
+    "enabled": true,
+    "recovery": "provider-owned"
+  },
+  "profile": "neon",
+  "expectedFiles": [
+    "test/neon/block-replay.test.ts",
+    "test/neon/collection.test.ts",
+    "test/neon/compact.test.ts",
+    "test/neon/forks.test.ts",
+    "test/neon/lifecycle.test.ts",
+    "test/neon/live.test.ts",
+    "test/neon/maintenance.test.ts",
+    "test/neon/migrations.test.ts",
+    "test/neon/operations.test.ts",
+    "test/neon/ordinal.test.ts",
+    "test/neon/payloads.test.ts",
+    "test/neon/planning.test.ts",
+    "test/neon/realtime.test.ts",
+    "test/neon/reclamation.test.ts",
+    "test/neon/replay.test.ts",
+    "test/neon/storage.test.ts",
+    "test/neon/subscriptions.test.ts"
+  ],
+  "separatelyQualified": [
+    "test/neon/rolling.test.ts"
+  ],
+  "launcherSha256": "f9c261804f00ef98255706f0041d26b2a493ea8523bacea08c8b27b8347185ed",
+  "deploymentZipSha256": "418802fb15b4d7e8cfd3769fe932d68fc9c599104f13db889f4f3c34a13178e1",
+  "deploymentZipBytes": 3813716,
+  "generatedAt": "2026-11-30T17:19:17.473Z",
+  "passed": true,
+  "runtime": {
+    "ready": true,
+    "payloadSha256": "2681dc994e28889e9dc0f3398724842ec7a7a9be1a443736deb6688726f4ab4d",
+    "profile": "neon",
+    "node": "v24.22.1",
+    "arch": "arm64",
+    "platform": "linux",
+    "glibc": "2.39"
+  },
+  "exitCode": 0,
+  "signal": null,
+  "durationMs": 145204,
+  "total": 115,
+  "passedTests": 115,
+  "failedTests": 0,
+  "skippedTests": 0,
+  "cleanupComplete": true
+}

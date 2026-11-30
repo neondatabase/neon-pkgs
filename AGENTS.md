@@ -231,6 +231,17 @@ Out of scope on purpose: OAuth, magic link, email-OTP delivery, phone/SMS, cross
 `BroadcastChannel`, and the iframe popup — all of them need a browser or an outside party a
 headless run cannot provide.
 
+##### The Durable Streams suite (`@neon/durable-streams`)
+
+`pnpm --filter @neon/durable-streams test:e2e` runs its own path-filtered workflow,
+`.github/workflows/e2e-durable-streams.yml`, using the same harness env contract and
+`NEON_TEST_API_KEY` / `NEON_TEST_ORG_ID` configuration. It qualifies actual Postgres,
+Realtime, Object Storage, Functions, recovery, and the full pinned Durable Streams
+protocol suite. Default `test:ci` stays offline. See the package's
+[CONTRIBUTING.md](packages/durable-streams/CONTRIBUTING.md) and
+[AGENTS.md](packages/durable-streams/AGENTS.md) before changing its storage or delivery
+contracts. Vitest 4 is scoped through a named catalog to match the upstream suite.
+
 ##### The shared harness (`tests/e2e-harness`)
 
 `@neon/e2e-harness` is a **private, never-published** workspace package holding the

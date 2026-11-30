@@ -1,0 +1,81 @@
+# Actual Neon services only. Fork PRs require trusted-branch qualification.
+name: e2e (live Durable Streams)
+
+on:
+    pull_request:
+        paths:
+            - "packages/durable-streams/**"
+            - "packages/realtime/**"
+            - "packages/functions/**"
+            - "packages/sdk/**"
+            - "tests/e2e-harness/**"
+            - ".github/actions/prepare/**"
+            - "tsconfig.base.json"
+            - "package.json"
+            - ".node-version"
+            - ".github/workflows/e2e-durable-streams.yml"
+            - "pnpm-lock.yaml"
+            - "pnpm-workspace.yaml"
+    push:
+        branches:
+            - main
+        paths:
+            - "packages/durable-streams/**"
+            - "packages/realtime/**"
+            - "packages/functions/**"
+            - "packages/sdk/**"
+            - "tests/e2e-harness/**"
+            - ".github/actions/prepare/**"
+            - "tsconfig.base.json"
+            - "package.json"
+            - ".node-version"
+            - ".github/workflows/e2e-durable-streams.yml"
+            - "pnpm-lock.yaml"
+            - "pnpm-workspace.yaml"
+    workflow_dispatch: ~
+
+permissions:
+    contents: read
+    id-token: write # mint the JFrog OIDC token in ./.github/actions/prepare
+
+concurrency:
+    group: e2e-durable-streams-${{ github.ref }}
+    cancel-in-progress: true
+
+jobs:
+    durable-streams:
+        name: Durable Streams actual-Neon qualification
+        if: >-
+            github.event_name != 'pull_request' ||
+            (github.event.pull_request.head.repo.full_name == github.repository &&
+            github.actor != 'dependabot[bot]')
+        runs-on:
+            group: databricks-ghec-untrusted-runner-group
+            labels: linux-ubuntu-latest-untrusted-2core-8gb
+        timeout-minutes: 55 # below the shared harness one-hour orphan-sweep age
+        steps:
+            - name: Harden the runner (Audit all outbound calls)
+              uses: step-security/harden-runner@0634a2670c59f64b4a01f0f96f84700a4088b9f0 # v2.12.0
+              with:
+                  egress-policy: audit
+
+            - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+            - uses: ./.github/actions/prepare
+            - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+              with:
+                  node-version: '24'
+            - name: Run Durable Streams qualification
+              env:
+                  NEON_API_KEY: ${{ secrets.NEON_TEST_API_KEY }}
+                  NEON_ORG_ID: ${{ vars.NEON_TEST_ORG_ID }}
+              run: pnpm --filter @neon/durable-streams test:e2e
+            - name: Retain sanitized qualification evidence
+              if: always()
+              uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+              with:
+                  name: durable-streams-qualification
+                  if-no-files-found: ignore
+                  path: |
+                      packages/durable-streams/qualification-results/colocated-*.json
+                      packages/durable-streams/qualification-results/rolling-upgrade.json
+                      packages/durable-streams/qualification-results/inplace-restore.json

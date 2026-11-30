@@ -1,0 +1,63 @@
+{
+  "generatedAt": "2026-11-30T17:33:40.931442+00:00",
+  "package": "@neon/durable-streams",
+  "importedFrom": {
+    "repository": "https://github.com/samwillis/neon-durable-streams",
+    "revision": "b65d6e9"
+  },
+  "execution": "Direct local coordinator plus actual Neon Functions, Postgres, Realtime, and Object Storage; no GitHub workflow run",
+  "checks": {
+    "unitNode22": 96,
+    "unitNode24": 96,
+    "consumerFunction": 9,
+    "neon": 115,
+    "integration": 21,
+    "upstreamConformance": 338,
+    "packedMultiInstance": 8,
+    "recovery": 2,
+    "hintsWithoutCron": 2,
+    "finalBaselineMigrationRecheck": 4
+  },
+  "fullCoordinatorDurationMs": 779380,
+  "failures": 0,
+  "skips": 0,
+  "cleanupComplete": true,
+  "existingTestProjectPreserved": true,
+  "stateOrCredentialFilesRemaining": false,
+  "finalMigrations": [
+    {
+      "file": "0001_installation.sql",
+      "sha256": "6c9fe562d023e5b98459036263f77e8c1002ca10222afef14541dc1626ccde5c"
+    },
+    {
+      "file": "0002_streams.sql",
+      "sha256": "beb7c0da6808b685e60af8008253c87423a72e0d839d9510367b2d1973c87a5d"
+    },
+    {
+      "file": "0003_storage.sql",
+      "sha256": "8ede94c6f02ad7bf6a80d9500478485810df9ad138e7597c416fd92c673c6f18"
+    },
+    {
+      "file": "0004_subscriptions.sql",
+      "sha256": "b795b26c2b6b14f8c7de4fe19772564338990ed51c21560d88be2ad218d60f36"
+    }
+  ],
+  "functionReadiness": [
+    {
+      "branchId": "br-tiny-mode-bb327900",
+      "deploymentId": "223230d1-d0a2-4752-b4d6-2da1818aeb26",
+      "bundleSha256": "4d991b25c75e5c5a2c541300f4945770497626a5abae36600d178c37402f34cb",
+      "ready": true,
+      "consecutiveReady": 3,
+      "durationMs": 2653
+    },
+    {
+      "branchId": "br-dark-dust-bb7e2xll",
+      "deploymentId": "1c120895-0625-4b39-bdd5-a06b55e8b901",
+      "bundleSha256": "4d991b25c75e5c5a2c541300f4945770497626a5abae36600d178c37402f34cb",
+      "ready": true,
+      "consecutiveReady": 3,
+      "durationMs": 2692
+    }
+  ]
+}

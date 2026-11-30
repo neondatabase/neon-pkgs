@@ -1,0 +1,89 @@
+{
+  "passed": true,
+  "stages": [
+    "deploy initial Function and cron",
+    "seed binary, JSON, fork, and subscription state",
+    "observe live future bytes before rollback",
+    "stop scheduling, quiesce, and drain the active reader",
+    "restore only the recorded disposable branch at its own WAL position",
+    "verify rollback and reconcile before exposing ingress",
+    "redeploy fresh instances and validate public protocol continuity",
+    "verify restored Realtime before resuming workers",
+    "verify restored token fencing and resumed subscription work",
+    "resume scheduling after public validation"
+  ],
+  "stageTimes": [
+    {
+      "stage": "deploy initial Function and cron",
+      "elapsedMs": 4632
+    },
+    {
+      "stage": "seed binary, JSON, fork, and subscription state",
+      "elapsedMs": 15309
+    },
+    {
+      "stage": "observe live future bytes before rollback",
+      "elapsedMs": 18773
+    },
+    {
+      "stage": "stop scheduling, quiesce, and drain the active reader",
+      "elapsedMs": 21907
+    },
+    {
+      "stage": "restore only the recorded disposable branch at its own WAL position",
+      "elapsedMs": 29805
+    },
+    {
+      "stage": "verify rollback and reconcile before exposing ingress",
+      "elapsedMs": 35365
+    },
+    {
+      "stage": "redeploy fresh instances and validate public protocol continuity",
+      "elapsedMs": 43348
+    },
+    {
+      "stage": "verify restored Realtime before resuming workers",
+      "elapsedMs": 136285
+    },
+    {
+      "stage": "verify restored token fencing and resumed subscription work",
+      "elapsedMs": 140528
+    },
+    {
+      "stage": "resume scheduling after public validation",
+      "elapsedMs": 141866
+    }
+  ],
+  "durationMs": 142314,
+  "verifiedChunks": 3,
+  "generatedAt": "2026-11-30T17:28:46.884Z",
+  "testSha256": "667f3072d679aaef6b14bf609e1e09feb0aef75520e48cf305e0cdaf267d257e",
+  "node": "v24.22.2",
+  "region": "us-east-1",
+  "branchId": "br-divine-rice-bbflxwl3",
+  "preservedBranchId": "br-aged-frog-bb865zd5",
+  "endpointPreserved": true,
+  "originalEpoch": "830f0d26-b05e-4a8d-aee5-d4a103922716",
+  "recoveryEpoch": "0fc3b14e-6710-49ec-90f8-dd424a1739d7",
+  "hotReplayAcrossSealing": true,
+  "restoredRealtime": true,
+  "restoredRealtimePayloadObserved": true,
+  "restoredRealtimeObservedOffset": "0000000000000004_7d987afe02fe42328cfd09288b7a7fd5",
+  "restoredRealtimeReadiness": [
+    {
+      "elapsedMs": 2204,
+      "ready": true
+    }
+  ],
+  "discardedOffsetRejected": true,
+  "rewrittenOrdinalPreserved": true,
+  "abandonedHistoryRejectedAfterRewriteAndSeal": true,
+  "unexpiredTokenFenced": true,
+  "cronResumedAfterValidation": true,
+  "sourceCommit": "413a50caad84f5cfea49ba132cc4fa2a70f8728c",
+  "sourceDirty": "yes",
+  "deploymentId": "a08c9571-5ed5-4672-9b90-15148c453da8",
+  "previousDeploymentId": "439c18df-18ba-46c3-bf98-91baf8dd02a6",
+  "memoryMiB": 2048,
+  "deployedBundle": "4d991b25c75e5c5a2c541300f4945770497626a5abae36600d178c37402f34cb"
+}
