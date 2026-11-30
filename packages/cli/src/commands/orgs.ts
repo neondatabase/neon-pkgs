@@ -451,23 +451,12 @@ const getSpendingLimit = async (props: OrgProps) => {
 };
 
 const setSpendingLimit = async (props: SetSpendingLimitProps) => {
-	if (props.amount !== undefined || props.suspendOnLimit !== undefined) {
-		const { setSpendingLimit: set } = await import("./spending_limit.js");
-		await set({
-			...props,
-			amount: props.amount ?? props.usd ?? "",
-			spendingLimitEnabled: props.suspendOnLimit,
-		});
-		return;
-	}
-	const spendingLimitCents = parseUsdCents(props.usd);
-	const { neon, fail, orgId } = await sdk(props);
-	const limit = await neon.organizations.spendingLimit
-		.set({ orgId, spendingLimitCents })
-		.catch((error: unknown) => {
-			throw fail(error);
-		});
-	writeSpendingLimit(props, orgId, limit);
+	const { setSpendingLimit: set } = await import("./spending_limit.js");
+	await set({
+		...props,
+		amount: props.amount ?? props.usd ?? "",
+		spendingLimitEnabled: props.suspendOnLimit,
+	});
 };
 
 const deleteSpendingLimit = async (props: OrgProps) => {

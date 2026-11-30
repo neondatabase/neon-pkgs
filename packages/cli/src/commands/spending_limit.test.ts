@@ -253,6 +253,48 @@ describe("organization spending-limit CLI", () => {
 	});
 
 	it.each([
+		"table",
+		"json",
+		"yaml",
+	])("positional and flag amounts print the same complete state in %s", async (output) => {
+		const positional = await spendingLimit(["set", "500"], output);
+		const flag = await spendingLimit(["set", "--amount", "500"], output);
+		expect(positional.code, positional.stderr).toBe(0);
+		expect(flag.code, flag.stderr).toBe(0);
+		expect(positional.stdout).toBe(flag.stdout);
+		expect(requests.map((req) => req.body)).toEqual([
+			{ spending_limit_cents: 50000 },
+			{ spending_limit_cents: 50000 },
+		]);
+		if (output === "table") {
+			expect(positional.stdout).toMatch(
+				/Service Suspension Enabled +true/,
+			);
+			expect(positional.stdout).toContain("$100.42");
+		} else {
+			const data =
+				output === "json"
+					? JSON.parse(flag.stdout)
+					: YAML.parse(flag.stdout);
+			expect(data).toEqual(current);
+		}
+	});
+
+	it.each([
+		"json",
+		"yaml",
+	])("disable preserves the raw API response in %s", async (output) => {
+		const result = await spendingLimit(["disable"], output);
+		expect(result.code, result.stderr).toBe(0);
+		const data =
+			output === "json"
+				? JSON.parse(result.stdout)
+				: YAML.parse(result.stdout);
+		expect(data).toEqual(current);
+		expect(result.stderr).toBe("");
+	});
+
+	it.each([
 		["org", "spending-limit", "set"],
 		["orgs", "spending-limit", "set"],
 	])("help for %j explains the new-limit default and notification-only option", async (...path) => {
@@ -392,9 +434,7 @@ describe("organization spending-limit CLI", () => {
 			},
 		]);
 		expect(requests[0].body).not.toHaveProperty("spending_limit_enabled");
-		expect(JSON.parse(result.stdout).notice).toContain(
-			"Configuration accepted.",
-		);
+		expect(JSON.parse(result.stdout)).toEqual(current);
 	});
 
 	it("explicitly opts into suspension and returns a reached-limit save warning", async () => {

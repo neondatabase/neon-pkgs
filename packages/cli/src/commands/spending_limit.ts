@@ -29,20 +29,27 @@ const formatCents = (cents: number | null | undefined) => {
 };
 
 const writeSpendingLimitDetails = (
-	props: SpendingLimitProps,
+	props: SpendingLimitProps & { orgId: string },
 	data: SpendingLimitResponse,
 	saved = false,
 ) => {
+	if (props.output !== "table") {
+		writer(props).end(data, { fields: [] });
+		return;
+	}
+	if (
+		data.spending_limit_enabled === undefined &&
+		data.current_usage_cents === undefined
+	) {
+		writeSpendingLimit(props, props.orgId, data);
+		return;
+	}
 	const notice = [
 		...(saved ? ["Configuration accepted."] : []),
 		SPENDING_LIMIT_ACKNOWLEDGEMENT_NOTICE,
 		"Usage detection can lag by 1-2 hours; this is not a guaranteed maximum bill. Storage charges continue.",
 		"Only the current open invoice counts. Billing resets on the first UTC calendar day of each month.",
 	].join(" ");
-	if (props.output !== "table") {
-		writer(props).end({ ...data, notice }, { fields: [] });
-		return;
-	}
 	const rows = [
 		[
 			"Spending limit",
@@ -88,30 +95,23 @@ const writeSpendingLimitDetails = (
 export const getSpendingLimit = async (input: SpendingLimitProps) => {
 	const props = await resolveOrg(input);
 	const data = await getOrganizationSpendingLimit(props);
-	if (
-		props.output === "table" &&
-		(data.spending_limit_enabled !== undefined ||
-			data.current_usage_cents !== undefined)
-	) {
-		writeSpendingLimitDetails(props, data);
-	} else {
-		writeSpendingLimit(props, props.orgId, data);
-	}
+	writeSpendingLimitDetails(props, data);
 };
 
-export const setSpendingLimit = async (props: SetSpendingLimitProps) => {
+export const setSpendingLimit = async (input: SetSpendingLimitProps) => {
 	const body = {
 		spending_limit_cents: parseUsdCents(
-			props.amount,
+			input.amount,
 			"org spending-limit set",
 		),
-		...(props.spendingLimitEnabled !== undefined
-			? { spending_limit_enabled: props.spendingLimitEnabled }
+		...(input.spendingLimitEnabled !== undefined
+			? { spending_limit_enabled: input.spendingLimitEnabled }
 			: {}),
 	};
+	const props = await resolveOrg(input);
 	writeSpendingLimitDetails(
 		props,
-		await setOrganizationSpendingLimit(await resolveOrg(props), body),
+		await setOrganizationSpendingLimit(props, body),
 		true,
 	);
 };
