@@ -454,6 +454,21 @@ describe("OIDC tokens shared across SDK instances", () => {
 		expect((await longLived()).credential).toBe(token);
 	});
 
+	it("trims back to 1,000 destinations once a larger burst of requests settles", async () => {
+		const source = vi.fn(async () => jwt({ exp: NOW_SECONDS + 3_600 }));
+		await Promise.all(
+			Array.from({ length: 1_001 }, (_, branch) =>
+				createLoginSource(
+					parts,
+					source,
+					`branch-${branch}`,
+					() => NOW_SECONDS * 1_000,
+				)(),
+			),
+		);
+		expect(sharedTokenDestinations(source)).toBe(1_000);
+	});
+
 	it("drops destinations whose tokens have expired", async () => {
 		let now = NOW_SECONDS * 1_000;
 		const source = vi.fn(() => jwt({ exp: Math.floor(now / 1_000) + 600 }));

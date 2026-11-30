@@ -189,39 +189,53 @@ function reusableTokens(
 				byDestination = new Map();
 				reusers.set(source, byDestination);
 			}
-			let reuse = byDestination.get(destination);
+			const shared = byDestination;
+			let reuse = shared.get(destination);
 			if (reuse) {
-				byDestination.delete(destination);
-				byDestination.set(destination, reuse);
+				shared.delete(destination);
+				shared.set(destination, reuse);
 			} else {
 				reuse = createTokenReuse(source, clock);
-				share(byDestination, destination, reuse);
+				share(shared, destination, reuse);
 			}
-			return reuse();
+			const token = reuse();
+			// Requests in flight can outnumber the bound. Trim back once one settles.
+			const trimSettled = () => {
+				if (shared.size > MAX_SHARED_DESTINATIONS) {
+					trim(shared, MAX_SHARED_DESTINATIONS);
+				}
+			};
+			token.then(trimSettled, trimSettled);
+			return token;
 		},
 		{ drop: () => reusers.get(source)?.get(destination)?.drop() },
 	);
 }
 
-/**
- * Add a destination as the most recently used, first dropping idle ones,
- * then the least recently used beyond the bound. A destination whose token
- * request is in flight is never dropped, so its callers keep sharing it.
- */
+/** Add a destination as the most recently used, making room for it first. */
 function share(
 	byDestination: Map<string, TokenReuse>,
 	destination: string,
 	reuse: TokenReuse,
 ): void {
 	byDestination.delete(destination);
+	trim(byDestination, MAX_SHARED_DESTINATIONS - 1);
+	byDestination.set(destination, reuse);
+}
+
+/**
+ * Drop idle destinations, then the least recently used, down to `limit`. A
+ * destination whose token request is in flight is never dropped, so its
+ * callers keep sharing it.
+ */
+function trim(byDestination: Map<string, TokenReuse>, limit: number): void {
 	for (const [key, kept] of byDestination) {
 		if (kept.state() === "idle") byDestination.delete(key);
 	}
 	for (const [key, kept] of byDestination) {
-		if (byDestination.size < MAX_SHARED_DESTINATIONS) break;
+		if (byDestination.size <= limit) break;
 		if (kept.state() !== "fetching") byDestination.delete(key);
 	}
-	byDestination.set(destination, reuse);
 }
 
 /** @internal Tests only: the destinations a source shares tokens for. */
