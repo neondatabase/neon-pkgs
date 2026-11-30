@@ -2351,9 +2351,10 @@ export type BillingAccount = {
     tax_id_type?: string;
     plan_details?: PlanDetails;
     /**
-     * Monthly spending cap in cents for V3 paid plans. When set,
-     * notifications are sent at 80% and 100% of this limit. `null`
-     * means no limit is configured.
+     * Monthly spending notification threshold in cents, on Launch and
+     * Scale plans. When set, Neon sends email notifications at 80% and
+     * 100% of this threshold; computes are not suspended. `null` means no
+     * threshold is configured.
      *
      */
     spending_limit_cents?: number | null;
@@ -2361,12 +2362,12 @@ export type BillingAccount = {
 
 export type SpendingLimitUpdateRequest = {
     /**
-     * Monthly spending cap in cents. Must be positive. To remove a
-     * previously configured limit, send a DELETE request to the
-     * spending_limit endpoint — `0` and `null` are rejected here.
-     * The cap is alert-only: notifications fire at 80% and 100%, but
-     * computes are not suspended. Setting a cap below the period's
-     * already-accrued spend is permitted and will trigger the
+     * Monthly spending notification threshold in cents. Must be positive.
+     * To remove a previously configured threshold, send a DELETE request
+     * to the spending_limit endpoint — `0` and `null` are rejected here.
+     * The threshold is alert-only: notifications are sent at 80% and 100%,
+     * but computes are not suspended. Setting a threshold below the
+     * period's already-accrued spend is permitted and triggers the
      * over-limit notification on the next worker run.
      *
      */
@@ -2375,8 +2376,8 @@ export type SpendingLimitUpdateRequest = {
 
 export type SpendingLimitResponse = {
     /**
-     * Monthly spending cap in cents. `null` indicates that no limit
-     * is currently configured.
+     * Monthly spending notification threshold in cents. `null` indicates
+     * that no threshold is currently configured.
      *
      */
     spending_limit_cents: number | null;
@@ -2593,6 +2594,16 @@ export type Organization = {
      * If true, all members must have MFA enabled to access this organization
      */
     require_mfa?: boolean;
+    /**
+     * When this organization's SSO enforcement grace period ends, if enforcement was recently
+     * enabled. Present only while the grace window is still open — sessions established before
+     * enforcement keep working until then. Lets members see the deadline for signing in through
+     * the organization's identity provider before enforcement applies to them.
+     * Omitted for browser sessions that already satisfy the organization's SSO requirements.
+     * An absent value does not mean that SSO enforcement is disabled.
+     *
+     */
+    sso_enforcement_grace_until?: string | null;
 };
 
 export type OrganizationsResponse = {
@@ -2633,6 +2644,14 @@ export type OrganizationMembersResponse = {
      * Members of the organization, each combining membership details (role, status) with the associated user's identity.
      */
     members: Array<MemberWithUser>;
+};
+
+export type RegionVpcEndpointServicesResponse = {
+    region_id: string;
+    /**
+     * Fully-qualified AWS VPC endpoint service names. Always empty for non-AWS regions, and for AWS regions without PrivateLink.
+     */
+    vpc_endpoint_service_names: Array<string>;
 };
 
 export type ActiveRegionsResponse = {
@@ -2782,7 +2801,7 @@ export type TransferProjectsToOrganizationRequest = {
 /**
  * Identity provider id from keycloak
  */
-export type IdentityProviderId = 'github' | 'google' | 'hasura' | 'microsoft' | 'microsoftv2' | 'vercelmp' | 'keycloak';
+export type IdentityProviderId = 'github' | 'google' | 'hasura' | 'microsoft' | 'microsoftv2' | 'chatgpt' | 'vercelmp' | 'keycloak';
 
 /**
  * A collection of settings for a compute endpoint
@@ -11889,6 +11908,14 @@ export type GetConsumptionHistoryPerProjectV2Data = {
          * - `functions_waiting_capacity_microseconds`
          * - `functions_invocations`
          * - `functions_egress_bytes`
+         * - `ai_gateway_input_tokens`
+         * - `ai_gateway_output_tokens`
+         * - `ai_gateway_total_tokens`
+         * - `ai_gateway_cached_input_tokens`
+         * - `ai_gateway_cache_creation_tokens`
+         * - `ai_gateway_reasoning_tokens`
+         * - `object_storage_bytes_month`
+         * - `object_storage_network_transfer_bytes`
          *
          * Pass multiple values as repeated query parameters or a comma-separated list:
          * - `metrics=compute_unit_seconds&metrics=extra_branches_month`
@@ -12035,8 +12062,16 @@ export type GetConsumptionHistoryPerBranchV2Data = {
          * - `functions_waiting_capacity_microseconds`
          * - `functions_invocations`
          * - `functions_egress_bytes`
+         * - `ai_gateway_input_tokens`
+         * - `ai_gateway_output_tokens`
+         * - `ai_gateway_total_tokens`
+         * - `ai_gateway_cached_input_tokens`
+         * - `ai_gateway_cache_creation_tokens`
+         * - `ai_gateway_reasoning_tokens`
+         * - `object_storage_network_transfer_bytes`
          *
-         * Not supported on this endpoint: `extra_branches_month`, `snapshot_storage_bytes_month`.
+         * Not supported on this endpoint: `extra_branches_month`, `snapshot_storage_bytes_month`,
+         * `object_storage_bytes_month`.
          * Use `GET /consumption_history/v2/projects` for those.
          *
          * Pass multiple values as repeated query parameters or a comma-separated list:
@@ -12318,7 +12353,7 @@ export type DeleteOrganizationSpendingLimitError = DeleteOrganizationSpendingLim
 
 export type DeleteOrganizationSpendingLimitResponses = {
     /**
-     * The spending limit has been cleared.
+     * The spending notification threshold has been removed.
      */
     200: EmptyResponse;
 };
@@ -12362,7 +12397,7 @@ export type GetOrganizationSpendingLimitError = GetOrganizationSpendingLimitErro
 
 export type GetOrganizationSpendingLimitResponses = {
     /**
-     * The organization's current spending limit.
+     * The organization's current spending notification threshold.
      */
     200: SpendingLimitResponse;
 };
@@ -12406,7 +12441,7 @@ export type SetOrganizationSpendingLimitError = SetOrganizationSpendingLimitErro
 
 export type SetOrganizationSpendingLimitResponses = {
     /**
-     * The updated spending limit value.
+     * The updated spending notification threshold.
      */
     200: SpendingLimitResponse;
 };
@@ -13007,6 +13042,57 @@ export type AssignOrganizationVpcEndpointResponses = {
      */
     200: unknown;
 };
+
+export type GetRegionVpcEndpointServicesData = {
+    body?: never;
+    path: {
+        /**
+         * Cloud region (for example, `aws-us-east-1`).
+         */
+        region_id: string;
+    };
+    query?: {
+        /**
+         * Organization ID. When provided, the region must be available to this organization.
+         * Recommended for accurate region availability.
+         *
+         */
+        org_id?: string;
+    };
+    url: '/regions/{region_id}/vpc_endpoint_services';
+};
+
+export type GetRegionVpcEndpointServicesErrors = {
+    /**
+     * General Error.
+     *
+     * The request may or may not be safe to retry, depending on the HTTP method, response status code,
+     * and whether a response was received.
+     *
+     * - If no response is returned from the API, a network error or timeout likely occurred.
+     * - In some cases, the request may have reached the server and been successfully processed, but the response failed to reach the client. As a result, retrying non-idempotent requests can lead to unintended results.
+     *
+     * The following HTTP methods are considered non-idempotent: `POST`, `PATCH`, `DELETE`, and `PUT`. Retrying these methods is generally **not safe**.
+     * The following methods are considered idempotent: `GET`, `HEAD`, and `OPTIONS`. Retrying these methods is **safe** in the event of a network error or timeout.
+     *
+     * Any request that returns a `503 Service Unavailable` response is always safe to retry.
+     *
+     * Any request that returns a `423 Locked` response is safe to retry. `423 Locked` indicates that the resource is temporarily locked, for example, due to another operation in progress.
+     *
+     */
+    '4XX': GeneralError;
+};
+
+export type GetRegionVpcEndpointServicesError = GetRegionVpcEndpointServicesErrors[keyof GetRegionVpcEndpointServicesErrors];
+
+export type GetRegionVpcEndpointServicesResponses = {
+    /**
+     * The region's VPC endpoint service names
+     */
+    200: RegionVpcEndpointServicesResponse;
+};
+
+export type GetRegionVpcEndpointServicesResponse = GetRegionVpcEndpointServicesResponses[keyof GetRegionVpcEndpointServicesResponses];
 
 export type GetActiveRegionsData = {
     body?: never;
