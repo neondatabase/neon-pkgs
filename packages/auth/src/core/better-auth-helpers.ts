@@ -105,6 +105,8 @@ export function normalizeBetterAuthError(
 export type AuthHttpError = AuthError & {
 	error: Record<string, unknown> & { status: number };
 	statusText: string;
+	oauthError?: string;
+	oauthErrorDescription?: string;
 };
 
 /**
@@ -118,6 +120,12 @@ export type AuthHttpError = AuthError & {
  * error) depend on `.error`. They also read `.error.status`, falling back to
  * `.status`, to pick the 401, 403 and 429 messages, so `.error.status` carries
  * the raw HTTP status that `.status` does not.
+ *
+ * For an RFC 6749 OAuth error body (`{ error, error_description }`) the
+ * `error` and `error_description` strings are also exposed as `oauthError` and
+ * `oauthErrorDescription`, because `.error` is the whole body object and a
+ * body without `message` or `code` otherwise leaves only the status-derived
+ * message and code on the error itself.
  */
 export async function createHttpResponseError(
 	response: Response,
@@ -128,20 +136,36 @@ export async function createHttpResponseError(
 		.catch(() => ({}));
 	const record =
 		typeof body === "object" && body !== null && !Array.isArray(body)
-			? (body as { message?: string; code?: string })
+			? (body as {
+					message?: string;
+					code?: string;
+					error?: unknown;
+					error_description?: unknown;
+				})
 			: {};
+	const oauthError = nonEmptyString(record.error);
+	const oauthErrorDescription = nonEmptyString(record.error_description);
 	const error = normalizeBetterAuthError({
 		status: response.status,
 		statusText: response.statusText,
 		message:
-			record.message || `HTTP ${response.status} ${response.statusText}`,
-		code: record.code,
+			record.message ||
+			oauthErrorDescription ||
+			oauthError ||
+			`HTTP ${response.status} ${response.statusText}`,
+		code: record.code || oauthError,
 		body,
 	});
 	return Object.assign(error, {
 		statusText: response.statusText,
 		error: { ...record, status: response.status },
+		...(oauthError && { oauthError }),
+		...(oauthErrorDescription && { oauthErrorDescription }),
 	});
+}
+
+function nonEmptyString(value: unknown): string | undefined {
+	return typeof value === "string" && value !== "" ? value : undefined;
 }
 
 /**
