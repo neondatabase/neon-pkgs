@@ -33,10 +33,11 @@ const projectId = env.NEON_PROJECT_ID,
 	parentId = env.NEON_PARENT_BRANCH_ID;
 const coordinator = JSON.parse(
 	await readFile(env.NEON_TEST_STATE_FILE ?? ".neon-test-state.json", "utf8"),
-) as { projectId: string; branchId: string; name: string };
+) as { projectId: string; branchId: string; parentId: string; name: string };
 if (
 	coordinator.projectId !== projectId ||
 	coordinator.branchId !== env.NEON_TEST_BRANCH_ID ||
+	coordinator.parentId !== parentId ||
 	!coordinator.name.startsWith("ds-test-") ||
 	parentId === coordinator.branchId
 )

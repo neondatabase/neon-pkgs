@@ -65,7 +65,7 @@ if (operation === 'delete') {
   const label = process.env.NEON_TEST_BRANCH_LABEL
   if (label !== undefined && !/^[a-z]{1,16}$/.test(label)) throw new Error('Invalid test branch label')
   const name = `ds-test-${suffix}${label ? `-${label}` : ''}`
-  const parentId = process.env.NEON_PARENT_BRANCH_ID ?? (await neon.branches.getDefault({ projectId })).id
+  const parentId = process.env.NEON_PARENT_BRANCH_ID || (await neon.branches.getDefault({ projectId })).id
   // Refuse stale state before allocating infrastructure. An exclusive handle
   // also prevents two local runs from overwriting each other's cleanup identity.
   const state = await open(stateFile, 'wx', 0o600)
@@ -76,7 +76,7 @@ if (operation === 'delete') {
       compute: { minCu: 0.25, maxCu: 1, suspendTimeoutSeconds: 300 },
     })
     // Persist cleanup identity before fetching secrets or enabling services.
-    await state.writeFile(JSON.stringify({ projectId, branchId: branch.id, name }))
+    await state.writeFile(JSON.stringify({ projectId, branchId: branch.id, parentId, name }))
     await state.sync()
   } catch (error) {
     if (!branch) await unlink(stateFile)
@@ -93,7 +93,7 @@ if (operation === 'delete') {
   const verified = (uri) => { const url = new URL(uri); url.searchParams.set('sslmode', 'verify-full'); return url.href }
   const values = { TEST_DATABASE_URL: verified(pooled), TEST_DATABASE_URL_UNPOOLED: verified(direct),
     NEON_REALTIME_URL: realtime.invocation_url, NEON_REALTIME_SECRET: key.secret,
-    NEON_TEST_BRANCH_ID: branch.id, NEON_TEST_PROJECT_ID: projectId,
+    NEON_TEST_BRANCH_ID: branch.id, NEON_TEST_PROJECT_ID: projectId, NEON_PARENT_BRANCH_ID: parentId,
     DURABLE_STREAMS_KEYRING: JSON.stringify({ currentKeyId: 'v1', keys: { v1: randomBytes(32).toString('base64') } }),
     ...await storageEnvironment(branch.id),
   }
