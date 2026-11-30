@@ -195,18 +195,16 @@ function reusableTokens(
 				shared.delete(destination);
 				shared.set(destination, reuse);
 			} else {
-				reuse = createTokenReuse(source, clock);
+				// Requests in flight can outnumber the bound. Trim back once one
+				// settles.
+				reuse = createTokenReuse(source, clock, () => {
+					if (shared.size > MAX_SHARED_DESTINATIONS) {
+						trim(shared, MAX_SHARED_DESTINATIONS);
+					}
+				});
 				share(shared, destination, reuse);
 			}
-			const token = reuse();
-			// Requests in flight can outnumber the bound. Trim back once one settles.
-			const trimSettled = () => {
-				if (shared.size > MAX_SHARED_DESTINATIONS) {
-					trim(shared, MAX_SHARED_DESTINATIONS);
-				}
-			};
-			token.then(trimSettled, trimSettled);
-			return token;
+			return reuse();
 		},
 		{ drop: () => reusers.get(source)?.get(destination)?.drop() },
 	);
@@ -245,12 +243,14 @@ export function sharedTokenDestinations(source: OidcTokenSource): number {
 
 /**
  * Reuse a token until 60 s before its `exp`, or until it is dropped.
+ * `onSettled` runs once each request for a token settles.
  *
  * @internal Exported for tests.
  */
 export function createTokenReuse(
 	source: OidcTokenSource,
 	clock: () => number = Date.now,
+	onSettled?: () => void,
 ): TokenReuse {
 	let cached:
 		| { readonly token: string; readonly refreshAt: number }
@@ -286,6 +286,7 @@ export function createTokenReuse(
 		// Never keep a settled attempt, so a failure is retried on the next call.
 		const settled = () => {
 			if (pending === attempt) pending = undefined;
+			onSettled?.();
 		};
 		attempt.then(settled, settled);
 		return attempt;

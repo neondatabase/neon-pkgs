@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { defined } from "../../defined.test-helpers.js";
 import {
 	createLoginSource,
 	createTokenReuse,
@@ -489,6 +490,48 @@ describe("OIDC tokens shared across SDK instances", () => {
 			),
 		);
 		expect(sharedTokenDestinations(source)).toBe(1_000);
+	});
+
+	it("trims once per token request, not once per caller", async () => {
+		const releases: Array<() => void> = [];
+		const source = vi.fn(
+			() =>
+				new Promise<string>((resolve) => {
+					releases.push(() =>
+						resolve(jwt({ exp: NOW_SECONDS + 3_600 })),
+					);
+				}),
+		);
+		const login = (branch: number) =>
+			createLoginSource(
+				parts,
+				source,
+				`branch-${branch}`,
+				() => NOW_SECONDS * 1_000,
+			);
+		// 1,001 branches wait for their tokens, and 500 callers share one more.
+		for (let branch = 0; branch < 1_001; branch += 1) void login(branch)();
+		const shared = Array.from({ length: 500 }, () => login(1_001)());
+		await Promise.resolve();
+		expect(source).toHaveBeenCalledTimes(1_002);
+
+		// Count passes over the shared map, the only one this large.
+		const iterate = Map.prototype[Symbol.iterator];
+		let passes = 0;
+		const spy = vi
+			.spyOn(Map.prototype, Symbol.iterator)
+			.mockImplementation(function (this: Map<unknown, unknown>) {
+				if (this.size > 1_000) passes += 1;
+				return iterate.call(this);
+			});
+		try {
+			defined(releases.at(-1))();
+			await Promise.all(shared);
+		} finally {
+			spy.mockRestore();
+		}
+		expect(passes).toBe(2);
+		expect(sharedTokenDestinations(source)).toBe(1_001);
 	});
 
 	it("drops destinations whose tokens have expired", async () => {
