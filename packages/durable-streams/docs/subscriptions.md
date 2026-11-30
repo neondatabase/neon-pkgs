@@ -40,7 +40,7 @@ Webhook failures persist exponential retry state (one to sixty seconds with jitt
 
 A cron-only host has its configured scheduling latency. Opportunistic maintenance can reduce delay; a durable schedule must recover work after every serving process disappears.
 
-[Qualification](qualification/README.md) records the tested build and scope. The [Neon subscription fixtures](../test/neon/subscriptions.test.ts) exercise registration races, acknowledgements, persisted retries, leases, quotas, key rotation, and pull-wake delivery.
+[Conformance](conformance.md) describes the complete validation gates. The [Neon subscription fixtures](../test/neon/subscriptions.test.ts) exercise registration races, acknowledgements, persisted retries, leases, quotas, key rotation, and pull-wake delivery.
 
 Single-transaction fan-out can coalesce up to 128 already committed changes for one stream. Its cutoff is captured before member updates while holding the shared registry lock. Later appends remain pending. A multi-transaction fan-out retains its original per-record cursor and cannot consume newer changes when it completes; newly registered lower UUIDs may require those changes. Fan-out batches are limited to 16 subscriptions to keep each transaction within its timeout even when the coordinator is distant from Postgres.
 

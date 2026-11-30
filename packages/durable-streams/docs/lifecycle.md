@@ -32,4 +32,4 @@ Stream availability, append closure, retained fork ancestry, and collection elig
 
 After separating lifecycle ownership from payload validity and durable coordination, the local lifecycle fits in one small tagged union. Pure subscription decisions are ordinary functions. An actor runtime would add another lifecycle to operate without replacing the database locks, leases, epochs, or atomic publication protocol.
 
-Tests cover late callbacks, cancellation, snapshot replacement, retry backoff, and terminal cleanup. See [unit cases](../test/unit/) and [qualification](qualification/README.md).
+Tests cover late callbacks, cancellation, snapshot replacement, retry backoff, and terminal cleanup. See [unit cases](../test/unit/) and [conformance](conformance.md).

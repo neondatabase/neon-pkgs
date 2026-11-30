@@ -20,7 +20,7 @@ import {
 	initializeSubscriptions,
 	parseSubscriptionKeyring,
 } from "../../src/subscriptions.js";
-import { postgresTestLimits } from "../fixtures/postgres-limits.js";
+import { postgresTestLimits } from "../helpers/postgres-limits.js";
 
 if (!process.env.TEST_DATABASE_URL)
 	throw new Error(

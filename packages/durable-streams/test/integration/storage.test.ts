@@ -12,7 +12,7 @@ import {
 	STORAGE_VERSION,
 } from "../../src/migrations.js";
 import { transaction } from "../../src/transaction.js";
-import { postgresTestLimits } from "../fixtures/postgres-limits.js";
+import { postgresTestLimits } from "../helpers/postgres-limits.js";
 
 const database = process.env.TEST_DATABASE_URL;
 if (!database)

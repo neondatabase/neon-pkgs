@@ -55,8 +55,8 @@ if (
 const schema = `ds_test_${randomUUID().replaceAll("-", "")}`,
 	suffix = randomUUID().replaceAll("-", "").slice(0, 12);
 const slugs = ["a", "b", "c", "d"].map((label) => `dsmix${label}${suffix}`);
-const stateFile = ".neon-test-state-rolling.json",
-	artifactsFile = ".neon-test-state-rolling-artifacts.json";
+const stateFile = ".neon-test-state-multi-instance.json",
+	artifactsFile = ".neon-test-state-multi-instance-artifacts.json";
 const testSha256 = createHash("sha256")
 	.update(await readFile(new URL(import.meta.url)))
 	.digest("hex");
@@ -147,12 +147,12 @@ async function script(path: string) {
 		const result = error as { stdout?: string; stderr?: string };
 		await mkdir("qualification-results", { recursive: true });
 		await writeFile(
-			"qualification-results/rolling-private.log",
+			"qualification-results/multi-instance-private.log",
 			`${result.stdout ?? ""}\n${result.stderr ?? ""}`,
 			{ mode: 0o600 },
 		);
 		throw new Error(
-			`Rolling fixture tooling failed: ${path}; private diagnostic log saved`,
+			`Multi-instance fixture tooling failed: ${path}; private diagnostic log saved`,
 		);
 	}
 }
@@ -161,7 +161,7 @@ async function deploy(kind: Runtime["kind"], slot: number): Promise<Runtime> {
 	let compiled = bundles.get(kind);
 	if (!compiled) {
 		const result = await build({
-			entryPoints: ["test/fixtures/rolling-function.ts"],
+			entryPoints: ["test/fixtures/multi-instance-function.ts"],
 			bundle: true,
 			platform: "node",
 			target: "node24",
@@ -393,7 +393,7 @@ beforeAll(async () => {
 		{ flag: "wx", mode: 0o600 },
 	);
 	owned = true;
-	await script("scripts/neon-test-rolling-artifacts.mjs");
+	await script("scripts/neon-test-multi-instance-artifacts.mjs");
 	prepared = JSON.parse(await readFile(artifactsFile, "utf8")) as Artifacts;
 	await migrate(pool, {
 		schema,
@@ -411,12 +411,12 @@ afterAll(async () => {
 	objects.close();
 	let cleaned = false;
 	try {
-		if (owned) await script("scripts/neon-test-rolling-cleanup.mjs");
+		if (owned) await script("scripts/neon-test-multi-instance-cleanup.mjs");
 		cleaned = true;
 	} finally {
 		await mkdir("qualification-results", { recursive: true });
 		await writeFile(
-			"qualification-results/rolling-upgrade.json",
+			"qualification-results/multi-instance.json",
 			`${JSON.stringify(
 				{
 					passed:

@@ -15,6 +15,9 @@ Use workspace dependencies (`workspace:*`), shared catalog versions, tsdown, Bio
 - `src/installation.ts`, `src/operations.ts`, `src/reclamation.ts`: installation identity, recovery, collection.
 - `migrations/0001_*.sql` through `0004_*.sql`: four logical baseline files.
 - `test/fixtures/consumer-function/`: internal deployment fixture, excluded from package contents. User examples belong in `neondatabase/examples`.
+- `test/fixtures/`, `test/helpers/`: automated-test consumers, process barriers, golden chunk bytes, and shared settings; see the fixture README.
+- `scripts/`: package validation and owned real-Neon test setup/cleanup.
+- `benchmarks/`: optional load/replay measurements and their instrumented fixtures, excluded from CI and package contents.
 
 ## Invariants
 
@@ -32,5 +35,7 @@ Use workspace dependencies (`workspace:*`), shared catalog versions, tsdown, Bio
 Default `test:ci` is offline; all database/Realtime/Object Storage checks use actual Neon. Follow CONTRIBUTING.md's commands and gate selection. Protocol changes require all 338 upstream cases with subscriptions and collection enabled, in addition to focused regressions. Storage/SQL/live changes require affected Neon and integration fixtures; lifecycle/deployment changes require packed consumer, Function, hints, and recovery checks. Preserve upstream assertions, samples, and deadlines.
 
 Serialize builds, tarball preparation, and bundling that share `dist/`. Check packed declarations with the root consumer compile (`skipLibCheck: false`), not just source typechecks. Never commit generated `dist/`, credentials, test ledgers, or raw reports. Record exact ownership before allocating resources; clean up after failure. Missing credentials must fail required gates.
+
+Keep generated qualification reports in ignored `qualification-results/` and CI artifacts. Link runs/artifacts from PRs; do not add historical report directories under `docs/`. The multi-instance suite tests the current build across independent consumers and does not establish cross-version compatibility. Keep the fixed `test/fixtures/chunks/v3.hex` sample and its codec assertions together when intentionally changing the current object format.
 
 Preserve unrelated edits. Stage only task files. Keep the package private until publication is explicitly requested. Use `[skip ci]` when committing/pushing, per the author's current instruction; run and report required checks directly. Do not commit the original repository's internal sharing document.

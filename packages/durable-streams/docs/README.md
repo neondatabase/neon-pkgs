@@ -11,4 +11,4 @@ Start with [using the library](../README.md). These guides describe the current 
 | [Subscriptions](subscriptions.md) | Registration, acknowledgements, leases, keys, and webhooks |
 | [Initialization](migrations.md) | Baseline SQL and explicit migration |
 | [Operations](operations.md), [recovery](recovery.md), [collection](collection.md) | Monitoring, cutover, identity fencing, and object retention |
-| [Conformance](conformance.md), [qualification evidence](qualification/README.md) | Test execution, recorded snapshots, results, and limits |
+| [Conformance](conformance.md) | Test execution, CI artifacts, and validation limits |

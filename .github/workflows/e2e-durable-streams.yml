@@ -55,5 +55,5 @@ jobs:
                   if-no-files-found: ignore
                   path: |
                       packages/durable-streams/qualification-results/colocated-*.json
-                      packages/durable-streams/qualification-results/rolling-upgrade.json
+                      packages/durable-streams/qualification-results/multi-instance.json
                       packages/durable-streams/qualification-results/inplace-restore.json

@@ -6,7 +6,7 @@ import { createDurableStreams } from "../../src/index.js";
 import { migrate } from "../../src/migrations.js";
 import { ZERO_OFFSET } from "../../src/offset.js";
 import { createS3ChunkStorage } from "../../src/s3.js";
-import { postgresTestLimits } from "../fixtures/postgres-limits.js";
+import { postgresTestLimits } from "../helpers/postgres-limits.js";
 
 const {
 	TEST_DATABASE_URL,

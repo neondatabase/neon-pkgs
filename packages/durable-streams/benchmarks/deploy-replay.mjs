@@ -17,7 +17,7 @@ if (!env.NEON_API_KEY || !env.NEON_PROJECT_ID || !env.NEON_TEST_BRANCH_ID || !en
   || state.projectId !== env.NEON_PROJECT_ID || state.branchId !== env.NEON_TEST_BRANCH_ID || !state.name.startsWith('ds-test-')) throw new Error('Recorded isolated replay branch required')
 const neon = createNeonClient({ baseUrl: process.env.NEON_API_BASE_URL || "https://console.neon.tech/api/v2", apiKey: env.NEON_API_KEY, throwOnError: true })
 if ((await neon.branches.get({ projectId: state.projectId, branchId: state.branchId })).name !== state.name) throw new Error('Replay branch identity changed')
-const sourcePaths = ['src', 'migrations', 'package.json', '../../pnpm-lock.yaml', '../realtime', 'test/fixtures/replay-function.mjs', 'test/fixtures/replay-data.mjs', 'scripts/neon-test-replay.mjs', 'scripts/qualify-replay.mjs']
+const sourcePaths = ['src', 'migrations', 'package.json', '../../pnpm-lock.yaml', '../realtime', 'benchmarks']
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim()
 if (git('status', '--porcelain', '--untracked-files=all', '--', ...sourcePaths)) throw new Error('Commit replay source before deployment')
 const sourceCommit = git('rev-parse', 'HEAD')
@@ -41,7 +41,7 @@ try {
   await migrate(direct, { schema, storageIdentity: objects.identity, environmentId: state.branchId })
   await initializeSubscriptions(direct, { schema, keyring: parseSubscriptionKeyring(env.DURABLE_STREAMS_KEYRING) })
 } finally { await direct.end(); objects.close() }
-const bundled = await build({ entryPoints: ['test/fixtures/replay-function.mjs'], bundle: true, platform: 'node', target: 'node24', format: 'esm', write: false,
+const bundled = await build({ entryPoints: ['benchmarks/fixtures/replay-function.mjs'], bundle: true, platform: 'node', target: 'node24', format: 'esm', write: false,
   external: ['pg-native', 'bufferutil', 'utf-8-validate'],
   banner: { js: 'import { createRequire as __createRequire } from "node:module"; const require = __createRequire(import.meta.url);' } })
 if (bundled.outputFiles.length !== 1) throw new Error('Expected one replay bundle')

@@ -46,6 +46,6 @@ Supplying the separate `x-ds-maintenance-key` as well adds a `runtime` snapshot:
 
 ## Qualification
 
-The [development guide](../../../CONTRIBUTING.md) describes the full actual-Neon gate, including this consumer, HTTPS webhooks, cron recovery, and a separate hints-only branch. The tests put SQL fallback/validation beyond the Realtime assertion deadline. Recorded source/bundle identities and limits are in [qualification](../../../docs/qualification/README.md).
+The [development guide](../../../CONTRIBUTING.md) describes the full actual-Neon gate, including this consumer, HTTPS webhooks, cron recovery, and a separate hints-only branch. The tests put SQL fallback/validation beyond the Realtime assertion deadline. CI artifacts record the tested source/bundle identities and results; see [conformance](../../../docs/conformance.md).
 
 The fixture's default five-connection pool and bounded maintenance batches are starting settings. Size installation-wide live admission, pools, and maintenance for the application's Function/account quota. Routed health samples describe one instance; they do not measure fleet-wide capacity or memory.

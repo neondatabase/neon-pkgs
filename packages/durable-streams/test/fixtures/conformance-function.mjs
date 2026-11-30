@@ -93,7 +93,7 @@ export default {
             // plane packed consumer fixture, which is qualified separately.
             // No management credentials enter this deployed coordinator.
             const args = ['node_modules/vitest/vitest.mjs', 'run', '--config', 'vitest.neon.config.ts', '--project', profile, '--reporter=default', '--reporter=json', '--outputFile=conformance-results.json']
-            if (profile === 'neon') args.push('--exclude=test/neon/rolling.test.ts')
+            if (profile === 'neon') args.push('--exclude=test/neon/multi-instance.test.ts')
             const child = spawn(process.execPath, args, {
               cwd: join(directory, 'packages/durable-streams'), env: { ...process.env, NODE_OPTIONS: '', CI: 'true', NO_COLOR: '1', NAPI_RS_FORCE_WASI: 'error' }, stdio: ['ignore', 'pipe', 'pipe'], detached: true,
             })

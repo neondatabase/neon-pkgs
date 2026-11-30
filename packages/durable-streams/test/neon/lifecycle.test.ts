@@ -4,7 +4,7 @@ import pg from "pg";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { createDurableStreams } from "../../src/index.js";
 import { migrate } from "../../src/migrations.js";
-import { postgresTestLimits } from "../fixtures/postgres-limits.js";
+import { postgresTestLimits } from "../helpers/postgres-limits.js";
 
 if (!process.env.TEST_DATABASE_URL_UNPOOLED)
 	throw new Error("Lifecycle tests require an isolated Neon database");

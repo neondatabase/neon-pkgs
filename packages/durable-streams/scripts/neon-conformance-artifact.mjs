@@ -88,7 +88,7 @@ export async function buildConformanceArtifact(profile = 'conformance') {
       lockSha256: sha256(files['pnpm-lock.yaml']), fixtureSha256: profile === 'conformance' ? sha256(files[packagePrefix + 'test/conformance/server.test.ts']) : undefined,
       upstreamVersion: '0.3.7', upstreamSha256: sha256(upstream), subscriptions: true,
       reclamation: { enabled: true, recovery: 'provider-owned' }, profile, expectedTests: profile === 'conformance' ? 338 : undefined,
-      expectedFiles: Object.keys(files).filter(path => path.startsWith(packagePrefix)).map(path => path.slice(packagePrefix.length)).filter((path) => path.startsWith(`test/${profile}/`) && path.endsWith('.test.ts') && (profile !== 'neon' || path !== 'test/neon/rolling.test.ts')).sort(),
-      separatelyQualified: profile === 'neon' ? ['test/neon/rolling.test.ts'] : [] } }
+      expectedFiles: Object.keys(files).filter(path => path.startsWith(packagePrefix)).map(path => path.slice(packagePrefix.length)).filter((path) => path.startsWith(`test/${profile}/`) && path.endsWith('.test.ts') && (profile !== 'neon' || path !== 'test/neon/multi-instance.test.ts')).sort(),
+      separatelyQualified: profile === 'neon' ? ['test/neon/multi-instance.test.ts'] : [] } }
   } finally { await rm(directory, { recursive: true, force: true }) }
 }

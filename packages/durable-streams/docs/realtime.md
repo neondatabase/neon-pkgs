@@ -32,4 +32,4 @@ Backpressure permits one bounded encoded fragment in the response queue; its ver
 
 Long-poll defaults to 25 seconds. SSE emits data/control pairs, base64 for binary types, text with each line framed, 15-second heartbeat comments, and a 60-second rotation. A checkpoint follows its complete data event. EOF waits for the final contiguous durable offset. An interrupted event resumes from the preceding completed checkpoint.
 
-The default local live-reader limit is 80; installation-wide SQL admission also defaults to 80. Size both alongside the account's Function invocation quota. See [operations](operations.md) and the [recorded qualification](qualification/README.md).
+The default local live-reader limit is 80; installation-wide SQL admission also defaults to 80. Size both alongside the account's Function invocation quota. See [operations](operations.md) and [conformance](conformance.md).

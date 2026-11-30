@@ -69,7 +69,9 @@
 		"neon:test:create": "node --env-file-if-exists=.env.neon.local scripts/neon-test-environment.mjs create",
 		"neon:test:delete": "node --env-file-if-exists=.env.neon.local scripts/neon-test-environment.mjs delete",
 		"neon:test:deploy": "node scripts/neon-test-function.mjs",
-		"qualify:load": "node scripts/qualify-load.mjs"
+		"benchmark:load": "node benchmarks/load.mjs",
+		"benchmark:replay:deploy": "node benchmarks/deploy-replay.mjs",
+		"benchmark:replay": "node benchmarks/replay.mjs"
 	},
 	"peerDependencies": {
 		"pg": "^8.16.3"

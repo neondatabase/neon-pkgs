@@ -5,7 +5,7 @@ import { createDurableStreams } from "../../src/index.js";
 import { migrate } from "../../src/migrations.js";
 import type { HeadWatch } from "../../src/neon.js";
 import { createNeonRealtimeNotifier } from "../../src/neon.js";
-import { postgresTestLimits } from "../fixtures/postgres-limits.js";
+import { postgresTestLimits } from "../helpers/postgres-limits.js";
 
 const {
 	TEST_DATABASE_URL,

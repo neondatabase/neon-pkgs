@@ -22,7 +22,7 @@ import {
 	initializeSubscriptions,
 	parseSubscriptionKeyring,
 } from "../../src/subscriptions.js";
-import { postgresTestLimits } from "../fixtures/postgres-limits.js";
+import { postgresTestLimits } from "../helpers/postgres-limits.js";
 
 const env = process.env;
 if (

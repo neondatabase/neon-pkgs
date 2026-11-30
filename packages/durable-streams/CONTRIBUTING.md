@@ -39,7 +39,7 @@ pnpm --filter @neon/durable-streams test:e2e
 The coordinator builds workspace dependencies, creates a uniquely named Postgres 18 `neon-ts-e2e-*` project, and records its ownership before provisioning disposable branches. It then runs:
 
 - Deployed consumer ingress, SSE, cron, and HTTPS webhook checks (9 cases).
-- The complete colocated Neon data profile (115 cases; packed rolling tests run separately).
+- The complete colocated Neon data profile (115 cases; packed multi-instance tests run separately).
 - Transaction/process-loss integration (21 cases).
 - All 338 pinned upstream conformance cases with subscriptions and collection enabled.
 - Independent packed multi-instance consumers (8 cases).
@@ -68,48 +68,27 @@ NEON_QUALIFICATION_PROFILE=neon node --env-file=.env.neon.local --env-file=.env.
 node --env-file=.env.neon.local --env-file=.env.neon.test scripts/neon-test-environment.mjs delete
 ```
 
-The full coordinator uses `try/finally` cleanup. Its 50-minute deadline and the workflow's 55-minute limit keep CI-created projects below the shared harness's one-hour orphan-sweep age. Never overwrite a `.neon-test-state*.json` ledger to unblock a run. After interruption, inspect the recorded ownership and remove only its resources. Rolling and in-place recovery have matching cleanup scripts; delete recovery children before their recorded parent. Branches expire after 24 hours where Neon allows it. The shared harness's later orphan sweep covers abandoned `neon-ts-e2e-*` projects older than one hour; it does not clean an existing dedicated project. `scripts/neon-test-janitor.mjs` is an explicit operator tool for old owned test branches in that project, not a background job.
+The full coordinator uses `try/finally` cleanup. Its 50-minute deadline and the workflow's 55-minute limit keep CI-created projects below the shared harness's one-hour orphan-sweep age. Never overwrite a `.neon-test-state*.json` ledger to unblock a run. After interruption, inspect the recorded ownership and remove only its resources. Multi-instance and in-place recovery have matching cleanup scripts; delete recovery children before their recorded parent. Branches expire after 24 hours where Neon allows it. The shared harness's later orphan sweep covers abandoned `neon-ts-e2e-*` projects older than one hour; it does not clean an existing dedicated project. `scripts/neon-test-janitor.mjs` is an explicit operator tool for old owned test branches in that project, not a background job.
 
-`NEON_TEST_STATE_FILE`, `NEON_TEST_ENV_FILE`, and `NEON_TEST_FUNCTION_ENV_FILE` allow independent environments. Generated credentials and ledgers stay ignored. Raw output belongs in ignored `qualification-results/`. Commit only sanitized evidence with source/snapshot/lock identities, scope, counts, failures, and cleanup. A subset, retry, older revision, or skipped workflow is not a passing full qualification.
+`NEON_TEST_STATE_FILE`, `NEON_TEST_ENV_FILE`, and `NEON_TEST_FUNCTION_ENV_FILE` allow independent environments. Generated credentials and ledgers stay ignored. Raw output belongs in ignored `qualification-results/`. Use sanitized CI artifacts and PR links to record source/snapshot/lock identities, scope, counts, failures, and cleanup; keep generated reports out of Git. A subset, retry, older revision, or skipped workflow is not a passing full qualification.
 
 ## Development tools
 
-Keep these tools tied to their current callers:
+`scripts/` contains package validation and real-Neon test setup/cleanup:
 
 | Tools | Purpose |
 | --- | --- |
 | `test-package.mjs`, `workspace-artifacts.mjs` | Independent consumer installation and frozen workspace snapshots |
 | `neon-test-environment.mjs`, `neon-test-function.mjs`, `neon-test-webhook.mjs` | Owned branch provisioning and real Function/HTTPS fixtures |
 | `neon-conformance-artifact.mjs`, `neon-test-conformance.mjs` | Colocated full protocol, data, and process-loss profiles |
-| `neon-test-rolling-artifacts.mjs`, `neon-test-rolling-cleanup.mjs` | Packed multi-instance test inputs and cleanup |
-| `neon-test-inplace-cleanup.mjs`, `neon-test-janitor.mjs` | Recorded restore cleanup and explicit stale-branch recovery |
-| `qualify-load.mjs` | Closed-loop appends, live SSE delivery, digest validation, and backlog/memory samples |
-| `neon-test-replay.mjs`, `qualify-replay.mjs` | Deployed replay matrix: ranges/cache, conditionals, forks, slow reads, cancellation, and concurrent writers |
+| `neon-test-multi-instance-artifacts.mjs`, `neon-test-multi-instance-cleanup.mjs` | Independently packed multi-instance test inputs and cleanup |
+| `neon-test-inplace-cleanup.mjs` | Recorded restore and preserved-branch cleanup |
+| `neon-test-janitor.mjs` | Manual cleanup of stale owned branches in an existing dedicated test project |
 
-The last two benchmark tools are manual development checks, excluded from CI. Use a recorded disposable environment and build first. For live load, deploy the ordinary consumer with hints enabled, then run from this package:
+The [fixture inventory](test/fixtures/README.md) explains the deployed consumers, child processes, and fixed chunk sample used by automated tests. Shared test settings live in `test/helpers/`.
 
-```sh
-DS_LOAD_SECONDS=60 node --env-file=.env.neon.local --env-file=.env.neon.test \
-  --env-file=.env.neon.function scripts/qualify-load.mjs
-```
-
-`DS_LOAD_WRITERS`, `DS_LOAD_LIVE_READERS`, `DS_LOAD_STREAMS`, and `DS_LOAD_PAYLOAD_BYTES` select the workload. Keep the initial values small, retain the generated `qualification-results/` report, and delete the environment after the run. Results describe that closed-loop workload, not a capacity limit or fleet-wide memory measurement.
-
-Replay uses a separate instrumented Function and requires committed source for provenance. Starting from a fresh recorded environment avoids overwriting another run's ledger or credentials:
-
-```sh
-export NEON_TEST_STATE_FILE=.neon-test-state-replay.json
-export NEON_TEST_ENV_FILE=.env.neon.replay
-export NEON_TEST_FUNCTION_ENV_FILE=.env.neon.replay.function
-node --env-file=.env.neon.local scripts/neon-test-environment.mjs create
-node --env-file=.env.neon.local --env-file=.env.neon.replay scripts/neon-test-replay.mjs
-node --env-file=.env.neon.local --env-file=.env.neon.replay \
-  --env-file=.env.neon.replay.function scripts/qualify-replay.mjs
-node --env-file=.env.neon.local --env-file=.env.neon.replay scripts/neon-test-environment.mjs delete
-```
-
-`REPLAY_CHUNK_BYTES`, `REPLAY_CHUNK_FRAMES`, `REPLAY_BLOCK_BYTES`, `REPLAY_CACHE_BYTES`, and `REPLAY_READ_AHEAD` configure the deployment; `REPLAY_REPETITIONS` configures the client. Clean up after failure as well as success. Benchmarks create only their randomized stream prefixes. Instrumentation belongs in test fixtures and is excluded from the library's public API.
+Optional performance tools and their instrumented fixtures live in [benchmarks/](benchmarks/README.md). They measure append/SSE load and replay ranges, caching, slow reads, and cancellation. They are excluded from CI and the published package.
 
 ## Contracts
 
-The [documentation index](docs/README.md) links the current architecture, storage, live-delivery, and operations contracts. [Qualification evidence](docs/qualification/README.md) records tested snapshots and limits. Keep development schema changes in the relevant logical baseline; never rewrite an installed migration receipt. Keep Apache-2.0 and Databricks, Inc. copyright. pnpm includes the shared workspace `LICENSE` when packing; `NOTICE` retains package-specific copyright and protocol attribution.
+The [documentation index](docs/README.md) links the current architecture, storage, live-delivery, and operations contracts. [Conformance](docs/conformance.md) explains test execution, artifact provenance, and limits. Keep development schema changes in the relevant logical baseline; never rewrite an installed migration receipt. Keep Apache-2.0 and Databricks, Inc. copyright. pnpm includes the shared workspace `LICENSE` when packing; `NOTICE` retains package-specific copyright and protocol attribution.

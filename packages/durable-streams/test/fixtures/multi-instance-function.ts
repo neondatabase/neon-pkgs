@@ -14,12 +14,12 @@ const required = (name: string) => {
 };
 const schema = required("DS_SCHEMA");
 if (!/^ds_test_[a-f0-9]{32}$/.test(schema))
-	throw new Error("Rolling fixture requires an isolated test schema");
+	throw new Error("Multi-instance fixture requires an isolated test schema");
 const digest = (value: string) => createHash("sha256").update(value).digest();
 const admin = digest(required("DS_ADMIN_KEY"));
 const keys = [
-	{ key: digest(required("DS_USER_A_KEY")), tenantId: "rolling-a" },
-	{ key: digest(required("DS_USER_B_KEY")), tenantId: "rolling-b" },
+	{ key: digest(required("DS_USER_A_KEY")), tenantId: "multi-instance-a" },
+	{ key: digest(required("DS_USER_B_KEY")), tenantId: "multi-instance-b" },
 ];
 const pool = new pg.Pool({
 	connectionString: required("DATABASE_URL"),
@@ -32,7 +32,7 @@ const notifier = createNeonRealtimeNotifier({
 	url: required("DS_REALTIME_URL"),
 	secret: required("DS_REALTIME_SECRET"),
 	database: new URL(required("DATABASE_URL")).pathname.slice(1),
-	onError: () => console.error("Rolling fixture Realtime degraded"),
+	onError: () => console.error("Multi-instance fixture Realtime degraded"),
 });
 const objects = createS3ChunkStorage({
 	endpoint: required("AWS_ENDPOINT_URL_S3"),
@@ -62,14 +62,17 @@ const streams = createDurableStreams({
 				timingSafeEqual(candidate.key, digest(token.slice(7))),
 			);
 			return match
-				? { tenantId: match.tenantId, subject: "rolling-fixture" }
+				? {
+						tenantId: match.tenantId,
+						subject: "multi-instance-fixture",
+					}
 				: null;
 		},
 		authorize: () => true,
 	},
 	onError: (error) =>
 		console.error(
-			"Rolling fixture failure",
+			"Multi-instance fixture failure",
 			error instanceof Error ? error.name : "unknown",
 		),
 });

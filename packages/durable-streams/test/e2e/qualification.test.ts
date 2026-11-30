@@ -63,8 +63,8 @@ test("qualifies the workspace package against actual Neon services", async () =>
 		ledger,
 		".neon-test-state.json",
 		".neon-test-state-hints.json",
-		".neon-test-state-rolling.json",
-		".neon-test-state-rolling-artifacts.json",
+		".neon-test-state-multi-instance.json",
+		".neon-test-state-multi-instance-artifacts.json",
 		".neon-test-state-recovery.json",
 		".neon-test-state-inplace.json",
 		".env.neon.test",
@@ -166,7 +166,10 @@ test("qualifies the workspace package against actual Neon services", async () =>
 				{ ...primary, NEON_QUALIFICATION_PROFILE: profile },
 			);
 		}
-		await command(vitest("neon", "test/neon/rolling.test.ts"), primary);
+		await command(
+			vitest("neon", "test/neon/multi-instance.test.ts"),
+			primary,
+		);
 		await command(vitest("recovery"), primary);
 		hints = {
 			...env,
@@ -197,8 +200,8 @@ test("qualifies the workspace package against actual Neon services", async () =>
 			// These tools validate exact ledger/branch identities before cleanup.
 			for (const [file, script] of [
 				[
-					".neon-test-state-rolling.json",
-					"neon-test-rolling-cleanup.mjs",
+					".neon-test-state-multi-instance.json",
+					"neon-test-multi-instance-cleanup.mjs",
 				],
 				[
 					".neon-test-state-inplace.json",

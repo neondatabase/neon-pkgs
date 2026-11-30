@@ -18,7 +18,7 @@ import {
 } from "../../src/operations.js";
 import { createS3ChunkStorage } from "../../src/s3.js";
 import { PostgresStreamStore } from "../../src/store.js";
-import { postgresTestLimits } from "../fixtures/postgres-limits.js";
+import { postgresTestLimits } from "../helpers/postgres-limits.js";
 
 const env = process.env;
 if (

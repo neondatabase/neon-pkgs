@@ -5,8 +5,8 @@ import { join } from 'node:path'
 import { command, consumerOverrides, packRuntime, packageRoot, workspaceRoot } from './workspace-artifacts.mjs'
 
 if (process.argv[2]) throw new Error('Only the current workspace build is supported')
-const stateFile = join(packageRoot, '.neon-test-state-rolling-artifacts.json')
-const directory = await mkdtemp(join(tmpdir(), 'durable-streams-rolling-'))
+const stateFile = join(packageRoot, '.neon-test-state-multi-instance-artifacts.json')
+const directory = await mkdtemp(join(tmpdir(), 'durable-streams-multi-instance-'))
 try { await writeFile(stateFile, JSON.stringify({ directory }), { mode: 0o600, flag: 'wx' }) }
 catch (error) { await rm(directory, { recursive: true, force: true }); throw error }
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')

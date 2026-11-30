@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import pg from 'pg'
-import { replayProfiles, replayFrame, expectedReplay } from '../test/fixtures/replay-data.mjs'
+import { replayProfiles, replayFrame, expectedReplay } from './fixtures/replay-data.mjs'
 
 const env = process.env
 const state = JSON.parse(await readFile(env.NEON_TEST_STATE_FILE ?? '.neon-test-state-replay.json', 'utf8'))
@@ -16,7 +16,7 @@ const request = (path, options = {}) => fetch(new URL(path, env.TEST_FUNCTION_UR
   headers: { Authorization: `Bearer ${env.TEST_FUNCTION_API_KEY}`, ...options.headers }, signal: options.signal ?? AbortSignal.timeout(180000) })
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex')
 const harnessSha256 = digest(await readFile(new URL(import.meta.url)))
-const inputsSha256 = digest(await readFile(new URL('../test/fixtures/replay-data.mjs', import.meta.url)))
+const inputsSha256 = digest(await readFile(new URL('./fixtures/replay-data.mjs', import.meta.url)))
 const samples = []
 const datasets = []
 const errors = []

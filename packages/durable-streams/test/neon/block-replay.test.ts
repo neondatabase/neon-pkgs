@@ -10,7 +10,7 @@ import type {
 import { createDurableStreams } from "../../src/index.js";
 import { migrate } from "../../src/migrations.js";
 import { createS3ChunkStorage } from "../../src/s3.js";
-import { postgresTestLimits } from "../fixtures/postgres-limits.js";
+import { postgresTestLimits } from "../helpers/postgres-limits.js";
 
 const env = process.env;
 if (
