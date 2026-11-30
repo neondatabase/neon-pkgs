@@ -372,10 +372,10 @@ const authWiringSteps = (dir: string): string[] | undefined => {
 	]);
 	return [
 		`1. Install the SDK (needs Next.js 16 or later): ${install}`,
-		"2. Add NEON_AUTH_COOKIE_SECRET, at least 32 random characters (openssl rand -base64 32), to the env file next to NEON_AUTH_BASE_URL.",
+		"2. Add NEON_AUTH_COOKIE_SECRET (32+ characters: openssl rand -base64 32) to the env file next to NEON_AUTH_BASE_URL.",
 		`3. ${srcDir}lib/auth/server.ts: import { createNeonAuth } from "@neon/auth/next/server"; export const auth = createNeonAuth({ baseUrl: process.env.NEON_AUTH_BASE_URL!, cookies: { secret: process.env.NEON_AUTH_COOKIE_SECRET! } });`,
 		`4. ${srcDir}app/api/auth/[...path]/route.ts: import { auth } from "@/lib/auth/server"; export const { GET, POST, PUT, PATCH, DELETE } = auth.handler();`,
-		"5. Run the app and request GET /api/auth/get-session. It must return JSON, not a 404 page.",
+		"5. Check that GET /api/auth/get-session returns JSON, not a 404 page.",
 		"Guide: https://neon.com/docs/auth/quick-start/nextjs-api-only.md",
 	];
 };
