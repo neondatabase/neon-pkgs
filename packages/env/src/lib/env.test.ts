@@ -457,6 +457,19 @@ describe("fetchEnv", () => {
 			).rejects.toMatchObject(turnedOff);
 		});
 
+		test("ignores the internal optionalKeys passed to the public fetchEnv", async () => {
+			// As an untyped caller could: the option isn't in the public types.
+			const options = Object.assign(secretOffBranch(), {
+				optionalKeys: ["NEON_REALTIME_SECRET"],
+			});
+			await expect(
+				fetchEnv(
+					defineConfig({ preview: { realtime: true } }),
+					options,
+				),
+			).rejects.toMatchObject(turnedOff);
+		});
+
 		test("works for a selection without the secret", async () => {
 			const env = await fetchEnv(
 				defineConfig({ preview: { realtime: true } }),

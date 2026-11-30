@@ -3,28 +3,26 @@ import {
 	defineConfig,
 	type FunctionEnvVar,
 } from "@neon/config/v1";
+import { describe, expectTypeOf, test } from "vitest";
+// The package's public entry, so these check what applications see.
 import type {
 	FetchEnvOptions,
 	FilteredNeonEnv,
+	FunctionSlugOf,
 	NeonAiGatewayEnv,
 	NeonAuthEnv,
 	NeonBranchEnv,
 	NeonDataApiEnv,
 	NeonEnv,
+	NeonFunctionEnv,
 	NeonPostgresEnv,
 	NeonRealtimeEnv,
 	NeonStorageEnv,
 	SelectableEnvKey,
 	SelectedNeonEnv,
-} from "@neon-internals/env-core/env";
-import { fetchEnv } from "@neon-internals/env-core/env";
-import { describe, expectTypeOf, test } from "vitest";
-import type {
-	FunctionSlugOf,
-	NeonFunctionEnv,
-	NoFunctionScopeHint,
-} from "./parse-env.js";
-import { parseEnv } from "./parse-env.js";
+} from "../index.js";
+import { fetchEnv, parseEnv } from "../index.js";
+import type { NoFunctionScopeHint } from "./parse-env.js";
 
 // Type-level tests for `parseEnv`. Run via `pnpm --filter @neon/env test:types`
 // (Vitest typecheck mode) and additionally enforced by `tsc --noEmit` during the build,
