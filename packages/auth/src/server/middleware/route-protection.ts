@@ -1,5 +1,8 @@
 import type { SessionData } from "../types";
 
+/** Default mount path of the auth API route handler (the middleware `basePath`). */
+export const AUTH_API_ROUTE = "/api/auth";
+
 /**
  * Default list of route prefixes that {@link processAuthMiddleware} skips when
  * deciding whether to enforce authentication. Includes the auth API mount
@@ -24,7 +27,7 @@ import type { SessionData } from "../types";
  * @public
  */
 export const DEFAULT_AUTH_SKIP_ROUTES = [
-	"/api/auth",
+	AUTH_API_ROUTE,
 	"/auth/callback",
 	"/auth/sign-in",
 	"/auth/sign-up",

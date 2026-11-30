@@ -177,6 +177,7 @@ export function createNeonAuth(config: NeonAuthConfig) {
 	 * @param middlewareConfig - Optional middleware configuration
 	 * @param middlewareConfig.loginUrl - URL to redirect to when not authenticated (default: '/auth/sign-in')
 	 * @param middlewareConfig.publicRoutes - Extra routes that skip authentication; see {@link NeonAuthMiddlewareConfig.publicRoutes}.
+	 * @param middlewareConfig.basePath - Path the auth route handler is mounted at (default: '/api/auth'); see {@link NeonAuthMiddlewareConfig.basePath}.
 	 * @returns Middleware function for Next.js
 	 *
 	 * @example
@@ -197,7 +198,7 @@ export function createNeonAuth(config: NeonAuthConfig) {
 	(server as NeonAuth).middleware = (
 		middlewareConfig?: Pick<
 			NeonAuthMiddlewareConfig,
-			"loginUrl" | "publicRoutes"
+			"loginUrl" | "publicRoutes" | "basePath"
 		>,
 	) => neonAuthMiddleware({ ...config, ...middlewareConfig, log });
 
@@ -213,7 +214,7 @@ export type NeonAuth = NeonAuthServer & {
 	middleware: (
 		middlewareConfig?: Pick<
 			NeonAuthMiddlewareConfig,
-			"loginUrl" | "publicRoutes"
+			"loginUrl" | "publicRoutes" | "basePath"
 		>,
 	) => ReturnType<typeof neonAuthMiddleware>;
 };

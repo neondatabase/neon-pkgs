@@ -1,5 +1,14 @@
 # neon
 
+## 9.10.1
+
+### Patch Changes
+
+- Updated dependencies [489e3be]
+  - @neon/sdk@7.17.0
+  - @neon/config@1.14.9
+  - @neon/config-runtime@1.13.1
+
 ## 9.10.0
 
 ### Minor Changes

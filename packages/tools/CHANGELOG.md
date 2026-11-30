@@ -1,5 +1,17 @@
 # @neon/tools
 
+## 2.21.0
+
+### Minor Changes
+
+- 489e3be: `consumption.perBranchV2` and `consumption.perProjectV2` list the `ai_gateway_*_tokens` and Object Storage metrics, and the spending limit tools describe the value as a notification threshold. `@neon/tools/schemas` exports `zGetRegionVpcEndpointServicesPath` and `zGetRegionVpcEndpointServicesQuery`.
+
+### Patch Changes
+
+- Updated dependencies [489e3be]
+  - @neon/sdk@7.17.0
+  - @neon/effect@0.5.9
+
 ## 2.20.1
 
 ### Patch Changes
