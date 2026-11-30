@@ -18,6 +18,10 @@ pnpm exec node scripts/check-dist-types.mjs packages/durable-streams
 
 The normal test command runs 96 unit/property cases without Neon credentials. `test:package` builds and installs tarballs of this package and the workspace Realtime sibling in an independent temporary consumer. It checks all six public entrypoints, declarations, SQL assets, and licensing. Builds use the shared TypeScript config and tsdown; the unbundled output preserves internal module paths required by process-loss fixtures and SQL asset loading. Do not overlap builds, packaging, or Function bundling that share `dist/`.
 
+Normal CI runs the unit/property cases with coverage. Distribution CI builds the package and its workspace dependencies, checks export resolution with `attw`, runs `test:package`, and compiles declarations with `skipLibCheck: false`. The real-Neon integration command is named `test:integration:neon` because the shared CI automatically invokes every package's `test:integration` without cloud credentials. Full live qualification includes that integration project through `test:e2e`.
+
+Automatic unit, distribution, and actual-Neon test selection requires changes under `packages/durable-streams/`. Shared configs, workspace dependencies, the test harness, and workflow-only edits do not automatically select these tests. Manual dispatch of the live workflow remains available. This is an explicit scope choice for this package; other packages retain their existing selection rules.
+
 The pinned upstream `@durable-streams/server-conformance-tests@0.3.7` imports Vitest 4 at runtime. This package, its coverage provider, and Vite 8 use the named `durable-streams` catalog so that the upstream cases share one runner. Vite 8 uses the WASI compiler in Functions, where spawning a bundled esbuild executable is rejected. Other workspace packages keep the default catalog. Biome's scoped non-null-assertion exception preserves checked SQL/codec array boundaries; other workspace lint rules apply.
 
 ## Full actual-Neon qualification

@@ -60,7 +60,7 @@
 		"test:package": "node scripts/test-package.mjs",
 		"tsc": "tsc",
 		"test:e2e": "vitest run --config vitest.neon.config.ts --project qualification",
-		"test:integration": "vitest run --config vitest.neon.config.ts --project integration",
+		"test:integration:neon": "vitest run --config vitest.neon.config.ts --project integration",
 		"test:neon": "vitest run --config vitest.neon.config.ts --project neon",
 		"test:conformance": "vitest run --config vitest.neon.config.ts --project conformance",
 		"test:conformance:neon": "node scripts/neon-test-conformance.mjs",

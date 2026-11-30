@@ -125,6 +125,10 @@ jobs:
             - name: Check types with @arethetypeswrong/cli
               run: pnpm exec attw --pack packages/${{ matrix.dir }} --profile esm-only
 
+            - name: Validate independent Durable Streams package consumer
+              if: matrix.dir == 'durable-streams'
+              run: pnpm --filter @neon/durable-streams test:package
+
             - name: Compile declarations as a consumer
               if: ${{ !matrix.skipConsumerCompile }}
               run: pnpm exec node scripts/check-dist-types.mjs packages/${{ matrix.dir }} ${{ matrix.namedExports && '--named-exports' || '' }}

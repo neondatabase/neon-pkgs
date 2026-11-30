@@ -5,33 +5,11 @@ on:
     pull_request:
         paths:
             - "packages/durable-streams/**"
-            - "packages/realtime/**"
-            - "packages/functions/**"
-            - "packages/sdk/**"
-            - "tests/e2e-harness/**"
-            - ".github/actions/prepare/**"
-            - "tsconfig.base.json"
-            - "package.json"
-            - ".node-version"
-            - ".github/workflows/e2e-durable-streams.yml"
-            - "pnpm-lock.yaml"
-            - "pnpm-workspace.yaml"
     push:
         branches:
             - main
         paths:
             - "packages/durable-streams/**"
-            - "packages/realtime/**"
-            - "packages/functions/**"
-            - "packages/sdk/**"
-            - "tests/e2e-harness/**"
-            - ".github/actions/prepare/**"
-            - "tsconfig.base.json"
-            - "package.json"
-            - ".node-version"
-            - ".github/workflows/e2e-durable-streams.yml"
-            - "pnpm-lock.yaml"
-            - "pnpm-workspace.yaml"
     workflow_dispatch: ~
 
 permissions:

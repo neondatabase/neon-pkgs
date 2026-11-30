@@ -1,7 +1,8 @@
 description: >-
     Lists the workspace packages a pull request affects (changed packages plus their
     dependents), or every package when a repo-wide file changed or the event is not a
-    pull request. Run after ./.github/actions/prepare on a checkout with fetch-depth 0.
+    pull request. Durable Streams is selected only for changes inside its package.
+    Run after ./.github/actions/prepare on a checkout with fetch-depth 0.
 
 name: Affected packages
 
@@ -34,6 +35,7 @@ runs:
           shell: bash
           env:
               EVENT_NAME: ${{ github.event_name }}
+              BEFORE_SHA: ${{ github.event.before }}
               BASE_REF: ${{ github.base_ref }}
               WORKFLOW: ${{ inputs.workflow }}
           run: |
@@ -51,6 +53,11 @@ runs:
               base="origin/$BASE_REF"
               if [[ "$EVENT_NAME" != pull_request ]]; then
                   all=true
+                  if [[ -n "$BEFORE_SHA" && ! "$BEFORE_SHA" =~ ^0+$ ]]; then
+                      changed=$(git diff --no-renames --name-only "$BEFORE_SHA" HEAD)
+                  else
+                      changed=$(git ls-tree -r --name-only HEAD)
+                  fi
               else
                   changed=$(git diff --no-renames --name-only "$base...HEAD")
                   if grep -Eq "$repo_wide" <<<"$changed" || grep -Fxq "$WORKFLOW" <<<"$changed"; then
@@ -68,6 +75,12 @@ runs:
               # The workspace root is listed as a package; it is not one of the checked units.
               list=$(pnpm "${selection[@]}" ls --depth -1 --json | jq -c --arg root "$PWD" '[.[] | select(.path != $root)]')
               list=${list:-[]}
+
+              # This package's tests are explicitly scoped to its own files,
+              # including when a shared config or sibling selects the whole repo.
+              if ! grep -q '^packages/durable-streams/' <<<"$changed"; then
+                  list=$(jq -c 'map(select(.name != "@neon/durable-streams"))' <<<"$list")
+              fi
 
               packages=$(jq -c '[.[].name]' <<<"$list")
               dirs=$(jq -c --arg prefix "$PWD/packages/" '[.[] | select(.path | startswith($prefix)) | .path[($prefix | length):]]' <<<"$list")

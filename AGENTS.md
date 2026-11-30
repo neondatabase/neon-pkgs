@@ -241,6 +241,9 @@ protocol suite. Default `test:ci` stays offline. See the package's
 [CONTRIBUTING.md](packages/durable-streams/CONTRIBUTING.md) and
 [AGENTS.md](packages/durable-streams/AGENTS.md) before changing its storage or delivery
 contracts. Vitest 4 is scoped through a named catalog to match the upstream suite.
+Automatic Durable Streams unit, distribution, and live tests require changes under
+`packages/durable-streams/`; shared configs and sibling changes alone do not select
+them. The live workflow also supports explicit manual dispatch.
 
 ##### The shared harness (`tests/e2e-harness`)
 
