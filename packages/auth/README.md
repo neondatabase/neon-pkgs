@@ -81,7 +81,7 @@ await auth.signIn.email({
 });
 
 // Get session
-const session = await auth.getSession();
+const { data } = await auth.getSession(); // { session, user }, or null when signed out
 
 // Sign out
 await auth.signOut();
