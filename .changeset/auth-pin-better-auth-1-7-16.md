@@ -2,4 +2,4 @@
 "@neon/auth": patch
 ---
 
-Pin Better Auth and its OAuth provider dependencies to the versions tested with the Neon Auth server.
+Raise the Better Auth 1.7 patch-range floor to 1.7.16, matching the Neon Auth server while preserving dependency deduplication.

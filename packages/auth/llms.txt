@@ -321,7 +321,7 @@ npx shadcn@latest init
 npx shadcn@latest add @better-auth-ui/auth @better-auth-ui/settings @better-auth-ui/user-button
 # only if the app uses Email OTP:
 npx shadcn@latest add @better-auth-ui/email-otp
-npm i better-auth@~1.7.12
+npm i better-auth@~1.7.16
 ```
 
 The last command must run after the final `shadcn add`: the registry items list a bare `better-auth`, which installs the npm `latest` tag (which can be a pre-release) as a second copy.
