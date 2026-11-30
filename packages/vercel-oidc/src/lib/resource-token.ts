@@ -33,6 +33,7 @@ export function createVercelResourceTokenProvider(
 					Accept: "application/json",
 				},
 				redirect: "error",
+				cache: "no-store",
 				signal: AbortSignal.timeout(10_000),
 			},
 		);

@@ -33,6 +33,7 @@ describe("Vercel resource tokens", () => {
 		expect(fetch.mock.calls[0]?.[1]).toMatchObject({
 			method: "POST",
 			redirect: "error",
+			cache: "no-store",
 			headers: { Authorization: "Bearer deployment-token" },
 		});
 		expect(getDeploymentToken).toHaveBeenCalledTimes(1);
