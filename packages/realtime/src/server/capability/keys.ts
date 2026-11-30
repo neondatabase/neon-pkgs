@@ -232,9 +232,11 @@ export async function loadRealtimeKeys(
 	// WebSocket upgrade, which refuses a plain GET with 400. Every v3 proxy
 	// answers 200 here, so 400 and 404 both mean the branch has no key.
 	if (response.status === 400 || response.status === 404) {
+		await discardBody(response);
 		return { keys: undefined, cacheSeconds: NO_KEY_CACHE_SECONDS };
 	}
 	if (response.status !== 200) {
+		await discardBody(response);
 		throw new Error(
 			`Could not fetch the Realtime keys from ${keysUrl}: HTTP ${response.status}`,
 		);
@@ -310,17 +312,29 @@ async function fetchWithRetry(
 		}
 		// A custom fetch may follow redirects anyway.
 		if (response.redirected) {
-			await response.body?.cancel().catch(() => undefined);
+			await discardBody(response);
 			throw new Error(
 				`Could not fetch the Realtime keys from ${keysUrl}: it redirected`,
 			);
 		}
 		if (retry && RETRY_STATUSES.has(response.status)) {
-			await response.body?.cancel().catch(() => undefined);
+			await discardBody(response);
 			await delay(RETRY_DELAY_MS);
 			continue;
 		}
 		return response;
+	}
+}
+
+/**
+ * Release a body that won't be read, so its connection can be reused. A
+ * custom fetch's body may not be a web stream; then there's nothing to do.
+ */
+async function discardBody(response: Response): Promise<void> {
+	try {
+		await response.body?.cancel();
+	} catch {
+		// Already released, or not a web stream.
 	}
 }
 
