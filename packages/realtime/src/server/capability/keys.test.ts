@@ -325,6 +325,37 @@ describe("Realtime key cache", () => {
 		expect(realtimeKeyCacheSize(fetchImpl)).toBe(1_000);
 	});
 
+	it("trims back to 1,000 key lists once a larger burst of lookups settles", async () => {
+		const fetchImpl = fetchReturning(() => keysResponse([jwk(primary)]));
+		await Promise.all(
+			Array.from({ length: 1_001 }, (_, index) =>
+				cachedRealtimeKey(
+					realtimeKeysUrl(`wss://ep-${index}.example.test`),
+					fetchImpl,
+				),
+			),
+		);
+		expect(realtimeKeyCacheSize(fetchImpl)).toBe(1_000);
+	});
+
+	it("keeps the key lists of branches in use, forgetting the least recently used", async () => {
+		const fetchImpl = fetchReturning(() => keysResponse([jwk(primary)]));
+		const branch = (index: number) =>
+			cachedRealtimeKey(
+				realtimeKeysUrl(`wss://ep-${index}.example.test`),
+				fetchImpl,
+			);
+		for (let index = 0; index < 1_000; index += 1) await branch(index);
+		await branch(0);
+		await branch(1_000);
+		expect(fetchImpl).toHaveBeenCalledTimes(1_001);
+
+		await branch(0);
+		expect(fetchImpl).toHaveBeenCalledTimes(1_001);
+		await branch(1);
+		expect(fetchImpl).toHaveBeenCalledTimes(1_002);
+	});
+
 	it("caps max-age at 600 seconds", async () => {
 		const fetchImpl = fetchReturning(() =>
 			keysResponse([jwk(primary)], "max-age=86400"),

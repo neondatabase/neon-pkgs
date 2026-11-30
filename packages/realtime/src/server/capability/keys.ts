@@ -127,8 +127,12 @@ async function cachedRealtimeKeys(
 		caches.set(fetchFunction, cache);
 	}
 	const entry = cache.get(keysUrl);
-	if (entry?.pending) return entry.pending;
-	if (entry && clock() < entry.expiresAt) return entry.value;
+	if (entry?.pending || (entry && clock() < entry.expiresAt)) {
+		// Most recently used last.
+		cache.delete(keysUrl);
+		cache.set(keysUrl, entry);
+		return entry.pending ?? entry.value;
+	}
 	// The answer may be older than the request, never newer, so its cache
 	// period counts from when the request started.
 	const startedAt = clock();
@@ -144,11 +148,13 @@ async function cachedRealtimeKeys(
 			current.expiresAt = startedAt + cacheSeconds * 1_000;
 			// A slow answer can expire before it arrives.
 			if (current.expiresAt <= clock()) forget();
+			trimSettled(cache, clock());
 			return keys;
 		},
 		(error: unknown) => {
 			current.pending = undefined;
 			forget();
+			trimSettled(cache, clock());
 			throw error;
 		},
 	);
@@ -157,10 +163,7 @@ async function cachedRealtimeKeys(
 	return pending;
 }
 
-/**
- * Add an entry, first dropping expired ones and then the oldest. A lookup in
- * flight is never dropped, so its callers keep sharing it.
- */
+/** Add an entry as the most recently used, making room for it first. */
 function remember(
 	cache: Map<string, CacheEntry>,
 	keysUrl: string,
@@ -168,14 +171,32 @@ function remember(
 	now: number,
 ): void {
 	cache.delete(keysUrl);
+	trim(cache, now, MAX_CACHED_KEY_LISTS - 1);
+	cache.set(keysUrl, entry);
+}
+
+/** Lookups in flight can outnumber the bound. Trim back once one settles. */
+function trimSettled(cache: Map<string, CacheEntry>, now: number): void {
+	if (cache.size > MAX_CACHED_KEY_LISTS)
+		trim(cache, now, MAX_CACHED_KEY_LISTS);
+}
+
+/**
+ * Drop expired entries, then the least recently used, down to `limit`. A
+ * lookup in flight is never dropped, so its callers keep sharing it.
+ */
+function trim(
+	cache: Map<string, CacheEntry>,
+	now: number,
+	limit: number,
+): void {
 	for (const [url, cached] of cache) {
 		if (!cached.pending && cached.expiresAt <= now) cache.delete(url);
 	}
 	for (const [url, cached] of cache) {
-		if (cache.size < MAX_CACHED_KEY_LISTS) break;
+		if (cache.size <= limit) break;
 		if (!cached.pending) cache.delete(url);
 	}
-	cache.set(keysUrl, entry);
 }
 
 /** The error when a branch publishes no key and no secret is configured. */
