@@ -20,16 +20,28 @@ export function manageDirectSubscription<
 >(
 	subscription: Subscription,
 	query: SealedLiveQuery<Row>,
-	/** `replacing` is true while the subscription waits for a replacement. */
-	refreshQuery: (replacing: boolean) => Promise<SealedLiveQuery<Row>>,
+	refreshQuery: () => Promise<SealedLiveQuery<Row>>,
+	/** Forget a reused OIDC token after an envelope was rejected. */
+	dropLogin: () => void,
 	removed: () => void,
 ): ManagedDirectSubscription<Subscription> {
 	let stopped = false;
 	let detachStateListener: () => void = () => undefined;
+	const waitingForReplacement = () =>
+		subscription.getState().status === "stale";
 	const refresh = new QueryRefreshController({
 		query,
-		refreshQuery: () =>
-			refreshQuery(subscription.getState().status === "stale"),
+		// A subscription waiting for a replacement may have had its envelope
+		// rejected, so the replacement must not reuse its OIDC token. If it
+		// started waiting during this refresh, seal again.
+		refreshQuery: async () => {
+			const replacing = waitingForReplacement();
+			if (replacing) dropLogin();
+			const replacement = await refreshQuery();
+			if (replacing || !waitingForReplacement()) return replacement;
+			dropLogin();
+			return refreshQuery();
+		},
 		renewSubscription: (query) => subscription.renew(query),
 		onRefreshExhausted: () => undefined,
 		subscription,
@@ -43,7 +55,16 @@ export function manageDirectSubscription<
 		removed();
 	};
 	detachStateListener = subscription.onStateChange((state) => {
-		if (state.status === "error") stopRefresh();
+		if (state.status !== "error") return;
+		// After `renewal_failed` the client resubscribes with the renewal's
+		// envelope, so a rejected token ends up here.
+		if (
+			state.error.code === "authorization_failed" ||
+			state.error.code === "renewal_failed"
+		) {
+			dropLogin();
+		}
+		stopRefresh();
 	});
 	const base = {
 		getState: () => subscription.getState(),

@@ -34,20 +34,10 @@ type CapabilityClaims = RealtimeQueryCapabilityV2["claims"];
 type QuerySource = CapabilityClaims["issuer"]["query_source"];
 type ErrorDetails = CapabilityClaims["error_details"];
 
-/** Per-seal options. The legacy secret has no login, so it ignores them. */
-export interface IssueOptions {
-	/**
-	 * Don't reuse an OIDC token: the envelope replaces one that may have been
-	 * rejected.
-	 */
-	readonly freshLogin?: boolean;
-}
-
 /** Seals one prepared query; both schemes share this shape. */
 export type CapabilityIssuer = (
 	query: PreparedLiveQuery,
 	querySource?: QuerySource,
-	options?: IssueOptions,
 ) => Promise<IssuedSealedLiveQuery>;
 
 /** Create a local Compact-JWE issuer backed by an opaque Realtime secret. */
@@ -87,7 +77,7 @@ export function createCapabilityIssuer(
 
 interface EnvelopeIssuerOptions {
 	/** Resolves the Postgres login sealed into `auth`. */
-	readonly login: (fresh?: boolean) => Promise<EnvelopeLogin>;
+	readonly login: () => Promise<EnvelopeLogin>;
 	readonly database: string;
 	readonly errorDetails?: ErrorDetails;
 	readonly clock?: () => number;
@@ -100,7 +90,6 @@ export type EnvelopeIssuer = (
 	query: PreparedLiveQuery,
 	querySource: QuerySource,
 	key: EnvelopeKey,
-	options?: IssueOptions,
 ) => Promise<IssuedSealedLiveQuery>;
 
 /** Create a v3 issuer that seals queries and a login to a branch key. */
@@ -108,10 +97,10 @@ export function createEnvelopeIssuer(
 	options: EnvelopeIssuerOptions,
 ): EnvelopeIssuer {
 	const clock = options.clock ?? Date.now;
-	return async (query, querySource, key, issueOptions) => {
+	return async (query, querySource, key) => {
 		const [fingerprint, login] = await Promise.all([
 			queryFingerprint(query),
-			options.login(issueOptions?.freshLogin === true),
+			options.login(),
 		]);
 		// The lifetime starts once any token request has finished.
 		const claims: EnvelopeClaims = {

@@ -247,6 +247,40 @@ describe("OIDC token reuse", () => {
 		expect(source).toHaveBeenCalledTimes(2);
 	});
 
+	it("asks for a new token once the kept one is dropped", async () => {
+		const first = jwt({ exp: NOW_SECONDS + 600 });
+		const second = jwt({ exp: NOW_SECONDS + 1_200 });
+		const source = vi
+			.fn<() => string>()
+			.mockReturnValueOnce(first)
+			.mockReturnValueOnce(second);
+		const token = createTokenReuse(source, () => NOW_SECONDS * 1_000);
+
+		await expect(token()).resolves.toBe(first);
+		token.drop();
+		await expect(token()).resolves.toBe(second);
+		await expect(token()).resolves.toBe(second);
+		expect(source).toHaveBeenCalledTimes(2);
+	});
+
+	it("still shares a request in flight when the kept token is dropped", async () => {
+		let release!: (value: string) => void;
+		const source = vi.fn(
+			() =>
+				new Promise<string>((resolve) => {
+					release = resolve;
+				}),
+		);
+		const token = createTokenReuse(source, () => NOW_SECONDS * 1_000);
+		const first = token();
+		await vi.waitFor(() => expect(source).toHaveBeenCalledOnce());
+		token.drop();
+		const second = token();
+		release(jwt({ exp: NOW_SECONDS + 600 }));
+		expect(await first).toBe(await second);
+		expect(source).toHaveBeenCalledOnce();
+	});
+
 	it("asks again every time for a token without exp", async () => {
 		const source = vi.fn(() => "opaque-token");
 		const token = createTokenReuse(source, () => NOW_SECONDS * 1_000);
