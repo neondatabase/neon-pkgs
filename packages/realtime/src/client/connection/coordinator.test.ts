@@ -1061,6 +1061,78 @@ describe("ConnectionCoordinator", () => {
 		coordinator.close();
 	});
 
+	it("reconnects when sending a renewal throws on a socket that reports open", async () => {
+		vi.useFakeTimers();
+		const callbacks = target();
+		const coordinator = createCoordinator();
+		const handle = coordinator.subscribe(
+			{ capability: "first" },
+			callbacks,
+		);
+		const broken = admit();
+		broken.onSend = () => {
+			throw new Error("transport is gone");
+		};
+		let renewal: Promise<void> | undefined;
+		expect(() => {
+			renewal = handle.renew({ capability: "second" });
+		}).not.toThrow();
+		await vi.advanceTimersByTimeAsync(1);
+
+		expect(FakeWebSocket.instances).toHaveLength(2);
+		const replacement = defined(FakeWebSocket.instances[1]);
+		replacement.open();
+		replacement.receive({ type: "ready" });
+		const resubscribe = defined(
+			replacement.sent.find((message) => message.type === "subscribe"),
+		);
+		expect(resubscribe.authorization).toBe("second");
+		replacement.receive({
+			type: "subscribed",
+			request_id: resubscribe.request_id,
+			live_id: "42",
+			epoch: "2",
+			first_sequence: "1",
+			columns: [],
+		});
+		await expect(renewal).resolves.toBeUndefined();
+		expect(callbacks.failed).not.toHaveBeenCalled();
+		coordinator.close();
+	});
+
+	it("reconnects, without a protocol error, when the resubscribe after renewal_failed throws", async () => {
+		vi.useFakeTimers();
+		const callbacks = target();
+		const coordinator = createCoordinator();
+		const handle = coordinator.subscribe(
+			{ capability: "legacy" },
+			callbacks,
+		);
+		const broken = admit();
+		void handle.renew({ capability: "envelope" }).catch(() => undefined);
+		broken.onSend = (message) => {
+			if (message.type === "subscribe")
+				throw new Error("transport is gone");
+		};
+		broken.receive({
+			type: "subscription_error",
+			live_id: "41",
+			code: "renewal_failed",
+			message: "renewal must keep the subscription's scheme",
+		});
+		await vi.advanceTimersByTimeAsync(1);
+
+		expect(callbacks.failed).not.toHaveBeenCalled();
+		expect(FakeWebSocket.instances).toHaveLength(2);
+		const replacement = defined(FakeWebSocket.instances[1]);
+		replacement.open();
+		replacement.receive({ type: "ready" });
+		expect(
+			replacement.sent.find((message) => message.type === "subscribe"),
+		).toMatchObject({ authorization: "envelope" });
+		coordinator.close();
+	});
+
 	it("handles an inbound response delivered synchronously from ping", async () => {
 		vi.useFakeTimers();
 		const coordinator = createCoordinator({
