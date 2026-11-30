@@ -31,15 +31,13 @@ export function manageDirectSubscription<
 		subscription.getState().status === "stale";
 	const refresh = new QueryRefreshController({
 		query,
-		// A subscription waiting for a replacement may have had its envelope
-		// rejected, so the replacement must not reuse its OIDC token. If it
-		// started waiting during this refresh, seal again.
+		// A subscription that started waiting for a replacement during this
+		// refresh may have had its envelope rejected, and this one may carry
+		// the same OIDC token. Seal again: the token was dropped meanwhile.
 		refreshQuery: async () => {
 			const replacing = waitingForReplacement();
-			if (replacing) dropLogin();
 			const replacement = await refreshQuery();
 			if (replacing || !waitingForReplacement()) return replacement;
-			dropLogin();
 			return refreshQuery();
 		},
 		renewSubscription: (query) => subscription.renew(query),
@@ -55,6 +53,11 @@ export function manageDirectSubscription<
 		removed();
 	};
 	detachStateListener = subscription.onStateChange((state) => {
+		// Drop the token at once, so no seal in the meantime reuses it.
+		if (state.status === "stale") {
+			dropLogin();
+			return;
+		}
 		if (state.status !== "error") return;
 		// After `renewal_failed` the client resubscribes with the renewal's
 		// envelope, so a rejected token ends up here.
