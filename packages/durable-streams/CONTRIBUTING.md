@@ -44,7 +44,7 @@ The coordinator builds workspace dependencies, creates a uniquely named Postgres
 - Point-in-time branch adoption and in-place restore (2 cases).
 - A separate fresh branch with hints enabled and cron absent (2 cases).
 
-The colocated runner ships the unchanged fixtures and a frozen workspace dependency snapshot to a temporary authenticated Node.js 24 Neon Function near the database. It verifies test-file coverage, every result, zero skips, hashes, and cleanup; management credentials stay outside that Function. See [the execution contract](docs/neon-conformance-v1.md). Cross-region local execution remains useful for debugging, but is not a replacement for the full colocated gate.
+The colocated runner ships the unchanged fixtures and a frozen workspace dependency snapshot to a temporary authenticated Node.js 24 Neon Function near the database. It verifies test-file coverage, every result, zero skips, hashes, and cleanup; management credentials stay outside that Function. See [the execution contract](docs/conformance.md). Cross-region local execution remains useful for debugging, but is not a replacement for the full colocated gate.
 
 Alternatively, set `NEON_PROJECT_ID` to an existing **dedicated test project**, and optionally `NEON_PARENT_BRANCH_ID` to its non-expiring parent. The coordinator creates and tests only disposable children; it does not migrate the parent or delete that project. Use fresh state: development schemas and offsets do not need compatibility with abandoned experiments.
 
@@ -70,8 +70,44 @@ The full coordinator uses `try/finally` cleanup. Its 50-minute deadline and the 
 
 `NEON_TEST_STATE_FILE`, `NEON_TEST_ENV_FILE`, and `NEON_TEST_FUNCTION_ENV_FILE` allow independent environments. Generated credentials and ledgers stay ignored. Raw output belongs in ignored `qualification-results/`. Commit only sanitized evidence with source/snapshot/lock identities, scope, counts, failures, and cleanup. A subset, retry, older revision, or skipped workflow is not a passing full qualification.
 
-## Design and migration provenance
+## Development tools
 
-The implementation was imported without Git history from [samwillis/neon-durable-streams at b65d6e9](https://github.com/samwillis/neon-durable-streams/tree/b65d6e9). Current contracts live under [docs/](docs/); links back to the original repository identify historical evidence and earlier design revisions. Its internal sharing draft was not imported. The storage contract also includes the local reader-offset clarification; the original checkout remains intact. Historical performance reports do not qualify this workspace build or the newer workspace Realtime dependency.
+Keep these tools tied to their current callers:
 
-The [storage](docs/compact-storage-v2.md), [offset](docs/offset-design.md), [lifecycle](docs/lifecycle-design.md), [subscriptions](docs/subscriptions-v1.md), and [operations](docs/operations-v1.md) contracts describe the correctness model. Keep the four SQL files organized by installation, streams, storage, and subscriptions. Change the relevant logical baseline during development; never rewrite an installed migration ledger. Keep Apache-2.0 and Databricks, Inc. copyright.
+| Tools | Purpose |
+| --- | --- |
+| `test-package.mjs`, `workspace-artifacts.mjs` | Independent consumer installation and frozen workspace snapshots |
+| `neon-test-environment.mjs`, `neon-test-function.mjs`, `neon-test-webhook.mjs` | Owned branch provisioning and real Function/HTTPS fixtures |
+| `neon-conformance-artifact.mjs`, `neon-test-conformance.mjs` | Colocated full protocol, data, and process-loss profiles |
+| `neon-test-rolling-artifacts.mjs`, `neon-test-rolling-cleanup.mjs` | Packed multi-instance test inputs and cleanup |
+| `neon-test-inplace-cleanup.mjs`, `neon-test-janitor.mjs` | Recorded restore cleanup and explicit stale-branch recovery |
+| `qualify-load.mjs` | Closed-loop appends, live SSE delivery, digest validation, and backlog/memory samples |
+| `neon-test-replay.mjs`, `qualify-replay.mjs` | Deployed replay matrix: ranges/cache, conditionals, forks, slow reads, cancellation, and concurrent writers |
+
+The last two benchmark tools are manual development checks, excluded from CI. Use a recorded disposable environment and build first. For live load, deploy the ordinary consumer with hints enabled, then run from this package:
+
+```sh
+DS_LOAD_SECONDS=60 node --env-file=.env.neon.local --env-file=.env.neon.test \
+  --env-file=.env.neon.function scripts/qualify-load.mjs
+```
+
+`DS_LOAD_WRITERS`, `DS_LOAD_LIVE_READERS`, `DS_LOAD_STREAMS`, and `DS_LOAD_PAYLOAD_BYTES` select the workload. Keep the initial values small, retain the generated `qualification-results/` report, and delete the environment after the run. Results describe that closed-loop workload, not a capacity limit or fleet-wide memory measurement.
+
+Replay uses a separate instrumented Function and requires committed source for provenance. Starting from a fresh recorded environment avoids overwriting another run's ledger or credentials:
+
+```sh
+export NEON_TEST_STATE_FILE=.neon-test-state-replay.json
+export NEON_TEST_ENV_FILE=.env.neon.replay
+export NEON_TEST_FUNCTION_ENV_FILE=.env.neon.replay.function
+node --env-file=.env.neon.local scripts/neon-test-environment.mjs create
+node --env-file=.env.neon.local --env-file=.env.neon.replay scripts/neon-test-replay.mjs
+node --env-file=.env.neon.local --env-file=.env.neon.replay \
+  --env-file=.env.neon.replay.function scripts/qualify-replay.mjs
+node --env-file=.env.neon.local --env-file=.env.neon.replay scripts/neon-test-environment.mjs delete
+```
+
+`REPLAY_CHUNK_BYTES`, `REPLAY_CHUNK_FRAMES`, `REPLAY_BLOCK_BYTES`, `REPLAY_CACHE_BYTES`, and `REPLAY_READ_AHEAD` configure the deployment; `REPLAY_REPETITIONS` configures the client. Clean up after failure as well as success. Benchmarks create only their randomized stream prefixes. Instrumentation belongs in test fixtures and is excluded from the library's public API.
+
+## Contracts
+
+The [documentation index](docs/README.md) links the current architecture, storage, live-delivery, and operations contracts. [Qualification evidence](docs/qualification/README.md) records tested snapshots and limits. Keep development schema changes in the relevant logical baseline; never rewrite an installed migration receipt. Keep Apache-2.0 and Databricks, Inc. copyright. pnpm includes the shared workspace `LICENSE` when packing; `NOTICE` retains package-specific copyright and protocol attribution.

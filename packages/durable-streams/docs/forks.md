@@ -12,7 +12,7 @@ Stream rows use `FOR NO KEY UPDATE` because identity keys never change; subscrip
 
 A nonzero sub-offset inherits a prefix of the next stored frame: bytes for non-JSON, flattened message count for JSON. Prefix preparation captures that frame under the initial source-generation check, commits the SQL plan, and fetches any sealed bytes outside write locks. A second transaction revalidates both path generations and configurations before acquiring the parent edge and publishing the child-owned prefix. A replaced source generation returns 409; no reference or partial child leaks. This is a two-phase preparation protocol, without automatic retry of a creation commit whose response might have been lost.
 
-Each prefix is at most one configured stored frame. Initial PUT bytes become a following child-owned frame. New offsets advance by the stored byte length plus five, preserving both ordinary read resumability and the source's original sub-offset for idempotent reconfirmation.
+Each prefix is at most one configured stored frame. Initial PUT bytes become a following child-owned frame. Each child-owned frame advances the append ordinal once. The fork retains the original sub-offset for idempotent reconfirmation.
 
 Ancestry depth is bounded to 128. Attempts beyond that bound fail with 413. This is an explicit resource limit; deployment measurements do not yet establish a capacity target for deep fork trees.
 
@@ -24,8 +24,4 @@ Detaching an edge updates only the direct parent's reference count while the chi
 
 Expiring streams have an indexed durable deadline row maintained in the same transaction as creation, TTL renewal, or retirement. Successful GET renews TTL at request start. Maintenance selects a bounded set of due deadlines and retired zero-reference streams, then rechecks lifecycle state under the normal path/stream locks. It does not scan every retained generation on each recovery tick. Absolute deadlines never move. Fork reads do not renew their source's TTL.
 
-Physical object/frame deletion is disabled by default. Schema-0006 adds sealed replay pins, exact upload intents, publication/retirement barriers, and scoped collection. Schema 0007 delegates historical object recovery to Neon or matching backups. Old stream offsets remain available while a current stream or fork needs that history. A live descendant retains its parent generation, including the ability to seal that deleted parent’s HOT bytes. See the [reclamation contract](reclamation-v1.md) for bounded plan lifetimes and collection eligibility.
-
-## Evidence
-
-All 82 pinned upstream fork cases pass on real Neon with Realtime and background Object Storage sealing. Six further Neon tests cover concurrent duplicate partial forks, source deletion racing creation, source replacement during sealed-prefix preparation, multi-level cleanup, a captured sealed replay racing cleanup/recreation, and source authorization/tenant isolation. The additional tests assert stored reference counts against the active edge graph. They supplement the unfiltered full-suite gate.
+Physical object deletion is disabled by default. Collection protects replay pins, upload claims, and current stream/fork/subscription references. A live descendant retains its parent's required history, including the ability to seal a deleted parent's hot bytes. Old offsets remain readable while a live stream or fork needs them; see [collection](collection.md).

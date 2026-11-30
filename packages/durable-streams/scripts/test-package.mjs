@@ -24,7 +24,7 @@ try {
   run('pnpm', ['install', '--prefer-offline', '--ignore-scripts'], temporary)
   const installed = join(temporary, 'node_modules/@neon/durable-streams')
   const metadata = JSON.parse(await readFile(join(installed, 'package.json'), 'utf8'))
-  if (metadata.license !== 'Apache-2.0' || !(await readFile(join(installed, 'LICENSE'), 'utf8')).includes('Apache License')
+  if (metadata.license !== 'Apache-2.0' || (await readFile(join(installed, 'LICENSE'), 'utf8')) !== await readFile(resolve(root, '../../LICENSE'), 'utf8')
     || !(await readFile(join(installed, 'NOTICE'), 'utf8')).includes('Copyright 2026 Databricks, Inc.')) throw new Error('Packaged license/notice missing')
   await writeFile(join(temporary, 'consumer.ts'), `
 import { createDurableStreams, type Principal } from '@neon/durable-streams'

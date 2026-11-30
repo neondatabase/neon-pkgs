@@ -16,7 +16,7 @@ export async function command(cmd, args, cwd = packageRoot) {
 // unrelated packages, or ignored qualification output. Retain the workspace lock
 // and sibling manifests/outputs so workspace:* resolves to the code under review.
 export async function snapshotWorkspace(directory, { linux = false } = {}) {
-  for (const file of ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.base.json']) await cp(join(workspaceRoot, file), join(directory, file))
+  for (const file of ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.base.json', 'LICENSE']) await cp(join(workspaceRoot, file), join(directory, file))
   if (linux) {
     const file = join(directory, 'pnpm-workspace.yaml')
     await writeFile(file, await readFile(file, 'utf8') + '\nsupportedArchitectures:\n  os: [linux]\n  cpu: [arm64, wasm32]\n  libc: [glibc]\n')
@@ -24,7 +24,7 @@ export async function snapshotWorkspace(directory, { linux = false } = {}) {
   for (const name of ['durable-streams', 'realtime', 'functions', 'sdk']) {
     const source = join(workspaceRoot, 'packages', name), target = join(directory, 'packages', name)
     await mkdir(target, { recursive: true })
-    for (const file of ['package.json', 'dist', ...(name === 'durable-streams' ? ['src', 'test', 'migrations', 'README.md', 'NOTICE', 'LICENSE', 'scripts', 'tsconfig.json', 'tsconfig.test.json', 'tsdown.config.ts', 'vitest.config.ts', 'vitest.neon.config.ts'] : [])]) await cp(join(source, file), join(target, file), { recursive: true })
+    for (const file of ['package.json', 'dist', ...(name === 'durable-streams' ? ['src', 'test', 'migrations', 'README.md', 'NOTICE', 'scripts', 'tsconfig.json', 'tsconfig.test.json', 'tsdown.config.ts', 'vitest.config.ts', 'vitest.neon.config.ts'] : [])]) await cp(join(source, file), join(target, file), { recursive: true })
   }
   const harness = join(directory, 'tests/e2e-harness')
   await mkdir(harness, { recursive: true })

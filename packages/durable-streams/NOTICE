@@ -3,7 +3,5 @@ Copyright 2026 Databricks, Inc.
 
 Licensed under the Apache License, Version 2.0. See LICENSE.
 
-Protocol behavior is implemented with reference to the Durable Streams project:
-https://github.com/durable-streams/durable-streams
+Protocol reference: https://github.com/durable-streams/durable-streams
 The upstream reference implementations are licensed under Apache-2.0.
-Package: @neon/durable-streams. Initial development import from samwillis/neon-durable-streams (Apache-2.0).

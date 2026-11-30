@@ -1,6 +1,6 @@
 # Postgres and object storage layout
 
-The four-file [baseline](migrations.md) installs storage version 3, [ordinal/history offsets](offset-design.md), and [verified block objects](block-storage-format.md). Development installations use a fresh schema and empty object namespace. The package contains one codec and one schema layout.
+The four-file [baseline](migrations.md) installs storage version 3, [ordinal/history offsets](offsets.md), and [verified block objects](blocks.md). Development installations use a fresh schema and empty object namespace. The package contains one codec and one schema layout.
 
 ## Data ownership
 
@@ -9,6 +9,14 @@ Postgres retains payloads and JSON element indexes for hot and frozen appends. A
 After sealing, Postgres retains one chunk manifest and one upload/deletion ledger entry per object, plus one packed directory entry per block. It retains no append rows, append indexes, offset arrays or byte-length arrays for sealed history. Each chunk's ordinal interval and history identifier validate interior checkpoints. Actual frame lengths and JSON element indexes live inside verified blocks.
 
 An ordinary append updates its stream head once. A due record is inserted on the first hot append; later appends leave it unchanged. Producer state retains the latest epoch/sequence per producer identity. Subscription change records are an outbox, consumed after fanout commits. Without a subscription coordinator, maintenance independently prunes changes for tenants with no active subscriptions, under the same registry lock used by registration. That housekeeping runs even when object collection is disabled.
+
+## Publication and recovery
+
+`server.maintain({ maxChunks })` obtains a persisted expiring claim with a random token and increasing epoch. It reads immutable frozen frames, encodes them, and uploads outside a database transaction. The object key contains the installation UUID, stream generation, chunk UUID, and SHA-256 digest. Duplicate uploads use the same key and bytes. After downloading and verifying the uploaded object, a short transaction publishes the manifest with its verified block directory and deletes those exact append rows together. Publication requires the current token, epoch, and unexpired lease. A stale worker cannot publish or release a replacement worker's claim.
+
+Failures before publication leave the frozen local bytes readable. Failure after the commit leaves a sealed manifest and its verified object. A lost publication response is never automatically replayed as a database transaction. Another explicit maintenance call can recover through durable state. Claim expiration allows recovery after every worker disappears. Maintenance errors are returned to the host; they must be observed and retried by its scheduler. A bounded batch does not promise that an arbitrary backlog is drained.
+
+The host owns scheduling and authentication of maintenance calls. No correctness step depends on an untracked task after an HTTP response. A cron Function or explicit worker calls `maintain`; opportunistic calls can supplement that durable recovery trigger. Scheduling cadence determines idle-chunk sealing latency. Subscription recovery shares this explicit maintenance API.
 
 ## Defaults and bounds
 
@@ -44,8 +52,8 @@ ETags include generation, serving epoch, encoding, page bounds, content type and
 
 Forks inherit their parent's tokens only through the anchor. A partial prefix becomes a child frame. Restoration retains surviving tokens and lazily mints a fresh write history, preventing abandoned checkpoints from validating rewritten content at the same ordinal. The authorized Realtime query remains unordered and payload-carrying; the Function orders, deduplicates, checks contiguity, and replays durable data on gaps or invalidation.
 
-## Collection and qualification
+## Collection
 
-Current reachability and checkpoint metadata have distinct lifetimes. Pending inherited acknowledgements can need a manifest after its object bytes become collectible. Collection retains ancestry metadata until dependent generations and pending work can be pruned safely. Replay pins, upload intents, worker fencing and exact-key deletion protect current reads. Provider or matching backups own historical database/object recovery. Collection is explicitly configured; see the [collection contract](reclamation-v1.md).
+Current reachability and checkpoint metadata have distinct lifetimes. Pending inherited acknowledgements can need a manifest after its object bytes become collectible. Collection retains ancestry metadata until dependent generations and pending work can be pruned safely. Replay pins, upload intents, worker fencing and exact-key deletion protect current reads. Provider or matching backups own historical database/object recovery. Collection is explicitly configured; see the [collection contract](collection.md).
 
-The [replay plan](https://github.com/samwillis/neon-durable-streams/blob/b65d6e9/docs/replay-performance-plan.md) records implementation and qualification status. Historical measurements retain their source hashes; they do not certify later builds. The final gate includes the full pinned conformance suite, actual Neon regression, process-loss, deployed consumers, hints/cron, independently packed instances and both provider recovery drills.
+The `/s3` adapter binds an installation to its endpoint, region, and private bucket. Credential rotation leaves that identity unchanged. A different branch or bucket requires [explicit recovery/adoption](recovery.md).

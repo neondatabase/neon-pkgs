@@ -49,8 +49,7 @@
 		"dist",
 		"migrations",
 		"README.md",
-		"NOTICE",
-		"LICENSE"
+		"NOTICE"
 	],
 	"sideEffects": false,
 	"scripts": {

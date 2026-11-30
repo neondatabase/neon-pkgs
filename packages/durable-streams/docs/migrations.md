@@ -21,8 +21,8 @@ await migrate(directPool, {
 })
 ```
 
-Initialization is transactional and serialized with an advisory lock. The migration ledger retains IDs and source checksums; repeated calls validate the installed history and preserve identity. Future released schema changes can append migrations to this baseline. Constructors and imports perform no DDL. Initialize the external subscription keyring separately when using subscriptions.
+Initialization is transactional and serialized with an advisory lock. The migration ledger retains IDs and source checksums; repeated calls validate the installed history and preserve identity. Constructors and imports perform no DDL. Initialize the external subscription keyring separately when using subscriptions.
 
 The unpublished storage version 3 baseline requires a **fresh schema and empty object namespace**. Earlier development states are disposable; no backfill or conversion layer ships. The runner rejects incompatible migration checksums and storage versions. Imports and constructors do not reset state or perform DDL.
 
-The current baseline uses ordinal/history offsets and block object format 3. Same-version restarts and independently packed instances share it. Recovery, branch adoption and current-data collection fences remain in place. Installing a fresh baseline is separate from a provider restore; see [recovery](operations-v1.md) and [storage](compact-storage-v2.md).
+The current baseline uses ordinal/history offsets and block object format 3. Same-version restarts and independently packed instances share it. Recovery, branch adoption and current-data collection fences remain in place. Installing a fresh baseline is separate from a provider restore; see [recovery](recovery.md) and [storage](storage.md).

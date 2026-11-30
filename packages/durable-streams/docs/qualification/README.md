@@ -1,12 +1,6 @@
-# Monorepo migration qualification
+# Qualification evidence
 
-The implementation is imported from `samwillis/neon-durable-streams` at `b65d6e9` into `packages/durable-streams`, renamed to `@neon/durable-streams`, and adapted to the workspace build, dependency, formatting, packaging, and test conventions. Its Apache-2.0 license and Databricks copyright remain. The package is private/unpublished.
-
-## Scope
-
-The workspace Realtime sibling replaces the standalone published dependency. Tests therefore use that sibling's built code, including in independently installed tarballs and the hosted qualification snapshot. No source-repository Git history, credentials, raw reports, early experiments, or internal sharing draft is imported. The source checkout and its uncommitted edits remain intact; the storage contract's reader-offset clarification is included here.
-
-The root lock retains the existing packages' resolutions; a named catalog scopes Vitest 4, its matching coverage provider, and Vite 8 to this package. The upstream conformance package remains pinned to `0.3.7`. Hosted execution uses the locked WASI compiler because Functions rejects spawning the bundled esbuild executable. Test assertions, property samples, and delivery deadlines are preserved.
+These reports record the initial `@neon/durable-streams` monorepo qualification on 2026-11-30. Source import: `samwillis/neon-durable-streams` at `b65d6e9`. JSON evidence retains its original hashes, scope, failures, and cleanup. Later changes are not retroactively qualified by these results.
 
 ## Validation
 
@@ -40,11 +34,7 @@ The [fifth attempt](migration-failed-archive.json) reached every Neon data fixtu
 
 These are direct checks against a recorded disposable child of an existing dedicated Neon test project. Project creation for CI uses the shared harness with Postgres 18 explicitly requested. The secret-bearing GitHub workflow itself has not run, and fork PRs cannot receive its secrets. Commits use `[skip ci]` as requested; a skipped workflow supplies no qualification evidence.
 
-A subsequent CI wiring review renamed the standalone cloud integration command to `test:integration:neon`, keeping it out of shared CI's automatic credential-free `test:integration` step, and added the independent tarball check to distribution CI. The full live coordinator still runs the same integration project. These wiring changes do not alter the recorded runtime tests.
-
-At the author's request, automatic unit, distribution, and live qualification now select Durable Streams only when `packages/durable-streams/` changes. Shared-config, sibling-package, harness, and workflow-only edits do not select its tests; the live workflow retains explicit manual dispatch.
-
-The selection action passed nine temporary Git-fixture scenarios covering package, sibling, shared-config, workflow-only, rename-out, PR, ordinary-push, and initial-push changes. The exact normal-CI unit/coverage command passed 96 cases on Node.js 22; the generic integration step correctly skipped the cloud-only command. Dependency builds, the tarball consumer, `attw`, and strict declaration compilation passed on Node.js 22. GitHub metadata confirmed the existing upstream `NEON_TEST_API_KEY` secret and `NEON_TEST_ORG_ID` variable; the live workflow reuses these, as do Auth, AI Gateway, and shared live e2e suites. No secret values were retrieved or added.
+Current CI commands and path selection are documented in [CONTRIBUTING.md](../../CONTRIBUTING.md). The CI selector was checked with nine temporary Git-fixture scenarios; Node.js 22 unit/coverage, dependency builds, tarball installation, export resolution, and declaration compilation also passed.
 
 The evidence identifies working-tree snapshots, bundle/archive hashes, dependency locks, actual runtime, settings, counts, and cleanup. A dirty source flag records the pre-commit migration; it is not a claim of testing a clean commit. The final contributor guidance, outer CI timeout, and explicit Postgres 18 coordinator option were completed around those measurements. These do not change library runtime behavior or test assertions. After the full run, one trailing blank line was removed from `0003_storage.sql`; because this changes its checksum, all four baseline migration/receipt cases were rerun on a fresh actual-Neon branch. The final tarball, WebSocket peer resolution, build/typechecks, `attw`, and declaration consumer also passed. The report retains both measured and final SQL identities rather than claiming a clean-commit run.
 

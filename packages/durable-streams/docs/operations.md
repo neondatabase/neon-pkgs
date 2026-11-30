@@ -1,28 +1,6 @@
-# Consumer operations
+# Operations
 
-The application owns admission, credentials, ingress protection, monitoring, and the Neon resources. Keep management/recovery operations on a trusted operator path with a separate direct Postgres pool. Library imports and public stream requests never provision infrastructure, migrate schemas, enable collection, or activate a restored installation.
-
-## Supported and tested configuration
-
-| Component | Current qualification |
-| --- | --- |
-| Node.js | Node 24; Linux ARM64 Neon Function runtime 24.22.1, Node 24.22.2 test coordinator. Package engines exclude other majors. |
-| Postgres/client | Actual Neon Postgres 18; `pg` 8.23.1. The declared `pg` peer API range begins at 8.16.3; other versions in that range require consumer qualification. |
-| Realtime | `@neon/realtime` 0.2.1, raw append windows, SDK-decoded bytea, bounded subscriptions and fallback. |
-| Object Storage | Neon S3 endpoint with `@aws-sdk/client-s3` 3.1169.0; private bucket, immutable v1 chunk keys. |
-| Functions | `@neon/functions` 0.11.0, Node 24, native HTTPS ingress and authenticated schedule triggers. |
-| Protocol | Pinned upstream 0.3.7 / commit `461b40267aabd644558f9b19dbb9507dd5f691cf`; all 338 cases, subscriptions enabled. |
-| Schema | Four-file fresh baseline; earlier development histories require a fresh schema. Historical rolling results concern archived schema-0005 binaries only. See the [upgrade contract](compact-storage-v2.md). |
-| Regions | Final replay qualification uses US-east-1 with a remote coordinator; earlier reports also cover Frankfurt. Other regions and combinations need their own deployment evidence. |
-
-Sealing publishes a packed block directory and deletes the exact append rows. Postgres retains O(chunks) manifest/index rows and O(blocks) directory entries, with no per-append sealed offset/length array. Hot/frozen payloads, producers and subscriptions have separate costs. Defaults seal at 4 MiB, 8,192 frames, or one hour. Normal cron preserves younger small tails. Cache retention defaults to 32 MiB; pending immutable fetches and replay/response admission have separate 128 MiB and 256 MiB budgets. See [compact storage](compact-storage-v2.md) for bounds and sizing limits.
-
-
-The checked-in lockfile pins the complete dependency graph used by CI. Dependency updates rerun packed-consumer, actual Function, Neon, recovery, and full conformance gates. A peer range describes the accepted client API; it does not claim every historical driver/provider combination has passed the matrix. The package is unpublished and remains marked private.
-
-Use the [qualification reports](https://github.com/samwillis/neon-durable-streams/blob/b65d6e9/docs/qualification/README.md) for exact workload, source, deployment bundle, clocks, reader mappings, and test counts. The previous schema-0006 long-running collection profile combines four closed-loop 1 KiB writers, four streams, 16 receiving SSE readers, one sealed 64 KiB source/fork lifecycle every ten seconds, cron recovery, and append hints. Default example pools have five connections per module. Routed health samples describe one observed instance/process, rather than total fleet memory or pool use. Measurements establish the stated profile; they do not establish an arrival-rate ceiling or an end-to-end availability SLA.
-
-Application-specific request rates, per-tenant fairness, and storage budgets remain consumer policies. Enforce them using a trusted admission wrapper and the identity/authorization hooks, backed by shared state when several Function instances serve a tenant. The library supplies installation-wide live leases and finite per-request/adapter bounds; those do not implement a tenant billing or traffic policy. In particular, a prolonged Object Storage outage retains acknowledged payloads in Postgres. Set staging-backlog/disk alarms and throttle new appends before exhausting the database's provisioned budget. Durable storage backlogs are distinct from bounded Function memory and queues.
+The application owns deployment, admission policy, maintenance scheduling, keys, monitoring, and recovery. Use a pooled serving connection and a direct operator pool. Budget database connections and Function invocations across all installations and deployments. A request queue or platform quota does not establish sustained capacity.
 
 ## First response by symptom
 
@@ -56,10 +34,6 @@ Persist subscription wrapping/verification keys outside the database restore tim
 
 Rotate Postgres, Realtime, S3, and application credentials through the consumer's secret manager. Deploy/warm the replacement configuration, verify readiness and representative protocol operations, then revoke the old credential. Never fall back to anonymous access or a different bucket after authentication failures. The library has no dependency on a Neon management API key at runtime.
 
-## Upgrade, recovery, and collection
+## Recovery and collection
 
-Follow [installation/recovery](operations-v1.md), [in-place restore](inplace-restore-v1.md), the [upgrade matrix](https://github.com/samwillis/neon-durable-streams/blob/b65d6e9/docs/upgrade-compatibility-v1.md), and the [reclamation contract](reclamation-v1.md). Stop ingress, cold-starting instances, timers, scheduled workers, and object work before DDL or rollback. Epoch fencing supplements that stop; rolling an epoch backward cannot invalidate a process that still remembers it.
-
-Historical recovery must restore the object bytes referenced by the restored database, including subsequently deleted keys. The current baseline delegates this to Neon or matching backups and has no application recovery-window or safety-margin settings. Current public Neon documentation says database PITR leaves Object Storage unchanged; keep collection disabled for a deployment promising historical restore until matching object recovery is available and verified. Branch/reset inheritance alone does not certify historical recovery. Verification skips retired unreachable manifests and requires every reachable sealed object. Missing objects or keys keep the installation quiesced.
-
-After verification, activate a new epoch, deploy fresh instances, require repeated authenticated readiness, replay representative binary/JSON/fork streams, verify producer retry and live final-byte/EOF behavior, then reopen ingress. Restores can intentionally discard externally observed writes and acknowledgments; downstream applications must reconcile their checkpoints and side effects.
+Follow [installation and recovery](recovery.md) before restoring a database or adopting a branch. [Collection](collection.md) is an explicit stopped-operator setting and remains disabled by default. Verify that object history and external keys match the restored database before activation. Resume ingress only after fresh-instance health, replay, producer retries, and live delivery pass.

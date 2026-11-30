@@ -17,16 +17,14 @@ The launcher targets Linux ARM64 with glibc and rejects another architecture. Ea
 
 The runtime receives only the isolated data-service credentials and a random per-deployment caller key. It receives no Neon management credential and accepts no source code, commands, test patterns, or environment overrides from requests. Authenticated SSE carries bounded, redacted log lines, heartbeats, and the full sanitized JSON result. Cancellation/shutdown stops the child process group; the coordinator has a finite execution deadline. Temporary files, its exact Function slug, and the exact suite object are removed afterward. Whole-branch cleanup, branch expiry, and the shared harness orphan sweep cover interrupted runs; the explicit project janitor is available for an existing dedicated test project.
 
-## Running locally
+## Running
 
-Use an already provisioned, recorded disposable environment:
+From the workspace root, `pnpm --filter @neon/durable-streams test:e2e` provisions an isolated environment and runs the full data, integration, conformance, consumer, and recovery gates. See [CONTRIBUTING.md](../CONTRIBUTING.md) for credentials, focused commands, and cleanup.
+
+From the package directory, run only colocated conformance on an already recorded disposable environment:
 
 ```sh
-NEON_TEST_STATE_FILE=.neon-test-state-smoke.json \
-  node --env-file=.env.neon.local \
-  --env-file=.env.neon.smoke scripts/neon-test-conformance.mjs
+node --env-file=.env.neon.local --env-file=.env.neon.test scripts/neon-test-conformance.mjs
 ```
 
-For the ordinary `.neon-test-state.json` / `.env.neon.test` environment, omit the state override and use that env file instead. The command refuses default/protected branches and mismatched ledgers. CI supplies these variables from provisioning rather than copying a developer's credentials.
-
-`conformance-results.json` contains every upstream result. `qualification-results/colocated-conformance.json` contains sanitized provenance and the overall gate. The workflow retains sanitized `qualification-results/` reports even on failure when available. The original `pnpm test:conformance` remains available for running the same suite from a local coordinator; cross-region SQL latency can exceed deadlines inside upstream cases, independently of Vitest's outer timeout.
+Set `NEON_QUALIFICATION_PROFILE=neon` or `integration` for those complete fixture profiles. The tool rejects default/protected branches and mismatched ledgers. `conformance-results.json` holds the sanitized upstream results; `qualification-results/colocated-*.json` records provenance and gate outcome. CI retains those reports when available, including failures. [Recorded qualification](qualification/README.md) identifies tested snapshots and limits.

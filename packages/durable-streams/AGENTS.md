@@ -24,7 +24,7 @@ Use workspace dependencies (`workspace:*`), shared catalog versions, tsdown, Bio
 - Upload/read-back verification happens outside transactions. Publish verified metadata and delete the exact staging range atomically, guarded by claim identity, serving epoch, and deadline. Retain reader/fork/subscription references during collection.
 - Verify selected blocks and exact HTTP ranges before ordinary response headers. Emit an SSE checkpoint only after its full data event. Preserve numeric lexemes, UTF-8, JSON/newline framing, and binary/base64 behavior.
 - Bound queues, caches, buffers, and admission. Keep ownership explicit and delivery demand-driven. Cancellation, expiry, rotation, shutdown, and late callbacks must release resources without reviving closed work. Server shutdown leaves consumer-owned clients open.
-- Prefer tagged unions and pure lifecycle transitions around authoritative SQL. Do not add XState or a second persisted workflow journal; see `docs/lifecycle-design.md`.
+- Prefer tagged unions and pure lifecycle transitions around authoritative SQL. Do not add XState or a second persisted workflow journal; see `docs/lifecycle.md`.
 - Imports/constructors never provision or execute DDL. Recovery/adoption/collection use trusted operator paths. Verify every reachable sealed object during recovery. Branch cloning alone does not prove historical object recovery.
 
 ## Validation and finishing

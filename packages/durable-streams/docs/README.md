@@ -1,16 +1,14 @@
-# Design and operations
+# Documentation
 
-These contracts describe the current library. [CONTRIBUTING.md](../CONTRIBUTING.md) covers the monorepo build and actual-Neon qualification.
+Start with [using the library](../README.md). These guides describe the current implementation; development and test commands live in [CONTRIBUTING.md](../CONTRIBUTING.md).
 
-| Contract | Responsibility |
+| Guide | Covers |
 | --- | --- |
-| [Storage](compact-storage-v2.md), [blocks](block-storage-format.md) | Hot/frozen appends, sealed manifests, verified ranges, caching, and resource bounds |
-| [Offsets](offset-design.md), [forks](forks-v1.md) | History identity, replay boundaries, and shared prefixes |
-| [Realtime](realtime-payload-v1.md), [lifecycle](lifecycle-design.md) | Contiguous payload delivery, reconciliation, and explicit state transitions |
-| [Subscriptions](subscriptions-v1.md) | Registration, durable acknowledgements, pull wakes, and webhooks |
-| [Baseline](migrations.md) | Four logical SQL files and explicit initialization |
-| [Operations](operations-v1.md), [runbook](operator-runbook.md) | Installation identity, monitoring, quiescence, adoption, and recovery |
-| [Collection](reclamation-v1.md), [restore drill](inplace-restore-v1.md) | Reference safety, provider-owned historical recovery, and fencing |
-| [Conformance](neon-conformance-v1.md) | Full pinned protocol gate on actual Neon |
-
-Historical qualification sections and links in imported contracts refer to their recorded standalone-repository revisions. They do not qualify this workspace build. The migration's checks and remaining limits are recorded in [qualification/migration.md](qualification/migration.md).
+| [Architecture](architecture.md) | Ownership, transactions, JSON, producers, and client checkpoints |
+| [Storage](storage.md), [block format](blocks.md) | Sealing, verified ranges, buffering, and memory bounds |
+| [Offsets](offsets.md), [forks](forks.md) | History identity, frame boundaries, and inherited prefixes |
+| [Realtime](realtime.md), [lifecycle](lifecycle.md) | Live payloads, reconciliation, and resource ownership |
+| [Subscriptions](subscriptions.md) | Registration, acknowledgements, leases, keys, and webhooks |
+| [Initialization](migrations.md) | Baseline SQL and explicit migration |
+| [Operations](operations.md), [recovery](recovery.md), [collection](collection.md) | Monitoring, cutover, identity fencing, and object retention |
+| [Conformance](conformance.md), [qualification evidence](qualification/README.md) | Test execution, recorded snapshots, results, and limits |

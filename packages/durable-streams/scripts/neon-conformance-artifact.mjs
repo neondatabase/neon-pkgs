@@ -18,8 +18,8 @@ export async function buildConformanceArtifact(profile = 'conformance') {
   // Build inputs are serialized by the caller before constructing this snapshot.
   try {
     const subject = await snapshotWorkspace(directory, { linux: true })
-    const sourcePaths = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.base.json',
-      ...['package.json', 'src', 'test', 'migrations', 'dist', 'tsconfig.json', 'tsconfig.test.json', 'vitest.config.ts', 'vitest.neon.config.ts', 'LICENSE', 'NOTICE'].map(path => packagePrefix + path)]
+    const sourcePaths = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.base.json', 'LICENSE',
+      ...['package.json', 'src', 'test', 'migrations', 'dist', 'tsconfig.json', 'tsconfig.test.json', 'vitest.config.ts', 'vitest.neon.config.ts', 'NOTICE'].map(path => packagePrefix + path)]
     const files = {}, links = {}, executable = [], included = new Set()
     async function include(path) {
       const absolute = join(directory, path), stat = await lstat(absolute)

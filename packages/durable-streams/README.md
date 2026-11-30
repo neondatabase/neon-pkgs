@@ -4,7 +4,7 @@ A TypeScript library for building your own [Durable Streams](https://durablestre
 
 Supports append and replay, long-poll and SSE, JSON batching, idempotent producers, stream closure and expiry, recursive forks, and durable subscriptions with webhooks or pull wakes.
 
-**Status:** in development and unpublished (`private: true`). This package is an embeddable server library; applications own their Neon resources and operations. See [development and qualification](CONTRIBUTING.md) for validation commands and scope.
+**Status:** in development and unpublished (`private: true`). See [development and qualification](CONTRIBUTING.md) for validation commands and scope.
 
 ## How it works
 
@@ -93,7 +93,7 @@ await migrate(directPool, {
 
 Here, `directPool` is a deployment-owned `pg.Pool` using your direct connection string, and `objects` uses the adapter configuration shown above. Close those deployment clients when initialization finishes. Imports and constructors do not run migrations or provision Neon resources. Use a pooled connection for request traffic.
 
-The current prerelease requires a fresh schema and empty object namespace. Earlier development layouts require recreation. See [database initialization](docs/migrations.md) and [installation and recovery](docs/operations-v1.md).
+The current prerelease requires a fresh schema and empty object namespace. Earlier development layouts require recreation. See [database initialization](docs/migrations.md) and [installation and recovery](docs/recovery.md).
 
 ### Schedule maintenance
 
@@ -139,23 +139,23 @@ Save `Stream-Next-Offset` and pass it as `offset` on the next read. Continue pag
 | Verified cache | 32 MiB per server instance |
 | Cross-object read-ahead | Off; configurable to one following read |
 
-Use the `limits` and `storage` options to tune page budgets and sealing policy; the 64-object page cap is fixed. A chunk's triggering frame can exceed its byte target. The [storage contract](docs/compact-storage-v2.md) describes hard bounds and separate pending-read and response-memory budgets; size these alongside Function concurrency and database capacity.
+Use the `limits` and `storage` options to tune page budgets and sealing policy; the 64-object page cap is fixed. A chunk's triggering frame can exceed its byte target. The [storage contract](docs/storage.md) describes hard bounds and separate pending-read and response-memory budgets; size these alongside Function concurrency and database capacity.
 
-To enable durable subscriptions, initialize a persistent keyring with `initializeSubscriptions` from `/subscriptions`, then supply `subscriptions: { keyring }` to the handler. All instances share that keyring. Follow the [subscription guide](docs/subscriptions-v1.md) for registration, acknowledgements, delivery, and key rotation.
+To enable durable subscriptions, initialize a persistent keyring with `initializeSubscriptions` from `/subscriptions`, then supply `subscriptions: { keyring }` to the handler. All instances share that keyring. Follow the [subscription guide](docs/subscriptions.md) for registration, acknowledgements, delivery, and key rotation.
 
-Your application owns its database pool, notifier, and storage adapter. On shutdown, await `streams.close()` before closing those clients. Monitor request errors, live-reader admission, staging bytes, maintenance backlog, and delivery lag. Physical object collection is disabled by default; historical recovery needs every referenced object's original bytes, including objects deleted after the restore point. Follow the [operator runbook](docs/operator-runbook.md) and [collection contract](docs/reclamation-v1.md) before enabling deletion or restoring a branch.
+Your application owns its database pool, notifier, and storage adapter. On shutdown, await `streams.close()` before closing those clients. Monitor request errors, live-reader admission, staging bytes, maintenance backlog, and delivery lag. Physical object collection is disabled by default; historical recovery needs every referenced object's original bytes, including objects deleted after the restore point. Follow the [operator runbook](docs/operations.md) and [collection contract](docs/collection.md) before enabling deletion or restoring a branch.
 
 ## Reference
 
 | Guide | Covers |
 | --- | --- |
 | [Neon Function consumer fixture](test/fixtures/consumer-function/README.md) | Deployment configuration, authentication, cron, health, and shutdown |
-| [Storage layout](docs/compact-storage-v2.md) | Hot data, sealed blocks, range reads, and resource bounds |
-| [Subscriptions](docs/subscriptions-v1.md) | Webhooks, pull wakes, scoped tokens, and acknowledgements |
-| [Operations](docs/operator-runbook.md) | Monitoring, keys, deployment, and recovery |
-| [Conformance](docs/neon-conformance-v1.md) | Running the pinned upstream suite against actual Neon |
+| [Storage layout](docs/storage.md) | Hot data, sealed blocks, range reads, and resource bounds |
+| [Subscriptions](docs/subscriptions.md) | Webhooks, pull wakes, scoped tokens, and acknowledgements |
+| [Operations](docs/operations.md) | Monitoring, keys, deployment, and recovery |
+| [Conformance](docs/conformance.md) | Running the pinned upstream suite against actual Neon |
 | [Development](CONTRIBUTING.md) | Repository conventions, local checks, and real-Neon testing |
 
 ## License
 
-[Apache-2.0](LICENSE). Copyright 2026 Databricks, Inc.
+[Apache-2.0](https://github.com/neondatabase/neon-pkgs/blob/main/LICENSE). Copyright 2026 Databricks, Inc.
