@@ -10,11 +10,15 @@ import { createVercelResourceTokenProvider } from "@neon/vercel-oidc";
 import { createNeon } from "@neon/ai-sdk-provider";
 
 const getToken = createVercelResourceTokenProvider({
-  resourceId: process.env.NEON_PROJECT_ID!,
+  resourceId: process.env.NEON_VERCEL_RESOURCE_ID!,
   getDeploymentToken: getVercelOidcToken,
 });
 const neon = createNeon({ getToken });
 ```
+
+Set `NEON_VERCEL_RESOURCE_ID` to the Vercel Marketplace store ID (`store_...`)
+from the resource's Vercel dashboard URL. This is a non-secret application setting;
+it is separate from the Neon project ID in `NEON_PROJECT_ID`.
 
 Your app supplies Vercel's maintained deployment-identity callback. The helper
 exchanges that identity with Vercel for a Neon resource token, reuses it until
@@ -50,3 +54,9 @@ machinery also works. Existing S3 operations and signing remain unchanged.
 Credentials grant access to the token's exact branch. Use a separate provider
 for each branch endpoint. This requires the corresponding Neon Storage OIDC
 exchange to be enabled. No credentials are written to Marketplace secrets.
+
+Vercel must enable resource-token minting for both the integration and the
+calling Vercel team, and the resource must support OIDC and be connected to the
+calling project/environment. Vercel returns `404` when its minting rollout gates
+are disabled. See the [official integration example](https://github.com/vercel/example-marketplace-integration#marketplace-resource-tokens-oidc)
+for the provider prerequisites.

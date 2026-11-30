@@ -1,5 +1,5 @@
 export interface VercelResourceTokenOptions {
-	/** Neon resource ID (NEON_PROJECT_ID). Create a provider per resource. */
+	/** Vercel Marketplace store ID (store_...), as shown in the Vercel resource URL. */
 	resourceId: string;
 	/** Use Vercel's getVercelOidcToken so deployment identity can refresh too. */
 	getDeploymentToken: () => string | Promise<string>;
@@ -31,7 +31,9 @@ export function createVercelResourceTokenProvider(
 				headers: {
 					Authorization: `Bearer ${deploymentToken}`,
 					Accept: "application/json",
+					"Content-Type": "application/json",
 				},
+				body: "{}",
 				redirect: "error",
 				cache: "no-store",
 				signal: AbortSignal.timeout(10_000),

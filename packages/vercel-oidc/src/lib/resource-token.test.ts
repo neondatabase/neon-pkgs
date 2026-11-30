@@ -34,7 +34,11 @@ describe("Vercel resource tokens", () => {
 			method: "POST",
 			redirect: "error",
 			cache: "no-store",
-			headers: { Authorization: "Bearer deployment-token" },
+			headers: {
+				Authorization: "Bearer deployment-token",
+				"Content-Type": "application/json",
+			},
+			body: "{}",
 		});
 		expect(getDeploymentToken).toHaveBeenCalledTimes(1);
 	});
