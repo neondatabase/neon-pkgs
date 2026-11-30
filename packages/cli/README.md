@@ -1649,8 +1649,10 @@ API integers outside JavaScript's safe range are rejected rather than rounded.
 Omitting `--suspend-on-limit` uses the server's new-limit default or preserves an
 existing configured limit's saved setting. Use `--suspend-on-limit` to explicitly
 enable suspension, or `--suspend-on-limit=false` to create or update a
-notification-only limit, including when suspension is available. Enabling a new
-limit requires observed current-invoice usage; explicit false does not require a
+notification-only limit, including when suspension is available. Creating a limit
+with suspension enabled, enabling suspension on an existing notification-only limit,
+and lowering a limit while suspension is enabled all require observed current-invoice
+usage; without an observation the API returns 503. Explicit false does not require a
 usage observation. Both positional `set <usd>` and `set --amount <usd>` accept
 `--suspend-on-limit=false` for notification-only configuration. Pass exactly one
 amount, using either the positional argument or the option. The CLI leaves omitted

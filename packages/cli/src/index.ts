@@ -349,7 +349,7 @@ async function handleError(
 			return await recoverFrom401(canRecover);
 		} else {
 			const serverMessage =
-				spendingLimitErrorMessage(err.data) ??
+				spendingLimitErrorMessage(err.data, err) ??
 				messageFromBody(err.data);
 			if (serverMessage) {
 				log.error(serverMessage);

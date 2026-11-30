@@ -175,7 +175,10 @@ export function codeFromBody(body: unknown): string | undefined {
 }
 
 /** Actionable billing denials keep their backend code and message. */
-export function spendingLimitErrorMessage(body: unknown): string | undefined {
+export function spendingLimitErrorMessage(
+	body: unknown,
+	context?: Pick<NeonApiError, "status" | "requestPath">,
+): string | undefined {
 	const code = codeFromBody(body);
 	const message = messageFromBody(body);
 	if (code === "SPENDING_LIMIT_EXCEEDED") {
@@ -183,6 +186,18 @@ export function spendingLimitErrorMessage(body: unknown): string | undefined {
 	}
 	if (code === "INSUFFICIENT_ORG_PERMISSIONS") {
 		return `${code}: ${message ?? "Permission denied."} An Organization Admin must make this change.`;
+	}
+	if (
+		context?.requestPath?.match(
+			/\/organizations\/[^/]+\/billing\/spending_limit$/,
+		) &&
+		((context.status === 503 &&
+			message ===
+				"current invoice usage is not available; retry after the next cost observation") ||
+			(context.status === 404 &&
+				message === "spending limit enforcement is not available"))
+	) {
+		return `${code ? `${code}: ` : ""}${message} Use \`--suspend-on-limit=false\` with \`neon orgs spending-limit set\` to save a notification-only limit without a usage observation.`;
 	}
 	return undefined;
 }
