@@ -793,9 +793,9 @@ describe("MCP catalog size", () => {
 		expect(
 			tokens(listed.map(({ outputSchema: _output, ...tool }) => tool)),
 		).toBeLessThan(43_950);
-		// About 21,800 tokens: every tool's top-level result fields, typed.
+		// Organization SSO grace metadata adds 114 characters; output schemas total 88,061.
 		expect(tokens(listed.map((tool) => tool.outputSchema))).toBeLessThan(
-			22_000,
+			22_020,
 		);
 		expect(
 			listed.filter((tool) => tool.outputSchema === undefined),
