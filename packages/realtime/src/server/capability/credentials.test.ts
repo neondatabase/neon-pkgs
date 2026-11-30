@@ -7,6 +7,8 @@ import {
 } from "./credentials.js";
 
 const NOW_SECONDS = 1_767_225_600;
+const DESTINATION =
+	"https://ep-test.rt.example.test/.well-known/neon-realtime-keys\0neondb";
 /** Assembled at runtime: secret scanners flag literal user:password@host URLs. */
 function pgUrl(userinfo: string, rest: string, scheme = "postgresql"): string {
 	return `${scheme}://${userinfo}@${rest}`;
@@ -135,6 +137,7 @@ describe("Realtime login", () => {
 				pgUrl("neondb_owner:test-password", "host/neondb"),
 			),
 			undefined,
+			DESTINATION,
 		);
 		await expect(login()).resolves.toEqual({
 			user: "neondb_owner",
@@ -147,7 +150,11 @@ describe("Realtime login", () => {
 		"postgresql://authenticator@host/neondb",
 	])("explains that only neondb_owner is supported (%s)", (databaseUrl) => {
 		expect(() =>
-			createLoginSource(parseDatabaseUrl(databaseUrl), undefined),
+			createLoginSource(
+				parseDatabaseUrl(databaseUrl),
+				undefined,
+				DESTINATION,
+			),
 		).toThrow(
 			"Neon Realtime currently supports only the neondb_owner role",
 		);
@@ -158,6 +165,7 @@ describe("Realtime login", () => {
 			createLoginSource(
 				parseDatabaseUrl("postgresql://host/neondb"),
 				undefined,
+				DESTINATION,
 			),
 		).toThrow("Invalid Realtime databaseUrl: it has no user");
 	});
@@ -167,6 +175,7 @@ describe("Realtime login", () => {
 		const login = createLoginSource(
 			parseDatabaseUrl("postgresql://neondb_owner@host/neondb"),
 			() => token,
+			DESTINATION,
 		);
 		await expect(login()).resolves.toEqual({
 			user: "neondb_owner",
@@ -179,6 +188,7 @@ describe("Realtime login", () => {
 			createLoginSource(
 				parseDatabaseUrl(pgUrl("neondb_owner:pw", "host/neondb")),
 				() => "token",
+				DESTINATION,
 			),
 		).toThrow(
 			"Realtime uses oidcToken only when databaseUrl has no password",
@@ -190,6 +200,7 @@ describe("Realtime login", () => {
 			createLoginSource(
 				parseDatabaseUrl("postgresql://neondb_owner@host/neondb"),
 				"a-token" as unknown as () => string,
+				DESTINATION,
 			),
 		).toThrow("Realtime oidcToken must be a function");
 	});
@@ -198,6 +209,7 @@ describe("Realtime login", () => {
 		const login = createLoginSource(
 			parseDatabaseUrl("postgresql://neondb_owner@host/neondb"),
 			() => "",
+			DESTINATION,
 		);
 		await expect(login()).rejects.toThrow(
 			"Realtime got an invalid OIDC token",
@@ -209,6 +221,7 @@ describe("Realtime login", () => {
 			createLoginSource(
 				{ user: "neondb_owner", password: "x".repeat(16_385) },
 				undefined,
+				DESTINATION,
 			),
 		).toThrow("Invalid Realtime databaseUrl password");
 	});
@@ -303,6 +316,7 @@ describe("OIDC token reuse", () => {
 		const login = createLoginSource(
 			parseDatabaseUrl("postgresql://neondb_owner@host/neondb"),
 			undefined,
+			DESTINATION,
 		);
 		await expect(login()).rejects.toThrow(
 			"databaseUrl has no password, so Realtime sends a Vercel OIDC token",

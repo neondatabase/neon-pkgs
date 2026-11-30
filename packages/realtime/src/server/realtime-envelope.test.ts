@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { readFileSync } from "node:fs";
 
 import {
@@ -421,6 +422,47 @@ describe("Realtime backend SDK with a database URL", () => {
 		});
 		expect(second.claims.auth.credential).toBe(token);
 		expect(oidcToken).toHaveBeenCalledTimes(1);
+	});
+
+	it("keeps one oidcToken callback's tokens to the branch they are for", async () => {
+		// One callback reads the token of the request being served, as a
+		// backend serving several branches does.
+		const exp = Math.floor(Date.now() / 1_000) + 3_600;
+		const tokenA = jwt(exp);
+		const tokenB = jwt(exp + 1);
+		const request = new AsyncLocalStorage<string>();
+		const oidcToken = vi.fn(async () => {
+			await Promise.resolve();
+			return request.getStore() ?? "";
+		});
+		const fetch = keysFetch();
+		const branch = (url: string) =>
+			createRealtime({
+				databaseUrl:
+					"postgresql://neondb_owner@ep-test.example.test/neondb",
+				oidcToken,
+				url,
+				fetch,
+			});
+		const branchA = branch("wss://ep-a.rt.example.test");
+		const branchB = branch("wss://ep-b.rt.example.test");
+		const credential = async (sealed: Promise<{ capability: string }>) =>
+			(await claimsOf((await sealed).capability)).claims.auth.credential;
+
+		const [overlappingA, overlappingB] = await Promise.all([
+			request.run(tokenA, () => credential(branchA.seal({ query }))),
+			request.run(tokenB, () => credential(branchB.seal({ query }))),
+		]);
+		expect(overlappingA).toBe(tokenA);
+		expect(overlappingB).toBe(tokenB);
+		await expect(
+			request.run(tokenB, () =>
+				credential(
+					branch("wss://ep-b.rt.example.test").seal({ query }),
+				),
+			),
+		).resolves.toBe(tokenB);
+		expect(oidcToken).toHaveBeenCalledTimes(2);
 	});
 
 	it("defaults to Vercel's runtime OIDC token", async () => {
