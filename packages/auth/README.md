@@ -81,7 +81,7 @@ await auth.signIn.email({
 });
 
 // Get session
-const session = await auth.getSession();
+const { data } = await auth.getSession(); // { session, user }, or null when signed out
 
 // Sign out
 await auth.signOut();
@@ -332,7 +332,7 @@ See the [Next.js Setup Guide](./NEXT-JS.md) for comprehensive documentation incl
 - Setting up auth server instance with `createNeonAuth()` for handler, middleware and api methods  
 - Client-side auth with `createAuthClient()` for client components
 - Setting up Better Auth UI 1.7 (`AuthProvider`, `<Auth>`, `<Settings>`) with the shadcn CLI
-- Protecting routes with `auth.middleware({ loginUrl, publicRoutes })`
+- Protecting routes with `auth.middleware({ loginUrl, publicRoutes, basePath })`
 - Using `authClient.useSession()` hook in client components
 
 ## Server toolkit (for framework adapter authors)
@@ -373,7 +373,7 @@ Pre-built sign-in, sign-up, settings, and user menu components come from [Better
 npm i @neon/auth @better-auth-ui/core @better-auth-ui/react @tanstack/react-query
 npx shadcn@latest init
 npx shadcn@latest add @better-auth-ui/auth @better-auth-ui/settings @better-auth-ui/user-button
-npm i better-auth@~1.7.12
+npm i better-auth@~1.7.16
 ```
 
 Run the last command after your final `shadcn add`: the registry items list a bare `better-auth`, which installs the npm `latest` tag (which can be a pre-release) as a second copy. Don't add `overrides` or exact pins, and don't call `betterAuth()`: Neon hosts the auth server.
