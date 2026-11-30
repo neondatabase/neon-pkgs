@@ -2244,6 +2244,117 @@ describe("RealtimeClient credential recovery", () => {
 		client.close();
 	});
 
+	it("still refuses a legacy token after a second session loss during recovery", async () => {
+		vi.useFakeTimers();
+		useFakeWebSocket();
+		let release!: (query: SealedLiveQuery<MessageRow>) => void;
+		const refreshQuery = vi.fn(
+			() =>
+				new Promise<SealedLiveQuery<MessageRow>>((resolve) => {
+					release = resolve;
+				}),
+		);
+		const { client, subscription } = refreshedSubscription(
+			envelopeQuery("held"),
+			refreshQuery,
+		);
+		const socket = connectAndAdmit();
+		baselineSync(socket, "before");
+
+		const reconnected = await loseSession(socket);
+		reconnected.receive({
+			type: "subscribe_rejected",
+			request_id: lastSubscribe(reconnected).request_id,
+			code: "authorization_failed",
+			message: "password authentication failed",
+		});
+		await vi.advanceTimersByTimeAsync(0);
+		expect(refreshQuery).toHaveBeenCalledTimes(1);
+
+		// The session ends again while the app's refresh is in flight, and
+		// the refresh then falls back to the secret.
+		reconnected.receive({
+			type: "connection_error",
+			code: "backend_session_lost",
+			message: "backend session ended",
+		});
+		release(legacyV2Query("secret"));
+		await vi.advanceTimersByTimeAsync(1_000);
+		const next = defined(FakeWebSocket.instances.at(-1));
+		next.open();
+		next.receive({ type: "ready" });
+
+		expect(subscribes(next)).toHaveLength(0);
+		expect(subscription.getState()).toMatchObject({
+			status: "error",
+			error: { code: "authorization_failed", retryable: false },
+		});
+		client.close();
+	});
+
+	it("never replaces a v3 envelope with 30 s or less left by a legacy token after a session loss", async () => {
+		vi.useFakeTimers();
+		useFakeWebSocket();
+		const held = {
+			...envelopeQuery("held"),
+			expiresAt: Date.now() + 30_000,
+		};
+		const refreshQuery = vi.fn(async () => legacyV2Query("secret"));
+		const { client, subscription } = refreshedSubscription(
+			held,
+			refreshQuery,
+		);
+		const socket = connectAndAdmit();
+		baselineSync(socket, "before");
+
+		socket.receive({
+			type: "connection_error",
+			code: "backend_session_lost",
+			message: "backend session ended",
+		});
+		await vi.advanceTimersByTimeAsync(0);
+		expect(refreshQuery).toHaveBeenCalledTimes(1);
+		const reconnected = defined(FakeWebSocket.instances.at(-1));
+		reconnected.open();
+		reconnected.receive({ type: "ready" });
+
+		expect(subscribes(reconnected)).toHaveLength(0);
+		expect(subscription.getState()).toMatchObject({
+			status: "error",
+			error: { code: "authorization_failed", retryable: false },
+		});
+		client.close();
+	});
+
+	it("never replaces an expired v3 envelope by a legacy token after a session loss", async () => {
+		vi.useFakeTimers();
+		useFakeWebSocket();
+		const refreshQuery = vi.fn(async () => legacyV2Query("secret"));
+		const { client, subscription } = refreshedSubscription(
+			envelopeQuery("held"),
+			refreshQuery,
+		);
+		const socket = connectAndAdmit();
+		baselineSync(socket, "before");
+
+		const reconnected = await loseSession(socket);
+		reconnected.receive({
+			type: "subscribe_rejected",
+			request_id: lastSubscribe(reconnected).request_id,
+			code: "authorization_expired",
+			message: "authorization expired",
+		});
+		await vi.advanceTimersByTimeAsync(0);
+
+		expect(refreshQuery).toHaveBeenCalledTimes(1);
+		expect(subscribes(reconnected)).toHaveLength(1);
+		expect(subscription.getState()).toMatchObject({
+			status: "error",
+			error: { code: "authorization_failed", retryable: false },
+		});
+		client.close();
+	});
+
 	it("keeps authorization_failed terminal when no session was lost", async () => {
 		vi.useFakeTimers();
 		useFakeWebSocket();

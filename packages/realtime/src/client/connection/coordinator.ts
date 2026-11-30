@@ -109,13 +109,14 @@ class ManagedSubscription {
 	renewing?: Renewal;
 	queuedRenewals: Renewal[] = [];
 	/**
-	 * Set when the backend session ends, until re-admission. A password
-	 * change ends the session, so the next `authorization_failed` gets one
-	 * retry with a fresh envelope before it reaches the app. If the rejected
-	 * one was a v3 envelope, the retry must be one too: a rejected envelope
-	 * is never retried with the legacy secret.
+	 * Set when the backend session ends, until re-admission, even across a
+	 * second session loss. A password change ends the session, so the next
+	 * `authorization_failed` gets one retry with a fresh envelope before it
+	 * reaches the app. `requireEnvelope` latches once the subscription is
+	 * recovering a v3 envelope: the legacy secret would skip the login check
+	 * that may have just failed.
 	 */
-	sessionRecovery?: { freshRetryUsed: boolean; envelopeRejected?: boolean };
+	sessionRecovery?: { freshRetryUsed: boolean; requireEnvelope: boolean };
 	/** Set after `renewal_failed` until re-admission: one resubscribe only. */
 	resubscribedAfterRenewalFailure = false;
 
@@ -577,9 +578,9 @@ export class ConnectionCoordinator {
 			!recovery.freshRetryUsed;
 		if (recovery && retryWithFreshQuery) {
 			recovery.freshRetryUsed = true;
-			recovery.envelopeRejected = isEnvelopeCapability(
-				subscription.requestedCapability ?? "",
-			);
+			if (isEnvelopeCapability(subscription.requestedCapability ?? "")) {
+				recovery.requireEnvelope = true;
+			}
 		}
 		const replacementRequired =
 			retryWithFreshQuery || requiresReplacementQuery(message.code);
@@ -726,8 +727,9 @@ export class ConnectionCoordinator {
 
 	/**
 	 * The backend session ended, as it does after a password change. Arm one
-	 * fresh-envelope retry per subscription, and replace held envelopes that
-	 * expire within 30 seconds before resubscribing.
+	 * fresh-envelope retry per subscription, unless it is already recovering,
+	 * and replace held envelopes that expire within 30 seconds before
+	 * resubscribing.
 	 */
 	private beginSessionRecovery(error: ConnectionCoordinatorError): void {
 		const now = Date.now();
@@ -737,7 +739,19 @@ export class ConnectionCoordinator {
 				subscription.state !== "awaiting_query"
 			)
 				continue;
-			subscription.sessionRecovery = { freshRetryUsed: false };
+			subscription.sessionRecovery ??= {
+				freshRetryUsed: false,
+				requireEnvelope: false,
+			};
+			const recovery = subscription.sessionRecovery;
+			if (
+				isEnvelopeCapability(
+					subscription.acceptedCapability ??
+						subscription.query.capability,
+				)
+			) {
+				recovery.requireEnvelope = true;
+			}
 			const expiresAt = subscription.query.expiresAt;
 			if (
 				subscription.state === "active" &&
@@ -778,7 +792,7 @@ export class ConnectionCoordinator {
 		)
 			return;
 		if (
-			subscription.sessionRecovery?.envelopeRejected &&
+			subscription.sessionRecovery?.requireEnvelope &&
 			!isEnvelopeCapability(subscription.query.capability)
 		) {
 			this.failSubscription(
@@ -786,7 +800,7 @@ export class ConnectionCoordinator {
 				new ConnectionCoordinatorError(
 					"authorization_failed",
 					false,
-					"Realtime rejected the envelope, and its replacement uses the legacy secret",
+					"Realtime does not recover a subscription on an envelope with the legacy secret",
 				),
 			);
 			return;
