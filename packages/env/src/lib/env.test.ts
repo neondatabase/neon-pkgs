@@ -457,10 +457,11 @@ describe("fetchEnv", () => {
 			).rejects.toMatchObject(turnedOff);
 		});
 
-		test("ignores the internal optionalKeys passed to the public fetchEnv", async () => {
-			// As an untyped caller could: the option isn't in the public types.
+		test("ignores the CLI's internal options passed to the public fetchEnv", async () => {
+			// As an untyped caller could: the options aren't in the public types.
 			const options = Object.assign(secretOffBranch(), {
 				optionalKeys: ["NEON_REALTIME_SECRET"],
+				omitKeys: ["NEON_REALTIME_SECRET"],
 			});
 			await expect(
 				fetchEnv(
@@ -1495,6 +1496,19 @@ describe("function host suffix", () => {
 			projectId,
 			branchId: "br-main",
 		});
+
+		expect(env.branch).toEqual({ name: "main", id: "br-main" });
+	});
+
+	test("the public fetchEnv ignores the CLI's internal `always`", async () => {
+		const { api, projectId } = seededFake();
+		// As an untyped caller could: the option isn't in the public types.
+		const options = Object.assign(
+			{ api, projectId, branchId: "br-main" },
+			{ functionHostSuffix: "always" },
+		);
+
+		const env = await fetchEnv(defineConfig({}), options);
 
 		expect(env.branch).toEqual({ name: "main", id: "br-main" });
 	});
