@@ -13,7 +13,7 @@ import {
 } from "./spending-limit-api.js";
 
 const notices = [
-	"For new limits, omitted spending_limit_enabled defaults to suspension when spending limits are available for the organization. For existing limits, omission preserves saved enforcement, including notifications-only limits. Explicit false creates notifications only and does not require observed usage; a new enabled limit requires observed current-invoice usage.",
+	"For new limits, omitted spending_limit_enabled defaults to suspension when spending limits are available for the organization. For existing limits, omission preserves saved enforcement, including notifications-only limits. Enabling suspension on a new or existing limit, or lowering an enforced amount, requires observed current-invoice usage. Increasing the amount, disabling suspension, or explicit false (notifications only) requires no fresh observation.",
 	"Usage detection can lag by 1-2 hours; this is not a guaranteed maximum bill. Storage charges continue during suspension.",
 	"Billing resets on the first UTC calendar day of each month. Only the current open invoice counts, including when plan changes create multiple invoices in one month.",
 	"Missing status fields are unavailable or unsupported; they do not prove enforcement is off or applied.",
@@ -115,5 +115,4 @@ export const disableSpendingLimitTool = (options: ToolClientOptions) =>
 		},
 		async (neon, { org_id }, signal) =>
 			result(await spendingLimitApi(neon, signal).disable(org_id), true),
-		{ retries: 0 },
 	);

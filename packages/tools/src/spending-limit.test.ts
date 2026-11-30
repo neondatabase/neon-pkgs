@@ -1,5 +1,5 @@
 import { NeonAuthError } from "@neon/sdk";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { createNeonTools } from "./index.js";
 
 const fullStatus = {
@@ -60,6 +60,12 @@ describe("organization spending limits", () => {
 		);
 		expect(data.notice).toContain("Storage charges continue");
 		expect(data.notice).toContain("first UTC calendar day");
+		expect(data.notice).toContain(
+			"Enabling suspension on a new or existing limit, or lowering an enforced amount, requires observed current-invoice usage.",
+		);
+		expect(data.notice).toContain(
+			"Increasing the amount, disabling suspension, or explicit false (notifications only) requires no fresh observation.",
+		);
 	});
 
 	test("does not invent status for a legacy notification-only response", async () => {
@@ -266,8 +272,8 @@ describe("organization spending limits", () => {
 	});
 
 	test.each([
-		403, 404, 405, 423, 429, 501, 503,
-	])("disable surfaces HTTP %s without fallback or retry", async (status) => {
+		403, 404, 405, 501,
+	])("disable surfaces permanent HTTP %s without fallback or retry", async (status) => {
 		const { tools, requests } = setup(
 			{
 				code: "DISABLE_UNAVAILABLE",
@@ -285,6 +291,86 @@ describe("organization spending limits", () => {
 	});
 
 	test.each([
+		423, 429, 503,
+	])("disable retries transient HTTP %s with the same bodyless POST", async (status) => {
+		vi.useFakeTimers();
+		try {
+			const requests: Request[] = [];
+			const tools = createNeonTools({
+				apiKey: "test-key",
+				baseUrl: "https://example.test/api/v2",
+				tools: ["organizations.spendingLimit.disable"],
+				fetch: async (input, init) => {
+					requests.push(new Request(input, init));
+					return requests.length === 1
+						? new Response(
+								JSON.stringify({ message: "Try again" }),
+								{
+									status,
+									headers: {
+										"content-type": "application/json",
+										"retry-after": "1",
+									},
+								},
+							)
+						: new Response(
+								JSON.stringify({
+									spending_limit_cents: 10000,
+									spending_limit_enabled: false,
+								}),
+								{
+									headers: {
+										"content-type": "application/json",
+									},
+								},
+							);
+				},
+			});
+			const pending = tools[
+				"organizations.spendingLimit.disable"
+			].execute({ org_id: "org-1" });
+			await vi.runAllTimersAsync();
+			const { data } = await pending;
+			expect(data.spending_limit_enabled).toBe(false);
+			expect(requests.map((request) => request.method)).toEqual([
+				"POST",
+				"POST",
+			]);
+			for (const request of requests) {
+				expect(request.url).toBe(
+					"https://example.test/api/v2/organizations/org-1/billing/spending_limit/disable",
+				);
+				expect(request.headers.get("authorization")).toBe(
+					"Bearer test-key",
+				);
+				expect(await request.text()).toBe("");
+			}
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	test("disable does not retry an ambiguous network failure", async () => {
+		const requests: Request[] = [];
+		const failure = new TypeError("Connection lost after sending request");
+		const tools = createNeonTools({
+			apiKey: "test-key",
+			tools: ["organizations.spendingLimit.disable"],
+			fetch: async (input, init) => {
+				requests.push(new Request(input, init));
+				throw failure;
+			},
+		});
+		await expect(
+			tools["organizations.spendingLimit.disable"].execute({
+				org_id: "org-1",
+			}),
+		).rejects.toMatchObject({ kind: "network" });
+		expect(requests.map((request) => request.method)).toEqual(["POST"]);
+		expect(await requests[0].text()).toBe("");
+	});
+
+	test.each([
 		"organizations.spendingLimit.set",
 		"organizations.spendingLimit.disable",
 	] as const)("%s refuses read-only execution before network access", async (selector) => {
@@ -296,6 +382,7 @@ describe("organization spending limits", () => {
 			),
 		).rejects.toThrow("read-only");
 		expect(requests).toHaveLength(0);
+		expect(tools[selector].requiresApproval).toBe(true);
 		expect(tools[selector].annotations).toMatchObject({
 			readOnlyHint: false,
 			destructiveHint: true,

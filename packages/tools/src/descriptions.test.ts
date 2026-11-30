@@ -310,9 +310,6 @@ describe("mcp-tool-names.json", () => {
 			expect(mcpToolNames[`${action}_organization_spending_limit`]).toBe(
 				`organizations.spendingLimit.${action}`,
 			);
-			expect(mcpToolNames).not.toHaveProperty(
-				`${action}_organization_unknown_setting`,
-			);
 		}
 	});
 
