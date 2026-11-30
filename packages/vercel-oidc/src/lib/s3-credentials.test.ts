@@ -1,0 +1,132 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createNeonS3CredentialProvider } from "./s3-credentials.js";
+
+function reply(key = "key") {
+	return Response.json({
+		access_key_id: key,
+		secret_access_key: "secret",
+		expires_at: new Date(Date.now() + 300_000).toISOString(),
+	});
+}
+afterEach(() => {
+	vi.useRealTimers();
+});
+
+describe("Neon S3 credential provider", () => {
+	it("exchanges a resource token and returns ordinary AWS SDK credentials with expiration", async () => {
+		const fetch = vi
+			.fn<typeof globalThis.fetch>()
+			.mockResolvedValue(reply());
+		const provider = createNeonS3CredentialProvider({
+			endpoint: "https://br-one.storage.example",
+			getToken: async () => "resource-token",
+			fetch,
+		});
+		const results = await Promise.all([provider(), provider()]);
+		expect(results[0]).toMatchObject({
+			accessKeyId: "key",
+			secretAccessKey: "secret",
+			expiration: expect.any(Date),
+		});
+		expect(fetch).toHaveBeenCalledTimes(1);
+		expect(String(fetch.mock.calls[0]?.[0])).toBe(
+			"https://br-one.storage.example/.neon/oidc/credentials",
+		);
+		expect(fetch.mock.calls[0]?.[1]).toMatchObject({
+			method: "POST",
+			cache: "no-store",
+			redirect: "error",
+			headers: { Authorization: "Bearer resource-token" },
+		});
+	});
+
+	it("refreshes both token and credentials before expiration", async () => {
+		vi.useFakeTimers();
+		const fetch = vi
+			.fn<typeof globalThis.fetch>()
+			.mockImplementation(async () =>
+				reply(`key-${fetch.mock.calls.length}`),
+			);
+		let tokens = 0;
+		const provider = createNeonS3CredentialProvider({
+			endpoint: "https://br.storage.example",
+			getToken: async () => `token-${++tokens}`,
+			fetch,
+		});
+		expect((await provider()).accessKeyId).toBe("key-1");
+		vi.advanceTimersByTime(270_000);
+		expect((await provider()).accessKeyId).toBe("key-2");
+		expect(fetch.mock.calls[1]?.[1]?.headers).toMatchObject({
+			Authorization: "Bearer token-2",
+		});
+	});
+
+	it("retries exchange failures without falling back to expired credentials", async () => {
+		vi.useFakeTimers();
+		const fetch = vi
+			.fn<typeof globalThis.fetch>()
+			.mockImplementationOnce(async () => reply("old"))
+			.mockResolvedValueOnce(new Response("sensitive", { status: 503 }))
+			.mockImplementationOnce(async () => reply("new"));
+		const provider = createNeonS3CredentialProvider({
+			endpoint: "https://br.storage.example",
+			getToken: async () => "token",
+			fetch,
+		});
+		await provider();
+		vi.advanceTimersByTime(301_000);
+		await expect(provider()).rejects.toThrow(
+			"Neon Storage credential exchange failed (503)",
+		);
+		expect((await provider()).accessKeyId).toBe("new");
+	});
+
+	it("does not let a consumer mutate cached credentials", async () => {
+		const provider = createNeonS3CredentialProvider({
+			endpoint: "https://br.storage.example",
+			getToken: async () => "token",
+			fetch: vi.fn().mockImplementation(async () => reply()),
+		});
+		const one = await provider();
+		one.accessKeyId = "other";
+		one.expiration.setFullYear(2050);
+		const two = await provider();
+		expect(two.accessKeyId).toBe("key");
+		expect(two.expiration.getFullYear()).not.toBe(2050);
+	});
+
+	it.each([
+		"http://storage.example",
+		"https://user:password@storage.example",
+		"https://storage.example/path",
+		"https://storage.example?x=1",
+	])("rejects unsafe endpoints: %s", (endpoint) => {
+		expect(() =>
+			createNeonS3CredentialProvider({
+				endpoint,
+				getToken: async () => "token",
+			}),
+		).toThrow("HTTPS Neon Storage origin");
+	});
+
+	it.each([
+		{},
+		{
+			access_key_id: "key",
+			secret_access_key: "secret",
+			expires_at: "yesterday",
+		},
+		{
+			access_key_id: "key",
+			secret_access_key: "secret",
+			expires_at: new Date(0).toISOString(),
+		},
+	])("rejects malformed/expired exchange responses: %j", async (data) => {
+		const provider = createNeonS3CredentialProvider({
+			endpoint: "https://br.storage.example",
+			getToken: async () => "token",
+			fetch: vi.fn().mockResolvedValue(Response.json(data)),
+		});
+		await expect(provider()).rejects.toThrow();
+	});
+});

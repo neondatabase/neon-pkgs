@@ -313,3 +313,21 @@ pnpm test:e2e
 A run with neither **fails**; it does not skip. The gateway is on every branch and needs no provisioning, so the API-key path is the one CI uses — no gateway token is stored as a secret.
 
 The matrix covers one published catalog model per family (Anthropic, OpenAI, Codex, Gemini, Meta, Alibaba, Zhipu) across `generateText`, `streamText`, `generateObject`, tool calling, and `neon.tools.imageGeneration`. `generateObject` and tool calling run on the subset of families where they are verified (see [Capabilities](#capabilities)). A family whose representative id the branch does not serve skips its cases, and a single assertion fails the run listing exactly which pinned ids went missing — so a shrinking catalog is reported rather than silently reducing coverage. Model access is granted per account, so the account behind the key needs every id in `MATRIX_MODELS`. The suite also fetches the live `/v1/models` catalog and calls every currently enabled text model with `generateText` and every embedding model with `embed` and `embedMany`, on both AI SDK 6 and AI SDK 7.
+
+### Short-lived bearer tokens
+
+Use `getToken` when your application authenticates with short-lived tokens. It is
+called before every HTTP request, including retries and streaming requests, and
+takes precedence over `apiKey`, the token environment variable, and custom
+Authorization headers. Token acquisition failures fail the request; they never
+fall back to a static credential. The callback owns caching and refresh.
+
+```ts
+const neon = createNeon({
+  baseURL: process.env.NEON_AI_GATEWAY_BASE_URL,
+  getToken: async () => acquireFreshResourceToken(),
+});
+```
+
+Keep the provider on the application server. A bearer token grants access to its
+Neon resource and must not be exposed to browser clients.

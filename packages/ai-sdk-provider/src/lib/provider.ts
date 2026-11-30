@@ -115,6 +115,12 @@ export interface NeonProviderSettings {
 	 */
 	apiKey?: string;
 
+	/**
+	 * Resolve a short-lived bearer token for each request. Takes precedence over
+	 * apiKey and NEON_AI_GATEWAY_TOKEN. The callback owns caching and refresh.
+	 */
+	getToken?: () => Promise<string>;
+
 	/** Custom headers to include in the requests. */
 	headers?: Record<string, string>;
 
@@ -164,14 +170,40 @@ export function createNeon(options: NeonProviderSettings = {}): NeonProvider {
 			}),
 		);
 
+	const getToken = options.getToken;
+	const authenticatedFetch: FetchFunction | undefined = getToken
+		? async (input, init) => {
+				const token = await getToken();
+				if (!token || token.trim() !== token || /[\r\n]/.test(token)) {
+					throw new Error(
+						"getToken must return a non-empty bearer token",
+					);
+				}
+				const headers = new Headers(
+					init?.headers ??
+						(input instanceof Request ? input.headers : undefined),
+				);
+				headers.set("Authorization", `Bearer ${token}`);
+				return (options.fetch ?? globalThis.fetch)(input, {
+					...init,
+					headers,
+				});
+			}
+		: options.fetch;
+
 	const getHeaders = (extra?: Record<string, string>) =>
 		withUserAgentSuffix(
 			{
-				Authorization: `Bearer ${loadApiKey({
-					apiKey: options.apiKey,
-					environmentVariableName: "NEON_AI_GATEWAY_TOKEN",
-					description: "Neon AI Gateway token",
-				})}`,
+				...(getToken
+					? {}
+					: {
+							Authorization: `Bearer ${loadApiKey({
+								apiKey: options.apiKey,
+								environmentVariableName:
+									"NEON_AI_GATEWAY_TOKEN",
+								description: "Neon AI Gateway token",
+							})}`,
+						}),
 				...extra,
 				...options.headers,
 			},
@@ -185,7 +217,7 @@ export function createNeon(options: NeonProviderSettings = {}): NeonProvider {
 			baseURL: `${getHost()}/anthropic/v1`,
 			headers: () => getHeaders({ "anthropic-version": "2023-06-01" }),
 			fetch: wrapFetchWithGatewayErrorNormalization(
-				options.fetch,
+				authenticatedFetch,
 				"anthropic",
 			),
 			generateId,
@@ -201,7 +233,7 @@ export function createNeon(options: NeonProviderSettings = {}): NeonProvider {
 			// cannot read, which reach the caller as a bare "Bad Request".
 			// `OpenAIConfig` has no error hook, so the rewrite rides on fetch.
 			fetch: wrapFetchWithGatewayErrorNormalization(
-				options.fetch,
+				authenticatedFetch,
 				"openai",
 			),
 			fileIdPrefixes: ["file-"],
@@ -224,7 +256,10 @@ export function createNeon(options: NeonProviderSettings = {}): NeonProvider {
 			// The gateway still returns array `content` for some Gemini models on
 			// this route, so the harmony wrapper stays until it no longer does.
 			fetch: wrapFetchWithHarmonyNormalization(
-				wrapFetchWithGatewayErrorNormalization(options.fetch, "openai"),
+				wrapFetchWithGatewayErrorNormalization(
+					authenticatedFetch,
+					"openai",
+				),
 			),
 			errorStructure: neonErrorStructure,
 			transformRequestBody: transformNeonRequestBody,
@@ -237,7 +272,7 @@ export function createNeon(options: NeonProviderSettings = {}): NeonProvider {
 			url: ({ path }) => `${getHost()}/v1${path}`,
 			headers: getHeaders,
 			fetch: wrapFetchWithGatewayErrorNormalization(
-				options.fetch,
+				authenticatedFetch,
 				"openai",
 			),
 			errorStructure: neonErrorStructure,
@@ -250,7 +285,7 @@ export function createNeon(options: NeonProviderSettings = {}): NeonProvider {
 			url: () => `${getHost()}/typesafe/v1/systemone`,
 			headers: getHeaders,
 			fetch: wrapFetchWithGatewayErrorNormalization(
-				options.fetch,
+				authenticatedFetch,
 				"openai",
 			),
 			failedResponseHandler:
