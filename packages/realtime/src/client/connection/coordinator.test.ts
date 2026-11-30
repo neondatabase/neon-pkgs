@@ -31,6 +31,7 @@ class FakeWebSocket implements WebSocketLike {
 	readonly protocols: string | string[];
 	onSend?: (message: Record<string, unknown>) => void;
 	onClose?: () => void;
+	onTerminate?: () => void;
 	emitCloseOnClose = true;
 	private readonly listeners = new Map<string, Set<FakeWebSocketListener>>();
 
@@ -69,6 +70,7 @@ class FakeWebSocket implements WebSocketLike {
 	}
 
 	terminate(): void {
+		this.onTerminate?.();
 		this.readyState = FakeWebSocket.CLOSED;
 		this.emit("close", {});
 	}
@@ -1130,6 +1132,47 @@ describe("ConnectionCoordinator", () => {
 		expect(
 			replacement.sent.find((message) => message.type === "subscribe"),
 		).toMatchObject({ authorization: "envelope" });
+		coordinator.close();
+	});
+
+	it("reconnects, without a protocol error, when the broken socket's close throws too", async () => {
+		vi.useFakeTimers();
+		const callbacks = target();
+		const coordinator = createCoordinator();
+		const handle = coordinator.subscribe(
+			{ capability: "legacy" },
+			callbacks,
+		);
+		const broken = admit();
+		void handle.renew({ capability: "envelope" }).catch(() => undefined);
+		broken.onSend = (message) => {
+			if (message.type === "subscribe")
+				throw new Error("transport is gone");
+		};
+		broken.onClose = () => {
+			throw new Error("transport is gone");
+		};
+		broken.onTerminate = () => {
+			throw new Error("transport is gone");
+		};
+		broken.receive({
+			type: "subscription_error",
+			live_id: "41",
+			code: "renewal_failed",
+			message: "renewal must keep the subscription's scheme",
+		});
+		await vi.advanceTimersByTimeAsync(1);
+
+		const replacement = defined(FakeWebSocket.instances.at(-1));
+		expect(replacement).not.toBe(broken);
+		replacement.open();
+		replacement.receive({ type: "ready" });
+		expect(
+			replacement.sent.find((message) => message.type === "subscribe"),
+		).toMatchObject({ authorization: "envelope" });
+		// The grace period then ends with terminate(), which throws as well.
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(callbacks.failed).not.toHaveBeenCalled();
 		coordinator.close();
 	});
 

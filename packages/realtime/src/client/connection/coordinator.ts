@@ -1149,12 +1149,18 @@ export class ConnectionCoordinator {
 		// handshake may never emit close. Retire the wire attempt ourselves.
 		this.socket = undefined;
 		try {
-			if (socket.readyState < SOCKET_CLOSING) socket.close(code, reason);
+			// A broken transport can throw here. It is retired either way.
+			try {
+				if (socket.readyState < SOCKET_CLOSING)
+					socket.close(code, reason);
+			} catch {}
 			const terminate = socket.terminate?.bind(socket);
 			if (terminate && socket.readyState < SOCKET_CLOSED) {
 				forceCloseTimer = setTimeout(() => {
 					forceCloseTimer = undefined;
-					if (socket.readyState < SOCKET_CLOSED) terminate();
+					try {
+						if (socket.readyState < SOCKET_CLOSED) terminate();
+					} catch {}
 				}, SOCKET_CLOSE_GRACE_MS);
 			}
 		} finally {
