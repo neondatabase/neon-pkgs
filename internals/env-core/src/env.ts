@@ -16,6 +16,7 @@ import {
 	createNeonApiFromOptions,
 	deriveCredentialScopes,
 	ErrorCode,
+	isPlatformError,
 	type NeonApi,
 	type NeonBranchSnapshot,
 	type NeonBranchStorageSnapshot,
@@ -820,10 +821,8 @@ async function realtimeSecretIfOn(
 	try {
 		return await read();
 	} catch (error) {
-		if (
-			error instanceof PlatformError &&
-			error.code === ErrorCode.NotFound
-		) {
+		// `isPlatformError`, not `instanceof`: an adapter may bring its own copy of the package.
+		if (isPlatformError(error) && error.code === ErrorCode.NotFound) {
 			return undefined;
 		}
 		throw error;
