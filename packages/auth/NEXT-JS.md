@@ -107,7 +107,36 @@ The middleware lets signed-out users reach the auth API (`/api/auth`) and every 
 
 `publicRoutes` adds your own public pages to those defaults. Each entry matches the exact path and its slash-delimited subpaths (`/pricing` matches `/pricing` and `/pricing/team`, but not `/pricing-internal`). `'/'` matches only the home page, not the whole site. Trailing slashes are trimmed (`/pricing/` is the same as `/pricing`). Entries must start with `/`; invalid entries (`''`, `'//'`, or no leading `/`) throw when the middleware is created.
 
-If you mount the auth route handler somewhere other than `app/api/auth/[...path]`, set `basePath` to that path (for example `auth.middleware({ basePath: '/auth' })`). The middleware then skips authentication under that path instead of `/api/auth`, and it leaves session verifiers on requests under it to the route handler, so the client receives the server's response. `basePath` must start with `/`, name a route other than `/`, contain no `?` or `#`, and have no trailing slash.
+If you mount the auth route handler somewhere other than `app/api/auth/[...path]`, set `basePath` to that path. The middleware then skips authentication under that path instead of `/api/auth`, and it leaves session verifiers on requests under it to the route handler, so the client receives the server's response. `basePath` must start with `/`, name a route other than `/`, contain no `?` or `#`, and have no trailing slash.
+
+Keep three things on the same prefix: the route handler directory, the middleware `basePath`, and the browser client's base URL. Use a dedicated API prefix such as `/api/identity`, not `/auth`, which the Better Auth UI views use. For example, with the handler at `app/api/identity/[...path]/route.ts`:
+
+```typescript
+// proxy.ts
+import { auth } from '@/lib/auth/server';
+
+export default auth.middleware({
+  loginUrl: '/auth/sign-in',
+  basePath: '/api/identity',
+});
+```
+
+`createAuthClient()` from `@neon/auth/next` takes no URL, so in the browser it calls `/api/auth` on the current origin. With `basePath` set, `/api/auth` is no longer skipped, so a signed-out `get-session` there is redirected to `/auth/sign-in`. Point the client at the custom prefix with `createAuthClient` from `@neon/auth` and the React adapter instead, passing the full URL including the path:
+
+```typescript
+// lib/auth/client.ts
+"use client"
+
+import { createAuthClient } from "@neon/auth"
+import { BetterAuthReactAdapter } from "@neon/auth/react/adapters"
+
+// NEXT_PUBLIC_AUTH_URL=https://app.example.com/api/identity
+export const authClient = createAuthClient(process.env.NEXT_PUBLIC_AUTH_URL!, {
+  adapter: BetterAuthReactAdapter(),
+})
+```
+
+**Upgrading a custom mount:** if you already mount the handler outside `/api/auth` and list it in `publicRoutes` (for example `publicRoutes: ['/identity']` with the handler at `/identity`), add `basePath: '/identity'`. `publicRoutes` only skips authentication. Without `basePath`, the middleware treats a `get-session` that carries a spent session verifier and a challenge cookie as a page navigation: it redirects, and the client gets a 200 with no session instead of the 400 `VERIFICATION_NOT_FOUND`.
 
 **Server Components:**
 ```typescript
