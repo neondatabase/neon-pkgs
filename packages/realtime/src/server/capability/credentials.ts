@@ -102,10 +102,15 @@ export function validateEnvelopeCredential(credential: string): void {
 /**
  * Supply the login for each envelope: the URL's password, or, when it has
  * none, an OIDC token. An empty password never means "send no credential".
+ *
+ * `destination` names where the envelopes go: the branch's Realtime host and
+ * the database. SDK instances share a token only for the same source and
+ * destination, since one callback can serve several branches.
  */
 export function createLoginSource(
 	parts: DatabaseUrlParts,
 	oidcToken: OidcTokenSource | undefined,
+	destination: string,
 	clock: () => number = Date.now,
 ): () => Promise<EnvelopeLogin> {
 	validateLoginUser(parts.user);
@@ -129,21 +134,41 @@ export function createLoginSource(
 		});
 		return async () => login;
 	}
-	const tokens = reusableTokens(oidcToken ?? vercelOidcToken, clock);
+	const tokens = reusableTokens(
+		oidcToken ?? vercelOidcToken,
+		`${destination}\0${parts.user}`,
+		clock,
+	);
 	return async () => ({ user: parts.user, credential: await tokens() });
 }
 
-const reusers = new WeakMap<OidcTokenSource, () => Promise<string>>();
+// Bounds the destinations one source keeps tokens for. Forgetting one only
+// costs it a new token.
+const MAX_SHARED_DESTINATIONS = 1_000;
+const reusers = new WeakMap<
+	OidcTokenSource,
+	Map<string, () => Promise<string>>
+>();
 
-/** Share one cache per token source, across SDK instances. */
+/** Share one cache per token source and destination, across SDK instances. */
 function reusableTokens(
 	source: OidcTokenSource,
+	destination: string,
 	clock: () => number,
 ): () => Promise<string> {
-	let reuse = reusers.get(source);
+	let byDestination = reusers.get(source);
+	if (!byDestination) {
+		byDestination = new Map();
+		reusers.set(source, byDestination);
+	}
+	let reuse = byDestination.get(destination);
 	if (!reuse) {
 		reuse = createTokenReuse(source, clock);
-		reusers.set(source, reuse);
+		if (byDestination.size >= MAX_SHARED_DESTINATIONS) {
+			const oldest = byDestination.keys().next();
+			if (!oldest.done) byDestination.delete(oldest.value);
+		}
+		byDestination.set(destination, reuse);
 	}
 	return reuse;
 }

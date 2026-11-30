@@ -362,14 +362,19 @@ function createIssuer<Query>(
 		);
 	}
 	const login = parseDatabaseUrl(options.databaseUrl);
-	const loginSource = createLoginSource(login, options.oidcToken);
-	const database = options.db ?? login.database;
-	validateDatabaseName(database);
 	if (typeof options.url !== "string" || options.url === "") {
 		throw new Error(
 			"Realtime requires url with databaseUrl, to fetch the branch key",
 		);
 	}
+	const keysUrl = realtimeKeysUrl(options.url);
+	const database = options.db ?? login.database;
+	validateDatabaseName(database);
+	const loginSource = createLoginSource(
+		login,
+		options.oidcToken,
+		`${keysUrl}\0${database}`,
+	);
 	const legacy =
 		options.secret === undefined
 			? undefined
@@ -383,7 +388,6 @@ function createIssuer<Query>(
 		database,
 		errorDetails,
 	});
-	const keysUrl = realtimeKeysUrl(options.url);
 	const fetchImpl = options.fetch;
 	return async (query, querySource = "custom") => {
 		const key = await cachedRealtimeKey(keysUrl, fetchImpl);
