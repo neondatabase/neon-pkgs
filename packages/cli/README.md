@@ -653,7 +653,7 @@ When `neon.ts` declares a resource the branch does not have yet (a bucket, Neon 
 
 `neon dev` stops with an error instead, since the process it starts would run without those variables. Undeployed functions and triggers never block a pull, because the variables a pull writes do not depend on their deployment.
 
-When a pull writes no Object Storage variables (the branch lists no buckets, or `neon.ts` declares one it does not have) and the file's `AWS_ENDPOINT_URL_S3` is another branch's Neon storage endpoint, the pull removes `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_ENDPOINT_URL_S3`, so the app can't keep writing to that branch's buckets. `AWS_REGION` and non-Neon `AWS_*` values stay. The warning names the bucket list's response:
+When a pull writes no Object Storage variables (the branch lists no buckets, or `neon.ts` declares one it does not have) and the file's `AWS_ENDPOINT_URL_S3` is another branch's Neon storage endpoint, the pull removes `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_ENDPOINT_URL_S3`, so the app can't keep writing to that branch's buckets. `AWS_REGION` and non-Neon `AWS_*` values stay. The warning says why no Object Storage variables were written:
 
 ```text
 WARNING: Removed AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_ENDPOINT_URL_S3 from .env.local: they are Object Storage credentials for branch br-old-12345, and the bucket list for br-snowy-frost-12345 came back empty. Run `neon env pull --project-id patient-art-12345 --branch br-snowy-frost-12345` if br-snowy-frost-12345 should have buckets.
