@@ -30,6 +30,9 @@ class TestAdapter extends NeonAuthAdapterCore {
 }
 
 const TEST_URL = "https://auth.example.com/api/auth/sign-in/email";
+const OAUTH_TOKEN_URL = "https://auth.example.com/api/auth/oauth2/token";
+const OAUTH_CONTINUE_URL = "https://auth.example.com/api/auth/oauth2/continue";
+const NON_OAUTH_NOT_FOUND_URL = "https://auth.example.com/api/auth/get-thing";
 
 describe("NeonAuthAdapterCore customFetchImpl error normalization", () => {
 	const originalFetch = globalThis.fetch;
@@ -45,6 +48,216 @@ describe("NeonAuthAdapterCore customFetchImpl error normalization", () => {
 	});
 
 	describe("main customFetchImpl branch", () => {
+		test("a non-OAuth route with an error body keeps the generic message and exposes no OAuth fields", async () => {
+			const adapter = new TestAdapter({
+				baseURL: "https://auth.example.com",
+			});
+			const customFetchImpl = adapter.getCustomFetchImpl();
+
+			fetchMock.mockResolvedValueOnce(
+				Response.json(
+					{
+						error: "Not Found",
+						error_description: "upstream detail",
+					},
+					{
+						status: 404,
+						statusText: "Not Found",
+						headers: { "Content-Type": "application/json" },
+					},
+				),
+			);
+
+			let thrown: unknown;
+			try {
+				await customFetchImpl(NON_OAUTH_NOT_FOUND_URL, {
+					method: "POST",
+				});
+			} catch (error) {
+				thrown = error;
+			}
+
+			const err = thrown as AuthHttpError;
+			expect(err.message).toBe("HTTP 404 Not Found");
+			expect(err.status).toBe(404);
+			expect(err.oauthError).toBeUndefined();
+			expect(err.oauthErrorDescription).toBeUndefined();
+			expect(err.error).toEqual({
+				error: "Not Found",
+				error_description: "upstream detail",
+				status: 404,
+			});
+		});
+
+		test("surfaces OAuth error and error_description from an RFC 6749 error body", async () => {
+			const adapter = new TestAdapter({
+				baseURL: "https://auth.example.com",
+			});
+			const customFetchImpl = adapter.getCustomFetchImpl();
+
+			fetchMock.mockResolvedValueOnce(
+				Response.json(
+					{
+						error: "invalid_grant",
+						error_description: "The authorization code has expired",
+					},
+					{
+						status: 400,
+						statusText: "Bad Request",
+						headers: { "Content-Type": "application/json" },
+					},
+				),
+			);
+
+			let thrown: unknown;
+			try {
+				await customFetchImpl(OAUTH_TOKEN_URL, {
+					method: "POST",
+				});
+			} catch (error) {
+				thrown = error;
+			}
+
+			const err = thrown as AuthHttpError;
+			expect(err).toBeInstanceOf(AuthApiError);
+			expect(err.message).toBe("The authorization code has expired");
+			expect(err.status).toBe(400);
+			expect(err.code).toBe("validation_failed");
+			expect(err.oauthError).toBe("invalid_grant");
+			expect(err.oauthErrorDescription).toBe(
+				"The authorization code has expired",
+			);
+			expect(err.error).toEqual({
+				error: "invalid_grant",
+				error_description: "The authorization code has expired",
+				status: 400,
+			});
+		});
+
+		test("falls back to the OAuth error for the message when there is no error_description", async () => {
+			const adapter = new TestAdapter({
+				baseURL: "https://auth.example.com",
+			});
+			const customFetchImpl = adapter.getCustomFetchImpl();
+
+			fetchMock.mockResolvedValueOnce(
+				Response.json(
+					{ error: "invalid_client" },
+					{
+						status: 401,
+						statusText: "Unauthorized",
+						headers: { "Content-Type": "application/json" },
+					},
+				),
+			);
+
+			let thrown: unknown;
+			try {
+				await customFetchImpl(OAUTH_CONTINUE_URL, {
+					method: "POST",
+				});
+			} catch (error) {
+				thrown = error;
+			}
+
+			const err = thrown as AuthHttpError;
+			expect(err.message).toBe("invalid_client");
+			expect(err.code).toBe("invalid_credentials");
+			expect(err.oauthError).toBe("invalid_client");
+			expect(err.oauthErrorDescription).toBeUndefined();
+		});
+
+		test("the code of an OAuth route error comes from the HTTP status, not from the description text", async () => {
+			const adapter = new TestAdapter({
+				baseURL: "https://auth.example.com",
+			});
+			const customFetchImpl = adapter.getCustomFetchImpl();
+			const rejection = async (
+				url: string,
+				status: number,
+				statusText: string,
+				body: Record<string, string>,
+			) => {
+				fetchMock.mockResolvedValueOnce(
+					Response.json(body, {
+						status,
+						statusText,
+						headers: { "Content-Type": "application/json" },
+					}),
+				);
+				try {
+					await customFetchImpl(url, { method: "GET" });
+				} catch (error) {
+					return error as AuthHttpError;
+				}
+				throw new Error("expected the request to reject");
+			};
+
+			const expired = await rejection(
+				"https://auth.example.com/api/auth/oauth2/userinfo",
+				401,
+				"Unauthorized",
+				{
+					error: "invalid_token",
+					error_description: "The access token expired",
+				},
+			);
+			expect(expired.message).toBe("The access token expired");
+			expect(expired.code).toBe("invalid_credentials");
+			expect(expired.oauthError).toBe("invalid_token");
+
+			const callback = await rejection(
+				OAUTH_TOKEN_URL,
+				400,
+				"Bad Request",
+				{
+					error: "invalid_request",
+					error_description: "Invalid callback for this request",
+				},
+			);
+			expect(callback.message).toBe("Invalid callback for this request");
+			expect(callback.code).toBe("validation_failed");
+			expect(callback.oauthError).toBe("invalid_request");
+		});
+
+		test("Better Auth message and code win over error and error_description", async () => {
+			const adapter = new TestAdapter({
+				baseURL: "https://auth.example.com",
+			});
+			const customFetchImpl = adapter.getCustomFetchImpl();
+
+			fetchMock.mockResolvedValueOnce(
+				Response.json(
+					{
+						message: "User not found",
+						code: "USER_NOT_FOUND",
+						error: "invalid_grant",
+						error_description: "ignored for the message",
+					},
+					{
+						status: 400,
+						statusText: "Bad Request",
+						headers: { "Content-Type": "application/json" },
+					},
+				),
+			);
+
+			let thrown: unknown;
+			try {
+				await customFetchImpl(OAUTH_TOKEN_URL, {
+					method: "POST",
+				});
+			} catch (error) {
+				thrown = error;
+			}
+
+			const err = thrown as AuthHttpError;
+			expect(err.code).toBe("user_not_found");
+			expect(err.message).toBe("User not found");
+			expect(err.oauthError).toBe("invalid_grant");
+			expect(err.oauthErrorDescription).toBe("ignored for the message");
+		});
+
 		test("throws AuthApiError with .status and .code when upstream returns JSON with code", async () => {
 			const adapter = new TestAdapter({
 				baseURL: "https://auth.example.com",
@@ -169,6 +382,167 @@ describe("NeonAuthAdapterCore customFetchImpl error normalization", () => {
 	});
 
 	describe("force-fetch branch (X-Force-Fetch header)", () => {
+		test("a non-OAuth route with an error body keeps the generic message and exposes no OAuth fields", async () => {
+			const adapter = new TestAdapter({
+				baseURL: "https://auth.example.com",
+			});
+			const customFetchImpl = adapter.getCustomFetchImpl();
+
+			fetchMock.mockResolvedValueOnce(
+				Response.json(
+					{
+						error: "Not Found",
+						error_description: "upstream detail",
+					},
+					{
+						status: 404,
+						statusText: "Not Found",
+						headers: { "Content-Type": "application/json" },
+					},
+				),
+			);
+
+			let thrown: unknown;
+			try {
+				await customFetchImpl(NON_OAUTH_NOT_FOUND_URL, {
+					method: "POST",
+					headers: { [FORCE_FETCH_HEADER]: "1" },
+				});
+			} catch (error) {
+				thrown = error;
+			}
+
+			const err = thrown as AuthHttpError;
+			expect(err.message).toBe("HTTP 404 Not Found");
+			expect(err.status).toBe(404);
+			expect(err.oauthError).toBeUndefined();
+			expect(err.oauthErrorDescription).toBeUndefined();
+			expect(err.error).toEqual({
+				error: "Not Found",
+				error_description: "upstream detail",
+				status: 404,
+			});
+		});
+
+		test("surfaces OAuth error and error_description from an RFC 6749 error body", async () => {
+			const adapter = new TestAdapter({
+				baseURL: "https://auth.example.com",
+			});
+			const customFetchImpl = adapter.getCustomFetchImpl();
+
+			fetchMock.mockResolvedValueOnce(
+				Response.json(
+					{
+						error: "invalid_grant",
+						error_description: "The authorization code has expired",
+					},
+					{
+						status: 400,
+						statusText: "Bad Request",
+						headers: { "Content-Type": "application/json" },
+					},
+				),
+			);
+
+			let thrown: unknown;
+			try {
+				await customFetchImpl(OAUTH_TOKEN_URL, {
+					method: "POST",
+					headers: { [FORCE_FETCH_HEADER]: "1" },
+				});
+			} catch (error) {
+				thrown = error;
+			}
+
+			const err = thrown as AuthHttpError;
+			expect(err).toBeInstanceOf(AuthApiError);
+			expect(err.message).toBe("The authorization code has expired");
+			expect(err.status).toBe(400);
+			expect(err.code).toBe("validation_failed");
+			expect(err.oauthError).toBe("invalid_grant");
+			expect(err.oauthErrorDescription).toBe(
+				"The authorization code has expired",
+			);
+			expect(err.error).toEqual({
+				error: "invalid_grant",
+				error_description: "The authorization code has expired",
+				status: 400,
+			});
+		});
+
+		test("falls back to the OAuth error for the message when there is no error_description", async () => {
+			const adapter = new TestAdapter({
+				baseURL: "https://auth.example.com",
+			});
+			const customFetchImpl = adapter.getCustomFetchImpl();
+
+			fetchMock.mockResolvedValueOnce(
+				Response.json(
+					{ error: "invalid_client" },
+					{
+						status: 401,
+						statusText: "Unauthorized",
+						headers: { "Content-Type": "application/json" },
+					},
+				),
+			);
+
+			let thrown: unknown;
+			try {
+				await customFetchImpl(OAUTH_CONTINUE_URL, {
+					method: "POST",
+					headers: { [FORCE_FETCH_HEADER]: "1" },
+				});
+			} catch (error) {
+				thrown = error;
+			}
+
+			const err = thrown as AuthHttpError;
+			expect(err.message).toBe("invalid_client");
+			expect(err.code).toBe("invalid_credentials");
+			expect(err.oauthError).toBe("invalid_client");
+			expect(err.oauthErrorDescription).toBeUndefined();
+		});
+
+		test("Better Auth message and code win over error and error_description", async () => {
+			const adapter = new TestAdapter({
+				baseURL: "https://auth.example.com",
+			});
+			const customFetchImpl = adapter.getCustomFetchImpl();
+
+			fetchMock.mockResolvedValueOnce(
+				Response.json(
+					{
+						message: "User not found",
+						code: "USER_NOT_FOUND",
+						error: "invalid_grant",
+						error_description: "ignored for the message",
+					},
+					{
+						status: 400,
+						statusText: "Bad Request",
+						headers: { "Content-Type": "application/json" },
+					},
+				),
+			);
+
+			let thrown: unknown;
+			try {
+				await customFetchImpl(OAUTH_TOKEN_URL, {
+					method: "POST",
+					headers: { [FORCE_FETCH_HEADER]: "1" },
+				});
+			} catch (error) {
+				thrown = error;
+			}
+
+			const err = thrown as AuthHttpError;
+			expect(err.code).toBe("user_not_found");
+			expect(err.message).toBe("User not found");
+			expect(err.oauthError).toBe("invalid_grant");
+			expect(err.oauthErrorDescription).toBe("ignored for the message");
+		});
+
 		test("throws AuthApiError with .status and .code on non-2xx", async () => {
 			const adapter = new TestAdapter({
 				baseURL: "https://auth.example.com",

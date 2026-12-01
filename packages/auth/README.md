@@ -189,7 +189,19 @@ A consent page reads the client from the URL and answers with `oauth2.consent`:
 ```tsx
 'use client';
 import { useEffect, useState } from 'react';
+import type { AuthHttpError } from '@neon/auth';
 import { auth } from '@/lib/auth/client';
+
+// A failed OAuth request throws an error whose `oauthError` is the RFC 6749 `error` code (for example
+// `invalid_grant`) and `oauthErrorDescription` is the server's `error_description`. The description is meant
+// for developers, so log it and show your own text chosen from the code.
+function messageFor(e: unknown): string {
+  const { oauthError, oauthErrorDescription } = (e ?? {}) as Partial<AuthHttpError>;
+  if (oauthErrorDescription) console.error(oauthError, oauthErrorDescription);
+  return oauthError === 'invalid_grant'
+    ? 'This request has expired. Go back to the app and start again.'
+    : 'This request could not be completed. Go back to the app and try again.';
+}
 
 export default function ConsentPage() {
   const [scope, setScope] = useState<string | null>(null);
@@ -203,13 +215,13 @@ export default function ConsentPage() {
     auth.oauth2
       .publicClient({ query: { client_id: params.get('client_id') ?? '' } })
       .then(({ data }) => setClient(data))
-      .catch(() => setError('This request could not be completed. Go back to the app and try again.'));
+      .catch((e: unknown) => setError(messageFor(e)));
   }, []);
 
   const answer = (accept: boolean) =>
     auth.oauth2
       .consent({ accept })
-      .catch(() => setError('This request could not be completed. Go back to the app and try again.'));
+      .catch((e: unknown) => setError(messageFor(e)));
 
   if (error) return <p role="alert">{error}</p>;
 
