@@ -2123,7 +2123,7 @@ export function customDomainsUnavailableError(err: unknown): unknown {
  * `HTTP <status> <reason>` line, includes the raw Neon API message + request id,
  * gives status-specific guidance (see {@link platformFeatureUnavailableHint}),
  * and offers removing the feature from the policy as an escape hatch.
- * `status`/`requestId` are also kept on `details` for programmatic consumers.
+ * `status`/`neonMessage`/`requestId` are also kept on `details` for programmatic consumers.
  */
 export function previewUnavailableError(
 	err: unknown,
@@ -2163,6 +2163,7 @@ export function previewUnavailableError(
 			details: {
 				feature: featureLabel,
 				...(status !== undefined ? { status } : {}),
+				...(neonMessage !== undefined ? { neonMessage } : {}),
 				...(requestId !== undefined ? { requestId } : {}),
 			},
 		},
