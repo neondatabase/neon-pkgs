@@ -72,7 +72,10 @@ export type InitFunnelEnd = {
 	config: InitFunnelConfig | null;
 	services: NeonService[] | null;
 	outcome: InitFunnelOutcome;
-	/** The failure `neon init` exited with, which `CLI Error` reports too; else the first recorded. */
+	/**
+	 * The failure `neon init` exited with, which `CLI Error` reports too; else the first recorded.
+	 * A `pending` run can carry `skills`: default agent setup skipped skills on a Node.js too old for the skills CLI.
+	 */
 	error_step: InitFunnelErrorStep | null;
 	error_code: ErrorCode | null;
 	error_message: string | null;

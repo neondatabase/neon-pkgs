@@ -959,7 +959,7 @@ Init pulls the branch's env vars once, after the `neon.ts` step, so the pull inc
 
 A failed step stops the rest. `--profile` and `--config-dir` are forwarded to each child. `--output json` and `--output yaml` are refused; the commands init runs print their own output.
 
-`skills` needs Node.js 22.20 or newer. See [`plugins`](#install-the-neon-plugin-plugins), [`skills`](#install-neon-agent-skills-skills), [`link`](#linking-a-project), and [`mcp`](#install-the-neon-mcp-server-mcp) for what those commands write.
+`skills` needs Node.js 22.20 or newer. When init picks the agent setup itself (Recommended, or `--agent` or `--claimable` without `--skill` or MCP flags), an older Node.js skips skills, finishes the other steps, and lists the `neon skills` command to run after you upgrade. `--skill` and MCP flags still fail. See [`plugins`](#install-the-neon-plugin-plugins), [`skills`](#install-neon-agent-skills-skills), [`link`](#linking-a-project), and [`mcp`](#install-the-neon-mcp-server-mcp) for what those commands write.
 
 ## Install the Neon MCP server (`mcp`)
 

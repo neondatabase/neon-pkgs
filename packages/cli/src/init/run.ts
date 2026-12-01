@@ -34,6 +34,7 @@ import {
 	unusablePluginsCommands,
 } from "../plugins/targets.js";
 import { hasNeonConfigFile, neonConfigFilename } from "../project.js";
+import { SKILLS_MIN_NODE, skillsNodeError } from "../skills/run.js";
 import { skillsInstallableAgents } from "../skills/targets.js";
 import type { CommonProps } from "../types.js";
 import { getCliName } from "../utils/cli_name.js";
@@ -93,6 +94,7 @@ import {
 	offlinePinNext,
 	PROGRESS,
 	PROJECT_PINNED_OFFLINE,
+	skillsNeedNodeNext,
 	skippedLinkNext,
 	toolingFailedNext,
 	unattendedUnauthedNext,
@@ -240,6 +242,8 @@ export type InitProps = CommonProps & {
 	detectAgent?: () => AgentType | null;
 	hasLocalCredentials?: (configDir: string) => boolean;
 	hasProjectPlugins?: (cwd: string) => Promise<boolean>;
+	/** The running Node.js version (tests). Defaults to `process.version`. */
+	nodeVersion?: string;
 };
 
 const isLinked = (contextFile: string): boolean => {
@@ -544,6 +548,7 @@ export const runInit = async (props: InitProps): Promise<void> => {
 	const contextFile = resolve(cwd, props.contextFile);
 	const yes = props.yes === true;
 	const analytics = props.analytics !== false;
+	const nodeVersion = props.nodeVersion ?? process.version;
 	const named = resolveNamedAgents(props.agent ?? []);
 	assertNamedAgentTooling(named, "init", yes ? { yes: true } : undefined);
 	assertAgentSetupFlags({
@@ -730,6 +735,8 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			props.mcpConfigLocation ?? "global";
 		let selectedSkills: readonly string[] | undefined = props.skill;
 		let delayMcp = false;
+		// Defaults install what this Node.js can run. Skills the user asked for still fail.
+		let defaultAgentSetup = recommended;
 
 		if (recommended) {
 			tooling =
@@ -765,6 +772,7 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			if (inferred.kind === "skip") {
 				tooling = { setup: "skip" };
 			} else if (inferred.kind === "auto") {
+				defaultAgentSetup = true;
 				const autoAgents =
 					named.length > 0 ? named : detection.detectedAgents;
 				tooling = splitInitTooling(
@@ -945,10 +953,14 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			command: string;
 			error: unknown;
 		}[] = [];
+		let skippedSkillsCommand: string | undefined;
 		const reportedTooling = (): InitToolingPlan => {
 			const dropped = new Set(
 				toolingFailures.map((failure) => failure.kind),
 			);
+			if (skippedSkillsCommand !== undefined) {
+				dropped.add("skills");
+			}
 			if (
 				mcpState.error !== undefined ||
 				mcpState.deferredPin !== undefined
@@ -959,7 +971,9 @@ export const runInit = async (props: InitProps): Promise<void> => {
 		};
 		const agentsRow = (): string => {
 			const reported = reportedTooling();
-			return toolingFailures.length > 0 && reported.setup === "skip"
+			return (toolingFailures.length > 0 ||
+				skippedSkillsCommand !== undefined) &&
+				reported.setup === "skip"
 				? AGENTS_NOT_INSTALLED
 				: agentsRowValue({
 						tooling: reported,
@@ -967,11 +981,20 @@ export const runInit = async (props: InitProps): Promise<void> => {
 					});
 		};
 		const toolingFailedNextLines = (): string[] =>
-			toolingFailedNext(
-				toolingFailures.map((failure) => ({
-					kind: failure.kind,
-					command: failure.command,
-				})),
+			joinNext(
+				toolingFailedNext(
+					toolingFailures.map((failure) => ({
+						kind: failure.kind,
+						command: failure.command,
+					})),
+				),
+				skippedSkillsCommand === undefined
+					? []
+					: skillsNeedNodeNext({
+							required: SKILLS_MIN_NODE,
+							found: nodeVersion,
+							command: skippedSkillsCommand,
+						}),
 			);
 		const mcpCommand = (projectIdArg: string | undefined): string =>
 			[
@@ -1047,7 +1070,7 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			}
 		};
 
-		const toolingSteps = planInitToolingSteps({
+		let toolingSteps = planInitToolingSteps({
 			tooling: earlyTooling,
 			yes: true,
 			skillsGlobal: recommended,
@@ -1055,6 +1078,19 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			mcpProject: mcpConfigLocation === "project",
 			...(selectedSkills !== undefined ? { skills: selectedSkills } : {}),
 		});
+		const skillsStep = toolingSteps.find(
+			(planned) => planned.kind === "skills",
+		);
+		const skillsNodeFailure = defaultAgentSetup
+			? skillsNodeError(nodeVersion)
+			: undefined;
+		if (skillsStep !== undefined && skillsNodeFailure !== undefined) {
+			skippedSkillsCommand = `${getCliName()} ${toolingStepCommandText(skillsStep)}`;
+			recordInitError(funnel, "skills", skillsNodeFailure);
+			toolingSteps = toolingSteps.filter(
+				(planned) => planned !== skillsStep,
+			);
+		}
 		if (toolingSteps.length > 0) {
 			await runTooling(toolingSteps, earlyTooling);
 		}
@@ -1622,6 +1658,9 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			!pendingExisting
 		) {
 			outcome = "success";
+		}
+		if (skippedSkillsCommand !== undefined) {
+			outcome = "pending";
 		}
 		const deferredError = toolingFailures[0]?.error ?? mcpState.error;
 		if (deferredError !== undefined) {
