@@ -34,6 +34,7 @@ export function createNeonS3CredentialProvider(
 		const token = await options.getToken();
 		if (!token || token.trim() !== token || /[\r\n]/.test(token))
 			throw new Error("getToken must return a non-empty resource token");
+		const started = Date.now();
 		const response = await (options.fetch ?? globalThis.fetch)(
 			new URL("/.neon/oidc/credentials", endpoint),
 			{
@@ -68,7 +69,14 @@ export function createNeonS3CredentialProvider(
 				"Invalid Neon Storage credential exchange response",
 			);
 		}
-		const expiration = new Date(data.expires_at);
+		// Anchor the lifetime to the server clock, then give the AWS SDK a local
+		// deadline. HTTP Date has second precision, so round conservatively.
+		const serverTime = Date.parse(response.headers.get("Date") ?? "");
+		const lifetime = Math.min(
+			Date.parse(data.expires_at) - serverTime - 1000,
+			300_000,
+		);
+		const expiration = new Date(started + lifetime);
 		const remaining = expiration.getTime() - Date.now();
 		if (!Number.isFinite(remaining) || remaining <= 0)
 			throw new Error("Invalid Neon Storage credential expiration");

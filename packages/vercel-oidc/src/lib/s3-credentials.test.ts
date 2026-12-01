@@ -1,12 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createNeonS3CredentialProvider } from "./s3-credentials.js";
 
-function reply(key = "key") {
-	return Response.json({
-		access_key_id: key,
-		secret_access_key: "secret",
-		expires_at: new Date(Date.now() + 300_000).toISOString(),
-	});
+function reply(key = "key", serverNow = Date.now(), lifetime = 300_000) {
+	return Response.json(
+		{
+			access_key_id: key,
+			secret_access_key: "secret",
+			expires_at: new Date(serverNow + lifetime).toISOString(),
+		},
+		{ headers: { Date: new Date(serverNow).toUTCString() } },
+	);
 }
 afterEach(() => {
 	vi.useRealTimers();
@@ -40,23 +43,43 @@ describe("Neon S3 credential provider", () => {
 		});
 	});
 
-	it("accepts valid expiration when the client clock lags behind Storage", async () => {
+	it.each([
+		-60_000, 60_000,
+	])("refreshes on time with %ims client clock skew", async (clockSkew) => {
 		vi.useFakeTimers();
-		const serverNow = Date.now();
-		const expiration = new Date(serverNow + 300_000);
-		vi.setSystemTime(serverNow - 60_000);
+		vi.setSystemTime(Date.UTC(2026, 0, 1) + clockSkew);
+		let exchanges = 0;
 		const provider = createNeonS3CredentialProvider({
 			endpoint: "https://br.storage.example",
 			getToken: async () => "token",
-			fetch: vi.fn().mockResolvedValue(
-				Response.json({
-					access_key_id: "key",
-					secret_access_key: "secret",
-					expires_at: expiration.toISOString(),
-				}),
-			),
+			fetch: vi
+				.fn()
+				.mockImplementation(async () =>
+					reply(`key-${++exchanges}`, Date.now() - clockSkew, 60_000),
+				),
 		});
-		expect((await provider()).expiration).toEqual(expiration);
+		const first = await provider();
+		expect(first.expiration.getTime()).toBe(Date.now() + 59_000);
+		expect(first.accessKeyId).toBe("key-1");
+		vi.advanceTimersByTime(54_000);
+		expect((await provider()).accessKeyId).toBe("key-2");
+	});
+
+	it.each([
+		undefined,
+		"invalid date",
+	])("rejects an unavailable server clock: %s", async (date) => {
+		const response = reply();
+		if (date === undefined) response.headers.delete("Date");
+		else response.headers.set("Date", date);
+		const provider = createNeonS3CredentialProvider({
+			endpoint: "https://br.storage.example",
+			getToken: async () => "token",
+			fetch: vi.fn().mockResolvedValue(response),
+		});
+		await expect(provider()).rejects.toThrow(
+			"Invalid Neon Storage credential expiration",
+		);
 	});
 
 	it("refreshes both token and credentials before expiration", async () => {
