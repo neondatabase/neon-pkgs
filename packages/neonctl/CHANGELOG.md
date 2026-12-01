@@ -1,5 +1,12 @@
 # neonctl
 
+## 9.11.2
+
+### Patch Changes
+
+- Updated dependencies [eb66279]
+  - neon@9.11.2
+
 ## 9.11.1
 
 ### Patch Changes
