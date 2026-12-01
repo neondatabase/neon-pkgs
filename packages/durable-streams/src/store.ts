@@ -5,7 +5,11 @@ import type { ChunkFrame } from "./chunk-codec.js";
 import { StorageCompatibilityError, StreamError } from "./errors.js";
 import { matchesEtag, replayEtag } from "./etag.js";
 import { InstallationGuard } from "./installation.js";
-import { migrationPlan, STORAGE_VERSION } from "./migrations.js";
+import {
+	MIGRATION_CHECKSUMS,
+	MIGRATION_IDS,
+	STORAGE_VERSION,
+} from "./migrations.js";
 import {
 	advanceOffset,
 	MAX_OFFSET_COMPONENT,
@@ -258,7 +262,10 @@ export class PostgresStreamStore {
 				}>(
 					`SELECT id, checksum FROM ${this.schema}.migrations ORDER BY id`,
 				);
-				const expected = await migrationPlan();
+				const expected = MIGRATION_IDS.map((id) => ({
+					id,
+					checksum: MIGRATION_CHECKSUMS[id],
+				}));
 				if (
 					migrations.rows.length !== expected.length ||
 					migrations.rows.some(

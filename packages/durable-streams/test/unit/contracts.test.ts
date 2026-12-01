@@ -182,3 +182,15 @@ describe("mount and path identity", () => {
 		).toThrow();
 	});
 });
+
+test("bundled serving migration receipts match the packaged SQL assets", async () => {
+	const { migrationPlan, MIGRATION_CHECKSUMS } = await import(
+		"../../src/migrations.js"
+	);
+	const plan = await migrationPlan();
+	expect(
+		Object.fromEntries(
+			plan.map((migration) => [migration.id, migration.checksum]),
+		),
+	).toEqual(MIGRATION_CHECKSUMS);
+});

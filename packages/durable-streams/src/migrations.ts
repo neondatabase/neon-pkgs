@@ -11,6 +11,18 @@ export const MIGRATION_IDS = [
 	"0003_storage",
 	"0004_subscriptions",
 ] as const;
+// Bundled serving runtimes contain these receipts without needing SQL assets.
+// The codec/contracts unit gate verifies them against migrationPlan().
+export const MIGRATION_CHECKSUMS = {
+	"0001_installation":
+		"6c9fe562d023e5b98459036263f77e8c1002ca10222afef14541dc1626ccde5c",
+	"0002_streams":
+		"beb7c0da6808b685e60af8008253c87423a72e0d839d9510367b2d1973c87a5d",
+	"0003_storage":
+		"8ede94c6f02ad7bf6a80d9500478485810df9ad138e7597c416fd92c673c6f18",
+	"0004_subscriptions":
+		"b795b26c2b6b14f8c7de4fe19772564338990ed51c21560d88be2ad218d60f36",
+} as const;
 export const STORAGE_VERSION = 3;
 
 export interface Migration {
