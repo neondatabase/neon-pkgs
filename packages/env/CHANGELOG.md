@@ -1,5 +1,18 @@
 # @neondatabase/env
 
+## 2.1.16
+
+### Patch Changes
+
+- Updated dependencies [eb66279]
+  - @neon/config@1.14.13
+
+## 2.1.15
+
+### Patch Changes
+
+- @neon/config@1.14.12
+
 ## 2.1.14
 
 ### Patch Changes

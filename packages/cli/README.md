@@ -631,7 +631,7 @@ Every services flag in the CLI takes those three spellings, the same value synta
 
 `--env` never narrows `--service`: `neon env pull -s postgres -e DATABASE_URL` still pulls the complete Postgres bundle (`DATABASE_URL`, `DATABASE_URL_UNPOOLED`, `NEON_BRANCH`, and `NEON_BRANCH_ID`). The two selectors always form a union.
 
-**A scoped pull is scoped in both directions.** An unscoped `env pull` owns the Neon-named variables: pointing a directory at a branch without Neon Auth prunes the stale `NEON_AUTH_*` lines. `--service` narrows that to the services you named, while `--env` narrows it to the exact keys you named, so `env pull -e DATABASE_URL` never touches `DATABASE_URL_UNPOOLED`. (`AWS_*` is never pruned by any pull: those names collide with credentials you may set yourself, so `env pull` only ever writes them.)
+**A scoped pull is scoped in both directions.** An unscoped `env pull` owns the Neon-named variables: pointing a directory at a branch without Neon Auth prunes the stale `NEON_AUTH_*` lines. `--service` narrows that to the services you named, while `--env` narrows it to the exact keys you named, so `env pull -e DATABASE_URL` never touches `DATABASE_URL_UNPOOLED`. (`AWS_*` names collide with credentials you may set yourself, so a pull removes them only when they are another branch's Neon Object Storage credentials; see below.)
 
 **A scoped pull also never revokes a credential.** Where an unscoped pull revokes the credential it replaces, a scoped one leaves the old one live — it can't tell which other variables still use it. It says so when it happens; revoke it in the Neon Console if nothing does.
 
@@ -652,6 +652,12 @@ When `neon.ts` declares a resource the branch does not have yet (a bucket, Neon 
 ```
 
 `neon dev` stops with an error instead, since the process it starts would run without those variables. Undeployed functions and triggers never block a pull, because the variables a pull writes do not depend on their deployment.
+
+When a pull writes no Object Storage variables (the branch lists no buckets, or `neon.ts` declares one it does not have) and the file's `AWS_ENDPOINT_URL_S3` is another branch's Neon storage endpoint, the pull removes `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_ENDPOINT_URL_S3`, so the app can't keep writing to that branch's buckets. `AWS_REGION` and non-Neon `AWS_*` values stay. The warning says why no Object Storage variables were written:
+
+```text
+WARNING: Removed AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_ENDPOINT_URL_S3 from .env.local: they are Object Storage credentials for branch br-old-12345, and the bucket list for br-snowy-frost-12345 came back empty. Run `neon env pull --project-id patient-art-12345 --branch br-snowy-frost-12345` if br-snowy-frost-12345 should have buckets.
+```
 
 `link`, `checkout`, and `config apply` invoke `env pull` automatically (see above). Those bundled pulls follow rules 2 and 3 above, with two differences:
 

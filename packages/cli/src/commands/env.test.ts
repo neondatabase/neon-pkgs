@@ -2167,13 +2167,17 @@ describe("autoPullEnvAfterPin (bundled into link / checkout)", () => {
 			expect(env.NEON_BRANCH).toBe(BRANCH_NAME);
 			expect(env.NEON_BRANCH_ID).toBe(BRANCH_ID);
 			expect(env.NEON_AUTH_BASE_URL).toBeUndefined();
+			expect(env.AWS_ACCESS_KEY_ID).toBeUndefined();
+			expect(env.AWS_ENDPOINT_URL_S3).toBeUndefined();
 			expect(env.APP_SECRET).toBe("keep-me");
 			expect(logged).toContain(
 				"Not deployed    bucket pipeline-data, declared in neon.ts. " +
 					"Run `neon deploy` to provision it and pull its variables.",
 			);
 			expect(logged).toContain(
-				"The AWS_* values already in .env.local were not updated",
+				"WARNING: Removed AWS_ACCESS_KEY_ID, AWS_ENDPOINT_URL_S3 from .env.local: " +
+					"they are Object Storage credentials for branch br-previous, and this " +
+					`pull wrote none for ${BRANCH_ID}.`,
 			);
 			expect(logged).not.toContain("trigger:");
 			expect(logged).not.toContain("pulling its Neon env vars failed");
@@ -2226,7 +2230,9 @@ describe("autoPullEnvAfterPin (bundled into link / checkout)", () => {
 			expect(env.AWS_ACCESS_KEY_ID).toBe("cred-fake-0001");
 			expect(env.AWS_SECRET_ACCESS_KEY).toBeDefined();
 			expect(logged).toContain("Not deployed    bucket uploads");
-			expect(logged).not.toContain("AWS_* values already in");
+			expect(logged).not.toContain(
+				"Object Storage credentials for branch",
+			);
 		});
 
 		it("an explicit env pull writes the branch's env and names what to deploy", async () => {
@@ -2269,9 +2275,95 @@ describe("autoPullEnvAfterPin (bundled into link / checkout)", () => {
 			);
 
 			expect(logged).toContain("Not deployed    bucket pipeline-data");
-			expect(logged).not.toContain("AWS_* values already in");
+			expect(logged).not.toContain(
+				"Object Storage credentials for branch",
+			);
 			expect(readEnvFile(join(cwd, ".env.local")).AWS_ACCESS_KEY_ID).toBe(
 				"AKIAOWN",
+			);
+		});
+	});
+
+	describe("when the branch's bucket list has no buckets", () => {
+		class UnavailableBucketsApi extends FakeNeonApi {
+			override async listBranchBuckets(): Promise<never> {
+				throw new PlatformError(
+					ErrorCode.FeatureUnavailable,
+					"Object storage (buckets) isn't available for this Neon project.",
+					{
+						details: {
+							status: 503,
+							neonMessage:
+								"object storage not available for this project",
+							requestId: "req-buckets-1",
+						},
+					},
+				);
+			}
+		}
+		const storageEnv = (branch: string): string =>
+			`AWS_ACCESS_KEY_ID=cred-${branch}\n` +
+			`AWS_SECRET_ACCESS_KEY=secret-${branch}\n` +
+			`AWS_ENDPOINT_URL_S3=https://${branch}.storage.c-1.us-east-2.aws.neon.tech\n` +
+			"AWS_REGION=us-east-2\n";
+
+		it("removes another branch's credentials and names the bucket response", async () => {
+			writeFileSync(join(cwd, ".env.local"), storageEnv("br-parent"));
+
+			let result: Awaited<ReturnType<typeof autoPullEnvAfterPin>> = {
+				status: "skipped",
+			};
+			const logged = stripAnsi(
+				await captureLog(async () => {
+					result = await autoPullEnvAfterPin({
+						...baseProps(new UnavailableBucketsApi(), cwd),
+						envPull: true,
+					});
+				}),
+			);
+
+			expect(result).toMatchObject({
+				status: "written",
+				staleStorage: {
+					branchId: "br-parent",
+					noBuckets: {
+						failed: {
+							status: 503,
+							neonMessage:
+								"object storage not available for this project",
+							requestId: "req-buckets-1",
+						},
+					},
+				},
+			});
+			const env = readEnvFile(join(cwd, ".env.local"));
+			expect(env.AWS_ACCESS_KEY_ID).toBeUndefined();
+			expect(env.AWS_SECRET_ACCESS_KEY).toBeUndefined();
+			expect(env.AWS_ENDPOINT_URL_S3).toBeUndefined();
+			expect(env.AWS_REGION).toBe("us-east-2");
+			expect(logged).toContain(
+				"WARNING: Removed AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_ENDPOINT_URL_S3 " +
+					"from .env.local: they are Object Storage credentials for branch br-parent, " +
+					`and the bucket list for ${BRANCH_ID} failed with HTTP 503 (request id req-buckets-1): ` +
+					'"object storage not available for this project".',
+			);
+			expect(logged).not.toMatch(/^\s+Removed/m);
+		});
+
+		it("keeps this branch's own credentials", async () => {
+			writeFileSync(join(cwd, ".env.local"), storageEnv(BRANCH_ID));
+
+			const logged = stripAnsi(
+				await captureLog(async () => {
+					await pull(baseProps(new FakeNeonApi(), cwd));
+				}),
+			);
+
+			expect(readEnvFile(join(cwd, ".env.local")).AWS_ACCESS_KEY_ID).toBe(
+				`cred-${BRANCH_ID}`,
+			);
+			expect(logged).not.toContain(
+				"Object Storage credentials for branch",
 			);
 		});
 	});

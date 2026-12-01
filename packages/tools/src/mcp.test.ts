@@ -279,7 +279,7 @@ describe("MCP v2 compatibility", () => {
 						status: 401,
 						headers: {
 							"content-type": "application/json",
-							"x-request-id": "req-auth-1",
+							"x-neon-ret-request-id": "req-auth-1",
 						},
 					},
 				),
