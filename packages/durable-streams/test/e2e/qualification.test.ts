@@ -270,7 +270,9 @@ test("qualifies the workspace package against actual Neon services", async () =>
 				cleanupErrors.push(error);
 			}
 		}
-		if (clean) await rm(resolve(root, ledger));
+		// A failed create may have allocated a project without returning its ID.
+		// Keep its recorded name for the independent cleanup step in that case.
+		if (clean && projectId) await rm(resolve(root, ledger));
 	}
 	if (cleanupErrors.length)
 		throw new AggregateError(
