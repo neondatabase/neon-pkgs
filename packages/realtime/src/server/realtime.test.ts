@@ -7,6 +7,8 @@ import {
 	pgParam,
 	type RawSqlQuery,
 	type RealtimeAdapter,
+	type RealtimeSubsetContext,
+	type RealtimeSubsetTypes,
 	rawSql,
 	type SealedLiveQuery,
 	type SealedSubset,
@@ -25,6 +27,62 @@ afterEach(() => {
 });
 
 describe("Realtime backend SDK", () => {
+	it("keeps native subset construction optional for custom adapters", async () => {
+		const realtime = createRealtime<object>({
+			secret: SECRET,
+			db: "app",
+			adapter: { prepare: () => ({ sql: "SELECT 1", parameters: [] }) },
+		});
+		const query = realtime.query({});
+		const javascriptQuery = query as unknown as {
+			sealSubset(callback: () => unknown): Promise<unknown>;
+		};
+		await expect(
+			javascriptQuery.sealSubset(() => rawSql("SELECT * FROM __parent")),
+		).rejects.toThrow("does not provide subset callback builders");
+		await expect(
+			query.sealSubset(rawSql("SELECT * FROM __parent")),
+		).resolves.toHaveProperty("capability");
+	});
+
+	it("creates a fresh native subset builder for each callback", async () => {
+		interface ContextTypes extends RealtimeSubsetTypes {
+			readonly context: RealtimeSubsetContext<
+				{ name: string },
+				{ position: number },
+				{ id: string }
+			>;
+		}
+		const createQuery = vi.fn(() => ({ position: 0 }));
+		const create = vi.fn(() => ({
+			source: { name: "__parent" },
+			fields: { id: "id" },
+			createQuery,
+		}));
+		const adapter: RealtimeAdapter<object, ContextTypes> = {
+			prepare: () => ({ sql: "SELECT id FROM messages", parameters: [] }),
+			subsets: { create },
+		};
+		const query = createRealtime({
+			secret: SECRET,
+			db: "app",
+			adapter,
+		}).query({});
+		await query.sealSubset((subsetQuery, fields) => {
+			subsetQuery.position = 7;
+			return rawSql(`SELECT * FROM __parent WHERE ${fields.id} > $1`, [
+				subsetQuery.position,
+			]);
+		});
+		await query.sealSubset((subsetQuery) => {
+			expect(subsetQuery.position).toBe(0);
+			return rawSql("SELECT * FROM __parent");
+		});
+		expect(query.source.name).toBe("__parent");
+		expect(create).toHaveBeenCalledOnce();
+		expect(createQuery).toHaveBeenCalledTimes(2);
+	});
+
 	it("seals subsets against the captured raw parent with independent bindings", async () => {
 		const realtime = createRealtime({ secret: SECRET, db: "app" });
 		const query = realtime.query(messagesByOwner("alice"));

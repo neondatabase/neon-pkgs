@@ -110,6 +110,13 @@ restrictions in the parent because an on-demand subscription receives its
 complete change stream, including changes to unloaded rows. Subset grants
 cannot subscribe to or renew a parent query.
 
+The official [Drizzle](../realtime-drizzle#subset-queries) and
+[Kysely](../realtime-kysely#subset-queries) adapters also support native subset
+callbacks and a typed `query.source` relation. Their fields are inferred from
+the concrete parent's selected output. Existing custom adapters need only
+`prepare()` for concrete subset queries; native callback construction is an
+optional adapter capability.
+
 ### Raw SQL parameters
 
 Bare strings, numbers, booleans, bigints, and `null` are sent in PostgreSQL text

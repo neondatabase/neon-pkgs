@@ -13,7 +13,7 @@ backend SDK while preserving Drizzle's inferred result-row type.
 npm install @neon/realtime @neon/realtime-drizzle drizzle-orm
 ```
 
-> **Requirements:** Node.js >= 20.19 and `@neon/realtime` 0.2. The backend query
+> **Requirements:** Node.js >= 20.19 and `@neon/realtime` 0.3. The backend query
 > adapter additionally requires Drizzle ORM 0.45. The core SDK is a peer
 > dependency; Drizzle is an optional peer so the client-only entry stays light.
 
@@ -64,6 +64,29 @@ The adapter uses Drizzle's SQL and driver-ready parameter values. Parameters
 use PostgreSQL OID `0`, so PostgreSQL determines their types from the query
 context. This supports Drizzle's built-in PostgreSQL encoders without coupling
 the adapter to Drizzle's private parameter metadata.
+
+## Subset queries
+
+Bind the authorized parent once, then build subsets using Drizzle's native
+operators over its exposed output fields:
+
+```ts
+const parent = realtime.query(query);
+const sealedSubset = await parent.sealSubset((subsetQuery, fields) =>
+  subsetQuery.where(eq(fields.body, "hello")).orderBy(fields.id).limit(50),
+);
+```
+
+The callback receives a fresh SELECT builder and typed parent fields. Unselected
+columns are unavailable. Named computed outputs and explicit aliases remain
+referenceable by their output names. Native column parameter encoders are
+preserved. `parent.source` exposes the typed relation for advanced construction,
+such as `db.select().from(parent.source)`; pass that select to `sealSubset()`.
+
+The compiled SELECT refers only to `__parent`; the parent SQL and parameters
+stay separate. Construction and sealing make no database requests. The subset
+must retain the parent's complete projection. The service checks the supported
+subset structure when the grant is read.
 
 ## Result names and aliases
 

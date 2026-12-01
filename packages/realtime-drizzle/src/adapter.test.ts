@@ -1,4 +1,9 @@
-import { createRealtime, type SealedLiveQuery } from "@neon/realtime/server";
+import {
+	createRealtime,
+	rawSql,
+	type SealedLiveQuery,
+	type SealedSubset,
+} from "@neon/realtime/server";
 import { and, eq, gte, sql } from "drizzle-orm";
 import {
 	bigint,
@@ -100,6 +105,80 @@ afterEach(() => {
 });
 
 describe("concrete Drizzle query adapter", () => {
+	it("builds typed subset callbacks over the parent's selected output", async () => {
+		const adapter = drizzleAdapter();
+		const prepare = vi.fn(adapter.prepare);
+		const realtime = createRealtime({
+			secret: SECRET,
+			db: "app",
+			adapter: { ...adapter, prepare },
+		});
+		const parent = db
+			.select({
+				id: messages.id,
+				body: messages.body,
+				created_at: messages.createdAt,
+				upper_body: sql<string>`upper(${messages.body})`.as(
+					"upper_body",
+				),
+			})
+			.from(messages)
+			.where(eq(messages.channelId, "private-channel"));
+		const query = realtime.query(parent);
+		const subset = await query.sealSubset((subsetQuery, fields) => {
+			const checkTypes = () => {
+				// @ts-expect-error the parent does not expose channelId
+				fields.channelId;
+				// @ts-expect-error native Date columns reject string operands
+				eq(fields.created_at, "yesterday");
+			};
+			void checkTypes;
+			return subsetQuery
+				.where(eq(fields.upper_body, "HELLO"))
+				.orderBy(fields.id)
+				.limit(50);
+		});
+		expectTypeOf(subset).toEqualTypeOf<
+			SealedSubset<{
+				id: number;
+				body: string;
+				created_at: Date;
+				upper_body: string;
+			}>
+		>();
+		const native = prepare.mock.calls[1]?.[0]?.toSQL();
+		expect(native?.sql).toContain('from "__parent"');
+		expect(native?.sql).not.toContain("adapter_messages");
+		expect(native?.params).toEqual(["HELLO", 50]);
+		const prebuilt = db
+			.select()
+			.from(query.source)
+			.where(eq(query.source.id, 7));
+		await query.sealSubset(prebuilt);
+		expect(prepare.mock.calls[2]?.[0]?.toSQL().params).toEqual([7]);
+		await query.sealSubset((subsetQuery, fields) =>
+			subsetQuery.where(eq(fields.id, 8)).limit(2),
+		);
+		expect(prepare.mock.calls[3]?.[0]?.toSQL().params).toEqual([8, 2]);
+		const since = new Date("2026-01-01T00:00:00.000Z");
+		await query.sealSubset((subsetQuery, fields) =>
+			subsetQuery.where(gte(fields.created_at, since)),
+		);
+		expect(prepare.mock.calls[4]?.[0]?.toSQL().params).toEqual([
+			since.toISOString(),
+		]);
+		const checkRawTypes = () => {
+			const rawParent = realtime.query(
+				rawSql<{ id: number }>("SELECT id FROM messages"),
+			);
+			// @ts-expect-error raw SQL has no inferred ORM relation
+			rawParent.source;
+			// @ts-expect-error raw SQL has no ORM callback context
+			rawParent.sealSubset(() => prebuilt);
+		};
+		void checkRawTypes;
+	});
+
 	it("uses Drizzle's SQL and driver-ready values with OID zero", async () => {
 		const fetch = vi.fn();
 		vi.stubGlobal("fetch", fetch);

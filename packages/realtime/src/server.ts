@@ -20,6 +20,10 @@ export type {
 	RealtimeQuery,
 	RealtimeServer,
 	RealtimeServerOptions,
+	RealtimeSubsetContext,
+	RealtimeSubsetContextFor,
+	RealtimeSubsetFactory,
+	RealtimeSubsetTypes,
 	SealedLiveQuery,
 	TypedRawSqlParameter,
 } from "./server/realtime.js";
