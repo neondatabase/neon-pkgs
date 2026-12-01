@@ -855,7 +855,7 @@ describe("link", () => {
 				],
 				{
 					code: 1,
-					stderr: "ERROR: Project 'ghost-project' not found. Double-check the project ID — or that your API key has access to it.",
+					stderr: "ERROR: Project 'ghost-project' was not found, or the key passed with --api-key cannot access it. If the ID is right, pass --api-key with a key that can access the project.",
 				},
 			);
 		});

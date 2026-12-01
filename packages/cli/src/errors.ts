@@ -35,6 +35,7 @@ export type ErrorCode =
 	| "DEPENDENCY_INSTALL_FAILED"
 	| "LEGACY_FUNCTION_ENV_KEY"
 	| "PROJECT_NOT_LINKED"
+	| "PROJECT_NOT_ACCESSIBLE"
 	| "AMBIGUOUS_BRANCH_ROLE"
 	| "FUNCTION_BUILD_UNFINISHED"
 	| "UNKNOWN_ERROR";
@@ -86,6 +87,10 @@ const ERROR_MATCHERS = [
 		"LEGACY_FUNCTION_ENV_KEY",
 	],
 	[/^No Neon project is linked here/, "PROJECT_NOT_LINKED"],
+	[
+		/^Project '[^']+' was not found, or .+ cannot access it\./,
+		"PROJECT_NOT_ACCESSIBLE",
+	],
 	[
 		/ roles and none is "neondb_owner"; cannot auto-pick\./,
 		"AMBIGUOUS_BRANCH_ROLE",

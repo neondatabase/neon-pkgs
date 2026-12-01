@@ -1,6 +1,12 @@
-import { describe, expect, it } from "vitest";
+import {
+	type CredentialInputs,
+	recordCredentialInputs,
+} from "@neon-internals/cli-core/auth_selection";
+import { afterEach, describe, expect, it } from "vitest";
 
+import type { AuthContext } from "./auth_context.js";
 import { formatCheckoutPolicyFailure } from "./commands/checkout.js";
+import { projectAccessMessage } from "./commands/link.js";
 import { parseEnvPullKeys } from "./env_services.js";
 import { isNetworkError, matchErrorCode } from "./errors.js";
 import { pluginsGitError } from "./plugins/plan.js";
@@ -37,6 +43,22 @@ describe("matchErrorCode", () => {
 				"No Neon project is linked here, and a project-scoped API key cannot list projects to pick one (not allowed).",
 			),
 		).toBe("PROJECT_NOT_LINKED");
+	});
+
+	it("counts a project the credential cannot see apart from unknown errors, for every credential source", () => {
+		const contexts: (AuthContext | null)[] = [
+			null,
+			{ source: "api-key", apiKeyFrom: "env", configDir: "" },
+			{ source: "api-key", apiKeyFrom: "flag", configDir: "" },
+			{ source: "profile-api-key", profile: "ci.prod", configDir: "" },
+			{ source: "stored-credentials", profile: "work", configDir: "" },
+			{ source: "claimable", configDir: "" },
+		];
+		for (const context of contexts) {
+			expect(
+				matchErrorCode(projectAccessMessage("ghost-project", context)),
+			).toBe("PROJECT_NOT_ACCESSIBLE");
+		}
 	});
 
 	it("classifies neon init and agent-setup failures by their message", () => {
@@ -184,5 +206,62 @@ describe("isNetworkError", () => {
 		expect(isNetworkError(null)).toBe(false);
 		expect(isNetworkError(undefined)).toBe(false);
 		expect(isNetworkError("fetch failed")).toBe(false);
+	});
+});
+
+const NO_INPUTS: CredentialInputs = {
+	apiKeyFlag: "",
+	apiKeyEnv: "",
+	profileEnv: "",
+	profileFlag: "",
+	configDir: "",
+};
+
+describe("projectAccessMessage", () => {
+	afterEach(() => {
+		recordCredentialInputs(NO_INPUTS);
+	});
+
+	it("names a non-default profile in the commands it suggests", () => {
+		const message = projectAccessMessage("ghost-project", {
+			source: "stored-credentials",
+			profile: "work",
+			configDir: "",
+		});
+		expect(message).toContain("`neon me --profile work`");
+		expect(message).toContain("`neon login --profile work`");
+	});
+
+	it("leaves --profile out for the default profile chosen by default", () => {
+		const message = projectAccessMessage("ghost-project", {
+			source: "stored-credentials",
+			profile: "DEFAULT",
+			configDir: "",
+		});
+		expect(message).toContain("`neon me`");
+		expect(message).toContain("`neon login`");
+		expect(message).not.toContain("--profile DEFAULT");
+	});
+
+	it("names --profile DEFAULT when it was passed, since NEON_API_KEY would otherwise win", () => {
+		recordCredentialInputs({ ...NO_INPUTS, profileFlag: "DEFAULT" });
+		const message = projectAccessMessage("ghost-project", {
+			source: "stored-credentials",
+			profile: "DEFAULT",
+			configDir: "",
+		});
+		expect(message).toContain("`neon me --profile DEFAULT`");
+		expect(message).toContain("`neon login --profile DEFAULT`");
+	});
+
+	it("names --profile DEFAULT when NEON_PROFILE selected it", () => {
+		recordCredentialInputs({ ...NO_INPUTS, profileEnv: "DEFAULT" });
+		const message = projectAccessMessage("ghost-project", {
+			source: "stored-credentials",
+			profile: "DEFAULT",
+			configDir: "",
+		});
+		expect(message).toContain("`neon me --profile DEFAULT`");
+		expect(message).toContain("`neon login --profile DEFAULT`");
 	});
 });
