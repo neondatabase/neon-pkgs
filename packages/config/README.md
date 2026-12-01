@@ -251,6 +251,22 @@ The auth wiring (`authProvider`, `jwksUrl`, …) is set when the Data API is fir
 
 Because the provider cannot change, `neon init --services data-api` and `config pull` declare what the live Data API has rather than assuming Neon Auth: when the linked branch's Data API verifies an external IdP (or the API does not say and Neon Auth is off on the branch), they write `dataApi: { authProvider: "external", … }` with whatever wiring the API reports and leave `auth` alone. Otherwise they write `dataApi: true` with `auth: true`.
 
+### Env files (`envFiles`)
+
+`envFiles` lists the dotenv files the Neon CLI writes the branch's env vars into, for a monorepo where each app reads its own file:
+
+```ts
+export default defineConfig({
+  envFiles: [
+    "apps/api/.env.local",
+    "apps/web/.env.local",
+    "packages/database/.env.local",
+  ],
+});
+```
+
+Paths are relative to the directory that holds `neon.ts` and must stay inside it. Validation rejects absolute paths, backslashes, `..` segments that leave the directory, a path ending in `/`, and two entries that name the same file. Each file's directory must already exist. The field configures local tooling only and has no effect on `apply`.
+
 ## Functions
 
 The three operations mirror the Terraform mental model: **`inspect`** (read live state), **`plan`** (dry-run diff), **`apply`** (reconcile).

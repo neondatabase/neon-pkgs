@@ -678,6 +678,75 @@ export const experimentalInputSchema = z.strictObject({
 });
 
 /**
+ * Normalize an `envFiles` entry to segments relative to the directory that holds
+ * `neon.ts`, or describe why it cannot be one. Backslashes are refused rather than read as
+ * separators, because POSIX `path.resolve` would treat them as part of a file name.
+ */
+function normalizeEnvFilePath(
+	entry: string,
+): { path: string } | { error: string } {
+	const quoted = JSON.stringify(entry);
+	if (entry.trim() === "") return { error: "must be a file path" };
+	if (entry.includes("\\")) {
+		return { error: `${quoted} must use forward slashes` };
+	}
+	if (/^(\/|[A-Za-z]:)/.test(entry)) {
+		return { error: `${quoted} must be relative to neon.ts` };
+	}
+	if (entry.endsWith("/")) {
+		return { error: `${quoted} must name a file, not a directory` };
+	}
+	const segments: string[] = [];
+	for (const segment of entry.split(/\/+/)) {
+		if (segment === ".") continue;
+		if (segment === "..") {
+			if (segments.pop() === undefined) {
+				return {
+					error: `${quoted} leaves the directory that holds neon.ts; list paths inside it`,
+				};
+			}
+			continue;
+		}
+		segments.push(segment);
+	}
+	if (segments.length === 0) {
+		return { error: `${quoted} must name a file, not a directory` };
+	}
+	return { path: segments.join("/") };
+}
+
+/** `envFiles`: dotenv files `neon env pull` and the pulls bundled into other commands write. */
+export const envFilesSchema = z
+	.array(z.string(), { error: "must be an array of file paths" })
+	.min(1, "must list at least one file; remove envFiles to use the default")
+	.check((ctx) => {
+		const seen = new Map<string, number>();
+		ctx.value.forEach((entry, index) => {
+			const normalized = normalizeEnvFilePath(entry);
+			if ("error" in normalized) {
+				ctx.issues.push({
+					code: "custom",
+					input: entry,
+					path: [index],
+					message: normalized.error,
+				});
+				return;
+			}
+			const first = seen.get(normalized.path);
+			if (first !== undefined) {
+				ctx.issues.push({
+					code: "custom",
+					input: entry,
+					path: [index],
+					message: `${JSON.stringify(entry)} names the same file as envFiles[${first}]`,
+				});
+				return;
+			}
+			seen.set(normalized.path, index);
+		});
+	});
+
+/**
  * The top-level object accepted by `defineConfig`. The `branch` closure is validated
  * structurally as a function here; its returned tuning is validated per-evaluation by
  * {@link branchTuningSchema} inside `resolveConfig`.
@@ -700,6 +769,7 @@ export const configInputSchema = z
 				},
 			)
 			.optional(),
+		envFiles: envFilesSchema.optional(),
 		experimental: experimentalInputSchema.optional(),
 	})
 	.superRefine((cfg, ctx) => {

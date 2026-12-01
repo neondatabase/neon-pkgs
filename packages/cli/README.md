@@ -573,6 +573,23 @@ The human-readable summary line goes to stderr and the diff body to stdout, so `
 
 `env pull` writes the linked branch's Neon environment variables into a local dotenv file: an existing `.env` if you have one, otherwise `.env.local` (override with `--file <path>`). Only Neon-managed keys are written (see the table below); any other lines in the file are preserved. The branch comes from the closest `.neon` file, so no `--branch` is needed (pass `--branch <id|name>` to target another branch).
 
+In a monorepo, list each app's file in `neon.ts` with `envFiles`, relative to `neon.ts`. A pull without `--file`, `--service`, or `--env`, including the one in `link`, `checkout`, and `deploy`, then writes the same variables to every listed file and prints each one:
+
+```ts
+export default defineConfig({
+  envFiles: ["apps/api/.env.local", "apps/web/.env.local"],
+});
+```
+
+```text
+Pulled 5 Neon variables into 2 files
+  Files           apps/api/.env.local
+                  apps/web/.env.local
+  Postgres        DATABASE_URL, DATABASE_URL_UNPOOLED
+  Branch          NEON_BRANCH, NEON_BRANCH_ID
+  Functions       NEON_FUNCTION_HOST_SUFFIX
+```
+
 **What gets pulled**, in precedence order:
 
 1. **`--service` and/or `--env`**, when you pass either — their union is the complete selection, ignoring `neon.ts` and unselected branch variables. `--service` adds a service's complete variable bundle; `--env` adds only the individual variables you name.

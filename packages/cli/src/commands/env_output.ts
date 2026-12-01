@@ -14,7 +14,7 @@ import {
 } from "../neon_services.js";
 import { getCliName } from "../utils/cli_name.js";
 import type { ResolvedBranchRef } from "../utils/enrichers.js";
-import type { PullOutcome } from "./env.js";
+import type { EnvFileWrite, PullOutcome } from "./env.js";
 
 /** Wide enough for the longest label ("Object Storage") plus a gutter, so blocks align. */
 const LABEL_WIDTH = 16;
@@ -90,15 +90,25 @@ const undeployedLabel = (identifier: string): string => {
 
 export const formatPulledEnv = (
 	outcome: Extract<PullOutcome, { status: "written" }>,
-	cwd: string,
+	/** The cwd, or the neon.ts directory when the files come from `envFiles`. */
+	relativeTo: string,
 	branch?: ResolvedBranchRef,
 ): string => {
 	const fresh = new Set(outcome.credential?.fresh ?? []);
 	const count = outcome.written.length;
 	const source = branch ? ` from ${pulledBranch(branch)}` : "";
+	const files = outcome.files;
+	const several = files.length > 1;
+	const pathOf = (write: EnvFileWrite): string =>
+		displayPath(write.file, relativeTo);
 	const lines = [
-		`Pulled ${count} Neon variable${count === 1 ? "" : "s"} into ${displayPath(outcome.file, cwd)}${source}`,
+		`Pulled ${count} Neon variable${count === 1 ? "" : "s"} into ${several ? `${files.length} files` : files.map(pathOf).join(", ")}${source}`,
 	];
+	if (several) {
+		files.forEach((write, index) => {
+			lines.push(row(index === 0 ? "Files" : "", pathOf(write)));
+		});
+	}
 	const groups = groupKeys(outcome.written);
 	for (const group of GROUP_ORDER) {
 		const keys = groups.get(group);
@@ -112,15 +122,16 @@ export const formatPulledEnv = (
 			),
 		);
 	}
-	if (outcome.removed.length > 0) {
+	for (const write of files) {
+		if (write.removed.length === 0) continue;
 		lines.push(
 			row(
 				"Removed",
-				`${outcome.removed.join(", ")} (not produced by this pull)`,
+				`${write.removed.join(", ")}${several ? ` from ${pathOf(write)}` : ""} (not produced by this pull)`,
 			),
 		);
 	}
-	if (outcome.removed.some(isLegacyFunctionBaseUrlKey)) {
+	if (files.some((write) => write.removed.some(isLegacyFunctionBaseUrlKey))) {
 		lines.push(
 			row("", 'Use functionBaseUrl("<slug>") from @neon/env instead.'),
 		);
@@ -129,7 +140,7 @@ export const formatPulledEnv = (
 		lines.push(
 			row(
 				"Not pulled",
-				`Object Storage, to keep the AWS_* keys already in ${displayPath(outcome.file, cwd)}. ` +
+				`Object Storage, to keep the AWS_* keys already in ${files.map(pathOf).join(", ")}. ` +
 					`Use \`${getCliName()} env pull -s object-storage\` to replace them.`,
 			),
 		);
@@ -144,11 +155,12 @@ export const formatPulledEnv = (
 			),
 		);
 	}
-	if (outcome.staleStorage) {
+	const stale = files.filter((write) => write.staleStorage === true);
+	if (stale.length > 0) {
 		lines.push(
 			row(
 				"",
-				`The AWS_* values already in ${displayPath(outcome.file, cwd)} were not updated and may belong to another branch.`,
+				`The AWS_* values already in ${stale.map(pathOf).join(", ")} were not updated and may belong to another branch.`,
 			),
 		);
 	}

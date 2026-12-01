@@ -11,7 +11,6 @@ describe("formatPulledEnv", () => {
 		const out = formatPulledEnv(
 			{
 				status: "written",
-				file: "/work/my-app/.env.local",
 				written: [
 					"NEON_AI_GATEWAY_BASE_URL",
 					"NEON_FUNCTION_HOST_SUFFIX",
@@ -23,7 +22,12 @@ describe("formatPulledEnv", () => {
 					"DATABASE_URL",
 					"NEON_AI_GATEWAY_TOKEN",
 				],
-				removed: ["NEON_AUTH_BASE_URL", "NEON_AUTH_JWKS_URL"],
+				files: [
+					{
+						file: "/work/my-app/.env.local",
+						removed: ["NEON_AUTH_BASE_URL", "NEON_AUTH_JWKS_URL"],
+					},
+				],
 				credential: {
 					issued: true,
 					keys: ["AWS_ACCESS_KEY_ID", "NEON_AI_GATEWAY_TOKEN"],
@@ -55,9 +59,13 @@ test("points removed per-function URLs at functionBaseUrl", () => {
 	const out = formatPulledEnv(
 		{
 			status: "written",
-			file: "/work/my-app/.env.local",
 			written: ["NEON_FUNCTION_HOST_SUFFIX"],
-			removed: ["NEON_FUNCTION_HELLO_BASE_URL"],
+			files: [
+				{
+					file: "/work/my-app/.env.local",
+					removed: ["NEON_FUNCTION_HELLO_BASE_URL"],
+				},
+			],
 		},
 		cwd,
 	);
@@ -75,9 +83,8 @@ test("points removed per-function URLs at functionBaseUrl", () => {
 describe("formatPulledEnv with a branch", () => {
 	const outcome = {
 		status: "written" as const,
-		file: "/work/my-app/.env.local",
 		written: ["DATABASE_URL"],
-		removed: [],
+		files: [{ file: "/work/my-app/.env.local", removed: [] }],
 	};
 	const branch = {
 		branchId: "br-dev-1",
@@ -97,6 +104,42 @@ describe("formatPulledEnv with a branch", () => {
 				formatPulledEnv(outcome, cwd, { ...branch, usedDefault: true }),
 			),
 		).toContain("from branch dev (br-dev-1, project default)");
+	});
+});
+
+describe("formatPulledEnv with several files", () => {
+	test("lists every file and names the file each removal and warning applies to", () => {
+		const out = formatPulledEnv(
+			{
+				status: "written",
+				written: ["DATABASE_URL", "DATABASE_URL_UNPOOLED"],
+				files: [
+					{ file: "/work/my-app/apps/api/.env.local", removed: [] },
+					{
+						file: "/work/my-app/apps/web/.env.local",
+						removed: ["NEON_AUTH_BASE_URL"],
+					},
+					{
+						file: "/work/my-app/packages/database/.env",
+						removed: [],
+						staleStorage: true,
+					},
+				],
+			},
+			cwd,
+		);
+		expect(out).toBe(
+			[
+				"Pulled 2 Neon variables into 3 files",
+				"  Files           apps/api/.env.local",
+				"                  apps/web/.env.local",
+				"                  packages/database/.env",
+				"  Postgres        DATABASE_URL, DATABASE_URL_UNPOOLED",
+				"  Removed         NEON_AUTH_BASE_URL from apps/web/.env.local (not produced by this pull)",
+				"                  The AWS_* values already in packages/database/.env were not updated and may belong to another branch.",
+				"",
+			].join("\n"),
+		);
 	});
 });
 
