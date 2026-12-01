@@ -592,6 +592,8 @@ Every tool also publishes an `outputSchema` for its `structuredContent`, `{ data
 
 That is an excerpt of `list_branches`. The schema types the fields of `data`, or of each list item, and stops there: a nested object is `{ "type": "object" }`. Enums are strings and extra fields are allowed, so a new API value or field still validates. Descriptions appear only where this package wrote them. The server checks every successful result against this schema, the same check a validating MCP client runs; a result that breaks it becomes an `isError` result reading `Output validation error`. Failures return `{ error }` and are not checked.
 
+Simple nullable arrays publish as `{ "type": ["array", "null"], "items": ... }` on MCP 2. The MCP 1 SDK may serialize the equivalent `anyOf` form when it converts the schema through Zod.
+
 `tool.outputSchema` is the full Zod schema of `data`. Hosts that register tools themselves can publish the same compact form:
 
 ```ts

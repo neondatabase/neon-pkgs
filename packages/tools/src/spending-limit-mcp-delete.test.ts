@@ -92,9 +92,10 @@ describe("hosted spending-limit delete", () => {
 			(entry) => entry.name === "delete_organization_spending_limit",
 		);
 		expect(descriptor?.annotations).toMatchObject({
-			readOnlyHint: false,
 			destructiveHint: true,
 		});
+		expect(descriptor?.annotations?.readOnlyHint ?? false).toBe(false);
+		expect(tool.annotations.readOnlyHint).toBe(false);
 		expect(descriptor?._meta?.["neon/requiresApproval"]).toBe(true);
 		expect(descriptor?.description).toContain("Admin only");
 		expect(descriptor?.description).toContain(

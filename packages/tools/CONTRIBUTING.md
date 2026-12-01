@@ -95,7 +95,7 @@ A description names another tool as `{{selector}}`. `createNeonTools` and `creat
 | Generated OpenAPI tool descriptions | under 220 characters | `src/generation.test.ts` |
 | Every top-level input has a description | at most 240 characters, no markdown links | `src/generation.test.ts` |
 | `listTools` for every public tool, without output schemas | under 43,800 estimated tokens (characters / 4) | `src/mcp.test.ts` |
-| Output schemas for every public tool | under 22,020 estimated tokens | `src/mcp.test.ts` |
+| Output schemas for every public tool | under 22,000 estimated tokens | `src/mcp.test.ts` |
 
 Never raise a budget or exclude a tool to make a test pass. These also fail when something is missing or stale:
 

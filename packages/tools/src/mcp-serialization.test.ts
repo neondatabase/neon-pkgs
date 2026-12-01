@@ -7,6 +7,7 @@ import { InMemoryTransport as InMemoryTransportV1 } from "@modelcontextprotocol/
 import { McpServer as McpServerV1 } from "@modelcontextprotocol/sdk-v1/server/mcp.js";
 import { McpServer as McpServerV2 } from "@modelcontextprotocol/server";
 import { afterEach, describe, expect, test } from "vitest";
+import * as z from "zod";
 import { createNeonTools, toolIds } from "./index.js";
 import type { NeonTool } from "./lib/operation.js";
 import { registerNeonTools as registerNeonToolsV2 } from "./mcp.js";
@@ -106,5 +107,60 @@ describe.each(adapters)("MCP $version serialization", ({ connect }) => {
 			expect(published.description, tool.id).toBe(tool.description);
 		}
 		expect(JSON.stringify(catalog)).toBe(before);
+	});
+
+	test("validates nullable nested arrays through the published schema and real calls", async () => {
+		const base = createNeonTools({ tools: ["projects.list"] })[
+			"projects.list"
+		];
+		let data: unknown;
+		const tool: NeonTool = {
+			...base,
+			id: "nullable_arrays",
+			outputSchema: z
+				.array(z.array(z.enum(["a", "b"])).nullable())
+				.nullable()
+				.describe("Codes grouped by source."),
+			execute: async () => ({ data }),
+		};
+		const client = await connect({ nullable_arrays: tool });
+		const listed = await client.listTools();
+		const json = z
+			.looseObject({ type: z.literal("object") })
+			.parse(listed.tools[0].outputSchema);
+		const validator = z.fromJSONSchema(json);
+		// v1 converts JSON Schema back to Zod and may re-expand nullable types.
+		expect(JSON.stringify(json)).toContain("Codes grouped by source.");
+		for (const sample of [
+			{ data: null, valid: true },
+			{ data: [], valid: true },
+			{ data: [null, [], ["a", "b"]], valid: true },
+			{ data: "array", valid: false },
+			{ data: [1], valid: false },
+			{ data: [["c"]], valid: false },
+			{ data: [["a", null]], valid: false },
+		]) {
+			data = sample.data;
+			expect(
+				validator.safeParse({ data }).success,
+				JSON.stringify(data),
+			).toBe(sample.valid);
+			const called = await client.callTool({
+				name: tool.id,
+				arguments: {},
+			});
+			if (sample.valid) {
+				expect(called.isError).toBeFalsy();
+				expect(called.structuredContent).toEqual({ data });
+				expect(called.content).toEqual([
+					{ type: "text", text: JSON.stringify({ data }) },
+				]);
+			} else {
+				expect(called.isError).toBe(true);
+				expect(JSON.stringify(called.content)).toContain(
+					"Output validation error",
+				);
+			}
+		}
 	});
 });

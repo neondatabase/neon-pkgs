@@ -793,9 +793,9 @@ describe("MCP catalog size", () => {
 		expect(
 			tokens(listed.map(({ outputSchema: _output, ...tool }) => tool)),
 		).toBeLessThan(43_800);
-		// Organization SSO grace metadata adds 114 characters; output schemas total 88,061.
+		// Simple nullable arrays share their items schema.
 		expect(tokens(listed.map((tool) => tool.outputSchema))).toBeLessThan(
-			22_020,
+			22_000,
 		);
 		expect(
 			listed.filter((tool) => tool.outputSchema === undefined),
