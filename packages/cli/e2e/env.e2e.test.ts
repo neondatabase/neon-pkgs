@@ -253,7 +253,7 @@ describe.sequential("e2e — neon env pull against the real API", () => {
 			expect(env.AWS_REGION, pulled.stderr).toBeDefined();
 			expect(pulled.stderr).toMatch(
 				new RegExp(
-					`WARNING: Removed AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_ENDPOINT_URL_S3 from \\S+: they are Object Storage credentials for branch ${branchId}, and the bucket list for br-\\S+ came back empty\\. Run \`\\S+ env pull --branch br-\\S+\` again`,
+					`WARNING: Removed AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_ENDPOINT_URL_S3 from \\S+: they are Object Storage credentials for branch ${branchId}, and the bucket list for br-\\S+ came back empty\\. Run \`\\S+ env pull --project-id ${projectId} --branch br-\\S+\` again`,
 				),
 			);
 		});

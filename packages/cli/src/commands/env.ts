@@ -461,7 +461,7 @@ export const pull = async (
 	process.stderr.write(formatPulledEnv(outcome, cwd, namedBranch));
 	if (staleStorage) {
 		const retry = [
-			`${getCliName()} env pull --branch ${branchId}`,
+			`${getCliName()} env pull --project-id ${props.projectId} --branch ${branchId}`,
 			...(props.file !== undefined ? [`--file ${props.file}`] : []),
 		].join(" ");
 		log.warning(
