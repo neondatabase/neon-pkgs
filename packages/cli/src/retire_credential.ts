@@ -124,9 +124,8 @@ export const retirePreviousCredential = async (
 				`The key it replaces (id ${existing.keyId}) was already invalid; nothing to revoke`,
 			);
 		} else {
-			// The profile now holds the replacement, so `--profile` revokes with it and at its host.
 			log.warning(
-				`Could not revoke the key it replaces (id ${existing.keyId}): ${withdrawal.reason}. It may still be live. Remove it with: neon api-keys revoke ${existing.keyId}${existing.scope.orgId ? ` --org-id ${existing.scope.orgId}` : ""} --profile ${name}`,
+				`Could not revoke the key it replaces (id ${existing.keyId}): ${withdrawal.reason}. It may still be live. Remove it with: neon api-keys revoke ${existing.keyId}${existing.scope.orgId ? ` --org-id ${existing.scope.orgId}` : ""}`,
 			);
 		}
 		return;

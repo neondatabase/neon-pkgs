@@ -195,17 +195,11 @@ describe("profile create, replacing a minted key", () => {
 
 		expect(run.code).toBe(0);
 		expect(linesAboutKey7(run)).toEqual([
-			"WARNING: Could not revoke the key it replaces (id 7): Internal Server Error. It may still be live. Remove it with: neon api-keys revoke 7 --profile DEFAULT",
+			"WARNING: Could not revoke the key it replaces (id 7): Internal Server Error. It may still be live. Remove it with: neon api-keys revoke 7",
 		]);
 
 		api.answerRevoke("revoke");
-		const followUp = await runCli([
-			"api-keys",
-			"revoke",
-			"7",
-			"--profile",
-			"DEFAULT",
-		]);
+		const followUp = await runCli(["api-keys", "revoke", "7"]);
 		expect(followUp.code).toBe(0);
 		expect(api.seen.at(-1)).toEqual({
 			method: "DELETE",
@@ -227,7 +221,7 @@ describe("profile create, replacing a minted key", () => {
 			token: "napi_old",
 		});
 		expect(linesAboutKey7(run)).toEqual([
-			"WARNING: Could not revoke the key it replaces (id 7): Internal Server Error. It may still be live. Remove it with: neon api-keys revoke 7 --org-id org-1 --profile DEFAULT",
+			"WARNING: Could not revoke the key it replaces (id 7): Internal Server Error. It may still be live. Remove it with: neon api-keys revoke 7 --org-id org-1",
 		]);
 	});
 });
