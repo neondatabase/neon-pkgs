@@ -88,6 +88,10 @@ stay separate. Construction and sealing make no database requests. The subset
 must retain the parent's complete projection. The service checks the supported
 subset structure when the grant is read.
 
+Drizzle 0.45.2's native declaration files require TypeScript's `skipLibCheck`
+option. The subset callback types reference those native declarations; this
+upstream limitation does not affect the browser-only parser entry.
+
 ## Result names and aliases
 
 Realtime receives PostgreSQL result-column names, while Drizzle can map a
