@@ -166,6 +166,7 @@ export const registerNeonToolsWithSchema = (
 	}
 
 	for (const tool of Object.values(tools)) {
+		const { readOnlyHint, ...annotations } = tool.annotations;
 		Reflect.apply(server.registerTool, server, [
 			tool.id,
 			{
@@ -175,7 +176,8 @@ export const registerNeonToolsWithSchema = (
 				...(tool.outputSchema === undefined
 					? {}
 					: { outputSchema: outputSchema(tool.outputSchema) }),
-				annotations: tool.annotations,
+				// MCP defaults readOnlyHint to false; keep the internal flag explicit.
+				annotations: readOnlyHint ? tool.annotations : annotations,
 				_meta: { "neon/requiresApproval": tool.requiresApproval },
 			},
 			createToolHandler(tool),

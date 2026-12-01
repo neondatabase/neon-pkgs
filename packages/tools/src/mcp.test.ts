@@ -789,10 +789,10 @@ describe("MCP catalog size", () => {
 				(sum, value) => sum + JSON.stringify(value).length,
 				0,
 			) / 4;
-		// About 43,938 tokens, including delete's admin guidance and disable alternative.
+		// Default-false readOnlyHint is omitted only from published annotations.
 		expect(
 			tokens(listed.map(({ outputSchema: _output, ...tool }) => tool)),
-		).toBeLessThan(43_950);
+		).toBeLessThan(43_800);
 		// Organization SSO grace metadata adds 114 characters; output schemas total 88,061.
 		expect(tokens(listed.map((tool) => tool.outputSchema))).toBeLessThan(
 			22_020,
