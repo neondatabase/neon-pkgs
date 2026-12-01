@@ -29,6 +29,7 @@ interface NeonApiErrorInit {
 	status: number;
 	code?: string;
 	requestId?: string;
+	cfRay?: string;
 	response?: Response;
 	body?: unknown;
 }
@@ -64,8 +65,14 @@ export class NeonApiError extends NeonError {
 	readonly status: number;
 	/** Machine-readable Neon error code (`GeneralError.code`), when present. */
 	readonly code?: string;
-	/** Neon request id (`X-Request-Id` / `GeneralError.request_id`), when present. */
+	/** Neon request id (`GeneralError.request_id` / `X-Neon-Ret-Request-Id`), when present. */
 	readonly requestId?: string;
+	/**
+	 * Cloudflare Ray ID (`CF-Ray`), when present. A response Cloudflare generated itself,
+	 * such as a 524 origin timeout, never reached Neon and carries no `requestId`; this
+	 * is the only id that finds it.
+	 */
+	readonly cfRay?: string;
 	/** The raw response, when one was received. */
 	readonly response?: Response;
 	/** The parsed error body, as returned by the API. */
@@ -77,6 +84,7 @@ export class NeonApiError extends NeonError {
 		this.status = init.status;
 		this.code = init.code;
 		this.requestId = init.requestId;
+		this.cfRay = init.cfRay;
 		this.response = init.response;
 		this.body = init.body;
 	}
@@ -350,8 +358,9 @@ export function toNeonError(
 		code: parsed.code,
 		requestId:
 			parsed.request_id ??
-			response.headers.get("x-request-id") ??
+			response.headers.get("x-neon-ret-request-id") ??
 			undefined,
+		cfRay: response.headers.get("cf-ray") ?? undefined,
 		response,
 		body: error,
 	};

@@ -104,7 +104,7 @@ The `error` channel carries a typed hierarchy (all `Error` subclasses with a `ki
 | Class | `kind` | Notable fields |
 | --- | --- | --- |
 | `NeonError` | (base) | `message`, `kind` |
-| `NeonApiError` | `"api"` | `status`, `code`, `requestId`, `response`, `body` |
+| `NeonApiError` | `"api"` | `status`, `code`, `requestId`, `cfRay`, `response`, `body` |
 | `NeonNotFoundError` | `"not_found"` | (404) — extends `NeonApiError` |
 | `NeonAuthError` | `"auth"` | (401/403) |
 | `NeonRateLimitError` | `"rate_limit"` | (429, after retries) |
@@ -131,6 +131,7 @@ const { error } = await neon.branches.get({ projectId: pid, branchId: "nope" });
 if (error?.kind === "not_found") {
   error.status;    // 404
   error.requestId; // string | undefined
+  error.cfRay;     // string | undefined
 }
 if (error?.kind === "network") {
   error.reason;    // "ECONNRESET"
