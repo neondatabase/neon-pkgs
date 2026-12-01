@@ -1,6 +1,6 @@
 import { NeonClientError } from "@neon/sdk";
 import { types } from "@neondatabase/serverless";
-import { describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import { createNeonTools } from "../../../index.js";
 import { sqlTypes } from "./connection.js";
 
@@ -138,38 +138,63 @@ describe("resolveConnection with a database the branch does not list", () => {
 	});
 });
 
-describe("sqlTypes", () => {
+describe.each([
+	{ zone: "UTC", offsetMinutes: 0 },
+	{ zone: "America/Los_Angeles", offsetMinutes: 480 },
+])("sqlTypes with TZ=$zone", ({ zone, offsetMinutes }) => {
 	const { DATE, TIMESTAMP, TIMESTAMPTZ } = types.builtins;
+	const DATE_ARRAY: number = 1182;
+	const TIMESTAMP_ARRAY: number = 1115;
 	const TIMESTAMPTZ_ARRAY: number = 1185;
 	const parse = (oid: number, text: string): unknown =>
 		sqlTypes.getTypeParser(oid)(text);
 
-	test("keeps the Postgres text for values a JavaScript Date cannot hold", () => {
-		expect(parse(TIMESTAMPTZ, "294276-12-31 23:59:59+00")).toBe(
-			"294276-12-31 23:59:59+00",
-		);
-		expect(parse(TIMESTAMP, "294276-12-31 23:59:59")).toBe(
-			"294276-12-31 23:59:59",
-		);
-		expect(parse(DATE, "5874897-12-31")).toBe("5874897-12-31");
-		expect(parse(TIMESTAMPTZ, "infinity")).toBe("infinity");
-		expect(parse(DATE, "-infinity")).toBe("-infinity");
+	// vitest unstubs env before each test, so the zone is set per test.
+	beforeEach(() => {
+		vi.stubEnv("TZ", zone);
+		expect(new Date(2026, 10, 25).getTimezoneOffset()).toBe(offsetMinutes);
 	});
 
-	test("parses every other date and timestamp as the driver does", () => {
+	test("keeps the Postgres text of a date or timestamp", () => {
 		for (const [oid, text] of [
-			[TIMESTAMPTZ, "2026-11-25 10:00:00.123456+00"],
-			[TIMESTAMP, "275760-09-12 00:00:00"],
-			[TIMESTAMPTZ, "0001-01-01 00:00:00+00 BC"],
 			[DATE, "2026-11-25"],
+			[DATE, "0044-03-15 BC"],
+			[DATE, "5874897-12-31"],
+			[DATE, "-infinity"],
+			[TIMESTAMP, "2026-11-25 10:00:00.123456"],
+			[TIMESTAMP, "294276-12-31 23:59:59"],
+			[TIMESTAMP, "infinity"],
 		] as const) {
-			const value = parse(oid, text);
-			expect(value).toBeInstanceOf(Date);
-			expect(value).toEqual(types.getTypeParser(oid)(text));
+			expect(parse(oid, text)).toBe(text);
 		}
 	});
 
-	test("applies the same rule to each element of a nested array", () => {
+	test("keeps the Postgres text of each element of a nested date or timestamp array", () => {
+		expect(
+			parse(DATE_ARRAY, '{{2026-11-25,NULL},{"0044-03-15 BC"}}'),
+		).toEqual([["2026-11-25", null], ["0044-03-15 BC"]]);
+		expect(
+			parse(TIMESTAMP_ARRAY, '{"2026-11-25 10:00:00",NULL,infinity}'),
+		).toEqual(["2026-11-25 10:00:00", null, "infinity"]);
+	});
+
+	test("parses a timestamptz into the same instant", () => {
+		expect(parse(TIMESTAMPTZ, "2026-11-25 10:00:00.123+00")).toEqual(
+			new Date("2026-11-25T10:00:00.123Z"),
+		);
+		expect(parse(TIMESTAMPTZ, "0001-01-01 00:00:00+00 BC")).toEqual(
+			types.getTypeParser(TIMESTAMPTZ)("0001-01-01 00:00:00+00 BC"),
+		);
+	});
+
+	test("keeps the Postgres text for a timestamptz a JavaScript Date cannot hold", () => {
+		expect(parse(TIMESTAMPTZ, "294276-12-31 23:59:59+00")).toBe(
+			"294276-12-31 23:59:59+00",
+		);
+		expect(parse(TIMESTAMPTZ, "infinity")).toBe("infinity");
+	});
+
+	test("applies the timestamptz rule to each element of a nested array", () => {
 		expect(
 			parse(
 				TIMESTAMPTZ_ARRAY,
