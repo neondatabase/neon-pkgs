@@ -12,6 +12,27 @@ import {
 	waitForProjectReady,
 } from "./helpers.js";
 
+/** A branch created from one with buckets can list none for a moment after it is created. */
+const waitForBucket = async (
+	projectId: string,
+	branchName: string,
+	bucket: string,
+): Promise<void> => {
+	const { branches } = await apiRequest<{
+		branches: { id: string; name: string }[];
+	}>(`/projects/${projectId}/branches`);
+	const branchId = branches.find((b) => b.name === branchName)?.id;
+	if (!branchId) throw new Error(`project has no branch ${branchName}`);
+	for (let attempt = 0; attempt < 20; attempt++) {
+		const { buckets } = await apiRequest<{ buckets: { name: string }[] }>(
+			`/projects/${projectId}/branches/${branchId}/buckets`,
+		);
+		if (buckets.some((b) => b.name === bucket)) return;
+		await new Promise((resolve) => setTimeout(resolve, 250));
+	}
+	throw new Error(`branch ${branchName} never listed bucket ${bucket}`);
+};
+
 describe.sequential("e2e — neon env pull against the real API", () => {
 	let projectId: string;
 	let branchId: string;
@@ -204,9 +225,10 @@ describe.sequential("e2e — neon env pull against the real API", () => {
 			);
 			expect(created.code, created.stderr).toBe(0);
 			await waitForProjectReady(projectId);
+			await waitForBucket(projectId, "e2e-no-buckets", "uploads");
 			const deleted = await runCli(
 				[
-					"bucket",
+					"buckets",
 					"delete",
 					"uploads",
 					"--project-id",

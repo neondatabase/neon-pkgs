@@ -6,7 +6,11 @@ import chalk from "chalk";
 import type yargs from "yargs";
 import { isClaimableEnvTarget } from "../claimable/state.js";
 import { ensureGitignored } from "../context.js";
-import { dropClaimableUnsupported, resolveNeonEnvVars } from "../dev/env.js";
+import {
+	dropClaimableUnsupported,
+	type ResolvedNeonEnvVars,
+	resolveNeonEnvVars,
+} from "../dev/env.js";
 import { mergeEnvFile, readEnvFile, resolveEnvFilePath } from "../env_file.js";
 import {
 	ENV_PULL_KEY_HELP,
@@ -259,8 +263,8 @@ const NEON_VAR_NAMES = Object.values(NEON_ENV_VAR_KEYS).flatMap((group) =>
  * aren't enabled.
  *
  * Deliberately **excludes** the storage vars Neon projects onto third-party SDK names
- * (`AWS_*`): those collide with credentials a user may set by hand, so `env pull` only ever
- * writes them, never prunes them. The AI Gateway is emitted solely under its Neon-branded
+ * (`AWS_*`): those collide with credentials a user may set by hand, so `env pull` prunes them
+ * only when they address another branch's Neon storage (see {@link STALE_STORAGE_KEYS}). The AI Gateway is emitted solely under its Neon-branded
  * vars (`NEON_AI_GATEWAY_*`), which are owned and pruned.
  */
 const NEON_OWNED_ENV_KEYS: readonly EnvPullKey[] = [
@@ -303,7 +307,7 @@ export type StaleStorage = {
 	/** The branch the removed `AWS_ENDPOINT_URL_S3` addressed. */
 	branchId: string;
 	removed: string[];
-	noBuckets?: { failed?: { status?: number; requestId?: string } };
+	noBuckets?: ResolvedNeonEnvVars["noBuckets"];
 };
 
 /**
@@ -493,8 +497,8 @@ export const pull = async (
 /**
  * The credential-backed services a bundled pull may resolve for this file. Object storage
  * is left out when the file holds `AWS_*` keys not paired with a Neon branch storage
- * endpoint: those are the user's own (AWS, R2, MinIO), and `AWS_*` is never pruned, so
- * writing would overwrite them. The AI Gateway is included only when the file already has
+ * endpoint: those are the user's own (AWS, R2, MinIO), and writing would overwrite them.
+ * The AI Gateway is included only when the file already has
  * its variables, since nobody named it.
  */
 const bundledSecretServices = (env: Record<string, string>): NeonService[] => {

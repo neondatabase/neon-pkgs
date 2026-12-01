@@ -11,7 +11,12 @@ import {
 	type NeonRealtimeSnapshot,
 	PlatformError,
 } from "@neon/config";
-import { type AppliedChange, plan, pullConfig } from "@neon/config-runtime";
+import {
+	type AppliedChange,
+	type PulledBranchConfig,
+	plan,
+	pullConfig,
+} from "@neon/config-runtime";
 import { NEON_ENV_VAR_KEYS } from "@neon-internals/env-core/env";
 import {
 	type CredentialOutcome,
@@ -161,7 +166,7 @@ export type ResolvedNeonEnvVars = ReusedBranchEnv & {
 	 * Set when the no-`neon.ts` resolution found no buckets on the branch. `failed` is the
 	 * bucket list's error response when it was read as "no buckets".
 	 */
-	noBuckets?: { failed?: { status?: number; requestId?: string } };
+	noBuckets?: { failed?: PulledBranchConfig["bucketsUnavailable"] };
 };
 
 const CLAIMABLE_UNSUPPORTED_SERVICES: ReadonlySet<NeonService> = new Set([
