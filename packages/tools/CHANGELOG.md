@@ -1,5 +1,17 @@
 # @neon/tools
 
+## 2.21.2
+
+### Patch Changes
+
+- ba136dc: Without `role_name` or a pinned role, the SQL tools and `postgres.connectionString` now reject a `database_name` the Neon API does not list on the branch, such as Neon's reserved `postgres`, with a `NeonClientError` that names the branch's databases and how to retry, instead of a bare 404 `database not found`.
+- cae02f7: SQL tools now name the reason when the SQL endpoint sends no response (for example `ECONNRESET`) and keep the `fetch` failure as `cause`; `database.inspect` no longer reports this as an `InspectDiagnosticError`. `@neon/sdk` exports `describeTransportFailure`.
+- ab8865e: `database.inspect` `vacuum-stats` applies the Postgres 18 `autovacuum_vacuum_max_threshold` cap, so `expect_autovacuum` no longer reads `no` on Postgres 18 and 19 for large tables that autovacuum is about to process. `database.inspect` `subscriptions` adds a `kind` field (`table` or `sequence`), because Postgres 19 subscriptions also sync sequences. For a sequence, `lsn` is the publisher sequence's page LSN, not replication progress. On Postgres 14 through 17, `vacuum-stats` output is unchanged and `subscriptions` only gains the `kind` field.
+- Updated dependencies [8e50f04]
+- Updated dependencies [cae02f7]
+  - @neon/sdk@7.18.0
+  - @neon/effect@0.5.11
+
 ## 2.21.1
 
 ### Patch Changes

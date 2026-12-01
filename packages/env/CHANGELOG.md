@@ -1,5 +1,11 @@
 # @neondatabase/env
 
+## 2.1.14
+
+### Patch Changes
+
+- @neon/config@1.14.11
+
 ## 2.1.13
 
 ### Patch Changes

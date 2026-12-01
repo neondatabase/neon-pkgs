@@ -1,5 +1,12 @@
 # @neon/sdk
 
+## 7.18.0
+
+### Minor Changes
+
+- 8e50f04: `scopedKeyProjectId(error.body)` returns the project a project-scoped API key is limited to when the error is the API refusing that key a request outside its project, such as listing projects. Exported from `@neon/sdk` and `@neon/sdk/raw`.
+- cae02f7: SQL tools now name the reason when the SQL endpoint sends no response (for example `ECONNRESET`) and keep the `fetch` failure as `cause`; `database.inspect` no longer reports this as an `InspectDiagnosticError`. `@neon/sdk` exports `describeTransportFailure`.
+
 ## 7.17.1
 
 ### Patch Changes
