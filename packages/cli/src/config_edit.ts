@@ -83,6 +83,7 @@ const KEY_ORDER: readonly string[] = [
 	"triggers",
 	"preview",
 	"branch",
+	"envFiles",
 	"experimental",
 ];
 

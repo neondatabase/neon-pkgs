@@ -489,6 +489,49 @@ describe("claim create env pull", () => {
 		expect(api.credentialCreateCalls).toBe(0);
 	});
 
+	it("writes only the env file it reports, even when neon.ts lists envFiles", async () => {
+		const service = await startService();
+		const { cwd, configDir, contextFile } = workspace();
+		mkdirSync(join(cwd, "apps/web"), { recursive: true });
+		writeFileSync(
+			join(cwd, "neon.ts"),
+			'export default { envFiles: ["apps/web/.env.local"] };\n',
+		);
+		const written: string[] = [];
+		const stdout = vi
+			.spyOn(process.stdout, "write")
+			.mockImplementation((chunk: string | Uint8Array) => {
+				written.push(String(chunk));
+				return true;
+			});
+		const stderr = vi
+			.spyOn(process.stderr, "write")
+			.mockImplementation(() => true);
+		cleanups.push(() => {
+			stdout.mockRestore();
+			stderr.mockRestore();
+		});
+
+		await create({
+			_: ["claim", "create"],
+			output: "json",
+			configDir,
+			contextFile,
+			claimableHost: service.origin,
+			apiKey: "",
+			envPull: true,
+			cwd,
+			runtimeApi: new FakeNeonApi(),
+			apiClient: fakeApiClient as never,
+		});
+
+		expect(JSON.parse(written.join(""))).toMatchObject({
+			env_file: join(cwd, ".env.local"),
+		});
+		expect(readEnvFile(join(cwd, ".env.local")).DATABASE_URL).toBeDefined();
+		expect(existsSync(join(cwd, "apps/web/.env.local"))).toBe(false);
+	});
+
 	it("uses --config for the env pull, not a different neon.ts in cwd", async () => {
 		const service = await startService();
 		const api = new FakeNeonApi();

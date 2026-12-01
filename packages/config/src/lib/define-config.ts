@@ -198,6 +198,7 @@ export function defineConfig<
 	// object (see `PreviewAutocomplete`), which the bare index signature otherwise hides.
 	preview?: Preview & PreviewInput & PreviewAutocomplete<Preview>;
 	branch?: BranchTuningFn<Preview, Functions>;
+	envFiles?: readonly string[];
 	// Experimental (unstable) features — currently just lifecycle hooks. Static — carried
 	// through onto the returned Config and read by the runtime at `checkout` / `deploy` time.
 	// Never evaluated here.

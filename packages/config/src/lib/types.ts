@@ -813,6 +813,14 @@ export interface Config<
 	/** Per-branch tuning closure. Cannot change the static existential set. */
 	branch?: BranchTuningFn<Preview, Functions>;
 	/**
+	 * Dotenv files that `neon env pull` without `--file`, and the pull bundled into
+	 * `link` / `checkout` / `deploy`, write the branch's Neon variables to, instead of the
+	 * single default `.env` / `.env.local`. Paths are relative to the directory holding
+	 * `neon.ts` and must stay inside it; each file's parent directory must exist. Local
+	 * tooling only: nothing on the branch changes.
+	 */
+	envFiles?: readonly string[];
+	/**
 	 * Experimental (unstable) features, isolated in their own namespace so they can change
 	 * shape or disappear without touching the rest of the policy. See {@link ExperimentalInput}.
 	 */

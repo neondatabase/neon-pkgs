@@ -4,6 +4,7 @@ import {
 	createNeonApiFromOptions,
 	ErrorCode,
 	isPlatformError,
+	type LoadedConfig,
 	type NeonApi,
 	type NeonBranchSnapshot,
 	type NeonBucketSnapshot,
@@ -98,6 +99,11 @@ export type DevEnvContext = {
 	 * uses the same file for registration and the bundled env pull.
 	 */
 	config?: string;
+	/**
+	 * The neon.ts the caller already loaded with {@link loadNeonConfig}, or `null` for none.
+	 * Used instead of loading it again.
+	 */
+	policy?: Config | null;
 	/** Role for the Postgres URLs (`env pull --role-name`). Omit to let `fetchEnv` auto-pick. */
 	roleName?: string;
 	/**
@@ -366,7 +372,7 @@ const resolveClaimableNeonEnvVars = async (
 			...(skipped.length > 0 ? { skipped } : {}),
 		};
 	}
-	const config = await loadNeonConfig(ctx);
+	const config = await policyFor(ctx);
 	if (config) {
 		return await resolveClaimablePolicyEnv(ctx, config);
 	}
@@ -421,7 +427,7 @@ export const resolveNeonEnvVars = async (
 		);
 	}
 
-	const config = await loadNeonConfig(ctx);
+	const config = await policyFor(ctx);
 
 	if (config) {
 		if (!ctx.projectId || !ctx.branchId) {
@@ -1097,11 +1103,6 @@ const fetchAndProject = async (
 };
 
 /**
- * Load a `neon.ts` policy if one exists on the path from `cwd` up to the repo
- * root. Returns `null` when there is none (the common "no config" case), and
- * surfaces real load errors (e.g. a syntax error in an existing file).
- */
-/**
  * Substrings that mark a module-resolution failure while loading `neon.ts` —
  * almost always because the project's dependencies aren't installed yet (the
  * config imports `@neon/config` & friends). Deliberately specific:
@@ -1133,9 +1134,19 @@ const looksLikeMissingDependency = (err: unknown): boolean => {
 	return MISSING_DEPENDENCY_HINTS.some((hint) => text.includes(hint));
 };
 
-const loadNeonConfig = async (ctx: DevEnvContext): Promise<Config | null> => {
+/**
+ * Load the project's `neon.ts` policy (or `ctx.config`). Returns `null` when there is
+ * none (the common "no config" case), and surfaces real load errors (e.g. a syntax error
+ * in an existing file).
+ */
+export const loadNeonConfig = async (
+	ctx: Pick<
+		DevEnvContext,
+		"cwd" | "contextFile" | "config" | "omitUnsetFunctionEnv"
+	>,
+): Promise<LoadedConfig | null> => {
 	try {
-		const { config } = await loadProjectConfig({
+		return await loadProjectConfig({
 			cwd: ctx.cwd,
 			...(ctx.contextFile ? { contextFile: ctx.contextFile } : {}),
 			...(ctx.config ? { path: ctx.config } : {}),
@@ -1143,7 +1154,6 @@ const loadNeonConfig = async (ctx: DevEnvContext): Promise<Config | null> => {
 				? { unsetFunctionEnv: "omit" as const }
 				: {}),
 		});
-		return config;
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err);
 		if (/Could not find a Neon config file/i.test(message)) {
@@ -1161,3 +1171,8 @@ const loadNeonConfig = async (ctx: DevEnvContext): Promise<Config | null> => {
 		throw err;
 	}
 };
+
+const policyFor = async (ctx: DevEnvContext): Promise<Config | null> =>
+	ctx.policy !== undefined
+		? ctx.policy
+		: ((await loadNeonConfig(ctx))?.config ?? null);

@@ -68,6 +68,75 @@ describe("defineConfig", () => {
 	});
 });
 
+describe("defineConfig envFiles", () => {
+	const issuesFor = (envFiles: unknown): string[] => {
+		try {
+			defineConfig({ envFiles: envFiles as never });
+		} catch (error) {
+			if (error instanceof ConfigValidationError)
+				return [...error.issues];
+			throw error;
+		}
+		return [];
+	};
+
+	test("keeps paths inside the neon.ts directory", () => {
+		const envFiles = [
+			"apps/api/.env.local",
+			"./apps/web/.env.local",
+			"packages/database/../database-tools/.env",
+			".env",
+		];
+		expect(defineConfig({ envFiles }).envFiles).toEqual(envFiles);
+	});
+
+	test.each([
+		[
+			["/srv/app/.env"],
+			'envFiles[0]: "/srv/app/.env" must be relative to neon.ts',
+		],
+		[
+			["C:/app/.env"],
+			'envFiles[0]: "C:/app/.env" must be relative to neon.ts',
+		],
+		[
+			["apps\\api\\.env"],
+			'envFiles[0]: "apps\\\\api\\\\.env" must use forward slashes',
+		],
+		[
+			["../shared/.env"],
+			'envFiles[0]: "../shared/.env" leaves the directory that holds neon.ts; list paths inside it',
+		],
+		[
+			["apps/../../.env"],
+			'envFiles[0]: "apps/../../.env" leaves the directory that holds neon.ts; list paths inside it',
+		],
+		[["apps/"], 'envFiles[0]: "apps/" must name a file, not a directory'],
+		[
+			["apps/.."],
+			'envFiles[0]: "apps/.." must name a file, not a directory',
+		],
+		[[" "], "envFiles[0]: must be a file path"],
+		[
+			["apps/web/.env", "./apps/web/.env"],
+			'envFiles[1]: "./apps/web/.env" names the same file as envFiles[0]',
+		],
+		[
+			[],
+			"envFiles: must list at least one file; remove envFiles to use the default",
+		],
+	])("rejects %j", (envFiles, issue) => {
+		expect(issuesFor(envFiles)).toEqual([issue]);
+	});
+
+	test("rejects a value that is not a list of strings", () => {
+		expect(issuesFor(".env.local")).toEqual([
+			"envFiles: must be an array of file paths",
+		]);
+		expect(issuesFor([42])).toHaveLength(1);
+	});
+});
+
 describe("resolveConfig", () => {
 	test("records a 4-12 CU always-on compute on the branch", () => {
 		const config = defineConfig({
