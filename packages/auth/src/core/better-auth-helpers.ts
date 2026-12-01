@@ -8,13 +8,13 @@ import {
 } from "../adapters/supabase/errors/definitions";
 import { BETTER_AUTH_ERROR_MAP } from "../adapters/supabase/errors/mappings";
 import { toISOString } from "../utils/date";
-import { isOAuth2EndpointUrl } from "./better-auth-methods";
 import type {
 	BetterAuthErrorResponse,
 	BetterAuthSession,
 	BetterAuthUser,
 } from "./better-auth-types";
 import { DEFAULT_SESSION_EXPIRY_MS } from "./constants";
+import { isOAuth2EndpointUrl } from "./oauth-routes";
 
 /**
  * Normalize Better Auth errors to standard AuthError format
@@ -124,8 +124,9 @@ export type AuthHttpError = AuthError & {
  *
  * When `url` is one of the OAuth provider routes, an RFC 6749 error body
  * (`{ error, error_description }`) is interpreted: the strings are exposed as
- * `oauthError` and `oauthErrorDescription`, and fill in the message (and the
- * code given to the normalizer) when the body has no `message` or `code`. Other
+ * `oauthError` and `oauthErrorDescription`, and `error_description` (else
+ * `error`) becomes the message when the body has no `message`. `.code` stays
+ * derived from the HTTP status (or the body's Better Auth `code`). Other
  * routes keep the generic message, because a non-OAuth body such as a gateway's
  * `{ "error": "Not Found" }` is not user-facing text.
  */
@@ -151,17 +152,21 @@ export async function createHttpResponseError(
 	const oauthErrorDescription = isOAuthRoute
 		? nonEmptyString(record.error_description)
 		: undefined;
+	const httpMessage = `HTTP ${response.status} ${response.statusText}`;
 	const error = normalizeBetterAuthError({
 		status: response.status,
 		statusText: response.statusText,
-		message:
-			record.message ||
-			oauthErrorDescription ||
-			oauthError ||
-			`HTTP ${response.status} ${response.statusText}`,
-		code: record.code || oauthError,
+		message: record.message || httpMessage,
+		code: record.code,
 		body,
 	});
+	// The normalizer derives `.code` by scanning the message, so the OAuth text
+	// replaces the message afterwards: the code then depends on the HTTP status
+	// alone and does not change when the server rewords its description.
+	const oauthMessage = oauthErrorDescription || oauthError;
+	if (oauthMessage && error.message === httpMessage) {
+		error.message = oauthMessage;
+	}
 	return Object.assign(error, {
 		statusText: response.statusText,
 		error: { ...record, status: response.status },

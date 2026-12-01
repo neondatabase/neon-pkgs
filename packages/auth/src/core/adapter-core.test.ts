@@ -167,6 +167,59 @@ describe("NeonAuthAdapterCore customFetchImpl error normalization", () => {
 			expect(err.oauthErrorDescription).toBeUndefined();
 		});
 
+		test("the code of an OAuth route error comes from the HTTP status, not from the description text", async () => {
+			const adapter = new TestAdapter({
+				baseURL: "https://auth.example.com",
+			});
+			const customFetchImpl = adapter.getCustomFetchImpl();
+			const rejection = async (
+				url: string,
+				status: number,
+				statusText: string,
+				body: Record<string, string>,
+			) => {
+				fetchMock.mockResolvedValueOnce(
+					Response.json(body, {
+						status,
+						statusText,
+						headers: { "Content-Type": "application/json" },
+					}),
+				);
+				try {
+					await customFetchImpl(url, { method: "GET" });
+				} catch (error) {
+					return error as AuthHttpError;
+				}
+				throw new Error("expected the request to reject");
+			};
+
+			const expired = await rejection(
+				"https://auth.example.com/api/auth/oauth2/userinfo",
+				401,
+				"Unauthorized",
+				{
+					error: "invalid_token",
+					error_description: "The access token expired",
+				},
+			);
+			expect(expired.message).toBe("The access token expired");
+			expect(expired.code).toBe("invalid_credentials");
+			expect(expired.oauthError).toBe("invalid_token");
+
+			const callback = await rejection(
+				OAUTH_TOKEN_URL,
+				400,
+				"Bad Request",
+				{
+					error: "invalid_request",
+					error_description: "Invalid callback for this request",
+				},
+			);
+			expect(callback.message).toBe("Invalid callback for this request");
+			expect(callback.code).toBe("validation_failed");
+			expect(callback.oauthError).toBe("invalid_request");
+		});
+
 		test("Better Auth message and code win over error and error_description", async () => {
 			const adapter = new TestAdapter({
 				baseURL: "https://auth.example.com",
