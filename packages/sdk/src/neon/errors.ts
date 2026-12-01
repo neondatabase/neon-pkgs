@@ -65,7 +65,10 @@ export class NeonApiError extends NeonError {
 	readonly status: number;
 	/** Machine-readable Neon error code (`GeneralError.code`), when present. */
 	readonly code?: string;
-	/** Neon request id (`GeneralError.request_id` / `X-Neon-Ret-Request-Id`), when present. */
+	/**
+	 * Neon request id, when present: `GeneralError.request_id`, else the
+	 * `X-Neon-Ret-Request-Id` header, else `X-Request-Id`.
+	 */
 	readonly requestId?: string;
 	/**
 	 * Cloudflare Ray ID (`CF-Ray`), when present. A response Cloudflare generated itself,
@@ -359,6 +362,7 @@ export function toNeonError(
 		requestId:
 			parsed.request_id ??
 			response.headers.get("x-neon-ret-request-id") ??
+			response.headers.get("x-request-id") ??
 			undefined,
 		cfRay: response.headers.get("cf-ray") ?? undefined,
 		response,
