@@ -247,9 +247,9 @@ describe.sequential("e2e — neon env pull against the real API", () => {
 
 			expect(pulled.code, pulled.stderr).toBe(0);
 			const env = readEnvFile(join(dir, ".env.local"));
-			expect(env.AWS_ACCESS_KEY_ID, pulled.stderr).toBeUndefined();
-			expect(env.AWS_SECRET_ACCESS_KEY, pulled.stderr).toBeUndefined();
-			expect(env.AWS_ENDPOINT_URL_S3, pulled.stderr).toBeUndefined();
+			expect("AWS_ACCESS_KEY_ID" in env, pulled.stderr).toBe(false);
+			expect("AWS_SECRET_ACCESS_KEY" in env, pulled.stderr).toBe(false);
+			expect("AWS_ENDPOINT_URL_S3" in env, pulled.stderr).toBe(false);
 			expect(env.AWS_REGION, pulled.stderr).toBeDefined();
 			expect(pulled.stderr).toMatch(
 				new RegExp(
