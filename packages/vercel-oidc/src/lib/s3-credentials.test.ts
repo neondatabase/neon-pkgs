@@ -16,6 +16,43 @@ afterEach(() => {
 });
 
 describe("Neon S3 credential provider", () => {
+	it("bounds stalled token acquisition without stranding shared refreshes", async () => {
+		vi.useFakeTimers();
+		let completeStalled: (token: string) => void = () => {};
+		const getToken = vi
+			.fn()
+			.mockImplementationOnce(
+				() =>
+					new Promise<string>((resolve) => {
+						completeStalled = resolve;
+					}),
+			)
+			.mockResolvedValueOnce("fresh-token");
+		const fetch = vi
+			.fn<typeof globalThis.fetch>()
+			.mockImplementation(async () => reply("fresh-key"));
+		const provider = createNeonS3CredentialProvider({
+			endpoint: "https://br.storage.example",
+			getToken,
+			fetch,
+		});
+		const pending = Promise.allSettled([provider(), provider()]);
+		await vi.advanceTimersByTimeAsync(10_000);
+		for (const result of await pending) {
+			expect(result).toMatchObject({
+				status: "rejected",
+				reason: new Error("Token acquisition timed out"),
+			});
+		}
+		expect(fetch).not.toHaveBeenCalled();
+		expect((await provider()).accessKeyId).toBe("fresh-key");
+		completeStalled("late-token");
+		await Promise.resolve();
+		expect((await provider()).accessKeyId).toBe("fresh-key");
+		expect(fetch).toHaveBeenCalledTimes(1);
+		expect(getToken).toHaveBeenCalledTimes(2);
+	});
+
 	it("exchanges a resource token and returns ordinary AWS SDK credentials with expiration", async () => {
 		const fetch = vi
 			.fn<typeof globalThis.fetch>()

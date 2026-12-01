@@ -1,3 +1,5 @@
+import { acquireToken } from "./token-callback.js";
+
 export interface VercelResourceTokenOptions {
 	/** Vercel Marketplace store ID (store_...), as shown in the Vercel resource URL. */
 	resourceId: string;
@@ -15,7 +17,9 @@ export function createVercelResourceTokenProvider(
 	let pending: Promise<string> | undefined;
 
 	const acquire = async (): Promise<string> => {
-		const deploymentToken = await options.getDeploymentToken();
+		const deploymentToken = await acquireToken(() =>
+			options.getDeploymentToken(),
+		);
 		if (
 			!deploymentToken ||
 			deploymentToken.trim() !== deploymentToken ||

@@ -10,6 +10,43 @@ afterEach(() => {
 });
 
 describe("Vercel resource tokens", () => {
+	it("bounds stalled identity acquisition and allows a fresh attempt", async () => {
+		vi.useFakeTimers();
+		let completeStalled: (token: string) => void = () => {};
+		const getDeploymentToken = vi
+			.fn()
+			.mockImplementationOnce(
+				() =>
+					new Promise<string>((resolve) => {
+						completeStalled = resolve;
+					}),
+			)
+			.mockResolvedValueOnce("fresh-identity");
+		const fetch = vi
+			.fn<typeof globalThis.fetch>()
+			.mockResolvedValue(reply("fresh-resource"));
+		const provider = createVercelResourceTokenProvider({
+			resourceId: "project",
+			getDeploymentToken,
+			fetch,
+		});
+		const pending = Promise.allSettled([provider(), provider()]);
+		await vi.advanceTimersByTimeAsync(10_000);
+		for (const result of await pending) {
+			expect(result).toMatchObject({
+				status: "rejected",
+				reason: new Error("Token acquisition timed out"),
+			});
+		}
+		expect(fetch).not.toHaveBeenCalled();
+		expect(await provider()).toBe("fresh-resource");
+		completeStalled("late-identity");
+		await Promise.resolve();
+		expect(await provider()).toBe("fresh-resource");
+		expect(fetch).toHaveBeenCalledTimes(1);
+		expect(getDeploymentToken).toHaveBeenCalledTimes(2);
+	});
+
 	it("exchanges a deployment identity for the selected resource and caches the result", async () => {
 		const fetch = vi
 			.fn<typeof globalThis.fetch>()

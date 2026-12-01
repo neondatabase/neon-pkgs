@@ -1,3 +1,5 @@
+import { acquireToken } from "./token-callback.js";
+
 export interface NeonS3Credentials {
 	accessKeyId: string;
 	secretAccessKey: string;
@@ -31,7 +33,7 @@ export function createNeonS3CredentialProvider(
 	let refreshAt = 0;
 	let pending: Promise<NeonS3Credentials> | undefined;
 	const acquire = async (): Promise<NeonS3Credentials> => {
-		const token = await options.getToken();
+		const token = await acquireToken(() => options.getToken());
 		if (!token || token.trim() !== token || /[\r\n]/.test(token))
 			throw new Error("getToken must return a non-empty resource token");
 		const started = Date.now();

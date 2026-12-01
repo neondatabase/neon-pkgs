@@ -26,6 +26,9 @@ shortly before expiry, and shares concurrent refreshes. Failed refreshes are
 retried on the next call; expired tokens are never returned as a fallback.
 Create one provider per resource and deployment identity, at module scope.
 Do not share a provider across users, resources or security contexts.
+Both helpers limit token-callback waits to ten seconds. A stalled callback fails
+the shared refresh so the next call can retry; a late result is discarded. HTTP
+exchange requests have their own ten-second timeout.
 
 Use only on application servers. Never expose these bearer tokens in browser
 code, logs, or environment variables captured at build time. Backend OIDC
