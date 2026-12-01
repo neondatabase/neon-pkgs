@@ -52,7 +52,9 @@
     "./schema/realtime-protocol-v3.schema.json": "./schema/realtime-protocol.schema.json",
     "./schema/realtime-query-capability-v1.schema.json": "./schema/legacy/realtime-query-capability-v1.schema.json",
     "./schema/realtime-query-capability-v2.schema.json": "./schema/realtime-query-capability.schema.json",
-    "./schema/realtime-query-capability-v3.schema.json": "./schema/realtime-query-capability-v3.schema.json"
+    "./schema/realtime-query-capability-v3.schema.json": "./schema/realtime-query-capability-v3.schema.json",
+    "./schema/realtime-subset-capability.schema.json": "./schema/realtime-subset-capability.schema.json",
+    "./schema/realtime-subset-capability-v1.schema.json": "./schema/realtime-subset-capability.schema.json"
   },
   "files": [
     "README.md",

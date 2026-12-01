@@ -8,6 +8,21 @@ these files so their changes remain easy to review:
 | WebSocket messages | `realtime-protocol.schema.json` | Protocol v3 |
 | Decoded query capabilities, legacy secret | `realtime-query-capability.schema.json` | Capability v2 |
 | Decoded query capabilities, HPKE envelope | `realtime-query-capability-v3.schema.json` | Capability v3 |
+| Decoded subset grants, legacy secret | `realtime-subset-capability.schema.json` | Subset capability v1 |
+
+The subset contract is separate from parent authorization. Its mandatory
+`purpose: "read_subset"` cannot authorize subscribing or renewing a parent.
+It binds the original parent SQL and typed parameters, plus an independently
+parameterized complete subset `SELECT` over `__parent`. Both parameter lists
+start at `$1`. The service must compare the full authorized parent binding;
+the public fingerprint alone does not authorize a read. Subset results keep
+the parent's full projection and hidden row identities.
+
+Subset capability v1 uses the existing version-2 legacy-secret JWE envelope;
+its schema version identifies the new purpose-specific claims contract. It
+does not change query capability v2/v3 or public WebSocket negotiation. This
+contract is the foundation for the subset APIs; parent subscriptions remain
+eager until the on-demand runtime is introduced.
 
 Capability v3 has its own file because v2 stays active: v3 envelopes carry
 Postgres credentials sealed to the branch's HPKE public key, and v2 tokens are

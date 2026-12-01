@@ -4,6 +4,7 @@
  * @module Backend
  */
 
+export type { SealedSubset } from "./client/sealed-subset.js";
 export { encodeTextParameter } from "./server/adapter.js";
 export { isTypedRawSqlParameter } from "./server/raw-parameter.js";
 export type {

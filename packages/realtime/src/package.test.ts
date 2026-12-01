@@ -19,6 +19,14 @@ const packageRoot = dirname(
 const packageRequire = createRequire(import.meta.url);
 const schemas = [
 	{
+		path: "schema/realtime-subset-capability.schema.json",
+		id: "https://neon.tech/schemas/realtime/realtime-subset-capability-v1.schema.json",
+		exports: [
+			"schema/realtime-subset-capability.schema.json",
+			"schema/realtime-subset-capability-v1.schema.json",
+		],
+	},
+	{
 		path: "schema/realtime-protocol.schema.json",
 		id: "https://neon.tech/schemas/realtime/realtime-protocol-v3.schema.json",
 		exports: [

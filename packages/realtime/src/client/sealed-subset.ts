@@ -1,0 +1,17 @@
+/**
+ * JSON-compatible authorization to read a subset of one exact parent query.
+ * Each execution obtains fresh rows. The grant can be reused until expiry,
+ * including after renewal of the same parent query.
+ *
+ * @typeParam Row - The complete row produced by the parent query.
+ */
+export interface SealedSubset<Row> {
+	/** Opaque encrypted bearer capability, transported over HTTPS. */
+	readonly capability: string;
+	/** Parent identity hint; the service independently validates the binding. */
+	readonly parentQueryFingerprint: string;
+	/** Capability expiry as Unix milliseconds. */
+	readonly expiresAt: number;
+	/** @internal Preserve live row types through JSON-aware framework types. */
+	readonly __row?: string & { readonly __type: Row };
+}
