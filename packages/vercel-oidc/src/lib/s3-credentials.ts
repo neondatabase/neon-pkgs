@@ -70,11 +70,7 @@ export function createNeonS3CredentialProvider(
 		}
 		const expiration = new Date(data.expires_at);
 		const remaining = expiration.getTime() - Date.now();
-		if (
-			!Number.isFinite(remaining) ||
-			remaining <= 0 ||
-			remaining > 300_000
-		)
+		if (!Number.isFinite(remaining) || remaining <= 0)
 			throw new Error("Invalid Neon Storage credential expiration");
 		cached = {
 			accessKeyId: data.access_key_id,

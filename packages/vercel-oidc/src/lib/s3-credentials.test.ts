@@ -40,6 +40,25 @@ describe("Neon S3 credential provider", () => {
 		});
 	});
 
+	it("accepts valid expiration when the client clock lags behind Storage", async () => {
+		vi.useFakeTimers();
+		const serverNow = Date.now();
+		const expiration = new Date(serverNow + 300_000);
+		vi.setSystemTime(serverNow - 60_000);
+		const provider = createNeonS3CredentialProvider({
+			endpoint: "https://br.storage.example",
+			getToken: async () => "token",
+			fetch: vi.fn().mockResolvedValue(
+				Response.json({
+					access_key_id: "key",
+					secret_access_key: "secret",
+					expires_at: expiration.toISOString(),
+				}),
+			),
+		});
+		expect((await provider()).expiration).toEqual(expiration);
+	});
+
 	it("refreshes both token and credentials before expiration", async () => {
 		vi.useFakeTimers();
 		const fetch = vi
