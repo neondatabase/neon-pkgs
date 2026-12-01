@@ -56,11 +56,15 @@ jobs:
                   node-version: '24'
             - name: Check qualification tooling
               run: node --test packages/durable-streams/scripts/qualification-tools.test.mjs
+            - name: Build the independent project cleanup tool
+              run: >-
+                  pnpm --filter @neon/durable-streams exec esbuild scripts/neon-test-qualification-cleanup.mjs
+                  --bundle --platform=node --format=esm --outfile="$RUNNER_TEMP/durable-streams-cleanup.mjs"
             - name: Sweep abandoned test projects
               env:
                   NEON_API_KEY: ${{ secrets.NEON_TEST_API_KEY }}
                   NEON_ORG_ID: ${{ vars.NEON_TEST_ORG_ID }}
-              run: node packages/durable-streams/scripts/neon-test-qualification-cleanup.mjs --sweep
+              run: node "$RUNNER_TEMP/durable-streams-cleanup.mjs" --sweep
             - name: Run Durable Streams qualification
               timeout-minutes: 45
               env:
@@ -73,7 +77,10 @@ jobs:
               env:
                   NEON_API_KEY: ${{ secrets.NEON_TEST_API_KEY }}
                   NEON_ORG_ID: ${{ vars.NEON_TEST_ORG_ID }}
-              run: node packages/durable-streams/scripts/neon-test-qualification-cleanup.mjs
+              run: |
+                  if [[ -f "$RUNNER_TEMP/durable-streams-cleanup.mjs" ]]; then
+                      node "$RUNNER_TEMP/durable-streams-cleanup.mjs"
+                  fi
             - name: Retain sanitized qualification evidence
               if: always()
               uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

@@ -1,5 +1,5 @@
 import { readFile, rm } from 'node:fs/promises'
-import { fileURLToPath } from 'node:url'
+import { resolve } from 'node:path'
 import { apiRequest } from '@neon/e2e-harness/api'
 import { configuredOrgId, requireApiKey } from '@neon/e2e-harness/env'
 import { deleteProject, sweepOrphans } from '@neon/e2e-harness/projects'
@@ -10,7 +10,7 @@ if (process.argv[2] === '--sweep') {
   if (!configuredOrgId()) throw new Error('An explicit test organization is required for sweeping')
   await sweepOrphans()
 } else {
-  const file = fileURLToPath(new URL('../.neon-test-state-qualification.json', import.meta.url))
+  const file = resolve('packages/durable-streams/.neon-test-state-qualification.json')
   let state
   try { state = JSON.parse(await readFile(file, 'utf8')) }
   catch (error) { if (error.code !== 'ENOENT') throw error }
