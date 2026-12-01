@@ -13,6 +13,7 @@ import type {
 	WireColumn,
 	WireRow,
 } from "./protocol/messages.js";
+import { QueryRefreshController } from "./query-refresh.js";
 import { applyMaterializedChanges } from "./reconciliation/ordered-changes.js";
 import type {
 	ReconciledBatch,
@@ -27,6 +28,7 @@ import type {
 	LiveQuerySnapshot,
 	LiveQueryState,
 	MaterializedLiveQuerySubscription,
+	QuerySealer,
 	RawLiveQueryRow,
 	RawLiveQueryUpdate,
 } from "./types.js";
@@ -84,6 +86,10 @@ export class Subscription<Row>
 		(snapshot: LiveQuerySnapshot<Row>) => void
 	>();
 	private readonly transactions = new TransactionTracker();
+	private readonly queryRefresh: QueryRefreshController<Row>;
+	private stopAutoRenew?: () => void;
+	private refreshError?: LiveQueryError;
+	private stateBeforeRefreshError?: LiveQueryState;
 	closed = false;
 
 	constructor(
@@ -93,6 +99,7 @@ export class Subscription<Row>
 		private readonly parsers: PostgreSQLParserRegistry,
 		initialData: readonly Row[] | undefined,
 		private readonly events: SubscriptionEventSink,
+		private readonly sealer?: QuerySealer<Row>,
 	) {
 		if (materialized) {
 			this.rows = new Map(
@@ -109,10 +116,34 @@ export class Subscription<Row>
 				? Object.freeze([...this.rows.values()])
 				: undefined,
 		);
+		this.queryRefresh = new QueryRefreshController({
+			query,
+			refreshQuery: sealer?.seal,
+			renewSubscription: (replacement) => this.applyRenewal(replacement),
+			onRefreshExhausted: (cause) => {
+				this.stateBeforeRefreshError = this.state;
+				this.refreshError = new PublicLiveQueryError(
+					"QUERY_REFRESH_FAILED",
+					false,
+					cause instanceof Error
+						? cause.message
+						: "Live query refresh failed",
+					{ cause },
+				);
+				this.setLifecycle(
+					Object.freeze({
+						status: "error",
+						error: this.refreshError,
+					}),
+				);
+				this.stopAutoRenew?.();
+			},
+			subscription: this,
+		});
 	}
 
 	currentQuery(): SealedLiveQuery<Row> {
-		return this.query;
+		return this.queryRefresh.currentQuery();
 	}
 
 	replaceSealedQuery(query: SealedLiveQuery<Row>): void {
@@ -165,7 +196,25 @@ export class Subscription<Row>
 		return listen(this.changeListeners, listener);
 	};
 
-	renew = (query: SealedLiveQuery<Row>): Promise<void> => {
+	renew = (query: SealedLiveQuery<Row>): Promise<void> =>
+		this.queryRefresh.replaceSealedQuery(query);
+
+	autoRenew = (): (() => void) => {
+		if (this.closed) throw new Error("Live-query subscription is closed");
+		if (!this.sealer?.seal)
+			throw new Error("Automatic renewal requires sealer.seal");
+		if (this.stopAutoRenew) return this.stopAutoRenew;
+		const stop = () => {
+			if (this.stopAutoRenew !== stop) return;
+			this.stopAutoRenew = undefined;
+			this.queryRefresh.pause();
+		};
+		this.stopAutoRenew = stop;
+		this.queryRefresh.start();
+		return stop;
+	};
+
+	private applyRenewal = (query: SealedLiveQuery<Row>): Promise<void> => {
 		if (this.closed) {
 			return Promise.reject(
 				new Error("Live-query subscription is closed"),
@@ -180,20 +229,32 @@ export class Subscription<Row>
 			this.state.status === "error" || this.state.status === "stale"
 				? this.state
 				: undefined;
-		if (precedingState) this.setLifecycle(connectingState);
-		return this.owner.renew(this, query).catch((error: unknown) => {
-			if (
-				precedingState &&
-				this.state.status !== "error" &&
-				!(
-					error instanceof ConnectionCoordinatorError &&
-					error.code === "renewal_superseded"
-				)
-			) {
-				this.setLifecycle(precedingState);
-			}
-			throw error;
-		});
+		if (precedingState && !this.refreshError)
+			this.setLifecycle(connectingState);
+		return this.owner
+			.renew(this, query)
+			.then(() => {
+				if (this.refreshError && !this.closed) {
+					this.refreshError = undefined;
+					const state =
+						this.stateBeforeRefreshError ?? connectingState;
+					this.stateBeforeRefreshError = undefined;
+					this.setLifecycle(state);
+				}
+			})
+			.catch((error: unknown) => {
+				if (
+					precedingState &&
+					this.state.status !== "error" &&
+					!(
+						error instanceof ConnectionCoordinatorError &&
+						error.code === "renewal_superseded"
+					)
+				) {
+					this.setLifecycle(precedingState);
+				}
+				throw error;
+			});
 	};
 
 	unsubscribe = (): void => {
@@ -361,6 +422,10 @@ export class Subscription<Row>
 	}
 
 	fail(error: ConnectionCoordinatorError): void {
+		this.stopAutoRenew?.();
+		this.queryRefresh.stop();
+		this.refreshError = undefined;
+		this.stateBeforeRefreshError = undefined;
 		const publicError = new PublicLiveQueryError(
 			error.code,
 			error.retryable,
@@ -379,6 +444,8 @@ export class Subscription<Row>
 	markClosed(): void {
 		if (this.closed) return;
 		this.closed = true;
+		this.stopAutoRenew?.();
+		this.queryRefresh.stop();
 		this.transactions.close();
 		this.setLifecycle(
 			Object.freeze({ status: "closed", error: undefined }),
@@ -430,6 +497,14 @@ export class Subscription<Row>
 		beforeListeners?: () => void,
 	): void {
 		if (this.closed && state.status !== "closed") return;
+		if (
+			this.refreshError &&
+			state.status !== "closed" &&
+			state.status !== "error"
+		) {
+			this.stateBeforeRefreshError = state;
+			return;
+		}
 		if (sameState(this.state, state)) return;
 		const previousStatus = this.state.status;
 		this.state = state;

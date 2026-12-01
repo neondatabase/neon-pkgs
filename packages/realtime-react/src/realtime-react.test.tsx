@@ -1,16 +1,23 @@
 // @vitest-environment jsdom
 
 import type {
+	AutoRenewingSubscription,
+	AutoRenewOptions,
 	LiveQuerySnapshot,
 	LiveQueryState,
+	MaterializedLiveQueryOptions,
 	MaterializedLiveQuerySubscription,
+	QuerySealer,
 	RawLiveQuerySubscription,
 	RawLiveQueryUpdate,
 	RealtimeClient,
 	RealtimeLogEntry,
 	SealedLiveQuery,
 } from "@neon/realtime/client";
-import { createRealtimeClient } from "@neon/realtime/client";
+import {
+	createRealtimeClient,
+	QueryRefreshController,
+} from "@neon/realtime/client";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
@@ -20,6 +27,7 @@ import {
 	useLiveQuery,
 	useRealtimeClient,
 } from "./index.js";
+import { ReactLiveQueryStore } from "./live-query-store.js";
 
 interface MessageRow {
 	readonly id: number;
@@ -28,6 +36,7 @@ interface MessageRow {
 
 afterEach(() => {
 	cleanup();
+	vi.useRealTimers();
 	vi.restoreAllMocks();
 	vi.unstubAllGlobals();
 });
@@ -346,6 +355,44 @@ describe("Realtime React integration", () => {
 		client.close();
 	});
 
+	it("retains a fresh capability across store recreation of its subscription", async () => {
+		vi.useFakeTimers();
+		vi.stubGlobal("WebSocket", SilentWebSocket);
+		const client = createRealtimeClient({ url: "ws://live.test/v1" });
+		const subscribe = vi.spyOn(client, "subscribe");
+		const store = new ReactLiveQueryStore(client, query("initial", 11));
+		const replacement = query("replacement");
+		const refresh = vi.fn(async () => replacement);
+		store.setRefreshCallback(refresh);
+		const detach = store.subscribe(() => {});
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(refresh).toHaveBeenCalledOnce();
+		detach();
+		const detachAgain = store.subscribe(() => {});
+		expect(subscribe.mock.calls[1]?.[0]).toBe(replacement);
+		detachAgain();
+		client.close();
+	});
+
+	it("uses a replacement refresh callback without recreating the subscription", async () => {
+		vi.useFakeTimers();
+		vi.stubGlobal("WebSocket", SilentWebSocket);
+		const client = createRealtimeClient({ url: "ws://live.test/v1" });
+		const subscribe = vi.spyOn(client, "subscribe");
+		const store = new ReactLiveQueryStore(client, query("initial", 11));
+		const first = vi.fn(async () => query("first"));
+		const second = vi.fn(async () => query("second"));
+		store.setRefreshCallback(first);
+		const detach = store.subscribe(() => {});
+		store.setRefreshCallback(second);
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(first).not.toHaveBeenCalled();
+		expect(second).toHaveBeenCalledOnce();
+		expect(subscribe).toHaveBeenCalledOnce();
+		detach();
+		client.close();
+	});
+
 	it("owns subscription cleanup", () => {
 		const client = new TestClient<MessageRow>();
 		const view = render(
@@ -554,17 +601,28 @@ class TestClient<Row> implements RealtimeClient {
 	readonly subscriptions: TestSubscription<Row>[] = [];
 
 	subscribe<CurrentRow>(
-		_query: SealedLiveQuery<CurrentRow>,
-		options?: { materialize?: true; initialData?: readonly CurrentRow[] },
+		query: SealedLiveQuery<CurrentRow>,
+		options: MaterializedLiveQueryOptions<CurrentRow> &
+			AutoRenewOptions<CurrentRow>,
+	): AutoRenewingSubscription<MaterializedLiveQuerySubscription<CurrentRow>>;
+	subscribe<CurrentRow>(
+		query: SealedLiveQuery<CurrentRow>,
+		options: { materialize: false } & AutoRenewOptions<CurrentRow>,
+	): AutoRenewingSubscription<RawLiveQuerySubscription<CurrentRow>>;
+
+	subscribe<CurrentRow>(
+		query: SealedLiveQuery<CurrentRow>,
+		options?: MaterializedLiveQueryOptions<CurrentRow>,
 	): MaterializedLiveQuerySubscription<CurrentRow>;
 	subscribe<CurrentRow>(
-		_query: SealedLiveQuery<CurrentRow>,
+		query: SealedLiveQuery<CurrentRow>,
 		_options: { materialize: false },
 	): RawLiveQuerySubscription<CurrentRow>;
 	subscribe<CurrentRow>(
-		_query: SealedLiveQuery<CurrentRow>,
+		query: SealedLiveQuery<CurrentRow>,
 		options?: {
 			materialize?: boolean;
+			sealer?: QuerySealer<CurrentRow>;
 			initialData?: readonly CurrentRow[];
 		},
 	):
@@ -575,7 +633,11 @@ class TestClient<Row> implements RealtimeClient {
 				"Test client only supports materialized subscriptions",
 			);
 		}
-		const subscription = new TestSubscription(options?.initialData);
+		const subscription = new TestSubscription(
+			query,
+			options?.sealer,
+			options?.initialData,
+		);
 		this.subscriptions.push(
 			subscription as unknown as TestSubscription<Row>,
 		);
@@ -603,7 +665,28 @@ class TestSubscription<Row> implements MaterializedLiveQuerySubscription<Row> {
 	unsubscribed = false;
 	private snapshot: LiveQuerySnapshot<Row>;
 
-	constructor(initialData?: readonly Row[]) {
+	private readonly refresh: QueryRefreshController<Row>;
+
+	constructor(
+		query: SealedLiveQuery<Row>,
+		sealer?: QuerySealer<Row>,
+		initialData?: readonly Row[],
+	) {
+		this.refresh = new QueryRefreshController({
+			query,
+			refreshQuery: sealer?.seal,
+			renewSubscription: (replacement) => this.renew(replacement),
+			onRefreshExhausted: (error) =>
+				this.publish({
+					...this.snapshot,
+					status: "error",
+					error: Object.assign(new Error(String(error)), {
+						code: "QUERY_REFRESH_FAILED",
+						retryable: false,
+					}),
+				}),
+			subscription: this,
+		});
 		this.snapshot = {
 			status: "connecting",
 			error: undefined,
@@ -652,7 +735,13 @@ class TestSubscription<Row> implements MaterializedLiveQuerySubscription<Row> {
 		});
 	};
 
+	autoRenew = (): (() => void) => {
+		this.refresh.start();
+		return () => this.refresh.stop();
+	};
+
 	unsubscribe = (): void => {
+		this.refresh.stop();
 		this.unsubscribed = true;
 	};
 

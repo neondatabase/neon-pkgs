@@ -13,6 +13,8 @@ export {
 export { createRealtimeClient } from "./realtime-client.js";
 export type { SealedLiveQuery } from "./sealed-query.js";
 export type {
+	AutoRenewingSubscription,
+	AutoRenewOptions,
 	LiveQueryBatchInfo,
 	LiveQueryChange,
 	LiveQueryError,
@@ -20,6 +22,7 @@ export type {
 	LiveQueryState,
 	MaterializedLiveQueryOptions,
 	MaterializedLiveQuerySubscription,
+	QuerySealer,
 	RawLiveQueryOptions,
 	RawLiveQueryRow,
 	RawLiveQuerySubscription,

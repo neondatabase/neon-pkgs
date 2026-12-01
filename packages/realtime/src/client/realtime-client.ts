@@ -13,9 +13,12 @@ import {
 	createParserRegistry,
 	type PostgreSQLParserRegistry,
 } from "./postgres/parsers.js";
+import { QueryRefreshController } from "./query-refresh.js";
 import { type SealedLiveQuery, validateSealedQuery } from "./sealed-query.js";
 import { Subscription } from "./subscription.js";
 import type {
+	AutoRenewingSubscription,
+	AutoRenewOptions,
 	MaterializedLiveQueryOptions,
 	MaterializedLiveQuerySubscription,
 	RawLiveQueryOptions,
@@ -68,17 +71,27 @@ class RealtimeClientImpl implements RealtimeClient {
 
 	subscribe<Row>(
 		query: SealedLiveQuery<Row>,
+		options: MaterializedLiveQueryOptions<NoInferCompat<Row>> &
+			AutoRenewOptions<NoInferCompat<Row>>,
+	): AutoRenewingSubscription<MaterializedLiveQuerySubscription<Row>>;
+	subscribe<Row>(
+		query: SealedLiveQuery<Row>,
 		options?: MaterializedLiveQueryOptions<NoInferCompat<Row>>,
 	): MaterializedLiveQuerySubscription<Row>;
 	subscribe<Row>(
 		query: SealedLiveQuery<Row>,
-		options: RawLiveQueryOptions,
+		options: RawLiveQueryOptions<NoInferCompat<Row>> &
+			AutoRenewOptions<NoInferCompat<Row>>,
+	): AutoRenewingSubscription<RawLiveQuerySubscription<Row>>;
+	subscribe<Row>(
+		query: SealedLiveQuery<Row>,
+		options: RawLiveQueryOptions<NoInferCompat<Row>>,
 	): RawLiveQuerySubscription<Row>;
 	subscribe<Row>(
 		query: SealedLiveQuery<Row>,
 		options?:
 			| MaterializedLiveQueryOptions<NoInferCompat<Row>>
-			| RawLiveQueryOptions,
+			| RawLiveQueryOptions<NoInferCompat<Row>>,
 	): MaterializedLiveQuerySubscription<Row> | RawLiveQuerySubscription<Row> {
 		if (this.disposed) throw new Error("Realtime client is closed");
 		validateSealedQuery(query);
@@ -95,8 +108,12 @@ class RealtimeClientImpl implements RealtimeClient {
 			this.parsers,
 			initialData,
 			events,
+			options?.sealer,
 		);
 		registerSubscriptionEvents(subscription, events);
+		QueryRefreshController.forSubscription(subscription)?.setSubscription(
+			subscription,
+		);
 		const handle = this.coordinator.subscribe(query, {
 			events,
 			reconciliation: subscription,
