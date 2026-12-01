@@ -10,9 +10,17 @@ export {
 	pgTypeOids,
 	postgresJsParsers,
 } from "./postgres/index.js";
+export { createQuerySealer } from "./query-sealer.js";
 export { createRealtimeClient } from "./realtime-client.js";
 export type { SealedLiveQuery } from "./sealed-query.js";
 export type { SealedSubset } from "./sealed-subset.js";
+export type {
+	NonEmptyArray,
+	QuerySealingOptions,
+	QuerySealingRequest,
+	QuerySealingResponse,
+	QuerySealingTransport,
+} from "./sealing.js";
 export type {
 	AutoRenewingSubscription,
 	AutoRenewOptions,

@@ -5,7 +5,20 @@
  */
 
 export type { SealedSubset } from "./client/sealed-subset.js";
+export type {
+	NonEmptyArray,
+	QuerySealingRequest,
+	QuerySealingResponse,
+} from "./client/sealing.js";
 export { encodeTextParameter } from "./server/adapter.js";
+export type {
+	QueryHandler,
+	QuerySubsetSealer,
+} from "./server/query-handler.js";
+export {
+	createQueryHandler,
+	QueryRequestError,
+} from "./server/query-handler.js";
 export { isTypedRawSqlParameter } from "./server/raw-parameter.js";
 export type {
 	PostgresParameterHelpers,

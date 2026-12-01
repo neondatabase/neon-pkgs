@@ -10,6 +10,7 @@ export default defineConfig({
 		"src/index.react-native.ts",
 		"src/client.ts",
 		"src/server.ts",
+		"src/hono.ts",
 		"src/client/**/*.ts",
 		"src/server/**/*.ts",
 		"!src/**/*.test.*",

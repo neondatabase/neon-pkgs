@@ -1,6 +1,8 @@
 import type { NoInferCompat } from "./no-infer.js";
 import type { PostgreSQLParsers } from "./postgres/parsers.js";
 import type { SealedLiveQuery } from "./sealed-query.js";
+import type { SealedSubset } from "./sealed-subset.js";
+import type { NonEmptyArray } from "./sealing.js";
 
 /** Minimal WebSocket contract used by the Realtime client. */
 export interface WebSocketLike {
@@ -382,11 +384,16 @@ export interface RawLiveQueryOptions<Row = never> {
 }
 
 /** Application-owned transport for obtaining a replacement sealed query. */
-export interface QuerySealer<Row> {
+export interface QuerySealer<Row, Demand = never> {
 	/** Obtain authorization for the same exact query; the SDK schedules retries. */
 	readonly seal?: (options?: {
 		readonly signal?: AbortSignal;
 	}) => Promise<SealedLiveQuery<Row>>;
+	/** Obtain one or more subset grants using an application-defined demand. */
+	readonly sealSubset?: (options: {
+		readonly demand: Demand;
+		readonly signal?: AbortSignal;
+	}) => Promise<NonEmptyArray<SealedSubset<Row>>>;
 }
 
 /** Subscription options that enable automatic renewal. */

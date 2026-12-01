@@ -54,7 +54,12 @@
     "./schema/realtime-query-capability-v2.schema.json": "./schema/realtime-query-capability.schema.json",
     "./schema/realtime-query-capability-v3.schema.json": "./schema/realtime-query-capability-v3.schema.json",
     "./schema/realtime-subset-capability.schema.json": "./schema/realtime-subset-capability.schema.json",
-    "./schema/realtime-subset-capability-v1.schema.json": "./schema/realtime-subset-capability.schema.json"
+    "./schema/realtime-subset-capability-v1.schema.json": "./schema/realtime-subset-capability.schema.json",
+    "./hono": {
+      "types": "./dist/hono.d.ts",
+      "import": "./dist/hono.js",
+      "default": "./dist/hono.js"
+    }
   },
   "files": [
     "README.md",
@@ -90,6 +95,7 @@
     "ajv": "^8.20.0",
     "console-fail-test": "catalog:",
     "fast-check": "^4.9.0",
+    "hono": "4.12.25",
     "json-schema-to-typescript": "^16.0.0",
     "tsdown": "catalog:",
     "typescript": "catalog:",
@@ -97,10 +103,14 @@
     "ws": "catalog:"
   },
   "peerDependencies": {
-    "ws": "catalog:"
+    "ws": "catalog:",
+    "hono": "^4.7.8"
   },
   "peerDependenciesMeta": {
     "ws": {
+      "optional": true
+    },
+    "hono": {
       "optional": true
     }
   },

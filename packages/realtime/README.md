@@ -117,6 +117,133 @@ the concrete parent's selected output. Existing custom adapters need only
 `prepare()` for concrete subset queries; native callback construction is an
 optional adapter capability.
 
+### Shared sealing endpoints
+
+The optional `createQueryHandler` helper lets one application endpoint seal
+the parent and subsets. Authenticate the request and construct the authorized
+parent before dispatching its body:
+
+```ts
+import { createQueryHandler } from "@neon/realtime/server";
+
+export async function POST(request: Request) {
+  const user = await requireUser(request);
+  const query = realtime.query(messagesFor(user));
+  const handle = createQueryHandler(query, {
+    async sealSubset(input: PageDemand) {
+      const { afterId, limit } = parsePageDemand(input);
+      return [await query.sealSubset(rawSql(
+        "SELECT * FROM __parent WHERE id > $1 ORDER BY id LIMIT $2",
+        [afterId, limit],
+      ))];
+    },
+  });
+  return Response.json(await handle(await request.json()));
+}
+
+interface PageDemand { afterId: number; limit: number }
+```
+
+`requireUser`, `messagesFor` and `parsePageDemand` are application functions.
+Treat demand as untrusted: `parsePageDemand` must validate it and enforce any
+application limits. The callback's type annotation describes the RPC input;
+it does not validate network data. Integration-specific subset sealers can
+provide this validation and query construction instead.
+
+The handler validates the outer envelope and returns sealed data:
+
+| Request body | Operation |
+| --- | --- |
+| `{ type: "query" }` | `query.seal()` |
+| `{ type: "subset", demand }` | Configured `sealSubset(demand)` |
+
+Demand belongs to the application or integration; the envelope does not
+prescribe its schema. Subset sealing returns a `NonEmptyArray<SealedSubset<Row>>`.
+`createQueryHandler(query)` also works for parent-only endpoints; subset
+requests then throw `QueryRequestError` with code `SUBSETS_NOT_SUPPORTED`.
+Invalid envelopes use `INVALID_QUERY_REQUEST`. Framework-independent handlers
+leave response creation, status codes and application errors to your endpoint.
+
+On the client, `createQuerySealer` builds these envelopes and delegates requests
+to your transport callback. It performs no HTTP requests itself:
+
+```ts
+import { createQuerySealer } from "@neon/realtime/client";
+
+const sealer = createQuerySealer<Message, PageDemand>(async (body, { signal }) => {
+  const response = await fetch("/api/messages/live", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${await getAccessToken()}`,
+    },
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!response.ok) throw new Error("Could not seal request");
+  return response.json();
+});
+
+const sealedQuery = await sealer.seal(); // { type: "query" }
+const subsets = await sealer.sealSubset({
+  demand: { afterId: 42, limit: 50 },
+}); // { type: "subset", demand: ... }
+
+const subscription = client.subscribe(sealedQuery, { sealer });
+subscription.autoRenew();
+```
+
+`getAccessToken` is application code and can obtain fresh authentication for
+every request. Cancellation is passed separately from the body. Both helpers
+are optional: custom endpoints, separate callbacks and framework server
+functions remain supported. Subset grants authorize reads; sealing alone
+does not load rows.
+
+### Hono RPC
+
+`@neon/realtime/hono` adapts the same handler to a typed Hono route. Its factory
+runs for each request, giving authentication and parent construction access
+to the framework context:
+
+```ts
+import { Hono } from "hono";
+import { honoQueryHandler } from "@neon/realtime/hono";
+
+const app = new Hono().post("/api/messages/live", honoQueryHandler(async (c) => {
+  const user = await requireUser(c);
+  const query = realtime.query(messagesFor(user));
+  return createQueryHandler(query, { sealSubset: messageSubsetSealer(query) });
+}));
+export type AppType = typeof app;
+```
+
+`messageSubsetSealer` is an application or integration helper that validates
+demand and returns sealed subsets. Its expected input type becomes the RPC
+request type. For typed Hono context variables, annotate the factory's
+argument with your application's `Context<AppEnv>`.
+
+The client can use its usual authenticated Hono RPC client. Both row and
+demand types are inferred, including live-row fields such as `Date`:
+
+```ts
+import type { InferRequestType } from "hono/client";
+
+type SealRequest = InferRequestType<typeof api.api.messages.live.$post>["json"];
+const sealer = createQuerySealer(async (body: SealRequest, { signal }) => {
+  const response = await api.api.messages.live.$post(
+    { json: body }, { init: { signal } },
+  );
+  if (!response.ok) throw new Error("Could not seal request");
+  return response.json();
+});
+```
+
+The Hono adapter turns malformed JSON, invalid envelopes and unsupported
+subset requests into typed 400 responses. Authentication, application policy
+and sealing errors go to the application's normal Hono error handler.
+Hono is an optional peer used only by this entry point; the core helpers
+work with Fetch handlers, Express and other transports without it.
+
 ### Raw SQL parameters
 
 Bare strings, numbers, booleans, bigints, and `null` are sent in PostgreSQL text

@@ -909,6 +909,9 @@ importers:
       fast-check:
         specifier: ^4.9.0
         version: 4.10.2
+      hono:
+        specifier: 4.12.25
+        version: 4.12.25
       json-schema-to-typescript:
         specifier: ^16.0.0
         version: 16.0.0
