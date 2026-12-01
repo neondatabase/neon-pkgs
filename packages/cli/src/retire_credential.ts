@@ -8,7 +8,7 @@ import {
 	type StoredCredentials,
 	scopeOf,
 } from "@neon-internals/cli-core/credentials";
-import { getApiClient, type NeonApiClient } from "./api.js";
+import { getApiClient, isNeonApiError, type NeonApiClient } from "./api.js";
 import { revokeToken } from "./auth.js";
 import { storeFor } from "./credential_io.js";
 import { log } from "./log.js";
@@ -112,11 +112,21 @@ export const retirePreviousCredential = async (
 			apiKey: existing.apiKey,
 			apiHost: props.apiHost,
 		});
-		if (await withdrawKey(client, existing.scope, existing.keyId)) {
+		const withdrawal = await withdrawKey(
+			client,
+			existing.scope,
+			existing.keyId,
+		);
+		if (withdrawal.revoked) {
 			log.info(`Revoked the key it replaces (id ${existing.keyId})`);
+		} else if (alreadyInvalid(withdrawal)) {
+			log.info(
+				`The key it replaces (id ${existing.keyId}) was already invalid; nothing to revoke`,
+			);
 		} else {
+			// The profile now holds the replacement, so `--profile` revokes with it and at its host.
 			log.warning(
-				`Could not revoke the key it replaces (id ${existing.keyId}); it may still be live. Remove it with: neon api-keys revoke ${existing.keyId}`,
+				`Could not revoke the key it replaces (id ${existing.keyId}): ${withdrawal.reason}. It may still be live. Remove it with: neon api-keys revoke ${existing.keyId}${existing.scope.orgId ? ` --org-id ${existing.scope.orgId}` : ""} --profile ${name}`,
 			);
 		}
 		return;
@@ -130,28 +140,47 @@ export const retirePreviousCredential = async (
 	);
 };
 
-/** A failed revoke must not strand the caller. */
+export type Withdrawal =
+	| { revoked: true }
+	| { revoked: false; reason: string; status?: number };
+
+/**
+ * A failed revoke must not strand the caller. Failures are returned rather than logged, because
+ * every caller already words its own warning with the follow-up command.
+ */
 export const withdrawKey = async (
 	client: NeonApiClient,
 	scope: KeyScope,
 	keyId: number | undefined,
-): Promise<boolean> => {
-	if (!Number.isSafeInteger(keyId) || (keyId as number) <= 0) return false;
+): Promise<Withdrawal> => {
+	if (!Number.isSafeInteger(keyId) || (keyId as number) <= 0) {
+		return { revoked: false, reason: "no valid key id" };
+	}
 	try {
 		const { data } = scope.orgId
 			? await client.revokeOrgApiKey(scope.orgId, keyId as number)
 			: await client.revokeApiKey(keyId as number);
 		// A true response for another id does not prove this key was revoked.
-		return data.revoked === true && data.id === keyId;
+		return data.revoked === true && data.id === keyId
+			? { revoked: true }
+			: { revoked: false, reason: "Neon did not confirm the revocation" };
 	} catch (err) {
-		log.warning(
-			"Failed to revoke API key %d: %s",
-			keyId,
-			err instanceof Error ? err.message : String(err),
-		);
-		return false;
+		return {
+			revoked: false,
+			reason: err instanceof Error ? err.message : String(err),
+			...(isNeonApiError(err) && err.status !== undefined
+				? { status: err.status }
+				: {}),
+		};
 	}
 };
+
+/**
+ * Only meaningful when the request authenticated as the key being revoked: a 401 then means
+ * that key no longer works for anyone, so there is nothing left to revoke.
+ */
+export const alreadyInvalid = (withdrawal: Withdrawal): boolean =>
+	!withdrawal.revoked && withdrawal.status === 401;
 
 export const revokeTokenSet = async (
 	credentials: StoredCredentials,
