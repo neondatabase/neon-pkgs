@@ -17,6 +17,7 @@ export type {
 	RealtimeAdapterSource,
 	RealtimeDirectServer,
 	RealtimeDirectServerOptions,
+	RealtimeQuery,
 	RealtimeServer,
 	RealtimeServerOptions,
 	SealedLiveQuery,

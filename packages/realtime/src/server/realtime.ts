@@ -1,5 +1,6 @@
 import type { PostgreSQLParsers } from "../client/postgres/parsers.js";
 import type { SealedLiveQuery } from "../client/sealed-query.js";
+import type { SealedSubset } from "../client/sealed-subset.js";
 import type {
 	MaterializedLiveQueryOptions,
 	MaterializedLiveQuerySubscription,
@@ -17,6 +18,7 @@ import {
 	createCapabilityIssuer,
 	parseRealtimeSecret,
 } from "./capability/index.js";
+import { createSubsetCapabilityIssuer } from "./capability/issuer.js";
 import { DirectLiveQueryClient } from "./direct-client.js";
 import {
 	isRawSqlQuery,
@@ -25,6 +27,7 @@ import {
 } from "./raw-sql.js";
 
 export type { SealedLiveQuery } from "../client/sealed-query.js";
+export type { SealedSubset } from "../client/sealed-subset.js";
 export type {
 	PreparedLiveQuery,
 	PreparedLiveQueryParameter,
@@ -65,12 +68,32 @@ interface PreparedQuery {
 	readonly source: QuerySource;
 }
 
+/** A server-only parent definition that issues fresh parent and subset grants. */
+export interface RealtimeQuery<Row, Query = RawSqlQuery<unknown>> {
+	/** Seal the captured parent definition with a fresh expiry. */
+	seal(): Promise<SealedLiveQuery<Row>>;
+	/**
+	 * Seal a complete subset SELECT over `__parent`, preserving the parent's
+	 * output columns. PostgreSQL placeholders in each query start at `$1`.
+	 * The Realtime service validates the subset structure when it is read.
+	 */
+	sealSubset(query: SealableQuery<Query>): Promise<SealedSubset<Row>>;
+}
+
 /**
  * Server-only Realtime capability issuer.
  *
  * @typeParam Query - Query object accepted by the configured adapter.
  */
 export interface RealtimeServer<Query> {
+	/**
+	 * Capture an authorized parent definition for repeatable parent and subset
+	 * sealing. Keep row authorization in this parent: on-demand subscriptions
+	 * receive its complete change stream, including unloaded rows.
+	 */
+	query<ConcreteQuery extends SealableQuery<Query>>(
+		query: ConcreteQuery,
+	): RealtimeQuery<QueryRow<ConcreteQuery>, Query>;
 	/**
 	 * Encrypt a concrete query as a short-lived sealed query.
 	 *
@@ -201,8 +224,14 @@ export function createRealtime<Query = RawSqlQuery<unknown>>(
 ): RealtimeServer<Query> | RealtimeDirectServer<Query> {
 	const adapter = options.adapter;
 	validateDatabaseName(options.db);
+	const secret = parseRealtimeSecret(options.secret);
 	const issueCapability = createCapabilityIssuer(
-		parseRealtimeSecret(options.secret),
+		secret,
+		options.db,
+		options.debugMode === true ? "full" : "safe",
+	);
+	const issueSubset = createSubsetCapabilityIssuer(
+		secret,
 		options.db,
 		options.debugMode === true ? "full" : "safe",
 	);
@@ -230,8 +259,26 @@ export function createRealtime<Query = RawSqlQuery<unknown>>(
 		input: SealInput<ConcreteQuery>,
 	): Promise<SealedLiveQuery<QueryRow<ConcreteQuery>>> =>
 		sealPrepared<QueryRow<ConcreteQuery>>(prepare(input.query));
+	const query = <ConcreteQuery extends SealableQuery<Query>>(
+		definition: ConcreteQuery,
+	): RealtimeQuery<QueryRow<ConcreteQuery>, Query> => {
+		const parent = prepare(definition);
+		return Object.freeze({
+			seal: () => sealPrepared<QueryRow<ConcreteQuery>>(parent),
+			sealSubset: async (definition: SealableQuery<Query>) => {
+				const subset = prepare(definition);
+				return Object.freeze(
+					await issueSubset(
+						parent.query,
+						subset.query,
+						subset.source,
+					),
+				);
+			},
+		});
+	};
 
-	if (!("url" in options)) return Object.freeze({ seal });
+	if (!("url" in options)) return Object.freeze({ seal, query });
 
 	const directClient = new DirectLiveQueryClient({
 		url: options.url,
@@ -259,6 +306,7 @@ export function createRealtime<Query = RawSqlQuery<unknown>>(
 
 	return Object.freeze({
 		seal,
+		query,
 		subscribe,
 		close: () => directClient.close(),
 	});

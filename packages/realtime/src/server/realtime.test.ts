@@ -9,6 +9,7 @@ import {
 	type RealtimeAdapter,
 	rawSql,
 	type SealedLiveQuery,
+	type SealedSubset,
 } from "./realtime.js";
 
 const KEY = Uint8Array.from({ length: 32 }, (_, index) => index);
@@ -24,6 +25,79 @@ afterEach(() => {
 });
 
 describe("Realtime backend SDK", () => {
+	it("seals subsets against the captured raw parent with independent bindings", async () => {
+		const realtime = createRealtime({ secret: SECRET, db: "app" });
+		const query = realtime.query(messagesByOwner("alice"));
+		const parent = await query.seal();
+		const subset = await query.sealSubset(
+			rawSql(
+				"SELECT * FROM __parent WHERE id > $1 ORDER BY id LIMIT $2",
+				[7, 50],
+			),
+		);
+		expectTypeOf(parent).toEqualTypeOf<SealedLiveQuery<MessageRow>>();
+		expectTypeOf(subset).toEqualTypeOf<SealedSubset<MessageRow>>();
+		expect(subset.parentQueryFingerprint).toBe(parent.queryFingerprint);
+		expect(await capabilityClaims(subset.capability)).toMatchObject({
+			purpose: "read_subset",
+			database: "app",
+			parent: {
+				query_fingerprint: parent.queryFingerprint,
+				parameters: [{ type_oid: 0, value: "YWxpY2U=" }],
+			},
+			sql: "SELECT * FROM __parent WHERE id > $1 ORDER BY id LIMIT $2",
+			parameters: [
+				{ type_oid: 0, value: "Nw==" },
+				{ type_oid: 0, value: "NTA=" },
+			],
+		});
+		expect(JSON.parse(JSON.stringify(subset))).toEqual(subset);
+		expect(Object.isFrozen(query)).toBe(true);
+		expect(Object.isFrozen(subset)).toBe(true);
+	});
+
+	it("captures adapter-owned parent SQL and values before they can change", async () => {
+		const prepared = {
+			sql: "SELECT id, body FROM messages WHERE owner = $1",
+			parameters: [{ typeOid: 0, value: "alice" }],
+		};
+		const prepare = vi.fn(() => prepared);
+		const realtime = createRealtime<object>({
+			secret: SECRET,
+			db: "app",
+			adapter: { prepare },
+		});
+		const query = realtime.query({});
+		prepared.sql = "SELECT id, body FROM messages";
+		defined(prepared.parameters[0]).value = "bob";
+		const first = await query.seal();
+		const second = await query.seal();
+		const subset = await query.sealSubset(
+			rawSql("SELECT * FROM __parent LIMIT $1", [5]),
+		);
+		expect(prepare).toHaveBeenCalledOnce();
+		expect(first.queryFingerprint).toBe(second.queryFingerprint);
+		expect(first.capability).not.toBe(second.capability);
+		expect(await capabilityClaims(subset.capability)).toMatchObject({
+			parent: {
+				sql: "SELECT id, body FROM messages WHERE owner = $1",
+				parameters: [{ type_oid: 0, value: "YWxpY2U=" }],
+			},
+		});
+	});
+
+	it("keeps existing direct sealing equivalent to sealing a parent handle", async () => {
+		vi.spyOn(Date, "now").mockReturnValue(1_700_000_000_123);
+		const realtime = createRealtime({ secret: SECRET, db: "app" });
+		const definition = messagesByOwner("alice");
+		const direct = await realtime.seal({ query: definition });
+		const handle = await realtime.query(definition).seal();
+		expect(handle.queryFingerprint).toBe(direct.queryFingerprint);
+		expect(await capabilityClaims(handle.capability)).toEqual(
+			await capabilityClaims(direct.capability),
+		);
+	});
+
 	it("exports the bounded adapter source type", () => {
 		expectTypeOf<PublicRealtimeAdapterSource>().toEqualTypeOf<
 			"drizzle" | "kysely" | "custom"

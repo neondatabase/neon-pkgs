@@ -81,6 +81,35 @@ available as `error.sqlState` on the subscription error.
 on a browser client binds its WebSocket to that database; later subscriptions
 on that client must target the same database.
 
+### Parent definitions and subset grants
+
+A server-only query handle captures a prepared parent definition and seals
+fresh parent or subset grants from it:
+
+```ts
+const query = realtime.query(rawSql<Message>(
+  "SELECT id, body FROM messages WHERE channel_id = $1",
+  [channelId],
+));
+const sealedQuery = await query.seal();
+const sealedSubset = await query.sealSubset(rawSql(
+  "SELECT * FROM __parent WHERE id > $1 ORDER BY id LIMIT $2",
+  [afterId, 50],
+));
+```
+
+`query.seal()` is equivalent to the existing `realtime.seal({ query })` form.
+The handle stays on the application backend; both sealed values are JSON data.
+Each call issues fresh credentials for the captured definition.
+
+A subset selects the parent's full output from the reserved `__parent` relation,
+with optional filtering, ordering, limit and offset. Its placeholders start at
+`$1` independently of the parent's. A grant is bound to that exact parent;
+the service validates the subset's structure when it is read. Put row access
+restrictions in the parent because an on-demand subscription receives its
+complete change stream, including changes to unloaded rows. Subset grants
+cannot subscribe to or renew a parent query.
+
 ### Raw SQL parameters
 
 Bare strings, numbers, booleans, bigints, and `null` are sent in PostgreSQL text
