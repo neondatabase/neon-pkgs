@@ -55,7 +55,7 @@ forwarded to TanStack DB.
 The sealed query preserves its live row type, including values such as `Date`,
 through JSON-aware RPC typing.
 
-The integration synchronizes eagerly. It applies each complete-row replacement
+The integration synchronizes eagerly by default. It applies each complete-row replacement
 or incremental change batch as one TanStack sync transaction. Realtime
 `connecting` maps to a loading collection until the first complete result and
 `live` maps to ready. Once ready, a collection retains its usable rows while a
@@ -73,8 +73,58 @@ membership and values and explicitly ignores move operations. TanStack's local
 queries can establish their own order; collection iteration does not preserve
 the server sequence, including for a query with `ORDER BY` or `LIMIT`. Use the
 core materialized API or React integration when server order is required.
-Upgrade core and this adapter together to 0.2.0 after deploying a server that
-accepts `neon.realtime.v2`.
+Deploy a server accepting `neon.realtime.v4` before upgrading core and this
+adapter together. Finite subset execution is additionally required for
+on-demand collections.
+
+## Load query-driven subsets
+
+Set `syncMode: "on-demand"` and provide `sealSubset`. TanStack plans the data
+needed by its queries; the adapter sends that demand to your sealing callback,
+reads the returned subsets through Realtime, and materializes their updates.
+
+```ts
+const customers = createCollection(realtimeCollectionOptions({
+  id: "customers",
+  client,
+  query: sealedQuery,
+  syncMode: "on-demand",
+  refreshQuery: sealer.seal,
+  sealSubset: sealer.sealSubset,
+  getKey: (customer) => customer.id,
+}));
+```
+
+`sealer` can come from core's `createQuerySealer`, using your authenticated
+transport and the shared endpoint below. You can also supply independent
+`refreshQuery` and `sealSubset` callbacks that call separate routes or server
+functions. `sealSubset({ demand, signal })` returns a nonempty array of sealed
+subsets; cancellation is separate from the serialized demand.
+
+Use normal TanStack queries over the collection. The adapter opens one raw
+on-demand subscription and becomes ready after admission. It discards live row
+payloads until its first subset load starts, while still processing stream
+state and transaction confirmations. From then on it retains subset rows and
+subsequent live upserts for the authorized parent, and applies removals. Rows
+remain cached when a query releases its demand; eviction is deferred.
+
+A load completes once all its establishing TanStack commits are queryable.
+This includes writes held behind optimistic mutations. `utils.awaitTxId()`
+keeps confirming the stream's committed transactions so those mutations can
+finish. Subset-specific failures reject their load while keeping cached rows
+and the live subscription usable. A reset clears synced rows and completed
+coverage, cancels obsolete work, and lets TanStack re-establish active demand.
+A continuity-preserving reconnect retains them.
+
+Identical completed demand can be reused, and unabortable identical pending
+requests can share work. TanStack's `refetch: true` requests fresh reads.
+Independently cancellable requests remain separate. Parent renewal still uses
+the existing `refreshQuery` callback and the raw subscription's scheduler.
+
+Use an unordered incremental parent without top-level ordering, limit or offset.
+Deploy a Realtime backend supporting protocol v4 and finite subset reads before
+using on-demand collections. TanStack owns reset/reload recovery request shapes,
+including its current ordered-query recovery policy.
 
 ## Restarts and expired queries
 
@@ -221,6 +271,10 @@ cursor expansion's upstream license is in `THIRD_PARTY_NOTICES.md`.
 options with a Realtime-owned `sync` implementation and an additional
 `utils.awaitTxId()` method. The package also exports the corresponding config,
 options, and utilities types for reusable collection factories.
+
+`OnDemandRealtimeCollectionConfig` and `SealSubsetFn` describe the on-demand
+configuration and application sealing transport. `RealtimeCollectionConfig`
+continues to describe the default eager configuration.
 
 The server entry exports `createSubsetSealer`, `SubsetSealer` and
 `ValidateSubsetFn`. Both entries export the `SubsetDemand` and

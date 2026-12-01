@@ -5,6 +5,7 @@
  */
 
 export type {
+	OnDemandRealtimeCollectionConfig,
 	RealtimeCollectionConfig,
 	RealtimeCollectionOptions,
 	RealtimeCollectionUtils,
@@ -14,3 +15,4 @@ export type {
 	SerializedSubsetDemand,
 	SubsetDemand,
 } from "./subset-demand/types.js";
+export type { SealSubsetFn } from "./subset-loader.js";
