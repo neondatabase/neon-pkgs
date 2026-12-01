@@ -530,6 +530,7 @@ describe("pullConfig", () => {
 		// No buckets → no `preview` on the resolvable config, so `fetchEnv` never mints a
 		// storage credential or probes the storage endpoint.
 		expect(pulled.config.preview).toBeUndefined();
+		expect(pulled.bucketsUnavailable).toBeUndefined();
 	});
 
 	test("reports issued credential metadata (secret-free) under preview", async () => {
@@ -582,6 +583,7 @@ describe("pullConfig", () => {
 				throw new PlatformError(
 					ErrorCode.FeatureUnavailable,
 					"Object storage is a Preview feature that is not available for this project or region.",
+					{ details: { status: 404, requestId: "req-buckets-1" } },
 				);
 			}
 		}
@@ -614,6 +616,10 @@ describe("pullConfig", () => {
 		// throwing.
 		expect(pulled.config.auth).toBe(true);
 		expect(pulled.preview?.buckets ?? []).toEqual([]);
+		expect(pulled.bucketsUnavailable).toEqual({
+			status: 404,
+			requestId: "req-buckets-1",
+		});
 	});
 
 	describe("request scheduling", () => {

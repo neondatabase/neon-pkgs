@@ -14,7 +14,7 @@ import {
 } from "../neon_services.js";
 import { getCliName } from "../utils/cli_name.js";
 import type { ResolvedBranchRef } from "../utils/enrichers.js";
-import type { PullOutcome } from "./env.js";
+import type { PullOutcome, StaleStorage } from "./env.js";
 
 /** Wide enough for the longest label ("Object Storage") plus a gutter, so blocks align. */
 const LABEL_WIDTH = 16;
@@ -144,14 +144,6 @@ export const formatPulledEnv = (
 			),
 		);
 	}
-	if (outcome.staleStorage) {
-		lines.push(
-			row(
-				"",
-				`The AWS_* values already in ${displayPath(outcome.file, cwd)} were not updated and may belong to another branch.`,
-			),
-		);
-	}
 	if (fresh.size > 0) {
 		lines.push("  * new credential value");
 	}
@@ -166,4 +158,31 @@ export const formatPulledEnv = (
 		);
 	}
 	return `${lines.join("\n")}\n`;
+};
+
+/** Names the bucket read behind the removal, so a report carries the response that caused it. */
+export const staleStorageWarning = (
+	stale: StaleStorage,
+	branchId: string,
+	file: string,
+): string => {
+	const removed =
+		`Removed ${stale.removed.join(", ")} from ${file}: they are Object Storage ` +
+		`credentials for branch ${stale.branchId}`;
+	if (stale.noBuckets === undefined) {
+		return `${removed}, and this pull wrote none for ${branchId}.`;
+	}
+	const { failed } = stale.noBuckets;
+	const read =
+		failed === undefined
+			? "came back empty"
+			: "failed" +
+				(failed.status !== undefined
+					? ` with HTTP ${failed.status}`
+					: "") +
+				(failed.requestId ? ` (request id ${failed.requestId})` : "");
+	return (
+		`${removed}, and the bucket list for ${branchId} ${read}. ` +
+		`Run \`${getCliName()} env pull\` again if ${branchId} should have buckets.`
+	);
 };

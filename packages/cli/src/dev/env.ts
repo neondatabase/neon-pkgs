@@ -157,6 +157,11 @@ export type ResolvedNeonEnvVars = ReusedBranchEnv & {
 	withheld?: readonly NeonService[];
 	/** Plan identifiers neon.ts declares that the branch lacks; see {@link DevEnvContext.skipUndeployed}. */
 	undeployed?: readonly string[];
+	/**
+	 * Set when the no-`neon.ts` resolution found no buckets on the branch. `failed` is the
+	 * bucket list's error response when it was read as "no buckets".
+	 */
+	noBuckets?: { failed?: { status?: number; requestId?: string } };
 };
 
 const CLAIMABLE_UNSUPPORTED_SERVICES: ReadonlySet<NeonService> = new Set([
@@ -489,7 +494,17 @@ export const resolveNeonEnvVars = async (
 							config.preview?.buckets !== undefined,
 					})
 				: await fetchAndProject(config, ctx, { resolvedBranch });
-		return withheld.length > 0 ? { ...resolved, withheld } : resolved;
+		return {
+			...resolved,
+			...(withheld.length > 0 ? { withheld } : {}),
+			...(pulled.config.preview?.buckets === undefined
+				? {
+						noBuckets: pulled.bucketsUnavailable
+							? { failed: pulled.bucketsUnavailable }
+							: {},
+					}
+				: {}),
+		};
 	}
 
 	throw new MissingBranchContextError(

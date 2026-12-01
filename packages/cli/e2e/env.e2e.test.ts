@@ -168,19 +168,72 @@ describe.sequential("e2e — neon env pull against the real API", () => {
 				inDir(dir),
 			);
 
-			expect(checkedOut.code, checkedOut.stderr).toBe(0);
-			expect(checkedOut.stderr).not.toMatch(/Removed|Not pulled/);
+			const stderr = checkedOut.stderr;
+			expect(checkedOut.code, stderr).toBe(0);
+			expect(stderr).not.toMatch(/Removed|Not pulled/);
 			const env = readEnvFile(join(dir, ".env.local"));
 			const newBranch = env.NEON_BRANCH_ID;
-			expect(newBranch).toMatch(/^br-/);
-			expect(newBranch).not.toBe(branchId);
-			expect(new URL(env.AWS_ENDPOINT_URL_S3 ?? "").hostname).toMatch(
-				new RegExp(`^${newBranch}\\.`),
+			expect(newBranch, stderr).toMatch(/^br-/);
+			expect(newBranch, stderr).not.toBe(branchId);
+			expect(env.AWS_ENDPOINT_URL_S3, stderr).toMatch(
+				new RegExp(`^https://${newBranch}\\.`),
 			);
-			expect(
-				new URL(env.NEON_AI_GATEWAY_BASE_URL ?? "").hostname,
-			).toMatch(new RegExp(`^${newBranch}-`));
-			expect(env.NEON_AI_GATEWAY_TOKEN).toBeDefined();
+			expect(env.NEON_AI_GATEWAY_BASE_URL, stderr).toMatch(
+				new RegExp(`^https://${newBranch}-`),
+			);
+			expect(env.NEON_AI_GATEWAY_TOKEN, stderr).toBeDefined();
+		});
+
+		it("env pull removes another branch's Object Storage credentials when the branch has no buckets", async () => {
+			const dir = scratch();
+			const linked = await runCli(
+				["link", "--project-id", projectId, "--branch", branchId],
+				inDir(dir),
+			);
+			expect(linked.code, linked.stderr).toBe(0);
+			const created = await runCli(
+				[
+					"branches",
+					"create",
+					"--project-id",
+					projectId,
+					"--name",
+					"e2e-no-buckets",
+				],
+				{ json: false },
+			);
+			expect(created.code, created.stderr).toBe(0);
+			await waitForProjectReady(projectId);
+			const deleted = await runCli(
+				[
+					"bucket",
+					"delete",
+					"uploads",
+					"--project-id",
+					projectId,
+					"--branch",
+					"e2e-no-buckets",
+				],
+				{ json: false },
+			);
+			expect(deleted.code, deleted.stderr).toBe(0);
+
+			const pulled = await runCli(
+				["env", "pull", "--branch", "e2e-no-buckets"],
+				inDir(dir),
+			);
+
+			expect(pulled.code, pulled.stderr).toBe(0);
+			const env = readEnvFile(join(dir, ".env.local"));
+			expect(env.AWS_ACCESS_KEY_ID, pulled.stderr).toBeUndefined();
+			expect(env.AWS_SECRET_ACCESS_KEY, pulled.stderr).toBeUndefined();
+			expect(env.AWS_ENDPOINT_URL_S3, pulled.stderr).toBeUndefined();
+			expect(env.AWS_REGION, pulled.stderr).toBeDefined();
+			expect(pulled.stderr).toMatch(
+				new RegExp(
+					`WARNING: Removed AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_ENDPOINT_URL_S3 from \\S+: they are Object Storage credentials for branch ${branchId}, and the bucket list for br-\\S+ came back empty\\.`,
+				),
+			);
 		});
 	});
 });
