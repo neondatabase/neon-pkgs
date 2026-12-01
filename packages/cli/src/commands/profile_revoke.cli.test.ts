@@ -60,7 +60,7 @@ const startApi = async (): Promise<FakeApi> => {
 				});
 			}
 			if (revokeAnswer === "server-error") {
-				return reply(500, { message: "Internal Server Error" });
+				return reply(500, { message: "Internal Server Error." });
 			}
 			return reply(200, { id: Number(revoke[1]), revoked: true });
 		}
@@ -110,7 +110,8 @@ const storeOldKey = (extra: Record<string, unknown> = {}): void => {
 
 type Run = { code: number | null; stdout: string; stderr: string };
 
-const runCli = (args: string[]): Promise<Run> =>
+/** `withHostFlag: false` leaves the host to the profile's recorded `apiHost`. */
+const runCli = (args: string[], { withHostFlag = true } = {}): Promise<Run> =>
 	new Promise((resolve, reject) => {
 		const cp = fork(
 			join(process.cwd(), "./dist/cli.js"),
@@ -119,8 +120,7 @@ const runCli = (args: string[]): Promise<Run> =>
 				configDir,
 				"--context-file",
 				join(configDir, ".neon"),
-				"--api-host",
-				api.url,
+				...(withHostFlag ? ["--api-host", api.url] : []),
 				"--no-analytics",
 				...args,
 			],
@@ -172,7 +172,7 @@ describe("profile create, replacing a minted key", () => {
 			token: "napi_old",
 		});
 		expect(linesAboutKey7(run)).toEqual([
-			`The key it replaces (id 7) was already invalid on ${new URL(api.url).host}; nothing to revoke`,
+			`The key it replaces (id 7) was already invalid on ${new URL(api.url).host}; nothing to revoke there`,
 		]);
 	});
 
@@ -226,6 +226,52 @@ describe("profile create, replacing a minted key", () => {
 	});
 });
 
+describe("profile create, replacing a named profile's minted key", () => {
+	test("the command names the profile, so it runs with the replacement at its host", async () => {
+		writeFileSync(
+			join(configDir, "profiles.json"),
+			JSON.stringify({
+				version: 1,
+				profiles: {
+					work: {
+						credentials: "credentials.work.json",
+						apiHost: api.url,
+					},
+				},
+			}),
+			{ mode: 0o600 },
+		);
+		writeFileSync(
+			join(configDir, "credentials.work.json"),
+			JSON.stringify({ type: "api_key", api_key: "napi_old", key_id: 7 }),
+			{ mode: 0o600 },
+		);
+		api.answerRevoke("server-error");
+
+		const run = await runCli(
+			["profile", "create", "work", "--api-key", "napi_new"],
+			{ withHostFlag: false },
+		);
+
+		expect(run.code).toBe(0);
+		expect(linesAboutKey7(run)).toEqual([
+			"WARNING: Could not revoke the key it replaces (id 7): Internal Server Error. It may still be live. Remove it with: neon api-keys revoke 7 --profile work",
+		]);
+
+		api.answerRevoke("revoke");
+		const followUp = await runCli(
+			["api-keys", "revoke", "7", "--profile", "work"],
+			{ withHostFlag: false },
+		);
+		expect(followUp.code).toBe(0);
+		expect(api.seen.at(-1)).toEqual({
+			method: "DELETE",
+			path: "/api_keys/7",
+			token: "napi_new",
+		});
+	});
+});
+
 describe("profile remove", () => {
 	test("a key that was already revoked gets one line saying so", async () => {
 		storeOldKey();
@@ -235,7 +281,7 @@ describe("profile remove", () => {
 
 		expect(run.code).toBe(0);
 		expect(linesAboutKey7(run)).toEqual([
-			`The API key (id 7) was already invalid on ${new URL(api.url).host}; nothing to revoke`,
+			`The API key (id 7) was already invalid on ${new URL(api.url).host}; nothing to revoke there`,
 		]);
 	});
 

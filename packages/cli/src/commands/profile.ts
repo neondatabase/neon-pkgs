@@ -1206,7 +1206,7 @@ const rotateKey = async (props: ProfileProps & { name: string }) => {
 		return;
 	}
 	log.warning(
-		"Stored the new key, but could not revoke the previous one (id %d: %s) — it may still be live. Revoke it with: neon api-keys revoke %d%s",
+		"Stored the new key, but could not revoke the previous one (id %d): %s. It may still be live. Revoke it with: neon api-keys revoke %d%s",
 		previousKeyId,
 		withdrawal.reason,
 		previousKeyId,
@@ -1292,7 +1292,7 @@ const remove = async (props: ProfileProps & { name: string; yes: boolean }) => {
 				log.info(`Revoked the API key (id ${keyId})`);
 			} else if (alreadyInvalid(withdrawal)) {
 				log.info(
-					`The API key (id ${keyId}) was already invalid on ${new URL(props.apiHost).host}; nothing to revoke`,
+					`The API key (id ${keyId}) was already invalid on ${new URL(props.apiHost).host}; nothing to revoke there`,
 				);
 			} else {
 				log.warning(

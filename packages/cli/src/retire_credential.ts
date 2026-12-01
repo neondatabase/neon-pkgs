@@ -8,6 +8,7 @@ import {
 	type StoredCredentials,
 	scopeOf,
 } from "@neon-internals/cli-core/credentials";
+import { DEFAULT_PROFILE } from "@neon-internals/cli-core/profiles";
 import { getApiClient, isNeonApiError, type NeonApiClient } from "./api.js";
 import { revokeToken } from "./auth.js";
 import { storeFor } from "./credential_io.js";
@@ -121,11 +122,12 @@ export const retirePreviousCredential = async (
 			log.info(`Revoked the key it replaces (id ${existing.keyId})`);
 		} else if (alreadyInvalid(withdrawal)) {
 			log.info(
-				`The key it replaces (id ${existing.keyId}) was already invalid on ${new URL(props.apiHost).host}; nothing to revoke`,
+				`The key it replaces (id ${existing.keyId}) was already invalid on ${new URL(props.apiHost).host}; nothing to revoke there`,
 			);
 		} else {
+			// Without --profile a named profile's command would run as DEFAULT, at DEFAULT's host.
 			log.warning(
-				`Could not revoke the key it replaces (id ${existing.keyId}): ${withdrawal.reason}. It may still be live. Remove it with: neon api-keys revoke ${existing.keyId}${existing.scope.orgId ? ` --org-id ${existing.scope.orgId}` : ""}`,
+				`Could not revoke the key it replaces (id ${existing.keyId}): ${withdrawal.reason}. It may still be live. Remove it with: neon api-keys revoke ${existing.keyId}${existing.scope.orgId ? ` --org-id ${existing.scope.orgId}` : ""}${name === DEFAULT_PROFILE ? "" : ` --profile ${name}`}`,
 			);
 		}
 		return;
@@ -166,7 +168,11 @@ export const withdrawKey = async (
 	} catch (err) {
 		return {
 			revoked: false,
-			reason: err instanceof Error ? err.message : String(err),
+			// Callers continue the sentence after the reason, and some messages end in a period.
+			reason: (err instanceof Error ? err.message : String(err)).replace(
+				/\.$/,
+				"",
+			),
 			...(isNeonApiError(err) && err.status !== undefined
 				? { status: err.status }
 				: {}),
