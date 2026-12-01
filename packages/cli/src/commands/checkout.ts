@@ -83,7 +83,7 @@ export const builder = (argv: yargs.Argv) =>
 		})
 		.options({
 			"project-id": {
-				describe: "Project ID",
+				describe: "Project ID (default: NEON_PROJECT_ID, else .neon)",
 				type: "string",
 			},
 			"env-pull": {
@@ -154,7 +154,7 @@ export const handler = async (props: CheckoutProps) => {
 
 	// Branch listing is project-scoped, so `projectId` is the only thing
 	// `checkout` actually needs. Resolve it through the standard chain
-	// (--project-id flag > .neon file > single-project auto-detect); when
+	// (--project-id flag > NEON_PROJECT_ID > .neon file > single-project auto-detect); when
 	// nothing resolves, fall back to an interactive `neonctl link`.
 	const projectId = await resolveProjectId(props);
 
@@ -547,10 +547,10 @@ const notFoundMessage = (
 /**
  * Resolve the org id to heal into the context file.
  *
- * Prefer an org id we already know (from `--org-id`, the `.neon` file, or a
- * freshly-run `link`). Otherwise look it up from the project itself so the
- * `.neon` file ends up with an accurate `orgId` even when it was previously
- * missing. Projects on a personal account have no org; in that case (or if the
+ * Prefer an org id we already know (from `--org-id`, a freshly-run `link`, or
+ * the `.neon` file when it names this project). Otherwise look it up from the
+ * project itself so the `.neon` file ends up with an accurate `orgId` even
+ * when it was previously missing. Projects on a personal account have no org; in that case (or if the
  * lookup fails for a non-auth reason) we return `undefined` and simply omit the
  * field rather than failing the checkout.
  */
@@ -558,7 +558,16 @@ const resolveOrgId = async (
 	props: CheckoutProps,
 	projectId: string,
 ): Promise<string | undefined> => {
-	if (props.orgId) {
+	// The org filled in from `.neon` belongs to `.neon`'s project, and a project from
+	// `--project-id` or NEON_PROJECT_ID can live in another org. An org that differs from
+	// `.neon`'s came from `--org-id`.
+	const linked = readContextFile(props.contextFile);
+	if (
+		props.orgId &&
+		(linked.projectId === undefined ||
+			linked.projectId === projectId ||
+			props.orgId !== linked.orgId)
+	) {
 		return props.orgId;
 	}
 	try {
@@ -580,10 +589,11 @@ const resolveOrgId = async (
 /**
  * Resolve the project id `checkout` should target.
  *
- * `props.projectId` is already populated from the `--project-id` flag or the
- * closest `.neon` file (via the global `enrichFromContext` middleware). When
- * it's still missing we try to auto-detect a single project (same behaviour as
- * `branches` / `connection-string`). If that fails we surface a telling error
+ * `props.projectId` is already populated from the `--project-id` flag,
+ * `NEON_PROJECT_ID`, or the closest `.neon` file (via the global
+ * `enrichFromContext` middleware). When it's still missing we try to
+ * auto-detect a single project (same behaviour as `branches` /
+ * `connection-string`). If that fails we surface a telling error
  * and, in an interactive terminal, offer to run `neonctl link` in the current
  * folder so the user can pick a project/branch without having to re-run the
  * command by hand.
@@ -600,7 +610,7 @@ const resolveProjectId = async (props: CheckoutProps): Promise<string> => {
 
 	const missingProjectMessage =
 		"Could not determine which Neon project to check out a branch from. " +
-		"Provide one via the --project-id flag " +
+		"Provide one via the --project-id flag, the NEON_PROJECT_ID environment variable, " +
 		`or a .neon file (created by \`${getCliName()} link\` / \`${getCliName()} set-context\`).`;
 
 	if (isCi() || !process.stdout.isTTY) {
@@ -618,7 +628,7 @@ const resolveProjectId = async (props: CheckoutProps): Promise<string> => {
 
 	if (!runLink) {
 		throw new Error(
-			"Aborted: no project selected. Re-run with --project-id or link a project first.",
+			"Aborted: no project selected. Re-run with --project-id or NEON_PROJECT_ID, or link a project first.",
 		);
 	}
 

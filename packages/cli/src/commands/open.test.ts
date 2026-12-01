@@ -60,6 +60,7 @@ describe("open", () => {
 		expect(result.stdout).toBe("");
 		expect(result.stderr).toContain("No Neon project linked");
 		expect(result.stderr).toContain("`neon link`");
+		expect(result.stderr).toContain("set NEON_PROJECT_ID");
 		expect(result.stderr).not.toContain(
 			"Cannot run interactive auth in CI",
 		);
@@ -71,7 +72,7 @@ describe("open", () => {
 		expect(result.status).toBe(0);
 		expect(result.stdout).toContain("--project-id");
 		expect(result.stdout).toContain(
-			"defaults to the project linked in .neon",
+			"Project ID (default: NEON_PROJECT_ID, else .neon)",
 		);
 		expect(result.stderr).toBe("");
 	});

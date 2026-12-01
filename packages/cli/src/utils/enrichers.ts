@@ -335,7 +335,7 @@ export const fillSingleProject = async (
 		// the organization the user is working in.
 		if (orgsData.organizations.length > 1) {
 			throw new Error(
-				"Multiple organizations found, please provide a project with the --project-id option, or an organization with the --org-id option",
+				"Multiple organizations found, please provide a project with the --project-id option (or NEON_PROJECT_ID), or an organization with the --org-id option",
 			);
 		}
 	}
@@ -350,7 +350,7 @@ export const fillSingleProject = async (
 		}
 		if (data.projects.length > 1) {
 			throw new Error(
-				`Multiple projects found, please provide one with the --project-id option`,
+				`Multiple projects found, please provide one with the --project-id option (or NEON_PROJECT_ID)`,
 			);
 		}
 		return {
@@ -365,7 +365,7 @@ export const fillSingleProject = async (
 			messageFromBody(error.data)?.includes("org_id is required")
 		) {
 			throw new Error(
-				"Multiple projects found, please provide one with the --project-id option",
+				"Multiple projects found, please provide one with the --project-id option (or NEON_PROJECT_ID)",
 			);
 		}
 		// A project-scoped key reaches exactly one project, and its refusal names it.
@@ -384,7 +384,7 @@ export const fillSingleProject = async (
 			!codeFromBody(error.data)
 		) {
 			throw new ProjectNotLinkedError(
-				`No Neon project is linked here, and a project-scoped API key cannot list projects to pick one (${error.message}). Run the command from the directory you linked with \`${getCliName()} link\`, or pass --project-id (and --branch for a branch other than the default).`,
+				`No Neon project is linked here, and a project-scoped API key cannot list projects to pick one (${error.message}). Run the command from the directory you linked with \`${getCliName()} link\`, pass --project-id, or set NEON_PROJECT_ID (and pass --branch for a branch other than the default).`,
 			);
 		}
 		throw error;

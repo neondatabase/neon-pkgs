@@ -51,7 +51,7 @@ export const builder = (argv: yargs.Argv) =>
 		})
 		.options({
 			"project-id": {
-				describe: "Project ID",
+				describe: "Project ID (default: NEON_PROJECT_ID, else .neon)",
 				type: "string",
 			},
 			branch: {

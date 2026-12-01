@@ -171,6 +171,66 @@ describe("enrichFromContext", () => {
 			enrichWithPinnedBranch({ _: command, ...flags }),
 		).not.toHaveProperty("branch");
 	});
+
+	describe("NEON_PROJECT_ID", () => {
+		afterEach(() => {
+			delete process.env.NEON_PROJECT_ID;
+		});
+
+		test("--project-id wins over NEON_PROJECT_ID", () => {
+			process.env.NEON_PROJECT_ID = "proj-env";
+			expect(
+				enrichWithPinnedBranch({
+					_: ["branches"],
+					projectId: "proj-flag",
+				}).projectId,
+			).toBe("proj-flag");
+		});
+
+		test("NEON_PROJECT_ID wins over .neon, without the branch pinned for another project", () => {
+			process.env.NEON_PROJECT_ID = "proj-env";
+			const enriched = enrichWithPinnedBranch({
+				_: ["databases", "list"],
+			});
+			expect(enriched.projectId).toBe("proj-env");
+			expect(enriched.branch).toBeUndefined();
+		});
+
+		test("keeps the .neon branch when NEON_PROJECT_ID names the linked project", () => {
+			process.env.NEON_PROJECT_ID = "proj-file";
+			expect(
+				enrichWithPinnedBranch({ _: ["databases", "list"] }).branch,
+			).toBe("dev");
+		});
+
+		test("a blank value falls back to .neon", () => {
+			process.env.NEON_PROJECT_ID = " ";
+			expect(
+				enrichWithPinnedBranch({ _: ["databases", "list"] }).projectId,
+			).toBe("proj-file");
+		});
+
+		test("git sync keeps the repo-root project", () => {
+			process.env.NEON_PROJECT_ID = "proj-env";
+			const enriched = enrichWithPinnedBranch({ _: ["git", "sync"] });
+			expect(enriched.projectId).toBe("proj-file");
+			expect(enriched.branch).toBe("dev");
+		});
+
+		test.each([
+			[["link"]],
+			[["set-context"]],
+			[["init"]],
+			[["api-keys", "create"]],
+			[["profile", "create"]],
+			[["mcp"]],
+		])("%j does not read it", (command) => {
+			process.env.NEON_PROJECT_ID = "proj-env";
+			expect(enrichWithPinnedBranch({ _: command })).not.toHaveProperty(
+				"projectId",
+			);
+		});
+	});
 });
 
 describe("isSkillsCommand", () => {

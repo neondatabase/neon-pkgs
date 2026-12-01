@@ -385,6 +385,17 @@ export const readContextFile = (file: string): Context => {
 	}
 };
 
+/**
+ * Ranks between `--project-id` and `.neon`, the same order `neon-env run` resolves it in, so
+ * one exported variable targets the same project in both CLIs.
+ */
+const PROJECT_ID_ENV = "NEON_PROJECT_ID";
+
+const projectIdFromEnv = (): string | undefined => {
+	const value = process.env[PROJECT_ID_ENV]?.trim();
+	return value ? value : undefined;
+};
+
 export const enrichFromContext = (
 	args: yargs.Arguments<{ contextFile: string }>,
 ) => {
@@ -445,7 +456,10 @@ export const enrichFromContext = (
 		args.orgId = context.orgId;
 	}
 	if (!args.projectId) {
-		args.projectId = context.projectId;
+		// `git` keeps the repo-root `.neon`'s branch map. Taking the variable there would let the
+		// post-checkout hook relink the repo to another project and drop the map with it.
+		const fromEnv = args._[0] === "git" ? undefined : projectIdFromEnv();
+		args.projectId = fromEnv ?? context.projectId;
 	}
 	if (
 		!args.branch &&

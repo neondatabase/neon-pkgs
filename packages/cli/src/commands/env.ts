@@ -98,7 +98,10 @@ export const builder = (argv: yargs.Argv) =>
 	argv
 		.usage("$0 env <sub-command> [options]")
 		.options({
-			"project-id": { describe: "Project ID", type: "string" },
+			"project-id": {
+				describe: "Project ID (default: NEON_PROJECT_ID, else .neon)",
+				type: "string",
+			},
 			branch: { describe: "Branch ID or name", type: "string" },
 		})
 		.middleware(fillSingleProject as any)

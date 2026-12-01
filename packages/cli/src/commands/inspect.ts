@@ -93,7 +93,7 @@ const dbBuilder = (argv: yargs.Argv) => {
 		.usage("$0 inspect db <sub-command> [options]")
 		.options({
 			"project-id": {
-				describe: "Project ID",
+				describe: "Project ID (default: NEON_PROJECT_ID, else .neon)",
 				type: "string",
 			},
 			branch: {

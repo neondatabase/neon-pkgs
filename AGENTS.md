@@ -302,8 +302,9 @@ never that a command still works against Neon.
 
 Each invocation is hermetic: `--api-key` from the environment, plus `--config-dir` and
 `--context-file` pointed at temp directories so a developer's real credentials or a
-stray `.neon` in the checkout can't leak into a run. `--no-analytics` keeps Segment
-out of it.
+stray `.neon` in the checkout can't leak into a run. `NEON_PROJECT_ID` is removed from
+the child's environment for the same reason, since the CLI ranks it above `.neon`; a test
+that needs it passes it in `env`. `--no-analytics` keeps Segment out of it.
 
 `test:e2e` builds first, because unlike the other packages the CLI has no `prepare`
 script and `pnpm install` therefore leaves `dist/` stale.

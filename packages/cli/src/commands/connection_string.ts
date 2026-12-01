@@ -37,7 +37,7 @@ export const builderFor = (usage: string) => (argv: yargs.Argv) => {
 		.options({
 			"project-id": {
 				type: "string",
-				describe: "Project ID",
+				describe: "Project ID (default: NEON_PROJECT_ID, else .neon)",
 			},
 			"role-name": {
 				type: "string",

@@ -15,7 +15,7 @@ export const builder = (argv: yargs.Argv) =>
 	argv
 		.usage("$0 open [options]")
 		.option("project-id", {
-			describe: "Project ID (defaults to the project linked in .neon)",
+			describe: "Project ID (default: NEON_PROJECT_ID, else .neon)",
 			type: "string",
 		})
 		.example("$0 open", describe);
@@ -26,7 +26,7 @@ export const projectConsoleUrl = (projectId: string): string =>
 export const handler = async (props: OpenProps) => {
 	if (!props.projectId) {
 		throw new Error(
-			`No Neon project linked. Run \`${getCliName()} link\` to link this directory to a project.`,
+			`No Neon project linked. Run \`${getCliName()} link\` to link this directory to a project, pass --project-id, or set NEON_PROJECT_ID.`,
 		);
 	}
 
