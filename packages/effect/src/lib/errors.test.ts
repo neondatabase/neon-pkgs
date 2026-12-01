@@ -140,6 +140,7 @@ describe("toNeonEffectError", () => {
 			readonly status = 404;
 			readonly code = "NOT_FOUND";
 			readonly requestId = "req_2";
+			readonly cfRay = "8f1d2c3b4a596877-SJC";
 			readonly response = undefined;
 			readonly body = { message: "missing" };
 			constructor() {
@@ -158,7 +159,11 @@ describe("toNeonEffectError", () => {
 		}
 
 		it.each([
-			[new ForeignNotFoundError(), NeonNotFoundError, { status: 404 }],
+			[
+				new ForeignNotFoundError(),
+				NeonNotFoundError,
+				{ status: 404, cfRay: "8f1d2c3b4a596877-SJC" },
+			],
 			[
 				new ForeignNetworkError(),
 				NeonNetworkError,
@@ -219,6 +224,11 @@ describe("toNeonEffectError", () => {
 				"an optional field of the wrong type",
 				"NeonApiError",
 				{ kind: "api", status: 500, code: 123 },
+			],
+			[
+				"a cfRay of the wrong type",
+				"NeonApiError",
+				{ kind: "api", status: 500, cfRay: 123 },
 			],
 			[
 				"a response that is not a Response",
