@@ -10,6 +10,8 @@ An append commits its per-stream versioned outbox record independently of that r
 
 Stream mutations take `FOR NO KEY UPDATE` after the namespace lock. Stream identity columns are immutable. This serializes writers while allowing membership/snapshot foreign-key checks to proceed; a slow writer on one stream does not block wake snapshots for another stream. A real PostgreSQL trigger/lock barrier test exercises append commit between backfill and registration commit. Another test commits a previously hidden earlier change after a later change has already been delivered and acknowledged.
 
+A failed fan-out rolls back its partial membership and wake updates, then persists a failure count and an exponential retry deadline from one to sixty seconds while retaining the selected change's lock. Other streams remain eligible in the same maintenance pass. Later versions of the affected stream wait behind that change, preserving its subscriber cursor and stream ordering. Retries survive process loss; an operator must correct a persistent capacity or configuration error before that stream can finish dispatching. Failures are reported through `onError` after the deferral commits.
+
 Default limits are 1000 linked streams per subscription and 10000 subscriptions per tenant. Initial backfill beyond capacity is rejected transactionally. Later glob discovery at capacity retains its earliest cursor in a durable pending-link queue and reports failed status. Raising capacity or freeing a slot allows recovery without dropping earlier appends. Explicit and glob membership flags are independent. Adding an already-linked path is idempotent; removing its explicit flag preserves a matching glob link.
 
 ## Wake and lease state

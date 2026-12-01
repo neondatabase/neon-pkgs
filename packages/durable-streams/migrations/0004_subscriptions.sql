@@ -109,7 +109,9 @@ CREATE TABLE __SCHEMA__.stream_changes (
   kind text NOT NULL CHECK (kind IN ('created', 'appended', 'closed', 'deleted', 'expired')),
   created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   fanout_after uuid,
+  due_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  dispatch_attempts integer NOT NULL DEFAULT 0 CHECK (dispatch_attempts >= 0),
   PRIMARY KEY (stream_id, version)
 );
-CREATE INDEX stream_changes_pending ON __SCHEMA__.stream_changes (created_at);
+CREATE INDEX stream_changes_pending ON __SCHEMA__.stream_changes (due_at, created_at, stream_id, version);
 CREATE INDEX stream_changes_stream_pending ON __SCHEMA__.stream_changes (stream_id, version);

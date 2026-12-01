@@ -421,6 +421,293 @@ test("resumed multi-batch fan-out preserves appends needed by a newly registered
 	}
 }, 180_000);
 
+test("a capacity failure rolls back member retirement and defers only that stream's intent", async () => {
+	const id = randomUUID(),
+		name = `dispatch-capacity-${id}`,
+		healthyName = `dispatch-healthy-${id}`,
+		prefix = `dispatch-capacity-${id}`,
+		paths = ["a", "b", "c"].map((part) => `${prefix}/${part}`),
+		path = paths[0]!,
+		healthyPath = `dispatch-healthy-${id}/source`,
+		ownedPaths = [
+			...paths,
+			healthyPath,
+			`wake/${name}`,
+			`wake/${healthyName}`,
+		];
+	const intent = () =>
+		pool.query(
+			`SELECT c.* FROM "${schema}".stream_changes c JOIN "${schema}".streams s ON s.id = c.stream_id WHERE s.path = $1 ORDER BY c.version`,
+			[path],
+		);
+	const members = () =>
+		pool.query(
+			`SELECT s.member_count, m.path, m.stream_id, m.acked_offset, m.explicit_link, m.glob_link FROM "${schema}".subscriptions s JOIN "${schema}".subscription_members m ON m.subscription_id = s.id WHERE s.name = $1 ORDER BY m.path`,
+			[name],
+		);
+	try {
+		for (const source of paths)
+			expect((await request(source, "PUT")).status).toBe(201);
+		await createPull(name, `${prefix}/*`);
+		await createPull(healthyName, `dispatch-healthy-${id}/*`);
+		await maintain();
+		const baseline = (await members()).rows;
+		expect(baseline).toHaveLength(3);
+		expect(baseline.every((row) => row.member_count === 3)).toBe(true);
+		expect((await request(path, "DELETE")).status).toBe(204);
+		const original = (await intent()).rows;
+		expect(original).toHaveLength(1);
+		expect(original[0]).toMatchObject({
+			kind: "deleted",
+			fanout_after: null,
+			dispatch_attempts: 0,
+		});
+		const limited = server(1),
+			errorIndex = reported.length;
+		const failed = await limited.maintain({
+			maxChunks: 1,
+			maxSubscriptionWork: 1,
+		});
+		expect(failed.changes).toBe(0);
+		expect(reported.slice(errorIndex)).toEqual([
+			expect.objectContaining({ code: "SUBSCRIPTION_CAPACITY" }),
+		]);
+		reported.splice(errorIndex, 1);
+		expect((await members()).rows).toEqual(baseline);
+		const deferred = (await intent()).rows;
+		expect(deferred).toEqual([
+			{ ...original[0], dispatch_attempts: 1, due_at: expect.any(Date) },
+		]);
+		expect(deferred[0].due_at.getTime()).toBeGreaterThanOrEqual(
+			original[0].due_at.getTime() + 1000,
+		);
+		// Hold only this fixture's head while another process handles healthy work.
+		const held = await pool.query(
+			`UPDATE "${schema}".stream_changes SET due_at = clock_timestamp() + interval '1 hour' WHERE stream_id = $1 AND version = $2 RETURNING *`,
+			[original[0].stream_id, original[0].version],
+		);
+		expect(held.rowCount).toBe(1);
+		expect(
+			(await request(healthyPath, "PUT", "healthy bytes")).status,
+		).toBe(201);
+		const freshLimited = server(1);
+		await maintain(freshLimited);
+		const healthy = await claim(healthyName, "healthy", freshLimited);
+		expect(healthy.streams).toEqual([
+			expect.objectContaining({
+				path: healthyPath,
+				acked_offset: ZERO_OFFSET,
+				has_pending: true,
+			}),
+		]);
+		expect(await (await request(healthyPath)).text()).toBe("healthy bytes");
+		expect(
+			(
+				await ack(
+					healthyName,
+					healthy,
+					healthy.streams.map((stream) => ({
+						stream: stream.path,
+						offset: stream.tail_offset,
+					})),
+					true,
+					freshLimited,
+				)
+			).status,
+		).toBe(200);
+		expect((await intent()).rows).toEqual(held.rows);
+		expect((await members()).rows).toEqual(baseline);
+		await pool.query(
+			`UPDATE "${schema}".stream_changes SET due_at = clock_timestamp() - interval '1 second' WHERE stream_id = $1 AND version = $2`,
+			[original[0].stream_id, original[0].version],
+		);
+		await maintain(server());
+		expect((await intent()).rows).toEqual([]);
+		expect((await members()).rows).toEqual(
+			baseline
+				.filter((row) => row.path !== path)
+				.map((row) => ({ ...row, member_count: 2 })),
+		);
+		expect(reported.slice(errorIndex)).toEqual([]);
+	} finally {
+		for (const sub of [name, healthyName])
+			if (subscriptions.has(sub)) await remove(sub);
+		await pool.query(
+			`UPDATE "${schema}".stream_changes c SET due_at = clock_timestamp() - interval '1 second' FROM "${schema}".streams s WHERE s.id = c.stream_id AND s.path = ANY($1::text[])`,
+			[ownedPaths],
+		);
+		await maintain();
+		expect(
+			(
+				await pool.query(
+					`SELECT 1 FROM "${schema}".stream_changes c JOIN "${schema}".streams s ON s.id = c.stream_id WHERE s.path = ANY($1::text[])`,
+					[ownedPaths],
+				)
+			).rows,
+		).toEqual([]);
+	}
+});
+
+test("a SQL-aborted fan-out rolls back earlier subscribers and later versions wait for its deferred head", async () => {
+	const id = randomUUID(),
+		prefix = `dispatch-sql-${id}`,
+		path = `${prefix}/source`,
+		names = [`dispatch-sql-${id}-a`, `dispatch-sql-${id}-b`],
+		ownedPaths = [path, ...names.map((name) => `wake/${name}`)],
+		faultName = `dispatch_fault_${id.replaceAll("-", "")}`,
+		faultMessage = `fanout fault ${id}`;
+	const intents = () =>
+		pool.query(
+			`SELECT c.* FROM "${schema}".stream_changes c JOIN "${schema}".streams s ON s.id = c.stream_id WHERE s.path = $1 ORDER BY c.version`,
+			[path],
+		);
+	const scheduled = () =>
+		pool.query(
+			`SELECT id, name, next_work_at, current_wake FROM "${schema}".subscriptions WHERE name = ANY($1::text[]) ORDER BY id`,
+			[names],
+		);
+	const dropFault = async () => {
+		await direct.query(
+			`DROP TRIGGER IF EXISTS "${faultName}" ON "${schema}".subscriptions`,
+		);
+		await direct.query(
+			`DROP FUNCTION IF EXISTS "${schema}"."${faultName}"()`,
+		);
+	};
+	try {
+		expect((await request(path, "PUT")).status).toBe(201);
+		for (const name of names) await createPull(name, `${prefix}/*`);
+		await maintain();
+		const baseline = (await scheduled()).rows;
+		expect(baseline).toHaveLength(2);
+		expect(
+			baseline.every(
+				(row) => row.next_work_at === null && row.current_wake === null,
+			),
+		).toBe(true);
+		// The dispatcher visits UUID order. Confirm the first UPDATE happened in
+		// this transaction before aborting the second subscriber's markPending.
+		await direct.query(
+			`CREATE FUNCTION "${schema}"."${faultName}"() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.id = '${baseline[1].id}'::uuid AND OLD.next_work_at IS NULL AND NEW.next_work_at IS NOT NULL THEN
+          IF NOT EXISTS (SELECT 1 FROM "${schema}".subscriptions WHERE id = '${baseline[0].id}'::uuid AND next_work_at IS NOT NULL) THEN
+            RAISE EXCEPTION 'Missing earlier subscriber UPDATE' USING ERRCODE = 'P0002';
+          END IF;
+          RAISE EXCEPTION '${faultMessage}' USING ERRCODE = 'P0001';
+        END IF;
+        RETURN NEW;
+      END $$`,
+		);
+		await direct.query(
+			`CREATE TRIGGER "${faultName}" BEFORE UPDATE ON "${schema}".subscriptions FOR EACH ROW EXECUTE FUNCTION "${schema}"."${faultName}"()`,
+		);
+		expect((await request(path, "POST", "first")).status).toBe(204);
+		const original = (await intents()).rows;
+		expect(original).toHaveLength(1);
+		expect(original[0]).toMatchObject({
+			kind: "appended",
+			fanout_after: null,
+			dispatch_attempts: 0,
+		});
+		const errorIndex = reported.length;
+		const failed = await handler.maintain({
+			maxChunks: 1,
+			maxSubscriptionWork: 1,
+		});
+		expect(failed.changes).toBe(0);
+		expect(reported.slice(errorIndex)).toEqual([
+			expect.objectContaining({ code: "P0001", message: faultMessage }),
+		]);
+		reported.splice(errorIndex, 1);
+		expect((await scheduled()).rows).toEqual(baseline);
+		const deferred = (await intents()).rows;
+		expect(deferred).toEqual([
+			{ ...original[0], dispatch_attempts: 1, due_at: expect.any(Date) },
+		]);
+		expect(deferred[0].due_at.getTime()).toBeGreaterThanOrEqual(
+			original[0].due_at.getTime() + 1000,
+		);
+		await pool.query(
+			`UPDATE "${schema}".stream_changes SET due_at = clock_timestamp() + interval '1 hour' WHERE stream_id = $1 AND version = $2`,
+			[original[0].stream_id, original[0].version],
+		);
+		await dropFault();
+		expect((await request(path, "POST", " second")).status).toBe(204);
+		const last = await request(path, "POST", " third");
+		expect(last.status).toBe(204);
+		const queued = (await intents()).rows;
+		expect(queued).toHaveLength(3);
+		expect(queued.map((row) => row.dispatch_attempts)).toEqual([1, 0, 0]);
+		await maintain(server());
+		expect((await intents()).rows).toEqual(queued);
+		expect((await scheduled()).rows).toEqual(baseline);
+		await pool.query(
+			`UPDATE "${schema}".stream_changes SET due_at = clock_timestamp() - interval '1 second' WHERE stream_id = $1 AND version = $2`,
+			[original[0].stream_id, original[0].version],
+		);
+		const resumed = server();
+		await maintain(resumed);
+		expect((await intents()).rows).toEqual([]);
+		for (const name of names) {
+			const value = await claim(name, "resumed", resumed);
+			expect(value.streams).toEqual([
+				expect.objectContaining({
+					path,
+					acked_offset: ZERO_OFFSET,
+					tail_offset: last.headers.get("Stream-Next-Offset"),
+					has_pending: true,
+				}),
+			]);
+			expect(
+				await (
+					await request(
+						`${path}?offset=${value.streams[0]!.acked_offset}`,
+						"GET",
+						undefined,
+						undefined,
+						resumed,
+					)
+				).text(),
+			).toBe("first second third");
+			expect(
+				(
+					await ack(
+						name,
+						value,
+						[
+							{
+								stream: path,
+								offset: value.streams[0]!.tail_offset,
+							},
+						],
+						true,
+						resumed,
+					)
+				).status,
+			).toBe(200);
+		}
+		expect(reported.slice(errorIndex)).toEqual([]);
+	} finally {
+		await dropFault();
+		for (const name of names)
+			if (subscriptions.has(name)) await remove(name);
+		await pool.query(
+			`UPDATE "${schema}".stream_changes c SET due_at = clock_timestamp() - interval '1 second' FROM "${schema}".streams s WHERE s.id = c.stream_id AND s.path = ANY($1::text[])`,
+			[ownedPaths],
+		);
+		await maintain();
+		expect(
+			(
+				await pool.query(
+					`SELECT 1 FROM "${schema}".stream_changes c JOIN "${schema}".streams s ON s.id = c.stream_id WHERE s.path = ANY($1::text[])`,
+					[ownedPaths],
+				)
+			).rows,
+		).toEqual([]);
+	}
+});
+
 test("registration backfill cannot be overtaken by dispatch when an append commits before registration does", async () => {
 	const source = "barrier/x",
 		name = "registration-barrier";

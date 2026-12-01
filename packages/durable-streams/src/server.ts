@@ -500,8 +500,8 @@ export function createDurableStreams(
 				);
 			if (
 				!principal.subject ||
-				!principal.tenantId ||
-				!principal.tenantId.isWellFormed() ||
+				principal.tenantId === "" ||
+				!principal.tenantId?.isWellFormed() ||
 				!principal.subject.isWellFormed() ||
 				Buffer.byteLength(principal.tenantId) > 512 ||
 				(principal.expiresAt !== undefined &&

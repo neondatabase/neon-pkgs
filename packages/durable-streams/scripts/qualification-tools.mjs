@@ -13,22 +13,36 @@ export function publicTestReport(report) {
   }
 }
 
+export class QualificationCleanupRefusal extends Error {
+  constructor(reason) {
+    super(reason === 'ownership'
+      ? 'Unrecognized qualification project ownership'
+      : 'Qualification project identity changed')
+    this.reason = reason
+  }
+}
+
 // The name is persisted before createProject, so even a lost create response can
 // be cleaned up without touching any other concurrent test run.
 export async function cleanupQualification(state, api) {
-  if (state.ownedProject !== true) return false
+  if (state.ownedProject !== true)
+    return { status: 'preserved', id: state.existingProjectId ?? state.projectId ?? null }
   if (state.existingProjectId || !/^neon-ts-e2e-[a-f0-9]{8}-durable-streams$/.test(state.name))
-    throw new Error('Unrecognized qualification project ownership')
+    throw new QualificationCleanupRefusal('ownership')
+  const projects = []
   let cursor
   do {
     const page = await api.list(cursor)
     for (const project of page.projects) {
       if (project.name !== state.name) continue
       if (state.projectId && project.id !== state.projectId)
-        throw new Error('Qualification project identity changed')
+        throw new QualificationCleanupRefusal('identity')
       await api.delete(project.id)
+      projects.push({ name: project.name, id: project.id })
     }
     cursor = page.pagination?.next
   } while (cursor)
-  return true
+  return projects.length
+    ? { status: 'deleted', projects }
+    : { status: 'already-gone', name: state.name, id: state.projectId ?? null }
 }

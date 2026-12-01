@@ -117,3 +117,173 @@ test("closing the last reader cancels a failed head watch's scheduled retry", as
 		notifier.close();
 	}
 });
+
+test("readers joining a scheduled retry and after recovery use the new readiness promise", async () => {
+	vi.useFakeTimers();
+	const recovered = subscription("1");
+	let receiveRows!: () => void;
+	recovered.awaitRows = () =>
+		new Promise<void>((resolve) => {
+			receiveRows = resolve;
+		});
+	const failure = new Error("initial connect failed");
+	sdk.subscribe
+		.mockRejectedValueOnce(failure)
+		.mockResolvedValueOnce(recovered);
+	const notifier = createNeonRealtimeNotifier({
+		url: "https://realtime.test",
+		secret: "fixture",
+		database: "test",
+		onError: () => {},
+	});
+	const input = { schema: "fixture", tenantId: "tenant", streamId: "id" };
+	try {
+		const first = notifier.watch(input, vi.fn());
+		await expect(first.ready).rejects.toBe(failure);
+		const listener = vi.fn();
+		const joining = notifier.watch(input, listener);
+		const ready = vi.fn();
+		void joining.ready.then(ready, ready);
+		await vi.advanceTimersByTimeAsync(999);
+		expect(sdk.subscribe).toHaveBeenCalledOnce();
+		expect(ready).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(1);
+		expect(sdk.subscribe).toHaveBeenCalledTimes(2);
+		expect(ready).not.toHaveBeenCalled();
+		receiveRows();
+		await expect(joining.ready).resolves.toBeUndefined();
+		expect(listener).toHaveBeenLastCalledWith(
+			expect.objectContaining({ version: "1" }),
+		);
+		const lateListener = vi.fn();
+		const late = notifier.watch(input, lateListener);
+		await expect(late.ready).resolves.toBeUndefined();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(lateListener).toHaveBeenLastCalledWith(
+			expect.objectContaining({ version: "1" }),
+		);
+		expect(sdk.subscribe).toHaveBeenCalledTimes(2);
+	} finally {
+		notifier.close();
+	}
+	expect(recovered.unsubscribe).toHaveBeenCalledOnce();
+	expect(vi.getTimerCount()).toBe(0);
+});
+
+test.each([
+	"last reader",
+	"notifier",
+])("closing the %s settles readiness and releases a scheduled retry", async (owner) => {
+	vi.useFakeTimers();
+	const failure = new Error("initial connect failed");
+	sdk.subscribe.mockRejectedValueOnce(failure);
+	const notifier = createNeonRealtimeNotifier({
+		url: "https://realtime.test",
+		secret: "fixture",
+		database: "test",
+		onError: () => {},
+	});
+	const input = { schema: "fixture", tenantId: "tenant", streamId: "id" };
+	try {
+		const first = notifier.watch(input, vi.fn());
+		await expect(first.ready).rejects.toBe(failure);
+		const joining = notifier.watch(input, vi.fn());
+		if (owner === "last reader") {
+			first.close();
+			joining.close();
+		} else notifier.close();
+		await expect(joining.ready).resolves.toBeUndefined();
+		await vi.advanceTimersByTimeAsync(30_000);
+		expect(sdk.subscribe).toHaveBeenCalledOnce();
+		expect(sdk.close).toHaveBeenCalledOnce();
+		expect(vi.getTimerCount()).toBe(0);
+	} finally {
+		notifier.close();
+	}
+});
+
+test("closing during a retry releases a subscription that arrives late", async () => {
+	vi.useFakeTimers();
+	const failure = new Error("initial connect failed");
+	const late = subscription("1");
+	let subscribed!: (value: ReturnType<typeof subscription>) => void;
+	sdk.subscribe.mockRejectedValueOnce(failure).mockImplementationOnce(
+		() =>
+			new Promise((resolve) => {
+				subscribed = resolve;
+			}),
+	);
+	const notifier = createNeonRealtimeNotifier({
+		url: "https://realtime.test",
+		secret: "fixture",
+		database: "test",
+		onError: () => {},
+	});
+	const input = { schema: "fixture", tenantId: "tenant", streamId: "id" };
+	const listener = vi.fn();
+	try {
+		const first = notifier.watch(input, listener);
+		await expect(first.ready).rejects.toBe(failure);
+		const joining = notifier.watch(input, listener);
+		await vi.advanceTimersByTimeAsync(1000);
+		notifier.close();
+		await expect(joining.ready).resolves.toBeUndefined();
+		subscribed(late);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(late.unsubscribe).toHaveBeenCalledOnce();
+		late.changed();
+		late.fail();
+		await vi.advanceTimersByTimeAsync(30_000);
+		expect(listener).not.toHaveBeenCalled();
+		expect(sdk.subscribe).toHaveBeenCalledTimes(2);
+		expect(vi.getTimerCount()).toBe(0);
+	} finally {
+		notifier.close();
+	}
+});
+
+test("closing a retry waiting for rows releases its subscription and readiness", async () => {
+	vi.useFakeTimers();
+	const failure = new Error("initial connect failed");
+	const pending = subscription("1");
+	pending.awaitRows = vi.fn(
+		() =>
+			new Promise<void>((_resolve, reject) => {
+				const timer = setTimeout(
+					() => reject(new Error("timeout")),
+					20_000,
+				);
+				pending.unsubscribe.mockImplementation(() => {
+					clearTimeout(timer);
+					reject(new Error("subscription closed"));
+				});
+			}),
+	);
+	sdk.subscribe.mockRejectedValueOnce(failure).mockResolvedValueOnce(pending);
+	const notifier = createNeonRealtimeNotifier({
+		url: "https://realtime.test",
+		secret: "fixture",
+		database: "test",
+		onError: () => {},
+	});
+	const input = { schema: "fixture", tenantId: "tenant", streamId: "id" };
+	const listener = vi.fn();
+	try {
+		const first = notifier.watch(input, listener);
+		await expect(first.ready).rejects.toBe(failure);
+		const joining = notifier.watch(input, listener);
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(pending.awaitRows).toHaveBeenCalledOnce();
+		notifier.close();
+		await expect(joining.ready).resolves.toBeUndefined();
+		expect(pending.unsubscribe).toHaveBeenCalledOnce();
+		pending.changed();
+		pending.fail();
+		await vi.advanceTimersByTimeAsync(30_000);
+		expect(listener).not.toHaveBeenCalled();
+		expect(sdk.subscribe).toHaveBeenCalledTimes(2);
+		expect(vi.getTimerCount()).toBe(0);
+	} finally {
+		notifier.close();
+	}
+});

@@ -1177,75 +1177,105 @@ export class PostgresSubscriptions {
 		if (active.tail_offset > member.acked_offset)
 			await this.markPending(client, sub);
 	}
-	private async dispatch(): Promise<number> {
-		return this.streams.transaction({}, async (client) => {
+	private async dispatch(): Promise<{ changes: number; worked: boolean }> {
+		const result = await this.streams.transaction<{
+			changes: number;
+			worked: boolean;
+			error?: unknown;
+		}>({}, async (client) => {
 			const first =
 				await client.query<Change>(`SELECT c.*, s.tenant_id, s.path FROM ${this.schema}.stream_changes c JOIN ${this.schema}.streams s ON s.id = c.stream_id
-        WHERE NOT EXISTS (SELECT 1 FROM ${this.schema}.stream_changes prior WHERE prior.stream_id = c.stream_id AND prior.version < c.version)
-        ORDER BY c.created_at, c.stream_id, c.version LIMIT 1 FOR UPDATE OF c SKIP LOCKED`);
+        WHERE c.due_at <= clock_timestamp() AND NOT EXISTS (SELECT 1 FROM ${this.schema}.stream_changes prior WHERE prior.stream_id = c.stream_id AND prior.version < c.version)
+        ORDER BY c.due_at, c.created_at, c.stream_id, c.version LIMIT 1 FOR UPDATE OF c SKIP LOCKED`);
 			const change = first.rows[0];
-			if (!change) return 0;
-			await this.registry(client, change.tenant_id, false);
-			const any = await client.query(
-				`SELECT 1 FROM ${this.schema}.subscriptions WHERE tenant_id = $1 AND deleted_at IS NULL LIMIT 1`,
-				[change.tenant_id],
-			);
-			if (!any.rowCount) {
-				// The shared registry lock makes this bulk fast path safe against a
-				// registration whose at-tail backfill has not committed yet.
-				const processed = await client.query(
-					`WITH batch AS (SELECT c.stream_id, c.version FROM ${this.schema}.stream_changes c JOIN ${this.schema}.streams s ON s.id = c.stream_id
+			if (!change) return { changes: 0, worked: false };
+			// Retain the selected row lock while rolling back every partial fan-out
+			// effect. Deferral and its unchanged subscriber cursor then commit together.
+			await client.query("SAVEPOINT subscription_change");
+			try {
+				const changes = await this.dispatchChange(client, change);
+				await client.query("RELEASE SAVEPOINT subscription_change");
+				return { changes, worked: true };
+			} catch (error) {
+				await client.query("ROLLBACK TO SAVEPOINT subscription_change");
+				await client.query(
+					`UPDATE ${this.schema}.stream_changes SET
+          due_at = clock_timestamp() + LEAST(60, power(2, LEAST(dispatch_attempts, 6))) * interval '1 second',
+          dispatch_attempts = LEAST(dispatch_attempts, 2147483646) + 1
+          WHERE stream_id = $1 AND version = $2`,
+					[change.stream_id, change.version],
+				);
+				await client.query("RELEASE SAVEPOINT subscription_change");
+				return { changes: 0, worked: true, error };
+			}
+		});
+		if ("error" in result) this.report(result.error);
+		return result;
+	}
+	private async dispatchChange(
+		client: PoolClient,
+		change: Change,
+	): Promise<number> {
+		await this.registry(client, change.tenant_id, false);
+		const any = await client.query(
+			`SELECT 1 FROM ${this.schema}.subscriptions WHERE tenant_id = $1 AND deleted_at IS NULL LIMIT 1`,
+			[change.tenant_id],
+		);
+		if (!any.rowCount) {
+			// The shared registry lock makes this bulk fast path safe against a
+			// registration whose at-tail backfill has not committed yet.
+			const processed = await client.query(
+				`WITH batch AS (SELECT c.stream_id, c.version FROM ${this.schema}.stream_changes c JOIN ${this.schema}.streams s ON s.id = c.stream_id
           WHERE s.tenant_id = $1 ORDER BY c.created_at, c.stream_id, c.version LIMIT 128 FOR UPDATE OF c SKIP LOCKED)
           DELETE FROM ${this.schema}.stream_changes c USING batch b WHERE c.stream_id = b.stream_id AND c.version = b.version`,
-					[change.tenant_id],
-				);
-				return processed.rowCount ?? 0;
-			}
-			const subscribers = await client.query<Sub>(
-				`SELECT s.* FROM ${this.schema}.subscriptions s WHERE s.tenant_id = $1 AND s.deleted_at IS NULL
+				[change.tenant_id],
+			);
+			return processed.rowCount ?? 0;
+		}
+		const subscribers = await client.query<Sub>(
+			`SELECT s.* FROM ${this.schema}.subscriptions s WHERE s.tenant_id = $1 AND s.deleted_at IS NULL
         AND ($2::uuid IS NULL OR s.id > $2) AND ((s.pattern_regex IS NOT NULL AND $3 ~ s.pattern_regex)
           OR EXISTS (SELECT 1 FROM ${this.schema}.subscription_members m WHERE m.subscription_id = s.id AND m.path = $3))
         ORDER BY s.id LIMIT 16 FOR UPDATE`,
-				[change.tenant_id, change.fanout_after, change.path],
-			);
-			// A complete fan-out in this transaction can cover a bounded committed
-			// prefix of the same stream. The registry lock excludes registration,
-			// and pinning the cutoff before member updates preserves later append intent.
-			// Multi-transaction fan-out retains its original one-record checkpoint.
-			let through = change.version;
-			if (change.fanout_after === null && subscribers.rows.length < 16) {
-				const prefix = await client.query<{ version: string }>(
-					`SELECT version FROM ${this.schema}.stream_changes
+			[change.tenant_id, change.fanout_after, change.path],
+		);
+		// A complete fan-out in this transaction can cover a bounded committed
+		// prefix of the same stream. The registry lock excludes registration,
+		// and pinning the cutoff before member updates preserves later append intent.
+		// Multi-transaction fan-out retains its original one-record checkpoint.
+		let through = change.version;
+		if (change.fanout_after === null && subscribers.rows.length < 16) {
+			const prefix = await client.query<{ version: string }>(
+				`SELECT version FROM ${this.schema}.stream_changes
           WHERE stream_id = $1 AND version >= $2 ORDER BY version LIMIT 128`,
-					[change.stream_id, change.version],
-				);
-				through = prefix.rows.at(-1)?.version ?? through;
-			}
-			const active = await this.activePath(
-				client,
-				change.tenant_id,
-				change.path,
+				[change.stream_id, change.version],
 			);
-			for (const sub of subscribers.rows)
-				await this.applyChange(client, sub, change, active);
-			if (subscribers.rows.length < 16) {
-				// Member cursors/pending wake intent and job consumption commit
-				// together. Registration cannot depend on a completed job: it holds
-				// the exclusive registry barrier and establishes its own tail baseline.
-				// Stream versions live on the stream, independently of outbox retention.
-				const processed = await client.query(
-					`DELETE FROM ${this.schema}.stream_changes
+			through = prefix.rows.at(-1)?.version ?? through;
+		}
+		const active = await this.activePath(
+			client,
+			change.tenant_id,
+			change.path,
+		);
+		for (const sub of subscribers.rows)
+			await this.applyChange(client, sub, change, active);
+		if (subscribers.rows.length < 16) {
+			// Member cursors/pending wake intent and job consumption commit
+			// together. Registration cannot depend on a completed job: it holds
+			// the exclusive registry barrier and establishes its own tail baseline.
+			// Stream versions live on the stream, independently of outbox retention.
+			const processed = await client.query(
+				`DELETE FROM ${this.schema}.stream_changes
           WHERE stream_id = $1 AND version >= $2 AND version <= $3`,
-					[change.stream_id, change.version, through],
-				);
-				return processed.rowCount ?? 0;
-			}
-			await client.query(
-				`UPDATE ${this.schema}.stream_changes SET fanout_after = $3 WHERE stream_id = $1 AND version = $2`,
-				[change.stream_id, change.version, subscribers.rows.at(-1)!.id],
+				[change.stream_id, change.version, through],
 			);
-			return 1;
-		});
+			return processed.rowCount ?? 0;
+		}
+		await client.query(
+			`UPDATE ${this.schema}.stream_changes SET fanout_after = $3 WHERE stream_id = $1 AND version = $2`,
+			[change.stream_id, change.version, subscribers.rows.at(-1)!.id],
+		);
+		return 1;
 	}
 	private async recoverLink(): Promise<boolean> {
 		return this.streams.transaction({}, async (client) => {
@@ -1547,9 +1577,9 @@ export class PostgresSubscriptions {
 		let preparedAny = false;
 		for (let i = 0; i < maximum; i++) {
 			try {
-				const n = await this.dispatch();
-				changes += n;
-				if (!n) break;
+				const result = await this.dispatch();
+				changes += result.changes;
+				if (!result.worked) break;
 			} catch (error) {
 				this.report(error);
 				break;

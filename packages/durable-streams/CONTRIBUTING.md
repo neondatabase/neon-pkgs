@@ -72,6 +72,8 @@ The full coordinator uses `try/finally` cleanup. Its 40-minute process-group dea
 
 `NEON_TEST_STATE_FILE`, `NEON_TEST_ENV_FILE`, and `NEON_TEST_FUNCTION_ENV_FILE` allow independent environments. Generated credentials and ledgers stay ignored. Raw output belongs in ignored `qualification-results/`. Use sanitized CI artifacts and PR links to record source/snapshot/lock identities, scope, counts, failures, and cleanup; keep generated reports out of Git. A subset, retry, older revision, or skipped workflow is not a passing full qualification.
 
+Cleanup emits JSON audit events for a found or absent ledger, preserved nonowned projects, exact owned project names and IDs deleted or already gone, and startup orphan-sweep results. A failed or refused cleanup retains its ledger for retry; free-form API errors and credential fields are excluded from these events.
+
 ## Development tools
 
 `scripts/` contains package validation and real-Neon test setup/cleanup:

@@ -64,6 +64,7 @@ interface Entry {
 	listeners: Set<(head: StreamHead | null) => void>;
 	subscription?: MaterializedLiveQuerySubscription<Row>;
 	ready: Promise<void>;
+	cancelReady?: () => void;
 	fingerprint?: string;
 	head?: StreamHead | null;
 	disposed: boolean;
@@ -124,6 +125,7 @@ export function createNeonRealtimeNotifier(
 	const retire = (key: string, entry: Entry) => {
 		entry.disposed = true;
 		clearTimeout(entry.retry);
+		entry.cancelReady?.();
 		entry.subscription?.unsubscribe();
 		entries.delete(key);
 		stopIfIdle();
@@ -433,11 +435,16 @@ export function createNeonRealtimeNotifier(
 					revision++;
 					current.subscription?.unsubscribe();
 					delete current.subscription;
+					// Readers joining during the delay wait for this attempt.
+					current.ready = new Promise<void>((resolve, reject) => {
+						current.cancelReady = resolve;
+						current.retry = setTimeout(() => {
+							delete current.retry;
+							void connect().then(resolve, reject);
+						}, 1000).unref();
+					});
+					void current.ready.catch(() => {});
 					report(error);
-					current.retry = setTimeout(() => {
-						delete current.retry;
-						void connect().catch(() => {});
-					}, 1000).unref();
 				};
 				const connect = async () => {
 					const generation = ++revision;
