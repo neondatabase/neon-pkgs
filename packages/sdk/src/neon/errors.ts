@@ -69,8 +69,8 @@ export class NeonApiError extends NeonError {
 	readonly requestId?: string;
 	/**
 	 * Cloudflare Ray ID (`CF-Ray`), when present. A response Cloudflare generated itself,
-	 * such as a 524 origin timeout, never reached Neon and carries no `requestId`; this
-	 * is the only id that finds it.
+	 * such as a 524 origin timeout, never reached Neon and carries no `requestId`. Quote
+	 * it, with `requestId` when present, in support requests.
 	 */
 	readonly cfRay?: string;
 	/** The raw response, when one was received. */

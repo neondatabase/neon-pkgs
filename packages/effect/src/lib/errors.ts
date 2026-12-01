@@ -22,7 +22,7 @@ interface HttpFields<Cause> {
 	readonly code: string | undefined;
 	/** Neon request id, when present. Quote it in support requests. */
 	readonly requestId: string | undefined;
-	/** Cloudflare Ray ID, when present. The only id on a response Cloudflare generated itself, such as a 524. */
+	/** Cloudflare Ray ID, when present; the only id on a response Cloudflare generated itself, such as a 524. Quote it in support requests. */
 	readonly cfRay?: string | undefined;
 	/** The raw response. */
 	readonly response: Response | undefined;
