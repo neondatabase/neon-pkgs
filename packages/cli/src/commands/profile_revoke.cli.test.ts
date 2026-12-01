@@ -172,7 +172,7 @@ describe("profile create, replacing a minted key", () => {
 			token: "napi_old",
 		});
 		expect(linesAboutKey7(run)).toEqual([
-			"The key it replaces (id 7) was already invalid; nothing to revoke",
+			`The key it replaces (id 7) was already invalid on ${new URL(api.url).host}; nothing to revoke`,
 		]);
 	});
 
@@ -235,7 +235,7 @@ describe("profile remove", () => {
 
 		expect(run.code).toBe(0);
 		expect(linesAboutKey7(run)).toEqual([
-			"The API key (id 7) was already invalid; nothing to revoke",
+			`The API key (id 7) was already invalid on ${new URL(api.url).host}; nothing to revoke`,
 		]);
 	});
 

@@ -1292,7 +1292,7 @@ const remove = async (props: ProfileProps & { name: string; yes: boolean }) => {
 				log.info(`Revoked the API key (id ${keyId})`);
 			} else if (alreadyInvalid(withdrawal)) {
 				log.info(
-					`The API key (id ${keyId}) was already invalid; nothing to revoke`,
+					`The API key (id ${keyId}) was already invalid on ${new URL(props.apiHost).host}; nothing to revoke`,
 				);
 			} else {
 				log.warning(

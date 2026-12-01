@@ -121,7 +121,7 @@ export const retirePreviousCredential = async (
 			log.info(`Revoked the key it replaces (id ${existing.keyId})`);
 		} else if (alreadyInvalid(withdrawal)) {
 			log.info(
-				`The key it replaces (id ${existing.keyId}) was already invalid; nothing to revoke`,
+				`The key it replaces (id ${existing.keyId}) was already invalid on ${new URL(props.apiHost).host}; nothing to revoke`,
 			);
 		} else {
 			log.warning(
@@ -176,7 +176,8 @@ export const withdrawKey = async (
 
 /**
  * Only meaningful when the request authenticated as the key being revoked: a 401 then means
- * that key no longer works for anyone, so there is nothing left to revoke.
+ * that key no longer works at that API host, so there is nothing left to revoke there. Name the
+ * host when reporting it: DEFAULT records none, so a staging key can be sent to production.
  */
 export const alreadyInvalid = (withdrawal: Withdrawal): boolean =>
 	!withdrawal.revoked && withdrawal.status === 401;
