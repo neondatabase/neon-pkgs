@@ -14,7 +14,7 @@ npm install @neon/realtime @neon/realtime-tanstack \
   @tanstack/db @standard-schema/spec
 ```
 
-> **Requirements:** Node.js >= 20.19, `@neon/realtime` 0.2, and TanStack DB
+> **Requirements:** Node.js >= 20.19, `@neon/realtime` 0.3, and TanStack DB
 > 1.x starting with 1.0.0-rc.1. All three supporting libraries are peer
 > dependencies.
 
@@ -146,12 +146,85 @@ Ensure the application's serializer or decoder restores values such as `Date`
 before hydrating. The live row type describes decoded values, not their JSON
 representation; the adapter does not deserialize HTTP or SSR payloads.
 
+## Seal TanStack demand on the server
+
+`createSubsetSealer` binds SDK-serialized loading demand to an authorized parent
+query. It works with raw SQL, Drizzle and Kysely parents and always retains all
+parent output columns, including aliases and named computed columns.
+
+```ts
+import { createSubsetSealer } from "@neon/realtime-tanstack/server";
+import { createQueryHandler } from "@neon/realtime/server";
+
+// Application code authenticates this request and scopes customerQuery.
+const query = realtime.query(customerQuery);
+const sealSubset = createSubsetSealer(query, {
+  validate(demand) {
+    if (demand.limit !== undefined && demand.limit > 100) {
+      throw new Error("Requested limit exceeds 100");
+    }
+  },
+});
+
+// Either call sealSubset(serializedDemand) from your own route, or compose
+// a shared endpoint that also accepts { type: "query" }.
+const handle = createQueryHandler(query, { sealSubset });
+const response = await handle(await request.json());
+```
+
+Authentication, transport and the HTTP response belong to the application.
+The optional Hono adapter in `@neon/realtime/hono` can expose `handle` as a
+typed RPC route. The returned helper retains the demand and row types without
+requiring a duplicate application demand schema.
+
+The helper validates the versioned payload, restores native TanStack expressions
+and supported literals, applies the optional policy hook, and returns a nonempty
+array of sealed subset reads. The hook can be asynchronous and rejects by
+throwing. It receives decoded `Date` and bigint literals; it cannot rewrite the
+sealed demand. One cursor request can produce a boundary-tie read and a limited
+continuation. TanStack owns the requested demand and its query plan.
+
+Only semantic demand crosses the application transport: filters, ordering,
+loading bounds and cursor expressions. Abort signals, subscription references
+and refetch bookkeeping stay on the client. Literal values are bound parameters.
+Object, binary and explicit undefined literals, nested property paths, custom
+comparison functions and locale ordering are outside this automatic compiler.
+
+Realtime evaluates these reads using its default decoded value semantics, rather
+than assuming the native SQL type has JavaScript behavior. For example, default
+bigint/numeric values are strings and sort lexically; `float4` is normalized from
+its emitted text. Ordinary raw SQL and ORM subsets keep PostgreSQL semantics.
+Applications with custom result parsers must supply matching custom subset
+sealing logic. Deploy the matching Realtime backend before using this helper.
+
+The initial normalization supports scalar booleans, numbers, output strings and
+`timestamptz`, plus the supported flat arrays used for membership and length.
+Arithmetic requires number-valued decoded operands; case conversion and
+case-insensitive patterns currently require ASCII text. SQL `date` and
+`timestamp` expressions require custom sealing because their default decoding
+depends on the client's time zone. Unsupported combinations fail the subset
+load. These restrictions do not limit the rows an unfiltered subset can return.
+
+The 55 cases in `fixtures/demand-conformance.json` were generated from the pinned
+native TanStack evaluator. Run the generator after building the package:
+
+```sh
+node packages/realtime-tanstack/scripts/generate-demand-conformance.mjs
+```
+
+The backend runs the emitted SQL against these expected row IDs. The adapted
+cursor expansion's upstream license is in `THIRD_PARTY_NOTICES.md`.
+
 ## API
 
 `realtimeCollectionOptions(config)` returns ordinary TanStack DB collection
 options with a Realtime-owned `sync` implementation and an additional
 `utils.awaitTxId()` method. The package also exports the corresponding config,
 options, and utilities types for reusable collection factories.
+
+The server entry exports `createSubsetSealer`, `SubsetSealer` and
+`ValidateSubsetFn`. Both entries export the `SubsetDemand` and
+`SerializedSubsetDemand` types.
 
 The sealed query determines the row type. Refresh callbacks and collection
 options are checked against it rather than weakening it.

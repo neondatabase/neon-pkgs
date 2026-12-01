@@ -10,3 +10,7 @@ export type {
 	RealtimeCollectionUtils,
 } from "./collection-options.js";
 export { realtimeCollectionOptions } from "./collection-options.js";
+export type {
+	SerializedSubsetDemand,
+	SubsetDemand,
+} from "./subset-demand/types.js";
