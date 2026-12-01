@@ -163,26 +163,31 @@ export const formatPulledEnv = (
 /** Names the bucket read behind the removal, so a report carries the response that caused it. */
 export const staleStorageWarning = (
 	stale: StaleStorage,
-	branchId: string,
-	file: string,
+	pulled: {
+		branchId: string;
+		file: string;
+		/** The command that pulls this branch into this file again. */
+		retry: string;
+	},
 ): string => {
+	const { branchId } = pulled;
 	const removed =
-		`Removed ${stale.removed.join(", ")} from ${file}: they are Object Storage ` +
+		`Removed ${stale.removed.join(", ")} from ${pulled.file}: they are Object Storage ` +
 		`credentials for branch ${stale.branchId}`;
 	if (stale.noBuckets === undefined) {
 		return `${removed}, and this pull wrote none for ${branchId}.`;
 	}
 	const { failed } = stale.noBuckets;
-	const read =
-		failed === undefined
-			? "came back empty"
-			: "failed" +
-				(failed.status !== undefined
-					? ` with HTTP ${failed.status}`
-					: "") +
-				(failed.requestId ? ` (request id ${failed.requestId})` : "");
-	return (
-		`${removed}, and the bucket list for ${branchId} ${read}. ` +
-		`Run \`${getCliName()} env pull\` again if ${branchId} should have buckets.`
-	);
+	if (failed === undefined) {
+		return (
+			`${removed}, and the bucket list for ${branchId} came back empty. ` +
+			`Run \`${pulled.retry}\` again if ${branchId} should have buckets.`
+		);
+	}
+	const response = [
+		failed.status !== undefined ? ` with HTTP ${failed.status}` : "",
+		failed.requestId ? ` (request id ${failed.requestId})` : "",
+		failed.neonMessage ? `: "${failed.neonMessage}"` : "",
+	].join("");
+	return `${removed}, and the bucket list for ${branchId} failed${response}.`;
 };

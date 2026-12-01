@@ -349,6 +349,9 @@ describe("previewUnavailableError", () => {
 		expect(wrapped.message).not.toMatch(/private preview/);
 		expect(wrapped.message).not.toMatch(/neonstatus\.com/);
 		expect(wrapped.details.status).toBe(503);
+		expect(wrapped.details.neonMessage).toBe(
+			'platform service not available for this region; cell_id:"aws-us-west-2-cell-9"',
+		);
 		expect(wrapped.details.requestId).toBe("req-503-region");
 	});
 

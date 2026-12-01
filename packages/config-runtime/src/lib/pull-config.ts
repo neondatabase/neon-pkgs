@@ -94,7 +94,11 @@ export interface PulledBranchConfig {
 	 * The bucket list's failed response, when `pullConfig` read it as "no buckets" because
 	 * object storage looked unavailable. `config` and `preview` then carry no buckets.
 	 */
-	bucketsUnavailable?: { status?: number; requestId?: string };
+	bucketsUnavailable?: {
+		status?: number;
+		neonMessage?: string;
+		requestId?: string;
+	};
 }
 
 export async function pullConfig(
@@ -204,9 +208,10 @@ export async function pullConfig(
 function responseOf(
 	err: PlatformError,
 ): NonNullable<PulledBranchConfig["bucketsUnavailable"]> {
-	const { status, requestId } = err.details;
+	const { status, neonMessage, requestId } = err.details;
 	return {
 		...(typeof status === "number" ? { status } : {}),
+		...(typeof neonMessage === "string" ? { neonMessage } : {}),
 		...(typeof requestId === "string" ? { requestId } : {}),
 	};
 }

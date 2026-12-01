@@ -436,19 +436,19 @@ export const pull = async (
 			...(staleStorageBranch ? STALE_STORAGE_KEYS : []),
 		],
 	});
+	const isStaleKey = (key: string): boolean =>
+		staleStorageBranch !== undefined && STALE_STORAGE_KEYS.includes(key);
 	const staleStorage: StaleStorage | undefined = staleStorageBranch
 		? {
 				branchId: staleStorageBranch,
-				removed: removed.filter((key) =>
-					STALE_STORAGE_KEYS.includes(key),
-				),
+				removed: removed.filter(isStaleKey),
 				...(noBuckets ? { noBuckets } : {}),
 			}
 		: undefined;
 	const outcome: Extract<PullOutcome, { status: "written" }> = {
 		status: "written",
 		written,
-		removed,
+		removed: removed.filter((key) => !isStaleKey(key)),
 		file: targetPath,
 		...(credential && credential.keys.length > 0 ? { credential } : {}),
 		...(skipped && skipped.length > 0 ? { skipped } : {}),
@@ -460,13 +460,17 @@ export const pull = async (
 	// `claim create -o yaml`) print machine-readable output on stdout.
 	process.stderr.write(formatPulledEnv(outcome, cwd, namedBranch));
 	if (staleStorage) {
+		const retry = [
+			`${getCliName()} env pull --branch ${branchId}`,
+			...(props.file !== undefined ? [`--file ${props.file}`] : []),
+		].join(" ");
 		log.warning(
 			"%s",
-			staleStorageWarning(
-				staleStorage,
+			staleStorageWarning(staleStorage, {
 				branchId,
-				displayPath(targetPath, cwd),
-			),
+				file: displayPath(targetPath, cwd),
+				retry,
+			}),
 		);
 	}
 

@@ -583,7 +583,14 @@ describe("pullConfig", () => {
 				throw new PlatformError(
 					ErrorCode.FeatureUnavailable,
 					"Object storage is a Preview feature that is not available for this project or region.",
-					{ details: { status: 404, requestId: "req-buckets-1" } },
+					{
+						details: {
+							status: 404,
+							neonMessage:
+								"platform storage not available for this project",
+							requestId: "req-buckets-1",
+						},
+					},
 				);
 			}
 		}
@@ -618,6 +625,7 @@ describe("pullConfig", () => {
 		expect(pulled.preview?.buckets ?? []).toEqual([]);
 		expect(pulled.bucketsUnavailable).toEqual({
 			status: 404,
+			neonMessage: "platform storage not available for this project",
 			requestId: "req-buckets-1",
 		});
 	});

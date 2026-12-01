@@ -2290,7 +2290,14 @@ describe("autoPullEnvAfterPin (bundled into link / checkout)", () => {
 				throw new PlatformError(
 					ErrorCode.FeatureUnavailable,
 					"Object storage (buckets) isn't available for this Neon project.",
-					{ details: { status: 503, requestId: "req-buckets-1" } },
+					{
+						details: {
+							status: 503,
+							neonMessage:
+								"object storage not available for this project",
+							requestId: "req-buckets-1",
+						},
+					},
 				);
 			}
 		}
@@ -2320,7 +2327,12 @@ describe("autoPullEnvAfterPin (bundled into link / checkout)", () => {
 				staleStorage: {
 					branchId: "br-parent",
 					noBuckets: {
-						failed: { status: 503, requestId: "req-buckets-1" },
+						failed: {
+							status: 503,
+							neonMessage:
+								"object storage not available for this project",
+							requestId: "req-buckets-1",
+						},
 					},
 				},
 			});
@@ -2332,9 +2344,10 @@ describe("autoPullEnvAfterPin (bundled into link / checkout)", () => {
 			expect(logged).toContain(
 				"WARNING: Removed AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_ENDPOINT_URL_S3 " +
 					"from .env.local: they are Object Storage credentials for branch br-parent, " +
-					`and the bucket list for ${BRANCH_ID} failed with HTTP 503 (request id req-buckets-1). ` +
-					`Run \`neon env pull\` again if ${BRANCH_ID} should have buckets.`,
+					`and the bucket list for ${BRANCH_ID} failed with HTTP 503 (request id req-buckets-1): ` +
+					'"object storage not available for this project".',
 			);
+			expect(logged).not.toMatch(/^\s+Removed/m);
 		});
 
 		it("keeps this branch's own credentials", async () => {
