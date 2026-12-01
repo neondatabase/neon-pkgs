@@ -152,23 +152,33 @@ describe("Neon S3 credential provider", () => {
 	});
 
 	it.each([
-		{},
-		{
-			access_key_id: "key",
-			secret_access_key: "secret",
-			expires_at: "yesterday",
-		},
-		{
-			access_key_id: "key",
-			secret_access_key: "secret",
-			expires_at: new Date(0).toISOString(),
-		},
-	])("rejects malformed/expired exchange responses: %j", async (data) => {
+		[{}, "Invalid Neon Storage credential exchange response"],
+		[
+			{
+				access_key_id: "key",
+				secret_access_key: "secret",
+				expires_at: "yesterday",
+			},
+			"Invalid Neon Storage credential expiration",
+		],
+		[
+			{
+				access_key_id: "key",
+				secret_access_key: "secret",
+				expires_at: new Date(0).toISOString(),
+			},
+			"Invalid Neon Storage credential expiration",
+		],
+	])("rejects malformed/expired exchange responses: %j", async (data, error) => {
 		const provider = createNeonS3CredentialProvider({
 			endpoint: "https://br.storage.example",
 			getToken: async () => "token",
-			fetch: vi.fn().mockResolvedValue(Response.json(data)),
+			fetch: vi.fn().mockResolvedValue(
+				Response.json(data, {
+					headers: { Date: new Date().toUTCString() },
+				}),
+			),
 		});
-		await expect(provider()).rejects.toThrow();
+		await expect(provider()).rejects.toThrow(error);
 	});
 });

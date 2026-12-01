@@ -49,10 +49,13 @@ const s3 = new S3Client({
 
 The provider exchanges a resource token with the branch's Neon Storage endpoint
 for short-lived S3 credentials. It caches them in memory, shares concurrent
-refreshes, and returns the expiration to the AWS SDK so its normal refresh
-machinery also works. Existing S3 operations and signing remain unchanged.
-The exchange's standard HTTP `Date` header anchors refresh timing, so differences
-between the application and Storage clocks do not extend cached credential use.
+refreshes, and returns the expiration to the AWS SDK. The SDK may call the provider
+on each operation because these credentials live for at most five minutes; the
+provider's cache avoids repeated exchanges and refreshes before expiry.
+Existing S3 operations and signing remain unchanged. The exchange's standard HTTP
+`Date` header is required to anchor refresh timing, so custom fetch implementations
+must preserve it. Differences between the application and Storage clocks do not
+extend cached credential use.
 Credentials grant access to the token's exact branch. Use a separate provider
 for each branch endpoint. This requires the corresponding Neon Storage OIDC
 exchange to be enabled. No credentials are written to Marketplace secrets.
