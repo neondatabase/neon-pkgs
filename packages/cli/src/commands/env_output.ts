@@ -181,7 +181,7 @@ export const staleStorageWarning = (
 	if (failed === undefined) {
 		return (
 			`${removed}, and the bucket list for ${branchId} came back empty. ` +
-			`Run \`${pulled.retry}\` again if ${branchId} should have buckets.`
+			`Run \`${pulled.retry}\` if ${branchId} should have buckets.`
 		);
 	}
 	const response = [
