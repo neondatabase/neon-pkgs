@@ -68,13 +68,20 @@ export const nodeMeetsMinimum = (current: string, minimum: string): boolean => {
 	return true;
 };
 
+export const skillsNodeError = (
+	version = process.version,
+): Error | undefined =>
+	nodeMeetsMinimum(version, SKILLS_MIN_NODE)
+		? undefined
+		: new Error(
+				`neon skills needs Node.js ${SKILLS_MIN_NODE} or newer to run the skills CLI. This process is Node.js ${version.replace(/^v/, "")}. Upgrade Node.js, then retry.`,
+			);
+
 export const assertSkillsNode = (version = process.version): void => {
-	if (nodeMeetsMinimum(version, SKILLS_MIN_NODE)) {
-		return;
+	const error = skillsNodeError(version);
+	if (error) {
+		throw error;
 	}
-	throw new Error(
-		`neon skills needs Node.js ${SKILLS_MIN_NODE} or newer to run the skills CLI. This process is Node.js ${version.replace(/^v/, "")}. Upgrade Node.js, then retry.`,
-	);
 };
 
 /** A bare `skills` makes npx run any copy already installed globally or cached, however old. */
