@@ -1,0 +1,244 @@
+{
+  "validClient": [
+    {
+      "type": "subscribe",
+      "request_id": "1",
+      "mode": "eager",
+      "authorization": "parent-token"
+    },
+    {
+      "type": "subscribe",
+      "request_id": "2",
+      "mode": "on-demand",
+      "authorization": "parent-token"
+    },
+    {
+      "type": "read_subset",
+      "live_id": "9",
+      "subset_id": "1",
+      "authorization": "subset-token",
+      "epoch": "1"
+    },
+    {
+      "type": "cancel_subset",
+      "live_id": "9",
+      "subset_id": "18446744073709551615",
+      "epoch": "1"
+    }
+  ],
+  "validServer": [
+    {
+      "type": "subset_start",
+      "live_id": "9",
+      "epoch": "1",
+      "subset_id": "1",
+      "first_sequence": "1",
+      "mvcc": {
+        "xmin": "7",
+        "xmax": "10",
+        "xip": [
+          "8"
+        ]
+      }
+    },
+    {
+      "type": "subset_batch",
+      "live_id": "9",
+      "epoch": "1",
+      "subset_id": "1",
+      "index": 0,
+      "rows": [
+        {
+          "row_key": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "values": [
+            "first",
+            null,
+            {
+              "base64": "YQ=="
+            }
+          ]
+        },
+        {
+          "row_key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "values": [
+            "last",
+            null,
+            {
+              "base64": "Yg=="
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "subset_end",
+      "live_id": "9",
+      "epoch": "1",
+      "subset_id": "1",
+      "batch_count": 1
+    },
+    {
+      "type": "subset_end",
+      "live_id": "9",
+      "epoch": "1",
+      "subset_id": "2",
+      "batch_count": 0
+    },
+    {
+      "type": "subset_error",
+      "live_id": "9",
+      "subset_id": "1",
+      "code": "cancelled",
+      "message": "Read cancelled",
+      "epoch": "1"
+    },
+    {
+      "type": "subset_error",
+      "live_id": "9",
+      "subset_id": "1",
+      "code": "subset_failed",
+      "message": "Read failed",
+      "sqlstate": "57014",
+      "epoch": "1"
+    }
+  ],
+  "invalidClient": [
+    {
+      "type": "subscribe",
+      "request_id": "1",
+      "mode": "progressive",
+      "authorization": "parent-token"
+    },
+    {
+      "type": "read_subset",
+      "live_id": "9",
+      "subset_id": 1,
+      "authorization": "subset-token",
+      "epoch": "1"
+    },
+    {
+      "type": "read_subset",
+      "live_id": "9",
+      "subset_id": "0",
+      "authorization": "subset-token",
+      "epoch": "1"
+    },
+    {
+      "type": "read_subset",
+      "live_id": "9",
+      "subset_id": "01",
+      "authorization": "subset-token",
+      "epoch": "1"
+    },
+    {
+      "type": "read_subset",
+      "live_id": "9",
+      "subset_id": "18446744073709551616",
+      "authorization": "subset-token",
+      "epoch": "1"
+    },
+    {
+      "type": "read_subset",
+      "live_id": "9",
+      "subset_id": "1",
+      "authorization": "",
+      "epoch": "1"
+    },
+    {
+      "type": "read_subset",
+      "live_id": "9",
+      "subset_id": "1",
+      "authorization": "subset-token",
+      "demand": {},
+      "epoch": "1"
+    },
+    {
+      "type": "cancel_subset",
+      "live_id": "9",
+      "epoch": "1"
+    },
+    {
+      "type": "read_subset",
+      "live_id": "9",
+      "subset_id": "1",
+      "authorization": "subset-token"
+    }
+  ],
+  "invalidServer": [
+    {
+      "type": "subset_start",
+      "live_id": "9",
+      "epoch": "1",
+      "subset_id": "1",
+      "mvcc": {
+        "xmin": "7",
+        "xmax": "10",
+        "xip": []
+      }
+    },
+    {
+      "type": "subset_start",
+      "live_id": "9",
+      "epoch": "1",
+      "subset_id": "1",
+      "first_sequence": "0",
+      "mvcc": {
+        "xmin": "7",
+        "xmax": "10",
+        "xip": []
+      }
+    },
+    {
+      "type": "subset_batch",
+      "live_id": "9",
+      "epoch": "1",
+      "subset_id": "1",
+      "index": -1,
+      "rows": []
+    },
+    {
+      "type": "subset_batch",
+      "live_id": "9",
+      "epoch": "1",
+      "subset_id": "1",
+      "index": 0,
+      "rows": [
+        {
+          "row_key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "values": [],
+          "after_row_key": null
+        }
+      ]
+    },
+    {
+      "type": "subset_batch",
+      "live_id": "9",
+      "epoch": "1",
+      "subset_id": "1",
+      "index": 0,
+      "rows": [
+        {
+          "row_key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "values": [],
+          "segment_tag": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ]
+    },
+    {
+      "type": "subset_end",
+      "live_id": "9",
+      "epoch": "1",
+      "subset_id": "1",
+      "batch_count": 1,
+      "row_count": 50
+    },
+    {
+      "type": "subset_error",
+      "live_id": "9",
+      "subset_id": "1",
+      "code": "unknown",
+      "message": "Read failed",
+      "epoch": "1"
+    }
+  ]
+}

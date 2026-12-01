@@ -697,6 +697,71 @@ the core retains unordered keyed semantics for those batches. Application
 callback side effects are outside SDK rollback; callbacks across independent
 adapters are not a transaction.
 
+### On-demand subscriptions
+
+Use `mode: "on-demand"` when your application or integration owns the loaded
+rows and fetches them as needed. Admission starts the complete authorized
+parent change stream without downloading its initial result:
+
+```ts
+const subscription = client.subscribe(sealedQuery, { mode: "on-demand" });
+
+subscription.onUpdate((update) => {
+  if (update.type === "reset") {
+    clearRowsAndLoadedSubsets();
+    return;
+  }
+  applyCommittedChanges(update.changes);
+});
+
+const { subsetId, snapshot } = await subscription.readSubset(sealedSubset, {
+  signal: controller.signal,
+});
+// snapshot: { rowCount, lastRow }
+```
+
+`sealedSubset` comes from the server's `query.sealSubset(...)`, optionally
+through a shared sealing endpoint. Sealing and loading remain separate:
+`readSubset` accepts an already sealed subset. Parent queries must be
+incremental unordered collections without top-level ordering, limit or offset;
+subset reads can add those clauses. The service checks eligibility and exact
+parent authorization. All parent changes arrive, including changes to unloaded
+rows, so row access restrictions must be in the parent.
+
+On-demand implies `materialize: false`, which may be omitted. TypeScript and
+runtime validation reject SDK materialization and `initialData` in this mode.
+`onUpdate` contains only `changes` and `reset`; changes contain only upserts and
+removals. It never contains `rows` or moves, including after a reset.
+
+A successful read delivers one additive changes batch. Apply all its changes
+atomically: original subset upserts are followed by buffered newer changes.
+Absence from a subset does not remove a previously cached row. `batch.source`
+is `"subset"` for this batch, with its fresh `batch.subsetId`, and `"stream"`
+for ordinary changes. `batch.txids` is empty for a snapshot-only read and can
+include transactions incorporated from the stream. `awaitTxId()` still confirms
+writes independently of subset completion.
+
+The read promise resolves after synchronous listener delivery, including for
+an empty subset; asynchronous listener work is independent. `snapshot.rowCount`
+and `snapshot.lastRow` describe the original SQL result before live replay.
+SQL result order is preserved for that summary, so deterministic subset
+ordering supplies a continuation row without a client comparator. An empty
+result has count zero and last row null. Unordered subset reads have no
+deterministic continuation boundary.
+
+Concurrent calls queue independently on each subscription. Cancellation rejects
+only that read and retains streamed changes; a failed read leaves the parent
+live. A reset or lost stream continuity invalidates outstanding reads and emits
+`reset`. Clear cached rows and loaded-subset bookkeeping, then reacquire needed
+subsets. Closing the subscription also rejects pending reads. Grants can be
+reused until expiry, including after renewing the same parent; each execution
+gets a fresh subset ID and snapshot.
+
+Parent renewal uses the same `sealer: { seal }` and `autoRenew()` methods as eager
+subscriptions. The raw subscription does not interpret application demand or
+maintain loaded membership. The default `mode: "eager"` keeps the existing
+initial-result behavior.
+
 ### Partial refreshes
 
 Most changes reach a live query as exact row patches. When the server can't
@@ -781,25 +846,34 @@ Custom raw consumers should follow the complete-batch staging and validation
 requirements above. TanStack collections retain unordered keyed semantics;
 their local queries must establish any desired order.
 
-The SDK requests only `neon.realtime.v3`, including on reconnect, so it needs an
+The 0.2 SDK requests `neon.realtime.v3`, including on reconnect, so it needs an
 endpoint that serves protocol v3. Protocol v3 is protocol v2 plus partial
-refreshes. A custom WebSocket server used in tests must accept
-`neon.realtime.v3` and send a `scope` on every `baseline_sync_start`, which is
+refreshes. A custom WebSocket server used in tests must send a `scope` on every `baseline_sync_start`, which is
 `{ "kind": "all" }` for a full baseline. Protocols v1 and v2 remain available
 for previously released clients. There is no client-side protocol fallback,
 subscription opt-in, or mode acknowledgment.
 
+## Upgrading for on-demand sync
+
+This SDK requests `neon.realtime.v4` for both eager and on-demand subscriptions,
+including on reconnect. Deploy a compatible proxy before releasing or upgrading
+the SDK. Protocol v4 adds explicit subscription mode and finite subset reads;
+it retains eager baselines and partial refreshes. Existing clients continue
+using their original protocol versions. There is no fallback that could turn
+an on-demand subscription into an eager download. Custom WebSocket test servers
+must accept v4 and implement its framing.
+
 ## Protocol schemas
 
 The package exports the active protocol and decoded capability schemas at
-`@neon/realtime/schema/realtime-protocol.schema.json` (currently protocol v3) and
+`@neon/realtime/schema/realtime-protocol.schema.json` (currently protocol v4) and
 `@neon/realtime/schema/realtime-query-capability.schema.json` (currently capability
 v2). Their filenames stay stable across revisions; `$id` and `title` retain each
 contract's version.
 
 Existing versioned exports continue to resolve to their original contracts.
-Protocol v1, protocol v2 and capability v1 resolve to frozen legacy snapshots;
+Protocol v1, protocol v2, protocol v3 and capability v1 resolve to frozen legacy snapshots;
 the protocol v2 snapshot keeps the bytes that export always had. The versioned
-protocol v3 and capability v2 exports alias the active contracts.
+protocol v4 and capability v2 exports alias the active contracts.
 See the [schema maintenance notes](schema/README.md) for generation, legacy
 removal and downstream synchronization.

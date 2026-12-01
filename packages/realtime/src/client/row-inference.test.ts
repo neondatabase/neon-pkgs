@@ -3,12 +3,69 @@ import type { RawSqlQuery, RealtimeDirectServer } from "../server/realtime.js";
 import { rawSql } from "../server/realtime.js";
 import { QueryRefreshController } from "./query-refresh.js";
 import type { SealedLiveQuery } from "./sealed-query.js";
+import type { SealedSubset } from "./sealed-subset.js";
 import type {
 	MaterializedLiveQuerySubscription,
+	OnDemandLiveQueryChange,
+	OnDemandLiveQuerySubscription,
 	RawLiveQueryOptions,
 	RawLiveQuerySubscription,
 	RealtimeClient,
+	SubsetReadResult,
 } from "./types.js";
+
+it("keeps on-demand rows, updates and subset reads tied to their parent", () => {
+	function check(
+		client: RealtimeClient,
+		query: SealedLiveQuery<TimestampRow>,
+		subset: SealedSubset<TimestampRow>,
+		other: SealedSubset<{ id: number }>,
+	) {
+		const demand = client.subscribe(query, { mode: "on-demand" });
+		expectTypeOf(demand).toEqualTypeOf<
+			OnDemandLiveQuerySubscription<TimestampRow>
+		>();
+		expectTypeOf(
+			client.subscribe(query, { mode: "on-demand", materialize: false }),
+		).toEqualTypeOf<OnDemandLiveQuerySubscription<TimestampRow>>();
+		expectTypeOf(demand.readSubset(subset)).resolves.toEqualTypeOf<
+			SubsetReadResult<TimestampRow>
+		>();
+		demand.onUpdate((update) => {
+			expectTypeOf(update.type).toEqualTypeOf<"changes" | "reset">();
+			if (update.type === "reset") return;
+			expectTypeOf(update.changes).toEqualTypeOf<
+				readonly OnDemandLiveQueryChange<TimestampRow>[]
+			>();
+			for (const change of update.changes) {
+				if (change.type === "upsert")
+					expectTypeOf(change.row.created_at).toEqualTypeOf<Date>();
+			}
+		});
+		expectTypeOf(
+			QueryRefreshController.forSubscription(demand),
+		).toEqualTypeOf<QueryRefreshController<TimestampRow> | undefined>();
+		// @ts-expect-error On-demand does not expose materialized data.
+		demand.getSnapshot();
+		// @ts-expect-error A subset cannot erase columns from its parent's row.
+		demand.readSubset(other);
+		// @ts-expect-error On-demand does not support SDK materialization.
+		client.subscribe(query, { mode: "on-demand", materialize: true });
+		// @ts-expect-error On-demand does not accept initial data.
+		client.subscribe(query, { mode: "on-demand", initialData: [] });
+		// @ts-expect-error Progressive mode is outside this contract.
+		client.subscribe(query, { mode: "progressive" });
+		// @ts-expect-error Renewal is exposed only with a parent sealer.
+		demand.autoRenew();
+		client
+			.subscribe(query, {
+				mode: "on-demand",
+				sealer: { seal: async () => query },
+			})
+			.autoRenew();
+	}
+	expectTypeOf(check).toBeFunction();
+});
 
 interface TimestampRow {
 	id: number;

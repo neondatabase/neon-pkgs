@@ -28,11 +28,16 @@ const schemas = [
 	},
 	{
 		path: "schema/realtime-protocol.schema.json",
-		id: "https://neon.tech/schemas/realtime/realtime-protocol-v3.schema.json",
+		id: "https://neon.tech/schemas/realtime/realtime-protocol-v4.schema.json",
 		exports: [
 			"schema/realtime-protocol.schema.json",
-			"schema/realtime-protocol-v3.schema.json",
+			"schema/realtime-protocol-v4.schema.json",
 		],
+	},
+	{
+		path: "schema/legacy/realtime-protocol-v3.schema.json",
+		id: "https://neon.tech/schemas/realtime/realtime-protocol-v3.schema.json",
+		exports: ["schema/realtime-protocol-v3.schema.json"],
 	},
 	{
 		path: "schema/realtime-query-capability.schema.json",

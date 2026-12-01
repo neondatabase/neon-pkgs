@@ -7,6 +7,11 @@ import type { LiveQueryState, RawLiveQuerySubscription } from "./types.js";
 const REFRESH_EARLY_MS = 10_000;
 const REFRESH_RETRY_MS = 1_000;
 
+type RefreshSubscription<Row> = Pick<
+	RawLiveQuerySubscription<Row>,
+	"getState" | "renew"
+>;
+
 const subscriptionControllers = new WeakMap<
 	object,
 	QueryRefreshController<unknown>
@@ -33,7 +38,7 @@ interface QueryRefreshControllerOptions<Row> {
 	 * supports integrations that construct the controller before subscribing.
 	 * Refreshes stop once this subscription is in error or closed.
 	 */
-	readonly subscription?: RawLiveQuerySubscription<NoInferCompat<Row>>;
+	readonly subscription?: RefreshSubscription<NoInferCompat<Row>>;
 }
 
 interface StatefulSubscription {
@@ -86,7 +91,7 @@ export class QueryRefreshController<Row> {
 
 	/** @internal Framework owners retain credentials across subscription recreation. */
 	static forSubscription<Row>(
-		subscription: RawLiveQuerySubscription<Row>,
+		subscription: RefreshSubscription<Row>,
 	): QueryRefreshController<Row> | undefined {
 		return subscriptionControllers.get(subscription) as
 			| QueryRefreshController<Row>
@@ -118,11 +123,14 @@ export class QueryRefreshController<Row> {
 	 * Associate the active subscription managed by this controller. Refreshes
 	 * stop once it is in error or closed.
 	 */
-	setSubscription(
-		subscription: RawLiveQuerySubscription<Row> | undefined,
-	): void {
+	setSubscription(subscription: RefreshSubscription<Row> | undefined): void {
 		this.subscription = subscription;
 		this.refreshEvents = subscriptionEventsFor(subscription).refresh;
+		if (subscription)
+			subscriptionControllers.set(
+				subscription,
+				this as QueryRefreshController<unknown>,
+			);
 	}
 
 	/**

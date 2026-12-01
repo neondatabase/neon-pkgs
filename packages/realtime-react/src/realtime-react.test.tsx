@@ -7,6 +7,8 @@ import type {
 	LiveQueryState,
 	MaterializedLiveQueryOptions,
 	MaterializedLiveQuerySubscription,
+	OnDemandLiveQueryOptions,
+	OnDemandLiveQuerySubscription,
 	QuerySealer,
 	RawLiveQuerySubscription,
 	RawLiveQueryUpdate,
@@ -602,6 +604,15 @@ class TestClient<Row> implements RealtimeClient {
 
 	subscribe<CurrentRow>(
 		query: SealedLiveQuery<CurrentRow>,
+		options: OnDemandLiveQueryOptions<CurrentRow> &
+			AutoRenewOptions<CurrentRow>,
+	): AutoRenewingSubscription<OnDemandLiveQuerySubscription<CurrentRow>>;
+	subscribe<CurrentRow>(
+		query: SealedLiveQuery<CurrentRow>,
+		options: OnDemandLiveQueryOptions<CurrentRow>,
+	): OnDemandLiveQuerySubscription<CurrentRow>;
+	subscribe<CurrentRow>(
+		query: SealedLiveQuery<CurrentRow>,
 		options: MaterializedLiveQueryOptions<CurrentRow> &
 			AutoRenewOptions<CurrentRow>,
 	): AutoRenewingSubscription<MaterializedLiveQuerySubscription<CurrentRow>>;
@@ -621,14 +632,16 @@ class TestClient<Row> implements RealtimeClient {
 	subscribe<CurrentRow>(
 		query: SealedLiveQuery<CurrentRow>,
 		options?: {
+			mode?: "eager" | "on-demand";
 			materialize?: boolean;
 			sealer?: QuerySealer<CurrentRow>;
 			initialData?: readonly CurrentRow[];
 		},
 	):
 		| MaterializedLiveQuerySubscription<CurrentRow>
-		| RawLiveQuerySubscription<CurrentRow> {
-		if (options?.materialize === false) {
+		| RawLiveQuerySubscription<CurrentRow>
+		| OnDemandLiveQuerySubscription<CurrentRow> {
+		if (options?.materialize === false || options?.mode === "on-demand") {
 			throw new Error(
 				"Test client only supports materialized subscriptions",
 			);

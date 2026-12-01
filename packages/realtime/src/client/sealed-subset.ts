@@ -1,3 +1,5 @@
+import { validateSealedQuery } from "./sealed-query.js";
+
 /**
  * JSON-compatible authorization to read a subset of one exact parent query.
  * Each execution obtains fresh rows. The grant can be reused until expiry,
@@ -14,4 +16,19 @@ export interface SealedSubset<Row> {
 	readonly expiresAt: number;
 	/** @internal Preserve live row types through JSON-aware framework types. */
 	readonly __row?: string & { readonly __type: Row };
+}
+
+/** Validate public hints only; the service verifies the encrypted grant. */
+export function validateSealedSubset<Row>(subset: SealedSubset<Row>): void {
+	try {
+		validateSealedQuery({
+			capability: subset.capability,
+			queryFingerprint: subset.parentQueryFingerprint,
+			expiresAt: subset.expiresAt,
+		});
+		if (new TextEncoder().encode(subset.capability).byteLength > 262_144)
+			throw new Error();
+	} catch {
+		throw new Error("Invalid sealed subset");
+	}
 }

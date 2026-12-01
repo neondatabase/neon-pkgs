@@ -361,8 +361,62 @@ export type RawLiveQueryUpdate<Row> =
 			readonly batch: LiveQueryBatchInfo;
 	  };
 
+/** Keyed content changes for an incomplete, application-owned result. */
+export type OnDemandLiveQueryChange<Row> = Exclude<
+	LiveQueryChange<Row>,
+	{ readonly type: "move" }
+>;
+
+/** A stream publication or an additive, reconciled subset result. */
+export type OnDemandBatchInfo = LiveQueryBatchInfo &
+	(
+		| { readonly source: "stream" }
+		| { readonly source: "subset"; readonly subsetId: string }
+	);
+
+/** On-demand subscriptions never emit complete replacement rows or moves. */
+export type OnDemandLiveQueryUpdate<Row> =
+	| {
+			readonly type: "changes";
+			readonly changes: readonly OnDemandLiveQueryChange<Row>[];
+			readonly batch: OnDemandBatchInfo;
+	  }
+	| { readonly type: "reset" };
+
+/** Summary of the original ordered rows, captured before live replay. */
+export interface SubsetReadResult<Row> {
+	readonly subsetId: string;
+	readonly snapshot: {
+		readonly rowCount: number;
+		readonly lastRow: Row | null;
+	};
+}
+
+/** A changes-only subscription whose consumer owns its loaded rows. */
+export interface OnDemandLiveQuerySubscription<Row>
+	extends Omit<RawLiveQuerySubscription<Row>, "onUpdate"> {
+	onUpdate(
+		listener: (update: OnDemandLiveQueryUpdate<Row>) => void,
+	): () => void;
+	/** Resolve after additive delivery; asynchronous listener work is not awaited. */
+	readSubset(
+		subset: SealedSubset<Row>,
+		options?: { readonly signal?: AbortSignal },
+	): Promise<SubsetReadResult<Row>>;
+}
+
+/** On-demand always uses application-owned materialization. */
+export interface OnDemandLiveQueryOptions<Row = never> {
+	readonly mode: "on-demand";
+	readonly materialize?: false;
+	readonly initialData?: never;
+	readonly sealer?: QuerySealer<Row>;
+}
+
 /** Options for the default materialized subscription. */
 export interface MaterializedLiveQueryOptions<Row> {
+	/** Eager is the default and loads a complete initial result. */
+	readonly mode?: "eager";
 	/** Application callback used when automatic renewal is enabled. */
 	readonly sealer?: QuerySealer<Row>;
 	/** Select materialization; omitted and `true` are equivalent. */
@@ -377,6 +431,7 @@ export interface MaterializedLiveQueryOptions<Row> {
 
 /** Options for a raw, non-materializing subscription. */
 export interface RawLiveQueryOptions<Row = never> {
+	readonly mode?: "eager";
 	/** Application callback used when automatic renewal is enabled. */
 	readonly sealer?: QuerySealer<Row>;
 	/** Disable SDK materialization and consume raw result updates directly. */
@@ -541,6 +596,17 @@ export interface RealtimeClientOptions {
 
 /** A client that multiplexes independently disposable subscriptions. */
 export interface RealtimeClient {
+	/** Start an on-demand subscription with automatic parent renewal available. */
+	subscribe<Row>(
+		query: SealedLiveQuery<Row>,
+		options: OnDemandLiveQueryOptions<NoInferCompat<Row>> &
+			AutoRenewOptions<NoInferCompat<Row>>,
+	): AutoRenewingSubscription<OnDemandLiveQuerySubscription<Row>>;
+	/** Subscribe to changes without downloading the parent result. */
+	subscribe<Row>(
+		query: SealedLiveQuery<Row>,
+		options: OnDemandLiveQueryOptions<NoInferCompat<Row>>,
+	): OnDemandLiveQuerySubscription<Row>;
 	/** Start a materialized subscription with optional automatic renewal. */
 	subscribe<Row>(
 		query: SealedLiveQuery<Row>,

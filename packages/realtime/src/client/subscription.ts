@@ -13,7 +13,12 @@ import type {
 	WireColumn,
 	WireRow,
 } from "./protocol/messages.js";
+import { PublicLiveQueryError } from "./query-error.js";
 import { QueryRefreshController } from "./query-refresh.js";
+
+export { PublicLiveQueryError } from "./query-error.js";
+
+import { ProtocolError } from "./protocol/codec.js";
 import { applyMaterializedChanges } from "./reconciliation/ordered-changes.js";
 import type {
 	ReconciledBatch,
@@ -28,9 +33,12 @@ import type {
 	LiveQuerySnapshot,
 	LiveQueryState,
 	MaterializedLiveQuerySubscription,
+	OnDemandLiveQueryChange,
+	OnDemandLiveQueryUpdate,
 	QuerySealer,
 	RawLiveQueryRow,
 	RawLiveQueryUpdate,
+	SubsetReadResult,
 } from "./types.js";
 
 export interface SubscriptionOwner {
@@ -42,24 +50,16 @@ export interface SubscriptionOwner {
 	parserFailed<Row>(subscription: Subscription<Row>, cause: Error): void;
 }
 
-interface PublicLiveQueryErrorOptions extends ErrorOptions {
-	readonly sqlState?: string;
-}
-
-export class PublicLiveQueryError extends Error implements LiveQueryError {
-	readonly sqlState?: string;
-
-	constructor(
-		readonly code: string,
-		readonly retryable: boolean,
-		message = `Live query failed: ${code}`,
-		options?: PublicLiveQueryErrorOptions,
-	) {
-		super(message, options);
-		this.name = "LiveQueryError";
-		this.sqlState = options?.sqlState;
-	}
-}
+type PreparedBatch<Row> =
+	| {
+			readonly mode: "eager";
+			readonly changes: readonly LiveQueryChange<Row>[];
+	  }
+	| {
+			readonly mode: "on-demand";
+			readonly changes: readonly OnDemandLiveQueryChange<Row>[];
+			readonly subset?: SubsetReadResult<Row>;
+	  };
 
 export class Subscription<Row>
 	implements MaterializedLiveQuerySubscription<Row>, ReconciliationTarget
@@ -74,7 +74,15 @@ export class Subscription<Row>
 	};
 	private readonly appliedBatches = new Map<
 		readonly WireChange[],
-		readonly LiveQueryChange<Row>[]
+		PreparedBatch<Row>
+	>();
+	private readonly completedSubsets = new Map<
+		string,
+		SubsetReadResult<Row>
+	>();
+	private onDemandContinuity = false;
+	private readonly onDemandListeners = new Set<
+		(update: OnDemandLiveQueryUpdate<Row>) => void
 	>();
 	private readonly updateListeners = new Set<
 		(update: RawLiveQueryUpdate<Row>) => void
@@ -100,7 +108,12 @@ export class Subscription<Row>
 		initialData: readonly Row[] | undefined,
 		private readonly events: SubscriptionEventSink,
 		private readonly sealer?: QuerySealer<Row>,
+		readonly mode: "eager" | "on-demand" = "eager",
 	) {
+		if (mode === "on-demand" && (materialized || initialData !== undefined))
+			throw new Error(
+				"On-demand subscriptions do not support SDK materialization or initialData",
+			);
 		if (materialized) {
 			this.rows = new Map(
 				(initialData ?? []).map((row, index) => [
@@ -157,6 +170,7 @@ export class Subscription<Row>
 	admit(columns: readonly WireColumn[]): void {
 		validateColumns(columns);
 		this.columns = columns;
+		if (this.mode === "on-demand") this.onDemandContinuity = true;
 	}
 
 	getState = (): LiveQueryState => this.state;
@@ -166,6 +180,18 @@ export class Subscription<Row>
 	onUpdate = (
 		listener: (update: RawLiveQueryUpdate<Row>) => void,
 	): (() => void) => listen(this.updateListeners, listener);
+
+	onDemandUpdate = (
+		listener: (update: OnDemandLiveQueryUpdate<Row>) => void,
+	): (() => void) => listen(this.onDemandListeners, listener);
+
+	takeSubsetResult(subsetId: string): SubsetReadResult<Row> {
+		const result = this.completedSubsets.get(subsetId);
+		if (!result)
+			throw new Error("Subset completed without an installed result");
+		this.completedSubsets.delete(subsetId);
+		return result;
+	}
 
 	onStateChange = (listener: (state: LiveQueryState) => void): (() => void) =>
 		listen(this.stateListeners, listener);
@@ -272,42 +298,24 @@ export class Subscription<Row>
 		batches: readonly ReconciledBatch[],
 	): () => void {
 		if (this.closed) return () => {};
+		if (this.mode === "on-demand" && wireRows !== undefined)
+			throw new ProtocolError(
+				"on-demand subscriptions cannot replace rows",
+			);
 		const reset =
 			wireRows === undefined ? undefined : this.decodeReset(wireRows);
 		const decodedBatches = new Map<
 			readonly WireChange[],
-			readonly LiveQueryChange<Row>[]
+			PreparedBatch<Row>
 		>();
 		let hasMoves = false;
 		for (const batch of batches) {
-			const changes = Object.freeze(
-				batch.changes.map((change): LiveQueryChange<Row> => {
-					if (change.op === "remove") {
-						return Object.freeze({
-							type: "remove",
-							rowId: change.row_key,
-						});
-					}
-					if (change.op === "move") {
-						hasMoves = true;
-						return Object.freeze({
-							type: "move",
-							rowId: change.row_key,
-							afterRowId: change.after_row_key,
-						});
-					}
-					return Object.freeze({
-						type: "upsert",
-						rowId: change.row_key,
-						row: decodeRow<Row>(
-							change.values,
-							this.requireColumns(),
-							this.requireParsers(),
-						),
-					});
+			decodedBatches.set(
+				batch.changes,
+				this.decodeBatch(batch, () => {
+					hasMoves = true;
 				}),
 			);
-			decodedBatches.set(batch.changes, changes);
 		}
 		const incrementalContents = reset === undefined && !hasMoves;
 		let candidate = this.rows
@@ -318,8 +326,11 @@ export class Subscription<Row>
 					: new Map(this.rows)
 			: undefined;
 		if (candidate && !incrementalContents) {
-			for (const changes of decodedBatches.values())
-				candidate = applyMaterializedChanges(candidate, changes);
+			for (const prepared of decodedBatches.values())
+				candidate = applyMaterializedChanges(
+					candidate,
+					prepared.changes,
+				);
 		}
 		let data =
 			candidate &&
@@ -333,8 +344,8 @@ export class Subscription<Row>
 		return () => {
 			if (this.closed) return;
 			if (candidate && incrementalContents) {
-				for (const changes of decodedBatches.values())
-					applyMaterializedChanges(candidate, changes);
+				for (const prepared of decodedBatches.values())
+					applyMaterializedChanges(candidate, prepared.changes);
 				data = this.initialized
 					? Object.freeze([...candidate.values()])
 					: undefined;
@@ -369,17 +380,44 @@ export class Subscription<Row>
 
 	publishBatch(batch: ReconciledBatch): void {
 		if (this.closed) return;
-		const changes =
-			batch.changes.length === 0
-				? (Object.freeze([]) as readonly LiveQueryChange<Row>[])
-				: this.appliedBatches.get(batch.changes);
-		if (!changes) throw new Error("Realtime published an unapplied batch");
+		const prepared =
+			this.appliedBatches.get(batch.changes) ??
+			(batch.changes.length === 0 && !batch.subset
+				? this.decodeBatch(batch, () => {})
+				: undefined);
+		if (!prepared) throw new Error("Realtime published an unapplied batch");
 		this.appliedBatches.delete(batch.changes);
-		const info = Object.freeze({ txids: batch.txids });
-		this.notify(
-			this.updateListeners,
-			Object.freeze({ type: "changes", changes, batch: info }),
-		);
+		if (prepared.mode === "on-demand") {
+			const summary = prepared.subset;
+			if (summary) this.completedSubsets.set(summary.subsetId, summary);
+			const info = summary
+				? Object.freeze({
+						source: "subset" as const,
+						subsetId: summary.subsetId,
+						txids: batch.txids,
+					})
+				: Object.freeze({
+						source: "stream" as const,
+						txids: batch.txids,
+					});
+			this.notify(
+				this.onDemandListeners,
+				Object.freeze({
+					type: "changes",
+					changes: prepared.changes,
+					batch: info,
+				}),
+			);
+		} else {
+			this.notify(
+				this.updateListeners,
+				Object.freeze({
+					type: "changes",
+					changes: prepared.changes,
+					batch: Object.freeze({ txids: batch.txids }),
+				}),
+			);
+		}
 		if (this.materialized && this.state.status === "live") {
 			this.notify(this.changeListeners, this.snapshot);
 		}
@@ -409,6 +447,11 @@ export class Subscription<Row>
 	resetRequired(): void {
 		if (this.closed) return;
 		this.events.resetRequired();
+		if (this.mode === "on-demand")
+			this.notify(
+				this.onDemandListeners,
+				Object.freeze({ type: "reset" }),
+			);
 	}
 
 	connecting(): void {
@@ -452,6 +495,70 @@ export class Subscription<Row>
 		);
 	}
 
+	private decodeBatch(
+		batch: ReconciledBatch,
+		onMove: () => void,
+	): PreparedBatch<Row> {
+		if (this.mode === "on-demand") {
+			const changes = Object.freeze(
+				batch.changes.map((change) => {
+					if (change.op === "move")
+						throw new ProtocolError(
+							"on-demand subscriptions cannot receive moves",
+						);
+					return this.decodeContent(change);
+				}),
+			);
+			let subset: SubsetReadResult<Row> | undefined;
+			if (batch.subset) {
+				const { subsetId, rowCount } = batch.subset;
+				const last = rowCount === 0 ? undefined : changes[rowCount - 1];
+				if (rowCount > 0 && last?.type !== "upsert")
+					throw new Error(
+						"Subset original rows are missing from their additive batch",
+					);
+				subset = Object.freeze({
+					subsetId,
+					snapshot: Object.freeze({
+						rowCount,
+						lastRow: last?.type === "upsert" ? last.row : null,
+					}),
+				});
+			}
+			return Object.freeze({ mode: "on-demand", changes, subset });
+		}
+		const changes = Object.freeze(
+			batch.changes.map((change): LiveQueryChange<Row> => {
+				if (change.op === "move") {
+					onMove();
+					return Object.freeze({
+						type: "move",
+						rowId: change.row_key,
+						afterRowId: change.after_row_key,
+					});
+				}
+				return this.decodeContent(change);
+			}),
+		);
+		return Object.freeze({ mode: "eager", changes });
+	}
+
+	private decodeContent(
+		change: Exclude<WireChange, { readonly op: "move" }>,
+	): OnDemandLiveQueryChange<Row> {
+		if (change.op === "remove")
+			return Object.freeze({ type: "remove", rowId: change.row_key });
+		return Object.freeze({
+			type: "upsert",
+			rowId: change.row_key,
+			row: decodeRow<Row>(
+				change.values,
+				this.requireColumns(),
+				this.requireParsers(),
+			),
+		});
+	}
+
 	private decodeReset(
 		wireRows: readonly WireRow[],
 	): readonly RawLiveQueryRow<Row>[] {
@@ -489,6 +596,13 @@ export class Subscription<Row>
 		this.columns = undefined;
 		this.appliedBatches.clear();
 		this.stagedReset = undefined;
+		if (this.onDemandContinuity) {
+			this.onDemandContinuity = false;
+			this.notify(
+				this.onDemandListeners,
+				Object.freeze({ type: "reset" }),
+			);
+		}
 	}
 
 	private setLifecycle(
