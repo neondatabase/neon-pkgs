@@ -52,3 +52,21 @@ test("failed pipeline aborts and settles look-ahead before returning", async () 
 	).rejects.toThrow("broken block");
 	expect(settled).toBe(true);
 });
+
+test("live generation snapshot conflicts return retryable replay advice", async () => {
+	const { PostgresStreamStore } = await import("../../src/store.js");
+	const { ZERO_OFFSET } = await import("../../src/offset.js");
+	const store = Object.create(PostgresStreamStore.prototype) as InstanceType<
+		typeof PostgresStreamStore
+	>;
+	store.transaction = async () => {
+		throw Object.assign(new Error("snapshot changed"), { code: "40001" });
+	};
+	await expect(
+		store.readGeneration("tenant", "stream", ZERO_OFFSET),
+	).rejects.toMatchObject({
+		status: 503,
+		code: "REPLAY_RETRY",
+		headers: { "Retry-After": "1" },
+	});
+});

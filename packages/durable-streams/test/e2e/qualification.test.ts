@@ -12,20 +12,46 @@ import { expect, test } from "vitest";
 const root = resolve(import.meta.dirname, "../..");
 loadEnv(root);
 
-async function command(args: string[], env: NodeJS.ProcessEnv) {
+async function command(
+	args: string[],
+	env: NodeJS.ProcessEnv,
+	signal?: AbortSignal,
+) {
+	signal?.throwIfAborted();
 	const child = spawn(args[0]!, args.slice(1), {
 		cwd: root,
 		env,
 		stdio: "inherit",
+		detached: true,
 	});
-	const status = await new Promise<number | null>((done, fail) => {
-		child.once("error", fail);
-		child.once("close", done);
-	});
-	if (status !== 0)
-		throw new Error(
-			`${args[0]} ${args.slice(1).join(" ")} exited ${status}`,
-		);
+	const stop = (value: NodeJS.Signals) => {
+		if (!child.pid) return;
+		try {
+			process.kill(-child.pid, value);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+		}
+	};
+	let force: ReturnType<typeof setTimeout> | undefined;
+	const abort = () => {
+		stop("SIGTERM");
+		force = setTimeout(() => stop("SIGKILL"), 5000).unref();
+	};
+	signal?.addEventListener("abort", abort, { once: true });
+	try {
+		const status = await new Promise<number | null>((done, fail) => {
+			child.once("error", fail);
+			child.once("close", done);
+		});
+		signal?.throwIfAborted();
+		if (status !== 0)
+			throw new Error(
+				`${args[0]} ${args.slice(1).join(" ")} exited ${status}`,
+			);
+	} finally {
+		signal?.removeEventListener("abort", abort);
+		clearTimeout(force);
+	}
 }
 async function environment(path: string): Promise<Record<string, string>> {
 	return Object.fromEntries(
@@ -85,9 +111,18 @@ test("qualifies the workspace package against actual Neon services", async () =>
 	const name = uniqueProjectName("durable-streams");
 	await writeFile(
 		resolve(root, ledger),
-		JSON.stringify({ name, existingProjectId: projectId }),
+		JSON.stringify({
+			name,
+			existingProjectId: projectId,
+			ownedProject: !projectId,
+		}),
 		{ flag: "wx", mode: 0o600 },
 	);
+	// Unlike Vitest's assertion timeout, this terminates the whole child process
+	// group, leaving time for finally and the independent Actions cleanup step.
+	const deadline = AbortSignal.timeout(40 * 60_000);
+	const run = (args: string[], scoped: NodeJS.ProcessEnv) =>
+		command(args, scoped, deadline);
 	let primary: NodeJS.ProcessEnv | undefined;
 	let hints: NodeJS.ProcessEnv | undefined;
 	let clean = true;
@@ -101,7 +136,7 @@ test("qualifies the workspace package against actual Neon services", async () =>
 		}
 	};
 	try {
-		await command(
+		await run(
 			[
 				"pnpm",
 				"--filter",
@@ -114,7 +149,7 @@ test("qualifies the workspace package against actual Neon services", async () =>
 			],
 			env,
 		);
-		await command(["pnpm", "build"], env);
+		await run(["pnpm", "build"], env);
 		if (!projectId)
 			projectId = await createProject({ name, pgVersion: 18 });
 		env.NEON_PROJECT_ID = projectId;
@@ -138,12 +173,12 @@ test("qualifies the workspace package against actual Neon services", async () =>
 			NEON_TEST_LIVE_FALLBACK_MS: "60000",
 			NEON_TEST_LIVE_VALIDATION_MS: "60000",
 		};
-		await command(
+		await run(
 			[process.execPath, "scripts/neon-test-environment.mjs", "create"],
 			primary,
 		);
 		Object.assign(primary, await environment(".env.neon.test"));
-		await command(
+		await run(
 			[process.execPath, "scripts/neon-test-function.mjs"],
 			primary,
 		);
@@ -159,18 +194,15 @@ test("qualifies the workspace package against actual Neon services", async () =>
 			project,
 			...args,
 		];
-		await command(vitest("function"), primary);
+		await run(vitest("function"), primary);
 		for (const profile of ["neon", "integration", "conformance"]) {
-			await command(
-				[process.execPath, "scripts/neon-test-conformance.mjs"],
-				{ ...primary, NEON_QUALIFICATION_PROFILE: profile },
-			);
+			await run([process.execPath, "scripts/neon-test-conformance.mjs"], {
+				...primary,
+				NEON_QUALIFICATION_PROFILE: profile,
+			});
 		}
-		await command(
-			vitest("neon", "test/neon/multi-instance.test.ts"),
-			primary,
-		);
-		await command(vitest("recovery"), primary);
+		await run(vitest("neon", "test/neon/multi-instance.test.ts"), primary);
+		await run(vitest("recovery"), primary);
 		hints = {
 			...env,
 			NEON_TEST_BRANCH_LABEL: "hints",
@@ -182,17 +214,14 @@ test("qualifies the workspace package against actual Neon services", async () =>
 			NEON_TEST_LIVE_VALIDATION_MS: "60000",
 			NEON_TEST_NO_CRON: "1",
 		};
-		await command(
+		await run(
 			[process.execPath, "scripts/neon-test-environment.mjs", "create"],
 			hints,
 		);
 		Object.assign(hints, await environment(".env.neon.hints"));
-		await command(
-			[process.execPath, "scripts/neon-test-function.mjs"],
-			hints,
-		);
+		await run([process.execPath, "scripts/neon-test-function.mjs"], hints);
 		Object.assign(hints, await environment(".env.neon.hints.function"));
-		await command(vitest("hints"), hints);
+		await run(vitest("hints"), hints);
 	} catch (error) {
 		cleanupErrors.push(error);
 	} finally {

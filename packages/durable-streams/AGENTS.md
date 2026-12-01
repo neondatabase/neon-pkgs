@@ -14,7 +14,7 @@ Use workspace dependencies (`workspace:*`), shared catalog versions, tsdown, Bio
 - `src/subscription*.ts`, `src/wake-token.ts`, `src/webhook.ts`: leases, acknowledgements, and delivery.
 - `src/installation.ts`, `src/operations.ts`, `src/reclamation.ts`: installation identity, recovery, collection.
 - `migrations/0001_*.sql` through `0004_*.sql`: four logical baseline files.
-- `test/fixtures/consumer-function/`: internal deployment fixture, excluded from package contents. User examples belong in `neondatabase/examples`.
+- `test/fixtures/consumer-function/`: internal deployment fixture, excluded from package contents. Its wiring guide is linked from the README; standalone application examples belong in `neondatabase/examples`.
 - `test/fixtures/`, `test/helpers/`: automated-test consumers, process barriers, golden chunk bytes, and shared settings; see the fixture README.
 - `scripts/`: package validation and owned real-Neon test setup/cleanup.
 - `benchmarks/`: optional load/replay measurements and their instrumented fixtures, excluded from CI and package contents.
@@ -38,4 +38,4 @@ Serialize builds, tarball preparation, and bundling that share `dist/`. Check pa
 
 Keep generated qualification reports in ignored `qualification-results/` and CI artifacts. Link runs/artifacts from PRs; do not add historical report directories under `docs/`. The multi-instance suite tests the current build across independent consumers and does not establish cross-version compatibility. Keep the fixed `test/fixtures/chunks/v3.hex` sample and its codec assertions together when intentionally changing the current object format.
 
-Preserve unrelated edits. Stage only task files. Keep the package private until publication is explicitly requested. Use `[skip ci]` when committing/pushing, per the author's current instruction; run and report required checks directly. Do not commit the original repository's internal sharing document.
+Preserve unrelated edits. Stage only task files. Keep the package private until publication is explicitly requested.

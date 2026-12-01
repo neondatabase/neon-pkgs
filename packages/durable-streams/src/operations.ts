@@ -263,6 +263,14 @@ export async function beginRecovery(
 			throw new StorageCompatibilityError(
 				"A tiered installation requires object storage during recovery",
 			);
+		if (
+			current.environment_id !== options.environmentId &&
+			current.storage_identity !== null &&
+			current.storage_identity === options.storageIdentity
+		)
+			throw new StorageCompatibilityError(
+				"Branch adoption requires isolated object storage; the source storage namespace is still in use",
+			);
 		const token = options.operationId,
 			servingEpoch = randomUUID();
 		await client.query(

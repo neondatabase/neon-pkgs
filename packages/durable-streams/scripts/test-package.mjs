@@ -52,11 +52,16 @@ if (result.status !== 401) throw new Error('Unexpected unauthenticated behavior'
 const plan = await migrationPlan('consumer_schema')
 if (plan.length !== 4 || !plan[0]!.sql.includes('"consumer_schema".installation') || !plan[1]!.sql.includes('fork_source_fk') || !plan[2]!.sql.includes('block_directory') || !plan[3]!.sql.includes('webhook_signing_keys')) throw new Error('Packaged SQL migrations missing')
 await server.close()
+const denied = createDurableStreams({ postgres: { pool }, auth: {
+  authenticate: () => ({tenantId: 'consumer', subject: 'consumer'}), authorize: () => false,
+} })
+if ((await denied.fetch(new Request('https://example.test/v1/stream/test'))).status !== 403) throw new Error('Minimum-runtime authenticated request failed')
+await denied.close()
 await pool.end()
 `)
   run(process.execPath, [join(root, 'node_modules/typescript/bin/tsc'), '--strict', '--skipLibCheck', '--target', 'ES2024',
     '--module', 'NodeNext', '--moduleResolution', 'NodeNext', '--outDir', 'compiled', 'consumer.ts'], temporary)
-  run(process.execPath, ['compiled/consumer.js'], temporary)
+  run(process.env.DURABLE_STREAMS_TEST_RUNTIME ?? process.execPath, ['compiled/consumer.js'], temporary)
   console.log('Packed consumer: install, public declarations, runtime exports, SQL assets, and licensing passed.')
 } finally {
   await rm(temporary, { recursive: true, force: true })

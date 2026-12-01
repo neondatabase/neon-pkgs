@@ -33,3 +33,7 @@ Backpressure permits one bounded encoded fragment in the response queue; its ver
 Long-poll defaults to 25 seconds. SSE emits data/control pairs, base64 for binary types, text with each line framed, 15-second heartbeat comments, and a 60-second rotation. A checkpoint follows its complete data event. EOF waits for the final contiguous durable offset. An interrupted event resumes from the preceding completed checkpoint.
 
 The default local live-reader limit is 80; installation-wide SQL admission also defaults to 80. Size both alongside the account's Function invocation quota. See [operations](operations.md) and [conformance](conformance.md).
+
+Text and JSON SSE use UTF-8 regardless of a media-type charset parameter. Invalid UTF-8 text is decoded with replacement characters; use a binary content type when exact arbitrary bytes must survive SSE. Binary SSE is base64 encoded.
+
+Head subscriptions retry failed watches while overlapping readers remain attached, fencing callbacks from replaced watches. An idle notifier keeps its shared connection for up to 30 seconds to serve the next long-poll request; consumer-owned notifier shutdown closes it immediately. Per-reader payload windows still share head wakeups and use bounded durable replay after reconnects.

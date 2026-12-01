@@ -60,6 +60,7 @@ interface Row {
 	deleted_at: Date | null;
 }
 interface Entry {
+	retry?: ReturnType<typeof setTimeout>;
 	listeners: Set<(head: StreamHead | null) => void>;
 	subscription?: MaterializedLiveQuerySubscription<Row>;
 	ready: Promise<void>;
@@ -105,24 +106,34 @@ export function createNeonRealtimeNotifier(
 	const identities = new Map<string, IdentityEntry>();
 	let closed = false;
 	const report = (error: unknown) => observe(options.onError, error);
-	const retire = (key: string, entry: Entry) => {
-		entry.disposed = true;
-		entry.subscription?.unsubscribe();
-		entries.delete(key);
-		if (!entries.size && !appendEntries.size && !identities.size) {
+	let idle: ReturnType<typeof setTimeout> | undefined;
+	const cancelIdle = () => {
+		clearTimeout(idle);
+		idle = undefined;
+	};
+	const stopIfIdle = () => {
+		if (closed || entries.size || appendEntries.size || identities.size)
+			return;
+		cancelIdle();
+		idle = setTimeout(() => {
 			client?.close();
 			client = undefined;
-		}
+			idle = undefined;
+		}, 30_000).unref();
+	};
+	const retire = (key: string, entry: Entry) => {
+		entry.disposed = true;
+		clearTimeout(entry.retry);
+		entry.subscription?.unsubscribe();
+		entries.delete(key);
+		stopIfIdle();
 	};
 	const retireAppends = (key: string, entry: AppendEntry) => {
 		entry.disposed = true;
 		entry.subscription?.unsubscribe();
 		entry.identityWatch?.close();
 		appendEntries.delete(key);
-		if (!entries.size && !appendEntries.size && !identities.size) {
-			client?.close();
-			client = undefined;
-		}
+		stopIfIdle();
 	};
 	const watchIdentity = (
 		schema: string,
@@ -147,6 +158,7 @@ export function createNeonRealtimeNotifier(
 				disposed: false,
 			};
 			identities.set(key, current);
+			cancelIdle();
 			client ??= createRealtime({
 				url: options.url,
 				secret: options.secret,
@@ -218,6 +230,7 @@ export function createNeonRealtimeNotifier(
 					watched.disposed = true;
 					watched.subscription?.unsubscribe();
 					identities.delete(key);
+					stopIfIdle();
 				}
 			},
 		};
@@ -245,6 +258,7 @@ export function createNeonRealtimeNotifier(
 					ready: Promise.resolve(),
 					disposed: false,
 				};
+				cancelIdle();
 				client ??= createRealtime({
 					url: options.url,
 					secret: options.secret,
@@ -405,6 +419,7 @@ export function createNeonRealtimeNotifier(
 					ready: Promise.resolve(),
 					disposed: false,
 				};
+				cancelIdle();
 				client ??= createRealtime({
 					url: options.url,
 					secret: options.secret,
@@ -412,58 +427,80 @@ export function createNeonRealtimeNotifier(
 				});
 				entries.set(key, current);
 				const active = client;
-				current.ready = (async () => {
-					const subscription = await active.subscribe(
-						rawSql<Row>(
-							`SELECT id, tail_offset, change_version, closed, deleted_at
+				let revision = 0;
+				const retry = (error: unknown) => {
+					if (current.disposed || current.retry) return;
+					revision++;
+					current.subscription?.unsubscribe();
+					delete current.subscription;
+					report(error);
+					current.retry = setTimeout(() => {
+						delete current.retry;
+						void connect().catch(() => {});
+					}, 1000).unref();
+				};
+				const connect = async () => {
+					const generation = ++revision;
+					try {
+						const subscription = await active.subscribe(
+							rawSql<Row>(
+								`SELECT id, tail_offset, change_version, closed, deleted_at
             FROM ${schema}.streams WHERE tenant_id = $1 AND id = $2::uuid`,
-							[input.tenantId, input.streamId],
-						),
-					);
-					if (current.disposed) {
-						subscription.unsubscribe();
-						return;
-					}
-					current.subscription = subscription;
-					const publish = () => {
-						if (current.disposed) return;
-						const snapshot = subscription.getSnapshot();
-						if (
-							snapshot.data === undefined ||
-							snapshot.status !== "live"
-						)
+								[input.tenantId, input.streamId],
+							),
+						);
+						if (current.disposed || generation !== revision) {
+							subscription.unsubscribe();
 							return;
-						const row = snapshot.data[0];
-						const head = row
-							? {
-									streamId: row.id,
-									offset: row.tail_offset,
-									version: String(row.change_version),
-									closed: row.closed,
-									deleted: row.deleted_at !== null,
-								}
-							: null;
-						const fingerprint = JSON.stringify(head);
-						if (current.fingerprint === fingerprint) return;
-						current.fingerprint = fingerprint;
-						current.head = head;
-						for (const callback of current.listeners)
-							observe(callback, head, report);
-					};
-					subscription.onChange(publish);
-					subscription.onStateChange((state) => {
-						if (!current.disposed && state.status === "error")
-							report(state.error);
-					});
-					await subscription.awaitRows(
-						() => true,
-						options.readyTimeoutMs ?? 20_000,
-					);
-					publish();
-				})().catch((error: unknown) => {
-					if (!current.disposed) throw error;
-				});
-				void current.ready.catch(report);
+						}
+						current.subscription = subscription;
+						const publish = () => {
+							if (current.disposed || generation !== revision)
+								return;
+							const snapshot = subscription.getSnapshot();
+							if (
+								snapshot.data === undefined ||
+								snapshot.status !== "live"
+							)
+								return;
+							const row = snapshot.data[0];
+							const head = row
+								? {
+										streamId: row.id,
+										offset: row.tail_offset,
+										version: String(row.change_version),
+										closed: row.closed,
+										deleted: row.deleted_at !== null,
+									}
+								: null;
+							const fingerprint = JSON.stringify(head);
+							if (current.fingerprint === fingerprint) return;
+							current.fingerprint = fingerprint;
+							current.head = head;
+							for (const callback of current.listeners)
+								observe(callback, head, report);
+						};
+						subscription.onChange(publish);
+						subscription.onStateChange((state) => {
+							if (
+								!current.disposed &&
+								generation === revision &&
+								state.status === "error"
+							)
+								retry(state.error);
+						});
+						await subscription.awaitRows(
+							() => true,
+							options.readyTimeoutMs ?? 20_000,
+						);
+						publish();
+					} catch (error) {
+						if (generation === revision) retry(error);
+						if (!current.disposed) throw error;
+					}
+				};
+				current.ready = connect();
+				void current.ready.catch(() => {});
 				entry = current;
 			}
 			const watched = entry;
@@ -488,6 +525,9 @@ export function createNeonRealtimeNotifier(
 			closed = true;
 			for (const [key, entry] of entries) retire(key, entry);
 			for (const [key, entry] of appendEntries) retireAppends(key, entry);
+			cancelIdle();
+			client?.close();
+			client = undefined;
 		},
 	};
 }

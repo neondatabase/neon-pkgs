@@ -560,3 +560,56 @@ describe("durable HTTP hot log", () => {
 		}
 	});
 });
+
+test("serving rejects an edited baseline checksum before reading stream state", async () => {
+	const original = (
+		await migrationPool.query(
+			`SELECT checksum FROM "${schema}".migrations WHERE id='0002_streams'`,
+		)
+	).rows[0].checksum;
+	await migrationPool.query(
+		`UPDATE "${schema}".migrations SET checksum='modified' WHERE id='0002_streams'`,
+	);
+	const handler = createDurableStreams(config);
+	try {
+		expect(
+			(
+				await handler.fetch(
+					new Request("https://example.test/v1/stream/a", {
+						headers: { Authorization: "Bearer a" },
+					}),
+				)
+			).status,
+		).toBe(500);
+		expect(errors.pop()).toMatchObject({
+			name: "StorageCompatibilityError",
+		});
+	} finally {
+		await handler.close();
+		await migrationPool.query(
+			`UPDATE "${schema}".migrations SET checksum=$1 WHERE id='0002_streams'`,
+			[original],
+		);
+	}
+});
+
+test("closed streams deduplicate only the closing producer tuple per the protocol", async () => {
+	const path = `closed-retry-${randomUUID()}`;
+	await request(path, "PUT");
+	const producer = {
+		"Producer-Id": "writer",
+		"Producer-Epoch": "0",
+		"Producer-Seq": "0",
+	};
+	expect((await request(path, "POST", "first", producer)).status).toBe(200);
+	const closing = {
+		...producer,
+		"Producer-Seq": "1",
+		"Stream-Closed": "true",
+	};
+	expect((await request(path, "POST", "last", closing)).status).toBe(200);
+	expect((await request(path, "POST", "last", closing)).status).toBe(204);
+	const retry = await request(path, "POST", "first", producer);
+	expect(retry.status).toBe(409);
+	expect(retry.headers.get("Stream-Closed")).toBe("true");
+});

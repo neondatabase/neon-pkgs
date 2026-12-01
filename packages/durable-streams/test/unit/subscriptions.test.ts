@@ -153,6 +153,9 @@ test("webhook address policy rejects non-public IPv4/IPv6 and mapped-address byp
 		"fd00::1",
 		"fe80::1",
 		"::ffff:127.0.0.1",
+		"::127.0.0.1",
+		"::10.0.0.1",
+		"::192.168.0.1",
 		"224.0.0.1",
 	])
 		expect(publicWebhookAddress(address), address).toBe(false);

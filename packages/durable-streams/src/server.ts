@@ -131,7 +131,7 @@ const METHODS = new Map<string, Operation>([
 	["DELETE", "delete"],
 ]);
 const EXPOSED =
-	"Stream-Next-Offset, Stream-Up-To-Date, Stream-Closed, Stream-Cursor, Stream-SSE-Data-Encoding, Stream-TTL, Stream-Expires-At, Producer-Epoch, Producer-Seq, Producer-Expected-Seq, Producer-Received-Seq, ETag, Location";
+	"Stream-Next-Offset, Stream-Up-To-Date, Stream-Closed, Stream-Cursor, Stream-SSE-Data-Encoding, Stream-TTL, Stream-Expires-At, Producer-Epoch, Producer-Seq, Producer-Expected-Seq, Producer-Received-Seq, ETag, Location, Retry-After";
 
 async function readBody(
 	request: Request,
@@ -500,7 +500,8 @@ export function createDurableStreams(
 				);
 			if (
 				!principal.subject ||
-				!principal.tenantId?.isWellFormed() ||
+				!principal.tenantId ||
+				!principal.tenantId.isWellFormed() ||
 				!principal.subject.isWellFormed() ||
 				Buffer.byteLength(principal.tenantId) > 512 ||
 				(principal.expiresAt !== undefined &&

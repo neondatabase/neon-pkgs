@@ -31,6 +31,6 @@ Set `NEON_QUALIFICATION_PROFILE=neon` or `integration` for those complete fixtur
 
 ## Results
 
-The [actual-Neon workflow](../../../.github/workflows/e2e-durable-streams.yml) uploads sanitized results as the `durable-streams-qualification` artifact, including failed runs when reports are available. Multi-instance and in-place recovery reports are retained alongside the colocated results. Local reports stay in ignored `qualification-results/`; link the relevant CI run and artifacts from a PR rather than committing generated reports.
+The [actual-Neon workflow](../../../.github/workflows/e2e-durable-streams.yml) uploads sanitized results as the `durable-streams-qualification` artifact, including failed runs when reports are available. Multi-instance and in-place recovery reports are retained alongside the colocated results. Published per-test reports include names and statuses only; failure messages, stacks, and stdout remain outside public artifacts for all profiles, including conformance. Local reports stay in ignored `qualification-results/`; link the relevant CI run and artifacts from a PR rather than committing generated reports.
 
 Each result applies only to its recorded source, dependency, bundle, runtime, and settings. A subset, skipped workflow, or earlier revision does not qualify a new change. These functional gates do not establish sustained capacity, fleet-wide memory bounds, or provider recovery of deleted historical objects. Manual [benchmarks](../benchmarks/README.md) measure selected workloads separately.

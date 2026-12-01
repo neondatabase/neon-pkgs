@@ -1033,3 +1033,107 @@ test("authorization sees the normalized selector and destination and can deny wa
 		).rowCount,
 	).toBe(0);
 });
+
+test("adding a pull subscription's own wake stream rejects the complete membership batch", async () => {
+	const name = `self-${randomUUID()}`;
+	const wake = await createPull(name, `source-${name}/*`);
+	const response = await request(
+		subPath(name, "streams"),
+		"POST",
+		JSON.stringify({ streams: [`source-${name}/x`, wake] }),
+		{ "Content-Type": "application/json" },
+	);
+	expect(response.status).toBe(400);
+	expect(await response.text()).toContain("SELF_WAKE");
+	const rows = await pool.query(
+		`SELECT m.path FROM "${schema}".subscription_members m JOIN "${schema}".subscriptions s ON s.id=m.subscription_id WHERE s.name=$1`,
+		[name],
+	);
+	expect(rows.rows).toEqual([]);
+});
+
+test("a recreated explicit-and-glob member keeps its unacknowledged glob baseline", async () => {
+	const name = `recreate-${randomUUID()}`,
+		path = `source-${name}/x`;
+	await request(path, "PUT");
+	await createPull(name, `source-${name}/*`);
+	expect(
+		(
+			await request(
+				subPath(name, "streams"),
+				"POST",
+				JSON.stringify({ streams: [path] }),
+				{ "Content-Type": "application/json" },
+			)
+		).status,
+	).toBe(204);
+	await request(path, "DELETE");
+	await maintain();
+	await request(path, "PUT");
+	const first = await request(path, "POST", "a1");
+	await maintain();
+	expect(
+		(
+			await request(
+				subPath(name, `streams/${encodeURIComponent(path)}`),
+				"DELETE",
+			)
+		).status,
+	).toBe(204);
+	const rows = await pool.query(
+		`SELECT m.* FROM "${schema}".subscription_members m JOIN "${schema}".subscriptions s ON s.id=m.subscription_id WHERE s.name=$1 AND m.path=$2`,
+		[name, path],
+	);
+	expect(rows.rows).toHaveLength(1);
+	expect(rows.rows[0]).toMatchObject({
+		glob_link: true,
+		explicit_link: false,
+		acked_offset: ZERO_OFFSET,
+	});
+	const second = await request(path, "POST", "a2");
+	await maintain();
+	const snapshot = await claim(name);
+	expect(
+		snapshot.streams.find((stream) => stream.path === path),
+	).toMatchObject({
+		acked_offset: ZERO_OFFSET,
+		tail_offset: second.headers.get("Stream-Next-Offset"),
+		has_pending: true,
+	});
+	expect(first.headers.get("Stream-Next-Offset")).not.toBe(
+		second.headers.get("Stream-Next-Offset"),
+	);
+});
+
+test("a short webhook processing lease still covers a slow successful HTTP delivery", async () => {
+	const name = `slow-${randomUUID()}`,
+		path = `slow-events-${name}/x`;
+	const webhook = await receiver(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 1200));
+		return { done: true };
+	});
+	try {
+		await register(name, {
+			type: "webhook",
+			streams: [path],
+			lease_ttl_ms: 1000,
+			webhook: { url: webhook.url },
+		});
+		const appended = await request(path, "PUT", "payload");
+		await maintain();
+		await maintain();
+		expect(webhook.received).toHaveLength(1);
+		const row = (
+			await pool.query(
+				`SELECT m.acked_offset FROM "${schema}".subscription_members m JOIN "${schema}".subscriptions s ON m.subscription_id=s.id WHERE s.name=$1`,
+				[name],
+			)
+		).rows[0];
+		expect(row.acked_offset).toBe(
+			appended.headers.get("Stream-Next-Offset"),
+		);
+	} finally {
+		await remove(name);
+		await webhook.close();
+	}
+});

@@ -4,6 +4,7 @@ import { build } from 'esbuild'
 import { zipSync } from 'fflate'
 import { createNeonClient } from '@neon/sdk'
 import { DeleteObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3'
+import { publicTestReport } from './qualification-tools.mjs'
 import { buildConformanceArtifact } from './neon-conformance-artifact.mjs'
 
 const env = process.env, profile = env.NEON_QUALIFICATION_PROFILE ?? 'conformance'
@@ -62,7 +63,7 @@ try {
   while (Date.now() < deadline) {
     const fn = await neon.functions.get({ projectId, branchId, slug })
     if (fn.current_deployment?.id === deployment.id && fn.current_deployment.status === 'failed') {
-      evidence.deploymentError = fn.current_deployment.error
+      evidence.deploymentError = 'failed'
       throw new Error(`Conformance Function deployment failed: ${fn.current_deployment.error ?? 'unknown build failure'}`)
     }
     if (fn.active_deployment?.id === deployment.id && fn.invocation_url) {
@@ -99,6 +100,7 @@ try {
         result = event
         // Retain all upstream results even if later stream/cleanup fails.
         await writeFile(resultFile, JSON.stringify(result.report) + '\n')
+        await writeFile(`qualification-results/colocated-${profile}-tests.json`, JSON.stringify(publicTestReport(result.report), null, 2) + '\n')
       }
     }
   }

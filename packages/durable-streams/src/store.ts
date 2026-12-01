@@ -5,7 +5,7 @@ import type { ChunkFrame } from "./chunk-codec.js";
 import { StorageCompatibilityError, StreamError } from "./errors.js";
 import { matchesEtag, replayEtag } from "./etag.js";
 import { InstallationGuard } from "./installation.js";
-import { MIGRATION_IDS, STORAGE_VERSION } from "./migrations.js";
+import { migrationPlan, STORAGE_VERSION } from "./migrations.js";
 import {
 	advanceOffset,
 	MAX_OFFSET_COMPONENT,
@@ -29,6 +29,22 @@ import {
 	unavailableGenerationStatus,
 } from "./stream-lifecycle.js";
 import type { TransactionOptions } from "./transaction.js";
+
+function replayConflict(error: unknown): never {
+	if (
+		typeof error === "object" &&
+		error !== null &&
+		"code" in error &&
+		error.code === "40001"
+	)
+		throw new StreamError(
+			503,
+			"REPLAY_RETRY",
+			"Replay snapshot changed; retry from the durable checkpoint",
+			{ "Retry-After": "1" },
+		);
+	throw error;
+}
 
 export interface Producer {
 	readonly id: string;
@@ -236,16 +252,25 @@ export class PostgresStreamStore {
 					throw new StorageCompatibilityError(
 						"Unsupported storage version",
 					);
-				const migrations = await this.pool.query<{ id: string }>(
-					`SELECT id FROM ${this.schema}.migrations ORDER BY id`,
+				const migrations = await this.pool.query<{
+					id: string;
+					checksum: string;
+				}>(
+					`SELECT id, checksum FROM ${this.schema}.migrations ORDER BY id`,
 				);
-				const history = JSON.stringify(
-					migrations.rows.map((row) => row.id),
-				);
-				if (history !== JSON.stringify(MIGRATION_IDS))
+				const expected = await migrationPlan();
+				if (
+					migrations.rows.length !== expected.length ||
+					migrations.rows.some(
+						(row, index) =>
+							row.id !== expected[index]!.id ||
+							row.checksum !== expected[index]!.checksum,
+					)
+				)
 					throw new StorageCompatibilityError(
-						"Unsupported database migrations; install the current baseline in a fresh schema",
+						"Unsupported or modified database migrations; install the current baseline in a fresh schema",
 					);
+
 				if (result.rows[0]!.storage_identity !== null && !this.chunks)
 					throw new StorageCompatibilityError(
 						"This installation requires its configured object storage",
@@ -342,6 +367,10 @@ export class PostgresStreamStore {
 		);
 		await client.query(
 			`UPDATE ${this.schema}.streams SET cleanup_pending = false, edge_active = false WHERE id = $1`,
+			[stream.id],
+		);
+		await client.query(
+			`DELETE FROM ${this.schema}.hot_chunks WHERE stream_id = $1`,
 			[stream.id],
 		);
 		if (stream.source_id && stream.edge_active) {
@@ -1442,22 +1471,7 @@ export class PostgresStreamStore {
 					condition,
 				);
 			},
-		).catch((error: unknown) => {
-			if (
-				typeof error === "object" &&
-				error !== null &&
-				"code" in error &&
-				error.code === "40001"
-			) {
-				throw new StreamError(
-					503,
-					"REPLAY_RETRY",
-					"Replay snapshot changed; retry from the durable checkpoint",
-					{ "Retry-After": "1" },
-				);
-			}
-			throw error;
-		});
+		).catch(replayConflict);
 		if (snapshot) return this.materializeRead(snapshot, signal);
 		const plan = await this.withStream(
 			tenant,
@@ -1689,7 +1703,7 @@ export class PostgresStreamStore {
 					observedAt,
 				);
 			},
-		);
+		).catch(replayConflict);
 		return this.materializeRead(plan, signal);
 	}
 

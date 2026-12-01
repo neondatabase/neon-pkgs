@@ -69,3 +69,36 @@ test("request telemetry reports bounded metadata and rejecting hooks preserve th
 		await pool.end();
 	}
 });
+
+test("empty tenant principals fail before any database operation and CORS exposes retry advice", async () => {
+	const pool = new pg.Pool();
+	const errors: unknown[] = [];
+	const server = createDurableStreams({
+		postgres: { pool },
+		allowedOrigins: ["https://client.test"],
+		auth: {
+			authenticate: () => ({ tenantId: "", subject: "subject" }),
+			authorize: () => {
+				throw new Error("must not authorize");
+			},
+		},
+		onError: (error) => errors.push(error),
+	});
+	try {
+		const response = await server.fetch(
+			new Request("https://example.test/v1/stream/a", {
+				headers: { Origin: "https://client.test" },
+			}),
+		);
+		expect(response.status).toBe(500);
+		expect(errors).toHaveLength(1);
+		expect((errors[0] as Error).message).toContain("invalid principal");
+		expect(response.headers.get("Access-Control-Expose-Headers")).toContain(
+			"Retry-After",
+		);
+		expect(pool.totalCount).toBe(0);
+	} finally {
+		await server.close();
+		await pool.end();
+	}
+});

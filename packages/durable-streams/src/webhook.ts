@@ -14,6 +14,14 @@ export function publicWebhookAddress(address: string): boolean {
 			(parsed as ipaddr.IPv6).isIPv4MappedAddress()
 		)
 			parsed = (parsed as ipaddr.IPv6).toIPv4Address();
+		// Reject deprecated IPv4-compatible IPv6, including embedded loopback/private IPs.
+		if (
+			parsed.kind() === "ipv6" &&
+			(parsed as ipaddr.IPv6).parts
+				.slice(0, 6)
+				.every((part) => part === 0)
+		)
+			return false;
 		return parsed.range() === "unicast";
 	} catch {
 		return false;

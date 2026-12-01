@@ -5,11 +5,23 @@ on:
     pull_request:
         paths:
             - "packages/durable-streams/**"
+            - "packages/realtime/**"
+            - "tests/e2e-harness/**"
+            - "pnpm-lock.yaml"
+            - "pnpm-workspace.yaml"
+            - "package.json"
+            - ".github/workflows/e2e-durable-streams.yml"
     push:
         branches:
             - main
         paths:
             - "packages/durable-streams/**"
+            - "packages/realtime/**"
+            - "tests/e2e-harness/**"
+            - "pnpm-lock.yaml"
+            - "pnpm-workspace.yaml"
+            - "package.json"
+            - ".github/workflows/e2e-durable-streams.yml"
     workflow_dispatch: ~
 
 permissions:
@@ -17,8 +29,8 @@ permissions:
     id-token: write # mint the JFrog OIDC token in ./.github/actions/prepare
 
 concurrency:
-    group: e2e-durable-streams-${{ github.ref }}
-    cancel-in-progress: true
+    group: e2e-durable-streams-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
     durable-streams:
@@ -42,11 +54,26 @@ jobs:
             - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
               with:
                   node-version: '24'
+            - name: Check qualification tooling
+              run: node --test packages/durable-streams/scripts/qualification-tools.test.mjs
+            - name: Sweep abandoned test projects
+              env:
+                  NEON_API_KEY: ${{ secrets.NEON_TEST_API_KEY }}
+                  NEON_ORG_ID: ${{ vars.NEON_TEST_ORG_ID }}
+              run: node packages/durable-streams/scripts/neon-test-qualification-cleanup.mjs --sweep
             - name: Run Durable Streams qualification
+              timeout-minutes: 45
               env:
                   NEON_API_KEY: ${{ secrets.NEON_TEST_API_KEY }}
                   NEON_ORG_ID: ${{ vars.NEON_TEST_ORG_ID }}
               run: pnpm --filter @neon/durable-streams test:e2e
+            - name: Clean up the owned qualification project
+              if: always()
+              timeout-minutes: 5
+              env:
+                  NEON_API_KEY: ${{ secrets.NEON_TEST_API_KEY }}
+                  NEON_ORG_ID: ${{ vars.NEON_TEST_ORG_ID }}
+              run: node packages/durable-streams/scripts/neon-test-qualification-cleanup.mjs
             - name: Retain sanitized qualification evidence
               if: always()
               uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -54,6 +81,9 @@ jobs:
                   name: durable-streams-qualification
                   if-no-files-found: ignore
                   path: |
-                      packages/durable-streams/qualification-results/colocated-*.json
+                      packages/durable-streams/qualification-results/colocated-neon.json
+                      packages/durable-streams/qualification-results/colocated-integration.json
+                      packages/durable-streams/qualification-results/colocated-conformance.json
+                      packages/durable-streams/qualification-results/colocated-*-tests.json
                       packages/durable-streams/qualification-results/multi-instance.json
                       packages/durable-streams/qualification-results/inplace-restore.json

@@ -114,9 +114,7 @@ const server = (
 			pool,
 			schema,
 			...postgresTestLimits,
-			...(options.environmentId
-				? { environmentId: options.environmentId }
-				: {}),
+			environmentId: options.environmentId ?? "payload-test",
 		},
 		auth: {
 			authenticate: () => ({
@@ -191,7 +189,11 @@ async function open(
 	};
 }
 beforeAll(async () => {
-	await migrate(direct, { schema, storageIdentity: objects.identity });
+	await migrate(direct, {
+		schema,
+		storageIdentity: objects.identity,
+		environmentId: "payload-test",
+	});
 });
 afterEach(async () => {
 	beforeSubscribe = undefined;
@@ -452,6 +454,53 @@ test.each([
 	}
 }, 15_000);
 
+test("deleting an unreferenced hot stream removes its scheduler row with collection disabled", async () => {
+	const handler = server(),
+		path = `retired-hot-${randomUUID()}`;
+	await request(handler, path, "PUT", "hi");
+	const id = (
+		await pool.query(`SELECT id FROM "${schema}".streams WHERE path=$1`, [
+			path,
+		])
+	).rows[0].id;
+	expect(
+		(
+			await pool.query(
+				`SELECT stream_id FROM "${schema}".hot_chunks WHERE stream_id=$1`,
+				[id],
+			)
+		).rows,
+	).toHaveLength(1);
+	await request(handler, path, "DELETE");
+	expect(
+		(
+			await pool.query(
+				`SELECT stream_id FROM "${schema}".hot_chunks WHERE stream_id=$1`,
+				[id],
+			)
+		).rows,
+	).toHaveLength(0);
+});
+
+test("forty readers receive a committed append through actual Realtime with the default replay memory budget", async () => {
+	const handler = server({ windowMs: 60_000 });
+	const path = `fanout-${randomUUID()}`;
+	await request(handler, path, "PUT");
+	const readers: Awaited<ReturnType<typeof open>>[] = [];
+	try {
+		for (let index = 0; index < 40; index++)
+			readers.push(await open(handler, path));
+		await request(handler, path, "POST", "fanout-delivery");
+		await Promise.all(
+			readers.map((reader) => reader.readUntil("fanout-delivery")),
+		);
+		for (const reader of readers)
+			expect(reader.content()).toContain("data:fanout-delivery");
+	} finally {
+		await Promise.all(readers.map((reader) => reader.close()));
+	}
+});
+
 test("serving-epoch validation fences a raw session before recovery can activate", async () => {
 	const handler = server({ validationMs: 60_000, windowMs: 60_000 });
 	await request(handler, "epoch", "PUT");
@@ -477,7 +526,7 @@ test("serving-epoch validation fences a raw session before recovery can activate
 		operationId: randomUUID(),
 		expectedInstallationId: identity.id,
 		expectedServingEpoch: identity.serving_epoch,
-		environmentId: "recovered-payload",
+		environmentId: "payload-test",
 		storageIdentity: objects.identity,
 	});
 	try {
@@ -498,12 +547,8 @@ test("serving-epoch validation fences a raw session before recovery can activate
 			503,
 		);
 		expect(
-			(
-				await request(
-					server({ environmentId: "recovered-payload" }),
-					"epoch",
-				)
-			).status,
+			(await request(server({ environmentId: "payload-test" }), "epoch"))
+				.status,
 		).toBe(200);
 	} finally {
 		resumeReplay();

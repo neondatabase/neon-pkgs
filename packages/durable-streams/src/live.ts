@@ -338,8 +338,9 @@ export class LiveReads {
 		};
 		const budgeted = async (
 			work: () => Promise<ReadResult>,
+			planning = true,
 		): Promise<ReadResult> => {
-			let give = this.store.reserveRead();
+			let give = planning ? this.store.reserveRead() : () => {};
 			let returned = false;
 			const release = () => {
 				if (returned) return;
@@ -350,6 +351,10 @@ export class LiveReads {
 			pageLeases.add(release);
 			try {
 				const result = await work();
+				if (result.release) {
+					release();
+					return result;
+				}
 				give();
 				if (!result.hasData) {
 					release();
@@ -472,18 +477,19 @@ export class LiveReads {
 					},
 					initial,
 				);
-			const replay = async (at: string) => {
-				const revision = payload?.revision ?? -1;
-				const result = await this.store.readGeneration(
-					tenant,
-					id,
-					at,
-					abort.signal,
-				);
-				channel.observe(result);
-				payload?.reconcile(result, revision);
-				return result;
-			};
+			const replay = (at: string) =>
+				budgeted(async () => {
+					const revision = payload?.revision ?? -1;
+					const result = await this.store.readGeneration(
+						tenant,
+						id,
+						at,
+						abort.signal,
+					);
+					channel.observe(result);
+					payload?.reconcile(result, revision);
+					return result;
+				});
 			const page = (at: string): Promise<ReadResult> =>
 				budgeted(async () => {
 					if (!payload || payload.needsReplay || !payload.verified)
@@ -532,7 +538,7 @@ export class LiveReads {
 						validatedAt: validation.validatedAt,
 						validUntil: validation.validUntil,
 					};
-				});
+				}, false);
 			const waitForPage = async (
 				at: string,
 				deadline: number,
@@ -552,7 +558,7 @@ export class LiveReads {
 					if (!result.upToDate) {
 						awaitingPayload ??= performance.now();
 						if (performance.now() - awaitingPayload >= 50)
-							return track(budgeted(() => replay(at)));
+							return track(replay(at));
 					} else awaitingPayload = undefined;
 					const wait = Math.min(
 						deadline - Date.now(),
@@ -625,7 +631,17 @@ export class LiveReads {
 							first = undefined;
 							output?.return(undefined);
 							output = undefined;
-							if (complete) controller.close();
+							if (
+								complete &&
+								!(
+									abort.signal.reason instanceof
+										StreamError &&
+									["REPLAY_BUSY", "REPLAY_RETRY"].includes(
+										abort.signal.reason.code,
+									)
+								)
+							)
+								controller.close();
 							else controller.error(abort.signal.reason);
 							release();
 						};

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, relative, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { zipSync } from 'fflate'
-import { snapshotWorkspace, workspaceRoot } from './workspace-artifacts.mjs'
+import { command, snapshotWorkspace, workspaceRoot } from './workspace-artifacts.mjs'
 
 // Build without management or data credentials. Ship the actual unchanged
 // Vitest fixture, upstream package, and frozen dependency graph to Node 24.
@@ -15,7 +15,8 @@ export async function buildConformanceArtifact(profile = 'conformance') {
   const run = promisify(execFile)
   const buildEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/SECRET|TOKEN|PASSWORD|KEY|DATABASE|^NEON_|^AWS_|^TEST_|^DURABLE_|^NODE_OPTIONS$/.test(key)))
   const packagePrefix = 'packages/durable-streams/'
-  // Build inputs are serialized by the caller before constructing this snapshot.
+  // Direct invocations must never package stale dist output.
+  await command('pnpm', ['--filter', '@neon/durable-streams...', '--filter', '@neon/sdk', '--filter', '@neon/functions', 'build'], workspaceRoot)
   try {
     const subject = await snapshotWorkspace(directory, { linux: true })
     const sourcePaths = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.base.json', 'LICENSE',

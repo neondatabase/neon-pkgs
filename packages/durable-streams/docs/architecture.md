@@ -28,7 +28,7 @@ For example, `[9007199254740993,[1,2]]` becomes stored bytes `9007199254740993,[
 
 ## Producer and lifecycle semantics
 
-The stream lock protects producer validation, append insertion, tail and sequence changes, optional closure, and the change outbox in one commit. Retrying an accepted producer tuple returns deduplicated success without another append. Producer state persists with its stream generation. Stream-Seq is scoped to the stream and compared bytewise; producer deduplication precedes its regression check. A closing tuple can be retried even with different body bytes.
+The stream lock protects producer validation, append insertion, tail and sequence changes, optional closure, and the change outbox in one commit. While the stream is open, retrying an accepted producer tuple returns deduplicated success without another append. Once closed, only the exact closing tuple returns deduplicated success; all other appends return 409 with `Stream-Closed: true`, as required by the upstream protocol. Producer state persists with its stream generation. Stream-Seq is scoped to the stream and compared bytewise; producer deduplication precedes its regression check. A closing tuple can be retried even with different body bytes.
 
 Creation is serialized even for a previously absent path. A matching repeated PUT does not append its initial body again. Logical delete/expiry clears the active namespace pointer, retains the previous generation, and writes a durable lifecycle change. Recreating the URL creates a fresh UUID, producer namespace, and ETag identity.
 

@@ -17,7 +17,7 @@ Clients own their resume offsets. Ordinary readers do not create persistent per-
 
 ## Get started
 
-Use **Node.js 20.19+** (Node.js 24 for Neon Functions), `pg` 8, and a Neon branch with **Postgres 18**, Realtime enabled, and a private Object Storage bucket. The [consumer fixture](test/fixtures/consumer-function/README.md) illustrates Neon Function wiring for authentication, environment variables, maintenance triggers, health checks, and shutdown handling.
+Use **Node.js 20.19+** (Node.js 24 for Neon Functions), `pg` 8, and a Neon branch with **Postgres 18**, Realtime enabled, and a private Object Storage bucket. The [consumer fixture](https://github.com/neondatabase/neon-pkgs/tree/main/packages/durable-streams/test/fixtures/consumer-function) illustrates Neon Function wiring for authentication, environment variables, maintenance triggers, health checks, and shutdown handling.
 
 The package is not on npm yet. From the `neon-pkgs` workspace root, build the package and its dependencies, then pack it:
 
@@ -25,9 +25,18 @@ The package is not on npm yet. From the `neon-pkgs` workspace root, build the pa
 pnpm install --frozen-lockfile
 pnpm --filter @neon/durable-streams... build
 pnpm --filter @neon/durable-streams pack --pack-destination /tmp
+pnpm --filter @neon/realtime pack --pack-destination /tmp
 ```
 
-Install that tarball in your application:
+Pack Realtime from the same checkout: this development version is qualified against the workspace sibling. Add the following override to your application's `package.json` before installing, so transitive imports use that tarball too:
+
+```json
+{
+  "pnpm": { "overrides": { "@neon/realtime": "file:/tmp/neon-realtime-0.2.2.tgz" } }
+}
+```
+
+Install the server tarball:
 
 ```sh
 pnpm add /tmp/neon-durable-streams-0.0.1.tgz pg @neon/functions
@@ -75,7 +84,7 @@ export default { fetch: streams.fetch }
 
 `authenticate(request)` verifies the caller and returns `{ tenantId, subject }`, optionally with `expiresAt` in Unix milliseconds, or `null`. `authorize(context)` checks that principal's operation and stream path and returns a boolean. Both hooks may be asynchronous. Derive tenant identity from verified credentials. Keep Realtime and storage credentials on the server.
 
-The default stream mount is `/v1/stream`. Set `basePath` to change it, `publicBaseUrl` to set the canonical mount URL, and `allowedOrigins` to allow specific browser origins. See the [consumer fixture](test/fixtures/consumer-function/index.ts) for a working API-key policy and the routes omitted from this minimal handler.
+The default stream mount is `/v1/stream`. Set `basePath` to change it, `publicBaseUrl` to set the canonical mount URL, and `allowedOrigins` to allow specific browser origins. Every request carrying `Origin` must match this list, including same-origin browser writes. See the [consumer fixture](https://github.com/neondatabase/neon-pkgs/blob/main/packages/durable-streams/test/fixtures/consumer-function/index.ts) for a working API-key policy and the routes omitted from this minimal handler.
 
 ### Initialize the database
 
@@ -107,7 +116,7 @@ await streams.maintain({
 })
 ```
 
-Maintenance seals chunks, dispatches subscription work, and cleans up metadata. Schedule it even when your handler starts opportunistic work after appends: scheduled passes recover work after process loss and during quiet periods. The [Function consumer fixture](test/fixtures/consumer-function/README.md#maintenance-and-recovery) wires a minute cron trigger and bounded append hints. For an administrative drain of younger hot tails, use `forceHot: true`.
+Maintenance seals chunks, dispatches subscription work, and cleans up metadata. Schedule it even when your handler starts opportunistic work after appends: scheduled passes recover work after process loss and during quiet periods. The [Function consumer fixture](https://github.com/neondatabase/neon-pkgs/blob/main/packages/durable-streams/test/fixtures/consumer-function/README.md#maintenance-and-recovery) wires a minute cron trigger and bounded append hints. For an administrative drain of younger hot tails, use `forceHot: true`.
 
 ### Read and write a stream
 
@@ -149,7 +158,7 @@ Your application owns its database pool, notifier, and storage adapter. On shutd
 
 | Guide | Covers |
 | --- | --- |
-| [Neon Function consumer fixture](test/fixtures/consumer-function/README.md) | Deployment configuration, authentication, cron, health, and shutdown |
+| [Neon Function consumer fixture](https://github.com/neondatabase/neon-pkgs/blob/main/packages/durable-streams/test/fixtures/consumer-function/README.md) | Deployment configuration, authentication, cron, health, and shutdown |
 | [Storage layout](docs/storage.md) | Hot data, sealed blocks, range reads, and resource bounds |
 | [Subscriptions](docs/subscriptions.md) | Webhooks, pull wakes, scoped tokens, and acknowledgements |
 | [Operations](docs/operations.md) | Monitoring, keys, deployment, and recovery |

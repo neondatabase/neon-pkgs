@@ -376,3 +376,20 @@ test("adoption binds the new environment and rejects matching data with stale co
 	expect((await request(wrong, "before")).status).toBe(500);
 	expect(errors.pop()).toMatchObject({ name: "StorageCompatibilityError" });
 });
+
+test("branch adoption rejects a shared object namespace before fencing the source", async () => {
+	const identity = await inspectInstallation(pool, { schema });
+	await expect(
+		beginRecovery(direct, {
+			schema,
+			operationId: randomUUID(),
+			expectedInstallationId: identity.id,
+			expectedServingEpoch: identity.serving_epoch,
+			environmentId: `${identity.environment_id}-unsafe`,
+			storageIdentity: identity.storage_identity,
+		}),
+	).rejects.toThrow("isolated object storage");
+	const after = await inspectInstallation(pool, { schema });
+	expect(after.serving_epoch).toBe(identity.serving_epoch);
+	expect(after.serving_state).toBe("active");
+});

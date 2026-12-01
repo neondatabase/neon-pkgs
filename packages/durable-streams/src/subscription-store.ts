@@ -658,6 +658,12 @@ export class PostgresSubscriptions {
 			const sub = await this.find(client, tenant, name);
 			let changed = false;
 			for (const path of paths) {
+				if (add && path === sub.config.wake_stream)
+					throw new StreamError(
+						400,
+						"SELF_WAKE",
+						"A pull-wake stream cannot subscribe to its own wake channel",
+					);
 				const found = await client.query<Member>(
 					`SELECT * FROM ${this.schema}.subscription_members WHERE subscription_id = $1 AND path = $2`,
 					[sub.id, path],
@@ -816,7 +822,7 @@ export class PostgresSubscriptions {
 				String(generation),
 				id,
 				sub.config.type === "webhook",
-				sub.config.lease_ttl_ms,
+				Math.max(sub.config.lease_ttl_ms, this.webhookTimeout + 10_000),
 				this.webhookTimeout + 10_000,
 			],
 		);
@@ -1097,8 +1103,14 @@ export class PostgresSubscriptions {
 				await this.invalidate(client, sub, "fenced");
 				if (member.explicit_link)
 					await client.query(
-						`UPDATE ${this.schema}.subscription_members SET stream_id = NULL, acked_offset = $3, glob_link = false WHERE subscription_id = $1 AND path = $2`,
-						[sub.id, change.path, ZERO_OFFSET],
+						`UPDATE ${this.schema}.subscription_members SET stream_id = NULL, acked_offset = $3, glob_link = $4 WHERE subscription_id = $1 AND path = $2`,
+						[
+							sub.id,
+							change.path,
+							ZERO_OFFSET,
+							sub.config.pattern !== null &&
+								globMatches(sub.config.pattern, change.path),
+						],
 					);
 				else {
 					await client.query(
@@ -1150,8 +1162,15 @@ export class PostgresSubscriptions {
 			if (member.stream_id !== null)
 				await this.invalidate(client, sub, "fenced");
 			await client.query(
-				`UPDATE ${this.schema}.subscription_members SET stream_id = $3, acked_offset = $4 WHERE subscription_id = $1 AND path = $2`,
-				[sub.id, change.path, change.stream_id, change.before_offset],
+				`UPDATE ${this.schema}.subscription_members SET stream_id = $3, acked_offset = $4, glob_link = $5 WHERE subscription_id = $1 AND path = $2`,
+				[
+					sub.id,
+					change.path,
+					change.stream_id,
+					change.before_offset,
+					sub.config.pattern !== null &&
+						globMatches(sub.config.pattern, change.path),
+				],
 			);
 			member.acked_offset = change.before_offset;
 		}
@@ -1527,13 +1546,23 @@ export class PostgresSubscriptions {
 			links = 0;
 		let preparedAny = false;
 		for (let i = 0; i < maximum; i++) {
-			const n = await this.dispatch();
-			changes += n;
-			if (!n) break;
+			try {
+				const n = await this.dispatch();
+				changes += n;
+				if (!n) break;
+			} catch (error) {
+				this.report(error);
+				break;
+			}
 		}
 		for (let i = 0; i < maximum; i++) {
-			if (!(await this.recoverLink())) break;
-			links++;
+			try {
+				if (!(await this.recoverLink())) break;
+				links++;
+			} catch (error) {
+				this.report(error);
+				break;
+			}
 		}
 		for (let i = 0; i < maximum; i++) {
 			let prepared: { job?: WebhookJob; worked: boolean };
