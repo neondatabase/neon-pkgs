@@ -104,6 +104,29 @@ describe("TanStack subset SQL boundary", () => {
 		expect(read.parameters).toEqual([{ typeOid: 0, value: "" }]);
 	});
 
+	it("infers string membership before its null test", () => {
+		for (const right of [ref("tags"), val(["one", null])]) {
+			const read = compile({ where: func("in", val("one"), right) });
+			expect(read.sql).not.toContain("$1::pg_catalog.text");
+			expect(read.sql.indexOf("COALESCE")).toBeLessThan(
+				read.sql.indexOf("IS NULL"),
+			);
+		}
+		for (const right of [val([]), val(null), val("not an array")]) {
+			const read = compile({ where: func("in", val("one"), right) });
+			expect(read.sql).toContain("$1::pg_catalog.text");
+		}
+	});
+
+	it.each([
+		"like",
+		"ilike",
+	])("keeps backslashes literal for %s patterns", (name) => {
+		const read = compile({ where: func(name, ref("name"), val("one\\")) });
+		expect(read.sql).toContain("ESCAPE ''");
+		expect(read.parameters).toEqual([{ typeOid: 0, value: "one\\" }]);
+	});
+
 	it("retains three-valued membership with null entries and empty lists", () => {
 		const matched = compile({
 			where: func("not", func("in", ref("id"), val([1, null]))),

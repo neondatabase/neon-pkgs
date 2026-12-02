@@ -96,7 +96,10 @@ export function compileSubsetRead(read: SubsetRead) {
 		if (name === "in") {
 			const [leftNode, right] = args;
 			if (!leftNode || !right) throw new Error("Invalid in arguments");
-			const left = expression(leftNode);
+			const noMatchContext =
+				right.type === "val" &&
+				(!Array.isArray(right.value) || right.value.length === 0);
+			const left = expression(leftNode, noMatchContext);
 			let matched: string;
 			if (right.type === "val" && Array.isArray(right.value)) {
 				matched =
@@ -108,8 +111,9 @@ export function compileSubsetRead(read: SubsetRead) {
 					assertPostgresText(right.value);
 				matched = "FALSE";
 			} else matched = `(${left}) = ANY(${expression(right)})`;
+			// Membership supplies a parameter's type before its repeated IS NULL use.
 			return checked(
-				`(CASE WHEN (${left}) IS NULL THEN NULL::pg_catalog.bool ELSE COALESCE((${matched}), FALSE) END)`,
+				`(CASE WHEN COALESCE((${matched}), FALSE) THEN TRUE WHEN (${left}) IS NULL THEN NULL::pg_catalog.bool ELSE FALSE END)`,
 			);
 		}
 		const sql = args.map((arg) =>
@@ -130,9 +134,9 @@ export function compileSubsetRead(read: SubsetRead) {
 			case "lte":
 				return pair("<=");
 			case "like":
-				return pair("LIKE");
+				return checked(`((${sql[0]}) LIKE (${sql[1]}) ESCAPE '')`);
 			case "ilike":
-				return pair("ILIKE");
+				return checked(`((${sql[0]}) ILIKE (${sql[1]}) ESCAPE '')`);
 			case "and":
 			case "or":
 				return checked(

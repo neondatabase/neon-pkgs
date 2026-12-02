@@ -18,9 +18,9 @@ const compare = (expression, literal) => f("eq", expression, val(literal));
 // here. This oracle deliberately makes no claim about arbitrary collation,
 // decimal-string ordering, temporal formats, or JavaScript overflow semantics.
 const rows = [
- { id: 1, big: 2n, name: "one", score: 10, nullable: null, active: false, ids:[1n,null], happened:"2026-01-01 00:00:00.123456+00" },
- { id: 2, big: 10n, name: "two", score: 20, nullable: 2, active: true, ids:[2n,null], happened:"2026-01-01 00:00:00.123457+00" },
- { id: 3, big: 3n, name: "three", score: 30, nullable: 3, active: true, ids:[3n,null], happened:"2026-01-01 00:00:00.123458+00" },
+ { id: 1, big: 2n, name: "one", score: 10, nullable: null, active: false, tags:["one",null], ids:[1n,null], happened:"2026-01-01 00:00:00.123456+00" },
+ { id: 2, big: 10n, name: "two", score: 20, nullable: 2, active: true, tags:["two",null], ids:[2n,null], happened:"2026-01-01 00:00:00.123457+00" },
+ { id: 3, big: 3n, name: "three", score: 30, nullable: 3, active: true, tags:["three",null], ids:[3n,null], happened:"2026-01-01 00:00:00.123458+00" },
 ];
 const cases = [];
 const where = (label, expression) => cases.push({ label, read: { where: expression, orderBy: [{ expression: id, compareOptions: { direction: "asc", nulls: "last", stringSort: "lexical" } }] } });
@@ -47,11 +47,21 @@ where("caseWhen", compare(f("caseWhen", f("gt", id, val(1)), val("yes"), val("no
 where("in", f("in", big, val([2n, null])));
 where("not-in-with-null-list-entry", f("not", f("in", big, val([2n, null]))));
 where("in-array-column", f("in", big, ref("ids")));
+where("in-literal-array-column", f("in", val("one"), ref("tags")));
+where("in-literal-list", f("in", val("one"), val(["one", null])));
+where("in-literal-empty-list", f("in", val("one"), val([])));
+where("in-literal-null-right", f("in", val("one"), val(null)));
+where("in-literal-non-array", f("in", val("one"), val("one")));
 where("in-empty-null-left", f("in", nullable, val([])));
 where("not-in-empty-null-left", f("not", f("in", nullable, val([]))));
 where("in-null-right", f("in", id, val(null)));
 where("like", f("like", name, val("t%")));
 where("ilike", f("ilike", name, val("ONE%")));
+for (const op of ["like", "ilike"]) {
+ where(`${op}-literal-backslash`, f(op, val("a\\b"), val("a\\b")));
+ where(`${op}-trailing-backslash`, f(op, val("a\\"), val("a\\")));
+ where(`${op}-backslash-wildcard`, f(op, val("a\\b"), val("a\\%")));
+}
 where("bigint-comparison", f("gt", big, val(2n)));
 where("null-comparison", f("eq", id, val(null)));
 where("timestamp-microsecond-equality", compare(ref("happened"), "2026-01-01 00:00:00.123456+00"));

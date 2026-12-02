@@ -1417,7 +1417,7 @@
           ]
         }
       },
-      "sql": "SELECT * FROM __parent WHERE (CASE WHEN (\"__parent\".\"big\") IS NULL THEN NULL::pg_catalog.bool ELSE COALESCE(((\"__parent\".\"big\") IN ($1::pg_catalog.numeric, NULL)), FALSE) END) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
+      "sql": "SELECT * FROM __parent WHERE (CASE WHEN COALESCE(((\"__parent\".\"big\") IN ($1::pg_catalog.numeric, NULL)), FALSE) THEN TRUE WHEN (\"__parent\".\"big\") IS NULL THEN NULL::pg_catalog.bool ELSE FALSE END) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
       "parameters": [
         {
           "typeOid": 0,
@@ -1478,7 +1478,7 @@
           ]
         }
       },
-      "sql": "SELECT * FROM __parent WHERE (NOT ((CASE WHEN (\"__parent\".\"big\") IS NULL THEN NULL::pg_catalog.bool ELSE COALESCE(((\"__parent\".\"big\") IN ($1::pg_catalog.numeric, NULL)), FALSE) END))) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
+      "sql": "SELECT * FROM __parent WHERE (NOT ((CASE WHEN COALESCE(((\"__parent\".\"big\") IN ($1::pg_catalog.numeric, NULL)), FALSE) THEN TRUE WHEN (\"__parent\".\"big\") IS NULL THEN NULL::pg_catalog.bool ELSE FALSE END))) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
       "parameters": [
         {
           "typeOid": 0,
@@ -1530,11 +1530,251 @@
           ]
         }
       },
-      "sql": "SELECT * FROM __parent WHERE (CASE WHEN (\"__parent\".\"big\") IS NULL THEN NULL::pg_catalog.bool ELSE COALESCE(((\"__parent\".\"big\") = ANY(\"__parent\".\"ids\")), FALSE) END) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
+      "sql": "SELECT * FROM __parent WHERE (CASE WHEN COALESCE(((\"__parent\".\"big\") = ANY(\"__parent\".\"ids\")), FALSE) THEN TRUE WHEN (\"__parent\".\"big\") IS NULL THEN NULL::pg_catalog.bool ELSE FALSE END) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
       "parameters": [],
       "expected": [
         "3"
       ]
+    },
+    {
+      "label": "in-literal-array-column",
+      "payload": {
+        "version": 1,
+        "demand": {
+          "where": {
+            "type": "func",
+            "name": "in",
+            "args": [
+              {
+                "type": "val",
+                "value": "one"
+              },
+              {
+                "type": "ref",
+                "path": [
+                  "tags"
+                ]
+              }
+            ]
+          },
+          "orderBy": [
+            {
+              "expression": {
+                "type": "ref",
+                "path": [
+                  "id"
+                ]
+              },
+              "compareOptions": {
+                "direction": "asc",
+                "nulls": "last",
+                "stringSort": "lexical"
+              }
+            }
+          ]
+        }
+      },
+      "sql": "SELECT * FROM __parent WHERE (CASE WHEN COALESCE((($1) = ANY(\"__parent\".\"tags\")), FALSE) THEN TRUE WHEN ($1) IS NULL THEN NULL::pg_catalog.bool ELSE FALSE END) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "one"
+        }
+      ],
+      "expected": [
+        "1"
+      ]
+    },
+    {
+      "label": "in-literal-list",
+      "payload": {
+        "version": 1,
+        "demand": {
+          "where": {
+            "type": "func",
+            "name": "in",
+            "args": [
+              {
+                "type": "val",
+                "value": "one"
+              },
+              {
+                "type": "val",
+                "value": [
+                  "one",
+                  null
+                ]
+              }
+            ]
+          },
+          "orderBy": [
+            {
+              "expression": {
+                "type": "ref",
+                "path": [
+                  "id"
+                ]
+              },
+              "compareOptions": {
+                "direction": "asc",
+                "nulls": "last",
+                "stringSort": "lexical"
+              }
+            }
+          ]
+        }
+      },
+      "sql": "SELECT * FROM __parent WHERE (CASE WHEN COALESCE((($1) IN ($2, NULL)), FALSE) THEN TRUE WHEN ($1) IS NULL THEN NULL::pg_catalog.bool ELSE FALSE END) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "one"
+        },
+        {
+          "typeOid": 0,
+          "value": "one"
+        }
+      ],
+      "expected": [
+        "1",
+        "2",
+        "3"
+      ]
+    },
+    {
+      "label": "in-literal-empty-list",
+      "payload": {
+        "version": 1,
+        "demand": {
+          "where": {
+            "type": "func",
+            "name": "in",
+            "args": [
+              {
+                "type": "val",
+                "value": "one"
+              },
+              {
+                "type": "val",
+                "value": []
+              }
+            ]
+          },
+          "orderBy": [
+            {
+              "expression": {
+                "type": "ref",
+                "path": [
+                  "id"
+                ]
+              },
+              "compareOptions": {
+                "direction": "asc",
+                "nulls": "last",
+                "stringSort": "lexical"
+              }
+            }
+          ]
+        }
+      },
+      "sql": "SELECT * FROM __parent WHERE (CASE WHEN COALESCE((FALSE), FALSE) THEN TRUE WHEN ($1::pg_catalog.text) IS NULL THEN NULL::pg_catalog.bool ELSE FALSE END) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "one"
+        }
+      ],
+      "expected": []
+    },
+    {
+      "label": "in-literal-null-right",
+      "payload": {
+        "version": 1,
+        "demand": {
+          "where": {
+            "type": "func",
+            "name": "in",
+            "args": [
+              {
+                "type": "val",
+                "value": "one"
+              },
+              {
+                "type": "val",
+                "value": null
+              }
+            ]
+          },
+          "orderBy": [
+            {
+              "expression": {
+                "type": "ref",
+                "path": [
+                  "id"
+                ]
+              },
+              "compareOptions": {
+                "direction": "asc",
+                "nulls": "last",
+                "stringSort": "lexical"
+              }
+            }
+          ]
+        }
+      },
+      "sql": "SELECT * FROM __parent WHERE (CASE WHEN COALESCE((FALSE), FALSE) THEN TRUE WHEN ($1::pg_catalog.text) IS NULL THEN NULL::pg_catalog.bool ELSE FALSE END) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "one"
+        }
+      ],
+      "expected": []
+    },
+    {
+      "label": "in-literal-non-array",
+      "payload": {
+        "version": 1,
+        "demand": {
+          "where": {
+            "type": "func",
+            "name": "in",
+            "args": [
+              {
+                "type": "val",
+                "value": "one"
+              },
+              {
+                "type": "val",
+                "value": "one"
+              }
+            ]
+          },
+          "orderBy": [
+            {
+              "expression": {
+                "type": "ref",
+                "path": [
+                  "id"
+                ]
+              },
+              "compareOptions": {
+                "direction": "asc",
+                "nulls": "last",
+                "stringSort": "lexical"
+              }
+            }
+          ]
+        }
+      },
+      "sql": "SELECT * FROM __parent WHERE (CASE WHEN COALESCE((FALSE), FALSE) THEN TRUE WHEN ($1::pg_catalog.text) IS NULL THEN NULL::pg_catalog.bool ELSE FALSE END) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "one"
+        }
+      ],
+      "expected": []
     },
     {
       "label": "in-empty-null-left",
@@ -1574,7 +1814,7 @@
           ]
         }
       },
-      "sql": "SELECT * FROM __parent WHERE (CASE WHEN (\"__parent\".\"nullable\") IS NULL THEN NULL::pg_catalog.bool ELSE COALESCE((FALSE), FALSE) END) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
+      "sql": "SELECT * FROM __parent WHERE (CASE WHEN COALESCE((FALSE), FALSE) THEN TRUE WHEN (\"__parent\".\"nullable\") IS NULL THEN NULL::pg_catalog.bool ELSE FALSE END) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
       "parameters": [],
       "expected": []
     },
@@ -1622,7 +1862,7 @@
           ]
         }
       },
-      "sql": "SELECT * FROM __parent WHERE (NOT ((CASE WHEN (\"__parent\".\"nullable\") IS NULL THEN NULL::pg_catalog.bool ELSE COALESCE((FALSE), FALSE) END))) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
+      "sql": "SELECT * FROM __parent WHERE (NOT ((CASE WHEN COALESCE((FALSE), FALSE) THEN TRUE WHEN (\"__parent\".\"nullable\") IS NULL THEN NULL::pg_catalog.bool ELSE FALSE END))) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
       "parameters": [],
       "expected": [
         "2",
@@ -1667,7 +1907,7 @@
           ]
         }
       },
-      "sql": "SELECT * FROM __parent WHERE (CASE WHEN (\"__parent\".\"id\") IS NULL THEN NULL::pg_catalog.bool ELSE COALESCE((FALSE), FALSE) END) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
+      "sql": "SELECT * FROM __parent WHERE (CASE WHEN COALESCE((FALSE), FALSE) THEN TRUE WHEN (\"__parent\".\"id\") IS NULL THEN NULL::pg_catalog.bool ELSE FALSE END) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
       "parameters": [],
       "expected": []
     },
@@ -1709,7 +1949,7 @@
           ]
         }
       },
-      "sql": "SELECT * FROM __parent WHERE ((\"__parent\".\"name\") LIKE ($1)) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
+      "sql": "SELECT * FROM __parent WHERE ((\"__parent\".\"name\") LIKE ($1) ESCAPE '') ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
       "parameters": [
         {
           "typeOid": 0,
@@ -1759,7 +1999,7 @@
           ]
         }
       },
-      "sql": "SELECT * FROM __parent WHERE ((\"__parent\".\"name\") ILIKE ($1)) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
+      "sql": "SELECT * FROM __parent WHERE ((\"__parent\".\"name\") ILIKE ($1) ESCAPE '') ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
       "parameters": [
         {
           "typeOid": 0,
@@ -1768,6 +2008,324 @@
       ],
       "expected": [
         "1"
+      ]
+    },
+    {
+      "label": "like-literal-backslash",
+      "payload": {
+        "version": 1,
+        "demand": {
+          "where": {
+            "type": "func",
+            "name": "like",
+            "args": [
+              {
+                "type": "val",
+                "value": "a\\b"
+              },
+              {
+                "type": "val",
+                "value": "a\\b"
+              }
+            ]
+          },
+          "orderBy": [
+            {
+              "expression": {
+                "type": "ref",
+                "path": [
+                  "id"
+                ]
+              },
+              "compareOptions": {
+                "direction": "asc",
+                "nulls": "last",
+                "stringSort": "lexical"
+              }
+            }
+          ]
+        }
+      },
+      "sql": "SELECT * FROM __parent WHERE (($1) LIKE ($2) ESCAPE '') ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "a\\b"
+        },
+        {
+          "typeOid": 0,
+          "value": "a\\b"
+        }
+      ],
+      "expected": [
+        "1",
+        "2",
+        "3"
+      ]
+    },
+    {
+      "label": "like-trailing-backslash",
+      "payload": {
+        "version": 1,
+        "demand": {
+          "where": {
+            "type": "func",
+            "name": "like",
+            "args": [
+              {
+                "type": "val",
+                "value": "a\\"
+              },
+              {
+                "type": "val",
+                "value": "a\\"
+              }
+            ]
+          },
+          "orderBy": [
+            {
+              "expression": {
+                "type": "ref",
+                "path": [
+                  "id"
+                ]
+              },
+              "compareOptions": {
+                "direction": "asc",
+                "nulls": "last",
+                "stringSort": "lexical"
+              }
+            }
+          ]
+        }
+      },
+      "sql": "SELECT * FROM __parent WHERE (($1) LIKE ($2) ESCAPE '') ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "a\\"
+        },
+        {
+          "typeOid": 0,
+          "value": "a\\"
+        }
+      ],
+      "expected": [
+        "1",
+        "2",
+        "3"
+      ]
+    },
+    {
+      "label": "like-backslash-wildcard",
+      "payload": {
+        "version": 1,
+        "demand": {
+          "where": {
+            "type": "func",
+            "name": "like",
+            "args": [
+              {
+                "type": "val",
+                "value": "a\\b"
+              },
+              {
+                "type": "val",
+                "value": "a\\%"
+              }
+            ]
+          },
+          "orderBy": [
+            {
+              "expression": {
+                "type": "ref",
+                "path": [
+                  "id"
+                ]
+              },
+              "compareOptions": {
+                "direction": "asc",
+                "nulls": "last",
+                "stringSort": "lexical"
+              }
+            }
+          ]
+        }
+      },
+      "sql": "SELECT * FROM __parent WHERE (($1) LIKE ($2) ESCAPE '') ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "a\\b"
+        },
+        {
+          "typeOid": 0,
+          "value": "a\\%"
+        }
+      ],
+      "expected": [
+        "1",
+        "2",
+        "3"
+      ]
+    },
+    {
+      "label": "ilike-literal-backslash",
+      "payload": {
+        "version": 1,
+        "demand": {
+          "where": {
+            "type": "func",
+            "name": "ilike",
+            "args": [
+              {
+                "type": "val",
+                "value": "a\\b"
+              },
+              {
+                "type": "val",
+                "value": "a\\b"
+              }
+            ]
+          },
+          "orderBy": [
+            {
+              "expression": {
+                "type": "ref",
+                "path": [
+                  "id"
+                ]
+              },
+              "compareOptions": {
+                "direction": "asc",
+                "nulls": "last",
+                "stringSort": "lexical"
+              }
+            }
+          ]
+        }
+      },
+      "sql": "SELECT * FROM __parent WHERE (($1) ILIKE ($2) ESCAPE '') ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "a\\b"
+        },
+        {
+          "typeOid": 0,
+          "value": "a\\b"
+        }
+      ],
+      "expected": [
+        "1",
+        "2",
+        "3"
+      ]
+    },
+    {
+      "label": "ilike-trailing-backslash",
+      "payload": {
+        "version": 1,
+        "demand": {
+          "where": {
+            "type": "func",
+            "name": "ilike",
+            "args": [
+              {
+                "type": "val",
+                "value": "a\\"
+              },
+              {
+                "type": "val",
+                "value": "a\\"
+              }
+            ]
+          },
+          "orderBy": [
+            {
+              "expression": {
+                "type": "ref",
+                "path": [
+                  "id"
+                ]
+              },
+              "compareOptions": {
+                "direction": "asc",
+                "nulls": "last",
+                "stringSort": "lexical"
+              }
+            }
+          ]
+        }
+      },
+      "sql": "SELECT * FROM __parent WHERE (($1) ILIKE ($2) ESCAPE '') ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "a\\"
+        },
+        {
+          "typeOid": 0,
+          "value": "a\\"
+        }
+      ],
+      "expected": [
+        "1",
+        "2",
+        "3"
+      ]
+    },
+    {
+      "label": "ilike-backslash-wildcard",
+      "payload": {
+        "version": 1,
+        "demand": {
+          "where": {
+            "type": "func",
+            "name": "ilike",
+            "args": [
+              {
+                "type": "val",
+                "value": "a\\b"
+              },
+              {
+                "type": "val",
+                "value": "a\\%"
+              }
+            ]
+          },
+          "orderBy": [
+            {
+              "expression": {
+                "type": "ref",
+                "path": [
+                  "id"
+                ]
+              },
+              "compareOptions": {
+                "direction": "asc",
+                "nulls": "last",
+                "stringSort": "lexical"
+              }
+            }
+          ]
+        }
+      },
+      "sql": "SELECT * FROM __parent WHERE (($1) ILIKE ($2) ESCAPE '') ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "a\\b"
+        },
+        {
+          "typeOid": 0,
+          "value": "a\\%"
+        }
+      ],
+      "expected": [
+        "1",
+        "2",
+        "3"
       ]
     },
     {
