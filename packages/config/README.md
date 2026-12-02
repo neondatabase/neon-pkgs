@@ -265,14 +265,18 @@ export default defineConfig({
 });
 ```
 
-To pick the files per branch, pass a function. It receives the same read-only `BranchTarget` as the `branch` closure (`name`, `id`, `exists`, `parentId`, `isDefault`, `isProtected`, `expiresAt`) for the branch being pulled, and returns the list:
+To pick the files per branch, pass a function. It receives the same read-only `BranchTarget` as the `branch` closure (`name`, `id`, `exists`, `parentId`, `isDefault`, `isProtected`, `expiresAt`) for the branch being pulled, and returns the list. With this one, the migration package never receives a protected branch's connection string:
 
 ```ts
 export default defineConfig({
   envFiles: (branch) =>
-    branch.isDefault ? ["apps/web/.env.production"] : ["apps/web/.env.local"],
+    branch.isProtected
+      ? ["apps/web/.env.local"]
+      : ["apps/web/.env.local", "packages/database/.env"],
 });
 ```
+
+A pull writes only the files the list names, so a file left out keeps the variables an earlier pull wrote. Return files that don't override each other in your framework's load order: Next.js loads `.env.local` over `.env.production`, so `.env.production` on one branch and `.env.local` on another leaves the other branch's `DATABASE_URL` in effect.
 
 Paths are relative to the directory that holds `neon.ts` and must stay inside it. Validation rejects absolute paths, backslashes, `..` segments that leave the directory, a path ending in `/`, an empty list, and two entries that name the same file; a function's list is checked each time it runs, and `resolveEnvFiles(config, branch)` returns the list for a branch. Each file's directory must already exist. The field configures local tooling only and has no effect on `apply`.
 

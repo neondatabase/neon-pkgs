@@ -108,7 +108,7 @@ describe("formatPulledEnv with a branch", () => {
 });
 
 describe("formatPulledEnv with several files", () => {
-	test("lists every file and names the file each removal and warning applies to", () => {
+	test("lists every file and names the file each removal applies to", () => {
 		const out = formatPulledEnv(
 			{
 				status: "written",
@@ -122,7 +122,6 @@ describe("formatPulledEnv with several files", () => {
 					{
 						file: "/work/my-app/packages/database/.env",
 						removed: [],
-						staleStorage: true,
 					},
 				],
 			},
@@ -136,7 +135,6 @@ describe("formatPulledEnv with several files", () => {
 				"                  packages/database/.env",
 				"  Postgres        DATABASE_URL, DATABASE_URL_UNPOOLED",
 				"  Removed         NEON_AUTH_BASE_URL from apps/web/.env.local (not produced by this pull)",
-				"                  The AWS_* values already in packages/database/.env were not updated and may belong to another branch.",
 				"",
 			].join("\n"),
 		);
