@@ -2,4 +2,4 @@
 "neon": patch
 ---
 
-A command run from a terminal now signs you in again in the browser when the stored session has expired, also when a coding agent's environment marker is set, as in the `!` shell of OpenCode, Kilo, Gemini CLI, Qwen Code, or Copilot CLI. This matches what those terminals already got with no stored credential. CI and shells with no terminal still exit 1 with the `neon login` and API key options.
+A coding agent's shell that has a terminal, such as the `!` shell of OpenCode, Kilo, Gemini CLI, Qwen Code, or Copilot CLI, now signs you in again in the browser when the stored session has expired, instead of exiting 1 with `Not signed in: profile "DEFAULT" holds a session that has expired`. CI and shells with no terminal still exit 1 with the `neon login` and API key options.
