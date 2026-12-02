@@ -35,7 +35,7 @@ const argv = yargs(hideBin(process.argv))
 				.option("project-id", {
 					type: "string",
 					describe:
-						"Project ID to target (overrides .neon / NEON_PROJECT_ID)",
+						"Project ID (default: .neon, else NEON_PROJECT_ID)",
 				})
 				.option("branch", {
 					type: "string",
@@ -70,7 +70,7 @@ const argv = yargs(hideBin(process.argv))
 				.option("project-id", {
 					type: "string",
 					describe:
-						"Project ID to target (overrides .neon / NEON_PROJECT_ID)",
+						"Project ID (default: .neon, else NEON_PROJECT_ID)",
 				})
 				.option("branch", {
 					type: "string",
