@@ -2470,6 +2470,12 @@ describe("env pull with envFiles in neon.ts", () => {
 			() => writePolicy('envFiles: ["../.env"]'),
 			/envFiles\[0\]: "\.\.\/\.env" leaves the directory that holds neon\.ts; list paths inside it/,
 		],
+		[
+			"a function that returns a path that escapes it",
+			() =>
+				writePolicy('envFiles: (branch) => ["../.env." + branch.name]'),
+			/envFiles\[0\] for branch "main": "\.\.\/\.env\.main" leaves the directory that holds neon\.ts; list paths inside it/,
+		],
 	])("fails on %s before minting a credential or writing any file", async (_, setup, message) => {
 		setup();
 		writeFileSync(
@@ -2560,6 +2566,92 @@ describe("env pull with envFiles in neon.ts", () => {
 		for (const file of ENV_FILES) {
 			expect(readEnvFile(join(cwd, file)).DATABASE_URL).toBeDefined();
 		}
+	});
+
+	describe("with a function of the branch", () => {
+		const PER_BRANCH =
+			'envFiles: (branch) => branch.isDefault ? ["apps/web/.env.production"] : ["apps/web/.env." + branch.name]';
+		const otherBranchClient = {
+			listProjectBranches: async () => ({
+				data: {
+					branches: [
+						{ id: BRANCH_ID, name: "feature", default: false },
+					],
+				},
+			}),
+		};
+
+		it("writes the files it returns for the default branch", async () => {
+			writePolicy(PER_BRANCH);
+
+			const logged = stripAnsi(
+				await captureLog(async () => {
+					await pull(baseProps(new FakeNeonApi(), cwd));
+				}),
+			);
+
+			expect(
+				readEnvFile(join(cwd, "apps/web/.env.production")).DATABASE_URL,
+			).toBeDefined();
+			expect(existsSync(join(cwd, "apps/web/.env.main"))).toBe(false);
+			expect(logged).toContain(
+				"Pulled 5 Neon variables into apps/web/.env.production",
+			);
+		});
+
+		it("writes the files it returns for another branch", async () => {
+			writePolicy(PER_BRANCH);
+
+			await captureLog(async () => {
+				await pull({
+					...baseProps(new FakeNeonApi(), cwd),
+					apiClient: otherBranchClient as never,
+					branch: "feature",
+				});
+			});
+
+			expect(
+				readEnvFile(join(cwd, "apps/web/.env.feature")).DATABASE_URL,
+			).toBeDefined();
+			expect(existsSync(join(cwd, "apps/web/.env.production"))).toBe(
+				false,
+			);
+		});
+
+		it("looks the branch up when link or checkout pass only its id and name", async () => {
+			writePolicy(PER_BRANCH);
+
+			const result = await autoPullEnvAfterPin(
+				{ ...baseProps(new FakeNeonApi(), cwd), envPull: true },
+				{
+					branchId: BRANCH_ID,
+					branchName: BRANCH_NAME,
+					usedDefault: false,
+				},
+			);
+
+			expect(result).toMatchObject({
+				status: "written",
+				files: [{ file: join(cwd, "apps/web/.env.production") }],
+			});
+		});
+
+		it("is not called when --file names the target", async () => {
+			writePolicy(
+				'envFiles: () => { throw new Error("envFiles should not run"); }',
+			);
+
+			await captureLog(async () => {
+				await pull({
+					...baseProps(new FakeNeonApi(), cwd),
+					file: ".env.only",
+				});
+			});
+
+			expect(
+				readEnvFile(join(cwd, ".env.only")).DATABASE_URL,
+			).toBeDefined();
+		});
 	});
 
 	it("leaves every file unwritten when the bundled pull hits a bad entry", async () => {

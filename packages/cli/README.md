@@ -590,6 +590,8 @@ Pulled 5 Neon variables into 2 files
   Functions       NEON_FUNCTION_HOST_SUFFIX
 ```
 
+`envFiles` can also be a function of the pulled branch that returns the list; see [`envFiles` in `@neon/config`](../config/README.md#env-files-envfiles).
+
 **What gets pulled**, in precedence order:
 
 1. **`--service` and/or `--env`**, when you pass either — their union is the complete selection, ignoring `neon.ts` and unselected branch variables. `--service` adds a service's complete variable bundle; `--env` adds only the individual variables you name.

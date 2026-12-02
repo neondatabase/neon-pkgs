@@ -11,6 +11,7 @@ import {
 	branchTuningSchema,
 	configInputSchema,
 	configInputUnknownKeyHints,
+	envFilesSchema,
 	formatZodIssues,
 } from "./schema.js";
 import type {
@@ -21,6 +22,7 @@ import type {
 	Config,
 	DataApiInput,
 	DataApiSettings,
+	EnvFilesFn,
 	ExperimentalInput,
 	FunctionDef,
 	FunctionTriggerDef,
@@ -198,7 +200,7 @@ export function defineConfig<
 	// object (see `PreviewAutocomplete`), which the bare index signature otherwise hides.
 	preview?: Preview & PreviewInput & PreviewAutocomplete<Preview>;
 	branch?: BranchTuningFn<Preview, Functions>;
-	envFiles?: readonly string[];
+	envFiles?: readonly string[] | EnvFilesFn;
 	// Experimental (unstable) features — currently just lifecycle hooks. Static — carried
 	// through onto the returned Config and read by the runtime at `checkout` / `deploy` time.
 	// Never evaluated here.
@@ -316,6 +318,37 @@ function evaluateBranchTuning(
 		throw new ConfigValidationError(formatZodIssues(parsed.error));
 	}
 	return parsed.data as BranchTuning;
+}
+
+/**
+ * The `envFiles` list for a branch: the static list as written, or what the function form
+ * returns for `branch`, validated like a static list. `undefined` when the policy has none.
+ */
+export function resolveEnvFiles(
+	config: Pick<Config, "envFiles">,
+	branch: BranchTarget,
+): readonly string[] | undefined {
+	const envFiles = config.envFiles;
+	if (typeof envFiles !== "function") return envFiles;
+	let raw: unknown;
+	try {
+		raw = envFiles(Object.freeze({ ...branch }));
+	} catch (cause) {
+		throw new ConfigValidationError([
+			`envFiles threw while evaluating branch "${branch.name}".`,
+			cause instanceof Error ? cause.message : String(cause),
+		]);
+	}
+	const parsed = envFilesSchema.safeParse(raw);
+	if (!parsed.success) {
+		throw new ConfigValidationError(
+			parsed.error.issues.map(
+				(issue) =>
+					`envFiles${issue.path.map((index) => `[${String(index)}]`).join("")} for branch "${branch.name}": ${issue.message}`,
+			),
+		);
+	}
+	return parsed.data;
 }
 
 function isServiceEnabled(toggle: ServiceToggleInput | undefined): boolean {

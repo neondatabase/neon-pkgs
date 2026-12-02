@@ -9,7 +9,6 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import type { LoadedConfig } from "@neon/config";
 import { type ProjectLocation, projectDir } from "./project.js";
 
 /**
@@ -31,8 +30,8 @@ export const resolveEnvFilePath = (
 };
 
 /**
- * The files `env pull` writes: `--file`, else every `envFiles` entry of the loaded neon.ts
- * (relative to that file, already checked to stay inside its directory), else
+ * The files `env pull` writes: `--file`, else every `envFiles` entry resolved for the
+ * branch (relative to `neonTs`, already checked to stay inside its directory), else
  * {@link resolveEnvFilePath}'s default. `root` is the neon.ts directory when the files
  * come from `envFiles`. Fails before anything is resolved or minted when an entry cannot
  * be written, since a pull may revoke the credential the files held.
@@ -40,19 +39,18 @@ export const resolveEnvFilePath = (
 export const resolveEnvFileTargets = (
 	location: ProjectLocation & { cwd: string },
 	file: string | undefined,
-	policy: Pick<LoadedConfig, "config" | "resolvedPath"> | null,
+	listed: { entries: readonly string[]; neonTs: string } | undefined,
 ): { files: string[]; root?: string } => {
-	const entries = policy?.config.envFiles;
-	if (file !== undefined || policy === null || entries === undefined) {
+	if (file !== undefined || listed === undefined) {
 		return { files: [resolveEnvFilePath(location, file)] };
 	}
-	const root = dirname(policy.resolvedPath);
-	const files = entries.map((entry) => {
+	const root = dirname(listed.neonTs);
+	const files = listed.entries.map((entry) => {
 		const target = resolve(root, entry);
 		const problem = envFileProblem(target, root);
 		if (problem !== undefined) {
 			throw new Error(
-				`Cannot write envFiles entry "${entry}" in ${policy.resolvedPath}: ${problem}. ` +
+				`Cannot write envFiles entry "${entry}" in ${listed.neonTs}: ${problem}. ` +
 					"Fix it, or remove the entry from envFiles.",
 			);
 		}

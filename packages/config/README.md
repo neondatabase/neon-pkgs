@@ -265,7 +265,16 @@ export default defineConfig({
 });
 ```
 
-Paths are relative to the directory that holds `neon.ts` and must stay inside it. Validation rejects absolute paths, backslashes, `..` segments that leave the directory, a path ending in `/`, and two entries that name the same file. Each file's directory must already exist. The field configures local tooling only and has no effect on `apply`.
+To pick the files per branch, pass a function. It receives the same read-only `BranchTarget` as the `branch` closure (`name`, `id`, `exists`, `parentId`, `isDefault`, `isProtected`, `expiresAt`) for the branch being pulled, and returns the list:
+
+```ts
+export default defineConfig({
+  envFiles: (branch) =>
+    branch.isDefault ? ["apps/web/.env.production"] : ["apps/web/.env.local"],
+});
+```
+
+Paths are relative to the directory that holds `neon.ts` and must stay inside it. Validation rejects absolute paths, backslashes, `..` segments that leave the directory, a path ending in `/`, an empty list, and two entries that name the same file; a function's list is checked each time it runs, and `resolveEnvFiles(config, branch)` returns the list for a branch. Each file's directory must already exist. The field configures local tooling only and has no effect on `apply`.
 
 ## Functions
 

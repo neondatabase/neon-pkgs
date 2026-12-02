@@ -751,6 +751,9 @@ export type BranchTuningFn<
 	Functions extends Record<string, FunctionDef> | undefined = undefined,
 > = (branch: BranchTarget) => BranchTuning<FunctionSlugsOf<Preview, Functions>>;
 
+/** Signature of the function form of {@link Config.envFiles}. */
+export type EnvFilesFn = (branch: BranchTarget) => readonly string[];
+
 /**
  * A validated Neon branch policy — the value `defineConfig({ … })` returns and `neon.ts`
  * default-exports.
@@ -818,8 +821,11 @@ export interface Config<
 	 * single default `.env` / `.env.local`. Paths are relative to the directory holding
 	 * `neon.ts` and must stay inside it; each file's parent directory must exist. Local
 	 * tooling only: nothing on the branch changes.
+	 *
+	 * A function receives the same {@link BranchTarget} as `branch` for the branch being
+	 * pulled, and returns the list for it. Resolve it with `resolveEnvFiles`.
 	 */
-	envFiles?: readonly string[];
+	envFiles?: readonly string[] | EnvFilesFn;
 	/**
 	 * Experimental (unstable) features, isolated in their own namespace so they can change
 	 * shape or disappear without touching the rest of the policy. See {@link ExperimentalInput}.

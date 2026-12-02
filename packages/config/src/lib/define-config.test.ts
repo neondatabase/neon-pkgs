@@ -1,5 +1,9 @@
 import { describe, expect, test } from "vitest";
-import { defineConfig, resolveConfig } from "./define-config.js";
+import {
+	defineConfig,
+	resolveConfig,
+	resolveEnvFiles,
+} from "./define-config.js";
 import { ConfigValidationError } from "./errors.js";
 import type { BranchTuning, BranchTuningFn } from "./types.js";
 
@@ -129,11 +133,62 @@ describe("defineConfig envFiles", () => {
 		expect(issuesFor(envFiles)).toEqual([issue]);
 	});
 
-	test("rejects a value that is not a list of strings", () => {
+	test("rejects a value that is not a list of strings or a function", () => {
 		expect(issuesFor(".env.local")).toEqual([
-			"envFiles: must be an array of file paths",
+			"envFiles: must be an array of file paths, or a function of the branch that returns one",
 		]);
 		expect(issuesFor([42])).toHaveLength(1);
+	});
+});
+
+describe("resolveEnvFiles", () => {
+	const main = { name: "main", id: "br-main", exists: true, isDefault: true };
+	const preview = { name: "preview/pr-7", id: "br-pr-7", exists: true };
+
+	test("returns a static list for every branch and undefined without envFiles", () => {
+		const envFiles = ["apps/web/.env.local", "apps/api/.env"];
+		expect(resolveEnvFiles(defineConfig({ envFiles }), preview)).toEqual(
+			envFiles,
+		);
+		expect(resolveEnvFiles(defineConfig({}), main)).toBeUndefined();
+	});
+
+	test("calls the function form with the branch being pulled", () => {
+		const config = defineConfig({
+			envFiles: (branch) =>
+				branch.isDefault
+					? ["apps/web/.env.production"]
+					: [`apps/web/.env.${branch.name.replace("/", "-")}`],
+		});
+		expect(resolveEnvFiles(config, main)).toEqual([
+			"apps/web/.env.production",
+		]);
+		expect(resolveEnvFiles(config, preview)).toEqual([
+			"apps/web/.env.preview-pr-7",
+		]);
+	});
+
+	test("validates the returned list like a static one, naming the branch", () => {
+		const config = defineConfig({
+			envFiles: (branch) => (branch.isDefault ? ["../.env"] : []),
+		});
+		expect(() => resolveEnvFiles(config, main)).toThrow(
+			'envFiles[0] for branch "main": "../.env" leaves the directory that holds neon.ts; list paths inside it',
+		);
+		expect(() => resolveEnvFiles(config, preview)).toThrow(
+			'envFiles for branch "preview/pr-7": must list at least one file',
+		);
+	});
+
+	test("reports a function that throws with the branch name", () => {
+		const config = defineConfig({
+			envFiles: () => {
+				throw new Error("no file for this branch");
+			},
+		});
+		expect(() => resolveEnvFiles(config, main)).toThrow(
+			/envFiles threw while evaluating branch "main"\.\n {2}- no file for this branch/,
+		);
 	});
 });
 

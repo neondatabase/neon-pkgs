@@ -1,5 +1,10 @@
 import { existsSync } from "node:fs";
-import type { NeonApi } from "@neon/config";
+import {
+	type BranchTarget,
+	type LoadedConfig,
+	type NeonApi,
+	resolveEnvFiles,
+} from "@neon/config";
 import { NEON_ENV_VAR_KEYS } from "@neon-internals/env-core/env";
 import type { CredentialOutcome } from "@neon-internals/env-core/reuse-secrets";
 import chalk from "chalk";
@@ -168,7 +173,9 @@ export const builder = (argv: yargs.Argv) =>
 							"pull writes the rest and names what `deploy` still has to provision.",
 							"",
 							"envFiles in neon.ts lists the files to write, relative to neon.ts,",
-							'for example `envFiles: ["apps/web/.env.local", "apps/api/.env.local"]`.',
+							'for example `envFiles: ["apps/web/.env.local", "apps/api/.env.local"]`,',
+							"or a function of the branch that returns the list, such as",
+							'`envFiles: (branch) => branch.isDefault ? [".env.production"] : [".env.local"]`.',
 							"env pull without --service or --env, and the pull in link / checkout /",
 							"config apply, write the same variables to each of them; --file writes",
 							"only the file it names.",
@@ -363,7 +370,9 @@ export const pull = async (
 	const { files: targetFiles, root: listedFrom } = resolveEnvFileTargets(
 		location,
 		props.file,
-		policy ?? null,
+		props.file === undefined && policy
+			? await listedEnvFiles(props, policy, branch)
+			: undefined,
 	);
 	const targets = targetFiles.map((file) => {
 		const existed = existsSync(file);
@@ -480,6 +489,40 @@ export const pull = async (
 	}
 
 	return outcome;
+};
+
+/**
+ * The neon.ts `envFiles` entries for the pulled branch, or `undefined` when it has none.
+ * The function form reads the branch's listing facts (`isDefault`, …), which the ref
+ * `link` and `checkout` pass does not carry, so only then is the branch looked up.
+ */
+const listedEnvFiles = async (
+	props: EnvPullProps,
+	policy: LoadedConfig,
+	branch: ResolvedBranchRef,
+): Promise<{ entries: readonly string[]; neonTs: string } | undefined> => {
+	const ref =
+		typeof policy.config.envFiles === "function" &&
+		branch.isDefault === undefined
+			? await resolveBranchRef({
+					apiClient: props.apiClient,
+					projectId: props.projectId,
+					branch: branch.branchId,
+				})
+			: branch;
+	const target: BranchTarget = {
+		name: ref.branchName,
+		id: ref.branchId,
+		exists: true,
+		...(ref.isDefault !== undefined ? { isDefault: ref.isDefault } : {}),
+		...(ref.isProtected !== undefined
+			? { isProtected: ref.isProtected }
+			: {}),
+		...(ref.parentId ? { parentId: ref.parentId } : {}),
+		...(ref.expiresAt ? { expiresAt: ref.expiresAt } : {}),
+	};
+	const entries = resolveEnvFiles(policy.config, target);
+	return entries && { entries, neonTs: policy.resolvedPath };
 };
 
 /**

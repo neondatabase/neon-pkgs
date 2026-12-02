@@ -717,7 +717,9 @@ function normalizeEnvFilePath(
 
 /** `envFiles`: dotenv files `neon env pull` and the pulls bundled into other commands write. */
 export const envFilesSchema = z
-	.array(z.string(), { error: "must be an array of file paths" })
+	.array(z.string(), {
+		error: "must be an array of file paths, or a function of the branch that returns one",
+	})
 	.min(1, "must list at least one file; remove envFiles to use the default")
 	.check((ctx) => {
 		const seen = new Map<string, number>();
@@ -747,6 +749,24 @@ export const envFilesSchema = z
 	});
 
 /**
+ * `envFiles` as authored: a list, or a function of the branch whose returned list is
+ * validated by {@link envFilesSchema} each time `resolveEnvFiles` evaluates it.
+ */
+const envFilesInputSchema = z.unknown().check((ctx) => {
+	if (typeof ctx.value === "function") return;
+	const parsed = envFilesSchema.safeParse(ctx.value);
+	if (parsed.success) return;
+	for (const issue of parsed.error.issues) {
+		ctx.issues.push({
+			code: "custom",
+			input: ctx.value,
+			path: issue.path,
+			message: issue.message,
+		});
+	}
+});
+
+/**
  * The top-level object accepted by `defineConfig`. The `branch` closure is validated
  * structurally as a function here; its returned tuning is validated per-evaluation by
  * {@link branchTuningSchema} inside `resolveConfig`.
@@ -769,7 +789,7 @@ export const configInputSchema = z
 				},
 			)
 			.optional(),
-		envFiles: envFilesSchema.optional(),
+		envFiles: envFilesInputSchema.optional(),
 		experimental: experimentalInputSchema.optional(),
 	})
 	.superRefine((cfg, ctx) => {
