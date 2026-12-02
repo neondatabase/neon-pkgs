@@ -450,15 +450,16 @@ describe("nestedProjectRoot", () => {
 	])("finds an app with package.json and %s while the walk still reaches the parent .neon", (configFile) => {
 		const dir = app(configFile);
 		expect(currentContextFile(dir)).toBe(parentCtx);
-		expect(nestedProjectRoot(dir, parentCtx)).toBe(dir);
+		expect(nestedProjectRoot(dir, parentCtx)).toEqual({ dir, configFile });
 	});
 
 	test("finds the app from one of its subdirectories", () => {
 		const src = join(app(), "src");
 		mkdirSync(src);
-		expect(nestedProjectRoot(src, currentContextFile(src))).toBe(
-			join(workspace, "my-app"),
-		);
+		expect(nestedProjectRoot(src, currentContextFile(src))).toEqual({
+			dir: join(workspace, "my-app"),
+			configFile: "neon.ts",
+		});
 	});
 
 	test("finds nothing once the app has its own .neon", () => {
@@ -483,7 +484,9 @@ describe("nestedProjectRoot", () => {
 
 	test("names the config file the app actually has", () => {
 		const dir = app("neon.mjs");
-		expect(nestedProjectWarning(dir, parentCtx, dir)).toContain(
+		const nested = nestedProjectRoot(dir, parentCtx);
+		if (!nested) throw new Error("expected a nested project");
+		expect(nestedProjectWarning(dir, parentCtx, nested)).toContain(
 			"this directory has its own package.json and neon.mjs.",
 		);
 	});

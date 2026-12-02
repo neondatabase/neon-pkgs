@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import {
 	ConfigLoadError,
@@ -6,10 +5,11 @@ import {
 	type LoadedConfig,
 	loadConfigFromFile,
 } from "@neon/config";
-import { currentContextFile, NEON_CONFIG_FILENAMES } from "./context.js";
-
-export const neonConfigFilename = (dir: string): string | undefined =>
-	NEON_CONFIG_FILENAMES.find((name) => existsSync(join(dir, name)));
+import {
+	currentContextFile,
+	NEON_CONFIG_FILENAMES,
+	neonConfigFilename,
+} from "./context.js";
 
 /** Whether `dir` already has a Neon config file the runtime would load. */
 export const hasNeonConfigFile = (dir: string): boolean =>

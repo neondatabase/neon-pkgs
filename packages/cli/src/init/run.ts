@@ -20,7 +20,11 @@ import {
 	CONFIG_INIT_SERVICES,
 	parseConfigInitServices,
 } from "../config_template.js";
-import { contextBranch, readContextFile } from "../context.js";
+import {
+	contextBranch,
+	neonConfigFilename,
+	readContextFile,
+} from "../context.js";
 import { log } from "../log.js";
 import { type AgentType, getAgentDisplayName } from "../mcp/agents.js";
 import { CannotMintApiKeyError } from "../mcp/mint.js";
@@ -33,7 +37,7 @@ import {
 	type UnusablePluginsCommand,
 	unusablePluginsCommands,
 } from "../plugins/targets.js";
-import { hasNeonConfigFile, neonConfigFilename } from "../project.js";
+import { hasNeonConfigFile } from "../project.js";
 import { skillsInstallableAgents } from "../skills/targets.js";
 import type { CommonProps } from "../types.js";
 import { getCliName } from "../utils/cli_name.js";

@@ -61,6 +61,7 @@ import {
 import {
 	contextBranch,
 	ensureDirectoryGitignored,
+	neonConfigFilename,
 	readContextFile,
 } from "../context.js";
 import { isCi, isInteractiveTerminal } from "../env.js";
@@ -77,7 +78,6 @@ import {
 } from "../neon_services.js";
 import {
 	loadProjectConfig,
-	neonConfigFilename,
 	projectConfigPath,
 	projectDir,
 } from "../project.js";

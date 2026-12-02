@@ -277,8 +277,8 @@ const nestedAppTarget = (props: LinkProps): LinkProps => {
 		return props;
 	}
 	const cwd = props.cwd ?? process.cwd();
-	const appDir = nestedProjectRoot(cwd, props.contextFile);
-	if (!appDir) {
+	const app = nestedProjectRoot(cwd, props.contextFile);
+	if (!app) {
 		return props;
 	}
 	const inputs = parseInputs(props);
@@ -288,11 +288,11 @@ const nestedAppTarget = (props: LinkProps): LinkProps => {
 		!inputs.projectId &&
 		!inputs.projectName
 	) {
-		log.warning(nestedProjectWarning(cwd, props.contextFile, appDir));
+		log.warning(nestedProjectWarning(cwd, props.contextFile, app));
 		return props;
 	}
-	log.info(nestedProjectLinkNotice(cwd, props.contextFile, appDir));
-	return { ...props, contextFile: resolve(appDir, CONTEXT_FILE) };
+	log.info(nestedProjectLinkNotice(cwd, props.contextFile, app));
+	return { ...props, contextFile: resolve(app.dir, CONTEXT_FILE) };
 };
 
 export const handler = (props: LinkProps) => runLink(nestedAppTarget(props));

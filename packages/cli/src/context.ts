@@ -304,29 +304,32 @@ export const NEON_CONFIG_FILENAMES = [
 	"neon.mjs",
 ] as const;
 
+export const neonConfigFilename = (dir: string): string | undefined =>
+	NEON_CONFIG_FILENAMES.find((name) => existsSync(resolve(dir, name)));
+
+/** An app nested in a linked folder, and the Neon config file that makes it one. */
+export type NestedProject = { dir: string; configFile: string };
+
 /**
  * The nearest directory from `cwd` up to, but not including, the directory holding
  * `contextFile` that has its own `package.json` and Neon config file: an app nested in a
- * linked folder, such as one `neon bootstrap` scaffolds there. The walk above passes such
- * an app and uses the parent's `.neon`. Requiring `package.json` keeps a client module like
- * `src/lib/neon.ts` from counting.
+ * linked folder, such as one `neon bootstrap` scaffolds there. `currentContextFile` passes
+ * such an app and returns the parent's `.neon`. Requiring `package.json` keeps a client
+ * module like `src/lib/neon.ts` from counting.
  */
 export const nestedProjectRoot = (
 	cwd: string,
 	contextFile: string,
-	canAccess: CanAccessFile = canAccessFile,
-): string | undefined => {
+): NestedProject | undefined => {
 	const linkedDir = dirname(resolve(cwd, contextFile));
 	let dir = resolve(cwd);
 	if (dir !== linkedDir && !dir.startsWith(linkedDir + sep)) {
 		return undefined;
 	}
 	while (dir !== linkedDir) {
-		if (
-			canAccess(resolve(dir, "package.json")) &&
-			NEON_CONFIG_FILENAMES.some((name) => canAccess(resolve(dir, name)))
-		) {
-			return dir;
+		const configFile = neonConfigFilename(dir);
+		if (configFile && existsSync(resolve(dir, "package.json"))) {
+			return { dir, configFile };
 		}
 		dir = resolve(dir, "..");
 	}
@@ -348,9 +351,8 @@ export const contextFileFlagPassed = (
 const displayPath = (cwd: string, path: string): string =>
 	relative(cwd, path) || ".";
 
-const configFilename = (dir: string): string =>
-	NEON_CONFIG_FILENAMES.find((name) => existsSync(resolve(dir, name))) ??
-	"neon.ts";
+const appLabel = (cwd: string, app: NestedProject): string =>
+	app.dir === resolve(cwd) ? "this directory" : displayPath(cwd, app.dir);
 
 /**
  * Commands keep using a parent folder's `.neon` from inside a nested app, as they always
@@ -360,22 +362,19 @@ const configFilename = (dir: string): string =>
 export const nestedProjectWarning = (
 	cwd: string,
 	contextFile: string,
-	appDir: string,
+	app: NestedProject,
 ): string => {
-	const app =
-		appDir === resolve(cwd) ? "this directory" : displayPath(cwd, appDir);
-	return `Using ${displayPath(cwd, resolve(cwd, contextFile))} from a parent folder, but ${app} has its own package.json and ${configFilename(appDir)}. Run \`${getCliName()} link\` in ${app} to link it on its own.`;
+	const label = appLabel(cwd, app);
+	return `Using ${displayPath(cwd, resolve(cwd, contextFile))} from a parent folder, but ${label} has its own package.json and ${app.configFile}. Run \`${getCliName()} link\` in ${label} to link it on its own.`;
 };
 
 export const nestedProjectLinkNotice = (
 	cwd: string,
 	parentContextFile: string,
-	appDir: string,
+	app: NestedProject,
 ): string => {
-	const app =
-		appDir === resolve(cwd) ? "this directory" : displayPath(cwd, appDir);
 	const parent = displayPath(cwd, resolve(cwd, parentContextFile));
-	return `Linking ${app} on its own: it has its own package.json and ${configFilename(appDir)}. ${parent} in the parent folder stays as it is; pass --context-file ${parent} to relink that instead.`;
+	return `Linking ${appLabel(cwd, app)} on its own: it has its own package.json and ${app.configFile}. ${parent} in the parent folder stays as it is; pass --context-file ${parent} to relink that instead.`;
 };
 
 export const readContextFile = (file: string): Context => {
@@ -437,9 +436,9 @@ export const enrichFromContext = (
 	const context = readContextFile(args.contextFile);
 	if (context.projectId && !contextFileFlagPassed()) {
 		const cwd = process.cwd();
-		const appDir = nestedProjectRoot(cwd, args.contextFile);
-		if (appDir) {
-			log.warning(nestedProjectWarning(cwd, args.contextFile, appDir));
+		const app = nestedProjectRoot(cwd, args.contextFile);
+		if (app) {
+			log.warning(nestedProjectWarning(cwd, args.contextFile, app));
 		}
 	}
 	if (!args.orgId) {
