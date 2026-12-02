@@ -144,7 +144,6 @@ const invalidDocSlug = (input: string, reason: string) =>
 		`Invalid doc slug ${JSON.stringify(input.slice(0, 100))}: ${reason}. Pass the slug of a docs search hit (docs/guides/prisma), its path (/docs/guides/prisma), or its URL (https://neon.com/docs/guides/prisma).`,
 	);
 
-/** Reads the slug out of a slug, a path, or a neon.com (or `baseUrl`) URL. */
 const parseDocSlug = (input: string, baseUrl: string): string => {
 	let path = input.trim();
 	if (CONTROL_CHARACTER.test(path)) {
@@ -155,7 +154,10 @@ const parseDocSlug = (input: string, baseUrl: string): string => {
 	} else if (path.startsWith(`${baseUrl}/`)) {
 		path = path.slice(baseUrl.length);
 	} else if (URL_SCHEME.test(path)) {
-		throw invalidDocSlug(input, "only neon.com URLs are accepted");
+		throw invalidDocSlug(
+			input,
+			"only neon.com and neon.tech URLs are accepted",
+		);
 	}
 	path = path
 		.replace(/[?#].*$/s, "")

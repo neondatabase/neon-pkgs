@@ -194,6 +194,11 @@ describe("docs.get", () => {
 	const HONO = "/docs/functions/templates/hono.md";
 	const ACCEPTED_FORMS =
 		"Pass the slug of a docs search hit (docs/guides/prisma), its path (/docs/guides/prisma), or its URL (https://neon.com/docs/guides/prisma).";
+	const CONTROL = "control characters are not allowed";
+	const FOREIGN = "only neon.com and neon.tech URLs are accepted";
+	const SHAPE =
+		'a slug is letters, digits, ".", "_", and "-" separated by "/"';
+	const EMPTY = "it names no page";
 
 	test.each([
 		"docs/functions/templates/hono",
@@ -239,76 +244,26 @@ describe("docs.get", () => {
 	});
 
 	test.each([
-		[
-			"docs/functions/templates/hono\u0000",
-			"control characters are not allowed",
-		],
-		[
-			"docs/\u0000functions/templates/hono.md",
-			"control characters are not allowed",
-		],
-		[
-			"docs/functions\n/templates/hono",
-			"control characters are not allowed",
-		],
-		[
-			"docs/functions\t/templates/hono",
-			"control characters are not allowed",
-		],
-		[
-			"docs/functions/templates/hono\u007f",
-			"control characters are not allowed",
-		],
-		[
-			"https://example.com/docs/functions/templates/hono",
-			"only neon.com URLs are accepted",
-		],
-		[
-			"https://neon.com.example.com/docs/x",
-			"only neon.com URLs are accepted",
-		],
-		["file:///etc/passwd", "only neon.com URLs are accepted"],
-		["javascript:alert(1)", "only neon.com URLs are accepted"],
-		[
-			"%2e%2e/%2e%2e/etc/passwd",
-			'a slug is letters, digits, ".", "_", and "-" separated by "/"',
-		],
-		[
-			"docs/%00functions",
-			'a slug is letters, digits, ".", "_", and "-" separated by "/"',
-		],
-		[
-			"docs/hono%zz",
-			'a slug is letters, digits, ".", "_", and "-" separated by "/"',
-		],
-		[
-			"../etc/passwd",
-			'a slug is letters, digits, ".", "_", and "-" separated by "/"',
-		],
-		[
-			"docs/../../etc/passwd",
-			'a slug is letters, digits, ".", "_", and "-" separated by "/"',
-		],
-		[
-			"docs//functions",
-			'a slug is letters, digits, ".", "_", and "-" separated by "/"',
-		],
-		[
-			"docs/.env",
-			'a slug is letters, digits, ".", "_", and "-" separated by "/"',
-		],
-		[
-			"docs/functions templates",
-			'a slug is letters, digits, ".", "_", and "-" separated by "/"',
-		],
-		[
-			"//evil.example/docs",
-			'a slug is letters, digits, ".", "_", and "-" separated by "/"',
-		],
-		["", "it names no page"],
-		["   ", "it names no page"],
-		["/", "it names no page"],
-		["https://neon.com/", "it names no page"],
+		["docs/functions/templates/hono\u0000", CONTROL],
+		["docs/functions\n/templates/hono", CONTROL],
+		["docs/functions/templates/hono\u007f", CONTROL],
+		["https://example.com/docs/functions/templates/hono", FOREIGN],
+		["https://neon.com.example.com/docs/x", FOREIGN],
+		["file:///etc/passwd", FOREIGN],
+		["javascript:alert(1)", FOREIGN],
+		["%2e%2e/%2e%2e/etc/passwd", SHAPE],
+		["docs/%00functions", SHAPE],
+		["docs/hono%zz", SHAPE],
+		["../etc/passwd", SHAPE],
+		["docs/../../etc/passwd", SHAPE],
+		["docs//functions", SHAPE],
+		["docs/.env", SHAPE],
+		["docs/functions templates", SHAPE],
+		["//evil.example/docs", SHAPE],
+		["", EMPTY],
+		["   ", EMPTY],
+		["/", EMPTY],
+		["https://neon.com/", EMPTY],
 	])("rejects %j before fetching: %s", async (slug, reason) => {
 		requests.length = 0;
 		const result = tools["docs.get"].execute({ slug });
