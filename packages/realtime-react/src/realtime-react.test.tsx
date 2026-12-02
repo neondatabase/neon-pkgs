@@ -283,6 +283,56 @@ describe("Realtime React integration", () => {
 		expect(client.subscriptions).toHaveLength(1);
 	});
 
+	it("preserves an in-flight seal across callback rerenders and uses the newest callback next", async () => {
+		vi.useFakeTimers();
+		const client = new TestClient<MessageRow>();
+		const currentQuery = query("initial", 1);
+		let resolve!: (query: SealedLiveQuery<MessageRow>) => void;
+		const refreshQuery = vi.fn(
+			() =>
+				new Promise<SealedLiveQuery<MessageRow>>((done) => {
+					resolve = done;
+				}),
+		);
+		const nextRefresh = vi.fn(
+			() => new Promise<SealedLiveQuery<MessageRow>>(() => {}),
+		);
+		const view = render(
+			<RealtimeProvider client={client}>
+				<Messages query={currentQuery} refreshQuery={refreshQuery} />
+			</RealtimeProvider>,
+		);
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(0);
+		});
+		expect(refreshQuery).toHaveBeenCalledOnce();
+		for (let index = 0; index < 3; index++) {
+			view.rerender(
+				<RealtimeProvider client={client}>
+					<Messages
+						query={currentQuery}
+						refreshQuery={() => nextRefresh()}
+					/>
+				</RealtimeProvider>,
+			);
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(0);
+			});
+		}
+		const replacement = query("first replacement", 12);
+		await act(async () => {
+			resolve(replacement);
+			await vi.advanceTimersByTimeAsync(0);
+		});
+		expect(client.latest().renewals).toEqual([replacement]);
+		expect(nextRefresh).not.toHaveBeenCalled();
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(2_000);
+		});
+		expect(nextRefresh).toHaveBeenCalledOnce();
+		view.unmount();
+	});
+
 	it("refreshes an expiring query through renew", async () => {
 		const client = new TestClient<MessageRow>();
 		const replacement = query("query-2", 3_000);
