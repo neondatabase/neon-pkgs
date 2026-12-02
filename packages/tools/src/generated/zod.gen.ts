@@ -179,7 +179,8 @@ export const zOperationAction = z.enum([
     'finalize_migration',
     'mark_migration_prepared',
     'update_catalog',
-    'epc_sync'
+    'epc_sync',
+    'epc_endpoint_intent'
 ]).describe("The action performed by the operation");
 
 /**
@@ -2005,6 +2006,16 @@ export const zNeonAuthTransferAuthProviderProjectResponse = z.strictObject({
     url: z.string().describe("URL for completing the process of ownership transfer")
 });
 
+/**
+ * Webhook configuration for Neon Auth. Each delivery is an HTTPS POST carrying the headers
+ * `Neon-Better-Auth-Signature`, `Neon-Better-Auth-Signature-Kid`, `Neon-Better-Auth-Timestamp`,
+ * `Neon-Better-Auth-Event-Type`, `Neon-Better-Auth-Event-Id` and `Neon-Better-Auth-Delivery-Attempt`.
+ * The `X-Neon-*` headers (`X-Neon-Signature`, `X-Neon-Signature-Kid`, and so on) carry identical values and are deprecated.
+ * The signature is an Ed25519 (`EdDSA`) detached JWS (`<header>..<signature>`) over `<timestamp>.<base64url(body)>`,
+ * where `<timestamp>` is the `Neon-Better-Auth-Timestamp` value (Unix milliseconds) and `body` is the raw request body.
+ * Verify it with the key whose `kid` matches `Neon-Better-Auth-Signature-Kid` from `<auth base URL>/.well-known/jwks.json`.
+ *
+ */
 export const zNeonAuthWebhookConfig = z.strictObject({
     enabled: z.boolean().describe("Whether the webhook is active."),
     webhook_url: z.string().describe("Destination URL that receives webhook event payloads.").optional(),
@@ -2018,7 +2029,7 @@ export const zNeonAuthWebhookConfig = z.strictObject({
         'phone_number.verified'
     ])).describe("Event types that trigger this webhook.").optional(),
     timeout_seconds: z.int().gte(1).lte(10).describe("Maximum time, in seconds, to wait for a response from the webhook endpoint.").optional()
-});
+}).describe("Webhook configuration for Neon Auth.");
 
 export const zNeonAuthOauthProvider = z.strictObject({
     id: z.enum([
@@ -2183,7 +2194,7 @@ export const zNeonAuthPluginConfigs = z.strictObject({
         auto_sign_in_after_verification: z.boolean().describe("Whether users are automatically signed in after verifying their email"),
         send_verification_email_on_sign_up: z.boolean().describe("Whether to send a verification email when users sign up"),
         send_verification_email_on_sign_in: z.boolean().describe("Whether to send a verification email when users sign in"),
-        disable_sign_up: z.boolean().describe("Whether to disable new user sign ups"),
+        disable_sign_up: z.boolean().describe("Whether to disable new user sign ups."),
         revoke_sessions_on_password_reset: z.boolean().describe("Whether all of a user's sessions are revoked when their password is reset")
     }).describe("Configuration for email and password authentication.").optional(),
     oauth_providers: z.array(zNeonAuthOauthProvider).describe("OAuth provider configurations enabled for this auth setup.").optional(),
@@ -2200,7 +2211,7 @@ export const zNeonAuthEmailAndPasswordConfig = z.strictObject({
     auto_sign_in_after_verification: z.boolean().describe("Whether users are automatically signed in after verifying their email"),
     send_verification_email_on_sign_up: z.boolean().describe("Whether to send a verification email when users sign up"),
     send_verification_email_on_sign_in: z.boolean().describe("Whether to send a verification email when users sign in"),
-    disable_sign_up: z.boolean().describe("Whether to disable new user sign ups"),
+    disable_sign_up: z.boolean().describe("Whether to disable new user sign ups."),
     revoke_sessions_on_password_reset: z.boolean().describe("Whether all of a user's sessions are revoked when their password is reset")
 });
 

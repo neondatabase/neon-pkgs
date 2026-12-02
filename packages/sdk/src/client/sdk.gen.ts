@@ -5152,6 +5152,9 @@ export const revokeCredential = <ThrowOnError extends boolean = false>(options: 
  * A credential issued before secret retrieval was supported has no
  * recoverable secret and returns 409 — rotate it to obtain one.
  *
+ * A credential whose AI Gateway policy is managed by Neon can't be
+ * revealed and returns 403 with code `AIGW_CREDENTIAL_NEON_MANAGED`.
+ *
  * **Note**: This endpoint is currently in Beta.
  *
  */
@@ -5205,6 +5208,9 @@ export const revealCredential = <ThrowOnError extends boolean = false>(options: 
  * including the platform-internal `function` and `system` credentials —
  * is reported as not found, indistinguishable from an unknown
  * `token_id`.
+ *
+ * A credential whose AI Gateway policy is managed by Neon can't be
+ * rotated and returns 403 with code `AIGW_CREDENTIAL_NEON_MANAGED`.
  *
  * **Note**: This endpoint is currently in Beta.
  *
