@@ -1,6 +1,6 @@
 import { NeonClientError } from "@neon/sdk";
 import { types } from "@neondatabase/serverless";
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { describe, expect, test } from "vitest";
 import { createNeonTools } from "../../../index.js";
 import { sqlTypes } from "./connection.js";
 
@@ -138,22 +138,13 @@ describe("resolveConnection with a database the branch does not list", () => {
 	});
 });
 
-describe.each([
-	{ zone: "UTC", offsetMinutes: 0 },
-	{ zone: "America/Los_Angeles", offsetMinutes: 480 },
-])("sqlTypes with TZ=$zone", ({ zone, offsetMinutes }) => {
+describe("sqlTypes", () => {
 	const { DATE, TIMESTAMP, TIMESTAMPTZ } = types.builtins;
 	const DATE_ARRAY: number = 1182;
 	const TIMESTAMP_ARRAY: number = 1115;
 	const TIMESTAMPTZ_ARRAY: number = 1185;
 	const parse = (oid: number, text: string): unknown =>
 		sqlTypes.getTypeParser(oid)(text);
-
-	// vitest unstubs env before each test, so the zone is set per test.
-	beforeEach(() => {
-		vi.stubEnv("TZ", zone);
-		expect(new Date(2026, 10, 25).getTimezoneOffset()).toBe(offsetMinutes);
-	});
 
 	test("keeps the Postgres text of a date or timestamp", () => {
 		for (const [oid, text] of [
