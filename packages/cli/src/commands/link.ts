@@ -556,7 +556,7 @@ export const projectAccessMessage = (
 		if (context?.apiKeyFrom === "env") {
 			return [
 				"NEON_API_KEY",
-				`If the ID is right, re-run this command with \`--profile <name>\` for a profile that can access the project (\`${cli} profile list\`), or set NEON_API_KEY to a key that can. NEON_API_KEY takes precedence over saved profiles, so unset it to use one instead.`,
+				`If the ID is right, re-run this command with \`--profile <name>\` for a profile that can access the project (\`${cli} profile list\`), or set NEON_API_KEY to a key that can. NEON_API_KEY takes precedence over NEON_PROFILE and the DEFAULT profile, so unset it to use one of those.`,
 			];
 		}
 		if (context?.apiKeyFrom === "flag") {

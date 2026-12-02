@@ -254,6 +254,23 @@ describe("projectAccessMessage", () => {
 		expect(message).toContain("`neon login --profile DEFAULT`");
 	});
 
+	it("offers --profile for NEON_API_KEY, which --profile outranks", () => {
+		const message = projectAccessMessage("ghost-project", {
+			source: "api-key",
+			apiKeyFrom: "env",
+			configDir: "",
+		});
+		expect(message).toContain(
+			"Project 'ghost-project' was not found, or NEON_API_KEY cannot access it.",
+		);
+		expect(message).toContain(
+			"re-run this command with `--profile <name>`",
+		);
+		expect(message).toContain(
+			"NEON_API_KEY takes precedence over NEON_PROFILE and the DEFAULT profile",
+		);
+	});
+
 	it("names --profile DEFAULT when NEON_PROFILE selected it", () => {
 		recordCredentialInputs({ ...NO_INPUTS, profileEnv: "DEFAULT" });
 		const message = projectAccessMessage("ghost-project", {
