@@ -335,9 +335,10 @@ describe("checkout", () => {
 				onRequest: (request) => paths.push(request.path),
 			},
 		);
-		expect(stderr).toContain(
-			`NEON_PROJECT_ID names project test, but ${ctx} links project proj-one-branch. Pass --project-id test to relink this directory, or unset NEON_PROJECT_ID.`,
-		);
+		const linkedFile = stderr.match(
+			/NEON_PROJECT_ID names project test, but (\S+) links project proj-one-branch\. Pass --project-id test to relink this directory, or unset NEON_PROJECT_ID\./,
+		)?.[1];
+		expect(linkedFile).toMatch(/^[^/].*\/\.neon$/);
 		expect(parseContext(readFile(ctx))).toEqual(linked);
 		expect(paths.some((path) => path.includes("/branches"))).toBe(false);
 	});

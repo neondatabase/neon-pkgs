@@ -37,6 +37,11 @@ describe("matchErrorCode", () => {
 				"No Neon project is linked here, and a project-scoped API key cannot list projects to pick one (not allowed).",
 			),
 		).toBe("PROJECT_NOT_LINKED");
+		expect(
+			matchErrorCode(
+				"NEON_PROJECT_ID names project proj-b, but .neon links project proj-a. Pass --project-id proj-b to relink this directory, or unset NEON_PROJECT_ID.",
+			),
+		).toBe("PROJECT_ID_ENV_CONFLICT");
 	});
 
 	it("classifies neon init and agent-setup failures by their message", () => {

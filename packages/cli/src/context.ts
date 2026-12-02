@@ -486,8 +486,10 @@ export const enrichFromContext = (
 			// `checkout` writes the project into `.neon`, which would outlive the shell that set
 			// the variable and drop the git branch map with it.
 			if (args._[0] === "checkout") {
+				// Relative, because the message is also sent as the `CLI Error` event's message.
+				const linkedFile = relative(process.cwd(), args.contextFile);
 				throw new Error(
-					`${PROJECT_ID_ENV} names project ${fromEnv}, but ${args.contextFile} links project ${context.projectId}. Pass --project-id ${fromEnv} to relink this directory, or unset ${PROJECT_ID_ENV}.`,
+					`${PROJECT_ID_ENV} names project ${fromEnv}, but ${linkedFile} links project ${context.projectId}. Pass --project-id ${fromEnv} to relink this directory, or unset ${PROJECT_ID_ENV}.`,
 				);
 			}
 			log.warning(
