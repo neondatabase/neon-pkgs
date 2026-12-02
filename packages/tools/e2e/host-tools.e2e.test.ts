@@ -1215,7 +1215,7 @@ describe("e2e — @neon/tools docs and feedback tools", () => {
 		const denied = tools["docs.get"].execute({ slug: "/etc/passwd" });
 		await expect(denied).rejects.toBeInstanceOf(NeonClientError);
 		await expect(denied).rejects.toThrow(
-			'neon.com refused "etc/passwd.md"',
+			'neon.com\'s firewall refused "etc/passwd.md"',
 		);
 	});
 

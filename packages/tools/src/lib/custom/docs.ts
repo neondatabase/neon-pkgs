@@ -133,7 +133,8 @@ export const searchDocsHeaders = (
 
 const CONTROL_CHARACTER = /\p{Cc}/u;
 // neon.tech redirects to the same path on neon.com.
-const NEON_ORIGIN = /^(?:https?:\/\/)?(?:www\.)?neon\.(?:com|tech)(?=[/?#]|$)/i;
+const NEON_ORIGIN =
+	/^(?:https?:\/\/)?(?:www\.)?neon\.(?:com|tech)(?::(?:80|443))?(?=[/?#]|$)/i;
 const URL_SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 // Every page path in neon.com's sitemaps has this shape. neon.com answers paths with
 // other characters (an encoded NUL or "..") with 400 or 403, which read as a server failure.
@@ -146,9 +147,12 @@ const quoteInput = (input: string) =>
 		(c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
 	);
 
+const ACCEPTED_FORMS =
+	"Pass the slug of a docs search hit (docs/guides/prisma), its path (/docs/guides/prisma), or its URL (https://neon.com/docs/guides/prisma).";
+
 const invalidDocSlug = (input: string, reason: string) =>
 	new NeonToolCallerError(
-		`Invalid doc slug ${quoteInput(input)}: ${reason}. Pass the slug of a docs search hit (docs/guides/prisma), its path (/docs/guides/prisma), or its URL (https://neon.com/docs/guides/prisma).`,
+		`Invalid doc slug ${quoteInput(input)}: ${reason}. ${ACCEPTED_FORMS}`,
 	);
 
 const parseDocSlug = (input: string, baseUrl: string): string => {
@@ -163,7 +167,9 @@ const parseDocSlug = (input: string, baseUrl: string): string => {
 	} else if (URL_SCHEME.test(path)) {
 		throw invalidDocSlug(
 			input,
-			"only neon.com and neon.tech URLs are accepted",
+			baseUrl === DEFAULT_DOCS_BASE_URL
+				? "only neon.com and neon.tech URLs are accepted"
+				: `only neon.com, neon.tech, and ${baseUrl} URLs are accepted`,
 		);
 	}
 	path = path
@@ -316,7 +322,7 @@ export const getDocTool = (options: ToolClientOptions) => {
 				response.headers.get("x-vercel-mitigated") === "deny"
 			) {
 				throw new NeonToolCallerError(
-					`neon.com refused "${mdSlug}". Pass the slug of a docs search hit.`,
+					`neon.com's firewall refused "${mdSlug}", which is not a docs page. ${ACCEPTED_FORMS}`,
 				);
 			}
 			if (!response.ok) {

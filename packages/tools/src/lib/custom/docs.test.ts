@@ -195,7 +195,7 @@ describe("docs.get", () => {
 	const ACCEPTED_FORMS =
 		"Pass the slug of a docs search hit (docs/guides/prisma), its path (/docs/guides/prisma), or its URL (https://neon.com/docs/guides/prisma).";
 	const CONTROL = "control characters are not allowed";
-	const FOREIGN = "only neon.com and neon.tech URLs are accepted";
+	const FOREIGN = "only neon.com, neon.tech, and <base> URLs are accepted";
 	const SHAPE =
 		'a slug is letters, digits, ".", "_", and "-" separated by "/"';
 	const EMPTY = "it names no page";
@@ -215,6 +215,7 @@ describe("docs.get", () => {
 		"https://neon.tech/docs/functions/templates/hono",
 		"https://neon.com/docs/functions/templates/hono#deploy",
 		"https://neon.com/docs/functions/templates/hono?utm_source=agent",
+		"https://neon.com:443/docs/functions/templates/hono",
 	])("reads %j as the page's slug", async (slug) => {
 		requests.length = 0;
 		const { data } = await tools["docs.get"].execute({ slug });
@@ -268,8 +269,19 @@ describe("docs.get", () => {
 		requests.length = 0;
 		const result = tools["docs.get"].execute({ slug });
 		await expect(result).rejects.toBeInstanceOf(NeonToolCallerError);
-		await expect(result).rejects.toThrow(`: ${reason}. ${ACCEPTED_FORMS}`);
+		await expect(result).rejects.toThrow(
+			`: ${reason.replace("<base>", base)}. ${ACCEPTED_FORMS}`,
+		);
 		expect(requests).toEqual([]);
+	});
+
+	test("names only neon.com and neon.tech with the default base URL", async () => {
+		const result = createNeonTools({ tools: ["docs.get"] as const })[
+			"docs.get"
+		].execute({ slug: "https://example.com/docs/guides/prisma" });
+		await expect(result).rejects.toThrow(
+			`: only neon.com and neon.tech URLs are accepted. ${ACCEPTED_FORMS}`,
+		);
 	});
 
 	test("quotes the slug with everything outside printable ASCII escaped", async () => {
@@ -286,7 +298,7 @@ describe("docs.get", () => {
 		const result = tools["docs.get"].execute({ slug: "/etc/passwd" });
 		await expect(result).rejects.toBeInstanceOf(NeonToolCallerError);
 		await expect(result).rejects.toThrow(
-			'neon.com refused "etc/passwd.md". Pass the slug of a docs search hit.',
+			`neon.com's firewall refused "etc/passwd.md", which is not a docs page. ${ACCEPTED_FORMS}`,
 		);
 	});
 
