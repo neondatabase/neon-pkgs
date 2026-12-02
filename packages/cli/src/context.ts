@@ -460,6 +460,18 @@ export const enrichFromContext = (
 		// post-checkout hook relink the repo to another project and drop the map with it.
 		const fromEnv = args._[0] === "git" ? undefined : projectIdFromEnv();
 		args.projectId = fromEnv ?? context.projectId;
+		// A variable exported for another tool must not quietly retarget a linked directory.
+		// The shell-prompt probe reads only `.neon` and must stay silent.
+		if (
+			fromEnv &&
+			context.projectId &&
+			fromEnv !== context.projectId &&
+			!isCurrentBranchProbe(args)
+		) {
+			log.warning(
+				`Using project ${fromEnv} from ${PROJECT_ID_ENV}, not project ${context.projectId} linked in ${args.contextFile}. Unset ${PROJECT_ID_ENV} to use the link, or pass --project-id.`,
+			);
+		}
 	}
 	if (
 		!args.branch &&

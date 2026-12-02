@@ -325,7 +325,7 @@ describe("checkout", () => {
 			branch: "only",
 		});
 		const paths: string[] = [];
-		await testCliCommand(
+		const { stderr } = await testCliCommand(
 			["checkout", "main", "--no-env-pull", "--context-file", ctx],
 			{
 				mockDir: "checkout_heal_org",
@@ -333,6 +333,9 @@ describe("checkout", () => {
 				snapshot: false,
 				onRequest: (request) => paths.push(request.path),
 			},
+		);
+		expect(stderr).toContain(
+			"WARNING: Using project test from NEON_PROJECT_ID, not project proj-one-branch linked in",
 		);
 		expect(parseContext(readFile(ctx))).toEqual({
 			orgId: "org-healed-123",
