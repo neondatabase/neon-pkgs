@@ -304,6 +304,11 @@ additional source-database objects are required. Custom comparison functions
 cannot be transported; locale options are retained in demand for application
 validation but do not select a PostgreSQL collation automatically.
 
+Automatic `length` supports text operands, with null mapped to zero. `concat`
+supports scalar operands with compatible PostgreSQL and TanStack text
+representations. Use application-specific subset sealing for array length or
+array and object concatenation.
+
 Use `tanstackParsers` on the client used by the collection to preserve bigint
 precision and temporal text. Decimal strings sort lexically in TanStack, while
 PostgreSQL orders numeric columns numerically. Text ordering, Unicode string

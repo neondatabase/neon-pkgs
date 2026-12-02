@@ -104,6 +104,62 @@ describe("TanStack subset SQL boundary", () => {
 		expect(read.parameters).toEqual([{ typeOid: 0, value: "" }]);
 	});
 
+	it("returns zero for null text length", () => {
+		for (const operand of [ref("name"), val(null)]) {
+			const read = compile({
+				where: func("eq", func("length", operand), val(0)),
+			});
+			expect(read.sql).toContain("COALESCE(pg_catalog.length(");
+			expect(read.sql).toContain(
+				operand.type === "ref"
+					? 'pg_catalog.length("__parent"."name"), 0)'
+					: "pg_catalog.length(NULL), 0)",
+			);
+		}
+	});
+
+	it("converts concat operands to text after preserving their scalar types", () => {
+		const date = new Date("2026-12-01T00:00:00Z");
+		const read = compile({
+			where: func(
+				"eq",
+				func(
+					"concat",
+					ref("active"),
+					val(true),
+					val(false),
+					val("x"),
+					val(null),
+					val(1.5),
+					val(9007199254740993n),
+					val(date),
+				),
+				val("expected"),
+			),
+		});
+		for (const operand of [
+			'"__parent"."active"',
+			"$1::pg_catalog.bool",
+			"$2::pg_catalog.bool",
+			"$3",
+			"NULL",
+			"$4::pg_catalog.float8",
+			"$5::pg_catalog.numeric",
+			"$6::pg_catalog.timestamptz",
+		]) {
+			expect(read.sql).toContain(`(${operand})::pg_catalog.text`);
+		}
+		expect(read.parameters.map((parameter) => parameter.value)).toEqual([
+			"true",
+			"false",
+			"x",
+			"1.5",
+			"9007199254740993",
+			date.toISOString(),
+			"expected",
+		]);
+	});
+
 	it("infers string membership before its null test", () => {
 		for (const right of [ref("tags"), val(["one", null])]) {
 			const read = compile({ where: func("in", val("one"), right) });

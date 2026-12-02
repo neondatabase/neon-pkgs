@@ -34,8 +34,15 @@ where("isUndefined-literal", f("isUndefined", val("validated despite folding")))
 where("upper", compare(f("upper", name), "ONE"));
 where("lower", compare(f("lower", name), "one"));
 where("length", compare(f("length", name), 3));
+where("length-null-text", compare(f("length", f("caseWhen", f("isNull", nullable), val(null), name)), 0));
+where("length-null-literal", compare(f("length", val(null)), 0));
 where("concat", compare(f("concat", name, val("!")), "one!"));
 where("concat-empty", compare(f("concat"), ""));
+where("concat-boolean-column-true", compare(f("concat", ref("active")), "true"));
+where("concat-boolean-column-false", compare(f("concat", ref("active")), "false"));
+where("concat-boolean-literal-true", compare(f("concat", val(true)), "true"));
+where("concat-boolean-literal-false", compare(f("concat", val(false)), "false"));
+where("concat-mixed-scalars", compare(f("concat", val("x"), val(1.5), val(9007199254740993n), val(true), val(null)), "x1.59007199254740993true"));
 where("add", compare(f("add", id, val(1)), 2));
 where("subtract", compare(f("subtract", id, val(1)), 1));
 where("multiply", compare(f("multiply", id, val(2)), 6));

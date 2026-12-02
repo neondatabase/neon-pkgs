@@ -728,7 +728,7 @@
           ]
         }
       },
-      "sql": "SELECT * FROM __parent WHERE ((pg_catalog.length(\"__parent\".\"name\")) = ($1::pg_catalog.float8)) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
+      "sql": "SELECT * FROM __parent WHERE ((COALESCE(pg_catalog.length(\"__parent\".\"name\"), 0)) = ($1::pg_catalog.float8)) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
       "parameters": [
         {
           "typeOid": 0,
@@ -738,6 +738,138 @@
       "expected": [
         "1",
         "2"
+      ]
+    },
+    {
+      "label": "length-null-text",
+      "payload": {
+        "version": 1,
+        "demand": {
+          "where": {
+            "type": "func",
+            "name": "eq",
+            "args": [
+              {
+                "type": "func",
+                "name": "length",
+                "args": [
+                  {
+                    "type": "func",
+                    "name": "caseWhen",
+                    "args": [
+                      {
+                        "type": "func",
+                        "name": "isNull",
+                        "args": [
+                          {
+                            "type": "ref",
+                            "path": [
+                              "nullable"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "type": "val",
+                        "value": null
+                      },
+                      {
+                        "type": "ref",
+                        "path": [
+                          "name"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "val",
+                "value": 0
+              }
+            ]
+          },
+          "orderBy": [
+            {
+              "expression": {
+                "type": "ref",
+                "path": [
+                  "id"
+                ]
+              },
+              "compareOptions": {
+                "direction": "asc",
+                "nulls": "last",
+                "stringSort": "lexical"
+              }
+            }
+          ]
+        }
+      },
+      "sql": "SELECT * FROM __parent WHERE ((COALESCE(pg_catalog.length(CASE WHEN (((\"__parent\".\"nullable\") IS NULL)) THEN (NULL) ELSE (\"__parent\".\"name\") END), 0)) = ($1::pg_catalog.float8)) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "0"
+        }
+      ],
+      "expected": [
+        "1"
+      ]
+    },
+    {
+      "label": "length-null-literal",
+      "payload": {
+        "version": 1,
+        "demand": {
+          "where": {
+            "type": "func",
+            "name": "eq",
+            "args": [
+              {
+                "type": "func",
+                "name": "length",
+                "args": [
+                  {
+                    "type": "val",
+                    "value": null
+                  }
+                ]
+              },
+              {
+                "type": "val",
+                "value": 0
+              }
+            ]
+          },
+          "orderBy": [
+            {
+              "expression": {
+                "type": "ref",
+                "path": [
+                  "id"
+                ]
+              },
+              "compareOptions": {
+                "direction": "asc",
+                "nulls": "last",
+                "stringSort": "lexical"
+              }
+            }
+          ]
+        }
+      },
+      "sql": "SELECT * FROM __parent WHERE ((COALESCE(pg_catalog.length(NULL), 0)) = ($1::pg_catalog.float8)) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "0"
+        }
+      ],
+      "expected": [
+        "1",
+        "2",
+        "3"
       ]
     },
     {
@@ -788,7 +920,7 @@
           ]
         }
       },
-      "sql": "SELECT * FROM __parent WHERE ((pg_catalog.concat(\"__parent\".\"name\", $1::pg_catalog.text)) = ($2)) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
+      "sql": "SELECT * FROM __parent WHERE ((pg_catalog.concat((\"__parent\".\"name\")::pg_catalog.text, ($1)::pg_catalog.text)) = ($2)) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
       "parameters": [
         {
           "typeOid": 0,
@@ -845,6 +977,325 @@
         {
           "typeOid": 0,
           "value": ""
+        }
+      ],
+      "expected": [
+        "1",
+        "2",
+        "3"
+      ]
+    },
+    {
+      "label": "concat-boolean-column-true",
+      "payload": {
+        "version": 1,
+        "demand": {
+          "where": {
+            "type": "func",
+            "name": "eq",
+            "args": [
+              {
+                "type": "func",
+                "name": "concat",
+                "args": [
+                  {
+                    "type": "ref",
+                    "path": [
+                      "active"
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "val",
+                "value": "true"
+              }
+            ]
+          },
+          "orderBy": [
+            {
+              "expression": {
+                "type": "ref",
+                "path": [
+                  "id"
+                ]
+              },
+              "compareOptions": {
+                "direction": "asc",
+                "nulls": "last",
+                "stringSort": "lexical"
+              }
+            }
+          ]
+        }
+      },
+      "sql": "SELECT * FROM __parent WHERE ((pg_catalog.concat((\"__parent\".\"active\")::pg_catalog.text)) = ($1)) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "true"
+        }
+      ],
+      "expected": [
+        "2",
+        "3"
+      ]
+    },
+    {
+      "label": "concat-boolean-column-false",
+      "payload": {
+        "version": 1,
+        "demand": {
+          "where": {
+            "type": "func",
+            "name": "eq",
+            "args": [
+              {
+                "type": "func",
+                "name": "concat",
+                "args": [
+                  {
+                    "type": "ref",
+                    "path": [
+                      "active"
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "val",
+                "value": "false"
+              }
+            ]
+          },
+          "orderBy": [
+            {
+              "expression": {
+                "type": "ref",
+                "path": [
+                  "id"
+                ]
+              },
+              "compareOptions": {
+                "direction": "asc",
+                "nulls": "last",
+                "stringSort": "lexical"
+              }
+            }
+          ]
+        }
+      },
+      "sql": "SELECT * FROM __parent WHERE ((pg_catalog.concat((\"__parent\".\"active\")::pg_catalog.text)) = ($1)) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "false"
+        }
+      ],
+      "expected": [
+        "1"
+      ]
+    },
+    {
+      "label": "concat-boolean-literal-true",
+      "payload": {
+        "version": 1,
+        "demand": {
+          "where": {
+            "type": "func",
+            "name": "eq",
+            "args": [
+              {
+                "type": "func",
+                "name": "concat",
+                "args": [
+                  {
+                    "type": "val",
+                    "value": true
+                  }
+                ]
+              },
+              {
+                "type": "val",
+                "value": "true"
+              }
+            ]
+          },
+          "orderBy": [
+            {
+              "expression": {
+                "type": "ref",
+                "path": [
+                  "id"
+                ]
+              },
+              "compareOptions": {
+                "direction": "asc",
+                "nulls": "last",
+                "stringSort": "lexical"
+              }
+            }
+          ]
+        }
+      },
+      "sql": "SELECT * FROM __parent WHERE ((pg_catalog.concat(($1::pg_catalog.bool)::pg_catalog.text)) = ($2)) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "true"
+        },
+        {
+          "typeOid": 0,
+          "value": "true"
+        }
+      ],
+      "expected": [
+        "1",
+        "2",
+        "3"
+      ]
+    },
+    {
+      "label": "concat-boolean-literal-false",
+      "payload": {
+        "version": 1,
+        "demand": {
+          "where": {
+            "type": "func",
+            "name": "eq",
+            "args": [
+              {
+                "type": "func",
+                "name": "concat",
+                "args": [
+                  {
+                    "type": "val",
+                    "value": false
+                  }
+                ]
+              },
+              {
+                "type": "val",
+                "value": "false"
+              }
+            ]
+          },
+          "orderBy": [
+            {
+              "expression": {
+                "type": "ref",
+                "path": [
+                  "id"
+                ]
+              },
+              "compareOptions": {
+                "direction": "asc",
+                "nulls": "last",
+                "stringSort": "lexical"
+              }
+            }
+          ]
+        }
+      },
+      "sql": "SELECT * FROM __parent WHERE ((pg_catalog.concat(($1::pg_catalog.bool)::pg_catalog.text)) = ($2)) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "false"
+        },
+        {
+          "typeOid": 0,
+          "value": "false"
+        }
+      ],
+      "expected": [
+        "1",
+        "2",
+        "3"
+      ]
+    },
+    {
+      "label": "concat-mixed-scalars",
+      "payload": {
+        "version": 1,
+        "demand": {
+          "where": {
+            "type": "func",
+            "name": "eq",
+            "args": [
+              {
+                "type": "func",
+                "name": "concat",
+                "args": [
+                  {
+                    "type": "val",
+                    "value": "x"
+                  },
+                  {
+                    "type": "val",
+                    "value": 1.5
+                  },
+                  {
+                    "type": "val",
+                    "value": {
+                      "type": "bigint",
+                      "value": "9007199254740993"
+                    }
+                  },
+                  {
+                    "type": "val",
+                    "value": true
+                  },
+                  {
+                    "type": "val",
+                    "value": null
+                  }
+                ]
+              },
+              {
+                "type": "val",
+                "value": "x1.59007199254740993true"
+              }
+            ]
+          },
+          "orderBy": [
+            {
+              "expression": {
+                "type": "ref",
+                "path": [
+                  "id"
+                ]
+              },
+              "compareOptions": {
+                "direction": "asc",
+                "nulls": "last",
+                "stringSort": "lexical"
+              }
+            }
+          ]
+        }
+      },
+      "sql": "SELECT * FROM __parent WHERE ((pg_catalog.concat(($1)::pg_catalog.text, ($2::pg_catalog.float8)::pg_catalog.text, ($3::pg_catalog.numeric)::pg_catalog.text, ($4::pg_catalog.bool)::pg_catalog.text, (NULL)::pg_catalog.text)) = ($5)) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "x"
+        },
+        {
+          "typeOid": 0,
+          "value": "1.5"
+        },
+        {
+          "typeOid": 0,
+          "value": "9007199254740993"
+        },
+        {
+          "typeOid": 0,
+          "value": "true"
+        },
+        {
+          "typeOid": 0,
+          "value": "x1.59007199254740993true"
         }
       ],
       "expected": [

@@ -117,7 +117,7 @@ export function compileSubsetRead(read: SubsetRead) {
 			);
 		}
 		const sql = args.map((arg) =>
-			expression(arg, ["concat", "isNull", "isUndefined"].includes(name)),
+			expression(arg, ["isNull", "isUndefined"].includes(name)),
 		);
 		const unary = sql[0];
 		const pair = (operator: string) =>
@@ -156,13 +156,14 @@ export function compileSubsetRead(read: SubsetRead) {
 				return checked(`((${unary}) IS NULL AND FALSE)`);
 			case "upper":
 			case "lower":
-			case "length":
 				return checked(`pg_catalog.${name}(${sql.join(", ")})`);
+			case "length":
+				return checked(`COALESCE(pg_catalog.length(${unary}), 0)`);
 			case "concat":
 				return checked(
 					sql.length === 0
 						? "''::pg_catalog.text"
-						: `pg_catalog.concat(${sql.join(", ")})`,
+						: `pg_catalog.concat(${sql.map((value) => `(${value})::pg_catalog.text`).join(", ")})`,
 				);
 			case "coalesce":
 				return checked(
