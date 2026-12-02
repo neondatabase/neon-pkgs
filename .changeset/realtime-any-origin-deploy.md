@@ -1,5 +1,6 @@
 ---
 "@neon/config": patch
+"@neon/config-runtime": patch
 "neon": patch
 ---
 
