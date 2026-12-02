@@ -131,8 +131,8 @@ export function spawnCli(
 		...process.env,
 		NO_COLOR: "1",
 		FORCE_COLOR: "0",
-		// The harness reads it for project-scoped keys; the CLI would take it over the
-		// hermetic `--context-file` above.
+		// The harness reads it for project-scoped keys; the CLI would fall back to it whenever the
+		// hermetic `--context-file` above names no project.
 		NEON_PROJECT_ID: undefined,
 		...(options.env ?? {}),
 	};

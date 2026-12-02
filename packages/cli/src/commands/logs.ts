@@ -145,7 +145,7 @@ const CONTENT_FILTERS = [
 
 const scopeOptions = {
 	"project-id": {
-		describe: "Project ID (default: NEON_PROJECT_ID, else .neon)",
+		describe: "Project ID (default: .neon, else NEON_PROJECT_ID)",
 		type: "string",
 		coerce: single("project-id"),
 	},

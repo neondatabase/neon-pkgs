@@ -83,7 +83,7 @@ export const builder = (argv: yargs.Argv) =>
 		})
 		.options({
 			"project-id": {
-				describe: "Project ID (default: NEON_PROJECT_ID, else .neon)",
+				describe: "Project ID (default: .neon, else NEON_PROJECT_ID)",
 				type: "string",
 			},
 			"env-pull": {
@@ -154,7 +154,7 @@ export const handler = async (props: CheckoutProps) => {
 
 	// Branch listing is project-scoped, so `projectId` is the only thing
 	// `checkout` actually needs. Resolve it through the standard chain
-	// (--project-id flag > NEON_PROJECT_ID > .neon file > single-project auto-detect); when
+	// (--project-id flag > .neon file > NEON_PROJECT_ID > single-project auto-detect); when
 	// nothing resolves, fall back to an interactive `neonctl link`.
 	const projectId = await resolveProjectId(props);
 
@@ -581,7 +581,7 @@ const resolveOrgId = async (
  * Resolve the project id `checkout` should target.
  *
  * `props.projectId` is already populated from the `--project-id` flag,
- * `NEON_PROJECT_ID`, or the closest `.neon` file (via the global
+ * the closest `.neon` file, or `NEON_PROJECT_ID` (via the global
  * `enrichFromContext` middleware). When it's still missing we try to
  * auto-detect a single project (same behaviour as `branches` /
  * `connection-string`). If that fails we surface a telling error

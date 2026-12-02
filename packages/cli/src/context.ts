@@ -385,27 +385,9 @@ export const readContextFile = (file: string): Context => {
 	}
 };
 
-/**
- * Ranks between `--project-id` and `.neon`, the same order `neon-env run` resolves it in, so
- * one exported variable targets the same project in both CLIs.
- */
-const PROJECT_ID_ENV = "NEON_PROJECT_ID";
-
-/** Top-level commands (and aliases) that never act on a resolved project. */
-const NO_PROJECT_COMMANDS = new Set([
-	"login",
-	"auth",
-	"me",
-	"orgs",
-	"org",
-	"projects",
-	"project",
-	"api",
-	"bootstrap",
-]);
-
+/** Ranks below `.neon`, so a linked directory keeps its project when the variable is exported. */
 const projectIdFromEnv = (): string | undefined => {
-	const value = process.env[PROJECT_ID_ENV]?.trim();
+	const value = process.env.NEON_PROJECT_ID?.trim();
 	return value ? value : undefined;
 };
 
@@ -469,33 +451,7 @@ export const enrichFromContext = (
 		args.orgId = context.orgId;
 	}
 	if (!args.projectId) {
-		// `git` keeps the repo-root `.neon`'s branch map. Taking the variable there would let the
-		// post-checkout hook relink the repo to another project and drop the map with it.
-		const fromEnv =
-			args._[0] === "git" || NO_PROJECT_COMMANDS.has(String(args._[0]))
-				? undefined
-				: projectIdFromEnv();
-		args.projectId = fromEnv ?? context.projectId;
-		if (
-			fromEnv &&
-			context.projectId &&
-			fromEnv !== context.projectId &&
-			// The shell-prompt probe reads only `.neon`, on every prompt.
-			!isCurrentBranchProbe(args)
-		) {
-			// Relative, because the checkout error is also sent as the `CLI Error` event's message.
-			const linkedFile = relative(process.cwd(), args.contextFile);
-			// `checkout` writes the project into `.neon`, which would outlive the shell that set
-			// the variable and drop the git branch map with it.
-			if (args._[0] === "checkout") {
-				throw new Error(
-					`${PROJECT_ID_ENV} names project ${fromEnv}, but ${linkedFile} links project ${context.projectId}. Pass --project-id ${fromEnv} to relink this directory, or unset ${PROJECT_ID_ENV}.`,
-				);
-			}
-			log.warning(
-				`Using project ${fromEnv} from ${PROJECT_ID_ENV}, not project ${context.projectId} linked in ${linkedFile}. Unset ${PROJECT_ID_ENV} or pass --project-id ${context.projectId} to use the link.`,
-			);
-		}
+		args.projectId = context.projectId ?? projectIdFromEnv();
 	}
 	if (
 		!args.branch &&

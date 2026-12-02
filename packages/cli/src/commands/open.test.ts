@@ -72,7 +72,7 @@ describe("open", () => {
 		expect(result.status).toBe(0);
 		expect(result.stdout).toContain("--project-id");
 		expect(result.stdout).toContain(
-			"Project ID (default: NEON_PROJECT_ID, else .neon)",
+			"Project ID (default: .neon, else NEON_PROJECT_ID)",
 		);
 		expect(result.stderr).toBe("");
 	});

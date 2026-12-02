@@ -187,34 +187,43 @@ describe("enrichFromContext", () => {
 			).toBe("proj-flag");
 		});
 
-		test("NEON_PROJECT_ID wins over .neon, without the branch pinned for another project", () => {
+		test(".neon wins over NEON_PROJECT_ID and keeps its pinned branch", () => {
 			process.env.NEON_PROJECT_ID = "proj-env";
 			const enriched = enrichWithPinnedBranch({
+				_: ["databases", "list"],
+			});
+			expect(enriched.projectId).toBe("proj-file");
+			expect(enriched.branch).toBe("dev");
+		});
+
+		const enrichWithoutProjectInContext = (
+			args: Record<string, unknown>,
+		) => {
+			const dir = mkdtempSync(join(tmpdir(), "neon-env-enrich-"));
+			const enriched = {
+				...args,
+				contextFile: join(dir, ".neon"),
+			} as Parameters<typeof enrichFromContext>[0];
+			enrichFromContext(enriched);
+			rmSync(dir, { recursive: true, force: true });
+			return enriched;
+		};
+
+		test("fills the project when .neon names none", () => {
+			process.env.NEON_PROJECT_ID = "proj-env";
+			const enriched = enrichWithoutProjectInContext({
 				_: ["databases", "list"],
 			});
 			expect(enriched.projectId).toBe("proj-env");
 			expect(enriched.branch).toBeUndefined();
 		});
 
-		test("keeps the .neon branch when NEON_PROJECT_ID names the linked project", () => {
-			process.env.NEON_PROJECT_ID = "proj-file";
-			expect(
-				enrichWithPinnedBranch({ _: ["databases", "list"] }).branch,
-			).toBe("dev");
-		});
-
-		test("a blank value falls back to .neon", () => {
+		test("ignores a blank value", () => {
 			process.env.NEON_PROJECT_ID = " ";
 			expect(
-				enrichWithPinnedBranch({ _: ["databases", "list"] }).projectId,
-			).toBe("proj-file");
-		});
-
-		test("git sync keeps the repo-root project", () => {
-			process.env.NEON_PROJECT_ID = "proj-env";
-			const enriched = enrichWithPinnedBranch({ _: ["git", "sync"] });
-			expect(enriched.projectId).toBe("proj-file");
-			expect(enriched.branch).toBe("dev");
+				enrichWithoutProjectInContext({ _: ["databases", "list"] })
+					.projectId,
+			).toBeUndefined();
 		});
 
 		test.each([
@@ -226,9 +235,9 @@ describe("enrichFromContext", () => {
 			[["mcp"]],
 		])("%j does not read it", (command) => {
 			process.env.NEON_PROJECT_ID = "proj-env";
-			expect(enrichWithPinnedBranch({ _: command })).not.toHaveProperty(
-				"projectId",
-			);
+			expect(
+				enrichWithoutProjectInContext({ _: command }),
+			).not.toHaveProperty("projectId");
 		});
 	});
 });

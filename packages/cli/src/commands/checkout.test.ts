@@ -314,68 +314,30 @@ describe("checkout", () => {
 		);
 	});
 
-	test("refuses to relink .neon to a different project from NEON_PROJECT_ID", async ({
+	test("checks out from the linked project when NEON_PROJECT_ID names another", async ({
 		testCliCommand,
 		readFile,
 		tmpContext,
 	}) => {
-		const linked = {
-			orgId: "org-of-linked-project",
-			projectId: "proj-one-branch",
-			branch: "only",
-		};
-		const ctx = tmpContext("env_project_conflicts_with_file", linked);
+		const ctx = tmpContext("env_project_differs_from_file", {
+			projectId: "test",
+		});
 		const paths: string[] = [];
-		const { stderr } = await testCliCommand(
+		await testCliCommand(
 			["checkout", "main", "--no-env-pull", "--context-file", ctx],
 			{
-				env: { NEON_PROJECT_ID: "test" },
-				code: 1,
+				env: { NEON_PROJECT_ID: "proj-one-branch" },
 				snapshot: false,
 				onRequest: (request) => paths.push(request.path),
 			},
 		);
-		const linkedFile = stderr.match(
-			/NEON_PROJECT_ID names project test, but (\S+) links project proj-one-branch\. Pass --project-id test to relink this directory, or unset NEON_PROJECT_ID\./,
-		)?.[1];
-		expect(linkedFile).toMatch(/^[^/].*\/\.neon$/);
-		expect(parseContext(readFile(ctx))).toEqual(linked);
-		expect(paths.some((path) => path.includes("/branches"))).toBe(false);
-	});
-
-	test("NEON_PROJECT_ID naming the linked project checks out without a warning", async ({
-		testCliCommand,
-		readFile,
-		tmpContext,
-	}) => {
-		const ctx = tmpContext("env_project_matches_file", {
-			projectId: "test",
-		});
-		const { stderr } = await testCliCommand(
-			["checkout", "main", "--no-env-pull", "--context-file", ctx],
-			{ env: { NEON_PROJECT_ID: "test" }, snapshot: false },
-		);
-		expect(stderr).not.toContain("NEON_PROJECT_ID");
 		expect(parseContext(readFile(ctx))).toEqual({
 			projectId: "test",
 			branch: "main",
 		});
-	});
-
-	test("a blank NEON_PROJECT_ID falls back to .neon", async ({
-		testCliCommand,
-		readFile,
-		tmpContext,
-	}) => {
-		const ctx = tmpContext("env_project_blank", { projectId: "test" });
-		await testCliCommand(
-			["checkout", "main", "--no-env-pull", "--context-file", ctx],
-			{ env: { NEON_PROJECT_ID: "  " }, snapshot: false },
+		expect(paths.some((path) => path.includes("proj-one-branch"))).toBe(
+			false,
 		);
-		expect(parseContext(readFile(ctx))).toEqual({
-			projectId: "test",
-			branch: "main",
-		});
 	});
 
 	test("checks out a branch of the project a project-scoped key is limited to", async ({
