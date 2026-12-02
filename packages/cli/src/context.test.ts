@@ -218,6 +218,16 @@ describe("enrichFromContext", () => {
 			expect(enriched.branch).toBeUndefined();
 		});
 
+		test("is not read when --org-id was passed", () => {
+			process.env.NEON_PROJECT_ID = "proj-env";
+			const enriched = enrichWithoutProjectInContext({
+				_: ["databases", "list"],
+				orgId: "org-flag",
+			});
+			expect(enriched.projectId).toBeUndefined();
+			expect(enriched.orgId).toBe("org-flag");
+		});
+
 		test("ignores a blank value", () => {
 			process.env.NEON_PROJECT_ID = " ";
 			expect(

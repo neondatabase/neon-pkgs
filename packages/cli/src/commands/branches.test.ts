@@ -948,6 +948,46 @@ describe("branches without --project-id", () => {
 		expect(stderr).not.toContain("NEON_PROJECT_ID");
 	});
 
+	test("does not name NEON_PROJECT_ID when a resource inside its project is missing", async ({
+		testCliCommand,
+	}) => {
+		const paths: string[] = [];
+		const { stderr } = await testCliCommand(
+			["databases", "delete", "nope", "--branch", "main"],
+			{
+				mockDir: "multi_org_one_project_in_default_scope",
+				env: { NEON_PROJECT_ID: "proj-other-org" },
+				code: 1,
+				snapshot: false,
+				onRequest: (request) => paths.push(request.path),
+			},
+		);
+		expect(paths).toContain("/projects/proj-other-org/branches");
+		expect(paths).toContain(
+			"/projects/proj-other-org/branches/br-other-org-main-123456/databases/nope",
+		);
+		expect(stderr).not.toContain("NEON_PROJECT_ID");
+	});
+
+	test("--org-id auto-detects that organization's project instead of reading NEON_PROJECT_ID", async ({
+		testCliCommand,
+	}) => {
+		const paths: string[] = [];
+		await testCliCommand(
+			["branches", "list", "--org-id", "org-default-scope"],
+			{
+				mockDir: "multi_org_one_project_in_default_scope",
+				env: { NEON_PROJECT_ID: "proj-other-org" },
+				output: "json",
+				snapshot: false,
+				stdout: expect.stringContaining("br-default-scope-main-123456"),
+				onRequest: (request) => paths.push(request.path),
+			},
+		);
+		expect(paths).toContain("/projects/proj-default-scope/branches");
+		expect(paths).not.toContain("/projects/proj-other-org/branches");
+	});
+
 	test("--project-id wins over NEON_PROJECT_ID", async ({
 		testCliCommand,
 	}) => {

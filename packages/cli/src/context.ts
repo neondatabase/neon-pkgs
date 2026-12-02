@@ -455,13 +455,15 @@ export const enrichFromContext = (
 			log.warning(nestedProjectWarning(cwd, args.contextFile, app));
 		}
 	}
+	// A typed --org-id keeps auto-detecting that organization's only project rather than
+	// being overridden by a variable exported for some other project.
+	const orgIdTyped = Boolean(args.orgId);
 	if (!args.orgId) {
 		args.orgId = context.orgId;
 	}
 	if (!args.projectId) {
-		projectIdTakenFromEnv = context.projectId
-			? undefined
-			: projectIdFromEnv();
+		projectIdTakenFromEnv =
+			context.projectId || orgIdTyped ? undefined : projectIdFromEnv();
 		args.projectId = context.projectId ?? projectIdTakenFromEnv;
 	}
 	if (
