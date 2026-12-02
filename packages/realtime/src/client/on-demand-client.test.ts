@@ -201,6 +201,84 @@ afterEach(() => {
 });
 
 describe("raw on-demand client", () => {
+	it("queues reads behind initial sealing and cancels an individual read without cancelling the subscription", async () => {
+		vi.useFakeTimers();
+		const socket = new Socket();
+		const client = createRealtimeClient({
+			url: "ws://live.test",
+			webSocketFactory: () => socket,
+		});
+		clients.push(client);
+		let resolve!: (query: SealedLiveQuery<Row>) => void;
+		const subscription = client.subscribe({
+			mode: "on-demand",
+			sealer: {
+				seal: () =>
+					new Promise<SealedLiveQuery<Row>>((done) => {
+						resolve = done;
+					}),
+			},
+		});
+		const abort = new AbortController();
+		const cancelled = expect(
+			subscription.readSubset(subset("cancelled"), {
+				signal: abort.signal,
+			}),
+		).rejects.toThrow("cancel just this read");
+		const result = subscription.readSubset(subset());
+		await vi.advanceTimersByTimeAsync(0);
+		abort.abort(new Error("cancel just this read"));
+		await cancelled;
+		expect(subscription.getState().status).toBe("connecting");
+		expect(socket.sent).toEqual([]);
+		resolve(query());
+		await vi.advanceTimersByTimeAsync(0);
+		admit(socket);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(
+			socket.sent.filter((message) => message.type === "read_subset"),
+		).toHaveLength(1);
+		start(socket);
+		rows(socket, [{ row_key: a, values: ["1", "loaded"] }]);
+		end(socket);
+		await expect(result).resolves.toMatchObject({
+			snapshot: { rowCount: 1, lastRow: { id: 1, title: "loaded" } },
+		});
+	});
+
+	it.each([
+		"unsubscribe",
+		"close",
+		"failure",
+	])("settles subset reads waiting for initial sealing on %s", async (action) => {
+		vi.useFakeTimers();
+		let reject!: (cause: unknown) => void;
+		const createSocket = vi.fn(() => new Socket());
+		const client = createRealtimeClient({
+			url: "ws://live.test",
+			webSocketFactory: createSocket,
+		});
+		clients.push(client);
+		const subscription = client.subscribe({
+			mode: "on-demand",
+			sealer: {
+				seal: () =>
+					new Promise<SealedLiveQuery<Row>>((_resolve, no) => {
+						reject = no;
+					}),
+			},
+		});
+		const result = expect(
+			subscription.readSubset(subset()),
+		).rejects.toThrow(action === "failure" ? "seal denied" : /closed/);
+		await vi.advanceTimersByTimeAsync(0);
+		if (action === "unsubscribe") subscription.unsubscribe();
+		else if (action === "close") client.close();
+		else reject(new Error("seal denied"));
+		await result;
+		expect(createSocket).not.toHaveBeenCalled();
+	});
+
 	it("is ready after admission and receives unloaded changes without rows", async () => {
 		const { subscription, socket } = setup();
 		const updates: OnDemandLiveQueryUpdate<Row>[] = [];
