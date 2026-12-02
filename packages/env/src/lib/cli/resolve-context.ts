@@ -1,14 +1,16 @@
 import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, resolve } from "node:path";
+import { dirname, relative, resolve } from "node:path";
 
 /**
  * Resolved project + branch context for the `neon-env` CLI. The CLI owns this resolution
- * (flags → `NEON_*` env → `.neon[/project.json]` file) so the `@neon/env` library
- * functions can stay filesystem- and env-agnostic.
+ * (flags, `.neon[/project.json]`, `NEON_*` env) so the `@neon/env` library functions can
+ * stay filesystem- and env-agnostic.
  */
 export interface ResolvedContext {
 	projectId: string;
+	/** Where {@link projectId} came from, so an API refusal can name `NEON_PROJECT_ID`. */
+	projectSource: "flag" | "neon-file" | "env";
 	/** Branch ref — a name (preferred for readability) or an id (`br-…`). */
 	branch: string;
 	/**
@@ -26,23 +28,34 @@ export interface ResolveContextOptions {
 }
 
 /**
- * Resolve `projectId` and `branch` for a CLI invocation. Precedence (each wins over the
- * next): explicit flag → `NEON_*` env var → `.neon[/project.json]` walked up from `cwd`.
+ * Resolve `projectId` and `branch` for a CLI invocation.
  *
- * Returns the resolved values plus a list of human-readable reasons for any field that
- * could not be resolved (so the caller can render one combined error).
+ * The project is `--project-id`, then `.neon[/project.json]` walked up from `cwd`, then
+ * `NEON_PROJECT_ID`: the `neon` CLI's order, so both CLIs pick the same project in a linked
+ * directory. The branch is `--branch`, then `NEON_BRANCH` / `NEON_BRANCH_ID`, then `.neon`.
+ *
+ * Returns the resolved values, plus a `notice` when `.neon` overrode a `NEON_PROJECT_ID` that
+ * names another project, or a list of human-readable reasons for any field that could not be
+ * resolved (so the caller can render one combined error).
  */
 export function resolveContext(
 	options: ResolveContextOptions,
-): { ok: true; context: ResolvedContext } | { ok: false; missing: string[] } {
+):
+	| { ok: true; context: ResolvedContext; notice?: string }
+	| { ok: false; missing: string[] } {
 	const env = options.env ?? process.env;
 	const found = findNeonFile(options.cwd);
 	const file = found?.file;
 
-	const projectId =
-		nonEmpty(options.projectId) ??
-		nonEmpty(env.NEON_PROJECT_ID) ??
-		file?.projectId;
+	const flagProjectId = nonEmpty(options.projectId);
+	const envProjectId = nonEmpty(env.NEON_PROJECT_ID);
+	const project: ResolvedProject | undefined = flagProjectId
+		? { id: flagProjectId, source: "flag" }
+		: file?.projectId
+			? { id: file.projectId, source: "neon-file" }
+			: envProjectId
+				? { id: envProjectId, source: "env" }
+				: undefined;
 
 	// A branch ref — name (preferred) or id. `NEON_BRANCH` carries the name; `NEON_BRANCH_ID`
 	// is the legacy id-only var. The `.neon` file pins `branch` (name) via `neonctl link`,
@@ -54,9 +67,9 @@ export function resolveContext(
 		file?.branch;
 
 	const missing: string[] = [];
-	if (!projectId) {
+	if (!project) {
 		missing.push(
-			"project id — pass `--project-id`, set `NEON_PROJECT_ID`, or add `projectId` to `.neon` (run `npx neon link`).",
+			"project id — pass `--project-id`, add `projectId` to `.neon` (run `npx neon link`), or set `NEON_PROJECT_ID`.",
 		);
 	}
 	if (!branch) {
@@ -64,16 +77,32 @@ export function resolveContext(
 			"branch — pass `--branch`, set `NEON_BRANCH`/`NEON_BRANCH_ID`, or add `branch` to `.neon` (run `npx neon link` / `neon checkout <branch>`).",
 		);
 	}
-	if (!projectId || !branch) return { ok: false, missing };
+	if (!project || !branch) return { ok: false, missing };
 
-	return {
-		ok: true,
-		context: {
-			projectId,
-			branch,
-			projectDir: found?.dir ?? resolve(options.cwd),
-		},
+	const context: ResolvedContext = {
+		projectId: project.id,
+		projectSource: project.source,
+		branch,
+		projectDir: found?.dir ?? resolve(options.cwd),
 	};
+	if (
+		found &&
+		project.source === "neon-file" &&
+		envProjectId &&
+		envProjectId !== project.id
+	) {
+		return {
+			ok: true,
+			context,
+			notice: `Using project ${project.id} from ${relative(resolve(options.cwd), found.path)}. NEON_PROJECT_ID names ${envProjectId}; pass --project-id ${envProjectId} to use that project.`,
+		};
+	}
+	return { ok: true, context };
+}
+
+interface ResolvedProject {
+	id: string;
+	source: ResolvedContext["projectSource"];
 }
 
 interface NeonFile {
@@ -88,17 +117,22 @@ interface NeonFile {
  * project directory: the home directory and the filesystem root are never checked, and
  * `.git` is not a boundary. Read-only.
  */
-function findNeonFile(cwd: string): { file: NeonFile; dir: string } | null {
+function findNeonFile(
+	cwd: string,
+): { file: NeonFile; dir: string; path: string } | null {
 	const home = resolve(homedir());
 	let current = resolve(cwd);
 
 	while (current !== home) {
 		const parent = dirname(current);
 		if (parent === current) return null;
-		const parsed =
-			readNeonFileAt(resolve(current, ".neon", "project.json")) ??
-			readNeonFileAt(resolve(current, ".neon"));
-		if (parsed) return { file: parsed, dir: current };
+		for (const path of [
+			resolve(current, ".neon", "project.json"),
+			resolve(current, ".neon"),
+		]) {
+			const file = readNeonFileAt(path);
+			if (file) return { file, dir: current, path };
+		}
 		current = parent;
 	}
 	return null;
