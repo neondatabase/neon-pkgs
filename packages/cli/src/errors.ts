@@ -24,6 +24,7 @@ export type ErrorCode =
 	| "NEON_INIT_FAILED"
 	| "NON_INTERACTIVE"
 	| "AUTH_TIMEOUT"
+	| "AUTH_REJECTED"
 	| "NOT_SIGNED_IN"
 	| "NODE_VERSION_UNSUPPORTED"
 	| "GIT_NOT_FOUND"
@@ -45,6 +46,7 @@ const ERROR_MATCHERS = [
 	[/^Setup did not finish\.$/, "NEON_INIT_FAILED"],
 	[/^No interactive terminal\./, "NON_INTERACTIVE"],
 	[/^Authentication timed out after /, "AUTH_TIMEOUT"],
+	[/^The Neon authorization server rejected the sign-in: /, "AUTH_REJECTED"],
 	[
 		/^Not signed in: .*no terminal to start a browser sign-in/,
 		"NOT_SIGNED_IN",
