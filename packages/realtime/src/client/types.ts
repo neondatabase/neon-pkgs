@@ -1,4 +1,8 @@
 import type { NoInferCompat } from "./no-infer.js";
+import type {
+	PaginatedLiveQueryOptions,
+	PaginatedLiveQuerySubscription,
+} from "./pagination/types.js";
 import type { PostgreSQLParsers } from "./postgres/parsers.js";
 import type { SealedLiveQuery } from "./sealed-query.js";
 import type { SealedSubset } from "./sealed-subset.js";
@@ -596,6 +600,16 @@ export interface RealtimeClientOptions {
 
 /** A client that multiplexes independently disposable subscriptions. */
 export interface RealtimeClient {
+	/** Accumulate one live range, loading its first or next page on request. */
+	subscribePaginated<Row, Demand>(
+		query: SealedLiveQuery<Row>,
+		options: PaginatedLiveQueryOptions<NoInferCompat<Row>, Demand> &
+			AutoRenewOptions<NoInferCompat<Row>>,
+	): AutoRenewingSubscription<PaginatedLiveQuerySubscription<Row>>;
+	subscribePaginated<Row, Demand>(
+		query: SealedLiveQuery<Row>,
+		options: PaginatedLiveQueryOptions<NoInferCompat<Row>, Demand>,
+	): PaginatedLiveQuerySubscription<Row>;
 	/** Start an on-demand subscription with automatic parent renewal available. */
 	subscribe<Row>(
 		query: SealedLiveQuery<Row>,

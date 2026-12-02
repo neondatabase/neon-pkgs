@@ -1,6 +1,7 @@
 import { expectTypeOf, it } from "vitest";
 import type { RawSqlQuery, RealtimeDirectServer } from "../server/realtime.js";
 import { rawSql } from "../server/realtime.js";
+import type { PaginatedLiveQuerySubscription } from "./pagination/types.js";
 import { QueryRefreshController } from "./query-refresh.js";
 import type { SealedLiveQuery } from "./sealed-query.js";
 import type { SealedSubset } from "./sealed-subset.js";
@@ -171,6 +172,62 @@ it("only exposes automatic renewal with a correctly typed sealing callback", () 
 		client.subscribe(query).autoRenew();
 		// @ts-expect-error A sealing callback cannot remove a projected field.
 		client.subscribe(query, { sealer: { seal: async () => weakerQuery } });
+	}
+	expectTypeOf(check).toBeFunction();
+});
+
+it("infers paginated rows and demand independently and exposes renewal only with a parent sealer", () => {
+	function check(
+		client: RealtimeClient,
+		query: SealedLiveQuery<TimestampRow>,
+		subset: SealedSubset<TimestampRow>,
+	) {
+		const paginated = client.subscribePaginated(query, {
+			pageSize: 50,
+			ordering: {
+				compare: (a, b) => {
+					expectTypeOf(a).toEqualTypeOf<TimestampRow>();
+					return a.id - b.id;
+				},
+				createDemand: ({ after, limit }) => ({
+					afterId: after?.id ?? null,
+					limit,
+				}),
+			},
+			sealer: {
+				sealSubset: async ({ demand }) => {
+					expectTypeOf(demand).toEqualTypeOf<{
+						afterId: number | null;
+						limit: number;
+					}>();
+					return [subset];
+				},
+			},
+		});
+		expectTypeOf(paginated).toEqualTypeOf<
+			PaginatedLiveQuerySubscription<TimestampRow>
+		>();
+		expectTypeOf(
+			QueryRefreshController.forSubscription(paginated),
+		).toEqualTypeOf<QueryRefreshController<TimestampRow> | undefined>();
+		expectTypeOf(paginated.getSnapshot().data).toEqualTypeOf<
+			readonly TimestampRow[]
+		>();
+		// @ts-expect-error Parent renewal is not configured.
+		paginated.autoRenew();
+		client
+			.subscribePaginated(query, {
+				pageSize: 50,
+				ordering: {
+					compare: (a, b) => a.id - b.id,
+					createDemand: ({ after }) => after?.id,
+				},
+				sealer: {
+					seal: async () => query,
+					sealSubset: async () => [subset],
+				},
+			})
+			.autoRenew();
 	}
 	expectTypeOf(check).toBeFunction();
 });

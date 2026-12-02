@@ -762,6 +762,73 @@ subscriptions. The raw subscription does not interpret application demand or
 maintain loaded membership. The default `mode: "eager"` keeps the existing
 initial-result behavior.
 
+### Paginated subscriptions
+
+`subscribePaginated` owns a raw on-demand subscription and accumulates one
+ordered, live range. It loads its first page when you call `loadNextPage()`:
+
+```ts
+const paginated = client.subscribePaginated(sealedQuery, {
+  pageSize: 50,
+  ordering: {
+    compare: (a, b) => a.id - b.id,
+    createDemand: ({ after, limit }) => ({
+      afterId: after?.id ?? null,
+      limit,
+    }),
+  },
+  sealer, // The typed page sealer from the transport example above.
+});
+
+const stopObserving = paginated.onChange((snapshot) => {
+  renderRows(snapshot.data);
+  renderLoading(snapshot.isLoadingNextPage, snapshot.nextPageError);
+});
+await paginated.loadNextPage();
+const stopRenewing = paginated.autoRenew();
+
+// Later:
+stopObserving();
+stopRenewing();
+paginated.unsubscribe();
+```
+
+This example requires numeric, non-null, unique `id` output values. Its backend
+seals `SELECT * FROM __parent WHERE id > ... ORDER BY id LIMIT ...`, omitting
+the predicate for the first page. `renderRows` and `renderLoading` are
+application code. The sealer may use `createQuerySealer`, a typed RPC route,
+a server function or any application transport.
+
+`ordering.compare` and the sealed SQL must implement the same deterministic
+total order, including a unique tie-breaker. All comparison fields must be in
+the parent's output. `createDemand` receives the saved original boundary row
+and requested limit. The saved row survives its own deletion or reordering;
+it comes from the subset summary before newer live changes are applied.
+Multiple sealed grants must describe disjoint parts of the same logical page.
+
+`getSnapshot()` returns a stable snapshot with ordered `data: readonly Row[]`,
+`status`, `error`, `isLoadingNextPage`, `hasNextPage`, and `nextPageError`. Data
+starts empty and `hasNextPage` starts unknown. Concurrent `loadNextPage()`
+calls share one load. It resolves after materialization and synchronous
+listener delivery, independently of asynchronous work started by listeners.
+A failed page preserves the previously loaded range and its live changes;
+the next call retries from the same boundary.
+
+Live changes can insert, remove or reorder rows inside the loaded range, which
+may shrink. A short original page proves the end: the collection is then
+complete, and subsequent inserts anywhere in the parent remain live. Changes
+before the first page are discarded. Reset clears loaded rows and the saved
+position, cancels pending loads and returns `hasNextPage` to unknown; call
+`loadNextPage()` again to reacquire data.
+
+`sealer.sealSubset` is required. Supplying `sealer.seal` also exposes
+`autoRenew()`, which delegates to the underlying subscription's controller.
+Manual `renew()` and `awaitTxId()` remain available; transaction confirmation
+waits for any held page changes to become visible. The wrapper subscribes to
+all authorized parent changes. Page size controls loading, and loading is
+forward-only. Automatic refill, arbitrary page access, eviction and
+infinite-scroll triggers belong in higher layers.
+
 ### Partial refreshes
 
 Most changes reach a live query as exact row patches. When the server can't

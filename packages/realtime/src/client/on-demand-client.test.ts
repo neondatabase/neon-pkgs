@@ -76,7 +76,7 @@ const columns = [
 	{ name: "title", type_oid: 25, typmod: -1, codec: "pg_text" },
 ];
 
-function setup(options: Partial<OnDemandLiveQueryOptions<Row>> = {}) {
+function clientSetup() {
 	const sockets: Socket[] = [];
 	const client = createRealtimeClient({
 		url: "ws://live.test",
@@ -88,6 +88,10 @@ function setup(options: Partial<OnDemandLiveQueryOptions<Row>> = {}) {
 		},
 	});
 	clients.push(client);
+	return { client, sockets };
+}
+function setup(options: Partial<OnDemandLiveQueryOptions<Row>> = {}) {
+	const { client, sockets } = clientSetup();
 	const subscription = client.subscribe(query(), {
 		...options,
 		mode: "on-demand",
@@ -522,5 +526,194 @@ describe("raw on-demand client", () => {
 		expect(
 			socket.sent.filter((message) => message.type === "read_subset"),
 		).toEqual([]);
+	});
+});
+
+describe("paginated client integration", () => {
+	it("validates page size before creating a raw subscription", () => {
+		const { client, sockets } = clientSetup();
+		for (const pageSize of [
+			0,
+			-1,
+			0.5,
+			Infinity,
+			NaN,
+			Number.MAX_SAFE_INTEGER + 1,
+		]) {
+			expect(() =>
+				client.subscribePaginated(query(), {
+					pageSize,
+					ordering: {
+						compare: (a, b) => a.id - b.id,
+						createDemand: ({ after }) => after,
+					},
+					sealer: { sealSubset: async () => [subset()] },
+				}),
+			).toThrow("positive safe integer");
+		}
+		expect(sockets).toEqual([]);
+	});
+
+	it("owns one on-demand subscription and captures the original boundary before replay", async () => {
+		const { client, sockets } = clientSetup();
+		const demands: (number | null)[] = [];
+		const paginated = client.subscribePaginated(query(), {
+			pageSize: 2,
+			ordering: {
+				compare: (a, b) => a.id - b.id,
+				createDemand: ({ after }) => ({ afterId: after?.id ?? null }),
+			},
+			sealer: {
+				seal: async () => query(),
+				sealSubset: async ({ demand }) => {
+					demands.push(demand.afterId);
+					return [subset()];
+				},
+			},
+		});
+		const socket = sockets[0];
+		if (!socket) throw new Error("missing socket");
+		admit(socket);
+		expect(
+			socket.sent.find((message) => message.type === "subscribe"),
+		).toMatchObject({ mode: "on-demand" });
+		expect(paginated.getSnapshot().data).toEqual([]);
+		const stop = paginated.autoRenew();
+		stop();
+		const first = paginated.loadNextPage();
+		await vi.waitFor(() =>
+			expect(
+				socket.sent.some((message) => message.type === "read_subset"),
+			).toBe(true),
+		);
+		start(socket);
+		rows(socket, [
+			{ row_key: a, values: ["1", "first"] },
+			{ row_key: b, values: ["2", "boundary"] },
+		]);
+		write(socket, [{ op: "remove", row_key: b }]);
+		end(socket);
+		await first;
+		expect(paginated.getSnapshot().data).toEqual([
+			{ id: 1, title: "first" },
+		]);
+		expect(paginated.getSnapshot().hasNextPage).toBe(true);
+		const next = paginated.loadNextPage();
+		await vi.waitFor(() =>
+			expect(
+				socket.sent.filter((message) => message.type === "read_subset"),
+			).toHaveLength(2),
+		);
+		expect(demands).toEqual([null, 2]);
+		start(socket, readCommand(socket), "2");
+		rows(socket, [{ row_key: "c".repeat(64), values: ["3", "last"] }]);
+		end(socket);
+		await next;
+		expect(paginated.getSnapshot().data).toEqual([
+			{ id: 1, title: "first" },
+			{ id: 3, title: "last" },
+		]);
+		expect(paginated.getSnapshot().hasNextPage).toBe(false);
+		write(
+			socket,
+			[
+				{
+					op: "upsert",
+					row_key: "d".repeat(64),
+					values: ["4", "new after end"],
+				},
+			],
+			"2",
+			"1",
+			["11"],
+		);
+		await paginated.awaitTxId("11", 100);
+		expect(paginated.getSnapshot().data.at(-1)).toEqual({
+			id: 4,
+			title: "new after end",
+		});
+		expect(
+			socket.sent.filter((message) => message.type === "subscribe"),
+		).toHaveLength(1);
+		paginated.unsubscribe();
+	});
+
+	it("waits for page materialization when confirmation comes only from MVCC progress", async () => {
+		const { client, sockets } = clientSetup();
+		const paginated = client.subscribePaginated(query(), {
+			pageSize: 2,
+			ordering: {
+				compare: (a, b) => a.id - b.id,
+				createDemand: ({ after }) => after,
+			},
+			sealer: {
+				sealSubset: async () => [
+					subset("part one"),
+					subset("part two"),
+				],
+			},
+		});
+		const socket = sockets[0];
+		if (!socket) throw new Error("missing socket");
+		admit(socket);
+		const load = paginated.loadNextPage();
+		await vi.waitFor(() =>
+			expect(
+				socket.sent.filter((message) => message.type === "read_subset"),
+			).toHaveLength(1),
+		);
+		start(socket);
+		rows(socket, [{ row_key: a, values: ["1", "one"] }]);
+		socket.receive({
+			type: "progress",
+			mvcc: { xmin: "1", xmax: "10", xip: [] },
+		});
+		end(socket);
+		await vi.waitFor(() =>
+			expect(
+				socket.sent.filter((message) => message.type === "read_subset"),
+			).toHaveLength(2),
+		);
+		await expect(paginated.awaitTxId("5", 1)).rejects.toThrow("Timed out");
+		let confirmedRows: readonly Row[] | undefined;
+		const confirmed = paginated.awaitTxId("0005").then(() => {
+			confirmedRows = paginated.getSnapshot().data;
+		});
+		await Promise.resolve();
+		expect(confirmedRows).toBeUndefined();
+		start(socket);
+		rows(socket, [{ row_key: b, values: ["2", "two"] }]);
+		end(socket);
+		await load;
+		await confirmed;
+		expect(confirmedRows).toEqual([
+			{ id: 1, title: "one" },
+			{ id: 2, title: "two" },
+		]);
+		paginated.unsubscribe();
+	});
+
+	it("client closure cancels sealing even if the application's request ignores its signal", async () => {
+		const { client } = clientSetup();
+		const sealing = vi.fn(
+			() => new Promise<readonly [SealedSubset<Row>]>(() => {}),
+		);
+		const paginated = client.subscribePaginated(query(), {
+			pageSize: 50,
+			ordering: {
+				compare: (a, b) => a.id - b.id,
+				createDemand: ({ after }) => after,
+			},
+			sealer: { sealSubset: sealing },
+		});
+		const loading = paginated.loadNextPage();
+		const rejected = expect(loading).rejects.toThrow("closed");
+		await vi.waitFor(() => expect(sealing).toHaveBeenCalledTimes(1));
+		client.close();
+		await rejected;
+		expect(paginated.getSnapshot()).toMatchObject({
+			status: "closed",
+			isLoadingNextPage: false,
+		});
 	});
 });

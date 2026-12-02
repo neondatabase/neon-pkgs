@@ -1,0 +1,9 @@
+---
+"@neon/realtime": minor
+---
+
+Add forward-only paginated subscriptions over the raw on-demand API. Supply
+matching comparison and page-demand callbacks plus an application subset sealer,
+then load the first or next page with `loadNextPage()`. Rows stay live within the
+loaded range, and continuation uses the original snapshot boundary. The wrapper
+shares subscription renewal and preserves existing rows when a page fails.

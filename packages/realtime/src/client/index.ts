@@ -1,4 +1,10 @@
 export type {
+	PaginatedLiveQueryOptions,
+	PaginatedLiveQuerySnapshot,
+	PaginatedLiveQuerySubscription,
+	PaginationOrdering,
+} from "./pagination/types.js";
+export type {
 	PostgreSQLBytesParser,
 	PostgreSQLParserForOid,
 	PostgreSQLParsers,
