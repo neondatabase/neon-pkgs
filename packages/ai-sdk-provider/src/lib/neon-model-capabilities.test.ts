@@ -21,6 +21,7 @@ describe("getNeonModelRoute", () => {
 		expect(getNeonModelRoute("gemini-4-carbon")).toBe("mlflow");
 		expect(getNeonModelRoute("gemini-3-1-flash-image")).toBe("mlflow");
 		expect(getNeonModelRoute("gemini-3-pro-image")).toBe("mlflow");
+		expect(getNeonModelRoute("gemini-nano-banana-2-1")).toBe("mlflow");
 		expect(getNeonModelRoute("llama-4-maverick")).toBe("mlflow");
 		expect(getNeonModelRoute("qwen35-122b-a10b")).toBe("mlflow");
 		// gpt-oss is open-weight and served on the unified endpoint, not Responses.
@@ -232,6 +233,7 @@ describe("getNeonModelCapabilities", () => {
 			"gemini-3-pro-image",
 			"gemini-4-argon",
 			"gemini-4-carbon",
+			"gemini-nano-banana-2-1",
 		]) {
 			expect({
 				id,
@@ -308,6 +310,7 @@ describe("getNeonModelCapabilities", () => {
 			"gemini-3-8-flash",
 			"gemini-4-argon",
 			"gemini-4-carbon",
+			"gemini-nano-banana-2-1",
 		]) {
 			const strict = getNeonModelCapabilities(id);
 			expect({
