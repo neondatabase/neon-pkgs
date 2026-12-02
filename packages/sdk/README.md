@@ -1036,7 +1036,7 @@ await neon.consumption.perProject({
 
 Every method takes `orgId`, which defaults to the client's `orgId`; with neither, the call
 fails with a `NeonClientError` before any request. Role changes, member removal, the
-spending threshold changes, and creating or revoking keys need an organization admin.
+spending notification threshold changes, and creating or revoking keys need an organization admin.
 
 | Method | Returns | Notes |
 | --- | --- | --- |
