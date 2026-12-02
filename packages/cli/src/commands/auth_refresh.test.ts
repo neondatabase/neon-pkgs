@@ -509,12 +509,12 @@ describe("no usable credential and no terminal, outside CI", () => {
 		["login", ["login"]],
 		["projects list --force-auth", ["projects", "list", "--force-auth"]],
 	])("still starts the browser sign-in for `neon %s`", async (_, args) => {
-		const stderr = await untilOutput(
+		const output = await untilOutput(
 			forkCli(args, noTerminal()),
 			"Auth Url:",
 		);
 
-		expect(stderr).toContain(
+		expect(output).toContain(
 			"Awaiting authentication in web browser (up to 10 minutes).",
 		);
 	});
@@ -612,12 +612,12 @@ describe("a stored session whose refresh grant is rejected", () => {
 	it("starts the browser sign-in with --force-auth", async () => {
 		seedDeadSession();
 
-		const stderr = await untilOutput(
+		const output = await untilOutput(
 			forkCli(["projects", "list", "--force-auth"], noTerminal()),
 			"Auth Url:",
 		);
 
-		expect(stderr).toContain(
+		expect(output).toContain(
 			'Profile "DEFAULT" holds a session that has expired. Signing in again.',
 		);
 	});
