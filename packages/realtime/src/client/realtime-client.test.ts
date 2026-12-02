@@ -92,6 +92,179 @@ afterEach(() => {
 
 describe("RealtimeClient", () => {
 	it.each([
+		true,
+		false,
+	])("seals the initial query while returning a handle immediately (materialized: %s)", async (materialized) => {
+		useFakeWebSocket();
+		vi.useFakeTimers();
+		const client = createRealtimeClient({ url: "ws://live.test/v1" });
+		let resolve!: (query: SealedLiveQuery<MessageRow>) => void;
+		const seal = vi.fn(
+			() =>
+				new Promise<SealedLiveQuery<MessageRow>>((done) => {
+					resolve = done;
+				}),
+		);
+		const subscription = materialized
+			? client.subscribe({
+					sealer: { seal },
+					initialData: [{ id: 1, title: "preloaded" }],
+				})
+			: client.subscribe({ sealer: { seal }, materialize: false });
+		const updates = vi.fn();
+		subscription.onUpdate(updates);
+		expect(subscription.getState().status).toBe("connecting");
+		expect(FakeWebSocket.instances).toHaveLength(0);
+		if (
+			materialized &&
+			"getSnapshot" in subscription &&
+			typeof subscription.getSnapshot === "function"
+		)
+			expect(subscription.getSnapshot().data).toEqual([
+				{ id: 1, title: "preloaded" },
+			]);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(seal).toHaveBeenCalledOnce();
+		resolve(query("initial"));
+		await vi.advanceTimersByTimeAsync(0);
+		const socket = connectAndAdmit();
+		baselineSync(socket, "authoritative");
+		expect(subscription.getState().status).toBe("live");
+		expect(updates).toHaveBeenCalledWith(
+			expect.objectContaining({ type: "rows" }),
+		);
+		if (
+			materialized &&
+			"getSnapshot" in subscription &&
+			typeof subscription.getSnapshot === "function"
+		)
+			expect(subscription.getSnapshot().data).toEqual([
+				{ id: 1, title: "authoritative" },
+			]);
+		client.close();
+	});
+
+	it.each([
+		"throw",
+		"reject",
+		"invalid",
+	])("surfaces initial sealing failure through the subscription (%s)", async (failure) => {
+		useFakeWebSocket();
+		vi.useFakeTimers();
+		const client = createRealtimeClient({ url: "ws://live.test/v1" });
+		const cause = new Error("Not authorized");
+		const subscription = client.subscribe({
+			sealer: {
+				seal: () => {
+					if (failure === "throw") throw cause;
+					return failure === "reject"
+						? Promise.reject(cause)
+						: Promise.resolve({} as SealedLiveQuery<MessageRow>);
+				},
+			},
+		});
+		const listener = vi.fn();
+		subscription.onStateChange(listener);
+		const waiting = expect(
+			subscription.awaitRows(() => false),
+		).rejects.toMatchObject({ code: "QUERY_SEAL_FAILED" });
+		await vi.advanceTimersByTimeAsync(0);
+		await waiting;
+		expect(subscription.getState()).toMatchObject({
+			status: "error",
+			error: { code: "QUERY_SEAL_FAILED", retryable: false },
+		});
+		expect(listener).toHaveBeenCalledWith(subscription.getState());
+		expect(FakeWebSocket.instances).toHaveLength(0);
+		client.close();
+	});
+
+	it.each([
+		"unsubscribe",
+		"close",
+	])("cancels initial sealing and waiting operations on %s even if transport ignores abort", async (action) => {
+		useFakeWebSocket();
+		vi.useFakeTimers();
+		const client = createRealtimeClient({ url: "ws://live.test/v1" });
+		let resolve!: (query: SealedLiveQuery<MessageRow>) => void;
+		let signal: AbortSignal | undefined;
+		const subscription = client.subscribe({
+			sealer: {
+				seal: (options) => {
+					signal = options?.signal;
+					return new Promise<SealedLiveQuery<MessageRow>>((done) => {
+						resolve = done;
+					});
+				},
+			},
+		});
+		const rows = expect(
+			subscription.awaitRows(() => false),
+		).rejects.toThrow(/closed/);
+		const txid = expect(subscription.awaitTxId("42")).rejects.toThrow(
+			/closed/,
+		);
+		const renewal = expect(
+			subscription.renew(query("replacement")),
+		).rejects.toThrow(/closed/);
+		await vi.advanceTimersByTimeAsync(0);
+		if (action === "close") client.close();
+		else subscription.unsubscribe();
+		expect(signal?.aborted).toBe(true);
+		await Promise.all([rows, txid, renewal]);
+		resolve(query("late"));
+		await vi.advanceTimersByTimeAsync(0);
+		expect(subscription.getState().status).toBe("closed");
+		expect(FakeWebSocket.instances).toHaveLength(0);
+		client.close();
+	});
+
+	it("can enable or stop renewal before the initial seal without starting a second sealing request", async () => {
+		useFakeWebSocket();
+		vi.useFakeTimers();
+		const client = createRealtimeClient({ url: "ws://live.test/v1" });
+		let resolve!: (query: SealedLiveQuery<MessageRow>) => void;
+		const seal = vi.fn(
+			() =>
+				new Promise<SealedLiveQuery<MessageRow>>((done) => {
+					resolve = done;
+				}),
+		);
+		const subscription = client.subscribe({ sealer: { seal } });
+		subscription.autoRenew()();
+		subscription.autoRenew();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(seal).toHaveBeenCalledOnce();
+		resolve(query("initial"));
+		await vi.advanceTimersByTimeAsync(0);
+		const socket = connectAndAdmit();
+		answerHeartbeats(socket);
+		baselineSync(socket, "before");
+		seal.mockResolvedValue(query("replacement"));
+		await vi.advanceTimersByTimeAsync(50_000);
+		expect(seal).toHaveBeenCalledTimes(2);
+		expect(socket.sent.at(-1)).toMatchObject({
+			type: "renew",
+			authorization: query("replacement").capability,
+		});
+		socket.receive({ type: "renewed", live_id: "41" });
+		client.close();
+	});
+
+	it("does not call an initial sealer after synchronous unsubscribe", async () => {
+		useFakeWebSocket();
+		vi.useFakeTimers();
+		const client = createRealtimeClient({ url: "ws://live.test/v1" });
+		const seal = vi.fn(async () => query("initial"));
+		const subscription = client.subscribe({ sealer: { seal } });
+		subscription.unsubscribe();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(seal).not.toHaveBeenCalled();
+		expect(FakeWebSocket.instances).toHaveLength(0);
+		client.close();
+	});
+
+	it.each([
 		["a partial refresh", true, false],
 		["a partial refresh", true, true],
 		["an ordinary tick", false, false],
@@ -466,7 +639,7 @@ describe("RealtimeClient", () => {
 		expect(webSocketFactory).toHaveBeenCalledOnce();
 		expect(webSocketFactory).toHaveBeenCalledWith(
 			"ws://live.test/v1",
-			"neon.realtime.v3",
+			"neon.realtime.v4",
 		);
 		client.close();
 	});
@@ -975,7 +1148,7 @@ describe("RealtimeClient", () => {
 		const socket = connectAndAdmit();
 		baselineSync(socket, "before");
 
-		expect(socket.protocols).toBe("neon.realtime.v3");
+		expect(socket.protocols).toBe("neon.realtime.v4");
 		expect(socket.sent).toEqual(
 			expect.arrayContaining([
 				expect.objectContaining({ type: "subscribe" }),

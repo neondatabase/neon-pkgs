@@ -1,0 +1,226 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://neon.tech/schemas/realtime/realtime-subset-capability-v1.schema.json",
+  "title": "Neon Realtime subset capability v1",
+  "description": "Sealed subset grant using the active legacy-secret JWE envelope. The read_subset purpose is mandatory and cannot authorize subscribing or renewing a parent. Parent SQL and typed bindings must match the admitted parent exactly.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "protected",
+    "claims"
+  ],
+  "properties": {
+    "protected": {
+      "$ref": "#/$defs/protectedHeader"
+    },
+    "claims": {
+      "$ref": "#/$defs/claims"
+    }
+  },
+  "x-jweCompact": {
+    "serialization": "compact",
+    "segments": 5,
+    "encryptedKey": "empty",
+    "aad": "ASCII(base64url(protected))",
+    "ivBytes": 12,
+    "tagBytes": 16,
+    "defaultMaxTokenBytes": 262144,
+    "absoluteMaxTokenBytes": 1048576
+  },
+  "$defs": {
+    "databaseName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 63,
+      "pattern": "^[^\\x00]+$",
+      "x-maxUtf8Bytes": 63
+    },
+    "releaseLine": {
+      "type": "string",
+      "$comment": "Canonical major or major.minor release cohort. Servers map unrecognized lines to a bounded unknown telemetry bucket.",
+      "maxLength": 16,
+      "pattern": "^(?:0|[1-9][0-9]*)(?:\\.(?:0|[1-9][0-9]*))?$"
+    },
+    "protectedHeader": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "alg",
+        "enc",
+        "v"
+      ],
+      "properties": {
+        "alg": {
+          "const": "dir"
+        },
+        "enc": {
+          "const": "A256GCM"
+        },
+        "v": {
+          "const": 2
+        }
+      }
+    },
+    "issuerMetadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sdk",
+        "release_line",
+        "query_source"
+      ],
+      "properties": {
+        "sdk": {
+          "const": "javascript"
+        },
+        "release_line": {
+          "$ref": "#/$defs/releaseLine"
+        },
+        "query_source": {
+          "enum": [
+            "raw_sql",
+            "drizzle",
+            "kysely",
+            "custom"
+          ]
+        }
+      }
+    },
+    "parameter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value"
+      ],
+      "properties": {
+        "type_oid": {
+          "description": "Optional PostgreSQL type hint. Omission or zero requests SQL-context inference.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "value": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "maxLength": 21848,
+              "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
+              "x-maxUtf8Bytes": 21848,
+              "x-decodedMaxBytes": 16384
+            }
+          ]
+        }
+      }
+    },
+    "claims": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "aud",
+        "database",
+        "error_details",
+        "issuer",
+        "sql",
+        "parameters",
+        "iat",
+        "exp",
+        "purpose",
+        "parent"
+      ],
+      "properties": {
+        "v": {
+          "const": 2
+        },
+        "aud": {
+          "const": "realtime-proxy"
+        },
+        "database": {
+          "$ref": "#/$defs/databaseName"
+        },
+        "error_details": {
+          "description": "Controls whether subscription errors use safe client-facing messages or include full database diagnostics.",
+          "enum": [
+            "safe",
+            "full"
+          ]
+        },
+        "issuer": {
+          "$ref": "#/$defs/issuerMetadata"
+        },
+        "sql": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 131072,
+          "x-maxUtf8Bytes": 131072,
+          "description": "Complete restricted SELECT over __parent, retaining all parent outputs. Parent and subset parameters each start at $1 and stay in separate namespaces."
+        },
+        "parameters": {
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "$ref": "#/$defs/parameter"
+          }
+        },
+        "iat": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "exp": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "purpose": {
+          "const": "read_subset"
+        },
+        "parent": {
+          "$ref": "#/$defs/parentBinding"
+        }
+      },
+      "x-invariants": [
+        "0 < exp - iat <= 300",
+        "iat <= now + 30",
+        "now < exp",
+        "complete ReadSubset protobuf payload <= 65536 bytes at request_id = uint64::MAX",
+        "parent SQL, typed parameter values and database equal the active authorized parent; the public fingerprint alone does not authorize a read",
+        "the subset query preserves the parent projection and row identity; it cannot select any source other than __parent"
+      ]
+    },
+    "parentBinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "query_fingerprint",
+        "sql",
+        "parameters"
+      ],
+      "properties": {
+        "query_fingerprint": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "minLength": 64,
+          "maxLength": 64,
+          "x-maxUtf8Bytes": 64
+        },
+        "sql": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 131072,
+          "x-maxUtf8Bytes": 131072
+        },
+        "parameters": {
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "$ref": "#/$defs/parameter"
+          }
+        }
+      }
+    }
+  }
+}

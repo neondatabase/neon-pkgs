@@ -61,7 +61,7 @@ describe("SubscriptionRecovery", () => {
 		const { recovery, callbacks } = createRecovery();
 		recovery.retry(error());
 		await vi.advanceTimersByTimeAsync(50);
-		recovery.baselineCompleted();
+		recovery.ready();
 		await vi.advanceTimersByTimeAsync(999);
 		recovery.retry(error());
 		expect(callbacks.scheduled).toHaveBeenLastCalledWith(
@@ -70,7 +70,7 @@ describe("SubscriptionRecovery", () => {
 			100,
 		);
 		await vi.advanceTimersByTimeAsync(100);
-		recovery.baselineCompleted();
+		recovery.ready();
 		await vi.advanceTimersByTimeAsync(1_000);
 		recovery.retry(error());
 		expect(callbacks.scheduled).toHaveBeenLastCalledWith(
@@ -89,7 +89,7 @@ describe("SubscriptionRecovery", () => {
 		expect(recovery.waiting).toBe(true);
 		await vi.advanceTimersByTimeAsync(1);
 		expect(callbacks.resubscribe).toHaveBeenCalledOnce();
-		recovery.baselineCompleted();
+		recovery.ready();
 		await vi.advanceTimersByTimeAsync(500);
 		recovery.interrupted();
 		await vi.advanceTimersByTimeAsync(1_000);
@@ -128,7 +128,7 @@ describe("SubscriptionRecovery", () => {
 		recovery.retry(latest);
 		await vi.advanceTimersByTimeAsync(100);
 		// Admission and baseline completion do not cancel the elapsed-time limit.
-		recovery.baselineCompleted();
+		recovery.ready();
 		await vi.advanceTimersByTimeAsync(49);
 		expect(callbacks.exhausted).not.toHaveBeenCalled();
 		await vi.advanceTimersByTimeAsync(1);
@@ -158,7 +158,7 @@ describe("SubscriptionRecovery", () => {
 		const { recovery, callbacks } = createRecovery({ maxElapsedMs: 2_000 });
 		recovery.retry(error());
 		await vi.advanceTimersByTimeAsync(50);
-		recovery.baselineCompleted();
+		recovery.ready();
 		await vi.advanceTimersByTimeAsync(2_000);
 		expect(callbacks.exhausted).not.toHaveBeenCalled();
 		expect(vi.getTimerCount()).toBe(0);
@@ -172,7 +172,7 @@ describe("SubscriptionRecovery", () => {
 		recovery.retry(error());
 		if (phase === "stability") {
 			await vi.advanceTimersByTimeAsync(50);
-			recovery.baselineCompleted();
+			recovery.ready();
 			callbacks.resubscribe.mockClear();
 		}
 		recovery.cancel();
@@ -206,10 +206,10 @@ describe("SubscriptionRecovery", () => {
 		obsoleteDelay();
 		expect(recovery.waiting).toBe(true);
 		defined(pending.shift())();
-		recovery.baselineCompleted();
+		recovery.ready();
 		const obsoleteStability = defined(pending.shift());
 		recovery.interrupted();
-		recovery.baselineCompleted();
+		recovery.ready();
 		obsoleteStability();
 		recovery.retry(error());
 		expect(callbacks.scheduled).toHaveBeenLastCalledWith(

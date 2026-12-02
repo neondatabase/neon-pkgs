@@ -81,6 +81,169 @@ available as `error.sqlState` on the subscription error.
 on a browser client binds its WebSocket to that database; later subscriptions
 on that client must target the same database.
 
+### Parent definitions and subset grants
+
+A server-only query handle captures a prepared parent definition and seals
+fresh parent or subset grants from it:
+
+```ts
+const query = realtime.query(rawSql<Message>(
+  "SELECT id, body FROM messages WHERE channel_id = $1",
+  [channelId],
+));
+const sealedQuery = await query.seal();
+const sealedSubset = await query.sealSubset(rawSql(
+  "SELECT * FROM __parent WHERE id > $1 ORDER BY id LIMIT $2",
+  [afterId, 50],
+));
+```
+
+`query.seal()` is equivalent to the existing `realtime.seal({ query })` form.
+The handle stays on the application backend; both sealed values are JSON data.
+Each call issues fresh credentials for the captured definition.
+
+A subset selects the parent's full output from the reserved `__parent` relation,
+with optional filtering, ordering, limit and offset. Its placeholders start at
+`$1` independently of the parent's. A grant is bound to that exact parent;
+the service validates the subset's structure when it is read. Put row access
+restrictions in the parent because an on-demand subscription receives its
+complete change stream, including changes to unloaded rows. Subset grants
+cannot subscribe to or renew a parent query.
+
+The official [Drizzle](../realtime-drizzle#subset-queries) and
+[Kysely](../realtime-kysely#subset-queries) adapters also support native subset
+callbacks and a typed `query.source` relation. Their fields are inferred from
+the concrete parent's selected output. Existing custom adapters need only
+`prepare()` for concrete subset queries; native callback construction is an
+optional adapter capability.
+
+### Shared sealing endpoints
+
+The optional `createQueryHandler` helper lets one application endpoint seal
+the parent and subsets. Authenticate the request and construct the authorized
+parent before dispatching its body:
+
+```ts
+import { createQueryHandler } from "@neon/realtime/server";
+
+export async function POST(request: Request) {
+  const user = await requireUser(request);
+  const query = realtime.query(messagesFor(user));
+  const handle = createQueryHandler(query, {
+    async sealSubset(input: PageDemand) {
+      const { afterId, limit } = parsePageDemand(input);
+      return [await query.sealSubset(rawSql(
+        "SELECT * FROM __parent WHERE id > $1 ORDER BY id LIMIT $2",
+        [afterId, limit],
+      ))];
+    },
+  });
+  return Response.json(await handle(await request.json()));
+}
+
+interface PageDemand { afterId: number; limit: number }
+```
+
+`requireUser`, `messagesFor` and `parsePageDemand` are application functions.
+Treat demand as untrusted: `parsePageDemand` must validate it and enforce any
+application limits. The callback's type annotation describes the RPC input;
+it does not validate network data. Integration-specific subset sealers can
+provide this validation and query construction instead.
+
+The handler validates the outer envelope and returns sealed data:
+
+| Request body | Operation |
+| --- | --- |
+| `{ type: "query" }` | `query.seal()` |
+| `{ type: "subset", demand }` | Configured `sealSubset(demand)` |
+
+Demand belongs to the application or integration; the envelope does not
+prescribe its schema. Subset sealing returns a `NonEmptyArray<SealedSubset<Row>>`.
+`createQueryHandler(query)` also works for parent-only endpoints; subset
+requests then throw `QueryRequestError` with code `SUBSETS_NOT_SUPPORTED`.
+Invalid envelopes use `INVALID_QUERY_REQUEST`. Framework-independent handlers
+leave response creation, status codes and application errors to your endpoint.
+
+On the client, `createQuerySealer` builds these envelopes and delegates requests
+to your transport callback. It performs no HTTP requests itself:
+
+```ts
+import { createQuerySealer } from "@neon/realtime/client";
+
+const sealer = createQuerySealer<Message, PageDemand>(async (body, { signal }) => {
+  const response = await fetch("/api/messages/live", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${await getAccessToken()}`,
+    },
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!response.ok) throw new Error("Could not seal request");
+  return response.json();
+});
+
+const sealedQuery = await sealer.seal(); // { type: "query" }
+const subsets = await sealer.sealSubset({
+  demand: { afterId: 42, limit: 50 },
+}); // { type: "subset", demand: ... }
+
+const subscription = client.subscribe(sealedQuery, { sealer });
+subscription.autoRenew();
+```
+
+`getAccessToken` is application code and can obtain fresh authentication for
+every request. Cancellation is passed separately from the body. Both helpers
+are optional: custom endpoints, separate callbacks and framework server
+functions remain supported. Subset grants authorize reads; sealing alone
+does not load rows.
+
+### Hono RPC
+
+`@neon/realtime/hono` adapts the same handler to a typed Hono route. Its factory
+runs for each request, giving authentication and parent construction access
+to the framework context:
+
+```ts
+import { Hono } from "hono";
+import { honoQueryHandler } from "@neon/realtime/hono";
+
+const app = new Hono().post("/api/messages/live", honoQueryHandler(async (c) => {
+  const user = await requireUser(c);
+  const query = realtime.query(messagesFor(user));
+  return createQueryHandler(query, { sealSubset: messageSubsetSealer(query) });
+}));
+export type AppType = typeof app;
+```
+
+`messageSubsetSealer` is an application or integration helper that validates
+demand and returns sealed subsets. Its expected input type becomes the RPC
+request type. For typed Hono context variables, annotate the factory's
+argument with your application's `Context<AppEnv>`.
+
+The client can use its usual authenticated Hono RPC client. Both row and
+demand types are inferred, including live-row fields such as `Date`:
+
+```ts
+import type { InferRequestType } from "hono/client";
+
+type SealRequest = InferRequestType<typeof api.api.messages.live.$post>["json"];
+const sealer = createQuerySealer(async (body: SealRequest, { signal }) => {
+  const response = await api.api.messages.live.$post(
+    { json: body }, { init: { signal } },
+  );
+  if (!response.ok) throw new Error("Could not seal request");
+  return response.json();
+});
+```
+
+The Hono adapter turns malformed JSON, invalid envelopes and unsupported
+subset requests into typed 400 responses. Authentication, application policy
+and sealing errors go to the application's normal Hono error handler.
+Hono is an optional peer used only by this entry point; the core helpers
+work with Fetch handlers, Express and other transports without it.
+
 ### Raw SQL parameters
 
 Bare strings, numbers, booleans, bigints, and `null` are sent in PostgreSQL text
@@ -210,6 +373,35 @@ capability has expired and the client is waiting for a replacement. Supply
 `sealer.seal` and call `autoRenew()` to obtain replacements automatically, or
 call `renew()` yourself. Recoverable connection failures retry with capped jittered
 backoff until the connection recovers or the client is closed.
+
+### Seal the initial query automatically
+
+When you have a sealer, pass subscription options directly instead of fetching
+a sealed query first:
+
+```ts
+const subscription = client.subscribe({ sealer });
+subscription.autoRenew();
+
+// The same form supports eager raw and on-demand subscriptions.
+const raw = client.subscribe({ sealer, materialize: false });
+const onDemand = client.subscribe({ sealer, mode: "on-demand" });
+```
+
+This requires `sealer.seal`. The subscription is returned immediately with
+status `connecting`; it calls `sealer.seal({ signal })` before opening its wire
+subscription. Rows are inferred from that callback's sealed-query return type.
+Materialized subscriptions can still supply typed `initialData` while sealing.
+
+Initial sealing failures set status `error` with code `QUERY_SEAL_FAILED` and
+notify the usual subscription listeners. Subset reads and manual renewals
+requested before sealing completes wait for it. Unsubscribing or closing the
+client aborts the sealing request and rejects waiting operations, even if the
+application transport ignores cancellation. `autoRenew()` can be called
+immediately; it schedules renewal once the first query is sealed.
+
+The existing `client.subscribe(sealedQuery, options)` form remains useful for
+queries supplied by server rendering or an earlier application request.
 
 ### React Native WebSocket origins
 
@@ -534,6 +726,71 @@ the core retains unordered keyed semantics for those batches. Application
 callback side effects are outside SDK rollback; callbacks across independent
 adapters are not a transaction.
 
+### On-demand subscriptions
+
+Use `mode: "on-demand"` when your application or integration owns the loaded
+rows and fetches them as needed. Admission starts the complete authorized
+parent change stream without downloading its initial result:
+
+```ts
+const subscription = client.subscribe(sealedQuery, { mode: "on-demand" });
+
+subscription.onUpdate((update) => {
+  if (update.type === "reset") {
+    clearRowsAndLoadedSubsets();
+    return;
+  }
+  applyCommittedChanges(update.changes);
+});
+
+const { subsetId, snapshot } = await subscription.readSubset(sealedSubset, {
+  signal: controller.signal,
+});
+// snapshot: { rowCount, lastRow }
+```
+
+`sealedSubset` comes from the server's `query.sealSubset(...)`, optionally
+through a shared sealing endpoint. Sealing and loading remain separate:
+`readSubset` accepts an already sealed subset. Parent queries must be
+incremental unordered collections without top-level ordering, limit or offset;
+subset reads can add those clauses. The service checks eligibility and exact
+parent authorization. All parent changes arrive, including changes to unloaded
+rows, so row access restrictions must be in the parent.
+
+On-demand implies `materialize: false`, which may be omitted. TypeScript and
+runtime validation reject SDK materialization and `initialData` in this mode.
+`onUpdate` contains only `changes` and `reset`; changes contain only upserts and
+removals. It never contains `rows` or moves, including after a reset.
+
+A successful read delivers one additive changes batch. Apply all its changes
+atomically: original subset upserts are followed by buffered newer changes.
+Absence from a subset does not remove a previously cached row. `batch.source`
+is `"subset"` for this batch, with its fresh `batch.subsetId`, and `"stream"`
+for ordinary changes. `batch.txids` is empty for a snapshot-only read and can
+include transactions incorporated from the stream. `awaitTxId()` still confirms
+writes independently of subset completion.
+
+The read promise resolves after synchronous listener delivery, including for
+an empty subset; asynchronous listener work is independent. `snapshot.rowCount`
+and `snapshot.lastRow` describe the original SQL result before live replay.
+SQL result order is preserved for that summary, so deterministic subset
+ordering supplies a continuation row without a client comparator. An empty
+result has count zero and last row null. Unordered subset reads have no
+deterministic continuation boundary.
+
+Concurrent calls queue independently on each subscription. Cancellation rejects
+only that read and retains streamed changes; a failed read leaves the parent
+live. A reset or lost stream continuity invalidates outstanding reads and emits
+`reset`. Clear cached rows and loaded-subset bookkeeping, then reacquire needed
+subsets. Closing the subscription also rejects pending reads. Grants can be
+reused until expiry, including after renewing the same parent; each execution
+gets a fresh subset ID and snapshot.
+
+Parent renewal uses the same `sealer: { seal }` and `autoRenew()` methods as eager
+subscriptions. The raw subscription does not interpret application demand or
+maintain loaded membership. The default `mode: "eager"` keeps the existing
+initial-result behavior.
+
 ### Partial refreshes
 
 Most changes reach a live query as exact row patches. When the server can't
@@ -618,25 +875,34 @@ Custom raw consumers should follow the complete-batch staging and validation
 requirements above. TanStack collections retain unordered keyed semantics;
 their local queries must establish any desired order.
 
-The SDK requests only `neon.realtime.v3`, including on reconnect, so it needs an
+The 0.2 SDK requests `neon.realtime.v3`, including on reconnect, so it needs an
 endpoint that serves protocol v3. Protocol v3 is protocol v2 plus partial
-refreshes. A custom WebSocket server used in tests must accept
-`neon.realtime.v3` and send a `scope` on every `baseline_sync_start`, which is
+refreshes. A custom WebSocket server used in tests must send a `scope` on every `baseline_sync_start`, which is
 `{ "kind": "all" }` for a full baseline. Protocols v1 and v2 remain available
 for previously released clients. There is no client-side protocol fallback,
 subscription opt-in, or mode acknowledgment.
 
+## Upgrading for on-demand sync
+
+This SDK requests `neon.realtime.v4` for both eager and on-demand subscriptions,
+including on reconnect. Deploy a compatible proxy before releasing or upgrading
+the SDK. Protocol v4 adds explicit subscription mode and finite subset reads;
+it retains eager baselines and partial refreshes. Existing clients continue
+using their original protocol versions. There is no fallback that could turn
+an on-demand subscription into an eager download. Custom WebSocket test servers
+must accept v4 and implement its framing.
+
 ## Protocol schemas
 
 The package exports the active protocol and decoded capability schemas at
-`@neon/realtime/schema/realtime-protocol.schema.json` (currently protocol v3) and
+`@neon/realtime/schema/realtime-protocol.schema.json` (currently protocol v4) and
 `@neon/realtime/schema/realtime-query-capability.schema.json` (currently capability
 v2). Their filenames stay stable across revisions; `$id` and `title` retain each
 contract's version.
 
 Existing versioned exports continue to resolve to their original contracts.
-Protocol v1, protocol v2 and capability v1 resolve to frozen legacy snapshots;
+Protocol v1, protocol v2, protocol v3 and capability v1 resolve to frozen legacy snapshots;
 the protocol v2 snapshot keeps the bytes that export always had. The versioned
-protocol v3 and capability v2 exports alias the active contracts.
+protocol v4 and capability v2 exports alias the active contracts.
 See the [schema maintenance notes](schema/README.md) for generation, legacy
 removal and downstream synchronization.

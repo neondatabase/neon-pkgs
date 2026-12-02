@@ -1,5 +1,6 @@
 import type { PostgreSQLParsers } from "../client/postgres/parsers.js";
 import type { SealedLiveQuery } from "../client/sealed-query.js";
+import type { SealedSubset } from "../client/sealed-subset.js";
 import type {
 	MaterializedLiveQueryOptions,
 	MaterializedLiveQuerySubscription,
@@ -12,11 +13,15 @@ import type {
 	PreparedLiveQuery,
 	RealtimeAdapter,
 	RealtimeAdapterSource,
+	RealtimeSubsetContext,
+	RealtimeSubsetContextFor,
+	RealtimeSubsetTypes,
 } from "./adapter.js";
 import {
 	createCapabilityIssuer,
 	parseRealtimeSecret,
 } from "./capability/index.js";
+import { createSubsetCapabilityIssuer } from "./capability/issuer.js";
 import { DirectLiveQueryClient } from "./direct-client.js";
 import {
 	isRawSqlQuery,
@@ -25,11 +30,16 @@ import {
 } from "./raw-sql.js";
 
 export type { SealedLiveQuery } from "../client/sealed-query.js";
+export type { SealedSubset } from "../client/sealed-subset.js";
 export type {
 	PreparedLiveQuery,
 	PreparedLiveQueryParameter,
 	RealtimeAdapter,
 	RealtimeAdapterSource,
+	RealtimeSubsetContext,
+	RealtimeSubsetContextFor,
+	RealtimeSubsetFactory,
+	RealtimeSubsetTypes,
 } from "./adapter.js";
 export type {
 	PostgresParameterHelpers,
@@ -65,12 +75,67 @@ interface PreparedQuery {
 	readonly source: QuerySource;
 }
 
+type QuerySubsetContext<Types extends RealtimeSubsetTypes, Parent> =
+	Parent extends RawSqlQuery<unknown>
+		? never
+		: RealtimeSubsetTypes extends Types
+			? never
+			: RealtimeSubsetContextFor<Types, Parent>;
+
+type SubsetCallback<Context, Query> =
+	Context extends RealtimeSubsetContext<unknown, infer Builder, infer Fields>
+		? (subsetQuery: Builder, fields: Fields) => SealableQuery<Query>
+		: never;
+
+type SubsetSource<Context> = [Context] extends [never]
+	? unknown
+	: Context extends RealtimeSubsetContext<infer Source>
+		? {
+				/** Typed native relation for the parent's exposed output. */ readonly source: Source;
+			}
+		: unknown;
+
+/** A captured server-side parent with optional native ORM subset construction. */
+export type RealtimeQuery<
+	Row,
+	Query = RawSqlQuery<unknown>,
+	Context = never,
+> = {
+	/** Seal the captured parent definition with a fresh expiry. */
+	seal(): Promise<SealedLiveQuery<Row>>;
+	/**
+	 * Seal a complete subset SELECT over `__parent`, preserving the parent's
+	 * output columns. PostgreSQL placeholders in each query start at `$1`.
+	 * The Realtime service validates the subset structure when it is read.
+	 * Official ORM adapters also accept a callback receiving a fresh prebound
+	 * SELECT builder and, for Drizzle, the parent's exposed native fields.
+	 */
+	sealSubset(
+		query: SealableQuery<Query> | SubsetCallback<Context, Query>,
+	): Promise<SealedSubset<Row>>;
+} & SubsetSource<Context>;
+
 /**
  * Server-only Realtime capability issuer.
  *
  * @typeParam Query - Query object accepted by the configured adapter.
  */
-export interface RealtimeServer<Query> {
+export interface RealtimeServer<
+	Query,
+	Types extends RealtimeSubsetTypes = RealtimeSubsetTypes,
+> {
+	/**
+	 * Capture an authorized parent definition for repeatable parent and subset
+	 * sealing. Keep row authorization in this parent: on-demand subscriptions
+	 * receive its complete change stream, including unloaded rows.
+	 */
+	query<ConcreteQuery extends SealableQuery<Query>>(
+		query: ConcreteQuery,
+	): RealtimeQuery<
+		QueryRow<ConcreteQuery>,
+		Query,
+		QuerySubsetContext<Types, ConcreteQuery>
+	>;
 	/**
 	 * Encrypt a concrete query as a short-lived sealed query.
 	 *
@@ -98,7 +163,10 @@ export interface RealtimeServer<Query> {
  *
  * @typeParam Query - Query object accepted by the configured adapter.
  */
-export interface RealtimeDirectServer<Query> extends RealtimeServer<Query> {
+export interface RealtimeDirectServer<
+	Query,
+	Types extends RealtimeSubsetTypes = RealtimeSubsetTypes,
+> extends RealtimeServer<Query, Types> {
 	/**
 	 * Subscribe to a query and retain its current materialized rows.
 	 *
@@ -137,7 +205,10 @@ export interface RealtimeDirectServer<Query> extends RealtimeServer<Query> {
  *
  * @typeParam Query - Query object accepted by the optional adapter.
  */
-export interface RealtimeServerOptions<Query> {
+export interface RealtimeServerOptions<
+	Query,
+	Types extends RealtimeSubsetTypes = RealtimeSubsetTypes,
+> {
 	/** Opaque server-only credential issued by Realtime. */
 	readonly secret: string;
 	/**
@@ -156,12 +227,14 @@ export interface RealtimeServerOptions<Query> {
 	 */
 	readonly db: string;
 	/** Adapter for ORM-native queries; omit when sealing only raw SQL. */
-	readonly adapter?: RealtimeAdapter<Query>;
+	readonly adapter?: RealtimeAdapter<Query, Types>;
 }
 
 /** Configuration that enables trusted direct-query subscriptions. */
-export interface RealtimeDirectServerOptions<Query>
-	extends RealtimeServerOptions<Query> {
+export interface RealtimeDirectServerOptions<
+	Query,
+	Types extends RealtimeSubsetTypes = RealtimeSubsetTypes,
+> extends RealtimeServerOptions<Query, Types> {
 	/**
 	 * Realtime WebSocket endpoint URL. Supplying it adds `subscribe()` and
 	 * `close()` to the returned SDK.
@@ -190,19 +263,34 @@ export interface RealtimeDirectServerOptions<Query>
  * when `url` is present.
  * @throws If the secret or database name is invalid.
  */
-export function createRealtime<Query = RawSqlQuery<unknown>>(
-	options: RealtimeDirectServerOptions<Query>,
-): RealtimeDirectServer<Query>;
-export function createRealtime<Query = RawSqlQuery<unknown>>(
-	options: RealtimeServerOptions<Query>,
-): RealtimeServer<Query>;
-export function createRealtime<Query = RawSqlQuery<unknown>>(
-	options: RealtimeServerOptions<Query> | RealtimeDirectServerOptions<Query>,
-): RealtimeServer<Query> | RealtimeDirectServer<Query> {
+export function createRealtime<
+	Query = RawSqlQuery<unknown>,
+	Types extends RealtimeSubsetTypes = RealtimeSubsetTypes,
+>(
+	options: RealtimeDirectServerOptions<Query, Types>,
+): RealtimeDirectServer<Query, Types>;
+export function createRealtime<
+	Query = RawSqlQuery<unknown>,
+	Types extends RealtimeSubsetTypes = RealtimeSubsetTypes,
+>(options: RealtimeServerOptions<Query, Types>): RealtimeServer<Query, Types>;
+export function createRealtime<
+	Query = RawSqlQuery<unknown>,
+	Types extends RealtimeSubsetTypes = RealtimeSubsetTypes,
+>(
+	options:
+		| RealtimeServerOptions<Query, Types>
+		| RealtimeDirectServerOptions<Query, Types>,
+): RealtimeServer<Query, Types> | RealtimeDirectServer<Query, Types> {
 	const adapter = options.adapter;
 	validateDatabaseName(options.db);
+	const secret = parseRealtimeSecret(options.secret);
 	const issueCapability = createCapabilityIssuer(
-		parseRealtimeSecret(options.secret),
+		secret,
+		options.db,
+		options.debugMode === true ? "full" : "safe",
+	);
+	const issueSubset = createSubsetCapabilityIssuer(
+		secret,
 		options.db,
 		options.debugMode === true ? "full" : "safe",
 	);
@@ -230,8 +318,61 @@ export function createRealtime<Query = RawSqlQuery<unknown>>(
 		input: SealInput<ConcreteQuery>,
 	): Promise<SealedLiveQuery<QueryRow<ConcreteQuery>>> =>
 		sealPrepared<QueryRow<ConcreteQuery>>(prepare(input.query));
+	const query = <ConcreteQuery extends SealableQuery<Query>>(
+		definition: ConcreteQuery,
+	): RealtimeQuery<
+		QueryRow<ConcreteQuery>,
+		Query,
+		QuerySubsetContext<Types, ConcreteQuery>
+	> => {
+		const parent = prepare(definition);
+		const context = isRawSqlQuery(definition)
+			? undefined
+			: adapter?.subsets?.create(definition as Query);
+		const handle = {
+			seal: () => sealPrepared<QueryRow<ConcreteQuery>>(parent),
+			sealSubset: async (
+				definition:
+					| SealableQuery<Query>
+					| SubsetCallback<RealtimeSubsetContext, Query>,
+			) => {
+				let concrete: SealableQuery<Query>;
+				if (typeof definition === "function") {
+					if (context === undefined) {
+						throw new Error(
+							"This query adapter does not provide subset callback builders",
+						);
+					}
+					const callback = definition as SubsetCallback<
+						RealtimeSubsetContext,
+						Query
+					>;
+					concrete = callback(context.createQuery(), context.fields);
+				} else {
+					concrete = definition;
+				}
+				const subset = prepare(concrete);
+				return Object.freeze(
+					await issueSubset(
+						parent.query,
+						subset.query,
+						subset.source,
+					),
+				);
+			},
+		};
+		return Object.freeze(
+			context === undefined
+				? handle
+				: { ...handle, source: context.source },
+		) as RealtimeQuery<
+			QueryRow<ConcreteQuery>,
+			Query,
+			QuerySubsetContext<Types, ConcreteQuery>
+		>;
+	};
 
-	if (!("url" in options)) return Object.freeze({ seal });
+	if (!("url" in options)) return Object.freeze({ seal, query });
 
 	const directClient = new DirectLiveQueryClient({
 		url: options.url,
@@ -259,6 +400,7 @@ export function createRealtime<Query = RawSqlQuery<unknown>>(
 
 	return Object.freeze({
 		seal,
+		query,
 		subscribe,
 		close: () => directClient.close(),
 	});
@@ -288,9 +430,9 @@ function validateDatabaseName(database: string): void {
 	}
 }
 
-function prepareWithConfiguredAdapter<Query>(
+function prepareWithConfiguredAdapter<Query, Types extends RealtimeSubsetTypes>(
 	query: Query,
-	adapter: RealtimeAdapter<Query> | undefined,
+	adapter: RealtimeAdapter<Query, Types> | undefined,
 ) {
 	if (adapter === undefined) {
 		throw new Error(

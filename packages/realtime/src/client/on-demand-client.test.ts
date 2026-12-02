@@ -1,0 +1,604 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { createRealtimeClient } from "./realtime-client.js";
+import type { SealedLiveQuery } from "./sealed-query.js";
+import type { SealedSubset } from "./sealed-subset.js";
+import type {
+	OnDemandLiveQueryOptions,
+	OnDemandLiveQueryUpdate,
+	RealtimeClient,
+	WebSocketLike,
+} from "./types.js";
+
+type Listener = (() => void) | ((event: { readonly data: unknown }) => void);
+class Socket implements WebSocketLike {
+	readyState = 0;
+	readonly sent: Record<string, unknown>[] = [];
+	private readonly listeners = new Map<string, Set<Listener>>();
+	onSend?: (message: Record<string, unknown>) => void;
+	addEventListener(type: "open", listener: () => void): void;
+	addEventListener(
+		type: "message",
+		listener: (event: { readonly data: unknown }) => void,
+	): void;
+	addEventListener(type: "close", listener: () => void): void;
+	addEventListener(type: "error", listener: () => void): void;
+	addEventListener(type: string, listener: Listener): void {
+		const entries = this.listeners.get(type) ?? new Set<Listener>();
+		entries.add(listener);
+		this.listeners.set(type, entries);
+	}
+	send(data: string): void {
+		const message = JSON.parse(data);
+		this.sent.push(message);
+		this.onSend?.(message);
+	}
+	close(): void {
+		this.readyState = 3;
+		this.emit("close");
+	}
+	open(): void {
+		this.readyState = 1;
+		this.emit("open");
+		this.receive({ type: "ready" });
+	}
+	receive(value: object): void {
+		this.emit("message", JSON.stringify(value));
+	}
+	private emit(type: string, data?: unknown): void {
+		for (const listener of this.listeners.get(type) ?? [])
+			(listener as (event: { readonly data: unknown }) => void)({ data });
+	}
+}
+
+interface Row {
+	id: number;
+	title: string;
+}
+const fingerprint = "1".repeat(64);
+const a = "a".repeat(64);
+const b = "b".repeat(64);
+const clients: RealtimeClient[] = [];
+const token = (label: string) =>
+	`${Buffer.from(JSON.stringify({ alg: "dir", enc: "A256GCM", v: 2 })).toString("base64url")}..a.${Buffer.from(label).toString("base64url")}.c`;
+const query = (): SealedLiveQuery<Row> => ({
+	capability: token("parent"),
+	queryFingerprint: fingerprint,
+	expiresAt: Date.now() + 60_000,
+});
+const subset = (label = "subset"): SealedSubset<Row> => ({
+	capability: token(label),
+	parentQueryFingerprint: fingerprint,
+	expiresAt: Date.now() + 60_000,
+});
+const columns = [
+	{ name: "id", type_oid: 23, typmod: -1, codec: "pg_text" },
+	{ name: "title", type_oid: 25, typmod: -1, codec: "pg_text" },
+];
+
+function setup(options: Partial<OnDemandLiveQueryOptions<Row>> = {}) {
+	const sockets: Socket[] = [];
+	const client = createRealtimeClient({
+		url: "ws://live.test",
+		webSocketFactory: (_url, protocol) => {
+			expect(protocol).toBe("neon.realtime.v4");
+			const socket = new Socket();
+			sockets.push(socket);
+			return socket;
+		},
+	});
+	clients.push(client);
+	const subscription = client.subscribe(query(), {
+		...options,
+		mode: "on-demand",
+	});
+	const socket = sockets[0];
+	if (!socket) throw new Error("missing socket");
+	return { client, subscription, socket, sockets };
+}
+function admit(socket: Socket, liveId = "9") {
+	socket.open();
+	const command = socket.sent
+		.filter((message) => message.type === "subscribe")
+		.at(-1);
+	if (!command) throw new Error("missing subscribe");
+	socket.receive({
+		type: "subscribed",
+		request_id: command.request_id,
+		live_id: liveId,
+		epoch: "1",
+		first_sequence: "1",
+		columns,
+	});
+}
+function readCommand(socket: Socket, index = -1) {
+	const command = socket.sent
+		.filter((message) => message.type === "read_subset")
+		.at(index);
+	if (!command) throw new Error("missing read_subset");
+	return command;
+}
+function start(
+	socket: Socket,
+	command = readCommand(socket),
+	firstSequence = "1",
+) {
+	socket.receive({
+		type: "subset_start",
+		live_id: command.live_id,
+		epoch: command.epoch,
+		subset_id: command.subset_id,
+		first_sequence: firstSequence,
+		mvcc: { xmin: "1", xmax: "10", xip: [] },
+	});
+}
+function rows(
+	socket: Socket,
+	values: { row_key: string; values: string[] }[],
+	command = readCommand(socket),
+) {
+	socket.receive({
+		type: "subset_batch",
+		live_id: command.live_id,
+		epoch: command.epoch,
+		subset_id: command.subset_id,
+		index: 0,
+		rows: values,
+	});
+}
+function end(socket: Socket, count = 1, command = readCommand(socket)) {
+	socket.receive({
+		type: "subset_end",
+		live_id: command.live_id,
+		epoch: command.epoch,
+		subset_id: command.subset_id,
+		batch_count: count,
+	});
+}
+function write(
+	socket: Socket,
+	changes: object[],
+	sequence = "1",
+	epoch = "1",
+	txids = ["7"],
+) {
+	const id = `p-${epoch}-${sequence}`;
+	socket.receive({ type: "open", publication_id: id });
+	socket.receive({
+		type: "keyed_results",
+		publication_id: id,
+		index: 0,
+		txids,
+		targets: [{ live_id: "9", epoch, sequence }],
+		changes,
+	});
+	socket.receive({
+		type: "commit",
+		publication_id: id,
+		body_count: 1,
+		frontier: { lsn: "0/10" },
+	});
+}
+function reset(socket: Socket, epoch = "2") {
+	socket.receive({ type: "open", publication_id: "reset" });
+	socket.receive({
+		type: "reset_required",
+		publication_id: "reset",
+		index: 0,
+		targets: [{ live_id: "9", epoch, first_sequence: "1" }],
+	});
+	socket.receive({
+		type: "commit",
+		publication_id: "reset",
+		body_count: 1,
+		frontier: { lsn: "0/10" },
+	});
+}
+
+afterEach(() => {
+	for (const client of clients.splice(0)) client.close();
+	vi.useRealTimers();
+});
+
+describe("raw on-demand client", () => {
+	it("queues reads behind initial sealing and cancels an individual read without cancelling the subscription", async () => {
+		vi.useFakeTimers();
+		const socket = new Socket();
+		const client = createRealtimeClient({
+			url: "ws://live.test",
+			webSocketFactory: () => socket,
+		});
+		clients.push(client);
+		let resolve!: (query: SealedLiveQuery<Row>) => void;
+		const subscription = client.subscribe({
+			mode: "on-demand",
+			sealer: {
+				seal: () =>
+					new Promise<SealedLiveQuery<Row>>((done) => {
+						resolve = done;
+					}),
+			},
+		});
+		const abort = new AbortController();
+		const cancelled = expect(
+			subscription.readSubset(subset("cancelled"), {
+				signal: abort.signal,
+			}),
+		).rejects.toThrow("cancel just this read");
+		const result = subscription.readSubset(subset());
+		await vi.advanceTimersByTimeAsync(0);
+		abort.abort(new Error("cancel just this read"));
+		await cancelled;
+		expect(subscription.getState().status).toBe("connecting");
+		expect(socket.sent).toEqual([]);
+		resolve(query());
+		await vi.advanceTimersByTimeAsync(0);
+		admit(socket);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(
+			socket.sent.filter((message) => message.type === "read_subset"),
+		).toHaveLength(1);
+		start(socket);
+		rows(socket, [{ row_key: a, values: ["1", "loaded"] }]);
+		end(socket);
+		await expect(result).resolves.toMatchObject({
+			snapshot: { rowCount: 1, lastRow: { id: 1, title: "loaded" } },
+		});
+	});
+
+	it.each([
+		"unsubscribe",
+		"close",
+		"failure",
+	])("settles subset reads waiting for initial sealing on %s", async (action) => {
+		vi.useFakeTimers();
+		let reject!: (cause: unknown) => void;
+		const createSocket = vi.fn(() => new Socket());
+		const client = createRealtimeClient({
+			url: "ws://live.test",
+			webSocketFactory: createSocket,
+		});
+		clients.push(client);
+		const subscription = client.subscribe({
+			mode: "on-demand",
+			sealer: {
+				seal: () =>
+					new Promise<SealedLiveQuery<Row>>((_resolve, no) => {
+						reject = no;
+					}),
+			},
+		});
+		const result = expect(
+			subscription.readSubset(subset()),
+		).rejects.toThrow(action === "failure" ? "seal denied" : /closed/);
+		await vi.advanceTimersByTimeAsync(0);
+		if (action === "unsubscribe") subscription.unsubscribe();
+		else if (action === "close") client.close();
+		else reject(new Error("seal denied"));
+		await result;
+		expect(createSocket).not.toHaveBeenCalled();
+	});
+
+	it("is ready after admission and receives unloaded changes without rows", async () => {
+		const { subscription, socket } = setup();
+		const updates: OnDemandLiveQueryUpdate<Row>[] = [];
+		subscription.onUpdate((update) => updates.push(update));
+		admit(socket);
+		expect(
+			socket.sent.find((message) => message.type === "subscribe"),
+		).toMatchObject({ mode: "on-demand" });
+		expect(subscription.getState().status).toBe("live");
+		write(socket, [
+			{ op: "upsert", row_key: a, values: ["1", "live"] },
+			{ op: "remove", row_key: b },
+		]);
+		expect(updates).toEqual([
+			{
+				type: "changes",
+				changes: [
+					{ type: "upsert", rowId: a, row: { id: 1, title: "live" } },
+					{ type: "remove", rowId: b },
+				],
+				batch: { source: "stream", txids: ["7"] },
+			},
+		]);
+		await subscription.awaitTxId("7", 100);
+	});
+
+	it("queues before admission and captures original count and final values before replay", async () => {
+		const { subscription, socket } = setup();
+		const updates: OnDemandLiveQueryUpdate<Row>[] = [];
+		subscription.onUpdate((update) => updates.push(update));
+		const loaded = subscription.readSubset(subset());
+		expect(socket.sent).toEqual([]);
+		admit(socket);
+		start(socket);
+		rows(socket, [
+			{ row_key: b, values: ["2", "first"] },
+			{ row_key: a, values: ["1", "original last"] },
+		]);
+		write(socket, [
+			{ op: "upsert", row_key: a, values: ["1", "new last"] },
+			{ op: "remove", row_key: b },
+		]);
+		expect(updates).toEqual([]);
+		end(socket);
+		await expect(loaded).resolves.toEqual({
+			subsetId: readCommand(socket).subset_id,
+			snapshot: {
+				rowCount: 2,
+				lastRow: { id: 1, title: "original last" },
+			},
+		});
+		expect(updates).toHaveLength(1);
+		expect(updates[0]).toMatchObject({
+			type: "changes",
+			batch: { source: "subset", txids: ["7"] },
+		});
+	});
+
+	it("delivers an empty subset before resolving and keeps async listener work independent", async () => {
+		const { subscription, socket } = setup();
+		admit(socket);
+		let delivered = false;
+		subscription.onUpdate(async () => {
+			delivered = true;
+			await new Promise(() => {});
+		});
+		const loaded = subscription.readSubset(subset());
+		start(socket);
+		end(socket, 0);
+		expect(delivered).toBe(true);
+		await expect(loaded).resolves.toMatchObject({
+			snapshot: { rowCount: 0, lastRow: null },
+		});
+	});
+
+	it("serializes independent reads and cancels a queued request without sending it", async () => {
+		const { subscription, socket } = setup();
+		admit(socket);
+		const controller = new AbortController();
+		const first = subscription.readSubset(subset("first"));
+		const skipped = subscription
+			.readSubset(subset("skipped"), { signal: controller.signal })
+			.catch((error) => error);
+		const last = subscription.readSubset(subset("last"));
+		controller.abort("skip");
+		expect(await skipped).toBe("skip");
+		expect(
+			socket.sent.filter((message) => message.type === "read_subset"),
+		).toHaveLength(1);
+		start(socket);
+		end(socket, 0);
+		await first;
+		expect(
+			socket.sent.filter((message) => message.type === "read_subset"),
+		).toHaveLength(2);
+		start(socket);
+		end(socket, 0);
+		await last;
+	});
+
+	it("cancels a started read, releases held changes and keeps the parent live", async () => {
+		const { subscription, socket } = setup();
+		admit(socket);
+		const updates: OnDemandLiveQueryUpdate<Row>[] = [];
+		subscription.onUpdate((update) => updates.push(update));
+		const controller = new AbortController();
+		const loaded = subscription
+			.readSubset(subset(), { signal: controller.signal })
+			.catch((error) => error);
+		start(socket);
+		rows(socket, [{ row_key: a, values: ["1", "discard"] }]);
+		write(socket, [{ op: "upsert", row_key: b, values: ["2", "keep"] }]);
+		controller.abort("cancel read");
+		expect(await loaded).toBe("cancel read");
+		expect(updates).toEqual([
+			{
+				type: "changes",
+				changes: [
+					{ type: "upsert", rowId: b, row: { id: 2, title: "keep" } },
+				],
+				batch: { source: "stream", txids: ["7"] },
+			},
+		]);
+		expect(socket.sent.at(-1)).toMatchObject({
+			type: "cancel_subset",
+			epoch: "1",
+		});
+		end(socket);
+		expect(subscription.getState().status).toBe("live");
+	});
+
+	it("rejects old reads at reset and immediately allows reads in the new epoch", async () => {
+		const { subscription, socket } = setup();
+		admit(socket);
+		const updates: OnDemandLiveQueryUpdate<Row>[] = [];
+		subscription.onUpdate((update) => updates.push(update));
+		const old = subscription.readSubset(subset()).catch((error) => error);
+		const oldCommand = readCommand(socket);
+		start(socket);
+		reset(socket);
+		expect(await old).toMatchObject({ code: "invalidated" });
+		expect(updates).toEqual([{ type: "reset" }]);
+		end(socket, 0, oldCommand);
+		const next = subscription.readSubset(subset());
+		expect(readCommand(socket).epoch).toBe("2");
+		start(socket);
+		end(socket, 0);
+		await next;
+	});
+
+	it("does not cancel a completed read when its listener closes the client", async () => {
+		const { client, subscription, socket } = setup();
+		admit(socket);
+		subscription.onUpdate(() => client.close());
+		const loaded = subscription.readSubset(subset());
+		start(socket);
+		rows(socket, [{ row_key: a, values: ["1", "delivered"] }]);
+		end(socket);
+		await expect(loaded).resolves.toMatchObject({
+			snapshot: { rowCount: 1, lastRow: { id: 1, title: "delivered" } },
+		});
+	});
+
+	it("rejects one failed read and dispatches the next without failing its parent", async () => {
+		const { subscription, socket } = setup();
+		admit(socket);
+		const first = subscription.readSubset(subset()).catch((error) => error);
+		const next = subscription.readSubset(subset("next"));
+		const command = readCommand(socket);
+		socket.receive({
+			type: "subset_error",
+			live_id: command.live_id,
+			epoch: command.epoch,
+			subset_id: command.subset_id,
+			code: "subset_failed",
+			message: "Read failed",
+			sqlstate: "57014",
+		});
+		await expect(first).resolves.toMatchObject({
+			code: "subset_failed",
+			sqlState: "57014",
+		});
+		expect(readCommand(socket).subset_id).not.toBe(command.subset_id);
+		start(socket);
+		end(socket, 0);
+		await next;
+		expect(subscription.getState().status).toBe("live");
+	});
+
+	it("cancels before the stream cut and consumes late frames before advancing the queue", async () => {
+		const { subscription, socket } = setup();
+		admit(socket);
+		const controller = new AbortController();
+		const cancelled = subscription
+			.readSubset(subset(), { signal: controller.signal })
+			.catch((error) => error);
+		const next = subscription.readSubset(subset("next"));
+		controller.abort("cancel before start");
+		await expect(cancelled).resolves.toBe("cancel before start");
+		expect(socket.sent.at(-1)).toMatchObject({ type: "cancel_subset" });
+		start(socket);
+		rows(socket, [{ row_key: a, values: ["1", "discarded"] }]);
+		end(socket);
+		start(socket);
+		end(socket, 0);
+		await expect(next).resolves.toMatchObject({
+			snapshot: { rowCount: 0, lastRow: null },
+		});
+	});
+
+	it("checks queued grant expiry again before dispatch", async () => {
+		vi.useFakeTimers();
+		const { subscription, socket } = setup();
+		admit(socket);
+		const first = subscription.readSubset(subset());
+		const expired = subscription
+			.readSubset({ ...subset(), expiresAt: Date.now() + 1 })
+			.catch((error) => error);
+		await vi.advanceTimersByTimeAsync(2);
+		start(socket);
+		end(socket, 0);
+		await first;
+		await expect(expired).resolves.toMatchObject({
+			code: "authorization_expired",
+		});
+		expect(
+			socket.sent.filter((message) => message.type === "read_subset"),
+		).toHaveLength(1);
+	});
+
+	it.each([
+		"unsubscribe",
+		"close",
+		"disconnect",
+	] as const)("settles dispatched and queued reads on %s", async (action) => {
+		const { client, subscription, socket } = setup();
+		admit(socket);
+		const first = subscription.readSubset(subset()).catch((error) => error);
+		const queued = subscription
+			.readSubset(subset())
+			.catch((error) => error);
+		start(socket);
+		if (action === "unsubscribe") subscription.unsubscribe();
+		else if (action === "close") client.close();
+		else socket.close();
+		expect(await first).toBeInstanceOf(Error);
+		expect(await queued).toBeInstanceOf(Error);
+	});
+
+	it("keeps renewal on the shared owner and reuses the latest parent after reconnect", async () => {
+		vi.useFakeTimers();
+		const replacement = { ...query(), capability: token("replacement") };
+		const seal = vi.fn(async () => replacement);
+		const { subscription, socket, sockets } = setup({ sealer: { seal } });
+		const updates: OnDemandLiveQueryUpdate<Row>[] = [];
+		subscription.onUpdate((update) => updates.push(update));
+		admit(socket);
+		socket.onSend = (message) => {
+			if (message.type === "ping")
+				socket.receive({ type: "pong", token: message.token });
+		};
+		// The setup helper's broad option type deliberately doesn't promise
+		// autoRenew at compile time; the runtime facade still delegates it.
+		const stop = Reflect.get(subscription, "autoRenew")();
+		await vi.advanceTimersByTimeAsync(50_000);
+		expect(seal).toHaveBeenCalledOnce();
+		expect(socket.sent.at(-1)).toMatchObject({
+			type: "renew",
+			authorization: replacement.capability,
+		});
+		socket.receive({ type: "renewed", live_id: "9" });
+		await vi.advanceTimersByTimeAsync(0);
+		expect(updates).toEqual([]);
+		stop();
+		socket.close();
+		expect(updates).toEqual([{ type: "reset" }]);
+		await vi.advanceTimersByTimeAsync(1_000);
+		const next = sockets[1];
+		if (!next) throw new Error("missing reconnect");
+		admit(next);
+		expect(
+			next.sent.find((message) => message.type === "subscribe"),
+		).toMatchObject({
+			mode: "on-demand",
+			authorization: replacement.capability,
+		});
+		const loaded = subscription.readSubset(subset());
+		start(next);
+		end(next, 0);
+		await loaded;
+		expect(subscription.getState().status).toBe("live");
+	});
+
+	it("refuses unsupported materialization and wrong-parent grants before sending", async () => {
+		const { client, subscription, socket } = setup();
+		// Exercise JavaScript callers as well as the compile-time exclusions.
+		expect(() =>
+			Reflect.apply(client.subscribe, client, [
+				query(),
+				{ mode: "on-demand", materialize: true },
+			]),
+		).toThrow(/materialization/);
+		expect(() =>
+			Reflect.apply(client.subscribe, client, [
+				query(),
+				{ mode: "on-demand", initialData: [] },
+			]),
+		).toThrow(/initialData/);
+		admit(socket);
+		await expect(
+			subscription.readSubset({
+				...subset(),
+				parentQueryFingerprint: "2".repeat(64),
+			}),
+		).rejects.toThrow(/different parent/);
+		await expect(
+			subscription.readSubset({ ...subset(), expiresAt: Date.now() - 1 }),
+		).rejects.toMatchObject({ code: "authorization_expired" });
+		expect(
+			socket.sent.filter((message) => message.type === "read_subset"),
+		).toEqual([]);
+	});
+});

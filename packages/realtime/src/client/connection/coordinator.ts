@@ -26,6 +26,10 @@ import {
 	type ReconnectTimer,
 } from "./reconnect.js";
 import { SubscriptionRecovery } from "./subscription-recovery.js";
+import {
+	type ConnectionSealedSubset,
+	SubsetRequests,
+} from "./subset-requests.js";
 import { setDeadlineTimer } from "./timer.js";
 
 const SOCKET_CONNECTING = 0;
@@ -58,6 +62,10 @@ export interface ConnectionCoordinatorOptions {
 }
 
 export interface ConnectionHandle {
+	readSubset(
+		subset: ConnectionSealedSubset,
+		signal?: AbortSignal,
+	): Promise<string>;
 	renew(query: ConnectionSealedQuery): Promise<void>;
 	fail(error: ConnectionCoordinatorError): void;
 	unsubscribe(): void;
@@ -102,16 +110,19 @@ class ManagedSubscription {
 	liveId?: string;
 	renewing?: Renewal;
 	queuedRenewals: Renewal[] = [];
+	subsets?: SubsetRequests;
 
 	constructor(
 		public query: ConnectionSealedQuery,
 		readonly callbacks: ConnectionCallbacks,
 		readonly events: SubscriptionEventSink,
 		readonly recovery: SubscriptionRecovery,
+		readonly mode: "eager" | "on-demand",
 	) {}
 
 	/** Forget a detached wire attempt, preserving renewals for re-admission. */
 	resetWire(): void {
+		this.subsets?.invalidate();
 		this.recovery.interrupted();
 		this.requestId = undefined;
 		this.requestedCapability = undefined;
@@ -148,6 +159,7 @@ export class ConnectionCoordinator {
 	private reconnectEpisodeGeneration = 0;
 	private readonly reportedClientWarnings = new Set<string>();
 	private requestId = 0n;
+	private subsetId = 0n;
 	private ready = false;
 	private disposed = false;
 	/** True while disconnected() notifies subscriptions; connect() waits. */
@@ -200,6 +212,7 @@ export class ConnectionCoordinator {
 	subscribe(
 		query: ConnectionSealedQuery,
 		callbacks: ConnectionCallbacks,
+		mode: "eager" | "on-demand" = "eager",
 	): ConnectionHandle {
 		if (this.disposed) throw new Error("Realtime client is closed");
 		validateSealedQuery(query);
@@ -215,7 +228,34 @@ export class ConnectionCoordinator {
 				scheduled: (code, attempt, delayMs) =>
 					events.retryScheduled(code, attempt, delayMs),
 			}),
+			mode,
 		);
+		if (mode === "on-demand")
+			managed.subsets = new SubsetRequests({
+				nextId: () => (++this.subsetId).toString(),
+				liveId: () =>
+					this.ready &&
+					this.socket?.readyState === SOCKET_OPEN &&
+					managed.state === "active"
+						? managed.liveId
+						: undefined,
+				register: (liveId, subsetId, observer) =>
+					this.reconciler.registerSubset(liveId, subsetId, observer),
+				send: (message) => this.send(message),
+				transportFailed: (cause) => {
+					this.pendingConnectionError =
+						new ConnectionCoordinatorError(
+							"connection_lost",
+							true,
+							"Realtime subset transport failed",
+							{ cause },
+						);
+					this.closeSocket(
+						APPLICATION_CLOSE,
+						"subset transport failed",
+					);
+				},
+			});
 		this.managedSubscriptions.add(managed);
 		this.activeSubscriptions.add(managed);
 		managed.events.started();
@@ -226,6 +266,18 @@ export class ConnectionCoordinator {
 			if (this.ready) this.sendSubscribe(managed);
 		}
 		return Object.freeze({
+			readSubset: (
+				subset: ConnectionSealedSubset,
+				signal?: AbortSignal,
+			) => {
+				if (managed.state !== "active" || !managed.subsets)
+					return Promise.reject(
+						new Error(
+							"Subset reads require an active on-demand subscription",
+						),
+					);
+				return managed.subsets.read(subset, signal);
+			},
 			renew: (replacement: ConnectionSealedQuery) =>
 				this.renew(managed, replacement),
 			fail: (error: ConnectionCoordinatorError) =>
@@ -240,6 +292,7 @@ export class ConnectionCoordinator {
 		this.cancelReconnectEpisode();
 		const error = new Error("Realtime client is closed");
 		for (const subscription of this.managedSubscriptions) {
+			subscription.subsets?.invalidate(error);
 			subscription.recovery.cancel();
 			this.rejectRenewals(subscription, error);
 		}
@@ -303,6 +356,9 @@ export class ConnectionCoordinator {
 		if (subscription.state === "closed") return;
 		subscription.recovery.cancel();
 		subscription.state = "closed";
+		subscription.subsets?.invalidate(
+			new Error("Live-query subscription is closed"),
+		);
 		this.managedSubscriptions.delete(subscription);
 		this.activeSubscriptions.delete(subscription);
 		subscription.events.unsubscribed();
@@ -441,6 +497,24 @@ export class ConnectionCoordinator {
 			case "client_warning":
 				this.clientWarning(message);
 				return;
+			case "subset_start":
+			case "subset_batch":
+			case "subset_end":
+			case "subset_error": {
+				const subscription = this.liveSubscriptions.get(
+					message.live_id,
+				);
+				this.reconciler.accept(message, mvcc);
+				if (
+					message.type === "subset_end" ||
+					message.type === "subset_error"
+				)
+					subscription?.subsets?.terminal(
+						message.subset_id,
+						message.epoch,
+					);
+				return;
+			}
 			case "ping":
 				this.send({ type: "pong", token: message.token });
 				return;
@@ -495,6 +569,7 @@ export class ConnectionCoordinator {
 				firstSequence: message.first_sequence,
 				columnCount: message.columns.length,
 				target: subscription.callbacks.reconciliation,
+				mode: subscription.mode,
 			});
 			this.reconciler.deactivate(message.live_id);
 			this.detachingLiveIds.add(message.live_id);
@@ -520,7 +595,17 @@ export class ConnectionCoordinator {
 			firstSequence: message.first_sequence,
 			columnCount: message.columns.length,
 			target: subscription.callbacks.reconciliation,
-			lifecycle: subscription.recovery,
+			mode: subscription.mode,
+			lifecycle:
+				subscription.mode === "on-demand"
+					? {
+							ready: () => subscription.recovery.ready(),
+							interrupted: () => {
+								subscription.subsets?.invalidate();
+								subscription.recovery.interrupted();
+							},
+						}
+					: subscription.recovery,
 		});
 		if (acceptedCapability === subscription.query.capability) {
 			this.resolveRenewals(subscription);
@@ -529,6 +614,14 @@ export class ConnectionCoordinator {
 		}
 		subscription.requestedCapability = undefined;
 		subscription.events.admitted();
+		if (
+			subscription.mode === "on-demand" &&
+			subscription.state === "active"
+		) {
+			subscription.recovery.ready();
+			subscription.callbacks.reconciliation.caughtUp();
+			subscription.subsets?.dispatch();
+		}
 	}
 
 	private rejected(
@@ -700,6 +793,9 @@ export class ConnectionCoordinator {
 			type: "subscribe",
 			request_id: requestId,
 			authorization: subscription.query.capability,
+			...(subscription.mode === "on-demand"
+				? { mode: subscription.mode }
+				: {}),
 		});
 	}
 

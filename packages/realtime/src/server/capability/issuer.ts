@@ -9,6 +9,7 @@ import {
 } from "./crypto.js";
 import { queryFingerprint } from "./fingerprint.js";
 import type { RealtimeQueryCapabilityV2 } from "./schema/realtime-query-capability-v2.gen.js";
+import type { RealtimeSubsetCapabilityV1 } from "./schema/realtime-subset-capability-v1.gen.js";
 import type { RealtimeSecret } from "./secret.js";
 
 const SEALED_QUERY_LIFETIME_SECONDS = 60;
@@ -26,6 +27,13 @@ export interface IssuedSealedLiveQuery {
 type ProtectedHeader = RealtimeQueryCapabilityV2["protected"];
 type CapabilityClaims = RealtimeQueryCapabilityV2["claims"];
 type QuerySource = CapabilityClaims["issuer"]["query_source"];
+type SubsetClaims = RealtimeSubsetCapabilityV1["claims"];
+
+export interface IssuedSealedSubset {
+	readonly capability: string;
+	readonly parentQueryFingerprint: string;
+	readonly expiresAt: number;
+}
 
 /** Create a local Compact-JWE issuer backed by an opaque Realtime secret. */
 export function createCapabilityIssuer(
@@ -82,10 +90,71 @@ export function createCapabilityIssuer(
 	};
 }
 
+/** Seal a complete subset SELECT against an exact authorized parent. */
+export function createSubsetCapabilityIssuer(
+	secret: RealtimeSecret,
+	database: string,
+	errorDetails: CapabilityClaims["error_details"] = "safe",
+	clock: () => number = Date.now,
+): (
+	parent: PreparedLiveQuery,
+	subset: PreparedLiveQuery,
+	querySource?: QuerySource,
+) => Promise<IssuedSealedSubset> {
+	const keyPromise = importAesKey(secret.key);
+	return async (parent, subset, querySource = "custom") => {
+		const parentQueryFingerprint = await queryFingerprint(parent);
+		const issuedAt = Math.floor(clock() / 1_000);
+		const expiresAt = issuedAt + SEALED_QUERY_LIFETIME_SECONDS;
+		const claims: SubsetClaims = {
+			v: 2,
+			aud: "realtime-proxy",
+			purpose: "read_subset",
+			database,
+			error_details: errorDetails,
+			issuer: {
+				sdk: REALTIME_SDK,
+				release_line: REALTIME_RELEASE_LINE,
+				query_source: querySource,
+			},
+			parent: {
+				query_fingerprint: parentQueryFingerprint,
+				sql: parent.sql,
+				parameters: encodeParameters(parent),
+			},
+			sql: subset.sql,
+			parameters: encodeParameters(subset),
+			iat: issuedAt,
+			exp: expiresAt,
+		};
+		return Object.freeze({
+			capability: await encryptCompactJwe(
+				await keyPromise,
+				{ alg: "dir", enc: "A256GCM", v: 2 },
+				claims,
+			),
+			parentQueryFingerprint,
+			expiresAt: expiresAt * 1_000,
+		});
+	};
+}
+
+function encodeParameters(
+	query: PreparedLiveQuery,
+): CapabilityClaims["parameters"] {
+	return query.parameters.map((parameter) => ({
+		type_oid: parameter.typeOid,
+		value:
+			parameter.value === null
+				? null
+				: encodeBase64(utf8(parameter.value)),
+	}));
+}
+
 async function encryptCompactJwe(
 	key: CryptoKey,
 	header: ProtectedHeader,
-	claims: CapabilityClaims,
+	claims: CapabilityClaims | SubsetClaims,
 ): Promise<string> {
 	const encodedHeader = encodeBase64Url(utf8(JSON.stringify(header)));
 	const iv = webCrypto().getRandomValues(new Uint8Array(IV_BYTES));

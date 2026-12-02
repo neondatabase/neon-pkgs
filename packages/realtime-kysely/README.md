@@ -13,7 +13,7 @@ backend SDK while preserving Kysely's inferred result-row type.
 npm install @neon/realtime @neon/realtime-kysely kysely
 ```
 
-> **Requirements:** Node.js >= 20.19, `@neon/realtime` 0.2, and Kysely 0.28.17 or
+> **Requirements:** Node.js >= 20.19, `@neon/realtime` 0.3, and Kysely 0.28.17 or
 > 0.29.x. Both `@neon/realtime` and Kysely are peer dependencies. Kysely 0.29
 > itself requires Node.js >= 22.
 
@@ -65,6 +65,29 @@ database connection. The adapter runs Kysely's query-transforming plugins,
 then compiles the resulting operation tree using Kysely's PostgreSQL compiler.
 Keep sealing on the application backend and authorize the caller before
 returning the sealed query.
+
+## Subset queries
+
+Bind the authorized parent once, then use Kysely's native methods to describe a
+subset of its output:
+
+```ts
+const parent = realtime.query(query);
+const sealedSubset = await parent.sealSubset(subsetQuery =>
+  subsetQuery.where("body", "=", "hello").orderBy("id").limit(50),
+);
+```
+
+Column names and operand types are inferred from the parent's selected output,
+including aliases and named computed outputs. Each callback gets a fresh SELECT
+builder over `__parent`. `parent.source` provides the same typed relation for
+advanced selects such as `db.selectFrom(parent.source).selectAll()`; pass that
+select directly to `sealSubset()`.
+
+The parent SQL and parameters stay separate from the compiled subset. The SDK
+uses Kysely's compile-only driver to construct this SELECT without connecting
+to a database. Subsets must keep the parent's full projection; the service
+checks their supported structure when the grant is read.
 
 ## Parameters
 
