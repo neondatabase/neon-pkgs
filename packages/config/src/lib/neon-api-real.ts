@@ -293,6 +293,7 @@ const branchStorageSchema = z.object({
 const functionDeploymentSchema = z.object({
 	id: z.number(),
 	status: z.string(),
+	error: z.string().optional(),
 });
 const neonFunctionSchema = z.object({
 	id: z.string(),
@@ -1420,6 +1421,27 @@ class RealNeonApi implements NeonApi {
 		);
 	}
 
+	async updateBranchFunction(
+		projectId: string,
+		branchId: string,
+		slug: string,
+		input: { name: string },
+	): Promise<NeonFunctionSnapshot> {
+		return this.call(
+			`updateBranchFunction(${projectId}/${branchId}/${slug})`,
+			async () => {
+				const data = await this.patchJson(
+					`${branchPreviewPath(projectId, branchId, "functions")}/${encodeURIComponent(slug)}`,
+					{ name: input.name },
+				);
+				return functionToSnapshot(
+					functionGetResponseSchema.parse(data).function,
+				);
+			},
+			{ projectId, mutating: true },
+		);
+	}
+
 	async listBranchTriggers(
 		projectId: string,
 		branchId: string,
@@ -1921,6 +1943,7 @@ function deploymentToSnapshot(
 	return {
 		id: deployment.id,
 		status: normalizeDeploymentStatus(deployment.status),
+		...(deployment.error === undefined ? {} : { error: deployment.error }),
 	};
 }
 
@@ -2100,7 +2123,7 @@ export function customDomainsUnavailableError(err: unknown): unknown {
  * `HTTP <status> <reason>` line, includes the raw Neon API message + request id,
  * gives status-specific guidance (see {@link platformFeatureUnavailableHint}),
  * and offers removing the feature from the policy as an escape hatch.
- * `status`/`requestId` are also kept on `details` for programmatic consumers.
+ * `status`/`neonMessage`/`requestId` are also kept on `details` for programmatic consumers.
  */
 export function previewUnavailableError(
 	err: unknown,
@@ -2140,6 +2163,7 @@ export function previewUnavailableError(
 			details: {
 				feature: featureLabel,
 				...(status !== undefined ? { status } : {}),
+				...(neonMessage !== undefined ? { neonMessage } : {}),
 				...(requestId !== undefined ? { requestId } : {}),
 			},
 		},

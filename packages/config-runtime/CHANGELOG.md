@@ -1,5 +1,74 @@
 # @neondatabase/config-runtime
 
+## 1.14.4
+
+### Patch Changes
+
+- eb66279: `neon env pull` and the pull in `link` / `checkout` now remove `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_ENDPOINT_URL_S3` when they hold another branch's Neon Object Storage credentials and the pulled branch lists no buckets, and print a warning that names the bucket list's response. Previously they stayed in the file and pointed the app at the other branch's buckets. `pullConfig` reports a failed bucket read it treats as "no buckets" as `bucketsUnavailable`, and the error `previewUnavailableError` returns keeps the Neon API message on `details.neonMessage`.
+- Updated dependencies [eb66279]
+  - @neon/config@1.14.13
+
+## 1.14.3
+
+### Patch Changes
+
+- @neon/config@1.14.12
+
+## 1.14.2
+
+### Patch Changes
+
+- @neon/config@1.14.11
+
+## 1.14.1
+
+### Patch Changes
+
+- @neon/config@1.14.10
+
+## 1.14.0
+
+### Minor Changes
+
+- 8c094a6: `neon config plan` and `neon deploy` list the env keys each function deploy sets and unsets under its `function <slug>` line, so a declared variable that `neon.ts` read as unset is visible before it is removed. `pushConfig` reports the same key names as `envSet` and `envUnset` in the `details` of each `function:<slug>` change.
+
+## 1.13.1
+
+### Patch Changes
+
+- @neon/config@1.14.9
+
+## 1.13.0
+
+### Minor Changes
+
+- 438d8c2: `neon deploy`, `neon checkout`, `neon config apply`, and `apply()` now wait for every function deployment they submit to finish building before reporting success, and fail with the platform's reason when a build fails. Previously they returned while the build was still running, so the printed function URL answered 404 until it finished. `neon deploy --no-wait` (and `waitForFunctionBuilds: false` on `apply()`) keeps the previous behavior.
+
+### Patch Changes
+
+- Updated dependencies [438d8c2]
+  - @neon/config@1.14.8
+
+## 1.12.10
+
+### Patch Changes
+
+- @neon/config@1.14.7
+
+## 1.12.9
+
+### Patch Changes
+
+- 6568f37: Deploying a Function from `neon.ts` now sets the display name declared in `functions.<slug>.name`, and resets a name changed elsewhere back to it. Before, the deployed Function kept its slug as its name. A name made only of whitespace is now rejected when `neon.ts` loads, since the Functions API refuses it.
+- Updated dependencies [6568f37]
+  - @neon/config@1.14.6
+
+## 1.12.8
+
+### Patch Changes
+
+- @neon/config@1.14.5
+
 ## 1.12.7
 
 ### Patch Changes

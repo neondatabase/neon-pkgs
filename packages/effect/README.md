@@ -100,7 +100,7 @@ Retries for `423`, `429` and `503` (including `Retry-After` handling), readiness
 
 | Class / `_tag` | Fields |
 | --- | --- |
-| `NeonApiError` | `status`, `code`, `requestId`, `response`, `body` |
+| `NeonApiError` | `status`, `code`, `requestId`, `cfRay`, `response`, `body` |
 | `NeonNotFoundError` | Same HTTP fields; 404 |
 | `NeonAuthError` | Same HTTP fields; 401/403 |
 | `NeonRateLimitError` | Same HTTP fields; 429 after retries |

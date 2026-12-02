@@ -7,7 +7,12 @@ import type {
 } from "@neon/sdk";
 import prompts, { type InitialReturnValue } from "prompts";
 import type yargs from "yargs";
-import { isNeonApiError, messageFromBody } from "../api.js";
+import {
+	isNeonApiError,
+	messageFromBody,
+	projectKeyNote,
+	scopedKeyProject,
+} from "../api.js";
 import { isClaimableEnvTarget } from "../claimable/state.js";
 import { defaultDir } from "../config.js";
 import {
@@ -204,7 +209,13 @@ export const builder = (argv: yargs.Argv) =>
 		)
 		.strict();
 
-export const runLink = async (props: LinkProps) => {
+/** A verified link. `created` is true when the link created the project it pinned. */
+export type LinkResult = { created: boolean };
+
+/** Resolves to `undefined` when nothing was verified: `--clear`, `--no-checks`, or a declined re-link. */
+export const runLink = async (
+	props: LinkProps,
+): Promise<LinkResult | undefined> => {
 	if (props.clear) {
 		clearContext(props.contextFile);
 		return;
@@ -224,14 +235,12 @@ export const runLink = async (props: LinkProps) => {
 	}
 
 	if (canResolveNonInteractively(inputs, existing)) {
-		await runNonInteractive(props, inputs, existing);
-		return;
+		return runNonInteractive(props, inputs, existing);
 	}
 
 	if (props.yes) {
 		const resolved = await resolveYesInputs(props, inputs);
-		await runNonInteractive(props, resolved, existing);
-		return;
+		return runNonInteractive(props, resolved, existing);
 	}
 
 	if (!canPromptInteractively()) {
@@ -249,7 +258,7 @@ export const runLink = async (props: LinkProps) => {
 		);
 	}
 
-	await runInteractive(props, inputs);
+	return runInteractive(props, inputs);
 };
 
 export const handler = runLink;
@@ -505,6 +514,12 @@ const verifyOrgAccess = async (
 		const status = httpStatus(err);
 		if (status === 401) {
 			throw err;
+		}
+		const scoped = scopedKeyProject(err);
+		if (scoped !== undefined) {
+			throw new LinkInputError(
+				`${projectKeyNote(scoped)} Pass --project-id ${scoped} instead of --project-name to use that project, or use a personal or organization API key to create one.`,
+			);
 		}
 		if (status === 403 || status === 404) {
 			throw new LinkInputError(
@@ -764,7 +779,7 @@ const runNonInteractive = async (
 	props: LinkProps,
 	inputs: Inputs,
 	existing: Context,
-) => {
+): Promise<LinkResult> => {
 	// Create a new project and link it.
 	if (inputs.projectName) {
 		const orgId = mustString(inputs.orgId, "orgId");
@@ -792,7 +807,7 @@ const runNonInteractive = async (
 			projectName: created.project.name,
 			regionId: created.project.region_id,
 		});
-		return;
+		return { created: true };
 	}
 
 	// Link an explicitly named existing project.
@@ -824,7 +839,7 @@ const runNonInteractive = async (
 			branchRef: resolved.ref,
 			created: false,
 		});
-		return;
+		return { created: false };
 	}
 
 	// Pin a branch in the already-linked project.
@@ -857,7 +872,7 @@ const runNonInteractive = async (
 			branchRef: resolved.ref,
 			created: false,
 		});
-		return;
+		return { created: false };
 	}
 
 	throw orgNeedsProjectError(props, inputs);
@@ -867,7 +882,10 @@ const runNonInteractive = async (
 // Interactive mode (TTY)
 // ----------------------------------------------------------------------------
 
-const runInteractive = async (props: LinkProps, inputs: Inputs) => {
+const runInteractive = async (
+	props: LinkProps,
+	inputs: Inputs,
+): Promise<LinkResult | undefined> => {
 	if (!props.yes) {
 		const proceed = await confirmRelinkIfNeeded(props);
 		if (!proceed) {
@@ -923,7 +941,7 @@ const runInteractive = async (props: LinkProps, inputs: Inputs) => {
 			projectName: created.project.name,
 			regionId: created.project.region_id,
 		});
-		return;
+		return { created: true };
 	}
 
 	// Need to ask: existing project or create a new one?
@@ -956,7 +974,7 @@ const runInteractive = async (props: LinkProps, inputs: Inputs) => {
 			projectName: action.name,
 			regionId: action.regionId,
 		});
-		return;
+		return { created: false };
 	}
 
 	if (inputs.branch) {
@@ -991,6 +1009,7 @@ const runInteractive = async (props: LinkProps, inputs: Inputs) => {
 		projectName: created.project.name,
 		regionId: created.project.region_id,
 	});
+	return { created: true };
 };
 
 const confirmRelinkIfNeeded = async (props: LinkProps): Promise<boolean> => {
@@ -1051,7 +1070,7 @@ type ProjectChoice =
 	| { type: "create"; suggestedName?: string };
 
 const promptProjectChoice = async (
-	projects: ProjectListItem[],
+	projects: LinkableProject[],
 	suggestedName: string | undefined,
 	opts: { allowCreate: boolean },
 ): Promise<ProjectChoice> => {
@@ -1204,18 +1223,30 @@ const detectOrgIdFromProjects = async (
 	}
 };
 
+type LinkableProject = Pick<ProjectListItem, "id" | "name" | "region_id">;
+
+/** Every project in `orgId`; for a project-scoped key, which the API refuses the list, the one it reaches. */
 const listAllProjects = async (
 	props: CommonProps,
 	orgId: string,
-): Promise<ProjectListItem[]> => {
-	const result: ProjectListItem[] = [];
+): Promise<LinkableProject[]> => {
+	const result: LinkableProject[] = [];
 	let cursor: string | undefined;
 	while (true) {
-		const { data } = await props.apiClient.listProjects({
-			limit: PROJECTS_LIST_LIMIT,
-			org_id: orgId,
-			cursor,
-		});
+		let page: Awaited<ReturnType<typeof props.apiClient.listProjects>>;
+		try {
+			page = await props.apiClient.listProjects({
+				limit: PROJECTS_LIST_LIMIT,
+				org_id: orgId,
+				cursor,
+			});
+		} catch (err) {
+			const scoped = scopedKeyProject(err);
+			if (scoped === undefined) throw err;
+			const { data } = await props.apiClient.getProject(scoped);
+			return [data.project];
+		}
+		const { data } = page;
 		result.push(...data.projects);
 		cursor = data.pagination?.cursor;
 		if (data.projects.length < PROJECTS_LIST_LIMIT) {

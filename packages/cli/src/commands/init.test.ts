@@ -26,6 +26,7 @@ import {
 	namedAgentsUnavailable,
 } from "../init/copy.js";
 import type { InitAgentSetup } from "../init/plan.js";
+import type { InitConfigFn } from "../init/run.js";
 import type { AgentType } from "../mcp/agents.js";
 import { test as cliTest } from "../test_utils/fixtures.js";
 import { npmEnvForIsolatedHome } from "../test_utils/npm_env.js";
@@ -302,6 +303,7 @@ describe("init handler", () => {
 		expect(takeCommandSuccessExtras()).toEqual({
 			init_kind: "empty-skip",
 			agent_setup: "skills",
+			tooling_installed: ["skills"],
 		});
 	});
 
@@ -395,6 +397,32 @@ describe("init handler", () => {
 		expect(out).toMatch(/neon claim create/);
 	});
 
+	test("the saved-key step names the profile NEON_PROFILE selects", async () => {
+		const cwd = mkdtempSync(join(tmpdir(), "neon-init-env-profile-"));
+		const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+		vi.stubEnv("NEON_PROFILE", "work");
+		const { handler } = await import("./init.js");
+
+		try {
+			await handler(
+				baseProps({
+					cwd,
+					operations: makeOperations(),
+					yes: true,
+					contextFile: join(cwd, ".neon"),
+					linkProject: vi.fn().mockResolvedValue(undefined),
+					hasLocalCredentials: () => false,
+				}),
+			);
+		} finally {
+			vi.unstubAllEnvs();
+		}
+
+		expect(stdoutText(stdout)).toContain(
+			'echo "$KEY" | neon profile create work --api-key -',
+		);
+	});
+
 	test("Custom -y unanswered project setup skips link when unauthenticated", async () => {
 		const cwd = mkdtempSync(join(tmpdir(), "neon-init-custom-unauth-"));
 		writeFileSync(join(cwd, "package.json"), "{}\n");
@@ -419,6 +447,7 @@ describe("init handler", () => {
 		expect(takeCommandSuccessExtras()).toEqual({
 			init_kind: "existing",
 			agent_setup: "skip",
+			tooling_installed: [],
 		});
 	});
 
@@ -563,6 +592,7 @@ describe("init handler", () => {
 					link: "linked",
 					config: "created",
 					agents_installed: [],
+					tooling_installed: [],
 					error_step: "plugins",
 					error_code: "PLUGINS_CLI_FAILED",
 					error_message: expect.stringMatching(
@@ -615,6 +645,7 @@ describe("init handler", () => {
 					outcome: "error",
 					link: "linked",
 					agents_installed: ["opencode"],
+					tooling_installed: ["skills", "mcp"],
 					error_step: "plugins",
 				}),
 			);
@@ -745,6 +776,7 @@ describe("init handler", () => {
 				expect.objectContaining({
 					outcome: "error",
 					agents_installed: ["cursor"],
+					tooling_installed: ["plugins"],
 					error_step: "link",
 					error_message: "link failed",
 					error_steps: ["link"],
@@ -798,6 +830,9 @@ describe("init handler", () => {
 		expect(out).toContain(
 			"mcp -y --project-id prj-new --agent mcporter --oauth",
 		);
+		expect(takeCommandSuccessExtras()).toMatchObject({
+			tooling_installed: [],
+		});
 	});
 
 	test("an offline pin with only Postgres names env pull as the step after login", async () => {
@@ -938,6 +973,11 @@ describe("init handler", () => {
 		);
 		expect(linkProject).toHaveBeenCalled();
 		expect(initConfig).toHaveBeenCalled();
+		expect(takeCommandSuccessExtras()).toEqual({
+			init_kind: "existing",
+			agent_setup: "mixed",
+			tooling_installed: ["plugins", "skills", "mcp"],
+		});
 	});
 
 	test("--mcp-auth api-key finishes the other steps, then reports the mint failure", async () => {
@@ -950,6 +990,8 @@ describe("init handler", () => {
 		const initConfig = vi.fn().mockResolvedValue(undefined);
 		const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
 		const { handler } = await import("./init.js");
+		const { trackEvent } = await import("../analytics.js");
+		vi.mocked(trackEvent).mockClear();
 
 		await expect(
 			handler(
@@ -962,10 +1004,23 @@ describe("init handler", () => {
 					projectId: "prj-example",
 					linkProject,
 					initConfig,
+					analytics: true,
 					contextFile: join(cwd, ".neon"),
 				}),
 			),
 		).rejects.toThrow(CannotMintApiKeyError);
+
+		expect(
+			vi
+				.mocked(trackEvent)
+				.mock.calls.find((call) => call[0] === "cli_init_end")?.[1],
+		).toEqual(
+			expect.objectContaining({
+				outcome: "error",
+				agent_setup: "skills-mcp",
+				tooling_installed: ["skills"],
+			}),
+		);
 
 		expect(ops.installMcp).toHaveBeenCalledTimes(1);
 		expect(ops.installSkills).toHaveBeenCalledTimes(1);
@@ -1057,6 +1112,9 @@ describe("init handler", () => {
 		expect(linkProject).toHaveBeenCalled();
 		expect(ops.installMcp).toHaveBeenCalledTimes(1);
 		expect(ops.installMcp.mock.calls[0]?.[0].oauth).toBeFalsy();
+		expect(takeCommandSuccessExtras()).toMatchObject({
+			tooling_installed: ["skills", "mcp"],
+		});
 	});
 
 	test("an MCP-only agent whose key cannot be minted reports no agent tooling", async () => {
@@ -1116,6 +1174,7 @@ describe("init handler", () => {
 		expect(takeCommandSuccessExtras()).toEqual({
 			init_kind: "existing",
 			agent_setup: "plugin",
+			tooling_installed: ["plugins"],
 		});
 	});
 
@@ -1811,6 +1870,7 @@ describe("init handler", () => {
 		expect(takeCommandSuccessExtras()).toEqual({
 			init_kind: "existing",
 			agent_setup: result,
+			tooling_installed: [...steps],
 		});
 	});
 
@@ -2119,7 +2179,7 @@ describe("init handler", () => {
 		);
 	});
 
-	test("services awaiting a deploy pull only Postgres after writing neon.ts", async () => {
+	test("services that may await a deploy are pulled when the branch has them", async () => {
 		const cwd = mkdtempSync(join(tmpdir(), "neon-init-extra-svc-"));
 		writeFileSync(join(cwd, "package.json"), "{}\n");
 		const contextFile = join(cwd, ".neon");
@@ -2146,7 +2206,10 @@ describe("init handler", () => {
 
 		expect(envPull).toHaveBeenCalledTimes(1);
 		expect(envPull).toHaveBeenCalledWith(
-			expect.objectContaining({ services: ["postgres"] }),
+			expect.objectContaining({
+				services: ["postgres", "auth"],
+				optionalServices: ["auth"],
+			}),
 		);
 		const out = stdoutText(stdout);
 		expect(out).toContain("neon checkout dev --create");
@@ -2183,8 +2246,9 @@ describe("init handler", () => {
 
 		expect(envPull).toHaveBeenCalledWith(
 			expect.objectContaining({
-				services: ["postgres", "functions"],
+				services: ["postgres", "auth", "functions"],
 				envKeys: [],
+				optionalServices: ["auth"],
 			}),
 		);
 		const out = stdoutText(stdout);
@@ -2483,19 +2547,178 @@ describe("init handler", () => {
 		expect(envPull).not.toHaveBeenCalled();
 	});
 
+	describe("neon.ts for the project init links", () => {
+		const linkTo = (contextFile: string, created: boolean) =>
+			vi.fn(async () => {
+				writeFileSync(
+					contextFile,
+					`${JSON.stringify({ projectId: "proj-1", branch: "main" })}\n`,
+				);
+				return { created };
+			});
+
+		const runYes = async (
+			created: boolean,
+			overrides: Record<string, unknown> = {},
+		) => {
+			const cwd = mkdtempSync(join(tmpdir(), "neon-init-seed-"));
+			writeFileSync(join(cwd, "package.json"), "{}\n");
+			const contextFile = join(cwd, ".neon");
+			const linkProject = linkTo(contextFile, created);
+			const initConfig = vi.fn().mockResolvedValue(undefined);
+			const envPull = vi.fn().mockResolvedValue({ status: "empty" });
+			const stdout = vi
+				.spyOn(process.stdout, "write")
+				.mockReturnValue(true);
+			const { handler } = await import("./init.js");
+			await handler(
+				baseProps({
+					cwd,
+					operations: makeOperations(),
+					yes: true,
+					contextFile,
+					linkProject,
+					initConfig,
+					envPull,
+					...overrides,
+				}),
+			);
+			return {
+				linkProject,
+				initConfig,
+				envPull,
+				out: stdoutText(stdout),
+			};
+		};
+
+		test("an existing project seeds neon.ts from its branch and pulls from that policy", async () => {
+			const { trackEvent } = await import("../analytics.js");
+			vi.mocked(trackEvent).mockClear();
+			const { initConfig, envPull, out } = await runYes(false, {
+				analytics: true,
+			});
+
+			expect(initConfig).toHaveBeenCalledTimes(1);
+			expect(initConfig).toHaveBeenCalledWith(
+				expect.objectContaining({
+					install: true,
+					fromBranch: true,
+					project: expect.objectContaining({
+						projectId: "proj-1",
+						branch: "main",
+					}),
+				}),
+			);
+			expect(initConfig.mock.calls[0]?.[0]).not.toHaveProperty(
+				"services",
+			);
+			expect(envPull).toHaveBeenCalledTimes(1);
+			expect(envPull).toHaveBeenCalledWith(
+				expect.not.objectContaining({ services: expect.anything() }),
+			);
+			expect(out).toContain("neon.ts created from the linked branch");
+			const end = vi
+				.mocked(trackEvent)
+				.mock.calls.find((call) => call[0] === "cli_init_end")?.[1];
+			expect(end).toEqual(
+				expect.objectContaining({ config: "seeded", services: null }),
+			);
+		});
+
+		test("a failed neon.ts step fails init at the config step", async () => {
+			const { trackEvent } = await import("../analytics.js");
+			vi.mocked(trackEvent).mockClear();
+			const envPull = vi.fn();
+
+			await expect(
+				runYes(false, {
+					analytics: true,
+					initConfig: vi
+						.fn()
+						.mockRejectedValue(new Error("neon.ts step failed")),
+					envPull,
+				}),
+			).rejects.toThrow("neon.ts step failed");
+			expect(envPull).not.toHaveBeenCalled();
+			const end = vi
+				.mocked(trackEvent)
+				.mock.calls.find((call) => call[0] === "cli_init_end")?.[1];
+			expect(end).toEqual(
+				expect.objectContaining({ error_step: "config" }),
+			);
+		});
+
+		test("a new project keeps the starter policy", async () => {
+			const { initConfig, out } = await runYes(true);
+
+			expect(initConfig).toHaveBeenCalledWith(
+				expect.objectContaining({ services: ["postgres"] }),
+			);
+			expect(initConfig.mock.calls[0]?.[0]).not.toHaveProperty(
+				"fromBranch",
+			);
+			expect(initConfig.mock.calls[0]?.[0]).not.toHaveProperty("project");
+			expect(out).not.toContain("from the linked branch");
+		});
+
+		test("Custom skips the services picker for an existing project and seeds", async () => {
+			const pickServices = vi.fn(async () => ["auth" as const]);
+			const { initConfig } = await runYes(false, {
+				yes: false,
+				pickAgentSetup: async () => "skip",
+				pickConfig: async () => true,
+				pickServices,
+				pickPackageManager: async () => "npm",
+			});
+
+			expect(pickServices).not.toHaveBeenCalled();
+			expect(initConfig).toHaveBeenCalledWith(
+				expect.objectContaining({ fromBranch: true }),
+			);
+		});
+
+		test("--services wins over seeding on an existing project", async () => {
+			const { initConfig } = await runYes(false, { services: ["auth"] });
+
+			expect(initConfig).toHaveBeenCalledWith(
+				expect.objectContaining({ services: ["auth"] }),
+			);
+			expect(initConfig.mock.calls[0]?.[0]).not.toHaveProperty(
+				"fromBranch",
+			);
+		});
+
+		test("--no-config writes no neon.ts and leaves the env pull to link", async () => {
+			const { linkProject, initConfig, envPull } = await runYes(false, {
+				config: false,
+			});
+
+			expect(initConfig).not.toHaveBeenCalled();
+			expect(linkProject).toHaveBeenCalledWith(
+				expect.objectContaining({ envPull: true, deferEnvPull: false }),
+			);
+			expect(envPull).not.toHaveBeenCalled();
+		});
+	});
+
 	test("a failed dependency install reports its cause on screen and in cli_init_end", async () => {
 		const cwd = mkdtempSync(join(tmpdir(), "neon-init-install-fails-"));
 		writeFileSync(join(cwd, "package.json"), "{}\n");
-		const { ConfigInstallFailed } = await import("./config.js");
-		const initConfig = vi
-			.fn()
-			.mockRejectedValue(
-				new ConfigInstallFailed(
-					"npm install @neon/config @neon/env",
-					"npm",
-					"ERESOLVE",
-				),
-			);
+		writeFileSync(join(cwd, "package-lock.json"), "{}\n");
+		const { initCmd } = await import("./config.js");
+		const initConfig = vi.fn<InitConfigFn>((input) =>
+			initCmd({
+				cwd: input.cwd,
+				install: input.install,
+				silent: true,
+				requireInstall: true,
+				...(input.services ? { services: input.services } : {}),
+				...(input.packageManager
+					? { packageManager: input.packageManager }
+					: {}),
+				run: () => Promise.resolve({ ok: false, detail: "ERESOLVE" }),
+			}),
+		);
 		const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
 		const { handler } = await import("./init.js");
 		const { trackEvent } = await import("../analytics.js");
@@ -2522,7 +2745,11 @@ describe("init handler", () => {
 		expect(out).toContain(
 			"Could not install the Neon dependencies with npm (ERESOLVE).",
 		);
-		expect(out).toContain("npm install @neon/config @neon/env");
+		expect(out).toContain(
+			"npm stops on a peer dependency conflict in this project's dependency tree.",
+		);
+		expect(out).toContain("npm install --force @neon/config @neon/env");
+		expect(out).not.toContain("npm install @neon/config @neon/env");
 		const end = vi
 			.mocked(trackEvent)
 			.mock.calls.find((call) => call[0] === "cli_init_end")?.[1];
@@ -2531,6 +2758,8 @@ describe("init handler", () => {
 				outcome: "error",
 				error_step: "config",
 				error_code: "DEPENDENCY_INSTALL_FAILED",
+				error_message:
+					"Could not install the Neon dependencies with npm (ERESOLVE).",
 				error_detail: "ERESOLVE",
 			}),
 		);
@@ -2783,7 +3012,7 @@ describe("init CLI", () => {
 			["init", "-y", "--agent", "not-an-agent"],
 			{ snapshot: false, code: 1, outputTable: true },
 		);
-		expect(stderr).toMatch(/Unknown agent: "not-an-agent"/);
+		expect(stderr).toMatch(/Unknown agent: <redacted invalid value>/);
 		expect(stderr).not.toMatch(/Unknown argument: agent/);
 	});
 
@@ -2894,6 +3123,7 @@ describe("init CLI", () => {
 		expect(takeCommandSuccessExtras()).toEqual({
 			init_kind: "empty-skip",
 			agent_setup: "skip",
+			tooling_installed: [],
 		});
 	});
 
@@ -2920,6 +3150,7 @@ describe("init CLI", () => {
 		expect(takeCommandSuccessExtras()).toEqual({
 			init_kind: "existing",
 			agent_setup: "skills-mcp",
+			tooling_installed: ["skills", "mcp"],
 		});
 	});
 });

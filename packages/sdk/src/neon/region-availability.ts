@@ -109,6 +109,7 @@ export async function explainRegionUnavailable(
 			status: error.status,
 			code: error.code,
 			requestId: error.requestId,
+			cfRay: error.cfRay,
 			response: error.response,
 			body: error.body,
 		},

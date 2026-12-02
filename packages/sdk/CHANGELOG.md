@@ -1,5 +1,53 @@
 # @neon/sdk
 
+## 7.19.0
+
+### Minor Changes
+
+- 6c4c05a: API errors now carry `cfRay`, the Cloudflare Ray ID from the response's `CF-Ray` header. It is the only id on an error Cloudflare returned itself, such as a 524 timeout; quote it, with `requestId` when present, in support requests. When the error body has no `request_id`, `requestId` now reads the `X-Neon-Ret-Request-Id` header the Neon API sends, then falls back to `X-Request-Id` as before.
+
+## 7.18.0
+
+### Minor Changes
+
+- 8e50f04: `scopedKeyProjectId(error.body)` returns the project a project-scoped API key is limited to when the error is the API refusing that key a request outside its project, such as listing projects. Exported from `@neon/sdk` and `@neon/sdk/raw`.
+- cae02f7: SQL tools now name the reason when the SQL endpoint sends no response (for example `ECONNRESET`) and keep the `fetch` failure as `cause`; `database.inspect` no longer reports this as an `InspectDiagnosticError`. `@neon/sdk` exports `describeTransportFailure`.
+
+## 7.17.1
+
+### Patch Changes
+
+- 9329f5b: When a mutation waits for its operations and one ends `failed`, `error`, or `cancelled`, the error now names the project the operation ran on, plus its branch and compute when it has them. It also says the change may be partly applied, and says to wait for the project's other operations to finish and check the current state before retrying.
+
+## 7.17.0
+
+### Minor Changes
+
+- 489e3be: Refresh the vendored Neon OpenAPI spec. `@neon/sdk/raw` adds `getRegionVpcEndpointServices` (`GET /regions/{region_id}/vpc_endpoint_services`, beta), which returns the AWS VPC endpoint service names for Private Networking in a region; `Organization` gains the optional `sso_enforcement_grace_until`, and `IdentityProviderId` adds `chatgpt`.
+
+## 7.16.0
+
+### Minor Changes
+
+- 6222fd0: Add `neon.request({ method, path, query, body })` for any API route, with the client's auth, retries, and typed errors, and the `@neon/sdk/openapi` subpath to fetch, list, search, and describe the endpoints of the released Neon OpenAPI spec.
+
+## 7.15.0
+
+### Minor Changes
+
+- 3471479: `branches.delete` now resolves to the deleted `Branch`, or `null` when the project has no branch with that id, instead of `void`. The `branches.delete` tool (`delete_branch` on the Neon MCP server) returns the same value instead of `null` for every call.
+
+### Patch Changes
+
+- 8aa3363: With `waitForReadiness`, `postgres.endpoints.create`, `update`, `start`, `suspend`, and `restart` now return the endpoint read after their operations finish, so `current_state`, `pending_state`, and `started_at` match a later `get`. The `create_postgres_endpoint`, `update_postgres_endpoint`, `start_postgres_endpoint`, `suspend_postgres_endpoint`, and `restart_postgres_endpoint` tools return that endpoint too.
+- bf0da21: When `branches.create` or `branches.createAndConnect` is refused because the parent branch has an expiration date, `error.message` now names the parent and says how to proceed: branch from a parent without an expiration date, or remove the parent's expiration (`expires_at: null`) after the user agrees. The message ends with the API's own text, which `body.message` still holds verbatim; `status`, `code`, and `requestId` are unchanged.
+
+## 7.14.3
+
+### Patch Changes
+
+- 2fe06c0: `createNeonClient` now retries a `GET` whose connection dropped before a response (`ECONNRESET`, `EPIPE`, `UND_ERR_SOCKET`) within the `retries` budget. This includes the lookups in `postgres.connectionString`, which also start retrying `423`, `429`, and `503`.
+
 ## 7.14.2
 
 ### Patch Changes
