@@ -1,5 +1,12 @@
 # @neondatabase/config
 
+## 1.14.14
+
+### Patch Changes
+
+- Updated dependencies [de832d2]
+  - @neon/sdk@7.19.1
+
 ## 1.14.13
 
 ### Patch Changes
