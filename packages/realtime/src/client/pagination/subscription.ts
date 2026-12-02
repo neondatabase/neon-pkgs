@@ -65,6 +65,7 @@ export class PaginatedSubscription<Row, Demand>
 	private exhausted: boolean | undefined;
 	private nextPageError: unknown;
 	private generation = 0;
+	private stateVersion = 0;
 	private pending?: Load<Row>;
 	private closed = false;
 	private failure?: LiveQueryError;
@@ -418,11 +419,19 @@ export class PaginatedSubscription<Row, Demand>
 		this.snapshot = next;
 		const stateChanged =
 			previous.status !== next.status || previous.error !== next.error;
-		if (stateChanged)
-			for (const listener of [...this.stateListeners])
-				this.notify(() => listener(next));
-		for (const listener of [...this.listeners])
+		if (stateChanged) {
+			const stateVersion = ++this.stateVersion;
+			for (const listener of [...this.stateListeners]) {
+				// Loading or data changes preserve this lifecycle notification.
+				if (this.stateVersion !== stateVersion) return;
+				this.notify(() => listener(this.snapshot));
+			}
+		}
+		for (const listener of [...this.listeners]) {
+			// A listener may synchronously publish a newer snapshot.
+			if (this.snapshot !== next) return;
 			this.notify(() => listener(next));
+		}
 	}
 
 	private notify(callback: () => void): void {

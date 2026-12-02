@@ -9,3 +9,5 @@ loaded range, and continuation uses the original snapshot boundary. The wrapper
 shares subscription renewal and preserves existing rows when a page fails.
 Pass `{ sealer, pageSize, ordering }` as the only argument to obtain the initial
 sealed parent automatically, or supply an existing sealed parent separately.
+Stop superseded listener deliveries when a callback starts a page load or closes
+the subscription.

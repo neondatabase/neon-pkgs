@@ -8,7 +8,10 @@ import type {
 	SubsetReadResult,
 } from "../types.js";
 import { PaginatedSubscription } from "./subscription.js";
-import type { PaginatedLiveQueryOptions } from "./types.js";
+import type {
+	PaginatedLiveQueryOptions,
+	PaginatedLiveQuerySnapshot,
+} from "./types.js";
 
 interface Row {
 	id: number;
@@ -53,7 +56,9 @@ const summary = (
 class Raw implements OnDemandLiveQuerySubscription<Row> {
 	private readonly updates = new Set<(update: Update) => void>();
 	private readonly states = new Set<(state: LiveQueryState) => void>();
-	private state: LiveQueryState = { status: "live", error: undefined };
+	constructor(
+		private state: LiveQueryState = { status: "live", error: undefined },
+	) {}
 	readonly stopRenewing = vi.fn();
 	readonly autoRenew = vi.fn(() => this.stopRenewing);
 	readonly renew = vi.fn(async (_query: SealedLiveQuery<Row>) => {});
@@ -61,10 +66,13 @@ class Raw implements OnDemandLiveQuerySubscription<Row> {
 	readonly readSubset =
 		vi.fn<OnDemandLiveQuerySubscription<Row>["readSubset"]>();
 	readonly unsubscribe = vi.fn(() => {
-		this.state = { status: "closed", error: undefined };
-		for (const listener of [...this.states]) listener(this.state);
+		this.setState({ status: "closed", error: undefined });
 	});
 	getState = () => this.state;
+	setState(state: LiveQueryState) {
+		this.state = state;
+		for (const listener of [...this.states]) listener(state);
+	}
 	onUpdate = (listener: (update: Update) => void) => {
 		this.updates.add(listener);
 		return () => {
@@ -101,8 +109,8 @@ class Raw implements OnDemandLiveQuerySubscription<Row> {
 		});
 	}
 }
-function setup(pageSize = 2) {
-	const raw = new Raw();
+function setup(pageSize = 2, state?: LiveQueryState) {
+	const raw = new Raw(state);
 	const createDemand = vi.fn((demand: Demand) => demand);
 	const sealSubset = vi.fn<
 		PaginatedLiveQueryOptions<Row, Demand>["sealer"]["sealSubset"]
@@ -294,6 +302,102 @@ describe("forward live pagination", () => {
 		expect(raw.unsubscribe).toHaveBeenCalledTimes(1);
 		expect(paginated.getSnapshot().status).toBe("closed");
 	});
+
+	it("delivers current snapshots when a live state listener starts the first page", async () => {
+		const { raw, paginated, sealSubset } = setup(2, {
+			status: "connecting",
+			error: undefined,
+		});
+		const sealed = deferred<readonly [SealedSubset<Row>]>();
+		sealSubset.mockReturnValueOnce(sealed.promise);
+		let load: Promise<void> | undefined;
+		paginated.onStateChange((state) => {
+			if (state.status === "live") load = paginated.loadNextPage();
+		});
+		const stateListener = vi.fn(
+			(state: LiveQueryState) =>
+				state.status === paginated.getState().status,
+		);
+		paginated.onStateChange(stateListener);
+		const listener = vi.fn(
+			(snapshot: PaginatedLiveQuerySnapshot<Row>) =>
+				snapshot === paginated.getSnapshot(),
+		);
+		paginated.onChange(listener);
+		raw.page([row(1)]);
+		raw.setState({ status: "live", error: undefined });
+		const loading = listener.mock.calls.map(
+			([snapshot]) => snapshot.isLoadingNextPage,
+		);
+		expect(paginated.getSnapshot().isLoadingNextPage).toBe(true);
+		expect(load).toBeDefined();
+		sealed.resolve([grant]);
+		await load;
+		expect(loading).toEqual([true]);
+		expect(listener.mock.results.map(({ value }) => value)).toEqual([
+			true,
+			true,
+		]);
+		expect(paginated.getSnapshot()).toMatchObject({
+			data: [row(1)],
+			isLoadingNextPage: false,
+		});
+		expect(stateListener.mock.calls.map(([state]) => state.status)).toEqual(
+			["live"],
+		);
+		expect(stateListener.mock.results.map(({ value }) => value)).toEqual([
+			true,
+		]);
+		const current = paginated.getSnapshot();
+		raw.setState({ status: "live", error: undefined });
+		expect(paginated.getSnapshot()).toBe(current);
+		expect(listener).toHaveBeenCalledTimes(2);
+		expect(stateListener).toHaveBeenCalledTimes(1);
+		paginated.unsubscribe();
+	});
+
+	it("does not deliver an obsolete live state after an earlier state listener closes", () => {
+		const { raw, paginated } = setup(2, {
+			status: "connecting",
+			error: undefined,
+		});
+		paginated.onStateChange((state) => {
+			if (state.status === "live") paginated.unsubscribe();
+		});
+		const listener = vi.fn(
+			(state: LiveQueryState) =>
+				state.status === paginated.getState().status,
+		);
+		paginated.onStateChange(listener);
+		raw.setState({ status: "live", error: undefined });
+		expect(listener.mock.calls.map(([state]) => state.status)).toEqual([
+			"closed",
+		]);
+		expect(listener.mock.results.map(({ value }) => value)).toEqual([true]);
+	});
+
+	it("does not repeat a state after reentrant lifecycle transitions return to it", () => {
+		const { raw, paginated } = setup(2, {
+			status: "connecting",
+			error: undefined,
+		});
+		let reentered = false;
+		paginated.onStateChange((state) => {
+			if (state.status !== "live" || reentered) return;
+			reentered = true;
+			raw.setState({ status: "stale", error: undefined });
+			raw.setState({ status: "live", error: undefined });
+		});
+		const listener = vi.fn();
+		paginated.onStateChange(listener);
+		raw.setState({ status: "live", error: undefined });
+		expect(listener.mock.calls.map(([state]) => state.status)).toEqual([
+			"stale",
+			"live",
+		]);
+		paginated.unsubscribe();
+	});
+
 	it("uses the original short page to prove the end even when replay inserts more rows", async () => {
 		const { raw, paginated } = setup();
 		raw.page([row(1)], [upsert(row(1)), upsert(row(2)), upsert(row(3))]);
@@ -310,7 +414,16 @@ describe("forward live pagination", () => {
 		paginated.onChange((snapshot) => {
 			if (snapshot.isLoadingNextPage) paginated.unsubscribe();
 		});
+		const listener = vi.fn(
+			(snapshot: PaginatedLiveQuerySnapshot<Row>) =>
+				snapshot === paginated.getSnapshot(),
+		);
+		paginated.onChange(listener);
 		await expect(paginated.loadNextPage()).rejects.toThrow("closed");
+		expect(
+			listener.mock.calls.map(([snapshot]) => snapshot.status),
+		).toEqual(["closed"]);
+		expect(listener.mock.results.map(({ value }) => value)).toEqual([true]);
 		expect(sealSubset).not.toHaveBeenCalled();
 		expect(raw.readSubset).not.toHaveBeenCalled();
 	});
