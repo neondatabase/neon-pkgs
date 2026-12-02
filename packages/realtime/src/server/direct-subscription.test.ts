@@ -216,9 +216,15 @@ describe("trusted direct subscriptions", () => {
 		).authorization;
 
 		await vi.advanceTimersByTimeAsync(50_000);
-		await flushWebCrypto();
+		await vi.waitFor(() => {
+			expect(
+				socket.sent.find((message) => message.type === "renew"),
+			).toMatchObject({
+				type: "renew",
+				live_id: "41",
+			});
+		});
 		const renewal = socket.sent.find((message) => message.type === "renew");
-		expect(renewal).toMatchObject({ type: "renew", live_id: "41" });
 		expect(defined(renewal).authorization).not.toBe(initialCapability);
 		socket.receive({ type: "renewed", live_id: "41" });
 		await Promise.resolve();
