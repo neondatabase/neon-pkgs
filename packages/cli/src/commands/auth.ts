@@ -1158,8 +1158,8 @@ export const ensureAuth = async (
 		);
 	}
 
-	// A rejected grant fails for everyone today, so refusing an agent the browser loses no
-	// working journey. The other signed-out states keep `neon login --help`'s documented path.
+	// Only a rejected grant: an agent with a terminal and no usable credential keeps the browser
+	// sign-in it already gets.
 	if (grantRejected && !forceAuth && getCliAgent(process.env) !== undefined) {
 		throw new Error(
 			`Not signed in: profile "${selection.profile}" ${state}. The CLI does not start a browser sign-in for a coding agent.\n${signInHint}`,

@@ -147,6 +147,14 @@ const runCli = (
 	});
 };
 
+// The forked CLI's stdio streams are all pipes, as in an agent's shell. An empty PATH leaves the
+// browser opener nothing to launch, so a regression cannot open the developer's browser.
+const noTerminal = (): Record<string, string> => ({
+	CI: "",
+	NO_UPDATE_NOTIFIER: "1",
+	PATH: join(configDir, "empty-path"),
+});
+
 /** stdout and stderr together, in arrival order; a pty child writes everything to stdout. */
 const outputOf = (child: ChildProcess, onData: (all: string) => void) => {
 	let all = "";
@@ -459,35 +467,6 @@ describe("no usable credential", () => {
 });
 
 describe("no usable credential and no terminal, outside CI", () => {
-	// The forked CLI's stdio streams are all pipes, as in an agent's shell. An empty PATH leaves the
-	// browser opener nothing to launch, so a regression cannot open the developer's browser.
-	const noTerminal = (): Record<string, string> => ({
-		CI: "",
-		NO_UPDATE_NOTIFIER: "1",
-		PATH: join(configDir, "empty-path"),
-	});
-
-	const untilStderr = (child: ChildProcess, text: string): Promise<string> =>
-		new Promise((resolve, reject) => {
-			let stderr = "";
-			const timer = setTimeout(() => {
-				child.kill("SIGKILL");
-				reject(new Error(`stderr never contained ${text}: ${stderr}`));
-			}, 30_000);
-			child.stderr?.on("data", (d: Buffer) => {
-				stderr += d.toString();
-				if (stderr.includes(text)) {
-					clearTimeout(timer);
-					child.kill("SIGKILL");
-					resolve(stderr);
-				}
-			});
-			child.on("close", (code) => {
-				clearTimeout(timer);
-				reject(new Error(`exited ${code} before ${text}: ${stderr}`));
-			});
-		});
-
 	it("fails with a sign-in hint instead of waiting for a browser", async () => {
 		const result = await runCli(["projects", "list"], noTerminal());
 
@@ -530,7 +509,7 @@ describe("no usable credential and no terminal, outside CI", () => {
 		["login", ["login"]],
 		["projects list --force-auth", ["projects", "list", "--force-auth"]],
 	])("still starts the browser sign-in for `neon %s`", async (_, args) => {
-		const stderr = await untilStderr(
+		const stderr = await untilOutput(
 			forkCli(args, noTerminal()),
 			"Auth Url:",
 		);
@@ -542,12 +521,6 @@ describe("no usable credential and no terminal, outside CI", () => {
 });
 
 describe("a stored session whose refresh grant is rejected", () => {
-	const noTerminal = (): Record<string, string> => ({
-		CI: "",
-		NO_UPDATE_NOTIFIER: "1",
-		PATH: join(configDir, "empty-path"),
-	});
-
 	const seedDeadSession = (
 		overrides: Record<string, unknown> = { expires_at: Date.now() - 1000 },
 	): Record<string, unknown> => {
