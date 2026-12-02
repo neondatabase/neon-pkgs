@@ -919,6 +919,35 @@ describe("branches without --project-id", () => {
 		expect(paths).not.toContain("/projects");
 	});
 
+	test("names NEON_PROJECT_ID when the API rejects the project it supplied", async ({
+		testCliCommand,
+	}) => {
+		const { stderr } = await testCliCommand(["branches", "list"], {
+			mockDir: "multi_org_one_project_in_default_scope",
+			env: { NEON_PROJECT_ID: "proj-missing" },
+			code: 1,
+			snapshot: false,
+		});
+		expect(stderr).toContain(
+			"The project ID proj-missing came from NEON_PROJECT_ID. Unset it, or pass --project-id.",
+		);
+	});
+
+	test("does not name NEON_PROJECT_ID when --project-id supplied the rejected project", async ({
+		testCliCommand,
+	}) => {
+		const { stderr } = await testCliCommand(
+			["branches", "list", "--project-id", "proj-missing"],
+			{
+				mockDir: "multi_org_one_project_in_default_scope",
+				env: { NEON_PROJECT_ID: "proj-other-org" },
+				code: 1,
+				snapshot: false,
+			},
+		);
+		expect(stderr).not.toContain("NEON_PROJECT_ID");
+	});
+
 	test("--project-id wins over NEON_PROJECT_ID", async ({
 		testCliCommand,
 	}) => {

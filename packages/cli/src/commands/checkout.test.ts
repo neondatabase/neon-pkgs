@@ -263,7 +263,7 @@ describe("checkout", () => {
 		await testCliCommand(["checkout", "main", "--context-file", ctx], {
 			mockDir: "checkout_no_project",
 			code: 1,
-			stderr: "ERROR: Could not determine which Neon project to check out a branch from. Provide one via the --project-id flag, the NEON_PROJECT_ID environment variable, or a .neon file (created by `neon link` / `neon set-context`).",
+			stderr: "ERROR: Could not determine which Neon project to check out a branch from. Provide one via the --project-id flag, a .neon file (created by `neon link` / `neon set-context`), or the NEON_PROJECT_ID environment variable.",
 		});
 		removeFile(ctx);
 	});

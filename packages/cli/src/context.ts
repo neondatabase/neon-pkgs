@@ -391,6 +391,14 @@ const projectIdFromEnv = (): string | undefined => {
 	return value ? value : undefined;
 };
 
+let projectIdTakenFromEnv: string | undefined;
+
+/**
+ * The project ID `enrichFromContext` took from NEON_PROJECT_ID, so an API refusal can name the
+ * variable: a stale value exported for another tool shows up as a project the user never typed.
+ */
+export const envProjectId = (): string | undefined => projectIdTakenFromEnv;
+
 export const enrichFromContext = (
 	args: yargs.Arguments<{ contextFile: string }>,
 ) => {
@@ -451,7 +459,10 @@ export const enrichFromContext = (
 		args.orgId = context.orgId;
 	}
 	if (!args.projectId) {
-		args.projectId = context.projectId ?? projectIdFromEnv();
+		projectIdTakenFromEnv = context.projectId
+			? undefined
+			: projectIdFromEnv();
+		args.projectId = context.projectId ?? projectIdTakenFromEnv;
 	}
 	if (
 		!args.branch &&

@@ -601,8 +601,9 @@ const resolveProjectId = async (props: CheckoutProps): Promise<string> => {
 
 	const missingProjectMessage =
 		"Could not determine which Neon project to check out a branch from. " +
-		"Provide one via the --project-id flag, the NEON_PROJECT_ID environment variable, " +
-		`or a .neon file (created by \`${getCliName()} link\` / \`${getCliName()} set-context\`).`;
+		"Provide one via the --project-id flag, " +
+		`a .neon file (created by \`${getCliName()} link\` / \`${getCliName()} set-context\`), ` +
+		"or the NEON_PROJECT_ID environment variable.";
 
 	if (isCi() || !process.stdout.isTTY) {
 		throw new Error(missingProjectMessage);
