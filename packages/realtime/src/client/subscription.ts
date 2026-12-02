@@ -98,11 +98,12 @@ export class Subscription<Row>
 	private stopAutoRenew?: () => void;
 	private refreshError?: LiveQueryError;
 	private stateBeforeRefreshError?: LiveQueryState;
+	private initialization?: Promise<void>;
 	closed = false;
 
 	constructor(
 		private readonly owner: SubscriptionOwner,
-		private query: SealedLiveQuery<Row>,
+		private query: SealedLiveQuery<Row> | undefined,
 		readonly materialized: boolean,
 		private readonly parsers: PostgreSQLParserRegistry,
 		initialData: readonly Row[] | undefined,
@@ -129,7 +130,7 @@ export class Subscription<Row>
 				? Object.freeze([...this.rows.values()])
 				: undefined,
 		);
-		this.queryRefresh = new QueryRefreshController({
+		this.queryRefresh = new QueryRefreshController<Row>({
 			query,
 			refreshQuery: sealer?.seal,
 			renewSubscription: (replacement) => this.applyRenewal(replacement),
@@ -157,6 +158,15 @@ export class Subscription<Row>
 
 	currentQuery(): SealedLiveQuery<Row> {
 		return this.queryRefresh.currentQuery();
+	}
+
+	setInitialization(initialization: Promise<void>): void {
+		this.initialization = initialization;
+	}
+
+	initializeQuery(query: SealedLiveQuery<Row>): void {
+		this.query = query;
+		this.queryRefresh.initializeQuery(query);
 	}
 
 	replaceSealedQuery(query: SealedLiveQuery<Row>): void {
@@ -223,7 +233,11 @@ export class Subscription<Row>
 	};
 
 	renew = (query: SealedLiveQuery<Row>): Promise<void> =>
-		this.queryRefresh.replaceSealedQuery(query);
+		this.initialization
+			? this.initialization.then(() =>
+					this.queryRefresh.replaceSealedQuery(query),
+				)
+			: this.queryRefresh.replaceSealedQuery(query);
 
 	autoRenew = (): (() => void) => {
 		if (this.closed) throw new Error("Live-query subscription is closed");
@@ -246,7 +260,7 @@ export class Subscription<Row>
 				new Error("Live-query subscription is closed"),
 			);
 		}
-		if (query.queryFingerprint !== this.query.queryFingerprint) {
+		if (query.queryFingerprint !== this.query?.queryFingerprint) {
 			return Promise.reject(
 				new Error("Live-query renewal must be for the same query"),
 			);

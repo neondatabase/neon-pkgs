@@ -74,6 +74,52 @@ interface TimestampRow {
 	created_at: Date;
 }
 
+it("infers initially sealed subscriptions from sealer.seal without widening from initial data", () => {
+	function check(
+		client: RealtimeClient,
+		query: SealedLiveQuery<TimestampRow>,
+		subset: SealedSubset<TimestampRow>,
+	) {
+		const sealer = { seal: async () => query };
+		const materialized = client.subscribe({ sealer });
+		expectTypeOf(materialized.getSnapshot().data).toEqualTypeOf<
+			readonly TimestampRow[] | undefined
+		>();
+		materialized.autoRenew();
+		client.subscribe({
+			sealer,
+			initialData: [{ id: 1, created_at: new Date() }],
+		});
+		const raw = client.subscribe({ sealer, materialize: false });
+		expectTypeOf(raw).toMatchTypeOf<
+			RawLiveQuerySubscription<TimestampRow>
+		>();
+		raw.autoRenew();
+		// @ts-expect-error Raw subscriptions have no materialized snapshot.
+		raw.getSnapshot();
+		const demand = client.subscribe({ sealer, mode: "on-demand" });
+		expectTypeOf(demand).toMatchTypeOf<
+			OnDemandLiveQuerySubscription<TimestampRow>
+		>();
+		demand.readSubset(subset);
+		demand.autoRenew();
+		// @ts-expect-error The seal callback is required without an initial query.
+		client.subscribe({ sealer: {} });
+		client.subscribe({
+			// @ts-expect-error Subset sealing cannot substitute for parent sealing.
+			mode: "on-demand",
+			sealer: { sealSubset: async () => [subset] },
+		});
+		// @ts-expect-error Initial data cannot erase the projected timestamp.
+		client.subscribe({ sealer, initialData: [{ id: 1 }] });
+		// @ts-expect-error On-demand does not allow materialization.
+		client.subscribe({ sealer, mode: "on-demand", materialize: true });
+		// @ts-expect-error On-demand does not allow initial data.
+		client.subscribe({ sealer, mode: "on-demand", initialData: [] });
+	}
+	expectTypeOf(check).toBeFunction();
+});
+
 it("infers subscription rows from the query, not initial data", () => {
 	// Type-checked during build; never subscribe or open a socket here.
 	function check(

@@ -442,7 +442,7 @@ export interface RawLiveQueryOptions<Row = never> {
 	readonly materialize: false;
 }
 
-/** Application-owned transport for obtaining a replacement sealed query. */
+/** Application-owned transport for obtaining initial and replacement sealed queries. */
 export interface QuerySealer<Row, Demand = never> {
 	/** Obtain authorization for the same exact query; the SDK schedules retries. */
 	readonly seal?: (options?: {
@@ -455,7 +455,7 @@ export interface QuerySealer<Row, Demand = never> {
 	}) => Promise<NonEmptyArray<SealedSubset<Row>>>;
 }
 
-/** Subscription options that enable automatic renewal. */
+/** Parent sealing required for initial sealing or optional automatic renewal. */
 export interface AutoRenewOptions<Row> {
 	readonly sealer: QuerySealer<Row> & {
 		readonly seal: NonNullable<QuerySealer<Row>["seal"]>;
@@ -610,6 +610,21 @@ export interface RealtimeClient {
 		query: SealedLiveQuery<Row>,
 		options: PaginatedLiveQueryOptions<NoInferCompat<Row>, Demand>,
 	): PaginatedLiveQuerySubscription<Row>;
+	/** Seal and start an on-demand subscription; return immediately while connecting. */
+	subscribe<Row>(
+		options: AutoRenewOptions<Row> &
+			OnDemandLiveQueryOptions<NoInferCompat<Row>>,
+	): AutoRenewingSubscription<OnDemandLiveQuerySubscription<Row>>;
+	/** Seal and start a materialized subscription, optionally with preloaded rows. */
+	subscribe<Row>(
+		options: AutoRenewOptions<Row> &
+			MaterializedLiveQueryOptions<NoInferCompat<Row>>,
+	): AutoRenewingSubscription<MaterializedLiveQuerySubscription<Row>>;
+	/** Seal and start a raw subscription without retaining rows in the SDK. */
+	subscribe<Row>(
+		options: AutoRenewOptions<Row> &
+			RawLiveQueryOptions<NoInferCompat<Row>>,
+	): AutoRenewingSubscription<RawLiveQuerySubscription<Row>>;
 	/** Start an on-demand subscription with automatic parent renewal available. */
 	subscribe<Row>(
 		query: SealedLiveQuery<Row>,

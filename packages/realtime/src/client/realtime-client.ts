@@ -7,6 +7,7 @@ import {
 	type ClientEventSink,
 	createClientEventSink,
 	registerSubscriptionEvents,
+	type SubscriptionEventSink,
 } from "./diagnostics.js";
 import type { NoInferCompat } from "./no-infer.js";
 import {
@@ -67,11 +68,19 @@ export type {
 	WebSocketLike,
 } from "./types.js";
 
+interface SubscriptionConnection {
+	handle?: ConnectionHandle;
+	initialization?: {
+		readonly abort: AbortController;
+		readonly ready: Promise<void>;
+	};
+}
+
 class RealtimeClientImpl implements RealtimeClient {
 	private readonly coordinator: ConnectionCoordinator;
 	private readonly handles = new Map<
 		Subscription<unknown>,
-		ConnectionHandle
+		SubscriptionConnection
 	>();
 	private disposed = false;
 	private readonly parsers: PostgreSQLParserRegistry;
@@ -109,6 +118,18 @@ class RealtimeClientImpl implements RealtimeClient {
 	}
 
 	subscribe<Row>(
+		options: AutoRenewOptions<Row> &
+			OnDemandLiveQueryOptions<NoInferCompat<Row>>,
+	): AutoRenewingSubscription<OnDemandLiveQuerySubscription<Row>>;
+	subscribe<Row>(
+		options: AutoRenewOptions<Row> &
+			MaterializedLiveQueryOptions<NoInferCompat<Row>>,
+	): AutoRenewingSubscription<MaterializedLiveQuerySubscription<Row>>;
+	subscribe<Row>(
+		options: AutoRenewOptions<Row> &
+			RawLiveQueryOptions<NoInferCompat<Row>>,
+	): AutoRenewingSubscription<RawLiveQuerySubscription<Row>>;
+	subscribe<Row>(
 		query: SealedLiveQuery<Row>,
 		options: OnDemandLiveQueryOptions<NoInferCompat<Row>> &
 			AutoRenewOptions<NoInferCompat<Row>>,
@@ -136,7 +157,14 @@ class RealtimeClientImpl implements RealtimeClient {
 		options: RawLiveQueryOptions<NoInferCompat<Row>>,
 	): RawLiveQuerySubscription<Row>;
 	subscribe<Row>(
-		query: SealedLiveQuery<Row>,
+		queryOrOptions:
+			| SealedLiveQuery<Row>
+			| (AutoRenewOptions<Row> &
+					(
+						| MaterializedLiveQueryOptions<NoInferCompat<Row>>
+						| RawLiveQueryOptions<NoInferCompat<Row>>
+						| OnDemandLiveQueryOptions<NoInferCompat<Row>>
+					)),
 		options?:
 			| MaterializedLiveQueryOptions<NoInferCompat<Row>>
 			| RawLiveQueryOptions<NoInferCompat<Row>>
@@ -146,7 +174,19 @@ class RealtimeClientImpl implements RealtimeClient {
 		| RawLiveQuerySubscription<Row>
 		| OnDemandLiveQuerySubscription<Row> {
 		if (this.disposed) throw new Error("Realtime client is closed");
-		validateSealedQuery(query);
+		const sealsInitialQuery =
+			options === undefined &&
+			queryOrOptions !== null &&
+			typeof queryOrOptions === "object" &&
+			"sealer" in queryOrOptions;
+		const query = sealsInitialQuery
+			? undefined
+			: (queryOrOptions as SealedLiveQuery<Row>);
+		if (sealsInitialQuery)
+			options = queryOrOptions as AutoRenewOptions<Row>;
+		else validateSealedQuery(query as SealedLiveQuery<Row>);
+		if (sealsInitialQuery && typeof options?.sealer?.seal !== "function")
+			throw new Error("Initial query sealing requires sealer.seal");
 		const mode = options?.mode === undefined ? "eager" : options.mode;
 		if (mode !== "eager" && mode !== "on-demand")
 			throw new Error("Invalid Realtime subscription mode");
@@ -180,27 +220,48 @@ class RealtimeClientImpl implements RealtimeClient {
 		QueryRefreshController.forSubscription(subscription)?.setSubscription(
 			subscription,
 		);
-		const handle = this.coordinator.subscribe(
-			query,
-			{
-				events,
-				reconciliation: subscription,
-				admitted: (columns) => subscription.admit(columns),
-				connecting: () => subscription.connecting(),
-				queryUnavailable: () => subscription.queryUnavailable(),
-				failed: (error) => subscription.fail(error),
-			},
-			mode,
-		);
-		// Subscribing can run other subscriptions' callbacks synchronously, for
-		// example when it retires a socket that stopped being open, and one of
-		// them may close this client. close() couldn't see this subscription.
-		if (this.disposed) {
-			handle.unsubscribe();
-			subscription.markClosed();
-			throw new Error("Realtime client is closed");
+		const connection: SubscriptionConnection = {};
+		this.handles.set(subscription as Subscription<unknown>, connection);
+		if (query) this.attach(subscription, query, events);
+		else {
+			const seal = options?.sealer?.seal;
+			if (!seal)
+				throw new Error("Initial query sealing requires sealer.seal");
+			const abort = new AbortController();
+			const ready = withAbort(
+				Promise.resolve().then(() => {
+					abort.signal.throwIfAborted();
+					return seal({ signal: abort.signal });
+				}),
+				abort.signal,
+			)
+				.then((sealedQuery) => {
+					abort.signal.throwIfAborted();
+					validateSealedQuery(sealedQuery);
+					subscription.initializeQuery(sealedQuery);
+					this.attach(subscription, sealedQuery, events);
+				})
+				.catch((cause: unknown) => {
+					if (!abort.signal.aborted)
+						subscription.fail(
+							new ConnectionCoordinatorError(
+								"QUERY_SEAL_FAILED",
+								false,
+								cause instanceof Error
+									? cause.message
+									: "Initial query sealing failed",
+								{ cause },
+							),
+						);
+					throw cause;
+				})
+				.finally(() => {
+					connection.initialization = undefined;
+				});
+			connection.initialization = { abort, ready };
+			subscription.setInitialization(ready);
+			void ready.catch(() => {});
 		}
-		this.handles.set(subscription as Subscription<unknown>, handle);
 		if (mode === "on-demand") {
 			const facade: OnDemandLiveQuerySubscription<Row> & {
 				autoRenew(): () => void;
@@ -226,12 +287,53 @@ class RealtimeClientImpl implements RealtimeClient {
 		return subscription;
 	}
 
+	private attach<Row>(
+		subscription: Subscription<Row>,
+		query: SealedLiveQuery<Row>,
+		events: SubscriptionEventSink,
+	): void {
+		const handle = this.coordinator.subscribe(
+			query,
+			{
+				events,
+				reconciliation: subscription,
+				admitted: (columns) => subscription.admit(columns),
+				connecting: () => subscription.connecting(),
+				queryUnavailable: () => subscription.queryUnavailable(),
+				failed: (error) => subscription.fail(error),
+			},
+			subscription.mode,
+		);
+		// Admission can invoke listeners that close the client or this subscription.
+		if (this.disposed || subscription.closed) {
+			handle.unsubscribe();
+			subscription.markClosed();
+			throw new Error(
+				this.disposed
+					? "Realtime client is closed"
+					: "Live-query subscription is closed",
+			);
+		}
+		const connection = this.handles.get(
+			subscription as Subscription<unknown>,
+		);
+		if (connection) connection.handle = handle;
+	}
+
 	private async readSubset<Row>(
 		subscription: Subscription<Row>,
 		subset: SealedSubset<Row>,
 		signal?: AbortSignal,
 	): Promise<SubsetReadResult<Row>> {
 		validateSealedSubset(subset);
+		const pending = this.handles.get(
+			subscription as Subscription<unknown>,
+		)?.initialization;
+		if (pending) await withAbort(pending.ready, signal);
+		const state = subscription.getState();
+		if (state.status === "error") throw state.error;
+		if (state.status === "closed")
+			throw new Error("Live-query subscription is closed");
 		if (
 			subset.parentQueryFingerprint !==
 			subscription.currentQuery().queryFingerprint
@@ -240,7 +342,9 @@ class RealtimeClientImpl implements RealtimeClient {
 				"Sealed subset belongs to a different parent query",
 			);
 		if (signal?.aborted) throw signal.reason;
-		const handle = this.handles.get(subscription as Subscription<unknown>);
+		const handle = this.handles.get(
+			subscription as Subscription<unknown>,
+		)?.handle;
 		if (!handle) throw new Error("Live-query subscription is closed");
 		const id = await handle.readSubset(subset, signal);
 		return subscription.takeSubsetResult(id);
@@ -251,7 +355,9 @@ class RealtimeClientImpl implements RealtimeClient {
 		query: SealedLiveQuery<Row>,
 	): Promise<void> {
 		validateSealedQuery(query);
-		const handle = this.handles.get(subscription as Subscription<unknown>);
+		const handle = this.handles.get(
+			subscription as Subscription<unknown>,
+		)?.handle;
 		if (!handle) throw new Error("Live-query subscription is closed");
 		try {
 			await handle.renew(query);
@@ -270,15 +376,21 @@ class RealtimeClientImpl implements RealtimeClient {
 	}
 
 	unsubscribe<Row>(subscription: Subscription<Row>): void {
-		const handle = this.handles.get(subscription as Subscription<unknown>);
-		if (!handle) return;
+		const connection = this.handles.get(
+			subscription as Subscription<unknown>,
+		);
 		this.handles.delete(subscription as Subscription<unknown>);
-		handle.unsubscribe();
+		connection?.initialization?.abort.abort(
+			new Error("Live-query subscription is closed"),
+		);
+		connection?.handle?.unsubscribe();
 		subscription.markClosed();
 	}
 
 	parserFailed<Row>(subscription: Subscription<Row>, cause: Error): void {
-		const handle = this.handles.get(subscription as Subscription<unknown>);
+		const handle = this.handles.get(
+			subscription as Subscription<unknown>,
+		)?.handle;
 		if (!handle) return;
 		handle.fail(
 			new ConnectionCoordinatorError(
@@ -293,12 +405,36 @@ class RealtimeClientImpl implements RealtimeClient {
 	close(): void {
 		if (this.disposed) return;
 		this.disposed = true;
-		for (const subscription of this.handles.keys())
+		for (const [subscription, connection] of this.handles) {
 			subscription.markClosed();
+			connection.initialization?.abort.abort(
+				new Error("Realtime client is closed"),
+			);
+		}
 		this.handles.clear();
 		this.coordinator.close();
 		this.events.closed();
 	}
+}
+
+function withAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+	if (!signal) return promise;
+	return new Promise<T>((resolve, reject) => {
+		const abort = () => reject(signal.reason);
+		const cleanup = () => signal.removeEventListener("abort", abort);
+		promise.then(
+			(value) => {
+				cleanup();
+				resolve(value);
+			},
+			(error: unknown) => {
+				cleanup();
+				reject(error);
+			},
+		);
+		if (signal.aborted) abort();
+		else signal.addEventListener("abort", abort, { once: true });
+	});
 }
 
 /**

@@ -374,6 +374,35 @@ capability has expired and the client is waiting for a replacement. Supply
 call `renew()` yourself. Recoverable connection failures retry with capped jittered
 backoff until the connection recovers or the client is closed.
 
+### Seal the initial query automatically
+
+When you have a sealer, pass subscription options directly instead of fetching
+a sealed query first:
+
+```ts
+const subscription = client.subscribe({ sealer });
+subscription.autoRenew();
+
+// The same form supports eager raw and on-demand subscriptions.
+const raw = client.subscribe({ sealer, materialize: false });
+const onDemand = client.subscribe({ sealer, mode: "on-demand" });
+```
+
+This requires `sealer.seal`. The subscription is returned immediately with
+status `connecting`; it calls `sealer.seal({ signal })` before opening its wire
+subscription. Rows are inferred from that callback's sealed-query return type.
+Materialized subscriptions can still supply typed `initialData` while sealing.
+
+Initial sealing failures set status `error` with code `QUERY_SEAL_FAILED` and
+notify the usual subscription listeners. Subset reads and manual renewals
+requested before sealing completes wait for it. Unsubscribing or closing the
+client aborts the sealing request and rejects waiting operations, even if the
+application transport ignores cancellation. `autoRenew()` can be called
+immediately; it schedules renewal once the first query is sealed.
+
+The existing `client.subscribe(sealedQuery, options)` form remains useful for
+queries supplied by server rendering or an earlier application request.
+
 ### React Native WebSocket origins
 
 React Native's WebSocket implementation sends an `Origin` header derived from
