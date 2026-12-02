@@ -82,7 +82,7 @@ import {
 	readContextFile,
 } from "../context.js";
 import { storeFor } from "../credential_io.js";
-import { getCliAgent, hasTerminal, isCi } from "../env.js";
+import { hasTerminal, isCi } from "../env.js";
 import { hostsForProfile, hostUpdateFor, issuingHosts } from "../hosts.js";
 import { log } from "../log.js";
 import { withExclusiveLock } from "../refresh_lock.js";
@@ -1009,7 +1009,6 @@ export const ensureAuth = async (
 
 	const at = locationForAuth(props.configDir, selection.profile);
 	const loaded = storeFor(props.configDir).read(at);
-	let grantRejected = false;
 
 	if (loaded !== null) {
 		log.debug("Trying to read credentials from %s", credentialLabel(at));
@@ -1084,7 +1083,6 @@ export const ensureAuth = async (
 			}
 			if (!err.terminal) throw err;
 			log.debug("%s", err.message);
-			grantRejected = true;
 		}
 	} else {
 		log.debug(
@@ -1145,6 +1143,7 @@ export const ensureAuth = async (
 	// Agents and scripts run commands with every stdio stream on a pipe or file, where nobody
 	// may be watching for a browser, so name the sign-in command instead of waiting out the
 	// sign-in timeout. One terminal stream is enough to keep `neon psql < q.sql` signing in.
+	// Agent markers don't decide this: harness `!` shells set them on commands a person types.
 	// `login` returned above and still opens the browser from there.
 	if (!forceAuth && !isCi() && !hasTerminal()) {
 		throw new Error(
@@ -1155,14 +1154,6 @@ export const ensureAuth = async (
 	if (isCi() && !forceAuth) {
 		throw new Error(
 			`Cannot run interactive auth in CI. Profile "${selection.profile}" ${state}.\n${signInHint}`,
-		);
-	}
-
-	// Only a rejected grant: an agent with a terminal and no usable credential keeps the browser
-	// sign-in it already gets.
-	if (grantRejected && !forceAuth && getCliAgent(process.env) !== undefined) {
-		throw new Error(
-			`Not signed in: profile "${selection.profile}" ${state}.\n${signInHint}`,
 		);
 	}
 
