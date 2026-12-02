@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { stripVTControlCharacters } from "node:util";
-import { redactCredentialTokenIds, trackEvent } from "../analytics.js";
+import { redactErrorText, trackEvent } from "../analytics.js";
 import { codeFromBody, isNeonApiError } from "../api.js";
 import { AuthRefreshError } from "../auth.js";
 import {
@@ -203,7 +203,7 @@ export const initErrorCode = (error: unknown): ErrorCode => {
 
 export const initErrorMessage = (error: unknown): string => {
 	const raw = error instanceof Error ? error.message : String(error);
-	return redactCredentialTokenIds(stripVTControlCharacters(raw)).slice(
+	return redactErrorText(stripVTControlCharacters(raw)).slice(
 		0,
 		ERROR_MESSAGE_LIMIT,
 	);

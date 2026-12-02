@@ -1,4 +1,6 @@
+import { credentialInputs } from "@neon-internals/cli-core/auth_selection";
 import { OAUTH } from "@neon-internals/cli-core/credentials";
+import { DEFAULT_PROFILE } from "@neon-internals/cli-core/profiles";
 import { Analytics, type TrackParams } from "@segment/analytics-node";
 import { getOrCreateAnonymousId } from "./anonymous_id.js";
 import {
@@ -8,7 +10,7 @@ import {
 } from "./api.js";
 import { type AuthContext, getAuthContext } from "./auth_context.js";
 import { credentialsPath } from "./config.js";
-import { isCurrentBranchProbe } from "./context.js";
+import { isCurrentBranchProbe, isProfileCommand } from "./context.js";
 import { storeFor } from "./credential_io.js";
 import { getCliAgent, getGithubEnvVars, getTty, isCi } from "./env.js";
 import { type ErrorCode, isUnexpectedError } from "./errors.js";
@@ -167,8 +169,12 @@ export const useAnalyticsClientForTests = (
  * Does not resolve user id or send CLI Started.
  */
 export const initAnalyticsClientMiddleware = (
-	args: AnalyticsEventArgs & { analytics: boolean },
+	args: AnalyticsEventArgs & {
+		analytics: boolean;
+		name?: unknown;
+	},
 ) => {
+	recordProfileArgument(args);
 	if (!args.analytics || clientInitialized) {
 		return;
 	}
@@ -447,6 +453,102 @@ const CREDENTIAL_TOKEN_ID = /\bnak_live_[0-9a-f]+\b/gi;
 export const redactCredentialTokenIds = (text: string): string =>
 	text.replace(CREDENTIAL_TOKEN_ID, "nak_live_<redacted>");
 
+const PROFILE_PLACEHOLDER = "<redacted profile>";
+
+/**
+ * Replaces each name where it stands on its own. A dot is a boundary, so `credentials.work.json`
+ * becomes `credentials.<redacted profile>.json`; longer names are tried first, so `bob.personal`
+ * is replaced whole rather than leaving `.personal` behind `bob`. A name touching `<` or `>` is
+ * left alone, so one cannot match inside a placeholder.
+ */
+export const redactProfileNames = (
+	text: string,
+	names: readonly string[],
+): string => {
+	const alternatives = [...new Set(names)]
+		.filter((name) => name.trim() !== "" && name !== DEFAULT_PROFILE)
+		.sort((a, b) => b.length - a.length)
+		.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+	if (alternatives.length === 0) {
+		return text;
+	}
+	const pattern = new RegExp(
+		`(?<![\\w<>-])(?:${alternatives.join("|")})(?![\\w<>-])`,
+		"g",
+	);
+	return text.replace(pattern, PROFILE_PLACEHOLDER);
+};
+
+/**
+ * Names from `profiles.json` that this run did not type reach an error through the list
+ * `Unknown profile` prints and the reasons a malformed file is rejected
+ * (`@neon-internals/cli-core/profiles`). The list becomes one placeholder, so the message does
+ * not vary with how many profiles a user has. Any quoted `profile "…"` is replaced too.
+ */
+const redactStoredProfileNames = (text: string): string =>
+	text
+		.replace(
+			/(Known profiles: ).*?(?=\. Create it with )/g,
+			"$1<redacted profiles>",
+		)
+		.replace(
+			/(profiles file: )"[\s\S]*"( is not a valid profile name)/g,
+			`$1"${PROFILE_PLACEHOLDER}"$2`,
+		)
+		.replace(
+			/\b(profile )"([^"\n]*)"/gi,
+			(_match, lead: string, name: string) =>
+				name === DEFAULT_PROFILE
+					? `${lead}"${name}"`
+					: `${lead}"${PROFILE_PLACEHOLDER}"`,
+		);
+
+let typedProfileArgument: string | undefined;
+
+/** The name a `profile` subcommand takes as its argument. Every other command's `name` is a resource. */
+const recordProfileArgument = (args: {
+	_: (string | number)[];
+	name?: unknown;
+}): void => {
+	typedProfileArgument =
+		isProfileCommand(args) && typeof args.name === "string"
+			? args.name
+			: undefined;
+};
+
+/**
+ * Error text as telemetry may send it: no credential token ids, no profile names. Stored names
+ * go first, because a typed name such as `with` would otherwise break the text they match on.
+ */
+export const redactErrorText = (text: string): string => {
+	const { profileFlag, profileEnv } = credentialInputs();
+	const typed = [profileFlag, profileEnv, typedProfileArgument ?? ""].flatMap(
+		(name) => [name, name.trim()],
+	);
+	return redactProfileNames(
+		redactStoredProfileNames(redactCredentialTokenIds(text)),
+		typed,
+	);
+};
+
+/**
+ * Frames get only the credential redaction: they are code paths, where a typed name like `dist`
+ * would match a directory.
+ */
+const redactStack = (err: Error): string | undefined => {
+	const stack = err.stack;
+	if (!stack) {
+		return stack;
+	}
+	const header = err.message ? `${err.name}: ${err.message}` : err.name;
+	const frames = stack.startsWith(header)
+		? header.length
+		: stack.search(/\n {4}at /);
+	return frames === -1
+		? redactErrorText(stack)
+		: `${redactErrorText(stack.slice(0, frames))}${redactCredentialTokenIds(stack.slice(frames))}`;
+};
+
 export const getErrorAnalyticsEventProperties = (
 	err: Error,
 	errCode: ErrorCode,
@@ -457,8 +559,8 @@ export const getErrorAnalyticsEventProperties = (
 
 	return {
 		...context,
-		message: redactCredentialTokenIds(err.message),
-		stack: err.stack ? redactCredentialTokenIds(err.stack) : err.stack,
+		message: redactErrorText(err.message),
+		stack: redactStack(err),
 		errCode,
 		statusCode: apiError?.status,
 		requestId,
