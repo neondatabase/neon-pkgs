@@ -1,5 +1,11 @@
 # @neon/ai-sdk-provider
 
+## 1.7.0
+
+### Minor Changes
+
+- Add `gemini-nano-banana-2-1` to the known model ids, and drop the `temperature`, `topP`, `frequencyPenalty`, and `presencePenalty` call options it rejects with a warning.
+
 ## 1.6.0
 
 ### Minor Changes
