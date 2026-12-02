@@ -332,7 +332,7 @@ describe("auth", () => {
 			expect(err).toBeInstanceOf(Error);
 			expect(err).toHaveProperty(
 				"message",
-				"The Neon authorization server rejected the sign-in: invalid_grant",
+				"The Neon authorization server rejected the sign-in: invalid_grant. Run the command again to sign in.",
 			);
 			const [page] = await pages();
 			expect(page?.status).toBe(400);
@@ -372,7 +372,7 @@ describe("auth", () => {
 
 			expect(await login).toHaveProperty(
 				"message",
-				"The Neon authorization server rejected the sign-in: access_denied",
+				"The Neon authorization server rejected the sign-in: access_denied. Run the command again to sign in.",
 			);
 			const [page] = await pages();
 			expect(page?.status).toBe(400);

@@ -47,7 +47,7 @@ describe("matchErrorCode", () => {
 			],
 			["Authentication timed out after 10 minutes", "AUTH_TIMEOUT"],
 			[
-				"The Neon authorization server rejected the sign-in: access_denied",
+				"The Neon authorization server rejected the sign-in: access_denied. Run the command again to sign in.",
 				"AUTH_REJECTED",
 			],
 			[

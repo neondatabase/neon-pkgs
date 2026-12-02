@@ -97,15 +97,13 @@ export const classifyRefreshFailure = (err: unknown): AuthRefreshError => {
 
 const signInError = (err: unknown): Error => {
 	const rejection = oauthRejection(err);
-	if (!rejection) {
-		return new Error(
-			`Sign-in failed: ${err instanceof Error ? err.message : String(err)}`,
-		);
-	}
+	const reason = rejection
+		? `The Neon authorization server rejected the sign-in: ${rejection.error}${
+				rejection.description ? `: ${rejection.description}` : ""
+			}`
+		: `Sign-in failed: ${err instanceof Error ? err.message : String(err)}`;
 	return new Error(
-		`The Neon authorization server rejected the sign-in: ${rejection.error}${
-			rejection.description ? `: ${rejection.description}` : ""
-		}`,
+		`${reason.replace(/\.?$/, ".")} Run the command again to sign in.`,
 	);
 };
 
