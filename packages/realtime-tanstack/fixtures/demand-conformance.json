@@ -804,6 +804,56 @@
       ]
     },
     {
+      "label": "concat-empty",
+      "payload": {
+        "version": 1,
+        "demand": {
+          "where": {
+            "type": "func",
+            "name": "eq",
+            "args": [
+              {
+                "type": "func",
+                "name": "concat",
+                "args": []
+              },
+              {
+                "type": "val",
+                "value": ""
+              }
+            ]
+          },
+          "orderBy": [
+            {
+              "expression": {
+                "type": "ref",
+                "path": [
+                  "id"
+                ]
+              },
+              "compareOptions": {
+                "direction": "asc",
+                "nulls": "last",
+                "stringSort": "lexical"
+              }
+            }
+          ]
+        }
+      },
+      "sql": "SELECT * FROM __parent WHERE ((''::pg_catalog.text) = ($1)) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": ""
+        }
+      ],
+      "expected": [
+        "1",
+        "2",
+        "3"
+      ]
+    },
+    {
       "label": "add",
       "payload": {
         "version": 1,

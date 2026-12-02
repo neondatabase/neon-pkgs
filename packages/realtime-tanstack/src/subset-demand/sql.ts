@@ -153,8 +153,13 @@ export function compileSubsetRead(read: SubsetRead) {
 			case "upper":
 			case "lower":
 			case "length":
-			case "concat":
 				return checked(`pg_catalog.${name}(${sql.join(", ")})`);
+			case "concat":
+				return checked(
+					sql.length === 0
+						? "''::pg_catalog.text"
+						: `pg_catalog.concat(${sql.join(", ")})`,
+				);
 			case "coalesce":
 				return checked(
 					sql.length === 0 ? "NULL" : `COALESCE(${sql.join(", ")})`,

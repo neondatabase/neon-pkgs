@@ -96,6 +96,14 @@ describe("TanStack subset SQL boundary", () => {
 		expect(read.sql).not.toContain("COLLATE");
 	});
 
+	it("lowers zero-argument concat to empty PostgreSQL text", () => {
+		const read = compile({ where: func("eq", func("concat"), val("")) });
+		expect(read.sql).toBe(
+			"SELECT * FROM __parent WHERE ((''::pg_catalog.text) = ($1))",
+		);
+		expect(read.parameters).toEqual([{ typeOid: 0, value: "" }]);
+	});
+
 	it("retains three-valued membership with null entries and empty lists", () => {
 		const matched = compile({
 			where: func("not", func("in", ref("id"), val([1, null]))),

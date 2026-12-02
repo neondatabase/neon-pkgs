@@ -156,7 +156,7 @@ async function fixture(mutate?: () => Promise<void>) {
 			batch_count: rows.length ? 1 : 0,
 		});
 	};
-	const write = (rows: Row[], txids = ["7"]) => {
+	const publish = (changes: readonly object[], txids: string[]) => {
 		const publication = `p-${epoch}-${sequence}`;
 		socket.receive({ type: "open", publication_id: publication });
 		socket.receive({
@@ -171,11 +171,7 @@ async function fixture(mutate?: () => Promise<void>) {
 					sequence: String(sequence++),
 				},
 			],
-			changes: rows.map((row) => ({
-				op: "upsert",
-				row_key: key(row.id),
-				values: [String(row.id), row.title],
-			})),
+			changes,
 		});
 		socket.receive({
 			type: "commit",
@@ -184,6 +180,20 @@ async function fixture(mutate?: () => Promise<void>) {
 			frontier: { lsn: "0/10" },
 		});
 	};
+	const write = (rows: Row[], txids = ["7"]) =>
+		publish(
+			rows.map((row) => ({
+				op: "upsert",
+				row_key: key(row.id),
+				values: [String(row.id), row.title],
+			})),
+			txids,
+		);
+	const remove = (ids: number[], txids = ["7"]) =>
+		publish(
+			ids.map((id) => ({ op: "remove", row_key: key(id) })),
+			txids,
+		);
 	const reset = () => {
 		epoch++;
 		sequence = 1;
@@ -211,6 +221,7 @@ async function fixture(mutate?: () => Promise<void>) {
 		selection,
 		complete,
 		write,
+		remove,
 		reset,
 	};
 }
@@ -263,6 +274,43 @@ describe("Realtime on-demand TanStack collections", () => {
 		await selected.cleanup();
 		wire.write([{ id: 3, title: "retained after demand release" }], ["9"]);
 		expect(wire.source.get(3)?.title).toBe("retained after demand release");
+	});
+
+	it("keeps syncing after the parent removes a row outside cached demand", async () => {
+		const wire = await fixture();
+		const selected = wire.selection(1);
+		const loaded = selected.preload();
+		await vi.waitFor(() => expect(wire.reads()).toHaveLength(1));
+		wire.complete([{ id: 1, title: "loaded" }]);
+		await loaded;
+
+		wire.remove([2], ["8"]);
+		await wire.source.utils.awaitTxId("8");
+		expect(wire.source.health.error).toBeNull();
+		expect(wire.source.status).toBe("ready");
+		expect(wire.source.toArray).toEqual([
+			expect.objectContaining({ id: 1, title: "loaded" }),
+		]);
+
+		wire.write(
+			[
+				{ id: 1, title: "updated after unseen removal" },
+				{ id: 3, title: "retained outside demand" },
+			],
+			["9"],
+		);
+		await wire.source.utils.awaitTxId("9");
+		expect(selected.toArray[0]?.title).toBe("updated after unseen removal");
+		expect(wire.source.get(3)?.title).toBe("retained outside demand");
+
+		wire.remove([1, 3], ["10"]);
+		await wire.source.utils.awaitTxId("10");
+		expect(wire.source.size).toBe(0);
+		expect(selected.toArray).toEqual([]);
+		expect(wire.source.health.error).toBeNull();
+		expect(
+			wire.socket.sent.some((message) => message.type === "unsubscribe"),
+		).toBe(false);
 	});
 
 	it("clears synced rows on reset and lets TanStack re-establish active demand", async () => {

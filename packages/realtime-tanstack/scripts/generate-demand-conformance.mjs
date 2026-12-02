@@ -35,6 +35,7 @@ where("upper", compare(f("upper", name), "ONE"));
 where("lower", compare(f("lower", name), "one"));
 where("length", compare(f("length", name), 3));
 where("concat", compare(f("concat", name, val("!")), "one!"));
+where("concat-empty", compare(f("concat"), ""));
 where("add", compare(f("add", id, val(1)), 2));
 where("subtract", compare(f("subtract", id, val(1)), 1));
 where("multiply", compare(f("multiply", id, val(2)), 6));
