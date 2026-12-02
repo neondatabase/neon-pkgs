@@ -24,8 +24,7 @@ Create a collection from a shared Realtime client and a sealed query returned
 by the application backend:
 
 ```ts
-import { createRealtimeClient } from "@neon/realtime/client";
-import { realtimeCollectionOptions } from "@neon/realtime-tanstack";
+import { createRealtimeClient, realtimeCollectionOptions } from "@neon/realtime-tanstack";
 import { createCollection } from "@tanstack/db";
 
 const client = createRealtimeClient({
@@ -153,14 +152,13 @@ including its current ordered-query recovery policy.
 
 ## PostgreSQL-compatible value representations
 
-The application supplies the Realtime client and chooses its parsers. Apply the
-optional `tanstackParsers` preset when constructing that client:
+The `createRealtimeClient` export from this package applies `tanstackParsers`
+automatically. Pass `parsers` to override individual entries:
 
 ```ts
-import { createRealtimeClient } from "@neon/realtime/client";
-import { tanstackParsers, realtimeCollectionOptions } from "@neon/realtime-tanstack";
+import { createRealtimeClient, realtimeCollectionOptions } from "@neon/realtime-tanstack";
 
-const client = createRealtimeClient({ url, parsers: tanstackParsers });
+const client = createRealtimeClient({ url });
 const options = realtimeCollectionOptions({
   client,
   query: sealedQuery,
@@ -172,7 +170,9 @@ The preset decodes `int8` as `bigint` and preserves `date`, `timestamp`, and
 `timestamptz` as their original PostgreSQL text, including microseconds.
 `numeric`/`decimal` keep the core string representation; other types retain the
 core defaults. Scalar overrides also apply inside known PostgreSQL array types.
-It applies to all subscriptions on that client. Core defaults are unchanged.
+The parsers apply to all subscriptions on that client. If you construct a client
+with `@neon/realtime/client` instead, pass the separately exported `tanstackParsers`
+preset explicitly. The core factory keeps its existing defaults.
 
 Use matching TypeScript row types, optimistic values and initial/SSR data.
 For example, configure Drizzle bigint columns with `mode: "bigint"` and temporal
@@ -304,8 +304,8 @@ additional source-database objects are required. Custom comparison functions
 cannot be transported; locale options are retained in demand for application
 validation but do not select a PostgreSQL collation automatically.
 
-Use `tanstackParsers` on the client used by the collection to preserve bigint
-precision and temporal text. Decimal strings sort lexically in TanStack, while
+Use this package's `createRealtimeClient` to preserve bigint precision and
+temporal text. Decimal strings sort lexically in TanStack, while
 PostgreSQL orders numeric columns numerically. Text ordering, Unicode string
 operations, floating-point arithmetic, custom parsers and inconsistent temporal
 literal formats can also differ between PostgreSQL and local evaluation. Use
