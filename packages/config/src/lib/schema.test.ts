@@ -260,7 +260,7 @@ describe("configInputSchema", () => {
 		const result = configInputSchema.safeParse({
 			preview: {
 				functions: {
-					"hello-world": { name: "hello", source: "./x.ts" },
+					"hello-world": { source: "./x.ts" },
 				},
 			},
 		});
@@ -275,20 +275,30 @@ describe("configInputSchema", () => {
 		expect(formatted).not.toContain("Invalid key in record");
 	});
 
-	test("rejects a blank function name, which the Functions API refuses", () => {
-		const result = configInputSchema.safeParse({
-			functions: { hello: { name: "   ", source: "./x.ts" } },
-		});
-		if (result.success) throw new Error("expected failure");
-		expect(formatZodIssues(result.error).join("\n")).toContain(
-			"functions.hello.name",
+	test.each([
+		["empty", ""],
+		["whitespace-only", "   "],
+		["overlong", "x".repeat(256)],
+		["numeric", 42],
+		["null", null],
+	])("rejects an explicitly %s function name", (_label, name) => {
+		const functions = { hello: { name, source: "./x.ts" } };
+		const standard = configInputSchema.safeParse({ functions });
+		const legacy = configInputSchema.safeParse({ preview: { functions } });
+		if (standard.success || legacy.success)
+			throw new Error("expected failure");
+		expect(formatZodIssues(standard.error)[0]).toMatch(
+			/^functions\.hello\.name:/,
+		);
+		expect(formatZodIssues(legacy.error)[0]).toMatch(
+			/^preview\.functions\.hello\.name:/,
 		);
 	});
 
 	test("surfaces a bad GA function slug on the functions path", () => {
 		const result = configInputSchema.safeParse({
 			functions: {
-				"hello-world": { name: "hello", source: "./x.ts" },
+				"hello-world": { source: "./x.ts" },
 			},
 		});
 		if (result.success) throw new Error("expected failure");
