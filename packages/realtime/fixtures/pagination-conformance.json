@@ -1,0 +1,1521 @@
+{
+  "oracle": "@neon/realtime createPaginationOrdering v1",
+  "cases": [
+    {
+      "label": "priority-asc-nulls-first-after-start",
+      "sql": "SELECT * FROM __parent ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"priority\") ASC NULLS FIRST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $1",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "3",
+        "5"
+      ]
+    },
+    {
+      "label": "priority-asc-nulls-first-after-5",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"not\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"priority\"))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"priority\"), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($1))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"priority\") ASC NULLS FIRST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $2",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "5"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "6",
+        "4"
+      ]
+    },
+    {
+      "label": "priority-asc-nulls-first-after-4",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"gt\"(\"__parent\".\"priority\", \"__neon_pagination_v1\".\"number\"($1))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"eq\"(\"__parent\".\"priority\", \"__neon_pagination_v1\".\"number\"($1)), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"priority\") ASC NULLS FIRST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "1"
+        },
+        {
+          "typeOid": 0,
+          "value": "4"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "1",
+        "2"
+      ]
+    },
+    {
+      "label": "priority-asc-nulls-first-after-2",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"gt\"(\"__parent\".\"priority\", \"__neon_pagination_v1\".\"number\"($1))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"eq\"(\"__parent\".\"priority\", \"__neon_pagination_v1\".\"number\"($1)), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"priority\") ASC NULLS FIRST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "2"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": []
+    },
+    {
+      "label": "priority-asc-nulls-last-after-start",
+      "sql": "SELECT * FROM __parent ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"priority\") ASC NULLS LAST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $1",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "6",
+        "4"
+      ]
+    },
+    {
+      "label": "priority-asc-nulls-last-after-4",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"priority\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"priority\", \"__neon_pagination_v1\".\"number\"($1)))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"eq\"(\"__parent\".\"priority\", \"__neon_pagination_v1\".\"number\"($1)), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"priority\") ASC NULLS LAST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "1"
+        },
+        {
+          "typeOid": 0,
+          "value": "4"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "1",
+        "2"
+      ]
+    },
+    {
+      "label": "priority-asc-nulls-last-after-2",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"priority\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"priority\", \"__neon_pagination_v1\".\"number\"($1)))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"eq\"(\"__parent\".\"priority\", \"__neon_pagination_v1\".\"number\"($1)), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"priority\") ASC NULLS LAST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "2"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "3",
+        "5"
+      ]
+    },
+    {
+      "label": "priority-asc-nulls-last-after-5",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"boolean\"($1)), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"priority\"), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"priority\") ASC NULLS LAST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "false"
+        },
+        {
+          "typeOid": 0,
+          "value": "5"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": []
+    },
+    {
+      "label": "priority-desc-nulls-first-after-start",
+      "sql": "SELECT * FROM __parent ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"priority\") DESC NULLS FIRST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $1",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "3",
+        "5"
+      ]
+    },
+    {
+      "label": "priority-desc-nulls-first-after-5",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"not\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"priority\"))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"priority\"), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($1))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"priority\") DESC NULLS FIRST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $2",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "5"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "1",
+        "2"
+      ]
+    },
+    {
+      "label": "priority-desc-nulls-first-after-2",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"lt\"(\"__parent\".\"priority\", \"__neon_pagination_v1\".\"number\"($1))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"eq\"(\"__parent\".\"priority\", \"__neon_pagination_v1\".\"number\"($1)), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"priority\") DESC NULLS FIRST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "2"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "4",
+        "6"
+      ]
+    },
+    {
+      "label": "priority-desc-nulls-first-after-6",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"lt\"(\"__parent\".\"priority\", \"__neon_pagination_v1\".\"number\"($1))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"eq\"(\"__parent\".\"priority\", \"__neon_pagination_v1\".\"number\"($1)), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"priority\") DESC NULLS FIRST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "-1"
+        },
+        {
+          "typeOid": 0,
+          "value": "6"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": []
+    },
+    {
+      "label": "priority-desc-nulls-last-after-start",
+      "sql": "SELECT * FROM __parent ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"priority\") DESC NULLS LAST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $1",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "1",
+        "2"
+      ]
+    },
+    {
+      "label": "priority-desc-nulls-last-after-2",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"priority\"), \"__neon_pagination_v1\".\"lt\"(\"__parent\".\"priority\", \"__neon_pagination_v1\".\"number\"($1)))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"eq\"(\"__parent\".\"priority\", \"__neon_pagination_v1\".\"number\"($1)), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"priority\") DESC NULLS LAST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "2"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "4",
+        "6"
+      ]
+    },
+    {
+      "label": "priority-desc-nulls-last-after-6",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"priority\"), \"__neon_pagination_v1\".\"lt\"(\"__parent\".\"priority\", \"__neon_pagination_v1\".\"number\"($1)))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"eq\"(\"__parent\".\"priority\", \"__neon_pagination_v1\".\"number\"($1)), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"priority\") DESC NULLS LAST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "-1"
+        },
+        {
+          "typeOid": 0,
+          "value": "6"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "3",
+        "5"
+      ]
+    },
+    {
+      "label": "priority-desc-nulls-last-after-5",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"boolean\"($1)), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"priority\"), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"priority\") DESC NULLS LAST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "false"
+        },
+        {
+          "typeOid": 0,
+          "value": "5"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": []
+    },
+    {
+      "label": "rank-asc-nulls-first-after-start",
+      "sql": "SELECT * FROM __parent ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"rank\") ASC NULLS FIRST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $1",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "3",
+        "5"
+      ]
+    },
+    {
+      "label": "rank-asc-nulls-first-after-5",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"not\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"rank\"))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"rank\"), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($1))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"rank\") ASC NULLS FIRST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $2",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "5"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "6",
+        "4"
+      ]
+    },
+    {
+      "label": "rank-asc-nulls-first-after-4",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"gt\"(\"__parent\".\"rank\", \"__neon_pagination_v1\".\"number\"($1))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"eq\"(\"__parent\".\"rank\", \"__neon_pagination_v1\".\"number\"($1)), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"rank\") ASC NULLS FIRST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "2"
+        },
+        {
+          "typeOid": 0,
+          "value": "4"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "1",
+        "2"
+      ]
+    },
+    {
+      "label": "rank-asc-nulls-first-after-2",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"gt\"(\"__parent\".\"rank\", \"__neon_pagination_v1\".\"number\"($1))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"eq\"(\"__parent\".\"rank\", \"__neon_pagination_v1\".\"number\"($1)), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"rank\") ASC NULLS FIRST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "4"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": []
+    },
+    {
+      "label": "rank-asc-nulls-last-after-start",
+      "sql": "SELECT * FROM __parent ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"rank\") ASC NULLS LAST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $1",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "6",
+        "4"
+      ]
+    },
+    {
+      "label": "rank-asc-nulls-last-after-4",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"rank\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"rank\", \"__neon_pagination_v1\".\"number\"($1)))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"eq\"(\"__parent\".\"rank\", \"__neon_pagination_v1\".\"number\"($1)), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"rank\") ASC NULLS LAST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "2"
+        },
+        {
+          "typeOid": 0,
+          "value": "4"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "1",
+        "2"
+      ]
+    },
+    {
+      "label": "rank-asc-nulls-last-after-2",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"rank\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"rank\", \"__neon_pagination_v1\".\"number\"($1)))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"eq\"(\"__parent\".\"rank\", \"__neon_pagination_v1\".\"number\"($1)), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"rank\") ASC NULLS LAST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "4"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "3",
+        "5"
+      ]
+    },
+    {
+      "label": "rank-asc-nulls-last-after-5",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"boolean\"($1)), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"rank\"), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"rank\") ASC NULLS LAST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "false"
+        },
+        {
+          "typeOid": 0,
+          "value": "5"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": []
+    },
+    {
+      "label": "rank-desc-nulls-first-after-start",
+      "sql": "SELECT * FROM __parent ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"rank\") DESC NULLS FIRST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $1",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "3",
+        "5"
+      ]
+    },
+    {
+      "label": "rank-desc-nulls-first-after-5",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"not\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"rank\"))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"rank\"), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($1))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"rank\") DESC NULLS FIRST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $2",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "5"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "1",
+        "2"
+      ]
+    },
+    {
+      "label": "rank-desc-nulls-first-after-2",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"lt\"(\"__parent\".\"rank\", \"__neon_pagination_v1\".\"number\"($1))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"eq\"(\"__parent\".\"rank\", \"__neon_pagination_v1\".\"number\"($1)), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"rank\") DESC NULLS FIRST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "4"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "4",
+        "6"
+      ]
+    },
+    {
+      "label": "rank-desc-nulls-first-after-6",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"lt\"(\"__parent\".\"rank\", \"__neon_pagination_v1\".\"number\"($1))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"eq\"(\"__parent\".\"rank\", \"__neon_pagination_v1\".\"number\"($1)), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"rank\") DESC NULLS FIRST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "-2"
+        },
+        {
+          "typeOid": 0,
+          "value": "6"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": []
+    },
+    {
+      "label": "rank-desc-nulls-last-after-start",
+      "sql": "SELECT * FROM __parent ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"rank\") DESC NULLS LAST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $1",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "1",
+        "2"
+      ]
+    },
+    {
+      "label": "rank-desc-nulls-last-after-2",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"rank\"), \"__neon_pagination_v1\".\"lt\"(\"__parent\".\"rank\", \"__neon_pagination_v1\".\"number\"($1)))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"eq\"(\"__parent\".\"rank\", \"__neon_pagination_v1\".\"number\"($1)), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"rank\") DESC NULLS LAST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "4"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "4",
+        "6"
+      ]
+    },
+    {
+      "label": "rank-desc-nulls-last-after-6",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"rank\"), \"__neon_pagination_v1\".\"lt\"(\"__parent\".\"rank\", \"__neon_pagination_v1\".\"number\"($1)))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"eq\"(\"__parent\".\"rank\", \"__neon_pagination_v1\".\"number\"($1)), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"rank\") DESC NULLS LAST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "-2"
+        },
+        {
+          "typeOid": 0,
+          "value": "6"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "3",
+        "5"
+      ]
+    },
+    {
+      "label": "rank-desc-nulls-last-after-5",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"boolean\"($1)), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"rank\"), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"rank\") DESC NULLS LAST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "false"
+        },
+        {
+          "typeOid": 0,
+          "value": "5"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": []
+    },
+    {
+      "label": "flag-asc-nulls-first-after-start",
+      "sql": "SELECT * FROM __parent ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"flag\") ASC NULLS FIRST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $1",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "3",
+        "6"
+      ]
+    },
+    {
+      "label": "flag-asc-nulls-first-after-6",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"not\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"flag\"))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"flag\"), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($1))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"flag\") ASC NULLS FIRST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $2",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "6"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "2",
+        "5"
+      ]
+    },
+    {
+      "label": "flag-asc-nulls-first-after-5",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"gt\"(\"__parent\".\"flag\", \"__neon_pagination_v1\".\"boolean\"($1))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"eq\"(\"__parent\".\"flag\", \"__neon_pagination_v1\".\"boolean\"($1)), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"flag\") ASC NULLS FIRST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "false"
+        },
+        {
+          "typeOid": 0,
+          "value": "5"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "1",
+        "4"
+      ]
+    },
+    {
+      "label": "flag-asc-nulls-first-after-4",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"gt\"(\"__parent\".\"flag\", \"__neon_pagination_v1\".\"boolean\"($1))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"eq\"(\"__parent\".\"flag\", \"__neon_pagination_v1\".\"boolean\"($1)), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"flag\") ASC NULLS FIRST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "true"
+        },
+        {
+          "typeOid": 0,
+          "value": "4"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": []
+    },
+    {
+      "label": "flag-asc-nulls-last-after-start",
+      "sql": "SELECT * FROM __parent ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"flag\") ASC NULLS LAST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $1",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "2",
+        "5"
+      ]
+    },
+    {
+      "label": "flag-asc-nulls-last-after-5",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"flag\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"flag\", \"__neon_pagination_v1\".\"boolean\"($1)))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"eq\"(\"__parent\".\"flag\", \"__neon_pagination_v1\".\"boolean\"($1)), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"flag\") ASC NULLS LAST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "false"
+        },
+        {
+          "typeOid": 0,
+          "value": "5"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "1",
+        "4"
+      ]
+    },
+    {
+      "label": "flag-asc-nulls-last-after-4",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"flag\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"flag\", \"__neon_pagination_v1\".\"boolean\"($1)))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"eq\"(\"__parent\".\"flag\", \"__neon_pagination_v1\".\"boolean\"($1)), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"flag\") ASC NULLS LAST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "true"
+        },
+        {
+          "typeOid": 0,
+          "value": "4"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "3",
+        "6"
+      ]
+    },
+    {
+      "label": "flag-asc-nulls-last-after-6",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"boolean\"($1)), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"flag\"), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"flag\") ASC NULLS LAST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "false"
+        },
+        {
+          "typeOid": 0,
+          "value": "6"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": []
+    },
+    {
+      "label": "flag-desc-nulls-first-after-start",
+      "sql": "SELECT * FROM __parent ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"flag\") DESC NULLS FIRST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $1",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "3",
+        "6"
+      ]
+    },
+    {
+      "label": "flag-desc-nulls-first-after-6",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"not\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"flag\"))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"flag\"), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($1))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"flag\") DESC NULLS FIRST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $2",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "6"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "1",
+        "4"
+      ]
+    },
+    {
+      "label": "flag-desc-nulls-first-after-4",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"lt\"(\"__parent\".\"flag\", \"__neon_pagination_v1\".\"boolean\"($1))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"eq\"(\"__parent\".\"flag\", \"__neon_pagination_v1\".\"boolean\"($1)), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"flag\") DESC NULLS FIRST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "true"
+        },
+        {
+          "typeOid": 0,
+          "value": "4"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "2",
+        "5"
+      ]
+    },
+    {
+      "label": "flag-desc-nulls-first-after-5",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"lt\"(\"__parent\".\"flag\", \"__neon_pagination_v1\".\"boolean\"($1))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"eq\"(\"__parent\".\"flag\", \"__neon_pagination_v1\".\"boolean\"($1)), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"flag\") DESC NULLS FIRST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "false"
+        },
+        {
+          "typeOid": 0,
+          "value": "5"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": []
+    },
+    {
+      "label": "flag-desc-nulls-last-after-start",
+      "sql": "SELECT * FROM __parent ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"flag\") DESC NULLS LAST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $1",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "1",
+        "4"
+      ]
+    },
+    {
+      "label": "flag-desc-nulls-last-after-4",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"flag\"), \"__neon_pagination_v1\".\"lt\"(\"__parent\".\"flag\", \"__neon_pagination_v1\".\"boolean\"($1)))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"eq\"(\"__parent\".\"flag\", \"__neon_pagination_v1\".\"boolean\"($1)), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"flag\") DESC NULLS LAST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "true"
+        },
+        {
+          "typeOid": 0,
+          "value": "4"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "2",
+        "5"
+      ]
+    },
+    {
+      "label": "flag-desc-nulls-last-after-5",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"flag\"), \"__neon_pagination_v1\".\"lt\"(\"__parent\".\"flag\", \"__neon_pagination_v1\".\"boolean\"($1)))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"eq\"(\"__parent\".\"flag\", \"__neon_pagination_v1\".\"boolean\"($1)), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"flag\") DESC NULLS LAST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "false"
+        },
+        {
+          "typeOid": 0,
+          "value": "5"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "3",
+        "6"
+      ]
+    },
+    {
+      "label": "flag-desc-nulls-last-after-6",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"boolean\"($1)), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"flag\"), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"flag\") DESC NULLS LAST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "false"
+        },
+        {
+          "typeOid": 0,
+          "value": "6"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": []
+    },
+    {
+      "label": "name-asc-nulls-first-after-start",
+      "sql": "SELECT * FROM __parent ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"name\") ASC NULLS FIRST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $1",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "5",
+        "3"
+      ]
+    },
+    {
+      "label": "name-asc-nulls-first-after-3",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"gt\"(\"__parent\".\"name\", \"__neon_pagination_v1\".\"string\"($1))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"eq\"(\"__parent\".\"name\", \"__neon_pagination_v1\".\"string\"($1)), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"name\") ASC NULLS FIRST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "a"
+        },
+        {
+          "typeOid": 0,
+          "value": "3"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "6",
+        "4"
+      ]
+    },
+    {
+      "label": "name-asc-nulls-first-after-4",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"gt\"(\"__parent\".\"name\", \"__neon_pagination_v1\".\"string\"($1))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"eq\"(\"__parent\".\"name\", \"__neon_pagination_v1\".\"string\"($1)), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"name\") ASC NULLS FIRST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "ä"
+        },
+        {
+          "typeOid": 0,
+          "value": "4"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "2",
+        "1"
+      ]
+    },
+    {
+      "label": "name-asc-nulls-first-after-1",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"gt\"(\"__parent\".\"name\", \"__neon_pagination_v1\".\"string\"($1))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"eq\"(\"__parent\".\"name\", \"__neon_pagination_v1\".\"string\"($1)), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"name\") ASC NULLS FIRST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "𐀀"
+        },
+        {
+          "typeOid": 0,
+          "value": "1"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": []
+    },
+    {
+      "label": "name-asc-nulls-last-after-start",
+      "sql": "SELECT * FROM __parent ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"name\") ASC NULLS LAST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $1",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "3",
+        "6"
+      ]
+    },
+    {
+      "label": "name-asc-nulls-last-after-6",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"name\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"name\", \"__neon_pagination_v1\".\"string\"($1)))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"eq\"(\"__parent\".\"name\", \"__neon_pagination_v1\".\"string\"($1)), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"name\") ASC NULLS LAST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "a"
+        },
+        {
+          "typeOid": 0,
+          "value": "6"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "4",
+        "2"
+      ]
+    },
+    {
+      "label": "name-asc-nulls-last-after-2",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"name\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"name\", \"__neon_pagination_v1\".\"string\"($1)))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"eq\"(\"__parent\".\"name\", \"__neon_pagination_v1\".\"string\"($1)), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"name\") ASC NULLS LAST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": ""
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "1",
+        "5"
+      ]
+    },
+    {
+      "label": "name-asc-nulls-last-after-5",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"boolean\"($1)), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"name\"), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"name\") ASC NULLS LAST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "false"
+        },
+        {
+          "typeOid": 0,
+          "value": "5"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": []
+    },
+    {
+      "label": "name-desc-nulls-first-after-start",
+      "sql": "SELECT * FROM __parent ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"name\") DESC NULLS FIRST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $1",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "5",
+        "1"
+      ]
+    },
+    {
+      "label": "name-desc-nulls-first-after-1",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"lt\"(\"__parent\".\"name\", \"__neon_pagination_v1\".\"string\"($1))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"eq\"(\"__parent\".\"name\", \"__neon_pagination_v1\".\"string\"($1)), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"name\") DESC NULLS FIRST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "𐀀"
+        },
+        {
+          "typeOid": 0,
+          "value": "1"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "2",
+        "4"
+      ]
+    },
+    {
+      "label": "name-desc-nulls-first-after-4",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"lt\"(\"__parent\".\"name\", \"__neon_pagination_v1\".\"string\"($1))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"eq\"(\"__parent\".\"name\", \"__neon_pagination_v1\".\"string\"($1)), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"name\") DESC NULLS FIRST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "ä"
+        },
+        {
+          "typeOid": 0,
+          "value": "4"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "3",
+        "6"
+      ]
+    },
+    {
+      "label": "name-desc-nulls-first-after-6",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"lt\"(\"__parent\".\"name\", \"__neon_pagination_v1\".\"string\"($1))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"eq\"(\"__parent\".\"name\", \"__neon_pagination_v1\".\"string\"($1)), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"name\") DESC NULLS FIRST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "a"
+        },
+        {
+          "typeOid": 0,
+          "value": "6"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": []
+    },
+    {
+      "label": "name-desc-nulls-last-after-start",
+      "sql": "SELECT * FROM __parent ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"name\") DESC NULLS LAST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $1",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "1",
+        "2"
+      ]
+    },
+    {
+      "label": "name-desc-nulls-last-after-2",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"name\"), \"__neon_pagination_v1\".\"lt\"(\"__parent\".\"name\", \"__neon_pagination_v1\".\"string\"($1)))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"eq\"(\"__parent\".\"name\", \"__neon_pagination_v1\".\"string\"($1)), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"name\") DESC NULLS LAST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": ""
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "4",
+        "3"
+      ]
+    },
+    {
+      "label": "name-desc-nulls-last-after-3",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"name\"), \"__neon_pagination_v1\".\"lt\"(\"__parent\".\"name\", \"__neon_pagination_v1\".\"string\"($1)))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"eq\"(\"__parent\".\"name\", \"__neon_pagination_v1\".\"string\"($1)), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"name\") DESC NULLS LAST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "a"
+        },
+        {
+          "typeOid": 0,
+          "value": "3"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "6",
+        "5"
+      ]
+    },
+    {
+      "label": "name-desc-nulls-last-after-5",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"boolean\"($1)), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"name\"), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"name\") DESC NULLS LAST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "false"
+        },
+        {
+          "typeOid": 0,
+          "value": "5"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": []
+    },
+    {
+      "label": "token-asc-nulls-first-after-start",
+      "sql": "SELECT * FROM __parent ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"token\") ASC NULLS FIRST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $1",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "3",
+        "1"
+      ]
+    },
+    {
+      "label": "token-asc-nulls-first-after-1",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"gt\"(\"__parent\".\"token\", \"__neon_pagination_v1\".\"string\"($1))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"eq\"(\"__parent\".\"token\", \"__neon_pagination_v1\".\"string\"($1)), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"token\") ASC NULLS FIRST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "00000000-0000-0000-0000-000000000001"
+        },
+        {
+          "typeOid": 0,
+          "value": "1"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "2",
+        "4"
+      ]
+    },
+    {
+      "label": "token-asc-nulls-first-after-4",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"gt\"(\"__parent\".\"token\", \"__neon_pagination_v1\".\"string\"($1))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"eq\"(\"__parent\".\"token\", \"__neon_pagination_v1\".\"string\"($1)), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"token\") ASC NULLS FIRST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "00000000-0000-0000-0000-000000000004"
+        },
+        {
+          "typeOid": 0,
+          "value": "4"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "5",
+        "6"
+      ]
+    },
+    {
+      "label": "token-asc-nulls-first-after-6",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"gt\"(\"__parent\".\"token\", \"__neon_pagination_v1\".\"string\"($1))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"eq\"(\"__parent\".\"token\", \"__neon_pagination_v1\".\"string\"($1)), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"token\") ASC NULLS FIRST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "00000000-0000-0000-0000-000000000006"
+        },
+        {
+          "typeOid": 0,
+          "value": "6"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": []
+    },
+    {
+      "label": "token-asc-nulls-last-after-start",
+      "sql": "SELECT * FROM __parent ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"token\") ASC NULLS LAST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $1",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "1",
+        "2"
+      ]
+    },
+    {
+      "label": "token-asc-nulls-last-after-2",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"token\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"token\", \"__neon_pagination_v1\".\"string\"($1)))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"eq\"(\"__parent\".\"token\", \"__neon_pagination_v1\".\"string\"($1)), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"token\") ASC NULLS LAST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "00000000-0000-0000-0000-000000000002"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "4",
+        "5"
+      ]
+    },
+    {
+      "label": "token-asc-nulls-last-after-5",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"token\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"token\", \"__neon_pagination_v1\".\"string\"($1)))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"eq\"(\"__parent\".\"token\", \"__neon_pagination_v1\".\"string\"($1)), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"token\") ASC NULLS LAST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "00000000-0000-0000-0000-000000000005"
+        },
+        {
+          "typeOid": 0,
+          "value": "5"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "6",
+        "3"
+      ]
+    },
+    {
+      "label": "token-asc-nulls-last-after-3",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"boolean\"($1)), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"token\"), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"token\") ASC NULLS LAST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "false"
+        },
+        {
+          "typeOid": 0,
+          "value": "3"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": []
+    },
+    {
+      "label": "token-desc-nulls-first-after-start",
+      "sql": "SELECT * FROM __parent ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"token\") DESC NULLS FIRST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $1",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "3",
+        "6"
+      ]
+    },
+    {
+      "label": "token-desc-nulls-first-after-6",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"lt\"(\"__parent\".\"token\", \"__neon_pagination_v1\".\"string\"($1))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"eq\"(\"__parent\".\"token\", \"__neon_pagination_v1\".\"string\"($1)), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"token\") DESC NULLS FIRST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "00000000-0000-0000-0000-000000000006"
+        },
+        {
+          "typeOid": 0,
+          "value": "6"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "5",
+        "4"
+      ]
+    },
+    {
+      "label": "token-desc-nulls-first-after-4",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"lt\"(\"__parent\".\"token\", \"__neon_pagination_v1\".\"string\"($1))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"eq\"(\"__parent\".\"token\", \"__neon_pagination_v1\".\"string\"($1)), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"token\") DESC NULLS FIRST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "00000000-0000-0000-0000-000000000004"
+        },
+        {
+          "typeOid": 0,
+          "value": "4"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "2",
+        "1"
+      ]
+    },
+    {
+      "label": "token-desc-nulls-first-after-1",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"lt\"(\"__parent\".\"token\", \"__neon_pagination_v1\".\"string\"($1))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"eq\"(\"__parent\".\"token\", \"__neon_pagination_v1\".\"string\"($1)), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"token\") DESC NULLS FIRST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "00000000-0000-0000-0000-000000000001"
+        },
+        {
+          "typeOid": 0,
+          "value": "1"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": []
+    },
+    {
+      "label": "token-desc-nulls-last-after-start",
+      "sql": "SELECT * FROM __parent ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"token\") DESC NULLS LAST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $1",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "6",
+        "5"
+      ]
+    },
+    {
+      "label": "token-desc-nulls-last-after-5",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"token\"), \"__neon_pagination_v1\".\"lt\"(\"__parent\".\"token\", \"__neon_pagination_v1\".\"string\"($1)))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"eq\"(\"__parent\".\"token\", \"__neon_pagination_v1\".\"string\"($1)), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"token\") DESC NULLS LAST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "00000000-0000-0000-0000-000000000005"
+        },
+        {
+          "typeOid": 0,
+          "value": "5"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "4",
+        "2"
+      ]
+    },
+    {
+      "label": "token-desc-nulls-last-after-2",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"token\"), \"__neon_pagination_v1\".\"lt\"(\"__parent\".\"token\", \"__neon_pagination_v1\".\"string\"($1)))), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"eq\"(\"__parent\".\"token\", \"__neon_pagination_v1\".\"string\"($1)), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"token\") DESC NULLS LAST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "00000000-0000-0000-0000-000000000002"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "1",
+        "3"
+      ]
+    },
+    {
+      "label": "token-desc-nulls-last-after-3",
+      "sql": "SELECT * FROM __parent WHERE \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"boolean\"($1)), \"__neon_pagination_v1\".\"and\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"token\"), \"__neon_pagination_v1\".\"or\"(\"__neon_pagination_v1\".\"isNull\"(\"__parent\".\"id\"), \"__neon_pagination_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_pagination_v1\".\"number\"($2))))) ORDER BY \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"token\") DESC NULLS LAST, \"__neon_pagination_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $3",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "false"
+        },
+        {
+          "typeOid": 0,
+          "value": "3"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": []
+    }
+  ]
+}

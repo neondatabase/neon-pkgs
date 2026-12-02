@@ -791,6 +791,129 @@ subscriptions. The raw subscription does not interpret application demand or
 maintain loaded membership. The default `mode: "eager"` keeps the existing
 initial-result behavior.
 
+### Paginated subscriptions
+
+`subscribePaginated` owns a raw on-demand subscription and accumulates one
+ordered, live range. It loads its first page when you call `loadNextPage()`:
+
+```ts
+const paginated = client.subscribePaginated({
+  pageSize: 50,
+  ordering: {
+    compare: (a, b) => a.id - b.id,
+    createDemand: ({ after, limit }) => ({
+      afterId: after?.id ?? null,
+      limit,
+    }),
+  },
+  sealer, // The typed page sealer from the transport example above.
+});
+
+const stopObserving = paginated.onChange((snapshot) => {
+  renderRows(snapshot.data);
+  renderLoading(snapshot.isLoadingNextPage, snapshot.nextPageError);
+});
+await paginated.loadNextPage();
+const stopRenewing = paginated.autoRenew();
+
+// Later:
+stopObserving();
+stopRenewing();
+paginated.unsubscribe();
+```
+
+This example requires numeric, non-null, unique `id` output values. Its backend
+seals `SELECT * FROM __parent WHERE id > ... ORDER BY id LIMIT ...`, omitting
+the predicate for the first page. `renderRows` and `renderLoading` are
+application code. The sealer may use `createQuerySealer`, a typed RPC route,
+a server function or any application transport.
+
+With this form, `sealer.seal` is required and supplies the initial parent query.
+The subscription returns immediately in `connecting`; the first page waits for
+initial sealing and uses the same cancellation/error lifecycle as `subscribe`.
+Row types are inferred from `sealer.seal`. You can call `autoRenew()` immediately.
+If a sealed query is already available, use
+`client.subscribePaginated(sealedQuery, options)`; that form requires only
+`sealer.sealSubset` unless automatic renewal is enabled.
+
+`ordering.compare` and the sealed SQL must implement the same deterministic
+total order, including a unique tie-breaker. All comparison fields must be in
+the parent's output. `createDemand` receives the saved original boundary row
+and requested limit. The saved row survives its own deletion or reordering;
+it comes from the subset summary before newer live changes are applied.
+Multiple sealed grants must describe disjoint parts of the same logical page.
+
+`getSnapshot()` returns a stable snapshot with ordered `data: readonly Row[]`,
+`status`, `error`, `isLoadingNextPage`, `hasNextPage`, and `nextPageError`. Data
+starts empty and `hasNextPage` starts unknown. Concurrent `loadNextPage()`
+calls share one load. It resolves after materialization and synchronous
+listener delivery, independently of asynchronous work started by listeners.
+A failed page preserves the previously loaded range and its live changes;
+the next call retries from the same boundary.
+
+Live changes can insert, remove or reorder rows inside the loaded range, which
+may shrink. A short original page proves the end: the collection is then
+complete, and subsequent inserts anywhere in the parent remain live. Changes
+before the first page are discarded. Reset clears loaded rows and the saved
+position, cancels pending loads and returns `hasNextPage` to unknown; call
+`loadNextPage()` again to reacquire data.
+
+`sealer.sealSubset` is required. Supplying `sealer.seal` also exposes
+`autoRenew()`, which delegates to the underlying subscription's controller.
+Manual `renew()` and `awaitTxId()` remain available; transaction confirmation
+waits for any held page changes to become visible. The wrapper subscribes to
+all authorized parent changes. Page size controls loading, and loading is
+forward-only. Automatic refill, arbitrary page access, eviction and
+infinite-scroll triggers belong in higher layers.
+
+### Declarative pagination ordering
+
+Use the optional helpers when the comparison fits the supported PostgreSQL types:
+
+```ts
+import { createPaginationOrdering } from "@neon/realtime/client";
+
+const paginated = client.subscribePaginated({
+  pageSize: 50,
+  ordering: createPaginationOrdering([
+    { column: "priority", direction: "desc", nulls: "last" },
+    { column: "id" },
+  ]),
+  sealer,
+});
+```
+
+The parent's row type, inferred from `sealer.seal`, checks the column names, including aliases and
+named computed outputs. Direction defaults to ascending; nulls default to last
+for ascending and first for descending. Include a unique tie-breaker. The helper
+produces the same comparison and demand callbacks as the custom API.
+
+On the application backend, pair its generated demand with the server helper:
+
+```ts
+import { createPaginationSubsetSealer, createQueryHandler } from "@neon/realtime/server";
+
+const sealSubset = createPaginationSubsetSealer(query, {
+  validate(demand) {
+    if (demand.limit > 100) throw new Error("Requested limit exceeds 100");
+  },
+});
+const handle = createQueryHandler(query, { sealSubset });
+```
+
+Authentication and transport remain application-owned. The optional policy
+hook receives validated demand; it can be asynchronous and rejects by throwing.
+The helper always preserves all parent output columns and binds cursor values
+as parameters.
+
+The initial supported ordering types are PostgreSQL `bool`, `int2`, `int4`,
+`text`, `varchar` and `uuid`, using default result decoding. Text and UUID keys
+use explicit `C` collation, matched locally by Unicode code-point order. The
+backend validates actual output types, so aliases and computed fields need no
+duplicate schema. Other types, locale rules and custom result parsers use the
+custom `compare` and `createDemand` callbacks with matching subset SQL. Deploy
+the matching backend before using these helpers.
+
 ### Partial refreshes
 
 Most changes reach a live query as exact row patches. When the server can't

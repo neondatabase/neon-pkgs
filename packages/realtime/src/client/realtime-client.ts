@@ -11,6 +11,14 @@ import {
 } from "./diagnostics.js";
 import type { NoInferCompat } from "./no-infer.js";
 import {
+	PaginatedSubscription,
+	validatePaginationOptions,
+} from "./pagination/subscription.js";
+import type {
+	PaginatedLiveQueryOptions,
+	PaginatedLiveQuerySubscription,
+} from "./pagination/types.js";
+import {
 	createParserRegistry,
 	type PostgreSQLParserRegistry,
 } from "./postgres/parsers.js";
@@ -86,6 +94,43 @@ class RealtimeClientImpl implements RealtimeClient {
 			webSocketFactory: options.webSocketFactory,
 		});
 		this.parsers = createParserRegistry(options.parsers);
+	}
+
+	subscribePaginated<Row, Demand>(
+		options: AutoRenewOptions<Row> &
+			PaginatedLiveQueryOptions<NoInferCompat<Row>, Demand>,
+	): AutoRenewingSubscription<PaginatedLiveQuerySubscription<Row>>;
+	subscribePaginated<Row, Demand>(
+		query: SealedLiveQuery<Row>,
+		options: PaginatedLiveQueryOptions<NoInferCompat<Row>, Demand> &
+			AutoRenewOptions<NoInferCompat<Row>>,
+	): AutoRenewingSubscription<PaginatedLiveQuerySubscription<Row>>;
+	subscribePaginated<Row, Demand>(
+		query: SealedLiveQuery<Row>,
+		options: PaginatedLiveQueryOptions<NoInferCompat<Row>, Demand>,
+	): PaginatedLiveQuerySubscription<Row>;
+	subscribePaginated<Row, Demand>(
+		queryOrOptions:
+			| SealedLiveQuery<Row>
+			| (AutoRenewOptions<Row> &
+					PaginatedLiveQueryOptions<NoInferCompat<Row>, Demand>),
+		options?: PaginatedLiveQueryOptions<NoInferCompat<Row>, Demand>,
+	): PaginatedLiveQuerySubscription<Row> {
+		const configuration =
+			options ??
+			(queryOrOptions as AutoRenewOptions<Row> &
+				PaginatedLiveQueryOptions<Row, Demand>);
+		validatePaginationOptions(configuration);
+		const raw = options
+			? this.subscribe(queryOrOptions as SealedLiveQuery<Row>, {
+					mode: "on-demand",
+					sealer: options.sealer,
+				})
+			: this.subscribe({
+					mode: "on-demand",
+					sealer: (configuration as AutoRenewOptions<Row>).sealer,
+				});
+		return new PaginatedSubscription(raw, configuration);
 	}
 
 	subscribe<Row>(
