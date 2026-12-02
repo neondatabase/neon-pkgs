@@ -146,6 +146,39 @@ Deploy a Realtime backend supporting protocol v4 and finite subset reads before
 using on-demand collections. TanStack owns reset/reload recovery request shapes,
 including its current ordered-query recovery policy.
 
+## PostgreSQL-compatible value representations
+
+The application supplies the Realtime client and chooses its parsers. Apply the
+optional `tanstackParsers` preset when constructing that client:
+
+```ts
+import { createRealtimeClient } from "@neon/realtime/client";
+import { tanstackParsers, realtimeCollectionOptions } from "@neon/realtime-tanstack";
+
+const client = createRealtimeClient({ url, parsers: tanstackParsers });
+const options = realtimeCollectionOptions({
+  client,
+  query: sealedQuery,
+  getKey: (row) => String(row.id),
+});
+```
+
+The preset decodes `int8` as `bigint` and preserves `date`, `timestamp`, and
+`timestamptz` as their original PostgreSQL text, including microseconds.
+`numeric`/`decimal` keep the core string representation; other types retain the
+core defaults. Scalar overrides also apply inside known PostgreSQL array types.
+It applies to all subscriptions on that client. Core defaults are unchanged.
+
+Use matching TypeScript row types, optimistic values and initial/SSR data.
+For example, configure Drizzle bigint columns with `mode: "bigint"` and temporal
+columns with `mode: "string"`; raw SQL and Kysely row declarations should describe
+those same decoded values. The preset does not rewrite the sealed query's
+TypeScript row type. Bigints require a serializer that restores `bigint` before hydration. Realtime
+emits ISO-style temporal text in UTC; application literals should use the same
+spelling. Lexical temporal ordering assumes compatible formats and ordinary
+four-digit-year values. Different offset spellings, extended/BC years and
+special values need an application-specific comparison contract.
+
 ## Restarts and expired queries
 
 With `@neon/realtime` 0.3.0 or later, the adapter delegates automatic renewal
@@ -258,32 +291,29 @@ Only semantic demand crosses the application transport: filters, ordering,
 loading bounds and cursor expressions. Abort signals, subscription references
 and refetch bookkeeping stay on the client. Literal values are bound parameters.
 Object, binary and explicit undefined literals, nested property paths, custom
-comparison functions and locale ordering are outside this automatic compiler.
+comparison functions are outside this automatic compiler.
 
-Realtime evaluates these reads using its default decoded value semantics, rather
-than assuming the native SQL type has JavaScript behavior. For example, default
-bigint/numeric values are strings and sort lexically; `float4` is normalized from
-its emitted text. Ordinary raw SQL and ORM subsets keep PostgreSQL semantics.
-Applications with custom result parsers must supply matching custom subset
-sealing logic. Deploy the matching Realtime backend before using this helper.
+The compiler emits ordinary parameterized PostgreSQL expressions. PostgreSQL
+uses its native column types and collations. No database helper functions or
+additional source-database objects are required. Custom comparison functions
+cannot be transported; locale options are retained in demand for application
+validation but do not select a PostgreSQL collation automatically.
 
-The initial normalization supports scalar booleans, numbers, output strings and
-`timestamptz`, plus the supported flat arrays used for membership and length.
-Arithmetic requires number-valued decoded operands; case conversion and
-case-insensitive patterns currently require ASCII text. SQL `date` and
-`timestamp` expressions require custom sealing because their default decoding
-depends on the client's time zone. Unsupported combinations fail the subset
-load. These restrictions do not limit the rows an unfiltered subset can return.
+Use `tanstackParsers` on the client used by the collection to preserve bigint
+precision and temporal text. Decimal strings sort lexically in TanStack, while
+PostgreSQL orders numeric columns numerically. Text ordering, Unicode string
+operations, floating-point arithmetic, custom parsers and inconsistent temporal
+literal formats can also differ between PostgreSQL and local evaluation. Use
+compatible fields, values and collations for ordered/limited demands, or supply
+application-specific subset sealing. Parser configuration alone does not make
+all JavaScript operations equivalent to PostgreSQL.
 
-The 55 cases in `fixtures/demand-conformance.json` were generated from the pinned
-native TanStack evaluator. Run the generator after building the package:
-
-```sh
-node packages/realtime-tanstack/scripts/generate-demand-conformance.mjs
-```
-
-The backend runs the emitted SQL against these expected row IDs. The adapted
-cursor expansion's upstream license is in `THIRD_PARTY_NOTICES.md`.
+The qualified cases in `fixtures/demand-conformance.json` are generated using
+the pinned native TanStack evaluator and verified by the backend's finite-read
+oracle. They cover compatible operands, not universal expression equivalence.
+Regenerate after building with
+`node packages/realtime-tanstack/scripts/generate-demand-conformance.mjs`.
+The adapted cursor expansion's upstream license is in `THIRD_PARTY_NOTICES.md`.
 
 ## API
 

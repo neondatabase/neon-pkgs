@@ -39,7 +39,7 @@
           ]
         }
       },
-      "sql": "SELECT * FROM __parent WHERE \"__neon_tanstack_v1\".\"eq\"(\"__parent\".\"id\", \"__neon_tanstack_v1\".\"number\"($1)) ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST",
+      "sql": "SELECT * FROM __parent WHERE ((\"__parent\".\"id\") = ($1::pg_catalog.float8)) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
       "parameters": [
         {
           "typeOid": 0,
@@ -88,7 +88,7 @@
           ]
         }
       },
-      "sql": "SELECT * FROM __parent WHERE \"__neon_tanstack_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_tanstack_v1\".\"number\"($1)) ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST",
+      "sql": "SELECT * FROM __parent WHERE ((\"__parent\".\"id\") > ($1::pg_catalog.float8)) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
       "parameters": [
         {
           "typeOid": 0,
@@ -137,7 +137,7 @@
           ]
         }
       },
-      "sql": "SELECT * FROM __parent WHERE \"__neon_tanstack_v1\".\"gte\"(\"__parent\".\"id\", \"__neon_tanstack_v1\".\"number\"($1)) ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST",
+      "sql": "SELECT * FROM __parent WHERE ((\"__parent\".\"id\") >= ($1::pg_catalog.float8)) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
       "parameters": [
         {
           "typeOid": 0,
@@ -187,7 +187,7 @@
           ]
         }
       },
-      "sql": "SELECT * FROM __parent WHERE \"__neon_tanstack_v1\".\"lt\"(\"__parent\".\"id\", \"__neon_tanstack_v1\".\"number\"($1)) ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST",
+      "sql": "SELECT * FROM __parent WHERE ((\"__parent\".\"id\") < ($1::pg_catalog.float8)) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
       "parameters": [
         {
           "typeOid": 0,
@@ -236,7 +236,7 @@
           ]
         }
       },
-      "sql": "SELECT * FROM __parent WHERE \"__neon_tanstack_v1\".\"lte\"(\"__parent\".\"id\", \"__neon_tanstack_v1\".\"number\"($1)) ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST",
+      "sql": "SELECT * FROM __parent WHERE ((\"__parent\".\"id\") <= ($1::pg_catalog.float8)) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
       "parameters": [
         {
           "typeOid": 0,
@@ -308,7 +308,7 @@
           ]
         }
       },
-      "sql": "SELECT * FROM __parent WHERE \"__neon_tanstack_v1\".\"and\"(\"__neon_tanstack_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_tanstack_v1\".\"number\"($1)), \"__neon_tanstack_v1\".\"lt\"(\"__parent\".\"id\", \"__neon_tanstack_v1\".\"number\"($2))) ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST",
+      "sql": "SELECT * FROM __parent WHERE ((((\"__parent\".\"id\") > ($1::pg_catalog.float8))) AND (((\"__parent\".\"id\") < ($2::pg_catalog.float8)))) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
       "parameters": [
         {
           "typeOid": 0,
@@ -383,7 +383,7 @@
           ]
         }
       },
-      "sql": "SELECT * FROM __parent WHERE \"__neon_tanstack_v1\".\"or\"(\"__neon_tanstack_v1\".\"eq\"(\"__parent\".\"id\", \"__neon_tanstack_v1\".\"number\"($1)), \"__neon_tanstack_v1\".\"eq\"(\"__parent\".\"id\", \"__neon_tanstack_v1\".\"number\"($2))) ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST",
+      "sql": "SELECT * FROM __parent WHERE ((((\"__parent\".\"id\") = ($1::pg_catalog.float8))) OR (((\"__parent\".\"id\") = ($2::pg_catalog.float8)))) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
       "parameters": [
         {
           "typeOid": 0,
@@ -443,7 +443,7 @@
           ]
         }
       },
-      "sql": "SELECT * FROM __parent WHERE \"__neon_tanstack_v1\".\"not\"(\"__neon_tanstack_v1\".\"eq\"(\"__parent\".\"id\", \"__neon_tanstack_v1\".\"number\"($1))) ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST",
+      "sql": "SELECT * FROM __parent WHERE (NOT (((\"__parent\".\"id\") = ($1::pg_catalog.float8)))) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
       "parameters": [
         {
           "typeOid": 0,
@@ -467,7 +467,7 @@
               {
                 "type": "ref",
                 "path": [
-                  "small"
+                  "nullable"
                 ]
               }
             ]
@@ -489,11 +489,10 @@
           ]
         }
       },
-      "sql": "SELECT * FROM __parent WHERE \"__neon_tanstack_v1\".\"isNull\"(\"__parent\".\"small\") ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST",
+      "sql": "SELECT * FROM __parent WHERE ((\"__parent\".\"nullable\") IS NULL) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
       "parameters": [],
       "expected": [
-        "2",
-        "3"
+        "1"
       ]
     },
     {
@@ -508,7 +507,7 @@
               {
                 "type": "ref",
                 "path": [
-                  "small"
+                  "nullable"
                 ]
               }
             ]
@@ -530,7 +529,7 @@
           ]
         }
       },
-      "sql": "SELECT * FROM __parent WHERE \"__neon_tanstack_v1\".\"isUndefined\"(\"__parent\".\"small\") ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST",
+      "sql": "SELECT * FROM __parent WHERE ((\"__parent\".\"nullable\") IS NULL AND FALSE) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
       "parameters": [],
       "expected": []
     },
@@ -545,7 +544,7 @@
             "args": [
               {
                 "type": "val",
-                "value": "typed after folding"
+                "value": "validated despite folding"
               }
             ]
           },
@@ -566,11 +565,11 @@
           ]
         }
       },
-      "sql": "SELECT * FROM __parent WHERE \"__neon_tanstack_v1\".\"isUndefined\"(\"__neon_tanstack_v1\".\"string\"($1)) ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST",
+      "sql": "SELECT * FROM __parent WHERE (($1::pg_catalog.text) IS NULL AND FALSE) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
       "parameters": [
         {
           "typeOid": 0,
-          "value": "typed after folding"
+          "value": "validated despite folding"
         }
       ],
       "expected": []
@@ -591,14 +590,14 @@
                   {
                     "type": "ref",
                     "path": [
-                      "padded"
+                      "name"
                     ]
                   }
                 ]
               },
               {
                 "type": "val",
-                "value": "ONE     "
+                "value": "ONE"
               }
             ]
           },
@@ -619,11 +618,11 @@
           ]
         }
       },
-      "sql": "SELECT * FROM __parent WHERE \"__neon_tanstack_v1\".\"eq\"(\"__neon_tanstack_v1\".\"upper\"(\"__parent\".\"padded\"), \"__neon_tanstack_v1\".\"string\"($1)) ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST",
+      "sql": "SELECT * FROM __parent WHERE ((pg_catalog.upper(\"__parent\".\"name\")) = ($1)) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
       "parameters": [
         {
           "typeOid": 0,
-          "value": "ONE     "
+          "value": "ONE"
         }
       ],
       "expected": [
@@ -646,14 +645,14 @@
                   {
                     "type": "ref",
                     "path": [
-                      "padded"
+                      "name"
                     ]
                   }
                 ]
               },
               {
                 "type": "val",
-                "value": "one     "
+                "value": "one"
               }
             ]
           },
@@ -674,66 +673,11 @@
           ]
         }
       },
-      "sql": "SELECT * FROM __parent WHERE \"__neon_tanstack_v1\".\"eq\"(\"__neon_tanstack_v1\".\"lower\"(\"__parent\".\"padded\"), \"__neon_tanstack_v1\".\"string\"($1)) ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST",
+      "sql": "SELECT * FROM __parent WHERE ((pg_catalog.lower(\"__parent\".\"name\")) = ($1)) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
       "parameters": [
         {
           "typeOid": 0,
-          "value": "one     "
-        }
-      ],
-      "expected": [
-        "1"
-      ]
-    },
-    {
-      "label": "upper-number-pass-through",
-      "payload": {
-        "version": 1,
-        "demand": {
-          "where": {
-            "type": "func",
-            "name": "eq",
-            "args": [
-              {
-                "type": "func",
-                "name": "upper",
-                "args": [
-                  {
-                    "type": "ref",
-                    "path": [
-                      "small"
-                    ]
-                  }
-                ]
-              },
-              {
-                "type": "val",
-                "value": 0.1
-              }
-            ]
-          },
-          "orderBy": [
-            {
-              "expression": {
-                "type": "ref",
-                "path": [
-                  "id"
-                ]
-              },
-              "compareOptions": {
-                "direction": "asc",
-                "nulls": "last",
-                "stringSort": "lexical"
-              }
-            }
-          ]
-        }
-      },
-      "sql": "SELECT * FROM __parent WHERE \"__neon_tanstack_v1\".\"eq\"(\"__neon_tanstack_v1\".\"upper\"(\"__parent\".\"small\"), \"__neon_tanstack_v1\".\"number\"($1)) ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST",
-      "parameters": [
-        {
-          "typeOid": 0,
-          "value": "0.1"
+          "value": "one"
         }
       ],
       "expected": [
@@ -763,7 +707,7 @@
               },
               {
                 "type": "val",
-                "value": 2
+                "value": 3
               }
             ]
           },
@@ -784,129 +728,16 @@
           ]
         }
       },
-      "sql": "SELECT * FROM __parent WHERE \"__neon_tanstack_v1\".\"eq\"(\"__neon_tanstack_v1\".\"length\"(\"__parent\".\"name\"), \"__neon_tanstack_v1\".\"number\"($1)) ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST",
+      "sql": "SELECT * FROM __parent WHERE ((pg_catalog.length(\"__parent\".\"name\")) = ($1::pg_catalog.float8)) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
       "parameters": [
         {
           "typeOid": 0,
-          "value": "2"
-        }
-      ],
-      "expected": [
-        "1"
-      ]
-    },
-    {
-      "label": "length-array",
-      "payload": {
-        "version": 1,
-        "demand": {
-          "where": {
-            "type": "func",
-            "name": "eq",
-            "args": [
-              {
-                "type": "func",
-                "name": "length",
-                "args": [
-                  {
-                    "type": "ref",
-                    "path": [
-                      "ids"
-                    ]
-                  }
-                ]
-              },
-              {
-                "type": "val",
-                "value": 2
-              }
-            ]
-          },
-          "orderBy": [
-            {
-              "expression": {
-                "type": "ref",
-                "path": [
-                  "id"
-                ]
-              },
-              "compareOptions": {
-                "direction": "asc",
-                "nulls": "last",
-                "stringSort": "lexical"
-              }
-            }
-          ]
-        }
-      },
-      "sql": "SELECT * FROM __parent WHERE \"__neon_tanstack_v1\".\"eq\"(\"__neon_tanstack_v1\".\"length\"(\"__parent\".\"ids\"), \"__neon_tanstack_v1\".\"number\"($1)) ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST",
-      "parameters": [
-        {
-          "typeOid": 0,
-          "value": "2"
+          "value": "3"
         }
       ],
       "expected": [
         "1",
-        "2",
-        "3"
-      ]
-    },
-    {
-      "label": "length-number",
-      "payload": {
-        "version": 1,
-        "demand": {
-          "where": {
-            "type": "func",
-            "name": "eq",
-            "args": [
-              {
-                "type": "func",
-                "name": "length",
-                "args": [
-                  {
-                    "type": "ref",
-                    "path": [
-                      "id"
-                    ]
-                  }
-                ]
-              },
-              {
-                "type": "val",
-                "value": 0
-              }
-            ]
-          },
-          "orderBy": [
-            {
-              "expression": {
-                "type": "ref",
-                "path": [
-                  "id"
-                ]
-              },
-              "compareOptions": {
-                "direction": "asc",
-                "nulls": "last",
-                "stringSort": "lexical"
-              }
-            }
-          ]
-        }
-      },
-      "sql": "SELECT * FROM __parent WHERE \"__neon_tanstack_v1\".\"eq\"(\"__neon_tanstack_v1\".\"length\"(\"__parent\".\"id\"), \"__neon_tanstack_v1\".\"number\"($1)) ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST",
-      "parameters": [
-        {
-          "typeOid": 0,
-          "value": "0"
-        }
-      ],
-      "expected": [
-        "1",
-        "2",
-        "3"
+        "2"
       ]
     },
     {
@@ -925,7 +756,7 @@
                   {
                     "type": "ref",
                     "path": [
-                      "padded"
+                      "name"
                     ]
                   },
                   {
@@ -936,7 +767,7 @@
               },
               {
                 "type": "val",
-                "value": "one     !"
+                "value": "one!"
               }
             ]
           },
@@ -957,7 +788,7 @@
           ]
         }
       },
-      "sql": "SELECT * FROM __parent WHERE \"__neon_tanstack_v1\".\"eq\"(\"__neon_tanstack_v1\".\"concat\"(\"__parent\".\"padded\", \"__neon_tanstack_v1\".\"string\"($1)), \"__neon_tanstack_v1\".\"string\"($2)) ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST",
+      "sql": "SELECT * FROM __parent WHERE ((pg_catalog.concat(\"__parent\".\"name\", $1::pg_catalog.text)) = ($2)) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
       "parameters": [
         {
           "typeOid": 0,
@@ -965,85 +796,7 @@
         },
         {
           "typeOid": 0,
-          "value": "one     !"
-        }
-      ],
-      "expected": [
-        "1"
-      ]
-    },
-    {
-      "label": "concat-nulls",
-      "payload": {
-        "version": 1,
-        "demand": {
-          "where": {
-            "type": "func",
-            "name": "eq",
-            "args": [
-              {
-                "type": "func",
-                "name": "concat",
-                "args": [
-                  {
-                    "type": "val",
-                    "value": null
-                  },
-                  {
-                    "type": "ref",
-                    "path": [
-                      "padded"
-                    ]
-                  },
-                  {
-                    "type": "val",
-                    "value": false
-                  },
-                  {
-                    "type": "val",
-                    "value": {
-                      "type": "bigint",
-                      "value": "123"
-                    }
-                  }
-                ]
-              },
-              {
-                "type": "val",
-                "value": "one     false123"
-              }
-            ]
-          },
-          "orderBy": [
-            {
-              "expression": {
-                "type": "ref",
-                "path": [
-                  "id"
-                ]
-              },
-              "compareOptions": {
-                "direction": "asc",
-                "nulls": "last",
-                "stringSort": "lexical"
-              }
-            }
-          ]
-        }
-      },
-      "sql": "SELECT * FROM __parent WHERE \"__neon_tanstack_v1\".\"eq\"(\"__neon_tanstack_v1\".\"concat\"(\"__neon_tanstack_v1\".\"null\"(), \"__parent\".\"padded\", \"__neon_tanstack_v1\".\"boolean\"($1), \"__neon_tanstack_v1\".\"bigint\"($2)), \"__neon_tanstack_v1\".\"string\"($3)) ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST",
-      "parameters": [
-        {
-          "typeOid": 0,
-          "value": "false"
-        },
-        {
-          "typeOid": 0,
-          "value": "123"
-        },
-        {
-          "typeOid": 0,
-          "value": "one     false123"
+          "value": "one!"
         }
       ],
       "expected": [
@@ -1066,20 +819,18 @@
                   {
                     "type": "ref",
                     "path": [
-                      "small"
+                      "id"
                     ]
                   },
                   {
-                    "type": "ref",
-                    "path": [
-                      "small"
-                    ]
+                    "type": "val",
+                    "value": 1
                   }
                 ]
               },
               {
                 "type": "val",
-                "value": 0.2
+                "value": 2
               }
             ]
           },
@@ -1100,11 +851,15 @@
           ]
         }
       },
-      "sql": "SELECT * FROM __parent WHERE \"__neon_tanstack_v1\".\"eq\"(\"__neon_tanstack_v1\".\"add\"(\"__parent\".\"small\", \"__parent\".\"small\"), \"__neon_tanstack_v1\".\"number\"($1)) ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST",
+      "sql": "SELECT * FROM __parent WHERE ((((COALESCE((\"__parent\".\"id\"), 0)) + (COALESCE(($1::pg_catalog.float8), 0)))) = ($2::pg_catalog.float8)) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
       "parameters": [
         {
           "typeOid": 0,
-          "value": "0.2"
+          "value": "1"
+        },
+        {
+          "typeOid": 0,
+          "value": "2"
         }
       ],
       "expected": [
@@ -1159,7 +914,7 @@
           ]
         }
       },
-      "sql": "SELECT * FROM __parent WHERE \"__neon_tanstack_v1\".\"eq\"(\"__neon_tanstack_v1\".\"subtract\"(\"__parent\".\"id\", \"__neon_tanstack_v1\".\"number\"($1)), \"__neon_tanstack_v1\".\"number\"($2)) ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST",
+      "sql": "SELECT * FROM __parent WHERE ((((COALESCE((\"__parent\".\"id\"), 0)) - (COALESCE(($1::pg_catalog.float8), 0)))) = ($2::pg_catalog.float8)) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
       "parameters": [
         {
           "typeOid": 0,
@@ -1222,7 +977,7 @@
           ]
         }
       },
-      "sql": "SELECT * FROM __parent WHERE \"__neon_tanstack_v1\".\"eq\"(\"__neon_tanstack_v1\".\"multiply\"(\"__parent\".\"id\", \"__neon_tanstack_v1\".\"number\"($1)), \"__neon_tanstack_v1\".\"number\"($2)) ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST",
+      "sql": "SELECT * FROM __parent WHERE ((((COALESCE((\"__parent\".\"id\"), 0)) * (COALESCE(($1::pg_catalog.float8), 0)))) = ($2::pg_catalog.float8)) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
       "parameters": [
         {
           "typeOid": 0,
@@ -1285,7 +1040,7 @@
           ]
         }
       },
-      "sql": "SELECT * FROM __parent WHERE \"__neon_tanstack_v1\".\"eq\"(\"__neon_tanstack_v1\".\"divide\"(\"__parent\".\"id\", \"__neon_tanstack_v1\".\"number\"($1)), \"__neon_tanstack_v1\".\"number\"($2)) ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST",
+      "sql": "SELECT * FROM __parent WHERE ((((COALESCE((\"__parent\".\"id\"), 0))::pg_catalog.float8 / NULLIF((COALESCE(($1::pg_catalog.float8), 0))::pg_catalog.float8, 0))) = ($2::pg_catalog.float8)) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
       "parameters": [
         {
           "typeOid": 0,
@@ -1344,7 +1099,7 @@
           ]
         }
       },
-      "sql": "SELECT * FROM __parent WHERE \"__neon_tanstack_v1\".\"isNull\"(\"__neon_tanstack_v1\".\"divide\"(\"__parent\".\"id\", \"__neon_tanstack_v1\".\"number\"($1))) ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST",
+      "sql": "SELECT * FROM __parent WHERE ((((COALESCE((\"__parent\".\"id\"), 0))::pg_catalog.float8 / NULLIF((COALESCE(($1::pg_catalog.float8), 0))::pg_catalog.float8, 0))) IS NULL) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
       "parameters": [
         {
           "typeOid": 0,
@@ -1373,7 +1128,7 @@
                   {
                     "type": "ref",
                     "path": [
-                      "small"
+                      "nullable"
                     ]
                   },
                   {
@@ -1405,7 +1160,7 @@
           ]
         }
       },
-      "sql": "SELECT * FROM __parent WHERE \"__neon_tanstack_v1\".\"eq\"(\"__neon_tanstack_v1\".\"add\"(\"__parent\".\"small\", \"__neon_tanstack_v1\".\"number\"($1)), \"__neon_tanstack_v1\".\"number\"($2)) ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST",
+      "sql": "SELECT * FROM __parent WHERE ((((COALESCE((\"__parent\".\"nullable\"), 0)) + (COALESCE(($1::pg_catalog.float8), 0)))) = ($2::pg_catalog.float8)) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
       "parameters": [
         {
           "typeOid": 0,
@@ -1417,142 +1172,7 @@
         }
       ],
       "expected": [
-        "2",
-        "3"
-      ]
-    },
-    {
-      "label": "arithmetic-overflow",
-      "payload": {
-        "version": 1,
-        "demand": {
-          "where": {
-            "type": "func",
-            "name": "gt",
-            "args": [
-              {
-                "type": "func",
-                "name": "multiply",
-                "args": [
-                  {
-                    "type": "val",
-                    "value": 1e+308
-                  },
-                  {
-                    "type": "val",
-                    "value": 1e+308
-                  }
-                ]
-              },
-              {
-                "type": "val",
-                "value": 0
-              }
-            ]
-          },
-          "orderBy": [
-            {
-              "expression": {
-                "type": "ref",
-                "path": [
-                  "id"
-                ]
-              },
-              "compareOptions": {
-                "direction": "asc",
-                "nulls": "last",
-                "stringSort": "lexical"
-              }
-            }
-          ]
-        }
-      },
-      "sql": "SELECT * FROM __parent WHERE \"__neon_tanstack_v1\".\"gt\"(\"__neon_tanstack_v1\".\"multiply\"(\"__neon_tanstack_v1\".\"number\"($1), \"__neon_tanstack_v1\".\"number\"($2)), \"__neon_tanstack_v1\".\"number\"($3)) ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST",
-      "parameters": [
-        {
-          "typeOid": 0,
-          "value": "1e+308"
-        },
-        {
-          "typeOid": 0,
-          "value": "1e+308"
-        },
-        {
-          "typeOid": 0,
-          "value": "0"
-        }
-      ],
-      "expected": [
-        "1",
-        "2",
-        "3"
-      ]
-    },
-    {
-      "label": "arithmetic-underflow",
-      "payload": {
-        "version": 1,
-        "demand": {
-          "where": {
-            "type": "func",
-            "name": "eq",
-            "args": [
-              {
-                "type": "func",
-                "name": "multiply",
-                "args": [
-                  {
-                    "type": "val",
-                    "value": 1e-300
-                  },
-                  {
-                    "type": "val",
-                    "value": 1e-300
-                  }
-                ]
-              },
-              {
-                "type": "val",
-                "value": 0
-              }
-            ]
-          },
-          "orderBy": [
-            {
-              "expression": {
-                "type": "ref",
-                "path": [
-                  "id"
-                ]
-              },
-              "compareOptions": {
-                "direction": "asc",
-                "nulls": "last",
-                "stringSort": "lexical"
-              }
-            }
-          ]
-        }
-      },
-      "sql": "SELECT * FROM __parent WHERE \"__neon_tanstack_v1\".\"eq\"(\"__neon_tanstack_v1\".\"multiply\"(\"__neon_tanstack_v1\".\"number\"($1), \"__neon_tanstack_v1\".\"number\"($2)), \"__neon_tanstack_v1\".\"number\"($3)) ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST",
-      "parameters": [
-        {
-          "typeOid": 0,
-          "value": "1e-300"
-        },
-        {
-          "typeOid": 0,
-          "value": "1e-300"
-        },
-        {
-          "typeOid": 0,
-          "value": "0"
-        }
-      ],
-      "expected": [
-        "1",
-        "2",
-        "3"
+        "1"
       ]
     },
     {
@@ -1571,7 +1191,7 @@
                   {
                     "type": "ref",
                     "path": [
-                      "small"
+                      "nullable"
                     ]
                   },
                   {
@@ -1603,7 +1223,7 @@
           ]
         }
       },
-      "sql": "SELECT * FROM __parent WHERE \"__neon_tanstack_v1\".\"eq\"(\"__neon_tanstack_v1\".\"coalesce\"(\"__parent\".\"small\", \"__neon_tanstack_v1\".\"number\"($1)), \"__neon_tanstack_v1\".\"number\"($2)) ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST",
+      "sql": "SELECT * FROM __parent WHERE ((COALESCE(\"__parent\".\"nullable\", $1::pg_catalog.float8)) = ($2::pg_catalog.float8)) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
       "parameters": [
         {
           "typeOid": 0,
@@ -1615,8 +1235,7 @@
         }
       ],
       "expected": [
-        "2",
-        "3"
+        "1"
       ]
     },
     {
@@ -1681,7 +1300,7 @@
           ]
         }
       },
-      "sql": "SELECT * FROM __parent WHERE \"__neon_tanstack_v1\".\"eq\"(\"__neon_tanstack_v1\".\"caseWhen\"(\"__neon_tanstack_v1\".\"gt\"(\"__parent\".\"id\", \"__neon_tanstack_v1\".\"number\"($1)), \"__neon_tanstack_v1\".\"string\"($2), \"__neon_tanstack_v1\".\"string\"($3)), \"__neon_tanstack_v1\".\"string\"($4)) ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST",
+      "sql": "SELECT * FROM __parent WHERE ((CASE WHEN (((\"__parent\".\"id\") > ($1::pg_catalog.float8))) THEN ($2) ELSE ($3) END) = ($4)) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
       "parameters": [
         {
           "typeOid": 0,
@@ -1722,7 +1341,10 @@
               {
                 "type": "val",
                 "value": [
-                  "2",
+                  {
+                    "type": "bigint",
+                    "value": "2"
+                  },
                   null
                 ]
               }
@@ -1745,7 +1367,7 @@
           ]
         }
       },
-      "sql": "SELECT * FROM __parent WHERE \"__neon_tanstack_v1\".\"in\"(\"__parent\".\"big\", \"__neon_tanstack_v1\".\"list\"(\"__neon_tanstack_v1\".\"string\"($1), \"__neon_tanstack_v1\".\"null\"())) ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST",
+      "sql": "SELECT * FROM __parent WHERE (CASE WHEN (\"__parent\".\"big\") IS NULL THEN NULL::pg_catalog.bool ELSE COALESCE(((\"__parent\".\"big\") IN ($1::pg_catalog.numeric, NULL)), FALSE) END) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
       "parameters": [
         {
           "typeOid": 0,
@@ -1778,7 +1400,10 @@
                   {
                     "type": "val",
                     "value": [
-                      "2",
+                      {
+                        "type": "bigint",
+                        "value": "2"
+                      },
                       null
                     ]
                   }
@@ -1803,7 +1428,7 @@
           ]
         }
       },
-      "sql": "SELECT * FROM __parent WHERE \"__neon_tanstack_v1\".\"not\"(\"__neon_tanstack_v1\".\"in\"(\"__parent\".\"big\", \"__neon_tanstack_v1\".\"list\"(\"__neon_tanstack_v1\".\"string\"($1), \"__neon_tanstack_v1\".\"null\"()))) ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST",
+      "sql": "SELECT * FROM __parent WHERE (NOT ((CASE WHEN (\"__parent\".\"big\") IS NULL THEN NULL::pg_catalog.bool ELSE COALESCE(((\"__parent\".\"big\") IN ($1::pg_catalog.numeric, NULL)), FALSE) END))) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
       "parameters": [
         {
           "typeOid": 0,
@@ -1855,7 +1480,7 @@
           ]
         }
       },
-      "sql": "SELECT * FROM __parent WHERE \"__neon_tanstack_v1\".\"in\"(\"__parent\".\"big\", \"__parent\".\"ids\") ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST",
+      "sql": "SELECT * FROM __parent WHERE (CASE WHEN (\"__parent\".\"big\") IS NULL THEN NULL::pg_catalog.bool ELSE COALESCE(((\"__parent\".\"big\") = ANY(\"__parent\".\"ids\")), FALSE) END) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
       "parameters": [],
       "expected": [
         "3"
@@ -1873,7 +1498,7 @@
               {
                 "type": "ref",
                 "path": [
-                  "small"
+                  "nullable"
                 ]
               },
               {
@@ -1899,7 +1524,7 @@
           ]
         }
       },
-      "sql": "SELECT * FROM __parent WHERE \"__neon_tanstack_v1\".\"in\"(\"__parent\".\"small\", \"__neon_tanstack_v1\".\"list\"()) ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST",
+      "sql": "SELECT * FROM __parent WHERE (CASE WHEN (\"__parent\".\"nullable\") IS NULL THEN NULL::pg_catalog.bool ELSE COALESCE((FALSE), FALSE) END) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
       "parameters": [],
       "expected": []
     },
@@ -1919,7 +1544,7 @@
                   {
                     "type": "ref",
                     "path": [
-                      "small"
+                      "nullable"
                     ]
                   },
                   {
@@ -1947,66 +1572,10 @@
           ]
         }
       },
-      "sql": "SELECT * FROM __parent WHERE \"__neon_tanstack_v1\".\"not\"(\"__neon_tanstack_v1\".\"in\"(\"__parent\".\"small\", \"__neon_tanstack_v1\".\"list\"())) ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST",
+      "sql": "SELECT * FROM __parent WHERE (NOT ((CASE WHEN (\"__parent\".\"nullable\") IS NULL THEN NULL::pg_catalog.bool ELSE COALESCE((FALSE), FALSE) END))) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
       "parameters": [],
       "expected": [
-        "1"
-      ]
-    },
-    {
-      "label": "in-mixed-kinds",
-      "payload": {
-        "version": 1,
-        "demand": {
-          "where": {
-            "type": "func",
-            "name": "in",
-            "args": [
-              {
-                "type": "ref",
-                "path": [
-                  "big"
-                ]
-              },
-              {
-                "type": "val",
-                "value": [
-                  2,
-                  "3",
-                  null
-                ]
-              }
-            ]
-          },
-          "orderBy": [
-            {
-              "expression": {
-                "type": "ref",
-                "path": [
-                  "id"
-                ]
-              },
-              "compareOptions": {
-                "direction": "asc",
-                "nulls": "last",
-                "stringSort": "lexical"
-              }
-            }
-          ]
-        }
-      },
-      "sql": "SELECT * FROM __parent WHERE \"__neon_tanstack_v1\".\"in\"(\"__parent\".\"big\", \"__neon_tanstack_v1\".\"list\"(\"__neon_tanstack_v1\".\"number\"($1), \"__neon_tanstack_v1\".\"string\"($2), \"__neon_tanstack_v1\".\"null\"())) ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST",
-      "parameters": [
-        {
-          "typeOid": 0,
-          "value": "2"
-        },
-        {
-          "typeOid": 0,
-          "value": "3"
-        }
-      ],
-      "expected": [
+        "2",
         "3"
       ]
     },
@@ -2048,7 +1617,7 @@
           ]
         }
       },
-      "sql": "SELECT * FROM __parent WHERE \"__neon_tanstack_v1\".\"in\"(\"__parent\".\"id\", \"__neon_tanstack_v1\".\"null\"()) ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST",
+      "sql": "SELECT * FROM __parent WHERE (CASE WHEN (\"__parent\".\"id\") IS NULL THEN NULL::pg_catalog.bool ELSE COALESCE((FALSE), FALSE) END) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
       "parameters": [],
       "expected": []
     },
@@ -2069,7 +1638,7 @@
               },
               {
                 "type": "val",
-                "value": "__"
+                "value": "t%"
               }
             ]
           },
@@ -2090,116 +1659,14 @@
           ]
         }
       },
-      "sql": "SELECT * FROM __parent WHERE \"__neon_tanstack_v1\".\"like\"(\"__parent\".\"name\", \"__neon_tanstack_v1\".\"string\"($1)) ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST",
+      "sql": "SELECT * FROM __parent WHERE ((\"__parent\".\"name\") LIKE ($1)) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
       "parameters": [
         {
           "typeOid": 0,
-          "value": "__"
+          "value": "t%"
         }
       ],
       "expected": [
-        "1"
-      ]
-    },
-    {
-      "label": "like-one-code-unit",
-      "payload": {
-        "version": 1,
-        "demand": {
-          "where": {
-            "type": "func",
-            "name": "like",
-            "args": [
-              {
-                "type": "ref",
-                "path": [
-                  "name"
-                ]
-              },
-              {
-                "type": "val",
-                "value": "_"
-              }
-            ]
-          },
-          "orderBy": [
-            {
-              "expression": {
-                "type": "ref",
-                "path": [
-                  "id"
-                ]
-              },
-              "compareOptions": {
-                "direction": "asc",
-                "nulls": "last",
-                "stringSort": "lexical"
-              }
-            }
-          ]
-        }
-      },
-      "sql": "SELECT * FROM __parent WHERE \"__neon_tanstack_v1\".\"like\"(\"__parent\".\"name\", \"__neon_tanstack_v1\".\"string\"($1)) ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST",
-      "parameters": [
-        {
-          "typeOid": 0,
-          "value": "_"
-        }
-      ],
-      "expected": [
-        "2",
-        "3"
-      ]
-    },
-    {
-      "label": "like-backslash-is-literal",
-      "payload": {
-        "version": 1,
-        "demand": {
-          "where": {
-            "type": "func",
-            "name": "like",
-            "args": [
-              {
-                "type": "val",
-                "value": "a\\b"
-              },
-              {
-                "type": "val",
-                "value": "a\\b"
-              }
-            ]
-          },
-          "orderBy": [
-            {
-              "expression": {
-                "type": "ref",
-                "path": [
-                  "id"
-                ]
-              },
-              "compareOptions": {
-                "direction": "asc",
-                "nulls": "last",
-                "stringSort": "lexical"
-              }
-            }
-          ]
-        }
-      },
-      "sql": "SELECT * FROM __parent WHERE \"__neon_tanstack_v1\".\"like\"(\"__neon_tanstack_v1\".\"string\"($1), \"__neon_tanstack_v1\".\"string\"($2)) ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST",
-      "parameters": [
-        {
-          "typeOid": 0,
-          "value": "a\\b"
-        },
-        {
-          "typeOid": 0,
-          "value": "a\\b"
-        }
-      ],
-      "expected": [
-        "1",
         "2",
         "3"
       ]
@@ -2216,7 +1683,7 @@
               {
                 "type": "ref",
                 "path": [
-                  "padded"
+                  "name"
                 ]
               },
               {
@@ -2242,7 +1709,7 @@
           ]
         }
       },
-      "sql": "SELECT * FROM __parent WHERE \"__neon_tanstack_v1\".\"ilike\"(\"__parent\".\"padded\", \"__neon_tanstack_v1\".\"string\"($1)) ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST",
+      "sql": "SELECT * FROM __parent WHERE ((\"__parent\".\"name\") ILIKE ($1)) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
       "parameters": [
         {
           "typeOid": 0,
@@ -2254,54 +1721,7 @@
       ]
     },
     {
-      "label": "cross-kind-equality",
-      "payload": {
-        "version": 1,
-        "demand": {
-          "where": {
-            "type": "func",
-            "name": "eq",
-            "args": [
-              {
-                "type": "ref",
-                "path": [
-                  "big"
-                ]
-              },
-              {
-                "type": "val",
-                "value": 2
-              }
-            ]
-          },
-          "orderBy": [
-            {
-              "expression": {
-                "type": "ref",
-                "path": [
-                  "id"
-                ]
-              },
-              "compareOptions": {
-                "direction": "asc",
-                "nulls": "last",
-                "stringSort": "lexical"
-              }
-            }
-          ]
-        }
-      },
-      "sql": "SELECT * FROM __parent WHERE \"__neon_tanstack_v1\".\"eq\"(\"__parent\".\"big\", \"__neon_tanstack_v1\".\"number\"($1)) ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST",
-      "parameters": [
-        {
-          "typeOid": 0,
-          "value": "2"
-        }
-      ],
-      "expected": []
-    },
-    {
-      "label": "lexical-relation",
+      "label": "bigint-comparison",
       "payload": {
         "version": 1,
         "demand": {
@@ -2317,7 +1737,10 @@
               },
               {
                 "type": "val",
-                "value": "2"
+                "value": {
+                  "type": "bigint",
+                  "value": "2"
+                }
               }
             ]
           },
@@ -2338,7 +1761,7 @@
           ]
         }
       },
-      "sql": "SELECT * FROM __parent WHERE \"__neon_tanstack_v1\".\"gt\"(\"__parent\".\"big\", \"__neon_tanstack_v1\".\"string\"($1)) ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST",
+      "sql": "SELECT * FROM __parent WHERE ((\"__parent\".\"big\") > ($1::pg_catalog.numeric)) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
       "parameters": [
         {
           "typeOid": 0,
@@ -2346,6 +1769,7 @@
         }
       ],
       "expected": [
+        "2",
         "3"
       ]
     },
@@ -2387,12 +1811,12 @@
           ]
         }
       },
-      "sql": "SELECT * FROM __parent WHERE \"__neon_tanstack_v1\".\"eq\"(\"__parent\".\"id\", \"__neon_tanstack_v1\".\"null\"()) ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST",
+      "sql": "SELECT * FROM __parent WHERE ((\"__parent\".\"id\") = (NULL)) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
       "parameters": [],
       "expected": []
     },
     {
-      "label": "timestamp-millisecond-equality",
+      "label": "timestamp-microsecond-equality",
       "payload": {
         "version": 1,
         "demand": {
@@ -2408,10 +1832,7 @@
               },
               {
                 "type": "val",
-                "value": {
-                  "type": "date",
-                  "value": 1767225600000
-                }
+                "value": "2026-01-01 00:00:00.123456+00"
               }
             ]
           },
@@ -2432,11 +1853,11 @@
           ]
         }
       },
-      "sql": "SELECT * FROM __parent WHERE \"__neon_tanstack_v1\".\"eq\"(\"__parent\".\"happened\", \"__neon_tanstack_v1\".\"date\"($1)) ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST",
+      "sql": "SELECT * FROM __parent WHERE ((\"__parent\".\"happened\") = ($1)) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
       "parameters": [
         {
           "typeOid": 0,
-          "value": "1767225600000"
+          "value": "2026-01-01 00:00:00.123456+00"
         }
       ],
       "expected": [
@@ -2444,7 +1865,7 @@
       ]
     },
     {
-      "label": "timestamp-millisecond-continuation",
+      "label": "timestamp-microsecond-continuation",
       "payload": {
         "version": 1,
         "demand": {
@@ -2460,10 +1881,7 @@
               },
               {
                 "type": "val",
-                "value": {
-                  "type": "date",
-                  "value": 1767225600000
-                }
+                "value": "2026-01-01 00:00:00.123456+00"
               }
             ]
           },
@@ -2484,15 +1902,16 @@
           ]
         }
       },
-      "sql": "SELECT * FROM __parent WHERE \"__neon_tanstack_v1\".\"gt\"(\"__parent\".\"happened\", \"__neon_tanstack_v1\".\"date\"($1)) ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST",
+      "sql": "SELECT * FROM __parent WHERE ((\"__parent\".\"happened\") > ($1)) ORDER BY \"__parent\".\"id\" ASC NULLS LAST",
       "parameters": [
         {
           "typeOid": 0,
-          "value": "1767225600000"
+          "value": "2026-01-01 00:00:00.123456+00"
         }
       ],
       "expected": [
-        "2"
+        "2",
+        "3"
       ]
     },
     {
@@ -2518,7 +1937,7 @@
           "limit": 2
         }
       },
-      "sql": "SELECT * FROM __parent ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"big\") ASC NULLS LAST LIMIT $1",
+      "sql": "SELECT * FROM __parent ORDER BY \"__parent\".\"big\" ASC NULLS LAST LIMIT $1",
       "parameters": [
         {
           "typeOid": 0,
@@ -2526,8 +1945,8 @@
         }
       ],
       "expected": [
-        "2",
-        "1"
+        "1",
+        "3"
       ]
     },
     {
@@ -2553,7 +1972,7 @@
           "limit": 2
         }
       },
-      "sql": "SELECT * FROM __parent ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"big\") DESC NULLS LAST LIMIT $1",
+      "sql": "SELECT * FROM __parent ORDER BY \"__parent\".\"big\" DESC NULLS LAST LIMIT $1",
       "parameters": [
         {
           "typeOid": 0,
@@ -2561,12 +1980,12 @@
         }
       ],
       "expected": [
-        "3",
-        "1"
+        "2",
+        "3"
       ]
     },
     {
-      "label": "sort-decimal-asc",
+      "label": "sort-score-asc",
       "payload": {
         "version": 1,
         "demand": {
@@ -2575,7 +1994,7 @@
               "expression": {
                 "type": "ref",
                 "path": [
-                  "decimal"
+                  "score"
                 ]
               },
               "compareOptions": {
@@ -2588,7 +2007,7 @@
           "limit": 2
         }
       },
-      "sql": "SELECT * FROM __parent ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"decimal\") ASC NULLS LAST LIMIT $1",
+      "sql": "SELECT * FROM __parent ORDER BY \"__parent\".\"score\" ASC NULLS LAST LIMIT $1",
       "parameters": [
         {
           "typeOid": 0,
@@ -2596,12 +2015,12 @@
         }
       ],
       "expected": [
-        "2",
-        "1"
+        "1",
+        "2"
       ]
     },
     {
-      "label": "sort-decimal-desc",
+      "label": "sort-score-desc",
       "payload": {
         "version": 1,
         "demand": {
@@ -2610,7 +2029,7 @@
               "expression": {
                 "type": "ref",
                 "path": [
-                  "decimal"
+                  "score"
                 ]
               },
               "compareOptions": {
@@ -2623,7 +2042,7 @@
           "limit": 2
         }
       },
-      "sql": "SELECT * FROM __parent ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"decimal\") DESC NULLS LAST LIMIT $1",
+      "sql": "SELECT * FROM __parent ORDER BY \"__parent\".\"score\" DESC NULLS LAST LIMIT $1",
       "parameters": [
         {
           "typeOid": 0,
@@ -2632,7 +2051,7 @@
       ],
       "expected": [
         "3",
-        "1"
+        "2"
       ]
     },
     {
@@ -2658,7 +2077,7 @@
           "limit": 2
         }
       },
-      "sql": "SELECT * FROM __parent ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"name\") ASC NULLS LAST LIMIT $1",
+      "sql": "SELECT * FROM __parent ORDER BY \"__parent\".\"name\" ASC NULLS LAST LIMIT $1",
       "parameters": [
         {
           "typeOid": 0,
@@ -2666,8 +2085,8 @@
         }
       ],
       "expected": [
-        "3",
-        "1"
+        "1",
+        "3"
       ]
     },
     {
@@ -2693,7 +2112,7 @@
           "limit": 2
         }
       },
-      "sql": "SELECT * FROM __parent ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"name\") DESC NULLS LAST LIMIT $1",
+      "sql": "SELECT * FROM __parent ORDER BY \"__parent\".\"name\" DESC NULLS LAST LIMIT $1",
       "parameters": [
         {
           "typeOid": 0,
@@ -2702,7 +2121,7 @@
       ],
       "expected": [
         "2",
-        "1"
+        "3"
       ]
     },
     {
@@ -2728,7 +2147,7 @@
           "limit": 2
         }
       },
-      "sql": "SELECT * FROM __parent ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"happened\") ASC NULLS LAST LIMIT $1",
+      "sql": "SELECT * FROM __parent ORDER BY \"__parent\".\"happened\" ASC NULLS LAST LIMIT $1",
       "parameters": [
         {
           "typeOid": 0,
@@ -2736,7 +2155,7 @@
         }
       ],
       "expected": [
-        "3",
+        "1",
         "2"
       ]
     },
@@ -2763,7 +2182,42 @@
           "limit": 2
         }
       },
-      "sql": "SELECT * FROM __parent ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"happened\") DESC NULLS LAST LIMIT $1",
+      "sql": "SELECT * FROM __parent ORDER BY \"__parent\".\"happened\" DESC NULLS LAST LIMIT $1",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "3",
+        "2"
+      ]
+    },
+    {
+      "label": "sort-active-asc",
+      "payload": {
+        "version": 1,
+        "demand": {
+          "orderBy": [
+            {
+              "expression": {
+                "type": "ref",
+                "path": [
+                  "active"
+                ]
+              },
+              "compareOptions": {
+                "direction": "asc",
+                "nulls": "last",
+                "stringSort": "lexical"
+              }
+            }
+          ],
+          "limit": 2
+        }
+      },
+      "sql": "SELECT * FROM __parent ORDER BY \"__parent\".\"active\" ASC NULLS LAST LIMIT $1",
       "parameters": [
         {
           "typeOid": 0,
@@ -2773,6 +2227,41 @@
       "expected": [
         "1",
         "2"
+      ]
+    },
+    {
+      "label": "sort-active-desc",
+      "payload": {
+        "version": 1,
+        "demand": {
+          "orderBy": [
+            {
+              "expression": {
+                "type": "ref",
+                "path": [
+                  "active"
+                ]
+              },
+              "compareOptions": {
+                "direction": "desc",
+                "nulls": "last",
+                "stringSort": "lexical"
+              }
+            }
+          ],
+          "limit": 2
+        }
+      },
+      "sql": "SELECT * FROM __parent ORDER BY \"__parent\".\"active\" DESC NULLS LAST LIMIT $1",
+      "parameters": [
+        {
+          "typeOid": 0,
+          "value": "2"
+        }
+      ],
+      "expected": [
+        "2",
+        "3"
       ]
     },
     {
@@ -2815,7 +2304,7 @@
           "offset": 1
         }
       },
-      "sql": "SELECT * FROM __parent ORDER BY \"__neon_tanstack_v1\".\"sort\"(\"__parent\".\"id\") ASC NULLS LAST LIMIT $1 OFFSET $2",
+      "sql": "SELECT * FROM __parent ORDER BY \"__parent\".\"id\" ASC NULLS LAST LIMIT $1 OFFSET $2",
       "parameters": [
         {
           "typeOid": 0,

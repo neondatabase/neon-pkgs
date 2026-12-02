@@ -51,40 +51,60 @@ describe("TanStack subset SQL boundary", () => {
 		]);
 	});
 
-	it("preserves literal JS kinds for backend normalization", () => {
-		const expressions = [
-			val("10"),
-			val(10),
-			val(10n),
-			val(false),
-			val(null),
-			val(new Date("2026-12-01T00:00:00Z")),
-			val(-0),
-			val([]),
-		];
+	it("emits native SQL and binds bigint, numeric and temporal literals", () => {
 		const read = compile({
-			where: func("eq", func("coalesce", ...expressions), val("x")),
+			where: func(
+				"and",
+				func("gt", ref("id"), val(9007199254740993n)),
+				func("eq", ref("amount"), val(10)),
+				func(
+					"gte",
+					ref("created"),
+					val(new Date("2026-12-01T00:00:00Z")),
+				),
+			),
 		});
-		for (const name of [
-			"string",
-			"number",
-			"bigint",
-			"boolean",
-			"null",
-			"date",
-			"list",
-		]) {
-			expect(read.sql).toContain(`"__neon_tanstack_v1"."${name}"(`);
-		}
+		expect(read.sql).not.toContain("__neon_");
+		expect(read.sql).toContain("::pg_catalog.numeric");
+		expect(read.sql).toContain("::pg_catalog.float8");
+		expect(read.sql).toContain("::pg_catalog.timestamptz");
 		expect(read.parameters.map((parameter) => parameter.value)).toEqual([
+			"9007199254740993",
 			"10",
-			"10",
-			"10",
-			"false",
-			"1796083200000",
-			"0",
-			"x",
+			"2026-12-01T00:00:00.000Z",
 		]);
+	});
+
+	it("uses PostgreSQL's ordering and retains requested null placement", () => {
+		const read = compile({
+			orderBy: [
+				{
+					expression: ref("name"),
+					compareOptions: {
+						direction: "desc",
+						nulls: "last",
+						stringSort: "locale",
+						locale: "de",
+					},
+				},
+			],
+			limit: 10,
+		});
+		expect(read.sql).toContain(
+			'ORDER BY "__parent"."name" DESC NULLS LAST',
+		);
+		expect(read.sql).not.toContain("COLLATE");
+	});
+
+	it("retains three-valued membership with null entries and empty lists", () => {
+		const matched = compile({
+			where: func("not", func("in", ref("id"), val([1, null]))),
+		});
+		expect(matched.sql).toContain("CASE WHEN");
+		expect(matched.sql).toContain("COALESCE");
+		const empty = compile({ where: func("in", ref("id"), val([])) });
+		expect(empty.sql).toContain("THEN NULL::pg_catalog.bool");
+		expect(empty.sql).not.toContain("IN ()");
 	});
 
 	it.each([

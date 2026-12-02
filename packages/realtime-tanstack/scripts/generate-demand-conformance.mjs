@@ -12,12 +12,15 @@ import { compileSubsetRead } from "../dist/subset-demand/sql.js";
 const ref = (name) => new IR.PropRef([name]);
 const val = (value) => new IR.Value(value);
 const f = (name, ...args) => new IR.Func(name, args);
-const id = ref("id"), small = ref("small"), big = ref("big"), name = ref("name"), padded = ref("padded");
+const id = ref("id"), big = ref("big"), name = ref("name"), nullable = ref("nullable");
 const compare = (expression, literal) => f("eq", expression, val(literal));
+// Only operands with a shared PostgreSQL/TanStack comparison contract belong
+// here. This oracle deliberately makes no claim about arbitrary collation,
+// decimal-string ordering, temporal formats, or JavaScript overflow semantics.
 const rows = [
-  { id: 1, big: "2", decimal: "2", name: "\u{10000}", small: 0.1, padded: "one     ", ids: ["1", null], happened: new Date(1767225600000) },
-  { id: 2, big: "10", decimal: "10", name: "\ue000", small: null, padded: "two     ", ids: ["2", null], happened: Infinity },
-  { id: 3, big: "3", decimal: "3", name: "a", small: null, padded: "three   ", ids: ["3", null], happened: -Infinity },
+ { id: 1, big: 2n, name: "one", score: 10, nullable: null, active: false, ids:[1n,null], happened:"2026-01-01 00:00:00.123456+00" },
+ { id: 2, big: 10n, name: "two", score: 20, nullable: 2, active: true, ids:[2n,null], happened:"2026-01-01 00:00:00.123457+00" },
+ { id: 3, big: 3n, name: "three", score: 30, nullable: 3, active: true, ids:[3n,null], happened:"2026-01-01 00:00:00.123458+00" },
 ];
 const cases = [];
 const where = (label, expression) => cases.push({ label, read: { where: expression, orderBy: [{ expression: id, compareOptions: { direction: "asc", nulls: "last", stringSort: "lexical" } }] } });
@@ -25,45 +28,35 @@ for (const op of ["eq", "gt", "gte", "lt", "lte"]) where(op, f(op, id, val(2)));
 where("and", f("and", f("gt", id, val(1)), f("lt", id, val(3))));
 where("or", f("or", compare(id, 1), compare(id, 3)));
 where("not", f("not", compare(id, 2)));
-where("isNull", f("isNull", small));
-where("isUndefined", f("isUndefined", small));
-where("isUndefined-literal", f("isUndefined", val("typed after folding")));
-where("upper", compare(f("upper", padded), "ONE     "));
-where("lower", compare(f("lower", padded), "one     "));
-where("upper-number-pass-through", compare(f("upper", small), 0.1));
-where("length", compare(f("length", name), 2));
-where("length-array", compare(f("length", ref("ids")), 2));
-where("length-number", compare(f("length", id), 0));
-where("concat", compare(f("concat", padded, val("!")), "one     !"));
-where("concat-nulls", compare(f("concat", val(null), padded, val(false), val(123n)), "one     false123"));
-where("add", compare(f("add", small, small), 0.2));
+where("isNull", f("isNull", nullable));
+where("isUndefined", f("isUndefined", nullable));
+where("isUndefined-literal", f("isUndefined", val("validated despite folding")));
+where("upper", compare(f("upper", name), "ONE"));
+where("lower", compare(f("lower", name), "one"));
+where("length", compare(f("length", name), 3));
+where("concat", compare(f("concat", name, val("!")), "one!"));
+where("add", compare(f("add", id, val(1)), 2));
 where("subtract", compare(f("subtract", id, val(1)), 1));
 where("multiply", compare(f("multiply", id, val(2)), 6));
 where("divide", compare(f("divide", id, val(2)), 1.5));
 where("divide-zero", f("isNull", f("divide", id, val(0))));
-where("arithmetic-null", compare(f("add", small, val(1)), 1));
-where("arithmetic-overflow", f("gt", f("multiply", val(1e308), val(1e308)), val(0)));
-where("arithmetic-underflow", compare(f("multiply", val(1e-300), val(1e-300)), 0));
-where("coalesce", compare(f("coalesce", small, val(10)), 10));
+where("arithmetic-null", compare(f("add", nullable, val(1)), 1));
+where("coalesce", compare(f("coalesce", nullable, val(10)), 10));
 where("caseWhen", compare(f("caseWhen", f("gt", id, val(1)), val("yes"), val("no")), "no"));
-where("in", f("in", big, val(["2", null])));
-where("not-in-with-null-list-entry", f("not", f("in", big, val(["2", null]))));
+where("in", f("in", big, val([2n, null])));
+where("not-in-with-null-list-entry", f("not", f("in", big, val([2n, null]))));
 where("in-array-column", f("in", big, ref("ids")));
-where("in-empty-null-left", f("in", small, val([])));
-where("not-in-empty-null-left", f("not", f("in", small, val([]))));
-where("in-mixed-kinds", f("in", big, val([2, "3", null])));
+where("in-empty-null-left", f("in", nullable, val([])));
+where("not-in-empty-null-left", f("not", f("in", nullable, val([]))));
 where("in-null-right", f("in", id, val(null)));
-where("like", f("like", name, val("__")));
-where("like-one-code-unit", f("like", name, val("_")));
-where("like-backslash-is-literal", f("like", val("a\\b"), val("a\\b")));
-where("ilike", f("ilike", padded, val("ONE%")));
-where("cross-kind-equality", compare(big, 2));
-where("lexical-relation", f("gt", big, val("2")));
+where("like", f("like", name, val("t%")));
+where("ilike", f("ilike", name, val("ONE%")));
+where("bigint-comparison", f("gt", big, val(2n)));
 where("null-comparison", f("eq", id, val(null)));
-where("timestamp-millisecond-equality", compare(ref("happened"), new Date(1767225600000)));
-where("timestamp-millisecond-continuation", f("gt", ref("happened"), val(new Date(1767225600000))));
-for (const column of ["big", "decimal", "name", "happened"]) {
-  for (const direction of ["asc", "desc"]) cases.push({ label: `sort-${column}-${direction}`, read: { orderBy: [{ expression: ref(column), compareOptions: { direction, nulls: "last", stringSort: "lexical" } }], limit: 2 } });
+where("timestamp-microsecond-equality", compare(ref("happened"), "2026-01-01 00:00:00.123456+00"));
+where("timestamp-microsecond-continuation", f("gt", ref("happened"), val("2026-01-01 00:00:00.123456+00")));
+for (const column of ["big", "score", "name", "happened", "active"]) {
+ for (const direction of ["asc", "desc"]) cases.push({ label: `sort-${column}-${direction}`, read: { orderBy: [{ expression: ref(column), compareOptions: { direction, nulls: "last", stringSort: "lexical" } }], limit: 2 } });
 }
 cases.push({ label: "zero-bound", read: { limit: 0 } });
 cases.push({ label: "offset", read: { orderBy: [{ expression: id, compareOptions: { direction: "asc", nulls: "last" } }], limit: 1, offset: 1 } });

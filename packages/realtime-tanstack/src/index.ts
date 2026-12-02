@@ -11,6 +11,7 @@ export type {
 	RealtimeCollectionUtils,
 } from "./collection-options.js";
 export { realtimeCollectionOptions } from "./collection-options.js";
+export { tanstackParsers } from "./parsers.js";
 export type {
 	SerializedSubsetDemand,
 	SubsetDemand,
