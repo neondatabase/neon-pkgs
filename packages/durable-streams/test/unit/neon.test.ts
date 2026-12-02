@@ -8,8 +8,8 @@ const sdk = vi.hoisted(() => ({
 }));
 vi.mock("@neon/realtime/server", () => ({
 	rawSql: (sql: string) => sql,
-	createRealtime: () => {
-		sdk.create();
+	createRealtime: (options: unknown) => {
+		sdk.create(options);
 		return { subscribe: sdk.subscribe, close: sdk.close };
 	},
 }));
@@ -53,7 +53,8 @@ test("failed head watches recover for overlapping readers and quiet traffic reus
 	sdk.subscribe
 		.mockResolvedValueOnce(first)
 		.mockResolvedValueOnce(second)
-		.mockResolvedValueOnce(third);
+		.mockResolvedValueOnce(third)
+		.mockResolvedValueOnce(subscription("3"));
 	const notifier = createNeonRealtimeNotifier({
 		url: "https://realtime.test",
 		secret: "fixture",
@@ -86,9 +87,22 @@ test("failed head watches recover for overlapping readers and quiet traffic reus
 		const c = notifier.watch(input, one);
 		await c.ready;
 		expect(sdk.create).toHaveBeenCalledOnce();
+		expect(sdk.create).toHaveBeenCalledWith({
+			url: "https://realtime.test",
+			secret: "fixture",
+			db: "test",
+			wrapper: "durable_streams",
+		});
 		c.close();
 		await vi.advanceTimersByTimeAsync(30000);
 		expect(sdk.close).toHaveBeenCalledOnce();
+		const recreated = notifier.watch(input, one);
+		await recreated.ready;
+		expect(sdk.create).toHaveBeenCalledTimes(2);
+		expect(sdk.create).toHaveBeenLastCalledWith(
+			expect.objectContaining({ wrapper: "durable_streams" }),
+		);
+		recreated.close();
 	} finally {
 		notifier.close();
 	}

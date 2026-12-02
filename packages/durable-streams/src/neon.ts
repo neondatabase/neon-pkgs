@@ -101,6 +101,12 @@ export function createNeonRealtimeNotifier(
 	const maximum = options.maxWatches ?? 1000;
 	if (!Number.isSafeInteger(maximum) || maximum < 1)
 		throw new RangeError("Invalid maxWatches");
+	const realtimeOptions = {
+		url: options.url,
+		secret: options.secret,
+		db: options.database,
+		wrapper: "durable_streams" as const,
+	};
 	let client: RealtimeDirectServer<RawSqlQuery<unknown>> | undefined;
 	const entries = new Map<string, Entry>();
 	const appendEntries = new Map<string, AppendEntry>();
@@ -161,11 +167,7 @@ export function createNeonRealtimeNotifier(
 			};
 			identities.set(key, current);
 			cancelIdle();
-			client ??= createRealtime({
-				url: options.url,
-				secret: options.secret,
-				db: options.database,
-			});
+			client ??= createRealtime(realtimeOptions);
 			const active = client;
 			current.ready = (async () => {
 				const subscription = await active.subscribe(
@@ -261,11 +263,7 @@ export function createNeonRealtimeNotifier(
 					disposed: false,
 				};
 				cancelIdle();
-				client ??= createRealtime({
-					url: options.url,
-					secret: options.secret,
-					db: options.database,
-				});
+				client ??= createRealtime(realtimeOptions);
 				appendEntries.set(key, current);
 				const active = client;
 				current.ready = (async () => {
@@ -422,11 +420,7 @@ export function createNeonRealtimeNotifier(
 					disposed: false,
 				};
 				cancelIdle();
-				client ??= createRealtime({
-					url: options.url,
-					secret: options.secret,
-					db: options.database,
-				});
+				client ??= createRealtime(realtimeOptions);
 				entries.set(key, current);
 				const active = client;
 				let revision = 0;
