@@ -101,8 +101,8 @@ export async function runEnvRun(
 		);
 	}
 
-	// The CLI owns project/branch resolution (flags, .neon file, NEON_* env) so the
-	// library functions stay filesystem/env-agnostic.
+	// The CLI owns project/branch resolution so the library functions stay
+	// filesystem/env-agnostic.
 	const resolved = resolveContext({
 		cwd: ctx.cwd,
 		...(options.projectId ? { projectId: options.projectId } : {}),

@@ -4,8 +4,7 @@ import { dirname, relative, resolve } from "node:path";
 
 /**
  * Resolved project + branch context for the `neon-env` CLI. The CLI owns this resolution
- * (flags, `.neon[/project.json]`, `NEON_*` env) so the `@neon/env` library functions can
- * stay filesystem- and env-agnostic.
+ * so the `@neon/env` library functions can stay filesystem- and env-agnostic.
  */
 export interface ResolvedContext {
 	projectId: string;
