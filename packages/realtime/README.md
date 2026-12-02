@@ -262,21 +262,6 @@ reconnects do not reset the episode. It resets after a complete baseline
 remains live for 30 seconds. Unsubscribing or closing the client cancels
 pending retries.
 
-### Wrapper usage metadata
-
-Libraries that create a dedicated Realtime client can identify themselves with
-`wrapper: "durable_streams"` or `wrapper: "tanstack_db"`. Both
-`createRealtimeClient({ url, wrapper })` and server-side
-`createRealtime({ url, secret, db, wrapper })` accept this optional setting.
-It applies to every subscription on that client's shared connection and is
-sent again after reconnecting. Do not tag a client shared with unrelated uses.
-
-The SDK omits unsupported runtime values. The proxy validates wrapper names
-independently; older proxies ignore this additive metadata. Wrapper identity
-is self-reported usage information, not an authorization claim, and is separate
-from the query builder that sealed each query. TanStack DB integration does not
-automatically set it.
-
 ### Row type inference
 
 `client.subscribe()` infers the live row type from the sealed query. Preloaded
