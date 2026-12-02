@@ -26,7 +26,7 @@ interface Generation {
 	hasImage: boolean;
 }
 
-function hasImage(files: readonly { mediaType: string }[]): boolean {
+function containsImage(files: readonly { mediaType: string }[]): boolean {
 	return files.some((file) => file.mediaType.startsWith("image/"));
 }
 
@@ -52,7 +52,7 @@ const SDK_RUNNERS: readonly [SdkRunner, SdkRunner] = [
 					maxOutputTokens: 2048,
 				}),
 			);
-			return { text: result.text, hasImage: hasImage(result.files) };
+			return { text: result.text, hasImage: containsImage(result.files) };
 		},
 		async embed(model, value, providerOptions) {
 			const result = await withRateLimitRetry(() =>
@@ -77,7 +77,7 @@ const SDK_RUNNERS: readonly [SdkRunner, SdkRunner] = [
 					maxOutputTokens: 2048,
 				}),
 			);
-			return { text: result.text, hasImage: hasImage(result.files) };
+			return { text: result.text, hasImage: containsImage(result.files) };
 		},
 		async embed(model, value, providerOptions) {
 			const result = await withRateLimitRetry(() =>
