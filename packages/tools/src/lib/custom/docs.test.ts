@@ -105,9 +105,15 @@ describe("docs.get", () => {
 	const requests: string[] = [];
 	const server = createServer((req, res) => {
 		requests.push(req.url ?? "");
-		// neon.com answers 400 for a path with an encoded NUL.
-		if (req.url?.includes("%00")) {
-			res.writeHead(400).end();
+		// Vercel's firewall in front of neon.com denies attack-shaped paths.
+		if (req.url?.includes("etc/passwd")) {
+			res.writeHead(403, { "x-vercel-mitigated": "deny" }).end(
+				"Forbidden",
+			);
+			return;
+		}
+		if (req.url === "/docs/forbidden.md") {
+			res.writeHead(403).end();
 			return;
 		}
 		const page = PAGES[req.url ?? ""];
@@ -120,6 +126,7 @@ describe("docs.get", () => {
 	const createDocsTools = (docsBaseUrl: string) =>
 		createNeonTools({ tools: ["docs.get"] as const, docsBaseUrl });
 	let tools: ReturnType<typeof createDocsTools>;
+	let base: string;
 
 	beforeAll(async () => {
 		server.listen(0, "127.0.0.1");
@@ -128,7 +135,8 @@ describe("docs.get", () => {
 		if (address === null || typeof address === "string") {
 			throw new Error("expected a TCP address");
 		}
-		tools = createDocsTools(`http://127.0.0.1:${address.port}`);
+		base = `http://127.0.0.1:${address.port}`;
+		tools = createDocsTools(base);
 	});
 
 	afterAll(() => {
@@ -183,16 +191,153 @@ describe("docs.get", () => {
 		);
 	});
 
+	const HONO = "/docs/functions/templates/hono.md";
+	const ACCEPTED_FORMS =
+		"Pass the slug of a docs search hit (docs/guides/prisma), its path (/docs/guides/prisma), or its URL (https://neon.com/docs/guides/prisma).";
+
 	test.each([
-		"docs/functions/templates/hono\u0000",
-		"docs/\u0000functions/templates/hono.md",
-	])("rejects slug %j with a NUL as the caller's mistake without fetching it", async (slug) => {
+		"docs/functions/templates/hono",
+		"docs/functions/templates/hono.md",
+		"/docs/functions/templates/hono",
+		"docs/functions/templates/hono/",
+		"  docs/functions/templates/hono\n",
+		"docs/functions/templates/hono#deploy",
+		"https://neon.com/docs/functions/templates/hono",
+		"https://www.neon.com/docs/functions/templates/hono.md",
+		"http://neon.com/docs/functions/templates/hono",
+		"HTTPS://Neon.com/docs/functions/templates/hono",
+		"neon.com/docs/functions/templates/hono",
+		"https://neon.tech/docs/functions/templates/hono",
+		"https://neon.com/docs/functions/templates/hono#deploy",
+		"https://neon.com/docs/functions/templates/hono?utm_source=agent",
+	])("reads %j as the page's slug", async (slug) => {
+		requests.length = 0;
+		const { data } = await tools["docs.get"].execute({ slug });
+		expect(requests).toEqual([HONO]);
+		expect(data.url).toBe(`${base}${HONO}`);
+	});
+
+	test("reads a page by the URL it returned", async () => {
+		const first = await tools["docs.get"].execute({
+			slug: "docs/changelog",
+		});
+		const again = await tools["docs.get"].execute({ slug: first.data.url });
+		expect(again.data).toEqual(first.data);
+	});
+
+	test.each([
+		"guides/pgAdmin4-hosted-postgres",
+		"docs/auth/migrate/from-auth-v0.1",
+		"docs/extensions/pg_stat_statements",
+		"docs/changelog/2026-10-30",
+	])("requests slug %j as written", async (slug) => {
+		requests.length = 0;
+		await expect(tools["docs.get"].execute({ slug })).rejects.toThrow(
+			`Doc page not found: "${slug}.md"`,
+		);
+		expect(requests).toEqual([`/${slug}.md`]);
+	});
+
+	test.each([
+		[
+			"docs/functions/templates/hono\u0000",
+			"control characters are not allowed",
+		],
+		[
+			"docs/\u0000functions/templates/hono.md",
+			"control characters are not allowed",
+		],
+		[
+			"docs/functions\n/templates/hono",
+			"control characters are not allowed",
+		],
+		[
+			"docs/functions\t/templates/hono",
+			"control characters are not allowed",
+		],
+		[
+			"docs/functions/templates/hono\u007f",
+			"control characters are not allowed",
+		],
+		[
+			"https://example.com/docs/functions/templates/hono",
+			"only neon.com URLs are accepted",
+		],
+		[
+			"https://neon.com.example.com/docs/x",
+			"only neon.com URLs are accepted",
+		],
+		["file:///etc/passwd", "only neon.com URLs are accepted"],
+		["javascript:alert(1)", "only neon.com URLs are accepted"],
+		[
+			"%2e%2e/%2e%2e/etc/passwd",
+			'a slug is letters, digits, ".", "_", and "-" separated by "/"',
+		],
+		[
+			"docs/%00functions",
+			'a slug is letters, digits, ".", "_", and "-" separated by "/"',
+		],
+		[
+			"docs/hono%zz",
+			'a slug is letters, digits, ".", "_", and "-" separated by "/"',
+		],
+		[
+			"../etc/passwd",
+			'a slug is letters, digits, ".", "_", and "-" separated by "/"',
+		],
+		[
+			"docs/../../etc/passwd",
+			'a slug is letters, digits, ".", "_", and "-" separated by "/"',
+		],
+		[
+			"docs//functions",
+			'a slug is letters, digits, ".", "_", and "-" separated by "/"',
+		],
+		[
+			"docs/.env",
+			'a slug is letters, digits, ".", "_", and "-" separated by "/"',
+		],
+		[
+			"docs/functions templates",
+			'a slug is letters, digits, ".", "_", and "-" separated by "/"',
+		],
+		[
+			"//evil.example/docs",
+			'a slug is letters, digits, ".", "_", and "-" separated by "/"',
+		],
+		["", "it names no page"],
+		["   ", "it names no page"],
+		["/", "it names no page"],
+		["https://neon.com/", "it names no page"],
+	])("rejects %j before fetching: %s", async (slug, reason) => {
 		requests.length = 0;
 		const result = tools["docs.get"].execute({ slug });
 		await expect(result).rejects.toBeInstanceOf(NeonToolCallerError);
-		await expect(result).rejects.toThrow(
-			"Invalid doc slug: NUL characters are not allowed",
-		);
+		await expect(result).rejects.toThrow(`: ${reason}. ${ACCEPTED_FORMS}`);
 		expect(requests).toEqual([]);
+	});
+
+	test("quotes the slug with control characters escaped", async () => {
+		await expect(
+			tools["docs.get"].execute({ slug: "docs/x\u0000" }),
+		).rejects.toThrow(
+			'Invalid doc slug "docs/x\\u0000": control characters',
+		);
+	});
+
+	test("reports a path neon.com's firewall denies as the caller's mistake", async () => {
+		const result = tools["docs.get"].execute({ slug: "/etc/passwd" });
+		await expect(result).rejects.toBeInstanceOf(NeonToolCallerError);
+		await expect(result).rejects.toThrow(
+			'neon.com refused "etc/passwd.md". Pass the slug of a docs search hit.',
+		);
+	});
+
+	test("reports any other 403 as a server failure", async () => {
+		const result = tools["docs.get"].execute({ slug: "docs/forbidden" });
+		await expect(result).rejects.not.toBeInstanceOf(NeonToolCallerError);
+		await expect(result).rejects.toThrow(
+			'Failed to fetch doc page "docs/forbidden.md": 403',
+		);
 	});
 });

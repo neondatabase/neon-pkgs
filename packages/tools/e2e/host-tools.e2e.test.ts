@@ -1211,7 +1211,24 @@ describe("e2e — @neon/tools docs and feedback tools", () => {
 		);
 		await expect(
 			tools["docs.get"].execute({ slug: "../etc/passwd" }),
-		).rejects.toThrow('path traversal ("..") is not allowed');
+		).rejects.toThrow('Invalid doc slug "../etc/passwd"');
+		const denied = tools["docs.get"].execute({ slug: "/etc/passwd" });
+		await expect(denied).rejects.toBeInstanceOf(NeonClientError);
+		await expect(denied).rejects.toThrow(
+			'neon.com refused "etc/passwd.md"',
+		);
+	});
+
+	it("docs.get reads a page by the URL of a docs.search hit", async () => {
+		const { data: search } = await tools["docs.search"].execute({
+			query: "connection pooling",
+			limit: 1,
+		});
+		const hit = search.hits[0];
+		if (hit === undefined) throw new Error("docs.search returned no hits");
+		const bySlug = await tools["docs.get"].execute({ slug: hit.slug });
+		const byUrl = await tools["docs.get"].execute({ slug: hit.url });
+		expect(byUrl.data).toEqual(bySlug.data);
 	});
 
 	it("docs.get drops neon.com's agent skills note and feedback footer", async () => {
