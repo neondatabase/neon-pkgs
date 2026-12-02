@@ -31,7 +31,13 @@ export type SubscribeProps = BranchScopeProps & {
 
 type RealtimeConnectionOptions = {
 	url: string;
-	secret: string;
+	/** Its Postgres login is sealed into each envelope. */
+	databaseUrl: string;
+	/**
+	 * The legacy secret, when the branch still has one. The SDK uses it only
+	 * if the branch publishes no Realtime key, as an older server does.
+	 */
+	secret?: string;
 	database: string;
 	debugMode: boolean;
 };
@@ -132,6 +138,10 @@ export const subscribe = async (
 	const connect = dependencies.connect ?? connectRealtime;
 	const now = dependencies.now ?? (() => new Date());
 	const branchId = await resolveBranchId(props);
+	// The SDK seals envelopes with DATABASE_URL's login when the branch
+	// publishes a key, and needs the legacy secret only for a server that
+	// predates them. Selecting Realtime as a service, the secret is left out
+	// while the branch has it turned off.
 	const { vars } = await resolveEnv({
 		cwd: props.cwd ?? process.cwd(),
 		contextFile: props.contextFile,
@@ -139,16 +149,19 @@ export const subscribe = async (
 		branchId,
 		apiKey: props.apiKey,
 		apiHost: props.apiHost,
-		services: ["postgres", "realtime"],
 		...(props.runtimeApi ? { api: props.runtimeApi } : {}),
+		services: ["realtime"],
+		envKeys: ["DATABASE_URL"],
 	});
 
 	const url = requiredEnv(vars, "NEON_REALTIME_URL");
-	const secret = requiredEnv(vars, "NEON_REALTIME_SECRET");
-	const database = await databaseName(requiredEnv(vars, "DATABASE_URL"));
+	const databaseUrl = requiredEnv(vars, "DATABASE_URL");
+	const secret = vars.NEON_REALTIME_SECRET || undefined;
+	const database = await databaseName(databaseUrl);
 	const realtime = await connect({
 		url,
-		secret,
+		databaseUrl,
+		...(secret ? { secret } : {}),
 		database,
 		debugMode: props.debug ?? false,
 	});
@@ -184,17 +197,25 @@ export const subscribe = async (
 	}
 };
 
+/**
+ * The SDK options for a subscription. With both credentials, the SDK seals an
+ * envelope when the branch publishes a key and uses the secret when it
+ * publishes none, as a Realtime server from before envelopes does.
+ */
+export const realtimeServerOptions = (options: RealtimeConnectionOptions) => ({
+	url: options.url,
+	databaseUrl: options.databaseUrl,
+	secret: options.secret,
+	db: options.database,
+	debugMode: options.debugMode,
+});
+
 const connectRealtime = async (
 	options: RealtimeConnectionOptions,
 ): Promise<DirectSubscriber> => {
 	await ensureWebSocket();
 	const { createRealtime, rawSql } = await import("@neon/realtime");
-	const realtime = createRealtime({
-		url: options.url,
-		secret: options.secret,
-		db: options.database,
-		debugMode: options.debugMode,
-	});
+	const realtime = createRealtime(realtimeServerOptions(options));
 	return {
 		subscribeMaterialized: (query) =>
 			realtime.subscribe(rawSql<QueryRow>(query)),
@@ -219,7 +240,7 @@ const ensureWebSocket = async (): Promise<void> => {
 
 const requiredEnv = (
 	vars: Record<string, string>,
-	key: "DATABASE_URL" | "NEON_REALTIME_URL" | "NEON_REALTIME_SECRET",
+	key: "DATABASE_URL" | "NEON_REALTIME_URL",
 ): string => {
 	const value = vars[key];
 	if (value) return value;

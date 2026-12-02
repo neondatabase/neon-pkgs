@@ -31,6 +31,7 @@ class FakeWebSocket implements WebSocketLike {
 	readonly protocols: string | string[];
 	onSend?: (message: Record<string, unknown>) => void;
 	onClose?: () => void;
+	onTerminate?: () => void;
 	emitCloseOnClose = true;
 	private readonly listeners = new Map<string, Set<FakeWebSocketListener>>();
 
@@ -69,6 +70,7 @@ class FakeWebSocket implements WebSocketLike {
 	}
 
 	terminate(): void {
+		this.onTerminate?.();
 		this.readyState = FakeWebSocket.CLOSED;
 		this.emit("close", {});
 	}
@@ -930,6 +932,250 @@ describe("ConnectionCoordinator", () => {
 		expect(FakeWebSocket.instances).toHaveLength(3);
 	});
 
+	it("resubscribes after renewal_failed on the socket that replaces one stuck closing", async () => {
+		vi.useFakeTimers();
+		const callbacks = target();
+		const coordinator = createCoordinator({
+			heartbeat: { idleMs: 20, timeoutMs: 10 },
+		});
+		const handle = coordinator.subscribe(
+			{ capability: "legacy" },
+			callbacks,
+		);
+		const stuck = admit();
+		let renewed = false;
+		void handle.renew({ capability: "envelope" }).then(() => {
+			renewed = true;
+		});
+		expect(stuck.sent.at(-1)).toEqual({
+			type: "renew",
+			live_id: "41",
+			authorization: "envelope",
+		});
+
+		// The transport stops being open without a close event, and the
+		// proxy's refusal of the scheme switch still arrives on it. The
+		// resubscribe that follows can't be sent.
+		stuck.emitCloseOnClose = false;
+		stuck.close();
+		stuck.receive({
+			type: "subscription_error",
+			live_id: "41",
+			code: "renewal_failed",
+			message: "renewal must keep the subscription's scheme",
+		});
+		expect(
+			stuck.sent.filter((message) => message.type === "subscribe"),
+		).toHaveLength(1);
+
+		// The client retires the stuck socket, and the reconnect resubscribes
+		// with the envelope the renewal carried.
+		await vi.advanceTimersByTimeAsync(31);
+		expect(FakeWebSocket.instances).toHaveLength(2);
+		const replacement = defined(FakeWebSocket.instances[1]);
+		replacement.open();
+		replacement.receive({ type: "ready" });
+		const resubscribe = defined(
+			replacement.sent.find((message) => message.type === "subscribe"),
+		);
+		expect(resubscribe.authorization).toBe("envelope");
+		replacement.receive({
+			type: "subscribed",
+			request_id: resubscribe.request_id,
+			live_id: "42",
+			epoch: "2",
+			first_sequence: "1",
+			columns: [],
+		});
+		await vi.advanceTimersByTimeAsync(0);
+		expect(renewed).toBe(true);
+		expect(callbacks.admitted).toHaveBeenCalledTimes(2);
+		expect(callbacks.failed).not.toHaveBeenCalled();
+		coordinator.close();
+	});
+
+	it("without a heartbeat, reconnects when the resubscribe after renewal_failed can't be sent", async () => {
+		vi.useFakeTimers();
+		const coordinator = createCoordinator({ heartbeat: false });
+		const handle = coordinator.subscribe(
+			{ capability: "legacy" },
+			target(),
+		);
+		const stuck = admit();
+		void handle.renew({ capability: "envelope" }).catch(() => undefined);
+
+		stuck.emitCloseOnClose = false;
+		stuck.close();
+		stuck.receive({
+			type: "subscription_error",
+			live_id: "41",
+			code: "renewal_failed",
+			message: "renewal must keep the subscription's scheme",
+		});
+		await vi.advanceTimersByTimeAsync(1);
+
+		expect(FakeWebSocket.instances).toHaveLength(2);
+		const replacement = defined(FakeWebSocket.instances[1]);
+		replacement.open();
+		replacement.receive({ type: "ready" });
+		expect(
+			replacement.sent.find((message) => message.type === "subscribe"),
+		).toMatchObject({ authorization: "envelope" });
+		coordinator.close();
+	});
+
+	it("without a heartbeat, reconnects when a renewal can't be sent", async () => {
+		vi.useFakeTimers();
+		const callbacks = target();
+		const coordinator = createCoordinator({ heartbeat: false });
+		const handle = coordinator.subscribe(
+			{ capability: "first" },
+			callbacks,
+		);
+		const stuck = admit();
+		stuck.emitCloseOnClose = false;
+		stuck.close();
+		let renewed = false;
+		void handle.renew({ capability: "second" }).then(() => {
+			renewed = true;
+		});
+		await vi.advanceTimersByTimeAsync(1);
+
+		expect(FakeWebSocket.instances).toHaveLength(2);
+		const replacement = defined(FakeWebSocket.instances[1]);
+		replacement.open();
+		replacement.receive({ type: "ready" });
+		const resubscribe = defined(
+			replacement.sent.find((message) => message.type === "subscribe"),
+		);
+		expect(resubscribe.authorization).toBe("second");
+		replacement.receive({
+			type: "subscribed",
+			request_id: resubscribe.request_id,
+			live_id: "42",
+			epoch: "2",
+			first_sequence: "1",
+			columns: [],
+		});
+		await vi.advanceTimersByTimeAsync(0);
+		expect(renewed).toBe(true);
+		expect(callbacks.failed).not.toHaveBeenCalled();
+		coordinator.close();
+	});
+
+	it("reconnects when sending a renewal throws on a socket that reports open", async () => {
+		vi.useFakeTimers();
+		const callbacks = target();
+		const coordinator = createCoordinator();
+		const handle = coordinator.subscribe(
+			{ capability: "first" },
+			callbacks,
+		);
+		const broken = admit();
+		broken.onSend = () => {
+			throw new Error("transport is gone");
+		};
+		let renewal: Promise<void> | undefined;
+		expect(() => {
+			renewal = handle.renew({ capability: "second" });
+		}).not.toThrow();
+		await vi.advanceTimersByTimeAsync(1);
+
+		expect(FakeWebSocket.instances).toHaveLength(2);
+		const replacement = defined(FakeWebSocket.instances[1]);
+		replacement.open();
+		replacement.receive({ type: "ready" });
+		const resubscribe = defined(
+			replacement.sent.find((message) => message.type === "subscribe"),
+		);
+		expect(resubscribe.authorization).toBe("second");
+		replacement.receive({
+			type: "subscribed",
+			request_id: resubscribe.request_id,
+			live_id: "42",
+			epoch: "2",
+			first_sequence: "1",
+			columns: [],
+		});
+		await expect(renewal).resolves.toBeUndefined();
+		expect(callbacks.failed).not.toHaveBeenCalled();
+		coordinator.close();
+	});
+
+	it("reconnects, without a protocol error, when the resubscribe after renewal_failed throws", async () => {
+		vi.useFakeTimers();
+		const callbacks = target();
+		const coordinator = createCoordinator();
+		const handle = coordinator.subscribe(
+			{ capability: "legacy" },
+			callbacks,
+		);
+		const broken = admit();
+		void handle.renew({ capability: "envelope" }).catch(() => undefined);
+		broken.onSend = (message) => {
+			if (message.type === "subscribe")
+				throw new Error("transport is gone");
+		};
+		broken.receive({
+			type: "subscription_error",
+			live_id: "41",
+			code: "renewal_failed",
+			message: "renewal must keep the subscription's scheme",
+		});
+		await vi.advanceTimersByTimeAsync(1);
+
+		expect(callbacks.failed).not.toHaveBeenCalled();
+		expect(FakeWebSocket.instances).toHaveLength(2);
+		const replacement = defined(FakeWebSocket.instances[1]);
+		replacement.open();
+		replacement.receive({ type: "ready" });
+		expect(
+			replacement.sent.find((message) => message.type === "subscribe"),
+		).toMatchObject({ authorization: "envelope" });
+		coordinator.close();
+	});
+
+	it("reconnects, without a protocol error, when the broken socket's close throws too", async () => {
+		vi.useFakeTimers();
+		const callbacks = target();
+		const coordinator = createCoordinator();
+		const handle = coordinator.subscribe(
+			{ capability: "legacy" },
+			callbacks,
+		);
+		const broken = admit();
+		void handle.renew({ capability: "envelope" }).catch(() => undefined);
+		broken.onSend = (message) => {
+			if (message.type === "subscribe")
+				throw new Error("transport is gone");
+		};
+		broken.onClose = () => {
+			throw new Error("transport is gone");
+		};
+		broken.onTerminate = () => {
+			throw new Error("transport is gone");
+		};
+		broken.receive({
+			type: "subscription_error",
+			live_id: "41",
+			code: "renewal_failed",
+			message: "renewal must keep the subscription's scheme",
+		});
+		await vi.advanceTimersByTimeAsync(1);
+
+		const replacement = defined(FakeWebSocket.instances.at(-1));
+		expect(replacement).not.toBe(broken);
+		replacement.open();
+		replacement.receive({ type: "ready" });
+		expect(
+			replacement.sent.find((message) => message.type === "subscribe"),
+		).toMatchObject({ authorization: "envelope" });
+		// The grace period then ends with terminate(), which throws as well.
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(callbacks.failed).not.toHaveBeenCalled();
+		coordinator.close();
+	});
+
 	it("handles an inbound response delivered synchronously from ping", async () => {
 		vi.useFakeTimers();
 		const coordinator = createCoordinator({
@@ -1583,6 +1829,31 @@ describe("subscription load-shedding recovery", () => {
 			{ type: "subscribe", request_id: "2", authorization: "token" },
 		]);
 		expect(callbacks.failed).not.toHaveBeenCalled();
+		coordinator.close();
+	});
+
+	it("retries service_unavailable rejections with backoff", async () => {
+		vi.useFakeTimers();
+		const coordinator = recoveryCoordinator();
+		const callbacks = target();
+		coordinator.subscribe({ capability: "token" }, callbacks);
+		const socket = defined(FakeWebSocket.instances[0]);
+		socket.open();
+		socket.receive({ type: "ready" });
+		socket.receive({
+			type: "subscribe_rejected",
+			request_id: "1",
+			code: "service_unavailable",
+			message: "service unavailable",
+		});
+		expect(callbacks.failed).not.toHaveBeenCalled();
+		expect(callbacks.connecting).toHaveBeenCalledOnce();
+		await vi.advanceTimersByTimeAsync(50);
+		expect(socket.sent.at(-1)).toEqual({
+			type: "subscribe",
+			request_id: "2",
+			authorization: "token",
+		});
 		coordinator.close();
 	});
 

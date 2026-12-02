@@ -21,13 +21,25 @@ export function manageDirectSubscription<
 	subscription: Subscription,
 	query: SealedLiveQuery<Row>,
 	refreshQuery: () => Promise<SealedLiveQuery<Row>>,
+	/** Forget a reused OIDC token after an envelope was rejected. */
+	dropLogin: () => void,
 	removed: () => void,
 ): ManagedDirectSubscription<Subscription> {
 	let stopped = false;
 	let detachStateListener: () => void = () => undefined;
+	const waitingForReplacement = () =>
+		subscription.getState().status === "stale";
 	const refresh = new QueryRefreshController({
 		query,
-		refreshQuery,
+		// A subscription that started waiting for a replacement during this
+		// refresh may have had its envelope rejected, and this one may carry
+		// the same OIDC token. Seal again: the token was dropped meanwhile.
+		refreshQuery: async () => {
+			const replacing = waitingForReplacement();
+			const replacement = await refreshQuery();
+			if (replacing || !waitingForReplacement()) return replacement;
+			return refreshQuery();
+		},
 		renewSubscription: (query) => subscription.renew(query),
 		onRefreshExhausted: () => undefined,
 		subscription,
@@ -41,7 +53,21 @@ export function manageDirectSubscription<
 		removed();
 	};
 	detachStateListener = subscription.onStateChange((state) => {
-		if (state.status === "error") stopRefresh();
+		// Drop the token at once, so no seal in the meantime reuses it.
+		if (state.status === "stale") {
+			dropLogin();
+			return;
+		}
+		if (state.status !== "error") return;
+		// After `renewal_failed` the client resubscribes with the renewal's
+		// envelope, so a rejected token ends up here.
+		if (
+			state.error.code === "authorization_failed" ||
+			state.error.code === "renewal_failed"
+		) {
+			dropLogin();
+		}
+		stopRefresh();
 	});
 	const base = {
 		getState: () => subscription.getState(),

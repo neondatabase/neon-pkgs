@@ -49,6 +49,8 @@ export class DirectLiveQueryClient {
 			| RawLiveQueryOptions
 			| undefined,
 		refreshQuery: () => Promise<SealedLiveQuery<Row>>,
+		/** Forget a reused OIDC token after an envelope was rejected. */
+		dropLogin: () => void,
 	): Promise<
 		MaterializedLiveQuerySubscription<Row> | RawLiveQuerySubscription<Row>
 	> {
@@ -60,6 +62,7 @@ export class DirectLiveQueryClient {
 			subscription,
 			query,
 			refreshQuery,
+			dropLogin,
 			() => this.subscriptions.delete(managed as DirectSubscription),
 		);
 		this.subscriptions.add(managed as DirectSubscription);
