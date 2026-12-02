@@ -359,7 +359,7 @@ The Neon CLI supports autocompletion, which you can configure in a few easy step
 
 ## Linking a project
 
-`neon link` is a Vercel-style command that binds the current directory to a Neon project. It picks (or creates) an organization and a project and writes a `.neon` file (`{ "orgId", "projectId", "branch" }`) that subsequent commands run in this directory (or any sub-directory) pick up automatically. Personal-account projects omit `orgId`.
+`neon link` is a Vercel-style command that binds the current directory to a Neon project. It picks (or creates) an organization and a project and writes a `.neon` file (`{ "orgId", "projectId", "branch" }`) that subsequent commands run in this directory (or any sub-directory) pick up automatically. Personal-account projects omit `orgId`. Every command that takes `--project-id` resolves the project from the flag, then `.neon`, then the `NEON_PROJECT_ID` environment variable, so a linked directory keeps its project when the variable names another one; pass `--project-id` to target that one instead. An organization from `--org-id` or an org-only `.neon` also skips `NEON_PROJECT_ID`, so the command uses that organization's only project as it does without the variable. `link`, `init`, `set-context`, `api-keys`, `profile`, and `mcp` don't read `NEON_PROJECT_ID`.
 
 `link` resolves what it can and **verifies every identifier you pass** before writing, so a successful `.neon` always has a project and a branch (and an organization when the project has one):
 
@@ -487,7 +487,7 @@ The key difference: `link` resolves and **verifies** before writing a complete c
 
 ### open
 
-`open` launches the linked project's page in the Neon Console. It reads the closest `.neon` file without authenticating or calling the Neon API, so it works from any sub-directory of a linked project.
+`open` launches the linked project's page in the Neon Console. It reads `--project-id`, then the closest `.neon` file, then `NEON_PROJECT_ID`, without authenticating or calling the Neon API, so it works from any sub-directory of a linked project.
 
 ```bash
 neon open
@@ -513,11 +513,12 @@ The project is resolved through the standard neon chain, each entry winning over
 
 1. `--project-id <id>` flag
 2. `projectId` from the closest `.neon` file (found by walking up from the current directory — see "Where `.neon` lives" below)
-3. If still unresolved and the API key maps to exactly one project, that project is auto-detected (same behaviour as `branches` and `connection-string`)
+3. The `NEON_PROJECT_ID` environment variable, unless `--org-id` or `.neon` names an organization
+4. If still unresolved and the API key (or the organization from `--org-id` or `.neon`) maps to exactly one project, that project is auto-detected (same behaviour as `branches` and `connection-string`)
 
 If none of those resolve a project, `checkout` prints a telling error explaining the chain above. In an interactive terminal it then offers to run `neon link` in the current folder so you can pick (or create) a project on the spot; once linked, it continues and pins the requested branch. In non-interactive contexts (CI or no TTY) it exits with a non-zero code and the same guidance instead of prompting.
 
-The resolved branch is then written (by name) to the same `.neon` file `link` uses:
+The resolved branch is then written (by name) to the same `.neon` file `link` uses, together with the project. A project taken from `NEON_PROJECT_ID` is written too, so from then on that directory uses `.neon` and ignores a different value of the variable:
 
 ```bash
 $ neon checkout main --project-id polished-snowflake-12345678
@@ -571,7 +572,7 @@ The human-readable summary line goes to stderr and the diff body to stdout, so `
 
 ### env pull
 
-`env pull` writes the linked branch's Neon environment variables into a local dotenv file: an existing `.env` if you have one, otherwise `.env.local` (override with `--file <path>`). Only Neon-managed keys are written (see the table below); any other lines in the file are preserved. The branch comes from the closest `.neon` file, so no `--branch` is needed (pass `--branch <id|name>` to target another branch).
+`env pull` writes the linked branch's Neon environment variables into a local dotenv file: an existing `.env`, else an existing `.env.local`; with neither, `.env` in a Nuxt app (a `nuxt.config.*` file in the project directory), since Nuxt loads only `.env` by default, and `.env.local` everywhere else (override with `--file <path>`). Only Neon-managed keys are written (see the table below); any other lines in the file are preserved. The branch comes from the closest `.neon` file, so no `--branch` is needed (pass `--branch <id|name>` to target another branch).
 
 **What gets pulled**, in precedence order:
 
@@ -679,9 +680,9 @@ neon dev                       # loads .env, then .env.local (overrides .env)
 neon dev --env .env.staging    # loads only .env.staging
 ```
 
-`dev` writes nothing. To reuse the branch credential behind the AI Gateway and object storage, it reads only the file `env pull` writes (`.env` when it exists, otherwise `.env.local`), so an override in the other file cannot pair one credential's key ID with another's secret. Without a file to read from it issues one on every start and leaves the last one live — it has nowhere to keep it, and so cannot name it to revoke it. It says so when it happens; run `env pull` (or just `link` / `checkout`) once and restarts reuse the credential instead.
+`dev` writes nothing. To reuse the branch credential behind the AI Gateway and object storage, it reads only the file `env pull` writes (see [`env pull`](#env-pull)), so an override in the other file cannot pair one credential's key ID with another's secret. Without a file to read from it issues one on every start and leaves the last one live — it has nowhere to keep it, and so cannot name it to revoke it. It says so when it happens; run `env pull` (or just `link` / `checkout`) once and restarts reuse the credential instead.
 
-**Where `.neon` lives**: `link` writes `.neon` into the **current working directory** by default. If an existing `.neon` is found in any parent directory, that file is reused — so commands run from a sub-directory of a linked project still pick up the project's context. To pin the location explicitly, pass `--context-file <path>`. `neon init` always writes `.neon` into the current directory.
+**Where `.neon` lives**: `link` writes `.neon` into the **current working directory** by default. If an existing `.neon` is found in any parent directory, that file is reused — so commands run from a sub-directory of a linked project still pick up the project's context. One exception: run inside an app that has its own `package.json` and `neon.ts` (or `neon.mts`, `neon.js`, `neon.mjs`) but no `.neon`, under a linked folder, `link` writes the app's own `.neon` and pulls env vars into the app instead of relinking the folder. `link --clear` and `link --branch` alone still act on the folder's `.neon`. Other commands keep using the folder's `.neon` there and print a warning until the app is linked. To pin the location explicitly, pass `--context-file <path>`. `neon init` always writes `.neon` into the current directory.
 
 **The project directory** is the directory holding that `.neon`, or the current directory when there is none. The project's `neon.ts` and the default `.env` / `.env.local` live there and nowhere else: a `neon.ts` in a parent directory never applies. An explicit `--config` or `--file` path still wins.
 
@@ -821,7 +822,8 @@ neon deploy
 
 1. `--project-id <id>` flag
 2. `projectId` from the closest `.neon` file (found by walking up from the current directory — see "Where `.neon` lives" above)
-3. If still unresolved and the API key maps to exactly one project, that project is auto-detected
+3. The `NEON_PROJECT_ID` environment variable, unless `--org-id` or `.neon` names an organization
+4. If still unresolved and the API key (or the organization from `--org-id` or `.neon`) maps to exactly one project, that project is auto-detected
 
 The branch is chosen with `--branch <id|name>`; without it the project's default branch is used. The policy is the `neon.ts` in the project directory (next to `.neon`, or the current directory without one); pass `--config <path>` to point at another file.
 
@@ -899,7 +901,7 @@ When a package cannot be bundled — a native addon with no esbuild loader, or a
 
 After scaffolding, an interactive terminal asks about dependency install and git, then finishes agent setup before asking whether to link a Neon project. Dependency install is last, except when the template has a `neon.ts` and you chose to link — then install runs first so the link flow can pull env. `--default` / `-y` skips the template, install, git, and agent pickers, then installs agent tooling for project folders, else the host CLI agent. If none are found, it exits: pass `--agent <name>`, run from a supported agent, or omit `--default` / `-y` in a terminal to pick. `--agent` / `-a` names coding agents, skips agent selection, and is forwarded to `plugins`, or to `skills` and `mcp`, not both. Linking uses `neon link -y`: the only organization and project are selected, or their IDs are printed and the command exits. `--no-agent-setup` and `--no-link` skip those steps. Non-interactive without `--default` prints next steps and does not init git, set up agents, or link; it installs dependencies only when you pass `--install`.
 
-When the template has a `neon.ts` and its dependencies are installed and the project is linked, bootstrap checks the env vars its functions read against the env file link pulled into (`.env.local`). If all are set, a terminal asks `Deploy this project to Neon now?` and runs `neon deploy --env .env.local`; `--default` leaves that command under `Next:`. If some are unset, `Next:` names them. `--deploy` installs, links, and deploys without asking, and fails with `neon deploy`'s error when an env var is unset. It refuses `--no-install` and `--no-link`, and needs `--default` outside a terminal.
+When the template has a `neon.ts` and its dependencies are installed and the project is linked, bootstrap checks the env vars its functions read against the env file link pulled into (see [`env pull`](#env-pull) for which file that is). If all are set, a terminal asks `Deploy this project to Neon now?` and runs `neon deploy --env <that file>`; `--default` leaves that command under `Next:`. If some are unset, `Next:` names them. `--deploy` installs, links, and deploys without asking, and fails with `neon deploy`'s error when an env var is unset. It refuses `--no-install` and `--no-link`, and needs `--default` outside a terminal.
 
 Pass a target directory (or `.` for the current one). In an interactive terminal you pick the template from a list; in CI / non-interactive contexts pass `--template <id>`.
 
@@ -1112,7 +1114,7 @@ The plugins CLI installs every plugin it finds in the Neon plugin package. Today
 
 `neon snapshots` (alias `neon snapshot`) manages **snapshots** — point-in-time backups of a branch that you can list, rename, expire, restore into a branch, or schedule automatically. Snapshots are a Beta Neon feature and were previously only available in the Console and REST API; this command group brings them to the CLI.
 
-Every sub-command resolves the project through the standard chain (`--project-id`, then the `.neon` context file, then a single-project auto-detect). Branch-scoped sub-commands (`create`, `schedule`) default to the branch pinned in `.neon`, falling back to the project's default branch, and accept `--branch <id|name>`. The `get`, `update`, `delete`, and `restore` sub-commands take a snapshot **id or name** as their positional argument (an id wins; an ambiguous name errors and asks you to use the id).
+Every sub-command resolves the project through the standard chain (`--project-id`, then the `.neon` context file, then `NEON_PROJECT_ID`, then a single-project auto-detect). Branch-scoped sub-commands (`create`, `schedule`) default to the branch pinned in `.neon`, falling back to the project's default branch, and accept `--branch <id|name>`. The `get`, `update`, `delete`, and `restore` sub-commands take a snapshot **id or name** as their positional argument (an id wins; an ambiguous name errors and asks you to use the id).
 
 ```bash
 # Snapshot the head of the current/default branch
@@ -1168,7 +1170,7 @@ Without a template, a terminal asks which one to use; anything else exits with t
 
 A template's `layout` decides what you get. `router` writes one module per operation plus a generated `index.ts` that dispatches on the URL path, and declares one function. `separate` declares each operation as its own function under the slug the template gives it. Without `--operation` or `--all-operations`, a TTY asks which operations to include and anything else uses the template's recommended ones.
 
-Variables a template needs are declared on each function in `neon.ts` (`env: { API_KEY: process.env.API_KEY! }`) and added, without values, to `.env.example` next to it. Values are never written to `.env` or `.env.local` for you: a blank placeholder there would deploy as an empty string and delete the live value. Put the real value in the file `env pull` uses and deploy with `neon config apply --env .env.local`. `neon dev` loads it automatically.
+Variables a template needs are declared on each function in `neon.ts` (`env: { API_KEY: process.env.API_KEY! }`) and added, without values, to `.env.example` next to it. Values are never written to `.env` or `.env.local` for you: a blank placeholder there would deploy as an empty string and delete the live value. Put the real value in the file `env pull` uses and deploy with `neon config apply --env <that file>`. `neon dev` loads it automatically.
 
 Nothing is written until every check passes: a file that already exists with different contents needs `--force`, and a slug `neon.ts` already declares needs `--slug`, `--force`, or `--no-add-to-config`. A `separate` template sets its own slugs, so `--slug` only changes its directory; remove the existing declarations from `neon.ts`, or use `--force` or `--no-add-to-config`.
 
@@ -1178,7 +1180,7 @@ The registry is moving from [`registry/`](https://github.com/neondatabase/exampl
 
 `neon triggers` (alias `neon trigger`) manages Function triggers on a branch. Types are `schedule` (a five-field UTC cron expression) and `storage_object_created` (an object-storage bucket, with an optional object-key prefix).
 
-Every sub-command resolves the project through the standard chain (`--project-id`, then the `.neon` context file, then a single-project auto-detect) and the branch through `--branch <id|name>`, the `.neon` pin, or the project's default branch.
+Every sub-command resolves the project through the standard chain (`--project-id`, then the `.neon` context file, then `NEON_PROJECT_ID`, then a single-project auto-detect) and the branch through `--branch <id|name>`, the `.neon` pin, or the project's default branch.
 
 ```bash
 neon triggers create --function-slug uptime --name uptime-check --cron '*/15 * * * *'
@@ -1243,7 +1245,7 @@ neon inspect db stalled-queries --output json
 
 `neon logs` reads the log records the services on a branch emit — Neon Functions, object storage, Postgres computes, and Neon Auth. **Logs are currently available only for projects in `aws-us-east-2`, `aws-us-east-1`, `aws-eu-central-1`, and `aws-ap-southeast-1`.** `--source neon_auth` fails with a 404 until Neon Auth logs are enabled for the project, even when the other sources return logs.
 
-Every sub-command resolves the project through the standard chain (`--project-id`, then the `.neon` context file, then a single-project auto-detect), and takes `--branch <id|name>`, defaulting to the project's default branch. `logs query` searches the previous hour by default; `logs field-values` searches the previous six hours. The maximum time window is seven days.
+Every sub-command resolves the project through the standard chain (`--project-id`, then the `.neon` context file, then `NEON_PROJECT_ID`, then a single-project auto-detect), and takes `--branch <id|name>`, defaulting to the project's default branch. `logs query` searches the previous hour by default; `logs field-values` searches the previous six hours. The maximum time window is seven days.
 
 Use `neon logs query` for structured filters or LogQL with formatted records and cursor
 pagination. Use [`neon logs loki`](#loki-api-logs-loki) for the Loki read API, label

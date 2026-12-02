@@ -1,9 +1,10 @@
 import { accessSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, normalize, resolve } from "node:path";
+import { dirname, normalize, relative, resolve, sep } from "node:path";
 import type yargs from "yargs";
 
 import { log } from "./log.js";
+import { getCliName } from "./utils/cli_name.js";
 
 /**
  * Git → Neon mapping persisted in `.neon` so `git checkout` can drive `neon checkout`.
@@ -295,6 +296,87 @@ export const walkContextFile = (
 export const currentContextFile = (cwd: string = process.cwd()) =>
 	walkContextFile(cwd, normalize("/"), homedir(), resolve, canAccessFile);
 
+/** Config filenames the runtime loads (mirrors @neon/config's loader). */
+export const NEON_CONFIG_FILENAMES = [
+	"neon.ts",
+	"neon.mts",
+	"neon.js",
+	"neon.mjs",
+] as const;
+
+export const neonConfigFilename = (dir: string): string | undefined =>
+	NEON_CONFIG_FILENAMES.find((name) => existsSync(resolve(dir, name)));
+
+/** An app nested in a linked folder, and the Neon config file that makes it one. */
+export type NestedProject = { dir: string; configFile: string };
+
+/**
+ * The nearest directory from `cwd` up to, but not including, the directory holding
+ * `contextFile` that has its own `package.json` and Neon config file: an app nested in a
+ * linked folder, such as one `neon bootstrap` scaffolds there. `currentContextFile` passes
+ * such an app and returns the parent's `.neon`. Requiring `package.json` keeps a client
+ * module like `src/lib/neon.ts` from counting.
+ */
+export const nestedProjectRoot = (
+	cwd: string,
+	contextFile: string,
+): NestedProject | undefined => {
+	const linkedDir = dirname(resolve(cwd, contextFile));
+	let dir = resolve(cwd);
+	if (dir !== linkedDir && !dir.startsWith(linkedDir + sep)) {
+		return undefined;
+	}
+	while (dir !== linkedDir) {
+		const configFile = neonConfigFilename(dir);
+		if (configFile && existsSync(resolve(dir, "package.json"))) {
+			return { dir, configFile };
+		}
+		dir = resolve(dir, "..");
+	}
+	return undefined;
+};
+
+/** Whether `--context-file` was typed, as opposed to resolved by {@link currentContextFile}. */
+export const contextFileFlagPassed = (
+	argv: readonly string[] = process.argv,
+): boolean =>
+	argv.some(
+		(arg) =>
+			arg === "--context-file" ||
+			arg.startsWith("--context-file=") ||
+			arg === "--contextFile" ||
+			arg.startsWith("--contextFile="),
+	);
+
+const displayPath = (cwd: string, path: string): string =>
+	relative(cwd, path) || ".";
+
+const appLabel = (cwd: string, app: NestedProject): string =>
+	app.dir === resolve(cwd) ? "this directory" : displayPath(cwd, app.dir);
+
+/**
+ * Commands keep using a parent folder's `.neon` from inside a nested app, as they always
+ * have, so an app that relies on that link does not switch projects. This says so, and
+ * names the command that links the app on its own.
+ */
+export const nestedProjectWarning = (
+	cwd: string,
+	contextFile: string,
+	app: NestedProject,
+): string => {
+	const label = appLabel(cwd, app);
+	return `Using ${displayPath(cwd, resolve(cwd, contextFile))} from a parent folder, but ${label} has its own package.json and ${app.configFile}. Run \`${getCliName()} link\` in ${label} to link it on its own.`;
+};
+
+export const nestedProjectLinkNotice = (
+	cwd: string,
+	parentContextFile: string,
+	app: NestedProject,
+): string => {
+	const parent = displayPath(cwd, resolve(cwd, parentContextFile));
+	return `Linking ${appLabel(cwd, app)} on its own: it has its own package.json and ${app.configFile}. ${parent} in the parent folder stays as it is; pass --context-file ${parent} to relink that instead.`;
+};
+
 export const readContextFile = (file: string): Context => {
 	try {
 		return JSON.parse(readFileSync(file, "utf-8"));
@@ -302,6 +384,20 @@ export const readContextFile = (file: string): Context => {
 		return {};
 	}
 };
+
+/** Ranks below `.neon`, so a linked directory keeps its project when the variable is exported. */
+const projectIdFromEnv = (): string | undefined => {
+	const value = process.env.NEON_PROJECT_ID?.trim();
+	return value ? value : undefined;
+};
+
+let projectIdTakenFromEnv: string | undefined;
+
+/**
+ * The project ID `enrichFromContext` took from NEON_PROJECT_ID, so an API refusal can name the
+ * variable: a stale value exported for another tool shows up as a project the user never typed.
+ */
+export const envProjectId = (): string | undefined => projectIdTakenFromEnv;
 
 export const enrichFromContext = (
 	args: yargs.Arguments<{ contextFile: string }>,
@@ -352,11 +448,23 @@ export const enrichFromContext = (
 		return;
 	}
 	const context = readContextFile(args.contextFile);
+	if (context.projectId && !contextFileFlagPassed()) {
+		const cwd = process.cwd();
+		const app = nestedProjectRoot(cwd, args.contextFile);
+		if (app) {
+			log.warning(nestedProjectWarning(cwd, args.contextFile, app));
+		}
+	}
 	if (!args.orgId) {
 		args.orgId = context.orgId;
 	}
 	if (!args.projectId) {
-		args.projectId = context.projectId;
+		// An organization from `--org-id` or an org-only `.neon` keeps auto-detecting that
+		// organization's only project rather than being overridden by a variable exported for
+		// some other project.
+		projectIdTakenFromEnv =
+			context.projectId || args.orgId ? undefined : projectIdFromEnv();
+		args.projectId = context.projectId ?? projectIdTakenFromEnv;
 	}
 	if (
 		!args.branch &&

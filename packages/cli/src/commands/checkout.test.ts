@@ -206,6 +206,31 @@ describe("checkout", () => {
 		});
 	});
 
+	test("keeps using the parent folder's .neon from an unlinked app with its own neon.ts, and warns", async ({
+		testCliCommand,
+		readFile,
+		tmpContext,
+	}) => {
+		const ctx = tmpContext("nested_app", { projectId: "test" });
+		const app = join(ctx, "..", "my-app");
+		mkdirSync(app);
+		writeFileSync(join(app, "package.json"), "{}");
+		writeFileSync(join(app, "neon.ts"), "export default {};\n");
+
+		const { stderr } = await testCliCommand(
+			["checkout", "main", "--no-env-pull"],
+			{ cwd: app, snapshot: false },
+		);
+
+		expect(parseContext(readFile(ctx))).toEqual({
+			projectId: "test",
+			branch: "main",
+		});
+		expect(stderr).toContain(
+			"WARNING: Using ../.neon from a parent folder, but this directory has its own package.json and neon.ts. Run `neon link` in this directory to link it on its own.",
+		);
+	});
+
 	test("auto-detects the project when the API key maps to a single project", async ({
 		testCliCommand,
 		readFile,
@@ -238,9 +263,81 @@ describe("checkout", () => {
 		await testCliCommand(["checkout", "main", "--context-file", ctx], {
 			mockDir: "checkout_no_project",
 			code: 1,
-			stderr: "ERROR: Could not determine which Neon project to check out a branch from. Provide one via the --project-id flag or a .neon file (created by `neon link` / `neon set-context`).",
+			stderr: "ERROR: Could not determine which Neon project to check out a branch from. Provide one via the --project-id flag, a .neon file (created by `neon link` / `neon set-context`), or the NEON_PROJECT_ID environment variable.",
 		});
 		removeFile(ctx);
+	});
+
+	test("reads NEON_PROJECT_ID when neither --project-id nor .neon names a project", async ({
+		testCliCommand,
+		readFile,
+		tmpContext,
+	}) => {
+		// `main` has several projects, so single-project auto-detection can't pick one.
+		const ctx = tmpContext("env_project_fresh");
+		await testCliCommand(
+			["checkout", "main", "--no-env-pull", "--context-file", ctx],
+			{ env: { NEON_PROJECT_ID: "test" }, snapshot: false },
+		);
+		expect(parseContext(readFile(ctx))).toEqual({
+			projectId: "test",
+			branch: "main",
+		});
+	});
+
+	test("--project-id wins over NEON_PROJECT_ID", async ({
+		testCliCommand,
+		readFile,
+		tmpContext,
+	}) => {
+		const ctx = tmpContext("env_project_flag_wins");
+		const paths: string[] = [];
+		await testCliCommand(
+			[
+				"checkout",
+				"main",
+				"--project-id",
+				"test",
+				"--no-env-pull",
+				"--context-file",
+				ctx,
+			],
+			{
+				env: { NEON_PROJECT_ID: "proj-one-branch" },
+				snapshot: false,
+				onRequest: (request) => paths.push(request.path),
+			},
+		);
+		expect(parseContext(readFile(ctx)).projectId).toBe("test");
+		expect(paths.some((path) => path.includes("proj-one-branch"))).toBe(
+			false,
+		);
+	});
+
+	test("checks out from the linked project when NEON_PROJECT_ID names another", async ({
+		testCliCommand,
+		readFile,
+		tmpContext,
+	}) => {
+		const ctx = tmpContext("env_project_differs_from_file", {
+			projectId: "test",
+		});
+		const paths: string[] = [];
+		await testCliCommand(
+			["checkout", "main", "--no-env-pull", "--context-file", ctx],
+			{
+				env: { NEON_PROJECT_ID: "proj-one-branch" },
+				snapshot: false,
+				onRequest: (request) => paths.push(request.path),
+			},
+		);
+		expect(parseContext(readFile(ctx))).toEqual({
+			projectId: "test",
+			branch: "main",
+		});
+		expect(paths.some((path) => path.includes("proj-one-branch"))).toBe(
+			false,
+		);
 	});
 
 	test("checks out a branch of the project a project-scoped key is limited to", async ({

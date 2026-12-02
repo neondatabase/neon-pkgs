@@ -1,5 +1,11 @@
 # @neon/sdk
 
+## 7.19.1
+
+### Patch Changes
+
+- de832d2: `neon orgs spending-limit` and the SDK's `organizations.spendingLimit` now describe the amount as a spending notification threshold: Neon emails organization admins at 80% and 100% and keeps computes running. Command, method, and field names are unchanged.
+
 ## 7.19.0
 
 ### Minor Changes
