@@ -52,7 +52,7 @@ import { writer } from "../writer.js";
 import { initCmd } from "./config.js";
 import { autoPullEnvAfterPin } from "./env.js";
 import { formatLinkSummary, type LinkSummaryView } from "./link_output.js";
-import { REGIONS } from "./projects.js";
+import { pgVersionOption, REGIONS } from "./projects.js";
 
 const PROJECTS_LIST_LIMIT = 100;
 
@@ -63,6 +63,7 @@ export type LinkProps = CommonProps & {
 	projectId?: string;
 	projectName?: string;
 	regionId?: string;
+	pgVersion?: number;
 	branch?: string;
 	params?: string;
 	yes: boolean;
@@ -82,6 +83,7 @@ type Inputs = {
 	projectId?: string;
 	projectName?: string;
 	regionId?: string;
+	pgVersion?: number;
 	/** Branch name or ID as supplied by the user; resolved to an ID before persisting. */
 	branch?: string;
 };
@@ -131,6 +133,10 @@ export const builder = (argv: yargs.Argv) =>
 					"Region ID for a new project (e.g. aws-us-east-2). Required with --project-name.",
 				type: "string",
 			},
+			"pg-version": {
+				...pgVersionOption,
+				describe: `${pgVersionOption.describe} For new projects only. Without prompts, pass --project-name and --region-id.`,
+			},
 			branch: {
 				alias: "branch-id",
 				describe:
@@ -139,7 +145,7 @@ export const builder = (argv: yargs.Argv) =>
 			},
 			params: {
 				describe:
-					'JSON object with link parameters, e.g. \'{"orgId":"...","projectId":"..."}\' or \'{"orgId":"...","projectName":"...","regionId":"..."}\'. Flags take precedence over fields in --params.',
+					'JSON object with link parameters, e.g. \'{"orgId":"...","projectId":"..."}\' or \'{"orgId":"...","projectName":"...","regionId":"...","pgVersion":18}\'. Flags take precedence over fields in --params.',
 				type: "string",
 			},
 			yes: {
@@ -192,8 +198,8 @@ export const builder = (argv: yargs.Argv) =>
 				"Same, pinning the project's default branch when several exist",
 			],
 			[
-				"$0 link --org-id org-… --project-name my-app --region-id aws-us-east-2",
-				"Create a new project and link it",
+				"$0 link --org-id org-… --project-name my-app --region-id aws-us-east-2 --pg-version 18",
+				"Create and link a new project on PostgreSQL 18",
 			],
 			[
 				"$0 link --branch-id br-…",
@@ -217,6 +223,10 @@ export const builder = (argv: yargs.Argv) =>
 				orgScopedKeyHint,
 			),
 		)
+		.check((props) => {
+			validateVersionedLink(props);
+			return true;
+		})
 		.strict();
 
 /** A verified link. `created` is true when the link created the project it pinned. */
@@ -226,6 +236,7 @@ export type LinkResult = { created: boolean };
 export const runLink = async (
 	props: LinkProps,
 ): Promise<LinkResult | undefined> => {
+	const versionedInputs = validateVersionedLink(props);
 	if (props.clear) {
 		clearContext(props.contextFile);
 		return;
@@ -236,7 +247,7 @@ export const runLink = async (
 		return;
 	}
 
-	const inputs = parseInputs(props);
+	const inputs = versionedInputs ?? parseInputs(props);
 	validateInputs(inputs);
 	const existing = readContextFile(props.contextFile);
 
@@ -305,7 +316,9 @@ export const handler = (props: LinkProps) => runLink(nestedAppTarget(props));
 // Input parsing & validation
 // ----------------------------------------------------------------------------
 
-const parseInputs = (props: LinkProps): Inputs => {
+type InputOptions = Inputs & { params?: string };
+
+const parseInputs = (props: InputOptions): Inputs => {
 	let fromParams: Inputs = {};
 	if (props.params !== undefined && props.params !== "") {
 		let parsed: unknown;
@@ -315,22 +328,33 @@ const parseInputs = (props: LinkProps): Inputs => {
 			const message = err instanceof Error ? err.message : String(err);
 			throw new Error(`Failed to parse --params JSON: ${message}`);
 		}
-		fromParams = extractParams(parsed);
+		fromParams = extractParams(parsed, props.pgVersion);
 	}
 	return {
 		orgId: props.orgId ?? fromParams.orgId,
 		projectId: props.projectId ?? fromParams.projectId,
 		projectName: props.projectName ?? fromParams.projectName,
 		regionId: props.regionId ?? fromParams.regionId,
+		pgVersion: props.pgVersion ?? fromParams.pgVersion,
 		branch: props.branch ?? fromParams.branch,
 	};
 };
 
-const extractParams = (raw: unknown): Inputs => {
+const extractParams = (raw: unknown, versionFlag?: number): Inputs => {
 	if (raw === null || typeof raw !== "object") {
 		throw new Error("--params must be a JSON object");
 	}
 	const obj = raw as Record<string, unknown>;
+	const pgVersion = versionFlag ?? obj.pgVersion;
+	if (
+		pgVersion != null &&
+		(typeof pgVersion !== "number" ||
+			!pgVersionOption.choices.includes(pgVersion))
+	) {
+		throw new Error(
+			`--params.pgVersion must be one of: ${pgVersionOption.choices.join(", ")}.`,
+		);
+	}
 	const pickString = (key: string): string | undefined => {
 		const value = obj[key];
 		if (value === undefined || value === null) return undefined;
@@ -344,8 +368,61 @@ const extractParams = (raw: unknown): Inputs => {
 		projectId: pickString("projectId"),
 		projectName: pickString("projectName"),
 		regionId: pickString("regionId"),
+		pgVersion: pgVersion ?? undefined,
 		branch: pickString("branch") ?? pickString("branchId"),
 	};
+};
+
+const hasPgVersionParam = (raw?: string): boolean => {
+	if (!raw) return false;
+	try {
+		const params: unknown = JSON.parse(raw);
+		return (
+			typeof params === "object" &&
+			params !== null &&
+			"pgVersion" in params &&
+			params.pgVersion != null
+		);
+	} catch {
+		// The normal link path reports malformed JSON. --clear ignores it.
+		return false;
+	}
+};
+
+const validateVersionedLink = (
+	props: InputOptions & Pick<LinkProps, "clear" | "checks" | "yes">,
+): Inputs | undefined => {
+	if (props.pgVersion === undefined && !hasPgVersionParam(props.params))
+		return;
+	if (props.clear || !props.checks) {
+		const flag = props.clear ? "--clear" : "--no-checks";
+		throw new LinkInputError(
+			`--pg-version cannot be combined with ${flag}. Omit --pg-version, or link online with --project-name and --region-id to create a new project.`,
+		);
+	}
+	const inputs = parseInputs(props);
+	validateLinkPgVersion(inputs, !props.yes && canPromptInteractively());
+	return inputs;
+};
+
+const existingProjectVersionError = (): LinkInputError =>
+	new LinkInputError(
+		"--pg-version is only for new projects. Omit it to link an existing project, or use --project-name and --region-id to create one.",
+	);
+
+export const validateLinkPgVersion = (
+	inputs: Inputs,
+	interactive: boolean,
+): void => {
+	if (inputs.pgVersion === undefined) return;
+	if (inputs.projectId !== undefined || inputs.branch !== undefined) {
+		throw existingProjectVersionError();
+	}
+	if (!interactive && (!inputs.projectName || !inputs.regionId)) {
+		throw new LinkInputError(
+			"--pg-version requires --project-name and --region-id without interactive prompts. Pass both to create a project, or omit --pg-version to link an existing one.",
+		);
+	}
 };
 
 const validateInputs = (inputs: Inputs): void => {
@@ -884,6 +961,7 @@ const runNonInteractive = async (
 			orgId,
 			name: inputs.projectName,
 			regionId: mustString(inputs.regionId, "regionId"),
+			pgVersion: inputs.pgVersion,
 		});
 		applyContext(props.contextFile, {
 			orgId,
@@ -985,6 +1063,11 @@ const runInteractive = async (
 	if (!props.yes) {
 		const proceed = await confirmRelinkIfNeeded(props);
 		if (!proceed) {
+			if (inputs.pgVersion !== undefined) {
+				throw new LinkInputError(
+					"No new project was created. Re-run and confirm re-linking to use --pg-version.",
+				);
+			}
 			return;
 		}
 	}
@@ -1018,6 +1101,7 @@ const runInteractive = async (
 			orgId,
 			name: inputs.projectName,
 			regionId: inputs.regionId,
+			pgVersion: inputs.pgVersion,
 		});
 		applyContext(props.contextFile, {
 			orgId,
@@ -1047,6 +1131,9 @@ const runInteractive = async (
 	});
 
 	if (action.type === "existing") {
+		if (inputs.pgVersion !== undefined) {
+			throw existingProjectVersionError();
+		}
 		const existing = readContextFile(props.contextFile);
 		const resolved = await resolvePinnedBranch(
 			props,
@@ -1086,6 +1173,7 @@ const runInteractive = async (
 		orgId,
 		name: projectName,
 		regionId,
+		pgVersion: inputs.pgVersion,
 	});
 	applyContext(props.contextFile, {
 		orgId,
@@ -1367,6 +1455,9 @@ const extraYesFlags = (props: LinkProps, inputs: Inputs): string => {
 	if (inputs.regionId) {
 		flags.push(`--region-id ${quoteFlagValue(inputs.regionId)}`);
 	}
+	if (inputs.pgVersion !== undefined) {
+		flags.push(`--pg-version ${inputs.pgVersion}`);
+	}
 	if (inputs.branch) {
 		flags.push(`--branch ${quoteFlagValue(inputs.branch)}`);
 	}
@@ -1522,13 +1613,14 @@ type CreatedProject = {
 
 const createProject = async (
 	props: CommonProps,
-	args: { orgId: string; name: string; regionId: string },
+	args: { orgId: string; name: string; regionId: string; pgVersion?: number },
 ): Promise<CreatedProject> => {
 	const project: ProjectCreateRequest["project"] = {
 		name: args.name,
 		region_id: args.regionId,
 		org_id: args.orgId,
 		branch: {},
+		...(args.pgVersion !== undefined ? { pg_version: args.pgVersion } : {}),
 	};
 	const { data } = await props.apiClient.createProject({ project });
 	if (!data.branch?.id) {

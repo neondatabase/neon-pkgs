@@ -458,6 +458,8 @@ neon link --project-id <project-id> [--branch <name> | -y]
 neon link --org-id <org-id> --project-name <name> --region-id aws-us-east-2
 ```
 
+To select a PostgreSQL major version for a new project, add `--pg-version 18` (or pass a numeric `pgVersion` in `--params`). Omit the option to use Neon's default. When running without prompts, pass `--project-name` and `--region-id` to create the project.
+
 Organization-scoped API keys cannot list user organizations (`orgs list`) or call the regions endpoint:
 
 - Pass `--org-id` (Neon Console → Settings) or `--project-id` (org is inferred from the project).
@@ -948,6 +950,7 @@ Empty directories are set up in place. `neon init` does not scaffold starter fil
 ```bash
 $ neon init
 $ neon init -y
+$ neon init -y --org-id <org-id> --project-name my-app --region-id aws-us-east-2 --pg-version 18
 $ neon init --agent cursor --agent claude-code --no-link
 $ neon init --no-agent-setup --claimable
 $ neon init -y --skill neon --mcp-auth oauth --mcp-config-location project
@@ -958,6 +961,8 @@ $ neon init -y --agent cursor --project-id <project-id> \
 Without a TTY, pass `-y` or enough flags to answer every question. `-y` alone is Recommended. `-y` with `--skill`, MCP flags, `--no-agent-setup`, or `--claimable` is Custom: those flags, Recommended defaults for the rest. `--skill` selects skills (not the plugin). MCP flags select skills and MCP. `--agent` skips agent selection and, without `-y`, selects Custom. `--no-link` skips project linking without asking. `--no-config` skips `neon.ts`. `--services` implies creating `neon.ts`. `--org-id`, `--project-id`, `--project-name`, `--region-id`, and `--branch` select linking. With `--claimable`, `--region-id` picks the claimable project's region and `--project-name` names it.
 
 `--project-id`, `--org-id`, `--project-name`, `--region-id`, and `--branch` are forwarded to `link`. They select linking. A linked directory is not relinked unless you pass one of those flags.
+
+`--pg-version` applies when init creates a project in your Neon account. For unattended setup, sign in and pass `--project-name` and `--region-id`. Claimable projects use the service's default PostgreSQL version.
 
 Init pulls the branch's env vars once, after the `neon.ts` step, so the pull includes what `neon.ts` declares. A `neon.ts` written from the branch declares only services the branch already runs, so all of them are pulled. The AI Gateway and Functions need no deploy and are pulled immediately. Auth, the Data API, Object Storage, and Realtime need a deploy unless the branch already has them: init pulls each one the branch has and skips the others. `neon deploy` provisions the rest and pulls their env vars. An existing `neon.ts` is pulled by `link` as usual.
 
