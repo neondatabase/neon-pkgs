@@ -5,6 +5,7 @@ import {
 	type DeployEvent,
 	defineConfig,
 	type HookBranch,
+	type LoadedConfig,
 	packagesToStage,
 	previewGaWarningForConfig,
 	resolveConfig,
@@ -186,6 +187,8 @@ export type ConfigProps = BranchScopeProps & {
 	allowProtected?: boolean;
 	/** Both of the above (apply only). */
 	yes?: boolean;
+	/** Wait for Function builds (apply only). `--no-wait` sets this `false`. */
+	wait?: boolean;
 	/** `status` only: print just the neon.ts-shaped config JSON to stdout. */
 	configJson?: boolean;
 	/**
@@ -243,6 +246,12 @@ export const applyFlags = {
 		type: "boolean",
 		default: false,
 	},
+	wait: {
+		describe:
+			"Wait for Function builds to finish. Use --no-wait to return once each deployment is accepted",
+		type: "boolean",
+		default: true,
+	},
 } as const;
 
 /**
@@ -271,8 +280,17 @@ const DEPENDENCY_FIELDS = [
 	"optionalDependencies",
 ] as const;
 
+// npm re-checks the whole tree on every add, so retrying without --force fails again.
+const isNpmPeerConflict = (pm: PackageManager, detail: string): boolean =>
+	pm === "npm" && detail === "ERESOLVE";
+
+const PEER_CONFLICT_HINT =
+	"npm stops on a peer dependency conflict in this project's dependency tree. --force accepts the conflict, which npm reports as a warning, and installs the Neon packages along with any peer dependencies the tree is missing.";
+
 export class ConfigInstallFailed extends DetailedError {
+	/** The retry to run by hand. */
 	readonly command: string;
+	readonly hint: string | undefined;
 
 	constructor(command: string, pm: PackageManager, detail: string) {
 		super(
@@ -281,6 +299,9 @@ export class ConfigInstallFailed extends DetailedError {
 		);
 		this.name = "ConfigInstallFailed";
 		this.command = command;
+		this.hint = isNpmPeerConflict(pm, detail)
+			? PEER_CONFLICT_HINT
+			: undefined;
 	}
 }
 
@@ -288,11 +309,10 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 	typeof value === "object" && value !== null;
 
 /**
- * The {@link REQUIRED_PACKAGES} not already declared in the project's package.json
- * (any dependency field). A missing or malformed package.json means none are
- * declared, so all are reported missing.
+ * Every package the project's package.json declares, in any dependency field. A missing or
+ * malformed package.json declares none.
  */
-export const missingDependencies = (cwd: string): string[] => {
+const declaredDependencies = (cwd: string): Set<string> => {
 	const declared = new Set<string>();
 	const pkgPath = join(cwd, "package.json");
 	if (existsSync(pkgPath)) {
@@ -311,7 +331,52 @@ export const missingDependencies = (cwd: string): string[] => {
 			}
 		}
 	}
+	return declared;
+};
+
+/** The {@link REQUIRED_PACKAGES} not already declared in the project's package.json. */
+export const missingDependencies = (cwd: string): string[] => {
+	const declared = declaredDependencies(cwd);
 	return REQUIRED_PACKAGES.filter((pkg) => !declared.has(pkg));
+};
+
+/**
+ * `@neon/neon-js` re-exports `@neon/auth`; the `@neondatabase/*` names are their predecessors.
+ * `@neon/oauth` apps mount `app/api/auth/[...oauth]`, and adding a `[...path]` route beside it
+ * fails the Next.js build.
+ */
+const NEON_AUTH_SDK_PACKAGES = [
+	"@neon/auth",
+	"@neon/neon-js",
+	"@neon/oauth",
+	"@neondatabase/auth",
+	"@neondatabase/neon-js",
+];
+
+/**
+ * Provisioning Auth and pulling NEON_AUTH_BASE_URL leaves `/api/auth/*` unmounted until the
+ * app does this.
+ */
+const authWiringSteps = (dir: string): string[] | undefined => {
+	const declared = declaredDependencies(dir);
+	if (
+		!declared.has("next") ||
+		NEON_AUTH_SDK_PACKAGES.some((pkg) => declared.has(pkg))
+	) {
+		return undefined;
+	}
+	const srcDir = existsSync(join(dir, "src", "app")) ? "src/" : "";
+	const install = installCommandFrom(dir, resolvePackageManager(dir), [
+		"@neon/auth",
+	]);
+	return [
+		`1. Install the SDK (needs Next.js 16 or later): ${install}`,
+		"2. Add NEON_AUTH_COOKIE_SECRET (32+ characters: openssl rand -base64 32) to the env file next to NEON_AUTH_BASE_URL.",
+		`3. ${srcDir}lib/auth/server.ts: import { createNeonAuth } from "@neon/auth/next/server"; export const auth = createNeonAuth({ baseUrl: process.env.NEON_AUTH_BASE_URL!, cookies: { secret: process.env.NEON_AUTH_COOKIE_SECRET! } });`,
+		`4. ${srcDir}app/api/auth/[...path]/route.ts: import { auth } from "@/lib/auth/server"; export const { GET, POST, PUT, PATCH, DELETE } = auth.handler();`,
+		"5. Check that GET /api/auth/get-session returns JSON, not a 404 page.",
+		"Guide: https://neon.com/docs/auth/quick-start/nextjs-api-only.md",
+	];
 };
 
 export type ConfigInitProps = {
@@ -589,14 +654,19 @@ export const ensureConfigPackages = async (
 	}
 	const result = await run(pm, args, cwd);
 	if (!result.ok) {
+		const peerConflict = isNpmPeerConflict(pm, result.detail);
+		const retry = installCommandFrom(cwd, pm, missing, {
+			acceptPeerConflicts: peerConflict,
+		});
 		if (props.requireInstall) {
-			throw new ConfigInstallFailed(installHint, pm, result.detail);
+			throw new ConfigInstallFailed(retry, pm, result.detail);
 		}
 		log.warning(
-			"Could not install the config packages automatically with %s (%s). Run by hand: %s",
+			"Could not install the config packages automatically with %s (%s).%s Run by hand: %s",
 			pm,
 			result.detail,
-			installHint,
+			peerConflict ? ` ${PEER_CONFLICT_HINT}` : "",
+			retry,
 		);
 	}
 };
@@ -1245,13 +1315,12 @@ const loadEnvFileIfGiven = (env?: string): void => {
 	);
 };
 
-const loadConfig = async (props: ConfigProps): Promise<Config> => {
+const loadConfig = async (props: ConfigProps): Promise<LoadedConfig> => {
 	loadEnvFileIfGiven(props.env);
-	const { config } = await loadProjectConfig({
+	return await loadProjectConfig({
 		contextFile: props.contextFile,
 		...(props.config ? { path: props.config } : {}),
 	});
-	return config;
 };
 
 export const status = async (props: ConfigProps): Promise<void> => {
@@ -1413,7 +1482,7 @@ const writeStatusTables = (
 };
 
 export const planCmd = async (props: ConfigProps): Promise<void> => {
-	const config = await loadConfig(props);
+	const { config } = await loadConfig(props);
 	const branch = await resolveBranchRef(props);
 	announceTargetBranch(props, branch, "Planning against branch");
 	const branchId = branch.branchId;
@@ -1542,7 +1611,7 @@ const warnDeprecatedPreviewOnCreate = async (
 };
 
 export const applyCmd = async (props: ConfigProps): Promise<void> => {
-	const config = await loadConfig(props);
+	const { config, resolvedPath } = await loadConfig(props);
 	const branch = await resolveBranchRef(props);
 	announceTargetBranch(props, branch, "Applying to branch");
 	warnDeprecatedPreview(config, warningTargetFromResolved(branch));
@@ -1598,6 +1667,8 @@ export const applyCmd = async (props: ConfigProps): Promise<void> => {
 					cwd,
 				}),
 			bundleFunction: neonctlBundler,
+			...(props.wait === false ? { waitForFunctionBuilds: false } : {}),
+			onWaitForFunctionBuilds: logWaitForFunctionBuilds,
 		});
 	} catch (err) {
 		if (err instanceof PushAbortedError) {
@@ -1650,6 +1721,16 @@ export const applyCmd = async (props: ConfigProps): Promise<void> => {
 				cwd,
 			});
 		}
+	}
+
+	const authSteps = declaredNeonServices(config).includes("auth")
+		? authWiringSteps(dirname(resolvedPath))
+		: undefined;
+	if (authSteps) {
+		log.warning(
+			"Neon Auth is enabled on the branch, but this Next.js app does not depend on @neon/auth, so /api/auth/get-session returns 404 until these steps are done:",
+		);
+		for (const step of authSteps) log.info(`  ${step}`);
 	}
 };
 
@@ -1888,9 +1969,14 @@ export const applyPolicyOnCreate = async (props: {
 		updateExisting: true,
 		allowProtectedBranch: true,
 		bundleFunction: neonctlBundler,
+		onWaitForFunctionBuilds: logWaitForFunctionBuilds,
 	});
 	logPolicyResult(result, { color: props.color !== false });
 };
+
+function logWaitForFunctionBuilds(slugs: readonly string[]): void {
+	log.info("Waiting for Function builds to finish: %s…", slugs.join(", "));
+}
 
 /**
  * Report what applying a `neon.ts` policy changed, using the same `field → value` diff
@@ -1988,6 +2074,7 @@ export const createBranchFromPolicyOnCheckout = async (props: {
 				...(props.apiHost ? { apiHost: props.apiHost } : {}),
 				...(props.runtimeApi ? { api: props.runtimeApi } : {}),
 				bundleFunction: neonctlBundler,
+				onWaitForFunctionBuilds: logWaitForFunctionBuilds,
 			},
 		);
 		log.info(

@@ -1002,6 +1002,60 @@ describe("pushConfig", () => {
 			});
 			expect(deployedEnv(api)).toMatchObject({ DSN: "", GUILD: "" });
 		});
+
+		test.each([
+			{ dryRun: true },
+			{ dryRun: false },
+		])("the function change names the keys it sets and unsets, without values (dryRun: $dryRun)", async ({
+			dryRun,
+		}) => {
+			const { api, projectId } = seededFake();
+			const result = await pushConfig(
+				declaredConfig({ TOKEN: "secret-token", DSN: "secret-dsn" }),
+				{
+					api,
+					projectId,
+					branchId: "br-main",
+					bundleFunction: noBundle,
+					dryRun,
+				},
+			);
+			const change = result.applied.find(
+				(c) => c.identifier === "function:fn1",
+			);
+			expect(change?.details).toMatchObject({
+				envSet: ["DSN", "LOG_LEVEL", "TOKEN"],
+				envUnset: ["GUILD"],
+			});
+			const serialized = JSON.stringify(result);
+			expect(serialized).not.toContain("secret-token");
+			expect(serialized).not.toContain("secret-dsn");
+		});
+
+		test('a literal "" is reported as unset', async () => {
+			const { api, projectId } = seededFake();
+			const result = await pushConfig(
+				defineConfig({
+					functions: {
+						fn1: {
+							name: "Hello World",
+							source: fnSource,
+							env: { CLEARED: "" },
+						},
+					},
+				}),
+				{
+					api,
+					projectId,
+					branchId: "br-main",
+					bundleFunction: noBundle,
+				},
+			);
+			expect(
+				result.applied.find((c) => c.identifier === "function:fn1")
+					?.details,
+			).toMatchObject({ envSet: [], envUnset: ["CLEARED"] });
+		});
 	});
 
 	test("re-deploys an existing function as an update, without duplicating it", async () => {
@@ -1040,6 +1094,172 @@ describe("pushConfig", () => {
 		// Still exactly one function on the branch (no duplicate created).
 		const functions = await api.listBranchFunctions(projectId, "br-main");
 		expect(functions.map((f) => f.slug)).toEqual(["fn1"]);
+		const change = result.applied.find(
+			(c) => c.identifier === "function:fn1",
+		);
+		expect(change?.details).not.toHaveProperty("changes");
+	});
+
+	describe("function display name", () => {
+		const named = (name: string) =>
+			defineConfig({ functions: { fn1: { name, source: fnSource } } });
+		const noBundle = async () => new Uint8Array([1]);
+
+		test("a new function gets the name declared in neon.ts after its first deploy", async () => {
+			const { api, projectId } = seededFake();
+			const result = await pushConfig(named("Hello World"), {
+				api,
+				projectId,
+				branchId: "br-main",
+				bundleFunction: noBundle,
+			});
+
+			const writes = api.history
+				.map((h) => h.method)
+				.filter((m) => /^(deploy|update)BranchFunction$/.test(m));
+			expect(writes).toEqual([
+				"deployBranchFunction",
+				"updateBranchFunction",
+			]);
+			expect(
+				(await api.getBranchFunction(projectId, "br-main", "fn1")).name,
+			).toBe("Hello World");
+			expect(result.applied).toContainEqual(
+				expect.objectContaining({
+					action: "create",
+					identifier: "function:fn1",
+					details: expect.objectContaining({
+						changes: [
+							{
+								field: "name",
+								current: "fn1",
+								desired: "Hello World",
+							},
+						],
+					}),
+				}),
+			);
+		});
+
+		test("an existing function whose name differs is renamed", async () => {
+			const { api, projectId } = seededFake();
+			api.seedFunction(projectId, "br-main", {
+				id: "fn-existing",
+				slug: "fn1",
+				name: "Old name",
+				invocationUrl: "https://x/functions/fn1",
+			});
+			const result = await pushConfig(named("Hello World"), {
+				api,
+				projectId,
+				branchId: "br-main",
+				bundleFunction: noBundle,
+			});
+
+			expect(
+				(await api.getBranchFunction(projectId, "br-main", "fn1")).name,
+			).toBe("Hello World");
+			expect(result.applied).toContainEqual(
+				expect.objectContaining({
+					action: "update",
+					identifier: "function:fn1",
+					details: expect.objectContaining({
+						changes: [
+							{
+								field: "name",
+								current: "Old name",
+								desired: "Hello World",
+							},
+						],
+					}),
+				}),
+			);
+		});
+
+		test("a function inherited from the parent branch keeps its name after the branch's first deploy", async () => {
+			const { api, projectId } = seededFake();
+			api.seedFunction(
+				projectId,
+				"br-main",
+				{
+					id: "fn1",
+					slug: "fn1",
+					name: "Hello World",
+					invocationUrl: "https://x/functions/fn1",
+				},
+				{ inherited: true },
+			);
+			const result = await pushConfig(named("Hello World"), {
+				api,
+				projectId,
+				branchId: "br-main",
+				bundleFunction: noBundle,
+			});
+
+			expect(
+				(await api.getBranchFunction(projectId, "br-main", "fn1")).name,
+			).toBe("Hello World");
+			const change = result.applied.find(
+				(c) => c.identifier === "function:fn1",
+			);
+			expect(change?.details).not.toHaveProperty("changes");
+		});
+
+		test("dry run reports the rename without calling the API", async () => {
+			const { api, projectId } = seededFake();
+			const result = await pushConfig(named("Hello World"), {
+				api,
+				projectId,
+				branchId: "br-main",
+				dryRun: true,
+			});
+
+			expect(
+				api.history.some((h) => h.method === "updateBranchFunction"),
+			).toBe(false);
+			expect(result.applied).toContainEqual(
+				expect.objectContaining({
+					identifier: "function:fn1",
+					details: expect.objectContaining({
+						changes: [
+							{
+								field: "name",
+								current: "fn1",
+								desired: "Hello World",
+							},
+						],
+					}),
+				}),
+			);
+		});
+
+		test("an adapter without updateBranchFunction still deploys and warns that the name was not applied", async () => {
+			const { api, projectId } = seededFake();
+			Object.defineProperty(api, "updateBranchFunction", {
+				value: undefined,
+			});
+
+			const result = await pushConfig(named("Hello World"), {
+				api,
+				projectId,
+				branchId: "br-main",
+				bundleFunction: noBundle,
+			});
+
+			expect(
+				api.history.filter((h) => h.method === "deployBranchFunction"),
+			).toHaveLength(1);
+			expect(
+				(await api.getBranchFunction(projectId, "br-main", "fn1")).name,
+			).toBe("fn1");
+			expect(result.warnings).toEqual([
+				'Function "fn1" keeps the name "fn1": this NeonApi adapter does not implement updateBranchFunction, so the name "Hello World" from neon.ts was not applied.',
+			]);
+			const change = result.applied.find(
+				(c) => c.identifier === "function:fn1",
+			);
+			expect(change?.details).not.toHaveProperty("changes");
+		});
 	});
 
 	test("creates a schedule trigger after deploying the function", async () => {
@@ -1311,6 +1531,308 @@ describe("pushConfig", () => {
 		).toEqual([{ field: "enabled", current: false, desired: true }]);
 		const triggers = await api.listBranchTriggers(projectId, "br-main");
 		expect(triggers[0]).toMatchObject({ enabled: true });
+	});
+
+	describe("function builds", () => {
+		const helloConfig = () =>
+			defineConfig({
+				functions: { fn1: { name: "Hello World", source: fnSource } },
+			});
+
+		test("resolves only after the submitted deployment finishes building", async () => {
+			const { api, projectId } = seededFake();
+			let reads = 0;
+			const originalGet = api.getBranchFunction.bind(api);
+			api.getBranchFunction = async (projectId, branchId, slug) => {
+				const fn = await originalGet(projectId, branchId, slug);
+				reads += 1;
+				const status =
+					reads === 1
+						? "pending"
+						: reads === 2
+							? "building"
+							: "completed";
+				return { ...fn, currentDeployment: { id: 1, status } };
+			};
+
+			const result = await withFastFunctionPoll(() =>
+				pushConfig(helloConfig(), {
+					api,
+					projectId,
+					branchId: "br-main",
+				}),
+			);
+
+			expect(reads).toBe(3);
+			expect(
+				result.applied.find((c) => c.identifier === "function:fn1")
+					?.details?.invocationUrl,
+			).toBe("https://br-main.fake.neon.tech/functions/fn1");
+		});
+
+		test("fails the apply with the platform's reason when the build fails", async () => {
+			const { api, projectId } = seededFake();
+			stubFunctionDeploymentReads(api, "fn1", [
+				{ id: 1, status: "building" },
+				{
+					id: 1,
+					status: "failed",
+					error: "bundle is missing an entry",
+				},
+			]);
+
+			await withFastFunctionPoll(() =>
+				expect(
+					pushConfig(helloConfig(), {
+						api,
+						projectId,
+						branchId: "br-main",
+					}),
+				).rejects.toSatisfy((err: unknown) => {
+					expect(err).toBeInstanceOf(PlatformError);
+					if (!(err instanceof PlatformError)) return false;
+					expect(err.message).toContain(
+						'"fn1" deployment 1 failed: bundle is missing an entry',
+					);
+					expect(err.details.deployments).toEqual([
+						{
+							slug: "fn1",
+							deploymentId: 1,
+							kind: "failed",
+							error: "bundle is missing an entry",
+						},
+					]);
+					return true;
+				}),
+			);
+		});
+
+		test("fails the apply when the build is still running at the timeout", async () => {
+			const { api, projectId } = seededFake();
+			stubFunctionDeploymentReads(api, "fn1", [
+				{ id: 1, status: "building" },
+			]);
+
+			await withFastFunctionPoll(
+				() =>
+					expect(
+						pushConfig(helloConfig(), {
+							api,
+							projectId,
+							branchId: "br-main",
+						}),
+					).rejects.toThrow(
+						/"fn1" deployment 1 did not complete within \d+s \(last seen: deployment 1 building\)/,
+					),
+				{ timeoutMs: "40" },
+			);
+		});
+
+		test("keeps polling through a transient status read failure", async () => {
+			const { api, projectId } = seededFake();
+			let reads = 0;
+			const originalGet = api.getBranchFunction.bind(api);
+			api.getBranchFunction = async (projectId, branchId, slug) => {
+				reads += 1;
+				if (reads === 1) {
+					throw new PlatformError(ErrorCode.ServerError, "HTTP 503", {
+						details: { status: 503 },
+					});
+				}
+				return originalGet(projectId, branchId, slug);
+			};
+
+			await withFastFunctionPoll(() =>
+				pushConfig(helloConfig(), {
+					api,
+					projectId,
+					branchId: "br-main",
+				}),
+			);
+
+			expect(reads).toBe(2);
+		});
+
+		test("fails the apply when a status read is refused", async () => {
+			const { api, projectId } = seededFake();
+			api.getBranchFunction = async () => {
+				throw new PlatformError(ErrorCode.Forbidden, "HTTP 403", {
+					details: { status: 403 },
+				});
+			};
+
+			await withFastFunctionPoll(() =>
+				expect(
+					pushConfig(helloConfig(), {
+						api,
+						projectId,
+						branchId: "br-main",
+					}),
+				).rejects.toThrow(
+					'"fn1" deployment 1 has an unknown status: HTTP 403',
+				),
+			);
+		});
+
+		test("reports every unfinished deployment, and only those", async () => {
+			const { api, projectId } = seededFake();
+			const secondSource = join(fnTmpDir, "second-build.ts");
+			writeFileSync(
+				secondSource,
+				"export default { fetch(_req: Request): Response { return new Response('ok'); } };\n",
+			);
+			const fn1Statuses = ["building", "building", "completed"] as const;
+			let fn1Reads = 0;
+			const originalGet = api.getBranchFunction.bind(api);
+			api.getBranchFunction = async (projectId, branchId, slug) => {
+				const fn = await originalGet(projectId, branchId, slug);
+				if (slug === "fn1") {
+					const status =
+						fn1Statuses[Math.min(fn1Reads, fn1Statuses.length - 1)];
+					fn1Reads += 1;
+					return { ...fn, currentDeployment: { id: 1, status } };
+				}
+				if (slug === "fn2") {
+					throw new PlatformError(ErrorCode.Forbidden, "HTTP 403", {
+						details: { status: 403 },
+					});
+				}
+				if (slug === "fn3") {
+					return {
+						...fn,
+						currentDeployment: {
+							id: 1,
+							status: "failed",
+							error: "boom",
+						},
+					};
+				}
+				return fn;
+			};
+			const config = defineConfig({
+				functions: {
+					fn1: { name: "One", source: fnSource },
+					fn2: { name: "Two", source: secondSource },
+					fn3: { name: "Three", source: secondSource },
+				},
+			});
+
+			await withFastFunctionPoll(() =>
+				expect(
+					pushConfig(config, { api, projectId, branchId: "br-main" }),
+				).rejects.toSatisfy((err: unknown) => {
+					expect(err).toBeInstanceOf(PlatformError);
+					if (!(err instanceof PlatformError)) return false;
+					expect(err.message).not.toContain('"fn1"');
+					expect(err.message).toContain(
+						'"fn2" deployment 1 has an unknown status: HTTP 403',
+					);
+					expect(err.message).toContain(
+						'"fn3" deployment 1 failed: boom',
+					);
+					expect(err.cause).toBeInstanceOf(PlatformError);
+					return true;
+				}),
+			);
+			expect(fn1Reads).toBe(3);
+		});
+
+		test("fails the apply when a newer deployment replaced this one", async () => {
+			const { api, projectId } = seededFake();
+			stubFunctionDeploymentReads(api, "fn1", [
+				{ id: 2, status: "building" },
+			]);
+
+			await withFastFunctionPoll(() =>
+				expect(
+					pushConfig(helloConfig(), {
+						api,
+						projectId,
+						branchId: "br-main",
+					}),
+				).rejects.toThrow(
+					/"fn1" deployment 1 was replaced by deployment 2/,
+				),
+			);
+		});
+
+		test("warns instead of waiting when the adapter cannot read a function", async () => {
+			const { api, projectId } = seededFake();
+			Object.defineProperty(api, "getBranchFunction", {
+				value: undefined,
+			});
+
+			const result = await pushConfig(helloConfig(), {
+				api,
+				projectId,
+				branchId: "br-main",
+			});
+
+			expect(result.warnings).toEqual([
+				'Did not wait for "fn1" to finish building: this NeonApi adapter does not implement getBranchFunction.',
+			]);
+		});
+
+		test("waitForFunctionBuilds: false returns while the build is still running", async () => {
+			const { api, projectId } = seededFake();
+			stubFunctionDeploymentReads(api, "fn1", [
+				{ id: 1, status: "building" },
+			]);
+
+			const result = await withFastFunctionPoll(
+				() =>
+					pushConfig(helloConfig(), {
+						api,
+						projectId,
+						branchId: "br-main",
+						waitForFunctionBuilds: false,
+					}),
+				{ timeoutMs: "40" },
+			);
+
+			expect(
+				result.applied.some((c) => c.identifier === "function:fn1"),
+			).toBe(true);
+		});
+
+		test("announces the functions it waits for before polling", async () => {
+			const { api, projectId } = seededFake();
+			const events: string[] = [];
+			const originalGet = api.getBranchFunction.bind(api);
+			api.getBranchFunction = async (projectId, branchId, slug) => {
+				events.push(`read ${slug}`);
+				return originalGet(projectId, branchId, slug);
+			};
+
+			await withFastFunctionPoll(() =>
+				pushConfig(helloConfig(), {
+					api,
+					projectId,
+					branchId: "br-main",
+					onWaitForFunctionBuilds: (slugs) => {
+						events.push(`wait ${slugs.join(",")}`);
+					},
+				}),
+			);
+
+			expect(events[0]).toBe("wait fn1");
+			expect(events).toContain("read fn1");
+		});
+
+		test("a dry run reads no deployment status", async () => {
+			const { api, projectId } = seededFake();
+
+			await pushConfig(helloConfig(), {
+				api,
+				projectId,
+				branchId: "br-main",
+				dryRun: true,
+			});
+
+			expect(
+				api.history.some((h) => h.method === "getBranchFunction"),
+			).toBe(false);
+		});
 	});
 
 	test("surfaces a first-deployed function's invocation URL in the applied details", async () => {

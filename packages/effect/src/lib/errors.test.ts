@@ -29,7 +29,13 @@ import {
 	toNeonEffectError,
 } from "./errors.js";
 
-const http = { status: 0, code: "E", requestId: "req_1", body: { x: 1 } };
+const http = {
+	status: 0,
+	code: "E",
+	requestId: "req_1",
+	cfRay: "8f1d2c3b4a596877-SJC",
+	body: { x: 1 },
+};
 const operation: Operation = {
 	id: "op_1",
 	project_id: "p",
@@ -46,7 +52,13 @@ describe("toNeonEffectError", () => {
 		[
 			new SdkApiError("server", { ...http, status: 500 }),
 			NeonApiError,
-			{ status: 500, code: "E", requestId: "req_1", body: { x: 1 } },
+			{
+				status: 500,
+				code: "E",
+				requestId: "req_1",
+				cfRay: "8f1d2c3b4a596877-SJC",
+				body: { x: 1 },
+			},
 		],
 		[
 			new SdkNotFoundError("missing", { ...http, status: 404 }),
@@ -128,6 +140,7 @@ describe("toNeonEffectError", () => {
 			readonly status = 404;
 			readonly code = "NOT_FOUND";
 			readonly requestId = "req_2";
+			readonly cfRay = "8f1d2c3b4a596877-SJC";
 			readonly response = undefined;
 			readonly body = { message: "missing" };
 			constructor() {
@@ -146,7 +159,11 @@ describe("toNeonEffectError", () => {
 		}
 
 		it.each([
-			[new ForeignNotFoundError(), NeonNotFoundError, { status: 404 }],
+			[
+				new ForeignNotFoundError(),
+				NeonNotFoundError,
+				{ status: 404, cfRay: "8f1d2c3b4a596877-SJC" },
+			],
 			[
 				new ForeignNetworkError(),
 				NeonNetworkError,
@@ -207,6 +224,11 @@ describe("toNeonEffectError", () => {
 				"an optional field of the wrong type",
 				"NeonApiError",
 				{ kind: "api", status: 500, code: 123 },
+			],
+			[
+				"a cfRay of the wrong type",
+				"NeonApiError",
+				{ kind: "api", status: 500, cfRay: 123 },
 			],
 			[
 				"a response that is not a Response",

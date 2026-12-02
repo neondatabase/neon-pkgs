@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
+import { formatCheckoutPolicyFailure } from "./commands/checkout.js";
 import { parseEnvPullKeys } from "./env_services.js";
 import { isNetworkError, matchErrorCode } from "./errors.js";
+import { pluginsGitError } from "./plugins/plan.js";
 import { missingNpxMessage } from "./utils/package_manager.js";
 
 describe("matchErrorCode", () => {
@@ -30,6 +32,11 @@ describe("matchErrorCode", () => {
 		expect(matchErrorCode("Setup did not finish.")).toBe(
 			"NEON_INIT_FAILED",
 		);
+		expect(
+			matchErrorCode(
+				"No Neon project is linked here, and a project-scoped API key cannot list projects to pick one (not allowed).",
+			),
+		).toBe("PROJECT_NOT_LINKED");
 	});
 
 	it("classifies neon init and agent-setup failures by their message", () => {
@@ -46,6 +53,12 @@ describe("matchErrorCode", () => {
 			[missingNpxMessage("neon plugins", "plugins CLI"), "NPX_NOT_FOUND"],
 			[
 				"skills CLI failed:\nFailed to clone https://github.com/neondatabase/agent-skills.git: Error: spawn git ENOENT",
+				"GIT_NOT_FOUND",
+			],
+			[pluginsGitError({ kind: "missing" }).message, "GIT_NOT_FOUND"],
+			[
+				pluginsGitError({ kind: "broken", detail: "exit code 1" })
+					.message,
 				"GIT_NOT_FOUND",
 			],
 			["skills CLI failed:\nboom", "SKILLS_CLI_FAILED"],
@@ -72,6 +85,19 @@ describe("matchErrorCode", () => {
 			[
 				"Could not install the Neon dependencies with npm (ERESOLVE).",
 				"DEPENDENCY_INSTALL_FAILED",
+			],
+			[
+				'These function deployments were not confirmed complete; every other plan step was applied:\n  • "api" deployment 2 failed: boom',
+				"FUNCTION_BUILD_UNFINISHED",
+			],
+			[
+				formatCheckoutPolicyFailure({
+					branchName: "dev",
+					branchId: "br-dev",
+					failure:
+						'These function deployments were not confirmed complete; every other plan step was applied:\n  • "api" deployment 1 did not complete within 600s',
+				}),
+				"FUNCTION_BUILD_UNFINISHED",
 			],
 		];
 		for (const [message, code] of cases) {

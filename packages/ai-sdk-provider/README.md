@@ -80,11 +80,11 @@ These rules apply on the Anthropic Messages and Chat Completions routes. The Res
 | `glm-5-2`, `glm-5-3`, `glm-5-3-flash`, `kimi-k3`, `kimi-k3-1-pro` | `frequencyPenalty`, `presencePenalty` |
 | Grok, DeepSeek | `frequencyPenalty`, `presencePenalty` |
 | Meta Llama | `frequencyPenalty`, `presencePenalty`, `seed` |
-| `gemini-3-5-flash-lite` | `frequencyPenalty`, `presencePenalty` |
+| `gemini-3-5-flash-lite`, `gemini-3-1-flash-image`, `gemini-3-pro-image` | `frequencyPenalty`, `presencePenalty` |
 | `gemini-3-6-flash` | `temperature`, `topP`, `frequencyPenalty`, `presencePenalty` |
 | `gemini-3-7-flash`, `gemini-3-8-flash`, `gemini-4-argon`, `gemini-4-carbon` | `temperature`, `topP`, `frequencyPenalty`, `presencePenalty` |
 | Every other Gemini | nothing |
-| `gpt-5`, `gpt-5-mini`, `gpt-5-nano`, `gpt-5-5`, `gpt-5-5-pro`, `gpt-5-6-luna`, `gpt-5-6-sol`, `gpt-5-6-terra`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-6-1-sol` (reported only; Responses strips these upstream) | `temperature`, `topP` |
+| `gpt-5`, `gpt-5-mini`, `gpt-5-nano`, `gpt-5-5`, `gpt-5-5-pro`, `gpt-5-6-luna`, `gpt-5-6-sol`, `gpt-5-6-terra`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-6-1-sol`, `gpt-6-1-terra` (reported only; Responses strips these upstream) | `temperature`, `topP` |
 
 On the Responses API, the gateway accepts `temperature` and `topP` only when reasoning effort is `none`, so the `gpt-*` rows describe each model's default effort. `gpt-6-astra`, `gpt-6-1-sol`, `gpt-5`, and `gpt-5-5-pro` don't accept effort `none`, so they never accept either parameter. The upstream OpenAI model drops both for every `gpt-5*` and `gpt-6*` id, even when reasoning effort is `none`.
 
@@ -163,7 +163,34 @@ System One models are rolling out to the gateway. `GET $NEON_AI_GATEWAY_BASE_URL
 
 ## Image generation
 
-Available on OpenAI models via the Responses `image_generation` tool (there is no `generateImage()` image-model endpoint). Use `streamText` — streaming returns the image as a `tool-result` part and avoids the gateway's non-streaming response-size cap and read timeout:
+There is no `generateImage()` image-model endpoint. Images come from two kinds of models.
+
+### Gemini image models
+
+`gemini-3-pro-image` and `gemini-3-1-flash-image` generate images directly. `generateText` and `streamText` return them in `result.files`:
+
+```ts
+import { writeFile } from "node:fs/promises";
+import { generateText } from "ai";
+import { neon } from "@neon/ai-sdk-provider";
+
+const result = await generateText({
+  model: neon("gemini-3-1-flash-image"),
+  prompt: "Generate an image of a red apple on a wooden table",
+});
+
+for (const file of result.files) {
+  if (file.mediaType.startsWith("image/")) {
+    await writeFile("apple.png", file.uint8Array);
+  }
+}
+```
+
+With `streamText`, each image arrives as a `file` part on `fullStream`, and `await result.files` lists them all.
+
+### OpenAI models
+
+OpenAI models generate images with the Responses `image_generation` tool. Use `streamText`, since streaming returns the image as a `tool-result` part and avoids the gateway's non-streaming response-size cap and read timeout:
 
 ```ts
 import { streamText } from "ai";
@@ -266,7 +293,7 @@ So `store` is only refused on the Responses route; the same option is ignored el
 
 ## Limitations
 
-- The gateway does not offer an image model endpoint, so `generateImage()` throws `NoSuchModelError`. Image generation is available through the Responses API's built-in `image_generation` tool with `neon.tools.imageGeneration()`.
+- The gateway does not offer an image model endpoint, so `generateImage()` throws `NoSuchModelError`. Generate images with a Gemini image model through `generateText` or `streamText`, or with the Responses API's built-in `image_generation` tool through `neon.tools.imageGeneration()`. See [Image generation](#image-generation).
 - Results from provider-executed tools (`neon.tools.imageGeneration`, and the other Responses built-ins) are not replayed to the gateway on a later step — see [Edit a generated image](#edit-a-generated-image).
 - The Responses route is stateless, so the provider sends `store: false` and refuses `store: true`, `store: null`, `previousResponseId`, or `conversation` — see [Errors](#errors).
 

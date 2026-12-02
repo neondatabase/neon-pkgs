@@ -30,9 +30,12 @@ export type InitFunnelLink =
 	| "claimable"
 	| "already_linked";
 
-export type InitFunnelConfig = "created" | "existing" | "skipped";
+/** `seeded`: written from the linked existing project's branch, so `services` is null. */
+export type InitFunnelConfig = "created" | "seeded" | "existing" | "skipped";
 
 export type InitFunnelOutcome = "success" | "pending" | "error" | "aborted";
+
+export type InitFunnelToolingKind = "plugins" | "skills" | "mcp";
 
 /** `setup` is everything after `cli_init_start` and before the first install or link. */
 export type InitFunnelErrorStep =
@@ -63,6 +66,8 @@ export type InitFunnelEnd = {
 	mode: InitMode | null;
 	agent_setup: InitFunnelAgentSetup | null;
 	agents_installed: AgentType[];
+	/** Install steps that completed. `agent_setup` is the plan; `mixed` does not say whether skills, MCP, or both ran. */
+	tooling_installed: InitFunnelToolingKind[];
 	link: InitFunnelLink | null;
 	config: InitFunnelConfig | null;
 	services: NeonService[] | null;
@@ -209,6 +214,7 @@ export const initEndProperties = (input: {
 	mode: InitMode | null;
 	agentSetup: InitFunnelAgentSetup | null;
 	agentsInstalled: AgentType[];
+	toolingInstalled: InitFunnelToolingKind[];
 	link: InitFunnelLink | null;
 	config: InitFunnelConfig | null;
 	services: NeonService[] | null;
@@ -225,6 +231,7 @@ export const initEndProperties = (input: {
 		mode: input.mode,
 		agent_setup: input.agentSetup,
 		agents_installed: input.agentsInstalled,
+		tooling_installed: input.toolingInstalled,
 		link: input.link,
 		config: input.config,
 		services: input.services,
@@ -255,6 +262,7 @@ export type InitFunnelState = {
 	mode: InitMode | null;
 	agentSetup: InitFunnelAgentSetup | null;
 	agentsInstalled: AgentType[];
+	toolingInstalled: InitFunnelToolingKind[];
 	link: InitFunnelLink | null;
 	config: InitFunnelConfig | null;
 	services: NeonService[] | null;
@@ -270,6 +278,7 @@ export const createInitFunnel = (
 	mode: null,
 	agentSetup: null,
 	agentsInstalled: [],
+	toolingInstalled: [],
 	link: null,
 	config: null,
 	services: null,
@@ -314,6 +323,7 @@ export const finishInitFunnel = (
 			mode: state.mode,
 			agentSetup: state.agentSetup,
 			agentsInstalled: state.agentsInstalled,
+			toolingInstalled: state.toolingInstalled,
 			link: state.link,
 			config: state.config,
 			services: state.services,

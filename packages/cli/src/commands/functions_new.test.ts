@@ -76,6 +76,8 @@ describe("functions new", () => {
 		const router = read("functions/notes/index.ts");
 		expect(router).toContain('import op0 from "./list";');
 		expect(router).toContain('"/health": op1,');
+		// eslint-config-next warns on `export default { ... }` (import/no-anonymous-default-export).
+		expect(router).not.toMatch(/^export default \{/m);
 		expect(read("neon.ts")).toContain(
 			'notes: { name: "Notes API", source: "./functions/notes/index.ts" }',
 		);
@@ -411,9 +413,9 @@ describe("functions new", () => {
 	it("rejects an unknown operation and an unknown template", async () => {
 		await expect(
 			run({ template: "mailer", operations: ["nope"] }),
-		).rejects.toThrow(/Unknown operation "nope"/);
+		).rejects.toThrow(/Unknown operation <redacted invalid value>/);
 		await expect(run({ template: "nope" })).rejects.toThrow(
-			/Available templates: hello, notes, mailer/,
+			/^Unknown function template <redacted invalid value> in .*\. Did you mean notes\? Available templates: hello, notes, mailer\.$/,
 		);
 	});
 });

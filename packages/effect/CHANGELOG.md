@@ -1,5 +1,59 @@
 # @neon/effect
 
+## 0.5.12
+
+### Patch Changes
+
+- 6c4c05a: API errors now carry `cfRay`, the Cloudflare Ray ID from the response's `CF-Ray` header. It is the only id on an error Cloudflare returned itself, such as a 524 timeout; quote it, with `requestId` when present, in support requests. When the error body has no `request_id`, `requestId` now reads the `X-Neon-Ret-Request-Id` header the Neon API sends, then falls back to `X-Request-Id` as before.
+- Updated dependencies [6c4c05a]
+  - @neon/sdk@7.19.0
+
+## 0.5.11
+
+### Patch Changes
+
+- Updated dependencies [8e50f04]
+- Updated dependencies [cae02f7]
+  - @neon/sdk@7.18.0
+
+## 0.5.10
+
+### Patch Changes
+
+- 9329f5b: When a mutation waits for its operations and one ends `failed`, `error`, or `cancelled`, the error now names the project the operation ran on, plus its branch and compute when it has them. It also says the change may be partly applied, and says to wait for the project's other operations to finish and check the current state before retrying.
+- Updated dependencies [9329f5b]
+  - @neon/sdk@7.17.1
+
+## 0.5.9
+
+### Patch Changes
+
+- Updated dependencies [489e3be]
+  - @neon/sdk@7.17.0
+
+## 0.5.8
+
+### Patch Changes
+
+- Updated dependencies [6222fd0]
+  - @neon/sdk@7.16.0
+
+## 0.5.7
+
+### Patch Changes
+
+- Updated dependencies [3471479]
+- Updated dependencies [8aa3363]
+- Updated dependencies [bf0da21]
+  - @neon/sdk@7.15.0
+
+## 0.5.6
+
+### Patch Changes
+
+- Updated dependencies [2fe06c0]
+  - @neon/sdk@7.14.3
+
 ## 0.5.5
 
 ### Patch Changes

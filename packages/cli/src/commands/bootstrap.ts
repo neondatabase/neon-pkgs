@@ -8,6 +8,7 @@ import {
 } from "../analytics.js";
 import { isCi } from "../env.js";
 import { resolveEnvFilePath } from "../env_file.js";
+import { didYouMean, REDACTED_INVALID_VALUE } from "../errors.js";
 import type { InitAuthOptions } from "../init/auth.js";
 import {
 	BootstrapInputError,
@@ -76,7 +77,8 @@ export type BootstrapProps = CommonProps & {
 	listTemplates: boolean;
 	agent?: string[];
 	default: boolean;
-	install: boolean;
+	/** Undefined when omitted, which a non-interactive run without `--default` treats as no install. */
+	install?: boolean;
 	git: boolean;
 	link: boolean;
 	agentSetup?: boolean;
@@ -177,9 +179,8 @@ export const builder = (argv: yargs.Argv) =>
 			},
 			install: {
 				describe:
-					"Install dependencies after scaffolding. In interactive mode this is offered as a prompt; use --no-install to skip without being asked.",
+					"Install dependencies after scaffolding. In interactive mode this is offered as a prompt; use --no-install to skip without being asked. Without a terminal, --install or --default installs.",
 				type: "boolean",
-				default: true,
 			},
 			git: {
 				describe:
@@ -344,7 +345,10 @@ const resolveSelectedTemplate = async (
 		const template = findTemplate(templates, props.template);
 		if (!template) {
 			throw new Error(
-				`Unknown template "${props.template}". Available templates: ${templateIds(templates)}.`,
+				`Unknown template ${REDACTED_INVALID_VALUE}.${didYouMean(
+					[props.template],
+					templates.map((candidate) => candidate.id),
+				)} Available templates: ${templateIds(templates)}.`,
 			);
 		}
 		return template;
@@ -484,17 +488,17 @@ const runPostScaffoldSteps = async (
 	}
 
 	if (!interactive) {
-		const outcome = {
-			installed: false,
-			installFailed: false,
-			gitFailed: false,
+		const outcome = await executePostScaffold(props, targetDir, {
+			yes: true,
+			lockAgentSetup: false,
+			pm: defaultPm,
 			git: false,
-			agentSetup: "skip" as const,
-			linked: false,
-			skippedLinkForDeps: false,
-			agentsRan: false,
-			deployed: false,
-		};
+			agentSetup: "skip",
+			install: props.install === true,
+			link: false,
+			hasNeonConfig: neonConfig,
+			named,
+		});
 		finishPostScaffold({
 			heading: "Project scaffolded.",
 			template,
@@ -510,7 +514,7 @@ const runPostScaffoldSteps = async (
 
 	let pm: PackageManager = defaultPm;
 	const wantInstall =
-		props.install &&
+		props.install !== false &&
 		(props.deploy === true || (await confirm(installPrompt(inferred))));
 	if (wantInstall) {
 		pm = inferred ?? (await selectPackageManager());
@@ -586,7 +590,7 @@ const runDefaultSteps = async (
 		pm,
 		git: wantGit,
 		agentSetup,
-		install: props.install,
+		install: props.install !== false,
 		link: props.link,
 		hasNeonConfig: neonConfig,
 		named,
@@ -769,7 +773,7 @@ const executePostScaffold = async (
 
 /**
  * `--deploy` installs and links without asking, so flags that skip those steps contradict
- * it. Outside a terminal, only `-y` runs the post-scaffold steps at all.
+ * it. Outside a terminal, only `-y` runs the link step.
  */
 const assertDeployable = (
 	props: BootstrapProps,

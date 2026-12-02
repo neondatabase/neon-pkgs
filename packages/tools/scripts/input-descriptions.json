@@ -11,6 +11,9 @@
 		"scopes": "Capabilities to grant. The credential may only perform actions in these scopes.",
 		"expires_at": "When the credential stops working, 1 minute to 365 days from now. Omit for a credential that never expires."
 	},
+	"createProjectBranchDataAPI": {
+		"add_default_grants": "Grants the authenticated role read and write access to public-schema tables, including tables the database owner creates later. Without it, the Data API can read no table until you GRANT access. Never grants anonymous."
+	},
 	"createProjectBranchFunctionDeployment": {
 		"runtime": "The Node.js runtime for the deployment.",
 		"zip": "Base64-encoded ZIP of the function source. Omit to reuse the latest bundle; required for the first deployment."
@@ -21,7 +24,7 @@
 	"getConsumptionHistoryPerBranchV2": {
 		"org_id": "Organization id from {{user.organizations}}.",
 		"granularity": "hourly reaches back 168 hours, daily 60 days, monthly one year.",
-		"metrics": "Metric names from the tool description; any other returns HTTP 400. extra_branches_month and snapshot_storage_bytes_month are only on {{consumption.perProjectV2}}.",
+		"metrics": "Metric names from the tool description; any other returns HTTP 400.",
 		"from": "Period start, rounded to granularity.",
 		"to": "Period end, rounded to granularity."
 	},
@@ -49,7 +52,7 @@
 		"org_id": "Organization id from {{user.organizations}}; required with a personal API key."
 	},
 	"queryProjectBranchLogs": {
-		"source": "Only records emitted by this Neon service. neon_auth returns 404 telemetry_not_enabled when the project's Neon Auth logs are not enabled, even when other sources return logs."
+		"source": "Only this Neon service's records. neon_auth 404s telemetry_not_enabled when the project's Neon Auth logs are off."
 	},
 	"registerProjectBranchCustomDomain": {
 		"entity_id": "The function slug from {{functions.list}}."
@@ -60,6 +63,9 @@
 	},
 	"revokePermissionFromProject": {
 		"permission_id": "The permission id from {{projects.permissions.list}}."
+	},
+	"setOrganizationSpendingLimit": {
+		"spending_limit_cents": "Monthly threshold in cents."
 	},
 	"setProjectMemberRole": {
 		"member_id": "The organization member ID",

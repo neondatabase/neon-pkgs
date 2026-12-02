@@ -267,6 +267,46 @@ describe("e2e — Neon AI Gateway capability matrix", () => {
 		}, 180_000);
 	});
 
+	describe("Gemini image model — image output on chat completions", () => {
+		const IMAGE_MODEL = "gemini-3-1-flash-image";
+		const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47];
+
+		it("generateText returns the image in result.files", async () => {
+			const result = await withRateLimitRetry(() =>
+				generateText({
+					model: neon(IMAGE_MODEL),
+					prompt: "Generate an image of a red circle on a white background.",
+				}),
+			);
+			expect(
+				result.files,
+				`finishReason=${result.finishReason} text=${JSON.stringify(result.text)} usage=${JSON.stringify(result.usage.raw)}`,
+			).toHaveLength(1);
+			expect(result.files[0].mediaType).toBe("image/png");
+			expect([...result.files[0].uint8Array.subarray(0, 4)]).toEqual(
+				PNG_MAGIC,
+			);
+		}, 180_000);
+
+		it("streamText emits the image as a file part", async () => {
+			const files = await withRateLimitRetry(async () => {
+				const result = streamText({
+					model: neon(IMAGE_MODEL),
+					prompt: "Generate an image of a red circle on a white background.",
+				});
+				const streamed = [];
+				for await (const part of result.fullStream) {
+					if (part.type === "file") streamed.push(part.file);
+				}
+				expect(await result.files).toHaveLength(streamed.length);
+				return streamed;
+			});
+			expect(files).toHaveLength(1);
+			expect(files[0].mediaType).toBe("image/png");
+			expect([...files[0].uint8Array.subarray(0, 4)]).toEqual(PNG_MAGIC);
+		}, 180_000);
+	});
+
 	// Every one of these returns 400 if the provider forwards the parameter,
 	// so the capability table is the only thing keeping the call alive. A
 	// unit test proves the table says the right thing; only a live call
@@ -337,7 +377,9 @@ describe("e2e — Neon AI Gateway capability matrix", () => {
 	// either way. Asserted live because the claim was about the gateway.
 	describe("reasoningEffort on Gemini", () => {
 		it("changes how much the model reasons", async () => {
-			const reason = async (effort: "minimal" | "high") => {
+			// gemini-3-6-flash answers `minimal` with a 400 ("Thinking level is
+			// unsupported: THINKING_LEVEL_MINIMAL"), so the low end is `low`.
+			const reason = async (effort: "low" | "high") => {
 				const result = await withRateLimitRetry(() =>
 					generateText({
 						model: neon("gemini-3-6-flash"),
@@ -359,10 +401,12 @@ describe("e2e — Neon AI Gateway capability matrix", () => {
 				};
 			};
 
-			const minimal = await reason("minimal");
+			const low = await reason("low");
 			const high = await reason("high");
-			expect(minimal.tokens, `minimal: ${minimal.trace}`).toBe(0);
-			expect(high.tokens, `high: ${high.trace}`).toBeGreaterThan(0);
+			expect(
+				high.tokens,
+				`low: ${low.tokens} (${low.trace}); high: ${high.trace}`,
+			).toBeGreaterThan(low.tokens);
 		}, 240_000);
 	});
 
