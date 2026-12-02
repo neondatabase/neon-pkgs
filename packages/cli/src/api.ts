@@ -656,8 +656,13 @@ export const getApiClient = ({
 			call(() =>
 				raw.getCurrentUserInfo({ client, signal: options.signal }),
 			),
-		getCurrentUserOrganizations: () =>
-			call(() => raw.getCurrentUserOrganizations({ client })),
+		getCurrentUserOrganizations: (options: { signal?: AbortSignal } = {}) =>
+			call(() =>
+				raw.getCurrentUserOrganizations({
+					client,
+					signal: options.signal,
+				}),
+			),
 		getAuthDetails: (options: { signal?: AbortSignal } = {}) =>
 			call(() => raw.getAuthDetails({ client, signal: options.signal })),
 		getActiveRegions: () => call(() => raw.getActiveRegions({ client })),
@@ -692,7 +697,11 @@ export const getApiClient = ({
 		// ─── Projects ────────────────────────────────────────────────────────
 		listProjects: (
 			query: NonNullable<raw.ListProjectsData["query"]> = {},
-		) => call(() => raw.listProjects({ client, query })),
+			options: { signal?: AbortSignal } = {},
+		) =>
+			call(() =>
+				raw.listProjects({ client, query, signal: options.signal }),
+			),
 		listSharedProjects: (
 			query: NonNullable<raw.ListProjectsData["query"]> = {},
 			options: { signal?: AbortSignal } = {},
@@ -756,8 +765,9 @@ export const getApiClient = ({
 		// ─── Branches ────────────────────────────────────────────────────────
 		listProjectBranches: ({
 			projectId,
+			signal,
 			...query
-		}: { projectId: string } & NonNullable<
+		}: { projectId: string; signal?: AbortSignal } & NonNullable<
 			raw.ListProjectBranchesData["query"]
 		>) =>
 			call(() =>
@@ -765,6 +775,7 @@ export const getApiClient = ({
 					client,
 					path: { project_id: projectId },
 					query,
+					signal,
 				}),
 			),
 		createProjectBranch: (
@@ -1031,12 +1042,14 @@ export const getApiClient = ({
 			projectId: string,
 			branchId: string,
 			data: NonNullable<raw.QueryProjectBranchLogsData["body"]>,
+			options: { signal?: AbortSignal } = {},
 		) =>
 			call(() =>
 				raw.queryProjectBranchLogs({
 					client,
 					path: { project_id: projectId, branch_id: branchId },
 					body: data,
+					signal: options.signal,
 				}),
 			),
 		listProjectBranchLogFields: (projectId: string, branchId: string) =>
