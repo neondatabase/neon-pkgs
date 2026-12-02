@@ -19,7 +19,7 @@ const subscriptionControllers = new WeakMap<
 
 interface QueryRefreshControllerOptions<Row> {
 	/** Capability from which expiry and query identity are initially read. */
-	readonly query: SealedLiveQuery<Row>;
+	readonly query?: SealedLiveQuery<Row>;
 	/** Callback that obtains a replacement capability for the same query. */
 	readonly refreshQuery?: (options?: {
 		readonly signal?: AbortSignal;
@@ -58,7 +58,7 @@ interface StatefulSubscription {
  * @typeParam Row - Row produced by the sealed query.
  */
 export class QueryRefreshController<Row> {
-	private query: SealedLiveQuery<Row>;
+	private query?: SealedLiveQuery<Row>;
 	private refreshQuery?: (options?: {
 		readonly signal?: AbortSignal;
 	}) => Promise<SealedLiveQuery<Row>>;
@@ -100,7 +100,15 @@ export class QueryRefreshController<Row> {
 
 	/** Return the capability currently managed by this controller. */
 	currentQuery(): SealedLiveQuery<Row> {
+		if (!this.query) throw new Error("Live query has not been sealed yet");
 		return this.query;
+	}
+
+	/** @internal Install the first capability after application-owned sealing. */
+	initializeQuery(query: SealedLiveQuery<Row>): void {
+		if (this.query) throw new Error("Live query is already initialized");
+		this.query = query;
+		this.scheduleRefresh();
 	}
 
 	/**
@@ -183,11 +191,13 @@ export class QueryRefreshController<Row> {
 
 	private scheduleRefresh(delay?: number): void {
 		this.clearTimer();
-		if (!this.active || !this.refreshQuery || this.refreshStopped) return;
+		const query = this.query;
+		if (!this.active || !query || !this.refreshQuery || this.refreshStopped)
+			return;
 		const refreshDelay =
 			delay ??
-			Math.max(0, this.query.expiresAt - Date.now() - REFRESH_EARLY_MS);
-		this.refreshEvents.scheduled(refreshDelay, this.query.expiresAt);
+			Math.max(0, query.expiresAt - Date.now() - REFRESH_EARLY_MS);
+		this.refreshEvents.scheduled(refreshDelay, query.expiresAt);
 		this.refreshTimer = setTimeout(() => {
 			this.refreshTimer = undefined;
 			void this.refresh();
@@ -287,7 +297,7 @@ export class QueryRefreshController<Row> {
 	}
 
 	private assertSameQuery(query: SealedLiveQuery<Row>): void {
-		if (query.queryFingerprint !== this.query.queryFingerprint) {
+		if (query.queryFingerprint !== this.currentQuery().queryFingerprint) {
 			throw new Error("Live-query renewal must be for the same query");
 		}
 	}
