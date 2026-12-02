@@ -305,8 +305,8 @@ export const auth = async ({
 			);
 		}, AUTH_TIMEOUT_MINUTES * 60_000);
 
-		// The authorization server accepts a code once, and on reuse revokes the tokens the
-		// first exchange issued. A repeated callback must share that exchange, not redo it.
+		// A code is accepted once, and RFC 6749 4.1.2 lets the server revoke the tokens it issued
+		// when the code is reused. A repeated callback must share that exchange, not redo it.
 		let exchange: Promise<client.TokenEndpointResponse> | undefined;
 
 		const onRequest = async (

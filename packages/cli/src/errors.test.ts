@@ -47,6 +47,10 @@ describe("matchErrorCode", () => {
 			],
 			["Authentication timed out after 10 minutes", "AUTH_TIMEOUT"],
 			[
+				"The Neon authorization server rejected the sign-in: access_denied",
+				"AUTH_REJECTED",
+			],
+			[
 				"neon skills needs Node.js 22.20.0 or newer to run the skills CLI. This process is Node.js 22.14.0. Upgrade Node.js, then retry.",
 				"NODE_VERSION_UNSUPPORTED",
 			],
