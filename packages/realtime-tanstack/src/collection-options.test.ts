@@ -973,6 +973,17 @@ class TestClient<Row extends object> implements RealtimeClient {
 	) {}
 
 	subscribe<CurrentRow>(
+		options: OnDemandLiveQueryOptions<CurrentRow> &
+			AutoRenewOptions<CurrentRow>,
+	): AutoRenewingSubscription<OnDemandLiveQuerySubscription<CurrentRow>>;
+	subscribe<CurrentRow>(
+		options: MaterializedLiveQueryOptions<CurrentRow> &
+			AutoRenewOptions<CurrentRow>,
+	): AutoRenewingSubscription<MaterializedLiveQuerySubscription<CurrentRow>>;
+	subscribe<CurrentRow>(
+		options: { materialize: false } & AutoRenewOptions<CurrentRow>,
+	): AutoRenewingSubscription<RawLiveQuerySubscription<CurrentRow>>;
+	subscribe<CurrentRow>(
 		query: SealedLiveQuery<CurrentRow>,
 		options: OnDemandLiveQueryOptions<CurrentRow> &
 			AutoRenewOptions<CurrentRow>,
@@ -1000,7 +1011,7 @@ class TestClient<Row extends object> implements RealtimeClient {
 		_options: RawLiveQueryOptions<CurrentRow>,
 	): RawLiveQuerySubscription<CurrentRow>;
 	subscribe<CurrentRow>(
-		query: SealedLiveQuery<CurrentRow>,
+		query: SealedLiveQuery<CurrentRow> | AutoRenewOptions<CurrentRow>,
 		options?:
 			| MaterializedLiveQueryOptions<CurrentRow>
 			| RawLiveQueryOptions<CurrentRow>
@@ -1009,6 +1020,8 @@ class TestClient<Row extends object> implements RealtimeClient {
 		| MaterializedLiveQuerySubscription<CurrentRow>
 		| RawLiveQuerySubscription<CurrentRow>
 		| OnDemandLiveQuerySubscription<CurrentRow> {
+		if (!("capability" in query))
+			throw new Error("Test client expects an explicit sealed query");
 		const failure = this.subscribeFailures.shift();
 		if (failure) throw failure;
 		if (options?.materialize !== false || options?.mode === "on-demand") {
