@@ -139,9 +139,16 @@ const URL_SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 // other characters (an encoded NUL or "..") with 400 or 403, which read as a server failure.
 const SLUG = /^[\w-][\w.-]*(?:\/[\w-][\w.-]*)*$/;
 
+// JSON.stringify leaves DEL, C1 controls, and bidi or line separators raw.
+const quoteInput = (input: string) =>
+	JSON.stringify(input.slice(0, 100)).replace(
+		/[^\x20-\x7e]/g,
+		(c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
+	);
+
 const invalidDocSlug = (input: string, reason: string) =>
 	new NeonToolCallerError(
-		`Invalid doc slug ${JSON.stringify(input.slice(0, 100))}: ${reason}. Pass the slug of a docs search hit (docs/guides/prisma), its path (/docs/guides/prisma), or its URL (https://neon.com/docs/guides/prisma).`,
+		`Invalid doc slug ${quoteInput(input)}: ${reason}. Pass the slug of a docs search hit (docs/guides/prisma), its path (/docs/guides/prisma), or its URL (https://neon.com/docs/guides/prisma).`,
 	);
 
 const parseDocSlug = (input: string, baseUrl: string): string => {

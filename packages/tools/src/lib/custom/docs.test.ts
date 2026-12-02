@@ -272,11 +272,13 @@ describe("docs.get", () => {
 		expect(requests).toEqual([]);
 	});
 
-	test("quotes the slug with control characters escaped", async () => {
+	test("quotes the slug with everything outside printable ASCII escaped", async () => {
 		await expect(
-			tools["docs.get"].execute({ slug: "docs/x\u0000" }),
+			tools["docs.get"].execute({
+				slug: "docs/x\u0000\u007f\u0085\u202e",
+			}),
 		).rejects.toThrow(
-			'Invalid doc slug "docs/x\\u0000": control characters',
+			'Invalid doc slug "docs/x\\u0000\\u007f\\u0085\\u202e": control characters',
 		);
 	});
 
