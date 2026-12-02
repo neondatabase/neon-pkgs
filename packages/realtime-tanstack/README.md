@@ -108,6 +108,26 @@ state and transaction confirmations. From then on it retains subset rows and
 subsequent live upserts for the authorized parent, and applies removals. Rows
 remain cached when a query releases its demand; eviction is deferred.
 
+For ordered automatic loading, request lexical string sorting explicitly.
+TanStack's default is locale sorting, which the automatic compiler rejects:
+
+```ts
+const firstPage = createLiveQueryCollection({
+  query: (q) => q.from({ customer: customers })
+    .orderBy(({ customer }) => customer.id, {
+      direction: "asc",
+      stringSort: "lexical",
+    })
+    .limit(50),
+});
+```
+
+`createLiveQueryCollection` comes from `@tanstack/db`. Follow TanStack's index
+guidance for ordered on-demand windows; for example, configure the source
+collection with `autoIndex: "eager"` and `defaultIndexType: BTreeIndex`, importing
+`BTreeIndex` from `@tanstack/db`. Index configuration and loading plans remain
+owned by TanStack.
+
 A load completes once all its establishing TanStack commits are queryable.
 This includes writes held behind optimistic mutations. `utils.awaitTxId()`
 keeps confirming the stream's committed transactions so those mutations can
