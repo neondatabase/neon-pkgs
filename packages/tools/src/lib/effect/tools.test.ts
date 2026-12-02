@@ -1,7 +1,11 @@
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { NeonAuthError, NeonNetworkError } from "@neon/effect";
-import { NeonClientError as SdkClientError } from "@neon/sdk";
+import {
+	NeonClientError as SdkClientError,
+	NeonOperationError as SdkOperationError,
+	NeonWaitTimeoutError as SdkWaitTimeoutError,
+} from "@neon/sdk";
 import { NeonDbError } from "@neondatabase/serverless";
 import { Effect, Exit, Fiber, Option, Schedule, Tracer } from "effect";
 import { describe, expect, test } from "vitest";
@@ -452,6 +456,42 @@ describe("tool spans", () => {
 
 		expect(error._tag).toBe("NeonClientError");
 		expect(toolSpan("list_objects")?.exit?._tag).toBe("Failure");
+	});
+
+	test.each([
+		[
+			"NeonOperationError",
+			new SdkOperationError("Operation op-1 ended.", {
+				operationId: "op-1",
+				status: "cancelled",
+			}),
+		],
+		[
+			"NeonWaitTimeoutError",
+			new SdkWaitTimeoutError("Timed out.", {
+				timeoutMs: 1,
+				operations: [],
+			}),
+		],
+	])("keeps the span ok when an operation Neon accepted fails, is cancelled, or outlasts the wait: %s", async (tag, thrown) => {
+		const { tracer, toolSpan } = recordingTracer();
+		const restart = toEffectTool({
+			id: "restart_compute",
+			annotations: { readOnlyHint: false, openWorldHint: true },
+			execute: async (_input: Record<string, never>) => {
+				throw thrown;
+			},
+		});
+
+		const error = await Effect.runPromise(
+			Effect.flip(restart.execute({}).pipe(Effect.withTracer(tracer))),
+		);
+
+		expect(error._tag).toBe(tag);
+		expect(toolSpan("restart_compute")?.exit?._tag).toBe("Success");
+		expect(toolSpan("restart_compute")?.attributes.get("error.type")).toBe(
+			tag,
+		);
 	});
 
 	test("keeps the span ok when a tool reports the caller's mistake, such as a missing doc page", async () => {
