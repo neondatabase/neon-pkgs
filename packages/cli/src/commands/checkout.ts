@@ -38,7 +38,7 @@ import {
 	envFlag,
 } from "./config.js";
 import { autoPullEnvAfterPin } from "./env.js";
-import { handler as linkHandler } from "./link.js";
+import { runLink as linkContextFile } from "./link.js";
 
 type CheckoutProps = CommonProps & {
 	projectId?: string;
@@ -622,7 +622,7 @@ const resolveProjectId = async (props: CheckoutProps): Promise<string> => {
 		);
 	}
 
-	await linkHandler({
+	await linkContextFile({
 		...props,
 		yes: false,
 		clear: false,
