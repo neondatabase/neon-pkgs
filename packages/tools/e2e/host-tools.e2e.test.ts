@@ -158,14 +158,20 @@ describe.sequential("e2e — @neon/tools SQL tools", () => {
 		]);
 	});
 
-	it("SQL tools return dates and timestamps a JavaScript Date cannot hold as Postgres text", async () => {
-		const sql = `SELECT '294276-12-31 23:59:59'::timestamp AS last_timestamp,
+	it("SQL tools return dates and timestamps as Postgres text, and timestamptz as ISO when a JavaScript Date can hold it", async () => {
+		const sql = `SELECT '2026-11-25'::date AS day,
+			'2026-11-25 10:00:00.123456'::timestamp AS local_time,
+			ARRAY['2026-11-25'::date, NULL] AS days,
+			'294276-12-31 23:59:59'::timestamp AS last_timestamp,
 			'5874897-12-31'::date AS last_date,
 			'infinity'::timestamptz AS forever,
 			ARRAY['294276-12-31 23:59:59+00'::timestamptz, NULL] AS stamps,
 			'2026-11-25 10:00:00+00'::timestamptz AS today`;
 		const expected = [
 			{
+				day: "2026-11-25",
+				local_time: "2026-11-25 10:00:00.123456",
+				days: ["2026-11-25", null],
 				last_timestamp: "294276-12-31 23:59:59",
 				last_date: "5874897-12-31",
 				forever: "infinity",
