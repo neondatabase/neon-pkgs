@@ -55,6 +55,14 @@ export const REGIONS = [
 
 const PROJECTS_LIST_LIMIT = 100;
 
+export const pgVersionOption = {
+	describe:
+		"Major PostgreSQL version (14–19). Version 19 is available only in regions where it has been enabled.",
+	type: "number" as const,
+	choices: [14, 15, 16, 17, 18, 19],
+	requiresArg: true,
+};
+
 export const command = "projects";
 export const describe = "Manage projects";
 export const aliases = ["project"];
@@ -152,12 +160,7 @@ export const builder = (argv: yargs.Argv) => {
 								.description,
 						type: "string",
 					},
-					"pg-version": {
-						describe:
-							"Major PostgreSQL version (14–19). Version 19 is available only in regions where it has been enabled.",
-						type: "number",
-						choices: [14, 15, 16, 17, 18, 19],
-					},
+					"pg-version": pgVersionOption,
 					"set-context": {
 						type: "boolean",
 						describe: "Set the current context to the new project",
