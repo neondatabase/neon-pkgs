@@ -486,6 +486,19 @@ describe("no usable credential and no terminal, outside CI", () => {
 		expect(matchErrorCode(message)).toBe("NOT_SIGNED_IN");
 	});
 
+	it("gives a coding agent the same error", async () => {
+		const result = await runCli(["projects", "list"], {
+			...noTerminal(),
+			CURSOR_AGENT: "1",
+		});
+
+		expect(result.code).toBe(1);
+		expect(result.stderr).toContain(
+			'Not signed in: profile "DEFAULT" has no stored credential, and this shell has no terminal to start a browser sign-in from.',
+		);
+		expect(result.stderr).not.toContain("Auth Url:");
+	});
+
 	it("names an expired session that cannot be refreshed", async () => {
 		seedCredentials({
 			expires_at: Date.now() - 1000,
@@ -548,6 +561,21 @@ describe("a stored session whose refresh grant is rejected", () => {
 		);
 		expect(oauth.refreshAttempts()).toBe(1);
 		expect(readStored()).toEqual(before);
+	});
+
+	it("gives a coding agent with no terminal the same error", async () => {
+		seedDeadSession();
+
+		const result = await runCli(["projects", "list"], {
+			...noTerminal(),
+			CURSOR_AGENT: "1",
+		});
+
+		expect(result.code).toBe(1);
+		expect(result.stderr).toContain(
+			'ERROR: Not signed in: profile "DEFAULT" holds a session that has expired, and this shell has no terminal to start a browser sign-in from.',
+		);
+		expect(result.stderr).not.toContain("Auth Url:");
 	});
 
 	it("makes `me` report signed out", async () => {
@@ -624,7 +652,7 @@ describe("a stored session whose refresh grant is rejected", () => {
 });
 
 // Each case starts `script`, the CLI, and for the sign-in a second exchange: slower than a fork.
-describe("an expired session in a terminal", { timeout: 30_000 }, () => {
+describe("signing in from a terminal", { timeout: 30_000 }, () => {
 	const node = process.execPath;
 	const ptyEnv = (extra: Record<string, string> = {}) => ({
 		HOME: configDir,
@@ -648,26 +676,59 @@ describe("an expired session in a terminal", { timeout: 30_000 }, () => {
 		...args,
 	];
 
-	it("tells a coding agent what to run instead of starting a browser sign-in", async () => {
+	// The `!` shells of OpenCode, Kilo, Gemini CLI, Qwen Code, and Copilot CLI set the same
+	// marker on commands a person types, so the marker cannot say nobody is watching.
+	it.each([
+		["a coding agent", { CURSOR_AGENT: "1" }],
+		["the OpenCode `!` shell", { OPENCODE: "1" }],
+		["the Kilo `!` shell", { KILO: "1", OPENCODE: "1" }],
+		["the Gemini CLI `!` shell", { GEMINI_CLI: "1" }],
+		["the Qwen Code `!` shell", { QWEN_CODE: "1" }],
+		["the Copilot CLI `!` shell", { COPILOT_CLI: "1" }],
+	])("starts the browser sign-in for %s, printing the Auth Url", async (_, marker) => {
+		const before = seedCredentials({ expires_at: Date.now() - 1000 });
+		oauth.revoke(before.refresh_token as string);
+
+		const output = await untilOutput(
+			spawnInPty(ptyArgs(["projects", "list"]), ptyEnv(marker)),
+			AUTH_URL_LINE,
+		);
+
+		expect(output).toContain(
+			'Profile "DEFAULT" holds a session that has expired. Signing in again.',
+		);
+		expect(output).toContain("Awaiting authentication in web browser");
+		expect(output).not.toContain("Not signed in");
+	});
+
+	it("starts the browser sign-in for a coding agent with no stored credential", async () => {
+		const output = await untilOutput(
+			spawnInPty(
+				ptyArgs(["projects", "list"]),
+				ptyEnv({ CURSOR_AGENT: "1" }),
+			),
+			AUTH_URL_LINE,
+		);
+
+		expect(output).toContain("Awaiting authentication in web browser");
+	});
+
+	it("refuses the browser sign-in in CI, even with a terminal", async () => {
 		const before = seedCredentials({ expires_at: Date.now() - 1000 });
 		oauth.revoke(before.refresh_token as string);
 
 		const result = await untilExit(
 			spawnInPty(
 				ptyArgs(["projects", "list"]),
-				ptyEnv({ CURSOR_AGENT: "1" }),
+				ptyEnv({ CI: "true", CURSOR_AGENT: "1" }),
 			),
 		);
 
 		expect(result.code).toBe(1);
 		expect(result.output.replace(/\r/g, "")).toContain(
-			[
-				'ERROR: Not signed in: profile "DEFAULT" holds a session that has expired.',
-				"Sign in with a browser on this machine: `neon login`",
-			].join("\n"),
+			'ERROR: Cannot run interactive auth in CI. Profile "DEFAULT" holds a session that has expired.\nSet NEON_API_KEY to an API key from https://console.neon.tech/app/settings/api-keys.',
 		);
 		expect(result.output).not.toContain("Auth Url:");
-		expect(result.output).not.toContain("Signing in again");
 		expect(readStored()).toEqual(before);
 	});
 
