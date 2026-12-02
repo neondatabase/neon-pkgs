@@ -1162,7 +1162,7 @@ export const ensureAuth = async (
 	// sign-in it already gets.
 	if (grantRejected && !forceAuth && getCliAgent(process.env) !== undefined) {
 		throw new Error(
-			`Not signed in: profile "${selection.profile}" ${state}. The CLI does not start a browser sign-in for a coding agent.\n${signInHint}`,
+			`Not signed in: profile "${selection.profile}" ${state}.\n${signInHint}`,
 		);
 	}
 

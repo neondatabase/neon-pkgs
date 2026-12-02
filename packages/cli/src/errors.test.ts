@@ -55,7 +55,7 @@ describe("matchErrorCode", () => {
 				"AUTH_EXPIRED",
 			],
 			[
-				'Not signed in: profile "work" holds a session that has expired. The CLI does not start a browser sign-in for a coding agent.',
+				'Not signed in: profile "work" holds a session that has expired.\nSign in with a browser on this machine: `neon login --profile work`',
 				"AUTH_EXPIRED",
 			],
 			[

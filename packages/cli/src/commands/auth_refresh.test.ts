@@ -660,13 +660,14 @@ describe("an expired session in a terminal", { timeout: 30_000 }, () => {
 		);
 
 		expect(result.code).toBe(1);
-		expect(result.output).toContain(
-			'ERROR: Not signed in: profile "DEFAULT" holds a session that has expired. The CLI does not start a browser sign-in for a coding agent.',
-		);
-		expect(result.output).toContain(
-			"Sign in with a browser on this machine: `neon login`",
+		expect(result.output.replace(/\r/g, "")).toContain(
+			[
+				'ERROR: Not signed in: profile "DEFAULT" holds a session that has expired.',
+				"Sign in with a browser on this machine: `neon login`",
+			].join("\n"),
 		);
 		expect(result.output).not.toContain("Auth Url:");
+		expect(result.output).not.toContain("Signing in again");
 		expect(readStored()).toEqual(before);
 	});
 
