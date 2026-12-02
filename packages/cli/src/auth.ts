@@ -441,11 +441,21 @@ export const auth = async (
 			}),
 		);
 
-		open(authUrl.href).catch((err: unknown) => {
-			const msg = `Failed to open web browser. Please copy & paste auth url to authenticate in browser.`;
-			const typedErr = err && err instanceof Error ? err : undefined;
-			sendError(typedErr || new Error(msg), matchErrorCode(msg));
-			log.error(msg);
-		});
+		const onBrowserFailure = (err: Error) => {
+			const msg = `Failed to open web browser: ${err.message}. Open this URL in a browser on this machine to finish signing in (waiting up to ${formatWait(timeoutSeconds)}):`;
+			sendError(err, matchErrorCode(msg));
+			log.warning(`${msg}\n${authUrl.href}`);
+		};
+		// `open()` resolves once the launcher is spawned; a missing launcher (`xdg-open` on headless
+		// Linux) then emits "error" on the child, which crashes the process and the callback server
+		// if unheard. Node emits it on process.nextTick, so this listener is in time only because
+		// `open()` runs after an await.
+		open(authUrl.href).then(
+			(child) => child.once("error", onBrowserFailure),
+			(err: unknown) =>
+				onBrowserFailure(
+					err instanceof Error ? err : new Error(String(err)),
+				),
+		);
 	});
 };
