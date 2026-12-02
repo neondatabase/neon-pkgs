@@ -383,6 +383,51 @@ describe("raw on-demand client", () => {
 		await last;
 	});
 
+	it("allocates increasing wire IDs across independent subscription queues", async () => {
+		const { client, subscription: firstParent, socket } = setup();
+		admit(socket);
+		const secondParent = client.subscribe(query(), { mode: "on-demand" });
+		const subscribe = socket.sent
+			.filter((message) => message.type === "subscribe")
+			.at(-1);
+		if (!subscribe) throw new Error("missing second subscribe");
+		socket.receive({
+			type: "subscribed",
+			request_id: subscribe.request_id,
+			live_id: "10",
+			epoch: "1",
+			first_sequence: "1",
+			columns,
+		});
+
+		const first = firstParent.readSubset(subset("first"));
+		const queued = firstParent.readSubset(subset("queued"));
+		const other = secondParent.readSubset(subset("other"));
+		const firstCommand = readCommand(socket, 0);
+		const otherCommand = readCommand(socket, 1);
+		start(socket, firstCommand);
+		end(socket, 0, firstCommand);
+		await first;
+		const queuedCommand = readCommand(socket, 2);
+		start(socket, otherCommand);
+		end(socket, 0, otherCommand);
+		start(socket, queuedCommand);
+		end(socket, 0, queuedCommand);
+		await Promise.all([other, queued]);
+		const commands = [firstCommand, otherCommand, queuedCommand];
+		expect(commands.map((command) => command.live_id)).toEqual([
+			"9",
+			"10",
+			"9",
+		]);
+		expect(BigInt(String(otherCommand.subset_id))).toBeGreaterThan(
+			BigInt(String(firstCommand.subset_id)),
+		);
+		expect(BigInt(String(queuedCommand.subset_id))).toBeGreaterThan(
+			BigInt(String(otherCommand.subset_id)),
+		);
+	});
+
 	it("cancels a started read, releases held changes and keeps the parent live", async () => {
 		const { subscription, socket } = setup();
 		admit(socket);
