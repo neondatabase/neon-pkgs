@@ -99,15 +99,19 @@ export type { NeonAuthServerApiError } from "@/server/types";
  * @example
  * ```typescript
  * // app/page.tsx - Server Component
+ * import { Suspense } from 'react';
  * import { auth } from '@/lib/auth';
  *
- * // Server components using `auth` methods must be rendered dynamically
- * export const dynamic = 'force-dynamic'
- *
- * export default async function Page() {
+ * // getSession() reads cookies: call it inside <Suspense>. With cacheComponents,
+ * // `next build` fails on a read outside it and on `dynamic = 'force-dynamic'`.
+ * async function Greeting() {
  *   const { data: session } = await auth.getSession();
  *   if (!session?.user) return <div>Not logged in</div>;
  *   return <div>Hello {session.user.name}</div>;
+ * }
+ *
+ * export default function Page() {
+ *   return <Suspense fallback={null}><Greeting /></Suspense>;
  * }
  * ```
  *

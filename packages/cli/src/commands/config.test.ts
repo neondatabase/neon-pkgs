@@ -1433,12 +1433,15 @@ describe("config commands", () => {
 	});
 
 	describe("Neon Auth wiring steps after apply", () => {
-		const writePackageJson = (dependencies: Record<string, string>) => {
+		const writePackageJson = (
+			dependencies: Record<string, string>,
+			lockfile = "package-lock.json",
+		) => {
 			writeFileSync(
 				join(cwd, "package.json"),
 				JSON.stringify({ dependencies }),
 			);
-			writeFileSync(join(cwd, "package-lock.json"), "{}\n");
+			writeFileSync(join(cwd, lockfile), "{}\n");
 		};
 
 		it("prints them on stderr for a Next.js app with no Neon Auth SDK", async () => {
@@ -1460,7 +1463,30 @@ describe("config commands", () => {
 				'lib/auth/server.ts: import { createNeonAuth } from "@neon/auth/next/server";',
 			);
 			expect(stderr).toContain("  4. app/api/auth/[...path]/route.ts: ");
-			expect(stderr).toContain("GET /api/auth/get-session");
+			expect(stderr).toContain(
+				"  5. Call auth.getSession() and query the database in async Server Components rendered inside <Suspense>",
+			);
+			expect(stderr).toContain("export const dynamic = 'force-dynamic'");
+			const cd = /\): (cd .+ && )npm install @neon\/auth/.exec(
+				stderr,
+			)?.[1];
+			expect(cd).toBeDefined();
+			expect(stderr).toContain(
+				`  6. Run ${cd}npm run build. Setup is done only when it passes and GET /api/auth/get-session returns JSON, not a 404 page.`,
+			);
+		});
+
+		it("runs the build with the app's package manager", async () => {
+			const api = new FakeNeonApi();
+			const { stream } = captureOut();
+			writePackageJson({ next: "16.0.0" }, "pnpm-lock.yaml");
+			const config = writeConfig("export default { auth: true };\n");
+
+			const stderr = await captureStderr(() =>
+				applyCmd({ ...baseProps(api, stream), config }),
+			);
+
+			expect(stderr).toMatch(/ {2}6\. Run cd .+ && pnpm run build\. /);
 		});
 
 		it("puts the files under src/ when the app uses a src directory", async () => {
