@@ -483,17 +483,17 @@ export const enrichFromContext = (
 			// The shell-prompt probe reads only `.neon`, on every prompt.
 			!isCurrentBranchProbe(args)
 		) {
+			// Relative, because the checkout error is also sent as the `CLI Error` event's message.
+			const linkedFile = relative(process.cwd(), args.contextFile);
 			// `checkout` writes the project into `.neon`, which would outlive the shell that set
 			// the variable and drop the git branch map with it.
 			if (args._[0] === "checkout") {
-				// Relative, because the message is also sent as the `CLI Error` event's message.
-				const linkedFile = relative(process.cwd(), args.contextFile);
 				throw new Error(
 					`${PROJECT_ID_ENV} names project ${fromEnv}, but ${linkedFile} links project ${context.projectId}. Pass --project-id ${fromEnv} to relink this directory, or unset ${PROJECT_ID_ENV}.`,
 				);
 			}
 			log.warning(
-				`Using project ${fromEnv} from ${PROJECT_ID_ENV}, not project ${context.projectId} linked in ${args.contextFile}. Unset ${PROJECT_ID_ENV} to use the link, or pass --project-id.`,
+				`Using project ${fromEnv} from ${PROJECT_ID_ENV}, not project ${context.projectId} linked in ${linkedFile}. Unset ${PROJECT_ID_ENV} or pass --project-id ${context.projectId} to use the link.`,
 			);
 		}
 	}

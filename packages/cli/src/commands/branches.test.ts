@@ -968,8 +968,8 @@ describe("branches without --project-id", () => {
 			);
 			cleanup();
 			expect(paths).toContain("/projects/proj-other-org/branches");
-			expect(stderr).toContain(
-				`WARNING: Using project proj-other-org from NEON_PROJECT_ID, not project proj-default-scope linked in ${ctx}. Unset NEON_PROJECT_ID to use the link, or pass --project-id.`,
+			expect(stderr).toMatch(
+				/WARNING: Using project proj-other-org from NEON_PROJECT_ID, not project proj-default-scope linked in [^/\s]\S*\/\.neon\. Unset NEON_PROJECT_ID or pass --project-id proj-default-scope to use the link\./,
 			);
 		});
 
