@@ -498,7 +498,7 @@ const seedFromBranch = async (
 	const { apiClient, projectId } = props;
 	if (!apiClient || !projectId) {
 		throw new Error(
-			"--from-branch needs a project. Pass --project-id, or run `neon link` to pin one in .neon.",
+			"--from-branch needs a project. Pass --project-id, set NEON_PROJECT_ID, or run `neon link` to pin one in .neon.",
 		);
 	}
 
@@ -1012,7 +1012,7 @@ export const builder = (argv: yargs.Argv) =>
 		.usage("$0 config <sub-command> [options]")
 		.options({
 			"project-id": {
-				describe: "Project ID",
+				describe: "Project ID (default: .neon, else NEON_PROJECT_ID)",
 				type: "string",
 			},
 			branch: {

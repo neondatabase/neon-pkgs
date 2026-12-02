@@ -359,7 +359,7 @@ The Neon CLI supports autocompletion, which you can configure in a few easy step
 
 ## Linking a project
 
-`neon link` is a Vercel-style command that binds the current directory to a Neon project. It picks (or creates) an organization and a project and writes a `.neon` file (`{ "orgId", "projectId", "branch" }`) that subsequent commands run in this directory (or any sub-directory) pick up automatically. Personal-account projects omit `orgId`.
+`neon link` is a Vercel-style command that binds the current directory to a Neon project. It picks (or creates) an organization and a project and writes a `.neon` file (`{ "orgId", "projectId", "branch" }`) that subsequent commands run in this directory (or any sub-directory) pick up automatically. Personal-account projects omit `orgId`. Every command that takes `--project-id` resolves the project from the flag, then `.neon`, then the `NEON_PROJECT_ID` environment variable, so a linked directory keeps its project when the variable names another one; pass `--project-id` to target that one instead. An organization from `--org-id` or an org-only `.neon` also skips `NEON_PROJECT_ID`, so the command uses that organization's only project as it does without the variable. `link`, `init`, `set-context`, `api-keys`, `profile`, and `mcp` don't read `NEON_PROJECT_ID`.
 
 `link` resolves what it can and **verifies every identifier you pass** before writing, so a successful `.neon` always has a project and a branch (and an organization when the project has one):
 
@@ -487,7 +487,7 @@ The key difference: `link` resolves and **verifies** before writing a complete c
 
 ### open
 
-`open` launches the linked project's page in the Neon Console. It reads the closest `.neon` file without authenticating or calling the Neon API, so it works from any sub-directory of a linked project.
+`open` launches the linked project's page in the Neon Console. It reads `--project-id`, then the closest `.neon` file, then `NEON_PROJECT_ID`, without authenticating or calling the Neon API, so it works from any sub-directory of a linked project.
 
 ```bash
 neon open
@@ -513,11 +513,12 @@ The project is resolved through the standard neon chain, each entry winning over
 
 1. `--project-id <id>` flag
 2. `projectId` from the closest `.neon` file (found by walking up from the current directory — see "Where `.neon` lives" below)
-3. If still unresolved and the API key maps to exactly one project, that project is auto-detected (same behaviour as `branches` and `connection-string`)
+3. The `NEON_PROJECT_ID` environment variable, unless `--org-id` or `.neon` names an organization
+4. If still unresolved and the API key (or the organization from `--org-id` or `.neon`) maps to exactly one project, that project is auto-detected (same behaviour as `branches` and `connection-string`)
 
 If none of those resolve a project, `checkout` prints a telling error explaining the chain above. In an interactive terminal it then offers to run `neon link` in the current folder so you can pick (or create) a project on the spot; once linked, it continues and pins the requested branch. In non-interactive contexts (CI or no TTY) it exits with a non-zero code and the same guidance instead of prompting.
 
-The resolved branch is then written (by name) to the same `.neon` file `link` uses:
+The resolved branch is then written (by name) to the same `.neon` file `link` uses, together with the project. A project taken from `NEON_PROJECT_ID` is written too, so from then on that directory uses `.neon` and ignores a different value of the variable:
 
 ```bash
 $ neon checkout main --project-id polished-snowflake-12345678
@@ -821,7 +822,8 @@ neon deploy
 
 1. `--project-id <id>` flag
 2. `projectId` from the closest `.neon` file (found by walking up from the current directory — see "Where `.neon` lives" above)
-3. If still unresolved and the API key maps to exactly one project, that project is auto-detected
+3. The `NEON_PROJECT_ID` environment variable, unless `--org-id` or `.neon` names an organization
+4. If still unresolved and the API key (or the organization from `--org-id` or `.neon`) maps to exactly one project, that project is auto-detected
 
 The branch is chosen with `--branch <id|name>`; without it the project's default branch is used. The policy is the `neon.ts` in the project directory (next to `.neon`, or the current directory without one); pass `--config <path>` to point at another file.
 
@@ -1112,7 +1114,7 @@ The plugins CLI installs every plugin it finds in the Neon plugin package. Today
 
 `neon snapshots` (alias `neon snapshot`) manages **snapshots** — point-in-time backups of a branch that you can list, rename, expire, restore into a branch, or schedule automatically. Snapshots are a Beta Neon feature and were previously only available in the Console and REST API; this command group brings them to the CLI.
 
-Every sub-command resolves the project through the standard chain (`--project-id`, then the `.neon` context file, then a single-project auto-detect). Branch-scoped sub-commands (`create`, `schedule`) default to the branch pinned in `.neon`, falling back to the project's default branch, and accept `--branch <id|name>`. The `get`, `update`, `delete`, and `restore` sub-commands take a snapshot **id or name** as their positional argument (an id wins; an ambiguous name errors and asks you to use the id).
+Every sub-command resolves the project through the standard chain (`--project-id`, then the `.neon` context file, then `NEON_PROJECT_ID`, then a single-project auto-detect). Branch-scoped sub-commands (`create`, `schedule`) default to the branch pinned in `.neon`, falling back to the project's default branch, and accept `--branch <id|name>`. The `get`, `update`, `delete`, and `restore` sub-commands take a snapshot **id or name** as their positional argument (an id wins; an ambiguous name errors and asks you to use the id).
 
 ```bash
 # Snapshot the head of the current/default branch
@@ -1178,7 +1180,7 @@ The registry is moving from [`registry/`](https://github.com/neondatabase/exampl
 
 `neon triggers` (alias `neon trigger`) manages Function triggers on a branch. Types are `schedule` (a five-field UTC cron expression) and `storage_object_created` (an object-storage bucket, with an optional object-key prefix).
 
-Every sub-command resolves the project through the standard chain (`--project-id`, then the `.neon` context file, then a single-project auto-detect) and the branch through `--branch <id|name>`, the `.neon` pin, or the project's default branch.
+Every sub-command resolves the project through the standard chain (`--project-id`, then the `.neon` context file, then `NEON_PROJECT_ID`, then a single-project auto-detect) and the branch through `--branch <id|name>`, the `.neon` pin, or the project's default branch.
 
 ```bash
 neon triggers create --function-slug uptime --name uptime-check --cron '*/15 * * * *'
@@ -1243,7 +1245,7 @@ neon inspect db stalled-queries --output json
 
 `neon logs` reads the log records the services on a branch emit — Neon Functions, object storage, Postgres computes, and Neon Auth. **Logs are currently available only for projects in `aws-us-east-2`, `aws-us-east-1`, `aws-eu-central-1`, and `aws-ap-southeast-1`.** `--source neon_auth` fails with a 404 until Neon Auth logs are enabled for the project, even when the other sources return logs.
 
-Every sub-command resolves the project through the standard chain (`--project-id`, then the `.neon` context file, then a single-project auto-detect), and takes `--branch <id|name>`, defaulting to the project's default branch. `logs query` searches the previous hour by default; `logs field-values` searches the previous six hours. The maximum time window is seven days.
+Every sub-command resolves the project through the standard chain (`--project-id`, then the `.neon` context file, then `NEON_PROJECT_ID`, then a single-project auto-detect), and takes `--branch <id|name>`, defaulting to the project's default branch. `logs query` searches the previous hour by default; `logs field-values` searches the previous six hours. The maximum time window is seven days.
 
 Use `neon logs query` for structured filters or LogQL with formatted records and cursor
 pagination. Use [`neon logs loki`](#loki-api-logs-loki) for the Loki read API, label

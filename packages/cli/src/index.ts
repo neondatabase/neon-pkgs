@@ -23,7 +23,11 @@ import { recoverFrom401 } from "./auth_recovery.js";
 import { ensureAuth } from "./commands/auth.js";
 import { lazyCommands, preloadCommand } from "./commands/manifest.js";
 import { defaultDir, ensureConfigDir } from "./config.js";
-import { currentContextFile, enrichFromContext } from "./context.js";
+import {
+	currentContextFile,
+	enrichFromContext,
+	envProjectId,
+} from "./context.js";
 import {
 	isNetworkError,
 	matchErrorCode,
@@ -361,6 +365,20 @@ async function handleError(
 					]
 						.filter(Boolean)
 						.join(" | "),
+				);
+			}
+			const fromEnv = envProjectId();
+			// Only the project itself or its branch list, the first request a project-scoped command
+			// makes: a 404 further down means the project exists and something inside it is missing.
+			if (
+				fromEnv &&
+				(err.status === 403 || err.status === 404) &&
+				[`/projects/${fromEnv}`, `/projects/${fromEnv}/branches`].some(
+					(suffix) => err.requestPath?.endsWith(suffix),
+				)
+			) {
+				log.info(
+					`The project ID ${fromEnv} came from NEON_PROJECT_ID. Unset it, or pass --project-id.`,
 				);
 			}
 			log.debug(

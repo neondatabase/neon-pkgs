@@ -385,6 +385,20 @@ export const readContextFile = (file: string): Context => {
 	}
 };
 
+/** Ranks below `.neon`, so a linked directory keeps its project when the variable is exported. */
+const projectIdFromEnv = (): string | undefined => {
+	const value = process.env.NEON_PROJECT_ID?.trim();
+	return value ? value : undefined;
+};
+
+let projectIdTakenFromEnv: string | undefined;
+
+/**
+ * The project ID `enrichFromContext` took from NEON_PROJECT_ID, so an API refusal can name the
+ * variable: a stale value exported for another tool shows up as a project the user never typed.
+ */
+export const envProjectId = (): string | undefined => projectIdTakenFromEnv;
+
 export const enrichFromContext = (
 	args: yargs.Arguments<{ contextFile: string }>,
 ) => {
@@ -445,7 +459,12 @@ export const enrichFromContext = (
 		args.orgId = context.orgId;
 	}
 	if (!args.projectId) {
-		args.projectId = context.projectId;
+		// An organization from `--org-id` or an org-only `.neon` keeps auto-detecting that
+		// organization's only project rather than being overridden by a variable exported for
+		// some other project.
+		projectIdTakenFromEnv =
+			context.projectId || args.orgId ? undefined : projectIdFromEnv();
+		args.projectId = context.projectId ?? projectIdTakenFromEnv;
 	}
 	if (
 		!args.branch &&

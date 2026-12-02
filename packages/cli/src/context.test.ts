@@ -171,6 +171,100 @@ describe("enrichFromContext", () => {
 			enrichWithPinnedBranch({ _: command, ...flags }),
 		).not.toHaveProperty("branch");
 	});
+
+	describe("NEON_PROJECT_ID", () => {
+		afterEach(() => {
+			delete process.env.NEON_PROJECT_ID;
+		});
+
+		test("--project-id wins over NEON_PROJECT_ID", () => {
+			process.env.NEON_PROJECT_ID = "proj-env";
+			expect(
+				enrichWithPinnedBranch({
+					_: ["branches"],
+					projectId: "proj-flag",
+				}).projectId,
+			).toBe("proj-flag");
+		});
+
+		test(".neon wins over NEON_PROJECT_ID and keeps its pinned branch", () => {
+			process.env.NEON_PROJECT_ID = "proj-env";
+			const enriched = enrichWithPinnedBranch({
+				_: ["databases", "list"],
+			});
+			expect(enriched.projectId).toBe("proj-file");
+			expect(enriched.branch).toBe("dev");
+		});
+
+		const enrichWithoutProjectInContext = (
+			args: Record<string, unknown>,
+		) => {
+			const dir = mkdtempSync(join(tmpdir(), "neon-env-enrich-"));
+			const enriched = {
+				...args,
+				contextFile: join(dir, ".neon"),
+			} as Parameters<typeof enrichFromContext>[0];
+			enrichFromContext(enriched);
+			rmSync(dir, { recursive: true, force: true });
+			return enriched;
+		};
+
+		test("fills the project when .neon names none", () => {
+			process.env.NEON_PROJECT_ID = "proj-env";
+			const enriched = enrichWithoutProjectInContext({
+				_: ["databases", "list"],
+			});
+			expect(enriched.projectId).toBe("proj-env");
+			expect(enriched.branch).toBeUndefined();
+		});
+
+		test("is not read when --org-id was passed", () => {
+			process.env.NEON_PROJECT_ID = "proj-env";
+			const enriched = enrichWithoutProjectInContext({
+				_: ["databases", "list"],
+				orgId: "org-flag",
+			});
+			expect(enriched.projectId).toBeUndefined();
+			expect(enriched.orgId).toBe("org-flag");
+		});
+
+		test("is not read when .neon names only an organization", () => {
+			process.env.NEON_PROJECT_ID = "proj-env";
+			const dir = mkdtempSync(join(tmpdir(), "neon-env-enrich-org-"));
+			const contextFile = join(dir, ".neon");
+			writeFileSync(contextFile, JSON.stringify({ orgId: "org-file" }));
+			const enriched = {
+				_: ["databases", "list"],
+				contextFile,
+			} as Parameters<typeof enrichFromContext>[0];
+			enrichFromContext(enriched);
+			rmSync(dir, { recursive: true, force: true });
+			expect(enriched.projectId).toBeUndefined();
+			expect(enriched.orgId).toBe("org-file");
+		});
+
+		test("ignores a blank value", () => {
+			process.env.NEON_PROJECT_ID = " ";
+			expect(
+				enrichWithoutProjectInContext({ _: ["databases", "list"] })
+					.projectId,
+			).toBeUndefined();
+		});
+
+		test.each([
+			[["link"]],
+			[["set-context"]],
+			[["init"]],
+			[["api-keys", "create"]],
+			[["profile", "create"]],
+			[["mcp"]],
+		])("%j does not read it", (command) => {
+			process.env.NEON_PROJECT_ID = "proj-env";
+			expect(
+				enrichWithoutProjectInContext({ _: command }),
+			).not.toHaveProperty("projectId");
+		});
+	});
 });
 
 describe("isSkillsCommand", () => {
