@@ -1,9 +1,10 @@
 import { accessSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, normalize, resolve } from "node:path";
+import { dirname, normalize, relative, resolve, sep } from "node:path";
 import type yargs from "yargs";
 
 import { log } from "./log.js";
+import { getCliName } from "./utils/cli_name.js";
 
 /**
  * Git → Neon mapping persisted in `.neon` so `git checkout` can drive `neon checkout`.
@@ -231,14 +232,6 @@ function argvEnablesMcpOauth(argv: readonly string[]): boolean {
 export const CONTEXT_FILE = ".neon";
 const GITIGNORE_FILE = ".gitignore";
 
-/** Config filenames the runtime loads (mirrors @neon/config's loader). */
-export const NEON_CONFIG_FILENAMES = [
-	"neon.ts",
-	"neon.mts",
-	"neon.js",
-	"neon.mjs",
-] as const;
-
 type ResolvePath = (...paths: string[]) => string;
 type CanAccessFile = (file: string) => boolean;
 
@@ -252,26 +245,11 @@ const canAccessFile = (file: string): boolean => {
 };
 
 /**
- * A directory holding both `package.json` and a Neon config file is a project of its own,
- * such as an app scaffolded by `neon bootstrap` inside an already-linked folder. Requiring
- * `package.json` keeps a client module like `src/neon.ts` from counting as one.
- */
-const isProjectRoot = (
-	dir: string,
-	resolvePath: ResolvePath,
-	canAccess: CanAccessFile,
-): boolean =>
-	canAccess(resolvePath(dir, "package.json")) &&
-	NEON_CONFIG_FILENAMES.some((name) => canAccess(resolvePath(dir, name)));
-
-/**
  * Walk upward to find an existing `.neon` file.
  *
  * The walk keeps the established home and POSIX-root boundaries, then also
  * stops when resolving a parent makes no progress. That second guard handles
  * Windows drive and UNC-share roots, whose paths do not equal `normalize("/")`.
- * It also stops at a project root without a `.neon` ({@link isProjectRoot}), so an
- * ancestor's link never applies to that project.
  */
 export const walkContextFile = (
 	cwd: string,
@@ -285,9 +263,6 @@ export const walkContextFile = (
 		const contextFile = resolvePath(currentDir, CONTEXT_FILE);
 		if (canAccess(contextFile)) {
 			return contextFile;
-		}
-		if (isProjectRoot(currentDir, resolvePath, canAccess)) {
-			break;
 		}
 
 		const parentDir = resolvePath(currentDir, "..");
@@ -305,10 +280,8 @@ export const walkContextFile = (
  *
  * Walks UP from `cwd` looking ONLY for an already-existing `.neon` file so
  * commands run from a sub-directory of a linked project still pick up the
- * project's context. The walk ends early at a directory with its own
- * `package.json` and `neon.ts`, so running `link` in an app nested inside a
- * linked folder links the app instead of relinking the folder. If no `.neon`
- * is found, the path defaults to `<cwd>/.neon`, which makes `neonctl link` and `neonctl set-context`
+ * project's context. If no `.neon` is found, the path defaults to
+ * `<cwd>/.neon`, which makes `neonctl link` and `neonctl set-context`
  * predictable: they always write the context file into the directory they
  * were invoked from.
  *
@@ -322,6 +295,84 @@ export const walkContextFile = (
  */
 export const currentContextFile = (cwd: string = process.cwd()) =>
 	walkContextFile(cwd, normalize("/"), homedir(), resolve, canAccessFile);
+
+/** Config filenames the runtime loads (mirrors @neon/config's loader). */
+export const NEON_CONFIG_FILENAMES = [
+	"neon.ts",
+	"neon.mts",
+	"neon.js",
+	"neon.mjs",
+] as const;
+
+/**
+ * The nearest directory from `cwd` up to, but not including, the directory holding
+ * `contextFile` that has its own `package.json` and Neon config file: an app nested in a
+ * linked folder, such as one `neon bootstrap` scaffolds there. The walk above passes such
+ * an app and uses the parent's `.neon`. Requiring `package.json` keeps a client module like
+ * `src/lib/neon.ts` from counting.
+ */
+export const nestedProjectRoot = (
+	cwd: string,
+	contextFile: string,
+	canAccess: CanAccessFile = canAccessFile,
+): string | undefined => {
+	const linkedDir = dirname(resolve(cwd, contextFile));
+	let dir = resolve(cwd);
+	if (dir !== linkedDir && !dir.startsWith(linkedDir + sep)) {
+		return undefined;
+	}
+	while (dir !== linkedDir) {
+		if (
+			canAccess(resolve(dir, "package.json")) &&
+			NEON_CONFIG_FILENAMES.some((name) => canAccess(resolve(dir, name)))
+		) {
+			return dir;
+		}
+		dir = resolve(dir, "..");
+	}
+	return undefined;
+};
+
+/** Whether `--context-file` was typed, as opposed to resolved by {@link currentContextFile}. */
+export const contextFileFlagPassed = (
+	argv: readonly string[] = process.argv,
+): boolean =>
+	argv.some(
+		(arg) =>
+			arg === "--context-file" ||
+			arg.startsWith("--context-file=") ||
+			arg === "--contextFile" ||
+			arg.startsWith("--contextFile="),
+	);
+
+const displayPath = (cwd: string, path: string): string =>
+	relative(cwd, path) || ".";
+
+/**
+ * Commands keep using a parent folder's `.neon` from inside a nested app, as they always
+ * have, so an app that relies on that link does not switch projects. This says so, and
+ * names the command that links the app on its own.
+ */
+export const nestedProjectWarning = (
+	cwd: string,
+	contextFile: string,
+	appDir: string,
+): string => {
+	const app =
+		appDir === resolve(cwd) ? "this directory" : displayPath(cwd, appDir);
+	return `Using ${displayPath(cwd, resolve(cwd, contextFile))} from a parent folder, but ${app} has its own package.json and neon.ts. Run \`${getCliName()} link\` in ${app} to link it on its own.`;
+};
+
+export const nestedProjectLinkNotice = (
+	cwd: string,
+	parentContextFile: string,
+	appDir: string,
+): string => {
+	const app =
+		appDir === resolve(cwd) ? "this directory" : displayPath(cwd, appDir);
+	const parent = displayPath(cwd, resolve(cwd, parentContextFile));
+	return `Linking ${app} on its own: it has its own package.json and neon.ts. ${parent} in the parent folder stays as it is; pass --context-file ${parent} to relink that instead.`;
+};
 
 export const readContextFile = (file: string): Context => {
 	try {
@@ -380,6 +431,13 @@ export const enrichFromContext = (
 		return;
 	}
 	const context = readContextFile(args.contextFile);
+	if (context.projectId && !contextFileFlagPassed()) {
+		const cwd = process.cwd();
+		const appDir = nestedProjectRoot(cwd, args.contextFile);
+		if (appDir) {
+			log.warning(nestedProjectWarning(cwd, args.contextFile, appDir));
+		}
+	}
 	if (!args.orgId) {
 		args.orgId = context.orgId;
 	}

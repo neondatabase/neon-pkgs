@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import type {
 	Branch,
 	Organization,
@@ -17,8 +18,13 @@ import { isClaimableEnvTarget } from "../claimable/state.js";
 import { defaultDir } from "../config.js";
 import {
 	applyContext,
+	CONTEXT_FILE,
 	type Context,
 	contextBranch,
+	contextFileFlagPassed,
+	nestedProjectLinkNotice,
+	nestedProjectRoot,
+	nestedProjectWarning,
 	readContextFile,
 	setContext,
 	updateContextFile,
@@ -261,7 +267,35 @@ export const runLink = async (
 	return runInteractive(props, inputs);
 };
 
-export const handler = runLink;
+/**
+ * Run inside an app nested in a linked folder, a link that sets a project writes the app's
+ * own `.neon` instead of relinking the folder around it. `--clear`, a branch-only re-pin,
+ * and an explicit `--context-file` still act on the file they did before.
+ */
+const nestedAppTarget = (props: LinkProps): LinkProps => {
+	if (props.clear || contextFileFlagPassed()) {
+		return props;
+	}
+	const cwd = props.cwd ?? process.cwd();
+	const appDir = nestedProjectRoot(cwd, props.contextFile);
+	if (!appDir) {
+		return props;
+	}
+	const inputs = parseInputs(props);
+	if (
+		inputs.branch &&
+		!inputs.orgId &&
+		!inputs.projectId &&
+		!inputs.projectName
+	) {
+		log.warning(nestedProjectWarning(cwd, props.contextFile, appDir));
+		return props;
+	}
+	log.info(nestedProjectLinkNotice(cwd, props.contextFile, appDir));
+	return { ...props, contextFile: resolve(appDir, CONTEXT_FILE) };
+};
+
+export const handler = (props: LinkProps) => runLink(nestedAppTarget(props));
 
 // ----------------------------------------------------------------------------
 // Input parsing & validation

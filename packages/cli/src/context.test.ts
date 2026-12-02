@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 import {
 	applyContext,
+	contextFileFlagPassed,
 	currentContextFile,
 	enrichFromContext,
 	ensureGitignored,
@@ -24,6 +25,7 @@ import {
 	isPluginsCommand,
 	isSkillsCommand,
 	isUnfollowedGitHookSync,
+	nestedProjectRoot,
 	readContextFile,
 	setGitBranchMap,
 	setGitBranchMapping,
@@ -369,7 +371,6 @@ describe("walkContextFile with Windows path semantics", () => {
 
 		expect(inspectedFiles).toEqual([
 			"C:\\Users\\test-user\\workspace\\.neon",
-			"C:\\Users\\test-user\\workspace\\package.json",
 		]);
 		expect(terminalParentResolutions()).toBe(0);
 	});
@@ -413,57 +414,88 @@ describe("currentContextFile", () => {
 		mkdirSync(sub);
 		expect(currentContextFile(sub)).toBe(join(sub, ".neon"));
 	});
+});
 
-	describe("a project nested in a linked folder", () => {
-		const nestedApp = (configFile = "neon.ts"): string => {
-			writeFileSync(
-				join(workspace, ".neon"),
-				JSON.stringify({ projectId: "parent-project" }),
-			);
-			const app = join(workspace, "my-app");
-			mkdirSync(app);
-			writeFileSync(join(app, "package.json"), "{}");
-			writeFileSync(join(app, configFile), "export default {};\n");
-			return app;
-		};
+describe("nestedProjectRoot", () => {
+	let workspace: string;
+	let parentCtx: string;
 
-		test.each([
-			"neon.ts",
-			"neon.mts",
-			"neon.js",
-			"neon.mjs",
-		])("gets its own .neon when it has package.json and %s", (configFile) => {
-			const app = nestedApp(configFile);
-			expect(currentContextFile(app)).toBe(join(app, ".neon"));
-		});
+	beforeEach(() => {
+		workspace = mkdtempSync(join(tmpdir(), "neonctl-nested-"));
+		parentCtx = join(workspace, ".neon");
+		writeFileSync(
+			parentCtx,
+			JSON.stringify({ projectId: "parent-project" }),
+		);
+	});
 
-		test("ends the walk at the app, so its subdirectories are unlinked too", () => {
-			const src = join(nestedApp(), "src");
-			mkdirSync(src);
-			expect(currentContextFile(src)).toBe(join(src, ".neon"));
-		});
+	afterEach(() => {
+		rmSync(workspace, { recursive: true, force: true });
+	});
 
-		test("uses the app's own .neon once it is linked", () => {
-			const app = nestedApp();
-			writeFileSync(join(app, ".neon"), "{}");
-			expect(currentContextFile(app)).toBe(join(app, ".neon"));
-		});
+	const app = (configFile = "neon.ts"): string => {
+		const dir = join(workspace, "my-app");
+		mkdirSync(dir);
+		writeFileSync(join(dir, "package.json"), "{}");
+		writeFileSync(join(dir, configFile), "export default {};\n");
+		return dir;
+	};
 
-		test("still reaches the parent .neon from a workspace package without neon.ts", () => {
-			const web = join(workspace, "apps", "web");
-			mkdirSync(web, { recursive: true });
-			writeFileSync(join(workspace, ".neon"), "{}");
-			writeFileSync(join(web, "package.json"), "{}");
-			expect(currentContextFile(web)).toBe(join(workspace, ".neon"));
-		});
+	test.each([
+		"neon.ts",
+		"neon.mts",
+		"neon.js",
+		"neon.mjs",
+	])("finds an app with package.json and %s while the walk still reaches the parent .neon", (configFile) => {
+		const dir = app(configFile);
+		expect(currentContextFile(dir)).toBe(parentCtx);
+		expect(nestedProjectRoot(dir, parentCtx)).toBe(dir);
+	});
 
-		test("still reaches the parent .neon from a client module directory without package.json", () => {
-			const lib = join(workspace, "src", "lib");
-			mkdirSync(lib, { recursive: true });
-			writeFileSync(join(workspace, ".neon"), "{}");
-			writeFileSync(join(lib, "neon.ts"), "export const client = {};\n");
-			expect(currentContextFile(lib)).toBe(join(workspace, ".neon"));
-		});
+	test("finds the app from one of its subdirectories", () => {
+		const src = join(app(), "src");
+		mkdirSync(src);
+		expect(nestedProjectRoot(src, currentContextFile(src))).toBe(
+			join(workspace, "my-app"),
+		);
+	});
+
+	test("finds nothing once the app has its own .neon", () => {
+		const dir = app();
+		writeFileSync(join(dir, ".neon"), "{}");
+		expect(nestedProjectRoot(dir, currentContextFile(dir))).toBeUndefined();
+	});
+
+	test("finds nothing in a workspace package with only package.json", () => {
+		const web = join(workspace, "apps", "web");
+		mkdirSync(web, { recursive: true });
+		writeFileSync(join(web, "package.json"), "{}");
+		expect(nestedProjectRoot(web, parentCtx)).toBeUndefined();
+	});
+
+	test("finds nothing in a client module directory without package.json", () => {
+		const lib = join(workspace, "src", "lib");
+		mkdirSync(lib, { recursive: true });
+		writeFileSync(join(lib, "neon.ts"), "export const client = {};\n");
+		expect(nestedProjectRoot(lib, parentCtx)).toBeUndefined();
+	});
+
+	test("finds nothing when the context file is not above the working directory", () => {
+		const dir = app();
+		expect(
+			nestedProjectRoot(dir, join(tmpdir(), "elsewhere", ".neon")),
+		).toBeUndefined();
+	});
+});
+
+describe("contextFileFlagPassed", () => {
+	test.each([
+		[["node", "neon", "link", "--context-file", "../.neon"], true],
+		[["node", "neon", "link", "--context-file=../.neon"], true],
+		[["node", "neon", "link", "--contextFile", "../.neon"], true],
+		[["node", "neon", "link", "--project-id", "p"], false],
+	])("%j -> %s", (argv, expected) => {
+		expect(contextFileFlagPassed(argv)).toBe(expected);
 	});
 });
 

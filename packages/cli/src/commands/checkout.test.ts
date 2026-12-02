@@ -206,6 +206,31 @@ describe("checkout", () => {
 		});
 	});
 
+	test("keeps using the parent folder's .neon from an unlinked app with its own neon.ts, and warns", async ({
+		testCliCommand,
+		readFile,
+		tmpContext,
+	}) => {
+		const ctx = tmpContext("nested_app", { projectId: "test" });
+		const app = join(ctx, "..", "my-app");
+		mkdirSync(app);
+		writeFileSync(join(app, "package.json"), "{}");
+		writeFileSync(join(app, "neon.ts"), "export default {};\n");
+
+		const { stderr } = await testCliCommand(
+			["checkout", "main", "--no-env-pull"],
+			{ cwd: app, snapshot: false },
+		);
+
+		expect(parseContext(readFile(ctx))).toEqual({
+			projectId: "test",
+			branch: "main",
+		});
+		expect(stderr).toContain(
+			"WARNING: Using ../.neon from a parent folder, but this directory has its own package.json and neon.ts. Run `neon link` in this directory to link it on its own.",
+		);
+	});
+
 	test("auto-detects the project when the API key maps to a single project", async ({
 		testCliCommand,
 		readFile,
