@@ -26,6 +26,7 @@ import {
 	isSkillsCommand,
 	isUnfollowedGitHookSync,
 	nestedProjectRoot,
+	nestedProjectWarning,
 	readContextFile,
 	setGitBranchMap,
 	setGitBranchMapping,
@@ -478,6 +479,13 @@ describe("nestedProjectRoot", () => {
 		mkdirSync(lib, { recursive: true });
 		writeFileSync(join(lib, "neon.ts"), "export const client = {};\n");
 		expect(nestedProjectRoot(lib, parentCtx)).toBeUndefined();
+	});
+
+	test("names the config file the app actually has", () => {
+		const dir = app("neon.mjs");
+		expect(nestedProjectWarning(dir, parentCtx, dir)).toContain(
+			"this directory has its own package.json and neon.mjs.",
+		);
 	});
 
 	test("finds nothing when the context file is not above the working directory", () => {

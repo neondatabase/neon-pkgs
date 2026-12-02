@@ -348,6 +348,10 @@ export const contextFileFlagPassed = (
 const displayPath = (cwd: string, path: string): string =>
 	relative(cwd, path) || ".";
 
+const configFilename = (dir: string): string =>
+	NEON_CONFIG_FILENAMES.find((name) => existsSync(resolve(dir, name))) ??
+	"neon.ts";
+
 /**
  * Commands keep using a parent folder's `.neon` from inside a nested app, as they always
  * have, so an app that relies on that link does not switch projects. This says so, and
@@ -360,7 +364,7 @@ export const nestedProjectWarning = (
 ): string => {
 	const app =
 		appDir === resolve(cwd) ? "this directory" : displayPath(cwd, appDir);
-	return `Using ${displayPath(cwd, resolve(cwd, contextFile))} from a parent folder, but ${app} has its own package.json and neon.ts. Run \`${getCliName()} link\` in ${app} to link it on its own.`;
+	return `Using ${displayPath(cwd, resolve(cwd, contextFile))} from a parent folder, but ${app} has its own package.json and ${configFilename(appDir)}. Run \`${getCliName()} link\` in ${app} to link it on its own.`;
 };
 
 export const nestedProjectLinkNotice = (
@@ -371,7 +375,7 @@ export const nestedProjectLinkNotice = (
 	const app =
 		appDir === resolve(cwd) ? "this directory" : displayPath(cwd, appDir);
 	const parent = displayPath(cwd, resolve(cwd, parentContextFile));
-	return `Linking ${app} on its own: it has its own package.json and neon.ts. ${parent} in the parent folder stays as it is; pass --context-file ${parent} to relink that instead.`;
+	return `Linking ${app} on its own: it has its own package.json and ${configFilename(appDir)}. ${parent} in the parent folder stays as it is; pass --context-file ${parent} to relink that instead.`;
 };
 
 export const readContextFile = (file: string): Context => {
