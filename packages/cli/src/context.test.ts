@@ -7,7 +7,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, win32 } from "node:path";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 import {
 	applyContext,
@@ -201,50 +201,6 @@ describe("enrichFromContext", () => {
 			expect(
 				enrichWithPinnedBranch({ _: ["databases", "list"] }).branch,
 			).toBe("dev");
-		});
-
-		describe("conflict warning", () => {
-			const stderr = () => {
-				const lines: string[] = [];
-				const spy = vi
-					.spyOn(process.stderr, "write")
-					.mockImplementation((chunk) => {
-						lines.push(String(chunk));
-						return true;
-					});
-				return { lines, restore: () => spy.mockRestore() };
-			};
-
-			test("names both projects when NEON_PROJECT_ID differs from .neon", () => {
-				process.env.NEON_PROJECT_ID = "proj-env";
-				const { lines, restore } = stderr();
-				enrichWithPinnedBranch({ _: ["branches", "list"] });
-				restore();
-				expect(lines).toHaveLength(1);
-				expect(lines[0]).toMatch(
-					/^WARNING: Using project proj-env from NEON_PROJECT_ID, not project proj-file linked in .*\.neon\. Unset NEON_PROJECT_ID to use the link, or pass --project-id\.\n$/,
-				);
-			});
-
-			test.each([
-				["NEON_PROJECT_ID names the linked project", "proj-file", {}],
-				[
-					"--project-id was typed",
-					"proj-env",
-					{ projectId: "proj-flag" },
-				],
-				[
-					"the shell-prompt probe runs",
-					"proj-env",
-					{ _: ["status"], currentBranch: true },
-				],
-			])("stays silent when %s", (_case, env, flags) => {
-				process.env.NEON_PROJECT_ID = env;
-				const { lines, restore } = stderr();
-				enrichWithPinnedBranch({ _: ["branches", "list"], ...flags });
-				restore();
-				expect(lines).toEqual([]);
-			});
 		});
 
 		test("a blank value falls back to .neon", () => {

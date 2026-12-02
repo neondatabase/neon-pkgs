@@ -547,10 +547,10 @@ const notFoundMessage = (
 /**
  * Resolve the org id to heal into the context file.
  *
- * Prefer an org id we already know (from `--org-id`, a freshly-run `link`, or
- * the `.neon` file when it names this project). Otherwise look it up from the
- * project itself so the `.neon` file ends up with an accurate `orgId` even
- * when it was previously missing. Projects on a personal account have no org; in that case (or if the
+ * Prefer an org id we already know (from `--org-id`, the `.neon` file, or a
+ * freshly-run `link`). Otherwise look it up from the project itself so the
+ * `.neon` file ends up with an accurate `orgId` even when it was previously
+ * missing. Projects on a personal account have no org; in that case (or if the
  * lookup fails for a non-auth reason) we return `undefined` and simply omit the
  * field rather than failing the checkout.
  */
@@ -558,16 +558,7 @@ const resolveOrgId = async (
 	props: CheckoutProps,
 	projectId: string,
 ): Promise<string | undefined> => {
-	// The org filled in from `.neon` belongs to `.neon`'s project, and a project from
-	// `--project-id` or NEON_PROJECT_ID can live in another org. An org that differs from
-	// `.neon`'s came from `--org-id`.
-	const linked = readContextFile(props.contextFile);
-	if (
-		props.orgId &&
-		(linked.projectId === undefined ||
-			linked.projectId === projectId ||
-			props.orgId !== linked.orgId)
-	) {
+	if (props.orgId) {
 		return props.orgId;
 	}
 	try {

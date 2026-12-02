@@ -314,67 +314,48 @@ describe("checkout", () => {
 		);
 	});
 
-	test("NEON_PROJECT_ID wins over .neon and inherits neither its branch nor its org", async ({
+	test("refuses to relink .neon to a different project from NEON_PROJECT_ID", async ({
 		testCliCommand,
 		readFile,
 		tmpContext,
 	}) => {
-		const ctx = tmpContext("env_project_beats_file", {
+		const linked = {
 			orgId: "org-of-linked-project",
 			projectId: "proj-one-branch",
 			branch: "only",
-		});
+		};
+		const ctx = tmpContext("env_project_conflicts_with_file", linked);
 		const paths: string[] = [];
 		const { stderr } = await testCliCommand(
 			["checkout", "main", "--no-env-pull", "--context-file", ctx],
 			{
-				mockDir: "checkout_heal_org",
 				env: { NEON_PROJECT_ID: "test" },
+				code: 1,
 				snapshot: false,
 				onRequest: (request) => paths.push(request.path),
 			},
 		);
 		expect(stderr).toContain(
-			"WARNING: Using project test from NEON_PROJECT_ID, not project proj-one-branch linked in",
+			`NEON_PROJECT_ID names project test, but ${ctx} links project proj-one-branch. Pass --project-id test to relink this directory, or unset NEON_PROJECT_ID.`,
 		);
-		expect(parseContext(readFile(ctx))).toEqual({
-			orgId: "org-healed-123",
-			projectId: "test",
-			branch: "main",
-		});
-		expect(paths.some((path) => path.includes("proj-one-branch"))).toBe(
-			false,
-		);
+		expect(parseContext(readFile(ctx))).toEqual(linked);
+		expect(paths.some((path) => path.includes("/branches"))).toBe(false);
 	});
 
-	test("--org-id is kept when NEON_PROJECT_ID overrides .neon", async ({
+	test("NEON_PROJECT_ID naming the linked project checks out without a warning", async ({
 		testCliCommand,
 		readFile,
 		tmpContext,
 	}) => {
-		const ctx = tmpContext("env_project_with_org_flag", {
-			orgId: "org-of-linked-project",
-			projectId: "proj-one-branch",
-			branch: "only",
+		const ctx = tmpContext("env_project_matches_file", {
+			projectId: "test",
 		});
-		await testCliCommand(
-			[
-				"checkout",
-				"main",
-				"--no-env-pull",
-				"--org-id",
-				"org-typed",
-				"--context-file",
-				ctx,
-			],
-			{
-				mockDir: "checkout_heal_org",
-				env: { NEON_PROJECT_ID: "test" },
-				snapshot: false,
-			},
+		const { stderr } = await testCliCommand(
+			["checkout", "main", "--no-env-pull", "--context-file", ctx],
+			{ env: { NEON_PROJECT_ID: "test" }, snapshot: false },
 		);
+		expect(stderr).not.toContain("NEON_PROJECT_ID");
 		expect(parseContext(readFile(ctx))).toEqual({
-			orgId: "org-typed",
 			projectId: "test",
 			branch: "main",
 		});

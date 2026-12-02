@@ -391,6 +391,19 @@ export const readContextFile = (file: string): Context => {
  */
 const PROJECT_ID_ENV = "NEON_PROJECT_ID";
 
+/** Top-level commands (and aliases) that never act on a resolved project. */
+const NO_PROJECT_COMMANDS = new Set([
+	"login",
+	"auth",
+	"me",
+	"orgs",
+	"org",
+	"projects",
+	"project",
+	"api",
+	"bootstrap",
+]);
+
 const projectIdFromEnv = (): string | undefined => {
 	const value = process.env[PROJECT_ID_ENV]?.trim();
 	return value ? value : undefined;
@@ -458,16 +471,25 @@ export const enrichFromContext = (
 	if (!args.projectId) {
 		// `git` keeps the repo-root `.neon`'s branch map. Taking the variable there would let the
 		// post-checkout hook relink the repo to another project and drop the map with it.
-		const fromEnv = args._[0] === "git" ? undefined : projectIdFromEnv();
+		const fromEnv =
+			args._[0] === "git" || NO_PROJECT_COMMANDS.has(String(args._[0]))
+				? undefined
+				: projectIdFromEnv();
 		args.projectId = fromEnv ?? context.projectId;
-		// A variable exported for another tool must not quietly retarget a linked directory.
-		// The shell-prompt probe reads only `.neon` and must stay silent.
 		if (
 			fromEnv &&
 			context.projectId &&
 			fromEnv !== context.projectId &&
+			// The shell-prompt probe reads only `.neon`, on every prompt.
 			!isCurrentBranchProbe(args)
 		) {
+			// `checkout` writes the project into `.neon`, which would outlive the shell that set
+			// the variable and drop the git branch map with it.
+			if (args._[0] === "checkout") {
+				throw new Error(
+					`${PROJECT_ID_ENV} names project ${fromEnv}, but ${args.contextFile} links project ${context.projectId}. Pass --project-id ${fromEnv} to relink this directory, or unset ${PROJECT_ID_ENV}.`,
+				);
+			}
 			log.warning(
 				`Using project ${fromEnv} from ${PROJECT_ID_ENV}, not project ${context.projectId} linked in ${args.contextFile}. Unset ${PROJECT_ID_ENV} to use the link, or pass --project-id.`,
 			);

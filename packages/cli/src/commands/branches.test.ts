@@ -937,6 +937,96 @@ describe("branches without --project-id", () => {
 		expect(paths).not.toContain("/projects/proj-other-org/branches");
 	});
 
+	describe("NEON_PROJECT_ID and a .neon linked to another project", () => {
+		const linkedContext = () => {
+			const dir = mkdtempSync(join(tmpdir(), "neonctl-env-project-"));
+			const ctx = join(dir, ".neon");
+			writeFileSync(
+				ctx,
+				JSON.stringify({
+					projectId: "proj-default-scope",
+					branch: "dev",
+				}),
+			);
+			return { ctx, cleanup: () => rmSync(dir, { recursive: true }) };
+		};
+
+		test("uses NEON_PROJECT_ID and warns with both projects", async ({
+			testCliCommand,
+		}) => {
+			const { ctx, cleanup } = linkedContext();
+			const paths: string[] = [];
+			const { stderr } = await testCliCommand(
+				["branches", "list", "--context-file", ctx],
+				{
+					mockDir: "multi_org_one_project_in_default_scope",
+					env: { NEON_PROJECT_ID: "proj-other-org" },
+					output: "json",
+					snapshot: false,
+					onRequest: (request) => paths.push(request.path),
+				},
+			);
+			cleanup();
+			expect(paths).toContain("/projects/proj-other-org/branches");
+			expect(stderr).toContain(
+				`WARNING: Using project proj-other-org from NEON_PROJECT_ID, not project proj-default-scope linked in ${ctx}. Unset NEON_PROJECT_ID to use the link, or pass --project-id.`,
+			);
+		});
+
+		test("stays silent when --project-id is typed", async ({
+			testCliCommand,
+		}) => {
+			const { ctx, cleanup } = linkedContext();
+			const { stderr } = await testCliCommand(
+				[
+					"branches",
+					"list",
+					"--project-id",
+					"proj-default-scope",
+					"--context-file",
+					ctx,
+				],
+				{
+					mockDir: "multi_org_one_project_in_default_scope",
+					env: { NEON_PROJECT_ID: "proj-other-org" },
+					output: "json",
+					snapshot: false,
+				},
+			);
+			cleanup();
+			expect(stderr).not.toContain("NEON_PROJECT_ID");
+		});
+
+		test("stays silent for the shell-prompt probe, which prints .neon's branch", async ({
+			testCliCommand,
+		}) => {
+			const { ctx, cleanup } = linkedContext();
+			const { stdout, stderr } = await testCliCommand(
+				["status", "--current-branch", "--context-file", ctx],
+				{ env: { NEON_PROJECT_ID: "proj-other-org" }, snapshot: false },
+			);
+			cleanup();
+			expect(stdout.trim()).toBe("dev");
+			expect(stderr).toBe("");
+		});
+
+		test("stays silent for commands that take no project", async ({
+			testCliCommand,
+		}) => {
+			const { ctx, cleanup } = linkedContext();
+			const { stderr } = await testCliCommand(
+				["projects", "list", "--context-file", ctx],
+				{
+					env: { NEON_PROJECT_ID: "proj-other-org" },
+					output: "json",
+					snapshot: false,
+				},
+			);
+			cleanup();
+			expect(stderr).not.toContain("NEON_PROJECT_ID");
+		});
+	});
+
 	test("uses the only project of the organization given with --org-id", async ({
 		testCliCommand,
 	}) => {
