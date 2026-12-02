@@ -882,6 +882,8 @@ describe("`neon init -y` from an agent shell", () => {
 		expect(api.seenTokens()).toContain(readStored().access_token);
 		// The test API serves no projects, so the verified link stops at the project lookup.
 		expect(result.code).toBe(1);
-		expect(result.stderr).toContain("Project 'proj-1' not found");
+		expect(result.stderr).toContain(
+			"Project 'proj-1' was not found, or the Neon account signed in to profile",
+		);
 	});
 });
