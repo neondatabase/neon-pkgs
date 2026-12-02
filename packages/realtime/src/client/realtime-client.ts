@@ -97,6 +97,10 @@ class RealtimeClientImpl implements RealtimeClient {
 	}
 
 	subscribePaginated<Row, Demand>(
+		options: AutoRenewOptions<Row> &
+			PaginatedLiveQueryOptions<NoInferCompat<Row>, Demand>,
+	): AutoRenewingSubscription<PaginatedLiveQuerySubscription<Row>>;
+	subscribePaginated<Row, Demand>(
 		query: SealedLiveQuery<Row>,
 		options: PaginatedLiveQueryOptions<NoInferCompat<Row>, Demand> &
 			AutoRenewOptions<NoInferCompat<Row>>,
@@ -106,15 +110,27 @@ class RealtimeClientImpl implements RealtimeClient {
 		options: PaginatedLiveQueryOptions<NoInferCompat<Row>, Demand>,
 	): PaginatedLiveQuerySubscription<Row>;
 	subscribePaginated<Row, Demand>(
-		query: SealedLiveQuery<Row>,
-		options: PaginatedLiveQueryOptions<NoInferCompat<Row>, Demand>,
+		queryOrOptions:
+			| SealedLiveQuery<Row>
+			| (AutoRenewOptions<Row> &
+					PaginatedLiveQueryOptions<NoInferCompat<Row>, Demand>),
+		options?: PaginatedLiveQueryOptions<NoInferCompat<Row>, Demand>,
 	): PaginatedLiveQuerySubscription<Row> {
-		validatePaginationOptions(options);
-		const raw = this.subscribe(query, {
-			mode: "on-demand",
-			sealer: options.sealer,
-		});
-		return new PaginatedSubscription(raw, options);
+		const configuration =
+			options ??
+			(queryOrOptions as AutoRenewOptions<Row> &
+				PaginatedLiveQueryOptions<Row, Demand>);
+		validatePaginationOptions(configuration);
+		const raw = options
+			? this.subscribe(queryOrOptions as SealedLiveQuery<Row>, {
+					mode: "on-demand",
+					sealer: options.sealer,
+				})
+			: this.subscribe({
+					mode: "on-demand",
+					sealer: (configuration as AutoRenewOptions<Row>).sealer,
+				});
+		return new PaginatedSubscription(raw, configuration);
 	}
 
 	subscribe<Row>(

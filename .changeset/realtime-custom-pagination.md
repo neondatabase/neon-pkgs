@@ -7,3 +7,5 @@ matching comparison and page-demand callbacks plus an application subset sealer,
 then load the first or next page with `loadNextPage()`. Rows stay live within the
 loaded range, and continuation uses the original snapshot boundary. The wrapper
 shares subscription renewal and preserves existing rows when a page fails.
+Pass `{ sealer, pageSize, ordering }` as the only argument to obtain the initial
+sealed parent automatically, or supply an existing sealed parent separately.

@@ -600,7 +600,11 @@ export interface RealtimeClientOptions {
 
 /** A client that multiplexes independently disposable subscriptions. */
 export interface RealtimeClient {
-	/** Accumulate one live range, loading its first or next page on request. */
+	/** Seal the parent automatically and load pages on request; return immediately. */
+	subscribePaginated<Row, Demand>(
+		options: AutoRenewOptions<Row> &
+			PaginatedLiveQueryOptions<NoInferCompat<Row>, Demand>,
+	): AutoRenewingSubscription<PaginatedLiveQuerySubscription<Row>>;
 	subscribePaginated<Row, Demand>(
 		query: SealedLiveQuery<Row>,
 		options: PaginatedLiveQueryOptions<NoInferCompat<Row>, Demand> &

@@ -797,7 +797,7 @@ initial-result behavior.
 ordered, live range. It loads its first page when you call `loadNextPage()`:
 
 ```ts
-const paginated = client.subscribePaginated(sealedQuery, {
+const paginated = client.subscribePaginated({
   pageSize: 50,
   ordering: {
     compare: (a, b) => a.id - b.id,
@@ -827,6 +827,14 @@ seals `SELECT * FROM __parent WHERE id > ... ORDER BY id LIMIT ...`, omitting
 the predicate for the first page. `renderRows` and `renderLoading` are
 application code. The sealer may use `createQuerySealer`, a typed RPC route,
 a server function or any application transport.
+
+With this form, `sealer.seal` is required and supplies the initial parent query.
+The subscription returns immediately in `connecting`; the first page waits for
+initial sealing and uses the same cancellation/error lifecycle as `subscribe`.
+Row types are inferred from `sealer.seal`. You can call `autoRenew()` immediately.
+If a sealed query is already available, use
+`client.subscribePaginated(sealedQuery, options)`; that form requires only
+`sealer.sealSubset` unless automatic renewal is enabled.
 
 `ordering.compare` and the sealed SQL must implement the same deterministic
 total order, including a unique tie-breaker. All comparison fields must be in
@@ -865,7 +873,7 @@ Use the optional helpers when the comparison fits the supported PostgreSQL types
 ```ts
 import { createPaginationOrdering } from "@neon/realtime/client";
 
-const paginated = client.subscribePaginated(sealedQuery, {
+const paginated = client.subscribePaginated({
   pageSize: 50,
   ordering: createPaginationOrdering([
     { column: "priority", direction: "desc", nulls: "last" },
@@ -875,7 +883,7 @@ const paginated = client.subscribePaginated(sealedQuery, {
 });
 ```
 
-The sealed parent's row type checks the column names, including aliases and
+The parent's row type, inferred from `sealer.seal`, checks the column names, including aliases and
 named computed outputs. Direction defaults to ascending; nulls default to last
 for ascending and first for descending. Include a unique tie-breaker. The helper
 produces the same comparison and demand callbacks as the custom API.

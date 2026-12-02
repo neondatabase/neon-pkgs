@@ -293,6 +293,25 @@ function declarativeColumns(
 				}>
 			>,
 	};
+	const initialSealer = { ...sealer, seal: async () => query };
+	const automaticallySealed = client.subscribePaginated({
+		pageSize: 5,
+		ordering: createPaginationOrdering([
+			{ column: "priority" },
+			{ column: "id" },
+		]),
+		sealer: initialSealer,
+	});
+	automaticallySealed.autoRenew();
+	expectTypeOf(automaticallySealed.getSnapshot().data).toEqualTypeOf<
+		readonly { id: number; priority: number }[]
+	>();
+	client.subscribePaginated({
+		sealer: initialSealer,
+		pageSize: 5,
+		// @ts-expect-error Column names are inferred from sealer.seal's row type.
+		ordering: createPaginationOrdering([{ column: "missing" }]),
+	});
 	client.subscribePaginated(query, {
 		pageSize: 5,
 		ordering: createPaginationOrdering([
@@ -303,10 +322,8 @@ function declarativeColumns(
 	});
 	client.subscribePaginated(query, {
 		pageSize: 5,
-		ordering: createPaginationOrdering([
-			// @ts-expect-error Column is not an exposed parent field.
-			{ column: "missing" },
-		]),
+		// @ts-expect-error Column is not an exposed parent field.
+		ordering: createPaginationOrdering([{ column: "missing" }]),
 		sealer,
 	});
 	// @ts-expect-error An explicit Row also rejects an unknown output.

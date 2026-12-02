@@ -608,6 +608,94 @@ describe("raw on-demand client", () => {
 });
 
 describe("paginated client integration", () => {
+	it("seals its parent through the base subscription and queues the first page", async () => {
+		vi.useFakeTimers();
+		const { client, sockets } = clientSetup();
+		let resolve!: (query: SealedLiveQuery<Row>) => void;
+		const seal = vi.fn(
+			() =>
+				new Promise<SealedLiveQuery<Row>>((done) => {
+					resolve = done;
+				}),
+		);
+		const sealSubset = vi.fn(async () => [subset()] as const);
+		const paginated = client.subscribePaginated({
+			pageSize: 2,
+			ordering: {
+				compare: (a, b) => a.id - b.id,
+				createDemand: ({ after, limit }) => ({ after, limit }),
+			},
+			sealer: { seal, sealSubset },
+		});
+		paginated.autoRenew();
+		expect(paginated.getSnapshot()).toMatchObject({
+			status: "connecting",
+			data: [],
+			isLoadingNextPage: false,
+		});
+		await vi.advanceTimersByTimeAsync(0);
+		expect(seal).toHaveBeenCalledOnce();
+		expect(sealSubset).not.toHaveBeenCalled();
+		const loaded = paginated.loadNextPage();
+		expect(paginated.loadNextPage()).toBe(loaded);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(sockets).toHaveLength(0);
+		resolve(query());
+		await vi.advanceTimersByTimeAsync(0);
+		const socket = sockets[0];
+		if (!socket) throw new Error("missing socket");
+		admit(socket);
+		await vi.advanceTimersByTimeAsync(0);
+		start(socket);
+		rows(socket, [{ row_key: a, values: ["1", "loaded"] }]);
+		end(socket);
+		await loaded;
+		expect(paginated.getSnapshot()).toMatchObject({
+			status: "live",
+			data: [{ id: 1, title: "loaded" }],
+			hasNextPage: false,
+		});
+		expect(seal).toHaveBeenCalledOnce();
+	});
+
+	it.each([
+		"failure",
+		"unsubscribe",
+		"close",
+	])("settles pagination waiting for its first sealed parent on %s", async (action) => {
+		vi.useFakeTimers();
+		const { client, sockets } = clientSetup();
+		let reject!: (cause: unknown) => void;
+		let signal: AbortSignal | undefined;
+		const paginated = client.subscribePaginated({
+			pageSize: 2,
+			ordering: {
+				compare: (a, b) => a.id - b.id,
+				createDemand: ({ after }) => after,
+			},
+			sealer: {
+				seal: (options) => {
+					signal = options?.signal;
+					return new Promise<SealedLiveQuery<Row>>((_yes, no) => {
+						reject = no;
+					});
+				},
+				sealSubset: async () => [subset()],
+			},
+		});
+		const loaded = expect(paginated.loadNextPage()).rejects.toBeDefined();
+		await vi.advanceTimersByTimeAsync(0);
+		if (action === "failure") reject(new Error("seal denied"));
+		else if (action === "unsubscribe") paginated.unsubscribe();
+		else client.close();
+		await loaded;
+		expect(paginated.getSnapshot().status).toBe(
+			action === "failure" ? "error" : "closed",
+		);
+		if (action !== "failure") expect(signal?.aborted).toBe(true);
+		expect(sockets).toHaveLength(0);
+	});
+
 	it("validates page size before creating a raw subscription", () => {
 		const { client, sockets } = clientSetup();
 		for (const pageSize of [

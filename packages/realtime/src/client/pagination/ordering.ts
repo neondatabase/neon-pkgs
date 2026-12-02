@@ -15,6 +15,13 @@ export function createPaginationOrdering<Row>(
 	columns: readonly PaginationColumn<
 		NoInferCompat<Extract<keyof Row, string>>
 	>[],
+): PaginationOrdering<Row, PaginationDemand>;
+/** Infer required output fields when the enclosing subscription is still inferring its row. */
+export function createPaginationOrdering<Column extends string>(
+	columns: readonly PaginationColumn<Column>[],
+): PaginationOrdering<Record<Column, unknown>, PaginationDemand>;
+export function createPaginationOrdering<Row>(
+	columns: readonly PaginationColumn<string>[],
 ): PaginationOrdering<Row, PaginationDemand> {
 	const ordering = paginationColumns(columns);
 	const values = (row: Row): PaginationValue[] =>
