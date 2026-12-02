@@ -59,11 +59,9 @@ Existing S3 operations and signing remain unchanged. The exchange's standard HTT
 `Date` header is required to anchor refresh timing, so custom fetch implementations
 must preserve it. Differences between the application and Storage clocks do not
 extend cached credential use.
-Credentials grant access to the token's branch and its descendants, following
-[Storage's branch-binding contract](https://neon.com/docs/storage/authentication#how-branch-binding-works).
-Parents, siblings, and other projects are outside that grant. Use a provider
-configured for the S3 client's endpoint, where the Neon Storage OIDC exchange
-must be enabled. No credentials are written to Marketplace secrets.
+Credentials grant access to the token's exact branch. Use a separate provider
+for each branch endpoint. This requires the corresponding Neon Storage OIDC
+exchange to be enabled. No credentials are written to Marketplace secrets.
 
 Vercel must enable resource-token minting for both the integration and the
 calling Vercel team, and the resource must support OIDC and be connected to the
