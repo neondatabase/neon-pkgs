@@ -140,7 +140,9 @@ export class SubsetLoader<Row> {
 	}
 
 	private read(grant: SealedSubset<Row>, attempt: Attempt): Promise<void> {
+		let started = false;
 		const read = this.wireQueue.then(async () => {
+			started = true;
 			attempt.controller.signal.throwIfAborted();
 			const active = { attempt } as {
 				attempt: Attempt;
@@ -171,7 +173,9 @@ export class SubsetLoader<Row> {
 		// associates delivered commits with their demand, including cancellation
 		// during onUpdate, before readSubset can return its subsetId.
 		this.wireQueue = read.catch(() => undefined);
-		return read;
+		// A queued cancellation has no accepted writes to wait for. Keep its
+		// underlying turn in the barrier so later reads cannot overtake it.
+		return interruptible(read, attempt.controller.signal, () => !started);
 	}
 }
 
@@ -208,9 +212,12 @@ function createAttempt(...sources: (AbortSignal | undefined)[]): Attempt {
 function interruptible<T>(
 	promise: Promise<T>,
 	signal: AbortSignal,
+	canInterrupt: () => boolean = () => true,
 ): Promise<T> {
 	return new Promise<T>((resolve, reject) => {
-		const abort = () => reject(signal.reason);
+		const abort = () => {
+			if (canInterrupt()) reject(signal.reason);
+		};
 		signal.addEventListener("abort", abort, { once: true });
 		promise
 			.then(resolve, reject)
