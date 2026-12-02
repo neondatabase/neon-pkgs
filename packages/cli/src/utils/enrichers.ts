@@ -349,8 +349,9 @@ export const fillSingleProject = async (
 			throw new Error("No projects found");
 		}
 		if (data.projects.length > 1) {
+			// NEON_PROJECT_ID is not read once an organization is given.
 			throw new Error(
-				`Multiple projects found, please provide one with the --project-id option (or NEON_PROJECT_ID)`,
+				`Multiple projects found, please provide one with the --project-id option${props.orgId ? "" : " (or NEON_PROJECT_ID)"}`,
 			);
 		}
 		return {

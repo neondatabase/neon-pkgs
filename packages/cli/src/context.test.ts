@@ -228,6 +228,21 @@ describe("enrichFromContext", () => {
 			expect(enriched.orgId).toBe("org-flag");
 		});
 
+		test("is not read when .neon names only an organization", () => {
+			process.env.NEON_PROJECT_ID = "proj-env";
+			const dir = mkdtempSync(join(tmpdir(), "neon-env-enrich-org-"));
+			const contextFile = join(dir, ".neon");
+			writeFileSync(contextFile, JSON.stringify({ orgId: "org-file" }));
+			const enriched = {
+				_: ["databases", "list"],
+				contextFile,
+			} as Parameters<typeof enrichFromContext>[0];
+			enrichFromContext(enriched);
+			rmSync(dir, { recursive: true, force: true });
+			expect(enriched.projectId).toBeUndefined();
+			expect(enriched.orgId).toBe("org-file");
+		});
+
 		test("ignores a blank value", () => {
 			process.env.NEON_PROJECT_ID = " ";
 			expect(
