@@ -189,7 +189,7 @@ describe("init funnel payloads", () => {
 			argv: ["init", "-y"],
 			detection: {
 				authenticated: false,
-				expiredSession: null,
+				expiredSession: "my-profile",
 				emptyDirectory: true,
 				interactive: false,
 				hostAgent: null,
@@ -201,6 +201,7 @@ describe("init funnel payloads", () => {
 		expect(start.flags).toEqual(["--yes"]);
 		expect(start.authenticated).toBe(false);
 		expect(JSON.stringify(start)).not.toMatch(/api[-_]?key/i);
+		expect(JSON.stringify(start)).not.toContain("my-profile");
 	});
 
 	test("end uses null for choices that were not reached", () => {

@@ -18,7 +18,7 @@ import { directoryIsEmpty } from "./plan.js";
 
 export type InitDetection = {
 	authenticated: boolean;
-	/** The profile whose stored session needs a new sign-in. It does not count as authenticated. */
+	/** The profile whose stored session needs a new sign-in. */
 	expiredSession: string | null;
 	emptyDirectory: boolean;
 	interactive: boolean;
