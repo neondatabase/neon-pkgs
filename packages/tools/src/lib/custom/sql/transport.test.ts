@@ -93,7 +93,12 @@ const sqlTools = () =>
 	createNeonTools({
 		apiKey: "test-key",
 		baseUrl,
-		tools: ["sql.run", "sql.runTransaction", "database.inspect"] as const,
+		tools: [
+			"sql.run",
+			"sql.runTransaction",
+			"database.inspect",
+			"queries.listSlow",
+		] as const,
 	});
 
 const rejection = async (pending: Promise<unknown>) => {
@@ -181,6 +186,69 @@ describe("a SQL endpoint that drops the connection", () => {
 });
 
 describe("answers from the SQL endpoint", () => {
+	test("queries.listSlow scopes the ranking to the connected database", async () => {
+		let readOnlyHeader: string | string[] | undefined;
+		answerSql = (body, req, res) => {
+			const schemaRow = {
+				...ONE_ROW,
+				fields: [{ name: "schema", dataTypeID: 25 }],
+				rows: [["Diagnostic Stats"]],
+			};
+			const slowRow = {
+				...ONE_ROW,
+				fields: [
+					{ name: "query", dataTypeID: 25 },
+					{ name: "calls", dataTypeID: 20 },
+				],
+				rows: [["SELECT pg_sleep($1) AS target_database_marker", "1"]],
+			};
+			const request = JSON.parse(body);
+			const response = request.queries
+				? { results: [schemaRow, slowRow] }
+				: schemaRow;
+			readOnlyHeader = req.headers["neon-batch-read-only"];
+			res.writeHead(200, { "content-type": "application/json" });
+			res.end(JSON.stringify(response));
+		};
+		sqlRequests.length = 0;
+
+		const { data } = await sqlTools()["queries.listSlow"].execute({
+			project_id: PROJECT,
+			database_name: DATABASE.name,
+			limit: 1,
+		});
+
+		expect(data).toMatchObject({
+			slow_queries: [
+				{ query: "SELECT pg_sleep($1) AS target_database_marker" },
+			],
+			total_queries_found: 1,
+		});
+		expect(readOnlyHeader).toBe("true");
+		expect(sqlRequests.map((body) => JSON.parse(body))).toMatchObject([
+			{
+				query: expect.stringContaining("FROM pg_catalog.pg_extension"),
+				params: ["pg_stat_statements"],
+			},
+			{
+				queries: [
+					{
+						query: expect.stringContaining(
+							"set_config('search_path'",
+						),
+						params: ["Diagnostic Stats"],
+					},
+					{
+						query: expect.stringMatching(
+							/JOIN pg_database d ON d\.oid = s\.dbid\s+WHERE d\.datname = current_database\(\)[\s\S]+ORDER BY mean_exec_time DESC\s+LIMIT \$1/,
+						),
+						params: ["1"],
+					},
+				],
+			},
+		]);
+	});
+
 	test("a read-only sql.run still composes its statement into a READ ONLY transaction", async () => {
 		let readOnlyHeader: string | string[] | undefined;
 		answerSql = (_body, req, res) => {

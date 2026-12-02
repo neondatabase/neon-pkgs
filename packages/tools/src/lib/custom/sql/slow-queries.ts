@@ -48,7 +48,9 @@ const SLOW_QUERIES_SQL = `
 		wal_fpi,
 		wal_bytes
 	FROM pg_stat_statements s
-	WHERE query NOT LIKE '%pg_stat_statements%'
+	JOIN pg_database d ON d.oid = s.dbid
+	WHERE d.datname = current_database()
+	AND query NOT LIKE '%pg_stat_statements%'
 	AND query NOT LIKE '%EXPLAIN%'
 	AND ${WORKLOAD_STATEMENTS_FILTER}
 	ORDER BY mean_exec_time DESC
@@ -72,7 +74,7 @@ export const listSlowQueriesTool = (options: ToolClientOptions) =>
 			id: publishedId("queries.listSlow"),
 			title: "List Slow Queries",
 			description:
-				"Lists queries from pg_stat_statements, slowest mean execution time first, leaving out Neon's own setup and session-reset statements. For sizes, indexes, locks, cache, bloat, or replication, use {{database.inspect}}.",
+				"Lists pg_stat_statements queries for this database by mean execution time, slowest first. Excludes Neon setup and session resets. For sizes, indexes, locks, cache, bloat, or replication, use {{database.inspect}}.",
 			inputSchema: listSlowQueriesInputSchema,
 			outputSchema: listSlowQueriesOutputSchema,
 			annotations: {
