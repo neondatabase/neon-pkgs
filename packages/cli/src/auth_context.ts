@@ -44,15 +44,29 @@ export const locationFromContext = (
 
 let current: AuthContext | null = null;
 
+/**
+ * Refresh tokens the authorization server refused during this process. A 401 retry and `neon
+ * init`'s second authentication would otherwise present the same dead token again.
+ */
+const rejectedRefreshTokens = new Set<string>();
+
 export const setAuthContext = (context: AuthContext): void => {
 	current = context;
 };
 
 export const getAuthContext = (): AuthContext | null => current;
 
+export const rememberRejectedRefreshToken = (token: string): void => {
+	rejectedRefreshTokens.add(token);
+};
+
+export const refreshTokenWasRejected = (token: unknown): boolean =>
+	typeof token === "string" && rejectedRefreshTokens.has(token);
+
 /** Reset between tests, so one case cannot observe another's authentication. */
 export const clearAuthContext = (): void => {
 	current = null;
+	rejectedRefreshTokens.clear();
 };
 
 /**
