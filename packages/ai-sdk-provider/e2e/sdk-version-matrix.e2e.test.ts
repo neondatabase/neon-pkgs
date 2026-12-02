@@ -23,11 +23,11 @@ type EmbeddingProviderOptions = { neon: { dimensions: number } };
 
 interface Generation {
 	text: string;
-	imageCount: number;
+	hasImage: boolean;
 }
 
-function countImages(files: readonly { mediaType: string }[]): number {
-	return files.filter((file) => file.mediaType.startsWith("image/")).length;
+function hasImage(files: readonly { mediaType: string }[]): boolean {
+	return files.some((file) => file.mediaType.startsWith("image/"));
 }
 
 interface SdkRunner {
@@ -52,7 +52,7 @@ const SDK_RUNNERS: readonly [SdkRunner, SdkRunner] = [
 					maxOutputTokens: 2048,
 				}),
 			);
-			return { text: result.text, imageCount: countImages(result.files) };
+			return { text: result.text, hasImage: hasImage(result.files) };
 		},
 		async embed(model, value, providerOptions) {
 			const result = await withRateLimitRetry(() =>
@@ -77,7 +77,7 @@ const SDK_RUNNERS: readonly [SdkRunner, SdkRunner] = [
 					maxOutputTokens: 2048,
 				}),
 			);
-			return { text: result.text, imageCount: countImages(result.files) };
+			return { text: result.text, hasImage: hasImage(result.files) };
 		},
 		async embed(model, value, providerOptions) {
 			const result = await withRateLimitRetry(() =>
@@ -106,7 +106,7 @@ interface CurrentModels {
 	decision: string[];
 }
 
-/** Chat models report `["text"]` here, embedding models `["embeddings"]`. */
+/** Chat models report `["text"]` (or `["text", "image"]`) here, embedding models `["embeddings"]`. */
 function outputModalities(model: Record<string, unknown>): unknown[] {
 	const outputs = isRecord(model.architecture)
 		? model.architecture.output_modalities
@@ -200,12 +200,9 @@ async function verifyAllModels(
 		const results = await Promise.all(
 			batch.map(async (modelId) => {
 				try {
-					const { text, imageCount } = await runner.generate(modelId);
+					const { text, hasImage } = await runner.generate(modelId);
 					if (text.trim().length > 0) return null;
-					// gemini-nano-banana-2-1 renders "pong" as an image on every run.
-					if (imageOutputIds.has(modelId) && imageCount > 0) {
-						return null;
-					}
+					if (imageOutputIds.has(modelId) && hasImage) return null;
 					return `${modelId}: generated an empty response`;
 				} catch (error) {
 					const message =
