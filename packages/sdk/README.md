@@ -703,8 +703,8 @@ scopes.
 | `list({ projectId, branchId })` | `CredentialMeta[]` | |
 | `create({ projectId, branchId, …input })` | `CreateCredentialResponse` | `input`: `{ name?, scopes, principal_type: "user", expires_at? }`. `expires_at` is 1 minute to 365 days from now (else 400); omit it for a credential that never expires |
 | `revoke({ projectId, branchId, tokenId })` | **→void** | |
-| `reveal({ projectId, branchId, tokenId })` | `CredentialSecret` | `{ token_id, api_token, s3_secret_access_key }` — no `branch_id`. 404 if revoked, expired, or wrong project. 409 if issued before secret retrieval; rotate to obtain one |
-| `rotate({ projectId, branchId, tokenId })` | `RotateCredentialResponse` | Not idempotent. A lost 200 already committed; create a replacement and revoke this one. After rotate, a replica may briefly accept the old secret. Keeps the credential's `expires_at`; an expired credential can't be rotated |
+| `reveal({ projectId, branchId, tokenId })` | `CredentialSecret` | `{ token_id, api_token, s3_secret_access_key }` — no `branch_id`. 404 if revoked, expired, or wrong project. 409 if issued before secret retrieval; rotate to obtain one. 403 `AIGW_CREDENTIAL_NEON_MANAGED` if Neon manages its AI Gateway policy |
+| `rotate({ projectId, branchId, tokenId })` | `RotateCredentialResponse` | Not idempotent. A lost 200 already committed; create a replacement and revoke this one. After rotate, a replica may briefly accept the old secret. Keeps the credential's `expires_at`; an expired credential can't be rotated. 403 `AIGW_CREDENTIAL_NEON_MANAGED` if Neon manages its AI Gateway policy |
 
 ```ts
 const { data: created, error: createError } = await neon.credentials.create(
