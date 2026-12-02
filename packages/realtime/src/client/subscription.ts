@@ -231,10 +231,15 @@ export class Subscription<Row>
 				: undefined;
 		if (precedingState && !this.refreshError)
 			this.setLifecycle(connectingState);
+		const refreshError = this.refreshError;
 		return this.owner
 			.renew(this, query)
 			.then(() => {
-				if (this.refreshError && !this.closed) {
+				if (
+					refreshError &&
+					this.refreshError === refreshError &&
+					!this.closed
+				) {
 					this.refreshError = undefined;
 					const state =
 						this.stateBeforeRefreshError ?? connectingState;
