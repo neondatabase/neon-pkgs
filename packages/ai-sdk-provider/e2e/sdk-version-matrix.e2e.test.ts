@@ -21,9 +21,18 @@ const CONCURRENCY = 4;
 
 type EmbeddingProviderOptions = { neon: { dimensions: number } };
 
+interface Generation {
+	text: string;
+	hasImage: boolean;
+}
+
+function containsImage(files: readonly { mediaType: string }[]): boolean {
+	return files.some((file) => file.mediaType.startsWith("image/"));
+}
+
 interface SdkRunner {
 	version: string;
-	generate(modelId: string): Promise<string>;
+	generate(modelId: string): Promise<Generation>;
 	embed(
 		model: EmbeddingModelV3,
 		value: string,
@@ -43,7 +52,7 @@ const SDK_RUNNERS: readonly [SdkRunner, SdkRunner] = [
 					maxOutputTokens: 2048,
 				}),
 			);
-			return result.text;
+			return { text: result.text, hasImage: containsImage(result.files) };
 		},
 		async embed(model, value, providerOptions) {
 			const result = await withRateLimitRetry(() =>
@@ -68,7 +77,7 @@ const SDK_RUNNERS: readonly [SdkRunner, SdkRunner] = [
 					maxOutputTokens: 2048,
 				}),
 			);
-			return result.text;
+			return { text: result.text, hasImage: containsImage(result.files) };
 		},
 		async embed(model, value, providerOptions) {
 			const result = await withRateLimitRetry(() =>
@@ -91,11 +100,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 interface CurrentModels {
 	chat: string[];
+	/** Chat models that may answer a text prompt with an image instead of text. */
+	imageOutput: string[];
 	embedding: string[];
 	decision: string[];
 }
 
-/** Chat models report `["text"]` here, embedding models `["embeddings"]`. */
+/** Chat models report `["text"]` (or `["text", "image"]`) here, embedding models `["embeddings"]`. */
 function outputModalities(model: Record<string, unknown>): unknown[] {
 	const outputs = isRecord(model.architecture)
 		? model.architecture.output_modalities
@@ -134,6 +145,7 @@ async function fetchCurrentModels(): Promise<CurrentModels> {
 	}
 
 	const chat = new Set<string>();
+	const imageOutput = new Set<string>();
 	const embedding = new Set<string>();
 	const decision = new Set<string>();
 	for (const model of payload.data) {
@@ -149,6 +161,9 @@ async function fetchCurrentModels(): Promise<CurrentModels> {
 		}
 		const outputs = outputModalities(model);
 		if (outputs.includes("text")) chat.add(model.id);
+		if (outputs.includes("text") && outputs.includes("image")) {
+			imageOutput.add(model.id);
+		}
 		if (outputs.includes("embeddings")) embedding.add(model.id);
 	}
 	if (chat.size === 0 || embedding.size === 0 || decision.size === 0) {
@@ -158,6 +173,7 @@ async function fetchCurrentModels(): Promise<CurrentModels> {
 	}
 	return {
 		chat: [...chat].sort(),
+		imageOutput: [...imageOutput].sort(),
 		embedding: [...embedding].sort(),
 		decision: [...decision].sort(),
 	};
@@ -174,6 +190,7 @@ function expectVector(vector: number[], dimensions: number) {
 
 async function verifyAllModels(
 	modelIds: string[],
+	imageOutputIds: ReadonlySet<string>,
 	runner: SdkRunner,
 ): Promise<string[]> {
 	const failures: string[] = [];
@@ -183,11 +200,10 @@ async function verifyAllModels(
 		const results = await Promise.all(
 			batch.map(async (modelId) => {
 				try {
-					const text = await runner.generate(modelId);
-					if (text.trim().length === 0) {
-						return `${modelId}: generated an empty response`;
-					}
-					return null;
+					const { text, hasImage } = await runner.generate(modelId);
+					if (text.trim().length > 0) return null;
+					if (imageOutputIds.has(modelId) && hasImage) return null;
+					return `${modelId}: generated an empty response`;
 				} catch (error) {
 					const message =
 						error instanceof Error ? error.message : String(error);
@@ -206,14 +222,21 @@ async function verifyAllModels(
 
 describe("e2e — every currently enabled chat model on AI SDK 6 and 7", () => {
 	let modelIds: string[] = [];
+	let imageOutputIds = new Set<string>();
 
 	beforeAll(async () => {
-		modelIds = (await fetchCurrentModels()).chat;
+		const models = await fetchCurrentModels();
+		modelIds = models.chat;
+		imageOutputIds = new Set(models.imageOutput);
 	});
 
 	for (const runner of SDK_RUNNERS) {
-		it(`generates text with every text-output /v1/models entry using AI SDK ${runner.version}`, async () => {
-			const failures = await verifyAllModels(modelIds, runner);
+		it(`generates text, or an image for image-output models, with every text-output /v1/models entry using AI SDK ${runner.version}`, async () => {
+			const failures = await verifyAllModels(
+				modelIds,
+				imageOutputIds,
+				runner,
+			);
 			expect(
 				failures,
 				`AI SDK ${runner.version} failures:\n${failures.join("\n")}`,
