@@ -1,3 +1,5 @@
+import { spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
 import {
 	existsSync,
 	mkdtempSync,
@@ -30,6 +32,7 @@ import {
 	expect,
 	vi,
 } from "vitest";
+import * as analytics from "../analytics.js";
 import { getApiClient, type NeonApiClient } from "../api.js";
 import * as authModule from "../auth";
 import { AuthRefreshError, NEONCTL_SCOPES, refreshToken } from "../auth";
@@ -50,7 +53,10 @@ const browser = vi.hoisted(() => ({
 	visit: (url: string): Promise<unknown> => fetch(url),
 }));
 vi.mock("open", () => ({
-	default: vi.fn((url: string) => browser.visit(url)),
+	default: vi.fn(async (url: string) => {
+		const opened = await browser.visit(url);
+		return opened instanceof EventEmitter ? opened : new EventEmitter();
+	}),
 }));
 vi.mock("../pkg.ts", () => ({ default: { version: "0.0.0" } }));
 
@@ -238,6 +244,60 @@ describe("auth", () => {
 			expect(credentials.refresh_token).toEqual(expect.any(String));
 		} finally {
 			vi.useRealTimers();
+			browser.visit = visit;
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("keeps waiting with the Auth Url printed when no browser launcher is on PATH", async ({
+		runMockServer,
+	}) => {
+		const server = await runMockServer("main");
+		const dir = mkdtempSync(join(tmpdir(), "neon-no-browser-login-"));
+		const visit = browser.visit;
+		browser.visit = async () =>
+			spawn(join(dir, "missing-launcher"), [], { stdio: "ignore" });
+		const warning = vi.spyOn(log, "warning");
+		const reported = vi.spyOn(analytics, "sendError");
+		try {
+			const login = authFlow({
+				_: ["auth"],
+				apiHost: `http://localhost:${(server.address() as AddressInfo).port}`,
+				clientId: "test-client-id",
+				configDir: dir,
+				forceAuth: true,
+				oauthHost: `http://localhost:${oauthServer.address().port}`,
+				allowUnsafeTls: true,
+			}).then(
+				() => "signed in",
+				(err: unknown) => err,
+			);
+
+			await vi.waitFor(() => expect(warning).toHaveBeenCalled());
+			const [message] = warning.mock.calls[0];
+			expect(message).toMatch(/^Failed to open web browser: .*ENOENT/);
+			expect(reported).toHaveBeenCalledWith(
+				expect.objectContaining({ code: "ENOENT" }),
+				"AUTH_BROWSER_FAILED",
+			);
+			const authUrl = String(message)
+				.split("\n")
+				.find((line) =>
+					line.startsWith(
+						`http://localhost:${oauthServer.address().port}/`,
+					),
+				);
+			expect(authUrl).toEqual(expect.any(String));
+			await fetch(String(authUrl));
+
+			expect(await login).toBe("signed in");
+			const credentials = JSON.parse(
+				readFileSync(join(dir, "credentials.json"), "utf-8"),
+			);
+			expect(credentials.refresh_token).toEqual(expect.any(String));
+		} finally {
+			warning.mockRestore();
+			reported.mockRestore();
 			browser.visit = visit;
 			rmSync(dir, { recursive: true, force: true });
 		}
