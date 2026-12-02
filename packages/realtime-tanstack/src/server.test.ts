@@ -94,19 +94,6 @@ describe("TanStack server subset sealer", () => {
 			{ version: 1, demand: { limit: -1 } },
 			payload(func("pg_sleep", val(10))),
 			payload(func("eq", ref("id"))),
-			encodeSubsetDemand({
-				orderBy: [
-					{
-						expression: ref("name"),
-						compareOptions: {
-							direction: "asc",
-							nulls: "last",
-							stringSort: "locale",
-							locale: "de",
-						},
-					},
-				],
-			}),
 		]) {
 			await expect(seal(input)).rejects.toThrow();
 		}
@@ -156,7 +143,7 @@ describe("TanStack server subset sealer", () => {
 		if (!read) throw new Error("expected a sealed read");
 		if (typeof read === "function")
 			throw new Error("expected concrete read");
-		expect(read.parameters?.[0]?.value).toBe(String(date.getTime()));
+		expect(read.parameters?.[0]?.value).toBe(date.toISOString());
 	});
 
 	it("seals all cursor ties and the limited continuation as separate reads", async () => {

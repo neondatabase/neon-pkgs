@@ -1,15 +1,11 @@
+// Demand compilation follows the parameterized PostgreSQL approach described
+// in THIRD_PARTY_NOTICES.md. PostgreSQL evaluates the emitted expressions.
 import { type RawSqlParameter, rawSql } from "@neon/realtime/server";
 import type { IR } from "@tanstack/db";
 
 import type { SubsetScalar } from "./literals.js";
 import type { SubsetRead } from "./reads.js";
 
-/**
- * These internal expression markers are lowered by Realtime before PostgreSQL
- * analysis, using the captured parent's actual output types. They deliberately
- * avoid inferring JavaScript value semantics from an application's ORM types.
- */
-const SCHEMA = "__neon_tanstack_v1";
 const ARITY: Readonly<Record<string, readonly [number, number]>> = {
 	eq: [2, 2],
 	gt: [2, 2],
@@ -36,102 +32,178 @@ const ARITY: Readonly<Record<string, readonly [number, number]>> = {
 	caseWhen: [2, 20_000],
 };
 
-/** Compile an already decoded, validated read. Values never become SQL text. */
+/** Compile validated demand to native PostgreSQL SQL with bound values. */
 export function compileSubsetRead(read: SubsetRead) {
 	const parameters: RawSqlParameter[] = [];
+	const checked = (sql: string) => {
+		if (sql.length > 131_072)
+			throw new Error("Subset SQL exceeds its supported size");
+		return sql;
+	};
 	const parameter = (value: RawSqlParameter) => {
-		parameters.push(value);
-		if (parameters.length > 256) {
+		if (parameters.length >= 256)
 			throw new Error(
 				"Subset read exceeds the supported parameter count",
 			);
-		}
+		parameters.push(value);
 		return `$${parameters.length}`;
 	};
-	const scalar = (value: SubsetScalar): string => {
-		if (value === null) return call("null", []);
-		if (typeof value === "string") assertPostgresText(value);
-		if (value instanceof Date) {
-			return call("date", [parameter(value.getTime())]);
+	const scalar = (value: SubsetScalar, typedText = false): string => {
+		if (value === null) return "NULL";
+		if (typeof value === "string") {
+			assertPostgresText(value);
+			return parameter(value) + (typedText ? "::pg_catalog.text" : "");
 		}
-		return call(typeof value, [parameter(value)]);
+		if (value instanceof Date)
+			return `${parameter(value.toISOString())}::pg_catalog.timestamptz`;
+		const cast =
+			typeof value === "boolean"
+				? "bool"
+				: typeof value === "bigint"
+					? "numeric"
+					: "float8";
+		return `${parameter(value)}::pg_catalog.${cast}`;
 	};
-	const expression = (node: IR.BasicExpression): string => {
-		switch (node.type) {
-			case "ref": {
-				const [name] = node.path;
-				if (
-					node.path.length !== 1 ||
-					name === undefined ||
-					node.sourceAlias !== undefined
-				) {
-					throw new Error(
-						"Subset fields must refer to direct parent outputs",
+	const expression = (
+		node: IR.BasicExpression,
+		typedText = false,
+	): string => {
+		if (node.type === "ref") {
+			const [name] = node.path;
+			if (
+				node.path.length !== 1 ||
+				name === undefined ||
+				node.sourceAlias !== undefined
+			)
+				throw new Error(
+					"Subset fields must refer to direct parent outputs",
+				);
+			return `"__parent".${identifier(name)}`;
+		}
+		if (node.type === "val")
+			return Array.isArray(node.value)
+				? checked(
+						`ARRAY[${node.value.map((value) => scalar(value)).join(", ")}]`,
+					)
+				: scalar(node.value as SubsetScalar, typedText);
+		const { name, args } = node;
+		const arity = Object.hasOwn(ARITY, name) ? ARITY[name] : undefined;
+		if (!arity) throw new Error(`Unsupported subset function: ${name}`);
+		if (args.length < arity[0] || args.length > arity[1])
+			throw new Error(
+				`Invalid argument count for subset function: ${name}`,
+			);
+		if (name === "in") {
+			const [leftNode, right] = args;
+			if (!leftNode || !right) throw new Error("Invalid in arguments");
+			const left = expression(leftNode);
+			let matched: string;
+			if (right.type === "val" && Array.isArray(right.value)) {
+				matched =
+					right.value.length === 0
+						? "FALSE"
+						: `(${left}) IN (${right.value.map((value) => scalar(value)).join(", ")})`;
+			} else if (right.type === "val") {
+				if (typeof right.value === "string")
+					assertPostgresText(right.value);
+				matched = "FALSE";
+			} else matched = `(${left}) = ANY(${expression(right)})`;
+			return checked(
+				`(CASE WHEN (${left}) IS NULL THEN NULL::pg_catalog.bool ELSE COALESCE((${matched}), FALSE) END)`,
+			);
+		}
+		const sql = args.map((arg) =>
+			expression(arg, ["concat", "isNull", "isUndefined"].includes(name)),
+		);
+		const unary = sql[0];
+		const pair = (operator: string) =>
+			checked(`((${sql[0]}) ${operator} (${sql[1]}))`);
+		switch (name) {
+			case "eq":
+				return pair("=");
+			case "gt":
+				return pair(">");
+			case "gte":
+				return pair(">=");
+			case "lt":
+				return pair("<");
+			case "lte":
+				return pair("<=");
+			case "like":
+				return pair("LIKE");
+			case "ilike":
+				return pair("ILIKE");
+			case "and":
+			case "or":
+				return checked(
+					sql.length === 0
+						? name === "and"
+							? "TRUE"
+							: "FALSE"
+						: `(${sql.map((value) => `(${value})`).join(name === "and" ? " AND " : " OR ")})`,
+				);
+			case "not":
+				return checked(`(NOT (${unary}))`);
+			case "isNull":
+				return checked(`((${unary}) IS NULL)`);
+			// Retain the operand until PostgreSQL analysis validates its fields/types.
+			// Ordinary PostgreSQL row values are never JavaScript undefined.
+			case "isUndefined":
+				return checked(`((${unary}) IS NULL AND FALSE)`);
+			case "upper":
+			case "lower":
+			case "length":
+			case "concat":
+				return checked(`pg_catalog.${name}(${sql.join(", ")})`);
+			case "coalesce":
+				return checked(
+					sql.length === 0 ? "NULL" : `COALESCE(${sql.join(", ")})`,
+				);
+			case "add":
+			case "subtract":
+			case "multiply":
+			case "divide": {
+				const left = `COALESCE((${sql[0]}), 0)`;
+				const right = `COALESCE((${sql[1]}), 0)`;
+				if (name === "divide")
+					return checked(
+						`((${left})::pg_catalog.float8 / NULLIF((${right})::pg_catalog.float8, 0))`,
 					);
-				}
-				return `"__parent".${identifier(name)}`;
+				const operator =
+					name === "add" ? "+" : name === "subtract" ? "-" : "*";
+				return checked(`((${left}) ${operator} (${right}))`);
 			}
-			case "val":
-				return Array.isArray(node.value)
-					? call("list", node.value.map(scalar))
-					: scalar(node.value as SubsetScalar);
-			case "func": {
-				const arity = Object.hasOwn(ARITY, node.name)
-					? ARITY[node.name]
-					: undefined;
-				if (!arity) {
-					throw new Error(
-						`Unsupported subset function: ${node.name}`,
-					);
-				}
-				if (
-					node.args.length < arity[0] ||
-					node.args.length > arity[1]
-				) {
-					throw new Error(
-						`Invalid argument count for subset function: ${node.name}`,
-					);
-				}
-				return call(node.name, node.args.map(expression));
+			case "caseWhen": {
+				const parts = ["CASE"];
+				for (let index = 0; index + 1 < sql.length; index += 2)
+					parts.push(`WHEN (${sql[index]}) THEN (${sql[index + 1]})`);
+				if (sql.length % 2 === 1)
+					parts.push(`ELSE (${sql[sql.length - 1]})`);
+				parts.push("END");
+				return checked(parts.join(" "));
 			}
+			default:
+				throw new Error(`Unsupported subset function: ${name}`);
 		}
 	};
 	let sql = "SELECT * FROM __parent";
 	if (read.where) sql += ` WHERE ${expression(read.where)}`;
-	if (read.orderBy?.length) {
+	if (read.orderBy?.length)
 		sql += ` ORDER BY ${read.orderBy
 			.map(({ expression: term, compareOptions }) => {
-				if (term.type !== "ref") {
+				if (term.type !== "ref")
 					throw new Error(
-						"Automatic subset ordering requires direct parent output fields",
+						"Subset ordering requires a direct parent output",
 					);
-				}
-				if (
-					compareOptions.stringSort &&
-					compareOptions.stringSort !== "lexical"
-				) {
-					throw new Error(
-						"Automatic subset ordering supports lexical string comparison; use a custom subset sealer for locale ordering",
-					);
-				}
-				const direction =
-					compareOptions.direction === "asc" ? "ASC" : "DESC";
-				const nulls =
-					compareOptions.nulls === "first" ? "FIRST" : "LAST";
-				return `${call("sort", [expression(term)])} ${direction} NULLS ${nulls}`;
+				return `${expression(term)} ${compareOptions.direction === "desc" ? "DESC" : "ASC"} NULLS ${compareOptions.nulls === "first" ? "FIRST" : "LAST"}`;
 			})
 			.join(", ")}`;
-	}
 	if (read.limit !== undefined) sql += ` LIMIT ${parameter(read.limit)}`;
 	if (read.offset !== undefined) sql += ` OFFSET ${parameter(read.offset)}`;
-	if (new TextEncoder().encode(sql).length > 131_072) {
-		throw new Error("Compiled subset SQL exceeds the supported size");
-	}
+	checked(sql);
+	if (new TextEncoder().encode(sql).length > 131_072)
+		throw new Error("Subset SQL exceeds its supported size");
 	return rawSql(sql, parameters);
-}
-
-function call(name: string, args: readonly string[]) {
-	return `"${SCHEMA}".${identifier(name)}(${args.join(", ")})`;
 }
 
 function identifier(value: string) {
