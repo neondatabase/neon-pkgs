@@ -1,6 +1,7 @@
 import { expectTypeOf, it } from "vitest";
 import type { RawSqlQuery, RealtimeDirectServer } from "../server/realtime.js";
 import { rawSql } from "../server/realtime.js";
+import { createPaginationOrdering } from "./pagination/ordering.js";
 import type { PaginatedLiveQuerySubscription } from "./pagination/types.js";
 import { QueryRefreshController } from "./query-refresh.js";
 import type { SealedLiveQuery } from "./sealed-query.js";
@@ -231,3 +232,38 @@ it("infers paginated rows and demand independently and exposes renewal only with
 	}
 	expectTypeOf(check).toBeFunction();
 });
+
+// A nested generic factory must take Row from the sealed parent, not its column strings.
+function declarativeColumns(
+	client: RealtimeClient,
+	query: SealedLiveQuery<{ id: number; priority: number }>,
+) {
+	const sealer = {
+		sealSubset: async () =>
+			[{}] as unknown as import("./sealing.js").NonEmptyArray<
+				import("./sealed-subset.js").SealedSubset<{
+					id: number;
+					priority: number;
+				}>
+			>,
+	};
+	client.subscribePaginated(query, {
+		pageSize: 5,
+		ordering: createPaginationOrdering([
+			{ column: "priority" },
+			{ column: "id" },
+		]),
+		sealer,
+	});
+	client.subscribePaginated(query, {
+		pageSize: 5,
+		ordering: createPaginationOrdering([
+			// @ts-expect-error Column is not an exposed parent field.
+			{ column: "missing" },
+		]),
+		sealer,
+	});
+	// @ts-expect-error An explicit Row also rejects an unknown output.
+	createPaginationOrdering<{ id: number }>([{ column: "missing" }]);
+}
+void declarativeColumns;

@@ -829,6 +829,54 @@ all authorized parent changes. Page size controls loading, and loading is
 forward-only. Automatic refill, arbitrary page access, eviction and
 infinite-scroll triggers belong in higher layers.
 
+### Declarative pagination ordering
+
+Use the optional helpers when the comparison fits the supported PostgreSQL types:
+
+```ts
+import { createPaginationOrdering } from "@neon/realtime/client";
+
+const paginated = client.subscribePaginated(sealedQuery, {
+  pageSize: 50,
+  ordering: createPaginationOrdering([
+    { column: "priority", direction: "desc", nulls: "last" },
+    { column: "id" },
+  ]),
+  sealer,
+});
+```
+
+The sealed parent's row type checks the column names, including aliases and
+named computed outputs. Direction defaults to ascending; nulls default to last
+for ascending and first for descending. Include a unique tie-breaker. The helper
+produces the same comparison and demand callbacks as the custom API.
+
+On the application backend, pair its generated demand with the server helper:
+
+```ts
+import { createPaginationSubsetSealer, createQueryHandler } from "@neon/realtime/server";
+
+const sealSubset = createPaginationSubsetSealer(query, {
+  validate(demand) {
+    if (demand.limit > 100) throw new Error("Requested limit exceeds 100");
+  },
+});
+const handle = createQueryHandler(query, { sealSubset });
+```
+
+Authentication and transport remain application-owned. The optional policy
+hook receives validated demand; it can be asynchronous and rejects by throwing.
+The helper always preserves all parent output columns and binds cursor values
+as parameters.
+
+The initial supported ordering types are PostgreSQL `bool`, `int2`, `int4`,
+`text`, `varchar` and `uuid`, using default result decoding. Text and UUID keys
+use explicit `C` collation, matched locally by Unicode code-point order. The
+backend validates actual output types, so aliases and computed fields need no
+duplicate schema. Other types, locale rules and custom result parsers use the
+custom `compare` and `createDemand` callbacks with matching subset SQL. Deploy
+the matching backend before using these helpers.
+
 ### Partial refreshes
 
 Most changes reach a live query as exact row patches. When the server can't

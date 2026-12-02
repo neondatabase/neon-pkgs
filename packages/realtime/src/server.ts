@@ -10,7 +10,14 @@ export type {
 	QuerySealingRequest,
 	QuerySealingResponse,
 } from "./client/sealing.js";
+export type {
+	PaginationColumn,
+	PaginationDemand,
+	PaginationValue,
+} from "./pagination/demand.js";
 export { encodeTextParameter } from "./server/adapter.js";
+export type { PaginationSubsetSealer } from "./server/pagination-sealer.js";
+export { createPaginationSubsetSealer } from "./server/pagination-sealer.js";
 export type {
 	QueryHandler,
 	QuerySubsetSealer,
