@@ -206,8 +206,9 @@ The client opens one WebSocket lazily and multiplexes subscriptions. Lifecycle
 states are `connecting`, `live`, `stale`, `error`, and `closed`. During
 initial connection, reconnection, or resubscription, existing materialized data
 remains available with status `connecting`. `stale` specifically means that the
-capability has expired and the low-level client is waiting for the application
-to call `renew()`. Recoverable connection failures retry with capped jittered
+capability has expired and the client is waiting for a replacement. Supply
+`sealer.seal` and call `autoRenew()` to obtain replacements automatically, or
+call `renew()` yourself. Recoverable connection failures retry with capped jittered
 backoff until the connection recovers or the client is closed.
 
 ### React Native WebSocket origins
@@ -396,13 +397,48 @@ Parser configuration is runtime-only; it does not rewrite the `Row` type in a
 `SealedLiveQuery<Row>`. Keep adapter-inferred or explicitly declared
 row types consistent with the selected parser preset and overrides.
 
-Applications obtain a replacement capability through the same backend endpoint
-and call `subscription.renew(replacement)`. The SDK rejects a replacement for a
-different query by comparing its public query fingerprint. If the previous
-capability has already expired, the subscription remains `stale` until `renew()`
-is called. Calling it moves the subscription to `connecting` and opens a new
-subscription behind the same public object. Its next complete result replaces
-the retained rows and returns it to `live`.
+### Automatic renewal
+
+With `@neon/realtime` 0.3.0 or later, supply an application function that
+obtains another sealed query, then opt in to automatic renewal:
+
+```ts
+const subscription = client.subscribe(sealedQuery, {
+  sealer: {
+    seal: async ({ signal } = {}) => {
+      const response = await fetch("/api/messages/live", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ channelId }),
+        signal,
+      });
+      if (!response.ok) throw new Error("Could not renew live messages");
+      return response.json();
+    },
+  },
+});
+const stopRenewing = subscription.autoRenew();
+```
+
+Your callback owns authentication, transport, and error handling. The SDK calls
+it 10 seconds before expiry and retries temporary failures every second,
+including through expiry and transport outages. Raw subscriptions support the
+same options. Supplying the callback alone does not start renewal.
+
+`autoRenew()` returns a function that stops automatic renewal without closing
+the subscription. Repeated calls share one scheduler. `unsubscribe()` and
+`client.close()` stop it too, abort pending sealing requests, and ignore late
+responses even when a callback does not support cancellation. Invalid sealed
+queries or a different query fingerprint stop automatic renewal and surface a
+`QUERY_REFRESH_FAILED` error while retaining the rows.
+
+Manual `subscription.renew(replacement)` remains available and updates the
+next automatic renewal time after acceptance. The replacement must represent
+the same exact query. When no automatic renewal is running, an expired
+subscription stays `stale` until you renew it. Renewing an expired subscription
+moves it to `connecting` and opens a new wire subscription behind the same
+object; its next complete result replaces the retained rows and returns it to
+`live`.
 
 After a mutation returns its PostgreSQL transaction ID, use `awaitTxId()` to
 wait until that transaction has been applied to this subscription:
