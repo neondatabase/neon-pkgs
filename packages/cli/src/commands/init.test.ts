@@ -23,6 +23,7 @@ import {
 	INIT_NEEDS_YES,
 	MCP_SCOPED_NEEDS_PROJECT,
 	NO_AGENT_SETUP_CONFLICT,
+	NO_AGENTS_FALLBACK_STATUS,
 	namedAgentsUnavailable,
 } from "../init/copy.js";
 import type { InitAgentSetup } from "../init/plan.js";
@@ -1269,6 +1270,145 @@ describe("init handler", () => {
 			);
 
 			expect(existsSync(marker)).toBe(false);
+		});
+
+		describe("when the command is not on PATH", () => {
+			const runInit = async (overrides: Record<string, unknown>) => {
+				const cwd = mkdtempSync(
+					join(tmpdir(), "neon-init-no-copilot-"),
+				);
+				writeFileSync(join(cwd, "package.json"), "{}\n");
+				vi.stubEnv(
+					"PATH",
+					mkdtempSync(join(tmpdir(), "neon-init-empty-path-")),
+				);
+				const ops = makeOperations();
+				const stderr = vi
+					.spyOn(process.stderr, "write")
+					.mockReturnValue(true);
+				const stdout = vi
+					.spyOn(process.stdout, "write")
+					.mockReturnValue(true);
+				const { handler } = await import("./init.js");
+				await handler(
+					baseProps({
+						cwd,
+						operations: ops,
+						yes: true,
+						config: false,
+						link: false,
+						contextFile: join(cwd, ".neon"),
+						...overrides,
+					}),
+				);
+				return {
+					ops,
+					stderr: stdoutText(stderr),
+					stdout: stdoutText(stdout),
+				};
+			};
+			const skipped =
+				'Skipping GitHub Copilot CLI: "copilot" was not found on PATH. To set it up anyway, pass --agent github-copilot-cli.';
+
+			test.each([
+				["github-copilot-cli", skipped],
+				[
+					"grok-build",
+					'Skipping Grok Build: "grok" was not found on PATH. To set it up anyway, pass --agent grok-build.',
+				],
+			])("Recommended leaves a detected %s out", async (agent, warning) => {
+				const { ops, stderr } = await runInit({
+					detectInstalledAgents: async () => ["cursor", agent],
+				});
+
+				expect(stepKinds(ops)).toEqual(["plugins"]);
+				expect(ops.calls[0]?.options).toMatchObject({
+					agents: ["cursor"],
+				});
+				expect(stderr).toContain(warning);
+			});
+
+			test("Recommended with only Copilot CLI detected installs the default skills", async () => {
+				const { ops, stdout } = await runInit({
+					detectInstalledAgents: async () => ["github-copilot-cli"],
+				});
+
+				expect(stepKinds(ops)).toEqual(["skills"]);
+				expect(ops.calls[0]?.options).toMatchObject({
+					agents: ["cursor", "codex"],
+				});
+				expect(stdout).toContain(NO_AGENTS_FALLBACK_STATUS);
+			});
+
+			test("Custom -y with MCP flags leaves a detected Copilot CLI out", async () => {
+				const { ops, stderr } = await runInit({
+					mcpAuth: "api-key",
+					detectInstalledAgents: async () => [
+						"opencode",
+						"github-copilot-cli",
+					],
+				});
+
+				expect(stepKinds(ops)).toEqual(["skills", "mcp"]);
+				expect(ops.calls[0]?.options).toMatchObject({
+					agents: ["opencode"],
+				});
+				expect(ops.calls[1]?.options).toMatchObject({
+					agent: ["opencode"],
+				});
+				expect(stderr).toContain(skipped);
+			});
+
+			test("a named Copilot CLI still gets skills and MCP", async () => {
+				const { ops, stderr } = await runInit({
+					agent: ["github-copilot-cli"],
+				});
+
+				expect(stepKinds(ops)).toEqual(["skills", "mcp"]);
+				expect(ops.calls[1]?.options).toMatchObject({
+					agent: ["github-copilot-cli"],
+				});
+				expect(stderr).not.toContain("Skipping GitHub Copilot CLI");
+			});
+
+			test("a named Copilot CLI with --skill still gets skills", async () => {
+				const { ops, stderr } = await runInit({
+					agent: ["github-copilot-cli"],
+					skill: ["neon-postgres"],
+				});
+
+				expect(stepKinds(ops)).toEqual(["skills"]);
+				expect(ops.calls[0]?.options).toMatchObject({
+					agents: ["github-copilot-cli"],
+				});
+				expect(stderr).not.toContain("Skipping GitHub Copilot CLI");
+			});
+
+			test("the skills and MCP pickers list a detected Copilot CLI unchecked", async () => {
+				const picks: { available: string[]; detected: string[] }[] = [];
+				const { stderr } = await runInit({
+					yes: false,
+					detectInstalledAgents: async () => [
+						"opencode",
+						"github-copilot-cli",
+					],
+					pickAgentSetup: async () => "skills-mcp",
+					pickAgents: async (input: {
+						available: string[];
+						detected: string[];
+					}) => {
+						picks.push(input);
+						return input.detected;
+					},
+				});
+
+				expect(picks).toHaveLength(2);
+				for (const pick of picks) {
+					expect(pick.available).toContain("github-copilot-cli");
+					expect(pick.detected).toEqual(["opencode"]);
+				}
+				expect(stderr).not.toContain("Skipping GitHub Copilot CLI");
+			});
 		});
 	});
 
