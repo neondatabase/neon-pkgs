@@ -360,6 +360,9 @@ export const INSPECT_QUERIES = {
 			"expect_autovacuum",
 		],
 		emptyMessage: "No user tables found.",
+		// Postgres 18 caps the threshold at `autovacuum_vacuum_max_threshold`
+		// (`-1` disables the cap). Older servers don't have the setting, so
+		// `current_setting(..., true)` returns NULL, which LEAST ignores.
 		sql: /* sql */ `
 			SELECT /* neon inspect */
 				n.nspname AS schema,
@@ -369,10 +372,12 @@ export const INSPECT_QUERIES = {
 				c.reltuples::bigint AS rowcount,
 				psut.n_dead_tup AS dead_rowcount,
 				CASE
-					WHEN current_setting('autovacuum_vacuum_threshold')::bigint
-						+ current_setting('autovacuum_vacuum_scale_factor')::numeric
-							* c.reltuples
-						< psut.n_dead_tup
+					WHEN LEAST(
+						current_setting('autovacuum_vacuum_threshold')::bigint
+							+ current_setting('autovacuum_vacuum_scale_factor')::numeric
+								* c.reltuples,
+						NULLIF(current_setting('autovacuum_vacuum_max_threshold', true), '-1')::numeric
+					) < psut.n_dead_tup
 					THEN 'yes'
 					ELSE 'no'
 				END AS expect_autovacuum
@@ -488,15 +493,18 @@ export const INSPECT_QUERIES = {
 	},
 	subscriptions: {
 		describe:
-			"Per-table logical replication progress on this subscriber (pg_subscription_rel)",
+			"Per-table and per-sequence logical replication progress on this subscriber (pg_subscription_rel)",
 		scope: "database",
-		fields: ["subscription", "table_name", "status", "lsn"],
+		fields: ["subscription", "table_name", "kind", "status", "lsn"],
 		emptyMessage: "No subscriptions found on this database.",
 		emptyMessageAll: "No subscriptions found on any database.",
+		// Postgres 19 also syncs sequences. For a sequence, `srsublsn` is the
+		// publisher sequence's page LSN, not replication progress.
 		sql: /* sql */ `
 			SELECT /* neon inspect */
 				sub.subname AS subscription,
 				sr.srrelid::regclass::text AS table_name,
+				CASE c.relkind WHEN 'S' THEN 'sequence' ELSE 'table' END AS kind,
 				CASE sr.srsubstate
 					WHEN 'i' THEN 'initialize'
 					WHEN 'd' THEN 'data being copied'
@@ -508,6 +516,7 @@ export const INSPECT_QUERIES = {
 				sr.srsublsn AS lsn
 			FROM pg_subscription_rel sr
 			JOIN pg_subscription sub ON sub.oid = sr.srsubid
+			JOIN pg_class c ON c.oid = sr.srrelid
 			ORDER BY sub.subname, table_name;
 		`,
 	},

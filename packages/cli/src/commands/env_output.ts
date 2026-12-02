@@ -7,10 +7,14 @@ import {
 	isLegacyFunctionBaseUrlKey,
 	serviceForEnvKey,
 } from "../env_services.js";
-import { NEON_SERVICE_LABELS, NEON_SERVICES } from "../neon_services.js";
+import {
+	NEON_SERVICE_LABELS,
+	NEON_SERVICES,
+	type NeonService,
+} from "../neon_services.js";
 import { getCliName } from "../utils/cli_name.js";
 import type { ResolvedBranchRef } from "../utils/enrichers.js";
-import type { PullOutcome } from "./env.js";
+import type { PullOutcome, StaleStorage } from "./env.js";
 
 /** Wide enough for the longest label ("Object Storage") plus a gutter, so blocks align. */
 const LABEL_WIDTH = 16;
@@ -68,6 +72,22 @@ export const pulledBranch = (branch: ResolvedBranchRef): string =>
 		`(${branch.branchId}${branch.usedDefault ? ", project default" : ""})`,
 	)}`;
 
+const PLAN_SERVICES: Readonly<Record<string, NeonService>> = {
+	auth: "auth",
+	dataApi: "data-api",
+	realtime: "realtime",
+};
+
+/** `bucket:uploads` reads as "bucket uploads"; a service identifier as its label. */
+const undeployedLabel = (identifier: string): string => {
+	const service = PLAN_SERVICES[identifier];
+	if (service) return NEON_SERVICE_LABELS[service];
+	const separator = identifier.indexOf(":");
+	return separator === -1
+		? identifier
+		: `${identifier.slice(0, separator)} ${identifier.slice(separator + 1)}`;
+};
+
 export const formatPulledEnv = (
 	outcome: Extract<PullOutcome, { status: "written" }>,
 	cwd: string,
@@ -114,6 +134,16 @@ export const formatPulledEnv = (
 			),
 		);
 	}
+	if (outcome.undeployed) {
+		const one = outcome.undeployed.length === 1;
+		lines.push(
+			row(
+				"Not deployed",
+				`${outcome.undeployed.map(undeployedLabel).join(", ")}, declared in neon.ts. ` +
+					`Run \`${getCliName()} deploy\` to provision ${one ? "it" : "them"} and pull ${one ? "its" : "their"} variables.`,
+			),
+		);
+	}
 	if (fresh.size > 0) {
 		lines.push("  * new credential value");
 	}
@@ -128,4 +158,36 @@ export const formatPulledEnv = (
 		);
 	}
 	return `${lines.join("\n")}\n`;
+};
+
+/** Names the bucket read behind the removal, so a report carries the response that caused it. */
+export const staleStorageWarning = (
+	stale: StaleStorage,
+	pulled: {
+		branchId: string;
+		file: string;
+		/** The command that pulls this branch into this file again. */
+		retry: string;
+	},
+): string => {
+	const { branchId } = pulled;
+	const removed =
+		`Removed ${stale.removed.join(", ")} from ${pulled.file}: they are Object Storage ` +
+		`credentials for branch ${stale.branchId}`;
+	if (stale.noBuckets === undefined) {
+		return `${removed}, and this pull wrote none for ${branchId}.`;
+	}
+	const { failed } = stale.noBuckets;
+	if (failed === undefined) {
+		return (
+			`${removed}, and the bucket list for ${branchId} came back empty. ` +
+			`Run \`${pulled.retry}\` if ${branchId} should have buckets.`
+		);
+	}
+	const response = [
+		failed.status !== undefined ? ` with HTTP ${failed.status}` : "",
+		failed.requestId ? ` (request id ${failed.requestId})` : "",
+		failed.neonMessage ? `: "${failed.neonMessage}"` : "",
+	].join("");
+	return `${removed}, and the bucket list for ${branchId} failed${response}.`;
 };

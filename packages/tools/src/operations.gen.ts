@@ -116,6 +116,7 @@ export const operationIds = [
 	"getProjectEndpoint",
 	"getProjectJWKS",
 	"getProjectOperation",
+	"getRegionVPCEndpointServices",
 	"getSnapshotSchedule",
 	"grantPermissionToProject",
 	"listApiKeys",
@@ -1540,8 +1541,8 @@ export const operationFactories = {
 			defineOperation({
 				operationId: "deleteOrganizationSpendingLimit",
 				id: "delete_organization_spending_limit",
-				title: "Remove organization spending limit",
-				description: "Removes the configured monthly spending limit for the specified organization.",
+				title: "Remove organization spending notification threshold",
+				description: "Removes the organization's monthly spending notification threshold, which stops the spending notification emails.",
 				inputSchema: z.strictObject({
 	"org_id": zod.zDeleteOrganizationSpendingLimitPath.shape["org_id"].describe("Organization id."),
 }),
@@ -2349,14 +2350,14 @@ export const operationFactories = {
 	"to": zod.zGetConsumptionHistoryPerBranchV2Query.shape["to"].describe("Period end, rounded to granularity."),
 	"granularity": zod.zGetConsumptionHistoryPerBranchV2Query.shape["granularity"].describe("hourly reaches back 168 hours, daily 60 days, monthly one year."),
 	"org_id": zod.zGetConsumptionHistoryPerBranchV2Query.shape["org_id"].describe("Organization id from {{user.organizations}}."),
-	"metrics": zod.zGetConsumptionHistoryPerBranchV2Query.shape["metrics"].describe("Metric names from the tool description; any other returns HTTP 400. extra_branches_month and snapshot_storage_bytes_month are only on {{consumption.perProjectV2}}."),
+	"metrics": zod.zGetConsumptionHistoryPerBranchV2Query.shape["metrics"].describe("Metric names from the tool description; any other returns HTTP 400."),
 }),
 				annotations: { readOnlyHint: true, openWorldHint: false },
 				requiresApproval: false,
 				metadata: {
 					method: "GET",
 					path: "/consumption_history/v2/branches",
-					stability: "beta",
+					stability: "stable",
 					deprecated: false,
 					tags: ["Consumption"],
 				},
@@ -2956,8 +2957,8 @@ export const operationFactories = {
 			defineOperation({
 				operationId: "getOrganizationSpendingLimit",
 				id: "get_organization_spending_limit",
-				title: "Retrieve organization spending limit",
-				description: "Returns the configured monthly spending limit for the specified organization.",
+				title: "Retrieve organization spending notification threshold",
+				description: "Returns the organization's monthly spending notification threshold, in cents.",
 				inputSchema: z.strictObject({
 	"org_id": zod.zGetOrganizationSpendingLimitPath.shape["org_id"].describe("Organization id."),
 }),
@@ -3596,6 +3597,37 @@ export const operationFactories = {
 				invoke: (client, input, signal) =>
 					raw.getProjectOperation({
 			path: optionalGroup({ "project_id": input["project_id"], "operation_id": input["operation_id"] }, true),
+			client,
+			signal,
+			throwOnError: true,
+		}),
+			}),
+			client,
+		),
+	"getRegionVPCEndpointServices": (client: Client) =>
+		bindOperation(
+			defineOperation({
+				operationId: "getRegionVPCEndpointServices",
+				id: "get_region_vpc_endpoint_services",
+				title: "List VPC endpoint service names for a region",
+				description: "Lists the AWS VPC endpoint service names Neon currently offers in the given region, for PrivateLink / Neon Private Networking.",
+				inputSchema: z.strictObject({
+	"region_id": zod.zGetRegionVpcEndpointServicesPath.shape["region_id"],
+	"org_id": zod.zGetRegionVpcEndpointServicesQuery.shape["org_id"].optional(),
+}),
+				annotations: { readOnlyHint: true, openWorldHint: false },
+				requiresApproval: false,
+				metadata: {
+					method: "GET",
+					path: "/regions/{region_id}/vpc_endpoint_services",
+					stability: "beta",
+					deprecated: false,
+					tags: ["Region"],
+				},
+				invoke: (client, input, signal) =>
+					raw.getRegionVpcEndpointServices({
+			path: optionalGroup({ "region_id": input["region_id"] }, true),
+			query: optionalGroup({ "org_id": input["org_id"] }, false),
 			client,
 			signal,
 			throwOnError: true,
@@ -4640,7 +4672,7 @@ export const operationFactories = {
 	"limit": zod.zQueryProjectBranchLogsBody.shape["limit"],
 	"cursor": zod.zQueryProjectBranchLogsBody.shape["cursor"],
 	"sort_order": zod.zQueryProjectBranchLogsBody.shape["sort_order"],
-	"source": zod.zQueryProjectBranchLogsBody.shape["source"].describe("Only records emitted by this Neon service. neon_auth returns 404 telemetry_not_enabled when the project's Neon Auth logs are not enabled, even when other sources return logs."),
+	"source": zod.zQueryProjectBranchLogsBody.shape["source"].describe("Only this Neon service's records. neon_auth 404s telemetry_not_enabled when the project's Neon Auth logs are off."),
 	"service_name": zod.zQueryProjectBranchLogsBody.shape["service_name"],
 	"scope_name": zod.zQueryProjectBranchLogsBody.shape["scope_name"],
 	"minimum_severity": zod.zQueryProjectBranchLogsBody.shape["minimum_severity"],
@@ -5272,11 +5304,11 @@ export const operationFactories = {
 			defineOperation({
 				operationId: "setOrganizationSpendingLimit",
 				id: "set_organization_spending_limit",
-				title: "Set organization spending limit",
-				description: "Sets the monthly spending limit for the specified organization.",
+				title: "Set organization spending notification threshold",
+				description: "Sets a monthly spending notification threshold for the organization, in cents.",
 				inputSchema: z.strictObject({
 	"org_id": zod.zSetOrganizationSpendingLimitPath.shape["org_id"].describe("Organization id."),
-	"spending_limit_cents": zod.zSetOrganizationSpendingLimitBody.shape["spending_limit_cents"],
+	"spending_limit_cents": zod.zSetOrganizationSpendingLimitBody.shape["spending_limit_cents"].describe("Monthly threshold in cents."),
 }),
 				annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
 				requiresApproval: true,

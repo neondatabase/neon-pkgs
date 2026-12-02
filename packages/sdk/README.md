@@ -104,7 +104,7 @@ The `error` channel carries a typed hierarchy (all `Error` subclasses with a `ki
 | Class | `kind` | Notable fields |
 | --- | --- | --- |
 | `NeonError` | (base) | `message`, `kind` |
-| `NeonApiError` | `"api"` | `status`, `code`, `requestId`, `response`, `body` |
+| `NeonApiError` | `"api"` | `status`, `code`, `requestId`, `cfRay`, `response`, `body` |
 | `NeonNotFoundError` | `"not_found"` | (404) — extends `NeonApiError` |
 | `NeonAuthError` | `"auth"` | (401/403) |
 | `NeonRateLimitError` | `"rate_limit"` | (429, after retries) |
@@ -131,6 +131,7 @@ const { error } = await neon.branches.get({ projectId: pid, branchId: "nope" });
 if (error?.kind === "not_found") {
   error.status;    // 404
   error.requestId; // string | undefined
+  error.cfRay;     // string | undefined
 }
 if (error?.kind === "network") {
   error.reason;    // "ECONNRESET"
@@ -173,6 +174,22 @@ if (error instanceof NeonNetworkError) {
   error.reason; // "ECONNRESET"
   error.message; // 'Network error: no response received from the Neon API (ECONNRESET).'
 }
+```
+
+`describeTransportFailure(error)` reads the same reason from any other `fetch` failure, such as
+the `TypeError: fetch failed` a SQL driver reports.
+
+A project-scoped API key reaches one project. `GET /auth` reports it as `api_key_org`, the same
+as an organization key, and the API refuses it everything outside that project, listing projects
+included, with a `NeonNotFoundError` that names the project only in its message.
+`scopedKeyProjectId` reads it from the error's `body`:
+
+```ts
+import { scopedKeyProjectId } from "@neon/sdk";
+
+const { error } = await neon.projects.list().page();
+const projectId =
+  error?.kind === "not_found" ? scopedKeyProjectId(error.body) : undefined;
 ```
 
 Validating ids and other path parameters before passing them in is the caller's

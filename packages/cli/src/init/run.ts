@@ -1038,6 +1038,7 @@ export const runInit = async (props: InitProps): Promise<void> => {
 					continue;
 				}
 				if (completed.includes(toolingStep.kind)) {
+					funnel.toolingInstalled.push(toolingStep.kind);
 					funnel.agentsInstalled = uniqueAgents([
 						...funnel.agentsInstalled,
 						...agentsForStep(plan, toolingStep.kind),
@@ -1403,6 +1404,7 @@ export const runInit = async (props: InitProps): Promise<void> => {
 						error.command,
 						linkDeferredPull,
 						error.message,
+						error.hint,
 					);
 					printInitDone(
 						formatInitDone({
@@ -1665,6 +1667,7 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			...(extrasSetup(funnel.agentSetup) !== undefined
 				? { agent_setup: extrasSetup(funnel.agentSetup) }
 				: {}),
+			tooling_installed: funnel.toolingInstalled,
 		});
 	} catch (error) {
 		restoreCursor();

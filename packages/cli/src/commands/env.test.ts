@@ -39,6 +39,7 @@ import yargs from "yargs/yargs";
 import { clearAuthContext, setAuthContext } from "../auth_context.js";
 import { writeClaimableCredentials } from "../claimable/state.js";
 import { readEnvFile } from "../env_file.js";
+import { matchErrorCode } from "../errors.js";
 import {
 	type AutoPullResult,
 	autoPullEnvAfterPin,
@@ -2120,6 +2121,337 @@ describe("autoPullEnvAfterPin (bundled into link / checkout)", () => {
 		expect(result.status).toBe("failed");
 		// Nothing is written when the pull fails before resolving any vars.
 		expect(existsSync(join(cwd, ".env.local"))).toBe(false);
+	});
+
+	describe("when neon.ts declares resources the branch does not have yet", () => {
+		const PIPELINE_POLICY =
+			"export default {\n" +
+			"  functions: { pipeline: { name: 'CSV Pipeline', source: './index.ts' } },\n" +
+			"  triggers: {\n" +
+			"    'nightly-report': { type: 'schedule', function: 'pipeline', cron: '0 4 * * *', functionPath: '/report' },\n" +
+			"    'ingest-uploads': { type: 'storage_object_created', function: 'pipeline', bucket: 'pipeline-data', prefix: 'uploads/', functionPath: '/ingest' },\n" +
+			"  },\n" +
+			"  buckets: { 'pipeline-data': {} },\n" +
+			"};\n";
+		const PREVIOUS_BRANCH_ENV =
+			"DATABASE_URL=postgresql://neondb_owner:pw@br-previous-pooler.fake.neon.tech/neondb\n" +
+			"NEON_BRANCH=dev\n" +
+			"NEON_BRANCH_ID=br-previous\n" +
+			"NEON_AUTH_BASE_URL=https://auth-previous.fake.neon.tech\n" +
+			"AWS_ACCESS_KEY_ID=cred-previous\n" +
+			"AWS_ENDPOINT_URL_S3=https://br-previous.storage.fake.neon.tech\n" +
+			"APP_SECRET=keep-me\n";
+
+		it("replaces the previous branch's env with this branch's and names what to deploy", async () => {
+			writeFileSync(join(cwd, "neon.ts"), PIPELINE_POLICY);
+			writeFileSync(join(cwd, ".env.local"), PREVIOUS_BRANCH_ENV);
+
+			let result: Awaited<ReturnType<typeof autoPullEnvAfterPin>> = {
+				status: "skipped",
+			};
+			const logged = stripAnsi(
+				await captureLog(async () => {
+					result = await autoPullEnvAfterPin({
+						...baseProps(new FakeNeonApi(), cwd),
+						envPull: true,
+					});
+				}),
+			);
+
+			expect(result).toMatchObject({
+				status: "written",
+				undeployed: ["bucket:pipeline-data"],
+			});
+			const env = readEnvFile(join(cwd, ".env.local"));
+			expect(env.DATABASE_URL).toContain(`${BRANCH_ID}-pooler`);
+			expect(env.NEON_BRANCH).toBe(BRANCH_NAME);
+			expect(env.NEON_BRANCH_ID).toBe(BRANCH_ID);
+			expect(env.NEON_AUTH_BASE_URL).toBeUndefined();
+			expect(env.AWS_ACCESS_KEY_ID).toBeUndefined();
+			expect(env.AWS_ENDPOINT_URL_S3).toBeUndefined();
+			expect(env.APP_SECRET).toBe("keep-me");
+			expect(logged).toContain(
+				"Not deployed    bucket pipeline-data, declared in neon.ts. " +
+					"Run `neon deploy` to provision it and pull its variables.",
+			);
+			expect(logged).toContain(
+				"WARNING: Removed AWS_ACCESS_KEY_ID, AWS_ENDPOINT_URL_S3 from .env.local: " +
+					"they are Object Storage credentials for branch br-previous, and this " +
+					`pull wrote none for ${BRANCH_ID}.`,
+			);
+			expect(logged).not.toContain("trigger:");
+			expect(logged).not.toContain("pulling its Neon env vars failed");
+		});
+
+		it("writes the function host suffix when neon.ts declares no functions", async () => {
+			writeFileSync(
+				join(cwd, "neon.ts"),
+				"export default { buckets: { 'pipeline-data': {} } };\n",
+			);
+
+			await autoPullEnvAfterPin({
+				...baseProps(new FakeNeonApi(), cwd),
+				envPull: true,
+			});
+
+			const env = readEnvFile(join(cwd, ".env.local"));
+			expect(env.DATABASE_URL).toBeDefined();
+			expect(env.NEON_FUNCTION_HOST_SUFFIX).toBeDefined();
+		});
+
+		it("still pulls object storage when one declared bucket exists", async () => {
+			writeFileSync(
+				join(cwd, "neon.ts"),
+				"export default { buckets: { assets: {}, uploads: {} } };\n",
+			);
+
+			writeFileSync(
+				join(cwd, ".env.local"),
+				"AWS_ACCESS_KEY_ID=cred-previous\n",
+			);
+
+			let result: Awaited<ReturnType<typeof autoPullEnvAfterPin>> = {
+				status: "skipped",
+			};
+			const logged = stripAnsi(
+				await captureLog(async () => {
+					result = await autoPullEnvAfterPin({
+						...baseProps(new StorageNeonApi(), cwd),
+						envPull: true,
+					});
+				}),
+			);
+
+			expect(result).toMatchObject({
+				status: "written",
+				undeployed: ["bucket:uploads"],
+			});
+			const env = readEnvFile(join(cwd, ".env.local"));
+			expect(env.AWS_ACCESS_KEY_ID).toBe("cred-fake-0001");
+			expect(env.AWS_SECRET_ACCESS_KEY).toBeDefined();
+			expect(logged).toContain("Not deployed    bucket uploads");
+			expect(logged).not.toContain(
+				"Object Storage credentials for branch",
+			);
+		});
+
+		it("an explicit env pull writes the branch's env and names what to deploy", async () => {
+			writeFileSync(join(cwd, "neon.ts"), PIPELINE_POLICY);
+			writeFileSync(join(cwd, ".env.local"), PREVIOUS_BRANCH_ENV);
+
+			let result: Awaited<ReturnType<typeof pull>> = { status: "empty" };
+			const logged = stripAnsi(
+				await captureLog(async () => {
+					result = await pull(baseProps(new FakeNeonApi(), cwd), {
+						announce: true,
+					});
+				}),
+			);
+
+			expect(result).toMatchObject({
+				status: "written",
+				undeployed: ["bucket:pipeline-data"],
+			});
+			const env = readEnvFile(join(cwd, ".env.local"));
+			expect(env.NEON_BRANCH_ID).toBe(BRANCH_ID);
+			expect(env.APP_SECRET).toBe("keep-me");
+			expect(logged).toContain(
+				"Not deployed    bucket pipeline-data, declared in neon.ts. " +
+					"Run `neon deploy` to provision it and pull its variables.",
+			);
+		});
+
+		it("does not call the user's own AWS_* keys stale", async () => {
+			writeFileSync(join(cwd, "neon.ts"), PIPELINE_POLICY);
+			writeFileSync(
+				join(cwd, ".env.local"),
+				"AWS_ACCESS_KEY_ID=AKIAOWN\nAWS_ENDPOINT_URL_S3=https://s3.us-east-1.amazonaws.com\n",
+			);
+
+			const logged = stripAnsi(
+				await captureLog(async () => {
+					await pull(baseProps(new FakeNeonApi(), cwd));
+				}),
+			);
+
+			expect(logged).toContain("Not deployed    bucket pipeline-data");
+			expect(logged).not.toContain(
+				"Object Storage credentials for branch",
+			);
+			expect(readEnvFile(join(cwd, ".env.local")).AWS_ACCESS_KEY_ID).toBe(
+				"AKIAOWN",
+			);
+		});
+	});
+
+	describe("when the branch's bucket list has no buckets", () => {
+		class UnavailableBucketsApi extends FakeNeonApi {
+			override async listBranchBuckets(): Promise<never> {
+				throw new PlatformError(
+					ErrorCode.FeatureUnavailable,
+					"Object storage (buckets) isn't available for this Neon project.",
+					{
+						details: {
+							status: 503,
+							neonMessage:
+								"object storage not available for this project",
+							requestId: "req-buckets-1",
+						},
+					},
+				);
+			}
+		}
+		const storageEnv = (branch: string): string =>
+			`AWS_ACCESS_KEY_ID=cred-${branch}\n` +
+			`AWS_SECRET_ACCESS_KEY=secret-${branch}\n` +
+			`AWS_ENDPOINT_URL_S3=https://${branch}.storage.c-1.us-east-2.aws.neon.tech\n` +
+			"AWS_REGION=us-east-2\n";
+
+		it("removes another branch's credentials and names the bucket response", async () => {
+			writeFileSync(join(cwd, ".env.local"), storageEnv("br-parent"));
+
+			let result: Awaited<ReturnType<typeof autoPullEnvAfterPin>> = {
+				status: "skipped",
+			};
+			const logged = stripAnsi(
+				await captureLog(async () => {
+					result = await autoPullEnvAfterPin({
+						...baseProps(new UnavailableBucketsApi(), cwd),
+						envPull: true,
+					});
+				}),
+			);
+
+			expect(result).toMatchObject({
+				status: "written",
+				staleStorage: {
+					branchId: "br-parent",
+					noBuckets: {
+						failed: {
+							status: 503,
+							neonMessage:
+								"object storage not available for this project",
+							requestId: "req-buckets-1",
+						},
+					},
+				},
+			});
+			const env = readEnvFile(join(cwd, ".env.local"));
+			expect(env.AWS_ACCESS_KEY_ID).toBeUndefined();
+			expect(env.AWS_SECRET_ACCESS_KEY).toBeUndefined();
+			expect(env.AWS_ENDPOINT_URL_S3).toBeUndefined();
+			expect(env.AWS_REGION).toBe("us-east-2");
+			expect(logged).toContain(
+				"WARNING: Removed AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_ENDPOINT_URL_S3 " +
+					"from .env.local: they are Object Storage credentials for branch br-parent, " +
+					`and the bucket list for ${BRANCH_ID} failed with HTTP 503 (request id req-buckets-1): ` +
+					'"object storage not available for this project".',
+			);
+			expect(logged).not.toMatch(/^\s+Removed/m);
+		});
+
+		it("keeps this branch's own credentials", async () => {
+			writeFileSync(join(cwd, ".env.local"), storageEnv(BRANCH_ID));
+
+			const logged = stripAnsi(
+				await captureLog(async () => {
+					await pull(baseProps(new FakeNeonApi(), cwd));
+				}),
+			);
+
+			expect(readEnvFile(join(cwd, ".env.local")).AWS_ACCESS_KEY_ID).toBe(
+				`cred-${BRANCH_ID}`,
+			);
+			expect(logged).not.toContain(
+				"Object Storage credentials for branch",
+			);
+		});
+	});
+});
+
+/** A project created with a custom owner role, plus a second app role: no `neondb_owner`. */
+class TwoRoleNeonApi extends FakeNeonApi {
+	override async listBranchRoles(
+		projectId: string,
+		branchId: string,
+	): Promise<NeonRoleSnapshot[]> {
+		void projectId;
+		return [
+			{ name: "app_owner", branchId, protected: false },
+			{ name: "app_reader", branchId, protected: false },
+		];
+	}
+	override async listBranchDatabases(
+		projectId: string,
+		branchId: string,
+	): Promise<NeonDatabaseSnapshot[]> {
+		void projectId;
+		return [{ name: "app", branchId, ownerName: "app_owner" }];
+	}
+}
+
+describe("env pull --role-name", () => {
+	let cwd: string;
+	beforeEach(() => {
+		cwd = mkdtempSync(join(tmpdir(), "neonctl-env-role-"));
+	});
+	afterEach(() => {
+		rmSync(cwd, { recursive: true, force: true });
+	});
+
+	const runPull = (argv: string[], api: FakeNeonApi) =>
+		builder(
+			yargs()
+				.exitProcess(false)
+				.fail((message, error) => {
+					throw error ?? new Error(message);
+				}),
+		).parseAsync(["pull", ...argv], baseProps(api, cwd));
+
+	it("names the flag when the branch's role cannot be auto-picked", async () => {
+		const error = await runPull([], new TwoRoleNeonApi()).then(
+			() => undefined,
+			(err: unknown) => err,
+		);
+		if (!(error instanceof Error)) {
+			throw new Error("env pull picked a role on an ambiguous branch");
+		}
+		expect(error.message).toMatch(
+			/has 2 roles and none is "neondb_owner".*`--role-name` to the Neon CLI's `neon env pull`/,
+		);
+		expect(matchErrorCode(error.message)).toBe("AMBIGUOUS_BRANCH_ROLE");
+		expect(existsSync(join(cwd, ".env.local"))).toBe(false);
+	});
+
+	it("connects DATABASE_URL and DATABASE_URL_UNPOOLED as the named role", async () => {
+		await runPull(["--role-name", "app_reader"], new TwoRoleNeonApi());
+
+		const env = readEnvFile(join(cwd, ".env.local"));
+		expect(new URL(env.DATABASE_URL).username).toBe("app_reader");
+		expect(new URL(env.DATABASE_URL_UNPOOLED).username).toBe("app_reader");
+	});
+
+	it("applies the named role when a neon.ts sets the policy", async () => {
+		writeFileSync(join(cwd, "neon.ts"), "export default {};\n");
+
+		await runPull(["--role-name", "app_owner"], new TwoRoleNeonApi());
+
+		const env = readEnvFile(join(cwd, ".env.local"));
+		expect(new URL(env.DATABASE_URL).username).toBe("app_owner");
+	});
+
+	it("lists the branch's roles when the named role does not exist", async () => {
+		await expect(
+			runPull(["--role-name", "app_writer"], new TwoRoleNeonApi()),
+		).rejects.toThrow(
+			/role "app_writer" not found.*Existing roles: app_owner, app_reader/,
+		);
+	});
+
+	it("rejects an empty role name instead of auto-picking", async () => {
+		await expect(
+			runPull(["--role-name", ""], new TwoRoleNeonApi()),
+		).rejects.toThrow("--role-name cannot be empty");
 	});
 });
 
