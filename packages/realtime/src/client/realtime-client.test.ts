@@ -1791,6 +1791,45 @@ describe("RealtimeClient", () => {
 		client.close();
 	});
 
+	it("does not let an older renewal acceptance hide a newer refresh failure", async () => {
+		useFakeWebSocket();
+		vi.useFakeTimers();
+		const client = createRealtimeClient({ url: "ws://live.test/v1" });
+		const seal = vi
+			.fn(async () => query("wrong", "22".repeat(32)))
+			.mockImplementationOnce(async () => ({
+				...query("valid"),
+				expiresAt: Date.now() + 10_001,
+			}));
+		const subscription = client.subscribe(
+			{ ...query("initial"), expiresAt: Date.now() + 10_001 },
+			{ sealer: { seal } },
+		);
+		const socket = connectAndAdmit();
+		answerHeartbeats(socket);
+		baselineSync(socket, "before");
+		subscription.autoRenew();
+		await vi.advanceTimersByTimeAsync(1);
+		expect(socket.sent.at(-1)).toMatchObject({
+			type: "renew",
+			authorization: query("valid").capability,
+		});
+		await vi.advanceTimersByTimeAsync(1_000);
+		const failed = subscription.getState();
+		expect(failed).toMatchObject({
+			status: "error",
+			error: { code: "QUERY_REFRESH_FAILED" },
+		});
+		socket.receive({ type: "renewed", live_id: "41" });
+		await vi.advanceTimersByTimeAsync(0);
+		expect(subscription.getState()).toBe(failed);
+		const recovery = subscription.renew(query("manual recovery"));
+		socket.receive({ type: "renewed", live_id: "41" });
+		await recovery;
+		expect(subscription.getState().status).toBe("live");
+		client.close();
+	});
+
 	it("keeps a refresh error visible until manual renewal succeeds", async () => {
 		useFakeWebSocket();
 		vi.useFakeTimers();
