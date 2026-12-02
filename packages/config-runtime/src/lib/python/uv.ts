@@ -205,13 +205,15 @@ export async function ensurePinnedUv(
 		}
 		wheel = new Uint8Array(await response.arrayBuffer());
 	} catch (cause) {
+		// The CLI prints "Could not reach the Neon API" in place of any error that has a socket
+		// failure in its cause chain or says "fetch failed", which would hide both PyPI and
+		// NEON_UV. So this error has no cause, and its message names the socket error instead.
 		throw new PlatformError(
 			ErrorCode.NetworkError,
 			[
-				`Couldn't download uv ${PINNED_UV_VERSION} from ${download.url}: ${cause instanceof Error ? cause.message : String(cause)}`,
+				`Couldn't download uv ${PINNED_UV_VERSION} from ${download.url}: ${describeFetchFailure(cause)}`,
 				`If this network can't reach PyPI's file host, set NEON_UV to the path of a uv ${PINNED_UV_VERSION} binary.`,
 			].join("\n"),
-			{ cause },
 		);
 	}
 	const digest = sha256(wheel);
@@ -249,6 +251,22 @@ export async function ensurePinnedUv(
 	}
 	await writeFile(marker, `${sha256(contents)}\n`);
 	return binary;
+}
+
+/**
+ * A failed download as one line. Node's `fetch` throws a bare "fetch failed" and keeps what
+ * went wrong (`ECONNRESET`, `ENOTFOUND`, a certificate error, …) on its `cause`, so that is
+ * what this names.
+ */
+function describeFetchFailure(error: unknown): string {
+	if (!(error instanceof Error)) return String(error);
+	const inner = error.cause;
+	if (!(inner instanceof Error)) return error.message;
+	const code = (inner as { code?: unknown }).code;
+	if (typeof code !== "string" || inner.message.includes(code)) {
+		return `the connection failed: ${inner.message}`;
+	}
+	return `the connection failed: ${code}, ${inner.message}`;
 }
 
 /** Whether the cache holds an intact binary: present, and matching the hash recorded for it. */

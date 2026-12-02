@@ -258,6 +258,35 @@ describe("ensurePinnedUv", () => {
 		expect(message).toContain("set NEON_UV");
 	});
 
+	test("a connection failure names its socket error and leaves no network cause behind", async () => {
+		const { download } = fakeWheel();
+		// What Node's fetch throws when a firewall resets the connection.
+		const reset = async (): Promise<Response> => {
+			throw new TypeError("fetch failed", {
+				cause: Object.assign(new Error("read ECONNRESET"), {
+					code: "ECONNRESET",
+				}),
+			});
+		};
+		const error = await ensurePinnedUv(options(download, reset)).then(
+			() => undefined,
+			(e: unknown) => e,
+		);
+		expect(error).toBeInstanceOf(Error);
+		const message = (error as Error).message;
+		expect(message).toContain(
+			`Couldn't download uv ${PINNED_UV_VERSION} from ${download.url}: the connection failed: read ECONNRESET`,
+		);
+		expect(message).toContain("set NEON_UV");
+		// The CLI prints "Could not reach the Neon API" in place of any error that has a
+		// socket failure in its cause chain or says "fetch failed" (isNetworkError in
+		// packages/cli/src/errors.ts), which would hide this message.
+		expect((error as Error).cause).toBeUndefined();
+		expect(message).not.toMatch(
+			/fetch failed|failed to fetch|network error/i,
+		);
+	});
+
 	test("a machine without a pinned wheel gets an error naming the ones there are", async () => {
 		const message = await failure(
 			ensurePinnedUv({
