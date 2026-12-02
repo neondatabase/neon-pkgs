@@ -25,6 +25,7 @@ export type ErrorCode =
 	| "NON_INTERACTIVE"
 	| "AUTH_TIMEOUT"
 	| "AUTH_REJECTED"
+	| "AUTH_EXPIRED"
 	| "NOT_SIGNED_IN"
 	| "NODE_VERSION_UNSUPPORTED"
 	| "GIT_NOT_FOUND"
@@ -47,6 +48,11 @@ const ERROR_MATCHERS = [
 	[/^No interactive terminal\./, "NON_INTERACTIVE"],
 	[/^Authentication timed out after /, "AUTH_TIMEOUT"],
 	[/^The Neon authorization server rejected the sign-in: /, "AUTH_REJECTED"],
+	// Before NOT_SIGNED_IN, which would also match the no-terminal wording.
+	[
+		/^(?:Not signed in: p|Cannot run interactive auth in CI\. P)rofile "[^"]*" holds a session that has expired/,
+		"AUTH_EXPIRED",
+	],
 	[
 		/^Not signed in: .*no terminal to start a browser sign-in/,
 		"NOT_SIGNED_IN",

@@ -33,6 +33,7 @@ import {
 	upsertProfile,
 } from "@neon-internals/cli-core/profiles";
 import type yargs from "yargs";
+import { recordCommandSuccessExtras } from "../analytics.js";
 import type { NeonApiClient } from "../api.js";
 import { getApiClient, isNeonApiError } from "../api.js";
 import {
@@ -46,6 +47,8 @@ import {
 import {
 	API_KEYS_CONSOLE_URL,
 	ciKeyGuidance,
+	refreshTokenWasRejected,
+	rememberRejectedRefreshToken,
 	setAuthContext,
 	signInGuidance,
 } from "../auth_context.js";
@@ -79,7 +82,7 @@ import {
 	readContextFile,
 } from "../context.js";
 import { storeFor } from "../credential_io.js";
-import { hasTerminal, isCi } from "../env.js";
+import { getCliAgent, hasTerminal, isCi } from "../env.js";
 import { hostsForProfile, hostUpdateFor, issuingHosts } from "../hosts.js";
 import { log } from "../log.js";
 import { withExclusiveLock } from "../refresh_lock.js";
@@ -441,6 +444,14 @@ const handleExistingToken = async (
 	props: CredentialProps & { configDir: string },
 	at: CredentialLocation,
 ): Promise<ResolvedAuth | null> => {
+	// Checked before the access token: a 401 retry holds one that `expires_at` still calls usable.
+	if (refreshTokenWasRejected(tokenSet.refresh_token)) {
+		throw new AuthRefreshError(
+			"The Neon authorization server rejected the stored session.",
+			{ terminal: true },
+		);
+	}
+
 	if (isAccessTokenUsable(tokenSet, Date.now())) {
 		log.debug("Using existing valid access_token");
 		const apiKey = tokenSet.access_token ?? "";
@@ -517,9 +528,17 @@ const performRefresh = async (
 					),
 				);
 			} catch (err) {
-				throw err instanceof AuthRefreshError
-					? err
-					: classifyRefreshFailure(err);
+				const failure =
+					err instanceof AuthRefreshError
+						? err
+						: classifyRefreshFailure(err);
+				if (
+					failure.terminal &&
+					typeof current.refresh_token === "string"
+				) {
+					rememberRejectedRefreshToken(current.refresh_token);
+				}
+				throw failure;
 			}
 
 			const next = oauthCredentialsFromTokenSet(
@@ -990,6 +1009,7 @@ export const ensureAuth = async (
 
 	const at = locationForAuth(props.configDir, selection.profile);
 	const loaded = storeFor(props.configDir).read(at);
+	let grantRejected = false;
 
 	if (loaded !== null) {
 		log.debug("Trying to read credentials from %s", credentialLabel(at));
@@ -1057,17 +1077,14 @@ export const ensureAuth = async (
 				return;
 			}
 		} catch (err) {
-			if (err instanceof AuthRefreshError) {
-				if (isLocalDev || isBootstrap || isMcp) {
-					log.warning(
-						"%s Continuing without credentials.",
-						err.message,
-					);
-					return;
-				}
-				throw err;
+			if (!(err instanceof AuthRefreshError)) throw err;
+			if (isLocalDev || isBootstrap || isMcp) {
+				log.warning("%s Continuing without credentials.", err.message);
+				return;
 			}
-			throw err;
+			if (!err.terminal) throw err;
+			log.debug("%s", err.message);
+			grantRejected = true;
 		}
 	} else {
 		log.debug(
@@ -1141,12 +1158,26 @@ export const ensureAuth = async (
 		);
 	}
 
+	// Only a rejected grant: an agent with a terminal and no usable credential keeps the browser
+	// sign-in it already gets.
+	if (grantRejected && !forceAuth && getCliAgent(process.env) !== undefined) {
+		throw new Error(
+			`Not signed in: profile "${selection.profile}" ${state}.\n${signInHint}`,
+		);
+	}
+
+	if (loaded !== null) {
+		log.info(`Profile "${selection.profile}" ${state}. Signing in again.`);
+	}
 	// Use the resolved profile so `NEON_PROFILE` cannot overwrite `DEFAULT`.
 	const apiKey = await authFlow({
 		...props,
 		profile: selection.profile,
 		hosts: hostUpdateFor(selection.profile),
 	});
+	if (loaded !== null) {
+		recordCommandSuccessExtras({ expired_session_sign_in: true });
+	}
 	props.apiKey = apiKey;
 	props.apiClient = getApiClient({
 		apiKey,

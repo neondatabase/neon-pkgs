@@ -18,7 +18,6 @@ import {
 	UnreadableResponseError,
 } from "./api.js";
 import { AuthRefreshError, defaultClientID } from "./auth.js";
-import { getAuthContext } from "./auth_context.js";
 import { recoverFrom401 } from "./auth_recovery.js";
 import { ensureAuth } from "./commands/auth.js";
 import { lazyCommands, preloadCommand } from "./commands/manifest.js";
@@ -303,12 +302,6 @@ async function handleError(
 
 	if (err instanceof AuthRefreshError) {
 		log.error(err.message);
-		if (err.terminal) {
-			const context = getAuthContext();
-			log.error(
-				`Run \`neon login --profile ${context?.profile ?? "DEFAULT"}\` to sign in again.`,
-			);
-		}
 		sendError(err, "AUTH_FAILED");
 		return false;
 	}

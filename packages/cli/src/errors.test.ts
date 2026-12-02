@@ -51,6 +51,22 @@ describe("matchErrorCode", () => {
 				"AUTH_REJECTED",
 			],
 			[
+				'Not signed in: profile "DEFAULT" holds a session that has expired, and this shell has no terminal to start a browser sign-in from.\nSign in with a browser on this machine: `neon login`',
+				"AUTH_EXPIRED",
+			],
+			[
+				'Not signed in: profile "work" holds a session that has expired.\nSign in with a browser on this machine: `neon login --profile work`',
+				"AUTH_EXPIRED",
+			],
+			[
+				'Cannot run interactive auth in CI. Profile "DEFAULT" holds a session that has expired.\nSet NEON_API_KEY to an API key from https://console.neon.tech/app/settings/api-keys.',
+				"AUTH_EXPIRED",
+			],
+			[
+				'Not signed in: profile "DEFAULT" has no stored credential, and this shell has no terminal to start a browser sign-in from.',
+				"NOT_SIGNED_IN",
+			],
+			[
 				"neon skills needs Node.js 22.20.0 or newer to run the skills CLI. This process is Node.js 22.14.0. Upgrade Node.js, then retry.",
 				"NODE_VERSION_UNSUPPORTED",
 			],

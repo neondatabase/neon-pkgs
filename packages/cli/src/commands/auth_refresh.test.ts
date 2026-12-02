@@ -3,6 +3,7 @@
 import { type ChildProcess, fork } from "node:child_process";
 import {
 	existsSync,
+	mkdirSync,
 	mkdtempSync,
 	readFileSync,
 	rmSync,
@@ -10,6 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { MutableResponse, OAuth2Server } from "oauth2-mock-server";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { matchErrorCode } from "../errors.js";
 import { passesOutput } from "../test_utils/fixtures.js";
@@ -17,6 +19,8 @@ import {
 	type NeonApiServer,
 	startNeonApiServer,
 } from "../test_utils/neon_api_server.js";
+import { startOauthServer } from "../test_utils/oauth_server.js";
+import { spawnInPty } from "../test_utils/pty.js";
 import {
 	type RotatingOauthServer,
 	startRotatingOauthServer,
@@ -143,6 +147,85 @@ const runCli = (
 	});
 };
 
+// The forked CLI's stdio streams are all pipes, as in an agent's shell. An empty PATH leaves the
+// browser opener nothing to launch, so a regression cannot open the developer's browser.
+const noTerminal = (): Record<string, string> => ({
+	CI: "",
+	NO_UPDATE_NOTIFIER: "1",
+	PATH: join(configDir, "empty-path"),
+});
+
+/** stdout and stderr together, in arrival order; a pty child writes everything to stdout. */
+const outputOf = (child: ChildProcess, onData: (all: string) => void) => {
+	let all = "";
+	const append = (d: Buffer) => {
+		all += d.toString();
+		onData(all);
+	};
+	child.stdout?.on("data", append);
+	child.stderr?.on("data", append);
+	return () => all;
+};
+
+const untilOutput = (
+	child: ChildProcess,
+	text: string | RegExp,
+	options: { kill?: boolean } = {},
+): Promise<string> =>
+	new Promise((resolve, reject) => {
+		const found = (all: string) =>
+			typeof text === "string" ? all.includes(text) : text.test(all);
+		const timer = setTimeout(() => {
+			child.kill("SIGKILL");
+			reject(new Error(`output never contained ${text}: ${read()}`));
+		}, 30_000);
+		const read = outputOf(child, (all) => {
+			if (!found(all)) return;
+			clearTimeout(timer);
+			if (options.kill !== false) child.kill("SIGKILL");
+			resolve(all);
+		});
+		child.on("close", (code) => {
+			clearTimeout(timer);
+			if (!found(read())) {
+				reject(new Error(`exited ${code} before ${text}: ${read()}`));
+			}
+		});
+	});
+
+/** The whole line: output arrives in chunks, and a cut-off URL fails the state check. */
+const AUTH_URL_LINE = /Auth Url: \S+\r?\n/;
+
+const untilExit = (
+	child: ChildProcess,
+): Promise<{ code: number; output: string }> =>
+	new Promise((resolve, reject) => {
+		const timer = setTimeout(() => {
+			child.kill("SIGKILL");
+			reject(new Error(`did not exit within 30s: ${read()}`));
+		}, 30_000);
+		const read = outputOf(child, () => {});
+		child.on("error", (err) => {
+			clearTimeout(timer);
+			reject(err);
+		});
+		child.on("close", (code) => {
+			clearTimeout(timer);
+			resolve({ code: code ?? -1, output: read() });
+		});
+	});
+
+/** Follows the printed Auth Url's redirect to the CLI's loopback callback, as a browser would. */
+const visitLikeABrowser = async (output: string): Promise<void> => {
+	const url = /Auth Url: (\S+)/.exec(output)?.[1];
+	if (!url) throw new Error(`No Auth Url in: ${output}`);
+	const authorize = await fetch(url, { redirect: "manual" });
+	const callback = authorize.headers.get("location");
+	if (!callback) throw new Error("The authorize step did not redirect");
+	const landed = await fetch(callback);
+	expect(landed.status).toBe(200);
+};
+
 describe("a valid session", () => {
 	it("is used as-is, without contacting the authorization server", async () => {
 		seedCredentials();
@@ -218,19 +301,26 @@ describe("an expired session", () => {
 		expect(readStored().refresh_token).toBe(before.refresh_token);
 	});
 
-	it("reports a dead grant instead of opening a browser", async () => {
+	it("reports a dead grant in CI as an expired session, pointing at NEON_API_KEY", async () => {
 		const before = seedCredentials({ expires_at: Date.now() - 1000 });
 		oauth.revoke(before.refresh_token as string);
 
-		const result = await runCli();
+		const result = await runCli(["projects", "list"]);
 
 		expect(result.code).toBe(1);
-		expect(result.stderr).toContain("invalid_grant");
-		expect(result.stderr).toContain("neon login --profile");
-		expect(result.stderr).not.toContain(
-			"Cannot run interactive auth in CI",
+		expect(result.stderr).toContain(
+			[
+				'Cannot run interactive auth in CI. Profile "DEFAULT" holds a session that has expired.',
+				"Set NEON_API_KEY to an API key from https://console.neon.tech/app/settings/api-keys.",
+			].join("\n"),
 		);
-		expect(existsSync(credentialsFile())).toBe(true);
+		expect(result.stderr).not.toContain("Awaiting authentication");
+		expect(
+			matchErrorCode(
+				result.stderr.slice(result.stderr.indexOf("Cannot run")),
+			),
+		).toBe("AUTH_EXPIRED");
+		expect(readStored()).toEqual(before);
 	});
 });
 
@@ -261,17 +351,20 @@ describe("a 401 from the Neon API", () => {
 		expect(existsSync(credentialsFile())).toBe(true);
 	});
 
-	it("keeps the credentials when the grant is dead", async () => {
+	it("keeps the credentials and reports an expired session when the grant is dead", async () => {
 		const before = seedCredentials();
 		api.reject(before.access_token as string);
 		oauth.revoke(before.refresh_token as string);
 
-		const result = await runCli();
+		const result = await runCli(["orgs", "list"]);
 
 		expect(result.code).toBe(1);
-		expect(existsSync(credentialsFile())).toBe(true);
-		expect(result.stderr).toContain("invalid_grant");
+		expect(readStored()).toEqual(before);
+		expect(result.stderr).toContain(
+			'Cannot run interactive auth in CI. Profile "DEFAULT" holds a session that has expired.',
+		);
 		expect(result.stderr).not.toContain("deleting credentials");
+		expect(oauth.refreshAttempts()).toBe(1);
 	});
 
 	it("keeps the credentials when the refresh cannot reach the server", async () => {
@@ -374,35 +467,6 @@ describe("no usable credential", () => {
 });
 
 describe("no usable credential and no terminal, outside CI", () => {
-	// The forked CLI's stdio streams are all pipes, as in an agent's shell. An empty PATH leaves the
-	// browser opener nothing to launch, so a regression cannot open the developer's browser.
-	const noTerminal = (): Record<string, string> => ({
-		CI: "",
-		NO_UPDATE_NOTIFIER: "1",
-		PATH: join(configDir, "empty-path"),
-	});
-
-	const untilStderr = (child: ChildProcess, text: string): Promise<string> =>
-		new Promise((resolve, reject) => {
-			let stderr = "";
-			const timer = setTimeout(() => {
-				child.kill("SIGKILL");
-				reject(new Error(`stderr never contained ${text}: ${stderr}`));
-			}, 30_000);
-			child.stderr?.on("data", (d: Buffer) => {
-				stderr += d.toString();
-				if (stderr.includes(text)) {
-					clearTimeout(timer);
-					child.kill("SIGKILL");
-					resolve(stderr);
-				}
-			});
-			child.on("close", (code) => {
-				clearTimeout(timer);
-				reject(new Error(`exited ${code} before ${text}: ${stderr}`));
-			});
-		});
-
 	it("fails with a sign-in hint instead of waiting for a browser", async () => {
 		const result = await runCli(["projects", "list"], noTerminal());
 
@@ -434,20 +498,260 @@ describe("no usable credential and no terminal, outside CI", () => {
 		expect(result.stderr).toContain(
 			'Not signed in: profile "DEFAULT" holds a session that has expired, and this shell has no terminal',
 		);
+		expect(
+			matchErrorCode(
+				result.stderr.slice(result.stderr.indexOf("Not signed in:")),
+			),
+		).toBe("AUTH_EXPIRED");
 	});
 
 	it.each([
 		["login", ["login"]],
 		["projects list --force-auth", ["projects", "list", "--force-auth"]],
 	])("still starts the browser sign-in for `neon %s`", async (_, args) => {
-		const stderr = await untilStderr(
+		const output = await untilOutput(
 			forkCli(args, noTerminal()),
 			"Auth Url:",
 		);
 
-		expect(stderr).toContain(
+		expect(output).toContain(
 			"Awaiting authentication in web browser (up to 10 minutes).",
 		);
+	});
+});
+
+describe("a stored session whose refresh grant is rejected", () => {
+	const seedDeadSession = (
+		overrides: Record<string, unknown> = { expires_at: Date.now() - 1000 },
+	): Record<string, unknown> => {
+		const stored = seedCredentials(overrides);
+		oauth.revoke(stored.refresh_token as string);
+		return stored;
+	};
+
+	it("tells an agent shell with no terminal what to run, without starting a sign-in", async () => {
+		const before = seedDeadSession();
+
+		const result = await runCli(["projects", "list"], noTerminal());
+
+		expect(result.code).toBe(1);
+		expect(result.stderr).toBe(
+			[
+				'ERROR: Not signed in: profile "DEFAULT" holds a session that has expired, and this shell has no terminal to start a browser sign-in from.',
+				"Sign in with a browser on this machine: `neon login`",
+				'Or create an API key in any browser at https://console.neon.tech/app/settings/api-keys and save it: `echo "$KEY" | neon profile create DEFAULT --api-key -`',
+				"",
+			].join("\n"),
+		);
+		expect(matchErrorCode(result.stderr.slice("ERROR: ".length))).toBe(
+			"AUTH_EXPIRED",
+		);
+		expect(oauth.refreshAttempts()).toBe(1);
+		expect(readStored()).toEqual(before);
+	});
+
+	it("makes `me` report signed out", async () => {
+		seedDeadSession();
+
+		const result = await runCli(["me"], noTerminal());
+
+		expect(result.code).toBe(1);
+		expect(result.stdout).toBe("");
+		expect(result.stderr).toBe(
+			[
+				'Not signed in: profile "DEFAULT" holds a session that has expired.',
+				"Sign in with a browser on this machine: `neon login`",
+				'Or create an API key in any browser at https://console.neon.tech/app/settings/api-keys and save it: `echo "$KEY" | neon profile create DEFAULT --api-key -`',
+				"",
+			].join("\n"),
+		);
+	});
+
+	it("names the profile in the sign-in command when --profile chose it", async () => {
+		seedDeadSession();
+
+		const result = await runCli(
+			["projects", "list", "--profile", "DEFAULT"],
+			noTerminal(),
+		);
+
+		expect(result.code).toBe(1);
+		expect(result.stderr).toContain(
+			"Sign in with a browser on this machine: `neon login --profile DEFAULT`",
+		);
+	});
+
+	it("is never read when NEON_API_KEY selects a key", async () => {
+		seedDeadSession();
+
+		const result = await runCli(["me"], {
+			...noTerminal(),
+			NEON_API_KEY: "a-valid-key",
+		});
+
+		expect(result.code).toBe(0);
+		expect(result.stdout).toContain("user@example.com");
+		expect(oauth.refreshAttempts()).toBe(0);
+	});
+
+	it("reports the same expired session after an API 401, refreshing once", async () => {
+		const before = seedDeadSession({});
+		api.reject(before.access_token as string);
+
+		const result = await runCli(["orgs", "list"], noTerminal());
+
+		expect(result.code).toBe(1);
+		expect(result.stderr).toContain(
+			'ERROR: Not signed in: profile "DEFAULT" holds a session that has expired, and this shell has no terminal to start a browser sign-in from.',
+		);
+		expect(result.stderr).not.toContain("invalid_grant");
+		expect(oauth.refreshAttempts()).toBe(1);
+		expect(readStored()).toEqual(before);
+	});
+
+	it("starts the browser sign-in with --force-auth", async () => {
+		seedDeadSession();
+
+		const output = await untilOutput(
+			forkCli(["projects", "list", "--force-auth"], noTerminal()),
+			"Auth Url:",
+		);
+
+		expect(output).toContain(
+			'Profile "DEFAULT" holds a session that has expired. Signing in again.',
+		);
+	});
+});
+
+// Each case starts `script`, the CLI, and for the sign-in a second exchange: slower than a fork.
+describe("an expired session in a terminal", { timeout: 30_000 }, () => {
+	const node = process.execPath;
+	const ptyEnv = (extra: Record<string, string> = {}) => ({
+		HOME: configDir,
+		PATH: join(configDir, "empty-path"),
+		NO_UPDATE_NOTIFIER: "1",
+		FORCE_COLOR: "0",
+		...extra,
+	});
+	const ptyArgs = (args: string[], oauthHost = oauth.url) => [
+		node,
+		cliEntry(),
+		"--config-dir",
+		configDir,
+		"--api-host",
+		api.url,
+		"--oauth-host",
+		oauthHost,
+		"--client-id",
+		"test-client",
+		"--no-analytics",
+		...args,
+	];
+
+	it("tells a coding agent what to run instead of starting a browser sign-in", async () => {
+		const before = seedCredentials({ expires_at: Date.now() - 1000 });
+		oauth.revoke(before.refresh_token as string);
+
+		const result = await untilExit(
+			spawnInPty(
+				ptyArgs(["projects", "list"]),
+				ptyEnv({ CURSOR_AGENT: "1" }),
+			),
+		);
+
+		expect(result.code).toBe(1);
+		expect(result.output.replace(/\r/g, "")).toContain(
+			[
+				'ERROR: Not signed in: profile "DEFAULT" holds a session that has expired.',
+				"Sign in with a browser on this machine: `neon login`",
+			].join("\n"),
+		);
+		expect(result.output).not.toContain("Auth Url:");
+		expect(result.output).not.toContain("Signing in again");
+		expect(readStored()).toEqual(before);
+	});
+
+	it("still starts the browser sign-in for a coding agent when the session has no refresh token", async () => {
+		seedCredentials({
+			expires_at: Date.now() - 1000,
+			refresh_token: undefined,
+		});
+
+		const output = await untilOutput(
+			spawnInPty(
+				ptyArgs(["projects", "list"]),
+				ptyEnv({ CURSOR_AGENT: "1" }),
+			),
+			"Auth Url:",
+		);
+
+		expect(output).toContain("Awaiting authentication in web browser");
+	});
+
+	describe("signing a person in again", () => {
+		let browserOauth: OAuth2Server;
+		const rejectRefresh = (
+			response: MutableResponse,
+			req: { body?: { grant_type?: unknown } },
+		) => {
+			if (req.body?.grant_type !== "refresh_token") return;
+			response.statusCode = 400;
+			response.body = {
+				error: "invalid_grant",
+				error_description: "The refresh token is revoked.",
+			};
+		};
+
+		beforeEach(async () => {
+			browserOauth = await startOauthServer();
+			browserOauth.service.on("beforeResponse", rejectRefresh);
+		});
+
+		afterEach(async () => {
+			browserOauth.service.off("beforeResponse", rejectRefresh);
+			await browserOauth.stop();
+		});
+
+		/** A browser opener that does nothing; the test visits the URL itself. */
+		const noopBrowserPath = (): string => {
+			const dir = join(configDir, "browser-path");
+			mkdirSync(dir, { recursive: true });
+			for (const opener of ["open", "xdg-open"]) {
+				writeFileSync(join(dir, opener), "#!/bin/sh\nexit 0\n", {
+					mode: 0o755,
+				});
+			}
+			return dir;
+		};
+
+		it("finishes the sign-in and then runs the command", async () => {
+			const before = seedCredentials({ expires_at: Date.now() - 1000 });
+			const child = spawnInPty(
+				ptyArgs(
+					["orgs", "list", "--output", "json"],
+					`http://localhost:${browserOauth.address().port}`,
+				),
+				ptyEnv({ PATH: noopBrowserPath() }),
+			);
+			const exited = untilExit(child);
+
+			const output = await untilOutput(child, AUTH_URL_LINE, {
+				kill: false,
+			});
+			expect(output).toContain(
+				'Profile "DEFAULT" holds a session that has expired. Signing in again.',
+			);
+			await visitLikeABrowser(output);
+			const result = await exited;
+
+			expect(result.code).toBe(0);
+			expect(result.output).toContain("Auth complete (profile DEFAULT)");
+			expect(result.output).toContain("[]");
+			const after = readStored();
+			expect(after.access_token).not.toBe(before.access_token);
+			expect(after.refresh_token).toEqual(expect.any(String));
+			expect(after.refresh_token).not.toBe(before.refresh_token);
+		});
 	});
 });
 
