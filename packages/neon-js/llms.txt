@@ -224,11 +224,15 @@ export default auth.middleware({ loginUrl: '/auth/sign-in' });
 import { createAuthClient } from '@neon/neon-js/auth/next';
 export const authClient = createAuthClient();
 
-// Server Components
+// Server Components: getSession() reads cookies, so call it in a component rendered
+// inside <Suspense>. With cacheComponents, `next build` fails on a read outside
+// <Suspense> and on `export const dynamic = 'force-dynamic'`.
 import { auth } from '@/lib/auth/server';
-// Server components using `auth` methods must be rendered dynamically
-export const dynamic = 'force-dynamic';
-const { data } = await auth.getSession(); // { session, user }, or null when signed out
+async function Greeting() {
+  const { data } = await auth.getSession(); // { session, user }, or null when signed out
+  return <p>{data?.user ? `Hello ${data.user.name}` : 'Not logged in'}</p>;
+}
+// <Suspense fallback={null}><Greeting /></Suspense>
 
 // Server Actions
 import { auth } from '@/lib/auth/server';
