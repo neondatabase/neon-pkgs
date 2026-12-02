@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { PublicLiveQueryError } from "../query-error.js";
 import type { SealedLiveQuery } from "../sealed-query.js";
 import type { SealedSubset } from "../sealed-subset.js";
 import type {
@@ -257,6 +258,57 @@ describe("forward live pagination", () => {
 		await paginated.loadNextPage();
 		expect(createDemand.mock.calls[2]?.[0].after).toEqual(row(2));
 		expect(paginated.getSnapshot().nextPageError).toBeUndefined();
+		paginated.unsubscribe();
+	});
+
+	it.each([
+		false,
+		true,
+	])("preserves held live writes across refresh failure (cancellation releases newer changes: %s)", async (releaseNewer) => {
+		const { raw, paginated, sealSubset, createDemand } = setup();
+		raw.page([row(1), row(2)]);
+		await paginated.loadNextPage();
+		sealSubset.mockResolvedValueOnce([grant, grant]);
+		raw.page([row(3)]);
+		raw.readSubset.mockImplementationOnce((_grant, options) => {
+			raw.change([upsert(row(1, 1, "held")), remove(2)], "stream", [
+				"43",
+			]);
+			return new Promise((_resolve, reject) => {
+				options?.signal?.addEventListener(
+					"abort",
+					() => {
+						if (releaseNewer)
+							raw.change([upsert(row(1, 1, "newer"))], "stream", [
+								"44",
+							]);
+						reject(options.signal?.reason);
+					},
+					{ once: true },
+				);
+			});
+		});
+		const refreshFailure = new PublicLiveQueryError(
+			"QUERY_REFRESH_FAILED",
+			false,
+			"Refresh failed",
+		);
+		const rejected = expect(paginated.loadNextPage()).rejects.toBe(
+			refreshFailure,
+		);
+		await vi.waitFor(() => expect(raw.readSubset).toHaveBeenCalledTimes(3));
+		raw.setState({ status: "error", error: refreshFailure });
+		await rejected;
+		raw.setState({ status: "live", error: undefined });
+		await paginated.awaitTxId("43");
+		expect(paginated.getSnapshot()).toMatchObject({
+			status: "live",
+			isLoadingNextPage: false,
+			data: [row(1, 1, releaseNewer ? "newer" : "held")],
+		});
+		raw.page([row(3), row(4)]);
+		await paginated.loadNextPage();
+		expect(createDemand.mock.calls[2]?.[0].after).toEqual(row(2));
 		paginated.unsubscribe();
 	});
 

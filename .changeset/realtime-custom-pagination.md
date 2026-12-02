@@ -11,3 +11,5 @@ Pass `{ sealer, pageSize, ordering }` as the only argument to obtain the initial
 sealed parent automatically, or supply an existing sealed parent separately.
 Stop superseded listener deliveries when a callback starts a page load or closes
 the subscription.
+
+Preserve live updates to the loaded range when a refresh failure interrupts a later page, including updates released synchronously by cancellation, so manual renewal retains current rows.

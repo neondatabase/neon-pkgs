@@ -86,6 +86,7 @@ export class PaginatedSubscription<Row, Demand>
 					this.invalidate(
 						state.error ??
 							new Error("Paginated subscription is closed"),
+						state.status === "error",
 					);
 					if (state.status === "closed" && !this.failure)
 						this.closed = true;
@@ -372,12 +373,28 @@ export class PaginatedSubscription<Row, Demand>
 		load.controller.signal.throwIfAborted();
 	}
 
-	private invalidate(reason: unknown): void {
+	private invalidate(reason: unknown, preservePreviousRange = false): void {
 		this.generation += 1;
 		const load = this.pending;
 		this.pending = undefined;
-		load?.controller.abort(reason);
-		load?.committed();
+		try {
+			if (preservePreviousRange && load)
+				this.install(
+					this.apply(
+						load.buffered,
+						this.loaded,
+						this.boundary,
+						this.exhausted === true,
+					),
+				);
+		} catch (error) {
+			this.fail(error);
+		} finally {
+			// Cancellation may synchronously release newer raw stream changes.
+			// Apply changes already delivered to this wrapper before that release.
+			load?.controller.abort(reason);
+			load?.committed();
+		}
 	}
 
 	private fail(cause: unknown): void {
