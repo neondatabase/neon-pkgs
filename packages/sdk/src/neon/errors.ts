@@ -29,6 +29,7 @@ interface NeonApiErrorInit {
 	status: number;
 	code?: string;
 	requestId?: string;
+	cfRay?: string;
 	response?: Response;
 	body?: unknown;
 }
@@ -64,8 +65,17 @@ export class NeonApiError extends NeonError {
 	readonly status: number;
 	/** Machine-readable Neon error code (`GeneralError.code`), when present. */
 	readonly code?: string;
-	/** Neon request id (`X-Request-Id` / `GeneralError.request_id`), when present. */
+	/**
+	 * Neon request id, when present: `GeneralError.request_id`, else the
+	 * `X-Neon-Ret-Request-Id` header, else `X-Request-Id`.
+	 */
 	readonly requestId?: string;
+	/**
+	 * Cloudflare Ray ID (`CF-Ray`), when present. A response Cloudflare generated itself,
+	 * such as a 524 origin timeout, never reached Neon and carries no `requestId`. Quote
+	 * it, with `requestId` when present, in support requests.
+	 */
+	readonly cfRay?: string;
 	/** The raw response, when one was received. */
 	readonly response?: Response;
 	/** The parsed error body, as returned by the API. */
@@ -77,6 +87,7 @@ export class NeonApiError extends NeonError {
 		this.status = init.status;
 		this.code = init.code;
 		this.requestId = init.requestId;
+		this.cfRay = init.cfRay;
 		this.response = init.response;
 		this.body = init.body;
 	}
@@ -279,6 +290,24 @@ function readApiErrorBody(body: unknown): ApiErrorBody {
 	return out;
 }
 
+const SCOPED_KEY_PROJECT = /subject_project_id:"([^"]+)"/;
+
+/**
+ * The project a project-scoped API key is limited to, when `body` is the API's refusal of a
+ * request outside that project (`GET /projects` included); otherwise `undefined`. Pass a
+ * {@link NeonApiError}'s `body`.
+ *
+ * `GET /auth` reports a project-scoped key as `api_key_org`, the same as an organization key,
+ * and the refusal is a 404 that names the project only in its message. That message is the one
+ * place the API says which project the key reaches.
+ */
+export function scopedKeyProjectId(body: unknown): string | undefined {
+	const { message } = readApiErrorBody(body);
+	return message === undefined
+		? undefined
+		: SCOPED_KEY_PROJECT.exec(message)?.[1];
+}
+
 /**
  * Walk a transport failure's `cause` chain for the most specific description available.
  *
@@ -332,8 +361,10 @@ export function toNeonError(
 		code: parsed.code,
 		requestId:
 			parsed.request_id ??
+			response.headers.get("x-neon-ret-request-id") ??
 			response.headers.get("x-request-id") ??
 			undefined,
+		cfRay: response.headers.get("cf-ray") ?? undefined,
 		response,
 		body: error,
 	};

@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import { NeonApiError } from "../api.js";
 import { AuthRefreshError } from "../auth.js";
 import { ConfigInstallFailed } from "../commands/config.js";
+import { pluginsGitError } from "../plugins/plan.js";
 import { collectDetectedAgents } from "./detect.js";
 import {
 	initEndProperties,
@@ -207,6 +208,7 @@ describe("init funnel payloads", () => {
 			mode: null,
 			agentSetup: null,
 			agentsInstalled: [],
+			toolingInstalled: [],
 			link: null,
 			config: null,
 			services: null,
@@ -215,6 +217,7 @@ describe("init funnel payloads", () => {
 		});
 		expect(end.mode).toBeNull();
 		expect(end.agent_setup).toBeNull();
+		expect(end.tooling_installed).toEqual([]);
 		expect(end.outcome).toBe("aborted");
 		expect(end.error_step).toBeNull();
 		expect(end.error_code).toBeNull();
@@ -234,6 +237,7 @@ describe("init funnel payloads", () => {
 			mode: "recommended",
 			agentSetup: "plugin",
 			agentsInstalled: [],
+			toolingInstalled: [],
 			link: "linked",
 			config: null,
 			services: null,
@@ -255,6 +259,7 @@ describe("init funnel payloads", () => {
 			mode: "recommended",
 			agentSetup: "plugin",
 			agentsInstalled: [],
+			toolingInstalled: [],
 			link: "linked",
 			config: "created",
 			services: ["postgres"],
@@ -280,6 +285,7 @@ describe("init funnel payloads", () => {
 			mode: "recommended",
 			agentSetup: "plugin",
 			agentsInstalled: [],
+			toolingInstalled: [],
 			link: "linked",
 			config: "created",
 			services: ["postgres"],
@@ -304,6 +310,7 @@ describe("init funnel payloads", () => {
 			mode: null,
 			agentSetup: null,
 			agentsInstalled: [],
+			toolingInstalled: [],
 			link: null,
 			config: null,
 			services: null,
@@ -321,6 +328,16 @@ describe("initErrorCode", () => {
 			"a plugins CLI failure",
 			new Error("plugins CLI failed."),
 			"PLUGINS_CLI_FAILED",
+		],
+		[
+			"a plugins step without git",
+			pluginsGitError({ kind: "missing" }),
+			"GIT_NOT_FOUND",
+		],
+		[
+			"a plugins step with a git that does not run",
+			pluginsGitError({ kind: "broken", detail: "exit code 1" }),
+			"GIT_NOT_FOUND",
 		],
 		[
 			"a dependency install failure",

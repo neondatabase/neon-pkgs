@@ -78,7 +78,7 @@ export const toolDescriptions: Readonly<Partial<Record<NeonToolId, string>>> = {
 	"realtime.disable": "Disables Realtime on a branch, discarding its secret, and waits until it is applied.",
 	"realtime.secret": "Gets the secret the application backend issues Realtime tokens with; 404 until {{realtime.enable}} has run.",
 	"realtime.rotateSecret": "Replaces a branch's Realtime secret and waits until the old one stops working. NEVER run autonomously: run it only when the user's own message asks for it and unambiguously identifies its target; otherwise ask first. Then update the application backend from {{realtime.secret}}.",
-	"logs.query": "Returns a branch's log records. Filters combine with AND; pass logql or structured filters, not both. Pass since or start_time, not both; default last hour, max seven days. Private beta: a branch without logs returns 404 telemetry_not_enabled. Stream labels: {{logs.loki.queryRange}}.",
+	"logs.query": "Returns a branch's log records. Filters combine with AND; pass logql or structured filters, not both. Pass since or start_time, not both; window: default last hour, max seven days. Private beta: a branch without logs 404s telemetry_not_enabled. neon_auth records include end users' IPs, user agents, and user IDs; don't echo them unasked. Stream labels: {{logs.loki.queryRange}}.",
 	"logs.fields": "Lists the low-cardinality log fields seen on a branch, for {{logs.fieldValues}}.",
 	"logs.fieldValues": "Lists the distinct values of one log field; a field the branch never emitted returns unknown_field. Pass since or start_time, not both; default last six hours, max seven days.",
 	"snapshots.list": "Lists a project's snapshots.",
@@ -125,8 +125,8 @@ export const toolDescriptions: Readonly<Partial<Record<NeonToolId, string>>> = {
 	"auth.webhooks.get": "Gets a branch's Neon Auth webhook configuration.",
 	"auth.webhooks.update": "Replaces a branch's Neon Auth webhook configuration; omitted fields reset, so { enabled: false } alone clears webhook_url and enabled_events. Send every field to keep, read from {{auth.getConfig}}.",
 	"consumption.perProject": "Returns per-project consumption on legacy Scale, Business, and Enterprise billing. For current plans, use {{consumption.perProjectV2}}.",
-	"consumption.perProjectV2": "Returns per-project consumption in an organization. metrics: every name {{consumption.perBranchV2}} takes, plus extra_branches_month and snapshot_storage_bytes_month. Launch, Scale, Agent, Business, or Enterprise plans; others get 403.",
-	"consumption.perBranchV2": "Returns per-branch consumption for project_ids. metrics: compute_unit_seconds, root_branch_bytes_month, child_branch_bytes_month, instant_restore_bytes_month, public_network_transfer_bytes, private_network_transfer_bytes, functions_active_capacity_microseconds, functions_waiting_capacity_microseconds, functions_invocations, functions_egress_bytes. Usage-based Launch, Scale, Agent, or Enterprise plans only.",
+	"consumption.perProjectV2": "Returns per-project consumption in an organization. metrics: every name {{consumption.perBranchV2}} takes, plus extra_branches_month, snapshot_storage_bytes_month, and object_storage_bytes_month. Launch, Scale, Agent, Business, or Enterprise plans; others get 403.",
+	"consumption.perBranchV2": "Returns per-branch consumption for project_ids. metrics: compute_unit_seconds, <root_branch|child_branch|instant_restore>_bytes_month, <public|private|object_storage>_network_transfer_bytes, functions_<active|waiting>_capacity_microseconds, functions_<invocations|egress_bytes>, ai_gateway_<input|output|total|cached_input|cache_creation|reasoning>_tokens. Usage-based Launch, Scale, Agent, or Enterprise plans only.",
 	"apiKeys.list": "Lists your personal API keys, without tokens. An organization API key gets 404; use {{organizations.apiKeys.list}}.",
 	"apiKeys.create": "Creates a personal API key. The key is returned once: show it to the user and tell them to store it.",
 	"apiKeys.revoke": "Revokes a personal API key. Irreversible.",
@@ -137,14 +137,14 @@ export const toolDescriptions: Readonly<Partial<Record<NeonToolId, string>>> = {
 	"organizations.members.remove": "Removes a member from an organization. Admins only; the last admin cannot be removed.",
 	"organizations.invitations.list": "Lists an organization's pending and accepted invitations.",
 	"organizations.invitations.create": "Invites people to an organization by email; existing Neon users join at once, others are asked to sign up.",
-	"organizations.spendingLimit.get": "Gets an organization's monthly spending limit (spending_limit_cents null means none). Launch and Scale only.",
-	"organizations.spendingLimit.set": "Sets an organization's monthly spending limit; Neon emails at 80% and 100% and never suspends computes. Admins on Launch and Scale only.",
-	"organizations.spendingLimit.delete": "Removes an organization's monthly spending limit. Idempotent.",
+	"organizations.spendingLimit.get": "Gets an organization's spending notification threshold (null when unset). Launch and Scale only.",
+	"organizations.spendingLimit.set": "Sets an organization's monthly spending notification threshold; Neon emails at 80% and 100%, never suspends computes. Launch and Scale admins only.",
+	"organizations.spendingLimit.delete": "Removes an organization's spending notification threshold. Idempotent.",
 	"organizations.apiKeys.list": "Lists an organization's API keys, without their tokens.",
 	"organizations.apiKeys.create": "Creates an organization API key, optionally limited to one project. The key is returned once: show it to the user and tell them to store it.",
 	"organizations.apiKeys.revoke": "Revokes an organization API key. Irreversible.",
 	"user.me": "Gets the authenticated Neon user: ids, plan, and linked login accounts. An organization API key gets 404.",
-	"auth.logsExport.update": "Turns the export of a branch's Neon Auth events to Neon Platform logs on or off. A project without logs export accepts only enabled: false; enabling there returns 404 feature not available. {{auth.getConfig}} reports the current value as logs_export, or null where logs export is not available."
+	"auth.logsExport.update": "Turns a branch's Neon Auth export to Neon Platform logs on or off. Managed Better Auth only; beta in some regions. Enabling 404s where unavailable; disabling still works. On 409/423/429/503, wait and retry once. {{auth.getConfig}} reports logs_export, null where unavailable."
 };
 
 /** Descriptions every operation gives these path parameters. */

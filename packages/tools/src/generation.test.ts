@@ -39,7 +39,7 @@ const generatedSchemaSource = readFileSync(
 
 describe("generated operation coverage", () => {
 	test("matches every operationId in the vendored OpenAPI document", () => {
-		expect(operationIds).toHaveLength(194);
+		expect(operationIds).toHaveLength(195);
 		expect([...operationIds].sort()).toEqual(specOperationIds);
 	});
 
@@ -79,6 +79,8 @@ describe("generated operation coverage", () => {
 			"incidents.list",
 			"docs.search",
 			"docs.get",
+			"api.search",
+			"api.call",
 			"feedback.send",
 		]);
 		for (const id of toolIds) {

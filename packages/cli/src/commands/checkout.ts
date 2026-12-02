@@ -96,7 +96,9 @@ export const builder = (argv: yargs.Argv) =>
 			},
 			create: {
 				describe:
-					"Create the named branch if it does not exist, then check it out",
+					"Create the named branch if it does not exist, then check it out. " +
+					"New branches start from the parent set in neon.ts, else the project's default branch. " +
+					"An existing branch is checked out unchanged.",
 				type: "boolean",
 				default: false,
 			},
@@ -214,6 +216,14 @@ export const handler = async (props: CheckoutProps) => {
 		await resolveBranchId(props, projectId, { hooks, git, event, cwd });
 
 	const orgId = await (orgRead ?? resolveOrgId(props, projectId));
+
+	if (props.create && !created) {
+		log.warning(
+			"Branch %s (%s) already exists, so --create did not create a new one; checking out the existing branch unchanged. Pass a new name for a fresh branch.",
+			branchName,
+			branchId,
+		);
+	}
 
 	// `checkout` is a thin helper over `link`. It fully "heals" the context file:
 	// it always (re)writes `projectId`, `branch`, and `orgId` (when the project
@@ -648,7 +658,7 @@ const tryAutoDetectProject = async (
 		// `fillSingleProject` throws on "No projects found" / "Multiple projects
 		// found" — both mean we can't pick a project automatically. Network/auth
 		// errors are real and should surface to the user, and so does a project-scoped
-		// key, which `link` cannot help with because it cannot list projects either.
+		// key whose refusal names no project, which `link` cannot help with either.
 		if (isNeonApiError(err) || err instanceof ProjectNotLinkedError) {
 			throw err;
 		}

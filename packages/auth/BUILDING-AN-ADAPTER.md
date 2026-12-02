@@ -82,6 +82,7 @@ adapter's own surface (handler + middleware):
 // index.ts
 import {
   createAuthServer,
+  validateBasePath,
   validateCookieConfig,
   resolveNeonAuthLogging,
   type NeonAuthConfig,
@@ -108,6 +109,15 @@ export function createHonoAuth(config: NeonAuthConfig) {
     log,
   });
 
+  // Where the route handler is mounted. Step 3 strips it from the request
+  // path and Step 4 exempts it from route protection, so it lives here once.
+  // Validate it the way the Next.js adapter does: `validateBasePath` rejects
+  // '', '/', a '?' or '#', and a trailing slash. The last matters because
+  // Step 3 slices exactly this many characters off the request path, and an
+  // empty value would put the whole app under skipRoutes.
+  const basePath = '/api/auth';
+  validateBasePath(basePath);
+
   // Single flat config used by both the route handler (Step 3) and the
   // middleware (Step 4). They each read FLAT fields (`cookieSecret`,
   // `sessionDataTtl`, `domain`, `sameSite`, `log`) and would also break on
@@ -119,6 +129,7 @@ export function createHonoAuth(config: NeonAuthConfig) {
     domain: config.cookies.domain,
     sameSite: config.cookies.sameSite,
     log,
+    basePath,
   };
 
   // Attach the route handler + middleware so apps get one cohesive surface.
@@ -139,8 +150,9 @@ export function createHonoAuth(config: NeonAuthConfig) {
 
 The toolkit's `handleAuthProxyRequest` takes a single `AuthProxyConfig` object
 and returns a `Promise<Response>`. `path` is the slash-joined remainder after
-your `/api/auth/` mount point (e.g. `'sign-in/email'`), not an array. Mount it
-under the conventional `/api/auth/*` path:
+your mount point (e.g. `'sign-in/email'`), not an array. Mount it under
+`basePath` (conventionally `/api/auth/*`); the middleware in Step 4 reads the
+same value, so a custom mount only needs to change in one place:
 
 ```typescript
 // handler.ts
@@ -148,7 +160,7 @@ import { handleAuthProxyRequest } from '@neon/auth/server';
 
 export function authHandler(config: ProxyConfig) {
   return async (c: Context) => {
-    const path = c.req.path.replace(/^\/api\/auth\//, '');
+    const path = c.req.path.slice(config.basePath.length + 1);
     return handleAuthProxyRequest({
       request: c.req.raw,
       path,
@@ -177,7 +189,7 @@ silently break:
 | `action` | `redirectUrl` | `cookies` | `headers` | When |
 |---|---|---|---|---|
 | `'allow'` | — | optional | optional | Public route, or session valid (session-data cookie may need refresh) |
-| `'redirect_oauth'` | `URL` (required) | required | — | `?code=` callback after OAuth — verifier exchanged, cookies cleared, redirect onward |
+| `'redirect_oauth'` | `URL` (required) | required | — | Verifier callback (`?neon_auth_session_verifier=`) after OAuth or account linking — the verifier was redeemed (session cookies set) or rejected (no cookies returned, `?error=<code>` added unless the URL already has an `error` param); redirect onward to the verifier-free URL |
 | `'redirect_login'` | `URL` (required) | optional | — | Protected route, no/expired session |
 
 Translate each variant into your framework's native response/redirect API:
@@ -192,7 +204,13 @@ export function authMiddleware(config: MiddlewareConfig) {
     const result = await processAuthMiddleware({
       request: c.req.raw,
       pathname: url.pathname,
-      skipRoutes: DEFAULT_AUTH_SKIP_ROUTES,
+      // The default list exempts '/api/auth'. Swap in the real mount so the
+      // auth API stays reachable when signed out and the unused prefix is not
+      // left public.
+      skipRoutes: [
+        config.basePath,
+        ...DEFAULT_AUTH_SKIP_ROUTES.filter((route) => route !== '/api/auth'),
+      ],
       loginUrl: config.loginUrl,
       baseUrl: config.baseUrl,
       cookieSecret: config.cookieSecret,
@@ -200,6 +218,10 @@ export function authMiddleware(config: MiddlewareConfig) {
       domain: config.domain,
       sameSite: config.sameSite,
       log: config.log,
+      // Requests under the mount skip only the verifier exchange: the route
+      // handler redeems the verifier itself. Keeping them out of route
+      // protection is the job of skipRoutes above.
+      basePath: config.basePath,
     });
 
     switch (result.action) {
