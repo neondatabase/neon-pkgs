@@ -108,8 +108,9 @@ state and transaction confirmations. From then on it retains subset rows and
 subsequent live upserts for the authorized parent, and applies removals. Rows
 remain cached when a query releases its demand; eviction is deferred.
 
-For ordered automatic loading, request lexical string sorting explicitly.
-TanStack's default is locale sorting, which the automatic compiler rejects:
+For ordered loading, choose local comparisons compatible with the PostgreSQL
+field and its collation. This numeric-ID example uses TanStack's normal order
+hints and a bounded window:
 
 ```ts
 const firstPage = createLiveQueryCollection({
@@ -121,6 +122,10 @@ const firstPage = createLiveQueryCollection({
     .limit(50),
 });
 ```
+
+`stringSort` applies to string values and does not change the database collation.
+The compiler preserves PostgreSQL ordering; it does not translate JavaScript
+locale options into a database collation.
 
 `createLiveQueryCollection` comes from `@tanstack/db`. Follow TanStack's index
 guidance for ordered on-demand windows; for example, configure the source
