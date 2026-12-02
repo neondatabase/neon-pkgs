@@ -59,7 +59,7 @@ export interface OrganizationInvitationCreateParams extends OrganizationParams {
 }
 export type OrganizationSpendingLimitGetParams = OrganizationParams;
 export interface OrganizationSpendingLimitSetParams extends OrganizationParams {
-	/** Monthly cap in cents. Must be positive; use `delete` to clear it. */
+	/** Monthly spending notification threshold in cents. Must be positive; use `delete` to clear it. */
 	spendingLimitCents: number;
 }
 export type OrganizationSpendingLimitDeleteParams = OrganizationParams;
@@ -374,8 +374,8 @@ export class OrganizationInvitations<DThrow extends boolean> {
 }
 
 /**
- * The organization's monthly spending limit (Launch and Scale plans). The limit only
- * sends notifications at 80% and 100%; computes keep running past it.
+ * The organization's monthly spending notification threshold (Launch and Scale plans).
+ * It only sends email notifications at 80% and 100%; computes keep running past it.
  */
 export class OrganizationSpendingLimit<DThrow extends boolean> {
 	readonly #ctx: RequestContext;
@@ -385,7 +385,7 @@ export class OrganizationSpendingLimit<DThrow extends boolean> {
 	}
 
 	/**
-	 * `spending_limit_cents` is `null` when no limit is set.
+	 * `spending_limit_cents` is `null` when no threshold is set.
 	 *
 	 * @apiCall GET /organizations/{org_id}/billing/spending_limit
 	 */
@@ -425,7 +425,7 @@ export class OrganizationSpendingLimit<DThrow extends boolean> {
 	}
 
 	/**
-	 * Set the monthly limit. Admin only.
+	 * Set the monthly spending notification threshold. Admin only.
 	 *
 	 * @apiCall PUT /organizations/{org_id}/billing/spending_limit
 	 */
@@ -467,7 +467,7 @@ export class OrganizationSpendingLimit<DThrow extends boolean> {
 	}
 
 	/**
-	 * Clear the limit. Admin only; idempotent.
+	 * Clear the threshold, which stops the emails. Admin only; idempotent.
 	 *
 	 * @apiCall DELETE /organizations/{org_id}/billing/spending_limit
 	 */
@@ -640,7 +640,7 @@ export class OrganizationApiKeys<DThrow extends boolean> {
 	}
 }
 
-/** Organization details, members, invitations, spending limit, and API keys. */
+/** Organization details, members, invitations, spending notification threshold, and API keys. */
 export class Organizations<DThrow extends boolean> {
 	readonly #ctx: RequestContext;
 	readonly members: OrganizationMembers<DThrow>;
