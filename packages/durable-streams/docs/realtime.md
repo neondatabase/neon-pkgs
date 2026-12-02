@@ -2,10 +2,6 @@
 
 Neon Realtime carries committed append bytes to the consumer's Function after authentication, authorization, UUID resolution, and initial durable replay. Postgres and sealed Object Storage remain the source for catch-up and recovery. Realtime delivery is not part of the append commit or acknowledgment.
 
-The native adapter identifies its shared Realtime client as `durable_streams` through
-optional connection metadata. This attributes Realtime connections and subscriptions
-to this library; it does not count stream writes, historical replay, or Object Storage I/O.
-
 The native adapter uses this raw subscription, with `materialize: false`:
 
 ```sql
