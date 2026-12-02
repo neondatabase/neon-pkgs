@@ -55,7 +55,7 @@ forwarded to TanStack DB.
 The sealed query preserves its live row type, including values such as `Date`,
 through JSON-aware RPC typing.
 
-The integration synchronizes eagerly. It applies each complete-row replacement
+The integration synchronizes eagerly by default. It applies each complete-row replacement
 or incremental change batch as one TanStack sync transaction. Realtime
 `connecting` maps to a loading collection until the first complete result and
 `live` maps to ready. Once ready, a collection retains its usable rows while a
@@ -73,8 +73,116 @@ membership and values and explicitly ignores move operations. TanStack's local
 queries can establish their own order; collection iteration does not preserve
 the server sequence, including for a query with `ORDER BY` or `LIMIT`. Use the
 core materialized API or React integration when server order is required.
-Upgrade core and this adapter together to 0.2.0 after deploying a server that
-accepts `neon.realtime.v2`.
+Deploy a server accepting `neon.realtime.v4` before upgrading core and this
+adapter together. Finite subset execution is additionally required for
+on-demand collections.
+
+## Load query-driven subsets
+
+Set `syncMode: "on-demand"` and provide `sealSubset`. TanStack plans the data
+needed by its queries; the adapter sends that demand to your sealing callback,
+reads the returned subsets through Realtime, and materializes their updates.
+
+```ts
+const customers = createCollection(realtimeCollectionOptions({
+  id: "customers",
+  client,
+  query: sealedQuery,
+  syncMode: "on-demand",
+  refreshQuery: sealer.seal,
+  sealSubset: sealer.sealSubset,
+  getKey: (customer) => customer.id,
+}));
+```
+
+`sealer` can come from core's `createQuerySealer`, using your authenticated
+transport and the shared endpoint below. You can also supply independent
+`refreshQuery` and `sealSubset` callbacks that call separate routes or server
+functions. `sealSubset({ demand, signal })` returns a nonempty array of sealed
+subsets; cancellation is separate from the serialized demand.
+
+Use normal TanStack queries over the collection. The adapter opens one raw
+on-demand subscription and becomes ready after admission. It discards live row
+payloads until its first subset load starts, while still processing stream
+state and transaction confirmations. From then on it retains subset rows and
+subsequent live upserts for the authorized parent, and applies removals. Rows
+remain cached when a query releases its demand; eviction is deferred.
+
+For ordered loading, choose local comparisons compatible with the PostgreSQL
+field and its collation. This numeric-ID example uses TanStack's normal order
+hints and a bounded window:
+
+```ts
+const firstPage = createLiveQueryCollection({
+  query: (q) => q.from({ customer: customers })
+    .orderBy(({ customer }) => customer.id, {
+      direction: "asc",
+      stringSort: "lexical",
+    })
+    .limit(50),
+});
+```
+
+`stringSort` applies to string values and does not change the database collation.
+The compiler preserves PostgreSQL ordering; it does not translate JavaScript
+locale options into a database collation.
+
+`createLiveQueryCollection` comes from `@tanstack/db`. Follow TanStack's index
+guidance for ordered on-demand windows; for example, configure the source
+collection with `autoIndex: "eager"` and `defaultIndexType: BTreeIndex`, importing
+`BTreeIndex` from `@tanstack/db`. Index configuration and loading plans remain
+owned by TanStack.
+
+A load completes once all its establishing TanStack commits are queryable.
+This includes writes held behind optimistic mutations. `utils.awaitTxId()`
+keeps confirming the stream's committed transactions so those mutations can
+finish. Subset-specific failures reject their load while keeping cached rows
+and the live subscription usable. A reset clears synced rows and completed
+coverage, cancels obsolete work, and lets TanStack re-establish active demand.
+A continuity-preserving reconnect retains them.
+
+Identical completed demand can be reused, and unabortable identical pending
+requests can share work. TanStack's `refetch: true` requests fresh reads.
+Independently cancellable requests remain separate. Parent renewal still uses
+the existing `refreshQuery` callback and the raw subscription's scheduler.
+
+Use an unordered incremental parent without top-level ordering, limit or offset.
+Deploy a Realtime backend supporting protocol v4 and finite subset reads before
+using on-demand collections. TanStack owns reset/reload recovery request shapes,
+including its current ordered-query recovery policy.
+
+## PostgreSQL-compatible value representations
+
+The application supplies the Realtime client and chooses its parsers. Apply the
+optional `tanstackParsers` preset when constructing that client:
+
+```ts
+import { createRealtimeClient } from "@neon/realtime/client";
+import { tanstackParsers, realtimeCollectionOptions } from "@neon/realtime-tanstack";
+
+const client = createRealtimeClient({ url, parsers: tanstackParsers });
+const options = realtimeCollectionOptions({
+  client,
+  query: sealedQuery,
+  getKey: (row) => String(row.id),
+});
+```
+
+The preset decodes `int8` as `bigint` and preserves `date`, `timestamp`, and
+`timestamptz` as their original PostgreSQL text, including microseconds.
+`numeric`/`decimal` keep the core string representation; other types retain the
+core defaults. Scalar overrides also apply inside known PostgreSQL array types.
+It applies to all subscriptions on that client. Core defaults are unchanged.
+
+Use matching TypeScript row types, optimistic values and initial/SSR data.
+For example, configure Drizzle bigint columns with `mode: "bigint"` and temporal
+columns with `mode: "string"`; raw SQL and Kysely row declarations should describe
+those same decoded values. The preset does not rewrite the sealed query's
+TypeScript row type. Bigints require a serializer that restores `bigint` before hydration. Realtime
+emits ISO-style temporal text in UTC; application literals should use the same
+spelling. Lexical temporal ordering assumes compatible formats and ordinary
+four-digit-year values. Different offset spellings, extended/BC years and
+special values need an application-specific comparison contract.
 
 ## Restarts and expired queries
 
@@ -146,12 +254,91 @@ Ensure the application's serializer or decoder restores values such as `Date`
 before hydrating. The live row type describes decoded values, not their JSON
 representation; the adapter does not deserialize HTTP or SSR payloads.
 
+## Seal TanStack demand on the server
+
+`createSubsetSealer` binds SDK-serialized loading demand to an authorized parent
+query. It works with raw SQL, Drizzle and Kysely parents and always retains all
+parent output columns, including aliases and named computed columns.
+
+```ts
+import { createSubsetSealer } from "@neon/realtime-tanstack/server";
+import { createQueryHandler } from "@neon/realtime/server";
+
+// Application code authenticates this request and scopes customerQuery.
+const query = realtime.query(customerQuery);
+const sealSubset = createSubsetSealer(query, {
+  validate(demand) {
+    if (demand.limit !== undefined && demand.limit > 100) {
+      throw new Error("Requested limit exceeds 100");
+    }
+  },
+});
+
+// Either call sealSubset(serializedDemand) from your own route, or compose
+// a shared endpoint that also accepts { type: "query" }.
+const handle = createQueryHandler(query, { sealSubset });
+const response = await handle(await request.json());
+```
+
+Authentication, transport and the HTTP response belong to the application.
+The optional Hono adapter in `@neon/realtime/hono` can expose `handle` as a
+typed RPC route. The returned helper retains the demand and row types without
+requiring a duplicate application demand schema.
+
+The helper validates the versioned payload, restores native TanStack expressions
+and supported literals, applies the optional policy hook, and returns a nonempty
+array of sealed subset reads. The hook can be asynchronous and rejects by
+throwing. It receives decoded `Date` and bigint literals; it cannot rewrite the
+sealed demand. One cursor request can produce a boundary-tie read and a limited
+continuation. TanStack owns the requested demand and its query plan.
+
+Only semantic demand crosses the application transport: filters, ordering,
+loading bounds and cursor expressions. Abort signals, subscription references
+and refetch bookkeeping stay on the client. Literal values are bound parameters.
+Object, binary and explicit undefined literals, nested property paths, custom
+comparison functions are outside this automatic compiler.
+
+The compiler emits ordinary parameterized PostgreSQL expressions. PostgreSQL
+uses its native column types and collations. No database helper functions or
+additional source-database objects are required. Custom comparison functions
+cannot be transported; locale options are retained in demand for application
+validation but do not select a PostgreSQL collation automatically.
+
+Automatic `length` supports text operands, with null mapped to zero. `concat`
+supports scalar operands with compatible PostgreSQL and TanStack text
+representations. Use application-specific subset sealing for array length or
+array and object concatenation.
+
+Use `tanstackParsers` on the client used by the collection to preserve bigint
+precision and temporal text. Decimal strings sort lexically in TanStack, while
+PostgreSQL orders numeric columns numerically. Text ordering, Unicode string
+operations, floating-point arithmetic, custom parsers and inconsistent temporal
+literal formats can also differ between PostgreSQL and local evaluation. Use
+compatible fields, values and collations for ordered/limited demands, or supply
+application-specific subset sealing. Parser configuration alone does not make
+all JavaScript operations equivalent to PostgreSQL.
+
+The qualified cases in `fixtures/demand-conformance.json` are generated using
+the pinned native TanStack evaluator and verified by the backend's finite-read
+oracle. They cover compatible operands, not universal expression equivalence.
+Regenerate after building with
+`node packages/realtime-tanstack/scripts/generate-demand-conformance.mjs`.
+The adapted cursor expansion's upstream license is in `THIRD_PARTY_NOTICES.md`.
+
 ## API
 
 `realtimeCollectionOptions(config)` returns ordinary TanStack DB collection
 options with a Realtime-owned `sync` implementation and an additional
 `utils.awaitTxId()` method. The package also exports the corresponding config,
 options, and utilities types for reusable collection factories.
+
+`OnDemandRealtimeCollectionConfig` and `SealSubsetFn` describe the on-demand
+configuration and application sealing transport. `RealtimeCollectionConfig`
+continues to describe the default eager configuration.
+
+The server entry exports `createSubsetSealer`, `SubsetSealer` and
+`ValidateSubsetFn`. Both entries export the `SubsetDemand` and
+`SerializedSubsetDemand` types.
 
 The sealed query determines the row type. Refresh callbacks and collection
 options are checked against it rather than weakening it.

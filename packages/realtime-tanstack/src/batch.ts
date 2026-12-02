@@ -22,19 +22,22 @@ const REMOVED = Symbol("removed");
  * `getKey` reads, so a key is a duplicate only if two rows still own it after
  * the whole update. Work and allocation are proportional to the update's
  * changes; `rowIds` and `keys` change only in {@link BatchPlan.commit}.
+ * On-demand membership is incomplete, so its parent stream may remove rows
+ * this collection has never cached.
  */
 export function planBatch<Row, Key extends string | number>(
 	rowIds: Map<string, Key>,
 	keys: Map<Key, string>,
 	changes: readonly LiveQueryChange<Row>[],
 	getKey: (row: Row) => Key,
+	allowMissingRemovals = false,
 ): BatchPlan<Row, Key> {
 	// Each touched row ID's final row, in the order of its last change.
 	const final = new Map<string, Row | typeof REMOVED>();
 	for (const change of changes) {
 		// The collection ignores server order; moves keep contents and keys.
 		if (change.type === "move") continue;
-		if (change.type === "remove") {
+		if (change.type === "remove" && !allowMissingRemovals) {
 			const shown = final.has(change.rowId)
 				? final.get(change.rowId) !== REMOVED
 				: rowIds.has(change.rowId);
