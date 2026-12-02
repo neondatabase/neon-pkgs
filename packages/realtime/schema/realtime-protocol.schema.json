@@ -258,7 +258,7 @@
         },
         {
           "type": "object",
-          "$comment": "Run a fresh finite read authorized for this exact parent. Subset IDs are unique for the life of the public connection. This command is valid only for an on-demand subscription.",
+          "$comment": "Run a fresh finite read authorized for this exact parent. Subset IDs must strictly increase across all subscriptions on the public connection; an ID is consumed even if its read is refused. This command is valid only for an on-demand subscription.",
           "required": ["type", "live_id", "epoch", "subset_id", "authorization"],
           "properties": {
             "type": { "const": "read_subset" },

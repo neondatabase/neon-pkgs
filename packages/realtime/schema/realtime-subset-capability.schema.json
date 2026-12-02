@@ -186,7 +186,7 @@
         "0 < exp - iat <= 300",
         "iat <= now + 30",
         "now < exp",
-        "complete ReadSubset protobuf payload <= 65536 bytes at request_id = uint64::MAX",
+        "complete private protobuf Frame wrapping ReadSubset <= 262144 bytes with live_id, subscription_epoch and subset_id each at uint64::MAX; this bound is separate from the encrypted-token size limit",
         "parent SQL, typed parameter values and database equal the active authorized parent; the public fingerprint alone does not authorize a read",
         "the subset query preserves the parent projection and row identity; it cannot select any source other than __parent"
       ]
