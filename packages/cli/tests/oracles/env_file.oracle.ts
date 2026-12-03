@@ -57,7 +57,9 @@ escapes, single quotes taken literally, bare values trimmed.
 Limits: values with lone surrogates cannot be written to a UTF-8 file, so no history holds one.
 Names outside `[A-Za-z_][A-Za-z0-9_]*` are not generated. What `dotenv` and `@next/env` read from
 the written file is not checked: they do not unescape `\"` or `\\`, and they strip inline
-comments. After an unclosed quote, only lines that cannot close it are generated, and no pulled
+comments. No value ends in a backslash: dotenv, and `readEnvFile` with it, takes a quote behind a
+backslash as escaped, so no quoting closes such a value where it was written (open). After an
+unclosed quote, only lines that cannot close it are generated, and no pulled
 value starts with `#`: the line written for it would close that quote, so the next identical
 pull appends it again (open). Which value wins when a file assigns a key twice is not checked. Whether `removed`
 names a key once or once per assignment is not checked: reported keys are compared as sets.
@@ -131,10 +133,15 @@ const lineSafeValue = fc.string({
 	unit: fc.oneof(ascii, special),
 	maxLength: 48,
 });
+/**
+ * dotenv takes a quote behind a backslash as escaped, so no quoting closes a value that ends in
+ * one; no generated value does.
+ */
+const noTrailingBackslash = (value: fc.Arbitrary<string>) =>
+	value.filter((v) => !v.endsWith("\\"));
 /** Any string a pull could write, line breaks and control characters included. */
-const anyValue = fc.oneof(
-	lineSafeValue,
-	fc.string({ unit: "binary", maxLength: 48 }),
+const anyValue = noTrailingBackslash(
+	fc.oneof(lineSafeValue, fc.string({ unit: "binary", maxLength: 48 })),
 );
 const bareValue = fc.string({
 	unit: fc.constantFrom(
@@ -144,19 +151,19 @@ const bareValue = fc.string({
 });
 /**
  * One line of a multi-line quoted value. It can hold `"` and `\`, which a double-quoted value
- * escapes, but no `'` or `` ` ``, which no escape covers.
+ * escapes. `~` stands for the value's own quote behind a backslash (`\'` or `` \` ``), which
+ * dotenv does not let close a single-quoted or backtick value.
  */
 const multilinePart = fc.string({
 	unit: fc.constantFrom(
 		...chars(
-			'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_=:/ .#-"\\',
+			'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_=:/ .#-"\\~',
 		),
 	),
 	maxLength: 40,
 });
-const multilineValue = fc
-	.array(multilinePart, { minLength: 2, maxLength: 3 })
-	.map(
+const multilineValue = noTrailingBackslash(
+	fc.array(multilinePart, { minLength: 2, maxLength: 3 }).map(
 		(parts) => parts.join("\n"),
 		(value) => {
 			if (typeof value !== "string")
@@ -166,7 +173,8 @@ const multilineValue = fc
 				throw new Error(`not 2 or 3 lines: ${value}`);
 			return parts;
 		},
-	);
+	),
+);
 
 type Quote =
 	| "none"
@@ -266,10 +274,12 @@ const userLine: fc.Arbitrary<UserLine> = fc.oneof(
 	assignLine("double", anyValue),
 	assignLine(
 		"single",
-		fc.string({
-			unit: fc.constantFrom(...chars('ab Z9#"=\\$:/@.é日')),
-			maxLength: 24,
-		}),
+		noTrailingBackslash(
+			fc.string({
+				unit: fc.constantFrom(...chars('ab Z9#"=\\$:/@.é日')),
+				maxLength: 24,
+			}),
+		),
 	),
 	assignLine("multiline", multilineValue, closingTrailing),
 	assignLine("multiline-single", multilineValue, closingTrailing),
@@ -362,7 +372,11 @@ const renderLines = (line: UserLine): string[] => {
 	if (mark !== undefined) {
 		const parts = line.value
 			.split("\n")
-			.map((part) => (mark === '"' ? escapeDouble(part) : part));
+			.map((part) =>
+				mark === '"'
+					? escapeDouble(part)
+					: part.split("~").join(`\\${mark}`),
+			);
 		return parts.map((part, index) =>
 			index === 0
 				? `${prefix}${mark}${part}`
@@ -524,6 +538,8 @@ const sortedEntries = (map: Record<string, string>): [string, string][] =>
  */
 const readValue = (line: AssignLine): string => {
 	if (line.quote === "unclosed") return `"${line.value}`;
+	if (line.quote === "multiline-single" && line.trailing !== " # note")
+		return line.value.split("~").join("\\'");
 	if (line.quote === "multiline-backtick" || line.trailing === " # note") {
 		const prefix = `${line.indent}${line.exported}${line.key}${line.separator}`;
 		return renderLines(line).join("\n").slice(prefix.length).trim();
@@ -1195,6 +1211,42 @@ oracleProperty({
 					},
 					pull: {
 						updates: [["DATABASE_URL", "postgres://new"]],
+						managed: generated.pull.managed.filter(
+							(key) => key !== "APP_SECRET",
+						),
+					},
+				}),
+			},
+			{
+				name: "escaped quote inside a single-quoted multi-line value",
+				enters: [
+					"multi-line value holds a pulled key's line",
+					"user lines around pulled lines",
+				],
+				build: (generated): MergeHistory => ({
+					file: {
+						...generated.file,
+						lines: [
+							assign("DATABASE_URL", "placeholder"),
+							assign(
+								"APP_SECRET",
+								"a\nY=~c\nDATABASE_URL=placeholder",
+								"multiline-single",
+							),
+							...room(
+								generated.file.lines.filter(
+									(line) =>
+										line.kind !== "assign" ||
+										(line.key !== "APP_SECRET" &&
+											line.key !== "DATABASE_URL"),
+								),
+								MAX_LINES,
+								2,
+							),
+						],
+					},
+					pull: {
+						updates: [["DATABASE_URL", "postgres://real"]],
 						managed: generated.pull.managed.filter(
 							(key) => key !== "APP_SECRET",
 						),
