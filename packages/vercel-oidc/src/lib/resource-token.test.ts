@@ -106,6 +106,55 @@ describe("Vercel resource tokens", () => {
 		});
 	});
 
+	it.each([
+		{ expiresIn: 60, refreshAfter: 54_000 },
+		{ expiresIn: 3600, refreshAfter: 270_000 },
+	])("retains a $expiresIn-second token until its bounded refresh deadline", async ({
+		expiresIn,
+		refreshAfter,
+	}) => {
+		vi.useFakeTimers();
+		const fetch = vi
+			.fn<typeof globalThis.fetch>()
+			.mockImplementation(async () =>
+				reply(`token-${fetch.mock.calls.length}`, expiresIn),
+			);
+		const getToken = createVercelResourceTokenProvider({
+			resourceId: "project",
+			getDeploymentToken: () => "deployment",
+			fetch,
+		});
+		expect(await getToken()).toBe("token-1");
+		vi.advanceTimersByTime(refreshAfter - 1);
+		expect(await getToken()).toBe("token-1");
+		expect(fetch).toHaveBeenCalledTimes(1);
+		vi.advanceTimersByTime(1);
+		expect(await getToken()).toBe("token-2");
+		expect(fetch).toHaveBeenCalledTimes(2);
+	});
+
+	it.each([
+		false,
+		true,
+	])("cancels error bodies while preserving the status error (cancel rejects: %s)", async (cancelRejects) => {
+		const cancel = cancelRejects
+			? vi.fn().mockRejectedValue(new Error("private transport details"))
+			: vi.fn().mockResolvedValue(undefined);
+		const getToken = createVercelResourceTokenProvider({
+			resourceId: "project",
+			getDeploymentToken: () => "deployment",
+			fetch: vi.fn().mockResolvedValue(
+				new Response(new ReadableStream({ cancel }), {
+					status: 503,
+				}),
+			),
+		});
+		await expect(getToken()).rejects.toThrow(
+			"Vercel resource token request failed (503)",
+		);
+		expect(cancel).toHaveBeenCalledTimes(1);
+	});
+
 	it("does not return a stale token or cache refresh failures", async () => {
 		vi.useFakeTimers();
 		const fetch = vi

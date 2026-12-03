@@ -50,6 +50,11 @@ const s3 = new S3Client({
 });
 ```
 
+The endpoint must come from trusted application configuration for the intended
+Neon Storage branch. The helper sends the resource bearer token to that origin;
+HTTPS and redirect rejection do not establish that it belongs to Neon. Do not
+derive it from request input or reuse an endpoint for another storage service.
+
 The provider exchanges a resource token with the branch's Neon Storage endpoint
 for short-lived S3 credentials. It caches them in memory, shares concurrent
 refreshes, and returns the expiration to the AWS SDK. The SDK may call the provider
@@ -62,6 +67,8 @@ extend cached credential use.
 Credentials grant access to the token's exact branch. Use a separate provider
 for each branch endpoint. This requires the corresponding Neon Storage OIDC
 exchange to be enabled. No credentials are written to Marketplace secrets.
+The exchange issues a Neon SigV4 key pair with an expiry, not AWS STS credentials;
+its response does not include an AWS session token.
 
 Vercel must enable resource-token minting for both the integration and the
 calling Vercel team, and the resource must support OIDC and be connected to the

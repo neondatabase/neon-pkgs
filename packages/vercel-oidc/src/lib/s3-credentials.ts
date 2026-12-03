@@ -7,7 +7,7 @@ export interface NeonS3Credentials {
 }
 
 export interface NeonS3CredentialOptions {
-	/** The same branch-scoped Neon endpoint configured on S3Client. */
+	/** Trusted Neon Storage origin used by S3Client; receives the resource bearer token. */
 	endpoint: string;
 	/** A resource token provider, such as createVercelResourceTokenProvider. */
 	getToken: () => Promise<string>;
@@ -50,10 +50,12 @@ export function createNeonS3CredentialProvider(
 				signal: AbortSignal.timeout(10_000),
 			},
 		);
-		if (!response.ok)
+		if (!response.ok) {
+			await response.body?.cancel().catch(() => undefined);
 			throw new Error(
 				`Neon Storage credential exchange failed (${response.status})`,
 			);
+		}
 		const data: unknown = await response.json();
 		if (
 			typeof data !== "object" ||

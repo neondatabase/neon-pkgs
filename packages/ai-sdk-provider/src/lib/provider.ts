@@ -118,6 +118,7 @@ export interface NeonProviderSettings {
 	/**
 	 * Resolve a short-lived bearer token for each request. Takes precedence over
 	 * apiKey and NEON_AI_GATEWAY_TOKEN. The callback owns caching and refresh.
+	 * Waiting is limited to ten seconds and respects the request's abort signal.
 	 */
 	getToken?: () => Promise<string>;
 
@@ -157,6 +158,31 @@ export interface NeonProvider extends ProviderV3 {
 	decisionModel(modelId: NeonDecisionModelId): NeonDecisionModel;
 }
 
+async function acquireProviderToken(
+	getToken: () => Promise<string>,
+	signal?: AbortSignal | null,
+): Promise<string> {
+	signal?.throwIfAborted();
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	let onAbort: (() => void) | undefined;
+	try {
+		return await Promise.race([
+			Promise.resolve().then(getToken),
+			new Promise<never>((_, reject) => {
+				onAbort = () => reject(signal?.reason);
+				signal?.addEventListener("abort", onAbort, { once: true });
+				timer = setTimeout(
+					() => reject(new Error("Token acquisition timed out")),
+					10_000,
+				);
+			}),
+		]);
+	} finally {
+		clearTimeout(timer);
+		if (onAbort) signal?.removeEventListener("abort", onAbort);
+	}
+}
+
 export function createNeon(options: NeonProviderSettings = {}): NeonProvider {
 	// Resolved lazily so that `createNeon()` and the default `neon` instance do
 	// not throw at import time when configuration comes from the environment.
@@ -173,7 +199,11 @@ export function createNeon(options: NeonProviderSettings = {}): NeonProvider {
 	const getToken = options.getToken;
 	const authenticatedFetch: FetchFunction | undefined = getToken
 		? async (input, init) => {
-				const token = await getToken();
+				const token = await acquireProviderToken(
+					getToken,
+					init?.signal ??
+						(input instanceof Request ? input.signal : undefined),
+				);
 				if (!token || token.trim() !== token || /[\r\n]/.test(token)) {
 					throw new Error(
 						"getToken must return a non-empty bearer token",

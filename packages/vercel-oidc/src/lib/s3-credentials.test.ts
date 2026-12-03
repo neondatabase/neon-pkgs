@@ -140,6 +140,59 @@ describe("Neon S3 credential provider", () => {
 		});
 	});
 
+	it.each([
+		{ lifetime: 60_000, expiration: 59_000, refreshAfter: 53_100 },
+		{ lifetime: 3_600_000, expiration: 300_000, refreshAfter: 270_000 },
+	])("bounds a $lifetime-ms lifetime and retains credentials until refresh", async ({
+		lifetime,
+		expiration,
+		refreshAfter,
+	}) => {
+		vi.useFakeTimers();
+		vi.setSystemTime(Date.UTC(2026, 0, 1));
+		const started = Date.now();
+		const fetch = vi
+			.fn<typeof globalThis.fetch>()
+			.mockImplementation(async () =>
+				reply(`key-${fetch.mock.calls.length}`, Date.now(), lifetime),
+			);
+		const provider = createNeonS3CredentialProvider({
+			endpoint: "https://br.storage.example",
+			getToken: async () => "token",
+			fetch,
+		});
+		const first = await provider();
+		expect(first.expiration.getTime()).toBe(started + expiration);
+		vi.advanceTimersByTime(refreshAfter - 1);
+		expect((await provider()).accessKeyId).toBe("key-1");
+		expect(fetch).toHaveBeenCalledTimes(1);
+		vi.advanceTimersByTime(1);
+		expect((await provider()).accessKeyId).toBe("key-2");
+		expect(fetch).toHaveBeenCalledTimes(2);
+	});
+
+	it.each([
+		false,
+		true,
+	])("cancels error bodies while preserving the status error (cancel rejects: %s)", async (cancelRejects) => {
+		const cancel = cancelRejects
+			? vi.fn().mockRejectedValue(new Error("private transport details"))
+			: vi.fn().mockResolvedValue(undefined);
+		const provider = createNeonS3CredentialProvider({
+			endpoint: "https://br.storage.example",
+			getToken: async () => "token",
+			fetch: vi.fn().mockResolvedValue(
+				new Response(new ReadableStream({ cancel }), {
+					status: 503,
+				}),
+			),
+		});
+		await expect(provider()).rejects.toThrow(
+			"Neon Storage credential exchange failed (503)",
+		);
+		expect(cancel).toHaveBeenCalledTimes(1);
+	});
+
 	it("retries exchange failures without falling back to expired credentials", async () => {
 		vi.useFakeTimers();
 		const fetch = vi

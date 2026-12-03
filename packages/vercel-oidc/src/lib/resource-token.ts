@@ -43,10 +43,12 @@ export function createVercelResourceTokenProvider(
 				signal: AbortSignal.timeout(10_000),
 			},
 		);
-		if (!response.ok)
+		if (!response.ok) {
+			await response.body?.cancel().catch(() => undefined);
 			throw new Error(
 				`Vercel resource token request failed (${response.status})`,
 			);
+		}
 		const data: unknown = await response.json();
 		if (
 			typeof data !== "object" ||

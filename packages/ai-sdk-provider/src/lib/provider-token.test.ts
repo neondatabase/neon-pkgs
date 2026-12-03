@@ -1,5 +1,5 @@
 import { generateText, streamText } from "ai";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	CHAT_OK,
 	MESSAGES_OK,
@@ -8,6 +8,10 @@ import {
 	startTestGateway,
 } from "../../test/gateway-server.js";
 import { createNeon, type NeonProvider } from "./provider.js";
+
+afterEach(() => {
+	vi.useRealTimers();
+});
 
 const cases: {
 	name: string;
@@ -67,6 +71,102 @@ const cases: {
 ];
 
 describe("asynchronous bearer tokens", () => {
+	it("bounds a stalled callback, ignores its late result and permits another request", async () => {
+		vi.useFakeTimers();
+		let completeStalled: (token: string) => void = () => {};
+		const getToken = vi
+			.fn()
+			.mockImplementationOnce(
+				() =>
+					new Promise<string>((resolve) => {
+						completeStalled = resolve;
+					}),
+			)
+			.mockResolvedValueOnce("fresh-token");
+		const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
+			Response.json({
+				data: [{ index: 0, embedding: [0.1, 0.2] }],
+				usage: { prompt_tokens: 1, total_tokens: 1 },
+			}),
+		);
+		const neon = createNeon({
+			baseURL: "https://gateway.example",
+			apiKey: "static",
+			getToken,
+			fetch,
+		});
+		const model = neon.embeddingModel("gte-large-en");
+		const failed = expect(
+			model.doEmbed({ values: ["hi"] }),
+		).rejects.toThrow("Token acquisition timed out");
+		await vi.advanceTimersByTimeAsync(10_000);
+		await failed;
+		expect(fetch).not.toHaveBeenCalled();
+		completeStalled("late-token");
+		await Promise.resolve();
+		expect(fetch).not.toHaveBeenCalled();
+		await model.doEmbed({ values: ["hi"] });
+		expect(fetch).toHaveBeenCalledTimes(1);
+		expect(
+			new Headers(fetch.mock.calls[0]?.[1]?.headers).get("Authorization"),
+		).toBe("Bearer fresh-token");
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	it("stops waiting for a callback when the request is aborted", async () => {
+		let enteredCallback: () => void = () => {};
+		const entered = new Promise<void>((resolve) => {
+			enteredCallback = resolve;
+		});
+		let completeStalled: (token: string) => void = () => {};
+		const fetch = vi.fn();
+		const neon = createNeon({
+			baseURL: "https://gateway.example",
+			apiKey: "static",
+			getToken: () => {
+				enteredCallback();
+				return new Promise<string>((resolve) => {
+					completeStalled = resolve;
+				});
+			},
+			fetch,
+		});
+		const controller = new AbortController();
+		const reason = new DOMException("Request cancelled", "AbortError");
+		const failed = expect(
+			neon.embeddingModel("gte-large-en").doEmbed({
+				values: ["hi"],
+				abortSignal: controller.signal,
+			}),
+		).rejects.toBe(reason);
+		await entered;
+		controller.abort(reason);
+		await failed;
+		completeStalled("late-token");
+		await Promise.resolve();
+		expect(fetch).not.toHaveBeenCalled();
+	});
+
+	it("does not acquire a token for an already aborted request", async () => {
+		const controller = new AbortController();
+		controller.abort();
+		const getToken = vi.fn().mockResolvedValue("token");
+		const fetch = vi.fn();
+		const neon = createNeon({
+			baseURL: "https://gateway.example",
+			getToken,
+			fetch,
+		});
+		await expect(
+			neon.embeddingModel("gte-large-en").doEmbed({
+				values: ["hi"],
+				abortSignal: controller.signal,
+			}),
+		).rejects.toBe(controller.signal.reason);
+		expect(getToken).not.toHaveBeenCalled();
+		expect(fetch).not.toHaveBeenCalled();
+	});
+
 	it.each(
 		cases,
 	)("refreshes tokens for $name requests without a static key", async ({
