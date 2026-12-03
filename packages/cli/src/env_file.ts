@@ -147,10 +147,10 @@ export const mergeEnvContent = (
 /**
  * Read a dotenv file at `path` into a plain `{ KEY: value }` map. A non-existent file is an
  * error (callers pass an explicit `--env` path, so a typo should fail loudly rather than
- * silently load nothing). Lines may end in LF or CRLF, and a double-quoted value may span lines.
- * Quotes are stripped, and `\"`, `\\`, `\n` and `\r` are unescaped inside double quotes,
- * matching the quoting {@link mergeEnvFile} writes. Comments, blank lines, and non-assignment
- * lines are ignored.
+ * silently load nothing). Lines may end in LF or CRLF, and a quoted value may span lines.
+ * Double, single and backtick quotes are stripped, and `\"`, `\\`, `\n` and `\r` are
+ * unescaped inside double quotes, matching the quoting {@link mergeEnvFile} writes. Comments,
+ * blank lines, and non-assignment lines are ignored.
  */
 export const readEnvFile = (path: string): Record<string, string> => {
 	if (!existsSync(path)) {
@@ -261,7 +261,12 @@ const unquote = (value: string): string => {
 			.slice(1, -1)
 			.replace(/\\(["\\nr])/g, (_, char: string) => UNESCAPE[char]);
 	}
-	if (value.length >= 2 && value.startsWith("'") && value.endsWith("'")) {
+	const quote = value[0];
+	if (
+		value.length >= 2 &&
+		(quote === "'" || quote === "`") &&
+		value.endsWith(quote)
+	) {
 		return value.slice(1, -1);
 	}
 	return value;
@@ -276,12 +281,12 @@ const ESCAPE: Record<string, string> = {
 
 /**
  * Render a `KEY=value` line. The value is wrapped in double quotes when it contains
- * characters that would otherwise break parsing (whitespace, `#`, quotes, `=`), with inner
+ * characters that would otherwise break parsing (whitespace, `#`, any quote, `=`), with inner
  * quotes and backslashes escaped and line breaks written as `\n` / `\r`, so every value
  * stays on one line. dotenv and `@next/env` decode `\n` and `\r` inside double quotes too.
  */
 const formatLine = (key: string, value: string): string => {
-	const needsQuotes = /[\s#"'=]/.test(value);
+	const needsQuotes = /[\s#"'`=]/.test(value);
 	if (!needsQuotes) return `${key}=${value}`;
 	const escaped = value.replace(/[\\"\n\r]/g, (char) => ESCAPE[char]);
 	return `${key}="${escaped}"`;
