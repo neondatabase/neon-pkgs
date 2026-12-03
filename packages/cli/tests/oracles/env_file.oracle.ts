@@ -191,7 +191,8 @@ type AssignLine = {
 	indent: "" | "  " | "\t";
 	exported: "" | "export " | "export\t";
 	separator: "=" | " = " | "\t=\t" | "= ";
-	trailing: "" | "  ";
+	/** A `# comment` follows only a multi-line value's closing quote. */
+	trailing: "" | "  " | " # note";
 };
 type UserLine =
 	| { kind: "comment"; text: string }
@@ -215,7 +216,14 @@ type MergeHistory = { file: EnvFile; pull: Pull };
 type RoundTripHistory = { updates: [string, string][] };
 type ReadHistory = { file: EnvFile };
 
-const assignLine = (quote: Quote, value: fc.Arbitrary<string>) =>
+const assignLine = (
+	quote: Quote,
+	value: fc.Arbitrary<string>,
+	trailing: fc.Arbitrary<AssignLine["trailing"]> = fc.constantFrom(
+		"" as const,
+		"  " as const,
+	),
+) =>
 	fc.record({
 		kind: fc.constant("assign" as const),
 		key: fc.constantFrom(...KEYS),
@@ -233,8 +241,13 @@ const assignLine = (quote: Quote, value: fc.Arbitrary<string>) =>
 			"\t=\t" as const,
 			"= " as const,
 		),
-		trailing: fc.constantFrom("" as const, "  " as const),
+		trailing,
 	});
+const closingTrailing = fc.constantFrom(
+	"" as const,
+	"  " as const,
+	" # note" as const,
+);
 const userLine: fc.Arbitrary<UserLine> = fc.oneof(
 	fc.record({
 		kind: fc.constant("comment" as const),
@@ -258,9 +271,9 @@ const userLine: fc.Arbitrary<UserLine> = fc.oneof(
 			maxLength: 24,
 		}),
 	),
-	assignLine("multiline", multilineValue),
-	assignLine("multiline-single", multilineValue),
-	assignLine("multiline-backtick", multilineValue),
+	assignLine("multiline", multilineValue, closingTrailing),
+	assignLine("multiline-single", multilineValue, closingTrailing),
+	assignLine("multiline-backtick", multilineValue, closingTrailing),
 );
 const envFileOf = (
 	tail: fc.Arbitrary<AssignLine | null>,
@@ -503,6 +516,20 @@ const byKey = (
 ): number => (a < b ? -1 : a > b ? 1 : 0);
 const sortedEntries = (map: Record<string, string>): [string, string][] =>
 	Object.entries(map).sort(byKey);
+
+/**
+ * The value `readEnvFile` owes for an assignment: quotes it opens and closes are stripped and
+ * double-quote escapes decoded; a backtick is no quote, and text after a closing quote keeps the
+ * quotes in place.
+ */
+const readValue = (line: AssignLine): string => {
+	if (line.quote === "unclosed") return `"${line.value}`;
+	if (line.quote === "multiline-backtick" || line.trailing === " # note") {
+		const prefix = `${line.indent}${line.exported}${line.key}${line.separator}`;
+		return renderLines(line).join("\n").slice(prefix.length).trim();
+	}
+	return line.value;
+};
 
 // Driver
 
@@ -1175,6 +1202,47 @@ oracleProperty({
 				}),
 			},
 			{
+				name: "comment after a CRLF multi-line value",
+				enters: [
+					"multi-line value holds a pulled key's line",
+					"user lines around pulled lines",
+					"crlf file",
+				],
+				build: (generated): MergeHistory => ({
+					file: {
+						...generated.file,
+						ending: "\r\n",
+						lines: [
+							assign("DATABASE_URL", "postgres://old"),
+							{
+								...assign(
+									"APP_SECRET",
+									"x\nDATABASE_URL=inner\nend",
+									"multiline",
+								),
+								trailing: " # note",
+							},
+							...room(
+								generated.file.lines.filter(
+									(line) =>
+										line.kind !== "assign" ||
+										(line.key !== "APP_SECRET" &&
+											line.key !== "DATABASE_URL"),
+								),
+								MAX_LINES,
+								2,
+							),
+						],
+					},
+					pull: {
+						updates: [["DATABASE_URL", "postgres://new"]],
+						managed: generated.pull.managed.filter(
+							(key) => key !== "APP_SECRET",
+						),
+					},
+				}),
+			},
+			{
 				name: "blank line before a pulled line",
 				enters: [
 					"blank line before a pulled line",
@@ -1456,16 +1524,7 @@ oracleProperty({
 				.flatMap((line): [string, string][] =>
 					line.kind === "assign" &&
 					assignCount(plan.file, line.key) === 1
-						? [
-								[
-									line.key,
-									line.quote === "unclosed"
-										? `"${line.value}`
-										: line.quote === "multiline-backtick"
-											? `\`${line.value}\``
-											: line.value,
-								],
-							]
+						? [[line.key, readValue(line)]]
 						: [],
 				)
 				.sort(byKey),
