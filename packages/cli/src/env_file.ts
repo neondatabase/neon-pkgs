@@ -186,7 +186,7 @@ const entriesOf = (lines: string[]): EnvEntry[] => {
 		) {
 			const at = quoteIndex(lines[next], 0, quote);
 			if (at === -1) continue;
-			if (/^\s*(?:#.*)?$/.test(lines[next].slice(at + 1))) end = next;
+			if (/^\s*(?:#.*)?\s*$/.test(lines[next].slice(at + 1))) end = next;
 			break;
 		}
 		entries.push({ key, lines: lines.slice(start, end + 1) });
