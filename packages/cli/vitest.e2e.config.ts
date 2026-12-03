@@ -17,7 +17,6 @@ export default defineConfig({
 		hookTimeout: 180_000,
 		pool: "forks",
 		maxWorkers: 1,
-		isolate: false,
 		reporters: ["verbose"],
 	},
 });
