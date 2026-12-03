@@ -121,23 +121,11 @@ const isCallerError = (error: NeonToolError): boolean => {
 	);
 };
 
-// Neon accepted the request, then reported that an operation it started
-// failed, was cancelled, or outlasted the wait. The tool relayed that outcome;
-// it did not fail.
-const isAcceptedOperationOutcome = (error: NeonToolError): boolean =>
-	Predicate.isTagged(error, "NeonOperationError") ||
-	Predicate.isTagged(error, "NeonWaitTimeoutError");
-
-const keepsSpanOk = (error: NeonToolError): boolean =>
-	isCallerError(error) || isAcceptedOperationOutcome(error);
-
 /**
  * Run a Neon tool as an Effect, in a span named `NeonTools.<id>`. The span
  * records `error.type` for every failure but fails only for the server's: a
- * caller's mistake, or an operation Neon accepted that failed, was cancelled,
- * or outlasted the wait, keeps it ok. `neon.tool.attempts` counts the
- * attempts, and `neon.tool.retried_error.type` names the failure a retry
- * recovered from.
+ * caller's mistake keeps it ok. `neon.tool.attempts` counts the attempts, and
+ * `neon.tool.retried_error.type` names the failure a retry recovered from.
  */
 export const toEffectTool = <Input, Output, Tool extends ExecutableNeonTool>(
 	tool: Tool & ExecutableNeonTool<Input, Output>,
@@ -193,7 +181,7 @@ export const toEffectTool = <Input, Output, Tool extends ExecutableNeonTool>(
 			Effect.tapError((error) =>
 				Effect.annotateCurrentSpan("error.type", error._tag),
 			),
-			Effect.catchIf(keepsSpanOk, (error) =>
+			Effect.catchIf(isCallerError, (error) =>
 				Effect.succeed(Result.fail(error)),
 			),
 			Effect.withSpan(`NeonTools.${tool.id}`, {
