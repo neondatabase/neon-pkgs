@@ -20,13 +20,30 @@ describe("unattendedUnauthedNext", () => {
 		]);
 	});
 
-	it("leaves out Claimable Neon where `claim create` would refuse the directory", () => {
-		expect(unattendedUnauthedNext(saveKey).join("\n")).toContain(
-			"neon claim create",
-		);
+	it("leaves out Claimable Neon when no `claim create` line is given", () => {
 		expect(
-			unattendedUnauthedNext(saveKey, undefined, false).join("\n"),
-		).not.toContain("claim create");
+			unattendedUnauthedNext(saveKey, undefined, "neon claim create"),
+		).toContain("neon claim create");
+		expect(unattendedUnauthedNext(saveKey).join("\n")).not.toContain(
+			"claim create",
+		);
+	});
+
+	it("offers the given `claim create` line after the deferred link", () => {
+		expect(
+			unattendedUnauthedNext(
+				saveKey,
+				{
+					login: "neon login",
+					link: "neon link --project-name app --region-id aws-us-east-1",
+				},
+				"neon claim create --project-name app --region-id aws-us-east-1",
+			).slice(-3),
+		).toEqual([
+			"",
+			"Or create a claimable project without an account. It expires in 72 hours unless claimed.",
+			"neon claim create --project-name app --region-id aws-us-east-1",
+		]);
 	});
 });
 

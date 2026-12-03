@@ -486,6 +486,39 @@ describe("no usable credential and no terminal, outside CI", () => {
 		expect(matchErrorCode(message)).toBe("NOT_SIGNED_IN");
 	});
 
+	it("keeps the project name and region `link` was given in the claim create command", async () => {
+		const cwd = mkdtempSync(join(configDir, "app-"));
+
+		const result = await runCli(
+			[
+				"link",
+				"--project-name",
+				"my app",
+				"--region-id",
+				"aws-us-east-1",
+			],
+			noTerminal(),
+			cwd,
+		);
+
+		expect(result.code).toBe(1);
+		expect(result.stderr).toContain(
+			"Or create a temporary project without an account: `neon claim create --project-name 'my app' --region-id aws-us-east-1` (it expires in 72 hours unless claimed)",
+		);
+	});
+
+	it("leaves the region out of the claim create command for other commands", async () => {
+		const result = await runCli(
+			["vpc", "endpoint", "list", "--region-id", "aws-us-east-1"],
+			noTerminal(),
+		);
+
+		expect(result.code).toBe(1);
+		expect(result.stderr).toContain(
+			"Or create a temporary project without an account: `neon claim create` (it expires in 72 hours unless claimed)",
+		);
+	});
+
 	it("gives a coding agent the same error", async () => {
 		const result = await runCli(["projects", "list"], {
 			...noTerminal(),
