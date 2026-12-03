@@ -9,6 +9,7 @@ mergeEnvFile(path, updates, { managedKeys })        // → the user's own lines 
 readEnvFile(path) after mergeEnvFile(path, { K: v }) // → { K: v } for every string v
 readEnvFile(crlfFile)                                // → the same map as the LF file
 mergeEnvFile twice with the same updates             // → the same file as once
+mergeEnvFile(path, updates, { managedKeys })        // → { written: the pulled keys, removed: the pruned keys }
 ```
 
 Why does a pull that reports `DATABASE_URL` as written leave the app on the old branch? Because
@@ -41,18 +42,24 @@ The laws:
 - Same pull twice: for every file and pull, merging the same pull twice gives the same file as
   merging it once. "The values a pull writes have to survive the next pull"
   (commands/env.test.ts:729).
+- Reported keys: for every file and pull, `written` holds exactly the pulled keys and `removed`
+  exactly the managed keys that were not pulled and had a line in the file. `mergeEnvFile`
+  "Returns the keys written and the (managed) keys removed" (env_file.ts:71), and `env pull`
+  prints both.
 
 The model reads only the generated plan: the user lines with their values and quoting, and the
 pull. It renders the file itself, predicts the pulled and pruned keys, the surviving user lines,
 and the singly assigned keys' values. The driver writes the rendered file to a temporary
-directory, calls `mergeEnvFile` and `readEnvFile` on it, and records the file's text and the
-map read back. The check decodes assignment lines with the documented quoting: double quotes
-with `\"` and `\\` escapes, single quotes taken literally, bare values trimmed.
+directory, calls `mergeEnvFile` and `readEnvFile` on it, and records the file's text, the keys
+`mergeEnvFile` reports, and the map read back. The check decodes assignment lines with the
+documented quoting: double quotes with `\"`, `\\`, `\n` and `\r` escapes, single quotes taken
+literally, bare values trimmed.
 
 Limits: values with lone surrogates cannot be written to a UTF-8 file, so no history holds one.
 What `dotenv` and `@next/env` read from the written file is not checked: they do not unescape
 `\"` or `\\`. Which value wins when a user's file assigns a key twice and the pull does not
-touch it is not checked. The `removed` list `mergeEnvFile` returns is not checked.
+touch it is not checked. Whether `removed` names a key once or once per removed line is not
+checked: the reported keys are compared as sets.
 */
 
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -213,12 +220,24 @@ const linesOf = (content: string): string[] => {
 const keyOf = (line: string): string | null =>
 	/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(line)?.[1] ?? null;
 
+/** The escapes a double-quoted value may hold, and the character each one stands for. */
+const DOUBLE_QUOTED_ESCAPES: Record<string, string> = {
+	'"': '"',
+	"\\": "\\",
+	n: "\n",
+	r: "\r",
+};
+
 const decodeDouble = (inner: string): string => {
 	let out = "";
 	for (let i = 0; i < inner.length; i++) {
 		const next = inner[i + 1];
-		if (inner[i] === "\\" && (next === '"' || next === "\\")) {
-			out += next;
+		const decoded =
+			inner[i] === "\\" && next !== undefined
+				? DOUBLE_QUOTED_ESCAPES[next]
+				: undefined;
+		if (decoded !== undefined) {
+			out += decoded;
 			i++;
 		} else {
 			out += inner[i];
@@ -296,13 +315,24 @@ const inTempDir = (
 	}
 };
 
-const runPull = (path: string, pull: Pull): string => {
-	mergeEnvFile(path, Object.fromEntries(pull.updates), {
-		managedKeys: pull.managed,
-	});
-	return readFileSync(path, "utf8");
+type Reported = { written: string[]; removed: string[] };
+
+const runPull = (
+	path: string,
+	pull: Pull,
+): { content: string; reported: Reported } => {
+	const { written, removed } = mergeEnvFile(
+		path,
+		Object.fromEntries(pull.updates),
+		{ managedKeys: pull.managed },
+	);
+	return {
+		content: readFileSync(path, "utf8"),
+		reported: { written, removed },
+	};
 };
 
+/** Records the first pull's file and reported keys, then the file after the same pull again. */
 const mergeDriver = (
 	plan: MergeHistory,
 	observe: (checkpoint: string, value: unknown) => void,
@@ -310,8 +340,10 @@ const mergeDriver = (
 	inTempDir(observe, (dir) => {
 		const path = join(dir, ".env.local");
 		writeFileSync(path, renderFile(plan.file));
-		observe("content", runPull(path, plan.pull));
-		observe("content again", runPull(path, plan.pull));
+		const first = runPull(path, plan.pull);
+		observe("content", first.content);
+		observe("reported", first.reported);
+		observe("content again", runPull(path, plan.pull).content);
 	});
 
 const errorVerdict = (
@@ -1010,6 +1042,152 @@ oracleProperty({
 				trace.map((o) =>
 					o.checkpoint === "content again"
 						? { ...o, value: `${String(o.value)}orphan"\n` }
+						: o,
+				),
+		},
+	],
+});
+
+// Reported keys
+
+const REPORTED = "reported keys";
+const sortedSet = (keys: readonly string[]): string[] =>
+	[...new Set(keys)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+oracleProperty({
+	id: "env-file-reported-keys",
+	law: {
+		statement:
+			"For every file and pull, mergeEnvFile reports as written exactly the pulled keys, and as removed exactly the managed keys that were not pulled and had a line in the file.",
+		authority:
+			"src/env_file.ts:71 ('Returns the keys written and the (managed) keys removed'); src/commands/env.ts prints both after a pull.",
+		limits: "Compared as sets: whether a key is listed once or once per line is not checked. Pulled values have no line break.",
+	},
+	owns: ["src/env_file.ts#mergeEnvFile"],
+	histories: {
+		arbitrary: mergeHistory(lineSafeValue),
+		runs: 100,
+		fixedSeeds: [1],
+		states: [
+			"nothing to merge",
+			"managed key on disk",
+			"managed key not on disk",
+		],
+		constructed: [
+			{
+				name: "nothing to merge",
+				enters: ["nothing to merge"],
+				build: (generated): MergeHistory => ({
+					file: generated.file,
+					pull: { updates: [], managed: [] },
+				}),
+			},
+			{
+				name: "managed key on disk",
+				enters: ["managed key on disk"],
+				build: (generated): MergeHistory => ({
+					file: {
+						...generated.file,
+						lines: [
+							...room(generated.file.lines, MAX_LINES, 1),
+							{
+								kind: "assign",
+								key: "NEON_AUTH_BASE_URL",
+								value: "https://old.example",
+								quote: "none",
+								exported: false,
+								spaced: false,
+							},
+						],
+					},
+					pull: {
+						updates: generated.pull.updates.filter(
+							([key]) => key !== "NEON_AUTH_BASE_URL",
+						),
+						managed: ["NEON_AUTH_BASE_URL"],
+					},
+				}),
+			},
+			{
+				name: "managed key not on disk",
+				enters: ["managed key not on disk"],
+				build: (generated): MergeHistory => ({
+					file: {
+						...generated.file,
+						lines: generated.file.lines.filter(
+							(line) =>
+								line.kind !== "assign" ||
+								line.key !== "NEON_AUTH_BASE_URL",
+						),
+					},
+					pull: {
+						updates: generated.pull.updates.filter(
+							([key]) => key !== "NEON_AUTH_BASE_URL",
+						),
+						managed: ["NEON_AUTH_BASE_URL"],
+					},
+				}),
+			},
+		],
+	},
+	reached: (plan) => {
+		const pulled = plan.pull.updates.map(([key]) => key);
+		const unpulled = plan.pull.managed.filter((k) => !pulled.includes(k));
+		return [
+			...(pulled.length === 0 && plan.pull.managed.length === 0
+				? ["nothing to merge"]
+				: []),
+			...(unpulled.some((k) => hasAssign(plan.file, k))
+				? ["managed key on disk"]
+				: []),
+			...(unpulled.some((k) => !hasAssign(plan.file, k))
+				? ["managed key not on disk"]
+				: []),
+		];
+	},
+	model: (plan): Reported => {
+		const pulled = plan.pull.updates.map(([key]) => key);
+		return {
+			written: sortedSet(pulled),
+			removed: sortedSet(
+				plan.pull.managed.filter(
+					(key) => !pulled.includes(key) && hasAssign(plan.file, key),
+				),
+			),
+		};
+	},
+	driver: mergeDriver,
+	check: (_plan, observations, expected) => {
+		const error = errorVerdict(observations, REPORTED);
+		if (error) return error;
+		const reported = valueAt<Reported>(observations, "reported");
+		return (
+			differs(
+				"reported",
+				REPORTED,
+				{
+					written: sortedSet(reported.written),
+					removed: sortedSet(reported.removed),
+				},
+				expected,
+				"mergeEnvFile reported other keys than it wrote or removed",
+			) ?? pass
+		);
+	},
+	calibrations: [
+		{
+			name: "a pruned key missing from removed",
+			law: REPORTED,
+			history: { constructed: "managed key on disk" },
+			corrupt: (trace) =>
+				trace.map((o) =>
+					o.checkpoint === "reported"
+						? {
+								...o,
+								value: {
+									...(o.value as Reported),
+									removed: [],
+								},
+							}
 						: o,
 				),
 		},
