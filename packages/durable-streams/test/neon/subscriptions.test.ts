@@ -51,7 +51,7 @@ const reported: unknown[] = [];
 const notifier = createNeonRealtimeNotifier({
 	url: env.NEON_REALTIME_URL,
 	secret: env.NEON_REALTIME_SECRET,
-	database: new URL(env.TEST_DATABASE_URL).pathname.slice(1),
+	db: new URL(env.TEST_DATABASE_URL).pathname.slice(1),
 });
 const servers: DurableStreamsServer[] = [];
 const subscriptions = new Set<string>();

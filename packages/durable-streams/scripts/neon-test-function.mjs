@@ -68,7 +68,7 @@ const sourceDirty = execFileSync('git', ['status', '--porcelain', '--untracked-f
 const deployment = await neon.functions.deploy({ projectId, branchId, slug: 'durablestreams', runtime: 'nodejs24',
   zip: new File([zipSync({ 'index.mjs': code })], 'durable-streams.zip', { type: 'application/zip' }),
   environment: JSON.stringify({ DS_SCHEMA: schema, DS_ENVIRONMENT_ID: branchId, DS_BUCKET: process.env.NEON_TEST_BUCKET,
-    DS_REALTIME_URL: process.env.NEON_REALTIME_URL, DS_REALTIME_SECRET: process.env.NEON_REALTIME_SECRET,
+    NEON_REALTIME_URL: process.env.NEON_REALTIME_URL, NEON_REALTIME_SECRET: process.env.NEON_REALTIME_SECRET,
     DS_KEYRING_JSON: process.env.DURABLE_STREAMS_KEYRING,
     DS_AUTH_JSON: JSON.stringify([{ key: userKey, tenantId: 'function-a', subject: 'qualification-a' }, { key: otherKey, tenantId: 'function-b', subject: 'qualification-b' }]),
     DS_MAINTENANCE_KEY: maintenanceKey, DS_BUILD_HASH: hash, DS_DEPLOYMENT_ID: deploymentId,

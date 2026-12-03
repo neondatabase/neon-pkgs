@@ -47,7 +47,7 @@ const objects = createS3ChunkStorage({
 const notifier = createNeonRealtimeNotifier({
 	url: env.NEON_REALTIME_URL,
 	secret: env.NEON_REALTIME_SECRET,
-	database: new URL(env.TEST_DATABASE_URL).pathname.slice(1),
+	db: new URL(env.TEST_DATABASE_URL).pathname.slice(1),
 });
 const keyring = parseSubscriptionKeyring(env.DURABLE_STREAMS_KEYRING);
 const servers: DurableStreamsServer[] = [];

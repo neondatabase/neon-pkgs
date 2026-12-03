@@ -52,7 +52,7 @@ const errors: unknown[] = [];
 const native = createNeonRealtimeNotifier({
 	url: env.NEON_REALTIME_URL,
 	secret: env.NEON_REALTIME_SECRET,
-	database: new URL(env.TEST_DATABASE_URL).pathname.slice(1),
+	db: new URL(env.TEST_DATABASE_URL).pathname.slice(1),
 	onError: (error) => errors.push(error),
 });
 const watches: {
@@ -576,7 +576,7 @@ test("a Realtime installation with the wrong serving epoch cannot supply payload
 	const isolated = createNeonRealtimeNotifier({
 		url: env.NEON_REALTIME_URL!,
 		secret: env.NEON_REALTIME_SECRET!,
-		database: new URL(env.TEST_DATABASE_URL!).pathname.slice(1),
+		db: new URL(env.TEST_DATABASE_URL!).pathname.slice(1),
 		onError: (error) => rejected.push(error),
 	});
 	const watch = isolated.watchAppends!(

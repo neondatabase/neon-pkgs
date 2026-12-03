@@ -39,7 +39,7 @@ const errors: unknown[] = [];
 const notifier = createNeonRealtimeNotifier({
 	url: NEON_REALTIME_URL,
 	secret: NEON_REALTIME_SECRET,
-	database: new URL(TEST_DATABASE_URL).pathname.slice(1),
+	db: new URL(TEST_DATABASE_URL).pathname.slice(1),
 	onError: (error) => errors.push(error),
 });
 const server = createDurableStreams({

@@ -689,9 +689,7 @@ test("a stopped deployed Function restores its own branch, reconciles sealed byt
 		realtimeObserver = createNeonRealtimeNotifier({
 			url: data.NEON_REALTIME_URL!,
 			secret: data.NEON_REALTIME_SECRET!,
-			database: new URL(data.TEST_DATABASE_URL_UNPOOLED!).pathname.slice(
-				1,
-			),
+			db: new URL(data.TEST_DATABASE_URL_UNPOOLED!).pathname.slice(1),
 			readyTimeoutMs: Math.min(
 				30_000,
 				Math.max(1, Math.floor(remaining / 2)),

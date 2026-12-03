@@ -58,7 +58,7 @@ test("failed head watches recover for overlapping readers and quiet traffic reus
 	const notifier = createNeonRealtimeNotifier({
 		url: "https://realtime.test",
 		secret: "fixture",
-		database: "test",
+		db: "test",
 		onError: () => {},
 	});
 	const one = vi.fn(),
@@ -114,7 +114,7 @@ test("closing the last reader cancels a failed head watch's scheduled retry", as
 	const notifier = createNeonRealtimeNotifier({
 		url: "https://realtime.test",
 		secret: "fixture",
-		database: "test",
+		db: "test",
 		onError: () => {},
 	});
 	try {
@@ -147,7 +147,7 @@ test("readers joining a scheduled retry and after recovery use the new readiness
 	const notifier = createNeonRealtimeNotifier({
 		url: "https://realtime.test",
 		secret: "fixture",
-		database: "test",
+		db: "test",
 		onError: () => {},
 	});
 	const input = { schema: "fixture", tenantId: "tenant", streamId: "id" };
@@ -194,7 +194,7 @@ test.each([
 	const notifier = createNeonRealtimeNotifier({
 		url: "https://realtime.test",
 		secret: "fixture",
-		database: "test",
+		db: "test",
 		onError: () => {},
 	});
 	const input = { schema: "fixture", tenantId: "tenant", streamId: "id" };
@@ -230,7 +230,7 @@ test("closing during a retry releases a subscription that arrives late", async (
 	const notifier = createNeonRealtimeNotifier({
 		url: "https://realtime.test",
 		secret: "fixture",
-		database: "test",
+		db: "test",
 		onError: () => {},
 	});
 	const input = { schema: "fixture", tenantId: "tenant", streamId: "id" };
@@ -277,7 +277,7 @@ test("closing a retry waiting for rows releases its subscription and readiness",
 	const notifier = createNeonRealtimeNotifier({
 		url: "https://realtime.test",
 		secret: "fixture",
-		database: "test",
+		db: "test",
 		onError: () => {},
 	});
 	const input = { schema: "fixture", tenantId: "tenant", streamId: "id" };

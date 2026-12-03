@@ -29,9 +29,9 @@ const pool = new pg.Pool({
 });
 attachDatabasePool(pool);
 const notifier = createNeonRealtimeNotifier({
-	url: required("DS_REALTIME_URL"),
-	secret: required("DS_REALTIME_SECRET"),
-	database: new URL(required("DATABASE_URL")).pathname.slice(1),
+	url: required("NEON_REALTIME_URL"),
+	secret: required("NEON_REALTIME_SECRET"),
+	db: new URL(required("DATABASE_URL")).pathname.slice(1),
 	onError: () => console.error("Multi-instance fixture Realtime degraded"),
 });
 const objects = createS3ChunkStorage({

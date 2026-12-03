@@ -52,7 +52,7 @@ if (!/^replay[a-z0-9-]{1,24}$/.test(slug)) throw new Error('Invalid replay Funct
 const deployed = await neon.functions.deploy({ projectId: state.projectId, branchId: state.branchId, slug, runtime: 'nodejs24',
   zip: new File([zipSync({ 'index.mjs': code })], 'replay.zip', { type: 'application/zip' }),
   environment: JSON.stringify({ DS_SCHEMA: schema, DS_ENVIRONMENT_ID: state.branchId, DS_BUCKET: env.NEON_TEST_BUCKET,
-    DS_REALTIME_URL: env.NEON_REALTIME_URL, DS_REALTIME_SECRET: env.NEON_REALTIME_SECRET, DS_KEYRING_JSON: env.DURABLE_STREAMS_KEYRING,
+    NEON_REALTIME_URL: env.NEON_REALTIME_URL, NEON_REALTIME_SECRET: env.NEON_REALTIME_SECRET, DS_KEYRING_JSON: env.DURABLE_STREAMS_KEYRING,
     DS_BENCHMARK_KEY: `Bearer ${token}`, DS_BUILD_HASH: bundleSha256, DS_SOURCE_COMMIT: sourceCommit, DS_BENCHMARK_SETTINGS: JSON.stringify(settings) }) })
 const deadline = Date.now() + 180000
 let url, ready = false

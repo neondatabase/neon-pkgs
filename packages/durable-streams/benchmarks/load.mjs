@@ -83,7 +83,7 @@ try {
   }
   if (realtimeProbe) {
     headNotifier = createNeonRealtimeNotifier({ url: env.NEON_REALTIME_URL, secret: env.NEON_REALTIME_SECRET,
-      database: new URL(env.TEST_DATABASE_URL).pathname.slice(1), onError: (error) => errors.push({ phase: 'head-probe', name: error.name }) })
+      db: new URL(env.TEST_DATABASE_URL).pathname.slice(1), onError: (error) => errors.push({ phase: 'head-probe', name: error.name }) })
     const streams = await pool.query(`SELECT id, path FROM "${env.TEST_FUNCTION_SCHEMA}".streams WHERE tenant_id='function-a' AND path=ANY($1::text[])`, [paths])
     for (const row of streams.rows) headWatches.push(headNotifier.watch({ schema: env.TEST_FUNCTION_SCHEMA, tenantId: 'function-a', streamId: row.id },
       (head) => { if (head) coverHead(row.path, head.offset, performance.now()) }))

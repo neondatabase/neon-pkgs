@@ -58,7 +58,7 @@ const schema = `ds_test_${randomUUID().replaceAll("-", "")}`;
 const notifier = createNeonRealtimeNotifier({
 	url: process.env.NEON_REALTIME_URL,
 	secret: process.env.NEON_REALTIME_SECRET,
-	database: new URL(process.env.TEST_DATABASE_URL).pathname.slice(1),
+	db: new URL(process.env.TEST_DATABASE_URL).pathname.slice(1),
 });
 const objects = createS3ChunkStorage({
 	endpoint: process.env.AWS_ENDPOINT_URL_S3,

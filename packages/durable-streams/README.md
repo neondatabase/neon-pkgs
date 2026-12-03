@@ -63,9 +63,9 @@ const objects = createS3ChunkStorage({
   bucket: process.env.DS_BUCKET!,
 })
 const notifier = createNeonRealtimeNotifier({
-  url: process.env.DS_REALTIME_URL!,
-  secret: process.env.DS_REALTIME_SECRET!,
-  database: new URL(process.env.DATABASE_URL!).pathname.slice(1),
+  url: process.env.NEON_REALTIME_URL!,
+  secret: process.env.NEON_REALTIME_SECRET!,
+  db: decodeURIComponent(new URL(process.env.DATABASE_URL!).pathname.slice(1)),
 })
 
 const streams = createDurableStreams({

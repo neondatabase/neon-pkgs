@@ -257,7 +257,7 @@ importers:
         version: 5.9.3
       vite-tsconfig-paths:
         specifier: 5.1.4
-        version: 5.1.4(typescript@5.9.3)(vite@8.3.8(@types/node@20.19.17)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.39.0)(tsx@4.22.3)(yaml@2.9.1))
+        version: 5.1.4(typescript@5.9.3)(vite@6.4.1(@types/node@20.19.17)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.39.0)(tsx@4.22.3)(yaml@2.9.1))
       vitest:
         specifier: 'catalog:'
         version: 3.0.9(@types/debug@4.1.13)(@types/node@20.19.17)(jiti@2.7.0)(jsdom@29.1.1(@noble/hashes@2.4.0))(lightningcss@1.33.0)(msw@2.6.8(@types/node@20.19.17)(typescript@5.9.3))(terser@5.39.0)(tsx@4.22.3)(yaml@2.9.1)
@@ -14507,13 +14507,13 @@ snapshots:
       - tsx
       - yaml
 
-  vite-tsconfig-paths@5.1.4(typescript@5.9.3)(vite@8.3.8(@types/node@20.19.17)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.39.0)(tsx@4.22.3)(yaml@2.9.1)):
+  vite-tsconfig-paths@5.1.4(typescript@5.9.3)(vite@6.4.1(@types/node@20.19.17)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.39.0)(tsx@4.22.3)(yaml@2.9.1)):
     dependencies:
       debug: 4.4.3
       globrex: 0.1.2
       tsconfck: 3.1.6(typescript@5.9.3)
     optionalDependencies:
-      vite: 8.3.8(@types/node@20.19.17)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.39.0)(tsx@4.22.3)(yaml@2.9.1)
+      vite: 6.4.1(@types/node@20.19.17)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.39.0)(tsx@4.22.3)(yaml@2.9.1)
     transitivePeerDependencies:
       - supports-color
       - typescript

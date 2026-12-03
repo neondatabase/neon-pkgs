@@ -46,8 +46,8 @@ pool.on('connect', (client) => {
     return original(...args).finally(finish)
   }
 })
-const notifier = createNeonRealtimeNotifier({ url: required('DS_REALTIME_URL'), secret: required('DS_REALTIME_SECRET'),
-  database: new URL(required('DATABASE_URL')).pathname.slice(1) })
+const notifier = createNeonRealtimeNotifier({ url: required('NEON_REALTIME_URL'), secret: required('NEON_REALTIME_SECRET'),
+  db: new URL(required('DATABASE_URL')).pathname.slice(1) })
 const rawObjects = createS3ChunkStorage({ endpoint: required('AWS_ENDPOINT_URL_S3'), region: required('AWS_REGION'), bucket: required('DS_BUCKET') })
 async function objectRead(method, args) {
   const metrics = context.getStore()

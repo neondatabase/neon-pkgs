@@ -13,7 +13,7 @@ Neon injects `DATABASE_URL` and the `AWS_*` Object Storage variables. Create a p
 | `DS_ENVIRONMENT_ID` | Serving Neon branch ID, bound explicitly during migration |
 | `DS_SCHEMA` | Dedicated, explicitly migrated library schema |
 | `DS_BUCKET` | Private sealed-chunk bucket |
-| `DS_REALTIME_URL`, `DS_REALTIME_SECRET` | Branch Realtime endpoint and backend secret |
+| `NEON_REALTIME_URL`, `NEON_REALTIME_SECRET` | Branch Realtime endpoint and backend secret from `neon env pull --service realtime` |
 | `DS_KEYRING_JSON` | Persistent wrapping keyring (`currentKeyId`, base64 `keys`) for signing keys and wake tokens |
 | `DS_AUTH_JSON` | JSON array of `{ key, tenantId, subject }`; keys have at least 32 characters |
 | `DS_MAINTENANCE_KEY` | Separate random server-side credential for manual maintenance |

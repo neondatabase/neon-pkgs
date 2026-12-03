@@ -47,7 +47,7 @@ export interface StreamNotifier {
 export interface NeonRealtimeOptions {
 	readonly url: string;
 	readonly secret: string;
-	readonly database: string;
+	readonly db: string;
 	readonly maxWatches?: number;
 	readonly readyTimeoutMs?: number;
 	readonly onError?: (error: unknown) => void;
@@ -104,7 +104,7 @@ export function createNeonRealtimeNotifier(
 	const realtimeOptions = {
 		url: options.url,
 		secret: options.secret,
-		db: options.database,
+		db: options.db,
 		wrapper: "durable_streams" as const,
 	};
 	let client: RealtimeDirectServer<RawSqlQuery<unknown>> | undefined;
