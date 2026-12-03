@@ -568,9 +568,9 @@ export const CredentialMeta = z.looseObject({ token_id: z.string(), token_id_sho
 
 export const ListCredentialsResponse = z.looseObject({ credentials: z.array(CredentialMeta) });
 
-export const NeonFunctionDeployment = z.looseObject({ id: z.number(), status: z.string(), memory_mib: z.number(), runtime: z.string(), created_at: z.string(), environment: z.array(z.string()).nullish(), error: z.string().nullish() });
+export const NeonFunctionDeployment = z.looseObject({ id: z.number(), status: z.string(), memory_mib: z.number(), runtime: z.string(), created_at: z.string(), environment: z.array(z.string()).nullish(), secrets: z.array(z.string()).nullish(), config: z.record(z.string(), z.string()).nullish(), error: z.string().nullish() });
 
-export const NeonFunction = z.looseObject({ id: z.string(), slug: z.string(), name: z.string(), invocation_url: z.string(), current_deployment: z.looseObject({ id: z.number(), status: z.string(), memory_mib: z.number(), runtime: z.string(), created_at: z.string(), environment: z.array(z.string()).nullish(), error: z.string().nullish() }).nullish(), active_deployment: z.looseObject({ id: z.number(), status: z.string(), memory_mib: z.number(), runtime: z.string(), created_at: z.string(), environment: z.array(z.string()).nullish(), error: z.string().nullish() }).nullish(), created_at: z.string() });
+export const NeonFunction = z.looseObject({ id: z.string(), slug: z.string(), name: z.string(), invocation_url: z.string(), current_deployment: z.looseObject({ id: z.number(), status: z.string(), memory_mib: z.number(), runtime: z.string(), created_at: z.string(), environment: z.array(z.string()).nullish(), secrets: z.array(z.string()).nullish(), config: z.record(z.string(), z.string()).nullish(), error: z.string().nullish() }).nullish(), active_deployment: z.looseObject({ id: z.number(), status: z.string(), memory_mib: z.number(), runtime: z.string(), created_at: z.string(), environment: z.array(z.string()).nullish(), secrets: z.array(z.string()).nullish(), config: z.record(z.string(), z.string()).nullish(), error: z.string().nullish() }).nullish(), created_at: z.string() });
 
 export const NeonFunctionResponse = z.looseObject({ function: NeonFunction });
 
@@ -614,4 +614,4 @@ export const NeonFunctionUpdateRequest = z.looseObject({ name: z.string().nullab
 
 export const NeonFunctionDeploymentResponse = z.looseObject({ deployment: NeonFunctionDeployment });
 
-export const FunctionDeployRequest = z.looseObject({ zip: z.looseObject({ base64: z.string(), contentType: z.string(), size: z.number() }).nullish(), runtime: z.string().nullish(), environment: z.string().nullish() });
+export const FunctionDeployRequest = z.looseObject({ zip: z.looseObject({ base64: z.string(), contentType: z.string(), size: z.number() }).nullish(), runtime: z.string().nullish(), environment: z.string().nullish(), config: z.string().nullish() });
