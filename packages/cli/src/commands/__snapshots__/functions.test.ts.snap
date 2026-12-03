@@ -25,6 +25,8 @@ invocation_url: https://configfunc.functions.neon.tech
 "
 `;
 
+exports[`functions > deploy --entrypoint and --build are only for python314 1`] = `""`;
+
 exports[`functions > deploy --env encodes environment as JSON 1`] = `
 "id: 1
 status: building
@@ -80,6 +82,10 @@ created_at: 2026-06-03T00:00:00Z
 invocation_url: https://nowaitfunc.functions.neon.tech
 "
 `;
+
+exports[`functions > deploy --runtime python314 names --entrypoint when neither it nor neon.ts gives the app 1`] = `""`;
+
+exports[`functions > deploy --runtime python314 refuses --no-bundle 1`] = `""`;
 
 exports[`functions > deploy --src pointing at a file uses it as the entry 1`] = `
 "id: 1

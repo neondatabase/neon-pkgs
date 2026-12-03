@@ -125,6 +125,17 @@ export type {
 export { pushConfig } from "./lib/push-config.js";
 // ─── Python functions: inspecting a project when it is added (consumed by the CLI) ─
 export type { AppFramework, AppSource, FoundApp } from "./lib/python/app.js";
+// ─── Python functions: packaging one for deploy (consumed by the CLI) ─────────
+export type {
+	PythonBundle,
+	PythonBundleLimits,
+	PythonBundleOptions,
+} from "./lib/python/bundle.js";
+export {
+	buildPythonFunctionBundle,
+	PYTHON_BUNDLE_LIMITS,
+	pythonBundleOptionsFor,
+} from "./lib/python/bundle.js";
 export type { SourceRuntime } from "./lib/python/detect.js";
 export { detectSourceRuntime } from "./lib/python/detect.js";
 export type {

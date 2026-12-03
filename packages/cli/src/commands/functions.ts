@@ -275,7 +275,7 @@ export const builder = (argv: yargs.Argv) =>
 					.options({
 						src: {
 							describe:
-								"Function source: a directory containing index.ts, index.js, or index.mjs (first file match is the entry), or a path to the entry file",
+								"Function source: a directory containing index.ts, index.js, or index.mjs (first file match is the entry), or a path to the entry file. For python314, a uv project directory (pyproject.toml and uv.lock); defaults to the function's source in neon.ts",
 							type: "string",
 						},
 						// Removed flags, kept hidden so old invocations fail loudly instead
@@ -289,9 +289,19 @@ export const builder = (argv: yargs.Argv) =>
 							hidden: true,
 						},
 						runtime: {
-							describe: "Function runtime",
+							describe: "Function runtime. Defaults to nodejs24",
 							type: "string",
-							choices: ["nodejs24"],
+							choices: ["nodejs24", "python314"],
+						},
+						entrypoint: {
+							describe:
+								"python314: the ASGI app as module:attr, such as main:app. Defaults to the function's entrypoint in neon.ts",
+							type: "string",
+						},
+						build: {
+							describe:
+								"python314: a shell command run in a copy of --src before packaging, such as Django's collectstatic. Defaults to the function's build in neon.ts",
+							type: "string",
 						},
 						env: {
 							describe:
@@ -419,10 +429,13 @@ type DeployProps = BranchScopeProps & {
 	path?: string;
 	entry?: string;
 	runtime?: string;
+	entrypoint?: string;
+	build?: string;
 	env?: string[];
 	config?: string[];
 	wait: boolean;
 	bundle: boolean;
+	contextFile?: string;
 };
 
 const parseKeyValues = (
@@ -441,6 +454,59 @@ const parseKeyValues = (
 		map[entry.slice(0, eq)] = entry.slice(eq + 1);
 	}
 	return map;
+};
+
+/**
+ * Package a python314 function from `--src`, `--entrypoint` and `--build`, each defaulting
+ * to the function's declaration in neon.ts. The app is never searched for: without an
+ * entrypoint from either, the deploy stops and names the flag.
+ */
+const packagePythonForDeploy = async (
+	props: DeployProps,
+): Promise<Uint8Array> => {
+	if (!props.bundle) {
+		throw new Error(
+			"--no-bundle is for Node functions: the CLI always packages a python314 function itself.",
+		);
+	}
+	const { declaredPythonFunction, packagePythonFunction } = await import(
+		"../functions/python_bundle.js"
+	);
+	const declared =
+		props.src === undefined ||
+		props.entrypoint === undefined ||
+		props.build === undefined
+			? await declaredPythonFunction(
+					props.slug,
+					props.contextFile ? { contextFile: props.contextFile } : {},
+				)
+			: undefined;
+	const entrypoint = props.entrypoint ?? declared?.entrypoint;
+	if (!entrypoint) {
+		throw new Error(
+			`Function "${props.slug}" needs its ASGI app: pass --entrypoint module:attr, such as --entrypoint main:app, ` +
+				`or declare the function in neon.ts with runtime "python314" and an entrypoint.`,
+		);
+	}
+	const source = props.src ?? declared?.source ?? ".";
+	if (statSync(source, { throwIfNoEntry: false })?.isDirectory() !== true) {
+		throw new Error(
+			`A python314 function deploys from its project directory, and ${source} isn't a directory.`,
+		);
+	}
+	const build = props.build ?? declared?.build;
+	return packagePythonFunction({
+		slug: props.slug,
+		source,
+		entrypoint,
+		...(build ? { build } : {}),
+		// What the function's environment will hold: its secrets and config variables.
+		env: {
+			...(declared?.env ?? {}),
+			...parseKeyValues("--config", props.config),
+			...parseKeyValues("--env", props.env),
+		},
+	});
 };
 
 const statusHint = (slug: string, projectId: string, branchId: string) =>
@@ -493,6 +559,8 @@ const deploy = async (props: DeployProps) => {
 		props.env !== undefined ||
 		props.config !== undefined ||
 		props.runtime !== undefined ||
+		props.entrypoint !== undefined ||
+		props.build !== undefined ||
 		props.bundle === false;
 	if (!hasOption) {
 		throw new Error(
@@ -508,9 +576,15 @@ const deploy = async (props: DeployProps) => {
 		);
 	}
 
-	const src = props.src ?? ".";
 	const runtime = props.runtime ?? "nodejs24";
-
+	if (
+		runtime !== "python314" &&
+		(props.entrypoint !== undefined || props.build !== undefined)
+	) {
+		throw new Error(
+			"--entrypoint and --build are for Python functions. Add --runtime python314.",
+		);
+	}
 	const secrets = parseKeyValues("--env", props.env);
 	const config = parseKeyValues("--config", props.config);
 	const secretNames = new Set(Object.keys(secrets ?? {}));
@@ -519,13 +593,18 @@ const deploy = async (props: DeployProps) => {
 			"A variable name is given to both --env and --config. Pass each name to one flag only.",
 		);
 	}
-	const srcStat = statSync(src, { throwIfNoEntry: false });
-	if (srcStat === undefined) {
+	const src = props.src ?? ".";
+	if (
+		runtime !== "python314" &&
+		statSync(src, { throwIfNoEntry: false }) === undefined
+	) {
 		throw new Error(`--src path not found: ${src}.`);
 	}
 
 	let zip: Uint8Array;
-	if (!props.bundle) {
+	if (runtime === "python314") {
+		zip = await packagePythonForDeploy(props);
+	} else if (!props.bundle) {
 		zip = await zipFunctionBundle(
 			props.slug,
 			await bundleAsIs(
