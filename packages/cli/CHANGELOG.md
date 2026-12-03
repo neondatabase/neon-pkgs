@@ -1,5 +1,16 @@
 # neon
 
+## 9.12.2
+
+### Patch Changes
+
+- 486c4ab: A coding agent's shell that has a terminal, such as the `!` shell of OpenCode, Kilo, Gemini CLI, Qwen Code, or Copilot CLI, now signs you in again in the browser when the stored session has expired, instead of exiting 1 with `Not signed in: profile "DEFAULT" holds a session that has expired`. Shells with no terminal still exit 1 with the `neon login` and API key options, and CI with the `NEON_API_KEY` option.
+- ec0db85: `neon link` and `neon init` now explain a `--project-id` the CLI cannot see by naming the credential in use (a profile's sign-in, a profile's API key, `NEON_API_KEY`, or `--api-key`) and the command that switches to one with access, instead of only suggesting the ID is wrong. SSO authorization errors on link's project and organization checks now reach the CLI's SSO recovery.
+- Updated dependencies [6cc611d]
+  - @neon/sdk@7.20.0
+  - @neon/config@1.14.15
+  - @neon/config-runtime@1.14.6
+
 ## 9.12.1
 
 ### Patch Changes
