@@ -1,8 +1,8 @@
 import { acquireToken } from "./token-callback.js";
 
 export interface VercelResourceTokenOptions {
-	/** Vercel Marketplace store ID (store_...), as shown in the Vercel resource URL. */
-	resourceId: string;
+	/** Vercel Marketplace store ID (store_...). Defaults to NEON_VERCEL_RESOURCE_ID. */
+	resourceId?: string;
 	/** Use Vercel's getVercelOidcToken so deployment identity can refresh too. */
 	getDeploymentToken: () => string | Promise<string>;
 	fetch?: typeof globalThis.fetch;
@@ -12,7 +12,13 @@ export interface VercelResourceTokenOptions {
 export function createVercelResourceTokenProvider(
 	options: VercelResourceTokenOptions,
 ): () => Promise<string> {
-	if (!options.resourceId.trim()) throw new Error("resourceId is required");
+	const resourceId =
+		options.resourceId ?? process.env.NEON_VERCEL_RESOURCE_ID;
+	if (!resourceId?.trim()) {
+		throw new Error(
+			"resourceId is required: pass it explicitly or set NEON_VERCEL_RESOURCE_ID",
+		);
+	}
 	let cached: { token: string; refreshAt: number } | undefined;
 	let pending: Promise<string> | undefined;
 
@@ -29,7 +35,7 @@ export function createVercelResourceTokenProvider(
 		}
 		const started = Date.now();
 		const response = await (options.fetch ?? globalThis.fetch)(
-			`https://api.vercel.com/v1/integrations/marketplace/resources/${encodeURIComponent(options.resourceId)}/token`,
+			`https://api.vercel.com/v1/integrations/marketplace/resources/${encodeURIComponent(resourceId)}/token`,
 			{
 				method: "POST",
 				headers: {

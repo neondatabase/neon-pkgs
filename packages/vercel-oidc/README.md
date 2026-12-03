@@ -10,7 +10,6 @@ import { createVercelResourceTokenProvider } from "@neon/vercel-oidc";
 import { createNeon } from "@neon/ai-sdk-provider";
 
 const getToken = createVercelResourceTokenProvider({
-  resourceId: process.env.NEON_VERCEL_RESOURCE_ID!,
   getDeploymentToken: getVercelOidcToken,
 });
 const neon = createNeon({ getToken });
@@ -21,6 +20,10 @@ Where Neon's automatic Marketplace resource-ID publication is enabled, the
 integration supplies this setting. If it is not present yet, set it manually from
 the resource's Vercel dashboard URL. This is a non-secret application setting,
 separate from the Neon project ID in `NEON_PROJECT_ID`.
+The helper reads it automatically when `resourceId` is omitted, and throws at
+provider creation if neither is configured or the selected ID is blank. Pass
+`resourceId: "store_..."` explicitly to override the environment setting, for
+example when using multiple resources. The selected ID is fixed for that provider.
 
 Your app supplies Vercel's maintained deployment-identity callback. The helper
 exchanges that identity with Vercel for a Neon resource token, reuses it until

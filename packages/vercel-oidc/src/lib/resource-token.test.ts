@@ -10,6 +10,52 @@ afterEach(() => {
 });
 
 describe("Vercel resource tokens", () => {
+	it("defaults to the environment resource ID and binds it when the provider is created", async () => {
+		vi.stubEnv("NEON_VERCEL_RESOURCE_ID", "store_from_env");
+		const fetch = vi
+			.fn<typeof globalThis.fetch>()
+			.mockResolvedValue(reply());
+		const getToken = createVercelResourceTokenProvider({
+			getDeploymentToken: () => "deployment",
+			fetch,
+		});
+		vi.stubEnv("NEON_VERCEL_RESOURCE_ID", "store_other");
+		expect(await getToken()).toBe("resource-token");
+		expect(fetch.mock.calls[0]?.[0]).toBe(
+			"https://api.vercel.com/v1/integrations/marketplace/resources/store_from_env/token",
+		);
+	});
+
+	it.each([
+		undefined,
+		"",
+		"   ",
+	])("rejects a missing or blank resource ID before acquiring credentials (env: %s)", (value) => {
+		vi.stubEnv("NEON_VERCEL_RESOURCE_ID", value);
+		const getDeploymentToken = vi.fn();
+		const fetch = vi.fn();
+		expect(() =>
+			createVercelResourceTokenProvider({ getDeploymentToken, fetch }),
+		).toThrow(
+			"resourceId is required: pass it explicitly or set NEON_VERCEL_RESOURCE_ID",
+		);
+		expect(getDeploymentToken).not.toHaveBeenCalled();
+		expect(fetch).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		"",
+		"   ",
+	])("rejects an explicitly blank resource ID instead of selecting the environment resource: %j", (resourceId) => {
+		vi.stubEnv("NEON_VERCEL_RESOURCE_ID", "store_from_env");
+		expect(() =>
+			createVercelResourceTokenProvider({
+				resourceId,
+				getDeploymentToken: () => "deployment",
+			}),
+		).toThrow("resourceId is required");
+	});
+
 	it("bounds stalled identity acquisition and allows a fresh attempt", async () => {
 		vi.useFakeTimers();
 		let completeStalled: (token: string) => void = () => {};
@@ -48,6 +94,7 @@ describe("Vercel resource tokens", () => {
 	});
 
 	it("exchanges a deployment identity for the selected resource and caches the result", async () => {
+		vi.stubEnv("NEON_VERCEL_RESOURCE_ID", "store_from_env");
 		const fetch = vi
 			.fn<typeof globalThis.fetch>()
 			.mockResolvedValue(reply());
