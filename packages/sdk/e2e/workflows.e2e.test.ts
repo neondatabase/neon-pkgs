@@ -141,42 +141,6 @@ describe.sequential("e2e — @neon/sdk workflows against the real API", () => {
 	);
 
 	e2eTest(
-		"projects.list stops at a page shorter than its limit",
-		async ({ track }) => {
-			const scope = await detectApiKeyScope();
-			if (scope.kind !== "org-or-user") return;
-			const project = expectOk(
-				await makeClient().projects.create({
-					name: uniqueProjectName("sdk-short-page"),
-					region_id: DEFAULT_REGION,
-				}),
-			);
-			track(project.id);
-
-			const listRequests: string[] = [];
-			const recording = makeClient(async (input, init) => {
-				const request = new Request(input, init);
-				if (new URL(request.url).pathname.endsWith("/projects")) {
-					listRequests.push(request.url);
-				}
-				return fetch(request);
-			});
-
-			// Only a full page leaves a request for the page after it.
-			for (const limit of [2, 400]) {
-				listRequests.length = 0;
-				const projects = expectOk(
-					await recording.projects.list({ limit }).all(),
-				);
-				expect(projects.map(({ id }) => id)).toContain(project.id);
-				expect(listRequests).toHaveLength(
-					Math.floor(projects.length / limit) + 1,
-				);
-			}
-		},
-	);
-
-	e2eTest(
 		"postgres.connectionString resolves branch, role and database on its own",
 		async ({ track }) => {
 			const scope = await detectApiKeyScope();

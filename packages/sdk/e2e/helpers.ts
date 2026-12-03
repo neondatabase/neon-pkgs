@@ -16,12 +16,11 @@ export {
  * A client configured exactly the way a consumer would configure it, including the
  * `orgId` default so created projects land in the throwaway org.
  */
-export function makeClient(fetch?: typeof globalThis.fetch): NeonClient<false> {
+export function makeClient(): NeonClient<false> {
 	return createNeonClient({
 		apiKey: requireApiKey(),
 		orgId: configuredOrgId(),
 		baseUrl: configuredBaseUrl(),
-		...(fetch === undefined ? {} : { fetch }),
 	});
 }
 

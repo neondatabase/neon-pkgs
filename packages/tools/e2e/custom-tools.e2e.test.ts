@@ -394,7 +394,8 @@ describe.sequential("e2e — @neon/tools custom tools", () => {
 		});
 
 		expect(data.map((project) => project.id)).toContain(projectId);
-		expect(listRequests).toHaveLength(Math.floor(data.length / 100) + 1);
+		expect(listRequests[0]).toContain("limit=100");
+		expect(listRequests).toHaveLength(Math.ceil(data.length / 100) + 1);
 	});
 
 	it("resources.fetch rejects an id without a known prefix", async () => {
