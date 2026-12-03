@@ -83,7 +83,13 @@ function toJsonSafe<Value>(value: Value): Promise<JsonSafe<Value>>;
 async function toJsonSafe(value: unknown): Promise<unknown> {
 	const pending: Promise<void>[] = [];
 	const root: Record<string, unknown> = {};
-	root.value = convert(value, pending, root, "value");
+	try {
+		root.value = convert(value, pending, root, "value");
+	} catch (error) {
+		// A Blob read queued before the throw would otherwise reject unhandled.
+		await Promise.allSettled(pending);
+		throw error;
+	}
 	await Promise.all(pending);
 	return root.value;
 }
