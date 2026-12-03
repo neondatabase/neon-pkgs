@@ -90,6 +90,15 @@ export interface PulledBranchConfig {
 	 * included: it is always available (credential-gated), not per-branch state.
 	 */
 	preview?: PulledPreview;
+	/**
+	 * The bucket list's failed response, when `pullConfig` read it as "no buckets" because
+	 * object storage looked unavailable. `config` and `preview` then carry no buckets.
+	 */
+	bucketsUnavailable?: {
+		status?: number;
+		neonMessage?: string;
+		requestId?: string;
+	};
 }
 
 export async function pullConfig(
@@ -124,6 +133,7 @@ export async function pullConfig(
 	// unavailable feature, and only when the policy declares it.
 	// The group starts together once databases resolve (the Data API probe needs one), as
 	// before, so which member's error comes first is unchanged.
+	let bucketsUnavailable: PulledBranchConfig["bucketsUnavailable"];
 	const previewRead = started(() =>
 		databasesRead.then((databases) => {
 			const probeDatabase = pickProbeDatabase(databases);
@@ -132,6 +142,9 @@ export async function pullConfig(
 					degradeUnavailable(
 						() => api.listBranchBuckets(projectId, branchId),
 						[],
+						(err) => {
+							bucketsUnavailable = responseOf(err);
+						},
 					),
 				),
 				started(() =>
@@ -174,15 +187,33 @@ export async function pullConfig(
 	const [buckets, functions, credentials, auth, dataApi, realtime] =
 		await previewRead;
 
-	return buildPulledBranchConfig(project, branch, branches, endpoint, {
-		buckets,
-		functions,
-		credentials,
-		authEnabled: auth !== null,
-		dataApiEnabled: dataApi !== null,
-		dataApi,
-		realtime,
-	});
+	const pulled = buildPulledBranchConfig(
+		project,
+		branch,
+		branches,
+		endpoint,
+		{
+			buckets,
+			functions,
+			credentials,
+			authEnabled: auth !== null,
+			dataApiEnabled: dataApi !== null,
+			dataApi,
+			realtime,
+		},
+	);
+	return bucketsUnavailable ? { ...pulled, bucketsUnavailable } : pulled;
+}
+
+function responseOf(
+	err: PlatformError,
+): NonNullable<PulledBranchConfig["bucketsUnavailable"]> {
+	const { status, neonMessage, requestId } = err.details;
+	return {
+		...(typeof status === "number" ? { status } : {}),
+		...(typeof neonMessage === "string" ? { neonMessage } : {}),
+		...(typeof requestId === "string" ? { requestId } : {}),
+	};
 }
 
 /**
@@ -255,6 +286,7 @@ function pickProbeDatabase(
 async function degradeUnavailable<T>(
 	read: () => Promise<T>,
 	fallback: T,
+	onDegraded?: (err: PlatformError) => void,
 ): Promise<T> {
 	try {
 		return await read();
@@ -264,6 +296,7 @@ async function degradeUnavailable<T>(
 			(err.code === ErrorCode.FeatureUnavailable ||
 				(err.code === ErrorCode.NotFound && err.details.status === 404))
 		) {
+			onDegraded?.(err);
 			return fallback;
 		}
 		throw err;

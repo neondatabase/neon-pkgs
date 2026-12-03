@@ -8,6 +8,7 @@ import type {
 	RealtimeLogger,
 	RealtimeLogLevel,
 } from "../client/types.js";
+import type { RealtimeWrapper } from "../usage-metadata.js";
 import type {
 	PreparedLiveQuery,
 	RealtimeAdapter,
@@ -159,6 +160,8 @@ export interface RealtimeServerOptions<Query> {
 /** Configuration that enables trusted direct-query subscriptions. */
 export interface RealtimeDirectServerOptions<Query>
 	extends RealtimeServerOptions<Query> {
+	/** Optional integration identity for direct-subscription usage telemetry. */
+	readonly wrapper?: RealtimeWrapper;
 	/**
 	 * Realtime WebSocket endpoint URL. Supplying it adds `subscribe()` and
 	 * `close()` to the returned SDK.
@@ -232,6 +235,7 @@ export function createRealtime<Query = RawSqlQuery<unknown>>(
 
 	const directClient = new DirectLiveQueryClient({
 		url: options.url,
+		wrapper: options.wrapper,
 		parsers: options.parsers,
 		logLevel: options.logLevel,
 		logger: options.logger,

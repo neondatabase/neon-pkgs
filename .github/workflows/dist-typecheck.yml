@@ -63,6 +63,7 @@ jobs:
                       {"name": "@neon/env", "dir": "env"},
                       {"name": "@neon/functions", "dir": "functions"},
                       {"name": "@neon/durable-streams", "dir": "durable-streams"},
+                      {"name": "@neon/vercel-oidc", "dir": "vercel-oidc"},
                       {"name": "@neon/ai-sdk-provider", "dir": "ai-sdk-provider"},
                       {"name": "@neon/convex-to-postgres", "dir": "convex-to-postgres"},
                       {"name": "@neon/tools", "dir": "tools"},

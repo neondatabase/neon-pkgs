@@ -33,6 +33,7 @@ import {
 	upsertProfile,
 } from "@neon-internals/cli-core/profiles";
 import type yargs from "yargs";
+import { recordCommandSuccessExtras } from "../analytics.js";
 import type { NeonApiClient } from "../api.js";
 import { getApiClient, isNeonApiError } from "../api.js";
 import {
@@ -44,7 +45,10 @@ import {
 	refreshToken,
 } from "../auth.js";
 import {
-	saveKeyCommand,
+	API_KEYS_CONSOLE_URL,
+	ciKeyGuidance,
+	refreshTokenWasRejected,
+	rememberRejectedRefreshToken,
 	setAuthContext,
 	signInGuidance,
 } from "../auth_context.js";
@@ -147,6 +151,8 @@ const authHelpEpilogue = (): string => {
 		wrapAuthHelp("Non-interactive (CI, scripts, agents):"),
 		wrapAuthHelp("Use an existing API key or an API-key profile."),
 		`  ${cli} projects list --profile agent`,
+		wrapAuthHelp("Create an API key in any browser at:"),
+		`  ${API_KEYS_CONSOLE_URL}`,
 		wrapAuthHelp(
 			`${cli} profile create <name> --mint needs a browser during setup, then stores an API key and drops the session. It cannot run in CI. Default key is account-wide; --org-id or --project-id (not both) restricts it.`,
 		),
@@ -246,10 +252,11 @@ export const authFlow = async ({
 	const allowInteractiveAuth = forceAuth ?? forceAuthKebab;
 	if (!allowInteractiveAuth && isCi()) {
 		throw new Error(
-			// A selected profile overrides NEON_API_KEY.
-			profile?.trim() || process.env.NEON_PROFILE?.trim()
-				? `Cannot run interactive auth in CI. Save an API key to this profile: \`${saveKeyCommand(getCliName(), profileName)}\``
-				: "Cannot run interactive auth in CI. Set NEON_API_KEY to an API key.",
+			`Cannot run interactive auth in CI. ${ciKeyGuidance(
+				getCliName(),
+				profileName,
+				Boolean(profile?.trim() || process.env.NEON_PROFILE?.trim()),
+			)}`,
 		);
 	}
 
@@ -437,6 +444,14 @@ const handleExistingToken = async (
 	props: CredentialProps & { configDir: string },
 	at: CredentialLocation,
 ): Promise<ResolvedAuth | null> => {
+	// Checked before the access token: a 401 retry holds one that `expires_at` still calls usable.
+	if (refreshTokenWasRejected(tokenSet.refresh_token)) {
+		throw new AuthRefreshError(
+			"The Neon authorization server rejected the stored session.",
+			{ terminal: true },
+		);
+	}
+
 	if (isAccessTokenUsable(tokenSet, Date.now())) {
 		log.debug("Using existing valid access_token");
 		const apiKey = tokenSet.access_token ?? "";
@@ -513,9 +528,17 @@ const performRefresh = async (
 					),
 				);
 			} catch (err) {
-				throw err instanceof AuthRefreshError
-					? err
-					: classifyRefreshFailure(err);
+				const failure =
+					err instanceof AuthRefreshError
+						? err
+						: classifyRefreshFailure(err);
+				if (
+					failure.terminal &&
+					typeof current.refresh_token === "string"
+				) {
+					rememberRejectedRefreshToken(current.refresh_token);
+				}
+				throw failure;
 			}
 
 			const next = oauthCredentialsFromTokenSet(
@@ -693,6 +716,62 @@ export const existingApiClient = async (props: {
 			apiHost: props.apiHost,
 		}),
 	};
+};
+
+/**
+ * The selected profile, when its stored OAuth session cannot authenticate again without a new
+ * sign-in: the access token expired with no refresh token, or the authorization server rejected
+ * the refresh grant as invalid or expired. A session that refreshes is saved, so the next
+ * {@link ensureAuth} reuses it.
+ *
+ * Every other failure (an unreachable server, a server error, a credentials file that declares
+ * an unusable kind) returns `undefined`, so the command that needs the session reports it.
+ */
+export const expiredSessionProfile = async (props: {
+	configDir: string;
+	apiHost: string;
+	profile?: string;
+	oauthHost?: string;
+	clientId?: string;
+	allowUnsafeTls?: boolean;
+}): Promise<string | undefined> => {
+	const selection = selectCredential({
+		...credentialInputs(),
+		profileFlag: props.profile,
+	});
+	if (selection.source !== "profile") return undefined;
+
+	try {
+		const at = locationForAuth(props.configDir, selection.profile);
+		const loaded = storeFor(props.configDir).read(at);
+		if (loaded === null) return undefined;
+		const credential = interpretCredentials(
+			loaded.credentials,
+			at,
+			loaded.backend,
+		);
+		if (credential.kind === API_KEY) return undefined;
+
+		const resolved = await handleExistingToken(
+			loaded.credentials,
+			{
+				configDir: props.configDir,
+				apiHost: props.apiHost,
+				oauthHost:
+					props.oauthHost ??
+					process.env.NEON_OAUTH_HOST ??
+					"https://oauth2.neon.tech",
+				clientId: props.clientId ?? defaultClientID,
+				allowUnsafeTls: props.allowUnsafeTls,
+			},
+			at,
+		);
+		return resolved === null ? selection.profile : undefined;
+	} catch (err) {
+		return err instanceof AuthRefreshError && err.terminal
+			? selection.profile
+			: undefined;
+	}
 };
 
 export const ensureAuth = async (
@@ -997,17 +1076,13 @@ export const ensureAuth = async (
 				return;
 			}
 		} catch (err) {
-			if (err instanceof AuthRefreshError) {
-				if (isLocalDev || isBootstrap || isMcp) {
-					log.warning(
-						"%s Continuing without credentials.",
-						err.message,
-					);
-					return;
-				}
-				throw err;
+			if (!(err instanceof AuthRefreshError)) throw err;
+			if (isLocalDev || isBootstrap || isMcp) {
+				log.warning("%s Continuing without credentials.", err.message);
+				return;
 			}
-			throw err;
+			if (!err.terminal) throw err;
+			log.debug("%s", err.message);
 		}
 	} else {
 		log.debug(
@@ -1068,6 +1143,7 @@ export const ensureAuth = async (
 	// Agents and scripts run commands with every stdio stream on a pipe or file, where nobody
 	// may be watching for a browser, so name the sign-in command instead of waiting out the
 	// sign-in timeout. One terminal stream is enough to keep `neon psql < q.sql` signing in.
+	// Agent markers don't decide this: harness `!` shells set them on commands a person types.
 	// `login` returned above and still opens the browser from there.
 	if (!forceAuth && !isCi() && !hasTerminal()) {
 		throw new Error(
@@ -1081,12 +1157,18 @@ export const ensureAuth = async (
 		);
 	}
 
+	if (loaded !== null) {
+		log.info(`Profile "${selection.profile}" ${state}. Signing in again.`);
+	}
 	// Use the resolved profile so `NEON_PROFILE` cannot overwrite `DEFAULT`.
 	const apiKey = await authFlow({
 		...props,
 		profile: selection.profile,
 		hosts: hostUpdateFor(selection.profile),
 	});
+	if (loaded !== null) {
+		recordCommandSuccessExtras({ expired_session_sign_in: true });
+	}
 	props.apiKey = apiKey;
 	props.apiClient = getApiClient({
 		apiKey,

@@ -1,5 +1,36 @@
 # @neon/sdk
 
+## 7.20.0
+
+### Minor Changes
+
+- 6cc611d: Refresh the vendored Neon OpenAPI spec. `revealCredential` types its 403 error, returned with code `AIGW_CREDENTIAL_NEON_MANAGED` when Neon manages the credential's AI Gateway policy (`rotateCredential` documents the same refusal). `OperationAction` adds `epc_endpoint_intent`, and the Neon Auth webhook and `disable_sign_up` fields have fuller descriptions.
+
+## 7.19.1
+
+### Patch Changes
+
+- de832d2: `neon orgs spending-limit` and the SDK's `organizations.spendingLimit` now describe the amount as a spending notification threshold: Neon emails organization admins at 80% and 100% and keeps computes running. Command, method, and field names are unchanged.
+
+## 7.19.0
+
+### Minor Changes
+
+- 6c4c05a: API errors now carry `cfRay`, the Cloudflare Ray ID from the response's `CF-Ray` header. It is the only id on an error Cloudflare returned itself, such as a 524 timeout; quote it, with `requestId` when present, in support requests. When the error body has no `request_id`, `requestId` now reads the `X-Neon-Ret-Request-Id` header the Neon API sends, then falls back to `X-Request-Id` as before.
+
+## 7.18.0
+
+### Minor Changes
+
+- 8e50f04: `scopedKeyProjectId(error.body)` returns the project a project-scoped API key is limited to when the error is the API refusing that key a request outside its project, such as listing projects. Exported from `@neon/sdk` and `@neon/sdk/raw`.
+- cae02f7: SQL tools now name the reason when the SQL endpoint sends no response (for example `ECONNRESET`) and keep the `fetch` failure as `cause`; `database.inspect` no longer reports this as an `InspectDiagnosticError`. `@neon/sdk` exports `describeTransportFailure`.
+
+## 7.17.1
+
+### Patch Changes
+
+- 9329f5b: When a mutation waits for its operations and one ends `failed`, `error`, or `cancelled`, the error now names the project the operation ran on, plus its branch and compute when it has them. It also says the change may be partly applied, and says to wait for the project's other operations to finish and check the current state before retrying.
+
 ## 7.17.0
 
 ### Minor Changes

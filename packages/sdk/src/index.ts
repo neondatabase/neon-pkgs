@@ -25,6 +25,7 @@ export { createNeonClient } from "./neon/client.js";
 export type { NeonConfig } from "./neon/config.js";
 export type { CallOptions } from "./neon/context.js";
 export {
+	describeTransportFailure,
 	isNeonError,
 	NeonAbortError,
 	NeonApiError,
@@ -41,6 +42,7 @@ export {
 	NeonRequestTimeoutError,
 	NeonTimeoutError,
 	NeonWaitTimeoutError,
+	scopedKeyProjectId,
 } from "./neon/errors.js";
 export type { Page, Paginated } from "./neon/paginate.js";
 export type { ApiRequest, ApiRequestMethod } from "./neon/request.js";

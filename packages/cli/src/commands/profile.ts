@@ -52,7 +52,7 @@ import prompts from "prompts";
 import type yargs from "yargs";
 import { getApiClient, isNeonApiError, type NeonApiClient } from "../api.js";
 import { auth, revokeToken } from "../auth.js";
-import { setAuthContext } from "../auth_context.js";
+import { API_KEYS_CONSOLE_URL, setAuthContext } from "../auth_context.js";
 import { storeFor } from "../credential_io.js";
 import { isCi } from "../env.js";
 import {
@@ -69,6 +69,7 @@ import {
 	notAnApiKeyMessage,
 } from "../profile_keys.js";
 import {
+	alreadyInvalid,
 	type OutgoingCredential,
 	readOutgoingCredential,
 	retirePreviousCredential,
@@ -660,7 +661,7 @@ const create = async (props: CreateProps) => {
 		// same thing `--mint` says, since the two ways out are the same.
 		if (isCi() && props.forceAuth !== true) {
 			throw new Error(
-				`\`neon profile create ${name}\` with no key signs in through the browser, which cannot happen in CI. Pass a key instead: \`neon profile create ${name} --api-key "$KEY"\`, or pipe it with \`echo "$KEY" | neon profile create ${name} --api-key -\`.`,
+				`\`neon profile create ${name}\` with no key signs in through the browser, which cannot happen in CI. Pass a key from ${API_KEYS_CONSOLE_URL} instead: \`neon profile create ${name} --api-key "$KEY"\`, or pipe it with \`echo "$KEY" | neon profile create ${name} --api-key -\`.`,
 			);
 		}
 		const at = locationForCreate(props.configDir, name, props.keyring);
@@ -979,13 +980,18 @@ const createByMinting = async (
 	} finally {
 		// A key minted but never written is unreachable, so it must not be left live.
 		if (minted !== undefined && !keyIsReachable) {
-			if (await withdrawKey(session, mintedScope, minted.id)) {
+			const withdrawal = await withdrawKey(
+				session,
+				mintedScope,
+				minted.id,
+			);
+			if (withdrawal.revoked) {
 				log.info(
 					`Revoked the key that was minted but not stored (id ${minted.id}).`,
 				);
 			} else {
 				log.warning(
-					`Minted key ${minted.id} could be neither stored nor revoked, and may still be live. Remove it with: neon api-keys revoke ${minted.id}${mintedScope.orgId ? ` --org-id ${mintedScope.orgId}` : ""}`,
+					`Minted key ${minted.id} could be neither stored nor revoked (${withdrawal.reason}), and may still be live. Remove it with: neon api-keys revoke ${minted.id}${mintedScope.orgId ? ` --org-id ${mintedScope.orgId}` : ""}`,
 				);
 			}
 		}
@@ -1060,12 +1066,12 @@ const mintKey = async (
 		return { id: data.id, key: data.key, name: data.name };
 	}
 
-	const withdrawn = await withdrawKey(client, scope, data.id);
+	const withdrawal = await withdrawKey(client, scope, data.id);
 	throw new Error(
 		`${problem} ${
-			withdrawn
+			withdrawal.revoked
 				? "The key has been revoked; nothing was stored."
-				: `The key could NOT be revoked and may still be live. Remove it with \`neon api-keys revoke ${data.id}${scope.orgId ? ` --org-id ${scope.orgId}` : ""}\`.`
+				: `The key could NOT be revoked (${withdrawal.reason}) and may still be live. Remove it with \`neon api-keys revoke ${data.id}${scope.orgId ? ` --org-id ${scope.orgId}` : ""}\`.`
 		}`,
 	);
 };
@@ -1194,13 +1200,15 @@ const rotateKey = async (props: ProfileProps & { name: string }) => {
 		apiKey: created.key,
 		apiHost: props.apiHost,
 	});
-	if (await withdrawKey(rotated, scope, previousKeyId)) {
+	const withdrawal = await withdrawKey(rotated, scope, previousKeyId);
+	if (withdrawal.revoked) {
 		log.info("Revoked the previous key (id %d)", previousKeyId);
 		return;
 	}
 	log.warning(
-		"Stored the new key, but could not revoke the previous one (id %d) — it may still be live. Revoke it with: neon api-keys revoke %d%s",
+		"Stored the new key, but could not revoke the previous one (id %d): %s. It may still be live. Revoke it with: neon api-keys revoke %d%s",
 		previousKeyId,
+		withdrawal.reason,
 		previousKeyId,
 		scope.orgId ? ` --org-id ${scope.orgId}` : "",
 	);
@@ -1279,11 +1287,16 @@ const remove = async (props: ProfileProps & { name: string; yes: boolean }) => {
 				apiKey: stored.apiKey,
 				apiHost: props.apiHost,
 			});
-			if (await withdrawKey(client, scope, keyId)) {
+			const withdrawal = await withdrawKey(client, scope, keyId);
+			if (withdrawal.revoked) {
 				log.info(`Revoked the API key (id ${keyId})`);
+			} else if (alreadyInvalid(withdrawal)) {
+				log.info(
+					`The API key (id ${keyId}) was already invalid on ${new URL(props.apiHost).host}; nothing to revoke there`,
+				);
 			} else {
 				log.warning(
-					`Could not revoke the API key (id ${keyId}) — it may still be live. Remove it with: neon api-keys revoke ${keyId}${scope.orgId ? ` --org-id ${scope.orgId}` : ""}`,
+					`Could not revoke the API key (id ${keyId}): ${withdrawal.reason}. It may still be live. Remove it with: neon api-keys revoke ${keyId}${scope.orgId ? ` --org-id ${scope.orgId}` : ""}`,
 				);
 			}
 		}

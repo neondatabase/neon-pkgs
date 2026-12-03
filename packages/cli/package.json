@@ -1,6 +1,6 @@
 {
 	"name": "neon",
-	"version": "9.10.1",
+	"version": "9.12.4",
 	"description": "CLI tool for Neon, the cloud backend primitives built around Lakebase Postgres",
 	"keywords": [
 		"neon",
@@ -50,13 +50,15 @@
 		"typecheck": "tsc --noEmit",
 		"lint": "pnpm typecheck && biome check src",
 		"lint:fix": "pnpm typecheck && biome check src --write",
+		"lint:oracles": "eslint -c eslint.oracle.config.mjs tests/oracles src",
 		"test": "pnpm --filter neonctl... build && vitest run",
 		"test:ci": "pnpm build && vitest run",
 		"test:e2e": "pnpm --filter \"@neon/env...\" build && pnpm build && vitest run --config vitest.e2e.config.ts",
 		"test:perf": "pnpm --filter neon... build && vitest run src/perf_budget.test.ts",
 		"perf": "tsx scripts/perf/perf.ts",
 		"perf:ci-report": "tsx scripts/perf/ci-report.ts",
-		"test:conformance": "vitest run --config tests/psql-conformance/vitest.config.ts"
+		"test:conformance": "vitest run --config tests/psql-conformance/vitest.config.ts",
+		"test:oracles": "vitest run --config vitest.oracle.config.ts"
 	},
 	"dependencies": {
 		"@clack/core": "0.4.2",
@@ -110,6 +112,8 @@
 		"@rollup/plugin-json": "6.1.0",
 		"@rollup/plugin-node-resolve": "15.2.3",
 		"@sentry/core": "11.2.0",
+		"@tanstack/eslint-plugin-oracles": "https://pkg.pr.new/TanStack/oracles/@tanstack/eslint-plugin-oracles@fee6439",
+		"@tanstack/oracles": "https://pkg.pr.new/TanStack/oracles/@tanstack/oracles@fee6439",
 		"@testcontainers/postgresql": "^11.14.0",
 		"@types/diff": "5.2.1",
 		"@types/express": "4.17.21",
@@ -120,10 +124,13 @@
 		"@types/semver": "7.7.1",
 		"@types/which": "3.0.4",
 		"@types/yargs": "^17.0.35",
-		"@vitest/coverage-v8": "catalog:",
+		"@typescript-eslint/parser": "^8.74.0",
+		"@vitest/coverage-v8": "^4.1.12",
 		"@yao-pkg/pkg": "6.24.0",
 		"emocks": "3.0.4",
+		"eslint": "^9.39.5",
 		"express": "4.19.2",
+		"fast-check": "^4.10.2",
 		"hono": "^4.12.25",
 		"node-pty": "1.1.0",
 		"oauth2-mock-server": "8.1.0",
@@ -133,7 +140,7 @@
 		"tsdown": "catalog:",
 		"tsx": "4.22.3",
 		"typescript": "catalog:",
-		"vitest": "catalog:"
+		"vitest": "^4.1.12"
 	},
 	"publishConfig": {
 		"access": "public",

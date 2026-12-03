@@ -1,5 +1,118 @@
 # neon
 
+## 9.12.4
+
+### Patch Changes
+
+- df2919e: `neon env pull` now updates every assignment of a variable your `.env` file sets more than once, so the last one no longer keeps a stale value, and it leaves multi-line quoted values intact. `neon dev`, `neon env pull`, and `--env` now read Windows (CRLF) line endings, multi-line values in double, single, or backtick quotes, and `\n` and `\r` escapes inside double quotes the way dotenv does. Pulled values with line breaks are written as `\n` escapes that read back unchanged.
+
+## 9.12.3
+
+### Patch Changes
+
+- 43d9513: `neon deploy`, `neon config apply`, and `pushConfig` no longer report a Realtime conflict on every run when `neon.ts` sets `allowedOrigins: ["*"]`. Neon stores `["*"]` as an empty list, and both allow every origin, so the two now count as the same setting.
+- Updated dependencies [43d9513]
+  - @neon/config@1.14.16
+  - @neon/config-runtime@1.14.7
+
+## 9.12.2
+
+### Patch Changes
+
+- 486c4ab: A coding agent's shell that has a terminal, such as the `!` shell of OpenCode, Kilo, Gemini CLI, Qwen Code, or Copilot CLI, now signs you in again in the browser when the stored session has expired, instead of exiting 1 with `Not signed in: profile "DEFAULT" holds a session that has expired`. Shells with no terminal still exit 1 with the `neon login` and API key options, and CI with the `NEON_API_KEY` option.
+- ec0db85: `neon link` and `neon init` now explain a `--project-id` the CLI cannot see by naming the credential in use (a profile's sign-in, a profile's API key, `NEON_API_KEY`, or `--api-key`) and the command that switches to one with access, instead of only suggesting the ID is wrong. SSO authorization errors on link's project and organization checks now reach the CLI's SSO recovery.
+- Updated dependencies [6cc611d]
+  - @neon/sdk@7.20.0
+  - @neon/config@1.14.15
+  - @neon/config-runtime@1.14.6
+
+## 9.12.1
+
+### Patch Changes
+
+- e28e33d: When a stored sign-in can no longer be refreshed, commands run in a terminal sign you in again in the browser and then finish, instead of failing with `invalid_grant`. Coding agents and shells with no terminal get `Not signed in: profile "DEFAULT" holds a session that has expired` with the `neon login` and API key options, and CI gets `Cannot run interactive auth in CI` with the `NEON_API_KEY` option; both exit 1. `neon me` reports the expired session as signed out.
+
+## 9.12.0
+
+### Minor Changes
+
+- 3eac1d5: Commands that take `--project-id` now read the `NEON_PROJECT_ID` environment variable when neither the flag nor the closest `.neon` names a project and no organization is given with `--org-id` or `.neon`. A linked directory keeps its project; pass `--project-id` to target another one.
+
+## 9.11.4
+
+### Patch Changes
+
+- 3e38c65: `neon login`, and any command that starts a browser sign-in, no longer crashes when the browser requests the sign-in callback more than once. A rejected or denied sign-in now exits 1 with the OAuth error.
+- 9450947: `neon init` treats a stored sign-in that has expired and can no longer be refreshed as signed out. `neon init -y` with `--org-id`, `--project-id`, and `--branch` now writes the link offline and `neon.ts`, then names `neon login` as the next step. Previously it failed at the link step without writing the link or `neon.ts`.
+- fedb0ce: `neon link` run inside an app that has its own `package.json` and `neon.ts`, under an already-linked folder, now links the app in its own `.neon` and pulls env vars into it instead of relinking the folder. Other commands run there keep using the folder's `.neon` and print a warning until the app is linked.
+- bdf52f4: `neon link`, `neon checkout`, `neon env pull`, and `neon claim create` now write a Nuxt app's Neon variables to `.env`, the file Nuxt loads by default, when the project has neither `.env` nor `.env.local`.
+- de832d2: `neon orgs spending-limit` and the SDK's `organizations.spendingLimit` now describe the amount as a spending notification threshold: Neon emails organization admins at 80% and 100% and keeps computes running. Command, method, and field names are unchanged.
+- Updated dependencies [de832d2]
+  - @neon/sdk@7.19.1
+  - @neon/config@1.14.14
+  - @neon/config-runtime@1.14.5
+
+## 9.11.3
+
+### Patch Changes
+
+- 1d50e46: `neon profile create` and `neon profile remove` print one line about the API key they revoke. A key that was already revoked is reported as already invalid instead of "may still be live", and a failed revoke warns once, with the reason.
+
+## 9.11.2
+
+### Patch Changes
+
+- eb66279: `neon env pull` and the pull in `link` / `checkout` now remove `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_ENDPOINT_URL_S3` when they hold another branch's Neon Object Storage credentials and the pulled branch lists no buckets, and print a warning that names the bucket list's response. Previously they stayed in the file and pointed the app at the other branch's buckets. `pullConfig` reports a failed bucket read it treats as "no buckets" as `bucketsUnavailable`, and the error `previewUnavailableError` returns keeps the Neon API message on `details.neonMessage`.
+- Updated dependencies [eb66279]
+  - @neon/config-runtime@1.14.4
+  - @neon/config@1.14.13
+
+## 9.11.1
+
+### Patch Changes
+
+- Updated dependencies [6c4c05a]
+  - @neon/sdk@7.19.0
+  - @neon/config@1.14.12
+  - @neon/config-runtime@1.14.3
+
+## 9.11.0
+
+### Minor Changes
+
+- 8e50f04: Project-scoped API keys now work wherever the CLI used to list projects. `neon me` shows the project the key is limited to (`project_id` in JSON), `neon projects list` lists that project, and `neon link -y`, `neon init -y`, and commands run outside a linked directory use it. `neon link -y` or `neon init -y` with `--project-name` now says the key cannot create projects, instead of reporting the organization as not found.
+
+### Patch Changes
+
+- 889964f: `neon inspect db vacuum-stats` applies the Postgres 18 `autovacuum_vacuum_max_threshold` cap, so `expect_autovacuum` no longer reads `no` on Postgres 18 and 19 for large tables that autovacuum is about to process. `neon inspect db subscriptions` adds a `kind` column (`table` or `sequence`), because Postgres 19 subscriptions also sync sequences. For a sequence, `lsn` is the publisher sequence's page LSN, not replication progress. On Postgres 14 through 17, `vacuum-stats` output is unchanged and `subscriptions` only gains the `kind` column.
+- c8b689f: `neon skills`, `neon plugins`, and the agent setup in `neon init` now work when the CLI is started with `npx --package=neon …` or `npm exec -c '…'`, instead of failing because the nested `npx` call inherited the parent command's package or command.
+- Updated dependencies [8e50f04]
+- Updated dependencies [cae02f7]
+  - @neon/sdk@7.18.0
+  - @neon/config@1.14.11
+  - @neon/config-runtime@1.14.2
+
+## 9.10.3
+
+### Patch Changes
+
+- 34b8bed: When the CLI cannot start a browser sign-in (no terminal, CI, or `neon init -y` without a credential), its next steps and `neon login --help` now link https://console.neon.tech/app/settings/api-keys, where you can create an API key from any browser.
+- 9ca32e2: `neon deploy` and `neon config apply` now warn when `neon.ts` declares Neon Auth but the Next.js app next to it doesn't depend on a Neon Auth SDK such as `@neon/auth`. The warning lists the steps that wire Auth into the app and ends with checking that `GET /api/auth/get-session` returns JSON.
+- 9329f5b: When a mutation waits for its operations and one ends `failed`, `error`, or `cancelled`, the error now names the project the operation ran on, plus its branch and compute when it has them. It also says the change may be partly applied, and says to wait for the project's other operations to finish and check the current state before retrying.
+- Updated dependencies [9329f5b]
+  - @neon/sdk@7.17.1
+  - @neon/config@1.14.10
+  - @neon/config-runtime@1.14.1
+
+## 9.10.2
+
+### Patch Changes
+
+- 8c094a6: `neon config plan` and `neon deploy` list the env keys each function deploy sets and unsets under its `function <slug>` line, so a declared variable that `neon.ts` read as unset is visible before it is removed. `pushConfig` reports the same key names as `envSet` and `envUnset` in the `details` of each `function:<slug>` change.
+- f6e7260: `neon skills status` now says which GitHub host it could not read when a request times out or the connection fails, instead of printing a bare abort message or "Could not reach the Neon API".
+- Updated dependencies [8c094a6]
+  - @neon/config-runtime@1.14.0
+
 ## 9.10.1
 
 ### Patch Changes

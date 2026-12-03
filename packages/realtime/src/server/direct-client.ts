@@ -11,6 +11,7 @@ import type {
 	WebSocketFactory,
 	WebSocketLike,
 } from "../client/types.js";
+import type { RealtimeWrapper } from "../usage-metadata.js";
 import {
 	type ManagedDirectSubscription,
 	manageDirectSubscription,
@@ -21,6 +22,7 @@ type DirectSubscription = ManagedDirectSubscription<
 >;
 
 interface DirectLiveQueryClientOptions {
+	readonly wrapper?: RealtimeWrapper;
 	readonly url: string;
 	readonly parsers?: PostgreSQLParsers;
 	readonly logLevel?: RealtimeLogLevel;
@@ -87,6 +89,7 @@ export class DirectLiveQueryClient {
 				new NodeWebSocket(url, protocols) as WebSocketLike;
 			const client = module.createRealtimeClientInternal({
 				url: this.options.url,
+				wrapper: this.options.wrapper,
 				parsers: this.options.parsers,
 				logLevel: this.options.logLevel,
 				logger: this.options.logger,

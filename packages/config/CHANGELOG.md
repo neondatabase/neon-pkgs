@@ -1,5 +1,53 @@
 # @neondatabase/config
 
+## 1.14.16
+
+### Patch Changes
+
+- 43d9513: `neon deploy`, `neon config apply`, and `pushConfig` no longer report a Realtime conflict on every run when `neon.ts` sets `allowedOrigins: ["*"]`. Neon stores `["*"]` as an empty list, and both allow every origin, so the two now count as the same setting.
+
+## 1.14.15
+
+### Patch Changes
+
+- Updated dependencies [6cc611d]
+  - @neon/sdk@7.20.0
+
+## 1.14.14
+
+### Patch Changes
+
+- Updated dependencies [de832d2]
+  - @neon/sdk@7.19.1
+
+## 1.14.13
+
+### Patch Changes
+
+- eb66279: `neon env pull` and the pull in `link` / `checkout` now remove `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_ENDPOINT_URL_S3` when they hold another branch's Neon Object Storage credentials and the pulled branch lists no buckets, and print a warning that names the bucket list's response. Previously they stayed in the file and pointed the app at the other branch's buckets. `pullConfig` reports a failed bucket read it treats as "no buckets" as `bucketsUnavailable`, and the error `previewUnavailableError` returns keeps the Neon API message on `details.neonMessage`.
+
+## 1.14.12
+
+### Patch Changes
+
+- Updated dependencies [6c4c05a]
+  - @neon/sdk@7.19.0
+
+## 1.14.11
+
+### Patch Changes
+
+- Updated dependencies [8e50f04]
+- Updated dependencies [cae02f7]
+  - @neon/sdk@7.18.0
+
+## 1.14.10
+
+### Patch Changes
+
+- Updated dependencies [9329f5b]
+  - @neon/sdk@7.17.1
+
 ## 1.14.9
 
 ### Patch Changes

@@ -1,3 +1,4 @@
+import { API_KEYS_CONSOLE_URL } from "../auth_context.js";
 import {
 	pluginsCommandProblemText,
 	type UnusablePluginsCommand,
@@ -110,6 +111,9 @@ export const INIT_NEEDS_YES =
 export const NON_TTY_LINK_NEEDS_AUTH =
 	"No interactive terminal. Sign in with `neon login`, then re-run, or pass --claimable.";
 
+export const expiredSessionWarning = (profile: string): string =>
+	`The stored Neon session for profile "${profile}" has expired and cannot be refreshed.`;
+
 export const MCP_OAUTH_FALLBACK =
 	"This CLI credential cannot mint an API key for the Neon MCP server. Configuring it with OAuth instead.";
 
@@ -165,7 +169,7 @@ export const PROGRESS = {
 
 const saveKeyNext = (saveKey: string): string[] => [
 	"",
-	"No browser on this machine? Save an API key you already have instead of signing in:",
+	`No browser on this machine? Create an API key in any browser at ${API_KEYS_CONSOLE_URL}, then save it instead of signing in:`,
 	saveKey,
 ];
 

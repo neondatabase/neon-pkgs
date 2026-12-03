@@ -1,5 +1,11 @@
-import type { NeonClient } from "@neon/sdk";
-import { neon } from "@neondatabase/serverless";
+import { describeTransportFailure, type NeonClient } from "@neon/sdk";
+import {
+	NeonDbError,
+	type NeonQueryFunction,
+	NeonQueryPromise,
+	neon,
+	types,
+} from "@neondatabase/serverless";
 import * as z from "zod";
 import { pathInputDescriptions } from "../../../descriptions.gen.js";
 import { NeonToolCallerError } from "../../caller-error.js";
@@ -77,25 +83,59 @@ export interface ResolvedConnection {
 	computeId?: string;
 }
 
+type BranchDatabase = { name: string; owner_name: string };
+
 /** `neondb` when the branch has it, otherwise the first database. */
 export const defaultDatabase = async (
 	neonClient: NeonClient<true>,
 	ids: { projectId: string; branchId: string },
 	signal?: AbortSignal,
-) => {
-	const databases = await neonClient.postgres.databases.list(ids, {
-		signal,
-	});
+) =>
+	pickDefaultDatabase(
+		await neonClient.postgres.databases.list(ids, { signal }),
+	);
+
+const noDatabases = () =>
+	new NeonToolCallerError("No databases found in your project branch");
+
+const pickDefaultDatabase = (
+	databases: readonly BranchDatabase[],
+): BranchDatabase => {
 	const first = databases[0];
-	if (first === undefined) {
-		throw new NeonToolCallerError(
-			"No databases found in your project branch",
-		);
-	}
+	if (first === undefined) throw noDatabases();
 	return (
 		databases.find(
 			(database) => database.name === NEON_DEFAULT_DATABASE_NAME,
 		) ?? first
+	);
+};
+
+/** A branch can hold hundreds of databases. */
+const LISTED_DATABASES_LIMIT = 20;
+
+/**
+ * Every branch has a `postgres` database that `pg_database` lists and the Neon
+ * API does not, so the API cannot name its owner.
+ */
+const findNamedDatabase = (
+	databases: readonly BranchDatabase[],
+	databaseName: string,
+): BranchDatabase => {
+	const database = databases.find(({ name }) => name === databaseName);
+	if (database !== undefined) return database;
+	if (databases.length === 0) throw noDatabases();
+	const shown = databases
+		.slice(0, LISTED_DATABASES_LIMIT)
+		.map(({ name }) => `"${name}"`)
+		.join(", ");
+	const hidden = databases.length - LISTED_DATABASES_LIMIT;
+	const listed = hidden > 0 ? `${shown}, and ${hidden} more` : shown;
+	const problem =
+		databaseName === "postgres"
+			? 'Neon reserves the "postgres" database and does not list it on this branch.'
+			: `The Neon API does not list database "${databaseName}" on this branch.`;
+	throw new NeonToolCallerError(
+		`${problem} Pass one of the branch's databases as database_name: ${listed}.`,
 	);
 };
 
@@ -127,20 +167,16 @@ export const resolveConnection = async (
 		branchId ??= (
 			await neonClient.branches.getDefault({ projectId }, { signal })
 		).id;
+		const databases = await neonClient.postgres.databases.list(
+			{ projectId, branchId },
+			{ signal },
+		);
 		if (databaseName === undefined) {
-			const database = await defaultDatabase(
-				neonClient,
-				{ projectId, branchId },
-				signal,
-			);
+			const database = pickDefaultDatabase(databases);
 			databaseName = database.name;
 			roleName ??= database.owner_name;
 		} else {
-			const database = await neonClient.postgres.databases.get(
-				{ projectId, branchId, databaseName },
-				{ signal },
-			);
-			roleName = database.owner_name;
+			roleName = findNamedDatabase(databases, databaseName).owner_name;
 		}
 	}
 
@@ -169,5 +205,110 @@ export const resolveConnection = async (
 	};
 };
 
-export const sqlClient = (uri: string, signal?: AbortSignal) =>
-	neon(uri, signal === undefined ? {} : { fetchOptions: { signal } });
+/** The request to the SQL endpoint got no response, so Postgres never answered. */
+export const isSqlTransportFailure = (error: NeonDbError): boolean =>
+	error.sourceError !== undefined;
+
+// The driver's message stops at `fetch failed`; the reason is on its cause.
+const withTransportReason = (error: unknown, signal?: AbortSignal) => {
+	if (
+		!(error instanceof NeonDbError) ||
+		!isSqlTransportFailure(error) ||
+		signal?.aborted
+	) {
+		return error;
+	}
+	const reason = describeTransportFailure(error.sourceError);
+	const described = new NeonDbError(
+		`Network error: no response received from the database's SQL endpoint (${reason}). Retrying a read is safe; a statement that changes data may or may not have run, so check its effect with a read query before you retry it.`,
+	);
+	described.sourceError = error.sourceError;
+	described.cause = error.sourceError;
+	return described;
+};
+
+const TEXT_ARRAY_OID: number = 1009;
+const DATE_ARRAY_OID: number = 1182;
+const TIMESTAMP_ARRAY_OID: number = 1115;
+const TIMESTAMPTZ_ARRAY_OID: number = 1185;
+
+const parseTextArray = (text: string): unknown =>
+	types.getTypeParser(TEXT_ARRAY_OID)(text);
+
+/**
+ * Postgres timestamps reach year 294276 and accept `infinity`; a JavaScript Date stops at
+ * 275760. The driver turns those values into an Invalid Date, which cannot be serialized,
+ * or `Infinity`, which JSON turns into null, so they keep the text Postgres sent.
+ */
+const parseTimestamptz = (text: string): unknown => {
+	const value = types.getTypeParser(types.builtins.TIMESTAMPTZ)(text);
+	return value instanceof Date && !Number.isNaN(value.getTime())
+		? value
+		: text;
+};
+
+const mapArrayElements = (
+	value: unknown,
+	parse: (text: string) => unknown,
+): unknown => {
+	if (Array.isArray(value)) {
+		return value.map((element) => mapArrayElements(element, parse));
+	}
+	return typeof value === "string" ? parse(value) : value;
+};
+
+const keepText = (text: string): string => text;
+
+/**
+ * A `date` or `timestamp` carries no time zone, and the driver reads one into a Date in
+ * the host's zone, so those keep the text Postgres sent.
+ */
+const dateTimeParsers = new Map<number, (text: string) => unknown>([
+	[types.builtins.DATE, keepText],
+	[DATE_ARRAY_OID, parseTextArray],
+	[types.builtins.TIMESTAMP, keepText],
+	[TIMESTAMP_ARRAY_OID, parseTextArray],
+	[types.builtins.TIMESTAMPTZ, parseTimestamptz],
+	[
+		TIMESTAMPTZ_ARRAY_OID,
+		(text) => mapArrayElements(parseTextArray(text), parseTimestamptz),
+	],
+]);
+
+export const sqlTypes: typeof types = {
+	...types,
+	getTypeParser: (oid, format) =>
+		dateTimeParsers.get(oid) ?? types.getTypeParser(oid, format),
+};
+
+type SqlClient = Pick<NeonQueryFunction<false, false>, "query" | "transaction">;
+
+/**
+ * `neon()` ignores a `types` option and reads it only per query, so `query` adds the
+ * parsers to each call; `transaction` reads them from each query it is given.
+ */
+export const sqlClient = (uri: string, signal?: AbortSignal): SqlClient => {
+	const sql = neon(
+		uri,
+		signal === undefined ? {} : { fetchOptions: { signal } },
+	);
+	const reportTransport = <T>(pending: Promise<T>) =>
+		pending.catch((error: unknown) => {
+			throw withTransportReason(error, signal);
+		});
+	return {
+		query: (text, params, options) => {
+			const pending = sql.query(text, params, {
+				types: sqlTypes,
+				...options,
+			});
+			return new NeonQueryPromise(
+				(data, opts) => reportTransport(pending.execute(data, opts)),
+				pending.queryData,
+				pending.opts,
+			);
+		},
+		transaction: (queries, options) =>
+			reportTransport(sql.transaction(queries, options)),
+	};
+};

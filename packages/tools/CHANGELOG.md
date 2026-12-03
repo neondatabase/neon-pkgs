@@ -1,5 +1,56 @@
 # @neon/tools
 
+## 2.21.5
+
+### Patch Changes
+
+- b53e694: `docs.get` (`get_doc`) rejects a slug that contains a NUL character with "Invalid doc slug: NUL characters are not allowed", reported as the caller's mistake. It used to send the request, get a 400 from neon.com, and fail as a server error.
+- 6cc611d: Regenerate schemas from the refreshed Neon OpenAPI spec. `zUpdateNeonAuthWebhookConfigBody` in `@neon/tools/schemas` gains a description; no tool input or output changed.
+- Updated dependencies [6cc611d]
+  - @neon/sdk@7.20.0
+  - @neon/effect@0.5.14
+
+## 2.21.4
+
+### Patch Changes
+
+- 4aedb06: The `auth.users.create` tool description now says the created user has no password.
+- 4fa7372: `database.inspect` rethrows the driver's `NeonDbError` when the connecting role cannot log in, instead of reporting it as an `InspectDiagnosticError`.
+- f9fdf56: SQL tools return `date` and `timestamp` (without time zone) values, and arrays of them, as the text Postgres sends, such as `"2026-11-25"` and `"2026-11-25 10:00:00.123456"`. Before, they were ISO strings built in the host's time zone: `"2026-11-25T00:00:00.000Z"` on a UTC host and `"2026-11-25T08:00:00.000Z"` in America/Los_Angeles. `timestamptz` values are unchanged.
+- Updated dependencies [de832d2]
+  - @neon/sdk@7.19.1
+  - @neon/effect@0.5.13
+
+## 2.21.3
+
+### Patch Changes
+
+- Updated dependencies [6c4c05a]
+  - @neon/sdk@7.19.0
+  - @neon/effect@0.5.12
+
+## 2.21.2
+
+### Patch Changes
+
+- ba136dc: Without `role_name` or a pinned role, the SQL tools and `postgres.connectionString` now reject a `database_name` the Neon API does not list on the branch, such as Neon's reserved `postgres`, with a `NeonClientError` that names the branch's databases and how to retry, instead of a bare 404 `database not found`.
+- cae02f7: SQL tools now name the reason when the SQL endpoint sends no response (for example `ECONNRESET`) and keep the `fetch` failure as `cause`; `database.inspect` no longer reports this as an `InspectDiagnosticError`. `@neon/sdk` exports `describeTransportFailure`.
+- ab8865e: `database.inspect` `vacuum-stats` applies the Postgres 18 `autovacuum_vacuum_max_threshold` cap, so `expect_autovacuum` no longer reads `no` on Postgres 18 and 19 for large tables that autovacuum is about to process. `database.inspect` `subscriptions` adds a `kind` field (`table` or `sequence`), because Postgres 19 subscriptions also sync sequences. For a sequence, `lsn` is the publisher sequence's page LSN, not replication progress. On Postgres 14 through 17, `vacuum-stats` output is unchanged and `subscriptions` only gains the `kind` field.
+- Updated dependencies [8e50f04]
+- Updated dependencies [cae02f7]
+  - @neon/sdk@7.18.0
+  - @neon/effect@0.5.11
+
+## 2.21.1
+
+### Patch Changes
+
+- 9329f5b: When a mutation waits for its operations and one ends `failed`, `error`, or `cancelled`, the error now names the project the operation ran on, plus its branch and compute when it has them. It also says the change may be partly applied, and says to wait for the project's other operations to finish and check the current state before retrying.
+- 36b5952: SQL tools no longer fail when a result holds a `date`, `timestamp`, or `timestamptz` later than a JavaScript Date can hold (after September 13, 275760). Those values, and `infinity` and `-infinity` (previously `null`), now come back as the text Postgres returns.
+- Updated dependencies [9329f5b]
+  - @neon/sdk@7.17.1
+  - @neon/effect@0.5.10
+
 ## 2.21.0
 
 ### Minor Changes

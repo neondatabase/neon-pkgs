@@ -226,6 +226,7 @@ describe("openRegistry with the default sources", () => {
 	};
 
 	afterEach(async () => {
+		vi.restoreAllMocks();
 		await Promise.all(servers.map((server) => server.close()));
 		servers = [];
 	});
@@ -336,9 +337,6 @@ describe("openRegistry with the default sources", () => {
 			warnings.push(String(chunk));
 			return true;
 		});
-	});
-	afterEach(() => {
-		vi.restoreAllMocks();
 	});
 
 	it("lists neondatabase/registry first and drops examples entries with the same id", async () => {

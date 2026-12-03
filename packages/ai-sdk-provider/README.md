@@ -82,7 +82,7 @@ These rules apply on the Anthropic Messages and Chat Completions routes. The Res
 | Meta Llama | `frequencyPenalty`, `presencePenalty`, `seed` |
 | `gemini-3-5-flash-lite`, `gemini-3-1-flash-image`, `gemini-3-pro-image` | `frequencyPenalty`, `presencePenalty` |
 | `gemini-3-6-flash` | `temperature`, `topP`, `frequencyPenalty`, `presencePenalty` |
-| `gemini-3-7-flash`, `gemini-3-8-flash`, `gemini-4-argon`, `gemini-4-carbon` | `temperature`, `topP`, `frequencyPenalty`, `presencePenalty` |
+| `gemini-3-7-flash`, `gemini-3-8-flash`, `gemini-4-argon`, `gemini-4-carbon`, `gemini-nano-banana-2-1` | `temperature`, `topP`, `frequencyPenalty`, `presencePenalty` |
 | Every other Gemini | nothing |
 | `gpt-5`, `gpt-5-mini`, `gpt-5-nano`, `gpt-5-5`, `gpt-5-5-pro`, `gpt-5-6-luna`, `gpt-5-6-sol`, `gpt-5-6-terra`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-6-1-sol`, `gpt-6-1-terra` (reported only; Responses strips these upstream) | `temperature`, `topP` |
 
@@ -108,7 +108,7 @@ getNeonModelCapabilities('gpt-6-astra').supportsTemperature; // false
 getNeonModelCapabilities('glm-5-2').supportsPenalties; // false
 ```
 
-**The rules are per model, not per family.** Some Gemini ids reject penalties while their siblings accept them, and `gemini-3-6-flash`, `gemini-3-7-flash`, `gemini-3-8-flash`, `gemini-4-argon`, and `gemini-4-carbon` reject `temperature` and `topP` outright, so reading a row for "Gemini" is not enough; check the id. `reasoningEffort` is forwarded to every Gemini id, and the gateway currently answers it with a `400` on `gemini-4-argon` and `gemini-4-carbon`, so leave it unset on those two. Every dropped-options table row was measured against the gateway rather than inherited from the upstream provider's own documentation, which disagrees in both directions.
+**The rules are per model, not per family.** Some Gemini ids reject penalties while their siblings accept them, and `gemini-3-6-flash`, `gemini-3-7-flash`, `gemini-3-8-flash`, `gemini-4-argon`, `gemini-4-carbon`, and `gemini-nano-banana-2-1` reject `temperature` and `topP` outright, so reading a row for "Gemini" is not enough; check the id. `reasoningEffort` is forwarded to every Gemini id, and the gateway currently answers it with a `400` on `gemini-4-argon`, `gemini-4-carbon`, and `gemini-nano-banana-2-1`, so leave it unset on those three. Every dropped-options table row was measured against the gateway rather than inherited from the upstream provider's own documentation, which disagrees in both directions.
 
 A model none of these rules match is left untouched, so a brand-new id gets the gateway's own error rather than a guess. That is also why the table can lag: an id added since the last release inherits the permissive default until someone measures it.
 
@@ -167,7 +167,7 @@ There is no `generateImage()` image-model endpoint. Images come from two kinds o
 
 ### Gemini image models
 
-`gemini-3-pro-image` and `gemini-3-1-flash-image` generate images directly. `generateText` and `streamText` return them in `result.files`:
+`gemini-3-pro-image`, `gemini-3-1-flash-image`, and `gemini-nano-banana-2-1` generate images directly. `generateText` and `streamText` return them in `result.files`:
 
 ```ts
 import { writeFile } from "node:fs/promises";
@@ -313,3 +313,23 @@ pnpm test:e2e
 A run with neither **fails**; it does not skip. The gateway is on every branch and needs no provisioning, so the API-key path is the one CI uses — no gateway token is stored as a secret.
 
 The matrix covers one published catalog model per family (Anthropic, OpenAI, Codex, Gemini, Meta, Alibaba, Zhipu) across `generateText`, `streamText`, `generateObject`, tool calling, and `neon.tools.imageGeneration`. `generateObject` and tool calling run on the subset of families where they are verified (see [Capabilities](#capabilities)). A family whose representative id the branch does not serve skips its cases, and a single assertion fails the run listing exactly which pinned ids went missing — so a shrinking catalog is reported rather than silently reducing coverage. Model access is granted per account, so the account behind the key needs every id in `MATRIX_MODELS`. The suite also fetches the live `/v1/models` catalog and calls every currently enabled text model with `generateText` and every embedding model with `embed` and `embedMany`, on both AI SDK 6 and AI SDK 7.
+
+### Short-lived bearer tokens
+
+Use `getToken` when your application authenticates with short-lived tokens. It is
+called before every HTTP request, including retries and streaming requests, and
+takes precedence over `apiKey`, the token environment variable, and custom
+Authorization headers. Token acquisition failures fail the request; they never
+fall back to a static credential. The callback owns caching and refresh. Waiting
+for it is limited to thirty seconds and respects the request's abort signal; this
+does not impose a thirty-second limit on the subsequent inference request.
+
+```ts
+const neon = createNeon({
+  baseURL: process.env.NEON_AI_GATEWAY_BASE_URL,
+  getToken: async () => acquireFreshResourceToken(),
+});
+```
+
+Keep the provider on the application server. A bearer token grants access to its
+Neon resource and must not be exposed to browser clients.

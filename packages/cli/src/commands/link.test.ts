@@ -855,7 +855,7 @@ describe("link", () => {
 				],
 				{
 					code: 1,
-					stderr: "ERROR: Project 'ghost-project' not found. Double-check the project ID — or that your API key has access to it.",
+					stderr: "ERROR: Project 'ghost-project' was not found, or the key passed with --api-key cannot access it. If the ID is right, pass --api-key with a key that can access the project.",
 				},
 			);
 		});
@@ -1512,6 +1512,52 @@ describe("link", () => {
 			});
 		});
 
+		test("project-scoped key auto-links the project it is limited to", async ({
+			testCliCommand,
+			readFile,
+			tmpContext,
+		}) => {
+			const ctx = tmpContext("yes_projectkey");
+			await testCliCommand(
+				["link", "-y", "--no-env-pull", "--context-file", ctx],
+				{ mockDir: "project-key", snapshot: false },
+			);
+			expect(JSON.parse(readFile(ctx))).toEqual({
+				orgId: "test-org-123",
+				projectId: "test-project-123456",
+				branch: "main",
+			});
+		});
+
+		test("project-scoped key asked to create a project names its project", async ({
+			testCliCommand,
+			tmpContext,
+		}) => {
+			const ctx = tmpContext("yes_projectkey_create");
+			await testCliCommand(
+				[
+					"link",
+					"-y",
+					"--org-id",
+					"test-org-123",
+					"--project-name",
+					"new-app",
+					"--region-id",
+					"aws-us-east-2",
+					"--no-env-pull",
+					"--context-file",
+					ctx,
+				],
+				{
+					mockDir: "project-key",
+					code: 1,
+					snapshot: false,
+					stderr: "ERROR: This API key is limited to project test-project-123456: it cannot create projects, mint API keys, or read any other project. Pass --project-id test-project-123456 instead of --project-name to use that project, or use a personal or organization API key to create one.",
+				},
+			);
+			expect(existsSync(ctx)).toBe(false);
+		});
+
 		test("org-scoped key with no projects asks for --org-id", async ({
 			testCliCommand,
 			tmpContext,
@@ -2027,6 +2073,103 @@ describe("link", () => {
 				},
 			);
 		});
+
+		test("links an app with its own neon.ts instead of the linked folder around it", async ({
+			testCliCommand,
+			tmpContext,
+		}) => {
+			const parentCtx = tmpContext("nested_app");
+			const parent = JSON.stringify({ projectId: "parent-project" });
+			writeFileSync(parentCtx, parent);
+			const app = join(parentCtx, "..", "my-app");
+			mkdirSync(app);
+			writeFileSync(join(app, "package.json"), "{}");
+			writeFileSync(join(app, "neon.ts"), "export default {};\n");
+
+			const { stderr } = await testCliCommand(
+				[
+					"link",
+					"--no-checks",
+					"--org-id",
+					"org-anything",
+					"--project-id",
+					"app-project",
+					"--branch",
+					"main",
+				],
+				{ cwd: app, snapshot: false },
+			);
+
+			expect(readFileSync(parentCtx, "utf-8")).toBe(parent);
+			expect(
+				JSON.parse(readFileSync(join(app, ".neon"), "utf-8")),
+			).toMatchObject({ projectId: "app-project" });
+			expect(stderr).toContain(
+				"Linking this directory on its own: it has its own package.json and neon.ts. ../.neon in the parent folder stays as it is; pass --context-file ../.neon to relink that instead.",
+			);
+		});
+
+		test("relinks the parent folder from a nested app when --context-file names it", async ({
+			testCliCommand,
+			tmpContext,
+		}) => {
+			const parentCtx = tmpContext("nested_app_explicit");
+			writeFileSync(
+				parentCtx,
+				JSON.stringify({ projectId: "parent-project" }),
+			);
+			const app = join(parentCtx, "..", "my-app");
+			mkdirSync(app);
+			writeFileSync(join(app, "package.json"), "{}");
+			writeFileSync(join(app, "neon.ts"), "export default {};\n");
+
+			await testCliCommand(
+				[
+					"link",
+					"--no-checks",
+					"--org-id",
+					"org-anything",
+					"--project-id",
+					"app-project",
+					"--branch",
+					"main",
+					"--context-file",
+					"../.neon",
+				],
+				{ cwd: app, snapshot: false },
+			);
+
+			expect(JSON.parse(readFileSync(parentCtx, "utf-8"))).toMatchObject({
+				projectId: "app-project",
+			});
+			expect(existsSync(join(app, ".neon"))).toBe(false);
+		});
+	});
+
+	test("re-pins the parent folder's branch from a nested app and warns that the app is not linked", async ({
+		testCliCommand,
+		tmpContext,
+	}) => {
+		const parentCtx = tmpContext("nested_app_repin");
+		writeFileSync(parentCtx, JSON.stringify({ projectId: "test" }));
+		const app = join(parentCtx, "..", "my-app");
+		mkdirSync(app);
+		writeFileSync(join(app, "package.json"), "{}");
+		writeFileSync(join(app, "neon.ts"), "export default {};\n");
+
+		const { stderr } = await testCliCommand(
+			["link", "--branch", "main", "--no-env-pull", "-y"],
+			{ cwd: app, snapshot: false },
+		);
+
+		expect(JSON.parse(readFileSync(parentCtx, "utf-8"))).toMatchObject({
+			projectId: "test",
+			branch: "main",
+		});
+		expect(existsSync(join(app, ".neon"))).toBe(false);
+		expect(stderr).toContain(
+			"WARNING: Using ../.neon from a parent folder, but this directory has its own package.json and neon.ts. Run `neon link` in this directory to link it on its own.",
+		);
 	});
 
 	test("overwrites an existing .neon when re-linking non-interactively", async ({

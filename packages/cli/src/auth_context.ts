@@ -44,15 +44,29 @@ export const locationFromContext = (
 
 let current: AuthContext | null = null;
 
+/**
+ * Refresh tokens the authorization server refused during this process. A 401 retry and `neon
+ * init`'s second authentication would otherwise present the same dead token again.
+ */
+const rejectedRefreshTokens = new Set<string>();
+
 export const setAuthContext = (context: AuthContext): void => {
 	current = context;
 };
 
 export const getAuthContext = (): AuthContext | null => current;
 
+export const rememberRejectedRefreshToken = (token: string): void => {
+	rejectedRefreshTokens.add(token);
+};
+
+export const refreshTokenWasRejected = (token: unknown): boolean =>
+	typeof token === "string" && rejectedRefreshTokens.has(token);
+
 /** Reset between tests, so one case cannot observe another's authentication. */
 export const clearAuthContext = (): void => {
 	current = null;
+	rejectedRefreshTokens.clear();
 };
 
 /**
@@ -97,6 +111,20 @@ export const authFailureMessage = (context: AuthContext | null): string => {
 export const saveKeyCommand = (cli: string, profile: string): string =>
 	`echo "$KEY" | ${cli} profile create ${profile} --api-key -`;
 
+/** Personal keys reach every organization the user belongs to, so this page fits any linked org. */
+export const API_KEYS_CONSOLE_URL =
+	"https://console.neon.tech/app/settings/api-keys";
+
+/** A profile chosen with --profile or NEON_PROFILE gets the key saved on it: --profile outranks NEON_API_KEY, and NEON_API_KEY would displace NEON_PROFILE. */
+export const ciKeyGuidance = (
+	cli: string,
+	profile: string,
+	explicitProfile: boolean,
+): string =>
+	explicitProfile
+		? `Save an API key from ${API_KEYS_CONSOLE_URL} to this profile: \`${saveKeyCommand(cli, profile)}\``
+		: `Set NEON_API_KEY to an API key from ${API_KEYS_CONSOLE_URL}.`;
+
 /**
  * The ways to authenticate when the CLI has no usable credential, one per line. Claimable
  * Neon makes a separate, temporary project, so it is offered only when nothing was ever
@@ -115,15 +143,10 @@ export const signInGuidance = (input: {
 	const { cli, profile } = input;
 	return [
 		...(input.ci
-			? [
-					// A selected profile overrides NEON_API_KEY.
-					input.explicitProfile
-						? `Save an API key to this profile: \`${saveKeyCommand(cli, profile)}\``
-						: "Set NEON_API_KEY to an API key.",
-				]
+			? [ciKeyGuidance(cli, profile, input.explicitProfile)]
 			: [
 					`Sign in with a browser on this machine: \`${cli} login${input.explicitProfile ? ` --profile ${profile}` : ""}\``,
-					`Or save an API key you already have: \`${saveKeyCommand(cli, profile)}\``,
+					`Or create an API key in any browser at ${API_KEYS_CONSOLE_URL} and save it: \`${saveKeyCommand(cli, profile)}\``,
 				]),
 		...(input.offerClaimable
 			? [

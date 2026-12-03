@@ -24,6 +24,8 @@ export type ErrorCode =
 	| "NEON_INIT_FAILED"
 	| "NON_INTERACTIVE"
 	| "AUTH_TIMEOUT"
+	| "AUTH_REJECTED"
+	| "AUTH_EXPIRED"
 	| "NOT_SIGNED_IN"
 	| "NODE_VERSION_UNSUPPORTED"
 	| "GIT_NOT_FOUND"
@@ -33,6 +35,7 @@ export type ErrorCode =
 	| "DEPENDENCY_INSTALL_FAILED"
 	| "LEGACY_FUNCTION_ENV_KEY"
 	| "PROJECT_NOT_LINKED"
+	| "PROJECT_NOT_ACCESSIBLE"
 	| "AMBIGUOUS_BRANCH_ROLE"
 	| "FUNCTION_BUILD_UNFINISHED"
 	| "UNKNOWN_ERROR";
@@ -45,6 +48,12 @@ const ERROR_MATCHERS = [
 	[/^Setup did not finish\.$/, "NEON_INIT_FAILED"],
 	[/^No interactive terminal\./, "NON_INTERACTIVE"],
 	[/^Authentication timed out after /, "AUTH_TIMEOUT"],
+	[/^The Neon authorization server rejected the sign-in: /, "AUTH_REJECTED"],
+	// Before NOT_SIGNED_IN, which would also match the no-terminal wording.
+	[
+		/^(?:Not signed in: p|Cannot run interactive auth in CI\. P)rofile "[^"]*" holds a session that has expired/,
+		"AUTH_EXPIRED",
+	],
 	[
 		/^Not signed in: .*no terminal to start a browser sign-in/,
 		"NOT_SIGNED_IN",
@@ -66,10 +75,22 @@ const ERROR_MATCHERS = [
 	[/^Could not reach neonstatus\.com /, "NETWORK_ERROR"],
 	[/^Timed out waiting for neonstatus\.com /, "REQUEST_TIMEOUT"],
 	[
+		/^Could not read .+ from (api\.github\.com|raw\.githubusercontent\.com): the connection failed\./,
+		"NETWORK_ERROR",
+	],
+	[
+		/^Could not read .+ from (api\.github\.com|raw\.githubusercontent\.com): the request did not finish within /,
+		"REQUEST_TIMEOUT",
+	],
+	[
 		/ (is|are) no longer pulled\. Pull NEON_BRANCH_ID /,
 		"LEGACY_FUNCTION_ENV_KEY",
 	],
 	[/^No Neon project is linked here/, "PROJECT_NOT_LINKED"],
+	[
+		/^Project '[^']+' was not found, or .+ cannot access it\./,
+		"PROJECT_NOT_ACCESSIBLE",
+	],
 	[
 		/ roles and none is "neondb_owner"; cannot auto-pick\./,
 		"AMBIGUOUS_BRANCH_ROLE",

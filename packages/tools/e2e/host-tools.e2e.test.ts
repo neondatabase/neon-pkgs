@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer, type IncomingMessage } from "node:http";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
@@ -157,6 +158,40 @@ describe.sequential("e2e — @neon/tools SQL tools", () => {
 		]);
 	});
 
+	it("SQL tools return dates and timestamps as Postgres text, and timestamptz as ISO when a JavaScript Date can hold it", async () => {
+		const sql = `SELECT '2026-11-25'::date AS day,
+			'2026-11-25 10:00:00.123456'::timestamp AS local_time,
+			ARRAY['2026-11-25'::date, NULL] AS days,
+			'294276-12-31 23:59:59'::timestamp AS last_timestamp,
+			'5874897-12-31'::date AS last_date,
+			'infinity'::timestamptz AS forever,
+			ARRAY['294276-12-31 23:59:59+00'::timestamptz, NULL] AS stamps,
+			'2026-11-25 10:00:00+00'::timestamptz AS today`;
+		const expected = [
+			{
+				day: "2026-11-25",
+				local_time: "2026-11-25 10:00:00.123456",
+				days: ["2026-11-25", null],
+				last_timestamp: "294276-12-31 23:59:59",
+				last_date: "5874897-12-31",
+				forever: "infinity",
+				stamps: ["294276-12-31 23:59:59+00", null],
+				today: "2026-11-25T10:00:00.000Z",
+			},
+		];
+		expect((await run(sql)).data.rows).toEqual(expected);
+		const readOnly = await tools["sql.run"].execute(
+			{ project_id: projectId, sql },
+			{ readOnly: true },
+		);
+		expect(readOnly.data.rows).toEqual(expected);
+		const transaction = await tools["sql.runTransaction"].execute({
+			project_id: projectId,
+			sql_statements: [sql],
+		});
+		expect(transaction.data[0].rows).toEqual(expected);
+	});
+
 	it("sql.run rejects a syntax error with the Postgres NeonDbError", async () => {
 		const failure = run("SELEC 1");
 		await expect(failure).rejects.toBeInstanceOf(NeonDbError);
@@ -306,6 +341,51 @@ describe.sequential("e2e — @neon/tools SQL tools", () => {
 				{ waitForReadiness: true },
 			);
 		}
+	});
+
+	it("the SQL tools name the branch's databases for postgres, which pg_database lists and the Neon API does not", async () => {
+		const { data } = await run(
+			"SELECT datname FROM pg_database WHERE datname = 'postgres'",
+		);
+		expect(data.rows).toEqual([{ datname: "postgres" }]);
+
+		const target = {
+			project_id: projectId,
+			branch_id: mainBranchId,
+			database_name: "postgres",
+		};
+		for (const call of [
+			() => tools["sql.run"].execute({ ...target, sql: "SELECT 1" }),
+			() =>
+				tools["database.inspect"].execute({
+					...target,
+					check: "locks",
+				}),
+			() => tools["queries.listSlow"].execute(target),
+		]) {
+			const failure = call();
+			await expect(failure).rejects.toBeInstanceOf(NeonClientError);
+			await expect(failure).rejects.toThrow(
+				`Neon reserves the "postgres" database and does not list it on this branch. Pass one of the branch's databases as database_name: "neondb".`,
+			);
+		}
+
+		const { data: withRole } = await tools["sql.run"].execute({
+			...target,
+			role_name: "neondb_owner",
+			sql: "SELECT current_database() AS name",
+		});
+		expect(withRole.rows).toEqual([{ name: "postgres" }]);
+
+		const typo = tools["sql.run"].execute({
+			...target,
+			database_name: "nedb",
+			sql: "SELECT 1",
+		});
+		await expect(typo).rejects.toBeInstanceOf(NeonClientError);
+		await expect(typo).rejects.toThrow(
+			`The Neon API does not list database "nedb" on this branch. Pass one of the branch's databases as database_name: "neondb".`,
+		);
 	});
 
 	it("sql.runTransaction returns rows per statement", async () => {
@@ -818,6 +898,42 @@ describe.sequential("e2e — @neon/tools SQL tools", () => {
 		await expect(failure).rejects.toBeInstanceOf(NeonNotFoundError);
 		await expect(failure).rejects.toThrow("(database neondb)");
 		await expect(failure).rejects.toMatchObject({ status: 404 });
+	});
+
+	it("database.inspect keeps the driver's NeonDbError when the role cannot log in", async () => {
+		const role = "e2e_nologin";
+		await run(`CREATE ROLE ${role} LOGIN PASSWORD '${randomUUID()}'`);
+		try {
+			// connection_uri knows only roles the API has picked up from Postgres.
+			await expect
+				.poll(
+					async () =>
+						(
+							await neon.postgres.roles.list({
+								projectId,
+								branchId: mainBranchId,
+							})
+						).map((listed) => listed.name),
+					{ timeout: 60_000, interval: 2_000 },
+				)
+				.toContain(role);
+			await run(`ALTER ROLE ${role} NOLOGIN`);
+			const failure = tools["database.inspect"].execute(
+				{
+					project_id: projectId,
+					check: "table-sizes",
+					database_name: "neondb",
+				},
+				{ postgresRole: role },
+			);
+			await expect(failure).rejects.toBeInstanceOf(NeonDbError);
+			await expect(failure).rejects.toMatchObject({
+				severity: "FATAL",
+				code: expect.stringMatching(/^[0-9A-Z]{5}$/),
+			});
+		} finally {
+			await run(`DROP ROLE ${role}`);
+		}
 	});
 
 	it("migrations.prepare then complete with apply_changes applies to the parent and deletes the temporary branch", async () => {

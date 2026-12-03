@@ -572,6 +572,8 @@ export type CommandSuccessExtras = {
 	init_kind?: CommandInitKind;
 	scope?: CommandInstallScope;
 	skills?: SkillsTelemetry;
+	/** The stored session had expired and the person signed in again before the command ran. */
+	expired_session_sign_in?: true;
 };
 
 let commandSuccessExtras: CommandSuccessExtras = {};

@@ -316,8 +316,9 @@ never that a command still works against Neon.
 
 Each invocation is hermetic: `--api-key` from the environment, plus `--config-dir` and
 `--context-file` pointed at temp directories so a developer's real credentials or a
-stray `.neon` in the checkout can't leak into a run. `--no-analytics` keeps Segment
-out of it.
+stray `.neon` in the checkout can't leak into a run. `NEON_PROJECT_ID` is removed from
+the child's environment for the same reason, since the CLI falls back to it when `.neon`
+names no project; a test that needs it passes it in `env`. `--no-analytics` keeps Segment out of it.
 
 `test:e2e` builds first, because unlike the other packages the CLI has no `prepare`
 script and `pnpm install` therefore leaves `dist/` stale.
@@ -368,7 +369,7 @@ pnpm --filter neon-new dry:run
 -   Builds with `tsdown` for bundling and `tsc --noEmit` for type-checking (see each package's `build` script)
 -   Package manager: pnpm@10.30.3. **Node.js requirements are split** (see `CONTRIBUTING.md`): contributors need **Node >=22** (pnpm needs 22.13+; regenerating `@neon/sdk` via `@hey-api/openapi-ts` needs 22.18+), while every **published package** targets **Node >=20.19** at runtime (`engines.node: ">=20.19.0"` — the real floor of the dependency trees, driven by `chokidar@5`/`yargs@18`). The repo-root `package.json` keeps `engines.node: ">=22"` on purpose: it describes the contributor environment, not the shipped packages.
 -   **Dependency Installation**: Prefer `pnpm dedupe` over `pnpm install` - it deduplicates dependencies in node_modules, minimizing conflict issues and reducing filesystem space
--   **Exception — `packages/cli`** (the Neon CLI): emits JavaScript with tsdown like the other packages, then keeps its own upstream `@yao-pkg/pkg` step for standalone binaries. It is linted and formatted by **Biome** like every other package (via a `packages/cli/**` override in `biome.json` that relaxes some rules and enforces `noConsole`), not ESLint/Prettier. See "The CLI package" below.
+-   **Exception — `packages/cli`** (the Neon CLI): emits JavaScript with tsdown like the other packages, then keeps its own upstream `@yao-pkg/pkg` step for standalone binaries. It is linted and formatted by **Biome** like every other package (via a `packages/cli/**` override in `biome.json` that relaxes some rules and enforces `noConsole`), not ESLint/Prettier. The one exception is `pnpm --filter neon lint:oracles`, which runs ESLint with only the `@tanstack/oracles` rules, which Biome has no equivalent for. See "The CLI package" below.
 
 ### Per-package architecture
 
