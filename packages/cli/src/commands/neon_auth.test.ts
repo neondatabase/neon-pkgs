@@ -523,7 +523,7 @@ describe("neon-auth", () => {
 			const help = stdout.replace(/\s+/g, " ");
 			expect(help).toContain('"discord"');
 			expect(help).toContain(
-				"Only google can run without one, on Neon's shared OAuth app for development; every other provider needs your own credentials",
+				"Only google can run without your own, on Neon's shared OAuth app for development; every other provider needs your own credentials",
 			);
 		});
 

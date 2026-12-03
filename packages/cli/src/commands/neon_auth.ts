@@ -107,7 +107,7 @@ const SUPPORTED_OAUTH_PROVIDERS = [
 ] as const;
 
 const OWN_CREDENTIALS_NOTE =
-	"Only google can run without one, on Neon's shared OAuth app for development; every other provider needs your own credentials";
+	"Only google can run without your own, on Neon's shared OAuth app for development; every other provider needs your own credentials";
 
 const OAUTH_CREDENTIAL_OPTIONS = {
 	"oauth-client-id": {
