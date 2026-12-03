@@ -231,8 +231,13 @@ describe.sequential("e2e — @neon/tools SQL tools", () => {
 			sql_statements: [sql, "SELECT 1 AS one"],
 			max_rows: 2,
 		});
-		expect(transaction.data).toMatchObject([
-			{ rows: expected.slice(0, 2), totalRowCount: 5, truncated: true },
+		expect(transaction.data).toEqual([
+			{
+				rows: expected.slice(0, 2),
+				totalRowCount: 5,
+				truncated: true,
+				note: expect.any(String),
+			},
 			{ rows: [{ one: 1 }], totalRowCount: 1, truncated: false },
 		]);
 	});

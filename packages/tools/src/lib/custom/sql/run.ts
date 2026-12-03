@@ -136,10 +136,16 @@ export const runStatement = async (
 	sql: string,
 	context: NeonToolExecutionContext,
 	signal?: AbortSignal,
-): Promise<Row[]> =>
-	parseRows(
-		await runUnparsedStatement(neonClient, target, sql, context, signal),
+): Promise<Row[]> => {
+	const result = await runUnparsedStatement(
+		neonClient,
+		target,
+		sql,
+		context,
+		signal,
 	);
+	return parseRows(result, result.rows.length);
+};
 
 export const runTransaction = async (
 	neonClient: NeonClient<true>,
@@ -156,7 +162,7 @@ export const runTransaction = async (
 			context,
 			signal,
 		)
-	).map((result) => parseRows(result));
+	).map((result) => parseRows(result, result.rows.length));
 
 export const explainStatement = (
 	neonClient: NeonClient<true>,

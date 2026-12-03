@@ -20,10 +20,7 @@ export interface StatementRows {
  * The first `limit` rows as objects keyed by column name, each value parsed with
  * `sqlTypes`, built the way the driver builds them.
  */
-export const parseRows = (
-	result: UnparsedResult,
-	limit = result.rows.length,
-): Row[] => {
+export const parseRows = (result: UnparsedResult, limit: number): Row[] => {
 	const columns = result.fields.map((field) => ({
 		name: field.name,
 		parse: sqlTypes.getTypeParser(field.dataTypeID),
