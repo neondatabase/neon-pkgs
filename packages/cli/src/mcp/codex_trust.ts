@@ -1,6 +1,5 @@
-import { execFileSync } from "node:child_process";
-import { readFileSync, realpathSync } from "node:fs";
-import { basename, dirname } from "node:path";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import { parse as parseToml } from "@iarna/toml";
 import { agents } from "add-mcp";
 
@@ -8,65 +7,93 @@ function isTable(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/**
- * The paths Codex accepts as this folder's trust key: the canonical git root, plus the main
- * repository's root for a worktree, or the folder itself outside git. A trust entry on a parent
- * or a subdirectory does not count.
- */
-function codexProjectRoots(cwd: string): [string, ...string[]] {
-	let output: string;
+/** The main checkout of a worktree whose `.git` file reads `gitdir: <common>/worktrees/<name>`. */
+function mainCheckout(dotGitFile: string): string | undefined {
+	let contents: string;
 	try {
-		output = execFileSync(
-			"git",
-			[
-				"-C",
-				cwd,
-				"rev-parse",
-				"--path-format=absolute",
-				"--show-toplevel",
-				"--git-common-dir",
-			],
-			{ encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
-		);
+		contents = readFileSync(dotGitFile, "utf8");
 	} catch {
-		return [realpathSync(cwd)];
+		return undefined;
 	}
-	const [toplevel = cwd, commonDir] = output.trim().split("\n");
-	const root = realpathSync(toplevel);
-	if (commonDir && basename(commonDir) === ".git") {
-		const main = realpathSync(dirname(commonDir));
-		if (main !== root) {
-			return [root, main];
-		}
+	const gitdir = /^gitdir:\s*(.+)$/m.exec(contents)?.[1]?.trim();
+	if (!gitdir) {
+		return undefined;
 	}
-	return [root];
+	const worktrees = dirname(resolve(dirname(dotGitFile), gitdir));
+	if (basename(worktrees) !== "worktrees") {
+		return undefined;
+	}
+	const main = dirname(dirname(worktrees));
+	return existsSync(main) ? realpathSync(main) : undefined;
 }
 
-function codexTrustsAny(configPath: string, roots: string[]): boolean {
-	let projects: unknown;
-	try {
-		projects = parseToml(readFileSync(configPath, "utf8")).projects;
-	} catch {
-		return false;
+/**
+ * The paths Codex accepts as this folder's trust key, in the order Codex checks them: the folder
+ * itself, the nearest enclosing git root, and for a worktree the main checkout. Like Codex, this
+ * finds the root by walking up to the nearest `.git` instead of running git. `suggested` is the
+ * git root, which covers every folder in the checkout, or the folder itself outside git.
+ */
+function codexTrustCandidates(cwd: string): {
+	candidates: string[];
+	suggested: string;
+} {
+	const folder = realpathSync(cwd);
+	for (let dir = folder; ; dir = dirname(dir)) {
+		const dotGitPath = join(dir, ".git");
+		const dotGit = statSync(dotGitPath, { throwIfNoEntry: false });
+		if (dotGit) {
+			const main = dotGit.isFile() ? mainCheckout(dotGitPath) : undefined;
+			return {
+				candidates: main ? [folder, dir, main] : [folder, dir],
+				suggested: dir,
+			};
+		}
+		if (dirname(dir) === dir) {
+			return { candidates: [folder], suggested: folder };
+		}
 	}
+}
+
+/** Codex lowercases Windows trust keys and compares them case-insensitively. */
+export function codexTrusts(
+	projects: unknown,
+	candidates: string[],
+	platform: NodeJS.Platform,
+): boolean {
 	if (!isTable(projects)) {
 		return false;
 	}
-	return roots.some((root) => {
-		const entry = projects[root];
-		return isTable(entry) && entry.trust_level === "trusted";
-	});
+	const fold = (path: string) =>
+		platform === "win32" ? path.toLowerCase() : path;
+	const wanted = new Set(candidates.map(fold));
+	return Object.entries(projects).some(
+		([key, entry]) =>
+			wanted.has(fold(key)) &&
+			isTable(entry) &&
+			entry.trust_level === "trusted",
+	);
+}
+
+function readCodexProjects(configPath: string): unknown {
+	try {
+		return parseToml(readFileSync(configPath, "utf8")).projects;
+	} catch {
+		return undefined;
+	}
 }
 
 /**
  * Codex loads a project's `.codex/config.toml` only after the project is trusted in Codex's own
  * config. A config file that is missing or cannot be parsed counts as untrusted.
  */
-export function codexTrustWarning(cwd: string): string | undefined {
+export function codexTrustWarning(
+	cwd: string,
+	platform: NodeJS.Platform = process.platform,
+): string | undefined {
 	const configPath = agents.codex.configPath;
-	const roots = codexProjectRoots(cwd);
-	if (codexTrustsAny(configPath, roots)) {
+	const { candidates, suggested } = codexTrustCandidates(cwd);
+	if (codexTrusts(readCodexProjects(configPath), candidates, platform)) {
 		return undefined;
 	}
-	return `Codex ignores .codex/config.toml until you trust ${roots[0]}. Open Codex there and choose to trust the folder, or add [projects.'${roots[0]}'] with trust_level = "trusted" to ${configPath}.`;
+	return `Codex ignores .codex/config.toml until you trust ${suggested}. Open Codex there and choose to trust the folder, or add [projects.'${suggested}'] with trust_level = "trusted" to ${configPath}.`;
 }
