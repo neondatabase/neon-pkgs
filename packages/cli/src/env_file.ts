@@ -165,53 +165,51 @@ export const readEnvFile = (path: string): Record<string, string> => {
 	);
 };
 
-/**
- * One dotenv entry: an assignment, which spans lines when its quoted value does, or any other
- * line. dotenv's rule: a value that opens with `"`, `'` or `` ` `` and has no closing quote on
- * its line runs through the next line holding that quote, if only whitespace or a `#` comment
- * follows it there. Otherwise the opening line stands alone.
- */
+/** One dotenv entry: an assignment, which spans lines when its quoted value does, or any other line. */
 type EnvEntry = { key: string | null; lines: string[] };
 
 const entriesOf = (lines: string[]): EnvEntry[] => {
 	const entries: EnvEntry[] = [];
 	for (let start = 0; start < lines.length; start++) {
 		const key = parseKey(lines[start]);
-		const quote = key === null ? null : openQuote(lines[start]);
-		let end = start;
-		for (
-			let next = start + 1;
-			quote !== null && next < lines.length;
-			next++
-		) {
-			const at = quoteIndex(lines[next], 0, quote);
-			if (at === -1) continue;
-			if (/^\s*(?:#.*)?\s*$/.test(lines[next].slice(at + 1))) end = next;
-			break;
-		}
+		const end = key === null ? start : quotedValueEnd(lines, start);
 		entries.push({ key, lines: lines.slice(start, end + 1) });
 		start = end;
 	}
 	return entries;
 };
 
-/** The quote an assignment line's value opens and leaves open, or null. */
-const openQuote = (line: string): string | null => {
-	const value = line.slice(line.indexOf("=") + 1).trimStart();
-	const quote = value[0];
-	return (quote === '"' || quote === "'" || quote === "`") &&
-		quoteIndex(value, 1, quote) === -1
-		? quote
-		: null;
-};
-
-/** Index of the first `quote` at or after `from`, or -1. Only double quotes have escapes. */
-const quoteIndex = (text: string, from: number, quote: string): number => {
-	for (let index = from; index < text.length; index++) {
-		if (quote === '"' && text[index] === "\\") index++;
-		else if (text[index] === quote) return index;
+/**
+ * The line where the value an assignment opens with `"`, `'` or `` ` `` closes, by dotenv's rule:
+ * the value can end at any of its quotes up to the first one no backslash precedes, and ends at
+ * the last of them that only whitespace or a `#` comment follows on its line. With no such
+ * quote, the assignment is its own line.
+ */
+const quotedValueEnd = (lines: string[], start: number): number => {
+	const line = lines[start];
+	const value = line.slice(line.indexOf("=") + 1);
+	const open = line.length - value.trimStart().length;
+	const quote = line[open];
+	if (quote !== '"' && quote !== "'" && quote !== "`") return start;
+	const closings: { line: number; index: number }[] = [];
+	scan: for (let next = start; next < lines.length; next++) {
+		const text = lines[next];
+		for (
+			let index = next === start ? open + 1 : 0;
+			index < text.length;
+			index++
+		) {
+			if (text[index] !== quote) continue;
+			closings.push({ line: next, index });
+			if (text[index - 1] !== "\\") break scan;
+		}
 	}
-	return -1;
+	const closing = closings
+		.reverse()
+		.find(({ line, index }) =>
+			/^\s*(?:#.*)?\s*$/.test(lines[line].slice(index + 1)),
+		);
+	return closing?.line ?? start;
 };
 
 /**
