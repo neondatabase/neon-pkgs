@@ -217,7 +217,7 @@ export const builder = (argv: yargs.Argv) => {
 					.options(orgIdOption)
 					.command(
 						"get",
-						"Show the monthly spending notification threshold",
+						"Show the monthly spending limit",
 						guarded,
 						async (args) =>
 							await getSpendingLimit(args as unknown as OrgProps),
@@ -279,7 +279,7 @@ export const builder = (argv: yargs.Argv) => {
 					)
 					.command(
 						"delete",
-						"Remove the spending notification threshold, which stops the emails. Admin only",
+						"Remove the monthly spending limit. Admin only",
 						guarded,
 						async (args) =>
 							await deleteSpendingLimit(
@@ -483,7 +483,7 @@ const deleteSpendingLimit = async (props: OrgProps) => {
 		.catch((error: unknown) => {
 			throw fail(error);
 		});
-	log.info(`Spending notification threshold removed from ${orgId}`);
+	log.info(`Spending limit removed from ${orgId}`);
 };
 
 /** JSON and YAML keep the API's cents; the table shows dollars. */
@@ -510,7 +510,7 @@ export const writeSpendingLimit = (
 		},
 		{
 			fields: SPENDING_LIMIT_TABLE_FIELDS,
-			title: `Spending notification threshold for ${orgId}`,
+			title: `Spending limit for ${orgId}`,
 		},
 	);
 };
