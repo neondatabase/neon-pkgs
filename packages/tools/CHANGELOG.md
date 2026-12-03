@@ -1,5 +1,15 @@
 # @neon/tools
 
+## 2.21.5
+
+### Patch Changes
+
+- b53e694: `docs.get` (`get_doc`) rejects a slug that contains a NUL character with "Invalid doc slug: NUL characters are not allowed", reported as the caller's mistake. It used to send the request, get a 400 from neon.com, and fail as a server error.
+- 6cc611d: Regenerate schemas from the refreshed Neon OpenAPI spec. `zUpdateNeonAuthWebhookConfigBody` in `@neon/tools/schemas` gains a description; no tool input or output changed.
+- Updated dependencies [6cc611d]
+  - @neon/sdk@7.20.0
+  - @neon/effect@0.5.14
+
 ## 2.21.4
 
 ### Patch Changes
