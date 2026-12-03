@@ -171,7 +171,6 @@ async function acquireProviderToken(
 			new Promise<never>((_, reject) => {
 				onAbort = () => reject(signal?.reason);
 				signal?.addEventListener("abort", onAbort, { once: true });
-				// Allow both ten-second stages of a Vercel resource-token refresh.
 				timer = setTimeout(
 					() => reject(new Error("Token acquisition timed out")),
 					30_000,
