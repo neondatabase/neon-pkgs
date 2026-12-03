@@ -107,15 +107,15 @@ const SUPPORTED_OAUTH_PROVIDERS = [
 ] as const;
 
 const OWN_CREDENTIALS_NOTE =
-	"only google has one, and only for development; every other provider needs your own credentials";
+	"Only google can run without one, on Neon's shared OAuth app for development; every other provider needs your own credentials";
 
 const OAUTH_CREDENTIAL_OPTIONS = {
 	"oauth-client-id": {
-		describe: `OAuth client ID from your provider app. For apple, the Services ID. Omit to use Neon's shared OAuth app; ${OWN_CREDENTIALS_NOTE}.`,
+		describe: `OAuth client ID from your provider app. For apple, the Services ID. ${OWN_CREDENTIALS_NOTE}.`,
 		type: "string",
 	},
 	"oauth-client-secret": {
-		describe: `OAuth client secret from your provider app. Omit to use Neon's shared OAuth app; ${OWN_CREDENTIALS_NOTE}.`,
+		describe: `OAuth client secret from your provider app. ${OWN_CREDENTIALS_NOTE}.`,
 		type: "string",
 	},
 	"oauth-client-secret-file": {
