@@ -63,10 +63,8 @@ function readinessEnded(
  * `failed`/`error`/`cancelled`, {@link NeonWaitTimeoutError} if the deadline is exceeded, or
  * {@link NeonAbortError} if the caller's signal fired.
  *
- * `timeoutMs` is a real deadline rather than a check between polls. Each poll runs under
- * it, so a request that hangs cannot outlast the budget, and the budget is re-examined
- * after every operation rather than once per round — a round polls each pending operation
- * in turn, so checking only at the top let a long round overrun the timeout arbitrarily.
+ * `timeoutMs` is a real deadline rather than a check between polls. Each round polls every
+ * pending operation at once under it, so a request that hangs cannot outlast the budget.
  *
  * Composable: usable directly with operations obtained from the raw layer.
  */
@@ -103,36 +101,40 @@ export async function waitForOperations(
 				);
 			}
 
-			const stillPending: Operation[] = [];
-			for (let i = 0; i < pending.length; i++) {
-				const op = pending[i];
-				const polled = await runBounded(deadline, () =>
-					getProjectOperation({
-						client,
-						path: {
-							project_id: op.project_id,
-							operation_id: op.id,
-						},
-						throwOnError: false,
-						signal: deadline.signal,
+			const latest = new Map<string, Operation>();
+			const polls = await runBounded(deadline, () =>
+				Promise.all(
+					pending.map(async (op) => {
+						const polled = await getProjectOperation({
+							client,
+							path: {
+								project_id: op.project_id,
+								operation_id: op.id,
+							},
+							throwOnError: false,
+							signal: deadline.signal,
+						});
+						if (polled.data)
+							latest.set(op.id, polled.data.operation);
+						return polled;
 					}),
-				);
+				),
+			);
 
-				// Classify from the deadline first: an aborted poll is a transport
-				// failure with no response, which toNeonError would report as a network
-				// error. The in-flight op is still outstanding.
-				const outstanding = [...stillPending, ...pending.slice(i)];
-				const stopped = readinessEnded(
-					deadline,
-					timeoutMs,
-					outstanding,
-				);
-				if (stopped) return err(stopped);
-				if (polled === undefined) {
-					return err(toNeonError(undefined, undefined));
-				}
+			// Classify from the deadline first: an aborted poll is a transport
+			// failure with no response, which toNeonError would report as a network
+			// error. Operations whose poll had not come back are still outstanding.
+			const outstanding = pending
+				.map((op) => latest.get(op.id) ?? op)
+				.filter((op) => !SUCCESS.has(op.status));
+			const stopped = readinessEnded(deadline, timeoutMs, outstanding);
+			if (stopped) return err(stopped);
+			if (polls === undefined) {
+				return err(toNeonError(undefined, undefined));
+			}
 
-				const { data, error, response } = polled;
+			const stillPending: Operation[] = [];
+			for (const { data, error, response } of polls) {
 				if (error || !data) return err(toNeonError(error, response));
 
 				const current = data.operation;

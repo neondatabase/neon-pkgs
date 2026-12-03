@@ -468,6 +468,59 @@ describe.sequential("e2e — @neon/sdk resources against the real API", () => {
 		expect(fetched.id).toBe(single.id);
 	});
 
+	it("polls a create's pending operations concurrently", async () => {
+		const polls: { id: string; start: number; end: number }[] = [];
+		const recording = makeClient(async (input, init) => {
+			const request = new Request(input, init);
+			const id = /\/operations\/([^/?]+)$/.exec(
+				new URL(request.url).pathname,
+			)?.[1];
+			const start = performance.now();
+			const response = await fetch(request);
+			if (id !== undefined) {
+				polls.push({ id, start, end: performance.now() });
+			}
+			return response;
+		});
+
+		const created = expectOk(
+			await recording.branches.create(
+				{
+					projectId,
+					name: "concurrent-polls",
+					parent_id: defaultBranchId,
+				},
+				{ waitForReadiness: true },
+			),
+		);
+		try {
+			const polled = new Set(polls.map((poll) => poll.id));
+			if (polled.size < 2) {
+				throw new Error(
+					`expected the create to wait on at least two operations, polled ${polled.size}`,
+				);
+			}
+			const maxInFlight = Math.max(
+				...polls.map(
+					(poll) =>
+						polls.filter(
+							(other) =>
+								other.start <= poll.start &&
+								poll.start < other.end,
+						).length,
+				),
+			);
+			expect(maxInFlight).toBeGreaterThan(1);
+		} finally {
+			expectOk(
+				await neon.branches.delete(
+					{ projectId, branchId: created.id },
+					{ waitForReadiness: true },
+				),
+			);
+		}
+	});
+
 	it("a wait timeout carries outstanding operations so waitFor can resume", async () => {
 		const { data, error } = await neon.branches.create(
 			{
