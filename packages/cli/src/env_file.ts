@@ -158,7 +158,7 @@ export const readEnvFile = (path: string): Record<string, string> => {
 		throw new Error(`Env file not found: ${path}`);
 	}
 	const out: Record<string, string> = {};
-	for (const line of readFileSync(path, "utf8").split(/\r?\n/)) {
+	for (const line of readFileSync(path, "utf8").split("\n")) {
 		const parsed = parseAssignment(line);
 		// Assignment would make `__proto__` set the prototype instead of a key.
 		if (parsed)
@@ -202,7 +202,9 @@ const parseKey = (line: string): string | null => {
 
 /**
  * Parse a `KEY=value` dotenv line into its key and unquoted value, or `null` for
- * comments / blank lines / non-assignments. Mirrors {@link formatLine}'s quoting.
+ * comments / blank lines / non-assignments. Mirrors {@link formatLine}'s quoting. The value
+ * matches any character, so a CRLF line's `\r` reaches the trim and U+2028 / U+2029 stay in
+ * the value.
  */
 const parseAssignment = (
 	line: string,
@@ -215,19 +217,19 @@ const parseAssignment = (
 	return { key, value: unquote(raw.trim()) };
 };
 
-const ESCAPED: Record<string, string> = {
+const UNESCAPE: Record<string, string> = {
 	"\\": "\\",
 	'"': '"',
 	n: "\n",
 	r: "\r",
 };
 
-/** Strip matching surrounding quotes and unescape {@link ESCAPED} inside double quotes. */
+/** Strip matching surrounding quotes and unescape {@link UNESCAPE} inside double quotes. */
 const unquote = (value: string): string => {
 	if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
 		return value
 			.slice(1, -1)
-			.replace(/\\(["\\nr])/g, (_, char: string) => ESCAPED[char]);
+			.replace(/\\(["\\nr])/g, (_, char: string) => UNESCAPE[char]);
 	}
 	if (value.length >= 2 && value.startsWith("'") && value.endsWith("'")) {
 		return value.slice(1, -1);
@@ -235,7 +237,7 @@ const unquote = (value: string): string => {
 	return value;
 };
 
-const ESCAPES: Record<string, string> = {
+const ESCAPE: Record<string, string> = {
 	"\\": "\\\\",
 	'"': '\\"',
 	"\n": "\\n",
@@ -251,7 +253,7 @@ const ESCAPES: Record<string, string> = {
 const formatLine = (key: string, value: string): string => {
 	const needsQuotes = /[\s#"'=]/.test(value);
 	if (!needsQuotes) return `${key}=${value}`;
-	const escaped = value.replace(/[\\"\n\r]/g, (char) => ESCAPES[char]);
+	const escaped = value.replace(/[\\"\n\r]/g, (char) => ESCAPE[char]);
 	return `${key}="${escaped}"`;
 };
 
