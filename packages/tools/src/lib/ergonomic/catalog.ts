@@ -161,7 +161,7 @@ const listIncidentsTool = (options: ToolClientOptions) =>
 		},
 	}) satisfies NeonTool<typeof listIncidentsInputSchema, "list_incidents">;
 
-/** The API's default page is 10 projects; a list without a limit returns every project. */
+/** The API's default page is 10 projects; without a limit this tool walks every page. */
 const PROJECTS_PAGE_SIZE = 100;
 
 export type ToolFactory = (typeof toolFactories)[NeonToolId];

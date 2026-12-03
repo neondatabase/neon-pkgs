@@ -444,9 +444,13 @@ export class Projects<DThrow extends boolean> {
 			(data) => {
 				const items = data?.projects ?? [];
 				// The API returns a cursor on every page, the last one included, so
-				// following it would always end on a request for an empty page.
+				// following it would always end on a request for an empty page. A page
+				// cut short by the request timeout reports `unavailable_project_ids`
+				// and is not the last one.
 				const last =
-					query.limit !== undefined && items.length < query.limit;
+					query.limit !== undefined &&
+					items.length < query.limit &&
+					!data?.unavailable_project_ids?.length;
 				return {
 					items,
 					cursor: last ? undefined : data?.pagination?.cursor,

@@ -30,6 +30,9 @@ describe("createNeonTools", () => {
 
 	test("lists every page and returns the unwrapped items", async () => {
 		const requests: Request[] = [];
+		const firstPage = Array.from({ length: 100 }, (_, index) => ({
+			id: `project-1-${index}`,
+		}));
 		const tools = createNeonTools({
 			apiKey: "test-key",
 			tools: ["projects.list"] as const,
@@ -45,7 +48,7 @@ describe("createNeonTools", () => {
 					});
 				}
 				return jsonResponse({
-					projects: [{ id: "project-1" }],
+					projects: firstPage,
 					pagination: { cursor: "page-2" },
 				});
 			},
@@ -55,9 +58,10 @@ describe("createNeonTools", () => {
 			search: "demo",
 		});
 		expect(uncapped).toEqual({
-			data: [{ id: "project-1" }, { id: "project-2" }],
+			data: [...firstPage, { id: "project-2" }],
 		});
 		expect(requests).toHaveLength(2);
+		expect(requests[0].url).toContain("limit=100");
 		expect(requests[0].url).toContain("search=demo");
 		expect(requests[0].url).not.toContain("cursor=");
 		expect(requests[1].url).toContain("cursor=page-2");
@@ -68,7 +72,7 @@ describe("createNeonTools", () => {
 			search: "demo",
 		});
 		expect(capped).toEqual({
-			data: [{ id: "project-1" }],
+			data: [{ id: "project-1-0" }],
 		});
 		expect(requests).toHaveLength(1);
 		expect(requests[0].url).toContain("limit=1");
