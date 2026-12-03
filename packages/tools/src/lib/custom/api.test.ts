@@ -260,6 +260,7 @@ describe("the secrets: setup rule for api.call", () => {
 		"Project.store_passwords",
 		"ProjectListItem.store_passwords",
 		"Endpoint.passwordless_access",
+		"NeonFunctionDeployment.secrets",
 	]);
 	const SECRET_NAME = /password|secret|private_key|api_token|connection_uri/i;
 

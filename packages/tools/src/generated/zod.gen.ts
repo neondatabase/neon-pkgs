@@ -2469,7 +2469,8 @@ export const zProjectBranchLogSource = z.enum([
     'function',
     'storage',
     'pg_endpoint',
-    'neon_auth'
+    'neon_auth',
+    'ai_gateway'
 ]).describe("The Neon service that emitted the log record.");
 
 /**
@@ -2740,7 +2741,9 @@ export const zNeonFunctionDeployment = z.strictObject({
     memory_mib: z.int().min(-2147483648, { error: 'Invalid value: Expected int32 to be >= -2147483648' }).max(2147483647, { error: 'Invalid value: Expected int32 to be <= 2147483647' }),
     runtime: z.string(),
     created_at: z.string(),
-    environment: z.array(z.string()).describe("The NAMES of the deployment's environment variables, sorted.").optional(),
+    environment: z.array(z.string()).describe("The NAMES of ALL the deployment's environment variables, secrets and config alike, sorted.").optional(),
+    secrets: z.array(z.string()).describe("The NAMES of the deployment's secret variables, sorted.").optional(),
+    config: z.record(z.string(), z.string()).describe("The deployment's config variables, name to value.").optional(),
     error: z.string().describe("Human-readable reason the deployment build failed.").optional()
 });
 
@@ -2925,7 +2928,8 @@ export const zNeonFunctionDeploymentResponse = z.strictObject({
 export const zFunctionDeployRequest = z.strictObject({
     zip: z.string().describe("Optional ZIP archive of the function source code.").optional(),
     runtime: z.enum(['nodejs24']).optional(),
-    environment: z.string().describe("Optional JSON object (a string-to-string map) of environment variables for the deployment, e.g. {\"KEY\":\"VALUE\"}.").optional()
+    environment: z.string().describe("Optional JSON object (a string-to-string map) patching the deployment's SECRET variables, e.g. {\"KEY\":\"VALUE\"}: a non-empty value upserts, an empty string deletes, and names absent from the patch are inherited from the latest successful deployment.").optional(),
+    config: z.string().describe("Optional JSON object (a string-to-string map) patching the deployment's CONFIG variables, with the same patch semantics as `environment`.").optional()
 });
 
 /**
@@ -4058,7 +4062,8 @@ export const zListProjectBranchLogFieldValuesQuery = z.strictObject({
         'function',
         'storage',
         'pg_endpoint',
-        'neon_auth'
+        'neon_auth',
+        'ai_gateway'
     ]).describe("Only consider records emitted by this Neon service.").optional(),
     limit: z.int().gte(1).lte(1000).describe("Maximum number of distinct values to return.").optional()
 });

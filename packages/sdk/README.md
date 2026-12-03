@@ -580,7 +580,7 @@ Branch-scoped Neon Functions (beta).
 | `get({ projectId, branchId, slug })` | `NeonFunction` | |
 | `update({ projectId, branchId, slug, …input })` | `NeonFunction` | `input`: `{ name? }` |
 | `delete({ projectId, branchId, slug })` | **→void** | |
-| `deploy({ projectId, branchId, slug, …input })` | `NeonFunctionDeployment` | multipart — `input`: `{ zip?: Blob \| File, runtime?: "nodejs24", environment?: string }` (`environment` is a JSON-encoded `Record<string, string>`) |
+| `deploy({ projectId, branchId, slug, …input })` | `NeonFunctionDeployment` | multipart — `input`: `{ zip?: Blob \| File, runtime?: "nodejs24", environment?: string, config?: string }` (`environment` patches write-only secret variables and `config` patches config variables the API returns; each is a JSON-encoded `Record<string, string>`) |
 
 ```ts
 // Deploy a bundled index.mjs inside a zip (first deploy must include zip)
@@ -776,7 +776,7 @@ enable Realtime on the new branch.
 ### `neon.logs`
 
 Branch-scoped logs from the services running on a branch — Neon Functions, object
-storage, Postgres computes, and Neon Auth (private beta).
+storage, Postgres computes, Neon Auth, and the AI Gateway (private beta).
 
 Being private beta shows. On a given branch the three calls answer the same way, except that
 `fields` takes no `source`:
@@ -785,15 +785,17 @@ Being private beta shows. On a given branch the three calls answer the same way,
 | --- | --- |
 | Telemetry not available in the branch's region | `404`, `reason: "telemetry_not_enabled"` |
 | `source: "neon_auth"` (on `query` or `fieldValues`) while the project's Neon Auth logs are not enabled | `404`, `reason: "telemetry_not_enabled"` |
+| `source: "ai_gateway"` (on `query` or `fieldValues`) while the project's AI Gateway logs are not enabled | `404`, `reason: "telemetry_not_enabled"` |
 | Project or branch missing, or no access to it | `404`, `reason: "branch_not_found"` |
 | Telemetry available, nothing recorded in the window | `200` with an empty `logs` / `values` array |
 | Telemetry available, backend down | `503`, which the client retries on by default |
 
 **The two 404s need different handling, and only `reason` tells them apart.** Telemetry is
-region-gated and the region is fixed at project creation, so without `source: "neon_auth"`,
-`telemetry_not_enabled` is a permanent property of the branch and an ordinary outcome to
-design around. With `source: "neon_auth"` it means only that the project's Neon Auth logs
-are not enabled; the other sources can still return logs, and the answer can change.
+region-gated and the region is fixed at project creation, so without `source: "neon_auth"`
+or `source: "ai_gateway"`, `telemetry_not_enabled` is a permanent property of the branch
+and an ordinary outcome to design around. With one of those two sources it means only that
+the project's logs for that service are not enabled; the other sources can still return
+logs, and the answer can change.
 `branch_not_found` is a real error — a wrong id or a key without access — and should not
 be absorbed into the same path. Both arrive as `NeonNotFoundError`, and `reason` is not
 lifted onto the error, so it has to be read off the API's body, which the SDK keeps as
@@ -818,9 +820,9 @@ if (error) {
 ```
 
 Two more limits worth knowing, because the spec is wider than the backend. `source` is a
-four-value enum, but only `function` and `storage` were observed emitting; no branch
-produced a `pg_endpoint` record, and `neon_auth` has so far answered only with the `404`
-above. And `minimum_severity` can be rejected outright with a
+five-value enum, but only `function` and `storage` were observed emitting; no branch
+produced a `pg_endpoint` record, and `neon_auth` and `ai_gateway` have so far answered only
+with an empty array or the `404` above. And `minimum_severity` can be rejected outright with a
 `400` (`NeonApiError`, `kind: "api"`) reading
 `"minimum_severity is not supported by this branch's log backend"` — so filter on
 `severity_text` if you need it to work everywhere.
