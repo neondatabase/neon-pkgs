@@ -4,62 +4,61 @@ This oracle owns the dotenv file that `neon env pull` writes through `mergeEnvFi
 `src/env_file.ts#mergeEnvFile` and `src/env_file.ts#readEnvFile`.
 
 ```ts
-mergeEnvFile(".env.local", { DATABASE_URL: url })   // → every DATABASE_URL line in the file carries url
-mergeEnvFile(path, updates, { managedKeys })        // → the user's own lines kept byte for byte, in order
+mergeEnvFile(".env.local", { DATABASE_URL: url })   // → every DATABASE_URL assignment, in place, carries url
+mergeEnvFile(path, updates, { managedKeys })        // → every other line kept byte for byte, in order
 readEnvFile(path) after mergeEnvFile(path, { K: v }) // → { K: v } for every string v
-readEnvFile(crlfFile)                                // → the same map as the LF file
+readEnvFile(crlfFile)                                // → exactly the assigned keys, the same map as the LF file
 mergeEnvFile twice with the same updates             // → the same file as once
 mergeEnvFile(path, updates, { managedKeys })        // → { written: the pulled keys, removed: the pruned keys }
 ```
 
 Why does a pull that reports `DATABASE_URL` as written leave the app on the old branch? Because
-`.env.local` can hold `DATABASE_URL` twice, every dotenv reader takes the last line, and a merge
-that rewrites only the first line leaves the stale one in charge.
+`.env.local` can hold `DATABASE_URL` twice, every dotenv reader takes the last one, and a merge
+that rewrites only the first leaves the stale one in charge. And why must the merge not rewrite
+every line that starts with `DATABASE_URL=`? Because a multi-line double-quoted value, such as a
+note or a certificate, can hold such a line, and it belongs to the value around it.
 
 Three parts make the behavior necessary. The pulled keys are the `updates` a pull writes. The
-managed keys are the Neon-owned keys a pull prunes when the branch no longer has them. The user
-lines are everything else: comments, blank lines, and assignments of keys that are neither
-pulled nor managed.
+managed keys are the Neon-owned keys a pull prunes when the branch no longer has them. An
+assignment is one `KEY=value` entry: one line, or several when a double-quoted value spans lines.
+The user lines are every line outside an assignment of a pulled or managed key.
 
 The laws:
 
-- Round trip: for every key and every JavaScript string without lone surrogates, `readEnvFile`
-  returns the value `mergeEnvFile` wrote. Its JSDoc says reading matches "the quoting
-  mergeEnvFile writes" (env_file.ts:148), and `formatLine` quotes any whitespace, line breaks
-  included (env_file.ts:221). A caller sees a broken value or a missing key when it fails.
-- Pulled values win: for every file, every set of pulled keys and every set of managed keys,
-  each assignment line of a pulled key carries the pulled value, and no assignment line remains
-  for a managed key that was not pulled. `env pull` "write[s] the branch's current Neon vars and
-  prune[s] any Neon-owned vars the branch no longer has" (commands/env.ts:429).
-- User lines untouched: for every file, each user line survives byte for byte and in order;
-  only blank lines at the end of the file may go. "A user's own lines are never touched"
-  (env_file.ts:61); the merge preserves "comments, blank lines, unrelated keys" and "the file's
-  existing order" (env_file.ts:66).
-- Either line ending: for every file, `readEnvFile` returns each key assigned once with its
-  value, and the same map whether lines end in LF or CRLF. Only "comments, blank lines, and
-  non-assignment lines are ignored" (env_file.ts:150), and `neon dev` runs on Windows
-  (commands/dev.ts:249).
+- Round trip: for every env var name and every JavaScript string without lone surrogates,
+  `readEnvFile` returns the value `mergeEnvFile` wrote. `readEnvFile`'s JSDoc says it reads "the
+  quoting mergeEnvFile writes". A caller sees a broken value or a missing key when it fails.
+- Pulled values win: for every file, pull and set of managed keys, each assignment of a pulled
+  key is replaced in place by one line carrying the pulled value, pulled keys the file does not
+  assign are appended in the order given, and no assignment remains for a managed key that was
+  not pulled. `mergeEnvFile`'s JSDoc: "Keys present in both are updated in place; keys only in
+  `updates` are appended"; `env pull` prunes "any Neon-owned vars the branch no longer has".
+- User lines untouched: for every file and pull, each user line survives byte for byte and in
+  order; only blank lines at the end of the file may go. `MergeEnvOptions`: "a user's own lines
+  are never touched"; `mergeEnvFile` preserves "comments, blank lines, unrelated keys" and "the
+  file's existing order".
+- Either line ending: for every file, `readEnvFile` returns exactly the keys the file assigns,
+  each key assigned once with its value, and the same map whether lines end in LF or CRLF. Its
+  JSDoc: "Comments, blank lines, and non-assignment lines are ignored"; `neon dev` runs on Windows.
 - Same pull twice: for every file and pull, merging the same pull twice gives the same file as
-  merging it once. "The values a pull writes have to survive the next pull"
-  (commands/env.test.ts:729).
+  merging it once. "The values a pull writes have to survive the next pull" (`env.test.ts`).
 - Reported keys: for every file and pull, `written` holds exactly the pulled keys and `removed`
-  exactly the managed keys that were not pulled and had a line in the file. `mergeEnvFile`
-  "Returns the keys written and the (managed) keys removed" (env_file.ts:71), and `env pull`
-  prints both.
+  exactly the managed keys that were not pulled and had an assignment. `mergeEnvFile` "Returns
+  the keys written and the (managed) keys removed", and `env pull` prints both.
 
-The model reads only the generated plan: the user lines with their values and quoting, and the
-pull. It renders the file itself, predicts the pulled and pruned keys, the surviving user lines,
-and the singly assigned keys' values. The driver writes the rendered file to a temporary
-directory, calls `mergeEnvFile` and `readEnvFile` on it, and records the file's text, the keys
-`mergeEnvFile` reports, and the map read back. The check decodes assignment lines with the
-documented quoting: double quotes with `\"`, `\\`, `\n` and `\r` escapes, single quotes taken
-literally, bare values trimmed.
+The model reads only the generated plan: each user line's kind, key, value and layout, and the
+pull. It renders the file and predicts, line by line, which lines stay, where each pulled line
+lands, which keys are appended, the keys `readEnvFile` returns, and the singly assigned values.
+The driver writes the rendered file to a temporary directory, calls `mergeEnvFile` and
+`readEnvFile`, and records the file's text, the keys `mergeEnvFile` reports, and the map read
+back. Only the check decodes a written line: double quotes with `\"`, `\\`, `\n` and `\r`
+escapes, single quotes taken literally, bare values trimmed.
 
 Limits: values with lone surrogates cannot be written to a UTF-8 file, so no history holds one.
-What `dotenv` and `@next/env` read from the written file is not checked: they do not unescape
-`\"` or `\\`. Which value wins when a user's file assigns a key twice and the pull does not
-touch it is not checked. Whether `removed` names a key once or once per removed line is not
-checked: the reported keys are compared as sets.
+Names outside `[A-Za-z_][A-Za-z0-9_]*` are not generated. What `dotenv` and `@next/env` read from
+the written file is not checked: they do not unescape `\"` or `\\`, and they strip inline
+comments. Which value wins when a file assigns a key twice is not checked. Whether `removed`
+names a key once or once per assignment is not checked: reported keys are compared as sets.
 */
 
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -78,7 +77,10 @@ import { mergeEnvFile, readEnvFile } from "../../src/env_file.js";
 
 // Histories
 
-/** Keys drawn from a small pool, so user lines, pulled keys and managed keys collide. */
+/**
+ * Keys drawn from a small pool, so user lines, pulled keys and managed keys collide. Names that
+ * shadow `Object.prototype` members are valid env var names too.
+ */
 const KEYS = [
 	"DATABASE_URL",
 	"DATABASE_URL_UNPOOLED",
@@ -86,13 +88,40 @@ const KEYS = [
 	"PGHOST",
 	"FOO",
 	"APP_SECRET",
+	"constructor",
+	"__proto__",
 ] as const;
 const MAX_LINES = 8;
 const MAX_UPDATES = 4;
-/** Names that shadow `Object.prototype` members are valid env var names too. */
-const ROUND_TRIP_KEYS = [...KEYS, "__proto__", "constructor"] as const;
 
 const chars = (s: string) => Array.from(s);
+const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const NAME_HEAD = chars("abcxyzABCXYZ_");
+const NAME_TAIL = chars("abcxyzABCXYZ_0189");
+/** Any env var name, so the round trip is not tied to the pool. */
+const anyName = fc.oneof(
+	fc.constantFrom(...KEYS),
+	fc
+		.tuple(
+			fc.constantFrom(...NAME_HEAD),
+			fc.string({ unit: fc.constantFrom(...NAME_TAIL), maxLength: 12 }),
+		)
+		.map(
+			([head, tail]) => head + tail,
+			(name) => {
+				if (
+					typeof name !== "string" ||
+					!NAME.test(name) ||
+					!NAME_HEAD.includes(name[0] ?? "") ||
+					name.length > 13 ||
+					!chars(name.slice(1)).every((c) => NAME_TAIL.includes(c))
+				)
+					throw new Error(`not a generated name: ${String(name)}`);
+				return [name[0] ?? "", name.slice(1)] as [string, string];
+			},
+		),
+);
+
 const ascii = fc.string({ unit: "grapheme-ascii", minLength: 1, maxLength: 1 });
 const special = fc.constantFrom(...chars(" #\"'=\\\t$`é日😀"));
 /** A value with no line break: what one dotenv line can hold. */
@@ -105,19 +134,51 @@ const anyValue = fc.oneof(
 	lineSafeValue,
 	fc.string({ unit: "binary", maxLength: 48 }),
 );
+const bareValue = fc.string({
+	unit: fc.constantFrom(
+		...chars("abcdefghijklmnopqrstuvwxyzABCXYZ0123456789:/@._?=&%+-"),
+	),
+	maxLength: 24,
+});
+/** One line of a multi-line double-quoted value: no quote or backslash, so no escape applies. */
+const multilinePart = fc.string({
+	unit: fc.constantFrom(
+		...chars(
+			"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_=:/ .#-",
+		),
+	),
+	maxLength: 40,
+});
+const multilineValue = fc
+	.array(multilinePart, { minLength: 2, maxLength: 3 })
+	.map(
+		(parts) => parts.join("\n"),
+		(value) => {
+			if (typeof value !== "string")
+				throw new Error("a multi-line value is a string");
+			const parts = value.split("\n");
+			if (parts.length < 2 || parts.length > 3)
+				throw new Error(`not 2 or 3 lines: ${value}`);
+			return parts;
+		},
+	);
 
-type Quote = "none" | "double" | "single";
+type Quote = "none" | "double" | "single" | "multiline";
+type AssignLine = {
+	kind: "assign";
+	key: string;
+	value: string;
+	quote: Quote;
+	indent: "" | "  " | "\t";
+	exported: "" | "export " | "export\t";
+	separator: "=" | " = " | "\t=\t" | "= ";
+	trailing: "" | "  ";
+};
 type UserLine =
 	| { kind: "comment"; text: string }
-	| { kind: "blank"; text: string }
-	| {
-			kind: "assign";
-			key: string;
-			value: string;
-			quote: Quote;
-			exported: boolean;
-			spaced: boolean;
-	  };
+	| { kind: "commented-out"; key: string; value: string }
+	| { kind: "blank"; text: "" | "  " | "\t" }
+	| AssignLine;
 type EnvFile = {
 	lines: UserLine[];
 	ending: "\n" | "\r\n";
@@ -134,8 +195,19 @@ const assignLine = (quote: Quote, value: fc.Arbitrary<string>) =>
 		key: fc.constantFrom(...KEYS),
 		value,
 		quote: fc.constant(quote),
-		exported: fc.boolean(),
-		spaced: fc.boolean(),
+		indent: fc.constantFrom("" as const, "  " as const, "\t" as const),
+		exported: fc.constantFrom(
+			"" as const,
+			"export " as const,
+			"export\t" as const,
+		),
+		separator: fc.constantFrom(
+			"=" as const,
+			" = " as const,
+			"\t=\t" as const,
+			"= " as const,
+		),
+		trailing: fc.constantFrom("" as const, "  " as const),
 	});
 const userLine: fc.Arbitrary<UserLine> = fc.oneof(
 	fc.record({
@@ -143,21 +215,16 @@ const userLine: fc.Arbitrary<UserLine> = fc.oneof(
 		text: fc.string({ unit: "grapheme-ascii", maxLength: 24 }),
 	}),
 	fc.record({
-		kind: fc.constant("blank" as const),
-		text: fc.constantFrom("", "  "),
+		kind: fc.constant("commented-out" as const),
+		key: fc.constantFrom(...KEYS),
+		value: bareValue,
 	}),
-	assignLine(
-		"none",
-		fc.string({
-			unit: fc.constantFrom(
-				...chars(
-					"abcdefghijklmnopqrstuvwxyzABCXYZ0123456789:/@._?=&%+-",
-				),
-			),
-			maxLength: 24,
-		}),
-	),
-	assignLine("double", lineSafeValue),
+	fc.record({
+		kind: fc.constant("blank" as const),
+		text: fc.constantFrom("" as const, "  " as const, "\t" as const),
+	}),
+	assignLine("none", bareValue),
+	assignLine("double", anyValue),
 	assignLine(
 		"single",
 		fc.string({
@@ -165,26 +232,40 @@ const userLine: fc.Arbitrary<UserLine> = fc.oneof(
 			maxLength: 24,
 		}),
 	),
+	assignLine("multiline", multilineValue),
 );
 const envFile: fc.Arbitrary<EnvFile> = fc.record({
 	lines: fc.array(userLine, { maxLength: MAX_LINES }),
 	ending: fc.constantFrom("\n" as const, "\r\n" as const),
 	finalNewline: fc.boolean(),
 });
-const updatesOf = (keys: readonly string[], value: fc.Arbitrary<string>) =>
-	fc.uniqueArray(fc.tuple(fc.constantFrom(...keys), value), {
+const updatesOf = (keys: fc.Arbitrary<string>, value: fc.Arbitrary<string>) =>
+	fc.uniqueArray(fc.tuple(keys, value), {
 		selector: (entry) => entry[0],
 		maxLength: MAX_UPDATES,
 	});
 const pullOf = (value: fc.Arbitrary<string>): fc.Arbitrary<Pull> =>
 	fc.record({
-		updates: updatesOf(KEYS, value),
+		updates: updatesOf(fc.constantFrom(...KEYS), value),
 		managed: fc.subarray([...KEYS]),
 	});
-const mergeHistory = (value: fc.Arbitrary<string>) =>
-	fc.record({ file: envFile, pull: pullOf(value) });
+const mergeHistory = fc.record({ file: envFile, pull: pullOf(anyValue) });
 
-// Model: the documented dotenv format, written without production's helpers.
+/** A user assignment in the plainest layout, for constructed histories. */
+const assign = (
+	key: string,
+	value: string,
+	quote: Quote = "none",
+): AssignLine => ({
+	kind: "assign",
+	key,
+	value,
+	quote,
+	indent: "",
+	exported: "",
+	separator: "=",
+	trailing: "",
+});
 
 /** Room for the lines and keys a constructed history adds to a generated one. */
 const room = <T>(items: readonly T[], max: number, added: number): T[] =>
@@ -192,23 +273,118 @@ const room = <T>(items: readonly T[], max: number, added: number): T[] =>
 
 const LINE_BREAK = /[\n\r\u2028\u2029]/;
 
-const renderLine = (line: UserLine): string => {
-	if (line.kind === "comment") return `# ${line.text}`;
-	if (line.kind === "blank") return line.text;
+// Model: the documented dotenv format, written without production's helpers.
+
+/** The documented escapes inside double quotes. */
+const escapeDouble = (value: string): string =>
+	value.replace(/[\\"\n\r]/g, (c) =>
+		c === "\n" ? "\\n" : c === "\r" ? "\\r" : `\\${c}`,
+	);
+
+/** The physical lines a user line renders to, without line endings. */
+const renderLines = (line: UserLine): string[] => {
+	if (line.kind === "comment") return [`# ${line.text}`];
+	if (line.kind === "commented-out") return [`# ${line.key}=${line.value}`];
+	if (line.kind === "blank") return [line.text];
+	const prefix = `${line.indent}${line.exported}${line.key}${line.separator}`;
+	if (line.quote === "multiline") {
+		const parts = line.value.split("\n");
+		return parts.map((part, index) =>
+			index === 0
+				? `${prefix}"${part}`
+				: index === parts.length - 1
+					? `${part}"${line.trailing}`
+					: part,
+		);
+	}
 	const value =
 		line.quote === "double"
-			? `"${line.value.replace(/[\\"]/g, (c) => `\\${c}`)}"`
+			? `"${escapeDouble(line.value)}"`
 			: line.quote === "single"
 				? `'${line.value}'`
 				: line.value;
-	return `${line.exported ? "export " : ""}${line.key}${line.spaced ? " = " : "="}${value}`;
+	return [`${prefix}${value}${line.trailing}`];
 };
 
-const renderFile = (file: EnvFile, ending = file.ending): string =>
-	file.lines.length === 0
+const renderFile = (file: EnvFile, ending = file.ending): string => {
+	const lines = file.lines.flatMap(renderLines);
+	return lines.length === 0
 		? ""
-		: file.lines.map(renderLine).join(ending) +
-			(file.finalNewline ? ending : "");
+		: lines.join(ending) + (file.finalNewline ? ending : "");
+};
+
+/** Each user line with its physical lines as they appear in the file, `\r` included for CRLF. */
+const physicalLines = (
+	file: EnvFile,
+): { line: UserLine; texts: string[] }[] => {
+	const total = file.lines.flatMap(renderLines).length;
+	let index = 0;
+	return file.lines.map((line) => ({
+		line,
+		texts: renderLines(line).map((text) => {
+			index++;
+			return file.ending === "\r\n" &&
+				(index < total || file.finalNewline)
+				? `${text}\r`
+				: text;
+		}),
+	}));
+};
+
+/** One expected line of the merged file: a user line kept as is, or a pulled key's line. */
+type Expected = { user: string } | { pulled: string };
+
+/**
+ * The merged file, line by line: user lines stay, each assignment of a pulled key becomes one
+ * pulled line where it stood, pruned assignments go, blank lines at the end may go, and pulled
+ * keys the file did not assign follow in the order given.
+ */
+const expectedLines = (plan: MergeHistory) => {
+	const pulled = new Set(plan.pull.updates.map(([key]) => key));
+	const pruned = new Set(plan.pull.managed.filter((key) => !pulled.has(key)));
+	const kept = physicalLines(plan.file).flatMap(
+		({ line, texts }): Expected[] =>
+			line.kind !== "assign"
+				? texts.map((text) => ({ user: text }))
+				: pulled.has(line.key)
+					? [{ pulled: line.key }]
+					: pruned.has(line.key)
+						? []
+						: texts.map((text) => ({ user: text })),
+	);
+	let end = kept.length;
+	while (end > 0) {
+		const last = kept[end - 1];
+		if (last === undefined || !("user" in last) || last.user.trim() !== "")
+			break;
+		end--;
+	}
+	const assigned = new Set(
+		plan.file.lines.flatMap((line) =>
+			line.kind === "assign" ? [line.key] : [],
+		),
+	);
+	return {
+		body: kept.slice(0, end),
+		trailingBlanks: kept.slice(end),
+		appended: plan.pull.updates
+			.filter(([key]) => !assigned.has(key))
+			.map(([key]): Expected => ({ pulled: key })),
+	};
+};
+
+type ExpectedFile = ReturnType<typeof expectedLines>;
+
+/** Align the actual lines with the expected ones, or say why they cannot align. */
+const align = (
+	{ body, trailingBlanks, appended }: ExpectedFile,
+	actual: string[],
+): Expected[] | string => {
+	const kept = actual.length - body.length - appended.length;
+	if (kept < 0 || kept > trailingBlanks.length)
+		return `the file has ${actual.length} lines; expected ${body.length + appended.length} plus up to ${trailingBlanks.length} trailing blank lines`;
+	return [...body, ...trailingBlanks.slice(0, kept), ...appended];
+};
 
 /** Split file text into lines, without the empty string after a final newline. */
 const linesOf = (content: string): string[] => {
@@ -216,9 +392,6 @@ const linesOf = (content: string): string[] => {
 	const lines = content.split("\n");
 	return lines[lines.length - 1] === "" ? lines.slice(0, -1) : lines;
 };
-
-const keyOf = (line: string): string | null =>
-	/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(line)?.[1] ?? null;
 
 /** The escapes a double-quoted value may hold, and the character each one stands for. */
 const DOUBLE_QUOTED_ESCAPES: Record<string, string> = {
@@ -246,7 +419,7 @@ const decodeDouble = (inner: string): string => {
 	return out;
 };
 
-/** The documented reading of one assignment line, or null for any other line. */
+/** The check's reading of one written assignment line, or null for any other line. */
 const decodeAssignment = (
 	line: string,
 ): { key: string; value: string } | null => {
@@ -261,28 +434,12 @@ const decodeAssignment = (
 	return { key: match[1], value: raw };
 };
 
-const trimTrailingBlankLines = (lines: string[]): string[] => {
-	const out = [...lines];
-	while (out.length > 0 && out[out.length - 1]?.trim() === "") out.pop();
-	return out;
-};
-
-/** User lines: every line that assigns neither a pulled nor a managed key. */
-const userLinesOf = (content: string, pull: Pull): string[] => {
-	const touched = new Set([
-		...pull.updates.map(([key]) => key),
-		...pull.managed,
-	]);
-	return trimTrailingBlankLines(
-		linesOf(content).filter((line) => {
-			const key = keyOf(line);
-			return key === null || !touched.has(key);
-		}),
-	);
-};
-
+const byKey = (
+	[a]: readonly [string, unknown],
+	[b]: readonly [string, unknown],
+): number => (a < b ? -1 : a > b ? 1 : 0);
 const sortedEntries = (map: Record<string, string>): [string, string][] =>
-	Object.entries(map).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+	Object.entries(map).sort(byKey);
 
 // Driver
 
@@ -361,6 +518,8 @@ const hasAssign = (file: EnvFile, key: string) =>
 const assignCount = (file: EnvFile, key: string) =>
 	file.lines.filter((line) => line.kind === "assign" && line.key === key)
 		.length;
+const pulledKeys = (plan: MergeHistory) =>
+	plan.pull.updates.map(([key]) => key);
 
 // Round trip
 
@@ -369,14 +528,14 @@ oracleProperty({
 	id: "env-file-round-trip",
 	law: {
 		statement:
-			"For every key and every string without lone surrogates, readEnvFile returns the value mergeEnvFile wrote.",
+			"For every env var name and every string without lone surrogates, readEnvFile returns the value mergeEnvFile wrote.",
 		authority:
-			"src/env_file.ts:148 (readEnvFile reads 'the quoting mergeEnvFile writes'); src/env_file.ts:221 (formatLine quotes whitespace).",
-		limits: "Writes into a new file only; files with existing lines are the other laws' domain. Lone surrogates cannot be written as UTF-8.",
+			"readEnvFile JSDoc in src/env_file.ts (it reads 'the quoting mergeEnvFile writes'); formatLine JSDoc (every value stays on one line).",
+		limits: "Writes into a new file only; files with existing lines are the other laws' domain. Lone surrogates cannot be written as UTF-8. Names follow [A-Za-z_][A-Za-z0-9_]*.",
 	},
 	owns: ["src/env_file.ts#mergeEnvFile", "src/env_file.ts#readEnvFile"],
 	histories: {
-		arbitrary: fc.record({ updates: updatesOf(ROUND_TRIP_KEYS, anyValue) }),
+		arbitrary: fc.record({ updates: updatesOf(anyName, anyValue) }),
 		runs: 100,
 		fixedSeeds: [1],
 		states: [
@@ -476,8 +635,7 @@ oracleProperty({
 			? ["prototype-named key"]
 			: []),
 	],
-	model: (plan) =>
-		[...plan.updates].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+	model: (plan) => [...plan.updates].sort(byKey),
 	driver: (plan, observe) =>
 		inTempDir(observe, (dir) => {
 			const path = join(dir, ".env.local");
@@ -492,7 +650,7 @@ oracleProperty({
 							? (read[key] ?? null)
 							: null,
 					])
-					.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+					.sort(byKey),
 			);
 		}),
 	check: (_plan, observations, expected) =>
@@ -535,17 +693,23 @@ oracleProperty({
 	id: "env-file-pulled-values-win",
 	law: {
 		statement:
-			"For every file, pull and set of managed keys, each assignment line of a pulled key carries the pulled value, at least one such line exists, and no assignment line remains for a managed key that was not pulled.",
+			"For every file, pull and set of managed keys, each assignment of a pulled key is replaced in place by one line carrying the pulled value, pulled keys the file does not assign are appended in the order given, and no assignment remains for a managed key that was not pulled.",
 		authority:
-			"src/commands/env.ts:429 ('write the branch's current Neon vars and prune any Neon-owned vars the branch no longer has'); src/env_file.ts:66 ('Keys present in both are updated in place').",
-		limits: "Pulled values have no line break; the round trip law owns line breaks.",
+			"mergeEnvFile JSDoc in src/env_file.ts ('Keys present in both are updated in place; keys only in `updates` are appended'); the env pull comment in src/commands/env.ts ('prune any Neon-owned vars the branch no longer has').",
+		limits: "Pulled lines are compared by decoded key and value, so the quoting is free.",
 	},
 	owns: ["src/env_file.ts#mergeEnvFile"],
 	histories: {
-		arbitrary: mergeHistory(lineSafeValue),
+		arbitrary: mergeHistory,
 		runs: 100,
 		fixedSeeds: [1],
-		states: ["managed key pruned", "pulled key twice on disk"],
+		states: [
+			"managed key pruned",
+			"pulled key twice on disk",
+			"keys appended",
+			"pulled multi-line assignment",
+			"prototype-named managed key pruned",
+		],
 		measured: ["pulled key already on disk"],
 		constructed: [
 			{
@@ -564,14 +728,7 @@ oracleProperty({
 								MAX_LINES,
 								1,
 							),
-							{
-								kind: "assign",
-								key: "NEON_AUTH_BASE_URL",
-								value: "https://old.example",
-								quote: "none",
-								exported: false,
-								spaced: false,
-							},
+							assign("NEON_AUTH_BASE_URL", "https://old.example"),
 						],
 					},
 					pull: {
@@ -585,101 +742,160 @@ oracleProperty({
 			{
 				name: "pulled key twice on disk",
 				enters: ["pulled key twice on disk"],
-				build: (generated): MergeHistory => {
-					const old = (value: string): UserLine => ({
-						kind: "assign",
-						key: "DATABASE_URL",
-						value,
-						quote: "none",
-						exported: false,
-						spaced: false,
-					});
-					return {
-						file: {
-							...generated.file,
-							lines: [
-								old("old1"),
-								...room(generated.file.lines, MAX_LINES, 2),
-								old("old2"),
-							],
-						},
-						pull: {
-							updates: [
-								["DATABASE_URL", "new"],
-								...room(
-									generated.pull.updates.filter(
-										([key]) => key !== "DATABASE_URL",
-									),
-									MAX_UPDATES,
-									1,
+				build: (generated): MergeHistory => ({
+					file: {
+						...generated.file,
+						lines: [
+							assign("DATABASE_URL", "old1"),
+							...room(generated.file.lines, MAX_LINES, 2),
+							assign("DATABASE_URL", "old2"),
+						],
+					},
+					pull: {
+						updates: [
+							["DATABASE_URL", "new"],
+							...room(
+								generated.pull.updates.filter(
+									([key]) => key !== "DATABASE_URL",
 								),
-							],
-							managed: generated.pull.managed,
-						},
-					};
-				},
+								MAX_UPDATES,
+								1,
+							),
+						],
+						managed: generated.pull.managed,
+					},
+				}),
+			},
+			{
+				name: "keys appended",
+				enters: ["keys appended"],
+				build: (generated): MergeHistory => ({
+					file: {
+						...generated.file,
+						lines: generated.file.lines.filter(
+							(line) =>
+								line.kind !== "assign" ||
+								(line.key !== "PGHOST" && line.key !== "FOO"),
+						),
+					},
+					pull: {
+						updates: [
+							["PGHOST", "h"],
+							["FOO", "b"],
+						],
+						managed: generated.pull.managed,
+					},
+				}),
+			},
+			{
+				name: "pulled multi-line assignment",
+				enters: ["pulled multi-line assignment"],
+				build: (generated): MergeHistory => ({
+					file: {
+						...generated.file,
+						lines: [
+							...room(
+								generated.file.lines.filter(
+									(line) =>
+										line.kind !== "assign" ||
+										line.key !== "APP_SECRET",
+								),
+								MAX_LINES,
+								1,
+							),
+							assign("APP_SECRET", "line1\nline2=x", "multiline"),
+						],
+					},
+					pull: {
+						updates: [["APP_SECRET", "new"]],
+						managed: generated.pull.managed,
+					},
+				}),
+			},
+			{
+				name: "prototype-named managed key pruned",
+				enters: [
+					"prototype-named managed key pruned",
+					"managed key pruned",
+				],
+				build: (generated): MergeHistory => ({
+					file: {
+						...generated.file,
+						lines: [
+							...room(generated.file.lines, MAX_LINES, 1),
+							assign("constructor", "stale"),
+						],
+					},
+					pull: {
+						updates: generated.pull.updates.filter(
+							([key]) => key !== "constructor",
+						),
+						managed: ["constructor"],
+					},
+				}),
 			},
 		],
 	},
 	reached: (plan) => {
-		const pulled = plan.pull.updates.map(([key]) => key);
+		const pulled = pulledKeys(plan);
+		const prunedOnDisk = plan.pull.managed.filter(
+			(k) => !pulled.includes(k) && hasAssign(plan.file, k),
+		);
 		return [
-			...(plan.pull.managed.some(
-				(k) => !pulled.includes(k) && hasAssign(plan.file, k),
-			)
-				? ["managed key pruned"]
-				: []),
+			...(prunedOnDisk.length > 0 ? ["managed key pruned"] : []),
 			...(pulled.some((k) => assignCount(plan.file, k) >= 2)
 				? ["pulled key twice on disk"]
+				: []),
+			...(pulled.filter((k) => !hasAssign(plan.file, k)).length >= 2
+				? ["keys appended"]
+				: []),
+			...(plan.file.lines.some(
+				(line) =>
+					line.kind === "assign" &&
+					line.quote === "multiline" &&
+					pulled.includes(line.key),
+			)
+				? ["pulled multi-line assignment"]
+				: []),
+			...(prunedOnDisk.some(
+				(k) => k === "constructor" || k === "__proto__",
+			)
+				? ["prototype-named managed key pruned"]
 				: []),
 			...(pulled.some((k) => hasAssign(plan.file, k))
 				? ["pulled key already on disk"]
 				: []),
 		];
 	},
-	model: (plan) => {
-		const pulled = plan.pull.updates.map(([key]) => key);
-		return {
-			values: plan.pull.updates,
-			pruned: plan.pull.managed.filter((key) => !pulled.includes(key)),
-		};
-	},
+	model: (plan) => ({ file: expectedLines(plan), values: plan.pull.updates }),
 	driver: mergeDriver,
 	check: (_plan, observations, expected) => {
 		const error = errorVerdict(observations, PULLED_WIN);
 		if (error) return error;
-		const content = valueAt<string>(observations, "content");
+		const actual = linesOf(valueAt<string>(observations, "content"));
+		const aligned = align(expected.file, actual);
+		if (typeof aligned === "string")
+			return violation("content", aligned, PULLED_WIN);
 		const values = new Map(expected.values);
-		const seen = new Set<string>();
-		for (const line of linesOf(content)) {
+		for (const [index, expected] of aligned.entries()) {
+			if (!("pulled" in expected)) continue;
+			const line = actual[index] ?? "";
 			const assignment = decodeAssignment(line);
-			if (!assignment) continue;
-			const owed = values.get(assignment.key);
-			if (owed !== undefined) {
-				if (assignment.value !== owed)
-					return violation(
-						"content",
-						`the line ${JSON.stringify(line)} still assigns ${assignment.key} a value other than the pulled one`,
-						PULLED_WIN,
-						{ actual: assignment.value, expected: owed },
-					);
-				seen.add(assignment.key);
-			}
-			if (expected.pruned.includes(assignment.key))
+			if (
+				assignment?.key !== expected.pulled ||
+				assignment.value !== values.get(expected.pulled)
+			)
 				return violation(
 					"content",
-					`the managed key ${assignment.key} was not pulled but its line ${JSON.stringify(line)} remains`,
+					`line ${index + 1} should assign the pulled ${expected.pulled}, but is ${JSON.stringify(line)}`,
 					PULLED_WIN,
+					{
+						actual: assignment,
+						expected: values.get(expected.pulled),
+					},
 				);
 		}
-		const missing = [...values.keys()].filter((key) => !seen.has(key));
-		return missing.length > 0
-			? violation(
-					"content",
-					`no line assigns the pulled keys ${missing.join(", ")}`,
-					PULLED_WIN,
-				)
-			: pass;
+		return pass;
 	},
 	calibrations: [
 		{
@@ -696,6 +912,23 @@ oracleProperty({
 						: o,
 				),
 		},
+		{
+			name: "appended keys in reverse order",
+			law: PULLED_WIN,
+			history: { constructed: "keys appended" },
+			corrupt: (trace) =>
+				trace.map((o) =>
+					o.checkpoint === "content"
+						? {
+								...o,
+								value: String(o.value).replace(
+									"PGHOST=h\nFOO=b\n",
+									"FOO=b\nPGHOST=h\n",
+								),
+							}
+						: o,
+				),
+		},
 	],
 });
 
@@ -706,17 +939,22 @@ oracleProperty({
 	id: "env-file-user-lines-untouched",
 	law: {
 		statement:
-			"For every file and pull, each line that assigns neither a pulled nor a managed key survives byte for byte and in order; only blank lines at the end of the file may go.",
+			"For every file and pull, each line outside an assignment of a pulled or managed key survives byte for byte and in order; only blank lines at the end of the file may go.",
 		authority:
-			"src/env_file.ts:61 ('a user's own lines are never touched'); src/env_file.ts:66 (preserving comments, blank lines, unrelated keys and the file's existing order).",
-		limits: "Pulled values have no line break; the round trip law owns line breaks. User values span one line each.",
+			"MergeEnvOptions JSDoc in src/env_file.ts ('a user's own lines are never touched'); mergeEnvFile JSDoc (preserving 'comments, blank lines, unrelated keys' and 'the file's existing order').",
+		limits: "A multi-line value is double-quoted and holds no quote or backslash.",
 	},
 	owns: ["src/env_file.ts#mergeEnvFile"],
 	histories: {
-		arbitrary: mergeHistory(lineSafeValue),
+		arbitrary: mergeHistory,
 		runs: 100,
 		fixedSeeds: [1],
-		states: ["user lines around pulled lines", "crlf file"],
+		states: [
+			"user lines around pulled lines",
+			"crlf file",
+			"multi-line value holds a pulled key's line",
+			"blank line before a pulled line",
+		],
 		constructed: [
 			{
 				name: "user lines around pulled lines",
@@ -727,30 +965,12 @@ oracleProperty({
 						finalNewline: true,
 						lines: [
 							{ kind: "comment", text: "mine" },
-							{
-								kind: "assign",
-								key: "FOO",
-								value: "bar",
-								quote: "none",
-								exported: false,
-								spaced: true,
-							},
-							{
-								kind: "assign",
-								key: "DATABASE_URL",
-								value: "old",
-								quote: "none",
-								exported: false,
-								spaced: false,
-							},
+							{ ...assign("FOO", "bar"), separator: " = " },
+							assign("DATABASE_URL", "old"),
 							{ kind: "blank", text: "" },
 							{
-								kind: "assign",
-								key: "APP_SECRET",
-								value: "a b",
-								quote: "single",
-								exported: true,
-								spaced: false,
+								...assign("APP_SECRET", "a b", "single"),
+								exported: "export ",
 							},
 						],
 					},
@@ -789,43 +1009,137 @@ oracleProperty({
 					pull: generated.pull,
 				}),
 			},
+			{
+				name: "multi-line value holds a pulled key's line",
+				enters: [
+					"multi-line value holds a pulled key's line",
+					"user lines around pulled lines",
+				],
+				build: (generated): MergeHistory => ({
+					file: {
+						...generated.file,
+						lines: [
+							assign("DATABASE_URL", "postgres://old"),
+							assign(
+								"APP_SECRET",
+								"Set this in prod:\nDATABASE_URL=postgres://example",
+								"multiline",
+							),
+							...room(
+								generated.file.lines.filter(
+									(line) =>
+										line.kind !== "assign" ||
+										(line.key !== "APP_SECRET" &&
+											line.key !== "DATABASE_URL"),
+								),
+								MAX_LINES,
+								2,
+							),
+						],
+					},
+					pull: {
+						updates: [["DATABASE_URL", "postgres://new"]],
+						managed: generated.pull.managed.filter(
+							(key) => key !== "APP_SECRET",
+						),
+					},
+				}),
+			},
+			{
+				name: "blank line before a pulled line",
+				enters: [
+					"blank line before a pulled line",
+					"user lines around pulled lines",
+				],
+				build: (generated): MergeHistory => ({
+					file: {
+						ending: "\n",
+						finalNewline: true,
+						lines: [
+							{ kind: "comment", text: "mine" },
+							{ kind: "blank", text: "" },
+							assign("DATABASE_URL", "old"),
+						],
+					},
+					pull: {
+						updates: [["DATABASE_URL", "new"]],
+						managed: generated.pull.managed,
+					},
+				}),
+			},
 		],
 	},
 	reached: (plan) => {
-		const touched = new Set([
-			...plan.pull.updates.map(([key]) => key),
-			...plan.pull.managed,
-		]);
-		const user = plan.file.lines.filter(
-			(l) => l.kind !== "assign" || !touched.has(l.key),
-		);
+		const touched = new Set([...pulledKeys(plan), ...plan.pull.managed]);
+		const pulled = new Set(pulledKeys(plan));
+		const lines = plan.file.lines;
 		return [
-			...(user.length > 0 &&
-			plan.file.lines.some(
-				(l) => l.kind === "assign" && touched.has(l.key),
-			)
+			...(lines.some((l) => l.kind !== "assign" || !touched.has(l.key)) &&
+			lines.some((l) => l.kind === "assign" && touched.has(l.key))
 				? ["user lines around pulled lines"]
 				: []),
-			...(plan.file.ending === "\r\n" && plan.file.lines.length > 0
+			...(plan.file.ending === "\r\n" && lines.length > 0
 				? ["crlf file"]
+				: []),
+			...(lines.some(
+				(l) =>
+					l.kind === "assign" &&
+					l.quote === "multiline" &&
+					!touched.has(l.key) &&
+					l.value
+						.split("\n")
+						.slice(1)
+						.some((part) =>
+							[...pulled].some((k) => part.startsWith(`${k}=`)),
+						),
+			)
+				? ["multi-line value holds a pulled key's line"]
+				: []),
+			...(lines.some(
+				(l, i) =>
+					l.kind === "blank" &&
+					lines
+						.slice(i + 1)
+						.every(
+							(next) =>
+								next.kind === "blank" ||
+								(next.kind === "assign" &&
+									pulled.has(next.key)),
+						) &&
+					lines
+						.slice(i + 1)
+						.some(
+							(next) =>
+								next.kind === "assign" && pulled.has(next.key),
+						),
+			)
+				? ["blank line before a pulled line"]
 				: []),
 		];
 	},
-	model: (plan) => userLinesOf(renderFile(plan.file), plan.pull),
+	model: expectedLines,
 	driver: mergeDriver,
-	check: (plan, observations, expected) =>
-		errorVerdict(observations, USER_LINES) ??
-		differs(
-			"content",
-			USER_LINES,
-			userLinesOf(valueAt<string>(observations, "content"), plan.pull),
-			expected,
-			"a user line changed, moved or went missing",
-		) ??
-		pass,
+	check: (_plan, observations, expected) => {
+		const error = errorVerdict(observations, USER_LINES);
+		if (error) return error;
+		const actual = linesOf(valueAt<string>(observations, "content"));
+		const aligned = align(expected, actual);
+		if (typeof aligned === "string")
+			return violation("content", aligned, USER_LINES);
+		for (const [index, expected] of aligned.entries()) {
+			if ("user" in expected && actual[index] !== expected.user)
+				return violation(
+					"content",
+					`line ${index + 1} should be the user's ${JSON.stringify(expected.user)}`,
+					USER_LINES,
+					{ actual: actual[index], expected: expected.user },
+				);
+		}
+		return pass;
+	},
 	calibrations: [
 		{
-			name: "the user's comment dropped",
+			name: "the user's comment changed",
 			law: USER_LINES,
 			history: { constructed: "user lines around pulled lines" },
 			corrupt: (trace) =>
@@ -833,7 +1147,10 @@ oracleProperty({
 					o.checkpoint === "content"
 						? {
 								...o,
-								value: String(o.value).replace("# mine\n", ""),
+								value: String(o.value).replace(
+									"# mine\n",
+									"# mine!\n",
+								),
 							}
 						: o,
 				),
@@ -848,17 +1165,22 @@ oracleProperty({
 	id: "env-file-either-line-ending",
 	law: {
 		statement:
-			"For every file, readEnvFile returns each key assigned once with its value, and the same map whether the lines end in LF or CRLF.",
+			"For every file, readEnvFile returns exactly the keys the file assigns, each key assigned once with its value, and the same map whether the lines end in LF or CRLF.",
 		authority:
-			"src/env_file.ts:150 (only 'comments, blank lines, and non-assignment lines are ignored'); src/commands/dev.ts:249 (neon dev supports Windows).",
-		limits: "Which value wins for a key assigned twice is not checked. Values span one line each.",
+			"readEnvFile JSDoc in src/env_file.ts ('Comments, blank lines, and non-assignment lines are ignored'); neon dev supports Windows (src/commands/dev.ts).",
+		limits: "Which value wins for a key assigned twice is not checked. A multi-line value is double-quoted and holds no quote or backslash.",
 	},
 	owns: ["src/env_file.ts#readEnvFile"],
 	histories: {
 		arbitrary: fc.record({ file: envFile }),
 		runs: 100,
 		fixedSeeds: [1],
-		states: ["no assignment", "assignment"],
+		states: [
+			"no assignment",
+			"assignment",
+			"commented-out assignment",
+			"multi-line value",
+		],
 		constructed: [
 			{
 				name: "no assignment",
@@ -894,14 +1216,56 @@ oracleProperty({
 								MAX_LINES,
 								1,
 							),
+							assign("FOO", "bar"),
+						],
+					},
+				}),
+			},
+			{
+				name: "commented-out assignment",
+				enters: ["commented-out assignment", "no assignment"],
+				build: (generated): ReadHistory => ({
+					file: {
+						...generated.file,
+						lines: [
 							{
-								kind: "assign",
-								key: "FOO",
-								value: "bar",
-								quote: "none",
-								exported: false,
-								spaced: false,
+								kind: "commented-out",
+								key: "DATABASE_URL",
+								value: "postgres://prod",
 							},
+							...room(
+								generated.file.lines.filter(
+									(l) => l.kind !== "assign",
+								),
+								MAX_LINES,
+								1,
+							),
+						],
+					},
+				}),
+			},
+			{
+				name: "multi-line value",
+				enters: ["multi-line value", "assignment"],
+				build: (generated): ReadHistory => ({
+					file: {
+						...generated.file,
+						ending: "\r\n",
+						lines: [
+							...room(
+								generated.file.lines.filter(
+									(l) =>
+										l.kind !== "assign" ||
+										l.key !== "APP_SECRET",
+								),
+								MAX_LINES,
+								1,
+							),
+							assign(
+								"APP_SECRET",
+								"-----BEGIN-----\nFOO=inside",
+								"multiline",
+							),
 						],
 					},
 				}),
@@ -912,13 +1276,35 @@ oracleProperty({
 		plan.file.lines.some((l) => l.kind === "assign")
 			? "assignment"
 			: "no assignment",
+		...(plan.file.lines.some((l) => l.kind === "commented-out")
+			? ["commented-out assignment"]
+			: []),
+		...(plan.file.lines.some(
+			(l) => l.kind === "assign" && l.quote === "multiline",
+		)
+			? ["multi-line value"]
+			: []),
 	],
-	model: (plan) =>
-		plan.file.lines.flatMap((line): [string, string][] =>
-			line.kind === "assign" && assignCount(plan.file, line.key) === 1
-				? [[line.key, line.value]]
-				: [],
-		),
+	model: (plan) => {
+		const keys = [
+			...new Set(
+				plan.file.lines.flatMap((line) =>
+					line.kind === "assign" ? [line.key] : [],
+				),
+			),
+		].sort();
+		return {
+			keys,
+			values: plan.file.lines
+				.flatMap((line): [string, string][] =>
+					line.kind === "assign" &&
+					assignCount(plan.file, line.key) === 1
+						? [[line.key, line.value]]
+						: [],
+				)
+				.sort(byKey),
+		};
+	},
 	driver: (plan, observe) =>
 		inTempDir(observe, (dir) => {
 			const lf = join(dir, "lf.env");
@@ -933,17 +1319,22 @@ oracleProperty({
 		if (error) return error;
 		const lf = valueAt<[string, string][]>(observations, "lf");
 		const crlf = valueAt<[string, string][]>(observations, "crlf");
-		const owed = (read: [string, string][]) =>
-			expected.map(([key]): [string, string | null] => [
-				key,
-				read.find(([k]) => k === key)?.[1] ?? null,
-			]);
 		return (
 			differs(
 				"lf",
 				LINE_ENDINGS,
-				owed(lf),
-				expected,
+				lf.map(([key]) => key),
+				expected.keys,
+				"readEnvFile returned other keys than the file assigns",
+			) ??
+			differs(
+				"lf",
+				LINE_ENDINGS,
+				expected.values.map(([key]): [string, string | null] => [
+					key,
+					lf.find(([k]) => k === key)?.[1] ?? null,
+				]),
+				expected.values,
 				"a singly assigned key read back wrong (null: missing)",
 			) ??
 			differs(
@@ -974,6 +1365,20 @@ oracleProperty({
 						: o,
 				),
 		},
+		{
+			name: "a commented-out assignment read as live",
+			law: LINE_ENDINGS,
+			history: { constructed: "commented-out assignment" },
+			corrupt: (trace) =>
+				trace.map((o) =>
+					o.checkpoint === "lf"
+						? {
+								...o,
+								value: [["DATABASE_URL", "postgres://prod"]],
+							}
+						: o,
+				),
+		},
 	],
 });
 
@@ -986,12 +1391,12 @@ oracleProperty({
 		statement:
 			"For every file and pull, merging the same pull twice gives the same file as merging it once.",
 		authority:
-			"src/commands/env.test.ts:729 ('The values a pull writes have to survive the next pull'); a setter is idempotent when set to the same value.",
+			"src/commands/env.test.ts ('The values a pull writes have to survive the next pull'); a setter is idempotent when set to the same value.",
 		limits: "Lone surrogates cannot be written as UTF-8.",
 	},
 	owns: ["src/env_file.ts#mergeEnvFile"],
 	histories: {
-		arbitrary: mergeHistory(anyValue),
+		arbitrary: mergeHistory,
 		runs: 100,
 		fixedSeeds: [1],
 		states: ["line-safe pull", "line break in pulled value"],
@@ -1081,14 +1486,14 @@ oracleProperty({
 	id: "env-file-reported-keys",
 	law: {
 		statement:
-			"For every file and pull, mergeEnvFile reports as written exactly the pulled keys, and as removed exactly the managed keys that were not pulled and had a line in the file.",
+			"For every file and pull, mergeEnvFile reports as written exactly the pulled keys, and as removed exactly the managed keys that were not pulled and had an assignment in the file.",
 		authority:
-			"src/env_file.ts:71 ('Returns the keys written and the (managed) keys removed'); src/commands/env.ts prints both after a pull.",
-		limits: "Compared as sets: whether a key is listed once or once per line is not checked. Pulled values have no line break.",
+			"mergeEnvFile JSDoc in src/env_file.ts ('Returns the keys written and the (managed) keys removed'); env pull prints both (src/commands/env_output.ts).",
+		limits: "Compared as sets: whether a key is listed once or once per assignment is not checked.",
 	},
 	owns: ["src/env_file.ts#mergeEnvFile"],
 	histories: {
-		arbitrary: mergeHistory(lineSafeValue),
+		arbitrary: mergeHistory,
 		runs: 100,
 		fixedSeeds: [1],
 		states: [
@@ -1113,14 +1518,7 @@ oracleProperty({
 						...generated.file,
 						lines: [
 							...room(generated.file.lines, MAX_LINES, 1),
-							{
-								kind: "assign",
-								key: "NEON_AUTH_BASE_URL",
-								value: "https://old.example",
-								quote: "none",
-								exported: false,
-								spaced: false,
-							},
+							assign("NEON_AUTH_BASE_URL", "https://old.example"),
 						],
 					},
 					pull: {
@@ -1154,7 +1552,7 @@ oracleProperty({
 		],
 	},
 	reached: (plan) => {
-		const pulled = plan.pull.updates.map(([key]) => key);
+		const pulled = pulledKeys(plan);
 		const unpulled = plan.pull.managed.filter((k) => !pulled.includes(k));
 		return [
 			...(pulled.length === 0 && plan.pull.managed.length === 0
@@ -1169,7 +1567,7 @@ oracleProperty({
 		];
 	},
 	model: (plan): Reported => {
-		const pulled = plan.pull.updates.map(([key]) => key);
+		const pulled = pulledKeys(plan);
 		return {
 			written: sortedSet(pulled),
 			removed: sortedSet(
