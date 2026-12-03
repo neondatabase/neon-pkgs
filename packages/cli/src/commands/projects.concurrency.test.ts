@@ -226,6 +226,49 @@ describe("projects list", () => {
 		expect(result.exitedAt - ownedFailedAt).toBeLessThan(10_000);
 	});
 
+	const orgRequired =
+		(organizations: { id: string; name: string }[]) =>
+		(arrival: Arrival) => {
+			const orgId = arrival.query.get("org_id");
+			if (arrival.path === "/users/me/organizations") {
+				arrival.send(200, { organizations });
+			} else if (arrival.path === SHARED) {
+				arrival.send(200, page("shared", 0));
+			} else if (orgId) {
+				arrival.send(200, page(orgId, 1));
+			} else {
+				arrival.send(400, { message: "org_id is required" });
+			}
+		};
+
+	it("uses the only org without a terminal instead of prompting", async () => {
+		const result = await runList(
+			orgRequired([{ id: "org-only", name: "Only" }]),
+		);
+		expect(result.stderr).toBe("");
+		expect(result.code).toBe(0);
+		expect(JSON.parse(result.stdout)).toEqual(page("org-only", 1).projects);
+		expect(
+			result.arrivals.filter(
+				(a) => a.path === OWNED && a.query.get("org_id") === "org-only",
+			),
+		).toHaveLength(1);
+	});
+
+	it("names --org-id and the org ids without a terminal when there are several orgs", async () => {
+		const result = await runList(
+			orgRequired([
+				{ id: "org-alpha", name: "Alpha" },
+				{ id: "org-beta", name: "Beta" },
+			]),
+		);
+		expect(result.code).toBe(1);
+		expect(result.stdout).toBe("");
+		expect(result.stderr).toContain(
+			"ERROR: Multiple organizations found, please provide one with the --org-id option: org-alpha (Alpha), org-beta (Beta)",
+		);
+	});
+
 	it("recovers from a missing org id and exits while the shared listing is stalled", async () => {
 		let sharedClosed: Promise<void> | undefined;
 		// The owned 400 waits for the shared request, so the abort always hits one in flight.
