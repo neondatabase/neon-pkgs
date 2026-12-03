@@ -2,6 +2,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createNeonClient } from "./client.js";
+import { NeonOperationError } from "./errors.js";
 
 /**
  * Cancellation against a real HTTP server, over the runtime's own `fetch`.
@@ -32,6 +33,8 @@ interface Behaviour {
 	hangOperationIds: string[];
 	/** Operation ids that report `finished` when polled, even if others stay running. */
 	finishOperationIds: string[];
+	/** Operation ids that report `failed` when polled. */
+	failOperationIds: string[];
 }
 
 const DEFAULT_CREATE_OPS: CreateOp[] = [{ id: "op-1" }];
@@ -46,6 +49,7 @@ const behaviour: Behaviour = {
 	createOperations: DEFAULT_CREATE_OPS,
 	hangOperationIds: [],
 	finishOperationIds: [],
+	failOperationIds: [],
 };
 
 /** Reset between tests so one test's server behaviour cannot leak into the next. */
@@ -58,6 +62,7 @@ function resetBehaviour(overrides: Partial<Behaviour> = {}) {
 	behaviour.createOperations = DEFAULT_CREATE_OPS;
 	behaviour.hangOperationIds = [];
 	behaviour.finishOperationIds = [];
+	behaviour.failOperationIds = [];
 	Object.assign(behaviour, overrides);
 }
 
@@ -95,7 +100,11 @@ beforeAll(async () => {
 						id: operationId,
 						project_id: "p-1",
 						action: "create_timeline",
-						status: finished ? "finished" : "running",
+						status: behaviour.failOperationIds.includes(operationId)
+							? "failed"
+							: finished
+								? "finished"
+								: "running",
 					},
 				}),
 			);
@@ -335,6 +344,26 @@ describe("readiness polling", () => {
 			throw new Error("expected wait timeout");
 		}
 		expect(error.operations.map((op) => op.id)).toEqual(["op-b"]);
+		resetBehaviour();
+	});
+
+	it("reports a failed operation even while another poll of the round hangs", async () => {
+		resetBehaviour({
+			createOperations: [{ id: "op-a" }, { id: "op-b" }],
+			failOperationIds: ["op-a"],
+			hangOperationIds: ["op-b"],
+		});
+		const neon = createNeonClient({
+			apiKey: "k",
+			baseUrl,
+			retries: 0,
+			waitForReadiness: true,
+			wait: { pollIntervalMs: 5, timeoutMs: 80 },
+		});
+
+		const { error } = await neon.projects.create({ name: "test" });
+		expect(error).toBeInstanceOf(NeonOperationError);
+		expect(error).toMatchObject({ operationId: "op-a", status: "failed" });
 		resetBehaviour();
 	});
 

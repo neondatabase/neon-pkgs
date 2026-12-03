@@ -121,29 +121,23 @@ export async function waitForOperations(
 				),
 			);
 
-			// Classify from the deadline first: an aborted poll is a transport
+			const current = pending.map((op) => latest.get(op.id) ?? op);
+			const failed = current.find((op) => FAILURE.has(op.status));
+			if (failed) return err(operationFailed(failed));
+
+			// Classify from the deadline next: an aborted poll is a transport
 			// failure with no response, which toNeonError would report as a network
 			// error. Operations whose poll had not come back are still outstanding.
-			const outstanding = pending
-				.map((op) => latest.get(op.id) ?? op)
-				.filter((op) => !SUCCESS.has(op.status));
+			const outstanding = current.filter((op) => !SUCCESS.has(op.status));
 			const stopped = readinessEnded(deadline, timeoutMs, outstanding);
 			if (stopped) return err(stopped);
 			if (polls === undefined) {
 				return err(toNeonError(undefined, undefined));
 			}
 
-			const stillPending: Operation[] = [];
-			for (const { data, error, response } of polls) {
-				if (error || !data) return err(toNeonError(error, response));
-
-				const current = data.operation;
-				if (FAILURE.has(current.status)) {
-					return err(operationFailed(current));
-				}
-				if (!SUCCESS.has(current.status)) stillPending.push(current);
-			}
-			pending = stillPending;
+			const unread = polls.find(({ data, error }) => error || !data);
+			if (unread) return err(toNeonError(unread.error, unread.response));
+			pending = outstanding;
 		}
 
 		return ok(undefined);
