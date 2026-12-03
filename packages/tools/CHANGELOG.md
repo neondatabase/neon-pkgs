@@ -1,5 +1,17 @@
 # @neon/tools
 
+## 2.22.0
+
+### Minor Changes
+
+- 3d6015a: `functions.deploy` takes a `config` input for config variables whose values the API returns, and `environment` now sets only write-only secret variables. Its output adds `secrets` and `config`. The `source` input of `logs.query` and `logs.fieldValues` accepts `ai_gateway`.
+
+### Patch Changes
+
+- Updated dependencies [3d6015a]
+  - @neon/sdk@7.21.0
+  - @neon/effect@0.5.15
+
 ## 2.21.5
 
 ### Patch Changes
