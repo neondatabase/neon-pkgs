@@ -777,6 +777,94 @@ describe("functions", () => {
 		rmSync(emptyDir, { recursive: true, force: true });
 	});
 
+	test("deploy --runtime python314 names --entrypoint when neither it nor neon.ts gives the app", async ({
+		testCliCommand,
+	}) => {
+		const project = mkdtempSync(join(tmpdir(), "neonctl-python-"));
+		writeFileSync(
+			join(project, "pyproject.toml"),
+			'[project]\nname = "api"\n',
+		);
+		await testCliCommand(
+			[
+				"functions",
+				"deploy",
+				"api",
+				"--src",
+				project,
+				"--runtime",
+				"python314",
+				"--project-id",
+				"test-project-123456",
+				"--branch",
+				"main",
+				"--context-file",
+				join(project, ".neon"),
+			],
+			{
+				mockDir: "single_org",
+				code: 1,
+				stderr:
+					'ERROR: Function "api" needs its ASGI app: pass --entrypoint module:attr, such as --entrypoint main:app, ' +
+					'or declare the function in neon.ts with runtime "python314" and an entrypoint.',
+			},
+		);
+		rmSync(project, { recursive: true, force: true });
+	});
+
+	test("deploy --entrypoint and --build are only for python314", async ({
+		testCliCommand,
+	}) => {
+		await testCliCommand(
+			[
+				"functions",
+				"deploy",
+				"myfunc",
+				"--src",
+				fnDir,
+				"--entrypoint",
+				"main:app",
+				"--project-id",
+				"test-project-123456",
+				"--branch",
+				"main",
+			],
+			{
+				mockDir: "single_org",
+				code: 1,
+				stderr: "ERROR: --entrypoint and --build are for Python functions. Add --runtime python314.",
+			},
+		);
+	});
+
+	test("deploy --runtime python314 refuses --no-bundle", async ({
+		testCliCommand,
+	}) => {
+		await testCliCommand(
+			[
+				"functions",
+				"deploy",
+				"api",
+				"--src",
+				fnDir,
+				"--runtime",
+				"python314",
+				"--entrypoint",
+				"main:app",
+				"--no-bundle",
+				"--project-id",
+				"test-project-123456",
+				"--branch",
+				"main",
+			],
+			{
+				mockDir: "single_org",
+				code: 1,
+				stderr: "ERROR: --no-bundle is for Node functions: the CLI always packages a python314 function itself.",
+			},
+		);
+	});
+
 	test("deploy requires at least one option", async ({ testCliCommand }) => {
 		await testCliCommand(
 			[

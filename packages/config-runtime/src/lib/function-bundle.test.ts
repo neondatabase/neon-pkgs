@@ -129,14 +129,16 @@ const pkgJson = (
 	);
 
 describe("buildFunctionBundle", () => {
-	test("refuses a python314 function instead of bundling it as Node", async () => {
+	test("packages a python314 function as Python, never as Node", async () => {
+		// Without an entrypoint it fails before anything runs: the Python path needs one,
+		// and the Node path would have bundled the directory as JavaScript.
 		await expect(
 			buildFunctionBundle({
 				...fn(join(dir, "api")),
 				runtime: "python314",
 			}),
 		).rejects.toThrow(
-			'Function "fn1" is a python314 function. Python functions aren\'t supported in this version yet.',
+			'Function "fn1" is a python314 function without an entrypoint.',
 		);
 	});
 

@@ -1,0 +1,231 @@
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { unzipSync } from "fflate";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import {
+	buildPythonFunctionBundle,
+	PYTHON_BUNDLE_LIMITS,
+	pythonBundleOptionsFor,
+	zipStagedBundle,
+} from "./bundle.js";
+import {
+	failure,
+	findTestPython,
+	findTestUv,
+	offlineUvEnv,
+	UV_SKIP_REASON,
+	writeTree,
+	writeWheel,
+} from "./test-utils.js";
+
+let root: string;
+beforeEach(() => {
+	root = mkdtempSync(join(tmpdir(), "neon-python-bundle-test-"));
+});
+afterEach(() => {
+	rmSync(root, { recursive: true, force: true });
+});
+
+/** Each entry's Unix mode, read from the ZIP's central directory. */
+const unixModes = (zip: Uint8Array): Map<string, number> => {
+	const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+	let end = zip.length - 22;
+	while (view.getUint32(end, true) !== 0x06054b50) end -= 1;
+	const entries = view.getUint16(end + 10, true);
+	let offset = view.getUint32(end + 16, true);
+	const modes = new Map<string, number>();
+	for (let i = 0; i < entries; i += 1) {
+		const nameLength = view.getUint16(offset + 28, true);
+		const extraLength = view.getUint16(offset + 30, true);
+		const commentLength = view.getUint16(offset + 32, true);
+		const external = view.getUint32(offset + 38, true);
+		const name = new TextDecoder().decode(
+			zip.subarray(offset + 46, offset + 46 + nameLength),
+		);
+		modes.set(name, (external >>> 16) & 0o7777);
+		offset += 46 + nameLength + extraLength + commentLength;
+	}
+	return modes;
+};
+
+describe("zipStagedBundle", () => {
+	test("keeps each file's Unix mode", async () => {
+		writeTree(root, {
+			"main.py": "app = 1\n",
+			".neon/site-packages/bin/tool": "#!/usr/bin/python3.14\n",
+		});
+		chmodSync(join(root, ".neon/site-packages/bin/tool"), 0o755);
+		chmodSync(join(root, "main.py"), 0o644);
+		const archive = await zipStagedBundle("api", root);
+		expect(archive.files).toBe(2);
+		const modes = unixModes(archive.zip);
+		expect(modes.get("main.py")).toBe(0o644);
+		expect(modes.get(".neon/site-packages/bin/tool")).toBe(0o755);
+		expect(Object.keys(unzipSync(archive.zip)).sort()).toEqual([
+			".neon/site-packages/bin/tool",
+			"main.py",
+		]);
+	});
+
+	test("a bundle over a limit names its largest parts", async () => {
+		writeTree(root, {
+			"main.py": "app = 1\n",
+			".neon/site-packages/bigpkg/data.bin": "x".repeat(4096),
+			".neon/site-packages/small/__init__.py": "",
+		});
+		const message = await failure(
+			zipStagedBundle("api", root, {
+				...PYTHON_BUNDLE_LIMITS,
+				maxTotalBytes: 1024,
+			}),
+		);
+		expect(message).toContain(
+			'Function "api" bundle is 0.0 MiB uncompressed',
+		);
+		expect(message).toContain("Largest parts:");
+		expect(message.indexOf("bigpkg")).toBeLessThan(
+			message.indexOf("small"),
+		);
+
+		const tooMany = await failure(
+			zipStagedBundle("api", root, {
+				...PYTHON_BUNDLE_LIMITS,
+				maxEntries: 2,
+			}),
+		);
+		expect(tooMany).toContain("has more than 2 files");
+	});
+});
+
+describe("pythonBundleOptionsFor", () => {
+	test("needs the function's entrypoint", () => {
+		expect(() =>
+			pythonBundleOptionsFor({
+				slug: "api",
+				source: "./api",
+				env: {},
+			}),
+		).toThrow(
+			'Function "api" is a python314 function without an entrypoint.',
+		);
+		expect(
+			pythonBundleOptionsFor({
+				slug: "api",
+				source: "./api",
+				entrypoint: "main:app",
+				build: "make",
+				env: { A: "1" },
+			}),
+		).toEqual({
+			slug: "api",
+			source: "./api",
+			entrypoint: "main:app",
+			build: "make",
+			env: { A: "1" },
+		});
+	});
+});
+
+const uv = findTestUv();
+const python = findTestPython();
+
+describe.skipIf(uv === undefined || python === undefined)(
+	`buildPythonFunctionBundle ${uv && python ? "" : UV_SKIP_REASON}`,
+	() => {
+		let env: NodeJS.ProcessEnv;
+		let project: string;
+		beforeEach(() => {
+			const wheels = join(root, "wheels");
+			env = offlineUvEnv(wheels, join(root, "uv-cache"));
+			writeWheel(wheels, { name: "purelib", version: "1.0" });
+			writeWheel(wheels, {
+				name: "toolbox",
+				version: "3.0",
+				entryPoints: "[console_scripts]\ntoolbox = toolbox:main\n",
+				files: { "toolbox/__init__.py": "def main(): pass\n" },
+			});
+			project = join(root, "api");
+			writeTree(project, {
+				"pyproject.toml":
+					'[project]\nname = "api"\nversion = "0.1.0"\nrequires-python = ">=3.14"\ndependencies = ["purelib", "toolbox"]\n',
+				"main.py": "import purelib\napp = object()\n",
+				"neon.ts": "export default {};\n",
+			});
+			const locked = spawnSync(uv ?? "uv", ["lock"], {
+				cwd: project,
+				env,
+				encoding: "utf8",
+			});
+			expect(locked.status, locked.stderr).toBe(0);
+		});
+
+		const build = (
+			overrides: { entrypoint?: string; build?: string } = {},
+		) =>
+			buildPythonFunctionBundle({
+				slug: "api",
+				source: project,
+				entrypoint: overrides.entrypoint ?? "main:app",
+				build: overrides.build,
+				uv,
+				python,
+				processEnv: env,
+			});
+
+		test("packages the source, its locked packages, function.json and bytecode", async () => {
+			const progress: string[] = [];
+			const bundle = await buildPythonFunctionBundle({
+				slug: "api",
+				source: project,
+				entrypoint: "main:app",
+				uv,
+				python,
+				processEnv: env,
+				onProgress: (line) => progress.push(line),
+			});
+			const files = unzipSync(bundle.zip);
+			const names = Object.keys(files);
+			expect(names).toContain("main.py");
+			expect(names).toContain("uv.lock");
+			expect(names).not.toContain("neon.ts");
+			expect(names).toContain(".neon/site-packages/purelib/__init__.py");
+			expect(names).toContain(".neon/site-packages/bin/toolbox");
+			expect(
+				names.some((name) => name.startsWith("__pycache__/main.")),
+			).toBe(true);
+			expect(new TextDecoder().decode(files[".neon/function.json"])).toBe(
+				'{"format": 1, "app": "main:app", "python": "3.14"}\n',
+			);
+			expect(
+				unixModes(bundle.zip).get(".neon/site-packages/bin/toolbox"),
+			).toBe(0o755);
+			expect(bundle.distributions.map((d) => d.name)).toEqual([
+				"purelib",
+				"toolbox",
+			]);
+			expect(progress.at(-1)).toMatch(/^Bundle: \d+ files, /);
+			// The developer's directory is untouched.
+			expect(
+				spawnSync("ls", ["-A", project], { encoding: "utf8" }).stdout,
+			).toBe("main.py\nneon.ts\npyproject.toml\nuv.lock\n");
+		});
+
+		test("runs the build command in the copy and ships what it writes", async () => {
+			const bundle = await build({
+				build: "mkdir -p static && echo built > static/app.css",
+			});
+			expect(
+				new TextDecoder().decode(
+					unzipSync(bundle.zip)["static/app.css"],
+				),
+			).toBe("built\n");
+		});
+
+		test("refuses an entrypoint whose module isn't in the bundle", async () => {
+			const message = await failure(build({ entrypoint: "server:app" }));
+			expect(message).toContain("server");
+		});
+	},
+);

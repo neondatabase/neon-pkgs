@@ -138,6 +138,14 @@ import { autoPullEnvAfterPin } from "./env.js";
 
 // A static esbuild import would make pkg snapshot its native binary.
 const neonctlBundler: FunctionBundler = async (fn) => {
+	if (fn.runtime === "python314") {
+		const [{ pythonBundleOptionsFor }, { packagePythonFunction }] =
+			await Promise.all([
+				import("@neon/config-runtime"),
+				import("../functions/python_bundle.js"),
+			]);
+		return packagePythonFunction(pythonBundleOptionsFor(fn));
+	}
 	if (typeof fn.bundler === "function") {
 		return zipFunctionBundle(fn.slug, await fn.bundler(fn));
 	}

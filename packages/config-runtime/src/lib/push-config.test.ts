@@ -4,7 +4,6 @@ import { join } from "node:path";
 import {
 	defineConfig,
 	ErrorCode,
-	isPlatformError,
 	type NeonFunctionDeploymentSnapshot,
 	PlatformError,
 	PushConflictError,
@@ -921,11 +920,10 @@ describe("pushConfig", () => {
 		expect(Array.from(input)).toEqual([1, 2, 3, 4]);
 	});
 
-	test("refuses a python314 function before changing anything", async () => {
+	test("deploys a python314 function's bundle with its runtime", async () => {
 		const { api, projectId } = seededFake();
 		const config = defineConfig({
 			functions: {
-				fn1: { name: "Hello World", source: fnSource },
 				api: {
 					name: "API",
 					source: "./api",
@@ -933,30 +931,39 @@ describe("pushConfig", () => {
 					entrypoint: "main:app",
 				},
 			},
-			buckets: { uploads: {} },
 		});
-		const bundled: string[] = [];
-		const error = await pushConfig(config, {
+		const bundled: {
+			slug: string;
+			runtime: string;
+			entrypoint?: string;
+		}[] = [];
+		await pushConfig(config, {
 			api,
 			projectId,
 			branchId: "br-main",
+			waitForFunctionBuilds: false,
 			bundleFunction: async (fn) => {
-				bundled.push(fn.slug);
-				return new Uint8Array();
+				bundled.push({
+					slug: fn.slug,
+					runtime: fn.runtime,
+					...(fn.entrypoint ? { entrypoint: fn.entrypoint } : {}),
+				});
+				return new Uint8Array([5, 6]);
 			},
-		}).then(
-			() => undefined,
-			(err: unknown) => err,
+		});
+		expect(bundled).toEqual([
+			{ slug: "api", runtime: "python314", entrypoint: "main:app" },
+		]);
+		const deploys = api.history.filter(
+			(h) => h.method === "deployBranchFunction",
 		);
-		expect(isPlatformError(error)).toBe(true);
-		expect((error as Error).message).toBe(
-			'Function "api" is a python314 function. Python functions aren\'t supported in this version yet.',
-		);
-		expect(bundled).toEqual([]);
-		const mutations = api.history.filter((h) =>
-			/^(create|deploy|update|delete|enable|disable)/.test(h.method),
-		);
-		expect(mutations).toEqual([]);
+		expect(deploys).toHaveLength(1);
+		const input = deploys[0].args[3] as {
+			bundle: Uint8Array;
+			runtime: string;
+		};
+		expect(input.runtime).toBe("python314");
+		expect(Array.from(input.bundle)).toEqual([5, 6]);
 	});
 
 	test("still plans a python314 function on a dry run", async () => {
