@@ -142,11 +142,14 @@ const bareValue = fc.string({
 	),
 	maxLength: 24,
 });
-/** One line of a multi-line quoted value: no quote or backslash, so no escape applies. */
+/**
+ * One line of a multi-line quoted value. It can hold `"` and `\`, which a double-quoted value
+ * escapes, but no `'` or `` ` ``, which no escape covers.
+ */
 const multilinePart = fc.string({
 	unit: fc.constantFrom(
 		...chars(
-			"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_=:/ .#-",
+			'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_=:/ .#-"\\',
 		),
 	),
 	maxLength: 40,
@@ -344,7 +347,9 @@ const renderLines = (line: UserLine): string[] => {
 	const prefix = `${line.indent}${line.exported}${line.key}${line.separator}`;
 	const mark = MULTILINE_MARK[line.quote];
 	if (mark !== undefined) {
-		const parts = line.value.split("\n");
+		const parts = line.value
+			.split("\n")
+			.map((part) => (mark === '"' ? escapeDouble(part) : part));
 		return parts.map((part, index) =>
 			index === 0
 				? `${prefix}${mark}${part}`
@@ -999,17 +1004,21 @@ oracleProperty({
 			law: PULLED_WIN,
 			history: { constructed: "keys appended" },
 			corrupt: (trace) =>
-				trace.map((o) =>
-					o.checkpoint === "content"
-						? {
-								...o,
-								value: String(o.value).replace(
-									"PGHOST=h\nFOO=b\n",
-									"FOO=b\nPGHOST=h\n",
-								),
-							}
-						: o,
-				),
+				trace.map((o) => {
+					if (o.checkpoint !== "content") return o;
+					const lines = String(o.value).split("\n");
+					const pghost = lines
+						.map((l) => l.startsWith("PGHOST="))
+						.lastIndexOf(true);
+					const foo = lines
+						.map((l) => l.startsWith("FOO="))
+						.lastIndexOf(true);
+					[lines[pghost], lines[foo]] = [
+						lines[foo] ?? "",
+						lines[pghost] ?? "",
+					];
+					return { ...o, value: lines.join("\n") };
+				}),
 		},
 	],
 });
@@ -1269,10 +1278,12 @@ oracleProperty({
 					o.checkpoint === "content"
 						? {
 								...o,
-								value: String(o.value).replace(
-									"# mine\n",
-									"# mine!\n",
-								),
+								value: String(o.value)
+									.split("\n")
+									.map((line) =>
+										line === "# mine" ? "# mine!" : line,
+									)
+									.join("\n"),
 							}
 						: o,
 				),
