@@ -1,5 +1,18 @@
 # neon
 
+## 9.13.0
+
+### Minor Changes
+
+- 3d6015a: `neon logs query` and `neon logs field-values` accept `--source ai_gateway` for AI Gateway log records.
+
+### Patch Changes
+
+- Updated dependencies [3d6015a]
+  - @neon/sdk@7.21.0
+  - @neon/config@1.14.17
+  - @neon/config-runtime@1.14.8
+
 ## 9.12.4
 
 ### Patch Changes

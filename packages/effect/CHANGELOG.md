@@ -1,5 +1,12 @@
 # @neon/effect
 
+## 0.5.15
+
+### Patch Changes
+
+- Updated dependencies [3d6015a]
+  - @neon/sdk@7.21.0
+
 ## 0.5.14
 
 ### Patch Changes
