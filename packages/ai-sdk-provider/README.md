@@ -321,8 +321,8 @@ called before every HTTP request, including retries and streaming requests, and
 takes precedence over `apiKey`, the token environment variable, and custom
 Authorization headers. Token acquisition failures fail the request; they never
 fall back to a static credential. The callback owns caching and refresh. Waiting
-for it is limited to ten seconds and respects the request's abort signal; this
-does not impose a ten-second limit on the subsequent inference request.
+for it is limited to thirty seconds and respects the request's abort signal; this
+does not impose a thirty-second limit on the subsequent inference request.
 
 ```ts
 const neon = createNeon({

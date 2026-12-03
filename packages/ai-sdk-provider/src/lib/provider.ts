@@ -118,7 +118,7 @@ export interface NeonProviderSettings {
 	/**
 	 * Resolve a short-lived bearer token for each request. Takes precedence over
 	 * apiKey and NEON_AI_GATEWAY_TOKEN. The callback owns caching and refresh.
-	 * Waiting is limited to ten seconds and respects the request's abort signal.
+	 * Waiting is limited to thirty seconds and respects the request's abort signal.
 	 */
 	getToken?: () => Promise<string>;
 
@@ -171,9 +171,10 @@ async function acquireProviderToken(
 			new Promise<never>((_, reject) => {
 				onAbort = () => reject(signal?.reason);
 				signal?.addEventListener("abort", onAbort, { once: true });
+				// Allow both ten-second stages of a Vercel resource-token refresh.
 				timer = setTimeout(
 					() => reject(new Error("Token acquisition timed out")),
-					10_000,
+					30_000,
 				);
 			}),
 		]);

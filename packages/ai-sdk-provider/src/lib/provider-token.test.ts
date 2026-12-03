@@ -71,6 +71,37 @@ const cases: {
 ];
 
 describe("asynchronous bearer tokens", () => {
+	it("allows a token refresh whose sequential stages take more than ten seconds", async () => {
+		vi.useFakeTimers();
+		const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
+			Response.json({
+				data: [{ index: 0, embedding: [0.1, 0.2] }],
+				usage: { prompt_tokens: 1, total_tokens: 1 },
+			}),
+		);
+		const neon = createNeon({
+			baseURL: "https://gateway.example",
+			getToken: async () => {
+				// Deployment identity acquisition followed by the resource exchange.
+				await new Promise((resolve) => setTimeout(resolve, 6_000));
+				await new Promise((resolve) => setTimeout(resolve, 6_000));
+				return "fresh-token";
+			},
+			fetch,
+		});
+		await Promise.all([
+			expect(
+				neon.embeddingModel("gte-large-en").doEmbed({ values: ["hi"] }),
+			).resolves.toMatchObject({ embeddings: [[0.1, 0.2]] }),
+			vi.advanceTimersByTimeAsync(12_000),
+		]);
+		expect(fetch).toHaveBeenCalledTimes(1);
+		expect(
+			new Headers(fetch.mock.calls[0]?.[1]?.headers).get("Authorization"),
+		).toBe("Bearer fresh-token");
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
 	it("bounds a stalled callback, ignores its late result and permits another request", async () => {
 		vi.useFakeTimers();
 		let completeStalled: (token: string) => void = () => {};
@@ -99,7 +130,7 @@ describe("asynchronous bearer tokens", () => {
 		const failed = expect(
 			model.doEmbed({ values: ["hi"] }),
 		).rejects.toThrow("Token acquisition timed out");
-		await vi.advanceTimersByTimeAsync(10_000);
+		await vi.advanceTimersByTimeAsync(30_000);
 		await failed;
 		expect(fetch).not.toHaveBeenCalled();
 		completeStalled("late-token");
