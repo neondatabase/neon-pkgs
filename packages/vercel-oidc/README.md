@@ -16,9 +16,11 @@ const getToken = createVercelResourceTokenProvider({
 const neon = createNeon({ getToken });
 ```
 
-Set `NEON_VERCEL_RESOURCE_ID` to the Vercel Marketplace store ID (`store_...`)
-from the resource's Vercel dashboard URL. This is a non-secret application setting;
-it is separate from the Neon project ID in `NEON_PROJECT_ID`.
+`NEON_VERCEL_RESOURCE_ID` must contain the Vercel Marketplace store ID (`store_...`).
+Where Neon's automatic Marketplace resource-ID publication is enabled, the
+integration supplies this setting. If it is not present yet, set it manually from
+the resource's Vercel dashboard URL. This is a non-secret application setting,
+separate from the Neon project ID in `NEON_PROJECT_ID`.
 
 Your app supplies Vercel's maintained deployment-identity callback. The helper
 exchanges that identity with Vercel for a Neon resource token, reuses it until
