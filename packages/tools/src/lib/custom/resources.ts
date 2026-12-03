@@ -13,6 +13,7 @@ const PROJECTS_PER_ORGANIZATION = 400;
 // Each project searched takes three requests, each on its own socket. All 400
 // at once open 1,200 sockets, past the 1,024 file descriptors of a Vercel
 // function, and every other request on that instance then fails with EMFILE.
+// 20 is where search latency stopped improving: 40 was no faster than 20.
 const PROJECTS_IN_FLIGHT = 20;
 
 export const searchResourcesInputSchema = z.strictObject({
@@ -41,10 +42,7 @@ export const isAccessRefusal = (error: unknown): boolean =>
 	error instanceof NeonApiError &&
 	(error.status === 403 || error.status === 404);
 
-/**
- * `run` over `items` with at most `limit` running, results in input order. After
- * the first failure no further item starts.
- */
+/** Results keep input order; after the first failure no further item starts. */
 export const mapWithLimit = async <T, R>(
 	items: readonly T[],
 	limit: number,
