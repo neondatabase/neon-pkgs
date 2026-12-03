@@ -59,6 +59,8 @@ Names outside `[A-Za-z_][A-Za-z0-9_]*` are not generated. What `dotenv` and `@ne
 the written file is not checked: they do not unescape `\"` or `\\`, and they strip inline
 comments. Which value wins when a file assigns a key twice is not checked. Whether `removed`
 names a key once or once per assignment is not checked: reported keys are compared as sets.
+Merge histories never end in a double quote that never closes: the lines a pull appends close
+it, so the next identical pull appends them again; refusing or tolerating such a file is open.
 */
 
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -163,7 +165,7 @@ const multilineValue = fc
 		},
 	);
 
-type Quote = "none" | "double" | "single" | "multiline";
+type Quote = "none" | "double" | "single" | "multiline" | "unclosed";
 type AssignLine = {
 	kind: "assign";
 	key: string;
@@ -179,8 +181,13 @@ type UserLine =
 	| { kind: "commented-out"; key: string; value: string }
 	| { kind: "blank"; text: "" | "  " | "\t" }
 	| AssignLine;
+/**
+ * `tail` is an assignment whose opening double quote never closes. It can only be last: a later
+ * line holding a quote would close it.
+ */
 type EnvFile = {
 	lines: UserLine[];
+	tail: AssignLine | null;
 	ending: "\n" | "\r\n";
 	finalNewline: boolean;
 };
@@ -234,11 +241,20 @@ const userLine: fc.Arbitrary<UserLine> = fc.oneof(
 	),
 	assignLine("multiline", multilineValue),
 );
-const envFile: fc.Arbitrary<EnvFile> = fc.record({
-	lines: fc.array(userLine, { maxLength: MAX_LINES }),
-	ending: fc.constantFrom("\n" as const, "\r\n" as const),
-	finalNewline: fc.boolean(),
-});
+const envFileOf = (
+	tail: fc.Arbitrary<AssignLine | null>,
+): fc.Arbitrary<EnvFile> =>
+	fc.record({
+		lines: fc.array(userLine, { maxLength: MAX_LINES }),
+		tail,
+		ending: fc.constantFrom("\n" as const, "\r\n" as const),
+		finalNewline: fc.boolean(),
+	});
+const envFile = envFileOf(
+	fc.option(assignLine("unclosed", bareValue), { nil: null }),
+);
+/** Merge histories leave out the unclosed tail: a pull's appended lines would close its quote. */
+const mergeFile = envFileOf(fc.constant(null));
 const updatesOf = (keys: fc.Arbitrary<string>, value: fc.Arbitrary<string>) =>
 	fc.uniqueArray(fc.tuple(keys, value), {
 		selector: (entry) => entry[0],
@@ -249,7 +265,7 @@ const pullOf = (value: fc.Arbitrary<string>): fc.Arbitrary<Pull> =>
 		updates: updatesOf(fc.constantFrom(...KEYS), value),
 		managed: fc.subarray([...KEYS]),
 	});
-const mergeHistory = fc.record({ file: envFile, pull: pullOf(anyValue) });
+const mergeHistory = fc.record({ file: mergeFile, pull: pullOf(anyValue) });
 
 /** A user assignment in the plainest layout, for constructed histories. */
 const assign = (
@@ -266,6 +282,10 @@ const assign = (
 	separator: "=",
 	trailing: "",
 });
+
+/** Every user line of a file, the unclosed tail last. */
+const allLines = (file: EnvFile): UserLine[] =>
+	file.tail ? [...file.lines, file.tail] : file.lines;
 
 /** Room for the lines and keys a constructed history adds to a generated one. */
 const room = <T>(items: readonly T[], max: number, added: number): T[] =>
@@ -297,6 +317,8 @@ const renderLines = (line: UserLine): string[] => {
 					: part,
 		);
 	}
+	if (line.quote === "unclosed")
+		return [`${prefix}"${line.value}${line.trailing}`];
 	const value =
 		line.quote === "double"
 			? `"${escapeDouble(line.value)}"`
@@ -307,7 +329,7 @@ const renderLines = (line: UserLine): string[] => {
 };
 
 const renderFile = (file: EnvFile, ending = file.ending): string => {
-	const lines = file.lines.flatMap(renderLines);
+	const lines = allLines(file).flatMap(renderLines);
 	return lines.length === 0
 		? ""
 		: lines.join(ending) + (file.finalNewline ? ending : "");
@@ -317,9 +339,9 @@ const renderFile = (file: EnvFile, ending = file.ending): string => {
 const physicalLines = (
 	file: EnvFile,
 ): { line: UserLine; texts: string[] }[] => {
-	const total = file.lines.flatMap(renderLines).length;
+	const total = allLines(file).flatMap(renderLines).length;
 	let index = 0;
-	return file.lines.map((line) => ({
+	return allLines(file).map((line) => ({
 		line,
 		texts: renderLines(line).map((text) => {
 			index++;
@@ -360,7 +382,7 @@ const expectedLines = (plan: MergeHistory) => {
 		end--;
 	}
 	const assigned = new Set(
-		plan.file.lines.flatMap((line) =>
+		allLines(plan.file).flatMap((line) =>
 			line.kind === "assign" ? [line.key] : [],
 		),
 	);
@@ -514,9 +536,9 @@ const errorVerdict = (
 };
 
 const hasAssign = (file: EnvFile, key: string) =>
-	file.lines.some((line) => line.kind === "assign" && line.key === key);
+	allLines(file).some((line) => line.kind === "assign" && line.key === key);
 const assignCount = (file: EnvFile, key: string) =>
-	file.lines.filter((line) => line.kind === "assign" && line.key === key)
+	allLines(file).filter((line) => line.kind === "assign" && line.key === key)
 		.length;
 const pulledKeys = (plan: MergeHistory) =>
 	plan.pull.updates.map(([key]) => key);
@@ -772,6 +794,7 @@ oracleProperty({
 				build: (generated): MergeHistory => ({
 					file: {
 						...generated.file,
+						tail: null,
 						lines: generated.file.lines.filter(
 							(line) =>
 								line.kind !== "assign" ||
@@ -963,6 +986,7 @@ oracleProperty({
 					file: {
 						ending: "\n",
 						finalNewline: true,
+						tail: null,
 						lines: [
 							{ kind: "comment", text: "mine" },
 							{ ...assign("FOO", "bar"), separator: " = " },
@@ -1055,6 +1079,7 @@ oracleProperty({
 					file: {
 						ending: "\n",
 						finalNewline: true,
+						tail: null,
 						lines: [
 							{ kind: "comment", text: "mine" },
 							{ kind: "blank", text: "" },
@@ -1072,7 +1097,7 @@ oracleProperty({
 	reached: (plan) => {
 		const touched = new Set([...pulledKeys(plan), ...plan.pull.managed]);
 		const pulled = new Set(pulledKeys(plan));
-		const lines = plan.file.lines;
+		const lines = allLines(plan.file);
 		return [
 			...(lines.some((l) => l.kind !== "assign" || !touched.has(l.key)) &&
 			lines.some((l) => l.kind === "assign" && touched.has(l.key))
@@ -1180,6 +1205,7 @@ oracleProperty({
 			"assignment",
 			"commented-out assignment",
 			"multi-line value",
+			"unclosed quote",
 		],
 		constructed: [
 			{
@@ -1188,6 +1214,7 @@ oracleProperty({
 				build: (generated): ReadHistory => ({
 					file: {
 						...generated.file,
+						tail: null,
 						lines: [
 							{ kind: "comment", text: "only comments" },
 							...room(
@@ -1227,6 +1254,7 @@ oracleProperty({
 				build: (generated): ReadHistory => ({
 					file: {
 						...generated.file,
+						tail: null,
 						lines: [
 							{
 								kind: "commented-out",
@@ -1241,6 +1269,16 @@ oracleProperty({
 								1,
 							),
 						],
+					},
+				}),
+			},
+			{
+				name: "unclosed quote",
+				enters: ["unclosed quote", "assignment"],
+				build: (generated): ReadHistory => ({
+					file: {
+						...generated.file,
+						tail: assign("PGHOST", "abc", "unclosed"),
 					},
 				}),
 			},
@@ -1273,7 +1311,7 @@ oracleProperty({
 		],
 	},
 	reached: (plan) => [
-		plan.file.lines.some((l) => l.kind === "assign")
+		allLines(plan.file).some((l) => l.kind === "assign")
 			? "assignment"
 			: "no assignment",
 		...(plan.file.lines.some((l) => l.kind === "commented-out")
@@ -1284,22 +1322,30 @@ oracleProperty({
 		)
 			? ["multi-line value"]
 			: []),
+		...(plan.file.tail ? ["unclosed quote"] : []),
 	],
 	model: (plan) => {
 		const keys = [
 			...new Set(
-				plan.file.lines.flatMap((line) =>
+				allLines(plan.file).flatMap((line) =>
 					line.kind === "assign" ? [line.key] : [],
 				),
 			),
 		].sort();
 		return {
 			keys,
-			values: plan.file.lines
+			values: allLines(plan.file)
 				.flatMap((line): [string, string][] =>
 					line.kind === "assign" &&
 					assignCount(plan.file, line.key) === 1
-						? [[line.key, line.value]]
+						? [
+								[
+									line.key,
+									line.quote === "unclosed"
+										? `"${line.value}`
+										: line.value,
+								],
+							]
 						: [],
 				)
 				.sort(byKey),
@@ -1392,7 +1438,7 @@ oracleProperty({
 			"For every file and pull, merging the same pull twice gives the same file as merging it once.",
 		authority:
 			"src/commands/env.test.ts ('The values a pull writes have to survive the next pull'); a setter is idempotent when set to the same value.",
-		limits: "Lone surrogates cannot be written as UTF-8.",
+		limits: "Lone surrogates cannot be written as UTF-8. No file ends in a double quote that never closes: the first pull's appended lines close it, so the second pull appends them again (open).",
 	},
 	owns: ["src/env_file.ts#mergeEnvFile"],
 	histories: {
@@ -1535,6 +1581,7 @@ oracleProperty({
 				build: (generated): MergeHistory => ({
 					file: {
 						...generated.file,
+						tail: null,
 						lines: generated.file.lines.filter(
 							(line) =>
 								line.kind !== "assign" ||
