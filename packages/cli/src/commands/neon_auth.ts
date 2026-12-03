@@ -107,7 +107,7 @@ const SUPPORTED_OAUTH_PROVIDERS = [
 ] as const;
 
 const OWN_CREDENTIALS_NOTE =
-	"only google has one, and only for development and pre-production testing; every other provider, and google in production, needs your own credentials";
+	"only google has one, and only for development; every other provider needs your own credentials";
 
 const OAUTH_CREDENTIAL_OPTIONS = {
 	"oauth-client-id": {

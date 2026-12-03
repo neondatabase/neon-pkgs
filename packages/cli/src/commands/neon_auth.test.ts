@@ -523,7 +523,7 @@ describe("neon-auth", () => {
 			const help = stdout.replace(/\s+/g, " ");
 			expect(help).toContain('"discord"');
 			expect(help).toContain(
-				"only google has one, and only for development and pre-production testing; every other provider, and google in production, needs your own credentials",
+				"only google has one, and only for development; every other provider needs your own credentials",
 			);
 		});
 
