@@ -4,6 +4,10 @@
 		"org_id": "Organization id.",
 		"project_id": "Project id."
 	},
+	"addBranchNeonAuthOauthProvider": {
+		"id": "OAuth provider.",
+		"client_id": "Your OAuth app's client ID."
+	},
 	"countProjects": {
 		"org_id": "Organization id from {{user.organizations}}; required with a personal API key."
 	},
@@ -72,6 +76,10 @@
 	"setProjectMemberRole": {
 		"member_id": "The organization member ID",
 		"confirm_self_demotion": "Set true to lower your own role on the project."
+	},
+	"updateBranchNeonAuthOauthProvider": {
+		"client_id": "Your OAuth app's client ID.",
+		"microsoft_tenant_id": "Tenant ID for the Microsoft OAuth provider."
 	},
 	"updateNeonAuthEmailProvider": {
 		"body": "Email provider configuration for the branch's Neon Auth integration."
