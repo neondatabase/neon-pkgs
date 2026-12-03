@@ -165,20 +165,29 @@ export const readEnvFile = (path: string): Record<string, string> => {
 	);
 };
 
-/** One dotenv entry: an assignment, which spans lines when its double-quoted value does, or any other line. */
+/**
+ * One dotenv entry: an assignment, which spans lines when its quoted value does, or any other
+ * line. dotenv's rule: a value that opens with `"`, `'` or `` ` `` and has no closing quote on
+ * its line runs through the next line holding that quote, if only whitespace or a `#` comment
+ * follows it there. Otherwise the opening line stands alone.
+ */
 type EnvEntry = { key: string | null; lines: string[] };
 
 const entriesOf = (lines: string[]): EnvEntry[] => {
 	const entries: EnvEntry[] = [];
 	for (let start = 0; start < lines.length; start++) {
-		const line = lines[start];
-		const key = parseKey(line);
+		const key = parseKey(lines[start]);
+		const quote = key === null ? null : openQuote(lines[start]);
 		let end = start;
-		if (key !== null && opensMultilineValue(line)) {
-			const close = lines.findIndex(
-				(next, index) => index > start && closingQuote(next, 0) !== -1,
-			);
-			if (close !== -1) end = close;
+		for (
+			let next = start + 1;
+			quote !== null && next < lines.length;
+			next++
+		) {
+			const at = quoteIndex(lines[next], 0, quote);
+			if (at === -1) continue;
+			if (/^\s*(?:#.*)?$/.test(lines[next].slice(at + 1))) end = next;
+			break;
 		}
 		entries.push({ key, lines: lines.slice(start, end + 1) });
 		start = end;
@@ -186,17 +195,21 @@ const entriesOf = (lines: string[]): EnvEntry[] => {
 	return entries;
 };
 
-/** Whether an assignment line opens a double-quoted value that does not close on it. */
-const opensMultilineValue = (line: string): boolean => {
+/** The quote an assignment line's value opens and leaves open, or null. */
+const openQuote = (line: string): string | null => {
 	const value = line.slice(line.indexOf("=") + 1).trimStart();
-	return value.startsWith('"') && closingQuote(value, 1) === -1;
+	const quote = value[0];
+	return (quote === '"' || quote === "'" || quote === "`") &&
+		quoteIndex(value, 1, quote) === -1
+		? quote
+		: null;
 };
 
-/** Index of the first `"` at or after `from` that no backslash escapes, or -1. */
-const closingQuote = (text: string, from: number): number => {
+/** Index of the first `quote` at or after `from`, or -1. Only double quotes have escapes. */
+const quoteIndex = (text: string, from: number, quote: string): number => {
 	for (let index = from; index < text.length; index++) {
-		if (text[index] === "\\") index++;
-		else if (text[index] === '"') return index;
+		if (quote === '"' && text[index] === "\\") index++;
+		else if (text[index] === quote) return index;
 	}
 	return -1;
 };
