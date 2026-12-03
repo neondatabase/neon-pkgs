@@ -1,5 +1,12 @@
 # neonctl
 
+## 9.12.4
+
+### Patch Changes
+
+- Updated dependencies [df2919e]
+  - neon@9.12.4
+
 ## 9.12.3
 
 ### Patch Changes
