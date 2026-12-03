@@ -58,8 +58,8 @@ Limits: values with lone surrogates cannot be written to a UTF-8 file, so no his
 Names outside `[A-Za-z_][A-Za-z0-9_]*` are not generated. What `dotenv` and `@next/env` read from
 the written file is not checked: they do not unescape `\"` or `\\`, and they strip inline
 comments. No value ends in a backslash: dotenv, and `readEnvFile` with it, takes a quote behind a
-backslash as escaped, so no quoting closes such a value where it was written (open). After an
-unclosed quote, only lines that cannot close it are generated, and no pulled
+backslash as escaped, so no quoting closes such a value where it was written (open). Unclosed
+quotes are double quotes. After one, only lines that cannot close it are generated, and no pulled
 value starts with `#`: the line written for it would close that quote, so the next identical
 pull appends it again (open). Which value wins when a file assigns a key twice is not checked. Whether `removed`
 names a key once or once per assignment is not checked: reported keys are compared as sets.
@@ -532,15 +532,17 @@ const sortedEntries = (map: Record<string, string>): [string, string][] =>
 	Object.entries(map).sort(byKey);
 
 /**
- * The value `readEnvFile` owes for an assignment: quotes it opens and closes are stripped and
- * double-quote escapes decoded; a backtick is no quote, and text after a closing quote keeps the
- * quotes in place.
+ * The value `readEnvFile` owes for an assignment, as dotenv reads it: the quotes it opens and
+ * closes are stripped, double-quote escapes are decoded, and single-quoted and backtick values
+ * are taken literally. Text after a closing quote keeps the quotes in place.
  */
 const readValue = (line: AssignLine): string => {
 	if (line.quote === "unclosed") return `"${line.value}`;
-	if (line.quote === "multiline-single" && line.trailing !== " # note")
+	if (line.trailing !== " # note" && line.quote === "multiline-single")
 		return line.value.split("~").join("\\'");
-	if (line.quote === "multiline-backtick" || line.trailing === " # note") {
+	if (line.trailing !== " # note" && line.quote === "multiline-backtick")
+		return line.value.split("~").join("\\`");
+	if (line.trailing === " # note") {
 		const prefix = `${line.indent}${line.exported}${line.key}${line.separator}`;
 		return renderLines(line).join("\n").slice(prefix.length).trim();
 	}
@@ -649,6 +651,7 @@ oracleProperty({
 			"line break in value",
 			"line separator in value",
 			"prototype-named key",
+			"value starts with a quote",
 		],
 		constructed: [
 			{
@@ -710,6 +713,18 @@ oracleProperty({
 				}),
 			},
 			{
+				name: "value starts with a quote",
+				enters: ["value starts with a quote", "value needs quotes"],
+				build: (generated): RoundTripHistory => ({
+					updates: [
+						["APP_SECRET", "`abc"],
+						["FOO", "'x"],
+						["PGHOST", '"y'],
+						["DATABASE_URL", "`"],
+					],
+				}),
+			},
+			{
 				name: "prototype-named key",
 				enters: ["prototype-named key"],
 				build: (generated): RoundTripHistory => ({
@@ -739,6 +754,9 @@ oracleProperty({
 			: []),
 		...(plan.updates.some(([k]) => k === "__proto__")
 			? ["prototype-named key"]
+			: []),
+		...(plan.updates.some(([, v]) => /^["'`]/.test(v))
+			? ["value starts with a quote"]
 			: []),
 	],
 	model: (plan) => [...plan.updates].sort(byKey),
