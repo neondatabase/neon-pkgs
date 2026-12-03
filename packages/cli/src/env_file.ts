@@ -258,6 +258,6 @@ const formatLine = (key: string, value: string): string => {
 /** Drop trailing blank lines so we don't accumulate them across repeated merges. */
 const trimTrailingBlank = (lines: string[]): string[] => {
 	const out = [...lines];
-	while (out.length > 0 && out[out.length - 1]?.trim() === "") out.pop();
+	while (out.length > 0 && out[out.length - 1].trim() === "") out.pop();
 	return out;
 };
