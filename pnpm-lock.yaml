@@ -274,6 +274,9 @@ importers:
       '@hono/node-server':
         specifier: 2.0.4
         version: 2.0.4(hono@4.12.25)
+      '@iarna/toml':
+        specifier: 2.2.5
+        version: 2.2.5
       '@neon/config':
         specifier: workspace:*
         version: link:../config
