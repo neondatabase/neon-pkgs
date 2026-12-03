@@ -382,6 +382,7 @@ oracleProperty({
 		states: [
 			"value needs quotes",
 			"line break in value",
+			"line separator in value",
 			"prototype-named key",
 		],
 		constructed: [
@@ -424,6 +425,26 @@ oracleProperty({
 				}),
 			},
 			{
+				name: "line separator in value",
+				enters: [
+					"line separator in value",
+					"line break in value",
+					"value needs quotes",
+				],
+				build: (generated): RoundTripHistory => ({
+					updates: [
+						["APP_SECRET", "a\u2028b\u2029c"],
+						...room(
+							generated.updates.filter(
+								([key]) => key !== "APP_SECRET",
+							),
+							MAX_UPDATES,
+							1,
+						),
+					],
+				}),
+			},
+			{
 				name: "prototype-named key",
 				enters: ["prototype-named key"],
 				build: (generated): RoundTripHistory => ({
@@ -447,6 +468,9 @@ oracleProperty({
 			: []),
 		...(plan.updates.some(([, v]) => LINE_BREAK.test(v))
 			? ["line break in value"]
+			: []),
+		...(plan.updates.some(([, v]) => /[\u2028\u2029]/.test(v))
+			? ["line separator in value"]
 			: []),
 		...(plan.updates.some(([k]) => k === "__proto__")
 			? ["prototype-named key"]
