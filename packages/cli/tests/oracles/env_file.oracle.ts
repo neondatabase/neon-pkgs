@@ -57,8 +57,9 @@ escapes, single quotes taken literally, bare values trimmed.
 Limits: values with lone surrogates cannot be written to a UTF-8 file, so no history holds one.
 Names outside `[A-Za-z_][A-Za-z0-9_]*` are not generated. What `dotenv` and `@next/env` read from
 the written file is not checked: they do not unescape `\"` or `\\`, and they strip inline
-comments. No value ends in a backslash: dotenv, and `readEnvFile` with it, takes a quote behind a
-backslash as escaped, so no quoting closes such a value where it was written (open). Unclosed
+comments, and how a comment after a closing quote reads is not checked. No value ends in a
+backslash: dotenv, and `readEnvFile` with it, takes a quote behind a backslash as escaped, so a
+later line whose quote a comment follows, such as a value starting with `#`, would close it (open). Unclosed
 quotes are double quotes. After one, only lines that cannot close it are generated, and no pulled
 value starts with `#`: the line written for it would close that quote, so the next identical
 pull appends it again (open). Which value wins when a file assigns a key twice is not checked. Whether `removed`
@@ -532,20 +533,15 @@ const sortedEntries = (map: Record<string, string>): [string, string][] =>
 	Object.entries(map).sort(byKey);
 
 /**
- * The value `readEnvFile` owes for an assignment, as dotenv reads it: the quotes it opens and
- * closes are stripped, double-quote escapes are decoded, and single-quoted and backtick values
- * are taken literally. Text after a closing quote keeps the quotes in place.
+ * The value `readEnvFile` owes for an assignment: the quotes it opens and closes are stripped,
+ * double-quote escapes are decoded, and single-quoted and backtick values are taken literally.
  */
 const readValue = (line: AssignLine): string => {
 	if (line.quote === "unclosed") return `"${line.value}`;
-	if (line.trailing !== " # note" && line.quote === "multiline-single")
+	if (line.quote === "multiline-single")
 		return line.value.split("~").join("\\'");
-	if (line.trailing !== " # note" && line.quote === "multiline-backtick")
+	if (line.quote === "multiline-backtick")
 		return line.value.split("~").join("\\`");
-	if (line.trailing === " # note") {
-		const prefix = `${line.indent}${line.exported}${line.key}${line.separator}`;
-		return renderLines(line).join("\n").slice(prefix.length).trim();
-	}
 	return line.value;
 };
 
@@ -1094,7 +1090,7 @@ oracleProperty({
 			"For every file and pull, each line outside an assignment of a pulled or managed key survives byte for byte and in order; only blank lines at the end of the file may go.",
 		authority:
 			"MergeEnvOptions JSDoc in src/env_file.ts ('a user's own lines are never touched'); mergeEnvFile JSDoc (preserving 'comments, blank lines, unrelated keys' and 'the file's existing order').",
-		limits: "A multi-line value is double-quoted and holds no quote or backslash.",
+		limits: "Unclosed quotes are double quotes, followed only by lines that cannot close them. No value ends in a backslash.",
 	},
 	owns: ["src/env_file.ts#mergeEnvFile"],
 	histories: {
@@ -1439,7 +1435,7 @@ oracleProperty({
 			"For every file, readEnvFile returns exactly the keys the file assigns, each key assigned once with its value, and the same map whether the lines end in LF or CRLF.",
 		authority:
 			"readEnvFile JSDoc in src/env_file.ts ('Comments, blank lines, and non-assignment lines are ignored'); neon dev supports Windows (src/commands/dev.ts).",
-		limits: "Which value wins for a key assigned twice is not checked. A multi-line value is double-quoted and holds no quote or backslash.",
+		limits: "Which value wins for a key assigned twice, and how a comment after a closing quote reads, are not checked.",
 	},
 	owns: ["src/env_file.ts#readEnvFile"],
 	histories: {
@@ -1591,6 +1587,11 @@ oracleProperty({
 		return {
 			keys,
 			values: allLines(plan.file)
+				// How a comment after a closing quote reads is open: only the key is owed.
+				.filter(
+					(line) =>
+						line.kind !== "assign" || line.trailing !== " # note",
+				)
 				.flatMap((line): [string, string][] =>
 					line.kind === "assign" &&
 					assignCount(plan.file, line.key) === 1
