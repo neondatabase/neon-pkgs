@@ -57,10 +57,10 @@ escapes, single quotes taken literally, bare values trimmed.
 Limits: values with lone surrogates cannot be written to a UTF-8 file, so no history holds one.
 Names outside `[A-Za-z_][A-Za-z0-9_]*` are not generated. What `dotenv` and `@next/env` read from
 the written file is not checked: they do not unescape `\"` or `\\`, and they strip inline
-comments. Which value wins when a file assigns a key twice is not checked. Whether `removed`
+comments. After an unclosed quote, only lines that cannot close it are generated, and no pulled
+value starts with `#`: the line written for it would close that quote, so the next identical
+pull appends it again (open). Which value wins when a file assigns a key twice is not checked. Whether `removed`
 names a key once or once per assignment is not checked: reported keys are compared as sets.
-Merge histories never end in a double quote that never closes: the lines a pull appends close
-it, so the next identical pull appends them again; refusing or tolerating such a file is open.
 */
 
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -142,7 +142,7 @@ const bareValue = fc.string({
 	),
 	maxLength: 24,
 });
-/** One line of a multi-line double-quoted value: no quote or backslash, so no escape applies. */
+/** One line of a multi-line quoted value: no quote or backslash, so no escape applies. */
 const multilinePart = fc.string({
 	unit: fc.constantFrom(
 		...chars(
@@ -165,7 +165,21 @@ const multilineValue = fc
 		},
 	);
 
-type Quote = "none" | "double" | "single" | "multiline" | "unclosed";
+type Quote =
+	| "none"
+	| "double"
+	| "single"
+	| "multiline"
+	| "multiline-single"
+	| "multiline-backtick"
+	| "unclosed";
+/** The quote a multi-line value opens with and closes with. */
+const MULTILINE_MARK: Partial<Record<Quote, string>> = {
+	multiline: '"',
+	"multiline-single": "'",
+	"multiline-backtick": "`",
+};
+const isMultiline = (quote: Quote) => MULTILINE_MARK[quote] !== undefined;
 type AssignLine = {
 	kind: "assign";
 	key: string;
@@ -182,12 +196,14 @@ type UserLine =
 	| { kind: "blank"; text: "" | "  " | "\t" }
 	| AssignLine;
 /**
- * `tail` is an assignment whose opening double quote never closes. It can only be last: a later
- * line holding a quote would close it.
+ * `tail` is an assignment whose opening double quote never closes. Only `afterTail` lines follow
+ * it: bare and double-quoted assignments of bare values. A double-quoted value starting with `#`
+ * would close it, as dotenv reads the rest as a comment.
  */
 type EnvFile = {
 	lines: UserLine[];
 	tail: AssignLine | null;
+	afterTail: AssignLine[];
 	ending: "\n" | "\r\n";
 	finalNewline: boolean;
 };
@@ -240,6 +256,8 @@ const userLine: fc.Arbitrary<UserLine> = fc.oneof(
 		}),
 	),
 	assignLine("multiline", multilineValue),
+	assignLine("multiline-single", multilineValue),
+	assignLine("multiline-backtick", multilineValue),
 );
 const envFileOf = (
 	tail: fc.Arbitrary<AssignLine | null>,
@@ -247,14 +265,18 @@ const envFileOf = (
 	fc.record({
 		lines: fc.array(userLine, { maxLength: MAX_LINES }),
 		tail,
+		afterTail: fc.array(
+			fc.oneof(
+				assignLine("none", bareValue),
+				assignLine("double", bareValue),
+			),
+			{ maxLength: 2 },
+		),
 		ending: fc.constantFrom("\n" as const, "\r\n" as const),
 		finalNewline: fc.boolean(),
 	});
-const envFile = envFileOf(
-	fc.option(assignLine("unclosed", bareValue), { nil: null }),
-);
-/** Merge histories leave out the unclosed tail: a pull's appended lines would close its quote. */
-const mergeFile = envFileOf(fc.constant(null));
+const unclosedLine = assignLine("unclosed", bareValue);
+const envFile = envFileOf(fc.option(unclosedLine, { nil: null }));
 const updatesOf = (keys: fc.Arbitrary<string>, value: fc.Arbitrary<string>) =>
 	fc.uniqueArray(fc.tuple(keys, value), {
 		selector: (entry) => entry[0],
@@ -265,7 +287,17 @@ const pullOf = (value: fc.Arbitrary<string>): fc.Arbitrary<Pull> =>
 		updates: updatesOf(fc.constantFrom(...KEYS), value),
 		managed: fc.subarray([...KEYS]),
 	});
-const mergeHistory = fc.record({ file: mergeFile, pull: pullOf(anyValue) });
+/**
+ * After an unclosed quote, a pulled value starting with `#` would be written as `KEY="#…"`,
+ * which closes that quote; those pulls are left out of files with one.
+ */
+const mergeHistory: fc.Arbitrary<MergeHistory> = fc.oneof(
+	fc.record({ file: envFileOf(fc.constant(null)), pull: pullOf(anyValue) }),
+	fc.record({
+		file: envFileOf(unclosedLine),
+		pull: pullOf(anyValue.filter((value) => !/^\s*#/.test(value))),
+	}),
+);
 
 /** A user assignment in the plainest layout, for constructed histories. */
 const assign = (
@@ -283,9 +315,12 @@ const assign = (
 	trailing: "",
 });
 
-/** Every user line of a file, the unclosed tail last. */
-const allLines = (file: EnvFile): UserLine[] =>
-	file.tail ? [...file.lines, file.tail] : file.lines;
+/** Every user line of a file in order: the lines, the unclosed tail, then what follows it. */
+const allLines = (file: EnvFile): UserLine[] => [
+	...file.lines,
+	...(file.tail ? [file.tail] : []),
+	...file.afterTail,
+];
 
 /** Room for the lines and keys a constructed history adds to a generated one. */
 const room = <T>(items: readonly T[], max: number, added: number): T[] =>
@@ -307,13 +342,14 @@ const renderLines = (line: UserLine): string[] => {
 	if (line.kind === "commented-out") return [`# ${line.key}=${line.value}`];
 	if (line.kind === "blank") return [line.text];
 	const prefix = `${line.indent}${line.exported}${line.key}${line.separator}`;
-	if (line.quote === "multiline") {
+	const mark = MULTILINE_MARK[line.quote];
+	if (mark !== undefined) {
 		const parts = line.value.split("\n");
 		return parts.map((part, index) =>
 			index === 0
-				? `${prefix}"${part}`
+				? `${prefix}${mark}${part}`
 				: index === parts.length - 1
-					? `${part}"${line.trailing}`
+					? `${part}${mark}${line.trailing}`
 					: part,
 		);
 	}
@@ -731,6 +767,7 @@ oracleProperty({
 			"keys appended",
 			"pulled multi-line assignment",
 			"prototype-named managed key pruned",
+			"pulled key after an unclosed quote",
 		],
 		measured: ["pulled key already on disk"],
 		constructed: [
@@ -795,6 +832,7 @@ oracleProperty({
 					file: {
 						...generated.file,
 						tail: null,
+						afterTail: [],
 						lines: generated.file.lines.filter(
 							(line) =>
 								line.kind !== "assign" ||
@@ -832,6 +870,23 @@ oracleProperty({
 					pull: {
 						updates: [["APP_SECRET", "new"]],
 						managed: generated.pull.managed,
+					},
+				}),
+			},
+			{
+				name: "pulled key after an unclosed quote",
+				enters: ["pulled key after an unclosed quote"],
+				build: (generated): MergeHistory => ({
+					file: {
+						...generated.file,
+						tail: assign("APP_SECRET", "abc", "unclosed"),
+						afterTail: [assign("DATABASE_URL", "old", "double")],
+					},
+					pull: {
+						updates: [["DATABASE_URL", "new value"]],
+						managed: generated.pull.managed.filter(
+							(key) => key !== "APP_SECRET",
+						),
 					},
 				}),
 			},
@@ -875,7 +930,7 @@ oracleProperty({
 			...(plan.file.lines.some(
 				(line) =>
 					line.kind === "assign" &&
-					line.quote === "multiline" &&
+					isMultiline(line.quote) &&
 					pulled.includes(line.key),
 			)
 				? ["pulled multi-line assignment"]
@@ -884,6 +939,10 @@ oracleProperty({
 				(k) => k === "constructor" || k === "__proto__",
 			)
 				? ["prototype-named managed key pruned"]
+				: []),
+			...(plan.file.tail &&
+			plan.file.afterTail.some((line) => pulled.includes(line.key))
+				? ["pulled key after an unclosed quote"]
 				: []),
 			...(pulled.some((k) => hasAssign(plan.file, k))
 				? ["pulled key already on disk"]
@@ -987,6 +1046,7 @@ oracleProperty({
 						ending: "\n",
 						finalNewline: true,
 						tail: null,
+						afterTail: [],
 						lines: [
 							{ kind: "comment", text: "mine" },
 							{ ...assign("FOO", "bar"), separator: " = " },
@@ -1070,6 +1130,42 @@ oracleProperty({
 				}),
 			},
 			{
+				name: "single-quoted multi-line value holds a pulled key's line",
+				enters: [
+					"multi-line value holds a pulled key's line",
+					"user lines around pulled lines",
+				],
+				build: (generated): MergeHistory => ({
+					file: {
+						...generated.file,
+						lines: [
+							assign("DATABASE_URL", "postgres://old"),
+							assign(
+								"APP_SECRET",
+								"see:\nDATABASE_URL=example",
+								"multiline-single",
+							),
+							...room(
+								generated.file.lines.filter(
+									(line) =>
+										line.kind !== "assign" ||
+										(line.key !== "APP_SECRET" &&
+											line.key !== "DATABASE_URL"),
+								),
+								MAX_LINES,
+								2,
+							),
+						],
+					},
+					pull: {
+						updates: [["DATABASE_URL", "postgres://new"]],
+						managed: generated.pull.managed.filter(
+							(key) => key !== "APP_SECRET",
+						),
+					},
+				}),
+			},
+			{
 				name: "blank line before a pulled line",
 				enters: [
 					"blank line before a pulled line",
@@ -1080,6 +1176,7 @@ oracleProperty({
 						ending: "\n",
 						finalNewline: true,
 						tail: null,
+						afterTail: [],
 						lines: [
 							{ kind: "comment", text: "mine" },
 							{ kind: "blank", text: "" },
@@ -1109,7 +1206,7 @@ oracleProperty({
 			...(lines.some(
 				(l) =>
 					l.kind === "assign" &&
-					l.quote === "multiline" &&
+					isMultiline(l.quote) &&
 					!touched.has(l.key) &&
 					l.value
 						.split("\n")
@@ -1215,6 +1312,7 @@ oracleProperty({
 					file: {
 						...generated.file,
 						tail: null,
+						afterTail: [],
 						lines: [
 							{ kind: "comment", text: "only comments" },
 							...room(
@@ -1255,6 +1353,7 @@ oracleProperty({
 					file: {
 						...generated.file,
 						tail: null,
+						afterTail: [],
 						lines: [
 							{
 								kind: "commented-out",
@@ -1279,6 +1378,14 @@ oracleProperty({
 					file: {
 						...generated.file,
 						tail: assign("PGHOST", "abc", "unclosed"),
+						afterTail: [
+							assign(
+								"DATABASE_URL",
+								"postgresql://h/db?ssl=1",
+								"double",
+							),
+							assign("FOO", "1"),
+						],
 					},
 				}),
 			},
@@ -1318,7 +1425,7 @@ oracleProperty({
 			? ["commented-out assignment"]
 			: []),
 		...(plan.file.lines.some(
-			(l) => l.kind === "assign" && l.quote === "multiline",
+			(l) => l.kind === "assign" && isMultiline(l.quote),
 		)
 			? ["multi-line value"]
 			: []),
@@ -1343,7 +1450,9 @@ oracleProperty({
 									line.key,
 									line.quote === "unclosed"
 										? `"${line.value}`
-										: line.value,
+										: line.quote === "multiline-backtick"
+											? `\`${line.value}\``
+											: line.value,
 								],
 							]
 						: [],
@@ -1438,7 +1547,7 @@ oracleProperty({
 			"For every file and pull, merging the same pull twice gives the same file as merging it once.",
 		authority:
 			"src/commands/env.test.ts ('The values a pull writes have to survive the next pull'); a setter is idempotent when set to the same value.",
-		limits: "Lone surrogates cannot be written as UTF-8. No file ends in a double quote that never closes: the first pull's appended lines close it, so the second pull appends them again (open).",
+		limits: "Lone surrogates cannot be written as UTF-8.",
 	},
 	owns: ["src/env_file.ts#mergeEnvFile"],
 	histories: {
@@ -1582,6 +1691,7 @@ oracleProperty({
 					file: {
 						...generated.file,
 						tail: null,
+						afterTail: [],
 						lines: generated.file.lines.filter(
 							(line) =>
 								line.kind !== "assign" ||
