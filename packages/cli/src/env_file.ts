@@ -159,13 +159,9 @@ export const readEnvFile = (path: string): Record<string, string> => {
 	const lines = readFileSync(path, "utf8").split(/\r?\n/);
 	// fromEntries defines own properties, so a `__proto__` key stays a key.
 	return Object.fromEntries(
-		entriesOf(lines).flatMap((entry) => {
-			const parsed =
-				entry.key === null
-					? null
-					: parseAssignment(entry.lines.join("\n"));
-			return parsed ? [[parsed.key, parsed.value]] : [];
-		}),
+		entriesOf(lines).flatMap(({ key, lines }) =>
+			key === null ? [] : [[key, valueOf(lines.join("\n"))]],
+		),
 	);
 };
 
@@ -234,20 +230,11 @@ const parseKey = (line: string): string | null => {
 };
 
 /**
- * Parse a `KEY=value` dotenv line into its key and unquoted value, or `null` for
- * comments / blank lines / non-assignments. Mirrors {@link formatLine}'s quoting. The value
- * matches any character, so a multi-line value and U+2028 / U+2029 stay in it.
+ * The unquoted value of an assignment entry {@link parseKey} matched: everything after the
+ * first `=`, which the key and `export` cannot contain. Mirrors {@link formatLine}'s quoting.
  */
-const parseAssignment = (
-	line: string,
-): { key: string; value: string } | null => {
-	const match =
-		/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/s.exec(line);
-	const key = match?.[1];
-	const raw = match?.[2];
-	if (key === undefined || raw === undefined) return null;
-	return { key, value: unquote(raw.trim()) };
-};
+const valueOf = (assignment: string): string =>
+	unquote(assignment.slice(assignment.indexOf("=") + 1).trim());
 
 const UNESCAPE: Record<string, string> = {
 	"\\": "\\",
