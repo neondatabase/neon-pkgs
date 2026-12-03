@@ -65,8 +65,8 @@ export type MergeEnvOptions = {
 
 /**
  * Merge `updates` into the dotenv content at `path`, preserving every other line
- * (comments, blank lines, unrelated keys) and the file's existing order. Keys present in
- * both are updated in place; keys only in `updates` are appended. A non-existent file is
+ * (comments, blank lines, unrelated keys, multi-line values) and the file's existing order.
+ * Keys present in both are updated in place; keys only in `updates` are appended. A non-existent file is
  * treated as empty. When `managedKeys` is given, any owned key on disk that is absent from
  * `updates` is removed. Returns the keys written and the (managed) keys removed.
  */
@@ -110,25 +110,23 @@ export const mergeEnvContent = (
 
 	const remaining = new Set(keys);
 	const removed: string[] = [];
-	const lines = original === "" ? [] : original.split("\n");
 
-	// Walk the file: drop stale owned lines, update existing keys in place (so their position
+	// Walk the file: drop stale owned entries, update existing keys in place (so their position
 	// and any surrounding comments are preserved), and pass everything else through untouched.
-	// Every line of a pulled key is rewritten: dotenv readers take the last one, so a stale
-	// duplicate below the first would win.
+	// Every assignment of a pulled key is rewritten: dotenv readers take the last one, so a
+	// stale duplicate below the first would win.
 	const updatedLines: string[] = [];
-	for (const line of lines) {
-		const key = parseKey(line);
-		if (key !== null && stale.has(key)) {
-			removed.push(key);
+	for (const entry of entriesOf(original.split("\n"))) {
+		if (entry.key !== null && stale.has(entry.key)) {
+			removed.push(entry.key);
 			continue;
 		}
-		if (key !== null && pulled.has(key)) {
-			remaining.delete(key);
-			updatedLines.push(formatLine(key, updates[key]));
+		if (entry.key !== null && pulled.has(entry.key)) {
+			remaining.delete(entry.key);
+			updatedLines.push(formatLine(entry.key, updates[entry.key]));
 			continue;
 		}
-		updatedLines.push(line);
+		updatedLines.push(...entry.lines);
 	}
 
 	// Append keys that weren't already present, in the order they were given.
@@ -149,27 +147,62 @@ export const mergeEnvContent = (
 /**
  * Read a dotenv file at `path` into a plain `{ KEY: value }` map. A non-existent file is an
  * error (callers pass an explicit `--env` path, so a typo should fail loudly rather than
- * silently load nothing). Lines may end in LF or CRLF. Quotes are stripped, and `\"`, `\\`,
- * `\n` and `\r` are unescaped inside double quotes, matching the quoting {@link mergeEnvFile}
- * writes. Comments, blank lines, and non-assignment lines are ignored.
+ * silently load nothing). Lines may end in LF or CRLF, and a double-quoted value may span lines.
+ * Quotes are stripped, and `\"`, `\\`, `\n` and `\r` are unescaped inside double quotes,
+ * matching the quoting {@link mergeEnvFile} writes. Comments, blank lines, and non-assignment
+ * lines are ignored.
  */
 export const readEnvFile = (path: string): Record<string, string> => {
 	if (!existsSync(path)) {
 		throw new Error(`Env file not found: ${path}`);
 	}
-	const out: Record<string, string> = {};
-	for (const line of readFileSync(path, "utf8").split("\n")) {
-		const parsed = parseAssignment(line);
-		// Assignment would make `__proto__` set the prototype instead of a key.
-		if (parsed)
-			Object.defineProperty(out, parsed.key, {
-				value: parsed.value,
-				enumerable: true,
-				writable: true,
-				configurable: true,
-			});
+	const lines = readFileSync(path, "utf8").split(/\r?\n/);
+	// fromEntries defines own properties, so a `__proto__` key stays a key.
+	return Object.fromEntries(
+		entriesOf(lines).flatMap((entry) => {
+			const parsed =
+				entry.key === null
+					? null
+					: parseAssignment(entry.lines.join("\n"));
+			return parsed ? [[parsed.key, parsed.value]] : [];
+		}),
+	);
+};
+
+/** One dotenv entry: an assignment, which spans lines when its double-quoted value does, or any other line. */
+type EnvEntry = { key: string | null; lines: string[] };
+
+const entriesOf = (lines: string[]): EnvEntry[] => {
+	const entries: EnvEntry[] = [];
+	for (let start = 0; start < lines.length; start++) {
+		const line = lines[start];
+		const key = parseKey(line);
+		let end = start;
+		if (key !== null && opensMultilineValue(line)) {
+			const close = lines.findIndex(
+				(next, index) => index > start && closingQuote(next, 0) !== -1,
+			);
+			if (close !== -1) end = close;
+		}
+		entries.push({ key, lines: lines.slice(start, end + 1) });
+		start = end;
 	}
-	return out;
+	return entries;
+};
+
+/** Whether an assignment line opens a double-quoted value that does not close on it. */
+const opensMultilineValue = (line: string): boolean => {
+	const value = line.slice(line.indexOf("=") + 1).trimStart();
+	return value.startsWith('"') && closingQuote(value, 1) === -1;
+};
+
+/** Index of the first `"` at or after `from` that no backslash escapes, or -1. */
+const closingQuote = (text: string, from: number): number => {
+	for (let index = from; index < text.length; index++) {
+		if (text[index] === "\\") index++;
+		else if (text[index] === '"') return index;
+	}
+	return -1;
 };
 
 /**
@@ -203,8 +236,7 @@ const parseKey = (line: string): string | null => {
 /**
  * Parse a `KEY=value` dotenv line into its key and unquoted value, or `null` for
  * comments / blank lines / non-assignments. Mirrors {@link formatLine}'s quoting. The value
- * matches any character, so a CRLF line's `\r` reaches the trim and U+2028 / U+2029 stay in
- * the value.
+ * matches any character, so a multi-line value and U+2028 / U+2029 stay in it.
  */
 const parseAssignment = (
 	line: string,
