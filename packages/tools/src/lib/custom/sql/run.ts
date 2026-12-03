@@ -19,12 +19,15 @@ import {
 	roleNameField,
 	sqlClient,
 	sqlMetadata,
+	unparsedTypes,
 } from "./connection.js";
 import {
 	capRows,
+	parseRows,
 	type Row,
 	SQL_DEFAULT_MAX_ROWS,
 	SQL_MAX_ROWS_LIMIT,
+	type UnparsedResult,
 } from "./rows.js";
 
 export const sqlWriteAnnotations: NeonToolAnnotations = {
@@ -79,14 +82,17 @@ export const explainSqlInputSchema = z.strictObject({
 		),
 });
 
+const unparsed = { types: unparsedTypes } as const;
+const unparsedResults = { arrayMode: true, fullResults: true } as const;
+
 /** One caller statement, in its own `READ ONLY` transaction when `readOnly` is set. */
-export const runStatement = async (
+const runUnparsedStatement = async (
 	neonClient: NeonClient<true>,
 	target: ConnectionTarget,
 	sql: string,
 	context: NeonToolExecutionContext,
 	signal?: AbortSignal,
-): Promise<Row[]> => {
+): Promise<UnparsedResult> => {
 	const connection = await resolveConnection(
 		neonClient,
 		target,
@@ -95,21 +101,22 @@ export const runStatement = async (
 	);
 	const query = sqlClient(connection.uri, signal);
 	if (context.readOnly === true) {
-		const [rows] = await query.transaction([query.query(sql)], {
-			readOnly: true,
-		});
-		return rows;
+		const [result] = await query.transaction(
+			[query.query(sql, [], unparsed)],
+			{ ...unparsedResults, readOnly: true },
+		);
+		return result;
 	}
-	return query.query(sql);
+	return query.query(sql, [], { ...unparsed, ...unparsedResults });
 };
 
-export const runTransaction = async (
+const runUnparsedTransaction = async (
 	neonClient: NeonClient<true>,
 	target: ConnectionTarget,
 	statements: readonly string[],
 	context: NeonToolExecutionContext,
 	signal?: AbortSignal,
-): Promise<Row[][]> => {
+): Promise<UnparsedResult[]> => {
 	const connection = await resolveConnection(
 		neonClient,
 		target,
@@ -118,9 +125,38 @@ export const runTransaction = async (
 	);
 	const query = sqlClient(connection.uri, signal);
 	return query.transaction(
-		statements.map((statement) => query.query(statement)),
+		statements.map((statement) => query.query(statement, [], unparsed)),
+		unparsedResults,
 	);
 };
+
+export const runStatement = async (
+	neonClient: NeonClient<true>,
+	target: ConnectionTarget,
+	sql: string,
+	context: NeonToolExecutionContext,
+	signal?: AbortSignal,
+): Promise<Row[]> =>
+	parseRows(
+		await runUnparsedStatement(neonClient, target, sql, context, signal),
+	);
+
+export const runTransaction = async (
+	neonClient: NeonClient<true>,
+	target: ConnectionTarget,
+	statements: readonly string[],
+	context: NeonToolExecutionContext,
+	signal?: AbortSignal,
+): Promise<Row[][]> =>
+	(
+		await runUnparsedTransaction(
+			neonClient,
+			target,
+			statements,
+			context,
+			signal,
+		)
+	).map((result) => parseRows(result));
 
 export const explainStatement = (
 	neonClient: NeonClient<true>,
@@ -171,7 +207,7 @@ export const runSqlTool = (options: ToolClientOptions) =>
 		},
 		async (neonClient, input, signal, context) =>
 			capRows(
-				await runStatement(
+				await runUnparsedStatement(
 					neonClient,
 					input,
 					input.sql,
@@ -198,14 +234,14 @@ export const runSqlTransactionTool = (options: ToolClientOptions) =>
 			metadata: sqlMetadata(false),
 		},
 		async (neonClient, input, signal, context) => {
-			const results = await runTransaction(
+			const results = await runUnparsedTransaction(
 				neonClient,
 				input,
 				input.sql_statements,
 				context,
 				signal,
 			);
-			return results.map((rows) => capRows(rows, input.max_rows));
+			return results.map((result) => capRows(result, input.max_rows));
 		},
 	);
 
