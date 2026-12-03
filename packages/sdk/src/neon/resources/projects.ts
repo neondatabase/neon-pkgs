@@ -441,10 +441,17 @@ export class Projects<DThrow extends boolean> {
 					signal,
 				});
 			},
-			(data) => ({
-				items: data?.projects ?? [],
-				cursor: data?.pagination?.cursor,
-			}),
+			(data) => {
+				const items = data?.projects ?? [];
+				// The API returns a cursor on every page, the last one included, so
+				// following it would always end on a request for an empty page.
+				const last =
+					query.limit !== undefined && items.length < query.limit;
+				return {
+					items,
+					cursor: last ? undefined : data?.pagination?.cursor,
+				};
+			},
 			() => this.#ctx.deadlineFor(opts),
 			this.#ctx.shouldThrow(opts),
 			this.#ctx.client,
