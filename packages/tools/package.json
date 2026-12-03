@@ -114,6 +114,7 @@
 		"eve": "0.29.5",
 		"tsdown": "catalog:",
 		"typescript": "catalog:",
+		"undici": "^7.28.0",
 		"vitest": "catalog:"
 	},
 	"engines": {
