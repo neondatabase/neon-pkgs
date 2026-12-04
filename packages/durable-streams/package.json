@@ -1,6 +1,6 @@
 {
 	"name": "@neon/durable-streams",
-	"version": "0.0.0",
+	"version": "0.0.1",
 	"license": "Apache-2.0",
 	"description": "An embeddable Durable Streams server for Neon",
 	"type": "module",
