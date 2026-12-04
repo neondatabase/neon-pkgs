@@ -1,5 +1,5 @@
 import {
-	type LiveQueryError,
+	type AutoRenewingSubscription,
 	type LiveQuerySnapshot,
 	type LiveQueryState,
 	type MaterializedLiveQuerySubscription,
@@ -20,10 +20,13 @@ export class ReactLiveQueryStore<Row> {
 	private readonly stateListeners = new Set<StateListener>();
 	private readonly updateListeners = new Set<UpdateListener<Row>>();
 	private readonly initialSnapshot: LiveQuerySnapshot<Row>;
-	private readonly queryRefresh: QueryRefreshController<Row>;
-	private subscription?: MaterializedLiveQuerySubscription<Row>;
+	private query: SealedLiveQuery<Row>;
+	private refreshQuery?: () => Promise<SealedLiveQuery<Row>>;
+	private stopRenewing?: () => void;
+	private subscription?: AutoRenewingSubscription<
+		MaterializedLiveQuerySubscription<Row>
+	>;
 	private detachForwarders?: () => void;
-	private refreshError?: LiveQueryError;
 	private snapshot: LiveQuerySnapshot<Row>;
 	private hookSnapshot: LiveQuerySnapshot<Row>;
 
@@ -34,6 +37,7 @@ export class ReactLiveQueryStore<Row> {
 		query: SealedLiveQuery<Row>,
 		initialData?: readonly Row[],
 	) {
+		this.query = query;
 		this.initialSnapshot = Object.freeze({
 			status: "connecting",
 			error: undefined,
@@ -44,21 +48,6 @@ export class ReactLiveQueryStore<Row> {
 		});
 		this.snapshot = this.initialSnapshot;
 		this.hookSnapshot = this.initialSnapshot;
-		this.queryRefresh = new QueryRefreshController({
-			query,
-			renewSubscription: (replacement) =>
-				this.subscription?.renew(replacement) ?? Promise.resolve(),
-			onSubscriptionRenewed: () => {
-				this.refreshError = undefined;
-				const subscription = this.subscription;
-				if (subscription) this.update(subscription.getSnapshot());
-			},
-			onRefreshExhausted: (error) => {
-				this.refreshError = new QueryRefreshError(error);
-				const subscription = this.subscription;
-				if (subscription) this.update(subscription.getSnapshot());
-			},
-		});
 		this.utils = Object.freeze({
 			getState: this.getState,
 			getSnapshot: this.getSnapshot,
@@ -74,7 +63,16 @@ export class ReactLiveQueryStore<Row> {
 	setRefreshCallback(
 		refreshQuery: (() => Promise<SealedLiveQuery<Row>>) | undefined,
 	): void {
-		this.queryRefresh.setRefreshCallback(refreshQuery);
+		if (this.refreshQuery === refreshQuery) return;
+		const wasEnabled = this.refreshQuery !== undefined;
+		this.refreshQuery = refreshQuery;
+		// The stable sealer reads the current callback; identity changes must not
+		// discard a successful request that is already in flight.
+		if (wasEnabled && refreshQuery) return;
+		this.stopRenewing?.();
+		this.stopRenewing = refreshQuery
+			? this.subscription?.autoRenew()
+			: undefined;
 	}
 
 	subscribe = (listener: () => void): (() => void) => {
@@ -128,19 +126,30 @@ export class ReactLiveQueryStore<Row> {
 			: Promise.reject(new Error("Live query is not subscribed"));
 	};
 
-	private renew = (query: SealedLiveQuery<Row>): Promise<void> =>
-		this.queryRefresh.replaceSealedQuery(query);
+	private renew = async (query: SealedLiveQuery<Row>): Promise<void> => {
+		if (query.queryFingerprint !== this.query.queryFingerprint) {
+			throw new Error("Live-query renewal must be for the same query");
+		}
+		const subscription = this.subscription;
+		await subscription?.renew(query);
+		if (this.subscription === subscription) this.query = query;
+	};
 
 	private open(): void {
 		if (this.subscription) return;
-		const subscription = this.client.subscribe(
-			this.queryRefresh.currentQuery(),
-			{ initialData: this.initialSnapshot.data },
-		);
+		const subscription = this.client.subscribe(this.query, {
+			initialData: this.initialSnapshot.data,
+			sealer: {
+				seal: () => {
+					if (!this.refreshQuery)
+						throw new Error("No query refresh callback");
+					return this.refreshQuery();
+				},
+			},
+		});
 		this.subscription = subscription;
-		this.queryRefresh.setSubscription(subscription);
 		this.snapshot = subscription.getSnapshot();
-		this.hookSnapshot = this.withRefreshError(this.snapshot);
+		this.hookSnapshot = this.snapshot;
 		const unsubscribers = [
 			subscription.onChange((snapshot) => this.update(snapshot)),
 			subscription.onStateChange((state) =>
@@ -153,52 +162,34 @@ export class ReactLiveQueryStore<Row> {
 		this.detachForwarders = () => {
 			for (const unsubscribe of unsubscribers) unsubscribe();
 		};
-		this.queryRefresh.start();
+		if (this.refreshQuery) this.stopRenewing = subscription.autoRenew();
 	}
 
 	private close(): void {
-		this.queryRefresh.stop();
+		if (this.subscription) {
+			this.query =
+				QueryRefreshController.forSubscription(
+					this.subscription,
+				)?.currentQuery() ?? this.query;
+		}
+		this.stopRenewing?.();
+		this.stopRenewing = undefined;
 		this.detachForwarders?.();
 		this.detachForwarders = undefined;
 		this.subscription?.unsubscribe();
 		this.subscription = undefined;
-		this.queryRefresh.setSubscription(undefined);
-		this.refreshError = undefined;
 		this.snapshot = this.initialSnapshot;
 		this.hookSnapshot = this.initialSnapshot;
 	}
 
 	private update(snapshot: LiveQuerySnapshot<Row>): void {
 		this.snapshot = snapshot;
-		const nextHookSnapshot = this.withRefreshError(snapshot);
+		const nextHookSnapshot = snapshot;
 		if (nextHookSnapshot !== this.hookSnapshot) {
 			this.hookSnapshot = nextHookSnapshot;
 			notify(this.reactListeners);
 		}
 		notify(this.snapshotListeners, snapshot);
-	}
-
-	private withRefreshError(
-		snapshot: LiveQuerySnapshot<Row>,
-	): LiveQuerySnapshot<Row> {
-		return this.refreshError
-			? Object.freeze({
-					status: "error",
-					error: this.refreshError,
-					data: snapshot.data,
-				})
-			: snapshot;
-	}
-}
-
-class QueryRefreshError extends Error implements LiveQueryError {
-	readonly code = "QUERY_REFRESH_FAILED";
-	readonly retryable = false;
-	readonly traceId = "client";
-
-	constructor(readonly cause: unknown) {
-		super("Live query refresh failed");
-		this.name = "LiveQueryError";
 	}
 }
 

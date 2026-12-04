@@ -1541,6 +1541,176 @@ describe("RealtimeClient", () => {
 		client.close();
 	});
 
+	it.each([
+		false,
+		true,
+	])("automatically renews a subscription only after opt-in (materialized: %s)", async (materialized) => {
+		useFakeWebSocket();
+		vi.useFakeTimers();
+		const client = createRealtimeClient({ url: "ws://live.test/v1" });
+		const initial = query("initial");
+		const seal = vi.fn(async () => query("replacement"));
+		const subscription = materialized
+			? client.subscribe(initial, { sealer: { seal } })
+			: client.subscribe(initial, {
+					materialize: false,
+					sealer: { seal },
+				});
+		const socket = connectAndAdmit();
+		answerHeartbeats(socket);
+		baselineSync(socket, "before");
+		await vi.advanceTimersByTimeAsync(40_000);
+		expect(seal).not.toHaveBeenCalled();
+		const stop = subscription.autoRenew();
+		expect(subscription.autoRenew()).toBe(stop);
+		await vi.advanceTimersByTimeAsync(10_000);
+		expect(seal).toHaveBeenCalledOnce();
+		expect(socket.sent.at(-1)).toMatchObject({
+			type: "renew",
+			authorization: query("replacement").capability,
+		});
+		socket.receive({ type: "renewed", live_id: "41" });
+		await vi.advanceTimersByTimeAsync(0);
+		expect(subscription.getState().status).toBe("live");
+		stop();
+		await vi.advanceTimersByTimeAsync(50_000);
+		expect(seal).toHaveBeenCalledOnce();
+		client.close();
+	});
+
+	it.each([
+		"stop",
+		"unsubscribe",
+		"close",
+	] as const)("aborts a pending seal and ignores its result on %s", async (action) => {
+		useFakeWebSocket();
+		vi.useFakeTimers();
+		const client = createRealtimeClient({ url: "ws://live.test/v1" });
+		let resolve!: (query: SealedLiveQuery<MessageRow>) => void;
+		let signal: AbortSignal | undefined;
+		const seal = vi.fn((options?: { signal?: AbortSignal }) => {
+			signal = options?.signal;
+			return new Promise<SealedLiveQuery<MessageRow>>((done) => {
+				resolve = done;
+			});
+		});
+		const subscription = client.subscribe(
+			{ ...query("initial"), expiresAt: Date.now() + 10_001 },
+			{ sealer: { seal } },
+		);
+		const socket = connectAndAdmit();
+		answerHeartbeats(socket);
+		baselineSync(socket, "before");
+		const stop = subscription.autoRenew();
+		await vi.advanceTimersByTimeAsync(1);
+		expect(seal).toHaveBeenCalledOnce();
+		if (action === "stop") stop();
+		else if (action === "unsubscribe") subscription.unsubscribe();
+		else client.close();
+		expect(signal?.aborted).toBe(true);
+		resolve(query("late"));
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(socket.sent.some((message) => message.type === "renew")).toBe(
+			false,
+		);
+		client.close();
+	});
+
+	it("reschedules automatic renewal after manual renewal", async () => {
+		useFakeWebSocket();
+		vi.useFakeTimers();
+		const client = createRealtimeClient({ url: "ws://live.test/v1" });
+		const seal = vi.fn(async () => query("automatic"));
+		const subscription = client.subscribe(
+			{ ...query("initial"), expiresAt: Date.now() + 15_000 },
+			{ sealer: { seal } },
+		);
+		const socket = connectAndAdmit();
+		answerHeartbeats(socket);
+		baselineSync(socket, "before");
+		const stop = subscription.autoRenew();
+		const pending = subscription.renew(query("manual"));
+		stop();
+		socket.receive({ type: "renewed", live_id: "41" });
+		await pending;
+		subscription.autoRenew();
+		stop();
+		await vi.advanceTimersByTimeAsync(5_000);
+		expect(seal).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(45_000);
+		expect(seal).toHaveBeenCalledOnce();
+		client.close();
+	});
+
+	it("does not let an older renewal acceptance hide a newer refresh failure", async () => {
+		useFakeWebSocket();
+		vi.useFakeTimers();
+		const client = createRealtimeClient({ url: "ws://live.test/v1" });
+		const seal = vi
+			.fn(async () => query("wrong", "22".repeat(32)))
+			.mockImplementationOnce(async () => ({
+				...query("valid"),
+				expiresAt: Date.now() + 10_001,
+			}));
+		const subscription = client.subscribe(
+			{ ...query("initial"), expiresAt: Date.now() + 10_001 },
+			{ sealer: { seal } },
+		);
+		const socket = connectAndAdmit();
+		answerHeartbeats(socket);
+		baselineSync(socket, "before");
+		subscription.autoRenew();
+		await vi.advanceTimersByTimeAsync(1);
+		expect(socket.sent.at(-1)).toMatchObject({
+			type: "renew",
+			authorization: query("valid").capability,
+		});
+		await vi.advanceTimersByTimeAsync(1_000);
+		const failed = subscription.getState();
+		expect(failed).toMatchObject({
+			status: "error",
+			error: { code: "QUERY_REFRESH_FAILED" },
+		});
+		socket.receive({ type: "renewed", live_id: "41" });
+		await vi.advanceTimersByTimeAsync(0);
+		expect(subscription.getState()).toBe(failed);
+		const recovery = subscription.renew(query("manual recovery"));
+		socket.receive({ type: "renewed", live_id: "41" });
+		await recovery;
+		expect(subscription.getState().status).toBe("live");
+		client.close();
+	});
+
+	it("keeps a refresh error visible until manual renewal succeeds", async () => {
+		useFakeWebSocket();
+		vi.useFakeTimers();
+		const client = createRealtimeClient({ url: "ws://live.test/v1" });
+		const seal = vi.fn(async () => query("wrong", "22".repeat(32)));
+		const subscription = client.subscribe(
+			{ ...query("initial"), expiresAt: Date.now() + 10_001 },
+			{ sealer: { seal } },
+		);
+		const socket = connectAndAdmit();
+		answerHeartbeats(socket);
+		baselineSync(socket, "before");
+		subscription.autoRenew();
+		await vi.advanceTimersByTimeAsync(1);
+		expect(subscription.getSnapshot()).toMatchObject({
+			status: "error",
+			error: { code: "QUERY_REFRESH_FAILED" },
+			data: [{ id: 1, title: "before" }],
+		});
+		const pending = subscription.renew(query("correct"));
+		socket.receive({ type: "renewed", live_id: "41" });
+		await pending;
+		expect(subscription.getSnapshot()).toMatchObject({
+			status: "live",
+			error: undefined,
+			data: [{ id: 1, title: "before" }],
+		});
+		client.close();
+	});
+
 	it("renews only with a sealed query for the same query", async () => {
 		useFakeWebSocket();
 		const client = createRealtimeClient({
@@ -2198,4 +2368,14 @@ function compactJwe(payload: string): string {
 		}),
 	).toString("base64url");
 	return `${header}..a.${Buffer.from(payload).toString("base64url")}.c`;
+}
+
+function answerHeartbeats(socket: FakeWebSocket): void {
+	const send = socket.send.bind(socket);
+	vi.spyOn(socket, "send").mockImplementation((data) => {
+		send(data);
+		const message = JSON.parse(data);
+		if (message.type === "ping")
+			socket.receive({ type: "pong", token: message.token });
+	});
 }

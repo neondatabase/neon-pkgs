@@ -13,7 +13,7 @@ React integration for [`@neon/realtime`](../realtime). It provides one shared
 npm install @neon/realtime @neon/realtime-react react
 ```
 
-> **Requirements:** Node.js >= 20.19, `@neon/realtime` 0.2, and React 18 or 19.
+> **Requirements:** Node.js >= 20.19, `@neon/realtime` 0.3, and React 18 or 19.
 > The core SDK and React are peer dependencies, so applications control their
 > installed versions.
 
@@ -94,8 +94,10 @@ The hook infers the row type from the sealed query. `initialData` and
 `refreshQuery` must match it; they cannot remove selected columns or widen
 their types to make incompatible inputs fit.
 
-When `refreshQuery` is present, the integration renews before expiry
-and keeps retrying through capability expiry and transport outages. Existing
+With `@neon/realtime` 0.3.0 or later, `refreshQuery` delegates automatic
+renewal to the underlying subscription. The hook starts renewal on subscribe,
+stops it on cleanup, and retains the newest sealed query across recreation.
+It renews before expiry and keeps retrying through capability expiry and transport outages. Existing
 data remains available while `stale` indicates that a replacement capability
 is being obtained and `connecting` indicates active resubscription or transport
 recovery. Changing the sealed query starts a new logical query; changing only

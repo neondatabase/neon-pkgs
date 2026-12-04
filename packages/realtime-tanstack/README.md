@@ -14,7 +14,7 @@ npm install @neon/realtime @neon/realtime-tanstack \
   @tanstack/db @standard-schema/spec
 ```
 
-> **Requirements:** Node.js >= 20.19, `@neon/realtime` 0.2, and TanStack DB
+> **Requirements:** Node.js >= 20.19, `@neon/realtime` 0.3, and TanStack DB
 > 1.x starting with 1.0.0-rc.1. All three supporting libraries are peer
 > dependencies.
 
@@ -77,6 +77,10 @@ Upgrade core and this adapter together to 0.2.0 after deploying a server that
 accepts `neon.realtime.v2`.
 
 ## Restarts and expired queries
+
+With `@neon/realtime` 0.3.0 or later, the adapter delegates automatic renewal
+to the raw subscription. Its public `refreshQuery` option is unchanged; the
+collection starts renewal with each sync run and stops it during cleanup.
 
 TanStack DB cleans up a collection that nothing has observed for its `gcTime`
 and starts it again when something observes it, and `collection.reload()`

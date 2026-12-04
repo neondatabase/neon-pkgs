@@ -1,6 +1,7 @@
 import type { PostgreSQLParsers } from "../client/postgres/parsers.js";
 import type { SealedLiveQuery } from "../client/sealed-query.js";
 import type {
+	AutoRenewingSubscription,
 	MaterializedLiveQueryOptions,
 	MaterializedLiveQuerySubscription,
 	RawLiveQueryOptions,
@@ -48,7 +49,7 @@ export class DirectLiveQueryClient {
 		query: SealedLiveQuery<Row>,
 		options:
 			| MaterializedLiveQueryOptions<Row>
-			| RawLiveQueryOptions
+			| RawLiveQueryOptions<Row>
 			| undefined,
 		refreshQuery: () => Promise<SealedLiveQuery<Row>>,
 	): Promise<
@@ -56,13 +57,15 @@ export class DirectLiveQueryClient {
 	> {
 		this.assertOpen();
 		const client = await this.getClient();
-		const subscription = subscribeClient(client, query, options);
-		let managed!: ManagedDirectSubscription<typeof subscription>;
-		managed = manageDirectSubscription(
-			subscription,
+		const subscription = subscribeClient(
+			client,
 			query,
 			refreshQuery,
-			() => this.subscriptions.delete(managed as DirectSubscription),
+			options,
+		);
+		let managed!: ManagedDirectSubscription<typeof subscription>;
+		managed = manageDirectSubscription(subscription, () =>
+			this.subscriptions.delete(managed as DirectSubscription),
 		);
 		this.subscriptions.add(managed as DirectSubscription);
 		return managed.subscription;
@@ -116,10 +119,19 @@ async function loadNodeWebSocket(): Promise<typeof import("ws").default> {
 function subscribeClient<Row>(
 	client: RealtimeClient,
 	query: SealedLiveQuery<Row>,
-	options?: MaterializedLiveQueryOptions<Row> | RawLiveQueryOptions,
-): MaterializedLiveQuerySubscription<Row> | RawLiveQuerySubscription<Row> {
+	refreshQuery: () => Promise<SealedLiveQuery<Row>>,
+	options?: MaterializedLiveQueryOptions<Row> | RawLiveQueryOptions<Row>,
+):
+	| AutoRenewingSubscription<MaterializedLiveQuerySubscription<Row>>
+	| AutoRenewingSubscription<RawLiveQuerySubscription<Row>> {
 	if (options?.materialize === false) {
-		return client.subscribe(query, options);
+		return client.subscribe(query, {
+			...options,
+			sealer: { seal: refreshQuery },
+		});
 	}
-	return client.subscribe(query, options);
+	return client.subscribe(query, {
+		...options,
+		sealer: { seal: refreshQuery },
+	});
 }

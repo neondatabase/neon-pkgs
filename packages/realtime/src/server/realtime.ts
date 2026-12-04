@@ -111,7 +111,10 @@ export interface RealtimeDirectServer<Query> extends RealtimeServer<Query> {
 	 */
 	subscribe<ConcreteQuery extends SealableQuery<Query>>(
 		query: ConcreteQuery,
-		options?: MaterializedLiveQueryOptions<QueryRow<ConcreteQuery>>,
+		options?: Omit<
+			MaterializedLiveQueryOptions<QueryRow<ConcreteQuery>>,
+			"sealer"
+		>,
 	): Promise<MaterializedLiveQuerySubscription<QueryRow<ConcreteQuery>>>;
 	/**
 	 * Subscribe to complete rows and atomic change batches without retaining rows.
@@ -124,7 +127,7 @@ export interface RealtimeDirectServer<Query> extends RealtimeServer<Query> {
 	 */
 	subscribe<ConcreteQuery extends SealableQuery<Query>>(
 		query: ConcreteQuery,
-		options: RawLiveQueryOptions,
+		options: Omit<RawLiveQueryOptions<QueryRow<ConcreteQuery>>, "sealer">,
 	): Promise<RawLiveQuerySubscription<QueryRow<ConcreteQuery>>>;
 	/** Permanently close every direct subscription and the shared WebSocket. */
 	close(): void;
@@ -244,7 +247,7 @@ export function createRealtime<Query = RawSqlQuery<unknown>>(
 		query: ConcreteQuery,
 		subscriptionOptions?:
 			| MaterializedLiveQueryOptions<QueryRow<ConcreteQuery>>
-			| RawLiveQueryOptions,
+			| RawLiveQueryOptions<QueryRow<ConcreteQuery>>,
 	): Promise<
 		| MaterializedLiveQuerySubscription<QueryRow<ConcreteQuery>>
 		| RawLiveQuerySubscription<QueryRow<ConcreteQuery>>
