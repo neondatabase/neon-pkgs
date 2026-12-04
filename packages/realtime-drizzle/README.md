@@ -41,7 +41,7 @@ const messages = pgTable("messages", {
 const db = drizzle(process.env.DATABASE_URL!);
 const realtime = createRealtime({
   secret: process.env.NEON_REALTIME_SECRET!,
-  db: "app",
+  db: "neondb", // the database name from DATABASE_URL (neondb by default)
   adapter: drizzleAdapter(),
 });
 
@@ -102,7 +102,7 @@ import { createRealtimeClient } from "@neon/realtime/client";
 import { drizzleParsers } from "@neon/realtime-drizzle/client";
 
 const client = createRealtimeClient({
-  url: "wss://live.neon.tech/...",
+  url: realtimeUrl, // NEON_REALTIME_URL; see "Install" in @neon/realtime
   parsers: drizzleParsers,
 });
 ```

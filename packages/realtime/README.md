@@ -17,10 +17,29 @@ npm install @neon/realtime
 
 > **Requirements:** Node.js >= 20.19 for backend sealing. You also need a
 > PostgreSQL database connected to a compatible Realtime endpoint, a server-only
-> Realtime secret, and the endpoint WebSocket URL.
+> Realtime secret, and the Realtime endpoint URL.
 
-The package has no runtime dependencies. Import browser and backend code from
-their dedicated entry points so server secrets cannot enter a browser bundle:
+On Neon, `neon env pull --service realtime` writes the endpoint URL and the
+secret to your env file as `NEON_REALTIME_URL` and `NEON_REALTIME_SECRET`. The
+URL is a `wss://` address on your branch's Realtime endpoint host. The Console's
+Realtime page and the Realtime API show the same host with `https://`, and the
+Console also lets you copy the secret. See the
+[Realtime quickstart](https://neon.com/docs/realtime/quickstart).
+
+Prefer the `wss://` form. Node.js 22 and later and `ws` 8 also accept the
+`https://` form and connect over `wss://`, as do browsers that implement the
+current WebSocket standard. A runtime that doesn't accept `https://` keeps
+retrying instead of failing, so if a client stays in `connecting`, change the
+scheme to `wss://`.
+
+The URL isn't secret, so browser code can read it from a public variable your
+bundler exposes, such as `VITE_NEON_REALTIME_URL` in Vite or
+`NEXT_PUBLIC_NEON_REALTIME_URL` in Next.js. The browser examples below call it
+`realtimeUrl`. Keep the secret on the server.
+
+The package depends on `base64-js` and `postgres-array`, so browser code needs a
+bundler to resolve them. Import browser and backend code from their dedicated
+entry points so server secrets cannot enter a browser bundle:
 
 ```ts
 import { createRealtimeClient } from "@neon/realtime/client";
@@ -48,7 +67,7 @@ interface Message {
 
 const realtime = createRealtime({
   secret: process.env.NEON_REALTIME_SECRET!,
-  db: "app",
+  db: "neondb", // the database name from DATABASE_URL (neondb by default)
 });
 
 app.post("/api/messages/live", async (request, response) => {
@@ -125,14 +144,14 @@ adapter names or versions.
 ## Subscribe directly from a trusted environment
 
 A trusted, long-lived process can let the SDK hide capability issuance and
-renewal. Add the same WebSocket URL accepted by `createRealtimeClient()`, then
+renewal. Add the same endpoint URL that `createRealtimeClient()` takes, then
 pass a concrete query directly to `subscribe()`:
 
 ```ts
 const realtime = createRealtime({
   secret: process.env.NEON_REALTIME_SECRET!,
-  db: "app",
-  url: "wss://live.neon.tech/...",
+  db: "neondb", // the database name from DATABASE_URL (neondb by default)
+  url: process.env.NEON_REALTIME_URL!,
   logLevel: "warn",
 });
 
@@ -187,7 +206,7 @@ if (!response.ok) throw new Error("Could not start live messages");
 
 const sealedQuery = await response.json();
 const client = createRealtimeClient({
-  url: "wss://live.neon.tech/...",
+  url: realtimeUrl,
 });
 const subscription = client.subscribe(sealedQuery);
 
@@ -218,7 +237,7 @@ provide a custom WebSocket factory that sends one of those allowed origins:
 
 ```ts
 const client = createRealtimeClient({
-  url: websocketUrl,
+  url: realtimeUrl,
   webSocketFactory: (url, protocols) =>
     new WebSocket(url, protocols, {
       headers: { origin: "https://app.example.com" },
@@ -275,7 +294,7 @@ entries to the matching `console` method in browsers or Node.js:
 
 ```ts
 const client = createRealtimeClient({
-  url: "wss://live.neon.tech/...",
+  url: realtimeUrl,
   logLevel: "warn",
 });
 ```
@@ -315,7 +334,7 @@ logger. `logLevel` still controls which entries it receives:
 import type { RealtimeLogEntry } from "@neon/realtime/client";
 
 const client = createRealtimeClient({
-  url: "wss://live.neon.tech/...",
+  url: realtimeUrl,
   logLevel: "info",
   logger: (entry: RealtimeLogEntry) => {
     appLogger[entry.level]({ ...entry });
@@ -367,7 +386,7 @@ import {
 
 const customTypeOid = 90_000;
 const client = createRealtimeClient({
-  url: "wss://live.neon.tech/...",
+  url: realtimeUrl,
   parsers: {
     [pgTypeOids.int8]: (value) => BigInt(value),
     [customTypeOid]: (value: string) => parseCustomType(value),
