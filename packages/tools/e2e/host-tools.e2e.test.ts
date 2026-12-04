@@ -16,9 +16,10 @@ import {
 	NeonNotFoundError,
 	NeonWaitTimeoutError,
 } from "@neon/sdk";
-import { NeonDbError } from "@neondatabase/serverless";
+import { NeonDbError, neon as neonSql } from "@neondatabase/serverless";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createNeonTools, customToolIds, publishedId } from "../src/index.js";
+import { sqlTypes } from "../src/lib/custom/sql/connection.js";
 import { registerNeonTools } from "../src/mcp.js";
 import { holdingOutputContract } from "./output-contract.js";
 
@@ -190,6 +191,55 @@ describe.sequential("e2e — @neon/tools SQL tools", () => {
 			sql_statements: [sql],
 		});
 		expect(transaction.data[0].rows).toEqual(expected);
+	});
+
+	it("SQL tools return the rows the driver builds with sqlTypes, for every path and column type", async () => {
+		const sql = `SELECT g AS int4, g::int8 * 10000000000 AS int8,
+			(g / 3.0)::numeric(10, 4) AS numeric, g::float8 / 7 AS float8,
+			g % 2 = 0 AS bool, md5(g::text) AS text, md5(g::text)::uuid AS uuid,
+			jsonb_build_object('g', g, 'tags', jsonb_build_array('a', g)) AS doc,
+			json_build_object('g', g) AS json, ARRAY[g, g + 1] AS ints,
+			ARRAY[md5(g::text), NULL] AS texts, decode(md5(g::text), 'hex') AS bytes,
+			'2026-01-01'::date + g AS day,
+			'2026-01-01 10:00'::timestamp + g * interval '1 hour' AS local_time,
+			'2026-01-01 10:00+00'::timestamptz + g * interval '1 minute' AS stamp,
+			g * interval '1 second' AS span, point(g, g) AS spot,
+			CASE WHEN g % 3 = 0 THEN NULL ELSE g END AS sometimes,
+			g AS dup, -g AS dup, 'own' AS "__proto__"
+			FROM generate_series(1, 5) AS g`;
+		const uri = (
+			await tools["postgres.connectionString"].execute({
+				project_id: projectId,
+			})
+		).data;
+		// Tool results are JSON-safe, so the driver's rows are compared as JSON.
+		const expected: unknown[] = JSON.parse(
+			JSON.stringify(
+				await neonSql(uri).query(sql, [], { types: sqlTypes }),
+			),
+		);
+		expect(expected).toHaveLength(5);
+
+		expect((await run(sql)).data.rows).toEqual(expected);
+		const readOnly = await tools["sql.run"].execute(
+			{ project_id: projectId, sql },
+			{ readOnly: true },
+		);
+		expect(readOnly.data.rows).toEqual(expected);
+		const transaction = await tools["sql.runTransaction"].execute({
+			project_id: projectId,
+			sql_statements: [sql, "SELECT 1 AS one"],
+			max_rows: 2,
+		});
+		expect(transaction.data).toEqual([
+			{
+				rows: expected.slice(0, 2),
+				totalRowCount: 5,
+				truncated: true,
+				note: expect.any(String),
+			},
+			{ rows: [{ one: 1 }], totalRowCount: 1, truncated: false },
+		]);
 	});
 
 	it("sql.run rejects a syntax error with the Postgres NeonDbError", async () => {
