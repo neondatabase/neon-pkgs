@@ -490,6 +490,51 @@ describe("openRegistry with the default sources", () => {
 		]);
 	});
 
+	it("reads a module's neon.ts and keeps it out of the sources", async () => {
+		const primary = await start({ "/registry.json": demoIndex });
+		const fallback = await start({
+			"/demo/template.json": demoTemplate,
+			"/demo/functions/index.ts": "export default {};\n",
+			"/demo/functions/index.neon.ts": `import { defineConfig } from "@neon/config/v1";
+export default defineConfig({
+	aiGateway: true,
+	functions: { demo: { name: "Demo", source: "./index.ts" } },
+});
+`,
+		});
+		const registry = await openRegistry(undefined, {
+			primary: primary.url("/registry.json"),
+			fallback: fallback.url("/registry.json"),
+			neonRegistry: false,
+			env,
+		});
+		const [entry] = registry.entries;
+		if (!entry) throw new Error("demo entry did not parse");
+		const { sources, configs } = await registry.load(entry);
+		expect([...sources.keys()]).toEqual(["functions/index.ts"]);
+		expect(configs.get("functions/index.ts")?.aiGateway).toBe(true);
+	});
+
+	it("fails the load when a module's neon.ts cannot be read", async () => {
+		const primary = await start({ "/registry.json": demoIndex });
+		const fallback = await start({
+			"/demo/template.json": demoTemplate,
+			"/demo/functions/index.ts": "export default {};\n",
+			"/demo/functions/index.neon.ts": { status: 500 },
+		});
+		const registry = await openRegistry(undefined, {
+			primary: primary.url("/registry.json"),
+			fallback: fallback.url("/registry.json"),
+			neonRegistry: false,
+			env,
+		});
+		const [entry] = registry.entries;
+		if (!entry) throw new Error("demo entry did not parse");
+		await expect(registry.load(entry)).rejects.toThrow(
+			/functions\/index\.neon\.ts.*answered 500/,
+		);
+	});
+
 	it("says the cached index may be stale when a template file is gone", async () => {
 		const primary = await start({ "/registry.json": demoIndex });
 		const fallback = await start({});

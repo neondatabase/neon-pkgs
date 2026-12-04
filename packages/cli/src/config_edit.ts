@@ -1,3 +1,4 @@
+import type { FunctionTriggerDef } from "@neon/config/v1";
 import {
 	classify,
 	entryObject,
@@ -14,7 +15,6 @@ import {
 	scanObject,
 } from "./config_source.js";
 import { renderKey } from "./config_template.js";
-import type { TemplateTrigger } from "./functions/template_config.js";
 
 /**
  * Edits to an existing `neon.ts`, applied as text splices so comments, formatting, and every
@@ -56,7 +56,7 @@ export type ConfigEdit =
 			typescript?: boolean;
 	  }
 	| { kind: "bucket"; name: string; access?: "private" | "public_read" }
-	| ({ kind: "trigger"; function: string } & TemplateTrigger);
+	| ({ kind: "trigger"; name: string } & FunctionTriggerDef);
 
 export type ConfigEditResult = {
 	source: string;

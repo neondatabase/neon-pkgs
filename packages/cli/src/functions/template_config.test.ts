@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseTemplateConfig } from "./template_config";
+import { parseTemplateConfig, TemplateConfigError } from "./template_config";
 
 const config = (
 	body: string,
@@ -36,6 +36,7 @@ describe("parseTemplateConfig", () => {
 				{
 					name: "nightly",
 					type: "schedule",
+					function: "job",
 					cron: "0 3 * * *",
 					enabled: false,
 				},
@@ -72,6 +73,31 @@ describe("parseTemplateConfig", () => {
 		],
 	])("refuses %s", (_, body, message) => {
 		expect(() => parseTemplateConfig(config(body))).toThrow(message);
+	});
+
+	it("reads a string that holds the other quote", () => {
+		expect(() =>
+			parseTemplateConfig(`import { defineConfig } from "@neon/config/v1";
+export default defineConfig({
+	functions: { job: { name: "Today's digest", source: "./job.ts" } },
+});
+`),
+		).not.toThrow();
+	});
+
+	it("refuses a __proto__ key instead of setting a prototype", () => {
+		expect(() =>
+			parseTemplateConfig(
+				config('\tbuckets: { __proto__: { access: "public_read" } },'),
+			),
+		).toThrow(TemplateConfigError);
+	});
+
+	it("refuses objects nested deeper than any neon.ts", () => {
+		const nested = `${"{ a: ".repeat(20)}true${" }".repeat(20)}`;
+		expect(() =>
+			parseTemplateConfig(config(`\tbuckets: ${nested},`)),
+		).toThrow(/nests objects more than 16 deep/);
 	});
 
 	it("refuses a trigger the schema rejects", () => {

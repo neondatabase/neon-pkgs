@@ -237,7 +237,8 @@ export const templateConfigEdits = (
 	for (const need of needs) {
 		for (const bucket of need.config.buckets) {
 			const seen = buckets.get(bucket.name);
-			if (seen && seen.bucket.access !== bucket.access) {
+			const access = (b: TemplateBucket) => b.access ?? "private";
+			if (seen && access(seen.bucket) !== access(bucket)) {
 				throw templateError(
 					need,
 					`bucket ${bucket.name} has a different access than in ${templateConfigPath(seen.needs.module)}.`,
@@ -370,14 +371,14 @@ export const planConfigRegistration = (
 		source = result.source;
 		changes.push(...result.changes);
 	}
-	const kept: string[] = [];
+	const kept = new Set<string>();
 	for (const edit of edits) {
 		const result = editNeonConfig(source, edit);
 		if (
 			result.changes.length === 0 &&
 			(edit.kind === "bucket" || edit.kind === "trigger")
 		) {
-			kept.push(describeEdit(edit));
+			kept.add(describeEdit(edit));
 		}
 		source = result.source;
 		changes.push(...result.changes);
@@ -387,7 +388,7 @@ export const planConfigRegistration = (
 		created,
 		changes,
 		alreadyDeclared,
-		kept,
+		kept: [...kept],
 	};
 };
 

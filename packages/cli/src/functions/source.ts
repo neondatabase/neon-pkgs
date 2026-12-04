@@ -651,29 +651,36 @@ const openRegistryAt = async (
 				MAX_FILE_BYTES,
 			);
 		const modules = [...new Set(paths)];
-		const sources = await readSources(entry.id, modules, readModule);
-		const configs = await readSources(entry.id, modules, (module) =>
-			readModule(templateConfigPath(module)).catch((error: unknown) => {
-				if (error instanceof RegistryError && error.status === 404) {
-					return undefined;
-				}
-				throw error;
-			}),
+		const configPaths = new Map(
+			modules.map((module) => [templateConfigPath(module), module]),
 		);
-		return {
-			template,
-			sources: new Map(sources),
-			configs: new Map(
-				configs.map(([module, text]) => [
-					module,
-					parse(
-						templateConfigPath(module),
-						text,
-						parseTemplateConfig,
-					),
-				]),
+		// One pass, so modules and their neon.ts share the size limit. A module's neon.ts is optional.
+		const files = new Map(
+			await readSources(
+				entry.id,
+				[...modules, ...configPaths.keys()],
+				(path) =>
+					configPaths.has(path)
+						? readModule(path).catch((error: unknown) => {
+								if (
+									error instanceof RegistryError &&
+									error.status === 404
+								) {
+									return undefined;
+								}
+								throw error;
+							})
+						: readModule(path),
 			),
-		};
+		);
+		const configs = new Map<string, TemplateConfig>();
+		for (const [path, module] of configPaths) {
+			const text = files.get(path);
+			if (text === undefined) continue;
+			configs.set(module, parse(path, text, parseTemplateConfig));
+			files.delete(path);
+		}
+		return { template, sources: files, configs };
 	};
 
 	return { sources: [source], entries, load, official: false };

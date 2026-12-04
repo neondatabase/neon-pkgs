@@ -1,4 +1,9 @@
-import { ConfigValidationError, defineConfig } from "@neon/config/v1";
+import {
+	type BucketDef,
+	ConfigValidationError,
+	defineConfig,
+	type FunctionTriggerDef,
+} from "@neon/config/v1";
 import {
 	classify,
 	findConfigObject,
@@ -16,19 +21,10 @@ import {
 export const templateConfigPath = (modulePath: string): string =>
 	modulePath.replace(/\.ts$/, ".neon.ts");
 
-export type TemplateBucket = {
-	name: string;
-	access?: "private" | "public_read";
-};
+export type TemplateBucket = BucketDef & { name: string };
 
-export type TemplateTrigger = {
-	name: string;
-	functionPath?: string;
-	enabled?: boolean;
-} & (
-	| { type: "schedule"; cron: string }
-	| { type: "storage_object_created"; bucket: string; prefix?: string }
-);
+/** A trigger as the template declares it. `function` is rebound to the scaffolded slug. */
+export type TemplateTrigger = FunctionTriggerDef & { name: string };
 
 /** What one function needs on its branch. */
 export type TemplateConfig = {
@@ -57,6 +53,9 @@ const DECLARABLE = [
 	"preview",
 ];
 
+// Deep enough for any neon.ts; the reader recurses once per level.
+const MAX_DEPTH = 16;
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
 	typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -69,6 +68,7 @@ const readLiteral = (
 	kinds: SourceKinds,
 	start: number,
 	end: number,
+	depth = 0,
 ): unknown => {
 	const text = source.slice(start, end);
 	const refuse = (): never => {
@@ -82,26 +82,45 @@ const readLiteral = (
 	const quote = text[0];
 	if (quote === '"' || quote === "'") {
 		const inner = text.slice(1, -1);
-		if (text.length < 2 || text.at(-1) !== quote || /[\\"']/.test(inner)) {
+		if (
+			text.length < 2 ||
+			text.at(-1) !== quote ||
+			inner.includes(quote) ||
+			inner.includes("\\")
+		) {
 			return refuse();
 		}
 		return inner;
 	}
 	if (quote !== "{" || !isCodeAt(kinds, start)) return refuse();
+	if (depth === MAX_DEPTH) {
+		throw new TemplateConfigError(
+			`line ${lineOf(source, start)} nests objects more than ${MAX_DEPTH} deep.`,
+		);
+	}
 	const scan = scanObject(source, kinds, start);
 	if (scan.close + 1 !== end) return refuse();
 	const object: Record<string, unknown> = {};
+	const seen = new Set<string>();
 	for (const entry of scan.entries) {
-		if (!entry.keyed || entry.key === undefined || entry.key in object) {
+		if (!entry.keyed || entry.key === undefined || seen.has(entry.key)) {
 			throw new TemplateConfigError(
 				`line ${lineOf(source, entry.start)} is a spread, shorthand, method, or repeated property. Only \`key: value\` is read.`,
 			);
 		}
+		// Assigning it, here or in the neon.ts it is copied into, sets a prototype.
+		if (entry.key === "__proto__") {
+			throw new TemplateConfigError(
+				`line ${lineOf(source, entry.start)} uses the key __proto__.`,
+			);
+		}
+		seen.add(entry.key);
 		object[entry.key] = readLiteral(
 			source,
 			kinds,
 			entry.valueStart,
 			entry.valueEnd,
+			depth + 1,
 		);
 	}
 	return object;
@@ -123,52 +142,17 @@ const readConfigObject = (source: string): Record<string, unknown> => {
 	throw new TemplateConfigError("no defineConfig({ … }) object.");
 };
 
+// The schema also accepts object forms; a template only says whether it needs the service.
 const toggle = (value: unknown, key: string): boolean => {
 	if (value === undefined || typeof value === "boolean")
 		return value === true;
-	throw new TemplateConfigError(
-		`${key} must be true or false; a template only says which services it needs.`,
-	);
-};
-
-const optionalString = (value: unknown): string | undefined =>
-	typeof value === "string" ? value : undefined;
-
-// `defineConfig` has already checked every trigger against the schema.
-const readTrigger = (name: string, trigger: unknown): TemplateTrigger => {
-	if (!isRecord(trigger)) {
-		throw new TemplateConfigError(`triggers.${name} is not an object.`);
-	}
-	const functionPath = optionalString(trigger.functionPath);
-	const shared = {
-		name,
-		...(functionPath !== undefined ? { functionPath } : {}),
-		...(typeof trigger.enabled === "boolean"
-			? { enabled: trigger.enabled }
-			: {}),
-	};
-	if (trigger.type === "schedule" && typeof trigger.cron === "string") {
-		return { ...shared, type: "schedule", cron: trigger.cron };
-	}
-	if (
-		trigger.type === "storage_object_created" &&
-		typeof trigger.bucket === "string"
-	) {
-		const prefix = optionalString(trigger.prefix);
-		return {
-			...shared,
-			type: "storage_object_created",
-			bucket: trigger.bucket,
-			...(prefix !== undefined ? { prefix } : {}),
-		};
-	}
-	throw new TemplateConfigError(`triggers.${name} has an unknown type.`);
+	throw new TemplateConfigError(`${key} must be true or false.`);
 };
 
 /** Read and validate the text of a template's `neon.ts`. */
 export const parseTemplateConfig = (source: string): TemplateConfig => {
-	const config = readConfigObject(source);
-	const unknown = Object.keys(config).filter(
+	const input = readConfigObject(source);
+	const unknown = Object.keys(input).filter(
 		(key) => !DECLARABLE.includes(key),
 	);
 	if (unknown.length > 0) {
@@ -176,45 +160,38 @@ export const parseTemplateConfig = (source: string): TemplateConfig => {
 			`a template's neon.ts can declare ${DECLARABLE.join(", ")}, not ${unknown.join(", ")}.`,
 		);
 	}
-	const preview = config.preview ?? {};
+	const preview = input.preview ?? {};
 	if (
 		!isRecord(preview) ||
 		Object.keys(preview).some((key) => key !== "realtime")
 	) {
 		throw new TemplateConfigError("preview can only set realtime.");
 	}
+	let config: ReturnType<typeof defineConfig>;
 	try {
-		defineConfig(config);
+		config = defineConfig(input);
 	} catch (error) {
 		if (error instanceof ConfigValidationError) {
 			throw new TemplateConfigError(error.message);
 		}
 		throw error;
 	}
-	if (
-		!isRecord(config.functions) ||
-		Object.keys(config.functions).length !== 1
-	) {
+	if (Object.keys(config.functions ?? {}).length !== 1) {
 		throw new TemplateConfigError(
 			"functions must declare exactly one function: the one this file describes, which its triggers name.",
 		);
 	}
-	const buckets = isRecord(config.buckets) ? config.buckets : {};
-	const triggers = isRecord(config.triggers) ? config.triggers : {};
 	return {
-		auth: toggle(config.auth, "auth"),
-		dataApi: toggle(config.dataApi, "dataApi"),
-		aiGateway: toggle(config.aiGateway, "aiGateway"),
+		auth: toggle(input.auth, "auth"),
+		dataApi: toggle(input.dataApi, "dataApi"),
+		aiGateway: toggle(input.aiGateway, "aiGateway"),
 		realtime: toggle(preview.realtime, "preview.realtime"),
-		buckets: Object.entries(buckets).map(([name, bucket]) => ({
+		buckets: Object.entries(config.buckets ?? {}).map(([name, bucket]) => ({
 			name,
-			...(isRecord(bucket) &&
-			(bucket.access === "private" || bucket.access === "public_read")
-				? { access: bucket.access }
-				: {}),
+			...bucket,
 		})),
-		triggers: Object.entries(triggers).map(([name, trigger]) =>
-			readTrigger(name, trigger),
+		triggers: Object.entries(config.triggers ?? {}).map(
+			([name, trigger]) => ({ name, ...trigger }),
 		),
 	};
 };
