@@ -62,6 +62,7 @@ jobs:
                       {"name": "@neon/config-runtime", "dir": "config-runtime"},
                       {"name": "@neon/env", "dir": "env"},
                       {"name": "@neon/functions", "dir": "functions"},
+                      {"name": "@neon/vercel-oidc", "dir": "vercel-oidc"},
                       {"name": "@neon/ai-sdk-provider", "dir": "ai-sdk-provider"},
                       {"name": "@neon/convex-to-postgres", "dir": "convex-to-postgres"},
                       {"name": "@neon/tools", "dir": "tools"},

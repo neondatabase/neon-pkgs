@@ -65,8 +65,8 @@ export type MergeEnvOptions = {
 
 /**
  * Merge `updates` into the dotenv content at `path`, preserving every other line
- * (comments, blank lines, unrelated keys) and the file's existing order. Keys present in
- * both are updated in place; keys only in `updates` are appended. A non-existent file is
+ * (comments, blank lines, unrelated keys, multi-line values) and the file's existing order.
+ * Keys present in both are updated in place; keys only in `updates` are appended. A non-existent file is
  * treated as empty. When `managedKeys` is given, any owned key on disk that is absent from
  * `updates` is removed. Returns the keys written and the (managed) keys removed.
  */
@@ -96,11 +96,12 @@ export const mergeEnvContent = (
 	options: MergeEnvOptions = {},
 ): { content: string; written: string[]; removed: string[] } => {
 	const keys = Object.keys(updates);
+	const pulled = new Set(keys);
 
 	// Owned keys the current pull did not produce: stale Neon-managed vars to prune. Anything
 	// not in `managedKeys` is always kept, so a user's own lines are never removed.
 	const stale = new Set(
-		[...(options.managedKeys ?? [])].filter((key) => !(key in updates)),
+		[...(options.managedKeys ?? [])].filter((key) => !pulled.has(key)),
 	);
 
 	if (keys.length === 0 && stale.size === 0) {
@@ -109,23 +110,23 @@ export const mergeEnvContent = (
 
 	const remaining = new Set(keys);
 	const removed: string[] = [];
-	const lines = original === "" ? [] : original.split("\n");
 
-	// Walk the file: drop stale owned lines, update existing keys in place (so their position
+	// Walk the file: drop stale owned entries, update existing keys in place (so their position
 	// and any surrounding comments are preserved), and pass everything else through untouched.
+	// Every assignment of a pulled key is rewritten: dotenv readers take the last one, so a
+	// stale duplicate below the first would win.
 	const updatedLines: string[] = [];
-	for (const line of lines) {
-		const key = parseKey(line);
-		if (key !== null && stale.has(key)) {
-			removed.push(key);
+	for (const entry of entriesOf(original.split("\n"))) {
+		if (entry.key !== null && stale.has(entry.key)) {
+			removed.push(entry.key);
 			continue;
 		}
-		if (key !== null && remaining.has(key)) {
-			remaining.delete(key);
-			updatedLines.push(formatLine(key, updates[key]));
+		if (entry.key !== null && pulled.has(entry.key)) {
+			remaining.delete(entry.key);
+			updatedLines.push(formatLine(entry.key, updates[entry.key]));
 			continue;
 		}
-		updatedLines.push(line);
+		updatedLines.push(...entry.lines);
 	}
 
 	// Append keys that weren't already present, in the order they were given.
@@ -146,20 +147,69 @@ export const mergeEnvContent = (
 /**
  * Read a dotenv file at `path` into a plain `{ KEY: value }` map. A non-existent file is an
  * error (callers pass an explicit `--env` path, so a typo should fail loudly rather than
- * silently load nothing). Quotes are stripped and `\"` / `\\` unescaped, matching the
- * quoting {@link mergeEnvFile} writes. Comments, blank lines, and non-assignment lines are
- * ignored.
+ * silently load nothing). Lines may end in LF or CRLF, and a quoted value may span lines.
+ * Double, single and backtick quotes are stripped, and `\"`, `\\`, `\n` and `\r` are
+ * unescaped inside double quotes, matching the quoting {@link mergeEnvFile} writes. Comments,
+ * blank lines, and non-assignment lines are ignored.
  */
 export const readEnvFile = (path: string): Record<string, string> => {
 	if (!existsSync(path)) {
 		throw new Error(`Env file not found: ${path}`);
 	}
-	const out: Record<string, string> = {};
-	for (const line of readFileSync(path, "utf8").split("\n")) {
-		const parsed = parseAssignment(line);
-		if (parsed) out[parsed.key] = parsed.value;
+	const lines = readFileSync(path, "utf8").split(/\r?\n/);
+	// fromEntries defines own properties, so a `__proto__` key stays a key.
+	return Object.fromEntries(
+		entriesOf(lines).flatMap(({ key, lines }) =>
+			key === null ? [] : [[key, valueOf(lines.join("\n"))]],
+		),
+	);
+};
+
+/** One dotenv entry: an assignment, which spans lines when its quoted value does, or any other line. */
+type EnvEntry = { key: string | null; lines: string[] };
+
+const entriesOf = (lines: string[]): EnvEntry[] => {
+	const entries: EnvEntry[] = [];
+	for (let start = 0; start < lines.length; start++) {
+		const key = parseKey(lines[start]);
+		const end = key === null ? start : quotedValueEnd(lines, start);
+		entries.push({ key, lines: lines.slice(start, end + 1) });
+		start = end;
 	}
-	return out;
+	return entries;
+};
+
+/**
+ * The line where the value an assignment opens with `"`, `'` or `` ` `` closes, by dotenv's rule:
+ * the value can end at any of its quotes up to the first one no backslash precedes, and ends at
+ * the last of them that only whitespace or a `#` comment follows on its line. With no such
+ * quote, the assignment is its own line.
+ */
+const quotedValueEnd = (lines: string[], start: number): number => {
+	const line = lines[start];
+	const value = line.slice(line.indexOf("=") + 1);
+	const open = line.length - value.trimStart().length;
+	const quote = line[open];
+	if (quote !== '"' && quote !== "'" && quote !== "`") return start;
+	const closings: { line: number; index: number }[] = [];
+	scan: for (let next = start; next < lines.length; next++) {
+		const text = lines[next];
+		for (
+			let index = next === start ? open + 1 : 0;
+			index < text.length;
+			index++
+		) {
+			if (text[index] !== quote) continue;
+			closings.push({ line: next, index });
+			if (text[index - 1] !== "\\") break scan;
+		}
+	}
+	const closing = closings
+		.reverse()
+		.find(({ line, index }) =>
+			/^\s*(?:#.*)?\s*$/.test(lines[line].slice(index + 1)),
+		);
+	return closing?.line ?? start;
 };
 
 /**
@@ -191,48 +241,60 @@ const parseKey = (line: string): string | null => {
 };
 
 /**
- * Parse a `KEY=value` dotenv line into its key and unquoted value, or `null` for
- * comments / blank lines / non-assignments. Mirrors {@link formatLine}'s quoting.
+ * The unquoted value of an assignment entry {@link parseKey} matched: everything after the
+ * first `=`, which the key and `export` cannot contain. Mirrors {@link formatLine}'s quoting.
  */
-const parseAssignment = (
-	line: string,
-): { key: string; value: string } | null => {
-	const match = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(
-		line,
-	);
-	const key = match?.[1];
-	const raw = match?.[2];
-	if (key === undefined || raw === undefined) return null;
-	return { key, value: unquote(raw.trim()) };
+const valueOf = (assignment: string): string =>
+	unquote(assignment.slice(assignment.indexOf("=") + 1).trim());
+
+const UNESCAPE: Record<string, string> = {
+	"\\": "\\",
+	'"': '"',
+	n: "\n",
+	r: "\r",
 };
 
-/** Strip matching surrounding quotes and unescape `\"` / `\\` inside double quotes. */
+/** Strip matching surrounding quotes and unescape {@link UNESCAPE} inside double quotes. */
 const unquote = (value: string): string => {
 	if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
-		return value.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, "\\");
+		return value
+			.slice(1, -1)
+			.replace(/\\(["\\nr])/g, (_, char: string) => UNESCAPE[char]);
 	}
-	if (value.length >= 2 && value.startsWith("'") && value.endsWith("'")) {
+	const quote = value[0];
+	if (
+		value.length >= 2 &&
+		(quote === "'" || quote === "`") &&
+		value.endsWith(quote)
+	) {
 		return value.slice(1, -1);
 	}
 	return value;
 };
 
+const ESCAPE: Record<string, string> = {
+	"\\": "\\\\",
+	'"': '\\"',
+	"\n": "\\n",
+	"\r": "\\r",
+};
+
 /**
  * Render a `KEY=value` line. The value is wrapped in double quotes when it contains
- * characters that would otherwise break parsing (spaces, `#`, quotes, `=`), with inner
- * quotes/backslashes escaped — Neon connection strings and URLs are safe either way, but
- * quoting defensively avoids surprises for tools that re-parse the file.
+ * characters that would otherwise break parsing (whitespace, `#`, any quote, `=`), with inner
+ * quotes and backslashes escaped and line breaks written as `\n` / `\r`, so every value
+ * stays on one line. dotenv and `@next/env` decode `\n` and `\r` inside double quotes too.
  */
 const formatLine = (key: string, value: string): string => {
-	const needsQuotes = /[\s#"'=]/.test(value);
+	const needsQuotes = /[\s#"'`=]/.test(value);
 	if (!needsQuotes) return `${key}=${value}`;
-	const escaped = value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+	const escaped = value.replace(/[\\"\n\r]/g, (char) => ESCAPE[char]);
 	return `${key}="${escaped}"`;
 };
 
 /** Drop trailing blank lines so we don't accumulate them across repeated merges. */
 const trimTrailingBlank = (lines: string[]): string[] => {
 	const out = [...lines];
-	while (out.length > 0 && out[out.length - 1]?.trim() === "") out.pop();
+	while (out.length > 0 && out[out.length - 1].trim() === "") out.pop();
 	return out;
 };

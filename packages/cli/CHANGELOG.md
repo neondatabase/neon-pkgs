@@ -1,5 +1,20 @@
 # neon
 
+## 9.12.4
+
+### Patch Changes
+
+- df2919e: `neon env pull` now updates every assignment of a variable your `.env` file sets more than once, so the last one no longer keeps a stale value, and it leaves multi-line quoted values intact. `neon dev`, `neon env pull`, and `--env` now read Windows (CRLF) line endings, multi-line values in double, single, or backtick quotes, and `\n` and `\r` escapes inside double quotes the way dotenv does. Pulled values with line breaks are written as `\n` escapes that read back unchanged.
+
+## 9.12.3
+
+### Patch Changes
+
+- 43d9513: `neon deploy`, `neon config apply`, and `pushConfig` no longer report a Realtime conflict on every run when `neon.ts` sets `allowedOrigins: ["*"]`. Neon stores `["*"]` as an empty list, and both allow every origin, so the two now count as the same setting.
+- Updated dependencies [43d9513]
+  - @neon/config@1.14.16
+  - @neon/config-runtime@1.14.7
+
 ## 9.12.2
 
 ### Patch Changes
