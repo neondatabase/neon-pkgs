@@ -131,7 +131,7 @@
 		"eslint": "^9.39.5",
 		"express": "4.19.2",
 		"fast-check": "^4.10.2",
-		"hono": "^4.12.25",
+		"hono": "^4.13.16",
 		"node-pty": "1.1.0",
 		"oauth2-mock-server": "8.1.0",
 		"openapi-types": "12.1.3",
