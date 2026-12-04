@@ -4,8 +4,6 @@ A TypeScript library for building your own [Durable Streams](https://durablestre
 
 Supports append and replay, long-poll and SSE, JSON batching, idempotent producers, stream closure and expiry, recursive forks, and durable subscriptions with webhooks or pull wakes.
 
-**Status:** in development and unpublished (`private: true`). See [development and qualification](CONTRIBUTING.md) for validation commands and scope.
-
 ## How it works
 
 - **Neon Function** serves the Durable Streams API through the library's Fetch handler.
@@ -19,28 +17,13 @@ Clients own their resume offsets. Ordinary readers do not create persistent per-
 
 Use **Node.js 20.19+** (Node.js 24 for Neon Functions), `pg` 8, and a Neon branch with **Postgres 18**, Realtime enabled, and a private Object Storage bucket. The [consumer fixture](https://github.com/neondatabase/neon-pkgs/tree/58f186bfff8bcfb489e1fa71258fd4ba6c3cf897/packages/durable-streams/test/fixtures/consumer-function) illustrates Neon Function wiring for authentication, environment variables, maintenance triggers, health checks, and shutdown handling.
 
-The package is not on npm yet. From the `neon-pkgs` workspace root, build the package and its dependencies, then pack it:
+Install the library and runtime integrations:
 
 ```sh
-pnpm install --frozen-lockfile
-pnpm --filter @neon/durable-streams... build
-pnpm --filter @neon/durable-streams pack --pack-destination /tmp
-pnpm --filter @neon/realtime pack --pack-destination /tmp
+pnpm add @neon/durable-streams@^0.0.1 pg @neon/functions
 ```
 
-Pack Realtime from the same checkout: this development version is qualified against the workspace sibling. Add the following override to your application's `package.json` before installing, so transitive imports use that tarball too:
-
-```json
-{
-  "pnpm": { "overrides": { "@neon/realtime": "file:/tmp/neon-realtime-0.2.2.tgz" } }
-}
-```
-
-Install the server tarball:
-
-```sh
-pnpm add /tmp/neon-durable-streams-0.0.1.tgz pg @neon/functions
-```
+The implementation starts at `0.0.1`; npm `0.0.0` is a placeholder. Realtime is installed as a dependency. For unreleased workspace changes, follow the [source-build instructions](CONTRIBUTING.md#use-an-unreleased-build-in-an-application).
 
 ### Create the handler
 

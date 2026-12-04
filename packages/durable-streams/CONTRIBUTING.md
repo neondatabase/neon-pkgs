@@ -1,6 +1,6 @@
 # Developing @neon/durable-streams
 
-Read the workspace [contributor guide](../../CONTRIBUTING.md) first. This package is an embeddable server library, not a managed Neon service. It remains private and unpublished. Runtime consumers need Node.js 20.19+ and `pg` 8; contributors use the workspace's pnpm 10.30.3 and the current Node.js 22 release (22.13+ for the test compiler; 24 for the hosted qualification toolchain).
+Read the workspace [contributor guide](../../CONTRIBUTING.md) first. This package is an embeddable server library, not a managed Neon service. Its first implementation release is pending; npm `0.0.0` is a placeholder. Runtime consumers need Node.js 20.19+ and `pg` 8; contributors use the workspace's pnpm 10.30.3 and the current Node.js 22 release (22.13+ for the test compiler; 24 for the hosted qualification toolchain).
 
 ## Build and offline checks
 
@@ -25,6 +25,33 @@ Unit and distribution tests use the workspace's normal changed-package/dependent
 The pinned upstream `@durable-streams/server-conformance-tests@0.3.7` imports Vitest 4 at runtime. This package, its coverage provider, and Vite 8 use the named `durable-streams` catalog so that the upstream cases share one runner. Vite 8 uses the WASI compiler in Functions, where spawning a bundled esbuild executable is rejected. Other workspace packages keep the default catalog. Biome's scoped non-null-assertion exception preserves checked SQL/codec array boundaries; other workspace lint rules apply.
 
 Root pnpm overrides constrain the S3 SDK and selected test-tool dependencies to compatible release sets: the CI mirror rejected newer transitive releases with HTTP 403. Independent packed consumers inherit these overrides; the results qualify this locked graph, not every version allowed by the published dependency ranges. Review these constraints before publication. Update them together with the lockfile and verify both mirror installation and actual-Neon qualification; do not switch registries to bypass a rejection.
+
+### Use an unreleased build in an application
+
+To try workspace changes before publication, build and pack both the server and its matching Realtime SDK from the workspace root:
+
+```sh
+pnpm install --frozen-lockfile
+pnpm --filter @neon/durable-streams... build
+pnpm --filter @neon/durable-streams pack --out /tmp/neon-durable-streams.tgz
+pnpm --filter @neon/realtime pack --out /tmp/neon-realtime.tgz
+```
+
+In the consuming application's `package.json`, add this override alongside any existing configuration so the server's transitive Realtime import uses the local SDK build:
+
+```json
+{
+  "pnpm": { "overrides": { "@neon/realtime": "file:/tmp/neon-realtime.tgz" } }
+}
+```
+
+Then install the server tarball:
+
+```sh
+pnpm add /tmp/neon-durable-streams.tgz pg @neon/functions
+```
+
+Use this override only while testing local tarballs. After the matching packages are published, use the normal registry dependency and remove the local override.
 
 ## Full actual-Neon qualification
 
