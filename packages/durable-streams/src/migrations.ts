@@ -21,7 +21,7 @@ export const MIGRATION_CHECKSUMS = {
 	"0003_storage":
 		"8ede94c6f02ad7bf6a80d9500478485810df9ad138e7597c416fd92c673c6f18",
 	"0004_subscriptions":
-		"d9b422b64db98ad1bc232ab64b6346a5aecee9726a47eaa0e84abe88bf4ada52",
+		"914b94a7027dc0b6cade0898c43efc6049def4ce8e418a3d50fb3502f4fee6e4",
 } as const;
 export const STORAGE_VERSION = 3;
 

@@ -114,4 +114,5 @@ CREATE TABLE __SCHEMA__.stream_changes (
   PRIMARY KEY (stream_id, version)
 );
 CREATE INDEX stream_changes_pending ON __SCHEMA__.stream_changes (due_at, created_at, stream_id, version);
-CREATE INDEX stream_changes_stream_pending ON __SCHEMA__.stream_changes (stream_id, version);
+-- The primary key covers stream-local lookups; cleanup walks creation order.
+CREATE INDEX stream_changes_created ON __SCHEMA__.stream_changes (created_at, stream_id, version);

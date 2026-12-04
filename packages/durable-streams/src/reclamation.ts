@@ -534,7 +534,7 @@ export class ReclamationManager {
 			(
 				await client.query(
 					`WITH batch AS (SELECT c.stream_id,c.version FROM ${this.schema}.stream_changes c JOIN ${this.schema}.streams s ON s.id=c.stream_id
-      WHERE s.tenant_id=$1 AND (NOT EXISTS (SELECT 1 FROM ${this.schema}.subscriptions x WHERE x.tenant_id=s.tenant_id AND x.deleted_at IS NULL))
+      WHERE s.tenant_id=$1 AND (NOT EXISTS (SELECT 1 FROM ${this.schema}.subscriptions x WHERE x.tenant_id=$1 AND x.deleted_at IS NULL))
       ORDER BY c.created_at,c.stream_id,c.version LIMIT ${BATCH} FOR UPDATE OF c SKIP LOCKED)
       DELETE FROM ${this.schema}.stream_changes c USING batch b WHERE c.stream_id=b.stream_id AND c.version=b.version`,
 					[candidate.tenant_id],
