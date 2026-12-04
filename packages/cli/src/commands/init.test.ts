@@ -183,6 +183,33 @@ describe("init handler", () => {
 		expect(ops.calls).toEqual([]);
 	});
 
+	test("a versioned project must link before agent tooling is installed", async () => {
+		const { handler } = await import("./init.js");
+		const operations = makeOperations();
+		const linkProject = vi
+			.fn()
+			.mockRejectedValue(new Error("Cannot create project"));
+
+		await expect(
+			handler(
+				baseProps({
+					yes: true,
+					agent: ["claude-code"],
+					skill: ["neon"],
+					projectName: "my-app",
+					regionId: "aws-us-east-2",
+					pgVersion: 18,
+					linkProject,
+					operations,
+				}),
+			),
+		).rejects.toThrow("Cannot create project");
+		expect(linkProject).toHaveBeenCalledWith(
+			expect.objectContaining({ pgVersion: 18 }),
+		);
+		expect(operations.calls).toEqual([]);
+	});
+
 	test("existing app without -y fails before children", async () => {
 		const cwd = mkdtempSync(join(tmpdir(), "neon-init-ci-"));
 		writeFileSync(join(cwd, "package.json"), "{}\n");

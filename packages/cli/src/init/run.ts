@@ -15,7 +15,11 @@ import {
 	initCmd,
 } from "../commands/config.js";
 import type { EnvPullProps, PullOutcome } from "../commands/env.js";
-import { quoteFlagValue, runLink } from "../commands/link.js";
+import {
+	quoteFlagValue,
+	runLink,
+	validateLinkPgVersion,
+} from "../commands/link.js";
 import { defaultDir } from "../config.js";
 import {
 	CONFIG_INIT_SERVICES,
@@ -26,6 +30,7 @@ import {
 	neonConfigFilename,
 	readContextFile,
 } from "../context.js";
+import { isInteractiveTerminal } from "../env.js";
 import { log } from "../log.js";
 import { type AgentType, getAgentDisplayName } from "../mcp/agents.js";
 import { CannotMintApiKeyError } from "../mcp/mint.js";
@@ -209,6 +214,7 @@ export type InitProps = CommonProps & {
 	projectId?: string;
 	projectName?: string;
 	regionId?: string;
+	pgVersion?: number;
 	branch?: string;
 	agentSetup?: boolean;
 	claimable?: boolean;
@@ -595,6 +601,9 @@ export const runInit = async (props: InitProps): Promise<void> => {
 		...(props.projectId ? { projectId: props.projectId } : {}),
 		...(props.projectName ? { projectName: props.projectName } : {}),
 		...(props.regionId ? { regionId: props.regionId } : {}),
+		...(props.pgVersion !== undefined
+			? { pgVersion: props.pgVersion }
+			: {}),
 		...(props.branch ? { branch: props.branch } : {}),
 	};
 	const hasAccountLinkInputs =
@@ -605,6 +614,25 @@ export const runInit = async (props: InitProps): Promise<void> => {
 		hasAccountLinkInputs ||
 		props.projectName !== undefined ||
 		props.regionId !== undefined;
+	const versionedProject = props.pgVersion !== undefined;
+	if (versionedProject) {
+		if (props.claimable) {
+			throw new Error(
+				`Claimable projects do not support --pg-version. Run \`${getCliName()} login\` and retry without --claimable, or omit --pg-version to create a claimable project.`,
+			);
+		}
+		if (props.link === false) {
+			throw new Error(
+				"--pg-version cannot be combined with --no-link. Omit --no-link to create and link a new project, or omit --pg-version.",
+			);
+		}
+		if (!hasExplicitLinkInputs && isLinked(contextFile)) {
+			throw new Error(
+				"This directory is already linked. Omit --pg-version to keep the existing project, or pass --project-name and --region-id to create a new one.",
+			);
+		}
+		validateLinkPgVersion(linkInputs, !yes && isInteractiveTerminal());
+	}
 
 	const funnel = createInitFunnel();
 	let outcome: InitFunnelOutcome = "error";
@@ -636,6 +664,15 @@ export const runInit = async (props: InitProps): Promise<void> => {
 		if (yes) {
 			detection.interactive = false;
 		}
+		if (
+			versionedProject &&
+			!detection.authenticated &&
+			(yes || !isInteractiveTerminal())
+		) {
+			throw new Error(
+				`--pg-version requires a Neon account. Run \`${getCliName()} login\` or supply an API key, then retry to create and link the project.`,
+			);
+		}
 		if (analytics) {
 			emitInitStart(
 				initStartProperties({
@@ -662,7 +699,7 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			skipAgents,
 			namedAgents: named.length > 0,
 			noLink: props.link === false,
-			hasLinkInputs: hasExplicitLinkInputs,
+			hasLinkInputs: hasExplicitLinkInputs || versionedProject,
 			claimable: props.claimable === true,
 			...(props.skill !== undefined ? { skills: props.skill } : {}),
 			...(props.mcpConfigLocation !== undefined
@@ -1067,9 +1104,13 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			mcpProject: mcpConfigLocation === "project",
 			...(selectedSkills !== undefined ? { skills: selectedSkills } : {}),
 		});
-		if (toolingSteps.length > 0) {
-			await runTooling(toolingSteps, earlyTooling);
-		}
+		const runEarlyTooling = async () => {
+			if (toolingSteps.length > 0) {
+				await runTooling(toolingSteps, earlyTooling);
+			}
+		};
+		// For an explicit version, verify that link can create the project before installing tools.
+		if (!versionedProject) await runEarlyTooling();
 
 		step = "link";
 		let projectSetup: InitProjectSetupChoice | "skip" | "already" = "skip";
@@ -1078,7 +1119,8 @@ export const runInit = async (props: InitProps): Promise<void> => {
 		const noLink = props.link === false;
 		// -y never opens a browser, so without credentials it leaves linking as a next step.
 		const linkByDefault =
-			detection.authenticated || (hasExplicitLinkInputs && !yes);
+			detection.authenticated ||
+			((hasExplicitLinkInputs || versionedProject) && !yes);
 
 		if (noLink) {
 			funnel.link = alreadyLinked ? "already_linked" : "skipped";
@@ -1192,6 +1234,7 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			linkedExisting = linkResult?.created === false;
 			funnel.link = "linked";
 		}
+		if (versionedProject) await runEarlyTooling();
 
 		// With org, project, and branch all named, the pin needs no API call. Neon
 		// verifies it on the first command that reaches it.

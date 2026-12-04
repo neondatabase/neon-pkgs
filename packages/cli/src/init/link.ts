@@ -16,7 +16,7 @@ export type InitLinkProps = LinkProps & {
 
 export type InitLinkInputs = Pick<
 	InitLinkProps,
-	"orgId" | "projectId" | "projectName" | "regionId" | "branch"
+	"orgId" | "projectId" | "projectName" | "regionId" | "pgVersion" | "branch"
 >;
 
 export type RunLink = (props: InitLinkProps) => Promise<LinkResult | undefined>;

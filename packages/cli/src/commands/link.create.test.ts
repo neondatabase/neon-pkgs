@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -114,6 +114,61 @@ describe("link result", () => {
 			process.stdout.isTTY = stdoutIsTTY;
 			vi.unstubAllEnvs();
 			pickBranchInteractively.mockReset();
+		}
+	});
+
+	test("an interactive versioned link only lets a new project proceed", async ({
+		runMockServer,
+		tmpContext,
+	}) => {
+		vi.stubEnv("CI", "false");
+		const stdinIsTTY = process.stdin.isTTY;
+		const stdoutIsTTY = process.stdout.isTTY;
+		process.stdin.isTTY = true;
+		process.stdout.isTTY = true;
+		const creates: unknown[] = [];
+		const server = await runMockServer("project-version", (request) => {
+			if (request.method === "POST" && request.path === "/projects") {
+				creates.push(request.body);
+			}
+		});
+		const apiHost = `http://localhost:${(server.address() as AddressInfo).port}`;
+		const ctx = tmpContext("interactive_version");
+		const args = {
+			...props(apiHost, ctx),
+			orgId: "org-2",
+			pgVersion: 18,
+			yes: false,
+		};
+
+		try {
+			prompts.inject(["test"]);
+			await expect(runLink(args)).rejects.toThrow(
+				"only for new projects",
+			);
+			expect(existsSync(ctx)).toBe(false);
+			expect(pickBranchInteractively).not.toHaveBeenCalled();
+			expect(creates).toEqual([]);
+
+			prompts.inject(["__create_new__", "test_project"]);
+			await expect(
+				runLink({ ...args, regionId: "aws-us-east-2" }),
+			).resolves.toEqual({ created: true });
+			expect(creates).toEqual([
+				{
+					project: {
+						name: "test_project",
+						region_id: "aws-us-east-2",
+						org_id: "org-2",
+						branch: {},
+						pg_version: 18,
+					},
+				},
+			]);
+		} finally {
+			process.stdin.isTTY = stdinIsTTY;
+			process.stdout.isTTY = stdoutIsTTY;
+			vi.unstubAllEnvs();
 		}
 	});
 
