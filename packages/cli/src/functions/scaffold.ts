@@ -211,8 +211,12 @@ export const planScaffold = (
 	};
 };
 
+// Only a module with a neon.ts has needs, so the fallback never shows.
+const configFile = (module: string): string =>
+	templateConfigPath(module) ?? module;
+
 const templateError = (needs: ScaffoldNeeds, message: string): Error =>
-	new TemplateConfigError(`${templateConfigPath(needs.module)}: ${message}`);
+	new TemplateConfigError(`${configFile(needs.module)}: ${message}`);
 
 /**
  * The `neon.ts` edits that give every selected function what its template's `neon.ts` asks
@@ -241,7 +245,7 @@ export const templateConfigEdits = (
 			if (seen && access(seen.bucket) !== access(bucket)) {
 				throw templateError(
 					need,
-					`bucket ${bucket.name} has a different access than in ${templateConfigPath(seen.needs.module)}.`,
+					`bucket ${bucket.name} has a different access than in ${configFile(seen.needs.module)}.`,
 				);
 			}
 			buckets.set(bucket.name, { needs: need, bucket });
@@ -258,7 +262,7 @@ export const templateConfigEdits = (
 			if (seen) {
 				throw templateError(
 					need,
-					`trigger ${trigger.name} is also declared in ${templateConfigPath(seen.module)}.`,
+					`trigger ${trigger.name} is also declared in ${configFile(seen.module)}.`,
 				);
 			}
 			triggers.set(trigger.name, need);

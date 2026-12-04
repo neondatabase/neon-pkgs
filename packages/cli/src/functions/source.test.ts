@@ -515,6 +515,44 @@ export default defineConfig({
 		expect(configs.get("functions/index.ts")?.aiGateway).toBe(true);
 	});
 
+	it("looks for a neon.ts next to .ts modules only", async () => {
+		const primary = await start({ "/registry.json": demoIndex });
+		const fallback = await start({
+			"/demo/template.json": JSON.stringify({
+				id: "demo",
+				title: "Demo",
+				description: "A demo.",
+				layout: "separate",
+				operations: [
+					{
+						id: "job",
+						title: "Job",
+						description: "A job.",
+						source: "functions/job.js",
+						slug: "job",
+						recommended: true,
+					},
+				],
+			}),
+			"/demo/functions/job.js": "export default {};\n",
+		});
+		const registry = await openRegistry(undefined, {
+			primary: primary.url("/registry.json"),
+			fallback: fallback.url("/registry.json"),
+			neonRegistry: false,
+			env,
+		});
+		const [entry] = registry.entries;
+		if (!entry) throw new Error("demo entry did not parse");
+		const { sources, configs } = await registry.load(entry);
+		expect(sources.get("functions/job.js")).toBe("export default {};\n");
+		expect(configs.size).toBe(0);
+		expect(fallback.requests).toEqual([
+			"/demo/template.json",
+			"/demo/functions/job.js",
+		]);
+	});
+
 	it("fails the load when a module's neon.ts cannot be read", async () => {
 		const primary = await start({ "/registry.json": demoIndex });
 		const fallback = await start({

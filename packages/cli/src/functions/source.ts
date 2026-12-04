@@ -652,7 +652,10 @@ const openRegistryAt = async (
 			);
 		const modules = [...new Set(paths)];
 		const configPaths = new Map(
-			modules.map((module) => [templateConfigPath(module), module]),
+			modules.flatMap((module) => {
+				const path = templateConfigPath(module);
+				return path ? [[path, module]] : [];
+			}),
 		);
 		// One pass, so modules and their neon.ts share the size limit. A module's neon.ts is optional.
 		const files = new Map(

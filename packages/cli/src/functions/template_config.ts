@@ -18,8 +18,11 @@ import {
  * from any GitHub repository, so the file is scanned for literal values and never run.
  */
 
-export const templateConfigPath = (modulePath: string): string =>
-	modulePath.replace(/\.ts$/, ".neon.ts");
+/** Where a module's `neon.ts` would be. Only a `.ts` module can ship one. */
+export const templateConfigPath = (modulePath: string): string | undefined =>
+	modulePath.endsWith(".ts")
+		? `${modulePath.slice(0, -".ts".length)}.neon.ts`
+		: undefined;
 
 export type TemplateBucket = BucketDef & { name: string };
 
