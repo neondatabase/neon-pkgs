@@ -1,6 +1,6 @@
 # Developing @neon/durable-streams
 
-Read the workspace [contributor guide](../../CONTRIBUTING.md) first. This package is an embeddable server library, not a managed Neon service. It remains private and unpublished. Runtime consumers need Node.js 20.19+ and `pg` 8; contributors use the workspace's pnpm 10.30.3 and the current Node.js 22 release (22.13+ for the test compiler; 24 for the hosted qualification toolchain).
+Read the workspace [contributor guide](../../CONTRIBUTING.md) first. This package is an embeddable server library, not a managed Neon service. Its first implementation release is pending; npm `0.0.0` is a placeholder. Runtime consumers need Node.js 20.19+ and `pg` 8; contributors use the workspace's pnpm 10.30.3 and the current Node.js 22 release (22.13+ for the test compiler; 24 for the hosted qualification toolchain).
 
 ## Build and offline checks
 

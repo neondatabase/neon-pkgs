@@ -1,7 +1,6 @@
 {
 	"name": "@neon/durable-streams",
-	"version": "0.0.1",
-	"private": true,
+	"version": "0.0.0",
 	"license": "Apache-2.0",
 	"description": "An embeddable Durable Streams server for Neon",
 	"type": "module",
@@ -107,6 +106,7 @@
 	"main": "dist/index.js",
 	"types": "dist/index.d.ts",
 	"publishConfig": {
+		"access": "public",
 		"provenance": false
 	}
 }

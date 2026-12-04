@@ -1,6 +1,6 @@
 # Durable Streams development
 
-Follow the root [AGENTS.md](../../AGENTS.md) and this package's [CONTRIBUTING.md](CONTRIBUTING.md). This is `@neon/durable-streams`, an embeddable library. It is private/unpublished. Consumers own infrastructure, identity, scheduling, and recovery. Keep README content user-facing and development instructions here or in CONTRIBUTING.md. Keep Apache-2.0 and Databricks, Inc. copyright.
+Follow the root [AGENTS.md](../../AGENTS.md) and this package's [CONTRIBUTING.md](CONTRIBUTING.md). This is `@neon/durable-streams`, an embeddable library prepared for public npm distribution. Consumers own infrastructure, identity, scheduling, and recovery. Keep README content user-facing and development instructions here or in CONTRIBUTING.md. Keep Apache-2.0 and Databricks, Inc. copyright.
 
 Use workspace dependencies (`workspace:*`), shared catalog versions, tsdown, Biome, and Changesets. The named Vitest 4 catalog is required by the unchanged pinned upstream conformance suite. No compatibility with superseded development schemas, offsets, or object formats is required; use fresh owned disposable state. Never reset another installation.
 
@@ -38,4 +38,4 @@ Serialize builds, tarball preparation, and bundling that share `dist/`. Check pa
 
 Keep generated qualification reports in ignored `qualification-results/` and CI artifacts. Link runs/artifacts from PRs; do not add historical report directories under `docs/`. The multi-instance suite tests the current build across independent consumers and does not establish cross-version compatibility. When editing baseline SQL, update `MIGRATION_CHECKSUMS` in `src/migrations.ts`; the unit gate verifies these bundled serving receipts against the SQL bytes. Keep the fixed `test/fixtures/chunks/v3.hex` sample and its codec assertions together when intentionally changing the current object format.
 
-Preserve unrelated edits. Stage only task files. Keep the package private until publication is explicitly requested.
+Preserve unrelated edits. Stage only task files. Follow the workspace release process; registry publication requires an explicit release request. The reserved npm `0.0.0` is the Changesets baseline; the initial patch produces implementation release `0.0.1`, matching the Function template. Never republish the placeholder version.

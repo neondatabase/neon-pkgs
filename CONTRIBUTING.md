@@ -253,7 +253,7 @@ It uses the shared harness credential contract (`NEON_API_KEY`, `NEON_ORG_ID`,
 optional `NEON_PROJECT_ID` and `NEON_API_BASE_URL`) in a dedicated throwaway org.
 `.github/workflows/e2e-durable-streams.yml` maps the existing
 `NEON_TEST_API_KEY` secret and `NEON_TEST_ORG_ID` variable; secret-bearing jobs
-skip fork and Dependabot PRs. The package stays private/unpublished.
+skip fork and Dependabot PRs. See the package README for current release availability.
 
 ### In CI
 

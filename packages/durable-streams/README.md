@@ -4,7 +4,7 @@ A TypeScript library for building your own [Durable Streams](https://durablestre
 
 Supports append and replay, long-poll and SSE, JSON batching, idempotent producers, stream closure and expiry, recursive forks, and durable subscriptions with webhooks or pull wakes.
 
-**Status:** in development and unpublished (`private: true`). See [development and qualification](CONTRIBUTING.md) for validation commands and scope.
+**Status:** npm `0.0.0` is a placeholder; the first implementation release is pending. See [development and qualification](CONTRIBUTING.md) for validation commands and scope.
 
 ## How it works
 
@@ -19,27 +19,27 @@ Clients own their resume offsets. Ordinary readers do not create persistent per-
 
 Use **Node.js 20.19+** (Node.js 24 for Neon Functions), `pg` 8, and a Neon branch with **Postgres 18**, Realtime enabled, and a private Object Storage bucket. The [consumer fixture](https://github.com/neondatabase/neon-pkgs/tree/58f186bfff8bcfb489e1fa71258fd4ba6c3cf897/packages/durable-streams/test/fixtures/consumer-function) illustrates Neon Function wiring for authentication, environment variables, maintenance triggers, health checks, and shutdown handling.
 
-The package is not on npm yet. From the `neon-pkgs` workspace root, build the package and its dependencies, then pack it:
+Until the implementation is published, build the package and its dependencies from the `neon-pkgs` workspace root, then pack them:
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm --filter @neon/durable-streams... build
-pnpm --filter @neon/durable-streams pack --pack-destination /tmp
-pnpm --filter @neon/realtime pack --pack-destination /tmp
+pnpm --filter @neon/durable-streams pack --out /tmp/neon-durable-streams.tgz
+pnpm --filter @neon/realtime pack --out /tmp/neon-realtime.tgz
 ```
 
 Pack Realtime from the same checkout: this development version is qualified against the workspace sibling. Add the following override to your application's `package.json` before installing, so transitive imports use that tarball too:
 
 ```json
 {
-  "pnpm": { "overrides": { "@neon/realtime": "file:/tmp/neon-realtime-0.2.2.tgz" } }
+  "pnpm": { "overrides": { "@neon/realtime": "file:/tmp/neon-realtime.tgz" } }
 }
 ```
 
 Install the server tarball:
 
 ```sh
-pnpm add /tmp/neon-durable-streams-0.0.1.tgz pg @neon/functions
+pnpm add /tmp/neon-durable-streams.tgz pg @neon/functions
 ```
 
 ### Create the handler
