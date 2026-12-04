@@ -62,6 +62,7 @@ jobs:
                       {"name": "@neon/config-runtime", "dir": "config-runtime"},
                       {"name": "@neon/env", "dir": "env"},
                       {"name": "@neon/functions", "dir": "functions"},
+                      {"name": "@neon/durable-streams", "dir": "durable-streams"},
                       {"name": "@neon/vercel-oidc", "dir": "vercel-oidc"},
                       {"name": "@neon/ai-sdk-provider", "dir": "ai-sdk-provider"},
                       {"name": "@neon/convex-to-postgres", "dir": "convex-to-postgres"},
@@ -124,6 +125,26 @@ jobs:
 
             - name: Check types with @arethetypeswrong/cli
               run: pnpm exec attw --pack packages/${{ matrix.dir }} --profile esm-only
+
+            - name: Install the minimum supported Durable Streams runtime
+              if: matrix.dir == 'durable-streams'
+              uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+              with:
+                  node-version: '20.19.0'
+            - id: durable-streams-runtime
+              if: matrix.dir == 'durable-streams'
+              run: echo "path=$(node -p process.execPath)" >> "$GITHUB_OUTPUT"
+            - name: Restore the contributor runtime
+              if: matrix.dir == 'durable-streams'
+              uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+              with:
+                  node-version-file: .node-version
+
+            - name: Validate independent Durable Streams package consumer
+              if: matrix.dir == 'durable-streams'
+              env:
+                  DURABLE_STREAMS_TEST_RUNTIME: ${{ steps.durable-streams-runtime.outputs.path }}
+              run: pnpm --filter @neon/durable-streams test:package
 
             - name: Compile declarations as a consumer
               if: ${{ !matrix.skipConsumerCompile }}

@@ -111,6 +111,7 @@ function listProjectsPage(query: { limit: number; cursor?: string }): Promise<{
 export async function createProject(args: {
 	name: string;
 	region?: string;
+	pgVersion?: number;
 }): Promise<string> {
 	const body = await apiRequest<{ project: ProjectSummary }>("/projects", {
 		method: "POST",
@@ -118,6 +119,9 @@ export async function createProject(args: {
 			project: {
 				name: args.name,
 				region_id: args.region ?? DEFAULT_REGION,
+				...(args.pgVersion === undefined
+					? {}
+					: { pg_version: args.pgVersion }),
 				...(configuredOrgId() ? { org_id: configuredOrgId() } : {}),
 			},
 		},
@@ -230,7 +234,10 @@ export async function sweepOrphans(): Promise<{ swept: string[] }> {
 	const cutoff = Date.now() - ORPHAN_MIN_AGE_MS;
 	let cursor: string | undefined;
 	while (true) {
-		const body = await listProjectsPage({ limit: 100, cursor });
+		const body = await listProjectsPage({
+			limit: 100,
+			...(cursor === undefined ? {} : { cursor }),
+		});
 		for (const project of body.projects) {
 			if (!project.name.startsWith(PROJECT_PREFIX)) continue;
 			if (Date.parse(project.created_at) > cutoff) continue;

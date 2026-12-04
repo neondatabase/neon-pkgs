@@ -1,0 +1,4 @@
+qualification-results/
+.neon-test-state*.json
+*.tgz
+/conformance-results.json
