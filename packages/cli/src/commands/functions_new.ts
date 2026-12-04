@@ -13,11 +13,13 @@ import {
 } from "../functions/registry.js";
 import {
 	collidingFiles,
+	describeEdit,
 	operationsFromFlags,
 	planConfigRegistration,
 	planEnvExample,
 	planScaffold,
 	type ScaffoldFunction,
+	templateConfigEdits,
 	writeScaffold,
 } from "../functions/scaffold.js";
 import {
@@ -242,6 +244,7 @@ export const scaffoldFromTemplate = async (
 
 	const slug = options.slug ?? deriveFunctionSlug(template.id);
 	const plan = planScaffold(loaded, operations, slug);
+	const edits = templateConfigEdits(plan.needs);
 
 	const location = {
 		cwd,
@@ -274,7 +277,7 @@ export const scaffoldFromTemplate = async (
 
 	const register = options.addToConfig !== false;
 	const registration = register
-		? planConfigRegistration(configPath, targetDir, plan.functions)
+		? planConfigRegistration(configPath, targetDir, plan.functions, edits)
 		: undefined;
 	if (
 		registration &&
@@ -388,6 +391,18 @@ export const scaffoldFromTemplate = async (
 		nextSteps.push(
 			`Routes: ${plan.routes.join(", ")}. Other paths return 404.`,
 		);
+	}
+	if (registration && registration.kept.length > 0) {
+		nextSteps.push(
+			`${displayPath(configPath, cwd)} already declares ${registration.kept.join(", ")}, so it keeps yours. Check them against the template's neon.ts.`,
+		);
+	}
+	if (!registration && edits.length > 0) {
+		const needed = edits.map(describeEdit).join(", ");
+		nextSteps.push(
+			`Declare what the template needs in neon.ts: ${needed}.`,
+		);
+		next.push(`Declare ${needed} in neon.ts`);
 	}
 	if (register) {
 		const flag = options.config ? ` --config ${options.config}` : "";

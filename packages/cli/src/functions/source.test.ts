@@ -486,6 +486,7 @@ describe("openRegistry with the default sources", () => {
 		expect(fallback.requests).toEqual([
 			"/demo/template.json",
 			"/demo/functions/index.ts",
+			"/demo/functions/index.neon.ts",
 		]);
 	});
 
@@ -703,6 +704,7 @@ describe("openRegistry GitHub template sources", () => {
 		expect(github.requests).toEqual([
 			"/workos/neon-sync/HEAD/template.json",
 			"/workos/neon-sync/HEAD/functions/index.ts",
+			"/workos/neon-sync/HEAD/functions/index.neon.ts",
 		]);
 	});
 
@@ -1077,7 +1079,7 @@ describe("openRegistry reads neondatabase/registry from one tarball", () => {
 		);
 		await registry.load(entry("demo"));
 		expect(codeload.requests).toEqual([TARBALL]);
-		expect(raw.requests.filter((path) => path !== INDEX)).toHaveLength(4);
+		expect(raw.requests.filter((path) => path !== INDEX)).toHaveLength(6);
 	});
 
 	it("logs why the archive could not be used", async () => {
@@ -1145,6 +1147,7 @@ describe("openRegistry reads neondatabase/registry from one tarball", () => {
 		expect(fallback.requests).toEqual([
 			"/demo/template.json",
 			"/demo/functions/index.ts",
+			"/demo/functions/index.neon.ts",
 		]);
 	});
 
@@ -1171,6 +1174,7 @@ describe("openRegistry reads neondatabase/registry from one tarball", () => {
 			INDEX,
 			"/workos/neon-sync/HEAD/template.json",
 			"/workos/neon-sync/HEAD/functions/index.ts",
+			"/workos/neon-sync/HEAD/functions/index.neon.ts",
 		]);
 	});
 

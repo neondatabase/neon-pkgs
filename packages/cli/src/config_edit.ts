@@ -14,6 +14,7 @@ import {
 	scanObject,
 } from "./config_source.js";
 import { renderKey } from "./config_template.js";
+import type { TemplateTrigger } from "./functions/template_config.js";
 
 /**
  * Edits to an existing `neon.ts`, applied as text splices so comments, formatting, and every
@@ -54,7 +55,8 @@ export type ConfigEdit =
 			env?: readonly string[];
 			typescript?: boolean;
 	  }
-	| { kind: "bucket"; name: string; access: "private" | "public_read" };
+	| { kind: "bucket"; name: string; access?: "private" | "public_read" }
+	| ({ kind: "trigger"; function: string } & TemplateTrigger);
 
 export type ConfigEditResult = {
 	source: string;
@@ -482,10 +484,10 @@ const dataApiIsExternal = (parsed: Parsed): boolean => {
 	]);
 };
 
-/** A named entry (a function or a bucket) inside `functions` / `buckets`. */
+/** A named entry inside `functions`, `buckets`, or `triggers`. An existing one is left as it is. */
 const addNamed = (
 	parsed: Parsed,
-	container: "functions" | "buckets",
+	container: "functions" | "buckets" | "triggers",
 	name: string,
 	entryLines: readonly string[],
 ): Step => {
@@ -517,6 +519,33 @@ const addNamed = (
 		source: insertEntry(parsed, object, entryLines, block),
 		change: `added ${container}.${name}`,
 	};
+};
+
+const renderTrigger = (
+	trigger: Extract<ConfigEdit, { kind: "trigger" }>,
+): string => {
+	const fields: Record<string, string | boolean | undefined> =
+		trigger.type === "schedule"
+			? {
+					type: trigger.type,
+					function: trigger.function,
+					cron: trigger.cron,
+					functionPath: trigger.functionPath,
+					enabled: trigger.enabled,
+				}
+			: {
+					type: trigger.type,
+					function: trigger.function,
+					bucket: trigger.bucket,
+					prefix: trigger.prefix,
+					functionPath: trigger.functionPath,
+					enabled: trigger.enabled,
+				};
+	return `{ ${Object.entries(fields)
+		.flatMap(([key, value]) =>
+			value === undefined ? [] : [`${key}: ${JSON.stringify(value)}`],
+		)
+		.join(", ")} }`;
 };
 
 const apply = (source: string, edit: ConfigEdit): ConfigEditResult => {
@@ -563,10 +592,21 @@ const apply = (source: string, edit: ConfigEdit): ConfigEditResult => {
 			);
 			break;
 		}
-		case "bucket":
+		case "bucket": {
+			const access = edit.access
+				? ` access: ${JSON.stringify(edit.access)} `
+				: "";
 			run((parsed) =>
 				addNamed(parsed, "buckets", edit.name, [
-					`${renderKey(edit.name)}: { access: ${JSON.stringify(edit.access)} },`,
+					`${renderKey(edit.name)}: {${access}},`,
+				]),
+			);
+			break;
+		}
+		case "trigger":
+			run((parsed) =>
+				addNamed(parsed, "triggers", edit.name, [
+					`${renderKey(edit.name)}: ${renderTrigger(edit)},`,
 				]),
 			);
 			break;

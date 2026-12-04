@@ -17,6 +17,11 @@ import {
 	type SchemaValidate,
 	type TemplateDocument,
 } from "./registry.js";
+import {
+	parseTemplateConfig,
+	type TemplateConfig,
+	templateConfigPath,
+} from "./template_config.js";
 
 const INDEX_FILE = "registry.json";
 export const DEFAULT_GITHUB_RAW_URL = "https://raw.githubusercontent.com";
@@ -233,6 +238,7 @@ const dirReader = (dir: string): ReadText => {
 		} catch {
 			throw new RegistryError(
 				`Registry file ${relativePath} not found in ${dir}.`,
+				404,
 			);
 		}
 		if (!path.startsWith(root + sep)) {
@@ -336,6 +342,8 @@ const archiveReader = (
 export type LoadedTemplate = {
 	template: FunctionTemplate;
 	sources: Map<string, string>;
+	/** The `neon.ts` each module ships, keyed by the module's path. Most modules ship none. */
+	configs: Map<string, TemplateConfig>;
 };
 
 export type Registry = {
@@ -637,16 +645,35 @@ const openRegistryAt = async (
 			);
 		}
 		const dir = posix.dirname(entry.path);
-		const sources = await readSources(
-			entry.id,
-			[...new Set(paths)],
-			(path) =>
-				readEntry(
-					dir === "." ? path : posix.join(dir, path),
-					MAX_FILE_BYTES,
-				),
+		const readModule = (path: string) =>
+			readEntry(
+				dir === "." ? path : posix.join(dir, path),
+				MAX_FILE_BYTES,
+			);
+		const modules = [...new Set(paths)];
+		const sources = await readSources(entry.id, modules, readModule);
+		const configs = await readSources(entry.id, modules, (module) =>
+			readModule(templateConfigPath(module)).catch((error: unknown) => {
+				if (error instanceof RegistryError && error.status === 404) {
+					return undefined;
+				}
+				throw error;
+			}),
 		);
-		return { template, sources: new Map(sources) };
+		return {
+			template,
+			sources: new Map(sources),
+			configs: new Map(
+				configs.map(([module, text]) => [
+					module,
+					parse(
+						templateConfigPath(module),
+						text,
+						parseTemplateConfig,
+					),
+				]),
+			),
+		};
 	};
 
 	return { sources: [source], entries, load, official: false };
@@ -654,12 +681,15 @@ const openRegistryAt = async (
 
 const MAX_PARALLEL_READS = 6;
 
+/** Read `paths` a few at a time. A read that resolves to undefined is a file the template does not ship. */
 const readSources = async (
 	templateId: string,
 	paths: string[],
-	read: (path: string) => Promise<string>,
+	read: (path: string) => Promise<string | undefined>,
 ): Promise<Array<[string, string]>> => {
-	const results: Array<[string, string]> = new Array(paths.length);
+	const results: Array<[string, string] | undefined> = new Array(
+		paths.length,
+	);
 	let next = 0;
 	let total = 0;
 	let stopped = false;
@@ -669,6 +699,7 @@ const readSources = async (
 			const path = paths[index];
 			try {
 				const text = await read(path);
+				if (text === undefined) continue;
 				total += Buffer.byteLength(text, "utf8");
 				if (total > MAX_TOTAL_BYTES) {
 					throw new RegistryError(
@@ -688,5 +719,5 @@ const readSources = async (
 			worker,
 		),
 	);
-	return results;
+	return results.filter((result) => result !== undefined);
 };
