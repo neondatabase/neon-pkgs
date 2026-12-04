@@ -1,6 +1,6 @@
 {
 	"name": "@neon/object-storage",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"description": "Neon Storage helpers for exchanging short-lived resource tokens for AWS-compatible S3 credentials.",
 	"repository": {
 		"type": "git",
