@@ -407,17 +407,31 @@ export const auth = async ({
 			`Awaiting authentication in web browser (up to ${AUTH_TIMEOUT_MINUTES} minutes).`,
 		);
 		log.info(`Auth Url: ${authUrl}`);
-		if (isAgentContext(process.env, hasTerminal())) {
+		const otherWays = `If that isn't possible, stop this command and run \`${getCliName()} me\` for other ways to authenticate.`;
+		const agent = isAgentContext(process.env, hasTerminal());
+		if (agent) {
 			log.info(
-				`Sign-in finishes only in a browser on this machine. If that isn't possible, stop this command and run \`${getCliName()} me\` for other ways to authenticate.`,
+				`Sign-in finishes only in a browser on this machine. ${otherWays}`,
 			);
 		}
 
-		open(authUrl.href).catch((err: unknown) => {
-			const msg = `Failed to open web browser. Please copy & paste auth url to authenticate in browser.`;
-			const typedErr = err && err instanceof Error ? err : undefined;
-			sendError(typedErr || new Error(msg), matchErrorCode(msg));
-			log.error(msg);
-		});
+		const onBrowserFailure = (err: Error) => {
+			const msg = `Failed to open web browser: ${err.message}. Open this URL in a browser on this machine to finish signing in (waiting up to ${AUTH_TIMEOUT_MINUTES} minutes):`;
+			sendError(err, matchErrorCode(msg));
+			log.warning(
+				`${msg}\n${authUrl.href}${agent ? "" : `\n${otherWays}`}`,
+			);
+		};
+		// `open()` resolves once the launcher is spawned; a missing launcher (`xdg-open` on headless
+		// Linux) then emits "error" on the child, which crashes the process and the callback server
+		// if unheard. Node emits it on process.nextTick, so this listener is in time only because
+		// `open()` runs after an await.
+		open(authUrl.href).then(
+			(child) => child.once("error", onBrowserFailure),
+			(err: unknown) =>
+				onBrowserFailure(
+					err instanceof Error ? err : new Error(String(err)),
+				),
+		);
 	});
 };
