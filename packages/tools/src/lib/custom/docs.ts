@@ -68,8 +68,9 @@ export const searchDocsInputSchema = z.strictObject({
 export const getDocInputSchema = z.strictObject({
 	slug: z
 		.string()
+		.max(500)
 		.describe(
-			"The slug of a {{docs.search}} hit, e.g. 'docs/guides/prisma' or 'postgresql/tutorial/inner-join'.",
+			"Slug, path, or URL of a {{docs.search}} hit, e.g. 'docs/guides/prisma'.",
 		),
 });
 
@@ -130,28 +131,62 @@ export const searchDocsHeaders = (
 	return headers;
 };
 
-const validateDocSlug = (slug: string) => {
-	// neon.com answers 400 for an encoded NUL, which would read as a server failure.
-	if (slug.includes("\u0000")) {
-		throw new NeonToolCallerError(
-			"Invalid doc slug: NUL characters are not allowed",
+const CONTROL_CHARACTER = /\p{Cc}/u;
+// neon.tech redirects to the same path on neon.com.
+const NEON_ORIGIN =
+	/^(?:https?:\/\/)?(?:www\.)?neon\.(?:com|tech)(?::(?:80|443))?(?=[/?#]|$)/i;
+const URL_SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+// Every page path in neon.com's sitemaps has this shape. neon.com answers paths with
+// other characters (an encoded NUL or "..") with 400 or 403, which read as a server failure.
+const SLUG = /^[\w-][\w.-]*(?:\/[\w-][\w.-]*)*$/;
+
+// JSON.stringify leaves DEL, C1 controls, and bidi or line separators raw.
+const quoteInput = (input: string) =>
+	JSON.stringify(input.slice(0, 100)).replace(
+		/[^\x20-\x7e]/g,
+		(c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
+	);
+
+const ACCEPTED_FORMS =
+	"Pass the slug of a docs search hit (docs/guides/prisma), its path (/docs/guides/prisma), or its URL (https://neon.com/docs/guides/prisma).";
+
+const invalidDocSlug = (input: string, reason: string) =>
+	new NeonToolCallerError(
+		`Invalid doc slug ${quoteInput(input)}: ${reason}. ${ACCEPTED_FORMS}`,
+	);
+
+const parseDocSlug = (input: string, baseUrl: string): string => {
+	let path = input.trim();
+	if (CONTROL_CHARACTER.test(path)) {
+		throw invalidDocSlug(input, "control characters are not allowed");
+	}
+	if (NEON_ORIGIN.test(path)) {
+		path = path.replace(NEON_ORIGIN, "");
+	} else if (path.startsWith(`${baseUrl}/`)) {
+		path = path.slice(baseUrl.length);
+	} else if (URL_SCHEME.test(path)) {
+		throw invalidDocSlug(
+			input,
+			baseUrl === DEFAULT_DOCS_BASE_URL
+				? "only neon.com and neon.tech URLs are accepted"
+				: `only neon.com, neon.tech, and ${baseUrl} URLs are accepted`,
 		);
 	}
-	if (slug.includes("..")) {
-		throw new NeonToolCallerError(
-			'Invalid doc slug: path traversal ("..") is not allowed',
+	path = path
+		.replace(/[?#].*$/s, "")
+		.replace(/^\//, "")
+		.replace(/\/$/, "")
+		.replace(/\.md$/, "");
+	if (path === "") {
+		throw invalidDocSlug(input, "it names no page");
+	}
+	if (!SLUG.test(path)) {
+		throw invalidDocSlug(
+			input,
+			'a slug is letters, digits, ".", "_", and "-" separated by "/"',
 		);
 	}
-	if (slug.includes("://")) {
-		throw new NeonToolCallerError(
-			"Invalid doc slug: absolute URLs are not allowed",
-		);
-	}
-	if (slug.startsWith("/")) {
-		throw new NeonToolCallerError(
-			'Invalid doc slug: slug must not start with "/"',
-		);
-	}
+	return path;
 };
 
 const searchDocsOutputSchema = z.looseObject({
@@ -270,9 +305,8 @@ export const getDocTool = (options: ToolClientOptions) => {
 				tags: ["Docs"],
 			},
 		},
-		async ({ slug }, context) => {
-			validateDocSlug(slug);
-			const mdSlug = slug.endsWith(".md") ? slug : `${slug}.md`;
+		async (input, context) => {
+			const mdSlug = `${parseDocSlug(input.slug, baseUrl)}.md`;
 			const url = `${baseUrl}/${mdSlug}`;
 			const response = await fetchImpl(url, {
 				signal: upstreamSignal(context.signal),
@@ -280,6 +314,15 @@ export const getDocTool = (options: ToolClientOptions) => {
 			if (response.status === 404) {
 				throw new NeonToolCallerError(
 					`Doc page not found: "${mdSlug}". Pass the slug of a docs search hit.`,
+				);
+			}
+			// Vercel's firewall denies attack-shaped paths such as etc/passwd or wp-admin.
+			if (
+				response.status === 403 &&
+				response.headers.get("x-vercel-mitigated") === "deny"
+			) {
+				throw new NeonToolCallerError(
+					`neon.com's firewall refused "${mdSlug}", which is not a docs page. ${ACCEPTED_FORMS}`,
 				);
 			}
 			if (!response.ok) {
