@@ -93,7 +93,7 @@ import {
 } from "../retire_credential.js";
 import type { ExtendedTokenSet } from "../types.js";
 import { extendTokenSet } from "../utils/auth.js";
-import { getCliName } from "../utils/cli_name.js";
+import { commandLine, getCliName } from "../utils/cli_name.js";
 import { helpEpilogue, helpWidth, wrapHelpText } from "../utils/help_text.js";
 
 type AuthProps = {
@@ -111,7 +111,21 @@ type AuthProps = {
 	dbUrl?: string;
 	/** What a named profile's entry records about its hosts. Omitted, it keeps what it had. */
 	hosts?: HostUpdate;
+	projectName?: string;
+	regionId?: string;
 };
+
+/** Other commands' `--region-id` names a different region, such as a VPC endpoint's. */
+const claimCreateCommand = (props: AuthProps): string =>
+	commandLine(
+		"claim create",
+		props._[0] === "link"
+			? [
+					["--project-name", props.projectName],
+					["--region-id", props.regionId],
+				]
+			: [],
+	);
 
 export const locationForAuth = (
 	configDir: string,
@@ -1121,10 +1135,11 @@ export const ensureAuth = async (
 		profile: selection.profile,
 		explicitProfile: selection.explicit,
 		// `claim create` refuses a directory that pins a project or an organization.
-		offerClaimable:
-			loaded === null &&
-			localContext.projectId === undefined &&
-			localContext.orgId === undefined,
+		...(loaded === null &&
+		localContext.projectId === undefined &&
+		localContext.orgId === undefined
+			? { claimCreate: claimCreateCommand(props) }
+			: {}),
 		ci: isCi() && !forceAuth,
 	});
 

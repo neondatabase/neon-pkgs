@@ -397,6 +397,58 @@ describe("init handler", () => {
 		expect(out).toMatch(/neon claim create/);
 	});
 
+	test("-y with --project-name and --region-id but no auth offers both in link and claim create", async () => {
+		const cwd = mkdtempSync(join(tmpdir(), "neon-init-region-unauth-"));
+		const linkProject = vi.fn().mockResolvedValue(undefined);
+		const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+		const { handler } = await import("./init.js");
+
+		await handler(
+			baseProps({
+				cwd,
+				operations: makeOperations(),
+				yes: true,
+				projectName: "repo",
+				regionId: "aws-us-east-1",
+				contextFile: ".neon",
+				linkProject,
+				hasLocalCredentials: () => false,
+			}),
+		);
+
+		expect(linkProject).not.toHaveBeenCalled();
+		const out = stdoutText(stdout);
+		expect(out).toContain(
+			"neon link --project-name repo --region-id aws-us-east-1\n",
+		);
+		expect(out).toContain(
+			"neon claim create --project-name repo --region-id aws-us-east-1\n",
+		);
+	});
+
+	test("-y with --org-id but no auth leaves out claim create, which takes no account", async () => {
+		const cwd = mkdtempSync(join(tmpdir(), "neon-init-org-unauth-"));
+		const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+		const { handler } = await import("./init.js");
+
+		await handler(
+			baseProps({
+				cwd,
+				operations: makeOperations(),
+				yes: true,
+				orgId: "org-example",
+				regionId: "aws-us-east-1",
+				contextFile: join(cwd, ".neon"),
+				linkProject: vi.fn().mockResolvedValue(undefined),
+				hasLocalCredentials: () => false,
+			}),
+		);
+
+		const out = stdoutText(stdout);
+		expect(out).toMatch(/neon link --org-id org-example/);
+		expect(out).not.toMatch(/claim create/);
+	});
+
 	test("the saved-key step names the profile NEON_PROFILE selects", async () => {
 		const cwd = mkdtempSync(join(tmpdir(), "neon-init-env-profile-"));
 		const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);

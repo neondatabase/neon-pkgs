@@ -180,16 +180,25 @@ export const unattendedUnauthedNext = (
 		login: string;
 		link: string;
 	},
-	/** `claim create` refuses a directory that pins a project or an organization. */
-	claimable = true,
+	/** The `claim create` line to offer, or undefined to leave Claimable Neon out. */
+	claimCreate?: string,
 ): string[] => {
 	const cli = getCliName();
+	const claimable =
+		claimCreate !== undefined
+			? [
+					"",
+					"Or create a claimable project without an account. It expires in 72 hours unless claimed.",
+					claimCreate,
+				]
+			: [];
 	if (deferred !== undefined) {
 		return [
 			"Link the project once the CLI is authenticated.",
 			deferred.login,
 			deferred.link,
 			...saveKeyNext(saveKey),
+			...claimable,
 		];
 	}
 	return [
@@ -198,13 +207,7 @@ export const unattendedUnauthedNext = (
 		`${cli} login`,
 		`${cli} link`,
 		...saveKeyNext(saveKey),
-		...(claimable
-			? [
-					"",
-					"Or create a claimable project without an account. It expires in 72 hours unless claimed.",
-					`${cli} claim create`,
-				]
-			: []),
+		...claimable,
 	];
 };
 

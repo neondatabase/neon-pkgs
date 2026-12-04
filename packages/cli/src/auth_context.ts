@@ -136,7 +136,8 @@ export const signInGuidance = (input: {
 	profile: string;
 	/** True when --profile or NEON_PROFILE chose the profile, so commands must name it. */
 	explicitProfile: boolean;
-	offerClaimable: boolean;
+	/** The `claim create` line to offer, or undefined to leave Claimable Neon out. */
+	claimCreate?: string;
 	/** CI refuses browser sign-in and keeps keys in its secrets, so NEON_API_KEY is the key path. */
 	ci: boolean;
 }): string => {
@@ -148,9 +149,9 @@ export const signInGuidance = (input: {
 					`Sign in with a browser on this machine: \`${cli} login${input.explicitProfile ? ` --profile ${profile}` : ""}\``,
 					`Or create an API key in any browser at ${API_KEYS_CONSOLE_URL} and save it: \`${saveKeyCommand(cli, profile)}\``,
 				]),
-		...(input.offerClaimable
+		...(input.claimCreate !== undefined
 			? [
-					`Or create a temporary project without an account: \`${cli} claim create\` (it expires in 72 hours unless claimed)`,
+					`Or create a temporary project without an account: \`${input.claimCreate}\` (it expires in 72 hours unless claimed)`,
 				]
 			: []),
 	].join("\n");

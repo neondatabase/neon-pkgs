@@ -23,7 +23,7 @@ describe("signInGuidance", () => {
 				cli: "neon",
 				profile: "DEFAULT",
 				explicitProfile: false,
-				offerClaimable: true,
+				claimCreate: "neon claim create",
 				ci: false,
 			}),
 		).toBe(
@@ -41,7 +41,6 @@ describe("signInGuidance", () => {
 				cli: "neon",
 				profile: "DEFAULT",
 				explicitProfile: false,
-				offerClaimable: false,
 				ci: false,
 			}),
 		).not.toContain("claim create");
@@ -52,7 +51,6 @@ describe("signInGuidance", () => {
 			cli: "neon",
 			profile: "work",
 			explicitProfile: true,
-			offerClaimable: false,
 			ci: false,
 		});
 		expect(text).toContain("`neon login --profile work`");
@@ -65,7 +63,7 @@ describe("signInGuidance", () => {
 				cli: "neon",
 				profile: "DEFAULT",
 				explicitProfile: false,
-				offerClaimable: true,
+				claimCreate: "neon claim create",
 				ci: true,
 			}),
 		).toBe(
@@ -82,7 +80,6 @@ describe("signInGuidance", () => {
 				cli: "neon",
 				profile: "work",
 				explicitProfile: true,
-				offerClaimable: false,
 				ci: true,
 			}),
 		).toBe(
