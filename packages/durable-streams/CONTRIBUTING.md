@@ -26,6 +26,33 @@ The pinned upstream `@durable-streams/server-conformance-tests@0.3.7` imports Vi
 
 Root pnpm overrides constrain the S3 SDK and selected test-tool dependencies to compatible release sets: the CI mirror rejected newer transitive releases with HTTP 403. Independent packed consumers inherit these overrides; the results qualify this locked graph, not every version allowed by the published dependency ranges. Review these constraints before publication. Update them together with the lockfile and verify both mirror installation and actual-Neon qualification; do not switch registries to bypass a rejection.
 
+### Use an unreleased build in an application
+
+To try workspace changes before publication, build and pack both the server and its matching Realtime SDK from the workspace root:
+
+```sh
+pnpm install --frozen-lockfile
+pnpm --filter @neon/durable-streams... build
+pnpm --filter @neon/durable-streams pack --out /tmp/neon-durable-streams.tgz
+pnpm --filter @neon/realtime pack --out /tmp/neon-realtime.tgz
+```
+
+In the consuming application's `package.json`, add this override alongside any existing configuration so the server's transitive Realtime import uses the local SDK build:
+
+```json
+{
+  "pnpm": { "overrides": { "@neon/realtime": "file:/tmp/neon-realtime.tgz" } }
+}
+```
+
+Then install the server tarball:
+
+```sh
+pnpm add /tmp/neon-durable-streams.tgz pg @neon/functions
+```
+
+Use this override only while testing local tarballs. After the matching packages are published, use the normal registry dependency and remove the local override.
+
 ## Full actual-Neon qualification
 
 Postgres, Realtime, and Object Storage fixtures use actual Neon services. Missing credentials fail the gate. Default unit CI never provisions infrastructure. Loopback HTTP/webhook fixtures are protocol adapters, not service substitutes.
