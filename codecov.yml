@@ -33,9 +33,9 @@ flag_management:
         - name: env
           paths:
               - packages/env/
-        - name: storage
+        - name: object-storage
           paths:
-              - packages/storage/
+              - packages/object-storage/
         - name: functions
           paths:
               - packages/functions/

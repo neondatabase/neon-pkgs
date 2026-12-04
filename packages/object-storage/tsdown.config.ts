@@ -1,6 +1,6 @@
 import { defineConfig } from "tsdown";
 export default defineConfig({
-	name: "@neon/storage",
+	name: "@neon/object-storage",
 	bundle: false,
 	clean: true,
 	dts: true,

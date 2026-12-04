@@ -1,4 +1,4 @@
-# @neon/storage
+# @neon/object-storage
 
 Server-side helpers for Neon Storage. `createNeonS3CredentialProvider` exchanges a
 short-lived resource token for expiring S3 credentials and plugs into the normal
@@ -14,7 +14,7 @@ callback so it is called when credentials need refreshing:
 ```ts
 import { S3Client } from "@aws-sdk/client-s3";
 import { getIntegrationToken } from "@vercel/integrations";
-import { createNeonS3CredentialProvider } from "@neon/storage";
+import { createNeonS3CredentialProvider } from "@neon/object-storage";
 
 const endpoint = process.env.AWS_ENDPOINT_URL_S3!;
 const credentials = createNeonS3CredentialProvider({
