@@ -1,5 +1,18 @@
 # @neon/tools
 
+## 2.22.0
+
+### Minor Changes
+
+- 3d6015a: `functions.deploy` takes a `config` input for config variables whose values the API returns, and `environment` now sets only write-only secret variables. Its output adds `secrets` and `config`. The `source` input of `logs.query` and `logs.fieldValues` accepts `ai_gateway`.
+
+### Patch Changes
+
+- b993df1: `resources.search` searches at most 20 projects at a time. It used to request every project of an organization at once, up to 1,200 open connections, which failed with `EMFILE` or `ECONNRESET` for accounts with many projects and broke other requests in the same process.
+- Updated dependencies [3d6015a]
+  - @neon/sdk@7.21.0
+  - @neon/effect@0.5.15
+
 ## 2.21.5
 
 ### Patch Changes

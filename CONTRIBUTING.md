@@ -67,6 +67,7 @@ package's file before changing it:
 
 | Package | Notes |
 | --- | --- |
+| [`@neon/durable-streams`](./packages/durable-streams/CONTRIBUTING.md) | Storage/lifecycle invariants, independent packaging, and full actual-Neon protocol qualification |
 | [`@neon/env`](./packages/env/CONTRIBUTING.md) | Why the credential-reuse half lives in `internals/env-core` rather than on the published surface, and the branch-credential rules |
 | [`neon` CLI](./packages/cli/CONTRIBUTING.md) | Human `-o table` output: no boxes, TTY-aware columns |
 | [`@neon/tools`](./packages/tools/CONTRIBUTING.md) | Tool and input descriptions: generated from the spec, overridden where the spec falls short, enforced by tests |
@@ -241,6 +242,18 @@ headless signup can succeed — and both removed when the run ends. The suite is
 purpose (see `packages/auth/e2e/`): a headless run covers the endpoint table the
 server-side proxy depends on and the password session and JWT handshake; everything that
 needs a browser or an outside party — OAuth, magic link, OTP delivery — is out of scope.
+
+### Durable Streams
+
+`pnpm --filter @neon/durable-streams test:ci` runs offline unit/property tests.
+Its [package development guide](packages/durable-streams/CONTRIBUTING.md) covers
+the independent `test:e2e` qualification: actual Neon Postgres, Realtime, Object
+Storage, deployed Functions, the complete upstream protocol suite, and recovery.
+It uses the shared harness credential contract (`NEON_API_KEY`, `NEON_ORG_ID`,
+optional `NEON_PROJECT_ID` and `NEON_API_BASE_URL`) in a dedicated throwaway org.
+`.github/workflows/e2e-durable-streams.yml` maps the existing
+`NEON_TEST_API_KEY` secret and `NEON_TEST_ORG_ID` variable; secret-bearing jobs
+skip fork and Dependabot PRs. The package stays private/unpublished.
 
 ### In CI
 

@@ -30,6 +30,7 @@ const LOG_SOURCES = Object.keys({
 	storage: true,
 	pg_endpoint: true,
 	neon_auth: true,
+	ai_gateway: true,
 } satisfies Record<
 	ProjectBranchLogSource,
 	true

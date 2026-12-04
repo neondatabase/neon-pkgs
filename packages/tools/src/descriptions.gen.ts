@@ -59,7 +59,7 @@ export const toolDescriptions: Readonly<Partial<Record<NeonToolId, string>>> = {
 	"functions.get": "Gets a function on a branch by slug.",
 	"functions.update": "Sets a function's display name; null resets it to the slug. Only the branch that owns the function can rename it.",
 	"functions.delete": "Deletes a function from a branch.",
-	"functions.deploy": "Deploys a function version from any of zip, environment, and runtime; omitted ones keep the latest value, and the first deployment needs zip. It can return while still pending.",
+	"functions.deploy": "Deploys a function from any of zip, environment, config, and runtime; omitted ones carry over from the last successful one, and the first needs zip. It can return while pending.",
 	"functions.customDomains.list": "Lists a branch's custom domains and their targets.",
 	"functions.customDomains.register": "Routes a domain you own to a function: entity_type function, entity_id the slug from {{functions.list}}. It goes live once a CNAME to the returned cname_target resolves.",
 	"functions.customDomains.delete": "Removes a custom domain from a branch and stops routing it.",

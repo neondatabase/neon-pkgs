@@ -9321,7 +9321,7 @@
             ],
             "post": {
                 "summary": "Query branch logs",
-                "description": "Returns logs emitted by services running on the specified branch,\nordered by timestamp according to `sort_order`.\n\nAll supplied filters are combined with `AND`: a record is returned only\nwhen it matches every filter. `minimum_severity` and `severity_text` are\nindependent filters, so setting both requires a record to clear the\nseverity floor *and* match the exact severity text.\n\nSupply `logql` instead of the structured filters to run a raw LogQL\nexpression. Combining it with any structured filter is rejected rather\nthan silently ignored; `limit`, `sort_order`, and the time window still\napply, because those bound the query rather than form part of the\nexpression.\n\n`source=neon_auth` returns a 404 `telemetry_not_enabled` response when\nNeon Auth logs are not enabled for this project.\n\nGive the window either as `since` \u2014 a duration ending at `end_time`, or\nat the current time when `end_time` is omitted \u2014 or as an explicit\n`start_time`. Supplying both is rejected.\n\nA single response holds at most 1,000 records. When `is_truncated` is\n`true`, pass the returned `next_cursor` back as `cursor` to fetch the\nnext page, repeating the time range and every filter unchanged.\n\nIf no time range is supplied, the query covers the previous hour. The\nmaximum supported time range is seven days. `end_time` is exclusive.\n\n**Note**: This endpoint is currently in Private Beta.\n",
+                "description": "Returns logs emitted by services running on the specified branch,\nordered by timestamp according to `sort_order`.\n\nAll supplied filters are combined with `AND`: a record is returned only\nwhen it matches every filter. `minimum_severity` and `severity_text` are\nindependent filters, so setting both requires a record to clear the\nseverity floor *and* match the exact severity text.\n\nSupply `logql` instead of the structured filters to run a raw LogQL\nexpression. Combining it with any structured filter is rejected rather\nthan silently ignored; `limit`, `sort_order`, and the time window still\napply, because those bound the query rather than form part of the\nexpression.\n\n`source=neon_auth` returns a 404 `telemetry_not_enabled` response when\nNeon Auth logs are not enabled for this project.\n\n`source=ai_gateway` returns a 404 `telemetry_not_enabled` response when\nAI Gateway logs are not enabled for this project.\n\nGive the window either as `since` \u2014 a duration ending at `end_time`, or\nat the current time when `end_time` is omitted \u2014 or as an explicit\n`start_time`. Supplying both is rejected.\n\nA single response holds at most 1,000 records. When `is_truncated` is\n`true`, pass the returned `next_cursor` back as `cursor` to fetch the\nnext page, repeating the time range and every filter unchanged.\n\nIf no time range is supplied, the query covers the previous hour. The\nmaximum supported time range is seven days. `end_time` is exclusive.\n\n**Note**: This endpoint is currently in Private Beta.\n",
                 "tags": [
                     "Logs"
                 ],
@@ -9502,7 +9502,7 @@
                     },
                     {
                         "name": "source",
-                        "description": "Only consider records emitted by this Neon service. `neon_auth` returns\na 404 `telemetry_not_enabled` response when Neon Auth logs are not enabled\nfor this project.\n",
+                        "description": "Only consider records emitted by this Neon service. `neon_auth` returns\na 404 `telemetry_not_enabled` response when Neon Auth logs are not enabled\nfor this project. `ai_gateway` returns a 404 `telemetry_not_enabled`\nresponse when AI Gateway logs are not enabled for this project.\n",
                         "in": "query",
                         "schema": {
                             "$ref": "#/components/schemas/ProjectBranchLogSource"
@@ -10531,7 +10531,7 @@
             ],
             "post": {
                 "summary": "Deploy code to a function",
-                "description": "Creates a deployment for the function. Supply any subset of zip,\nenvironment, and runtime; omitted fields inherit the\nfunction's latest version. At least one field must be supplied. The\nfirst deployment of a function must include zip. The newest deployment\nbecomes active.\n\n**Note**: This endpoint is currently in Beta.\n",
+                "description": "Creates a deployment for the function. Supply any subset of zip,\nenvironment, config, and runtime; omitted fields inherit the\nfunction's latest successful deployment. A deployment whose build\nfailed is never inherited from, so resend its changes with the next\ndeployment. At least one field must be supplied. The first deployment\nof a function must include zip. The newest deployment becomes active.\n\nEnvironment variables are classified per name as either a **secret**\n(write-only; set through `environment`) or **config** (readable; set\nthrough `config`). A name is in exactly one class. A secret can never be\nreclassified as config (`409`); a config variable can be made a secret by\nsetting it through `environment`.\n\n**Note**: This endpoint is currently in Beta.\n",
                 "tags": [
                     "Functions"
                 ],
@@ -18117,7 +18117,8 @@
                     "function",
                     "storage",
                     "pg_endpoint",
-                    "neon_auth"
+                    "neon_auth",
+                    "ai_gateway"
                 ]
             },
             "ProjectBranchLogSeverity": {
@@ -18289,6 +18290,7 @@
                     "timestamp": {
                         "type": "string",
                         "format": "date-time",
+                        "x-ogen-time-format": "2006-01-02T15:04:05.999999999Z07:00",
                         "description": "The OpenTelemetry record timestamp in UTC."
                     },
                     "message": {
@@ -18942,7 +18944,21 @@
                         "items": {
                             "type": "string"
                         },
-                        "description": "The NAMES of the deployment's environment variables, sorted.\nValues are encrypted at rest and are never returned \u2014 they are\nwrite-only. To change a value, deploy the variable with the new\nvalue; to remove a variable, deploy it with an empty value.\n"
+                        "description": "The NAMES of ALL the deployment's environment variables, secrets\nand config alike, sorted. Omitted when there are none. `secrets`\nand `config` split the same names by class.\n"
+                    },
+                    "secrets": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "description": "The NAMES of the deployment's secret variables, sorted. Omitted\nwhen there are none. Secret values are encrypted at rest and are\nnever returned \u2014 they are write-only. To change a value, deploy\nthe variable with the new value in `environment`; to remove it,\ndeploy it with an empty value in `environment`. A secret can never\nbecome config.\n"
+                    },
+                    "config": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string"
+                        },
+                        "description": "The deployment's config variables, name to value. Omitted when\nthere are none. Config values are encrypted at rest but are\nreturned here. To change one, deploy it in `config`; to remove it,\ndeploy it with an empty value in `config`; to make it a secret,\ndeploy it with a value in `environment`.\n"
                     },
                     "error": {
                         "type": "string",
@@ -19508,7 +19524,7 @@
                     "zip": {
                         "type": "string",
                         "format": "binary",
-                        "description": "Optional ZIP archive of the function source code. Omit to reuse the\nlatest version's bundle (a config-only change). Required for the\nfirst deployment of a function.\n\nPlace `index.mjs` or `index.js` at the archive root, without a\ncontaining directory. If both exist, `index.mjs` is loaded. Export a\nrequest handler function or an object with a `fetch` method. Use\n`export default` for ESM or `module.exports` for CommonJS; prefer\n`index.mjs` for ESM.\n\nUpload JavaScript ready to run on Node.js 24. Compile TypeScript\nbefore uploading. Bundle dependencies into the entry module, or\ninclude the required modules and assets in the archive with their\nrelative paths preserved (including `node_modules` for external\npackages). Node.js built-in modules do not need to be bundled.\nThe API does not transpile, bundle, or install dependencies.\nThe ZIP is limited to 32 MiB compressed and 128 MiB extracted, with\nat most 32,768 entries and 64 MiB per file. Bundle large dependency\ntrees to keep the archive small. ZIPs larger than 32 MiB are rejected\nwith HTTP 413 before creating a deployment. The extracted-size,\nentry-count, and per-file limits are enforced during the asynchronous\nbuild; an accepted upload that exceeds them fails the build.\n\nFor example, a self-contained ESM bundle needs only `index.mjs`\nat the ZIP root. The Neon CLI bundles source into this layout by\ndefault; `neon function deploy --no-bundle` packages a prebuilt\ndirectory or an entry file named `index.mjs` or `index.js`.\n"
+                        "description": "Optional ZIP archive of the function source code. Omit to reuse the\nlatest successful deployment's bundle (a config-only change).\nRequired for the first deployment of a function.\n\nPlace `index.mjs` or `index.js` at the archive root, without a\ncontaining directory. If both exist, `index.mjs` is loaded. Export a\nrequest handler function or an object with a `fetch` method. Use\n`export default` for ESM or `module.exports` for CommonJS; prefer\n`index.mjs` for ESM.\n\nUpload JavaScript ready to run on Node.js 24. Compile TypeScript\nbefore uploading. Bundle dependencies into the entry module, or\ninclude the required modules and assets in the archive with their\nrelative paths preserved (including `node_modules` for external\npackages). Node.js built-in modules do not need to be bundled.\nThe API does not transpile, bundle, or install dependencies.\nThe ZIP is limited to 256 MiB compressed and 1 GiB extracted, with\nat most 262,144 entries and 262,144 directories (counting those its\nfile paths imply). A single file may be as large as the whole\n1 GiB. Archives with more than 65,535 entries need ZIP64, which\nstandard zip tools write automatically. Bundle large dependency\ntrees to keep the archive small. ZIPs larger than 256 MiB are\nrejected with HTTP 413 before creating a deployment. The\nextracted-size, entry and directory limits are enforced during the\nasynchronous build; an accepted upload that exceeds them fails the\nbuild.\n\nThe build also repackages the files into a compressed image that\nmust fit in the build's 256 MiB of scratch space, so a little under\n256 MiB in practice. The image is usually no larger than the\nZIP, but large, highly compressible files (such as big source maps\nor generated JavaScript) can make it a few percent larger, so a ZIP\nclose to 256 MiB made mostly of such files can fail the build with\nan `image_too_large` error. Remove files the function does not\nneed, or split the code across several functions.\n\nFor example, a self-contained ESM bundle needs only `index.mjs`\nat the ZIP root. The Neon CLI bundles source into this layout by\ndefault; `neon function deploy --no-bundle` packages a prebuilt\ndirectory or an entry file named `index.mjs` or `index.js`.\n"
                     },
                     "runtime": {
                         "type": "string",
@@ -19518,7 +19534,11 @@
                     },
                     "environment": {
                         "type": "string",
-                        "description": "Optional JSON object (a string-to-string map) of environment\nvariables for the deployment, e.g. {\"KEY\":\"VALUE\"}. Carried as a\nJSON-encoded string because multipart form data does not support\ntyped object parts.\n\nValues are write-only: they are encrypted at rest, and responses\ncarry only the variable names (the `environment` array), never the\nvalues.\n"
+                        "description": "Optional JSON object (a string-to-string map) patching the\ndeployment's SECRET variables, e.g. {\"KEY\":\"VALUE\"}: a non-empty\nvalue upserts, an empty string deletes, and names absent from the\npatch are inherited from the latest successful deployment. Carried\nas a JSON-encoded string because multipart form data does not\nsupport typed object parts.\n\nSecret values are write-only: they are encrypted at rest, and\nresponses carry only their names (the `secrets` array and the\n`environment` union), never the values. Setting a value here for a\nname that is currently config moves it to the secret set. A name\ngiven in both `environment` and `config` is rejected (400).\n"
+                    },
+                    "config": {
+                        "type": "string",
+                        "description": "Optional JSON object (a string-to-string map) patching the\ndeployment's CONFIG variables, with the same patch semantics as\n`environment`. Config values are encrypted at rest but ARE returned\nby the API (the `config` map), so use it only for values that may\nbe read back. Setting a value for a name that is currently a secret\nis rejected (409, `secret_reclassified`): a secret never becomes\nreadable. Delete the secret first, then set the config variable in a\nlater deployment. While config variables are not yet available for\nthe project, a deployment that supplies `config` is rejected (400,\n`function_config_variables_unavailable`).\n"
                     }
                 }
             }

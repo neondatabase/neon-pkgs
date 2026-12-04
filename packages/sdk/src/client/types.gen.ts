@@ -4400,7 +4400,7 @@ export type BranchStorageNotEnabled = {
 /**
  * The Neon service that emitted the log record.
  */
-export type ProjectBranchLogSource = 'function' | 'storage' | 'pg_endpoint' | 'neon_auth';
+export type ProjectBranchLogSource = 'function' | 'storage' | 'pg_endpoint' | 'neon_auth' | 'ai_gateway';
 
 /**
  * An OpenTelemetry severity level. A minimum severity includes every
@@ -5015,13 +5015,33 @@ export type NeonFunctionDeployment = {
     runtime: string;
     created_at: string;
     /**
-     * The NAMES of the deployment's environment variables, sorted.
-     * Values are encrypted at rest and are never returned — they are
-     * write-only. To change a value, deploy the variable with the new
-     * value; to remove a variable, deploy it with an empty value.
+     * The NAMES of ALL the deployment's environment variables, secrets
+     * and config alike, sorted. Omitted when there are none. `secrets`
+     * and `config` split the same names by class.
      *
      */
     environment?: Array<string>;
+    /**
+     * The NAMES of the deployment's secret variables, sorted. Omitted
+     * when there are none. Secret values are encrypted at rest and are
+     * never returned — they are write-only. To change a value, deploy
+     * the variable with the new value in `environment`; to remove it,
+     * deploy it with an empty value in `environment`. A secret can never
+     * become config.
+     *
+     */
+    secrets?: Array<string>;
+    /**
+     * The deployment's config variables, name to value. Omitted when
+     * there are none. Config values are encrypted at rest but are
+     * returned here. To change one, deploy it in `config`; to remove it,
+     * deploy it with an empty value in `config`; to make it a secret,
+     * deploy it with a value in `environment`.
+     *
+     */
+    config?: {
+        [key: string]: string;
+    };
     /**
      * Human-readable reason the deployment build failed. Present only
      * when `status` is `failed`.
@@ -5384,8 +5404,8 @@ export type NeonFunctionDeploymentResponse = {
 export type FunctionDeployRequest = {
     /**
      * Optional ZIP archive of the function source code. Omit to reuse the
-     * latest version's bundle (a config-only change). Required for the
-     * first deployment of a function.
+     * latest successful deployment's bundle (a config-only change).
+     * Required for the first deployment of a function.
      *
      * Place `index.mjs` or `index.js` at the archive root, without a
      * containing directory. If both exist, `index.mjs` is loaded. Export a
@@ -5399,12 +5419,25 @@ export type FunctionDeployRequest = {
      * relative paths preserved (including `node_modules` for external
      * packages). Node.js built-in modules do not need to be bundled.
      * The API does not transpile, bundle, or install dependencies.
-     * The ZIP is limited to 32 MiB compressed and 128 MiB extracted, with
-     * at most 32,768 entries and 64 MiB per file. Bundle large dependency
-     * trees to keep the archive small. ZIPs larger than 32 MiB are rejected
-     * with HTTP 413 before creating a deployment. The extracted-size,
-     * entry-count, and per-file limits are enforced during the asynchronous
-     * build; an accepted upload that exceeds them fails the build.
+     * The ZIP is limited to 256 MiB compressed and 1 GiB extracted, with
+     * at most 262,144 entries and 262,144 directories (counting those its
+     * file paths imply). A single file may be as large as the whole
+     * 1 GiB. Archives with more than 65,535 entries need ZIP64, which
+     * standard zip tools write automatically. Bundle large dependency
+     * trees to keep the archive small. ZIPs larger than 256 MiB are
+     * rejected with HTTP 413 before creating a deployment. The
+     * extracted-size, entry and directory limits are enforced during the
+     * asynchronous build; an accepted upload that exceeds them fails the
+     * build.
+     *
+     * The build also repackages the files into a compressed image that
+     * must fit in the build's 256 MiB of scratch space, so a little under
+     * 256 MiB in practice. The image is usually no larger than the
+     * ZIP, but large, highly compressible files (such as big source maps
+     * or generated JavaScript) can make it a few percent larger, so a ZIP
+     * close to 256 MiB made mostly of such files can fail the build with
+     * an `image_too_large` error. Remove files the function does not
+     * need, or split the code across several functions.
      *
      * For example, a self-contained ESM bundle needs only `index.mjs`
      * at the ZIP root. The Neon CLI bundles source into this layout by
@@ -5415,17 +5448,35 @@ export type FunctionDeployRequest = {
     zip?: Blob | File;
     runtime?: 'nodejs24';
     /**
-     * Optional JSON object (a string-to-string map) of environment
-     * variables for the deployment, e.g. {"KEY":"VALUE"}. Carried as a
-     * JSON-encoded string because multipart form data does not support
-     * typed object parts.
+     * Optional JSON object (a string-to-string map) patching the
+     * deployment's SECRET variables, e.g. {"KEY":"VALUE"}: a non-empty
+     * value upserts, an empty string deletes, and names absent from the
+     * patch are inherited from the latest successful deployment. Carried
+     * as a JSON-encoded string because multipart form data does not
+     * support typed object parts.
      *
-     * Values are write-only: they are encrypted at rest, and responses
-     * carry only the variable names (the `environment` array), never the
-     * values.
+     * Secret values are write-only: they are encrypted at rest, and
+     * responses carry only their names (the `secrets` array and the
+     * `environment` union), never the values. Setting a value here for a
+     * name that is currently config moves it to the secret set. A name
+     * given in both `environment` and `config` is rejected (400).
      *
      */
     environment?: string;
+    /**
+     * Optional JSON object (a string-to-string map) patching the
+     * deployment's CONFIG variables, with the same patch semantics as
+     * `environment`. Config values are encrypted at rest but ARE returned
+     * by the API (the `config` map), so use it only for values that may
+     * be read back. Setting a value for a name that is currently a secret
+     * is rejected (409, `secret_reclassified`): a secret never becomes
+     * readable. Delete the secret first, then set the config variable in a
+     * later deployment. While config variables are not yet available for
+     * the project, a deployment that supplies `config` is rejected (400,
+     * `function_config_variables_unavailable`).
+     *
+     */
+    config?: string;
 };
 
 /**
@@ -14151,7 +14202,8 @@ export type ListProjectBranchLogFieldValuesData = {
         /**
          * Only consider records emitted by this Neon service. `neon_auth` returns
          * a 404 `telemetry_not_enabled` response when Neon Auth logs are not enabled
-         * for this project.
+         * for this project. `ai_gateway` returns a 404 `telemetry_not_enabled`
+         * response when AI Gateway logs are not enabled for this project.
          *
          */
         source?: ProjectBranchLogSource;
