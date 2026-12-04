@@ -1,7 +1,7 @@
 {
-	"name": "@neon/vercel-oidc",
+	"name": "@neon/object-storage",
 	"version": "0.1.0",
-	"description": "Server-side Vercel Marketplace resource token acquisition, caching and refresh for Neon services.",
+	"description": "Neon Storage helpers for exchanging short-lived resource tokens for AWS-compatible S3 credentials.",
 	"repository": {
 		"type": "git",
 		"url": "git+https://github.com/neondatabase/neon-pkgs.git"
@@ -19,11 +19,6 @@
 			"types": "./dist/index.d.ts",
 			"import": "./dist/index.js",
 			"default": "./dist/index.js"
-		},
-		"./s3": {
-			"types": "./dist/s3.d.ts",
-			"import": "./dist/s3.js",
-			"default": "./dist/s3.js"
 		}
 	},
 	"files": [

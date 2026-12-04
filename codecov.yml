@@ -36,9 +36,9 @@ flag_management:
         - name: env
           paths:
               - packages/env/
-        - name: vercel-oidc
+        - name: object-storage
           paths:
-              - packages/vercel-oidc/
+              - packages/object-storage/
         - name: functions
           paths:
               - packages/functions/

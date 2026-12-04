@@ -9,7 +9,7 @@ export interface NeonS3Credentials {
 export interface NeonS3CredentialOptions {
 	/** Trusted Neon Storage origin used by S3Client; receives the resource bearer token. */
 	endpoint: string;
-	/** A resource token provider, such as createVercelResourceTokenProvider. */
+	/** Returns a resource token accepted by the Neon Storage OIDC exchange. */
 	getToken: () => Promise<string>;
 	fetch?: typeof globalThis.fetch;
 }

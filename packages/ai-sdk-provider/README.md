@@ -324,12 +324,20 @@ fall back to a static credential. The callback owns caching and refresh. Waiting
 for it is limited to thirty seconds and respects the request's abort signal; this
 does not impose a thirty-second limit on the subsequent inference request.
 
+For Vercel Marketplace applications, use Vercel's maintained helper to discover
+the linked Neon resource and manage token acquisition, caching, and refresh:
+
 ```ts
+import { getIntegrationToken } from "@vercel/integrations";
+import { createNeon } from "@neon/ai-sdk-provider";
+
 const neon = createNeon({
   baseURL: process.env.NEON_AI_GATEWAY_BASE_URL,
-  getToken: async () => acquireFreshResourceToken(),
+  getToken: () => getIntegrationToken("neon"),
 });
 ```
+
+Other environments can supply their own asynchronous token callback.
 
 Keep the provider on the application server. A bearer token grants access to its
 Neon resource and must not be exposed to browser clients.
