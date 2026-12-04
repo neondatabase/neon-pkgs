@@ -1,5 +1,12 @@
 # neonctl
 
+## 9.13.0
+
+### Patch Changes
+
+- Updated dependencies [3d6015a]
+  - neon@9.13.0
+
 ## 9.12.4
 
 ### Patch Changes
