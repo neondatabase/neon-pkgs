@@ -5,6 +5,11 @@ import {
 	recordCommandSuccessExtras,
 	takeCommandSuccessExtras,
 } from "../analytics.js";
+import {
+	authAudience,
+	canSignInUnattended,
+	signInGuidance,
+} from "../auth_context.js";
 import { DEFAULT_CLAIMABLE_ORIGIN } from "../claimable/api.js";
 import { readLinkedClaimableCredentials } from "../claimable/state.js";
 import { expiredSessionProfile } from "../commands/auth.js";
@@ -93,9 +98,9 @@ import {
 	mcpConfigLocationUnavailable,
 	mcpKeyFailedNext,
 	NO_AGENTS_FALLBACK_STATUS,
-	NON_TTY_LINK_NEEDS_AUTH,
 	namedAgentsUnavailable,
 	newConfigNext,
+	nonTtyLinkNeedsAuth,
 	offlinePinNext,
 	PROGRESS,
 	PROJECT_PINNED_OFFLINE,
@@ -299,6 +304,22 @@ const deferredLinkCommands = (
 		)}`,
 	};
 };
+
+/** The ways to authenticate, with init's `--profile` and `--config-dir` in each command. */
+const initSignInGuidance = (
+	props: InitProps,
+	commands: { login: string; saveKey: string },
+): string =>
+	signInGuidance({
+		cli: getCliName(),
+		profile: selectProfileName(props.profile),
+		explicitProfile:
+			props.profile !== undefined ||
+			Boolean(process.env.NEON_PROFILE?.trim()),
+		offerClaimable: false,
+		audience: authAudience(),
+		commands: { signIn: commands.login, saveKey: commands.saveKey },
+	});
 
 const expandTelemetryServices = (
 	services: readonly NeonService[],
@@ -1076,9 +1097,14 @@ export const runInit = async (props: InitProps): Promise<void> => {
 		let claimExpiresAt: string | undefined;
 		let linkedExisting = false;
 		const noLink = props.link === false;
-		// -y never opens a browser, so without credentials it leaves linking as a next step.
+		// Without credentials, -y signs in only for a coding agent on this machine; anywhere
+		// else it leaves linking as a next step.
+		const signInUnattended =
+			yes && !detection.authenticated && canSignInUnattended();
 		const linkByDefault =
-			detection.authenticated || (hasExplicitLinkInputs && !yes);
+			detection.authenticated ||
+			(hasExplicitLinkInputs && !yes) ||
+			signInUnattended;
 
 		if (noLink) {
 			funnel.link = alreadyLinked ? "already_linked" : "skipped";
@@ -1117,7 +1143,14 @@ export const runInit = async (props: InitProps): Promise<void> => {
 				props.pickProjectSetup ?? pickInitProjectSetupInteractively
 			)();
 		} else {
-			throw new Error(NON_TTY_LINK_NEEDS_AUTH);
+			throw new Error(
+				nonTtyLinkNeedsAuth(
+					initSignInGuidance(
+						props,
+						deferredLinkCommands(props, linkInputs),
+					),
+				),
+			);
 		}
 
 		// Pulling before neon.ts exists would miss the services it declares.
@@ -1146,6 +1179,7 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			...(props.allowUnsafeTls !== undefined
 				? { allowUnsafeTls: props.allowUnsafeTls }
 				: {}),
+			...(signInUnattended ? { unattendedSignIn: true } : {}),
 		};
 
 		if (
@@ -1227,7 +1261,8 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			mcpAuth === "api-key" &&
 			// Only -y is still signed out here; without it, link may have signed in.
 			yes &&
-			!detection.authenticated
+			!detection.authenticated &&
+			!(signInUnattended && funnel.link === "linked")
 		) {
 			mcpState.error = new Error(MCP_API_KEY_NEEDS_AUTH);
 			mcpState.reason = "signed-out";
@@ -1562,21 +1597,24 @@ export const runInit = async (props: InitProps): Promise<void> => {
 		if (pinnedOffline) {
 			next.push(
 				...offlinePinNext({
-					login: commands.login,
+					guidance: initSignInGuidance(props, commands),
 					...(extraServices || existingConfig
 						? {}
 						: { envPull: commands.envPull }),
-					saveKey: commands.saveKey,
 				}),
 			);
 		} else if (pendingUnauthed) {
 			next.push(
-				...unattendedUnauthedNext(
-					commands.saveKey,
-					hasExplicitLinkInputs ? commands : undefined,
-					readContextFile(contextFile).projectId === undefined &&
+				...unattendedUnauthedNext({
+					guidance: initSignInGuidance(props, commands),
+					link: hasExplicitLinkInputs
+						? commands.link
+						: `${getCliName()} link`,
+					deferred: hasExplicitLinkInputs,
+					claimable:
+						readContextFile(contextFile).projectId === undefined &&
 						readContextFile(contextFile).orgId === undefined,
-				),
+				}),
 			);
 			const deferredMcp = mcpDeferredNext();
 			if (deferredMcp.length > 0) {

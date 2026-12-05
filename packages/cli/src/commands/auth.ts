@@ -46,6 +46,7 @@ import {
 } from "../auth.js";
 import {
 	API_KEYS_CONSOLE_URL,
+	authAudience,
 	ciKeyGuidance,
 	refreshTokenWasRejected,
 	rememberRejectedRefreshToken,
@@ -111,6 +112,10 @@ type AuthProps = {
 	dbUrl?: string;
 	/** What a named profile's entry records about its hosts. Omitted, it keeps what it had. */
 	hosts?: HostUpdate;
+	/** Start a browser sign-in with no stdio terminal. `neon init -y` sets it for a detected coding agent. */
+	unattendedSignIn?: boolean;
+	/** Whether --profile or NEON_PROFILE chose the profile. Omitted, `profile` being set means it did. */
+	explicitProfile?: boolean;
 };
 
 export const locationForAuth = (
@@ -228,6 +233,7 @@ export const authFlow = async ({
 	profile,
 	keyring,
 	hosts,
+	explicitProfile: explicitProfileProp,
 }: AuthProps) => {
 	// A named profile that doesn't exist yet is created here rather than erroring: `neon
 	// login --profile work` is how you make one, so it must work before there is anything
@@ -250,12 +256,15 @@ export const authFlow = async ({
 	}
 
 	const allowInteractiveAuth = forceAuth ?? forceAuthKebab;
+	const explicitProfile =
+		explicitProfileProp ??
+		Boolean(profile?.trim() || process.env.NEON_PROFILE?.trim());
 	if (!allowInteractiveAuth && isCi()) {
 		throw new Error(
 			`Cannot run interactive auth in CI. ${ciKeyGuidance(
 				getCliName(),
 				profileName,
-				Boolean(profile?.trim() || process.env.NEON_PROFILE?.trim()),
+				explicitProfile,
 			)}`,
 		);
 	}
@@ -280,11 +289,14 @@ export const authFlow = async ({
 		previousFile = undefined;
 	}
 
-	const tokenSet = await auth({
-		oauthHost: oauthHost,
-		clientId: clientId,
-		allowUnsafeTls,
-	});
+	const tokenSet = await auth(
+		{
+			oauthHost: oauthHost,
+			clientId: clientId,
+			allowUnsafeTls,
+		},
+		{ profile: profileName, explicitProfile },
+	);
 
 	let identity: { id?: string; email?: string } = {};
 	try {
@@ -1125,7 +1137,7 @@ export const ensureAuth = async (
 			loaded === null &&
 			localContext.projectId === undefined &&
 			localContext.orgId === undefined,
-		ci: isCi() && !forceAuth,
+		audience: authAudience({ forceAuth }),
 	});
 
 	// `me` is how scripts and agents check who is signed in. Signing in to answer that
@@ -1145,7 +1157,12 @@ export const ensureAuth = async (
 	// sign-in timeout. One terminal stream is enough to keep `neon psql < q.sql` signing in.
 	// Agent markers don't decide this: harness `!` shells set them on commands a person types.
 	// `login` returned above and still opens the browser from there.
-	if (!forceAuth && !isCi() && !hasTerminal()) {
+	if (
+		!forceAuth &&
+		props.unattendedSignIn !== true &&
+		!isCi() &&
+		!hasTerminal()
+	) {
 		throw new Error(
 			`Not signed in: profile "${selection.profile}" ${state}, and this shell has no terminal to start a browser sign-in from.\n${signInHint}`,
 		);
@@ -1164,6 +1181,7 @@ export const ensureAuth = async (
 	const apiKey = await authFlow({
 		...props,
 		profile: selection.profile,
+		explicitProfile: selection.explicit,
 		hosts: hostUpdateFor(selection.profile),
 	});
 	if (loaded !== null) {

@@ -1,7 +1,7 @@
 import { isatty } from "node:tty";
 
-export const isCi = () => {
-	return process.env.CI !== "false" && Boolean(process.env.CI);
+export const isCi = (env: NodeJS.Dict<string> = process.env) => {
+	return env.CI !== "false" && Boolean(env.CI);
 };
 
 export const isInteractiveTerminal = (): boolean =>
@@ -86,6 +86,38 @@ export const isAgentContext = (
 	env: NodeJS.Dict<string>,
 	terminal: boolean,
 ): boolean => getCliAgent(env) !== undefined || !terminal;
+
+export type RemoteSession = "ssh" | "no-display";
+
+/**
+ * Why a browser on this machine is probably not in front of the user. The browser sign-in
+ * callback is 127.0.0.1 on this machine, so it only finishes in a browser here or through a
+ * forwarded port. `BROWSER` is set by editors that bridge a remote host to the user's browser
+ * and forward its ports (VS Code and Cursor Remote-SSH, devcontainers, Codespaces).
+ */
+export const remoteSession = (
+	env: NodeJS.Dict<string>,
+	platform: NodeJS.Platform = process.platform,
+): RemoteSession | undefined => {
+	if (isNonEmpty(env.BROWSER)) return undefined;
+	if (
+		isNonEmpty(env.SSH_CONNECTION) ||
+		isNonEmpty(env.SSH_CLIENT) ||
+		isNonEmpty(env.SSH_TTY)
+	) {
+		return "ssh";
+	}
+	// WSL opens the Windows browser.
+	if (
+		platform === "linux" &&
+		!isNonEmpty(env.DISPLAY) &&
+		!isNonEmpty(env.WAYLAND_DISPLAY) &&
+		!isNonEmpty(env.WSL_DISTRO_NAME)
+	) {
+		return "no-display";
+	}
+	return undefined;
+};
 
 export const getGithubEnvVars = (env: NodeJS.Dict<string>) => {
 	const vars = [

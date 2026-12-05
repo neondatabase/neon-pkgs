@@ -392,7 +392,8 @@ describe("init handler", () => {
 		const out = stdoutText(stdout);
 		expect(out).toContain("Neon setup needs a next step.");
 		expect(out).toContain("https://neon.com/signup");
-		expect(out).toMatch(/neon login/);
+		// The suite runs as CI, which authenticates with NEON_API_KEY.
+		expect(out).toContain("Set NEON_API_KEY to an API key from");
 		expect(out).toMatch(/neon link/);
 		expect(out).toMatch(/neon claim create/);
 	});
@@ -493,7 +494,8 @@ describe("init handler", () => {
 		const out = stdoutText(stdout);
 		expect(out).toContain("Neon setup needs a next step.");
 		expect(out).toMatch(/Project\s+linked, not verified/);
-		expect(out).toMatch(/neon login/);
+		// The suite runs as CI, which authenticates with NEON_API_KEY.
+		expect(out).toContain("Set NEON_API_KEY to an API key from");
 		expect(out).toMatch(/neon deploy/);
 		expect(out).not.toMatch(/neon link/);
 		expect(out).not.toMatch(/claim create/);
@@ -585,7 +587,8 @@ describe("init handler", () => {
 				"The Neon plugin was not installed. Retry with:",
 			);
 			expect(out).toContain("neon plugins -y --agent cursor");
-			expect(out).toMatch(/neon login/);
+			// The suite runs as CI, which authenticates with NEON_API_KEY.
+			expect(out).toContain("Set NEON_API_KEY to an API key from");
 			expect(await initEnd()).toEqual(
 				expect.objectContaining({
 					outcome: "error",
@@ -885,7 +888,8 @@ describe("init handler", () => {
 		);
 
 		const out = stdoutText(stdout);
-		expect(out).toMatch(/neon login/);
+		// The suite runs as CI, which authenticates with NEON_API_KEY.
+		expect(out).toContain("Set NEON_API_KEY to an API key from");
 		expect(out).not.toContain(
 			"Then pull the branch's environment variables:",
 		);
@@ -925,7 +929,7 @@ describe("init handler", () => {
 		).toEqual({ projectId: "prj-old", branch: "main" });
 		const out = stdoutText(stdout);
 		expect(out).toContain(
-			`login --profile work --config-dir ${join(cwd, "creds")}`,
+			`profile create work --api-key - --config-dir ${join(cwd, "creds")}`,
 		);
 		expect(out).toContain(
 			`link --project-id prj-new --context-file .neon-work --profile work --config-dir ${join(cwd, "creds")}`,
@@ -1082,7 +1086,8 @@ describe("init handler", () => {
 		expect(out).toContain(
 			"mcp -y --agent opencode --api-key <personal-api-key>",
 		);
-		expect(out).toMatch(/neon login/);
+		// The suite runs as CI, which authenticates with NEON_API_KEY.
+		expect(out).toContain("Set NEON_API_KEY to an API key from");
 	});
 
 	test("without -y, API-key MCP runs after link signs in", async () => {

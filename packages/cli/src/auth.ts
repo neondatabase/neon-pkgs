@@ -10,7 +10,11 @@ import { fileURLToPath } from "node:url";
 import open from "open";
 import * as client from "openid-client";
 import { sendError } from "./analytics.js";
-import { hasTerminal, isAgentContext } from "./env.js";
+import {
+	authAudience,
+	signInGuidance,
+	signInStartedMessage,
+} from "./auth_context.js";
 import { matchErrorCode } from "./errors.js";
 import { log } from "./log.js";
 import type { ExtendedTokenSet } from "./types.js";
@@ -47,6 +51,9 @@ export type AuthProps = {
 	clientId: string;
 	allowUnsafeTls?: boolean;
 };
+
+/** The profile the sign-in writes to, so the printed alternatives name it. */
+export type SignInTarget = { profile: string; explicitProfile: boolean };
 
 /** `terminal` is a dead grant. A network failure is not. */
 export class AuthRefreshError extends Error {
@@ -263,11 +270,16 @@ export const revokeToken = async (
 	}
 };
 
-export const auth = async ({
-	oauthHost,
-	clientId,
-	allowUnsafeTls,
-}: AuthProps) => {
+export const auth = async (
+	{ oauthHost, clientId, allowUnsafeTls }: AuthProps,
+	target: SignInTarget = { profile: "DEFAULT", explicitProfile: false },
+) => {
+	const guidance = {
+		cli: getCliName(),
+		...target,
+		// Callers refuse CI before a sign-in starts, so one that runs there was allowed.
+		audience: authAudience({ forceAuth: true }),
+	};
 	log.debug("Discovering oauth server");
 	const configuration = await discover({
 		oauthHost,
@@ -298,7 +310,9 @@ export const auth = async ({
 		const timer = setTimeout(() => {
 			reject(
 				new Error(
-					`Authentication timed out after ${AUTH_TIMEOUT_MINUTES} minutes`,
+					`Authentication timed out after ${AUTH_TIMEOUT_MINUTES} minutes.\n${signInGuidance(
+						{ ...guidance, offerClaimable: false },
+					)}`,
 				),
 			);
 		}, AUTH_TIMEOUT_MINUTES * 60_000);
@@ -404,14 +418,12 @@ export const auth = async ({
 		});
 
 		log.info(
-			`Awaiting authentication in web browser (up to ${AUTH_TIMEOUT_MINUTES} minutes).`,
+			signInStartedMessage({
+				...guidance,
+				authUrl: authUrl.href,
+				timeoutMinutes: AUTH_TIMEOUT_MINUTES,
+			}),
 		);
-		log.info(`Auth Url: ${authUrl}`);
-		if (isAgentContext(process.env, hasTerminal())) {
-			log.info(
-				`Sign-in finishes only in a browser on this machine. If that isn't possible, stop this command and run \`${getCliName()} me\` for other ways to authenticate.`,
-			);
-		}
 
 		open(authUrl.href).catch((err: unknown) => {
 			const msg = `Failed to open web browser. Please copy & paste auth url to authenticate in browser.`;

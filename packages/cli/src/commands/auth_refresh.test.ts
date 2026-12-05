@@ -100,6 +100,8 @@ const forkCli = (
 				HOME: configDir,
 				CI: "true",
 				FORCE_COLOR: "false",
+				// Linux without a display reads as a remote session, which changes the guidance.
+				DISPLAY: ":0",
 				...env,
 			},
 		},
@@ -314,7 +316,7 @@ describe("an expired session", () => {
 				"Set NEON_API_KEY to an API key from https://console.neon.tech/app/settings/api-keys.",
 			].join("\n"),
 		);
-		expect(result.stderr).not.toContain("Awaiting authentication");
+		expect(result.stderr).not.toContain("Auth Url:");
 		expect(
 			matchErrorCode(
 				result.stderr.slice(result.stderr.indexOf("Cannot run")),
@@ -471,12 +473,12 @@ describe("no usable credential and no terminal, outside CI", () => {
 		const result = await runCli(["projects", "list"], noTerminal());
 
 		expect(result.code).toBe(1);
-		expect(result.stderr).not.toContain("Awaiting authentication");
+		expect(result.stderr).not.toContain("Auth Url:");
 		expect(result.stderr).toContain(
 			[
 				'Not signed in: profile "DEFAULT" has no stored credential, and this shell has no terminal to start a browser sign-in from.',
-				"Sign in with a browser on this machine: `neon login`",
-				'Or create an API key in any browser at https://console.neon.tech/app/settings/api-keys and save it: `echo "$KEY" | neon profile create DEFAULT --api-key -`',
+				"Sign in with a browser on this machine: `neon login` prints an Auth Url and waits up to 10 minutes. A coding agent runs it in the background and gives the user the URL.",
+				"Or use an API key: the user creates one at https://console.neon.tech/app/settings/api-keys and sets NEON_API_KEY where this agent runs commands. Never paste a key into chat.",
 				"Or create a temporary project without an account: `neon claim create` (it expires in 72 hours unless claimed)",
 			].join("\n"),
 		);
@@ -528,7 +530,7 @@ describe("no usable credential and no terminal, outside CI", () => {
 		);
 
 		expect(output).toContain(
-			"Awaiting authentication in web browser (up to 10 minutes).",
+			"Finish signing in to Neon in a browser on this machine. Waiting up to 10 minutes.",
 		);
 	});
 });
@@ -551,8 +553,8 @@ describe("a stored session whose refresh grant is rejected", () => {
 		expect(result.stderr).toBe(
 			[
 				'ERROR: Not signed in: profile "DEFAULT" holds a session that has expired, and this shell has no terminal to start a browser sign-in from.',
-				"Sign in with a browser on this machine: `neon login`",
-				'Or create an API key in any browser at https://console.neon.tech/app/settings/api-keys and save it: `echo "$KEY" | neon profile create DEFAULT --api-key -`',
+				"Sign in with a browser on this machine: `neon login` prints an Auth Url and waits up to 10 minutes. A coding agent runs it in the background and gives the user the URL.",
+				"Or use an API key: the user creates one at https://console.neon.tech/app/settings/api-keys and sets NEON_API_KEY where this agent runs commands. Never paste a key into chat.",
 				"",
 			].join("\n"),
 		);
@@ -588,8 +590,8 @@ describe("a stored session whose refresh grant is rejected", () => {
 		expect(result.stderr).toBe(
 			[
 				'Not signed in: profile "DEFAULT" holds a session that has expired.',
-				"Sign in with a browser on this machine: `neon login`",
-				'Or create an API key in any browser at https://console.neon.tech/app/settings/api-keys and save it: `echo "$KEY" | neon profile create DEFAULT --api-key -`',
+				"Sign in with a browser on this machine: `neon login` prints an Auth Url and waits up to 10 minutes. A coding agent runs it in the background and gives the user the URL.",
+				"Or use an API key: the user creates one at https://console.neon.tech/app/settings/api-keys and sets NEON_API_KEY where this agent runs commands. Never paste a key into chat.",
 				"",
 			].join("\n"),
 		);
@@ -657,6 +659,7 @@ describe("signing in from a terminal", { timeout: 30_000 }, () => {
 	const ptyEnv = (extra: Record<string, string> = {}) => ({
 		HOME: configDir,
 		PATH: join(configDir, "empty-path"),
+		DISPLAY: ":0",
 		NO_UPDATE_NOTIFIER: "1",
 		FORCE_COLOR: "0",
 		...extra,
@@ -697,7 +700,9 @@ describe("signing in from a terminal", { timeout: 30_000 }, () => {
 		expect(output).toContain(
 			'Profile "DEFAULT" holds a session that has expired. Signing in again.',
 		);
-		expect(output).toContain("Awaiting authentication in web browser");
+		expect(output).toContain(
+			"Finish signing in to Neon in a browser on this machine.",
+		);
 		expect(output).not.toContain("Not signed in");
 	});
 
@@ -710,7 +715,9 @@ describe("signing in from a terminal", { timeout: 30_000 }, () => {
 			AUTH_URL_LINE,
 		);
 
-		expect(output).toContain("Awaiting authentication in web browser");
+		expect(output).toContain(
+			"Finish signing in to Neon in a browser on this machine.",
+		);
 	});
 
 	it("refuses the browser sign-in in CI, even with a terminal", async () => {
@@ -746,7 +753,9 @@ describe("signing in from a terminal", { timeout: 30_000 }, () => {
 			"Auth Url:",
 		);
 
-		expect(output).toContain("Awaiting authentication in web browser");
+		expect(output).toContain(
+			"Finish signing in to Neon in a browser on this machine.",
+		);
 	});
 
 	describe("signing a person in again", () => {
@@ -868,7 +877,7 @@ describe("`neon init -y` from an agent shell", () => {
 		expect(result.stderr).toContain(
 			'The stored Neon session for profile "DEFAULT" has expired and cannot be refreshed.',
 		);
-		expect(result.stdout).toContain("Sign in to use it:");
+		expect(result.stdout).toContain("Authenticate to use it:");
 		expect(JSON.parse(readFileSync(join(cwd, ".neon"), "utf8"))).toEqual({
 			orgId: "org-1",
 			projectId: "proj-1",

@@ -12,6 +12,7 @@ export type InitLinkProps = LinkProps & {
 	clientId?: string;
 	forceAuth?: boolean;
 	allowUnsafeTls?: boolean;
+	unattendedSignIn?: boolean;
 };
 
 export type InitLinkInputs = Pick<
