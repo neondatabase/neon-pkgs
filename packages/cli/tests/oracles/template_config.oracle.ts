@@ -1,8 +1,9 @@
 /*
 This oracle owns what `neon functions new` does with the `neon.ts` a template ships next to a
-function module: it reads that file as data, and merges what the selected functions need into the
-project's `neon.ts`. It owns `src/functions/template_config.ts#parseTemplateConfig`,
-`src/functions/scaffold.ts#templateConfigEdits`, and `src/functions/scaffold.ts#planConfigRegistration`.
+function module: it reads that file as data, refuses what a template may not declare, and merges
+what the selected functions need into the project's `neon.ts`. It owns
+`src/functions/template_config.ts#parseTemplateConfig`, `src/functions/scaffold.ts#templateConfigEdits`,
+`src/functions/scaffold.ts#planConfigRegistration`, and `src/functions/scaffold.ts#describeEdit`.
 
 ```ts
 scaffoldFromTemplate({ template, operations }) // → each service the project or a selected function turns on is on, and no other changes
@@ -10,6 +11,7 @@ scaffoldFromTemplate({ template, operations }) // → the project's buckets and 
 scaffoldFromTemplate({ template, operations }).nextSteps // → names exactly what neon.ts kept, or with addToConfig: false, every ask
 scaffoldFromTemplate({ template }) // → throws "Invalid registry file functions/x.neon.ts: line N …" when line N is not a literal
 scaffoldFromTemplate({ template, operations }) // → throws naming a file when two selected functions disagree, and writes nothing
+scaffoldFromTemplate({ template }) // → throws naming the file and the key when its neon.ts sets what a template can't
 ```
 
 Why does a project that sets `aiGateway: false` end with `aiGateway: true`, while one that sets
@@ -33,20 +35,29 @@ The laws:
   `functions new` section: a service any of them turns on "is turned on, including one set to
   `false`"; "Buckets and triggers are added by name, and one that `neon.ts` already declares is
   kept as it is"; "Each trigger is bound to the function its module is scaffolded as; in a `router`
-  template it posts to the operation's route".
+  template it posts to the operation's route". When `neon.ts` already declares a slug the scaffold
+  writes and `--force` is not passed, it fails naming that slug and writes nothing: "a slug
+  `neon.ts` already declares needs `--slug`, `--force`, or `--no-add-to-config`".
 - Reported in Next: for the same histories, the `Next:` steps name exactly the asked buckets and
   triggers the project already declared. With `--no-add-to-config`, `neon.ts` is left alone and
   they name every ask to declare by hand instead. README: one already declared is "named under
   `Next:`"; "With `--no-add-to-config`, `Next:` lists what to declare by hand."
 - Literal values only: for every such template where one value in a selected module's `neon.ts` is
   not a literal (object, string, number, `true`, `false`), or one property is not `key: value`,
-  `neon functions new` fails naming that file and the line of that value or property, and the
-  project is unchanged. README: "The file is read as data and never run, so it can only hold
+  at the top level or in the functions entry, `neon functions new` fails naming that file, the line
+  of that value or property, and what it read or the rule it broke, and the project is unchanged. README: "The file is read as data and never run, so it can only hold
   literal values"; `template_config.ts`: "scanned for literal values and never run".
 - Conflicts refused: for every template where two selected modules declare one bucket with
   different access or one trigger name, or a router module's trigger sets `functionPath`, `neon
   functions new` fails naming one of those files, and the project is unchanged. neon-pkgs#1417:
   "Template errors: refused before anything is written".
+- Only what a template may declare: for every template whose selected module's `neon.ts` sets a key
+  outside `auth`, `dataApi`, `aiGateway`, `preview.realtime`, `functions`, `buckets`, and
+  `triggers`, sets a service to anything but `true` or `false`, declares other than one function,
+  makes a reference `defineConfig` refuses, nests objects 16 or more levels below the config
+  object, or has no single config object, `neon functions new` fails naming that file and what it
+  refused. neon-pkgs#1417: "Anything else, such as branch or postgres, is refused with the file
+  name"; "objects nest at most 16 deep".
 
 The model reads only the plan: the project's settings and each module's asks, with the layout and
 selection. It predicts the services, buckets, and triggers the loaded `neon.ts` holds, the kept
@@ -55,7 +66,7 @@ varied but legal syntax: either quote, quoted or bare keys, comments that hold b
 trailing commas or none, and strings holding `//`, `/*`, and the other quote. The driver writes the
 template into a registry directory and the project under `node_modules` (so its `neon.ts` resolves
 `@neon/config`), runs `scaffoldFromTemplate`, and records the loaded config (`loadConfigFromFile`),
-the names its `Next:` steps report as kept, a thrown message, and the project's files before and after.
+what its `Next:` steps name, a thrown message, and the project's files before and after.
 
 Limits: bucket access is compared with an unset access read as `private`, the value `defineConfig`
 gives it, so whether the CLI writes `{}` or `{ access: "private" }` is not checked. Strings never
@@ -63,7 +74,8 @@ need an escape: the reader refuses a backslash or its own quote inside a string,
 pick the other quote. An unselected module's `neon.ts` is always valid: whether a broken one
 blocks a selection that does not use it is not checked. `dataApi` with an external auth provider,
 `preview` settings other than `realtime`, and triggers other than `schedule` and
-`storage_object_created` are not generated. The CLI's `changes` lines are not checked.
+`storage_object_created` are not generated. The CLI's `changes` lines, and whether the file is
+rewritten when nothing changed, are not checked.
 */
 
 import {
@@ -150,6 +162,8 @@ type History = {
 	project: Project;
 	style: Style;
 	addToConfig: boolean;
+	/** `--force`: keep a function neon.ts already declares instead of refusing. */
+	force: boolean;
 };
 
 const OPERATIONS = ["alpha", "beta", "gamma"] as const;
@@ -238,6 +252,7 @@ const history: fc.Arbitrary<History> = fc.record({
 	project,
 	style,
 	addToConfig: fc.boolean(),
+	force: fc.boolean(),
 });
 
 // Plan: the history made legal and concrete.
@@ -264,6 +279,7 @@ type Plan = {
 	declared: string | null;
 	style: Style;
 	addToConfig: boolean;
+	force: boolean;
 };
 
 const ROUTER_SLUG = "probe";
@@ -321,6 +337,7 @@ const resolve = (h: History): Plan => {
 		declared: project.declares && first ? first.slug : null,
 		style: h.style,
 		addToConfig: h.addToConfig,
+		force: h.force,
 	};
 };
 
@@ -560,31 +577,33 @@ type Loaded = {
 	functions: { slugs: string[]; declared: string | null };
 };
 
-type Merged = {
-	loaded: Loaded | null;
-	/** What `result.config.action` says: the file was created, updated, or left alone. */
-	action: "created" | "updated" | null;
-	/** What the Next: steps name: kept items, and items to declare by hand. */
-	next: { kept: string[]; declare: string[] };
-};
+type Merged =
+	| {
+			/** neon.ts already declares a slug the scaffold writes, and --force was not passed. */
+			refused: string;
+	  }
+	| {
+			refused: null;
+			loaded: Loaded | null;
+			/** What the Next: steps name: kept items, and items to declare by hand. */
+			next: { kept: string[]; declare: string[] };
+	  };
 
 const asking = (plan: Plan) =>
 	plan.modules.filter((m) => m.selected && m.ships);
 
+/** Whether a selected module asks for the service; `dataApi` asks for `auth` too (`legalServices`). */
+const asked = (plan: Plan, s: Service) =>
+	asking(plan).some((m) => m.services[s] === true);
+
 /** Every ask, as the CLI names it: `aiGateway: true`, `buckets.uploads`, `triggers.tick`. */
 const askNames = (plan: Plan): string[] => {
 	const asks = asking(plan);
-	const asked = (s: Service) =>
-		asks.some(
-			(m) =>
-				m.services[s] === true ||
-				(s === "auth" && m.services.dataApi === true),
-		);
 	return [
-		...(asked("auth") ? ["auth: true"] : []),
-		...(asked("dataApi") ? ["dataApi: true"] : []),
-		...(asked("aiGateway") ? ["aiGateway: true"] : []),
-		...(asked("realtime") ? ["preview.realtime: true"] : []),
+		...(asked(plan, "auth") ? ["auth: true"] : []),
+		...(asked(plan, "dataApi") ? ["dataApi: true"] : []),
+		...(asked(plan, "aiGateway") ? ["aiGateway: true"] : []),
+		...(asked(plan, "realtime") ? ["preview.realtime: true"] : []),
 		...new Set(
 			asks.flatMap((m) => m.buckets.map((b) => `buckets.${b.name}`)),
 		),
@@ -641,19 +660,15 @@ const merged = (plan: Plan): Merged => {
 	const before = projectLoaded(plan);
 	if (!plan.addToConfig) {
 		return {
+			refused: null,
 			loaded: plan.project.exists ? before : null,
-			action: null,
 			next: { kept: [], declare: askNames(plan) },
 		};
 	}
+	if (plan.declared !== null && !plan.force)
+		return { refused: plan.declared };
 	const asks = asking(plan);
-	const asked = (s: Service) =>
-		asks.some(
-			(m) =>
-				m.services[s] === true ||
-				(s === "auth" && m.services.dataApi === true),
-		);
-	const on = (s: Service) => (asked(s) ? true : before.services[s]);
+	const on = (s: Service) => (asked(plan, s) ? true : before.services[s]);
 	const services = {
 		auth: on("auth"),
 		dataApi: on("dataApi"),
@@ -702,14 +717,9 @@ const merged = (plan: Plan): Merged => {
 		triggers,
 		functions: { slugs, declared: before.functions.declared },
 	};
-	const changed =
-		slugs.length !== before.functions.slugs.length ||
-		SERVICES.some((s) => services[s] !== before.services[s]) ||
-		Object.keys(buckets).length !== Object.keys(before.buckets).length ||
-		Object.keys(triggers).length !== Object.keys(before.triggers).length;
 	return {
+		refused: null,
 		loaded,
-		action: !plan.project.exists ? "created" : changed ? "updated" : null,
 		next: { kept: [...kept].sort(), declare: [] },
 	};
 };
@@ -833,14 +843,13 @@ const runScaffold = async (
 
 		const registry = await openRegistry({ kind: "dir", dir: registryDir });
 		try {
-			// `force` keeps a function neon.ts already declares instead of refusing it.
 			const result = await scaffoldFromTemplate({
 				template: TEMPLATE_ID,
 				cwd: projectDir,
 				registry,
 				interactive: false,
 				install: false,
-				force: true,
+				force: plan.force,
 				addToConfig: plan.addToConfig,
 				...(plan.layout === "separate" ? {} : { slug: ROUTER_SLUG }),
 				...(plan.layout === "none"
@@ -862,7 +871,6 @@ const runScaffold = async (
 						)
 					: null,
 			);
-			observe("action", result.config?.action ?? null);
 			observe("next", {
 				kept: named(result.nextSteps, KEPT_STEP),
 				declare: named(result.nextSteps, DECLARE_STEP),
@@ -979,7 +987,11 @@ const reachedMerge = (plan: Plan): string[] => {
 	if (plan.style.comments && plan.modules.some((m) => m.ships))
 		states.push("comments in template");
 	if (!plan.project.exists) states.push("no neon.ts");
-	if (plan.declared !== null) states.push("function already declared");
+	if (plan.declared !== null) {
+		states.push(
+			plan.force ? "function already declared" : "declared without force",
+		);
+	}
 	if (!plan.addToConfig && asking(plan).length > 0)
 		states.push("not added to config");
 	return states;
@@ -1013,6 +1025,7 @@ const base = (overrides: Partial<History>): History => ({
 		trailingCommas: true,
 	},
 	addToConfig: true,
+	force: true,
 	...overrides,
 });
 const asker = (overrides: Partial<ModuleHistory>): ModuleHistory => ({
@@ -1044,6 +1057,7 @@ const MERGE_STATES = [
 	"comments in template",
 	"no neon.ts",
 	"function already declared",
+	"declared without force",
 	"not added to config",
 ];
 
@@ -1086,6 +1100,27 @@ const mergeConstructed = [
 				},
 				modules: [
 					asker({ services: { ...QUIET, aiGateway: true } }),
+					quietModule,
+					quietModule,
+				],
+			}),
+	},
+	{
+		name: "declared without force",
+		enters: ["declared without force"],
+		build: (): History =>
+			base({
+				layout: "separate",
+				force: false,
+				project: {
+					exists: true,
+					declares: true,
+					services: QUIET,
+					buckets: [],
+					triggers: [],
+				},
+				modules: [
+					asker({ buckets: ["drops"] }),
 					quietModule,
 					quietModule,
 				],
@@ -1302,9 +1337,9 @@ oracleProperty({
 	id: "template-config-what-the-project-gets",
 	law: {
 		statement:
-			"For every project neon.ts and every template whose selected modules ship literal neon.ts files, after neon functions new the loaded neon.ts turns on each service the project or a selected module turns on and leaves the others as the project set them, keeps every bucket and trigger the project declared, and adds each asked bucket and trigger whose name is new, bound to the scaffolded slug (in a router template, posting to the operation's route).",
+			"For every project neon.ts and every template whose selected modules ship literal neon.ts files, after neon functions new the loaded neon.ts turns on each service the project or a selected module turns on and leaves the others as the project set them, keeps every bucket and trigger the project declared, and adds each asked bucket and trigger whose name is new, bound to the scaffolded slug (in a router template, posting to the operation's route, and leaving out a functionPath of /). When neon.ts already declares a slug the scaffold writes and --force is not passed, it fails naming that slug and the project is unchanged.",
 		authority:
-			"packages/cli/README.md, functions new: a service any selected function turns on 'is turned on, including one set to false'; 'Buckets and triggers are added by name, and one that neon.ts already declares is kept as it is'; 'Each trigger is bound to the function its module is scaffolded as; in a router template it posts to the operation's route'. neondatabase/neon-pkgs#1417's merge table.",
+			"packages/cli/README.md, functions new: a service any selected function turns on 'is turned on, including one set to false'; 'Buckets and triggers are added by name, and one that neon.ts already declares is kept as it is'; 'Each trigger is bound to the function its module is scaffolded as; in a router template it posts to the operation's route'; 'Nothing is written until every check passes: … a slug neon.ts already declares needs --slug, --force, or --no-add-to-config'. neondatabase/neon-pkgs#1417's merge table, and 'A functionPath of / is left out'.",
 		limits: "Bucket access is compared with unset read as private. dataApi with an external auth provider, preview keys other than realtime, and trigger types other than schedule and storage_object_created are not generated. Escaped strings are not generated.",
 	},
 	owns: [
@@ -1323,25 +1358,46 @@ oracleProperty({
 	resolve,
 	reached: reachedMerge,
 	model: (plan) => {
-		const { loaded, action } = merged(plan);
-		return { loaded: normalized(loaded), action };
+		const result = merged(plan);
+		return result.refused === null
+			? { refused: null, loaded: normalized(result.loaded) }
+			: { refused: result.refused, loaded: null };
 	},
 	driver: literalDriver,
-	check: (_plan, observations, expected) =>
-		errorVerdict(observations, GETS) ??
-		differs(
-			"loaded",
-			GETS,
-			at(observations, "loaded")?.value,
-			expected.loaded,
-		) ??
-		differs(
-			"action",
-			GETS,
-			at(observations, "action")?.value,
-			expected.action,
-		) ??
-		pass,
+	check: (_plan, observations, expected) => {
+		if (expected.refused === null) {
+			return (
+				errorVerdict(observations, GETS) ??
+				differs(
+					"loaded",
+					GETS,
+					at(observations, "loaded")?.value,
+					expected.loaded,
+				) ??
+				pass
+			);
+		}
+		const message = String(at(observations, "error")?.value ?? "");
+		return (
+			differs(
+				"error",
+				GETS,
+				message.includes(`already declares ${expected.refused}.`)
+					? expected.refused
+					: message,
+				expected.refused,
+				"neon functions new did not refuse the slug neon.ts already declares",
+			) ??
+			differs(
+				"unchanged",
+				GETS,
+				at(observations, "unchanged")?.value,
+				true,
+				"the project changed",
+			) ??
+			pass
+		);
+	},
 	calibrations: [
 		{
 			name: "a service the template asks for left off",
@@ -1449,9 +1505,15 @@ oracleProperty({
 			(c) => c.name === "kept" || c.name === "not added to config",
 		),
 	},
-	resolve,
+	// A refused scaffold reports nothing; what the project gets owns that refusal.
+	resolve: (h: History): Plan => ({ ...resolve(h), force: true }),
 	reached: reachedMerge,
-	model: (plan) => merged(plan).next,
+	model: (plan) => {
+		const result = merged(plan);
+		if (result.refused !== null)
+			throw new Error("a forced scaffold is never refused");
+		return result.next;
+	},
 	driver: literalDriver,
 	check: (_plan, observations, expected) =>
 		errorVerdict(observations, KEPT) ??
@@ -1498,6 +1560,7 @@ const NOT_LITERAL = [
 	{ kind: "property", text: "__proto__: {}" },
 	{ kind: "repeated" },
 	{ kind: "value", text: '"x" as const' },
+	{ kind: "value", text: 'process.env.AUTH === "on"' },
 ] as const satisfies readonly Injection[];
 
 /** The part of the refusal that says why: the value it read, or the rule the property broke. */
@@ -1509,9 +1572,19 @@ const reasonOf = (injection: Injection): string =>
 			? "uses the key __proto__"
 			: "Only `key: value` is read";
 
-type LiteralHistory = { base: History; injection: number; target: number };
+/** `top`: the break is a top-level property of the config object, else in the functions entry. */
+type LiteralHistory = {
+	base: History;
+	injection: number;
+	target: number;
+	top: boolean;
+};
 
-type LiteralPlan = Plan & { injection: Injection; target: Module };
+type LiteralPlan = Plan & {
+	injection: Injection;
+	target: Module;
+	top: boolean;
+};
 
 const resolveLiteral = (h: LiteralHistory): LiteralPlan => {
 	const plan = resolve(h.base);
@@ -1519,22 +1592,54 @@ const resolveLiteral = (h: LiteralHistory): LiteralPlan => {
 	const target = selected[h.target % selected.length] ?? plan.modules[0];
 	if (!target) throw new Error("a plan has at least one module");
 	target.ships = true;
+	// A top-level break sets auth or aiGateway, so the file must not set them too.
+	if (h.top)
+		target.services = {
+			...target.services,
+			auth: null,
+			dataApi: null,
+			aiGateway: null,
+		};
 	return {
 		...plan,
 		injection: NOT_LITERAL[h.injection] ?? NOT_LITERAL[0],
 		target,
+		top: h.top,
 	};
 };
 
-const injectedLine = (plan: LiteralPlan): number => {
-	const rendered = renderModuleConfig(
-		plan.target,
-		plan.style,
-		plan.injection,
-	);
-	return plan.injection.kind === "value"
-		? rendered.nameLine
-		: rendered.propertyLine;
+/** The target's file with its break, and the line the break is on. */
+const literalFile = (plan: LiteralPlan): { text: string; line: number } => {
+	if (!plan.top) {
+		const rendered = renderModuleConfig(
+			plan.target,
+			plan.style,
+			plan.injection,
+		);
+		return {
+			text: rendered.lines.join("\n"),
+			line:
+				plan.injection.kind === "value"
+					? rendered.nameLine
+					: rendered.propertyLine,
+		};
+	}
+	const lines = renderModuleConfig(plan.target, plan.style).lines;
+	const header = lines.indexOf("export default defineConfig({");
+	const added =
+		plan.injection.kind === "value"
+			? [`\taiGateway: ${plan.injection.text},`]
+			: plan.injection.kind === "property"
+				? [`\t${plan.injection.text},`]
+				: ["\tauth: true,", "\tauth: false,"];
+	return {
+		text: [
+			...lines.slice(0, header + 1),
+			...added,
+			...lines.slice(header + 1),
+		].join("\n"),
+		line: header + 1 + added.length,
+	};
 };
 
 const LITERAL = "literal values only";
@@ -1547,7 +1652,7 @@ oracleProperty({
 			"For every template where one value in a selected module's neon.ts is not an object literal, string, number, true, or false, or one property is not key: value (a spread, shorthand, method, computed key, repeated key, or __proto__), neon functions new fails with an error that names that file, the line of that value or property, and the value it read or the rule the property broke, and the project is unchanged.",
 		authority:
 			"packages/cli/README.md, functions new: 'The file is read as data and never run, so it can only hold literal values'; src/functions/template_config.ts: 'scanned for literal values and never run'; neondatabase/neon-pkgs#1417: 'Invalid registry file functions/job.neon.ts: line 5 sets `process.env.AUTH === 'on'`', and 'Keys are key: value only: spreads, shorthand, methods, repeated keys, and __proto__ are refused'.",
-		limits: "The break is in the module's functions entry; one break per file. Whether an expression would have run is observed for one assignment to globalThis.",
+		limits: "One break per file, in the module's functions entry or as a top-level property. Whether an expression would have run is observed for one assignment to globalThis.",
 	},
 	owns: ["src/functions/template_config.ts#parseTemplateConfig"],
 	histories: {
@@ -1555,6 +1660,7 @@ oracleProperty({
 			base: history,
 			injection: fc.integer({ min: 0, max: NOT_LITERAL.length - 1 }),
 			target: fc.integer({ min: 0, max: 2 }),
+			top: fc.boolean(),
 		}),
 		runs: 30,
 		fixedSeeds: [1],
@@ -1564,6 +1670,7 @@ oracleProperty({
 			"non key-value property",
 			"prototype key",
 			"repeated key",
+			"top-level break",
 		],
 		measured: MERGE_STATES,
 		constructed: [
@@ -1581,6 +1688,24 @@ oracleProperty({
 				name: "a string followed by more",
 				enters: ["non-literal value"],
 				build: (g): LiteralHistory => ({ ...g, injection: 13 }),
+			},
+			{
+				name: "the documented top-level expression",
+				enters: ["non-literal value", "top-level break"],
+				build: (g): LiteralHistory => ({
+					...g,
+					injection: 14,
+					top: true,
+				}),
+			},
+			{
+				name: "a top-level repeated key",
+				enters: ["repeated key", "top-level break"],
+				build: (g): LiteralHistory => ({
+					...g,
+					injection: 12,
+					top: true,
+				}),
 			},
 			{
 				name: "a spread",
@@ -1611,20 +1736,19 @@ oracleProperty({
 		plan.injection.text.startsWith("__proto__")
 			? ["prototype key"]
 			: []),
+		...(plan.top ? ["top-level break"] : []),
 	],
 	model: (plan) => ({
 		file: moduleFile(plan.target),
-		line: injectedLine(plan),
+		line: literalFile(plan).line,
 		reason: reasonOf(plan.injection),
 	}),
 	driver: async (plan, observe) => {
 		Reflect.deleteProperty(globalThis, "ran");
 		await runScaffold(plan, observe, (m) =>
-			renderModuleConfig(
-				m,
-				plan.style,
-				m.id === plan.target.id ? plan.injection : undefined,
-			).lines.join("\n"),
+			m.id === plan.target.id
+				? literalFile(plan).text
+				: renderModuleConfig(m, plan.style).lines.join("\n"),
 		);
 		observe("ran", Reflect.get(globalThis, "ran") === true);
 	},
@@ -1893,11 +2017,17 @@ const after = (lines: string[], marker: string, added: string): string[] => {
 };
 const nested = (depth: number): string =>
 	`${"{ a: ".repeat(depth)}true${" }".repeat(depth)}`;
+const SERVICE_KEYS = [
+	{ key: "auth", line: (v: string) => `\tauth: ${v},` },
+	{ key: "dataApi", line: (v: string) => `\tdataApi: ${v},` },
+	{ key: "aiGateway", line: (v: string) => `\taiGateway: ${v},` },
+	{ key: "realtime", line: (v: string) => `\tpreview: { realtime: ${v} },` },
+] as const;
 
 const SHAPES: readonly Shape[] = [
 	{
 		name: "a key a template can't set",
-		mentions: "branch",
+		mentions: "not branch",
 		edit: (l) => after(l, HEADER, `\tbranch: "main",`),
 	},
 	{
@@ -1910,21 +2040,22 @@ const SHAPES: readonly Shape[] = [
 		mentions: "preview",
 		edit: (l) => after(l, HEADER, "\tpreview: { buckets: {} },"),
 	},
-	{
-		name: "a service set to a number",
-		mentions: "auth",
-		edit: (l) => after(l, HEADER, "\tauth: 1,"),
-	},
-	{
-		name: "a service set to a string",
-		mentions: "auth",
-		edit: (l) => after(l, HEADER, `\tauth: "yes",`),
-	},
-	{
-		name: "a service in object form",
-		mentions: "auth",
-		edit: (l) => after(l, HEADER, "\tauth: { enabled: true },"),
-	},
+	// Every service, each set to a number, a string, and its object form.
+	...SERVICE_KEYS.flatMap(({ key, line }) =>
+		(
+			[
+				["a number", "1"],
+				["a string", '"yes"'],
+				["its object form", "{ enabled: true }"],
+			] as const
+		).map(
+			([form, value]): Shape => ({
+				name: `${key} set to ${form}`,
+				mentions: key,
+				edit: (l) => after(l, HEADER, line(value)),
+			}),
+		),
+	),
 	{
 		name: "two functions",
 		mentions: "functions",
@@ -1941,9 +2072,21 @@ const SHAPES: readonly Shape[] = [
 		mentions: '"missing"',
 		edit: (l) => l,
 	},
+	// The cap is 16 levels below the config object: 15 is read (and \`deep\` then refused as a
+	// key), 16 and 17 are not.
 	{
-		name: "objects nested past the cap",
-		mentions: "16",
+		name: "objects nested 15 deep",
+		mentions: "not deep",
+		edit: (l) => after(l, HEADER, `\tdeep: ${nested(15)},`),
+	},
+	{
+		name: "objects nested 16 deep",
+		mentions: "more than 16 deep",
+		edit: (l) => after(l, HEADER, `\tdeep: ${nested(16)},`),
+	},
+	{
+		name: "objects nested 17 deep",
+		mentions: "more than 16 deep",
 		edit: (l) => after(l, HEADER, `\tdeep: ${nested(17)},`),
 	},
 	{
@@ -2062,16 +2205,24 @@ oracleProperty({
 				DECLARABLE,
 			);
 		const message = String(error.value);
-		const file = /^Invalid registry file (\S+): /.exec(message)?.[1];
+		const prefix = /^Invalid registry file (\S+): (?:line \d+ )?/.exec(
+			message,
+		);
+		// Matched after the file and line, so a line number or the file name can't stand in for
+		// what was refused; the list of keys a template can declare names every key, so it only
+		// counts for an unknown key.
+		const reason = message.slice(prefix?.[0].length ?? 0);
+		const listsKeys = reason.startsWith("a template's neon.ts can declare");
+		const named =
+			reason.includes(expected.mentions) &&
+			listsKeys === expected.mentions.startsWith("not ");
 		return (
 			differs(
 				"error",
 				DECLARABLE,
 				{
-					file,
-					mentions: message.includes(expected.mentions)
-						? expected.mentions
-						: message,
+					file: prefix?.[1],
+					mentions: named ? expected.mentions : message,
 				},
 				expected,
 				"the refusal names another file, or not what it refused",
@@ -2096,7 +2247,7 @@ oracleProperty({
 		{
 			name: "the refusal without the key",
 			law: DECLARABLE,
-			history: { constructed: "a service set to a number" },
+			history: { constructed: "auth set to a number" },
 			corrupt: (trace) =>
 				trace.map((o) =>
 					o.checkpoint === "error"
