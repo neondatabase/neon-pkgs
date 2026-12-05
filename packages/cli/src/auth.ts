@@ -319,7 +319,13 @@ export const auth = async (
 	const codeChallenge = await client.calculatePKCECodeChallenge(codeVerifier);
 
 	return new Promise<ExtendedTokenSet>((resolve, reject) => {
+		// A code is accepted once, and RFC 6749 4.1.2 lets the server revoke the tokens it issued
+		// when the code is reused. A repeated callback must share that exchange, not redo it.
+		let exchange: Promise<client.TokenEndpointResponse> | undefined;
+
 		const timer = setTimeout(() => {
+			// An approval that arrived in time is still being exchanged and settles on its own.
+			if (exchange !== undefined) return;
 			// `neon init` keeps running after a timeout, and a listening server would hold it open.
 			server.close();
 			reject(
@@ -330,10 +336,6 @@ export const auth = async (
 				),
 			);
 		}, timeoutSeconds * 1000);
-
-		// A code is accepted once, and RFC 6749 4.1.2 lets the server revoke the tokens it issued
-		// when the code is reused. A repeated callback must share that exchange, not redo it.
-		let exchange: Promise<client.TokenEndpointResponse> | undefined;
 
 		const onRequest = async (
 			request: IncomingMessage,

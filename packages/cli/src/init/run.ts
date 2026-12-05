@@ -1235,8 +1235,8 @@ export const runInit = async (props: InitProps): Promise<void> => {
 				detection.authenticated ? PROGRESS.link : PROGRESS.auth,
 			);
 			if (signInUnattended) {
-				// A sign-in that doesn't finish continues as unauthenticated -y does. Nobody
-				// approving it in time is that case; a rejected or broken sign-in also exits 1.
+				// A timed-out sign-in finishes as unauthenticated -y does; a rejected or broken one
+				// does too, then exits 1.
 				try {
 					await signInForLink(linkProps);
 					signedInHere = true;
