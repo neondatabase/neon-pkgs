@@ -1316,9 +1316,30 @@ $ neon logs query --since 24h --output json
 }
 ```
 
-Two combinations are rejected before the request: `--since` with `--start-time`, and `--logql` with any of `--source`, `--service-name`, `--scope-name`, `--minimum-severity`, `--severity-text`, `--body-contains` (or its `--search` alias) or `--trace-id`. `--minimum-severity` and `--severity-text` are independent filters and combine with AND. If Neon reports that `--minimum-severity` is unsupported, use `--severity-text` instead; `neon logs field-values severity_text` lists the exact values present on a branch. `--source` accepts `functions` as an alias for the API value `function`.
+One-shot queries reject `--since` with `--start-time`, and `--logql` with any of `--source`, `--service-name`, `--scope-name`, `--minimum-severity`, `--severity-text`, `--body-contains` (or its `--search` alias) or `--trace-id`. `--minimum-severity` and `--severity-text` are independent filters and combine with AND. If Neon reports that `--minimum-severity` is unsupported, use `--severity-text` instead; `neon logs field-values severity_text` lists the exact values present on a branch. `--source` accepts `functions` as an alias for the API value `function`.
 
 `--body-contains` (alias `--search`) compares a case-sensitive substring against the rendered message. Structured bodies, including object storage records, are rendered as compact JSON, so match the JSON form (for example, `"http_status":200`).
+
+### Wait for a matching log
+
+```bash
+neon logs query --source function --service-name neon-function/hello --wait-for "ready" --timeout 30
+```
+
+`--wait-for` checks the rendered message for a case-sensitive literal substring.
+After resolving the project and branch, the command queries immediately and then
+polls every two seconds until it finds a match logged at or after invocation. It
+prints one record in the selected output format. If several records match,
+`--sort-order` determines which one is printed. JSON and YAML use the usual
+query envelope with an empty cursor and `is_truncated: false`. `--timeout`
+accepts whole seconds from 1 to 604800 and defaults to 60. If the wait expires,
+the command exits 1 and reports the timeout on stderr.
+
+Use the structured filters, such as `--source` and `--service-name`, to scope
+the wait. The command manages the time window, so `--since`, `--start-time`,
+`--end-time`, and `--cursor` are incompatible with `--wait-for`. Pass the
+substring through `--wait-for` alone. `--body-contains` (also `--search`) and
+`--logql` are incompatible with it.
 
 ### Loki API (`logs loki`)
 
