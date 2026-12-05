@@ -213,6 +213,31 @@ describe("functions new", () => {
 		}
 	});
 
+	it("deploys without a variable the template marks required: false", async () => {
+		const packageRoot = fileURLToPath(new URL("../../", import.meta.url));
+		const project = mkdtempSync(
+			join(packageRoot, "node_modules", ".neon-functions-new-"),
+		);
+		const previous = process.env.PING_URL;
+		try {
+			writeFileSync(join(project, "neon.ts"), renderNeonConfig([]));
+			await run({ template: "pinger", cwd: project });
+
+			expect(readFileSync(join(project, "neon.ts"), "utf8")).toContain(
+				"env: { PING_URL: { value: process.env.PING_URL, required: true }, PING_LABEL: { value: process.env.PING_LABEL, required: false } }",
+			);
+			process.env.PING_URL = "https://example.com/ping";
+			const { config } = await loadConfigFromFile({
+				path: join(project, "neon.ts"),
+			});
+			expect(() => assertFunctionEnv(config, "deploy")).not.toThrow();
+		} finally {
+			if (previous === undefined) delete process.env.PING_URL;
+			else process.env.PING_URL = previous;
+			rmSync(project, { recursive: true, force: true });
+		}
+	});
+
 	it("copies a template without operations to index.ts", async () => {
 		await run({ template: "hello", addToConfig: false });
 
@@ -438,7 +463,7 @@ describe("functions new", () => {
 			run({ template: "mailer", operations: ["nope"] }),
 		).rejects.toThrow(/Unknown operation <redacted invalid value>/);
 		await expect(run({ template: "nope" })).rejects.toThrow(
-			/^Unknown function template <redacted invalid value> in .*\. Did you mean notes\? Available templates: hello, notes, mailer, uploads, digest, ticker\.$/,
+			/^Unknown function template <redacted invalid value> in .*\. Did you mean notes\? Available templates: hello, notes, mailer, uploads, digest, ticker, pinger\.$/,
 		);
 	});
 });

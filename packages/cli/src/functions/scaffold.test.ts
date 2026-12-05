@@ -178,6 +178,7 @@ describe("planScaffold env", () => {
 				sources: new Map([
 					["functions/index.ts", "export default {};\n"],
 				]),
+				configs: new Map(),
 			},
 			[],
 			"mailer",
