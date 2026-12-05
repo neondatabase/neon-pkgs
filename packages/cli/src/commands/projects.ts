@@ -15,7 +15,7 @@ import {
 	scopedKeyProject,
 } from "../api.js";
 import { readContextFile, updateContextFile } from "../context.js";
-import { isCi } from "../env.js";
+import { isCi, isInteractiveTerminal } from "../env.js";
 import { log } from "../log.js";
 import {
 	projectCreateRequest,
@@ -641,7 +641,7 @@ const handleMissingOrgId = async (
 	try {
 		await cmd(args as any);
 	} catch (err) {
-		if (!isCi() && isOrgIdError(err)) {
+		if (isOrgIdError(err)) {
 			const orgId = await selectOrg(args as any);
 			await cmd({ ...args, orgId });
 		} else {
@@ -666,6 +666,17 @@ const selectOrg = async (props: CommonProps) => {
 	if (!organizations?.length) {
 		throw new Error(
 			`You don't belong to any organizations. Please create an organization first.`,
+		);
+	}
+
+	if (!isInteractiveTerminal()) {
+		if (organizations.length === 1) {
+			return organizations[0].id;
+		}
+		throw new Error(
+			`Multiple organizations found, please provide one with the --org-id option: ${organizations
+				.map((org: Organization) => `${org.id} (${org.name})`)
+				.join(", ")}`,
 		);
 	}
 
