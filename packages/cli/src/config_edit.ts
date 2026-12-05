@@ -63,7 +63,6 @@ export type ConfigEdit =
 	| { kind: "bucket"; name: string; access?: "private" | "public_read" }
 	| ({ kind: "trigger"; name: string } & FunctionTriggerDef);
 
-/** A Function env variable to declare: `{ value: process.env.<name>, required }`. */
 export type FunctionEnvEntry = {
 	name: string;
 	required: boolean | "default-branch";

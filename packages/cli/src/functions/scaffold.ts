@@ -386,8 +386,8 @@ export const planConfigRegistration = (
 	configPath: string,
 	targetDir: string,
 	functions: readonly ScaffoldFunction[],
-	edits: readonly ConfigEdit[] = [],
-	envForm: "declaration" | "process-env" = "declaration",
+	edits: readonly ConfigEdit[],
+	envForm: "declaration" | "process-env",
 ): ConfigRegistration => {
 	const created = !existsSync(configPath);
 	let source = created
