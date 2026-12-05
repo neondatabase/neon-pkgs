@@ -4,12 +4,13 @@ import {
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
+	realpathSync,
 	rmSync,
 	statSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import strip from "strip-ansi";
 import { afterEach, describe, expect } from "vitest";
 
@@ -310,6 +311,191 @@ describe("neon mcp", () => {
 		expect(stderr).not.toMatch(/Minted API key/);
 		expect(stdout).toContain("installed");
 		assertNoSecret(stdout, stderr);
+	});
+
+	describe("--project --agent codex", () => {
+		const CODEX_ARGS = [
+			"mcp",
+			"-y",
+			"--project",
+			"--oauth",
+			"--agent",
+			"codex",
+		];
+
+		function trustInCodex(home: string, root: string) {
+			mkdirSync(join(home, ".codex"), { recursive: true });
+			writeFileSync(
+				join(home, ".codex", "config.toml"),
+				`[projects."${realpathSync(root)}"]\ntrust_level = "trusted"\n`,
+			);
+		}
+
+		function gitInit(dir: string) {
+			execFileSync("git", ["-C", dir, "init"], { stdio: "ignore" });
+		}
+
+		test("warns that Codex ignores the config in an untrusted project", async ({
+			testCliCommand,
+		}) => {
+			const { home, cwd } = scratch();
+			gitInit(cwd);
+			mkdirSync(join(cwd, "app"));
+			const { stdout, stderr } = await testCliCommand(CODEX_ARGS, {
+				...runOptions(home, join(cwd, "app")),
+				apiKey: false,
+			});
+			const written = readFileSync(
+				join(cwd, "app", ".codex", "config.toml"),
+				"utf8",
+			);
+			expect(written).toContain(NEON_MCP_URL);
+			expect(stdout).toContain("installed");
+			const root = realpathSync(cwd);
+			const configPath = join(home, ".codex", "config.toml");
+			expect(strip(stderr)).toContain(
+				`WARNING: Codex ignores .codex/config.toml until you trust ${root}. Open Codex there and choose to trust the folder, or add [projects.'${root}'] with trust_level = "trusted" to ${configPath}.`,
+			);
+		});
+
+		test("does not warn when Codex trusts the git root", async ({
+			testCliCommand,
+		}) => {
+			const { home, cwd } = scratch();
+			gitInit(cwd);
+			mkdirSync(join(cwd, "app"));
+			trustInCodex(home, cwd);
+			const { stderr } = await testCliCommand(CODEX_ARGS, {
+				...runOptions(home, join(cwd, "app")),
+				apiKey: false,
+			});
+			expect(stderr).not.toMatch(/WARNING/);
+		});
+
+		test("does not warn when Codex trusts the folder itself inside a git repo", async ({
+			testCliCommand,
+		}) => {
+			const { home, cwd } = scratch();
+			gitInit(cwd);
+			mkdirSync(join(cwd, "app"));
+			trustInCodex(home, join(cwd, "app"));
+			const { stderr } = await testCliCommand(CODEX_ARGS, {
+				...runOptions(home, join(cwd, "app")),
+				apiKey: false,
+			});
+			expect(stderr).not.toMatch(/WARNING/);
+		});
+
+		test("writes every agent when git output is unusable", async ({
+			testCliCommand,
+		}) => {
+			const { home, cwd } = scratch();
+			const fakeBin = mkdtempSync(join(tmpdir(), "neon-mcp-bin-"));
+			dirs.push(fakeBin);
+			writeFileSync(join(fakeBin, "git"), '#!/bin/sh\necho "$@"\n', {
+				mode: 0o755,
+			});
+			writeFileSync(join(cwd, ".git"), "gitdir: missing/worktrees/wt\n");
+			const { stdout, stderr } = await testCliCommand(
+				[
+					"mcp",
+					"-y",
+					"--project",
+					"--oauth",
+					"--agent",
+					"codex",
+					"--agent",
+					"cursor",
+				],
+				{
+					...runOptions(home, cwd),
+					env: {
+						HOME: home,
+						CI: "true",
+						PATH: `${fakeBin}:${process.env.PATH}`,
+					},
+					apiKey: false,
+				},
+			);
+			expect(
+				readFileSync(join(cwd, ".codex", "config.toml"), "utf8"),
+			).toContain(NEON_MCP_URL);
+			expect(
+				JSON.parse(
+					readFileSync(join(cwd, ".cursor", "mcp.json"), "utf8"),
+				).mcpServers.Neon,
+			).toMatchObject({ url: NEON_MCP_URL });
+			expect(stdout).toMatch(/agent: codex\n\s+status: installed/);
+			expect(stdout).toMatch(/agent: cursor\n\s+status: installed/);
+			expect(strip(stderr)).toContain(
+				`WARNING: Codex ignores .codex/config.toml until you trust ${realpathSync(cwd)}.`,
+			);
+		});
+
+		test("does not warn in a worktree whose main repository is trusted", async ({
+			testCliCommand,
+		}) => {
+			const { home, cwd } = scratch();
+			gitInit(cwd);
+			execFileSync(
+				"git",
+				[
+					"-C",
+					cwd,
+					"-c",
+					"user.name=neon",
+					"-c",
+					"user.email=neon@example.com",
+					"-c",
+					"commit.gpgsign=false",
+					"commit",
+					"--allow-empty",
+					"--no-verify",
+					"-m",
+					"init",
+				],
+				{ stdio: "ignore" },
+			);
+			const worktree = join(cwd, "..", `${basename(cwd)}-wt`);
+			dirs.push(worktree);
+			execFileSync(
+				"git",
+				["-C", cwd, "worktree", "add", "--detach", worktree],
+				{ stdio: "ignore" },
+			);
+			trustInCodex(home, cwd);
+			const { stderr } = await testCliCommand(CODEX_ARGS, {
+				...runOptions(home, worktree),
+				apiKey: false,
+			});
+			expect(stderr).not.toMatch(/WARNING/);
+		});
+
+		test("does not warn in a trusted folder outside git", async ({
+			testCliCommand,
+		}) => {
+			const { home, cwd } = scratch();
+			trustInCodex(home, cwd);
+			const { stderr } = await testCliCommand(CODEX_ARGS, {
+				...runOptions(home, cwd),
+				apiKey: false,
+			});
+			expect(stderr).not.toMatch(/WARNING/);
+		});
+
+		test("does not warn on a global install", async ({
+			testCliCommand,
+		}) => {
+			const { home, cwd } = scratch();
+			const { stderr } = await testCliCommand(
+				["mcp", "-y", "--oauth", "--agent", "codex"],
+				{ ...runOptions(home, cwd), apiKey: false },
+			);
+			expect(
+				readFileSync(join(home, ".codex", "config.toml"), "utf8"),
+			).toContain(NEON_MCP_URL);
+			expect(stderr).not.toMatch(/WARNING/);
+		});
 	});
 
 	test("exits non-zero when one write fails next to a success", async ({
