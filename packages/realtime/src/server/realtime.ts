@@ -163,8 +163,8 @@ export interface RealtimeDirectServerOptions<Query>
 	/** Optional integration identity for direct-subscription usage telemetry. */
 	readonly wrapper?: RealtimeWrapper;
 	/**
-	 * Realtime WebSocket endpoint URL. Supplying it adds `subscribe()` and
-	 * `close()` to the returned SDK.
+	 * Realtime endpoint URL, the same value `createRealtimeClient()` takes.
+	 * Supplying it adds `subscribe()` and `close()` to the returned SDK.
 	 */
 	readonly url: string;
 	/** PostgreSQL result-parser overrides for trusted direct subscriptions. */
