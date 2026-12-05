@@ -1,5 +1,11 @@
 # neon
 
+## 9.15.0
+
+### Minor Changes
+
+- 34be361: `neon functions new` declares a template's env as `{ value: process.env.X, required }` in `neon.ts`, using the `required` a registry template sets (default `true`). A project with an installed `@neon/config` older than 1.13.0 keeps getting `process.env.X!`, with a warning to upgrade.
+
 ## 9.14.0
 
 ### Minor Changes
