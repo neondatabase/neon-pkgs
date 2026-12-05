@@ -486,7 +486,91 @@ describe("openRegistry with the default sources", () => {
 		expect(fallback.requests).toEqual([
 			"/demo/template.json",
 			"/demo/functions/index.ts",
+			"/demo/functions/index.neon.ts",
 		]);
+	});
+
+	it("reads a module's neon.ts and keeps it out of the sources", async () => {
+		const primary = await start({ "/registry.json": demoIndex });
+		const fallback = await start({
+			"/demo/template.json": demoTemplate,
+			"/demo/functions/index.ts": "export default {};\n",
+			"/demo/functions/index.neon.ts": `import { defineConfig } from "@neon/config/v1";
+export default defineConfig({
+	aiGateway: true,
+	functions: { demo: { name: "Demo", source: "./index.ts" } },
+});
+`,
+		});
+		const registry = await openRegistry(undefined, {
+			primary: primary.url("/registry.json"),
+			fallback: fallback.url("/registry.json"),
+			neonRegistry: false,
+			env,
+		});
+		const [entry] = registry.entries;
+		if (!entry) throw new Error("demo entry did not parse");
+		const { sources, configs } = await registry.load(entry);
+		expect([...sources.keys()]).toEqual(["functions/index.ts"]);
+		expect(configs.get("functions/index.ts")?.aiGateway).toBe(true);
+	});
+
+	it("looks for a neon.ts next to .ts modules only", async () => {
+		const primary = await start({ "/registry.json": demoIndex });
+		const fallback = await start({
+			"/demo/template.json": JSON.stringify({
+				id: "demo",
+				title: "Demo",
+				description: "A demo.",
+				layout: "separate",
+				operations: [
+					{
+						id: "job",
+						title: "Job",
+						description: "A job.",
+						source: "functions/job.js",
+						slug: "job",
+						recommended: true,
+					},
+				],
+			}),
+			"/demo/functions/job.js": "export default {};\n",
+		});
+		const registry = await openRegistry(undefined, {
+			primary: primary.url("/registry.json"),
+			fallback: fallback.url("/registry.json"),
+			neonRegistry: false,
+			env,
+		});
+		const [entry] = registry.entries;
+		if (!entry) throw new Error("demo entry did not parse");
+		const { sources, configs } = await registry.load(entry);
+		expect(sources.get("functions/job.js")).toBe("export default {};\n");
+		expect(configs.size).toBe(0);
+		expect(fallback.requests).toEqual([
+			"/demo/template.json",
+			"/demo/functions/job.js",
+		]);
+	});
+
+	it("fails the load when a module's neon.ts cannot be read", async () => {
+		const primary = await start({ "/registry.json": demoIndex });
+		const fallback = await start({
+			"/demo/template.json": demoTemplate,
+			"/demo/functions/index.ts": "export default {};\n",
+			"/demo/functions/index.neon.ts": { status: 500 },
+		});
+		const registry = await openRegistry(undefined, {
+			primary: primary.url("/registry.json"),
+			fallback: fallback.url("/registry.json"),
+			neonRegistry: false,
+			env,
+		});
+		const [entry] = registry.entries;
+		if (!entry) throw new Error("demo entry did not parse");
+		await expect(registry.load(entry)).rejects.toThrow(
+			/functions\/index\.neon\.ts.*answered 500/,
+		);
 	});
 
 	it("says the cached index may be stale when a template file is gone", async () => {
@@ -703,6 +787,7 @@ describe("openRegistry GitHub template sources", () => {
 		expect(github.requests).toEqual([
 			"/workos/neon-sync/HEAD/template.json",
 			"/workos/neon-sync/HEAD/functions/index.ts",
+			"/workos/neon-sync/HEAD/functions/index.neon.ts",
 		]);
 	});
 
@@ -1077,7 +1162,7 @@ describe("openRegistry reads neondatabase/registry from one tarball", () => {
 		);
 		await registry.load(entry("demo"));
 		expect(codeload.requests).toEqual([TARBALL]);
-		expect(raw.requests.filter((path) => path !== INDEX)).toHaveLength(4);
+		expect(raw.requests.filter((path) => path !== INDEX)).toHaveLength(6);
 	});
 
 	it("logs why the archive could not be used", async () => {
@@ -1145,6 +1230,7 @@ describe("openRegistry reads neondatabase/registry from one tarball", () => {
 		expect(fallback.requests).toEqual([
 			"/demo/template.json",
 			"/demo/functions/index.ts",
+			"/demo/functions/index.neon.ts",
 		]);
 	});
 
@@ -1171,6 +1257,7 @@ describe("openRegistry reads neondatabase/registry from one tarball", () => {
 			INDEX,
 			"/workos/neon-sync/HEAD/template.json",
 			"/workos/neon-sync/HEAD/functions/index.ts",
+			"/workos/neon-sync/HEAD/functions/index.neon.ts",
 		]);
 	});
 

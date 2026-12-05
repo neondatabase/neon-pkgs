@@ -2,6 +2,9 @@
 	"templates": [
 		{ "id": "hello", "title": "Hello", "description": "No operations.", "path": "hello/template.json", "categories": ["first-party"] },
 		{ "id": "notes", "title": "Notes API", "description": "Router layout.", "path": "notes/template.json", "categories": ["first-party"] },
-		{ "id": "mailer", "provider": "Mailer", "title": "Mailer", "description": "Separate layout with env.", "path": "mailer/template.json", "categories": ["first-party"] }
+		{ "id": "mailer", "provider": "Mailer", "title": "Mailer", "description": "Separate layout with env.", "path": "mailer/template.json", "categories": ["first-party"] },
+		{ "id": "uploads", "title": "Uploads", "description": "Separate layout whose functions ship a neon.ts.", "path": "uploads/template.json", "categories": ["first-party"] },
+		{ "id": "digest", "title": "Digest", "description": "Router layout whose send operation ships a neon.ts.", "path": "digest/template.json", "categories": ["first-party"] },
+		{ "id": "ticker", "title": "Ticker", "description": "No operations, with a neon.ts.", "path": "ticker/template.json", "categories": ["first-party"] }
 	]
 }

@@ -1176,6 +1176,24 @@ A template's `layout` decides what you get. `router` writes one module per opera
 
 Variables a template needs are declared on each function in `neon.ts` (`env: { API_KEY: process.env.API_KEY! }`) and added, without values, to `.env.example` next to it. Values are never written to `.env` or `.env.local` for you: a blank placeholder there would deploy as an empty string and delete the live value. Put the real value in the file `env pull` uses and deploy with `neon config apply --env <that file>`. `neon dev` loads it automatically.
 
+A template says what each function needs on the branch with a `neon.ts` next to its module: `functions/<operation>.neon.ts`, or `functions/index.neon.ts` for a template without operations. It is an ordinary `neon.ts` that declares that one function and what it uses:
+
+```ts
+// functions/describe.neon.ts
+import { defineConfig } from "@neon/config/v1";
+
+export default defineConfig({
+  aiGateway: true,
+  functions: { describe: { name: "Describe uploads", source: "./describe.ts" } },
+  buckets: { uploads: {} },
+  triggers: {
+    "describe-uploads": { type: "storage_object_created", function: "describe", bucket: "uploads", prefix: "images/" },
+  },
+});
+```
+
+For each selected function, `neon functions new` merges that file into the project's `neon.ts`. A service any of them turns on (`auth`, `dataApi`, `aiGateway`, `preview.realtime`) is turned on, including one set to `false`; a template never turns a service off. Buckets and triggers are added by name, and one that `neon.ts` already declares is kept as it is and named under `Next:`. Each trigger is bound to the function its module is scaffolded as; in a `router` template it posts to the operation's route, so the trigger leaves out `functionPath`. The file is read as data and never run, so it can only hold literal values, and it is validated like any `neon.ts`. With `--no-add-to-config`, `Next:` lists what to declare by hand.
+
 Nothing is written until every check passes: a file that already exists with different contents needs `--force`, and a slug `neon.ts` already declares needs `--slug`, `--force`, or `--no-add-to-config`. A `separate` template sets its own slugs, so `--slug` only changes its directory; remove the existing declarations from `neon.ts`, or use `--force` or `--no-add-to-config`.
 
 The registry is moving from [`registry/`](https://github.com/neondatabase/examples/tree/main/registry) in `neondatabase/examples` to the root of [`neondatabase/registry`](https://github.com/neondatabase/registry). The CLI reads both indexes and lists `neondatabase/registry` first; an examples template with the same `id` is dropped. A missing `neondatabase/registry` is skipped silently; one that fails to load for any other reason is skipped with a warning. `neondatabase/registry` must be public, because its index and per-file reads send no token. The examples index comes from `https://neon.com/functions/registry/registry.json`, which serves `main` through a CDN cache, with a raw GitHub fallback when neon.com is unreachable, and its template files are read file by file from raw GitHub. `neondatabase/registry` template files come from one tarball of the repo, so every file of a template is from the same commit (file by file from raw GitHub when the tarball cannot be downloaded; run with `DEBUG=1` to see why). An entry in `neondatabase/registry` can instead set `source.github` (`owner`, `repo`, optional `ref` — a branch, tag, or commit, defaulting to `HEAD`, the repo's default branch — and optional `dir`) to read its files one by one from another public GitHub repo. The examples index cannot: CLIs that predate `source` would list such an entry and fail to load it, so the CLI ignores examples entries that set `source`. Pin `ref` to a tag or commit so a push mid-download cannot mix files from two commits. `website` is display-only and is not a fetch source. `GITHUB_TOKEN` or `GH_TOKEN` raises GitHub's rate limit for the tarball; it is sent only to GitHub's own hosts and never with `source.github` reads, so those repos must be public. Index and template JSON are validated against the schemas at `https://neon.com/functions/registry/schemas/` (same GitHub fallback). Set `NEON_FUNCTION_REGISTRY_DIR` to a local checkout to try templates before they are merged, or `NEON_FUNCTION_REGISTRY_URL` to read an index from somewhere else.
