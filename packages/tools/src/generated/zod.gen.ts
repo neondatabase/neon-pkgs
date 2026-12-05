@@ -2,6 +2,14 @@
 
 import * as z from 'zod';
 
+export const zVercelResourceTokenIdentity = z.strictObject({
+    project_id: z.string().regex(/^[a-z0-9-]{1,60}$/),
+    installation_id: z.string().min(1),
+    branch_id: z.string().regex(/^[a-z0-9-]{1,60}$/),
+    account_id: z.string(),
+    expires_at: z.iso.datetime()
+});
+
 export const zComputeUnit = z.number().gte(0.25);
 
 export const zProvisioner = z.string();
@@ -349,6 +357,16 @@ export const zProjectMemberRoleResponse = z.strictObject({
     org_api_key_rotation_recommended: z.boolean().describe("Hint that project-scoped org API keys created by the target user may need rotation.").optional()
 });
 
+/**
+ * Sources whose data is missing from this response because their read failed or their
+ * feature flag could not be evaluated. Only `ai_gateway` is reported today; failures of
+ * other sources are not listed here. When a source is listed, the absence of its metrics
+ * means the read failed, not that there was no usage, so retry the request before treating
+ * the usage as zero.
+ *
+ */
+export const zConsumptionHistoryDegradedSources = z.array(z.enum(['ai_gateway'])).describe("Sources whose data is missing from this response because their read failed or their feature flag could not be evaluated.");
+
 export const zConsumptionHistoryPerTimeframe = z.strictObject({
     timeframe_start: z.iso.datetime().describe("The specified start date-time for the reported consumption."),
     timeframe_end: z.iso.datetime().describe("The specified end date-time for the reported consumption."),
@@ -403,7 +421,8 @@ export const zConsumptionHistoryPerProjectV2 = z.strictObject({
 });
 
 export const zConsumptionHistoryPerProjectV2Response = z.strictObject({
-    projects: z.array(zConsumptionHistoryPerProjectV2).describe("Per-project consumption history entries for the requested time range.")
+    projects: z.array(zConsumptionHistoryPerProjectV2).describe("Per-project consumption history entries for the requested time range."),
+    degraded_sources: zConsumptionHistoryDegradedSources.optional()
 });
 
 export const zConsumptionHistoryPerBranchV2 = z.strictObject({
@@ -413,7 +432,8 @@ export const zConsumptionHistoryPerBranchV2 = z.strictObject({
 });
 
 export const zConsumptionHistoryPerBranchV2Response = z.strictObject({
-    branches: z.array(zConsumptionHistoryPerBranchV2).describe("Per-branch consumption history records returned for the requested time range.")
+    branches: z.array(zConsumptionHistoryPerBranchV2).describe("Per-branch consumption history records returned for the requested time range."),
+    degraded_sources: zConsumptionHistoryDegradedSources.optional()
 });
 
 export const zConsumptionHistoryGranularity = z.enum([
