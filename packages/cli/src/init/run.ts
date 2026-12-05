@@ -1099,6 +1099,7 @@ export const runInit = async (props: InitProps): Promise<void> => {
 		let linkedExisting = false;
 		const noLink = props.link === false;
 		let signInFailure: unknown;
+		let signedInHere = false;
 		// Without credentials, -y signs in only for a coding agent on this machine; anywhere
 		// else it leaves linking as a next step.
 		const signInUnattended =
@@ -1228,6 +1229,7 @@ export const runInit = async (props: InitProps): Promise<void> => {
 				// the URL) continues as unauthenticated -y does, then exits with the sign-in error.
 				try {
 					await signInForLink(linkProps);
+					signedInHere = true;
 				} catch (error) {
 					if (error instanceof InitCancelled) throw error;
 					signInFailure = error;
@@ -1278,7 +1280,7 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			// Only -y is still signed out here; without it, link may have signed in.
 			yes &&
 			!detection.authenticated &&
-			!(signInUnattended && signInFailure === undefined)
+			!signedInHere
 		) {
 			mcpState.error = new Error(MCP_API_KEY_NEEDS_AUTH);
 			mcpState.reason = "signed-out";

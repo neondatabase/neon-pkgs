@@ -398,6 +398,35 @@ describe("neon init -y with no credential", () => {
 		);
 	});
 
+	test("still reports a signed-out MCP key mint in an already-linked directory, without signing in", async () => {
+		writeFileSync(
+			join(cwd, ".neon"),
+			JSON.stringify({ projectId: "test", branch: "main" }),
+		);
+		const result = await untilExit(
+			forkCli(
+				[
+					"init",
+					"-y",
+					"--agent",
+					"cursor",
+					"--mcp-auth",
+					"api-key",
+					"--no-config",
+					"--output",
+					"table",
+				],
+				{ CURSOR_AGENT: "1" },
+			),
+		);
+
+		expect(result.code).toBe(1);
+		expect(result.output).not.toContain("Auth Url:");
+		expect(result.output).toContain(
+			"minting its API key needs a signed-in CLI",
+		);
+	});
+
 	test("leaves sign-in as a next step for a coding agent in CI", async () => {
 		const result = await untilExit(
 			forkCli(initArgs, { CURSOR_AGENT: "1", CI: "true" }),
