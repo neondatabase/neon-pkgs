@@ -60,6 +60,11 @@ const TERMS_POSITIONAL = {
 	type: "string",
 } as const;
 
+const missingQuery = () =>
+	new Error(
+		`Pass what to search for: \`${getCliName()} docs search "<terms>"\`.`,
+	);
+
 function resolveQuery(args: {
 	terms?: unknown;
 	query?: unknown;
@@ -107,9 +112,7 @@ export const builder = (argv: yargs.Argv) =>
 			if (query === undefined) {
 				// Bare `neon docs` prints help below; `docs search` needs a query.
 				if (args._[1] !== "search") return true;
-				throw new Error(
-					`Pass what to search for: \`${getCliName()} docs search "<terms>"\`.`,
-				);
+				throw missingQuery();
 			}
 			if (query.length > MAX_QUERY_LENGTH) {
 				const name = args.terms === undefined ? "--query" : "<terms>";
@@ -170,7 +173,7 @@ export function resolveSiteSearchUrl(opts: {
 const search = async (props: DocsSearchProps) => {
 	const query = resolveQuery(props);
 	if (query === undefined) {
-		throw new Error("Pass what to search for.");
+		throw missingQuery();
 	}
 	const hits = await searchSite({
 		url: resolveSiteSearchUrl({

@@ -46,8 +46,6 @@ export const single =
 	};
 
 /**
- * A value that can be given as a positional or as a flag, never both.
- *
  * The positional and the flag need different yargs keys: with one shared key, yargs lets the
  * positional silently overwrite the flag, so `ask "a" --prompt "b"` would send "a" and drop "b".
  */

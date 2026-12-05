@@ -135,7 +135,6 @@ type AnalyticsEventArgs = {
 	url?: string;
 };
 
-/** Whether `ask` got its question, or `docs` its search, as the positional or as the flag. */
 type InputForm = "positional" | "flag";
 
 type AnalyticsEventProperties = {
