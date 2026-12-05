@@ -5,10 +5,12 @@ import {
 	recordCommandSuccessExtras,
 	takeCommandSuccessExtras,
 } from "../analytics.js";
+import { SignInTimeoutError } from "../auth.js";
 import {
 	authAudience,
 	canSignInUnattended,
 	signInGuidance,
+	UNATTENDED_SIGN_IN_SECONDS,
 } from "../auth_context.js";
 import { DEFAULT_CLAIMABLE_ORIGIN } from "../claimable/api.js";
 import { readLinkedClaimableCredentials } from "../claimable/state.js";
@@ -104,6 +106,7 @@ import {
 	offlinePinNext,
 	PROGRESS,
 	PROJECT_PINNED_OFFLINE,
+	signInStoppedNext,
 	skippedLinkNext,
 	toolingFailedNext,
 	unattendedUnauthedNext,
@@ -241,6 +244,8 @@ export type InitProps = CommonProps & {
 	pickServices?: () => Promise<NeonService[]>;
 	pickPackageManager?: () => Promise<PackageManager | undefined>;
 	linkProject?: RunLink;
+	/** How long `-y` waits for a sign-in it started for a coding agent (tests). */
+	signInTimeoutSeconds?: number;
 	createClaimable?: InitClaimFn;
 	initConfig?: InitConfigFn;
 	/** Overrides the trailing `env pull` (tests). Production calls the real one in-process. */
@@ -1099,6 +1104,9 @@ export const runInit = async (props: InitProps): Promise<void> => {
 		let linkedExisting = false;
 		const noLink = props.link === false;
 		let signInFailure: unknown;
+		let signInStopped: "timed-out" | "failed" | undefined;
+		const signInTimeoutSeconds =
+			props.signInTimeoutSeconds ?? UNATTENDED_SIGN_IN_SECONDS;
 		let signedInHere = false;
 		// Without credentials, -y signs in only for a coding agent on this machine; anywhere
 		// else it leaves linking as a next step.
@@ -1182,7 +1190,9 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			...(props.allowUnsafeTls !== undefined
 				? { allowUnsafeTls: props.allowUnsafeTls }
 				: {}),
-			...(signInUnattended ? { unattendedSignIn: true } : {}),
+			...(signInUnattended
+				? { unattendedSignIn: true, signInTimeoutSeconds }
+				: {}),
 		};
 
 		if (
@@ -1225,19 +1235,24 @@ export const runInit = async (props: InitProps): Promise<void> => {
 				detection.authenticated ? PROGRESS.link : PROGRESS.auth,
 			);
 			if (signInUnattended) {
-				// A sign-in nobody finishes (a cloud VM's own browser, an agent that can't relay
-				// the URL) continues as unauthenticated -y does, then exits with the sign-in error.
+				// A sign-in that doesn't finish continues as unauthenticated -y does. Nobody
+				// approving it in time is that case; a rejected or broken sign-in also exits 1.
 				try {
 					await signInForLink(linkProps);
 					signedInHere = true;
 				} catch (error) {
 					if (error instanceof InitCancelled) throw error;
-					signInFailure = error;
 					recordInitError(funnel, "link", error);
 					funnel.link = "skipped";
+					if (error instanceof SignInTimeoutError) {
+						signInStopped = "timed-out";
+					} else {
+						signInStopped = "failed";
+						signInFailure = error;
+					}
 				}
 			}
-			if (signInFailure === undefined) {
+			if (signInStopped === undefined) {
 				const linkProject = props.linkProject ?? runAuthenticatedLink;
 				const linkResult = await linkProject(linkProps);
 				linkedExisting = linkResult?.created === false;
@@ -1612,6 +1627,9 @@ export const runInit = async (props: InitProps): Promise<void> => {
 
 		const next: string[] = [];
 		const commands = deferredLinkCommands(props, linkInputs);
+		if (signInStopped !== undefined) {
+			next.push(signInStoppedNext(signInStopped, signInTimeoutSeconds));
+		}
 		if (pinnedOffline) {
 			next.push(
 				...offlinePinNext({

@@ -13,6 +13,7 @@ export type InitLinkProps = LinkProps & {
 	forceAuth?: boolean;
 	allowUnsafeTls?: boolean;
 	unattendedSignIn?: boolean;
+	signInTimeoutSeconds?: number;
 };
 
 export type InitLinkInputs = Pick<

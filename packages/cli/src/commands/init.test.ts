@@ -30,8 +30,15 @@ import type { InitConfigFn } from "../init/run.js";
 import type { AgentType } from "../mcp/agents.js";
 import { test as cliTest } from "../test_utils/fixtures.js";
 import { npmEnvForIsolatedHome } from "../test_utils/npm_env.js";
+import { startOauthServer } from "../test_utils/oauth_server.js";
 import { builder } from "./init.js";
 import type { PluginsInstallOutcome } from "./plugins.js";
+
+// A sign-in that init starts must not launch the developer's browser.
+vi.mock("open", async () => {
+	const { EventEmitter } = await import("node:events");
+	return { default: vi.fn(async () => new EventEmitter()) };
+});
 
 vi.mock("../analytics.js", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("../analytics.js")>();
@@ -643,6 +650,61 @@ describe("init handler", () => {
 					error_step: "link",
 					error_code: "NETWORK_ERROR",
 					error_steps: ["link"],
+				}),
+			);
+		});
+
+		test("a coding agent's sign-in that nobody approves in time leaves -y signed out, with next steps", async () => {
+			vi.stubEnv("CI", "");
+			vi.stubEnv("CURSOR_AGENT", "1");
+			vi.stubEnv("DISPLAY", ":0");
+			vi.stubEnv("SSH_CONNECTION", "");
+			vi.stubEnv("SSH_CLIENT", "");
+			vi.stubEnv("SSH_TTY", "");
+			const oauth = await startOauthServer();
+			const cwd = mkdtempSync(join(tmpdir(), "neon-init-agent-timeout-"));
+			const linkProject = vi.fn().mockResolvedValue(undefined);
+			const stdout = vi
+				.spyOn(process.stdout, "write")
+				.mockReturnValue(true);
+			const { handler } = await import("./init.js");
+			const { trackEvent } = await import("../analytics.js");
+			vi.mocked(trackEvent).mockClear();
+
+			try {
+				await handler(
+					baseProps({
+						cwd,
+						yes: true,
+						agentSetup: false,
+						config: false,
+						linkProject,
+						analytics: true,
+						hasLocalCredentials: () => false,
+						configDir: join(cwd, "creds"),
+						contextFile: join(cwd, ".neon"),
+						oauthHost: `http://localhost:${oauth.address().port}`,
+						clientId: "test-client",
+						allowUnsafeTls: true,
+						signInTimeoutSeconds: 2,
+					}),
+				);
+			} finally {
+				await oauth.stop();
+			}
+
+			expect(linkProject).not.toHaveBeenCalled();
+			const out = stdoutText(stdout);
+			expect(out).toContain("Neon setup needs a next step.");
+			expect(out).toContain(
+				"The browser sign-in was not approved within 2 seconds.",
+			);
+			expect(await initEnd()).toEqual(
+				expect.objectContaining({
+					outcome: "pending",
+					link: "skipped",
+					error_step: "link",
+					error_code: "AUTH_TIMEOUT",
 				}),
 			);
 		});

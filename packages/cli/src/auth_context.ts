@@ -80,6 +80,16 @@ export const clearAuthContext = (): void => {
 // Long enough for a person to finish a sign-in that a coding agent relayed to them.
 export const AUTH_TIMEOUT_MINUTES = 10;
 
+/**
+ * `neon init -y` waits this long for a sign-in it started on its own, then finishes signed out.
+ * Agent harnesses kill long commands (Claude Code's Bash tool at 2 minutes by default), and a
+ * killed init never writes neon.ts or prints its next steps.
+ */
+export const UNATTENDED_SIGN_IN_SECONDS = 90;
+
+export const formatWait = (seconds: number): string =>
+	seconds % 60 === 0 ? `${seconds / 60} minutes` : `${seconds} seconds`;
+
 /** Personal keys reach every organization the user belongs to, so this page fits any linked org. */
 export const API_KEYS_CONSOLE_URL =
 	"https://console.neon.tech/app/settings/api-keys";
@@ -177,9 +187,11 @@ const apiKeyAlternative = (input: GuidanceInput): string => {
 				saveKey(input),
 			);
 		case "agent":
-			return input.explicitProfile
-				? `the user creates one at ${API_KEYS_CONSOLE_URL} and saves it in their own terminal: \`${saveKey(input)}\`. ${NO_CHAT}`
-				: `the user creates one at ${API_KEYS_CONSOLE_URL} and sets NEON_API_KEY where this agent runs commands. ${NO_CHAT}`;
+			return `the user creates one at ${API_KEYS_CONSOLE_URL}, then ${
+				input.explicitProfile
+					? "saves it"
+					: "sets NEON_API_KEY where this command runs, or saves it"
+			} in their own terminal: \`${saveKey(input)}\`. ${NO_CHAT}`;
 		case "remote":
 			return `create one in any browser at ${API_KEYS_CONSOLE_URL}, then ${
 				input.explicitProfile
@@ -218,7 +230,7 @@ export const signInGuidance = (
 			case "terminal":
 				return [
 					`Sign in with a browser on this machine: \`${signIn(input)}\``,
-					`Or create an API key in any browser at ${API_KEYS_CONSOLE_URL} and save it: \`${saveKey(input)}\``,
+					`Or use an API key: ${apiKeyAlternative(input)}`,
 				];
 		}
 	})();
@@ -234,10 +246,10 @@ export const signInGuidance = (
 
 /** Printed when a browser sign-in starts and waits for the callback. */
 export const signInStartedMessage = (
-	input: GuidanceInput & { authUrl: string },
+	input: GuidanceInput & { authUrl: string; timeoutSeconds: number },
 ): string => {
 	const { audience } = input;
-	const waiting = `Waiting up to ${AUTH_TIMEOUT_MINUTES} minutes.`;
+	const waiting = `Waiting up to ${formatWait(input.timeoutSeconds)}.`;
 	const head = ((): string[] => {
 		switch (audience.kind) {
 			case "remote":

@@ -478,7 +478,7 @@ describe("no usable credential and no terminal, outside CI", () => {
 			[
 				'Not signed in: profile "DEFAULT" has no stored credential, and this shell has no terminal to start a browser sign-in from.',
 				"Sign in with a browser on this machine: `neon login` prints an Auth Url and waits up to 10 minutes. A coding agent runs it in the background and gives the user the URL.",
-				"Or use an API key: the user creates one at https://console.neon.tech/app/settings/api-keys and sets NEON_API_KEY where this agent runs commands. Never paste a key into chat.",
+				'Or use an API key: the user creates one at https://console.neon.tech/app/settings/api-keys, then sets NEON_API_KEY where this command runs, or saves it in their own terminal: `echo "$KEY" | neon profile create DEFAULT --api-key -`. Never paste a key into chat.',
 				"Or create a temporary project without an account: `neon claim create` (it expires in 72 hours unless claimed)",
 			].join("\n"),
 		);
@@ -554,7 +554,7 @@ describe("a stored session whose refresh grant is rejected", () => {
 			[
 				'ERROR: Not signed in: profile "DEFAULT" holds a session that has expired, and this shell has no terminal to start a browser sign-in from.',
 				"Sign in with a browser on this machine: `neon login` prints an Auth Url and waits up to 10 minutes. A coding agent runs it in the background and gives the user the URL.",
-				"Or use an API key: the user creates one at https://console.neon.tech/app/settings/api-keys and sets NEON_API_KEY where this agent runs commands. Never paste a key into chat.",
+				'Or use an API key: the user creates one at https://console.neon.tech/app/settings/api-keys, then sets NEON_API_KEY where this command runs, or saves it in their own terminal: `echo "$KEY" | neon profile create DEFAULT --api-key -`. Never paste a key into chat.',
 				"",
 			].join("\n"),
 		);
@@ -591,7 +591,7 @@ describe("a stored session whose refresh grant is rejected", () => {
 			[
 				'Not signed in: profile "DEFAULT" holds a session that has expired.',
 				"Sign in with a browser on this machine: `neon login` prints an Auth Url and waits up to 10 minutes. A coding agent runs it in the background and gives the user the URL.",
-				"Or use an API key: the user creates one at https://console.neon.tech/app/settings/api-keys and sets NEON_API_KEY where this agent runs commands. Never paste a key into chat.",
+				'Or use an API key: the user creates one at https://console.neon.tech/app/settings/api-keys, then sets NEON_API_KEY where this command runs, or saves it in their own terminal: `echo "$KEY" | neon profile create DEFAULT --api-key -`. Never paste a key into chat.',
 				"",
 			].join("\n"),
 		);

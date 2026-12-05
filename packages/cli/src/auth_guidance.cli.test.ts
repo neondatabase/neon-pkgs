@@ -257,7 +257,7 @@ describe("a command with no credential", () => {
 			"Sign in with a browser on this machine: `neon login` prints an Auth Url and waits up to 10 minutes. A coding agent runs it in the background and gives the user the URL.",
 		);
 		expect(message).toContain(
-			`Or use an API key: the user creates one at ${KEYS} and sets NEON_API_KEY where this agent runs commands. Never paste a key into chat.`,
+			`Or use an API key: the user creates one at ${KEYS}, then sets NEON_API_KEY where this command runs, or saves it in their own terminal: \`echo "$KEY" | neon profile create DEFAULT --api-key -\`. Never paste a key into chat.`,
 		);
 	});
 

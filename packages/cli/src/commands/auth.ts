@@ -116,6 +116,8 @@ type AuthProps = {
 	unattendedSignIn?: boolean;
 	/** Whether --profile or NEON_PROFILE chose the profile. Omitted, `profile` being set means it did. */
 	explicitProfile?: boolean;
+	/** How long a browser sign-in waits. Omitted, `AUTH_TIMEOUT_MINUTES`. */
+	signInTimeoutSeconds?: number;
 };
 
 export const locationForAuth = (
@@ -234,6 +236,7 @@ export const authFlow = async ({
 	keyring,
 	hosts,
 	explicitProfile: explicitProfileProp,
+	signInTimeoutSeconds,
 }: AuthProps) => {
 	// A named profile that doesn't exist yet is created here rather than erroring: `neon
 	// login --profile work` is how you make one, so it must work before there is anything
@@ -295,7 +298,13 @@ export const authFlow = async ({
 			clientId: clientId,
 			allowUnsafeTls,
 		},
-		{ profile: profileName, explicitProfile },
+		{
+			profile: profileName,
+			explicitProfile,
+			...(signInTimeoutSeconds !== undefined
+				? { timeoutSeconds: signInTimeoutSeconds }
+				: {}),
+		},
 	);
 
 	let identity: { id?: string; email?: string } = {};

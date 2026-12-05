@@ -148,7 +148,7 @@ describe("signInGuidance", () => {
 		expect(signInGuidance({ ...defaults, audience: terminal })).toBe(
 			[
 				"Sign in with a browser on this machine: `neon login`",
-				`Or create an API key in any browser at ${KEYS} and save it: \`echo "$KEY" | neon profile create DEFAULT --api-key -\``,
+				`Or use an API key: create one at ${KEYS}, then set NEON_API_KEY or save it: \`echo "$KEY" | neon profile create DEFAULT --api-key -\``,
 				"Or create a temporary project without an account: `neon claim create` (it expires in 72 hours unless claimed)",
 			].join("\n"),
 		);

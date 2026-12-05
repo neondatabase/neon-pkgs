@@ -13,6 +13,7 @@ import { sendError } from "./analytics.js";
 import {
 	AUTH_TIMEOUT_MINUTES,
 	authAudience,
+	formatWait,
 	signInGuidance,
 	signInStartedMessage,
 } from "./auth_context.js";
@@ -50,8 +51,19 @@ export type AuthProps = {
 	allowUnsafeTls?: boolean;
 };
 
-/** The profile the sign-in writes to, so the printed alternatives name it. */
-export type SignInTarget = { profile: string; explicitProfile: boolean };
+/** The profile the sign-in writes to, so the printed alternatives name it, and how long it waits. */
+export type SignInTarget = {
+	profile: string;
+	explicitProfile: boolean;
+	timeoutSeconds?: number;
+};
+
+export class SignInTimeoutError extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = "SignInTimeoutError";
+	}
+}
 
 /** `terminal` is a dead grant. A network failure is not. */
 export class AuthRefreshError extends Error {
@@ -272,9 +284,11 @@ export const auth = async (
 	{ oauthHost, clientId, allowUnsafeTls }: AuthProps,
 	target: SignInTarget = { profile: "DEFAULT", explicitProfile: false },
 ) => {
+	const timeoutSeconds = target.timeoutSeconds ?? AUTH_TIMEOUT_MINUTES * 60;
 	const guidance = {
 		cli: getCliName(),
-		...target,
+		profile: target.profile,
+		explicitProfile: target.explicitProfile,
 		// Callers refuse CI before a sign-in starts, so one that runs there was allowed.
 		audience: authAudience({ forceAuth: true }),
 	};
@@ -306,14 +320,16 @@ export const auth = async (
 
 	return new Promise<ExtendedTokenSet>((resolve, reject) => {
 		const timer = setTimeout(() => {
+			// `neon init` keeps running after a timeout, and a listening server would hold it open.
+			server.close();
 			reject(
-				new Error(
-					`Authentication timed out after ${AUTH_TIMEOUT_MINUTES} minutes.\n${signInGuidance(
+				new SignInTimeoutError(
+					`Authentication timed out after ${formatWait(timeoutSeconds)}.\n${signInGuidance(
 						{ ...guidance, offerClaimable: false },
 					)}`,
 				),
 			);
-		}, AUTH_TIMEOUT_MINUTES * 60_000);
+		}, timeoutSeconds * 1000);
 
 		// A code is accepted once, and RFC 6749 4.1.2 lets the server revoke the tokens it issued
 		// when the code is reused. A repeated callback must share that exchange, not redo it.
@@ -419,6 +435,7 @@ export const auth = async (
 			signInStartedMessage({
 				...guidance,
 				authUrl: authUrl.href,
+				timeoutSeconds,
 			}),
 		);
 
