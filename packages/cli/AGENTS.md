@@ -166,6 +166,6 @@ optimization project.
   Biome). Fix every report. Do not disable a rule.
 - Typecheck each oracle file after you edit it (Vitest strips types without
   checking them): `pnpm --filter neon exec tsc -p tsconfig.oracles.json`.
-- Oracle files: `packages/cli/tests/oracles/**/*.oracle.ts`. Gap check, from `packages/cli`: `pnpm exec oracle-gaps --package . --source src/env_file.ts --config vitest.oracle.config.ts --seed 1`.
+- Oracle files: `packages/cli/tests/oracles/**/*.oracle.ts`. Gap check, from `packages/cli`: `pnpm exec oracle-gaps --package . --source src/env_file.ts,src/functions/template_config.ts,src/functions/scaffold.ts --config vitest.oracle.config.ts --seed 1`.
 
 <!-- END @tanstack/oracles -->
