@@ -14,11 +14,13 @@ import {
 import {
 	collidingFiles,
 	describeEdit,
+	installedConfigVersion,
 	operationsFromFlags,
 	planConfigRegistration,
 	planEnvExample,
 	planScaffold,
 	type ScaffoldFunction,
+	supportsDeclaredEnv,
 	templateConfigEdits,
 	writeScaffold,
 } from "../functions/scaffold.js";
@@ -276,8 +278,18 @@ export const scaffoldFromTemplate = async (
 	}
 
 	const register = options.addToConfig !== false;
+	const configVersion = installedConfigVersion(projectRoot);
+	const envForm = supportsDeclaredEnv(configVersion)
+		? "declaration"
+		: "process-env";
 	const registration = register
-		? planConfigRegistration(configPath, targetDir, plan.functions, edits)
+		? planConfigRegistration(
+				configPath,
+				targetDir,
+				plan.functions,
+				edits,
+				envForm,
+			)
 		: undefined;
 	if (
 		registration &&
@@ -293,6 +305,16 @@ export const scaffoldFromTemplate = async (
 	}
 
 	const envExample = planEnvExample(projectRoot, template.environment);
+	if (
+		registration?.source !== undefined &&
+		envForm === "process-env" &&
+		template.environment.length > 0
+	) {
+		log.warning(
+			"@neon/config %s predates { value, required } Function env declarations, so neon.ts reads each variable as process.env.X!. Upgrade to @neon/config 1.13.0 or later to declare them.",
+			configVersion,
+		);
+	}
 
 	writeScaffold(targetDir, plan.files);
 	if (registration?.source !== undefined) {
