@@ -77,6 +77,9 @@ export const clearAuthContext = (): void => {
 	rejectedRefreshTokens.clear();
 };
 
+// Long enough for a person to finish a sign-in that a coding agent relayed to them.
+export const AUTH_TIMEOUT_MINUTES = 10;
+
 /** Personal keys reach every organization the user belongs to, so this page fits any linked org. */
 export const API_KEYS_CONSOLE_URL =
 	"https://console.neon.tech/app/settings/api-keys";
@@ -204,7 +207,7 @@ export const signInGuidance = (
 				return [apiKeyAlternative(input)];
 			case "agent":
 				return [
-					`Sign in with a browser on this machine: \`${signIn(input)}\` prints an Auth Url and waits up to 10 minutes. A coding agent runs it in the background and gives the user the URL.`,
+					`Sign in with a browser on this machine: \`${signIn(input)}\` prints an Auth Url and waits up to ${AUTH_TIMEOUT_MINUTES} minutes. A coding agent runs it in the background and gives the user the URL.`,
 					`Or use an API key: ${apiKeyAlternative(input)}`,
 				];
 			case "remote":
@@ -231,10 +234,10 @@ export const signInGuidance = (
 
 /** Printed when a browser sign-in starts and waits for the callback. */
 export const signInStartedMessage = (
-	input: GuidanceInput & { authUrl: string; timeoutMinutes: number },
+	input: GuidanceInput & { authUrl: string },
 ): string => {
 	const { audience } = input;
-	const waiting = `Waiting up to ${input.timeoutMinutes} minutes.`;
+	const waiting = `Waiting up to ${AUTH_TIMEOUT_MINUTES} minutes.`;
 	const head = ((): string[] => {
 		switch (audience.kind) {
 			case "remote":

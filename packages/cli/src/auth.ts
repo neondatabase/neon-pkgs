@@ -11,6 +11,7 @@ import open from "open";
 import * as client from "openid-client";
 import { sendError } from "./analytics.js";
 import {
+	AUTH_TIMEOUT_MINUTES,
 	authAudience,
 	signInGuidance,
 	signInStartedMessage,
@@ -40,9 +41,6 @@ export const NEONCTL_SCOPES = [
 	"urn:neoncloud:orgs:delete",
 	"urn:neoncloud:orgs:permission",
 ] as const;
-
-// Long enough for a person to finish a sign-in that a coding agent relayed to them.
-export const AUTH_TIMEOUT_MINUTES = 10;
 
 export const defaultClientID = "neonctl";
 
@@ -421,7 +419,6 @@ export const auth = async (
 			signInStartedMessage({
 				...guidance,
 				authUrl: authUrl.href,
-				timeoutMinutes: AUTH_TIMEOUT_MINUTES,
 			}),
 		);
 

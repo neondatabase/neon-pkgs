@@ -125,6 +125,7 @@ import {
 	type InitLinkProps,
 	type RunLink,
 	runAuthenticatedLink,
+	signInForLink,
 } from "./link.js";
 import type {
 	InitAgentSetupChoice,
@@ -240,6 +241,8 @@ export type InitProps = CommonProps & {
 	pickServices?: () => Promise<NeonService[]>;
 	pickPackageManager?: () => Promise<PackageManager | undefined>;
 	linkProject?: RunLink;
+	/** Overrides the sign-in `-y` starts for a coding agent (tests). */
+	signIn?: (props: InitLinkProps) => Promise<void>;
 	createClaimable?: InitClaimFn;
 	initConfig?: InitConfigFn;
 	/** Overrides the trailing `env pull` (tests). Production calls the real one in-process. */
@@ -313,9 +316,9 @@ const initSignInGuidance = (
 	signInGuidance({
 		cli: getCliName(),
 		profile: selectProfileName(props.profile),
-		explicitProfile:
-			props.profile !== undefined ||
-			Boolean(process.env.NEON_PROFILE?.trim()),
+		explicitProfile: Boolean(
+			props.profile?.trim() || process.env.NEON_PROFILE?.trim(),
+		),
 		offerClaimable: false,
 		audience: authAudience(),
 		commands: { signIn: commands.login, saveKey: commands.saveKey },
@@ -1097,6 +1100,7 @@ export const runInit = async (props: InitProps): Promise<void> => {
 		let claimExpiresAt: string | undefined;
 		let linkedExisting = false;
 		const noLink = props.link === false;
+		let signInFailure: unknown;
 		// Without credentials, -y signs in only for a coding agent on this machine; anywhere
 		// else it leaves linking as a next step.
 		const signInUnattended =
@@ -1221,10 +1225,24 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			printInitProgress(
 				detection.authenticated ? PROGRESS.link : PROGRESS.auth,
 			);
-			const linkProject = props.linkProject ?? runAuthenticatedLink;
-			const linkResult = await linkProject(linkProps);
-			linkedExisting = linkResult?.created === false;
-			funnel.link = "linked";
+			if (signInUnattended) {
+				// A sign-in nobody finishes (a cloud VM's own browser, an agent that can't relay
+				// the URL) leaves the run where unauthenticated -y always left it.
+				try {
+					await (props.signIn ?? signInForLink)(linkProps);
+				} catch (error) {
+					if (error instanceof InitCancelled) throw error;
+					signInFailure = error;
+					recordInitError(funnel, "link", error);
+					funnel.link = "skipped";
+				}
+			}
+			if (signInFailure === undefined) {
+				const linkProject = props.linkProject ?? runAuthenticatedLink;
+				const linkResult = await linkProject(linkProps);
+				linkedExisting = linkResult?.created === false;
+				funnel.link = "linked";
+			}
 		}
 
 		// With org, project, and branch all named, the pin needs no API call. Neon
@@ -1673,7 +1691,8 @@ export const runInit = async (props: InitProps): Promise<void> => {
 		) {
 			outcome = "success";
 		}
-		const deferredError = toolingFailures[0]?.error ?? mcpState.error;
+		const deferredError =
+			toolingFailures[0]?.error ?? mcpState.error ?? signInFailure;
 		if (deferredError !== undefined) {
 			outcome = "error";
 		}

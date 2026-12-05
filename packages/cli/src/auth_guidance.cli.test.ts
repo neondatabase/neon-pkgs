@@ -6,7 +6,14 @@
  */
 
 import { type ChildProcess, fork } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -312,7 +319,7 @@ describe("neon init -y with no credential", () => {
 	}) => {
 		const server = await runMockServer("main");
 		const child = forkCli(
-			[...initArgs, "--org-id", "org-1", "--project-id", "test"],
+			[...initArgs, "--project-id", "test"],
 			{ CURSOR_AGENT: "1" },
 			`http://localhost:${(server.address() as AddressInfo).port}`,
 		);
@@ -326,8 +333,37 @@ describe("neon init -y with no credential", () => {
 		await visitLikeABrowser(output);
 		const result = await exited;
 
+		expect(result.code).toBe(0);
 		expect(result.output).toContain("Auth complete (profile DEFAULT)");
 		expect(result.output).not.toContain("Neon setup needs a next step.");
+		expect(JSON.parse(readFileSync(join(cwd, ".neon"), "utf8"))).toEqual(
+			expect.objectContaining({ projectId: "test" }),
+		);
+	}, 30_000);
+
+	test("finishes the rest of init and prints the next steps when the sign-in fails", async () => {
+		const child = forkCli(initArgs, { CURSOR_AGENT: "1" });
+		const exited = untilExit(child);
+		const output = await untilSignInStarts(child);
+		const authUrl = new URL(/Auth Url: (\S+)/.exec(output)?.[1] ?? "");
+		const callback = new URL(
+			authUrl.searchParams.get("redirect_uri") ?? "",
+		);
+		callback.searchParams.set("error", "access_denied");
+		callback.searchParams.set(
+			"state",
+			authUrl.searchParams.get("state") ?? "",
+		);
+		await fetch(callback);
+		const result = await exited;
+
+		expect(result.code).toBe(1);
+		expect(result.output).toContain("Neon setup failed.");
+		expect(result.output).toContain("Then link a project:");
+		expect(result.output).toContain(
+			"ERROR: The Neon authorization server rejected the sign-in: access_denied.",
+		);
+		expect(existsSync(join(cwd, ".neon"))).toBe(false);
 	});
 
 	test("counts the sign-in when --mcp-auth api-key mints the MCP key afterwards", async ({

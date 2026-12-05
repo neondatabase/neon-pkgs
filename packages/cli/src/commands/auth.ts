@@ -37,7 +37,6 @@ import { recordCommandSuccessExtras } from "../analytics.js";
 import type { NeonApiClient } from "../api.js";
 import { getApiClient, isNeonApiError } from "../api.js";
 import {
-	AUTH_TIMEOUT_MINUTES,
 	AuthRefreshError,
 	auth,
 	classifyRefreshFailure,
@@ -46,6 +45,7 @@ import {
 } from "../auth.js";
 import {
 	API_KEYS_CONSOLE_URL,
+	AUTH_TIMEOUT_MINUTES,
 	authAudience,
 	ciKeyGuidance,
 	refreshTokenWasRejected,
