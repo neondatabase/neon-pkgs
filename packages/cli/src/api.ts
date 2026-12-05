@@ -174,6 +174,31 @@ export function codeFromBody(body: unknown): string | undefined {
 	return undefined;
 }
 
+/** Actionable billing denials keep their backend code and message. */
+export function spendingLimitErrorMessage(
+	body: unknown,
+	context?: Pick<NeonApiError, "status" | "requestPath">,
+): string | undefined {
+	const code = codeFromBody(body);
+	const message = messageFromBody(body);
+	if (code === "SPENDING_LIMIT_EXCEEDED") {
+		return `${code}: ${message ?? "Organization spending limit reached."} Ask an Organization Admin to increase or disable the spending limit in Organization Billing. Other restrictions may still apply.`;
+	}
+	if (code === "INSUFFICIENT_ORG_PERMISSIONS") {
+		return `${code}: ${message ?? "Permission denied."} An Organization Admin must make this change.`;
+	}
+	if (
+		context?.requestPath?.match(
+			/\/organizations\/[^/]+\/billing\/spending_limit$/,
+		) &&
+		context.status === 404 &&
+		message === "spending limit enforcement is not available"
+	) {
+		return `${code ? `${code}: ` : ""}${message} Use \`--suspend-on-limit=false\` with \`neon orgs spending-limit set\` to save a notification-only limit when suspension is unavailable.`;
+	}
+	return undefined;
+}
+
 /**
  * Adapt a WHATWG `ReadableStream` (what `fetch` gives us as `response.body`) to
  * a Node `Readable`, so callers can `pipeline()` the body straight to disk. Done
