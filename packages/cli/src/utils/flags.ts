@@ -18,7 +18,17 @@
  * after a `--` terminator is handled by {@link noPassthrough}.
  */
 export const single =
-	(name: string, { required = false }: { required?: boolean } = {}) =>
+	(
+		name: string,
+		{
+			required = false,
+			orPositional,
+		}: {
+			required?: boolean;
+			/** The positional that can stand in for the flag, so omitting both is not a way out. */
+			orPositional?: string;
+		} = {},
+	) =>
 	(value: unknown) => {
 		if (value === undefined) return undefined;
 		if (Array.isArray(value)) {
@@ -29,6 +39,11 @@ export const single =
 		// `--no-x` is the negation form and yields `false`, so name it rather than telling
 		// the user their value was empty when they never gave one.
 		if (value === false) {
+			if (orPositional) {
+				throw new Error(
+					`--no-${name} is not valid. Pass <${orPositional}> or --${name}.`,
+				);
+			}
 			throw new Error(
 				required
 					? `--no-${name} is not valid: --${name} is required.`
@@ -37,7 +52,7 @@ export const single =
 		}
 		if (typeof value !== "string" || value.trim() === "") {
 			throw new Error(
-				required
+				required || orPositional
 					? `--${name} needs a value.`
 					: `--${name} needs a value. Pass one, or omit the flag entirely.`,
 			);

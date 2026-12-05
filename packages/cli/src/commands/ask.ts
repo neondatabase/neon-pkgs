@@ -49,7 +49,7 @@ export const builder = (argv: yargs.Argv) =>
 		.option("prompt", {
 			describe: "The question to ask, as a flag instead of <question>",
 			type: "string",
-			coerce: single("prompt"),
+			coerce: single("prompt", { orPositional: "question" }),
 		})
 		.option("url", {
 			describe: "Override the assistant URL",

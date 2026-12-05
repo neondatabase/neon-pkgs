@@ -429,7 +429,11 @@ describe("neon ask", () => {
 
 	test("fails on an empty question", async ({ testCliCommand }) => {
 		const cases: Array<[string[], RegExp]> = [
-			[["ask", "--prompt", ""], /--prompt needs a value/],
+			[["ask", "--prompt", ""], /ERROR: --prompt needs a value\.\n$/],
+			[
+				["ask", "--no-prompt"],
+				/--no-prompt is not valid\. Pass <question> or --prompt\./,
+			],
 			[["ask", "   "], /<question> needs a value/],
 		];
 		for (const [args, message] of cases) {

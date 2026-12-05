@@ -527,7 +527,14 @@ describe("neon docs --query", () => {
 		testCliCommand,
 	}) => {
 		const cases: Array<[string[], RegExp]> = [
-			[["docs", "search", "--query", "   "], /--query needs a value/],
+			[
+				["docs", "search", "--query", "   "],
+				/ERROR: --query needs a value\.\n$/,
+			],
+			[
+				["docs", "search", "--no-query"],
+				/--no-query is not valid\. Pass <terms> or --query\./,
+			],
 			[
 				["docs", "search", "--query", "x".repeat(501)],
 				/--query must be 500 characters or fewer/,
@@ -536,7 +543,7 @@ describe("neon docs --query", () => {
 				["docs", "search", "--query", "lsn", "--query", "wal"],
 				/--query was given more than once/,
 			],
-			[["docs", "--query", ""], /--query needs a value/],
+			[["docs", "--query", ""], /ERROR: --query needs a value\.\n$/],
 		];
 		for (const [args, message] of cases) {
 			const { stderr } = await testCliCommand(

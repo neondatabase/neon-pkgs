@@ -1073,7 +1073,7 @@ Default table output is `Feedback received. Thank you!`. `--output json` and `--
 
 ## Search neon.com (`docs search`)
 
-`neon docs search <terms>` searches neon.com: the docs, API reference, PostgreSQL tutorial, guides, FAQs, changelog, and blog. `neon docs <terms>` is the same search with the same options. `--query "<terms>"` is the same as the positional on both; passing both is an error. It does not log in and does not use your Neon account. It uses the same search as the neon.com search box. The search service records the query, the CLI version, and the detected coding agent; `--no-analytics` turns that off.
+`neon docs search <terms>` searches neon.com: the docs, API reference, PostgreSQL tutorial, guides, FAQs, changelog, and blog. `neon docs <terms>` is the same search with the same options. `--query "<terms>"` is the same as the positional on `docs` and `docs search`; passing both is an error. It does not log in and does not use your Neon account. It uses the same search as the neon.com search box. The search service records the query, the CLI version, and the detected coding agent; `--no-analytics` turns that off.
 
 ```bash
 neon docs search "reset a branch"

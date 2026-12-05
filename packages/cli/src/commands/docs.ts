@@ -86,7 +86,7 @@ export const builder = (argv: yargs.Argv) =>
 			query: {
 				describe: "What to search for, as a flag instead of <terms>",
 				type: "string",
-				coerce: single("query"),
+				coerce: single("query", { orPositional: "terms" }),
 			},
 			category: {
 				describe: "Only return pages in these categories (repeatable)",
