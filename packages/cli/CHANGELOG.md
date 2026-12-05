@@ -1,5 +1,13 @@
 # neon
 
+## 9.14.0
+
+### Minor Changes
+
+- 749f1fb: `neon ask "<question>"` takes the question as a positional, and `neon docs` and `neon docs search` accept `--query "<terms>"`. `neon ask --prompt` and `neon docs "<terms>"` keep working; passing the positional and the flag together is an error.
+- 209e8b4: `neon init -y` now signs you in with the browser when a coding agent runs it on your machine and no credential is found, so setup no longer needs a separate `neon login`. Sign-in prompts and "not signed in" errors now say how to authenticate in your environment: a terminal, a coding agent, an SSH session, or CI.
+- fa0b247: `neon functions new` reads the `neon.ts` a template ships next to each function (`functions/<operation>.neon.ts`) and merges what the selected functions need into your `neon.ts`: services such as `aiGateway`, buckets, and Function Triggers bound to the scaffolded function. Services are only turned on, and a bucket or trigger your `neon.ts` already declares is kept.
+
 ## 9.13.0
 
 ### Minor Changes
