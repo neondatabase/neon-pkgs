@@ -35,6 +35,9 @@ describe("matchErrorCode", () => {
 		expect(matchErrorCode("Missing required argument: project-id")).toBe(
 			"MISSING_ARGUMENT",
 		);
+		expect(
+			matchErrorCode('Pass a question: `neon ask "<question>"`.'),
+		).toBe("MISSING_ARGUMENT");
 		expect(matchErrorCode("Setup did not finish.")).toBe(
 			"NEON_INIT_FAILED",
 		);

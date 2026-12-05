@@ -208,6 +208,45 @@ describe("getAnalyticsEventProperties", () => {
 		).toBe("ask How do schema-only branches work?");
 	});
 
+	it("puts a positional ask question on command the same way", () => {
+		expect(
+			getAnalyticsEventProperties({
+				_: ["ask"],
+				question: "How do schema-only branches work?",
+			}).command,
+		).toBe("ask How do schema-only branches work?");
+	});
+
+	it("records whether ask and docs got their text as the positional or the flag", () => {
+		const form = (
+			args: Parameters<typeof getAnalyticsEventProperties>[0],
+		) => getAnalyticsEventProperties(args).input_form;
+		expect(form({ _: ["ask"], question: "q" })).toBe("positional");
+		expect(form({ _: ["ask"], prompt: "q" })).toBe("flag");
+		expect(form({ _: ["docs"], terms: "lsn" })).toBe("positional");
+		expect(form({ _: ["docs"], query: "lsn" })).toBe("flag");
+		expect(form({ _: ["docs", "search"], terms: "lsn" })).toBe(
+			"positional",
+		);
+		expect(form({ _: ["docs", "search"], query: "lsn" })).toBe("flag");
+		expect(form({ _: ["docs"] })).toBeUndefined();
+		expect(form({ _: ["logs", "loki"], query: "{app}" })).toBeUndefined();
+		expect(
+			getAnalyticsEventProperties({ _: ["branches", "list"] }),
+		).not.toHaveProperty("input_form");
+	});
+
+	it("keeps the docs search text off the event in both forms", () => {
+		for (const args of [
+			{ _: ["docs"], terms: "secret-search-text" },
+			{ _: ["docs", "search"], query: "secret-search-text" },
+		]) {
+			expect(
+				JSON.stringify(getAnalyticsEventProperties(args)),
+			).not.toContain("secret-search-text");
+		}
+	});
+
 	it("does not append prompt on a command that is not ask", () => {
 		expect(
 			getAnalyticsEventProperties({
