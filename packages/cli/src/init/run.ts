@@ -58,6 +58,7 @@ import {
 	pullInitEnv as defaultPullInitEnv,
 	type InitAuthOptions,
 	resolveInitConfigApi,
+	signInBeforeLink,
 } from "./auth.js";
 import { InitCancelled, raceSigint, restoreCursor } from "./cancelled.js";
 import {
@@ -128,7 +129,6 @@ import {
 	type InitLinkProps,
 	type RunLink,
 	runAuthenticatedLink,
-	signInForLink,
 } from "./link.js";
 import type {
 	InitAgentSetupChoice,
@@ -746,6 +746,32 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			}
 		}
 
+		// Without credentials, -y signs in only for a coding agent on this machine, and only when it
+		// would link; anywhere else it leaves linking as a next step. The sign-in starts before the
+		// tooling installs so its wait overlaps them: agent harnesses kill long commands.
+		const signInUnattended =
+			yes &&
+			!detection.authenticated &&
+			props.link !== false &&
+			props.claimable !== true &&
+			!(alreadyLinked && !hasExplicitLinkInputs) &&
+			canSignInUnattended();
+		const signInTimeoutSeconds =
+			props.signInTimeoutSeconds ?? UNATTENDED_SIGN_IN_SECONDS;
+		let signInFailure: unknown;
+		let signInStopped: "timed-out" | "failed" | undefined;
+		let signedInHere = false;
+		let pendingSignIn:
+			| Promise<{ ok: true } | { ok: false; error: unknown }>
+			| undefined;
+		if (signInUnattended) {
+			printInitProgress(PROGRESS.auth);
+			pendingSignIn = signInBeforeLink(auth, signInTimeoutSeconds).then(
+				() => ({ ok: true as const }),
+				(error: unknown) => ({ ok: false as const, error }),
+			);
+		}
+
 		const recommended = mode === "recommended";
 		const targets = named.length > 0 ? named : detection.detectedAgents;
 		// Spawns `<command> --version`, so only the branches that may install a plugin run it.
@@ -1103,15 +1129,6 @@ export const runInit = async (props: InitProps): Promise<void> => {
 		let claimExpiresAt: string | undefined;
 		let linkedExisting = false;
 		const noLink = props.link === false;
-		let signInFailure: unknown;
-		let signInStopped: "timed-out" | "failed" | undefined;
-		const signInTimeoutSeconds =
-			props.signInTimeoutSeconds ?? UNATTENDED_SIGN_IN_SECONDS;
-		let signedInHere = false;
-		// Without credentials, -y signs in only for a coding agent on this machine; anywhere
-		// else it leaves linking as a next step.
-		const signInUnattended =
-			yes && !detection.authenticated && canSignInUnattended();
 		const linkByDefault =
 			detection.authenticated ||
 			(hasExplicitLinkInputs && !yes) ||
@@ -1190,9 +1207,6 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			...(props.allowUnsafeTls !== undefined
 				? { allowUnsafeTls: props.allowUnsafeTls }
 				: {}),
-			...(signInUnattended
-				? { unattendedSignIn: true, signInTimeoutSeconds }
-				: {}),
 		};
 
 		if (
@@ -1231,28 +1245,29 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			claimExpiresAt = stored?.expiresAt;
 		} else if (projectSetup === "link") {
 			step = "link";
-			printInitProgress(
-				detection.authenticated ? PROGRESS.link : PROGRESS.auth,
-			);
-			if (signInUnattended) {
+			if (pendingSignIn !== undefined) {
 				// A timed-out sign-in finishes as unauthenticated -y does; a rejected or broken one
 				// does too, then exits 1.
-				try {
-					await signInForLink(linkProps);
+				const signIn = await pendingSignIn;
+				if (signIn.ok) {
 					signedInHere = true;
-				} catch (error) {
-					if (error instanceof InitCancelled) throw error;
-					recordInitError(funnel, "link", error);
+				} else {
+					recordInitError(funnel, "link", signIn.error);
 					funnel.link = "skipped";
-					if (error instanceof SignInTimeoutError) {
+					if (signIn.error instanceof SignInTimeoutError) {
 						signInStopped = "timed-out";
 					} else {
 						signInStopped = "failed";
-						signInFailure = error;
+						signInFailure = signIn.error;
 					}
 				}
 			}
 			if (signInStopped === undefined) {
+				printInitProgress(
+					detection.authenticated || signedInHere
+						? PROGRESS.link
+						: PROGRESS.auth,
+				);
 				const linkProject = props.linkProject ?? runAuthenticatedLink;
 				const linkResult = await linkProject(linkProps);
 				linkedExisting = linkResult?.created === false;

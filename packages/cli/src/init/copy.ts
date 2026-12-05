@@ -209,8 +209,8 @@ export const signInStoppedNext = (
 	seconds: number,
 ): string =>
 	stopped === "timed-out"
-		? `The browser sign-in was not approved within ${formatWait(seconds)}. Authenticate another way, or sign in again when the user can approve it:`
-		: "The browser sign-in failed. Authenticate another way, or sign in again:";
+		? `The browser sign-in was not approved within ${formatWait(seconds)}. Authenticate another way, or sign in again when the user can approve it.`
+		: "The browser sign-in failed. Authenticate another way, or sign in again.";
 
 export const PROJECT_PINNED_OFFLINE = "linked, not verified";
 

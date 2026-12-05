@@ -709,6 +709,60 @@ describe("init handler", () => {
 			);
 		});
 
+		test("a coding agent's sign-in under -y starts before the tooling installs", async () => {
+			vi.stubEnv("CI", "");
+			vi.stubEnv("CURSOR_AGENT", "1");
+			vi.stubEnv("DISPLAY", ":0");
+			vi.stubEnv("SSH_CONNECTION", "");
+			vi.stubEnv("SSH_CLIENT", "");
+			vi.stubEnv("SSH_TTY", "");
+			const oauth = await startOauthServer();
+			const cwd = mkdtempSync(join(tmpdir(), "neon-init-agent-early-"));
+			vi.spyOn(process.stdout, "write").mockReturnValue(true);
+			const { log } = await import("../log.js");
+			const info = vi.spyOn(log, "info");
+			const ops = makeOperations();
+			// Resolves only once the sign-in prompt is out, so a sign-in that waited for the
+			// tooling would never start.
+			const installSkills = vi.fn(
+				async (options: Record<string, unknown>) => {
+					await vi.waitFor(
+						() =>
+							expect(
+								info.mock.calls.some((call) =>
+									String(call[0]).includes("Auth Url:"),
+								),
+							).toBe(true),
+						{ timeout: 5_000 },
+					);
+					return ops.installSkills(options);
+				},
+			);
+			const { handler } = await import("./init.js");
+
+			try {
+				await handler(
+					baseProps({
+						cwd,
+						yes: true,
+						config: false,
+						operations: { ...ops, installSkills },
+						hasLocalCredentials: () => false,
+						configDir: join(cwd, "creds"),
+						contextFile: join(cwd, ".neon"),
+						oauthHost: `http://localhost:${oauth.address().port}`,
+						clientId: "test-client",
+						allowUnsafeTls: true,
+						signInTimeoutSeconds: 2,
+					}),
+				);
+			} finally {
+				await oauth.stop();
+			}
+
+			expect(installSkills).toHaveBeenCalled();
+		});
+
 		test("a failed plugin does not skip skills and MCP for the other agents", async () => {
 			const cwd = mkdtempSync(
 				join(tmpdir(), "neon-init-plugin-fails-mixed-"),

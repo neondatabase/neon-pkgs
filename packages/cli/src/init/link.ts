@@ -12,8 +12,6 @@ export type InitLinkProps = LinkProps & {
 	clientId?: string;
 	forceAuth?: boolean;
 	allowUnsafeTls?: boolean;
-	unattendedSignIn?: boolean;
-	signInTimeoutSeconds?: number;
 };
 
 export type InitLinkInputs = Pick<
@@ -28,25 +26,18 @@ const isUnauthorized = (error: unknown): boolean =>
 
 const authenticationFailed = (): Error => new Error("Authentication failed.");
 
-const linkAuthProps = (props: InitLinkProps) => ({
-	...props,
-	_: ["link"],
-	configDir: props.configDir ?? defaultDir,
-	oauthHost:
-		props.oauthHost ??
-		process.env.NEON_OAUTH_HOST ??
-		"https://oauth2.neon.tech",
-	clientId: props.clientId ?? defaultClientID,
-	help: false,
-});
-
-/** Sign in the way the link step would, without linking, so a failed sign-in can be told apart from a failed link. */
-export const signInForLink = async (props: InitLinkProps): Promise<void> => {
-	await ensureAuth(linkAuthProps(props));
-};
-
 export const runAuthenticatedLink: RunLink = async (props) => {
-	const authenticated = linkAuthProps(props);
+	const authenticated = {
+		...props,
+		_: ["link"],
+		configDir: props.configDir ?? defaultDir,
+		oauthHost:
+			props.oauthHost ??
+			process.env.NEON_OAUTH_HOST ??
+			"https://oauth2.neon.tech",
+		clientId: props.clientId ?? defaultClientID,
+		help: false,
+	};
 	await ensureAuth(authenticated);
 
 	try {
