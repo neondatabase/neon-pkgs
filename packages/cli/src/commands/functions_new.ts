@@ -20,8 +20,8 @@ import {
 	planEnvExample,
 	planScaffold,
 	type ScaffoldFunction,
-	templateConfigEdits,
 	supportsDeclaredEnv,
+	templateConfigEdits,
 	writeScaffold,
 } from "../functions/scaffold.js";
 import {
@@ -283,7 +283,13 @@ export const scaffoldFromTemplate = async (
 		? "declaration"
 		: "process-env";
 	const registration = register
-		? planConfigRegistration(configPath, targetDir, plan.functions, edits, envForm)
+		? planConfigRegistration(
+				configPath,
+				targetDir,
+				plan.functions,
+				edits,
+				envForm,
+			)
 		: undefined;
 	if (
 		registration &&
