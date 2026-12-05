@@ -10,7 +10,13 @@ import { fileURLToPath } from "node:url";
 import open from "open";
 import * as client from "openid-client";
 import { sendError } from "./analytics.js";
-import { hasTerminal, isAgentContext } from "./env.js";
+import {
+	AUTH_TIMEOUT_MINUTES,
+	authAudience,
+	formatWait,
+	signInGuidance,
+	signInStartedMessage,
+} from "./auth_context.js";
 import { matchErrorCode } from "./errors.js";
 import { log } from "./log.js";
 import type { ExtendedTokenSet } from "./types.js";
@@ -37,9 +43,6 @@ export const NEONCTL_SCOPES = [
 	"urn:neoncloud:orgs:permission",
 ] as const;
 
-// Long enough for a person to finish a sign-in that a coding agent relayed to them.
-export const AUTH_TIMEOUT_MINUTES = 10;
-
 export const defaultClientID = "neonctl";
 
 export type AuthProps = {
@@ -47,6 +50,20 @@ export type AuthProps = {
 	clientId: string;
 	allowUnsafeTls?: boolean;
 };
+
+/** The profile the sign-in writes to, so the printed alternatives name it, and how long it waits. */
+export type SignInTarget = {
+	profile: string;
+	explicitProfile: boolean;
+	timeoutSeconds?: number;
+};
+
+export class SignInTimeoutError extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = "SignInTimeoutError";
+	}
+}
 
 /** `terminal` is a dead grant. A network failure is not. */
 export class AuthRefreshError extends Error {
@@ -263,11 +280,18 @@ export const revokeToken = async (
 	}
 };
 
-export const auth = async ({
-	oauthHost,
-	clientId,
-	allowUnsafeTls,
-}: AuthProps) => {
+export const auth = async (
+	{ oauthHost, clientId, allowUnsafeTls }: AuthProps,
+	target: SignInTarget = { profile: "DEFAULT", explicitProfile: false },
+) => {
+	const timeoutSeconds = target.timeoutSeconds ?? AUTH_TIMEOUT_MINUTES * 60;
+	const guidance = {
+		cli: getCliName(),
+		profile: target.profile,
+		explicitProfile: target.explicitProfile,
+		// Callers refuse CI before a sign-in starts, so one that runs there was allowed.
+		audience: authAudience({ forceAuth: true }),
+	};
 	log.debug("Discovering oauth server");
 	const configuration = await discover({
 		oauthHost,
@@ -295,17 +319,23 @@ export const auth = async ({
 	const codeChallenge = await client.calculatePKCECodeChallenge(codeVerifier);
 
 	return new Promise<ExtendedTokenSet>((resolve, reject) => {
-		const timer = setTimeout(() => {
-			reject(
-				new Error(
-					`Authentication timed out after ${AUTH_TIMEOUT_MINUTES} minutes`,
-				),
-			);
-		}, AUTH_TIMEOUT_MINUTES * 60_000);
-
 		// A code is accepted once, and RFC 6749 4.1.2 lets the server revoke the tokens it issued
 		// when the code is reused. A repeated callback must share that exchange, not redo it.
 		let exchange: Promise<client.TokenEndpointResponse> | undefined;
+
+		const timer = setTimeout(() => {
+			// An approval that arrived in time is still being exchanged and settles on its own.
+			if (exchange !== undefined) return;
+			// `neon init` keeps running after a timeout, and a listening server would hold it open.
+			server.close();
+			reject(
+				new SignInTimeoutError(
+					`Authentication timed out after ${formatWait(timeoutSeconds)}.\n${signInGuidance(
+						{ ...guidance, offerClaimable: false },
+					)}`,
+				),
+			);
+		}, timeoutSeconds * 1000);
 
 		const onRequest = async (
 			request: IncomingMessage,
@@ -404,14 +434,12 @@ export const auth = async ({
 		});
 
 		log.info(
-			`Awaiting authentication in web browser (up to ${AUTH_TIMEOUT_MINUTES} minutes).`,
+			signInStartedMessage({
+				...guidance,
+				authUrl: authUrl.href,
+				timeoutSeconds,
+			}),
 		);
-		log.info(`Auth Url: ${authUrl}`);
-		if (isAgentContext(process.env, hasTerminal())) {
-			log.info(
-				`Sign-in finishes only in a browser on this machine. If that isn't possible, stop this command and run \`${getCliName()} me\` for other ways to authenticate.`,
-			);
-		}
 
 		open(authUrl.href).catch((err: unknown) => {
 			const msg = `Failed to open web browser. Please copy & paste auth url to authenticate in browser.`;

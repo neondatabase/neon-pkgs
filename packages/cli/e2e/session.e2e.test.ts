@@ -35,6 +35,11 @@ const sessionOnly = (ci: boolean) => ({
 		NEON_API_KEY: undefined,
 		NEON_PROFILE: undefined,
 		CI: ci ? "true" : "",
+		// Linux without a display, or an SSH session, reads as remote and changes the guidance.
+		DISPLAY: ":0",
+		SSH_CONNECTION: undefined,
+		SSH_CLIENT: undefined,
+		SSH_TTY: undefined,
 	},
 });
 
@@ -63,7 +68,7 @@ describe("e2e — an expired session against the real authorization server", () 
 				"Sign in with a browser on this machine: `neon login`",
 			].join("\n"),
 		);
-		expect(result.stderr).not.toContain("Awaiting authentication");
+		expect(result.stderr).not.toContain("Auth Url:");
 		expect(readFileSync(credentialsFile(), "utf8")).toBe(stored);
 	});
 
