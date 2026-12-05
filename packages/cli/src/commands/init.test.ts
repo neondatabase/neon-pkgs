@@ -603,6 +603,50 @@ describe("init handler", () => {
 			);
 		});
 
+		test("a coding agent's failed sign-in under -y reports the link step and skips linking", async () => {
+			vi.stubEnv("CI", "");
+			vi.stubEnv("CURSOR_AGENT", "1");
+			// Linux without a display, or an SSH session, would rule the sign-in out.
+			vi.stubEnv("DISPLAY", ":0");
+			vi.stubEnv("SSH_CONNECTION", "");
+			vi.stubEnv("SSH_CLIENT", "");
+			vi.stubEnv("SSH_TTY", "");
+			const cwd = mkdtempSync(join(tmpdir(), "neon-init-agent-signin-"));
+			const linkProject = vi.fn().mockResolvedValue(undefined);
+			vi.spyOn(process.stdout, "write").mockReturnValue(true);
+			const { handler } = await import("./init.js");
+			const { trackEvent } = await import("../analytics.js");
+			vi.mocked(trackEvent).mockClear();
+
+			await expect(
+				handler(
+					baseProps({
+						cwd,
+						yes: true,
+						agentSetup: false,
+						config: false,
+						linkProject,
+						analytics: true,
+						hasLocalCredentials: () => false,
+						configDir: join(cwd, "creds"),
+						contextFile: join(cwd, ".neon"),
+						oauthHost: "http://127.0.0.1:1",
+					}),
+				),
+			).rejects.toThrow();
+
+			expect(linkProject).not.toHaveBeenCalled();
+			expect(await initEnd()).toEqual(
+				expect.objectContaining({
+					outcome: "error",
+					link: "skipped",
+					error_step: "link",
+					error_code: "NETWORK_ERROR",
+					error_steps: ["link"],
+				}),
+			);
+		});
+
 		test("a failed plugin does not skip skills and MCP for the other agents", async () => {
 			const cwd = mkdtempSync(
 				join(tmpdir(), "neon-init-plugin-fails-mixed-"),
