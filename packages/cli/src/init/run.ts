@@ -241,8 +241,6 @@ export type InitProps = CommonProps & {
 	pickServices?: () => Promise<NeonService[]>;
 	pickPackageManager?: () => Promise<PackageManager | undefined>;
 	linkProject?: RunLink;
-	/** Overrides the sign-in `-y` starts for a coding agent (tests). */
-	signIn?: (props: InitLinkProps) => Promise<void>;
 	createClaimable?: InitClaimFn;
 	initConfig?: InitConfigFn;
 	/** Overrides the trailing `env pull` (tests). Production calls the real one in-process. */
@@ -1227,9 +1225,9 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			);
 			if (signInUnattended) {
 				// A sign-in nobody finishes (a cloud VM's own browser, an agent that can't relay
-				// the URL) leaves the run where unauthenticated -y always left it.
+				// the URL) continues as unauthenticated -y does, then exits with the sign-in error.
 				try {
-					await (props.signIn ?? signInForLink)(linkProps);
+					await signInForLink(linkProps);
 				} catch (error) {
 					if (error instanceof InitCancelled) throw error;
 					signInFailure = error;
@@ -1280,7 +1278,7 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			// Only -y is still signed out here; without it, link may have signed in.
 			yes &&
 			!detection.authenticated &&
-			!(signInUnattended && funnel.link === "linked")
+			!(signInUnattended && signInFailure === undefined)
 		) {
 			mcpState.error = new Error(MCP_API_KEY_NEEDS_AUTH);
 			mcpState.reason = "signed-out";
