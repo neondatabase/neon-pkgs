@@ -2072,7 +2072,7 @@ const SHAPES: readonly Shape[] = [
 		mentions: '"missing"',
 		edit: (l) => l,
 	},
-	// The cap is 16 levels below the config object: 15 is read (and \`deep\` then refused as a
+	// The cap is 16 levels below the config object: 15 is read (and `deep` then refused as a
 	// key), 16 and 17 are not.
 	{
 		name: "objects nested 15 deep",
