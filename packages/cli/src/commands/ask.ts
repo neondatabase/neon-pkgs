@@ -3,7 +3,8 @@ import type yargs from "yargs";
 import { isCi } from "../env.js";
 import { isNetworkError } from "../errors.js";
 import type { CommonProps } from "../types.js";
-import { noPassthrough, single } from "../utils/flags.js";
+import { getCliName } from "../utils/cli_name.js";
+import { noPassthrough, positionalOrFlag, single } from "../utils/flags.js";
 import { writer } from "../writer.js";
 import { isEventStreamContentType, readAskSse } from "./ask_sse.js";
 import { createThinkingSpinner } from "./thinking_spinner.js";
@@ -14,22 +15,41 @@ export const DEFAULT_ASK_URL =
 const ASK_TIMEOUT_MS = 120_000;
 
 type AskProps = CommonProps & {
-	prompt: string;
+	question?: string;
+	prompt?: string;
 	url?: string;
 	analytics: boolean;
 };
 
-export const command = "ask";
+export const command = "ask [question]";
 export const describe = "Ask a question about Neon";
+
+function resolvePrompt(args: { question?: unknown; prompt?: unknown }): string {
+	const prompt = positionalOrFlag({
+		positional: args.question,
+		flag: args.prompt,
+		positionalName: "question",
+		flagName: "prompt",
+	});
+	if (prompt === undefined) {
+		throw new Error(
+			`Pass a question: \`${getCliName()} ask "<question>"\`.`,
+		);
+	}
+	return prompt;
+}
 
 export const builder = (argv: yargs.Argv) =>
 	argv
-		.usage("$0 ask --prompt <question>")
-		.option("prompt", {
+		.usage("$0 ask <question>")
+		.positional("question", {
 			describe: "The question to ask",
 			type: "string",
-			demandOption: true,
-			coerce: single("prompt", { required: true }),
+		})
+		.option("prompt", {
+			describe: "The question to ask, as a flag instead of <question>",
+			type: "string",
+			coerce: single("prompt"),
 		})
 		.option("url", {
 			describe: "Override the assistant URL",
@@ -38,11 +58,12 @@ export const builder = (argv: yargs.Argv) =>
 			coerce: single("url"),
 		})
 		.strict()
-		.check(noPassthrough("ask"))
-		.example(
-			'$0 ask --prompt "How do schema-only branches work?"',
-			describe,
-		);
+		.check((args) => {
+			noPassthrough("ask")(args);
+			resolvePrompt(args);
+			return true;
+		})
+		.example('$0 ask "How do schema-only branches work?"', describe);
 
 export function resolveAskUrl(opts: { url?: string; envUrl?: string }): string {
 	const fromFlag = opts.url?.trim();
@@ -57,6 +78,7 @@ function isMachineOutput(output: AskProps["output"]): boolean {
 }
 
 export const handler = async (props: AskProps) => {
+	const prompt = resolvePrompt(props);
 	const url = resolveAskUrl({
 		url: props.url,
 		envUrl: process.env.NEON_ASK_URL,
@@ -70,7 +92,7 @@ export const handler = async (props: AskProps) => {
 	try {
 		spinner.start();
 		const text = await askAssistant({
-			prompt: props.prompt,
+			prompt,
 			url,
 			analytics: props.analytics,
 			acceptEventStream: human,

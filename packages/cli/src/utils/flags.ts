@@ -46,6 +46,33 @@ export const single =
 	};
 
 /**
+ * A value that can be given as a positional or as a flag, never both.
+ *
+ * The positional and the flag need different yargs keys: with one shared key, yargs lets the
+ * positional silently overwrite the flag, so `ask "a" --prompt "b"` would send "a" and drop "b".
+ */
+export const positionalOrFlag = (opts: {
+	positional: unknown;
+	flag: unknown;
+	positionalName: string;
+	flagName: string;
+}): string | undefined => {
+	const { positional, flag, positionalName, flagName } = opts;
+	if (positional !== undefined && flag !== undefined) {
+		throw new Error(
+			`Pass either <${positionalName}> or --${flagName}, not both.`,
+		);
+	}
+	if (positional === undefined) {
+		return typeof flag === "string" ? flag : undefined;
+	}
+	if (typeof positional !== "string" || positional.trim() === "") {
+		throw new Error(`<${positionalName}> needs a value.`);
+	}
+	return positional;
+};
+
+/**
  * Refuse arguments after a `--` terminator.
  *
  * The CLI sets `populate--`, so everything past `--` lands in `argv["--"]` where `.strict()`
