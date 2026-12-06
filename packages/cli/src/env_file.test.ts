@@ -233,6 +233,77 @@ describe("readEnvFile", () => {
 		);
 	});
 
+	it("drops a comment that follows a value", () => {
+		const path = join(cwd, ".env");
+		writeFileSync(
+			path,
+			[
+				'STRIPE_SECRET_KEY="sk_test_abc123" # test mode key',
+				"SMTP_PORT=587 # TLS",
+				"SINGLE='single' # note",
+				"BACKTICK=`tick`\t# note",
+				"EMPTY= # nothing set",
+			].join("\n"),
+		);
+		expect(readEnvFile(path)).toEqual({
+			STRIPE_SECRET_KEY: "sk_test_abc123",
+			SMTP_PORT: "587",
+			SINGLE: "single",
+			BACKTICK: "tick",
+			EMPTY: "",
+		});
+	});
+
+	it("keeps a `#` inside quotes, and one that no whitespace precedes", () => {
+		const path = join(cwd, ".env");
+		writeFileSync(
+			path,
+			[
+				'QUOTED="a # b" # note',
+				"SINGLE='a#b'",
+				'ESCAPED="say \\"hi\\" # still the value" # note',
+				"DOCS_URL=https://x.test/p#frag",
+				"COLOR=#fff",
+				"SMTP_PASSWORD=p#ss",
+				"TITLE=Issue #5",
+				'UNCLOSED="abc # note',
+			].join("\n"),
+		);
+		expect(readEnvFile(path)).toEqual({
+			QUOTED: "a # b",
+			SINGLE: "a#b",
+			ESCAPED: 'say "hi" # still the value',
+			DOCS_URL: "https://x.test/p#frag",
+			COLOR: "#fff",
+			SMTP_PASSWORD: "p#ss",
+			// Whitespace then `#` is a comment, in a value as after one.
+			TITLE: "Issue",
+			UNCLOSED: '"abc',
+		});
+	});
+
+	it("drops a comment after the closing quote of a multi-line value", () => {
+		const path = join(cwd, ".env");
+		writeFileSync(path, 'CERT="line one\nline two" # the cert\nAFTER=1\n');
+		expect(readEnvFile(path)).toEqual({
+			CERT: "line one\nline two",
+			AFTER: "1",
+		});
+	});
+
+	it("reads back a value with a `#` that mergeEnvContent wrote", () => {
+		const path = join(cwd, ".env");
+		const { content } = mergeEnvContent("", {
+			DOCS_URL: "https://x.test/p#frag",
+			NOTE: "a # b",
+		});
+		writeFileSync(path, content);
+		expect(readEnvFile(path)).toEqual({
+			DOCS_URL: "https://x.test/p#frag",
+			NOTE: "a # b",
+		});
+	});
+
 	it("throws when the file does not exist", () => {
 		expect(() => readEnvFile(join(cwd, "missing.env"))).toThrow(
 			/Env file not found/,

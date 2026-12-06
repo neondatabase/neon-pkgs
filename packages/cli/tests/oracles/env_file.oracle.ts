@@ -56,8 +56,8 @@ escapes, single quotes taken literally, bare values trimmed.
 
 Limits: values with lone surrogates cannot be written to a UTF-8 file, so no history holds one.
 Names outside `[A-Za-z_][A-Za-z0-9_]*` are not generated. What `dotenv` and `@next/env` read from
-the written file is not checked: they do not unescape `\"` or `\\`, and they strip inline
-comments, and how a comment after a closing quote reads is not checked. No value ends in a
+the written file is not checked: they do not unescape `\"` or `\\`, and they end a bare value
+at a `#` that no whitespace precedes, which `readEnvFile` keeps; no bare value holds a `#`. No value ends in a
 backslash: dotenv, and `readEnvFile` with it, takes a quote behind a backslash as escaped, so a
 later line whose quote a comment follows, such as a value starting with `#`, would close it (open). Unclosed
 quotes are double quotes. After one, only lines that cannot close it are generated, and no pulled
@@ -200,7 +200,7 @@ type AssignLine = {
 	indent: "" | "  " | "\t";
 	exported: "" | "export " | "export\t";
 	separator: "=" | " = " | "\t=\t" | "= ";
-	/** A `# comment` follows only a multi-line value's closing quote. */
+	/** A `# comment` can follow any value but an unclosed one, and one that follows an unclosed quote. */
 	trailing: "" | "  " | " # note";
 };
 type UserLine =
@@ -252,6 +252,7 @@ const assignLine = (
 		),
 		trailing,
 	});
+/** What can follow a value on its line: nothing, whitespace, or a comment. */
 const closingTrailing = fc.constantFrom(
 	"" as const,
 	"  " as const,
@@ -271,8 +272,8 @@ const userLine: fc.Arbitrary<UserLine> = fc.oneof(
 		kind: fc.constant("blank" as const),
 		text: fc.constantFrom("" as const, "  " as const, "\t" as const),
 	}),
-	assignLine("none", bareValue),
-	assignLine("double", anyValue),
+	assignLine("none", bareValue, closingTrailing),
+	assignLine("double", anyValue, closingTrailing),
 	assignLine(
 		"single",
 		noTrailingBackslash(
@@ -281,6 +282,7 @@ const userLine: fc.Arbitrary<UserLine> = fc.oneof(
 				maxLength: 24,
 			}),
 		),
+		closingTrailing,
 	),
 	assignLine("multiline", multilineValue, closingTrailing),
 	assignLine("multiline-single", multilineValue, closingTrailing),
@@ -535,6 +537,7 @@ const sortedEntries = (map: Record<string, string>): [string, string][] =>
 /**
  * The value `readEnvFile` owes for an assignment: the quotes it opens and closes are stripped,
  * double-quote escapes are decoded, and single-quoted and backtick values are taken literally.
+ * A comment after the value is not part of it.
  */
 const readValue = (line: AssignLine): string => {
 	if (line.quote === "unclosed") return `"${line.value}`;
@@ -1435,7 +1438,7 @@ oracleProperty({
 			"For every file, readEnvFile returns exactly the keys the file assigns, each key assigned once with its value, and the same map whether the lines end in LF or CRLF.",
 		authority:
 			"readEnvFile JSDoc in src/env_file.ts ('Comments, blank lines, and non-assignment lines are ignored'); neon dev supports Windows (src/commands/dev.ts).",
-		limits: "Which value wins for a key assigned twice, and how a comment after a closing quote reads, are not checked.",
+		limits: "Which value wins for a key assigned twice is not checked. No bare value holds a `#` or whitespace, so a `#` inside a bare value is not checked.",
 	},
 	owns: ["src/env_file.ts#readEnvFile"],
 	histories: {
@@ -1587,11 +1590,6 @@ oracleProperty({
 		return {
 			keys,
 			values: allLines(plan.file)
-				// How a comment after a closing quote reads is open: only the key is owed.
-				.filter(
-					(line) =>
-						line.kind !== "assign" || line.trailing !== " # note",
-				)
 				.flatMap((line): [string, string][] =>
 					line.kind === "assign" &&
 					assignCount(plan.file, line.key) === 1
