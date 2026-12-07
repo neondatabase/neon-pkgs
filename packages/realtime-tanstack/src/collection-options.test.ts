@@ -963,6 +963,7 @@ function wireClient() {
 }
 
 class TestClient<Row extends object> implements RealtimeClient {
+	getColumns = () => undefined;
 	readonly subscriptions: TestRawSubscription<Row>[] = [];
 	constructor(
 		private readonly initialState: LiveQueryState = {

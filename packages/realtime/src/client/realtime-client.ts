@@ -239,6 +239,7 @@ class RealtimeClientImpl implements RealtimeClient {
 				autoRenew(): () => void;
 			} = Object.freeze({
 				getState: subscription.getState,
+				getColumns: subscription.getColumns,
 				onStateChange: subscription.onStateChange,
 				onUpdate: subscription.onDemandUpdate,
 				awaitTxId: subscription.awaitTxId,

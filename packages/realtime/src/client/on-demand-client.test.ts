@@ -647,3 +647,21 @@ describe("raw on-demand client", () => {
 		).toEqual([]);
 	});
 });
+
+it("exposes immutable current-admission columns before loading any on-demand rows", () => {
+	const { subscription, socket } = setup();
+	expect(subscription.getColumns()).toBeUndefined();
+	admit(socket);
+	const metadata = subscription.getColumns();
+	expect(metadata).toEqual(columns);
+	expect(Object.isFrozen(metadata)).toBe(true);
+	expect(Object.isFrozen(metadata?.[0])).toBe(true);
+	expect(subscription.getState().status).toBe("live");
+	expect(socket.sent.some((message) => message.type === "read_subset")).toBe(
+		false,
+	);
+	socket.close();
+	expect(subscription.getColumns()).toBeUndefined();
+	subscription.unsubscribe();
+	expect(subscription.getColumns()).toBeUndefined();
+});

@@ -650,6 +650,7 @@ function wireClient() {
 }
 
 class TestClient<Row> implements RealtimeClient {
+	getColumns = () => undefined;
 	readonly subscriptions: TestSubscription<Row>[] = [];
 
 	subscribe<CurrentRow>(

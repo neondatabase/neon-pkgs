@@ -179,9 +179,14 @@ export class Subscription<Row>
 
 	admit(columns: readonly WireColumn[]): void {
 		validateColumns(columns);
-		this.columns = columns;
+		this.columns = Object.freeze(
+			columns.map((column) => Object.freeze({ ...column })),
+		);
 		if (this.mode === "on-demand") this.onDemandContinuity = true;
 	}
+
+	getColumns = (): readonly Readonly<WireColumn>[] | undefined =>
+		this.columns;
 
 	getState = (): LiveQueryState => this.state;
 
@@ -484,6 +489,7 @@ export class Subscription<Row>
 	}
 
 	fail(error: ConnectionCoordinatorError): void {
+		this.columns = undefined;
 		this.stopAutoRenew?.();
 		this.queryRefresh.stop();
 		this.refreshError = undefined;
@@ -506,6 +512,7 @@ export class Subscription<Row>
 	markClosed(): void {
 		if (this.closed) return;
 		this.closed = true;
+		this.columns = undefined;
 		this.stopAutoRenew?.();
 		this.queryRefresh.stop();
 		this.transactions.close();
