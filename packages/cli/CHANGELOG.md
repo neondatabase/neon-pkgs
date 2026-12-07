@@ -1,5 +1,14 @@
 # neon
 
+## 9.15.1
+
+### Patch Changes
+
+- Updated dependencies
+- Updated dependencies [30ea75e]
+- Updated dependencies [7223bc9]
+  - @neon/realtime@0.2.3
+
 ## 9.15.0
 
 ### Minor Changes
