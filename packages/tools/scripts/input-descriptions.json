@@ -15,8 +15,10 @@
 		"add_default_grants": "Grants the authenticated role read and write access to public-schema tables, including tables the database owner creates later. Without it, the Data API can read no table until you GRANT access. Never grants anonymous."
 	},
 	"createProjectBranchFunctionDeployment": {
+		"config": "JSON map of config variables, readable through the API, so never secrets. A current secret's name 409s.",
+		"environment": "JSON map of write-only secret variables; an empty value deletes one.",
 		"runtime": "The Node.js runtime for the deployment.",
-		"zip": "Base64-encoded ZIP of the function source. Omit to reuse the latest bundle; required for the first deployment."
+		"zip": "Base64 ZIP of the function source; required for the first deployment."
 	},
 	"deleteProjectBranchBucketObjectsByPrefix": {
 		"prefix": "Key prefix to delete, ending in / (for example app/avatars/)."
@@ -46,13 +48,13 @@
 	},
 	"listProjectBranchLogFieldValues": {
 		"field_name": "A field name from {{logs.fields}}.",
-		"source": "Only consider records emitted by this Neon service. neon_auth returns 404 telemetry_not_enabled when the project's Neon Auth logs are not enabled, even when other sources return logs."
+		"source": "Only this service's records; neon_auth and ai_gateway 404 telemetry_not_enabled when their logs are off."
 	},
 	"listProjects": {
 		"org_id": "Organization id from {{user.organizations}}; required with a personal API key."
 	},
 	"queryProjectBranchLogs": {
-		"source": "Only this Neon service's records. neon_auth 404s telemetry_not_enabled when the project's Neon Auth logs are off."
+		"source": "Only this service's records; neon_auth and ai_gateway 404 telemetry_not_enabled when their logs are off."
 	},
 	"registerProjectBranchCustomDomain": {
 		"entity_id": "The function slug from {{functions.list}}."

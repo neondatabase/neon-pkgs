@@ -1,0 +1,10 @@
+{
+	"id": "pinger",
+	"title": "Pinger",
+	"description": "No operations, with a required and an optional variable.",
+	"layout": "router",
+	"environment": [
+		{ "name": "PING_URL", "description": "Where to send pings." },
+		{ "name": "PING_LABEL", "description": "A label for each ping.", "required": false }
+	]
+}

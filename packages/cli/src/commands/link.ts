@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import type {
 	Branch,
 	Organization,
@@ -5,20 +6,29 @@ import type {
 	ProjectListItem,
 	RegionResponse,
 } from "@neon/sdk";
+import { credentialInputs } from "@neon-internals/cli-core/auth_selection";
+import { DEFAULT_PROFILE } from "@neon-internals/cli-core/profiles";
 import prompts, { type InitialReturnValue } from "prompts";
 import type yargs from "yargs";
 import {
+	codeFromBody,
 	isNeonApiError,
 	messageFromBody,
 	projectKeyNote,
 	scopedKeyProject,
 } from "../api.js";
+import { type AuthContext, getAuthContext } from "../auth_context.js";
 import { isClaimableEnvTarget } from "../claimable/state.js";
 import { defaultDir } from "../config.js";
 import {
 	applyContext,
+	CONTEXT_FILE,
 	type Context,
 	contextBranch,
+	contextFileFlagPassed,
+	nestedProjectLinkNotice,
+	nestedProjectRoot,
+	nestedProjectWarning,
 	readContextFile,
 	setContext,
 	updateContextFile,
@@ -261,7 +271,35 @@ export const runLink = async (
 	return runInteractive(props, inputs);
 };
 
-export const handler = runLink;
+/**
+ * Run inside an app nested in a linked folder, a link that sets a project writes the app's
+ * own `.neon` instead of relinking the folder around it. `--clear`, a branch-only re-pin,
+ * and an explicit `--context-file` still act on the file they did before.
+ */
+const nestedAppTarget = (props: LinkProps): LinkProps => {
+	if (props.clear || contextFileFlagPassed()) {
+		return props;
+	}
+	const cwd = props.cwd ?? process.cwd();
+	const app = nestedProjectRoot(cwd, props.contextFile);
+	if (!app) {
+		return props;
+	}
+	const inputs = parseInputs(props);
+	if (
+		inputs.branch &&
+		!inputs.orgId &&
+		!inputs.projectId &&
+		!inputs.projectName
+	) {
+		log.warning(nestedProjectWarning(cwd, props.contextFile, app));
+		return props;
+	}
+	log.info(nestedProjectLinkNotice(cwd, props.contextFile, app));
+	return { ...props, contextFile: resolve(app.dir, CONTEXT_FILE) };
+};
+
+export const handler = (props: LinkProps) => runLink(nestedAppTarget(props));
 
 // ----------------------------------------------------------------------------
 // Input parsing & validation
@@ -472,24 +510,82 @@ class LinkInputError extends Error {
 const httpStatus = (err: unknown): number | undefined =>
 	isNeonApiError(err) ? err.status : undefined;
 
-/** 401 must reach the global handler so it can refresh credentials. */
+const isSsoError = (err: unknown): boolean => {
+	if (!isNeonApiError(err)) return false;
+	const code = codeFromBody(err.data);
+	return (
+		code === "SSO_AUTHORIZATION_REQUIRED" || code === "SSO_ORG_CREDS_ONLY"
+	);
+};
+
+/**
+ * Neon answers 404 for a project the credential's account cannot see, so the message names
+ * the credential as well as the ID. `matchErrorCode` reads the first sentence as
+ * `PROJECT_NOT_ACCESSIBLE`.
+ */
+export const projectAccessMessage = (
+	projectId: string,
+	context: AuthContext | null,
+): string => {
+	const cli = getCliName();
+	const profile = context?.profile ?? DEFAULT_PROFILE;
+	const { profileFlag: passedProfile, profileEnv } = credentialInputs();
+	const profileFlag =
+		profile !== DEFAULT_PROFILE || passedProfile.trim() || profileEnv.trim()
+			? ` --profile ${quoteFlagValue(profile)}`
+			: "";
+	const [credential, recovery] = ((): [string, string] => {
+		if (context?.source === "stored-credentials") {
+			return [
+				`the Neon account signed in to profile "${profile}"`,
+				`If the ID is right, \`${cli} me${profileFlag}\` shows that account. Re-run this command with \`--profile <name>\` for a profile that can access the project (\`${cli} profile list\`), or sign in to the account that owns it with \`${cli} login${profileFlag}\`, which replaces this sign-in.`,
+			];
+		}
+		if (context?.source === "profile-api-key") {
+			return [
+				`profile "${profile}"'s API key`,
+				`If the ID is right, re-run this command with \`--profile <name>\` or \`--api-key\` naming a credential that can access the project (\`${cli} profile list\`).`,
+			];
+		}
+		if (context?.source === "claimable") {
+			return [
+				"the linked Claimable Neon project's token",
+				"That token reaches only its own project. To link a project in your Neon account, re-run this command with `--profile <name>` or `--api-key`.",
+			];
+		}
+		if (context?.apiKeyFrom === "env") {
+			return [
+				"NEON_API_KEY",
+				`If the ID is right, re-run this command with \`--profile <name>\` for a profile that can access the project (\`${cli} profile list\`), or set NEON_API_KEY to a key that can. NEON_API_KEY takes precedence over NEON_PROFILE and the DEFAULT profile, so unset it to use one of those.`,
+			];
+		}
+		if (context?.apiKeyFrom === "flag") {
+			return [
+				"the key passed with --api-key",
+				"If the ID is right, pass --api-key with a key that can access the project.",
+			];
+		}
+		return [
+			"the current Neon credential",
+			`If the ID is right, sign in to the account that owns the project with \`${cli} login\`, or pass --api-key with a key that can access it.`,
+		];
+	})();
+	return `Project '${projectId}' was not found, or ${credential} cannot access it. ${recovery}`;
+};
+
+/** 401 and SSO step-up errors must reach the global handler so it can recover. */
 const fetchProjectOrThrow = async (props: CommonProps, projectId: string) => {
 	try {
 		const { data } = await props.apiClient.getProject(projectId);
 		return data.project;
 	} catch (err) {
 		const status = httpStatus(err);
-		if (status === 401) {
+		if (status === 401 || isSsoError(err)) {
 			throw err;
 		}
-		if (status === 403) {
+		if (status === 403 || status === 404) {
 			throw new LinkInputError(
-				`You don't have access to project '${projectId}'. Check that your API key's account or organization can see it.`,
-			);
-		}
-		if (status === 404) {
-			throw new LinkInputError(
-				`Project '${projectId}' not found. Double-check the project ID — or that your API key has access to it.`,
+				projectAccessMessage(projectId, getAuthContext()),
 			);
 		}
 		throw err;
@@ -499,7 +595,7 @@ const fetchProjectOrThrow = async (props: CommonProps, projectId: string) => {
 /**
  * Confirm the org exists and is reachable with the current API key by listing
  * its projects (allowed for both user and org-scoped keys). Maps 403/404 to a
- * clear message; 401 is rethrown for credential refresh.
+ * clear message; 401 and SSO step-up errors are rethrown for the global handler.
  */
 const verifyOrgAccess = async (
 	props: CommonProps,
@@ -512,7 +608,7 @@ const verifyOrgAccess = async (
 		});
 	} catch (err) {
 		const status = httpStatus(err);
-		if (status === 401) {
+		if (status === 401 || isSsoError(err)) {
 			throw err;
 		}
 		const scoped = scopedKeyProject(err);

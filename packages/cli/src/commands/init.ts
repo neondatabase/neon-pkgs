@@ -154,9 +154,9 @@ export const builder = (yargs: yargs.Argv) =>
 		)
 		.epilogue(
 			helpEpilogue(
-				"Recommended setup installs tooling for detected coding agents, links a Neon project when the CLI is authenticated or the session is interactive, and writes neon.ts: from the branch's current services when it links an existing project, otherwise the starter policy.",
+				"Recommended setup installs tooling for detected coding agents, links a Neon project when the CLI is authenticated, the session is interactive, or a coding agent runs -y on this machine, and writes neon.ts: from the branch's current services when it links an existing project, otherwise the starter policy.",
 				"init sets up the current directory in place. It does not scaffold starter files.",
-				"-y alone is Recommended. -y with --skill, MCP flags, --no-agent-setup, or --claimable is Custom: those flags, Recommended defaults for unanswered questions. -y never opens a browser.",
+				"-y alone is Recommended. -y with --skill, MCP flags, --no-agent-setup, or --claimable is Custom: those flags, Recommended defaults for unanswered questions. Without credentials, -y signs in with the browser only when a coding agent runs it on this machine outside CI; otherwise it prints how to authenticate and leaves linking as a next step.",
 				"--skill selects skills (not the plugin). MCP flags select skills and MCP. --no-agent-setup skips agent setup. --agent without those flags installs the plugin (and skills/MCP for agents the plugin cannot cover).",
 				"Without a TTY, pass -y or enough flags to answer every question.",
 				"--agent / -a is forwarded to plugins, or to skills and mcp. It skips agent selection, including with -y.",

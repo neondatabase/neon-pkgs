@@ -580,10 +580,8 @@ describe("profile create", () => {
 		expect(code).toBe(1);
 		expect(stderr).toContain("cannot happen in CI");
 		expect(stderr).toContain(
-			"Pass a key from https://console.neon.tech/app/settings/api-keys instead",
+			'Save an API key from https://console.neon.tech/app/settings/api-keys to this profile: `echo "$KEY" | neon profile create ci --api-key -`',
 		);
-		expect(stderr).toContain('neon profile create ci --api-key "$KEY"');
-		expect(stderr).toContain("--api-key -");
 	});
 
 	test("names every way to supply a key when given none", async () => {
@@ -975,7 +973,7 @@ describe("a damaged credentials file", () => {
 		expect(stderr).toContain("credentials.json");
 		expect(stderr).toContain("Replace it deliberately");
 		// It did not go on to authenticate over the top of it.
-		expect(stderr).not.toContain("Awaiting authentication");
+		expect(stderr).not.toContain("Auth Url:");
 	});
 
 	// The repair has to be runnable as printed. It named a literal `<name>`, which an agent
@@ -1235,7 +1233,7 @@ describe("a malformed profiles.json", () => {
 
 		expect(code).toBe(1);
 		expect(stderr).toContain("could not be read as a profiles file");
-		expect(stderr).not.toContain("Awaiting authentication");
+		expect(stderr).not.toContain("Auth Url:");
 		expect(
 			readFileSync(resolve(dir, "credentials.work.json"), "utf8"),
 		).toBe(sentinel);
@@ -1250,7 +1248,7 @@ describe("a malformed profiles.json", () => {
 		expect(code).toBe(1);
 		expect(stderr).toContain("could not be read as a profiles file");
 		expect(stderr).not.toContain("Cannot run interactive auth in CI");
-		expect(stderr).not.toContain("Awaiting authentication");
+		expect(stderr).not.toContain("Auth Url:");
 	});
 
 	// It is the only record of where each account's credentials live, and `create` used to

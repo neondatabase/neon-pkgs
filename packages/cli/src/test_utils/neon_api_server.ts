@@ -28,14 +28,21 @@ export const startNeonApiServer = async (
 			"",
 		);
 
-		if (url.pathname !== "/users/me") {
+		seen.push(token);
+
+		if (
+			url.pathname !== "/users/me" &&
+			url.pathname !== "/users/me/organizations"
+		) {
 			return json(res, 404, { message: "Not Found" });
 		}
 
-		seen.push(token);
-
 		if (rejectAll || token === "" || rejected.has(token)) {
 			return json(res, 401, { message: "Unauthorized" });
+		}
+
+		if (url.pathname === "/users/me/organizations") {
+			return json(res, 200, { organizations: [] });
 		}
 
 		if (failUserLookup) {

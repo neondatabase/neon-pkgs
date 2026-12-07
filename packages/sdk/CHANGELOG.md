@@ -1,5 +1,23 @@
 # @neon/sdk
 
+## 7.21.0
+
+### Minor Changes
+
+- 3d6015a: Refresh the vendored Neon OpenAPI spec. `functions.deploy` accepts `config`, a JSON-encoded map of config variables whose values the API returns, and `environment` now patches only write-only secret variables. `NeonFunctionDeployment` adds `secrets` (secret names) and `config` (config names and values). `ProjectBranchLogSource` adds `ai_gateway`, which answers `404` `telemetry_not_enabled` while the project's AI Gateway logs are not enabled.
+
+## 7.20.0
+
+### Minor Changes
+
+- 6cc611d: Refresh the vendored Neon OpenAPI spec. `revealCredential` types its 403 error, returned with code `AIGW_CREDENTIAL_NEON_MANAGED` when Neon manages the credential's AI Gateway policy (`rotateCredential` documents the same refusal). `OperationAction` adds `epc_endpoint_intent`, and the Neon Auth webhook and `disable_sign_up` fields have fuller descriptions.
+
+## 7.19.1
+
+### Patch Changes
+
+- de832d2: `neon orgs spending-limit` and the SDK's `organizations.spendingLimit` now describe the amount as a spending notification threshold: Neon emails organization admins at 80% and 100% and keeps computes running. Command, method, and field names are unchanged.
+
 ## 7.19.0
 
 ### Minor Changes
