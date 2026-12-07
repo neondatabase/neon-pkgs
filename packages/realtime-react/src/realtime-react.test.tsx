@@ -650,7 +650,6 @@ function wireClient() {
 }
 
 class TestClient<Row> implements RealtimeClient {
-	getColumns = () => undefined;
 	readonly subscriptions: TestSubscription<Row>[] = [];
 
 	subscribe<CurrentRow>(
@@ -731,6 +730,7 @@ class TestClient<Row> implements RealtimeClient {
 }
 
 class TestSubscription<Row> implements MaterializedLiveQuerySubscription<Row> {
+	getColumns = () => undefined;
 	private snapshotListeners = new Set<
 		(snapshot: LiveQuerySnapshot<Row>) => void
 	>();
