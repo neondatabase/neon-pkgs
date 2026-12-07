@@ -37,6 +37,7 @@ export function manageDirectSubscription<
 	});
 	const base = {
 		getState: () => subscription.getState(),
+		getColumns: () => subscription.getColumns(),
 		onUpdate: (listener: (update: RawLiveQueryUpdate<Row>) => void) =>
 			subscription.onUpdate(listener),
 		onStateChange: (listener: (state: LiveQueryState) => void) =>

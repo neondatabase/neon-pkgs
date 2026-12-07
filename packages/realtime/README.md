@@ -1029,3 +1029,9 @@ the protocol v2 snapshot keeps the bytes that export always had. The versioned
 protocol v4 and capability v2 exports alias the active contracts.
 See the [schema maintenance notes](schema/README.md) for generation, legacy
 removal and downstream synchronization.
+
+### Result-column metadata
+
+Every subscription, including `mode: "on-demand"`, exposes `subscription.getColumns()`. It returns an immutable array of result fields (`name`, `type_oid`, `typmod`, `codec`) from the existing admission message, including aliases and computed output names. This describes result columns, not the database schema; it requires no row download or extra request.
+
+The result is `undefined` before admission, during reconnect or expired-query re-admission, and after failure/closure. It is available by the `live` state transition. A reset that retains the same admission retains the metadata; a new admission supplies a fresh snapshot.
