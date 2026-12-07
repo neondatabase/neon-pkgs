@@ -1,10 +1,18 @@
 import type {
 	PaginationColumn,
 	PaginationDemand,
+	PaginationType,
 	PaginationValue,
 } from "../../pagination/demand.js";
-import { paginationColumns, paginationValue } from "../../pagination/demand.js";
+import {
+	paginationColumns,
+	paginationTypedValue,
+	paginationTypeOids,
+	paginationValue,
+} from "../../pagination/demand.js";
 import type { NoInferCompat } from "../no-infer.js";
+import type { PostgreSQLParserRegistry } from "../postgres/parsers.js";
+import type { LiveQueryColumn } from "../types.js";
 import type { PaginationOrdering } from "./types.js";
 
 /**
@@ -23,11 +31,52 @@ export function createPaginationOrdering<Column extends string>(
 export function createPaginationOrdering<Row>(
 	columns: readonly PaginationColumn<string>[],
 ): PaginationOrdering<Row, PaginationDemand> {
-	const ordering = paginationColumns(columns);
+	const columnsSnapshot = paginationColumns(columns);
+	const result = makeOrdering<Row>(columnsSnapshot);
+	declarations.set(result, columnsSnapshot);
+	return result;
+}
+
+const declarations = new WeakMap<object, readonly PaginationColumn[]>();
+
+/** Internal: bind a declaration independently for each parent admission. Custom callbacks pass through. */
+export function bindPaginationOrdering<Row, Demand>(
+	ordering: PaginationOrdering<Row, Demand>,
+	columns: readonly LiveQueryColumn[],
+	parsers: PostgreSQLParserRegistry,
+): PaginationOrdering<Row, Demand> {
+	const declaration = declarations.get(ordering);
+	if (!declaration) return ordering;
+	const types = declaration.map(({ column }) => {
+		const metadata = columns.find((field) => field.name === column);
+		const type = (Object.keys(paginationTypeOids) as PaginationType[]).find(
+			(key) => paginationTypeOids[key] === metadata?.type_oid,
+		);
+		if (!metadata || !type || metadata.codec !== "pg_text")
+			throw new Error(
+				`Unsupported pagination ordering column ${JSON.stringify(column)}; use custom compare/createDemand callbacks`,
+			);
+		if (!parsers.isDefault(metadata.type_oid))
+			throw new Error(
+				`Declarative pagination requires supported default decoding for ${JSON.stringify(column)}; use custom compare/createDemand callbacks`,
+			);
+		return type;
+	});
+	return makeOrdering<Row>(
+		declaration,
+		types,
+	) as unknown as PaginationOrdering<Row, Demand>;
+}
+
+function makeOrdering<Row>(
+	ordering: readonly PaginationColumn[],
+	types?: readonly PaginationType[],
+): PaginationOrdering<Row, PaginationDemand> {
 	const values = (row: Row): PaginationValue[] =>
-		ordering.map(({ column }) => {
+		ordering.map(({ column }, index) => {
 			const value = (row as Record<string, unknown>)[column];
-			paginationValue(value);
+			if (types) paginationTypedValue(value, types[index]);
+			else paginationValue(value);
 			return value;
 		});
 	return {
@@ -56,13 +105,20 @@ export function createPaginationOrdering<Row>(
 			return 0;
 		},
 		createDemand({ after, limit }) {
+			if (!types)
+				throw new Error(
+					"Declarative pagination demand requires parent subscription metadata",
+				);
 			if (!Number.isSafeInteger(limit) || limit <= 0)
 				throw new Error(
 					"Pagination limit must be a positive safe integer",
 				);
 			return {
 				version: 1,
-				ordering,
+				ordering: ordering.map((column, index) => ({
+					...column,
+					type: types[index],
+				})),
 				after: after === null ? null : values(after),
 				limit,
 			};

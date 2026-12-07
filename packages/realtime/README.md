@@ -909,10 +909,22 @@ as parameters.
 The initial supported ordering types are PostgreSQL `bool`, `int2`, `int4`,
 `text`, `varchar` and `uuid`, using default result decoding. Text and UUID keys
 use explicit `C` collation, matched locally by Unicode code-point order. The
-backend validates actual output types, so aliases and computed fields need no
-duplicate schema. Other types, locale rules and custom result parsers use the
-custom `compare` and `createDemand` callbacks with matching subset SQL. Deploy
-the matching backend before using these helpers.
+pagination wrapper waits for the parent’s existing admission metadata before
+constructing the first demand. It checks the actual output OIDs, codecs and
+active parsers, then automatically adds supported type mappings to the demand;
+aliases and computed fields need no duplicate schema. Re-admission checks the
+new metadata again. `getColumns()` on the subscription exposes the same immutable
+result metadata for inspection, without loading parent rows.
+
+The application forwards that demand through its existing transport. The server
+helper validates its untrusted mappings and boundary values, then emits ordinary
+parameterized subset SQL, including explicit casts and C collation. In particular,
+UUIDs compare as their canonical text on both sides. The Realtime engine has no
+pagination-specific interpretation; generic subset authorization and validation
+still apply. The optional `validate` hook can further restrict ordering or limits.
+Other types, locale rules and custom result parsers use custom `compare` and
+`createDemand` callbacks with matching subset SQL. Custom callbacks own those
+semantics. Normal Realtime row encoding and decoding are unchanged.
 
 ### Partial refreshes
 

@@ -33,54 +33,53 @@ export function createPaginationSubsetSealer<Row>(
 
 function compile(demand: PaginationDemand): RawSqlQuery<unknown> {
 	const parameters: RawSqlParameter[] = [];
-	const call = (name: string, args: readonly string[]) =>
-		`"__neon_pagination_v1"."${name}"(${args.join(", ")})`;
 	const field = (column: string) =>
 		`"__parent"."${column.replaceAll('"', '""')}"`;
-	const literal = (value: PaginationValue) => {
-		if (value === null) return call("null", []);
+	const operand = (
+		sql: string,
+		type: PaginationDemand["ordering"][number]["type"],
+	) => {
+		switch (type) {
+			case "bool":
+			case "int2":
+			case "int4":
+				return `CAST(${sql} AS pg_catalog.${type})`;
+			case "text":
+			case "varchar":
+			case "uuid":
+				return `(CAST(${sql} AS pg_catalog.text) COLLATE pg_catalog."C")`;
+		}
+	};
+	const literal = (
+		value: PaginationValue,
+		type: PaginationDemand["ordering"][number]["type"],
+	) => {
 		parameters.push(value);
-		return call(typeof value, [`$${parameters.length}`]);
+		return operand(`$${parameters.length}`, type);
 	};
 	let sql = "SELECT * FROM __parent";
 	if (demand.after !== null) {
 		const terms: string[] = [];
 		const prefix: string[] = [];
 		for (let index = 0; index < demand.ordering.length; index++) {
-			const { column, direction, nulls } = demand.ordering[index];
+			const { column, direction, nulls, type } = demand.ordering[index];
 			const value = demand.after[index];
-			const ref = field(column);
-			const boundary = literal(value);
-			const isNull = call("isNull", [ref]);
+			const ref = operand(field(column), type);
+			const isNull = `${ref} IS NULL`;
+			const boundary = value === null ? undefined : literal(value, type);
 			const after =
 				value === null
 					? nulls === "first"
-						? call("not", [isNull])
-						: call("boolean", [literalBoolean(false)])
-					: nulls === "last"
-						? call("or", [
-								isNull,
-								call(direction === "desc" ? "lt" : "gt", [
-									ref,
-									boundary,
-								]),
-							])
-						: call(direction === "desc" ? "lt" : "gt", [
-								ref,
-								boundary,
-							]);
-			terms.push(call("and", [...prefix, after]));
-			prefix.push(value === null ? isNull : call("eq", [ref, boundary]));
+						? `${ref} IS NOT NULL`
+						: "FALSE"
+					: `(${nulls === "last" ? `${isNull} OR ` : ""}${ref} ${direction === "desc" ? "<" : ">"} ${boundary})`;
+			terms.push(`(${[...prefix, after].join(" AND ")})`);
+			prefix.push(value === null ? isNull : `${ref} = ${boundary}`);
 		}
-		sql += ` WHERE ${call("or", terms)}`;
+		sql += ` WHERE (${terms.join(" OR ")})`;
 	}
-	sql += ` ORDER BY ${demand.ordering.map(({ column, direction, nulls }) => `${call("sort", [field(column)])} ${direction === "desc" ? "DESC" : "ASC"} NULLS ${nulls === "first" ? "FIRST" : "LAST"}`).join(", ")}`;
+	sql += ` ORDER BY ${demand.ordering.map(({ column, direction, nulls, type }) => `${operand(field(column), type)} ${direction === "desc" ? "DESC" : "ASC"} NULLS ${nulls === "first" ? "FIRST" : "LAST"}`).join(", ")}`;
 	parameters.push(demand.limit);
 	sql += ` LIMIT $${parameters.length}`;
 	return rawSql(sql, parameters);
-
-	function literalBoolean(value: boolean) {
-		parameters.push(value);
-		return `$${parameters.length}`;
-	}
 }

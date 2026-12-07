@@ -1,5 +1,30 @@
 import { expect, it, vi } from "vitest";
-import { createPaginationOrdering } from "../client/pagination/ordering.js";
+import {
+	bindPaginationOrdering,
+	createPaginationOrdering as declareOrdering,
+} from "../client/pagination/ordering.js";
+import { createParserRegistry } from "../client/postgres/parsers.js";
+import type { PaginationColumn } from "../pagination/demand.js";
+
+function createPaginationOrdering<Row>(
+	columns: readonly PaginationColumn<Extract<keyof Row, string>>[],
+) {
+	return bindPaginationOrdering(
+		declareOrdering<Row>(columns),
+		columns.map(({ column }) => ({
+			name: column,
+			type_oid: ["text", 'a"b'].includes(column)
+				? 25
+				: column === "flag"
+					? 16
+					: 23,
+			typmod: -1,
+			codec: "pg_text" as const,
+		})),
+		createParserRegistry(undefined),
+	);
+}
+
 import type { SealedSubset } from "../client/sealed-subset.js";
 import { createPaginationSubsetSealer } from "./pagination-sealer.js";
 import type { RawSqlQuery } from "./raw-sql.js";
@@ -26,6 +51,9 @@ it("keeps caller values out of SQL and quotes exposed identifiers", async () => 
 	const read = sealSubset.mock.calls[0][0];
 	expect(read.sql).toContain('"__parent"."a""b"');
 	expect(read.sql).not.toContain(value);
+	expect(read.sql).not.toContain("__neon_pagination");
+	expect(read.sql).toContain('COLLATE pg_catalog."C"');
+	expect(read.sql).toContain("AS pg_catalog.int4)");
 	expect(read.parameters[0].value).toBe(value);
 	expect(validate).toHaveBeenCalledOnce();
 	expect(result).toHaveLength(1);
@@ -57,6 +85,12 @@ it("rejects invalid or extra transport fields and mismatched boundary width", as
 	]).createDemand({ after: null, limit: 5 });
 	for (const invalid of [
 		{ ...demand, extra: true },
+		{ ...demand, ordering: [{ ...demand.ordering[0], type: "int8" }] },
+		{
+			...demand,
+			ordering: [{ ...demand.ordering[0], type: "text); SELECT 1; --" }],
+		},
+		{ ...demand, after: ["2"] },
 		{ ...demand, after: [] },
 		{ ...demand, after: [{}] },
 		{ ...demand, limit: NaN },

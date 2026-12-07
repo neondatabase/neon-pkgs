@@ -131,7 +131,7 @@ class RealtimeClientImpl implements RealtimeClient {
 					mode: "on-demand",
 					sealer: (configuration as AutoRenewOptions<Row>).sealer,
 				});
-		return new PaginatedSubscription(raw, configuration);
+		return new PaginatedSubscription(raw, configuration, this.parsers);
 	}
 
 	subscribe<Row>(

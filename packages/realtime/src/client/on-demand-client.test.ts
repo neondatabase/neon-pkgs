@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createPaginationOrdering } from "./pagination/ordering.js";
 
 import { createRealtimeClient } from "./realtime-client.js";
 import type { SealedLiveQuery } from "./sealed-query.js";
@@ -100,7 +101,7 @@ function setup(options: Partial<OnDemandLiveQueryOptions<Row>> = {}) {
 	if (!socket) throw new Error("missing socket");
 	return { client, subscription, socket, sockets };
 }
-function admit(socket: Socket, liveId = "9") {
+function admit(socket: Socket, liveId = "9", resultColumns = columns) {
 	socket.open();
 	const command = socket.sent
 		.filter((message) => message.type === "subscribe")
@@ -112,7 +113,7 @@ function admit(socket: Socket, liveId = "9") {
 		live_id: liveId,
 		epoch: "1",
 		first_sequence: "1",
-		columns,
+		columns: resultColumns,
 	});
 }
 function readCommand(socket: Socket, index = -1) {
@@ -905,7 +906,7 @@ describe("paginated client integration", () => {
 	});
 
 	it("client closure cancels sealing even if the application's request ignores its signal", async () => {
-		const { client } = clientSetup();
+		const { client, sockets } = clientSetup();
 		const sealing = vi.fn(
 			() => new Promise<readonly [SealedSubset<Row>]>(() => {}),
 		);
@@ -917,6 +918,7 @@ describe("paginated client integration", () => {
 			},
 			sealer: { sealSubset: sealing },
 		});
+		admit(sockets[0]);
 		const loading = paginated.loadNextPage();
 		const rejected = expect(loading).rejects.toThrow("closed");
 		await vi.waitFor(() => expect(sealing).toHaveBeenCalledTimes(1));
@@ -945,4 +947,92 @@ it("exposes immutable current-admission columns before loading any on-demand row
 	expect(subscription.getColumns()).toBeUndefined();
 	subscription.unsubscribe();
 	expect(subscription.getColumns()).toBeUndefined();
+});
+
+describe("pagination admission metadata", () => {
+	it("waits for metadata before first demand and automatically includes output types", async () => {
+		const { client, sockets } = clientSetup();
+		const sealSubset = vi.fn(async () => [subset()] as const);
+		const page = client.subscribePaginated(query(), {
+			pageSize: 2,
+			ordering: createPaginationOrdering([
+				{ column: "title" },
+				{ column: "id" },
+			]),
+			sealer: { sealSubset },
+		});
+		const loading = page.loadNextPage();
+		await Promise.resolve();
+		await Promise.resolve();
+		expect(sealSubset).not.toHaveBeenCalled();
+		admit(sockets[0]);
+		await vi.waitFor(() => expect(sealSubset).toHaveBeenCalledOnce());
+		expect(sealSubset.mock.calls[0]).toMatchObject([
+			{
+				demand: {
+					ordering: [
+						{ column: "title", type: "text" },
+						{ column: "id", type: "int4" },
+					],
+				},
+			},
+		]);
+		start(sockets[0]);
+		end(sockets[0], 0);
+		await loading;
+		expect(page.getColumns()).toEqual(columns);
+	});
+	it("rejects unsupported output types before sealing, even with no loaded rows", async () => {
+		const { client, sockets } = clientSetup();
+		const sealSubset = vi.fn(async () => [subset()] as const);
+		const page = client.subscribePaginated(query(), {
+			pageSize: 2,
+			ordering: createPaginationOrdering([{ column: "id" }]),
+			sealer: { sealSubset },
+		});
+		admit(sockets[0], "9", [{ ...columns[0], type_oid: 20 }, columns[1]]);
+		await expect(page.loadNextPage()).rejects.toThrow(
+			/Unsupported pagination ordering column/,
+		);
+		expect(sealSubset).not.toHaveBeenCalled();
+	});
+	it("cancels a first page waiting for admission without invoking application sealing", async () => {
+		const { client } = clientSetup();
+		const sealSubset = vi.fn(async () => [subset()] as const);
+		const page = client.subscribePaginated(query(), {
+			pageSize: 2,
+			ordering: createPaginationOrdering([{ column: "id" }]),
+			sealer: { sealSubset },
+		});
+		const loading = page.loadNextPage();
+		const rejected = expect(loading).rejects.toThrow(/closed/);
+		await Promise.resolve();
+		page.unsubscribe();
+		await rejected;
+		expect(sealSubset).not.toHaveBeenCalled();
+	});
+	it("rebinds declarative comparisons after reconnect instead of retaining old output types", async () => {
+		vi.useFakeTimers();
+		const { client, sockets } = clientSetup();
+		const sealSubset = vi.fn(async () => [subset()] as const);
+		const page = client.subscribePaginated(query(), {
+			pageSize: 2,
+			ordering: createPaginationOrdering([{ column: "id" }]),
+			sealer: { sealSubset },
+		});
+		admit(sockets[0]);
+		const first = page.loadNextPage();
+		await vi.advanceTimersByTimeAsync(0);
+		start(sockets[0]);
+		end(sockets[0], 0);
+		await first;
+		sockets[0].close();
+		expect(page.getColumns()).toBeUndefined();
+		await vi.advanceTimersByTimeAsync(1000);
+		admit(sockets[1], "10", [{ ...columns[0], type_oid: 20 }, columns[1]]);
+		await expect(page.loadNextPage()).rejects.toThrow(
+			/Unsupported pagination ordering column/,
+		);
+		expect(sealSubset).toHaveBeenCalledOnce();
+	});
 });

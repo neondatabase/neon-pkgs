@@ -1,5 +1,29 @@
 import { describe, expect, it } from "vitest";
-import { createPaginationOrdering } from "./ordering.js";
+import type { PaginationColumn } from "../../pagination/demand.js";
+import { createParserRegistry } from "../postgres/parsers.js";
+import {
+	bindPaginationOrdering,
+	createPaginationOrdering as declareOrdering,
+} from "./ordering.js";
+
+function createPaginationOrdering<Row>(
+	columns: readonly PaginationColumn<Extract<keyof Row, string>>[],
+) {
+	return bindPaginationOrdering(
+		declareOrdering<Row>(columns),
+		columns.map(({ column }) => ({
+			name: column,
+			type_oid: ["text", 'a"b'].includes(column)
+				? 25
+				: column === "flag"
+					? 16
+					: 23,
+			typmod: -1,
+			codec: "pg_text" as const,
+		})),
+		createParserRegistry(undefined),
+	);
+}
 
 describe("declarative PostgreSQL ordering", () => {
 	it("keeps null placement independent of direction and uses the supplied tie-breaker", () => {
@@ -52,7 +76,14 @@ describe("declarative PostgreSQL ordering", () => {
 		expect(order.createDemand({ after: { flag: null }, limit: 1 })).toEqual(
 			{
 				version: 1,
-				ordering: [{ column: "flag", direction: "asc", nulls: "last" }],
+				ordering: [
+					{
+						column: "flag",
+						direction: "asc",
+						nulls: "last",
+						type: "bool",
+					},
+				],
 				after: [null],
 				limit: 1,
 			},
@@ -93,6 +124,46 @@ describe("declarative PostgreSQL ordering", () => {
 		expect(() => order.createDemand({ after: null, limit: 0 })).toThrow();
 		expect(() =>
 			order.compare({ id: 1 }, { id: "1" as unknown as number }),
-		).toThrow(/matching types/);
+		).toThrow(/supported int4 decoding/);
 	});
+});
+
+it("rejects comparison-sensitive parser overrides and unknown mappings before constructing demand", () => {
+	const declaration = declareOrdering<{ id: number }>([{ column: "id" }]);
+	const columns = [
+		{ name: "id", type_oid: 23, typmod: -1, codec: "pg_text" as const },
+	];
+	expect(() =>
+		bindPaginationOrdering(
+			declaration,
+			columns,
+			createParserRegistry({ 23: (value) => Number(value) + 1 }),
+		),
+	).toThrow(/default decoding/);
+	for (const type_oid of [20, 1700, 700, 701, 1082, 1114, 1184, 1007, 90000])
+		expect(() =>
+			bindPaginationOrdering(
+				declaration,
+				[{ ...columns[0], type_oid }],
+				createParserRegistry(undefined),
+			),
+		).toThrow(/Unsupported pagination/);
+	expect(() =>
+		bindPaginationOrdering(
+			declaration,
+			[{ ...columns[0], name: "other" }],
+			createParserRegistry(undefined),
+		),
+	).toThrow(/Unsupported pagination/);
+	const custom = {
+		compare: (a: { id: number }, b: { id: number }) => a.id - b.id,
+		createDemand: () => ({ custom: true }),
+	};
+	expect(
+		bindPaginationOrdering(
+			custom,
+			[{ ...columns[0], type_oid: 20 }],
+			createParserRegistry(undefined),
+		),
+	).toBe(custom);
 });

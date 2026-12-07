@@ -55,6 +55,15 @@ const summary = (
 });
 
 class Raw implements OnDemandLiveQuerySubscription<Row> {
+	getColumns = () => [
+		{ name: "id", type_oid: 23, typmod: -1, codec: "pg_text" as const },
+		{
+			name: "position",
+			type_oid: 23,
+			typmod: -1,
+			codec: "pg_text" as const,
+		},
+	];
 	private readonly updates = new Set<(update: Update) => void>();
 	private readonly states = new Set<(state: LiveQueryState) => void>();
 	constructor(

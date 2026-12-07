@@ -1,6 +1,9 @@
 import { writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { createPaginationOrdering } from "../dist/client.js";
+import { bindPaginationOrdering } from "../dist/client/pagination/ordering.js";
+import { createParserRegistry } from "../dist/client/postgres/parsers.js";
+const columns = Object.entries({id:23,priority:21,rank:23,flag:16,name:25,token:2950}).map(([name,type_oid])=>({name,type_oid,typmod:-1,codec:"pg_text"}));
 import { createPaginationSubsetSealer } from "../dist/server.js";
 
 const rows = [
@@ -14,7 +17,7 @@ const rows = [
 const cases=[];
 for(const column of ["priority","rank","flag","name","token"]) {
   for(const direction of ["asc","desc"]) for(const nulls of ["first","last"]) {
-    const order=createPaginationOrdering([{column,direction,nulls},{column:"id"}]);
+    const order=bindPaginationOrdering(createPaginationOrdering([{column,direction,nulls},{column:"id"}]),columns,createParserRegistry(undefined));
     const sorted=[...rows].sort(order.compare);
     for(const boundary of [null, sorted[1],sorted[3],sorted[5]]) {
       const demand=order.createDemand({after:boundary,limit:2});

@@ -2,6 +2,10 @@ import {
 	registerSubscriptionEvents,
 	subscriptionEventsFor,
 } from "../diagnostics.js";
+import {
+	createParserRegistry,
+	type PostgreSQLParserRegistry,
+} from "../postgres/parsers.js";
 import { PublicLiveQueryError } from "../query-error.js";
 import { QueryRefreshController } from "../query-refresh.js";
 import type { SealedLiveQuery } from "../sealed-query.js";
@@ -11,10 +15,12 @@ import type {
 	OnDemandLiveQuerySubscription,
 	OnDemandLiveQueryUpdate,
 } from "../types.js";
+import { bindPaginationOrdering } from "./ordering.js";
 import type {
 	PaginatedLiveQueryOptions,
 	PaginatedLiveQuerySnapshot,
 	PaginatedLiveQuerySubscription,
+	PaginationOrdering,
 } from "./types.js";
 
 type Changes<Row> = Extract<OnDemandLiveQueryUpdate<Row>, { type: "changes" }>;
@@ -70,10 +76,14 @@ export class PaginatedSubscription<Row, Demand>
 	private closed = false;
 	private failure?: LiveQueryError;
 	private snapshot: PaginatedLiveQuerySnapshot<Row>;
+	private ordering?: PaginationOrdering<Row, Demand>;
 
 	constructor(
 		private readonly raw: Raw<Row>,
 		private readonly options: PaginatedLiveQueryOptions<Row, Demand>,
+		private readonly parsers: PostgreSQLParserRegistry = createParserRegistry(
+			undefined,
+		),
 	) {
 		this.events = subscriptionEventsFor(raw);
 		registerSubscriptionEvents(this, this.events);
@@ -103,6 +113,8 @@ export class PaginatedSubscription<Row, Demand>
 			? { status: "error", error: this.failure }
 			: this.raw.getState();
 	};
+
+	getColumns = () => this.raw.getColumns();
 
 	getSnapshot = (): PaginatedLiveQuerySnapshot<Row> => this.snapshot;
 
@@ -210,7 +222,14 @@ export class PaginatedSubscription<Row, Demand>
 	private async load(load: Load<Row>): Promise<void> {
 		try {
 			this.requireCurrent(load);
-			const demand = this.options.ordering.createDemand({
+			const columns = await this.waitForColumns(load.controller.signal);
+			this.requireCurrent(load);
+			this.ordering = bindPaginationOrdering(
+				this.options.ordering,
+				columns,
+				this.parsers,
+			);
+			const demand = this.ordering.createDemand({
 				after: this.boundary,
 				limit: this.options.pageSize,
 			});
@@ -284,6 +303,7 @@ export class PaginatedSubscription<Row, Demand>
 		if (this.closed || this.failure) return;
 		if (update.type === "reset") {
 			this.invalidate(new Error("Paginated subscription was reset"));
+			this.ordering = undefined;
 			this.rows = new Map();
 			this.data = Object.freeze([]);
 			this.boundary = null;
@@ -358,10 +378,50 @@ export class PaginatedSubscription<Row, Demand>
 	}
 
 	private compare(a: Row, b: Row): number {
-		const result = this.options.ordering.compare(a, b);
+		const result = (this.ordering ?? this.options.ordering).compare(a, b);
 		if (typeof result !== "number" || Number.isNaN(result))
 			throw new Error("Pagination compare must return an ordered number");
 		return result;
+	}
+
+	private waitForColumns(
+		signal: AbortSignal,
+	): Promise<NonNullable<ReturnType<Raw<Row>["getColumns"]>>> {
+		const columns = this.raw.getColumns();
+		if (columns) return Promise.resolve(columns);
+		if (signal.aborted) return Promise.reject(signal.reason);
+		return new Promise((resolve, reject) => {
+			let detach = () => {};
+			const cleanup = () => {
+				detach();
+				signal.removeEventListener("abort", abort);
+			};
+			const abort = () => {
+				cleanup();
+				reject(signal.reason);
+			};
+			const check = () => {
+				const state = this.raw.getState();
+				const next = this.raw.getColumns();
+				if (signal.aborted) {
+					abort();
+					return;
+				}
+				if (state.status === "closed" || state.status === "error") {
+					cleanup();
+					reject(
+						state.error ??
+							new Error("Subscription closed before admission"),
+					);
+				} else if (next) {
+					cleanup();
+					resolve(next);
+				}
+			};
+			detach = this.raw.onStateChange(check);
+			signal.addEventListener("abort", abort, { once: true });
+			check();
+		});
 	}
 
 	private requireCurrent(load: Load<Row>): void {
