@@ -18,6 +18,25 @@ import { hasNeonConfigFile } from "../project";
 import { test } from "../test_utils/fixtures";
 import { initCmd } from "./config";
 
+/** Runs `fn` with PATH holding only stub executables named `bins`. */
+const withPath = async <T>(
+	bins: string[],
+	fn: () => Promise<T>,
+): Promise<T> => {
+	const dir = mkdtempSync(join(tmpdir(), "neonctl-config-init-bin-"));
+	for (const bin of bins) {
+		writeFileSync(join(dir, bin), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+	}
+	const originalPath = process.env.PATH;
+	process.env.PATH = dir;
+	try {
+		return await fn();
+	} finally {
+		process.env.PATH = originalPath;
+		rmSync(dir, { recursive: true, force: true });
+	}
+};
+
 describe("config init", () => {
 	let workspace: string;
 
@@ -258,12 +277,15 @@ describe("config init", () => {
 	});
 
 	test("the install command it prints changes into the project directory", async () => {
-		const failed = initCmd({
-			cwd: workspace,
-			requireInstall: true,
-			packageManager: "npm",
-			run: () => Promise.resolve({ ok: false, detail: "exit code 1" }),
-		});
+		const failed = withPath(["npm"], () =>
+			initCmd({
+				cwd: workspace,
+				requireInstall: true,
+				packageManager: "npm",
+				run: () =>
+					Promise.resolve({ ok: false, detail: "exit code 1" }),
+			}),
+		);
 
 		await expect(failed).rejects.toMatchObject({
 			message:
@@ -305,12 +327,14 @@ describe("config init", () => {
 		"ERR_PNPM_PEER_DEP_ISSUES",
 		"ERESOLVE",
 	])("after pnpm %s, the retry stays the plain command", async (detail) => {
-		const failed = initCmd({
-			cwd: workspace,
-			requireInstall: true,
-			packageManager: "pnpm",
-			run: () => Promise.resolve({ ok: false, detail }),
-		});
+		const failed = withPath(["npm", "pnpm"], () =>
+			initCmd({
+				cwd: workspace,
+				requireInstall: true,
+				packageManager: "pnpm",
+				run: () => Promise.resolve({ ok: false, detail }),
+			}),
+		);
 
 		await expect(failed).rejects.toMatchObject({
 			command: expect.stringMatching(
@@ -318,6 +342,75 @@ describe("config init", () => {
 			),
 			hint: undefined,
 		});
+	});
+
+	// cmd.exe runs the install on Windows, so a missing manager exits non-zero there.
+	test.each([
+		"spawn ENOENT",
+		"exit code 1",
+	])("after %s with pnpm not on PATH, the hint names the PATH and npm install -g pnpm", async (detail) => {
+		const failed = withPath(["npm"], () =>
+			initCmd({
+				cwd: workspace,
+				requireInstall: true,
+				packageManager: "pnpm",
+				run: () => Promise.resolve({ ok: false, detail }),
+			}),
+		);
+
+		await expect(failed).rejects.toMatchObject({
+			message: `Could not install the Neon dependencies with pnpm (${detail}).`,
+			detail,
+			command: expect.stringMatching(
+				/ && pnpm add @neon\/config @neon\/env$/,
+			),
+			hint: "pnpm is not on PATH. If pnpm is installed, add its directory to PATH in the shell that runs this command: installers often add it only in ~/.zshrc or ~/.bashrc, which non-interactive shells skip. Otherwise install it with `npm install -g pnpm`.",
+		});
+	});
+
+	test("with yarn not on PATH, the hint names no install command", async () => {
+		const failed = withPath(["npm"], () =>
+			initCmd({
+				cwd: workspace,
+				requireInstall: true,
+				packageManager: "yarn",
+				run: () =>
+					Promise.resolve({ ok: false, detail: "spawn ENOENT" }),
+			}),
+		);
+
+		await expect(failed).rejects.toMatchObject({
+			hint: expect.stringMatching(
+				/^yarn is not on PATH\. .* Otherwise install yarn\.$/,
+			),
+		});
+	});
+
+	test("the warning after a missing package manager names it", async () => {
+		const warnings: string[] = [];
+		const stderr = vi
+			.spyOn(process.stderr, "write")
+			.mockImplementation((chunk: string | Uint8Array) => {
+				warnings.push(String(chunk));
+				return true;
+			});
+		try {
+			await withPath(["npm"], () =>
+				initCmd({
+					cwd: workspace,
+					packageManager: "bun",
+					run: () =>
+						Promise.resolve({ ok: false, detail: "spawn ENOENT" }),
+				}),
+			);
+		} finally {
+			stderr.mockRestore();
+		}
+
+		const warning = warnings.join("");
+		expect(warning).toContain("bun is not on PATH.");
+		expect(warning).toContain("`npm install -g bun`");
+		expect(warning).toContain("Run by hand: cd ");
 	});
 
 	test("the warning after npm ERESOLVE names the --force retry", async () => {
