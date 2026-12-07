@@ -30,8 +30,15 @@ import type { InitConfigFn } from "../init/run.js";
 import type { AgentType } from "../mcp/agents.js";
 import { test as cliTest } from "../test_utils/fixtures.js";
 import { npmEnvForIsolatedHome } from "../test_utils/npm_env.js";
+import { startOauthServer } from "../test_utils/oauth_server.js";
 import { builder } from "./init.js";
 import type { PluginsInstallOutcome } from "./plugins.js";
+
+// A sign-in that init starts must not launch the developer's browser.
+vi.mock("open", async () => {
+	const { EventEmitter } = await import("node:events");
+	return { default: vi.fn(async () => new EventEmitter()) };
+});
 
 vi.mock("../analytics.js", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("../analytics.js")>();
@@ -392,7 +399,7 @@ describe("init handler", () => {
 		const out = stdoutText(stdout);
 		expect(out).toContain("Neon setup needs a next step.");
 		expect(out).toContain("https://neon.com/signup");
-		expect(out).toMatch(/neon login/);
+		expect(out).toContain("Set NEON_API_KEY to an API key from");
 		expect(out).toMatch(/neon link/);
 		expect(out).toMatch(/neon claim create/);
 	});
@@ -493,7 +500,7 @@ describe("init handler", () => {
 		const out = stdoutText(stdout);
 		expect(out).toContain("Neon setup needs a next step.");
 		expect(out).toMatch(/Project\s+linked, not verified/);
-		expect(out).toMatch(/neon login/);
+		expect(out).toContain("Set NEON_API_KEY to an API key from");
 		expect(out).toMatch(/neon deploy/);
 		expect(out).not.toMatch(/neon link/);
 		expect(out).not.toMatch(/claim create/);
@@ -585,7 +592,7 @@ describe("init handler", () => {
 				"The Neon plugin was not installed. Retry with:",
 			);
 			expect(out).toContain("neon plugins -y --agent cursor");
-			expect(out).toMatch(/neon login/);
+			expect(out).toContain("Set NEON_API_KEY to an API key from");
 			expect(await initEnd()).toEqual(
 				expect.objectContaining({
 					outcome: "error",
@@ -601,6 +608,159 @@ describe("init handler", () => {
 					error_steps: ["plugins"],
 				}),
 			);
+		});
+
+		test("a coding agent's failed sign-in under -y reports the link step and skips linking", async () => {
+			vi.stubEnv("CI", "");
+			vi.stubEnv("CURSOR_AGENT", "1");
+			// Linux without a display, or an SSH session, would rule the sign-in out.
+			vi.stubEnv("DISPLAY", ":0");
+			vi.stubEnv("SSH_CONNECTION", "");
+			vi.stubEnv("SSH_CLIENT", "");
+			vi.stubEnv("SSH_TTY", "");
+			const cwd = mkdtempSync(join(tmpdir(), "neon-init-agent-signin-"));
+			const linkProject = vi.fn().mockResolvedValue(undefined);
+			vi.spyOn(process.stdout, "write").mockReturnValue(true);
+			const { handler } = await import("./init.js");
+			const { trackEvent } = await import("../analytics.js");
+			vi.mocked(trackEvent).mockClear();
+
+			await expect(
+				handler(
+					baseProps({
+						cwd,
+						yes: true,
+						agentSetup: false,
+						config: false,
+						linkProject,
+						analytics: true,
+						hasLocalCredentials: () => false,
+						configDir: join(cwd, "creds"),
+						contextFile: join(cwd, ".neon"),
+						oauthHost: "http://127.0.0.1:1",
+					}),
+				),
+			).rejects.toThrow();
+
+			expect(linkProject).not.toHaveBeenCalled();
+			expect(await initEnd()).toEqual(
+				expect.objectContaining({
+					outcome: "error",
+					link: "skipped",
+					error_step: "link",
+					error_code: "NETWORK_ERROR",
+					error_steps: ["link"],
+				}),
+			);
+		});
+
+		test("a coding agent's sign-in that nobody approves in time leaves -y signed out, with next steps", async () => {
+			vi.stubEnv("CI", "");
+			vi.stubEnv("CURSOR_AGENT", "1");
+			vi.stubEnv("DISPLAY", ":0");
+			vi.stubEnv("SSH_CONNECTION", "");
+			vi.stubEnv("SSH_CLIENT", "");
+			vi.stubEnv("SSH_TTY", "");
+			const oauth = await startOauthServer();
+			const cwd = mkdtempSync(join(tmpdir(), "neon-init-agent-timeout-"));
+			const linkProject = vi.fn().mockResolvedValue(undefined);
+			const stdout = vi
+				.spyOn(process.stdout, "write")
+				.mockReturnValue(true);
+			const { handler } = await import("./init.js");
+			const { trackEvent } = await import("../analytics.js");
+			vi.mocked(trackEvent).mockClear();
+
+			try {
+				await handler(
+					baseProps({
+						cwd,
+						yes: true,
+						agentSetup: false,
+						config: false,
+						linkProject,
+						analytics: true,
+						hasLocalCredentials: () => false,
+						configDir: join(cwd, "creds"),
+						contextFile: join(cwd, ".neon"),
+						oauthHost: `http://localhost:${oauth.address().port}`,
+						clientId: "test-client",
+						allowUnsafeTls: true,
+						signInTimeoutSeconds: 2,
+					}),
+				);
+			} finally {
+				await oauth.stop();
+			}
+
+			expect(linkProject).not.toHaveBeenCalled();
+			const out = stdoutText(stdout);
+			expect(out).toContain("Neon setup needs a next step.");
+			expect(out).toContain(
+				"The browser sign-in was not approved within 2 seconds.",
+			);
+			expect(await initEnd()).toEqual(
+				expect.objectContaining({
+					outcome: "pending",
+					link: "skipped",
+					error_step: "link",
+					error_code: "AUTH_TIMEOUT",
+				}),
+			);
+		});
+
+		test("a coding agent's sign-in under -y starts before the tooling installs", async () => {
+			vi.stubEnv("CI", "");
+			vi.stubEnv("CURSOR_AGENT", "1");
+			vi.stubEnv("DISPLAY", ":0");
+			vi.stubEnv("SSH_CONNECTION", "");
+			vi.stubEnv("SSH_CLIENT", "");
+			vi.stubEnv("SSH_TTY", "");
+			const oauth = await startOauthServer();
+			const cwd = mkdtempSync(join(tmpdir(), "neon-init-agent-early-"));
+			vi.spyOn(process.stdout, "write").mockReturnValue(true);
+			const { log } = await import("../log.js");
+			const info = vi.spyOn(log, "info");
+			const ops = makeOperations();
+			// Resolves only once the sign-in prompt is out, so a sign-in that waited for the
+			// tooling would never start.
+			const installSkills = vi.fn(
+				async (options: Record<string, unknown>) => {
+					await vi.waitFor(
+						() =>
+							expect(
+								info.mock.calls.some((call) =>
+									String(call[0]).includes("Auth Url:"),
+								),
+							).toBe(true),
+						{ timeout: 5_000 },
+					);
+					return ops.installSkills(options);
+				},
+			);
+			const { handler } = await import("./init.js");
+
+			try {
+				await handler(
+					baseProps({
+						cwd,
+						yes: true,
+						config: false,
+						operations: { ...ops, installSkills },
+						hasLocalCredentials: () => false,
+						configDir: join(cwd, "creds"),
+						contextFile: join(cwd, ".neon"),
+						oauthHost: `http://localhost:${oauth.address().port}`,
+						clientId: "test-client",
+						allowUnsafeTls: true,
+						signInTimeoutSeconds: 2,
+					}),
+				);
+			} finally {
+				await oauth.stop();
+			}
+
+			expect(installSkills).toHaveBeenCalled();
 		});
 
 		test("a failed plugin does not skip skills and MCP for the other agents", async () => {
@@ -885,7 +1045,7 @@ describe("init handler", () => {
 		);
 
 		const out = stdoutText(stdout);
-		expect(out).toMatch(/neon login/);
+		expect(out).toContain("Set NEON_API_KEY to an API key from");
 		expect(out).not.toContain(
 			"Then pull the branch's environment variables:",
 		);
@@ -925,7 +1085,7 @@ describe("init handler", () => {
 		).toEqual({ projectId: "prj-old", branch: "main" });
 		const out = stdoutText(stdout);
 		expect(out).toContain(
-			`login --profile work --config-dir ${join(cwd, "creds")}`,
+			`profile create work --api-key - --config-dir ${join(cwd, "creds")}`,
 		);
 		expect(out).toContain(
 			`link --project-id prj-new --context-file .neon-work --profile work --config-dir ${join(cwd, "creds")}`,
@@ -1082,7 +1242,7 @@ describe("init handler", () => {
 		expect(out).toContain(
 			"mcp -y --agent opencode --api-key <personal-api-key>",
 		);
-		expect(out).toMatch(/neon login/);
+		expect(out).toContain("Set NEON_API_KEY to an API key from");
 	});
 
 	test("without -y, API-key MCP runs after link signs in", async () => {

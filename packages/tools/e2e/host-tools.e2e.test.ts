@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer, type IncomingMessage } from "node:http";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
@@ -157,14 +158,20 @@ describe.sequential("e2e — @neon/tools SQL tools", () => {
 		]);
 	});
 
-	it("SQL tools return dates and timestamps a JavaScript Date cannot hold as Postgres text", async () => {
-		const sql = `SELECT '294276-12-31 23:59:59'::timestamp AS last_timestamp,
+	it("SQL tools return dates and timestamps as Postgres text, and timestamptz as ISO when a JavaScript Date can hold it", async () => {
+		const sql = `SELECT '2026-11-25'::date AS day,
+			'2026-11-25 10:00:00.123456'::timestamp AS local_time,
+			ARRAY['2026-11-25'::date, NULL] AS days,
+			'294276-12-31 23:59:59'::timestamp AS last_timestamp,
 			'5874897-12-31'::date AS last_date,
 			'infinity'::timestamptz AS forever,
 			ARRAY['294276-12-31 23:59:59+00'::timestamptz, NULL] AS stamps,
 			'2026-11-25 10:00:00+00'::timestamptz AS today`;
 		const expected = [
 			{
+				day: "2026-11-25",
+				local_time: "2026-11-25 10:00:00.123456",
+				days: ["2026-11-25", null],
 				last_timestamp: "294276-12-31 23:59:59",
 				last_date: "5874897-12-31",
 				forever: "infinity",
@@ -891,6 +898,42 @@ describe.sequential("e2e — @neon/tools SQL tools", () => {
 		await expect(failure).rejects.toBeInstanceOf(NeonNotFoundError);
 		await expect(failure).rejects.toThrow("(database neondb)");
 		await expect(failure).rejects.toMatchObject({ status: 404 });
+	});
+
+	it("database.inspect keeps the driver's NeonDbError when the role cannot log in", async () => {
+		const role = "e2e_nologin";
+		await run(`CREATE ROLE ${role} LOGIN PASSWORD '${randomUUID()}'`);
+		try {
+			// connection_uri knows only roles the API has picked up from Postgres.
+			await expect
+				.poll(
+					async () =>
+						(
+							await neon.postgres.roles.list({
+								projectId,
+								branchId: mainBranchId,
+							})
+						).map((listed) => listed.name),
+					{ timeout: 60_000, interval: 2_000 },
+				)
+				.toContain(role);
+			await run(`ALTER ROLE ${role} NOLOGIN`);
+			const failure = tools["database.inspect"].execute(
+				{
+					project_id: projectId,
+					check: "table-sizes",
+					database_name: "neondb",
+				},
+				{ postgresRole: role },
+			);
+			await expect(failure).rejects.toBeInstanceOf(NeonDbError);
+			await expect(failure).rejects.toMatchObject({
+				severity: "FATAL",
+				code: expect.stringMatching(/^[0-9A-Z]{5}$/),
+			});
+		} finally {
+			await run(`DROP ROLE ${role}`);
+		}
 	});
 
 	it("migrations.prepare then complete with apply_changes applies to the parent and deletes the temporary branch", async () => {

@@ -1,51 +1,49 @@
 import { describe, expect, it } from "vitest";
 import { offlinePinNext, unattendedUnauthedNext } from "./copy.js";
 
-const saveKey = 'echo "$KEY" | neon profile create DEFAULT --api-key -';
+const guidance = [
+	"Sign in with a browser on this machine: `neon login`",
+	"Or create an API key in any browser and save it",
+].join("\n");
 
 describe("unattendedUnauthedNext", () => {
-	it("offers a saved key after the sign-in steps", () => {
+	it("prints the ways to authenticate, then the link command with init's flags", () => {
 		expect(
-			unattendedUnauthedNext(saveKey, {
-				login: "neon login",
+			unattendedUnauthedNext({
+				guidance,
 				link: "neon link --org-id org-1",
+				deferred: true,
+				claimable: true,
 			}),
 		).toEqual([
-			"Link the project once the CLI is authenticated.",
-			"neon login",
+			"Authenticate the CLI, then link the project.",
+			"Sign in with a browser on this machine: `neon login`",
+			"Or create an API key in any browser and save it",
 			"neon link --org-id org-1",
-			"",
-			"No browser on this machine? Create an API key in any browser at https://console.neon.tech/app/settings/api-keys, then save it instead of signing in:",
-			saveKey,
 		]);
 	});
 
 	it("leaves out Claimable Neon where `claim create` would refuse the directory", () => {
-		expect(unattendedUnauthedNext(saveKey).join("\n")).toContain(
-			"neon claim create",
-		);
-		expect(
-			unattendedUnauthedNext(saveKey, undefined, false).join("\n"),
-		).not.toContain("claim create");
+		const next = (claimable: boolean) =>
+			unattendedUnauthedNext({
+				guidance,
+				link: "neon link",
+				deferred: false,
+				claimable,
+			}).join("\n");
+		expect(next(true)).toContain("neon claim create");
+		expect(next(false)).not.toContain("claim create");
 	});
 });
 
 describe("offlinePinNext", () => {
-	it("offers a saved key after the sign-in steps", () => {
-		expect(
-			offlinePinNext({
-				login: "neon login",
-				envPull: "neon env pull",
-				saveKey,
-			}),
-		).toEqual([
-			"The link was written without contacting Neon. Sign in to use it:",
-			"neon login",
+	it("prints the ways to authenticate before the env pull", () => {
+		expect(offlinePinNext({ guidance, envPull: "neon env pull" })).toEqual([
+			"The link was written without contacting Neon. Authenticate to use it:",
+			"Sign in with a browser on this machine: `neon login`",
+			"Or create an API key in any browser and save it",
 			"Then pull the branch's environment variables:",
 			"neon env pull",
-			"",
-			"No browser on this machine? Create an API key in any browser at https://console.neon.tech/app/settings/api-keys, then save it instead of signing in:",
-			saveKey,
 		]);
 	});
 });

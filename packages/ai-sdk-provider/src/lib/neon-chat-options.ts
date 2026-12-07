@@ -69,6 +69,7 @@ export const NEON_MODELS_DEV_IDS = [
 	"gemini-3-pro-image",
 	"gemini-4-argon",
 	"gemini-4-carbon",
+	"gemini-nano-banana-2-1",
 	"gemma-3-12b",
 	// Meta (unified MLflow endpoint)
 	"llama-4-maverick",

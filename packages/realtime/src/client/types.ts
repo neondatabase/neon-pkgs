@@ -1,3 +1,5 @@
+import type { RealtimeWrapper } from "../usage-metadata.js";
+
 import type { NoInferCompat } from "./no-infer.js";
 import type { PostgreSQLParsers } from "./postgres/parsers.js";
 import type { SealedLiveQuery } from "./sealed-query.js";
@@ -560,6 +562,8 @@ export interface MaterializedLiveQuerySubscription<Row>
 
 /** Configuration for a reusable Realtime browser client. */
 export interface RealtimeClientOptions {
+	/** Optional integration identity for usage telemetry. Unsupported values are ignored. */
+	readonly wrapper?: RealtimeWrapper;
 	/**
 	 * Realtime proxy WebSocket URL, using `wss:` outside local development.
 	 */

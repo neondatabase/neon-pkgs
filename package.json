@@ -25,6 +25,30 @@
 		"typescript": "catalog:"
 	},
 	"packageManager": "pnpm@10.30.3",
+	"pnpm": {
+		"overrides": {
+			"@aws-sdk/client-s3>@aws-sdk/checksums": "3.1002.5",
+			"@aws-sdk/core": "3.981.0",
+			"@aws-sdk/credential-provider-env": "3.972.84",
+			"@aws-sdk/credential-provider-http": "3.972.86",
+			"@aws-sdk/credential-provider-ini": "3.973.30",
+			"@aws-sdk/credential-provider-login": "3.972.92",
+			"@aws-sdk/credential-provider-node": "3.972.97",
+			"@aws-sdk/credential-provider-process": "3.972.84",
+			"@aws-sdk/credential-provider-sso": "3.973.28",
+			"@aws-sdk/credential-provider-web-identity": "3.972.90",
+			"@aws-sdk/middleware-sdk-s3": "3.972.89",
+			"@aws-sdk/nested-clients": "3.998.3",
+			"@aws-sdk/token-providers": "3.1169.0",
+			"@smithy/core": "3.40.0",
+			"@aws-sdk/core>bowser": "2.15.0",
+			"vitest@4.1.12>tinyexec": "1.3.1",
+			"vite@8.3.8>postcss": "8.5.33",
+			"postcss@8.5.33>source-map-js": "1.2.2",
+			"ast-v8-to-istanbul@1.0.8>js-tokens": "10.0.0",
+			"@napi-rs/wasm-runtime@1.2.6>@tybys/wasm-util": "0.10.4"
+		}
+	},
 	"engines": {
 		"node": ">=22"
 	}

@@ -1,5 +1,17 @@
 # @neon/ai-sdk-provider
 
+## 1.8.0
+
+### Minor Changes
+
+- 9225d75: Accept an asynchronous getToken callback for short-lived AI Gateway bearer tokens across all model routes. Token acquisition respects request cancellation and is limited to thirty seconds, independently of inference duration. Existing static API key configuration continues to work.
+
+## 1.7.0
+
+### Minor Changes
+
+- Add `gemini-nano-banana-2-1` to the known model ids. The provider drops the `temperature`, `topP`, `frequencyPenalty`, and `presencePenalty` call options this model rejects and reports each in `result.warnings`.
+
 ## 1.6.0
 
 ### Minor Changes

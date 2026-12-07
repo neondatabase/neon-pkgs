@@ -1069,6 +1069,7 @@ export const toolFactories = {
 								: decodeBase64(input.zip),
 						runtime: input.runtime,
 						environment: input.environment,
+						config: input.config,
 					},
 					{ signal },
 				),

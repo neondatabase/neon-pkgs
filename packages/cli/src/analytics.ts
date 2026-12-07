@@ -128,9 +128,14 @@ type AnalyticsEventArgs = {
 	configDir?: string;
 	output?: string;
 	currentBranch?: boolean;
+	question?: string;
 	prompt?: string;
+	terms?: string;
+	query?: string;
 	url?: string;
 };
+
+type InputForm = "positional" | "flag";
 
 type AnalyticsEventProperties = {
 	version: string;
@@ -138,6 +143,7 @@ type AnalyticsEventProperties = {
 	flags: {
 		output: string | undefined;
 	};
+	input_form?: InputForm;
 	ci: boolean;
 	agent: ReturnType<typeof getCliAgent>;
 	tty: ReturnType<typeof getTty>;
@@ -572,6 +578,8 @@ export type CommandSuccessExtras = {
 	init_kind?: CommandInitKind;
 	scope?: CommandInstallScope;
 	skills?: SkillsTelemetry;
+	/** The stored session had expired and the person signed in again before the command ran. */
+	expired_session_sign_in?: true;
 };
 
 let commandSuccessExtras: CommandSuccessExtras = {};
@@ -612,23 +620,40 @@ export const commandSuccessProperties = (
 
 const analyticsCommand = (args: AnalyticsEventArgs): string => {
 	const command = args._.join(" ");
+	const prompt = args.question ?? args.prompt;
 	const raw =
-		args._[0] !== "ask" || typeof args.prompt !== "string"
+		args._[0] !== "ask" || typeof prompt !== "string"
 			? command
-			: `${command} ${args.prompt}`;
+			: `${command} ${prompt}`;
 	return redactCredentialTokenIds(raw);
+};
+
+const inputForm = (args: AnalyticsEventArgs): InputForm | undefined => {
+	const [positional, flag] =
+		args._[0] === "ask"
+			? [args.question, args.prompt]
+			: args._[0] === "docs"
+				? [args.terms, args.query]
+				: [undefined, undefined];
+	if (positional !== undefined) return "positional";
+	if (flag !== undefined) return "flag";
+	return undefined;
 };
 
 export const getAnalyticsEventProperties = (
 	args: AnalyticsEventArgs,
-): AnalyticsEventProperties => ({
-	version: pkg.version,
-	command: analyticsCommand(args),
-	flags: {
-		output: args.output,
-	},
-	ci: isCi(),
-	agent: getCliAgent(process.env),
-	tty: getTty(),
-	githubEnvVars: getGithubEnvVars(process.env),
-});
+): AnalyticsEventProperties => {
+	const form = inputForm(args);
+	return {
+		version: pkg.version,
+		command: analyticsCommand(args),
+		flags: {
+			output: args.output,
+		},
+		...(form ? { input_form: form } : {}),
+		ci: isCi(),
+		agent: getCliAgent(process.env),
+		tty: getTty(),
+		githubEnvVars: getGithubEnvVars(process.env),
+	};
+};

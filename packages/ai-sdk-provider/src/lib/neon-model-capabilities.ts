@@ -74,6 +74,7 @@ const GEMINI_NO_PENALTIES = new Set([
 	"gemini-3-pro-image",
 	"gemini-4-argon",
 	"gemini-4-carbon",
+	"gemini-nano-banana-2-1",
 ]);
 
 /** Gemini models that reject `temperature` and `topP` outright. */
@@ -83,6 +84,7 @@ const GEMINI_NO_SAMPLING = new Set([
 	"gemini-3-8-flash",
 	"gemini-4-argon",
 	"gemini-4-carbon",
+	"gemini-nano-banana-2-1",
 ]);
 
 /**
@@ -211,11 +213,12 @@ export function getNeonModelCapabilities(
 	// `high` 325-376. `minimal` is answered with a 400 (`Thinking level is
 	// unsupported: THINKING_LEVEL_MINIMAL`).
 	//
-	// That mapping is broken for Gemini 4: `gemini-4-argon` and
-	// `gemini-4-carbon` answer `reasoning_effort` with a 400 (`Unknown name
-	// "reasoning_effort" at 'generation_config'`). It is still forwarded to
-	// them, because dropping it needs a Gemini-specific warning (the
-	// reasoningEffort one points at Claude's effort option).
+	// That mapping is broken for Gemini 4 and Nano Banana: `gemini-4-argon`,
+	// `gemini-4-carbon` and `gemini-nano-banana-2-1` answer `reasoning_effort`
+	// with a 400 (`Unknown name "reasoning_effort" at 'generation_config'`).
+	// It is still forwarded to them, because dropping it needs a
+	// Gemini-specific warning (the reasoningEffort one points at Claude's
+	// effort option).
 	//
 	// Newer Gemini models are stricter, and not in a way the id predicts: the
 	// gateway rejects penalties on `gemini-3-5-flash-lite` while accepting them

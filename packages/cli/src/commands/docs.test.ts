@@ -385,9 +385,15 @@ describe("neon docs search", () => {
 		testCliCommand,
 	}) => {
 		const cases: Array<[string[], RegExp]> = [
-			[["docs", "search"], /query/i],
-			[["docs", "search", "   "], /<query> needs a value/],
-			[["docs", "search", "x".repeat(501)], /500 characters or fewer/],
+			[
+				["docs", "search"],
+				/Pass what to search for: `neon docs search "<terms>"`/,
+			],
+			[["docs", "search", "   "], /<terms> needs a value/],
+			[
+				["docs", "search", "x".repeat(501)],
+				/<terms> must be 500 characters or fewer/,
+			],
 			[["docs", "search", "lsn", "extra"], /Unknown command: extra/],
 			[
 				["docs", "search", "lsn", "--limit", "0"],
@@ -421,11 +427,135 @@ describe("neon docs search", () => {
 			snapshot: false,
 			env: DOCS_ENV,
 		});
-		expect(`${stdout}${stderr}`).toMatch(/docs search <query>/);
+		expect(`${stdout}${stderr}`).toMatch(/docs search \[terms\]/);
+	});
+
+	test("help shows the positional first and lists --query", async ({
+		testCliCommand,
+	}) => {
+		for (const [args, usage, example] of [
+			[
+				["docs", "--help"],
+				/^neon docs <terms>/,
+				/neon docs "reset a branch"/,
+			],
+			[
+				["docs", "search", "--help"],
+				/^neon docs search <terms>/,
+				/neon docs search "reset a branch"/,
+			],
+		] as const) {
+			const { stdout } = await testCliCommand([...args], {
+				apiKey: false,
+				snapshot: false,
+				env: DOCS_ENV,
+			});
+			expect(stdout).toMatch(usage);
+			expect(stdout).toMatch(example);
+			expect(stdout).toMatch(/--query/);
+		}
 	});
 });
 
-describe("neon docs <query>", () => {
+describe("neon docs --query", () => {
+	test("searches like the positional on docs and docs search", async ({
+		testCliCommand,
+	}) => {
+		const seen: Seen[] = [];
+		await withSearchServer(
+			respond(200, { hits: [HIT] }, seen),
+			async (url) => {
+				for (const args of [
+					["docs", "--query", "lsn"],
+					["docs", "search", "--query", "lsn"],
+					["docs", "search", "--query=lsn"],
+				]) {
+					const { stdout } = await testCliCommand(
+						[...args, "--url", url],
+						{
+							apiKey: false,
+							outputTable: true,
+							snapshot: false,
+							env: DOCS_ENV,
+						},
+					);
+					expect(stdout).toBe(
+						"Glossary › LSN\n  https://neon.com/docs/reference/glossary\n",
+					);
+				}
+			},
+		);
+		expect(seen.map((request) => request.body)).toEqual([
+			{ query: "lsn", limit: 10 },
+			{ query: "lsn", limit: 10 },
+			{ query: "lsn", limit: 10 },
+		]);
+	});
+
+	test("rejects a positional and --query together before calling the service", async ({
+		testCliCommand,
+	}) => {
+		const seen: Seen[] = [];
+		await withSearchServer(
+			respond(200, { hits: [HIT] }, seen),
+			async (url) => {
+				for (const args of [
+					["docs", "lsn", "--query", "wal"],
+					["docs", "--query", "wal", "lsn"],
+					["docs", "search", "--query", "wal", "lsn"],
+				]) {
+					const { stdout, stderr } = await testCliCommand(
+						[...args, "--url", url],
+						{
+							apiKey: false,
+							snapshot: false,
+							code: 1,
+							env: DOCS_ENV,
+						},
+					);
+					expect(stdout).toBe("");
+					expect(stderr).toMatch(
+						/Pass either <terms> or --query, not both/,
+					);
+				}
+			},
+		);
+		expect(seen).toEqual([]);
+	});
+
+	test("rejects an invalid --query before calling the service", async ({
+		testCliCommand,
+	}) => {
+		const cases: Array<[string[], RegExp]> = [
+			[
+				["docs", "search", "--query", "   "],
+				/ERROR: --query needs a value\.\n$/,
+			],
+			[
+				["docs", "search", "--no-query"],
+				/--no-query is not valid\. Pass <terms> or --query\./,
+			],
+			[
+				["docs", "search", "--query", "x".repeat(501)],
+				/--query must be 500 characters or fewer/,
+			],
+			[
+				["docs", "search", "--query", "lsn", "--query", "wal"],
+				/--query was given more than once/,
+			],
+			[["docs", "--query", ""], /ERROR: --query needs a value\.\n$/],
+		];
+		for (const [args, message] of cases) {
+			const { stderr } = await testCliCommand(
+				[...args, "--url", "http://127.0.0.1:1/site-search"],
+				{ apiKey: false, snapshot: false, code: 1, env: DOCS_ENV },
+			);
+			expect(stderr).toMatch(message);
+		}
+	});
+});
+
+describe("neon docs <terms>", () => {
 	test("searches like neon docs search", async ({ testCliCommand }) => {
 		const seen: Seen[] = [];
 		await withSearchServer(
@@ -476,7 +606,7 @@ describe("neon docs <query>", () => {
 		testCliCommand,
 	}) => {
 		const cases: Array<[string[], RegExp]> = [
-			[["docs", "   "], /<query> needs a value/],
+			[["docs", "   "], /<terms> needs a value/],
 			[["docs", "lsn", "extra"], /Unknown command: extra/],
 			[["docs", "lsn", "--limit", "0"], /--limit must be a whole number/],
 			[["docs", "lsn", "--category", "nope"], /Invalid values/i],

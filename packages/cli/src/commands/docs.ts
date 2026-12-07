@@ -7,7 +7,8 @@ import { showHelp } from "../help.js";
 import { resolveOutputWidth, stripAnsi, truncateTo } from "../human_table.js";
 import pkg from "../pkg.js";
 import type { CommonProps } from "../types.js";
-import { single } from "../utils/flags.js";
+import { getCliName } from "../utils/cli_name.js";
+import { positionalOrFlag, single } from "../utils/flags.js";
 import { writer } from "../writer.js";
 
 export const DEFAULT_SITE_SEARCH_URL =
@@ -41,29 +42,52 @@ export type DocsSearchHit = {
 
 type DocsSearchProps = CommonProps & {
 	analytics: boolean;
-	query: string;
+	terms?: string;
+	query?: string;
 	category?: SiteSearchCategory[];
 	limit: number;
 	url?: string;
 };
 
-export const command = "docs [query]";
+export const command = "docs [terms]";
 export const describe = "Search neon.com docs, guides, and more";
 
 const SEARCH_DESCRIBE =
 	"Search neon.com: docs, API reference, PostgreSQL tutorial, guides, FAQs, changelog, and blog";
 
-const QUERY_POSITIONAL = {
+const TERMS_POSITIONAL = {
 	describe: "What to search for",
 	type: "string",
 } as const;
 
+const missingQuery = () =>
+	new Error(
+		`Pass what to search for: \`${getCliName()} docs search "<terms>"\`.`,
+	);
+
+function resolveQuery(args: {
+	terms?: unknown;
+	query?: unknown;
+}): string | undefined {
+	return positionalOrFlag({
+		positional: args.terms,
+		flag: args.query,
+		positionalName: "terms",
+		flagName: "query",
+	})?.trim();
+}
+
 // Options and the check are inherited by `docs search`.
 export const builder = (argv: yargs.Argv) =>
 	argv
-		.usage("$0 docs <query> [options]")
-		.positional("query", QUERY_POSITIONAL)
+		.usage("$0 docs <terms> [options]")
+		.positional("terms", TERMS_POSITIONAL)
 		.options({
+			query: {
+				describe: "What to search for, as a flag instead of <terms>",
+				type: "string",
+				coerce: single("query", { orPositional: "terms" }),
+			},
 			category: {
 				describe: "Only return pages in these categories (repeatable)",
 				type: "string",
@@ -84,16 +108,16 @@ export const builder = (argv: yargs.Argv) =>
 		})
 		.strict()
 		.check((args) => {
-			// No query: bare `neon docs` prints help below; `search <query>` requires one.
-			if (args.query === undefined) return true;
-			const query =
-				typeof args.query === "string" ? args.query.trim() : "";
-			if (query === "") {
-				throw new Error("<query> needs a value");
+			const query = resolveQuery(args);
+			if (query === undefined) {
+				// Bare `neon docs` prints help below; `docs search` needs a query.
+				if (args._[1] !== "search") return true;
+				throw missingQuery();
 			}
 			if (query.length > MAX_QUERY_LENGTH) {
+				const name = args.terms === undefined ? "--query" : "<terms>";
 				throw new Error(
-					`<query> must be ${MAX_QUERY_LENGTH} characters or fewer`,
+					`${name} must be ${MAX_QUERY_LENGTH} characters or fewer`,
 				);
 			}
 			const limit = args.limit;
@@ -106,16 +130,23 @@ export const builder = (argv: yargs.Argv) =>
 		})
 		// Before validation, so bare `neon docs` exits before the auth and analytics middleware.
 		.middleware(async (args) => {
-			if (args.query === undefined && args._.length === 1) {
+			if (
+				args.terms === undefined &&
+				args.query === undefined &&
+				args._.length === 1
+			) {
 				await showHelp(argv);
 			}
 		}, true)
 		.command(
-			"search <query>",
+			"search [terms]",
 			SEARCH_DESCRIBE,
 			(yargs) =>
 				yargs
-					.positional("query", QUERY_POSITIONAL)
+					.usage(
+						`$0 docs search <terms> [options]\n\n${SEARCH_DESCRIBE}`,
+					)
+					.positional("terms", TERMS_POSITIONAL)
 					.strict()
 					.example('$0 docs search "reset a branch"', SEARCH_DESCRIBE)
 					.example(
@@ -140,7 +171,10 @@ export function resolveSiteSearchUrl(opts: {
 }
 
 const search = async (props: DocsSearchProps) => {
-	const query = props.query.trim();
+	const query = resolveQuery(props);
+	if (query === undefined) {
+		throw missingQuery();
+	}
 	const hits = await searchSite({
 		url: resolveSiteSearchUrl({
 			url: props.url,
