@@ -1854,7 +1854,10 @@ describe("RealtimeClient", () => {
 		client.close();
 	});
 
-	it("keeps a refresh error visible until manual renewal succeeds", async () => {
+	it.each([
+		false,
+		true,
+	])("recovers from a refresh error and respects explicit stop: %s", async (stopBeforeRecovery) => {
 		useFakeWebSocket();
 		vi.useFakeTimers();
 		const client = createRealtimeClient({ url: "ws://live.test/v1" });
@@ -1866,13 +1869,17 @@ describe("RealtimeClient", () => {
 		const socket = connectAndAdmit();
 		answerHeartbeats(socket);
 		baselineSync(socket, "before");
-		subscription.autoRenew();
+		const stop = subscription.autoRenew();
 		await vi.advanceTimersByTimeAsync(1);
 		expect(subscription.getSnapshot()).toMatchObject({
 			status: "error",
 			error: { code: "QUERY_REFRESH_FAILED" },
 			data: [{ id: 1, title: "before" }],
 		});
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(seal).toHaveBeenCalledOnce();
+		if (stopBeforeRecovery) stop();
+		seal.mockImplementation(async () => query("automatic recovery"));
 		const pending = subscription.renew(query("correct"));
 		socket.receive({ type: "renewed", live_id: "41" });
 		await pending;
@@ -1881,6 +1888,14 @@ describe("RealtimeClient", () => {
 			error: undefined,
 			data: [{ id: 1, title: "before" }],
 		});
+		await vi.advanceTimersByTimeAsync(50_000);
+		expect(seal).toHaveBeenCalledTimes(stopBeforeRecovery ? 1 : 2);
+		if (!stopBeforeRecovery) {
+			expect(socket.sent.at(-1)).toMatchObject({
+				type: "renew",
+				authorization: query("automatic recovery").capability,
+			});
+		}
 		client.close();
 	});
 
