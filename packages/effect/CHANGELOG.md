@@ -1,5 +1,14 @@
 # @neon/effect
 
+## 0.5.16
+
+### Patch Changes
+
+- 553e34e: When a mutation's wait for its operations times out, the error now names the project, branch, and compute, lists the operations still running, and says to wait for them to finish and check the current state before retrying.
+- Updated dependencies [e3645e3]
+- Updated dependencies [553e34e]
+  - @neon/sdk@7.22.0
+
 ## 0.5.15
 
 ### Patch Changes
