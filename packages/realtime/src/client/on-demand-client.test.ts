@@ -648,8 +648,9 @@ describe("raw on-demand client", () => {
 	});
 });
 
-it("exposes immutable current-admission columns before loading any on-demand rows", () => {
-	const { subscription, socket } = setup();
+it("exposes immutable current-admission columns before loading any on-demand rows", async () => {
+	vi.useFakeTimers();
+	const { subscription, socket, sockets } = setup();
 	expect(subscription.getColumns()).toBeUndefined();
 	admit(socket);
 	const metadata = subscription.getColumns();
@@ -662,6 +663,12 @@ it("exposes immutable current-admission columns before loading any on-demand row
 	);
 	socket.close();
 	expect(subscription.getColumns()).toBeUndefined();
+	await vi.advanceTimersByTimeAsync(1000);
+	const next = sockets[1];
+	if (!next) throw new Error("missing reconnect");
+	admit(next);
+	expect(subscription.getColumns()).toEqual(columns);
+	expect(subscription.getColumns()).not.toBe(metadata);
 	subscription.unsubscribe();
 	expect(subscription.getColumns()).toBeUndefined();
 });

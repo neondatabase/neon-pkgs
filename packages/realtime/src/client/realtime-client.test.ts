@@ -2552,3 +2552,24 @@ function answerHeartbeats(socket: FakeWebSocket): void {
 			socket.receive({ type: "pong", token: message.token });
 	});
 }
+
+it.each([
+	true,
+	false,
+])("exposes eager result metadata independently of materialization (%s)", (materialize) => {
+	useFakeWebSocket();
+	const client = createRealtimeClient({ url: "ws://live.test" });
+	const subscription = materialize
+		? client.subscribe(query("metadata"))
+		: client.subscribe(query("metadata"), { materialize: false });
+	expect(subscription.getColumns()).toBeUndefined();
+	const socket = connectAndAdmit();
+	const columns = subscription.getColumns();
+	expect(columns?.map((column) => column.name)).toEqual(["id", "title"]);
+	baselineSync(socket, "metadata");
+	reset(socket, "2");
+	expect(subscription.getColumns()).toBe(columns);
+	subscription.unsubscribe();
+	expect(subscription.getColumns()).toBeUndefined();
+	client.close();
+});
