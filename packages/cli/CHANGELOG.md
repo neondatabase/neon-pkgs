@@ -1,5 +1,13 @@
 # neon
 
+## 9.15.3
+
+### Patch Changes
+
+- 7ce9546: `neon claim create` now prints the `neon claim accept <project-id>` command that gets the claim URL.
+- d78d3a8: `neon login` no longer crashes with `spawn xdg-open ENOENT` (or `spawn open ENOENT`) when no browser launcher is on PATH, such as the standalone binary on a headless Linux host. It prints a warning with the sign-in URL and keeps waiting; the URL finishes sign-in from a browser on that machine or through a port forwarded to it.
+- da68ca8: `neon init` no longer installs Neon skills and MCP, or writes an API key, for a detected GitHub Copilot CLI or Grok Build whose `copilot` or `grok` command is not on PATH. It skips the agent with a warning, and interactive pickers list it unchecked; pass `--agent github-copilot-cli` or `--agent grok-build` to set it up anyway.
+
 ## 9.15.2
 
 ### Patch Changes
