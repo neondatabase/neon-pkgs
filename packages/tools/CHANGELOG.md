@@ -1,5 +1,39 @@
 # @neon/tools
 
+## 2.22.0
+
+### Minor Changes
+
+- 3d6015a: `functions.deploy` takes a `config` input for config variables whose values the API returns, and `environment` now sets only write-only secret variables. Its output adds `secrets` and `config`. The `source` input of `logs.query` and `logs.fieldValues` accepts `ai_gateway`.
+
+### Patch Changes
+
+- b993df1: `resources.search` searches at most 20 projects at a time. It used to request every project of an organization at once, up to 1,200 open connections, which failed with `EMFILE` or `ECONNRESET` for accounts with many projects and broke other requests in the same process.
+- Updated dependencies [3d6015a]
+  - @neon/sdk@7.21.0
+  - @neon/effect@0.5.15
+
+## 2.21.5
+
+### Patch Changes
+
+- b53e694: `docs.get` (`get_doc`) rejects a slug that contains a NUL character with "Invalid doc slug: NUL characters are not allowed", reported as the caller's mistake. It used to send the request, get a 400 from neon.com, and fail as a server error.
+- 6cc611d: Regenerate schemas from the refreshed Neon OpenAPI spec. `zUpdateNeonAuthWebhookConfigBody` in `@neon/tools/schemas` gains a description; no tool input or output changed.
+- Updated dependencies [6cc611d]
+  - @neon/sdk@7.20.0
+  - @neon/effect@0.5.14
+
+## 2.21.4
+
+### Patch Changes
+
+- 4aedb06: The `auth.users.create` tool description now says the created user has no password.
+- 4fa7372: `database.inspect` rethrows the driver's `NeonDbError` when the connecting role cannot log in, instead of reporting it as an `InspectDiagnosticError`.
+- f9fdf56: SQL tools return `date` and `timestamp` (without time zone) values, and arrays of them, as the text Postgres sends, such as `"2026-11-25"` and `"2026-11-25 10:00:00.123456"`. Before, they were ISO strings built in the host's time zone: `"2026-11-25T00:00:00.000Z"` on a UTC host and `"2026-11-25T08:00:00.000Z"` in America/Los_Angeles. `timestamptz` values are unchanged.
+- Updated dependencies [de832d2]
+  - @neon/sdk@7.19.1
+  - @neon/effect@0.5.13
+
 ## 2.21.3
 
 ### Patch Changes

@@ -1,4 +1,4 @@
-import { API_KEYS_CONSOLE_URL } from "../auth_context.js";
+import { formatWait } from "../auth_context.js";
 import {
 	pluginsCommandProblemText,
 	type UnusablePluginsCommand,
@@ -108,8 +108,11 @@ export const NO_AGENT_SETUP_CONFLICT =
 export const INIT_NEEDS_YES =
 	"No interactive terminal. Re-run with -y to set up this directory with Recommended defaults: `neon init -y`. To pick each step instead, run `neon init` in a terminal, or see `neon init --help` for the flag that sets each step.";
 
-export const NON_TTY_LINK_NEEDS_AUTH =
-	"No interactive terminal. Sign in with `neon login`, then re-run, or pass --claimable.";
+export const nonTtyLinkNeedsAuth = (guidance: string): string =>
+	`No interactive terminal. Authenticate, then re-run, or pass --claimable.\n${guidance}`;
+
+export const expiredSessionWarning = (profile: string): string =>
+	`The stored Neon session for profile "${profile}" has expired and cannot be refreshed.`;
 
 export const MCP_OAUTH_FALLBACK =
 	"This CLI credential cannot mint an API key for the Neon MCP server. Configuring it with OAuth instead.";
@@ -164,38 +167,34 @@ export const PROGRESS = {
 	env: "Pulling Neon environment variables...",
 } as const;
 
-const saveKeyNext = (saveKey: string): string[] => [
-	"",
-	`No browser on this machine? Create an API key in any browser at ${API_KEYS_CONSOLE_URL}, then save it instead of signing in:`,
-	saveKey,
-];
-
-/** `deferred` carries the account and credential flags init was given. */
-export const unattendedUnauthedNext = (
-	saveKey: string,
-	deferred?: {
-		login: string;
-		link: string;
-	},
+/**
+ * `guidance` is `signInGuidance` for this environment without Claimable Neon, which init
+ * offers in its own block. `deferred` is true when init was given account flags, so `link`
+ * carries them.
+ */
+export const unattendedUnauthedNext = (input: {
+	guidance: string;
+	link: string;
+	deferred: boolean;
 	/** `claim create` refuses a directory that pins a project or an organization. */
-	claimable = true,
-): string[] => {
+	claimable: boolean;
+}): string[] => {
 	const cli = getCliName();
-	if (deferred !== undefined) {
+	const signIn = input.guidance.split("\n");
+	if (input.deferred) {
 		return [
-			"Link the project once the CLI is authenticated.",
-			deferred.login,
-			deferred.link,
-			...saveKeyNext(saveKey),
+			"Authenticate the CLI, then link the project.",
+			...signIn,
+			input.link,
 		];
 	}
 	return [
 		"Link a project with a Neon account and an authenticated CLI.",
 		"Sign up: https://neon.com/signup",
-		`${cli} login`,
-		`${cli} link`,
-		...saveKeyNext(saveKey),
-		...(claimable
+		...signIn,
+		"Then link a project:",
+		input.link,
+		...(input.claimable
 			? [
 					"",
 					"Or create a claimable project without an account. It expires in 72 hours unless claimed.",
@@ -205,19 +204,25 @@ export const unattendedUnauthedNext = (
 	];
 };
 
+export const signInStoppedNext = (
+	stopped: "timed-out" | "failed",
+	seconds: number,
+): string =>
+	stopped === "timed-out"
+		? `The browser sign-in was not approved within ${formatWait(seconds)}. Authenticate another way, or sign in again when the user can approve it.`
+		: "The browser sign-in failed. Authenticate another way, or sign in again.";
+
 export const PROJECT_PINNED_OFFLINE = "linked, not verified";
 
 export const offlinePinNext = (input: {
-	login: string;
+	guidance: string;
 	envPull?: string;
-	saveKey: string;
 }): string[] => [
-	"The link was written without contacting Neon. Sign in to use it:",
-	input.login,
+	"The link was written without contacting Neon. Authenticate to use it:",
+	...input.guidance.split("\n"),
 	...(input.envPull !== undefined
 		? ["Then pull the branch's environment variables:", input.envPull]
 		: []),
-	...saveKeyNext(input.saveKey),
 ];
 
 export const skippedLinkNext = (): string[] => [

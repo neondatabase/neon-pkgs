@@ -1,5 +1,90 @@
 # neon
 
+## 9.15.0
+
+### Minor Changes
+
+- 34be361: `neon functions new` declares a template's env as `{ value: process.env.X, required }` in `neon.ts`, using the `required` a registry template sets (default `true`). A project with an installed `@neon/config` older than 1.13.0 keeps getting `process.env.X!`, with a warning to upgrade.
+
+## 9.14.0
+
+### Minor Changes
+
+- 749f1fb: `neon ask "<question>"` takes the question as a positional, and `neon docs` and `neon docs search` accept `--query "<terms>"`. `neon ask --prompt` and `neon docs "<terms>"` keep working; passing the positional and the flag together is an error.
+- 209e8b4: `neon init -y` now signs you in with the browser when a coding agent runs it on your machine and no credential is found, so setup no longer needs a separate `neon login`. Sign-in prompts and "not signed in" errors now say how to authenticate in your environment: a terminal, a coding agent, an SSH session, or CI.
+- fa0b247: `neon functions new` reads the `neon.ts` a template ships next to each function (`functions/<operation>.neon.ts`) and merges what the selected functions need into your `neon.ts`: services such as `aiGateway`, buckets, and Function Triggers bound to the scaffolded function. Services are only turned on, and a bucket or trigger your `neon.ts` already declares is kept.
+
+## 9.13.0
+
+### Minor Changes
+
+- 3d6015a: `neon logs query` and `neon logs field-values` accept `--source ai_gateway` for AI Gateway log records.
+
+### Patch Changes
+
+- Updated dependencies [3d6015a]
+  - @neon/sdk@7.21.0
+  - @neon/config@1.14.17
+  - @neon/config-runtime@1.14.8
+
+## 9.12.4
+
+### Patch Changes
+
+- df2919e: `neon env pull` now updates every assignment of a variable your `.env` file sets more than once, so the last one no longer keeps a stale value, and it leaves multi-line quoted values intact. `neon dev`, `neon env pull`, and `--env` now read Windows (CRLF) line endings, multi-line values in double, single, or backtick quotes, and `\n` and `\r` escapes inside double quotes the way dotenv does. Pulled values with line breaks are written as `\n` escapes that read back unchanged.
+
+## 9.12.3
+
+### Patch Changes
+
+- 43d9513: `neon deploy`, `neon config apply`, and `pushConfig` no longer report a Realtime conflict on every run when `neon.ts` sets `allowedOrigins: ["*"]`. Neon stores `["*"]` as an empty list, and both allow every origin, so the two now count as the same setting.
+- Updated dependencies [43d9513]
+  - @neon/config@1.14.16
+  - @neon/config-runtime@1.14.7
+
+## 9.12.2
+
+### Patch Changes
+
+- 486c4ab: A coding agent's shell that has a terminal, such as the `!` shell of OpenCode, Kilo, Gemini CLI, Qwen Code, or Copilot CLI, now signs you in again in the browser when the stored session has expired, instead of exiting 1 with `Not signed in: profile "DEFAULT" holds a session that has expired`. Shells with no terminal still exit 1 with the `neon login` and API key options, and CI with the `NEON_API_KEY` option.
+- ec0db85: `neon link` and `neon init` now explain a `--project-id` the CLI cannot see by naming the credential in use (a profile's sign-in, a profile's API key, `NEON_API_KEY`, or `--api-key`) and the command that switches to one with access, instead of only suggesting the ID is wrong. SSO authorization errors on link's project and organization checks now reach the CLI's SSO recovery.
+- Updated dependencies [6cc611d]
+  - @neon/sdk@7.20.0
+  - @neon/config@1.14.15
+  - @neon/config-runtime@1.14.6
+
+## 9.12.1
+
+### Patch Changes
+
+- e28e33d: When a stored sign-in can no longer be refreshed, commands run in a terminal sign you in again in the browser and then finish, instead of failing with `invalid_grant`. Coding agents and shells with no terminal get `Not signed in: profile "DEFAULT" holds a session that has expired` with the `neon login` and API key options, and CI gets `Cannot run interactive auth in CI` with the `NEON_API_KEY` option; both exit 1. `neon me` reports the expired session as signed out.
+
+## 9.12.0
+
+### Minor Changes
+
+- 3eac1d5: Commands that take `--project-id` now read the `NEON_PROJECT_ID` environment variable when neither the flag nor the closest `.neon` names a project and no organization is given with `--org-id` or `.neon`. A linked directory keeps its project; pass `--project-id` to target another one.
+
+## 9.11.4
+
+### Patch Changes
+
+- 3e38c65: `neon login`, and any command that starts a browser sign-in, no longer crashes when the browser requests the sign-in callback more than once. A rejected or denied sign-in now exits 1 with the OAuth error.
+- 9450947: `neon init` treats a stored sign-in that has expired and can no longer be refreshed as signed out. `neon init -y` with `--org-id`, `--project-id`, and `--branch` now writes the link offline and `neon.ts`, then names `neon login` as the next step. Previously it failed at the link step without writing the link or `neon.ts`.
+- fedb0ce: `neon link` run inside an app that has its own `package.json` and `neon.ts`, under an already-linked folder, now links the app in its own `.neon` and pulls env vars into it instead of relinking the folder. Other commands run there keep using the folder's `.neon` and print a warning until the app is linked.
+- bdf52f4: `neon link`, `neon checkout`, `neon env pull`, and `neon claim create` now write a Nuxt app's Neon variables to `.env`, the file Nuxt loads by default, when the project has neither `.env` nor `.env.local`.
+- de832d2: `neon orgs spending-limit` and the SDK's `organizations.spendingLimit` now describe the amount as a spending notification threshold: Neon emails organization admins at 80% and 100% and keeps computes running. Command, method, and field names are unchanged.
+- Updated dependencies [de832d2]
+  - @neon/sdk@7.19.1
+  - @neon/config@1.14.14
+  - @neon/config-runtime@1.14.5
+
+## 9.11.3
+
+### Patch Changes
+
+- 1d50e46: `neon profile create` and `neon profile remove` print one line about the API key they revoke. A key that was already revoked is reported as already invalid instead of "may still be live", and a failed revoke warns once, with the reason.
+
 ## 9.11.2
 
 ### Patch Changes

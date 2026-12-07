@@ -86,6 +86,36 @@ afterEach(() => {
 });
 
 describe("trusted direct subscriptions", () => {
+	it("passes its wrapper identity through the hidden client without opening extra connections", async () => {
+		useFakeWebSocket();
+		const realtime = createRealtime({
+			secret: SECRET,
+			db: "app",
+			url: "ws://live.test/v1",
+			wrapper: "durable_streams",
+		});
+		try {
+			await realtime.subscribe(messagesByOwner("alice"));
+			await realtime.subscribe(messagesByOwner("bob"));
+			expect(FakeWebSocket.instances).toHaveLength(1);
+			const socket = defined(FakeWebSocket.instances[0]);
+			socket.open();
+			socket.receive({ type: "ready" });
+			expect(JSON.parse(String(socket.sent[0]?.metadata))).toMatchObject({
+				sdk: "javascript",
+				wrapper: "durable_streams",
+			});
+			expect(
+				socket.sent.filter((message) => message.type === "client_info"),
+			).toHaveLength(1);
+			expect(
+				socket.sent.filter((message) => message.type === "subscribe"),
+			).toHaveLength(2);
+		} finally {
+			realtime.close();
+		}
+	});
+
 	it("forwards diagnostics to the hidden client", async () => {
 		useFakeWebSocket();
 		const events: string[] = [];

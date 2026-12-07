@@ -10,7 +10,13 @@ import { fileURLToPath } from "node:url";
 import open from "open";
 import * as client from "openid-client";
 import { sendError } from "./analytics.js";
-import { hasTerminal, isAgentContext } from "./env.js";
+import {
+	AUTH_TIMEOUT_MINUTES,
+	authAudience,
+	formatWait,
+	signInGuidance,
+	signInStartedMessage,
+} from "./auth_context.js";
 import { matchErrorCode } from "./errors.js";
 import { log } from "./log.js";
 import type { ExtendedTokenSet } from "./types.js";
@@ -37,9 +43,6 @@ export const NEONCTL_SCOPES = [
 	"urn:neoncloud:orgs:permission",
 ] as const;
 
-// Long enough for a person to finish a sign-in that a coding agent relayed to them.
-export const AUTH_TIMEOUT_MINUTES = 10;
-
 export const defaultClientID = "neonctl";
 
 export type AuthProps = {
@@ -47,6 +50,20 @@ export type AuthProps = {
 	clientId: string;
 	allowUnsafeTls?: boolean;
 };
+
+/** The profile the sign-in writes to, so the printed alternatives name it, and how long it waits. */
+export type SignInTarget = {
+	profile: string;
+	explicitProfile: boolean;
+	timeoutSeconds?: number;
+};
+
+export class SignInTimeoutError extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = "SignInTimeoutError";
+	}
+}
 
 /** `terminal` is a dead grant. A network failure is not. */
 export class AuthRefreshError extends Error {
@@ -95,10 +112,25 @@ export const classifyRefreshFailure = (err: unknown): AuthRefreshError => {
 	);
 };
 
+const signInError = (err: unknown): Error => {
+	const rejection = oauthRejection(err);
+	const reason = rejection
+		? `The Neon authorization server rejected the sign-in: ${rejection.error}${
+				rejection.description ? `: ${rejection.description}` : ""
+			}`
+		: `Sign-in failed: ${err instanceof Error ? err.message : String(err)}`;
+	return new Error(
+		`${reason.replace(/\.?$/, ".")} Run the command again to sign in.`,
+	);
+};
+
 const oauthRejection = (
 	err: unknown,
 ): { error: string; description?: string } | null => {
-	if (err instanceof client.ResponseBodyError) {
+	if (
+		err instanceof client.ResponseBodyError ||
+		err instanceof client.AuthorizationResponseError
+	) {
 		return {
 			error: err.error,
 			...(err.error_description
@@ -248,11 +280,18 @@ export const revokeToken = async (
 	}
 };
 
-export const auth = async ({
-	oauthHost,
-	clientId,
-	allowUnsafeTls,
-}: AuthProps) => {
+export const auth = async (
+	{ oauthHost, clientId, allowUnsafeTls }: AuthProps,
+	target: SignInTarget = { profile: "DEFAULT", explicitProfile: false },
+) => {
+	const timeoutSeconds = target.timeoutSeconds ?? AUTH_TIMEOUT_MINUTES * 60;
+	const guidance = {
+		cli: getCliName(),
+		profile: target.profile,
+		explicitProfile: target.explicitProfile,
+		// Callers refuse CI before a sign-in starts, so one that runs there was allowed.
+		audience: authAudience({ forceAuth: true }),
+	};
 	log.debug("Discovering oauth server");
 	const configuration = await discover({
 		oauthHost,
@@ -280,13 +319,23 @@ export const auth = async ({
 	const codeChallenge = await client.calculatePKCECodeChallenge(codeVerifier);
 
 	return new Promise<ExtendedTokenSet>((resolve, reject) => {
+		// A code is accepted once, and RFC 6749 4.1.2 lets the server revoke the tokens it issued
+		// when the code is reused. A repeated callback must share that exchange, not redo it.
+		let exchange: Promise<client.TokenEndpointResponse> | undefined;
+
 		const timer = setTimeout(() => {
+			// An approval that arrived in time is still being exchanged and settles on its own.
+			if (exchange !== undefined) return;
+			// `neon init` keeps running after a timeout, and a listening server would hold it open.
+			server.close();
 			reject(
-				new Error(
-					`Authentication timed out after ${AUTH_TIMEOUT_MINUTES} minutes`,
+				new SignInTimeoutError(
+					`Authentication timed out after ${formatWait(timeoutSeconds)}.\n${signInGuidance(
+						{ ...guidance, offerClaimable: false },
+					)}`,
 				),
 			);
-		}, AUTH_TIMEOUT_MINUTES * 60_000);
+		}, timeoutSeconds * 1000);
 
 		const onRequest = async (
 			request: IncomingMessage,
@@ -295,7 +344,10 @@ export const auth = async ({
 			//
 			// Wait for callback and follow oauth flow.
 			//
-			if (!request.url?.startsWith("/callback")) {
+			const callbackUrl = request.url?.startsWith("/callback")
+				? new URL(request.url, `http://127.0.0.1:${listen_port}`)
+				: undefined;
+			if (callbackUrl?.pathname !== "/callback") {
 				response.writeHead(404);
 				response.end();
 				return;
@@ -312,16 +364,39 @@ export const auth = async ({
 				return;
 			}
 
+			if (
+				!callbackUrl.searchParams.has("code") &&
+				!callbackUrl.searchParams.has("error")
+			) {
+				response.writeHead(400);
+				response.end();
+				return;
+			}
+
 			log.debug(`Callback received: ${request.url}`);
-			const tokenSet: client.TokenEndpointResponse =
-				await client.authorizationCodeGrant(
-					configuration,
-					new URL(request.url, `http://127.0.0.1:${listen_port}`),
-					{
-						pkceCodeVerifier: codeVerifier,
-						expectedState: state,
-					},
+			exchange ??= client.authorizationCodeGrant(
+				configuration,
+				callbackUrl,
+				{
+					pkceCodeVerifier: codeVerifier,
+					expectedState: state,
+				},
+			);
+			let tokenSet: client.TokenEndpointResponse;
+			try {
+				tokenSet = await exchange;
+			} catch (err) {
+				response.writeHead(400, {
+					"Content-Type": "text/plain; charset=utf-8",
+				});
+				response.end(
+					"Sign-in failed. Return to the terminal for details.\n",
 				);
+				clearTimeout(timer);
+				reject(signInError(err));
+				server.close();
+				return;
+			}
 
 			response.writeHead(200, { "Content-Type": "text/html" });
 			createReadStream(
@@ -359,14 +434,12 @@ export const auth = async ({
 		});
 
 		log.info(
-			`Awaiting authentication in web browser (up to ${AUTH_TIMEOUT_MINUTES} minutes).`,
+			signInStartedMessage({
+				...guidance,
+				authUrl: authUrl.href,
+				timeoutSeconds,
+			}),
 		);
-		log.info(`Auth Url: ${authUrl}`);
-		if (isAgentContext(process.env, hasTerminal())) {
-			log.info(
-				`Sign-in finishes only in a browser on this machine. If that isn't possible, stop this command and run \`${getCliName()} me\` for other ways to authenticate.`,
-			);
-		}
 
 		open(authUrl.href).catch((err: unknown) => {
 			const msg = `Failed to open web browser. Please copy & paste auth url to authenticate in browser.`;

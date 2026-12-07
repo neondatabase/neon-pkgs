@@ -75,6 +75,8 @@ neon login
 
 `neon auth` is an alias of `neon login`. The `login` command launches a browser window where you can authorize the Neon CLI to access your Neon account. Running a Neon CLI command in a terminal without authenticating with [neon login](https://neon.com/docs/cli/auth) automatically launches the browser authentication process, except for `neon me`, which reports that you are not signed in. When stdin, stdout, and stderr are all pipes or files, as in a coding agent's shell or a script, the command exits with an error that names `neon login` and the API key options instead of waiting for a browser. `neon login` itself still starts the browser sign-in there.
 
+A stored sign-in expires for good when Neon no longer accepts its refresh token. In a terminal, including a coding agent's shell that has one, the next command prints `Profile "DEFAULT" holds a session that has expired. Signing in again.`, runs the browser sign-in, and then finishes. In CI and in a shell with no terminal on stdin, stdout, or stderr, the command exits 1 instead with `Not signed in: profile "DEFAULT" holds a session that has expired` (in CI, `Cannot run interactive auth in CI. Profile "DEFAULT" holds a session that has expired.`) and the same `neon login`, API key, or `NEON_API_KEY` options. The expired credential stays on disk until `neon login` replaces it, so `neon me` keeps reporting it.
+
 Alternatively, you can authenticate a connection with a Neon API key using the `--api-key` option when running a Neon CLI command. For example, an API key is used with the following `neon projects list` command:
 
 ```bash
@@ -359,7 +361,7 @@ The Neon CLI supports autocompletion, which you can configure in a few easy step
 
 ## Linking a project
 
-`neon link` is a Vercel-style command that binds the current directory to a Neon project. It picks (or creates) an organization and a project and writes a `.neon` file (`{ "orgId", "projectId", "branch" }`) that subsequent commands run in this directory (or any sub-directory) pick up automatically. Personal-account projects omit `orgId`.
+`neon link` is a Vercel-style command that binds the current directory to a Neon project. It picks (or creates) an organization and a project and writes a `.neon` file (`{ "orgId", "projectId", "branch" }`) that subsequent commands run in this directory (or any sub-directory) pick up automatically. Personal-account projects omit `orgId`. Every command that takes `--project-id` resolves the project from the flag, then `.neon`, then the `NEON_PROJECT_ID` environment variable, so a linked directory keeps its project when the variable names another one; pass `--project-id` to target that one instead. An organization from `--org-id` or an org-only `.neon` also skips `NEON_PROJECT_ID`, so the command uses that organization's only project as it does without the variable. `link`, `init`, `set-context`, `api-keys`, `profile`, and `mcp` don't read `NEON_PROJECT_ID`.
 
 `link` resolves what it can and **verifies every identifier you pass** before writing, so a successful `.neon` always has a project and a branch (and an organization when the project has one):
 
@@ -442,7 +444,7 @@ neon link --clear
 neon link --no-checks --org-id org-abc123 --project-id polished-snowflake-12345678 --branch main
 ```
 
-Every supplied identifier is checked before anything is written, with actionable errors — e.g. `Project '…' not found`, `You don't have access to project '…'`, `Organization '…' not found, or your API key doesn't have access to it`, `Project '…' belongs to organization 'A', not 'B'`, or `Branch '…' not found in project '…'. Available branches: …`.
+Every supplied identifier is checked before anything is written, with actionable errors — e.g. `Project '…' was not found, or the Neon account signed in to profile "DEFAULT" cannot access it` (followed by the commands that switch account or credential), `Organization '…' not found, or your API key doesn't have access to it`, `Project '…' belongs to organization 'A', not 'B'`, or `Branch '…' not found in project '…'. Available branches: …`.
 
 **Agents and scripts:** `neon link -y` selects the only organization and project. If several exist, it prints their IDs (human table, or `--output json` / `--output yaml`) and names the flag to pass. `--org-id` alone, without `-y` and without a TTY, is not a completed link — pass `--project-id` or `-y`. `neon link --help` prints the explicit-flag recipe.
 
@@ -487,7 +489,7 @@ The key difference: `link` resolves and **verifies** before writing a complete c
 
 ### open
 
-`open` launches the linked project's page in the Neon Console. It reads the closest `.neon` file without authenticating or calling the Neon API, so it works from any sub-directory of a linked project.
+`open` launches the linked project's page in the Neon Console. It reads `--project-id`, then the closest `.neon` file, then `NEON_PROJECT_ID`, without authenticating or calling the Neon API, so it works from any sub-directory of a linked project.
 
 ```bash
 neon open
@@ -513,11 +515,12 @@ The project is resolved through the standard neon chain, each entry winning over
 
 1. `--project-id <id>` flag
 2. `projectId` from the closest `.neon` file (found by walking up from the current directory — see "Where `.neon` lives" below)
-3. If still unresolved and the API key maps to exactly one project, that project is auto-detected (same behaviour as `branches` and `connection-string`)
+3. The `NEON_PROJECT_ID` environment variable, unless `--org-id` or `.neon` names an organization
+4. If still unresolved and the API key (or the organization from `--org-id` or `.neon`) maps to exactly one project, that project is auto-detected (same behaviour as `branches` and `connection-string`)
 
 If none of those resolve a project, `checkout` prints a telling error explaining the chain above. In an interactive terminal it then offers to run `neon link` in the current folder so you can pick (or create) a project on the spot; once linked, it continues and pins the requested branch. In non-interactive contexts (CI or no TTY) it exits with a non-zero code and the same guidance instead of prompting.
 
-The resolved branch is then written (by name) to the same `.neon` file `link` uses:
+The resolved branch is then written (by name) to the same `.neon` file `link` uses, together with the project. A project taken from `NEON_PROJECT_ID` is written too, so from then on that directory uses `.neon` and ignores a different value of the variable:
 
 ```bash
 $ neon checkout main --project-id polished-snowflake-12345678
@@ -571,7 +574,7 @@ The human-readable summary line goes to stderr and the diff body to stdout, so `
 
 ### env pull
 
-`env pull` writes the linked branch's Neon environment variables into a local dotenv file: an existing `.env` if you have one, otherwise `.env.local` (override with `--file <path>`). Only Neon-managed keys are written (see the table below); any other lines in the file are preserved. The branch comes from the closest `.neon` file, so no `--branch` is needed (pass `--branch <id|name>` to target another branch).
+`env pull` writes the linked branch's Neon environment variables into a local dotenv file: an existing `.env`, else an existing `.env.local`; with neither, `.env` in a Nuxt app (a `nuxt.config.*` file in the project directory), since Nuxt loads only `.env` by default, and `.env.local` everywhere else (override with `--file <path>`). Only Neon-managed keys are written (see the table below); any other lines in the file are preserved. The branch comes from the closest `.neon` file, so no `--branch` is needed (pass `--branch <id|name>` to target another branch).
 
 **What gets pulled**, in precedence order:
 
@@ -679,9 +682,9 @@ neon dev                       # loads .env, then .env.local (overrides .env)
 neon dev --env .env.staging    # loads only .env.staging
 ```
 
-`dev` writes nothing. To reuse the branch credential behind the AI Gateway and object storage, it reads only the file `env pull` writes (`.env` when it exists, otherwise `.env.local`), so an override in the other file cannot pair one credential's key ID with another's secret. Without a file to read from it issues one on every start and leaves the last one live — it has nowhere to keep it, and so cannot name it to revoke it. It says so when it happens; run `env pull` (or just `link` / `checkout`) once and restarts reuse the credential instead.
+`dev` writes nothing. To reuse the branch credential behind the AI Gateway and object storage, it reads only the file `env pull` writes (see [`env pull`](#env-pull)), so an override in the other file cannot pair one credential's key ID with another's secret. Without a file to read from it issues one on every start and leaves the last one live — it has nowhere to keep it, and so cannot name it to revoke it. It says so when it happens; run `env pull` (or just `link` / `checkout`) once and restarts reuse the credential instead.
 
-**Where `.neon` lives**: `link` writes `.neon` into the **current working directory** by default. If an existing `.neon` is found in any parent directory, that file is reused — so commands run from a sub-directory of a linked project still pick up the project's context. To pin the location explicitly, pass `--context-file <path>`. `neon init` always writes `.neon` into the current directory.
+**Where `.neon` lives**: `link` writes `.neon` into the **current working directory** by default. If an existing `.neon` is found in any parent directory, that file is reused — so commands run from a sub-directory of a linked project still pick up the project's context. One exception: run inside an app that has its own `package.json` and `neon.ts` (or `neon.mts`, `neon.js`, `neon.mjs`) but no `.neon`, under a linked folder, `link` writes the app's own `.neon` and pulls env vars into the app instead of relinking the folder. `link --clear` and `link --branch` alone still act on the folder's `.neon`. Other commands keep using the folder's `.neon` there and print a warning until the app is linked. To pin the location explicitly, pass `--context-file <path>`. `neon init` always writes `.neon` into the current directory.
 
 **The project directory** is the directory holding that `.neon`, or the current directory when there is none. The project's `neon.ts` and the default `.env` / `.env.local` live there and nowhere else: a `neon.ts` in a parent directory never applies. An explicit `--config` or `--file` path still wins.
 
@@ -821,7 +824,8 @@ neon deploy
 
 1. `--project-id <id>` flag
 2. `projectId` from the closest `.neon` file (found by walking up from the current directory — see "Where `.neon` lives" above)
-3. If still unresolved and the API key maps to exactly one project, that project is auto-detected
+3. The `NEON_PROJECT_ID` environment variable, unless `--org-id` or `.neon` names an organization
+4. If still unresolved and the API key (or the organization from `--org-id` or `.neon`) maps to exactly one project, that project is auto-detected
 
 The branch is chosen with `--branch <id|name>`; without it the project's default branch is used. The policy is the `neon.ts` in the project directory (next to `.neon`, or the current directory without one); pass `--config <path>` to point at another file.
 
@@ -899,7 +903,7 @@ When a package cannot be bundled — a native addon with no esbuild loader, or a
 
 After scaffolding, an interactive terminal asks about dependency install and git, then finishes agent setup before asking whether to link a Neon project. Dependency install is last, except when the template has a `neon.ts` and you chose to link — then install runs first so the link flow can pull env. `--default` / `-y` skips the template, install, git, and agent pickers, then installs agent tooling for project folders, else the host CLI agent. If none are found, it exits: pass `--agent <name>`, run from a supported agent, or omit `--default` / `-y` in a terminal to pick. `--agent` / `-a` names coding agents, skips agent selection, and is forwarded to `plugins`, or to `skills` and `mcp`, not both. Linking uses `neon link -y`: the only organization and project are selected, or their IDs are printed and the command exits. `--no-agent-setup` and `--no-link` skip those steps. Non-interactive without `--default` prints next steps and does not init git, set up agents, or link; it installs dependencies only when you pass `--install`.
 
-When the template has a `neon.ts` and its dependencies are installed and the project is linked, bootstrap checks the env vars its functions read against the env file link pulled into (`.env.local`). If all are set, a terminal asks `Deploy this project to Neon now?` and runs `neon deploy --env .env.local`; `--default` leaves that command under `Next:`. If some are unset, `Next:` names them. `--deploy` installs, links, and deploys without asking, and fails with `neon deploy`'s error when an env var is unset. It refuses `--no-install` and `--no-link`, and needs `--default` outside a terminal.
+When the template has a `neon.ts` and its dependencies are installed and the project is linked, bootstrap checks the env vars its functions read against the env file link pulled into (see [`env pull`](#env-pull) for which file that is). If all are set, a terminal asks `Deploy this project to Neon now?` and runs `neon deploy --env <that file>`; `--default` leaves that command under `Next:`. If some are unset, `Next:` names them. `--deploy` installs, links, and deploys without asking, and fails with `neon deploy`'s error when an env var is unset. It refuses `--no-install` and `--no-link`, and needs `--default` outside a terminal.
 
 Pass a target directory (or `.` for the current one). In an interactive terminal you pick the template from a list; in CI / non-interactive contexts pass `--template <id>`.
 
@@ -931,7 +935,7 @@ The target directory must be empty unless you pass `--force` (a lone `.git` is i
 
 Recommended installs the Neon plugin for every detected agent (global config, project folders, and the host CLI). Plugin-capable agents get the plugin; the rest get skills and MCP. If none are detected, it installs the default Neon skills for Cursor and Codex in this directory (`./.agents/skills`) and does not configure MCP. It then links a project when the CLI is authenticated, and writes `neon.ts` using the package manager already in the directory. When init links an existing project, `neon.ts` is written from that branch's current services, as `neon config init --from-branch` does; a new project, an already-linked directory, or an offline pin gets the starter policy (Postgres only).
 
-Unauthenticated `-y` skips linking and prints the next step: sign up at https://neon.com/signup, then `neon login`, `neon link`, or `neon claim create` (no account, expires in 72 hours unless claimed). `-y` never opens a browser. Without `-y`, a signed-out init with no terminal on stdin, stdout, or stderr stops at the link step with the sign-in error that names `neon login`. `-y` with `--project-id` or other account flags links when the CLI is already signed in. Without credentials, `--org-id`, `--project-id`, and `--branch` together write `.neon` offline (as `neon link --no-checks` does), and init prints `neon login` as the next step; Neon checks the IDs on the first command that reaches it. With only some of those flags, init still installs agent tooling and writes `neon.ts`, then prints `neon login` and the `neon link` command with those flags.
+When the stored sign-in has expired and can no longer be refreshed, init prints a warning naming its profile, and `-y` treats the run as signed out. When a coding agent runs unauthenticated `-y` on this machine outside CI (detected from the agent's environment, such as `CURSOR_AGENT=1`), init starts the browser sign-in before it installs agent tooling, prints the Auth Url for the agent to relay, and waits up to 90 seconds for it at the link step; with `--org-id`, `--project-id`, and `--branch` it then links online rather than offline. A sign-in nobody approves in time finishes init signed out (exit 0, with the next steps below); a rejected sign-in finishes the same way and exits 1. Every other unauthenticated `-y` run (a terminal, a script, CI, an SSH session, Linux without a display) skips linking and prints the next step for that environment: sign up at https://neon.com/signup, then `neon login` or an API key (`NEON_API_KEY` in CI), `neon link`, or `neon claim create` (no account, expires in 72 hours unless claimed). Without `-y`, a signed-out init with no terminal on stdin, stdout, or stderr stops at the link step with the sign-in error that names `neon login`; in a terminal, the link step signs in again in the browser. `-y` with `--project-id` or other account flags links when the CLI is already signed in. Without credentials, `--org-id`, `--project-id`, and `--branch` together write `.neon` offline (as `neon link --no-checks` does), and init prints how to authenticate as the next step; Neon checks the IDs on the first command that reaches it. With only some of those flags, init still installs agent tooling and writes `neon.ts`, then prints how to authenticate and the `neon link` command with those flags.
 
 When init picks MCP auth (no `--mcp-auth`) and the CLI credential is an organization or project-scoped API key, which cannot mint the MCP server's key, init configures MCP with OAuth instead and continues. With `--mcp-auth api-key`, init skips MCP, finishes linking and `neon.ts`, then reports `Neon setup failed.` with the `neon mcp` commands to retry and exits 1.
 
@@ -1046,11 +1050,12 @@ Supported agents match `neon mcp`, minus agents that cannot install skills: `ant
 
 ## Ask the Neon assistant (`ask`)
 
-`neon ask --prompt` asks the hosted Neon assistant a question about Neon. It does not log in and does not use your Neon account.
+`neon ask "<question>"` asks the hosted Neon assistant a question about Neon. It does not log in and does not use your Neon account. `--prompt "<question>"` is the same as the positional; passing both is an error.
 
 ```bash
+neon ask "How do schema-only branches work?"
+neon ask "How do schema-only branches work?" --output json
 neon ask --prompt "How do schema-only branches work?"
-neon ask --prompt "How do schema-only branches work?" --output json
 ```
 
 Default table output is the assistant's text. On a TTY that is a spinner, then the streamed reply. `--output json` and `--output yaml` print `{ "text": "…" }` after the full response.
@@ -1068,11 +1073,12 @@ Default table output is `Feedback received. Thank you!`. `--output json` and `--
 
 ## Search neon.com (`docs search`)
 
-`neon docs search <query>` searches neon.com: the docs, API reference, PostgreSQL tutorial, guides, FAQs, changelog, and blog. `neon docs <query>` is the same search with the same options. It does not log in and does not use your Neon account. It uses the same search as the neon.com search box. The search service records the query, the CLI version, and the detected coding agent; `--no-analytics` turns that off.
+`neon docs search <terms>` searches neon.com: the docs, API reference, PostgreSQL tutorial, guides, FAQs, changelog, and blog. `neon docs <terms>` is the same search with the same options. `--query "<terms>"` is the same as the positional on `docs` and `docs search`; passing both is an error. It does not log in and does not use your Neon account. It uses the same search as the neon.com search box. The search service records the query, the CLI version, and the detected coding agent; `--no-analytics` turns that off.
 
 ```bash
 neon docs search "reset a branch"
 neon docs "reset a branch"
+neon docs --query "reset a branch"
 neon docs search "create branch" --category api --category docs
 neon docs search "pg_dump" --limit 5 --output json
 ```
@@ -1112,7 +1118,7 @@ The plugins CLI installs every plugin it finds in the Neon plugin package. Today
 
 `neon snapshots` (alias `neon snapshot`) manages **snapshots** — point-in-time backups of a branch that you can list, rename, expire, restore into a branch, or schedule automatically. Snapshots are a Beta Neon feature and were previously only available in the Console and REST API; this command group brings them to the CLI.
 
-Every sub-command resolves the project through the standard chain (`--project-id`, then the `.neon` context file, then a single-project auto-detect). Branch-scoped sub-commands (`create`, `schedule`) default to the branch pinned in `.neon`, falling back to the project's default branch, and accept `--branch <id|name>`. The `get`, `update`, `delete`, and `restore` sub-commands take a snapshot **id or name** as their positional argument (an id wins; an ambiguous name errors and asks you to use the id).
+Every sub-command resolves the project through the standard chain (`--project-id`, then the `.neon` context file, then `NEON_PROJECT_ID`, then a single-project auto-detect). Branch-scoped sub-commands (`create`, `schedule`) default to the branch pinned in `.neon`, falling back to the project's default branch, and accept `--branch <id|name>`. The `get`, `update`, `delete`, and `restore` sub-commands take a snapshot **id or name** as their positional argument (an id wins; an ambiguous name errors and asks you to use the id).
 
 ```bash
 # Snapshot the head of the current/default branch
@@ -1168,7 +1174,25 @@ Without a template, a terminal asks which one to use; anything else exits with t
 
 A template's `layout` decides what you get. `router` writes one module per operation plus a generated `index.ts` that dispatches on the URL path, and declares one function. `separate` declares each operation as its own function under the slug the template gives it. Without `--operation` or `--all-operations`, a TTY asks which operations to include and anything else uses the template's recommended ones.
 
-Variables a template needs are declared on each function in `neon.ts` (`env: { API_KEY: process.env.API_KEY! }`) and added, without values, to `.env.example` next to it. Values are never written to `.env` or `.env.local` for you: a blank placeholder there would deploy as an empty string and delete the live value. Put the real value in the file `env pull` uses and deploy with `neon config apply --env .env.local`. `neon dev` loads it automatically.
+Variables a template needs are declared on each function in `neon.ts` (`env: { API_KEY: { value: process.env.API_KEY, required: true } }`, with `required` taken from the template) and added, without values, to `.env.example` next to it. A project whose installed `@neon/config` is older than 1.13.0 gets `API_KEY: process.env.API_KEY!` instead, with a warning to upgrade. Values are never written to `.env` or `.env.local` for you: a blank placeholder there would deploy as an empty string and delete the live value. Put the real value in the file `env pull` uses and deploy with `neon config apply --env <that file>`. `neon dev` loads it automatically.
+
+A template says what each function needs on the branch with a `neon.ts` next to its module: `functions/<operation>.neon.ts`, or `functions/index.neon.ts` for a template without operations. It is an ordinary `neon.ts` that declares that one function and what it uses:
+
+```ts
+// functions/describe.neon.ts
+import { defineConfig } from "@neon/config/v1";
+
+export default defineConfig({
+  aiGateway: true,
+  functions: { describe: { name: "Describe uploads", source: "./describe.ts" } },
+  buckets: { uploads: {} },
+  triggers: {
+    "describe-uploads": { type: "storage_object_created", function: "describe", bucket: "uploads", prefix: "images/" },
+  },
+});
+```
+
+For each selected function, `neon functions new` merges that file into the project's `neon.ts`. A service any of them turns on (`auth`, `dataApi`, `aiGateway`, `preview.realtime`) is turned on, including one set to `false`; a template never turns a service off. Buckets and triggers are added by name, and one that `neon.ts` already declares is kept as it is and named under `Next:`. Each trigger is bound to the function its module is scaffolded as; in a `router` template it posts to the operation's route, so the trigger leaves out `functionPath`. The file is read as data and never run, so it can only hold literal values, and it is validated like any `neon.ts`. With `--no-add-to-config`, `Next:` lists what to declare by hand.
 
 Nothing is written until every check passes: a file that already exists with different contents needs `--force`, and a slug `neon.ts` already declares needs `--slug`, `--force`, or `--no-add-to-config`. A `separate` template sets its own slugs, so `--slug` only changes its directory; remove the existing declarations from `neon.ts`, or use `--force` or `--no-add-to-config`.
 
@@ -1178,7 +1202,7 @@ The registry is moving from [`registry/`](https://github.com/neondatabase/exampl
 
 `neon triggers` (alias `neon trigger`) manages Function triggers on a branch. Types are `schedule` (a five-field UTC cron expression) and `storage_object_created` (an object-storage bucket, with an optional object-key prefix).
 
-Every sub-command resolves the project through the standard chain (`--project-id`, then the `.neon` context file, then a single-project auto-detect) and the branch through `--branch <id|name>`, the `.neon` pin, or the project's default branch.
+Every sub-command resolves the project through the standard chain (`--project-id`, then the `.neon` context file, then `NEON_PROJECT_ID`, then a single-project auto-detect) and the branch through `--branch <id|name>`, the `.neon` pin, or the project's default branch.
 
 ```bash
 neon triggers create --function-slug uptime --name uptime-check --cron '*/15 * * * *'
@@ -1241,9 +1265,9 @@ neon inspect db stalled-queries --output json
 
 ## Logs (`logs`)
 
-`neon logs` reads the log records the services on a branch emit — Neon Functions, object storage, Postgres computes, and Neon Auth. **Logs are currently available only for projects in `aws-us-east-2`, `aws-us-east-1`, `aws-eu-central-1`, and `aws-ap-southeast-1`.** `--source neon_auth` fails with a 404 until Neon Auth logs are enabled for the project, even when the other sources return logs.
+`neon logs` reads the log records the services on a branch emit — Neon Functions, object storage, Postgres computes, Neon Auth, and the AI Gateway. **Logs are currently available only for projects in `aws-us-east-2`, `aws-us-east-1`, `aws-eu-central-1`, and `aws-ap-southeast-1`.** `--source neon_auth` fails with a 404 until Neon Auth logs are enabled for the project, and `--source ai_gateway` until AI Gateway logs are, even when the other sources return logs.
 
-Every sub-command resolves the project through the standard chain (`--project-id`, then the `.neon` context file, then a single-project auto-detect), and takes `--branch <id|name>`, defaulting to the project's default branch. `logs query` searches the previous hour by default; `logs field-values` searches the previous six hours. The maximum time window is seven days.
+Every sub-command resolves the project through the standard chain (`--project-id`, then the `.neon` context file, then `NEON_PROJECT_ID`, then a single-project auto-detect), and takes `--branch <id|name>`, defaulting to the project's default branch. `logs query` searches the previous hour by default; `logs field-values` searches the previous six hours. The maximum time window is seven days.
 
 Use `neon logs query` for structured filters or LogQL with formatted records and cursor
 pagination. Use [`neon logs loki`](#loki-api-logs-loki) for the Loki read API, label
@@ -1627,7 +1651,7 @@ Every subcommand except `list` takes `--org-id`. Without it, the CLI uses the or
 
 `members update` and `invitations create` take `--role`: `admin`, `member`, `editor`, `viewer`, or `collaborator`. The API decides which of them an organization accepts. Every invitee is emailed, and anyone who already has a Neon account joins immediately.
 
-`spending-limit set` takes dollars with up to two decimals and sends cents. The limit sends emails at 80% and 100% and does not suspend computes. JSON and YAML output keep the API's `spending_limit_cents`, and `members list` keeps the API's `{ member, user }` items. Role changes, member removal, and the spending limit writes need an organization admin.
+`spending-limit set` takes dollars with up to two decimals and sends cents. It sets a spending notification threshold, not a cap: Neon emails organization admins at 80% and 100% and does not suspend computes. To suspend computes at a quota, set [per-project consumption limits](https://neon.com/docs/guides/consumption-limits). JSON and YAML output keep the API's `spending_limit_cents`, and `members list` keeps the API's `{ member, user }` items. Role changes, member removal, and spending notification threshold changes need an organization admin.
 
 ## Commands
 
@@ -1728,7 +1752,7 @@ Global options are supported with any Neon CLI command.
 
 - <a id="analytics"></a>`--analytics`
 
-  Analytics are enabled by default to gather information about the CLI commands and options that are used by our customers. This data collection assists in offering support, and allows for a better understanding of typical usage patterns so that we can improve user experience. Neon does not collect user-defined data, such as project IDs or command payloads, except the question passed to `neon ask --prompt` and the query passed to `neon docs` or `neon docs search`. Each successful command also reports the Neon agent skills recorded in the user-level skills lock and in the current directory's `skills-lock.json`: the skill names, their lock hashes, and whether each is behind its source, read from local files without a network request. The Neon search service records each `neon docs` and `neon docs search` query with the CLI version and the detected coding agent; with `--no-analytics` it records nothing. When the CLI fails on an internal bug (a JavaScript `TypeError`, `ReferenceError`, `RangeError`, or `SyntaxError`), it also sends that error to Neon's Sentry: the error type, the message only when it is a standard JavaScript message that names nothing but code (any other message is replaced), the stack trace with file paths cut to the package (`neon/dist/...`), the CLI and Node.js versions, and whether it ran in CI or a coding agent. To opt-out of analytics data collection and error reports, specify `--no-analytics` or `--analytics false`.
+  Analytics are enabled by default to gather information about the CLI commands and options that are used by our customers. This data collection assists in offering support, and allows for a better understanding of typical usage patterns so that we can improve user experience. Neon does not collect user-defined data, such as project IDs or command payloads, except the question passed to `neon ask` and the query passed to `neon docs` or `neon docs search`. Each successful command also reports the Neon agent skills recorded in the user-level skills lock and in the current directory's `skills-lock.json`: the skill names, their lock hashes, and whether each is behind its source, read from local files without a network request. The Neon search service records each `neon docs` and `neon docs search` query with the CLI version and the detected coding agent; with `--no-analytics` it records nothing. When the CLI fails on an internal bug (a JavaScript `TypeError`, `ReferenceError`, `RangeError`, or `SyntaxError`), it also sends that error to Neon's Sentry: the error type, the message only when it is a standard JavaScript message that names nothing but code (any other message is replaced), the stack trace with file paths cut to the package (`neon/dist/...`), the CLI and Node.js versions, and whether it ran in CI or a coding agent. To opt-out of analytics data collection and error reports, specify `--no-analytics` or `--analytics false`.
 
 - <a id="version"></a>`-v, --version`
 

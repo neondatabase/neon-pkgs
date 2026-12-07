@@ -1,3 +1,4 @@
+export type { RealtimeWrapper } from "../usage-metadata.js";
 export type {
 	PostgreSQLBytesParser,
 	PostgreSQLParserForOid,

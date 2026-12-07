@@ -1,0 +1,112 @@
+{
+	"name": "@neon/durable-streams",
+	"version": "0.0.1",
+	"license": "Apache-2.0",
+	"description": "An embeddable Durable Streams server for Neon",
+	"type": "module",
+	"engines": {
+		"node": ">=20.19.0"
+	},
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/neondatabase/neon-pkgs.git",
+		"directory": "packages/durable-streams"
+	},
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"import": "./dist/index.js",
+			"default": "./dist/index.js"
+		},
+		"./migrations": {
+			"types": "./dist/migrations.d.ts",
+			"import": "./dist/migrations.js",
+			"default": "./dist/migrations.js"
+		},
+		"./neon": {
+			"types": "./dist/neon.d.ts",
+			"import": "./dist/neon.js",
+			"default": "./dist/neon.js"
+		},
+		"./s3": {
+			"types": "./dist/s3.d.ts",
+			"import": "./dist/s3.js",
+			"default": "./dist/s3.js"
+		},
+		"./subscriptions": {
+			"types": "./dist/subscriptions.d.ts",
+			"import": "./dist/subscriptions.js",
+			"default": "./dist/subscriptions.js"
+		},
+		"./operations": {
+			"types": "./dist/operations.d.ts",
+			"import": "./dist/operations.js",
+			"default": "./dist/operations.js"
+		}
+	},
+	"files": [
+		"dist",
+		"migrations",
+		"README.md",
+		"NOTICE"
+	],
+	"sideEffects": false,
+	"scripts": {
+		"build": "tsc --noEmit && tsdown && tsc --noEmit -p tsconfig.test.json",
+		"test": "vitest --passWithNoTests",
+		"test:ci": "vitest run --passWithNoTests",
+		"test:package": "node scripts/test-package.mjs",
+		"tsc": "tsc",
+		"test:e2e": "vitest run --config vitest.neon.config.ts --project qualification",
+		"test:integration:neon": "vitest run --config vitest.neon.config.ts --project integration",
+		"test:neon": "vitest run --config vitest.neon.config.ts --project neon",
+		"test:conformance": "vitest run --config vitest.neon.config.ts --project conformance",
+		"test:conformance:neon": "node scripts/neon-test-conformance.mjs",
+		"test:function": "vitest run --config vitest.neon.config.ts --project function",
+		"test:recovery": "vitest run --config vitest.neon.config.ts --project recovery",
+		"test:hints": "vitest run --config vitest.neon.config.ts --project hints",
+		"neon:test:create": "node --env-file-if-exists=.env.neon.local scripts/neon-test-environment.mjs create",
+		"neon:test:delete": "node --env-file-if-exists=.env.neon.local scripts/neon-test-environment.mjs delete",
+		"neon:test:deploy": "node scripts/neon-test-function.mjs",
+		"benchmark:load": "node benchmarks/load.mjs",
+		"benchmark:replay:deploy": "node benchmarks/deploy-replay.mjs",
+		"benchmark:replay": "node benchmarks/replay.mjs"
+	},
+	"peerDependencies": {
+		"pg": "^8.16.3"
+	},
+	"devDependencies": {
+		"@durable-streams/server-conformance-tests": "0.3.7",
+		"@neon/functions": "workspace:*",
+		"@neon/sdk": "workspace:*",
+		"@types/node": "catalog:",
+		"@types/pg": "8.20.0",
+		"esbuild": "0.28.2",
+		"fast-check": "4.10.2",
+		"fflate": "0.8.3",
+		"pg": "8.23.1",
+		"typescript": "catalog:",
+		"vitest": "catalog:durable-streams",
+		"tsdown": "catalog:",
+		"@vitest/coverage-v8": "catalog:durable-streams",
+		"console-fail-test": "catalog:",
+		"@neon/e2e-harness": "workspace:*",
+		"vite": "catalog:durable-streams"
+	},
+	"dependencies": {
+		"@aws-sdk/client-s3": "3.1169.0",
+		"@neon/realtime": "workspace:*",
+		"ipaddr.js": "2.5.0",
+		"ws": "catalog:"
+	},
+	"author": {
+		"name": "Neon",
+		"url": "https://neon.com"
+	},
+	"main": "dist/index.js",
+	"types": "dist/index.d.ts",
+	"publishConfig": {
+		"access": "public",
+		"provenance": false
+	}
+}

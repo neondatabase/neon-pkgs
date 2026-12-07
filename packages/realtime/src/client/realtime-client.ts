@@ -63,6 +63,7 @@ class RealtimeClientImpl implements RealtimeClient {
 		this.events = createClientEventSink(options);
 		this.coordinator = new ConnectionCoordinator({
 			url: options.url,
+			wrapper: options.wrapper,
 			events: this.events,
 			webSocketFactory: options.webSocketFactory,
 		});

@@ -91,6 +91,30 @@ afterEach(() => {
 });
 
 describe("RealtimeClient", () => {
+	it("identifies a wrapper on the shared connection", () => {
+		useFakeWebSocket();
+		const client = createRealtimeClient({
+			url: "ws://live.test/v1",
+			wrapper: "durable_streams",
+		});
+		try {
+			client.subscribe(query("one"));
+			client.subscribe(query("two"));
+			expect(FakeWebSocket.instances).toHaveLength(1);
+			const socket = defined(FakeWebSocket.instances[0]);
+			socket.open();
+			socket.receive({ type: "ready" });
+			expect(JSON.parse(String(socket.sent[0]?.metadata)).wrapper).toBe(
+				"durable_streams",
+			);
+			expect(
+				socket.sent.filter((message) => message.type === "subscribe"),
+			).toHaveLength(2);
+		} finally {
+			client.close();
+		}
+	});
+
 	it.each([
 		["a partial refresh", true, false],
 		["a partial refresh", true, true],

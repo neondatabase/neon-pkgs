@@ -580,7 +580,7 @@ Branch-scoped Neon Functions (beta).
 | `get({ projectId, branchId, slug })` | `NeonFunction` | |
 | `update({ projectId, branchId, slug, …input })` | `NeonFunction` | `input`: `{ name? }` |
 | `delete({ projectId, branchId, slug })` | **→void** | |
-| `deploy({ projectId, branchId, slug, …input })` | `NeonFunctionDeployment` | multipart — `input`: `{ zip?: Blob \| File, runtime?: "nodejs24", environment?: string }` (`environment` is a JSON-encoded `Record<string, string>`) |
+| `deploy({ projectId, branchId, slug, …input })` | `NeonFunctionDeployment` | multipart — `input`: `{ zip?: Blob \| File, runtime?: "nodejs24", environment?: string, config?: string }` (`environment` patches write-only secret variables and `config` patches config variables the API returns; each is a JSON-encoded `Record<string, string>`) |
 
 ```ts
 // Deploy a bundled index.mjs inside a zip (first deploy must include zip)
@@ -703,8 +703,8 @@ scopes.
 | `list({ projectId, branchId })` | `CredentialMeta[]` | |
 | `create({ projectId, branchId, …input })` | `CreateCredentialResponse` | `input`: `{ name?, scopes, principal_type: "user", expires_at? }`. `expires_at` is 1 minute to 365 days from now (else 400); omit it for a credential that never expires |
 | `revoke({ projectId, branchId, tokenId })` | **→void** | |
-| `reveal({ projectId, branchId, tokenId })` | `CredentialSecret` | `{ token_id, api_token, s3_secret_access_key }` — no `branch_id`. 404 if revoked, expired, or wrong project. 409 if issued before secret retrieval; rotate to obtain one |
-| `rotate({ projectId, branchId, tokenId })` | `RotateCredentialResponse` | Not idempotent. A lost 200 already committed; create a replacement and revoke this one. After rotate, a replica may briefly accept the old secret. Keeps the credential's `expires_at`; an expired credential can't be rotated |
+| `reveal({ projectId, branchId, tokenId })` | `CredentialSecret` | `{ token_id, api_token, s3_secret_access_key }` — no `branch_id`. 404 if revoked, expired, or wrong project. 409 if issued before secret retrieval; rotate to obtain one. 403 `AIGW_CREDENTIAL_NEON_MANAGED` if Neon manages its AI Gateway policy |
+| `rotate({ projectId, branchId, tokenId })` | `RotateCredentialResponse` | Not idempotent. A lost 200 already committed; create a replacement and revoke this one. After rotate, a replica may briefly accept the old secret. Keeps the credential's `expires_at`; an expired credential can't be rotated. 403 `AIGW_CREDENTIAL_NEON_MANAGED` if Neon manages its AI Gateway policy |
 
 ```ts
 const { data: created, error: createError } = await neon.credentials.create(
@@ -776,7 +776,7 @@ enable Realtime on the new branch.
 ### `neon.logs`
 
 Branch-scoped logs from the services running on a branch — Neon Functions, object
-storage, Postgres computes, and Neon Auth (private beta).
+storage, Postgres computes, Neon Auth, and the AI Gateway (private beta).
 
 Being private beta shows. On a given branch the three calls answer the same way, except that
 `fields` takes no `source`:
@@ -785,15 +785,17 @@ Being private beta shows. On a given branch the three calls answer the same way,
 | --- | --- |
 | Telemetry not available in the branch's region | `404`, `reason: "telemetry_not_enabled"` |
 | `source: "neon_auth"` (on `query` or `fieldValues`) while the project's Neon Auth logs are not enabled | `404`, `reason: "telemetry_not_enabled"` |
+| `source: "ai_gateway"` (on `query` or `fieldValues`) while the project's AI Gateway logs are not enabled | `404`, `reason: "telemetry_not_enabled"` |
 | Project or branch missing, or no access to it | `404`, `reason: "branch_not_found"` |
 | Telemetry available, nothing recorded in the window | `200` with an empty `logs` / `values` array |
 | Telemetry available, backend down | `503`, which the client retries on by default |
 
 **The two 404s need different handling, and only `reason` tells them apart.** Telemetry is
-region-gated and the region is fixed at project creation, so without `source: "neon_auth"`,
-`telemetry_not_enabled` is a permanent property of the branch and an ordinary outcome to
-design around. With `source: "neon_auth"` it means only that the project's Neon Auth logs
-are not enabled; the other sources can still return logs, and the answer can change.
+region-gated and the region is fixed at project creation, so without `source: "neon_auth"`
+or `source: "ai_gateway"`, `telemetry_not_enabled` is a permanent property of the branch
+and an ordinary outcome to design around. With one of those two sources it means only that
+the project's logs for that service are not enabled; the other sources can still return
+logs, and the answer can change.
 `branch_not_found` is a real error — a wrong id or a key without access — and should not
 be absorbed into the same path. Both arrive as `NeonNotFoundError`, and `reason` is not
 lifted onto the error, so it has to be read off the API's body, which the SDK keeps as
@@ -818,9 +820,9 @@ if (error) {
 ```
 
 Two more limits worth knowing, because the spec is wider than the backend. `source` is a
-four-value enum, but only `function` and `storage` were observed emitting; no branch
-produced a `pg_endpoint` record, and `neon_auth` has so far answered only with the `404`
-above. And `minimum_severity` can be rejected outright with a
+five-value enum, but only `function` and `storage` were observed emitting; no branch
+produced a `pg_endpoint` record, and `neon_auth` and `ai_gateway` have so far answered only
+with an empty array or the `404` above. And `minimum_severity` can be rejected outright with a
 `400` (`NeonApiError`, `kind: "api"`) reading
 `"minimum_severity is not supported by this branch's log backend"` — so filter on
 `severity_text` if you need it to work everywhere.
@@ -1036,7 +1038,7 @@ await neon.consumption.perProject({
 
 Every method takes `orgId`, which defaults to the client's `orgId`; with neither, the call
 fails with a `NeonClientError` before any request. Role changes, member removal, the
-spending limit writes, and creating or revoking keys need an organization admin.
+spending notification threshold changes, and creating or revoking keys need an organization admin.
 
 | Method | Returns | Notes |
 | --- | --- | --- |
@@ -1048,7 +1050,7 @@ spending limit writes, and creating or revoking keys need an organization admin.
 | `invitations.list({ orgId? })` | `Invitation[]` | |
 | `invitations.create({ orgId?, invitations })` | `Invitation[]` | `invitations`: `[{ email, role }]`; each invitee is emailed |
 | `spendingLimit.get({ orgId? })` | `SpendingLimitResponse` | `spending_limit_cents` is `null` when unset |
-| `spendingLimit.set({ orgId?, spendingLimitCents })` | `SpendingLimitResponse` | Launch and Scale plans; notifies at 80% and 100%, never suspends computes |
+| `spendingLimit.set({ orgId?, spendingLimitCents })` | `SpendingLimitResponse` | Launch and Scale plans; sets a spending notification threshold (emails at 80% and 100%, does not suspend computes) |
 | `spendingLimit.delete({ orgId? })` | **→void** | idempotent |
 | `apiKeys.list({ orgId? })` | `OrgApiKeysListResponseItem[]` | `project_id` is set on project-scoped keys |
 | `apiKeys.create({ orgId?, keyName, projectId? })` | `OrgApiKeyCreateResponse` | the `key` token is shown **once**; needs a personal API key |
