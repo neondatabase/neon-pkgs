@@ -69,7 +69,6 @@ jobs:
             - name: Smoke standalone binary
               run: |
                   bin="./packages/cli/bundle/neon"
-                  test -x "$bin" || (echo "Missing standalone binary at $bin" && exit 1)
                   "$bin" --version
                   "$bin" --help >/dev/null
                   "$bin" projects --help >/dev/null

@@ -40,8 +40,8 @@ permissions:
     id-token: write # mint the JFrog OIDC token in ./.github/actions/prepare
 
 concurrency:
-    group: e2e-gateway-${{ github.ref }}
-    cancel-in-progress: true
+    group: e2e-gateway-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
     gateway:
