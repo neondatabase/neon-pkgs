@@ -365,17 +365,11 @@ const authWiringSteps = (dir: string): string[] | undefined => {
 	) {
 		return undefined;
 	}
-	const srcDir = existsSync(join(dir, "src", "app")) ? "src/" : "";
-	const pm = resolvePackageManager(dir);
-	const install = installCommandFrom(dir, pm, ["@neon/auth"]);
-	const build = commandFrom(dir, `${pm} run build`);
+	const install = installCommandFrom(dir, resolvePackageManager(dir), [
+		"@neon/auth",
+	]);
 	return [
-		`1. Install the SDK (needs Next.js 16 or later): ${install}`,
-		"2. Add NEON_AUTH_COOKIE_SECRET (32+ characters: openssl rand -base64 32) to the env file next to NEON_AUTH_BASE_URL.",
-		`3. ${srcDir}lib/auth/server.ts: import { createNeonAuth } from "@neon/auth/next/server"; export const auth = createNeonAuth({ baseUrl: process.env.NEON_AUTH_BASE_URL!, cookies: { secret: process.env.NEON_AUTH_COOKIE_SECRET! } });`,
-		`4. ${srcDir}app/api/auth/[...path]/route.ts: import { auth } from "@/lib/auth/server"; export const { GET, POST, PUT, PATCH, DELETE } = auth.handler();`,
-		"5. Call auth.getSession() and query the database in async Server Components rendered inside <Suspense>, not at the top of a page. With cacheComponents enabled, next build fails on uncached or runtime data read outside <Suspense>, and on export const dynamic = 'force-dynamic'.",
-		`6. Run ${build}. Setup is done only when it passes and GET /api/auth/get-session returns JSON, not a 404 page.`,
+		`Install: ${install}`,
 		"Guide: https://neon.com/docs/auth/quick-start/nextjs-api-only.md",
 	];
 };
@@ -590,28 +584,22 @@ const resolveInitDataApiChoice = async (
 	}
 };
 
-/** `command` prefixed with a `cd` when the project is not the cwd. */
-const commandFrom = (dir: string, command: string): string => {
-	const rel = relative(process.cwd(), dir);
-	if (rel === "") return command;
-	const target = rel.length <= dir.length ? rel : dir;
-	return `cd ${shellQuote(target)} && ${command}`;
-};
-
-/** The install command to print, through {@link commandFrom}. */
+/** The install command to print, prefixed with a `cd` when the project is not the cwd. */
 export const installCommandFrom = (
 	dir: string,
 	pm: PackageManager,
 	missing: readonly string[],
 	options?: AddOptions,
-): string =>
-	commandFrom(
+): string => {
+	const command = formatInstallCommand(pm, [...missing], {
+		...options,
 		dir,
-		formatInstallCommand(pm, [...missing], {
-			...options,
-			dir,
-		}),
-	);
+	});
+	const rel = relative(process.cwd(), dir);
+	if (rel === "") return command;
+	const target = rel.length <= dir.length ? rel : dir;
+	return `cd ${shellQuote(target)} && ${command}`;
+};
 
 /** Install the config packages the project is missing, or say how to. */
 export const ensureConfigPackages = async (
@@ -1735,7 +1723,7 @@ export const applyCmd = async (props: ConfigProps): Promise<void> => {
 		: undefined;
 	if (authSteps) {
 		log.warning(
-			"Neon Auth is enabled on the branch, but this Next.js app does not depend on @neon/auth, so /api/auth/get-session returns 404 until these steps are done:",
+			"Neon Auth is enabled on the branch, but this Next.js app does not depend on @neon/auth, so /api/auth/get-session returns 404 until the SDK is installed and wired up.",
 		);
 		for (const step of authSteps) log.info(`  ${step}`);
 	}
