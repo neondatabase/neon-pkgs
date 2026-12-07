@@ -136,7 +136,6 @@ export class Subscription<Row>
 						error: this.refreshError,
 					}),
 				);
-				this.stopAutoRenew?.();
 			},
 			subscription: this,
 		});
