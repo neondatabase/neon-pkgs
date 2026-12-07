@@ -22,6 +22,8 @@ on:
             - "pnpm-workspace.yaml"
             - "package.json"
             - ".github/workflows/e2e-durable-streams.yml"
+    schedule:
+        - cron: "30 9 * * *"
     workflow_dispatch: ~
 
 permissions:
