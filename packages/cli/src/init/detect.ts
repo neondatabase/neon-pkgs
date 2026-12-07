@@ -3,6 +3,7 @@ import {
 	credentialInputs,
 	selectCredential,
 } from "@neon-internals/cli-core/auth_selection";
+import type { CredentialLocation } from "@neon-internals/cli-core/credentials";
 import {
 	DEFAULT_PROFILE,
 	locationOf,
@@ -41,14 +42,21 @@ export type DetectInitEnvironmentOptions = {
 	interactive?: boolean;
 };
 
+/**
+ * A stored credential that cannot be read counts as signed in, so the link step reports why.
+ * A profile that does not resolve (an unknown --profile) counts as signed out.
+ */
 const listingHasCredentials = (configDir: string, profile: string): boolean => {
+	let at: CredentialLocation;
 	try {
-		const listing = storeFor(configDir).inspect(
-			locationOf(resolveProfile(configDir, profile)),
-		);
-		return listing.credentials !== null;
+		at = locationOf(resolveProfile(configDir, profile));
 	} catch {
 		return false;
+	}
+	try {
+		return storeFor(configDir).inspect(at).file !== "missing";
+	} catch {
+		return true;
 	}
 };
 

@@ -451,6 +451,64 @@ describe("neon init -y with no credential", () => {
 	});
 });
 
+describe("neon init -y with a stored credential it cannot read", () => {
+	const linkArgs = [
+		"init",
+		"-y",
+		"--no-agent-setup",
+		"--no-config",
+		"--project-id",
+		"test",
+		"--branch",
+		"main",
+		"--output",
+		"table",
+	];
+
+	test("fails on an unreadable keyring item instead of finishing with the link skipped", async () => {
+		writeFileSync(
+			join(configDir, "profiles.json"),
+			JSON.stringify({
+				version: 1,
+				profiles: { DEFAULT: { credentials: "keyring" } },
+			}),
+		);
+		const result = await untilExit(forkCli(linkArgs, {}));
+
+		expect(result.code).toBe(1);
+		expect(result.output).toMatch(/ERROR: .*OS keyring/);
+		expect(result.output).not.toContain("Neon setup needs a next step.");
+		expect(existsSync(join(cwd, ".neon"))).toBe(false);
+	});
+
+	test("fails on a credentials file it cannot read instead of finishing with the link skipped", async () => {
+		mkdirSync(join(configDir, "credentials.json"));
+		const result = await untilExit(forkCli(linkArgs, {}));
+
+		expect(result.code).toBe(1);
+		expect(result.output).toContain("EISDIR");
+		expect(result.output).not.toContain("Neon setup needs a next step.");
+		expect(existsSync(join(cwd, ".neon"))).toBe(false);
+	});
+
+	test("fails on a damaged credentials file instead of signing a coding agent in", async () => {
+		writeFileSync(join(configDir, "credentials.json"), "{not json", {
+			mode: 0o600,
+		});
+		const result = await untilExit(
+			forkCli(linkArgs, { CURSOR_AGENT: "1" }),
+		);
+
+		expect(result.code).toBe(1);
+		expect(result.output).not.toContain("Signing in to Neon...");
+		expect(result.output).not.toContain("Auth Url:");
+		expect(result.output).toContain(
+			`ERROR: ${join(configDir, "credentials.json")}`,
+		);
+		expect(existsSync(join(cwd, ".neon"))).toBe(false);
+	});
+});
+
 describe("neon profile", () => {
 	test("create --mint names the profile's key command while signing in", async () => {
 		const output = await untilSignInStarts(
