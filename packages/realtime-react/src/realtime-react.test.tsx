@@ -734,6 +734,7 @@ class TestClient<Row> implements RealtimeClient {
 }
 
 class TestSubscription<Row> implements MaterializedLiveQuerySubscription<Row> {
+	getColumns = () => undefined;
 	private snapshotListeners = new Set<
 		(snapshot: LiveQuerySnapshot<Row>) => void
 	>();

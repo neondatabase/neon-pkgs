@@ -186,7 +186,7 @@ export class Subscription<Row>
 	}
 
 	getColumns = (): readonly Readonly<WireColumn>[] | undefined =>
-		this.columns;
+		this.state.status === "error" || this.closed ? undefined : this.columns;
 
 	getState = (): LiveQueryState => this.state;
 
