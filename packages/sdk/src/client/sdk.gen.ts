@@ -4762,6 +4762,9 @@ export const getProjectBranchAiGateway = <ThrowOnError extends boolean = false>(
  * `source=neon_auth` returns a 404 `telemetry_not_enabled` response when
  * Neon Auth logs are not enabled for this project.
  *
+ * `source=ai_gateway` returns a 404 `telemetry_not_enabled` response when
+ * AI Gateway logs are not enabled for this project.
+ *
  * Give the window either as `since` — a duration ending at `end_time`, or
  * at the current time when `end_time` is omitted — or as an explicit
  * `start_time`. Supplying both is rejected.
@@ -5152,6 +5155,9 @@ export const revokeCredential = <ThrowOnError extends boolean = false>(options: 
  * A credential issued before secret retrieval was supported has no
  * recoverable secret and returns 409 — rotate it to obtain one.
  *
+ * A credential whose AI Gateway policy is managed by Neon can't be
+ * revealed and returns 403 with code `AIGW_CREDENTIAL_NEON_MANAGED`.
+ *
  * **Note**: This endpoint is currently in Beta.
  *
  */
@@ -5205,6 +5211,9 @@ export const revealCredential = <ThrowOnError extends boolean = false>(options: 
  * including the platform-internal `function` and `system` credentials —
  * is reported as not found, indistinguishable from an unknown
  * `token_id`.
+ *
+ * A credential whose AI Gateway policy is managed by Neon can't be
+ * rotated and returns 403 with code `AIGW_CREDENTIAL_NEON_MANAGED`.
  *
  * **Note**: This endpoint is currently in Beta.
  *
@@ -5347,10 +5356,17 @@ export const updateProjectBranchFunction = <ThrowOnError extends boolean = false
  * Deploy code to a function
  *
  * Creates a deployment for the function. Supply any subset of zip,
- * environment, and runtime; omitted fields inherit the
- * function's latest version. At least one field must be supplied. The
- * first deployment of a function must include zip. The newest deployment
- * becomes active.
+ * environment, config, and runtime; omitted fields inherit the
+ * function's latest successful deployment. A deployment whose build
+ * failed is never inherited from, so resend its changes with the next
+ * deployment. At least one field must be supplied. The first deployment
+ * of a function must include zip. The newest deployment becomes active.
+ *
+ * Environment variables are classified per name as either a **secret**
+ * (write-only; set through `environment`) or **config** (readable; set
+ * through `config`). A name is in exactly one class. A secret can never be
+ * reclassified as config (`409`); a config variable can be made a secret by
+ * setting it through `environment`.
  *
  * **Note**: This endpoint is currently in Beta.
  *

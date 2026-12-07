@@ -5,8 +5,16 @@ import {
 	recordCommandSuccessExtras,
 	takeCommandSuccessExtras,
 } from "../analytics.js";
+import { SignInTimeoutError } from "../auth.js";
+import {
+	authAudience,
+	canSignInUnattended,
+	signInGuidance,
+	UNATTENDED_SIGN_IN_SECONDS,
+} from "../auth_context.js";
 import { DEFAULT_CLAIMABLE_ORIGIN } from "../claimable/api.js";
 import { readLinkedClaimableCredentials } from "../claimable/state.js";
+import { expiredSessionProfile } from "../commands/auth.js";
 import { create as createClaimableProject } from "../commands/claim.js";
 import {
 	type ConfigInitProps,
@@ -20,7 +28,11 @@ import {
 	CONFIG_INIT_SERVICES,
 	parseConfigInitServices,
 } from "../config_template.js";
-import { contextBranch, readContextFile } from "../context.js";
+import {
+	contextBranch,
+	neonConfigFilename,
+	readContextFile,
+} from "../context.js";
 import { log } from "../log.js";
 import { type AgentType, getAgentDisplayName } from "../mcp/agents.js";
 import { CannotMintApiKeyError } from "../mcp/mint.js";
@@ -33,7 +45,7 @@ import {
 	type UnusablePluginsCommand,
 	unusablePluginsCommands,
 } from "../plugins/targets.js";
-import { hasNeonConfigFile, neonConfigFilename } from "../project.js";
+import { hasNeonConfigFile } from "../project.js";
 import { skillsInstallableAgents } from "../skills/targets.js";
 import type { CommonProps } from "../types.js";
 import { getCliName } from "../utils/cli_name.js";
@@ -46,6 +58,7 @@ import {
 	pullInitEnv as defaultPullInitEnv,
 	type InitAuthOptions,
 	resolveInitConfigApi,
+	signInBeforeLink,
 } from "./auth.js";
 import { InitCancelled, raceSigint, restoreCursor } from "./cancelled.js";
 import {
@@ -78,6 +91,7 @@ import {
 	configInitNext,
 	envPullFailedNext,
 	existingConfigNext,
+	expiredSessionWarning,
 	installFailedNext,
 	MCP_API_KEY_NEEDS_AUTH,
 	MCP_SCOPED_NEEDS_PROJECT,
@@ -87,12 +101,13 @@ import {
 	mcpConfigLocationUnavailable,
 	mcpKeyFailedNext,
 	NO_AGENTS_FALLBACK_STATUS,
-	NON_TTY_LINK_NEEDS_AUTH,
 	namedAgentsUnavailable,
 	newConfigNext,
+	nonTtyLinkNeedsAuth,
 	offlinePinNext,
 	PROGRESS,
 	PROJECT_PINNED_OFFLINE,
+	signInStoppedNext,
 	skippedLinkNext,
 	toolingFailedNext,
 	unattendedUnauthedNext,
@@ -229,6 +244,8 @@ export type InitProps = CommonProps & {
 	pickServices?: () => Promise<NeonService[]>;
 	pickPackageManager?: () => Promise<PackageManager | undefined>;
 	linkProject?: RunLink;
+	/** How long `-y` waits for a sign-in it started for a coding agent (tests). */
+	signInTimeoutSeconds?: number;
 	createClaimable?: InitClaimFn;
 	initConfig?: InitConfigFn;
 	/** Overrides the trailing `env pull` (tests). Production calls the real one in-process. */
@@ -293,6 +310,22 @@ const deferredLinkCommands = (
 		)}`,
 	};
 };
+
+/** The ways to authenticate, with init's `--profile` and `--config-dir` in each command. */
+const initSignInGuidance = (
+	props: InitProps,
+	commands: { login: string; saveKey: string },
+): string =>
+	signInGuidance({
+		cli: getCliName(),
+		profile: selectProfileName(props.profile),
+		explicitProfile: Boolean(
+			props.profile?.trim() || process.env.NEON_PROFILE?.trim(),
+		),
+		offerClaimable: false,
+		audience: authAudience(),
+		commands: { signIn: commands.login, saveKey: commands.saveKey },
+	});
 
 const expandTelemetryServices = (
 	services: readonly NeonService[],
@@ -620,7 +653,10 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			...(props.detectAgent ? { detectAgent: props.detectAgent } : {}),
 			...(props.hasLocalCredentials
 				? { hasLocalCredentials: props.hasLocalCredentials }
-				: {}),
+				: {
+						expiredSessionProfile: () =>
+							expiredSessionProfile({ ...auth, configDir }),
+					}),
 			interactive: yes ? false : undefined,
 		};
 		const detection = await detectInitEnvironment(detectOpts);
@@ -638,6 +674,9 @@ export const runInit = async (props: InitProps): Promise<void> => {
 
 		if (shouldPrintInitBanner(yes)) {
 			printInitBanner();
+		}
+		if (detection.expiredSession !== null) {
+			log.warning(expiredSessionWarning(detection.expiredSession));
 		}
 
 		const skipAgents = props.agentSetup === false;
@@ -705,6 +744,32 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			if (alreadyLinked) {
 				throw new Error(CLAIMABLE_ALREADY_LINKED);
 			}
+		}
+
+		// Without credentials, -y signs in only for a coding agent on this machine, and only when it
+		// would link; anywhere else it leaves linking as a next step. The sign-in starts before the
+		// tooling installs so its wait overlaps them: agent harnesses kill long commands.
+		const signInUnattended =
+			yes &&
+			!detection.authenticated &&
+			props.link !== false &&
+			props.claimable !== true &&
+			!(alreadyLinked && !hasExplicitLinkInputs) &&
+			canSignInUnattended();
+		const signInTimeoutSeconds =
+			props.signInTimeoutSeconds ?? UNATTENDED_SIGN_IN_SECONDS;
+		let signInFailure: unknown;
+		let signInStopped: "timed-out" | "failed" | undefined;
+		let signedInHere = false;
+		let pendingSignIn:
+			| Promise<{ ok: true } | { ok: false; error: unknown }>
+			| undefined;
+		if (signInUnattended) {
+			printInitProgress(PROGRESS.auth);
+			pendingSignIn = signInBeforeLink(auth, signInTimeoutSeconds).then(
+				() => ({ ok: true as const }),
+				(error: unknown) => ({ ok: false as const, error }),
+			);
 		}
 
 		const recommended = mode === "recommended";
@@ -1064,9 +1129,10 @@ export const runInit = async (props: InitProps): Promise<void> => {
 		let claimExpiresAt: string | undefined;
 		let linkedExisting = false;
 		const noLink = props.link === false;
-		// -y never opens a browser, so without credentials it leaves linking as a next step.
 		const linkByDefault =
-			detection.authenticated || (hasExplicitLinkInputs && !yes);
+			detection.authenticated ||
+			(hasExplicitLinkInputs && !yes) ||
+			signInUnattended;
 
 		if (noLink) {
 			funnel.link = alreadyLinked ? "already_linked" : "skipped";
@@ -1105,7 +1171,14 @@ export const runInit = async (props: InitProps): Promise<void> => {
 				props.pickProjectSetup ?? pickInitProjectSetupInteractively
 			)();
 		} else {
-			throw new Error(NON_TTY_LINK_NEEDS_AUTH);
+			throw new Error(
+				nonTtyLinkNeedsAuth(
+					initSignInGuidance(
+						props,
+						deferredLinkCommands(props, linkInputs),
+					),
+				),
+			);
 		}
 
 		// Pulling before neon.ts exists would miss the services it declares.
@@ -1172,13 +1245,34 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			claimExpiresAt = stored?.expiresAt;
 		} else if (projectSetup === "link") {
 			step = "link";
-			printInitProgress(
-				detection.authenticated ? PROGRESS.link : PROGRESS.auth,
-			);
-			const linkProject = props.linkProject ?? runAuthenticatedLink;
-			const linkResult = await linkProject(linkProps);
-			linkedExisting = linkResult?.created === false;
-			funnel.link = "linked";
+			if (pendingSignIn !== undefined) {
+				// A timed-out sign-in finishes as unauthenticated -y does; a rejected or broken one
+				// does too, then exits 1.
+				const signIn = await pendingSignIn;
+				if (signIn.ok) {
+					signedInHere = true;
+				} else {
+					recordInitError(funnel, "link", signIn.error);
+					funnel.link = "skipped";
+					if (signIn.error instanceof SignInTimeoutError) {
+						signInStopped = "timed-out";
+					} else {
+						signInStopped = "failed";
+						signInFailure = signIn.error;
+					}
+				}
+			}
+			if (signInStopped === undefined) {
+				printInitProgress(
+					detection.authenticated || signedInHere
+						? PROGRESS.link
+						: PROGRESS.auth,
+				);
+				const linkProject = props.linkProject ?? runAuthenticatedLink;
+				const linkResult = await linkProject(linkProps);
+				linkedExisting = linkResult?.created === false;
+				funnel.link = "linked";
+			}
 		}
 
 		// With org, project, and branch all named, the pin needs no API call. Neon
@@ -1215,7 +1309,8 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			mcpAuth === "api-key" &&
 			// Only -y is still signed out here; without it, link may have signed in.
 			yes &&
-			!detection.authenticated
+			!detection.authenticated &&
+			!signedInHere
 		) {
 			mcpState.error = new Error(MCP_API_KEY_NEEDS_AUTH);
 			mcpState.reason = "signed-out";
@@ -1547,24 +1642,30 @@ export const runInit = async (props: InitProps): Promise<void> => {
 
 		const next: string[] = [];
 		const commands = deferredLinkCommands(props, linkInputs);
+		if (signInStopped !== undefined) {
+			next.push(signInStoppedNext(signInStopped, signInTimeoutSeconds));
+		}
 		if (pinnedOffline) {
 			next.push(
 				...offlinePinNext({
-					login: commands.login,
+					guidance: initSignInGuidance(props, commands),
 					...(extraServices || existingConfig
 						? {}
 						: { envPull: commands.envPull }),
-					saveKey: commands.saveKey,
 				}),
 			);
 		} else if (pendingUnauthed) {
 			next.push(
-				...unattendedUnauthedNext(
-					commands.saveKey,
-					hasExplicitLinkInputs ? commands : undefined,
-					readContextFile(contextFile).projectId === undefined &&
+				...unattendedUnauthedNext({
+					guidance: initSignInGuidance(props, commands),
+					link: hasExplicitLinkInputs
+						? commands.link
+						: `${getCliName()} link`,
+					deferred: hasExplicitLinkInputs,
+					claimable:
+						readContextFile(contextFile).projectId === undefined &&
 						readContextFile(contextFile).orgId === undefined,
-				),
+				}),
 			);
 			const deferredMcp = mcpDeferredNext();
 			if (deferredMcp.length > 0) {
@@ -1623,7 +1724,8 @@ export const runInit = async (props: InitProps): Promise<void> => {
 		) {
 			outcome = "success";
 		}
-		const deferredError = toolingFailures[0]?.error ?? mcpState.error;
+		const deferredError =
+			toolingFailures[0]?.error ?? mcpState.error ?? signInFailure;
 		if (deferredError !== undefined) {
 			outcome = "error";
 		}

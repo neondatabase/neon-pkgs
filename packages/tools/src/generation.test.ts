@@ -253,7 +253,7 @@ describe("generated operation coverage", () => {
 			"The opaque credential id (e.g. nak_live_<32hex>).",
 		);
 		expect(description("functions.deploy", "zip")).toBe(
-			"Base64-encoded ZIP of the function source. Omit to reuse the latest bundle; required for the first deployment.",
+			"Base64 ZIP of the function source; required for the first deployment.",
 		);
 		expect(
 			description("postgres.dataApi.create", "add_default_grants"),

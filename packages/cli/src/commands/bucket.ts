@@ -35,7 +35,7 @@ const MAX_OBJECT_BYTES = 100 * 1024 * 1024; // 100 MB
 // object key/prefix) is always a positional, never a flag.
 const scopeOptions = {
 	"project-id": {
-		describe: "Project ID",
+		describe: "Project ID (default: .neon, else NEON_PROJECT_ID)",
 		type: "string",
 	},
 	branch: {
@@ -70,7 +70,7 @@ export const builder = (argv: yargs.Argv) =>
 		.usage("$0 bucket <sub-command> [options]")
 		.options({
 			"project-id": {
-				describe: "Project ID",
+				describe: "Project ID (default: .neon, else NEON_PROJECT_ID)",
 				type: "string",
 			},
 		})

@@ -3,6 +3,7 @@ export type {
 	PaginationDemand,
 	PaginationValue,
 } from "../pagination/demand.js";
+export type { RealtimeWrapper } from "../usage-metadata.js";
 export { createPaginationOrdering } from "./pagination/ordering.js";
 export type {
 	PaginatedLiveQueryOptions,
