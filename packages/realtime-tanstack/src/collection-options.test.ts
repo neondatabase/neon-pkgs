@@ -1064,6 +1064,7 @@ class TestClient<Row extends object> implements RealtimeClient {
 }
 
 class TestRawSubscription<Row> implements RawLiveQuerySubscription<Row> {
+	getColumns = () => undefined;
 	private readonly appliedTxids = new Set<string>();
 	private readonly txWaiters = new Map<
 		string,

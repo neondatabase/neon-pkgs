@@ -27,6 +27,7 @@ export type {
 	AutoRenewOptions,
 	LiveQueryBatchInfo,
 	LiveQueryChange,
+	LiveQueryColumn,
 	LiveQueryError,
 	LiveQuerySnapshot,
 	LiveQueryState,
