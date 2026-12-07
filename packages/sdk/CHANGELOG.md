@@ -1,5 +1,15 @@
 # @neon/sdk
 
+## 7.22.0
+
+### Minor Changes
+
+- e3645e3: Refresh the vendored Neon OpenAPI spec. The raw `getConsumptionHistoryPerProjectV2` and `getConsumptionHistoryPerBranchV2` responses add the optional `degraded_sources` (type `ConsumptionHistoryDegradedSources`, values `ai_gateway`), which lists sources whose metrics are missing because their read failed; the `neon.consumption` v2 methods still return items only. The logs `query`, `fields`, and `fieldValues` operations type a `429` returned with `Retry-After` when log read capacity is exhausted. `@neon/sdk/raw` also exports the new `VercelResourceTokenIdentity` type.
+
+### Patch Changes
+
+- 553e34e: When a mutation's wait for its operations times out, the error now names the project, branch, and compute, lists the operations still running, and says to wait for them to finish and check the current state before retrying.
+
 ## 7.21.0
 
 ### Minor Changes
