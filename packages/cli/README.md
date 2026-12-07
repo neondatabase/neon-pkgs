@@ -152,6 +152,9 @@ The command writes:
   or `.env.local` (disable this with `--no-env-pull`). The write is the same `env pull` used
   after create.
 
+It then prints `neon claim accept <project-id>`, the command that gets the claim URL, on
+stderr.
+
 Subsequent project commands find that assertion by the linked project id, exchange it for a
 short-lived agent token, and send API calls to Claimable Neon. The service decides which
 operations are allowed before claim.
