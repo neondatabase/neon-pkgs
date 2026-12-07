@@ -64,7 +64,7 @@ jobs:
               run: pnpm --filter neon... build
 
             - name: Bundle standalone Linux x64 binary
-              run: pnpm --filter neon bundle -- --targets node22-linux-x64
+              run: pnpm --filter neon bundle --targets node22-linux-x64
 
             - name: Smoke standalone binary
               run: |
