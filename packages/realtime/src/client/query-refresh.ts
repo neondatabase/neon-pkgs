@@ -52,8 +52,8 @@ interface StatefulSubscription {
  * `refreshQuery` to their React or TanStack DB integration. This class remains
  * available for existing integrations. It refreshes before expiry and retries across
  * capability expiry or an arbitrarily long transport outage. Refreshes stop
- * once the associated subscription is in error or closed, because neither
- * state can accept a replacement capability.
+ * once the associated subscription is in error or closed. A successful manual
+ * renewal can recover `QUERY_REFRESH_FAILED` and resume scheduling.
  *
  * @typeParam Row - Row produced by the sealed query.
  */
