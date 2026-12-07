@@ -27,6 +27,8 @@ on:
             - ".github/workflows/e2e-auth.yml"
             - "pnpm-lock.yaml"
             - "pnpm-workspace.yaml"
+    schedule:
+        - cron: "30 8 * * *"
     workflow_dispatch: ~
 
 permissions:

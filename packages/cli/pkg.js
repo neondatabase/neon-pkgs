@@ -51,4 +51,5 @@ await exec([
   'brotli',
   '--options',
   'no-warnings',
+  ...process.argv.slice(2),
 ]);

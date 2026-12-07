@@ -58,6 +58,8 @@ on:
             - ".node-version"
             - "pnpm-lock.yaml"
             - "pnpm-workspace.yaml"
+    schedule:
+        - cron: "0 8 * * *"
     workflow_dispatch: ~
 
 permissions:

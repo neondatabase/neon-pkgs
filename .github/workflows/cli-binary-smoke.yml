@@ -1,0 +1,78 @@
+name: CLI Standalone Binary Smoke
+
+# Builds the standalone Linux x64 binary of the `neon` CLI with @yao-pkg/pkg and
+# executes core subcommands to catch Rollup/pkg bundling regressions before release.
+
+on:
+    pull_request:
+        paths:
+            - "packages/cli/**"
+            - "internals/cli-core/**"
+            - "internals/env-core/**"
+            - "packages/config/**"
+            - "packages/config-runtime/**"
+            - "packages/sdk/**"
+            - "packages/realtime/**"
+            - ".github/workflows/cli-binary-smoke.yml"
+            - ".github/actions/prepare/**"
+            - "pnpm-lock.yaml"
+            - "pnpm-workspace.yaml"
+    push:
+        branches:
+            - main
+        paths:
+            - "packages/cli/**"
+            - "internals/cli-core/**"
+            - "internals/env-core/**"
+            - "packages/config/**"
+            - "packages/config-runtime/**"
+            - "packages/sdk/**"
+            - "packages/realtime/**"
+            - ".github/workflows/cli-binary-smoke.yml"
+            - ".github/actions/prepare/**"
+            - "pnpm-lock.yaml"
+            - "pnpm-workspace.yaml"
+    schedule:
+        - cron: "0 10 * * *"
+    workflow_dispatch: ~
+
+permissions:
+    contents: read
+    id-token: write # mint the JFrog OIDC token in ./.github/actions/prepare
+
+concurrency:
+    group: cli-binary-smoke-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+    smoke:
+        name: Build and smoke standalone Linux x64 binary
+        runs-on:
+            group: databricks-ghec-untrusted-runner-group
+            labels: linux-ubuntu-latest-untrusted-2core-8gb
+        timeout-minutes: 15
+        steps:
+            - name: Harden the runner (Audit all outbound calls)
+              uses: step-security/harden-runner@0634a2670c59f64b4a01f0f96f84700a4088b9f0 # v2.12.0
+              with:
+                  egress-policy: audit
+
+            - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+            - uses: ./.github/actions/prepare
+
+            - name: Build CLI and workspace dependencies
+              run: pnpm --filter neon... build
+
+            - name: Bundle standalone Linux x64 binary
+              run: pnpm --filter neon bundle -- --targets node22-linux-x64
+
+            - name: Smoke standalone binary
+              run: |
+                  bin="./packages/cli/bundle/neon"
+                  test -x "$bin" || (echo "Missing standalone binary at $bin" && exit 1)
+                  "$bin" --version
+                  "$bin" --help >/dev/null
+                  "$bin" projects --help >/dev/null
+                  "$bin" skills --help >/dev/null
+                  "$bin" env --help >/dev/null
+                  "$bin" auth --help >/dev/null
