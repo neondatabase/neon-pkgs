@@ -1505,7 +1505,34 @@ export const runInit = async (props: InitProps): Promise<void> => {
 						formatInitDone({
 							heading: failed.heading,
 							body: failed.body,
-							rows: [],
+							// DESIGN PROTOTYPE (design branch only): the rows the env-pull
+							// failure prints. Variant B adds a Dependencies row.
+							rows: [
+								{ label: "Agents", value: agentsRow() },
+								{
+									label: "Project",
+									value: projectRowValue(funnel.link),
+								},
+								{
+									label: "Config",
+									value: configRowValue(
+										existingConfig
+											? "existing"
+											: seedFromBranch
+												? "seeded"
+												: "created",
+										existingFilename,
+									),
+								},
+								...(process.env.NEON_DESIGN_VARIANT === "b"
+									? [
+											{
+												label: "Dependencies",
+												value: "not installed",
+											},
+										]
+									: []),
+							],
 							next: joinNext(
 								failed.next,
 								joinNext(
