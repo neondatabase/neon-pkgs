@@ -820,6 +820,10 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			return installedDetectedAgents();
 		};
 
+		// An unreadable stored credential still links, so the link step reports it, but cannot
+		// mint an MCP key, so MCP defaults to OAuth as it does when signed out.
+		const canMintMcpKey =
+			detection.authenticated && !detection.credentialUnreadable;
 		let tooling: InitToolingPlan = { setup: "skip" };
 		let mcpAuth: InitMcpAuthChoice | undefined = props.mcpAuth;
 		let mcpAuthChosen = props.mcpAuth !== undefined;
@@ -845,7 +849,7 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			}
 			warnUnusablePluginCommands(unusablePluginCommands(), tooling);
 			mcpAuth =
-				!detection.authenticated &&
+				!canMintMcpKey &&
 				(tooling.setup === "skills-mcp" || tooling.setup === "mixed")
 					? "oauth"
 					: mcpAuth;
@@ -982,14 +986,12 @@ export const runInit = async (props: InitProps): Promise<void> => {
 								(yes
 									? undefined
 									: await pickAuth?.({
-											authenticated:
-												detection.authenticated,
+											authenticated: canMintMcpKey,
 										}));
 							mcpAuthChosen = chosenAuth !== undefined;
 							mcpAuth =
 								chosenAuth ??
-								(detection.authenticated &&
-								props.claimable !== true
+								(canMintMcpKey && props.claimable !== true
 									? "api-key"
 									: "oauth");
 						}
@@ -1012,7 +1014,7 @@ export const runInit = async (props: InitProps): Promise<void> => {
 		if (
 			mcpAuth === undefined &&
 			usesMcp &&
-			(!detection.authenticated || props.claimable === true)
+			(!canMintMcpKey || props.claimable === true)
 		) {
 			mcpAuth = "oauth";
 		}

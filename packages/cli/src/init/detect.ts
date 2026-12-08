@@ -6,6 +6,7 @@ import {
 import type { CredentialLocation } from "@neon-internals/cli-core/credentials";
 import {
 	DEFAULT_PROFILE,
+	inspectProfiles,
 	locationOf,
 	resolveProfile,
 } from "@neon-internals/cli-core/profiles";
@@ -19,6 +20,8 @@ import { directoryIsEmpty } from "./plan.js";
 
 export type InitDetection = {
 	authenticated: boolean;
+	/** A stored credential exists but cannot be read; `authenticated` is true so link reports it. */
+	credentialUnreadable: boolean;
 	/** The profile whose stored session needs a new sign-in. */
 	expiredSession: string | null;
 	emptyDirectory: boolean;
@@ -42,25 +45,38 @@ export type DetectInitEnvironmentOptions = {
 	interactive?: boolean;
 };
 
+export type LocalCredential = "none" | "readable" | "unreadable";
+
 /**
- * A stored credential that cannot be read counts as signed in, so the link step reports why.
- * A profile that does not resolve (an unknown --profile) counts as signed out.
+ * An unusable profiles.json or a stored credential that cannot be read is "unreadable", so the
+ * link step reports why. An unknown --profile in a readable profiles.json is "none".
  */
-const listingHasCredentials = (configDir: string, profile: string): boolean => {
+const storedCredential = (
+	configDir: string,
+	profile: string,
+): LocalCredential => {
+	if (inspectProfiles(configDir).kind === "unusable") {
+		return "unreadable";
+	}
 	let at: CredentialLocation;
 	try {
 		at = locationOf(resolveProfile(configDir, profile));
 	} catch {
-		return false;
+		return "none";
 	}
 	try {
-		return storeFor(configDir).inspect(at).file !== "missing";
+		const { file } = storeFor(configDir).inspect(at);
+		return file === "missing"
+			? "none"
+			: file === "ok"
+				? "readable"
+				: "unreadable";
 	} catch {
-		return true;
+		return "unreadable";
 	}
 };
 
-export const hasLocalCredentials = (configDir: string): boolean => {
+export const localCredential = (configDir: string): LocalCredential => {
 	const inputs = credentialInputs();
 	const selection = selectCredential({
 		apiKeyFlag: inputs.apiKeyFlag,
@@ -72,13 +88,13 @@ export const hasLocalCredentials = (configDir: string): boolean => {
 		selection.source === "explicit-api-key" ||
 		selection.source === "ambient-api-key"
 	) {
-		return true;
+		return "readable";
 	}
 	const dir = configDir || inputs.configDir;
 	if (!dir) {
-		return false;
+		return "none";
 	}
-	return listingHasCredentials(dir, selection.profile || DEFAULT_PROFILE);
+	return storedCredential(dir, selection.profile || DEFAULT_PROFILE);
 };
 
 export const collectDetectedAgents = (input: {
@@ -110,14 +126,18 @@ export const detectInitEnvironment = async (
 		project,
 		global: globalAgents,
 	});
-	const hasCredentials = (options.hasLocalCredentials ?? hasLocalCredentials)(
-		options.configDir,
-	);
-	const expiredSession = hasCredentials
-		? await options.expiredSessionProfile?.()
-		: undefined;
+	const credential: LocalCredential = options.hasLocalCredentials
+		? options.hasLocalCredentials(options.configDir)
+			? "readable"
+			: "none"
+		: localCredential(options.configDir);
+	const expiredSession =
+		credential === "readable"
+			? await options.expiredSessionProfile?.()
+			: undefined;
 	return {
-		authenticated: hasCredentials && expiredSession === undefined,
+		authenticated: credential !== "none" && expiredSession === undefined,
+		credentialUnreadable: credential === "unreadable",
 		expiredSession: expiredSession ?? null,
 		emptyDirectory: directoryIsEmpty(names),
 		interactive: options.interactive ?? canPickAgentsInteractively(),

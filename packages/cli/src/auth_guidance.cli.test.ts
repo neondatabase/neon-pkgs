@@ -465,7 +465,7 @@ describe("neon init -y with a stored credential it cannot read", () => {
 		"table",
 	];
 
-	test("fails on an unreadable keyring item instead of finishing with the link skipped", async () => {
+	const writeKeyringProfile = () =>
 		writeFileSync(
 			join(configDir, "profiles.json"),
 			JSON.stringify({
@@ -473,6 +473,9 @@ describe("neon init -y with a stored credential it cannot read", () => {
 				profiles: { DEFAULT: { credentials: "keyring" } },
 			}),
 		);
+
+	test("fails on an unreadable keyring item instead of finishing with the link skipped", async () => {
+		writeKeyringProfile();
 		const result = await untilExit(forkCli(linkArgs, {}));
 
 		expect(result.code).toBe(1);
@@ -506,6 +509,49 @@ describe("neon init -y with a stored credential it cannot read", () => {
 			`ERROR: ${join(configDir, "credentials.json")}`,
 		);
 		expect(existsSync(join(cwd, ".neon"))).toBe(false);
+	});
+
+	test("fails on a damaged profiles file instead of finishing with the link skipped", async () => {
+		writeFileSync(join(configDir, "profiles.json"), "{not json");
+		const result = await untilExit(forkCli(linkArgs, {}));
+
+		expect(result.code).toBe(1);
+		expect(result.output).toContain(
+			`ERROR: ${join(configDir, "profiles.json")} could not be read as a profiles file`,
+		);
+		expect(result.output).not.toContain("Authenticate the CLI");
+		expect(existsSync(join(cwd, ".neon"))).toBe(false);
+	});
+
+	test("configures MCP with OAuth on an unreadable keyring item when --mcp-auth is omitted", async () => {
+		writeKeyringProfile();
+		writeFileSync(join(browserPath, "npx"), "#!/bin/sh\nexit 0\n", {
+			mode: 0o755,
+		});
+		const result = await untilExit(
+			forkCli(
+				[
+					"init",
+					"-y",
+					"--no-link",
+					"-a",
+					"cursor",
+					"--mcp-config-location",
+					"project",
+					"--no-config",
+					"--output",
+					"table",
+				],
+				{},
+			),
+		);
+
+		expect(result.code).toBe(0);
+		expect(
+			JSON.parse(readFileSync(join(cwd, ".cursor", "mcp.json"), "utf8")),
+		).toEqual({
+			mcpServers: { Neon: { url: "https://mcp.neon.tech/mcp" } },
+		});
 	});
 });
 

@@ -189,6 +189,7 @@ describe("init funnel payloads", () => {
 			argv: ["init", "-y"],
 			detection: {
 				authenticated: false,
+				credentialUnreadable: false,
 				expiredSession: "my-profile",
 				emptyDirectory: true,
 				interactive: false,
