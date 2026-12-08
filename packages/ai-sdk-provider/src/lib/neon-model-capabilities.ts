@@ -74,6 +74,8 @@ const GEMINI_NO_PENALTIES = new Set([
 	"gemini-3-pro-image",
 	"gemini-4-argon",
 	"gemini-4-carbon",
+	"gemini-4-hydrogen",
+	"gemini-4-neon",
 	"gemini-nano-banana-2-1",
 ]);
 
@@ -84,6 +86,8 @@ const GEMINI_NO_SAMPLING = new Set([
 	"gemini-3-8-flash",
 	"gemini-4-argon",
 	"gemini-4-carbon",
+	"gemini-4-hydrogen",
+	"gemini-4-neon",
 	"gemini-nano-banana-2-1",
 ]);
 
@@ -214,8 +218,9 @@ export function getNeonModelCapabilities(
 	// unsupported: THINKING_LEVEL_MINIMAL`).
 	//
 	// That mapping is broken for Gemini 4 and Nano Banana: `gemini-4-argon`,
-	// `gemini-4-carbon` and `gemini-nano-banana-2-1` answer `reasoning_effort`
-	// with a 400 (`Unknown name "reasoning_effort" at 'generation_config'`).
+	// `gemini-4-carbon`, `gemini-4-hydrogen`, `gemini-4-neon` and
+	// `gemini-nano-banana-2-1` answer `reasoning_effort` with a 400
+	// (`Unknown name "reasoning_effort" at 'generation_config'`).
 	// It is still forwarded to them, because dropping it needs a
 	// Gemini-specific warning (the reasoningEffort one points at Claude's
 	// effort option).

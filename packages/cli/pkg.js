@@ -43,6 +43,9 @@ pkgJson.pkg.assets.forEach((asset) => {
 
 writeFileSync('bundle/package.json', JSON.stringify(pkgJson, null, 2));
 
+const extraArgs = process.argv.slice(2);
+if (extraArgs[0] === '--') extraArgs.shift();
+
 await exec([
   'bundle',
   '--out-path',
@@ -51,4 +54,5 @@ await exec([
   'brotli',
   '--options',
   'no-warnings',
+  ...extraArgs,
 ]);
