@@ -398,7 +398,8 @@ export const zConsumptionHistoryPerProjectResponse = z.strictObject({
 
 export const zConsumptionMetricValue = z.strictObject({
     metric_name: z.string().describe("Name of the consumption metric, such as compute_time or data_storage_bytes_hour."),
-    value: z.int().describe("Measured quantity for the metric named by `metric_name`.")
+    value: z.int().describe("Measured quantity for the metric named by `metric_name`."),
+    model: z.string().describe("AI Gateway model the value belongs to, as the model's short id listed by `/v1/models` (for example `claude-opus-4-8`).").optional()
 });
 
 export const zConsumptionHistoryPerTimeframeV2 = z.strictObject({
@@ -441,6 +442,13 @@ export const zConsumptionHistoryGranularity = z.enum([
     'daily',
     'monthly'
 ]);
+
+/**
+ * Dimension to split AI Gateway metrics by. `model` returns one value per model.
+ * Only available to organizations that have it enabled.
+ *
+ */
+export const zConsumptionHistoryGroupBy = z.enum(['model']).describe("Dimension to split AI Gateway metrics by.");
 
 export const zConsumptionHistoryQueryMetrics = z.array(z.string());
 
@@ -3830,7 +3838,8 @@ export const zGetConsumptionHistoryPerProjectV2Query = z.strictObject({
         'monthly'
     ]).describe("Specify the granularity of consumption metrics."),
     org_id: z.string().regex(/^[a-z0-9-]{1,60}$/).describe("Organization ID."),
-    metrics: z.array(z.string()).describe("Required. List the metrics to return.")
+    metrics: z.array(z.string()).describe("Required. List the metrics to return."),
+    group_by: z.enum(['model']).describe("Optional. `model` returns each AI Gateway metric once per model, with the model name in each metric value's `model` field.").optional()
 });
 
 export const zGetConsumptionHistoryPerBranchV2Query = z.strictObject({
@@ -3846,7 +3855,8 @@ export const zGetConsumptionHistoryPerBranchV2Query = z.strictObject({
         'monthly'
     ]).describe("Specify the granularity of consumption metrics."),
     org_id: z.string().regex(/^[a-z0-9-]{1,60}$/).describe("Organization ID."),
-    metrics: z.array(z.string()).describe("Required. List the metrics to return.")
+    metrics: z.array(z.string()).describe("Required. List the metrics to return."),
+    group_by: z.enum(['model']).describe("Optional. `model` returns each AI Gateway metric once per model, with the model name in each metric value's `model` field.").optional()
 });
 
 export const zGetOrganizationPath = z.strictObject({

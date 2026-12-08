@@ -27,19 +27,27 @@
 		"org_id": "Organization id from {{user.organizations}}.",
 		"granularity": "hourly reaches back 168 hours, daily 60 days, monthly one year.",
 		"metrics": "Metric names from the tool description; any other returns HTTP 400.",
+		"group_by": "Per-model values; ai_gateway_* metrics only.",
 		"from": "Period start, rounded to granularity.",
-		"to": "Period end, rounded to granularity."
+		"to": "Period end, rounded to granularity.",
+		"project_ids": "Project ids to include.",
+		"branch_ids": "Branch ids to filter by."
 	},
 	"getConsumptionHistoryPerProject": {
 		"from": "Period start, rounded to granularity.",
 		"to": "Period end, rounded to granularity.",
-		"include_v1_metrics": "Deprecated; has no effect."
+		"include_v1_metrics": "Deprecated; has no effect.",
+		"limit": "Maximum number of projects to return.",
+		"project_ids": "Project ids to filter by.",
+		"org_id": "Organization id from {{user.organizations}}.",
+		"metrics": "Metric names to include."
 	},
 	"getConsumptionHistoryPerProjectV2": {
 		"org_id": "Organization id from {{user.organizations}}.",
-		"project_ids": "Up to 100 project ids. Omit for every project with history in the organization, including deleted ones.",
+		"project_ids": "Omit for every project with history in the organization, including deleted ones.",
 		"granularity": "hourly reaches back 168 hours, daily 60 days, monthly one year.",
 		"metrics": "Metric names from the tool description. An unknown name returns no data rather than an error.",
+		"group_by": "Per-model values; ai_gateway_* metrics only.",
 		"from": "Period start, rounded to granularity.",
 		"to": "Period end, rounded to granularity."
 	},
