@@ -675,6 +675,65 @@ describe("neon skills", () => {
 		expect(stderr).toMatch(/--agent cursor --global -y/);
 	});
 
+	describe("without git", () => {
+		const cloneFailure = [
+			"■  Failed to clone repository",
+			"│  [SKILLS_GIT_CLONE_FAILED] Failed to clone https://github.com/neondatabase/agent-skills.git: Error: spawn git ENOENT",
+			"│      at ChildProcess._handle.onexit (node:internal/child_process)",
+			"└  Installation failed",
+		].join("\n");
+		const updateFailure = [
+			"Checking skills from source: neondatabase/agent-skills",
+			"Found 1 global update(s)",
+			"  ✗ Failed to update neon: Failed to clone https://github.com/neondatabase/agent-skills.git: Error: spawn git ENOENT",
+			"Failed to update 1 skill(s)",
+		].join("\n");
+		const gitSentence =
+			'ERROR: Downloading Neon skills needs Git, and "git" was not found on PATH. Install Git (https://git-scm.com/downloads) or add it to PATH, then retry.';
+
+		test("install names Git instead of the skills CLI output", async ({
+			testCliCommand,
+		}) => {
+			const { home, cwd, bin } = scratch();
+			const { stderr } = await testCliCommand(
+				["skills", "-y", "--global", "--agent", "opencode"],
+				{
+					...runOptions(home, cwd, bin, {
+						SKILLS_CHILD_EXIT: "1",
+						SKILLS_CHILD_STDOUT: cloneFailure,
+					}),
+					code: 1,
+				},
+			);
+			expect(stderr).toContain(gitSentence);
+			expect(stderr).toMatch(
+				/Retry with: neon skills -s neon .*--agent opencode --global -y/,
+			);
+			expect(stderr).not.toMatch(/ENOENT|node:internal|SKILLS_GIT/);
+		});
+
+		test("update names Git instead of the skills CLI output", async ({
+			testCliCommand,
+		}) => {
+			const { home, cwd, bin } = scratch();
+			const { stderr } = await testCliCommand(
+				["skills", "update", "--global", "-y"],
+				{
+					...runOptions(home, cwd, bin, {
+						SKILLS_CHILD_EXIT: "1",
+						SKILLS_CHILD_STDOUT: updateFailure,
+					}),
+					code: 1,
+				},
+			);
+			expect(stderr).toContain(gitSentence);
+			expect(stderr).toMatch(
+				/Retry with: neon skills update --global -y/,
+			);
+			expect(stderr).not.toMatch(/ENOENT|node:internal|SKILLS_GIT/);
+		});
+	});
+
 	test("names a missing npx", async ({ testCliCommand }) => {
 		const { home, cwd } = scratch();
 		const empty = mkdtempSync(join(tmpdir(), "neon-skills-empty-"));

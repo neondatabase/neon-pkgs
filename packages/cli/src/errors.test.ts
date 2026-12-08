@@ -106,6 +106,14 @@ describe("matchErrorCode", () => {
 					.message,
 				"GIT_NOT_FOUND",
 			],
+			[
+				'Downloading Neon skills needs Git, and "git" was not found on PATH. Install Git (https://git-scm.com/downloads) or add it to PATH, then retry.\nRetry with: neon skills --agent cursor -y',
+				"GIT_NOT_FOUND",
+			],
+			[
+				'Failed to install Neon agent skills for: neon.\nDownloading Neon skills needs Git, and "git" was not found on PATH. Install Git (https://git-scm.com/downloads) or add it to PATH, then retry.\nRetry with: neon skills -s neon --agent cursor -y',
+				"GIT_NOT_FOUND",
+			],
 			["skills CLI failed:\nboom", "SKILLS_CLI_FAILED"],
 			[
 				"Failed to install Neon agent skills for: Cursor.\nskills CLI failed:\nboom\nRetry with: neon skills --agent cursor -y",

@@ -333,17 +333,37 @@ const TOOLING_FAILED: Record<"plugins" | "skills" | "mcp", string> = {
 	mcp: "The Neon MCP server was not configured. Retry with:",
 };
 
+// GIT_NOT_FOUND also covers a git on PATH that fails to run, such as the macOS Command Line Tools shim.
+const TOOLING_FAILED_GIT: Record<"plugins" | "skills", string> = {
+	plugins:
+		"The Neon plugin was not installed because Git is missing or does not run. Set up Git, then retry with:",
+	skills: "Neon skills were not installed because Git is missing or does not run. Set up Git, then retry with:",
+};
+
+/** `mcpWithoutGit` is a `neon mcp` command for the agents whose plugin needed Git. */
 export const toolingFailedNext = (
 	failures: readonly {
 		kind: "plugins" | "skills" | "mcp";
 		command: string;
+		needsGit: boolean;
 	}[],
-): string[] =>
-	failures.flatMap((failure, index) => [
+	mcpWithoutGit?: string,
+): string[] => [
+	...failures.flatMap((failure, index) => [
 		...(index > 0 ? [""] : []),
-		TOOLING_FAILED[failure.kind],
+		failure.needsGit && failure.kind !== "mcp"
+			? TOOLING_FAILED_GIT[failure.kind]
+			: TOOLING_FAILED[failure.kind],
 		failure.command,
-	]);
+	]),
+	...(mcpWithoutGit === undefined
+		? []
+		: [
+				"",
+				"Without Git, configure only the Neon MCP server:",
+				mcpWithoutGit,
+			]),
+];
 
 export const skillsNeedNodeNext = (input: {
 	required: string;

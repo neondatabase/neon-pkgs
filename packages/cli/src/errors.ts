@@ -62,7 +62,11 @@ const ERROR_MATCHERS = [
 	[/^neon skills needs Node\.js /, "NODE_VERSION_UNSUPPORTED"],
 	[/needs npx \(Node\.js\)/, "NPX_NOT_FOUND"],
 	[/spawn git ENOENT/, "GIT_NOT_FOUND"],
-	[/^Installing the Neon plugin needs Git, /, "GIT_NOT_FOUND"],
+	// Unanchored: a partial skills failure wraps the sentence in its own.
+	[
+		/(?:Installing the Neon plugin|Downloading Neon skills) needs Git, /,
+		"GIT_NOT_FOUND",
+	],
 	[
 		/^(Failed to install Neon agent skills|skills CLI failed)/,
 		"SKILLS_CLI_FAILED",
