@@ -399,7 +399,7 @@ row types consistent with the selected parser preset and overrides.
 
 ### Automatic renewal
 
-With `@neon/realtime` 0.3.0 or later, supply an application function that
+With `@neon/realtime` 0.2.4 or later, supply an application function that
 obtains another sealed query, then opt in to automatic renewal:
 
 ```ts

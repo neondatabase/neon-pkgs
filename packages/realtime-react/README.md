@@ -13,7 +13,7 @@ React integration for [`@neon/realtime`](../realtime). It provides one shared
 npm install @neon/realtime @neon/realtime-react react
 ```
 
-> **Requirements:** Node.js >= 20.19, `@neon/realtime` 0.3, and React 18 or 19.
+> **Requirements:** Node.js >= 20.19, `@neon/realtime` 0.2.4, and React 18 or 19.
 > The core SDK and React are peer dependencies, so applications control their
 > installed versions.
 
