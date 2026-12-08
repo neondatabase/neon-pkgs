@@ -10,6 +10,48 @@ const TELEMETRY_BLOCKERS = ["DISABLE_TELEMETRY", "DO_NOT_TRACK"] as const;
  * it refuse positional arguments.
  */
 const PARENT_NPM_EXEC = ["NPM_CONFIG_PACKAGE", "NPM_CONFIG_CALL"];
+/**
+ * The skills CLI's git wrapper refuses to run when the environment configures any key containing
+ * `core.fsmonitor`, and GitHub Copilot CLI exports `core.fsmonitor=false` to every command. Only
+ * that key is dropped: other git config in the environment, such as `core.autocrlf`, applies to
+ * the skills CLI's clones.
+ */
+const REFUSED_GIT_CONFIG_KEY = "core.fsmonitor";
+
+const dropRefusedGitConfig = (env: NodeJS.ProcessEnv): void => {
+	const count = Number(env.GIT_CONFIG_COUNT);
+	if (!Number.isInteger(count) || count <= 0) {
+		return;
+	}
+	const kept: [string, string][] = [];
+	for (let i = 0; i < count; i += 1) {
+		const key = env[`GIT_CONFIG_KEY_${i}`];
+		const value = env[`GIT_CONFIG_VALUE_${i}`];
+		// An incomplete list fails in git either way; leave it as is.
+		if (key === undefined || value === undefined) {
+			return;
+		}
+		if (!key.trim().toLowerCase().includes(REFUSED_GIT_CONFIG_KEY)) {
+			kept.push([key, value]);
+		}
+	}
+	if (kept.length === count) {
+		return;
+	}
+	for (let i = 0; i < count; i += 1) {
+		delete env[`GIT_CONFIG_KEY_${i}`];
+		delete env[`GIT_CONFIG_VALUE_${i}`];
+	}
+	kept.forEach(([key, value], i) => {
+		env[`GIT_CONFIG_KEY_${i}`] = key;
+		env[`GIT_CONFIG_VALUE_${i}`] = value;
+	});
+	if (kept.length === 0) {
+		delete env.GIT_CONFIG_COUNT;
+	} else {
+		env.GIT_CONFIG_COUNT = String(kept.length);
+	}
+};
 
 export type SkillsMetadataCommand = "skills";
 
@@ -35,6 +77,7 @@ export const skillsChildEnv = (
 			delete env[key];
 		}
 	}
+	dropRefusedGitConfig(env);
 	return env;
 };
 
