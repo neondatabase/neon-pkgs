@@ -789,6 +789,7 @@ Being private beta shows. On a given branch the three calls answer the same way,
 | Project or branch missing, or no access to it | `404`, `reason: "branch_not_found"` |
 | Telemetry available, nothing recorded in the window | `200` with an empty `logs` / `values` array |
 | Telemetry available, backend down | `503`, which the client retries on by default |
+| Log read capacity exhausted | `429` with `Retry-After`, which the client retries by default when the delay is at most 10 seconds and fits the request deadline; otherwise, or once retries run out, `NeonRateLimitError` |
 
 **The two 404s need different handling, and only `reason` tells them apart.** Telemetry is
 region-gated and the region is fixed at project creation, so without `source: "neon_auth"`

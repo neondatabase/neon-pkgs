@@ -1,5 +1,14 @@
 # @neon/durable-streams
 
+## 0.0.2
+
+### Patch Changes
+
+- Updated dependencies
+- Updated dependencies [30ea75e]
+- Updated dependencies [7223bc9]
+  - @neon/realtime@0.2.3
+
 ## 0.0.1
 
 ### Patch Changes

@@ -41,6 +41,7 @@ import {
 } from "../neon_services.js";
 import { projectConfigPath } from "../project.js";
 import type { CommonProps } from "../types.js";
+import { getCliName } from "../utils/cli_name.js";
 import { noPassthrough } from "../utils/flags.js";
 import { writer } from "../writer.js";
 import { pull } from "./env.js";
@@ -268,7 +269,7 @@ export const builder = (argv: yargs.Argv) =>
 				const dataApi = policy
 					? claimableDataApiCreateBody(policy.config)
 					: undefined;
-				await create({
+				const { projectId } = await create({
 					...(args as unknown as CreateProps),
 					services: [
 						...new Set([...services, ...configuredServices]),
@@ -276,6 +277,10 @@ export const builder = (argv: yargs.Argv) =>
 					...(policy ? { config: policy.path } : {}),
 					...(dataApi ? { dataApi } : {}),
 				});
+				log.info(
+					"To keep this project before it expires, run this to get the claim URL and sign in to Neon:\n%s",
+					`${getCliName()} claim accept ${projectId}`,
+				);
 			},
 		)
 		.command(
@@ -418,7 +423,9 @@ const clearLocalRecord = (
 	}
 };
 
-export const create = async (props: CreateProps): Promise<void> => {
+export const create = async (
+	props: CreateProps,
+): Promise<{ projectId: string }> => {
 	rejectExplicitAccountCredential(props);
 	const existing = readContextFile(props.contextFile);
 	if (existing.projectId || existing.orgId) {
@@ -539,6 +546,7 @@ export const create = async (props: CreateProps): Promise<void> => {
 				},
 			},
 		);
+		return { projectId: registration.project.id };
 	} catch (error) {
 		let remoteDeleted = false;
 		try {

@@ -4,6 +4,14 @@ export type ClientOptions = {
     baseUrl: 'https://console.neon.tech/api/v2' | (string & {});
 };
 
+export type VercelResourceTokenIdentity = {
+    project_id: string;
+    installation_id: string;
+    branch_id: string;
+    account_id: string;
+    expires_at: string;
+};
+
 export type ComputeUnit = number;
 
 export type Provisioner = string;
@@ -980,7 +988,18 @@ export type ConsumptionHistoryPerProjectV2Response = {
      * Per-project consumption history entries for the requested time range.
      */
     projects: Array<ConsumptionHistoryPerProjectV2>;
+    degraded_sources?: ConsumptionHistoryDegradedSources;
 };
+
+/**
+ * Sources whose data is missing from this response because their read failed or their
+ * feature flag could not be evaluated. Only `ai_gateway` is reported today; failures of
+ * other sources are not listed here. When a source is listed, the absence of its metrics
+ * means the read failed, not that there was no usage, so retry the request before treating
+ * the usage as zero.
+ *
+ */
+export type ConsumptionHistoryDegradedSources = Array<'ai_gateway'>;
 
 export type ConsumptionHistoryPerProject = {
     /**
@@ -1009,6 +1028,7 @@ export type ConsumptionHistoryPerBranchV2Response = {
      * Per-branch consumption history records returned for the requested time range.
      */
     branches: Array<ConsumptionHistoryPerBranchV2>;
+    degraded_sources?: ConsumptionHistoryDegradedSources;
 };
 
 export type ConsumptionHistoryPerBranchV2 = {
@@ -14078,6 +14098,12 @@ export type QueryProjectBranchLogsErrors = {
      */
     404: ProjectBranchLogsNotAvailable;
     /**
+     * Log read capacity is exhausted. Retrying this read request is safe.
+     * Wait for the delay in Retry-After before retrying.
+     *
+     */
+    429: GeneralError;
+    /**
      * General Error.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
@@ -14132,6 +14158,12 @@ export type ListProjectBranchLogFieldsErrors = {
      *
      */
     404: ProjectBranchLogsNotAvailable;
+    /**
+     * Log read capacity is exhausted. Retrying this read request is safe.
+     * Wait for the delay in Retry-After before retrying.
+     *
+     */
+    429: GeneralError;
     /**
      * General Error.
      *
@@ -14232,6 +14264,12 @@ export type ListProjectBranchLogFieldValuesErrors = {
      *
      */
     404: ProjectBranchLogsNotAvailable;
+    /**
+     * Log read capacity is exhausted. Retrying this read request is safe.
+     * Wait for the delay in Retry-After before retrying.
+     *
+     */
+    429: GeneralError;
     /**
      * General Error.
      *

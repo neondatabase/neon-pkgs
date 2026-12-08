@@ -49,8 +49,15 @@ function readinessEnded(
 		);
 	}
 	if (source === "timeout") {
+		const targets = [...new Set(outstanding.map(operationTarget))].join(
+			"; ",
+		);
+		const running = outstanding
+			.map((op) => `${op.id} (${op.action})`)
+			.join(", ");
 		return new NeonWaitTimeoutError(
-			`Timed out after ${timeoutMs}ms waiting for ${outstanding.length} operation(s) to finish.`,
+			`Timed out after ${timeoutMs}ms waiting for ${outstanding.length} operation(s) on ${targets} to finish: ${running}. ` +
+				"Neon accepted the request and these operations are still running, so the change is not complete yet. Wait for them to finish, then check the current state of these resources before retrying.",
 			{ timeoutMs, operations: outstanding },
 		);
 	}
@@ -222,17 +229,20 @@ export async function pollUntil<T>(
 	}
 }
 
-function operationFailed(op: Operation): NeonOperationError {
-	const detail = op.error ? `: ${op.error}` : "";
-	const target = [
+function operationTarget(op: Operation): string {
+	return [
 		`project ${op.project_id}`,
 		op.branch_id ? `branch ${op.branch_id}` : undefined,
 		op.endpoint_id ? `compute ${op.endpoint_id}` : undefined,
 	]
 		.filter((part) => part !== undefined)
 		.join(", ");
+}
+
+function operationFailed(op: Operation): NeonOperationError {
+	const detail = op.error ? `: ${op.error}` : "";
 	return new NeonOperationError(
-		`Operation ${op.id} (${op.action}) on ${target} ended with status "${op.status}"${detail}. ` +
+		`Operation ${op.id} (${op.action}) on ${operationTarget(op)} ended with status "${op.status}"${detail}. ` +
 			"Neon accepted the request, so part of the change may already be applied. Wait for the project's other operations to finish, then check the current state of these resources before retrying.",
 		{ operationId: op.id, status: op.status },
 	);
