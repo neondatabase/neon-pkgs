@@ -69,6 +69,8 @@ export const NEON_MODELS_DEV_IDS = [
 	"gemini-3-pro-image",
 	"gemini-4-argon",
 	"gemini-4-carbon",
+	"gemini-4-hydrogen",
+	"gemini-4-neon",
 	"gemini-nano-banana-2-1",
 	"gemma-3-12b",
 	// Meta (unified MLflow endpoint)
@@ -88,8 +90,6 @@ export const NEON_MODELS_DEV_IDS = [
 	// Moonshot (unified MLflow endpoint)
 	"kimi-k3",
 	"kimi-k3-1-pro",
-	// DeepSeek (unified MLflow endpoint)
-	"deepseek-v4-1-flash",
 ] as const;
 
 /** A known Neon AI Gateway model id. */

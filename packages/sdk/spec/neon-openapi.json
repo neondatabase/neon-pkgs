@@ -9368,6 +9368,9 @@
                             }
                         }
                     },
+                    "429": {
+                        "$ref": "#/components/responses/ProjectBranchLogsCapacity"
+                    },
                     "default": {
                         "$ref": "#/components/responses/GeneralError"
                     }
@@ -9425,6 +9428,9 @@
                                 }
                             }
                         }
+                    },
+                    "429": {
+                        "$ref": "#/components/responses/ProjectBranchLogsCapacity"
                     },
                     "default": {
                         "$ref": "#/components/responses/GeneralError"
@@ -9550,6 +9556,9 @@
                                 }
                             }
                         }
+                    },
+                    "429": {
+                        "$ref": "#/components/responses/ProjectBranchLogsCapacity"
                     },
                     "default": {
                         "$ref": "#/components/responses/GeneralError"
@@ -11032,6 +11041,24 @@
                     }
                 }
             },
+            "ProjectBranchLogsCapacity": {
+                "description": "Log read capacity is exhausted. Retrying this read request is safe.\nWait for the delay in Retry-After before retrying.\n",
+                "headers": {
+                    "Retry-After": {
+                        "description": "Delay before retrying, in seconds or as an HTTP date.",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                },
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "$ref": "#/components/schemas/GeneralError"
+                        }
+                    }
+                }
+            },
             "GeneralError": {
                 "description": "General Error.\n\nThe request may or may not be safe to retry, depending on the HTTP method, response status code,\nand whether a response was received.\n\n- If no response is returned from the API, a network error or timeout likely occurred.\n- In some cases, the request may have reached the server and been successfully processed, but the response failed to reach the client. As a result, retrying non-idempotent requests can lead to unintended results.\n\nThe following HTTP methods are considered non-idempotent: `POST`, `PATCH`, `DELETE`, and `PUT`. Retrying these methods is generally **not safe**.\nThe following methods are considered idempotent: `GET`, `HEAD`, and `OPTIONS`. Retrying these methods is **safe** in the event of a network error or timeout.\n\nAny request that returns a `503 Service Unavailable` response is always safe to retry.\n\nAny request that returns a `423 Locked` response is safe to retry. `423 Locked` indicates that the resource is temporarily locked, for example, due to another operation in progress.\n",
                 "content": {
@@ -11044,6 +11071,12 @@
             }
         },
         "securitySchemes": {
+            "VercelResourceTokenAuth": {
+                "type": "http",
+                "scheme": "bearer",
+                "bearerFormat": "JWT",
+                "description": "A Vercel Marketplace resource token, distinct from Marketplace management and deployment identity tokens."
+            },
             "BearerAuth": {
                 "type": "http",
                 "scheme": "bearer",
@@ -11061,6 +11094,38 @@
             }
         },
         "schemas": {
+            "VercelResourceTokenIdentity": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                    "project_id",
+                    "installation_id",
+                    "branch_id",
+                    "account_id",
+                    "expires_at"
+                ],
+                "properties": {
+                    "project_id": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9-]{1,60}$"
+                    },
+                    "installation_id": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "branch_id": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9-]{1,60}$"
+                    },
+                    "account_id": {
+                        "type": "string"
+                    },
+                    "expires_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    }
+                }
+            },
             "ComputeUnit": {
                 "type": "number",
                 "minimum": 0.25
@@ -12691,11 +12756,24 @@
                             "$ref": "#/components/schemas/ConsumptionHistoryPerProjectV2"
                         },
                         "description": "Per-project consumption history entries for the requested time range."
+                    },
+                    "degraded_sources": {
+                        "$ref": "#/components/schemas/ConsumptionHistoryDegradedSources"
                     }
                 },
                 "required": [
                     "projects"
                 ]
+            },
+            "ConsumptionHistoryDegradedSources": {
+                "type": "array",
+                "items": {
+                    "type": "string",
+                    "enum": [
+                        "ai_gateway"
+                    ]
+                },
+                "description": "Sources whose data is missing from this response because their read failed or their\nfeature flag could not be evaluated. Only `ai_gateway` is reported today; failures of\nother sources are not listed here. When a source is listed, the absence of its metrics\nmeans the read failed, not that there was no usage, so retry the request before treating\nthe usage as zero.\n"
             },
             "ConsumptionHistoryPerProject": {
                 "type": "object",
@@ -12748,6 +12826,9 @@
                             "$ref": "#/components/schemas/ConsumptionHistoryPerBranchV2"
                         },
                         "description": "Per-branch consumption history records returned for the requested time range."
+                    },
+                    "degraded_sources": {
+                        "$ref": "#/components/schemas/ConsumptionHistoryDegradedSources"
                     }
                 },
                 "required": [

@@ -57,7 +57,9 @@ export type LogsFieldValuesParams = {
  * same `404` while the project's logs for that service are not enabled, even when the
  * other sources return logs. A branch that has telemetry but nothing recorded answers
  * `200` with an empty array, and one whose backend is down answers `503`, which the
- * client retries on by default.
+ * client retries on by default. Exhausted log read capacity answers `429` with a
+ * `Retry-After`, retried by default only when that delay is at most 10 seconds and
+ * fits the request deadline.
  *
  * The spec is wider than the backend: of the `source` values only `function` and
  * `storage` were observed emitting, and `minimum_severity` can be rejected as unsupported
