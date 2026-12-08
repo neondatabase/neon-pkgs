@@ -2,6 +2,8 @@
 
 import * as z from "zod";
 
+export const VercelResourceTokenIdentity = z.looseObject({ project_id: z.string(), installation_id: z.string(), branch_id: z.string(), account_id: z.string(), expires_at: z.string() });
+
 export const ComputeUnit = z.number();
 
 export const Provisioner = z.string();
@@ -156,11 +158,13 @@ export const ConsumptionHistoryPerPeriodV2 = z.looseObject({ period_id: z.string
 
 export const ConsumptionHistoryPerProjectV2 = z.looseObject({ project_id: z.string(), periods: z.array(ConsumptionHistoryPerPeriodV2) });
 
-export const ConsumptionHistoryPerProjectV2Response = z.looseObject({ projects: z.array(ConsumptionHistoryPerProjectV2) });
+export const ConsumptionHistoryDegradedSources = z.array(z.string());
+
+export const ConsumptionHistoryPerProjectV2Response = z.looseObject({ projects: z.array(ConsumptionHistoryPerProjectV2), degraded_sources: ConsumptionHistoryDegradedSources.nullish() });
 
 export const ConsumptionHistoryPerBranchV2 = z.looseObject({ project_id: z.string(), branch_id: z.string(), periods: z.array(ConsumptionHistoryPerPeriodV2) });
 
-export const ConsumptionHistoryPerBranchV2Response = z.looseObject({ branches: z.array(ConsumptionHistoryPerBranchV2) });
+export const ConsumptionHistoryPerBranchV2Response = z.looseObject({ branches: z.array(ConsumptionHistoryPerBranchV2), degraded_sources: ConsumptionHistoryDegradedSources.nullish() });
 
 export const ConsumptionHistoryGranularity = z.string();
 

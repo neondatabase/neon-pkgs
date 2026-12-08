@@ -62,6 +62,7 @@ const runCli = (
 	args: string[],
 	env: NodeJS.ProcessEnv = {},
 	setup?: (workspace: { configDir: string; contextFile: string }) => void,
+	claimableHost: string = unreachableOrigin,
 ): Promise<Run> => {
 	const { configDir, contextFile } = makeWorkspace();
 	setup?.({ configDir, contextFile });
@@ -75,7 +76,7 @@ const runCli = (
 				"--context-file",
 				contextFile,
 				"--claimable-host",
-				unreachableOrigin,
+				claimableHost,
 				...args,
 			],
 			{
@@ -371,7 +372,13 @@ describe("claim status and delete after the assertion expires", () => {
 	});
 });
 
-/** Answers the token exchange; every other path gets Claimable Neon's real 404. */
+const stubProject = {
+	id: "polished-cloud-06426355",
+	branchId: "br-still-unit-12345678",
+	expiresAt: "2099-01-01T00:00:00.000Z",
+};
+
+/** Answers registration and the token exchange; every other path gets Claimable Neon's real 404. */
 const startClaimableStub = async (): Promise<{
 	origin: string;
 	seen: string[];
@@ -380,6 +387,24 @@ const startClaimableStub = async (): Promise<{
 	const server = createServer((req, res) => {
 		seen.push(`${req.method} ${req.url}`);
 		res.setHeader("content-type", "application/json");
+		if (req.method === "POST" && req.url === "/v1/agent/identity") {
+			res.end(
+				JSON.stringify({
+					registration_id: "reg_test",
+					identity_assertion: "assertion",
+					assertion_expires: Math.floor(Date.now() / 1000) + 3600,
+					scopes: ["postgres.read"],
+					project: {
+						id: stubProject.id,
+						branch_id: stubProject.branchId,
+						region_id: "aws-us-east-2",
+						expires_at: stubProject.expiresAt,
+					},
+					capabilities: [{ capability: "postgres", granted: true }],
+				}),
+			);
+			return;
+		}
 		if (req.method === "POST" && req.url === "/v1/oauth2/token") {
 			res.end(
 				JSON.stringify({
@@ -407,6 +432,51 @@ const startClaimableStub = async (): Promise<{
 	const { port } = server.address() as AddressInfo;
 	return { origin: `http://localhost:${port}`, seen };
 };
+
+describe("claim create next step", () => {
+	const claimStep = [
+		"To keep this project before it expires, run this to get the claim URL and sign in to Neon:",
+		`neon claim accept ${stubProject.id}`,
+	].join("\n");
+
+	test("prints the claim command after the table", async () => {
+		const stub = await startClaimableStub();
+		const { code, stdout, stderr } = await runCli(
+			["claim", "create", "--no-env-pull"],
+			{},
+			undefined,
+			stub.origin,
+		);
+
+		expect(code).toBe(0);
+		expect(stdout).toMatch(
+			new RegExp(`^Project ID\\s+${stubProject.id}$`, "m"),
+		);
+		expect(stderr).toBe(`${claimStep}\n`);
+	});
+
+	test("keeps JSON stdout to the result object", async () => {
+		const stub = await startClaimableStub();
+		const { code, stdout, stderr } = await runCli(
+			["claim", "create", "--no-env-pull", "--output", "json"],
+			{},
+			undefined,
+			stub.origin,
+		);
+
+		expect(code).toBe(0);
+		expect(JSON.parse(stdout)).toEqual({
+			project_id: stubProject.id,
+			branch_id: stubProject.branchId,
+			region_id: "aws-us-east-2",
+			state: "unclaimed",
+			project_expires_at: stubProject.expiresAt,
+			granted_capabilities: ["postgres"],
+			denied_capabilities: [],
+		});
+		expect(stderr).toBe(`${claimStep}\n`);
+	});
+});
 
 describe("me in a Claimable Neon project directory", () => {
 	const projectId = "polished-cloud-06426355";

@@ -367,6 +367,19 @@ const warnUnusablePluginCommands = (
 	}
 };
 
+const warnSkippedAgents = (
+	missing: readonly UnusablePluginsCommand[],
+): void => {
+	for (const row of missing) {
+		log.warning(
+			'Skipping %s: "%s" was not found on PATH. To set it up anyway, pass --agent %s.',
+			getAgentDisplayName(row.agent),
+			row.command.name,
+			row.agent,
+		);
+	}
+};
+
 const nonEmptyAgents = (
 	ids: readonly AgentType[],
 	fallback: boolean,
@@ -787,6 +800,25 @@ export const runInit = async (props: InitProps): Promise<void> => {
 		};
 		const unavailablePluginAgents = (): AgentType[] =>
 			unusablePluginCommands().map((row) => row.agent);
+		// Copilot CLI and Grok Build are detected from config paths (~/.copilot, a project
+		// .mcp.json, .grok) that exist without their CLI installed.
+		const installedDetectedAgents = (): AgentType[] => {
+			const missing = new Set(
+				missingPluginCommands().map((row) => row.agent),
+			);
+			return detection.detectedAgents.filter((id) => !missing.has(id));
+		};
+		let warnedSkipped = false;
+		const unattendedDetectedAgents = (): AgentType[] => {
+			if (named.length > 0) {
+				return detection.detectedAgents;
+			}
+			if (!warnedSkipped) {
+				warnedSkipped = true;
+				warnSkippedAgents(missingPluginCommands());
+			}
+			return installedDetectedAgents();
+		};
 
 		let tooling: InitToolingPlan = { setup: "skip" };
 		let mcpAuth: InitMcpAuthChoice | undefined = props.mcpAuth;
@@ -805,10 +837,10 @@ export const runInit = async (props: InitProps): Promise<void> => {
 							unavailablePluginAgents(),
 						)
 					: recommendedTooling(
-							detection.detectedAgents,
+							unattendedDetectedAgents(),
 							unavailablePluginAgents(),
 						);
-			if (named.length === 0 && detection.detectedAgents.length === 0) {
+			if (named.length === 0 && unattendedDetectedAgents().length === 0) {
 				printInitProgress(NO_AGENTS_FALLBACK_STATUS);
 			}
 			warnUnusablePluginCommands(unusablePluginCommands(), tooling);
@@ -831,7 +863,7 @@ export const runInit = async (props: InitProps): Promise<void> => {
 				tooling = { setup: "skip" };
 			} else if (inferred.kind === "auto") {
 				const autoAgents =
-					named.length > 0 ? named : detection.detectedAgents;
+					named.length > 0 ? named : unattendedDetectedAgents();
 				tooling = splitInitTooling(
 					autoAgents,
 					mcpConfigLocation,
@@ -859,22 +891,18 @@ export const runInit = async (props: InitProps): Promise<void> => {
 						pickOrDetectAgents({
 							named,
 							available,
-							detected: detection.detectedAgents,
+							// Without a picker this list is installed as is; a picker lets the user
+							// opt in, so it lists the agent unchecked.
+							detected:
+								props.pickAgents === undefined &&
+								!detection.interactive
+									? unattendedDetectedAgents()
+									: detection.detectedAgents,
 							// Detected agents are not run before the user picks; installing a
 							// picked agent probes its command.
+							preselected: installedDetectedAgents(),
 							...(setup === "plugin"
-								? {
-										preselected:
-											detection.detectedAgents.filter(
-												(id) =>
-													!missingPluginCommands().some(
-														(row) =>
-															row.agent === id,
-													),
-											),
-										unusableCommands:
-											missingPluginCommands(),
-									}
+								? { unusableCommands: missingPluginCommands() }
 								: {}),
 							interactive: detection.interactive,
 							setup,

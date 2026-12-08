@@ -62,7 +62,7 @@ pnpm test:e2e:live
 
 | | |
 | --- | --- |
-| **Workflow** | `.github/workflows/e2e-live.yml` — every PR, every push to `main`, plus `workflow_dispatch` |
+| **Workflow** | `.github/workflows/e2e-live.yml` — path-filtered PRs, pushes to `main`, daily schedule, and `workflow_dispatch` |
 | **Org** | `org-autumn-tree-56376911` ("neon-pkgs Integration Test Org"), Launch plan |
 | **Skipped for** | Fork and Dependabot PRs — GitHub does not expose repository secrets to untrusted PR code |
 | **Runner** | Protected runner group. The Neon API is reachable from it. |
@@ -161,7 +161,7 @@ workflow rather than inside `test:e2e:live`:
 
 | | |
 | --- | --- |
-| **Workflow** | `.github/workflows/e2e-gateway.yml` — path-filtered to `packages/ai-sdk-provider/**` and `tests/e2e-harness/**`, plus pushes to `main` and `workflow_dispatch` |
+| **Workflow** | `.github/workflows/e2e-gateway.yml` — path-filtered to `packages/ai-sdk-provider/**` and `tests/e2e-harness/**`, plus pushes to `main`, daily schedule, and `workflow_dispatch` |
 | **Why separate** | A run makes well over a hundred inference requests: `sdk-version-matrix` generates text with **every** model the branch serves on both AI SDK 6 and 7. Attaching that to every pull request would spend on changes it cannot cover |
 | **Credentials** | The same `NEON_TEST_API_KEY`. **No gateway token is stored** |
 
@@ -201,7 +201,7 @@ not to every pull request.
 
 | | |
 | --- | --- |
-| **Workflow** | `.github/workflows/e2e-auth.yml` — path-filtered to `packages/auth/**` and `tests/e2e-harness/**`, plus pushes to `main` and `workflow_dispatch` |
+| **Workflow** | `.github/workflows/e2e-auth.yml` — path-filtered to `packages/auth/**` and `tests/e2e-harness/**`, plus pushes to `main`, daily schedule, and `workflow_dispatch` |
 | **Credentials** | The same `NEON_TEST_API_KEY`. Nothing auth-specific is stored |
 
 `e2e/global-setup.ts` provisions everything from that key: a throwaway project, Neon Auth
