@@ -325,6 +325,75 @@ describe("neon skills", () => {
 		]);
 	});
 
+	test("adds the universal target for skills already in .agents/skills", async ({
+		testCliCommand,
+	}) => {
+		const { home, cwd, bin, argvFile } = scratch({ projectCursor: false });
+		mkdirSync(join(cwd, ".agents", "skills", "neon"), { recursive: true });
+		writeFileSync(join(cwd, ".agents", "skills", "neon", "SKILL.md"), "");
+		const { stdout } = await testCliCommand(
+			[
+				"skills",
+				"-s",
+				"neon",
+				"-s",
+				"neon-postgres",
+				"--agent",
+				"claude-code",
+			],
+			runOptions(home, cwd, bin),
+		);
+		expect(JSON.parse(stdout)).toEqual([
+			{
+				scope: "this directory",
+				skills: "neon-postgres",
+				agents: "claude-code",
+				status: "installed",
+			},
+			{
+				scope: "this directory",
+				skills: "neon",
+				agents: "claude-code",
+				status: "installed",
+			},
+		]);
+		const metadata = JSON.stringify({
+			origin: "neon-cli",
+			command: "skills",
+			version: pkg.version,
+		});
+		expect(JSON.parse(readFileSync(argvFile, "utf8"))).toEqual([
+			[
+				"-y",
+				"skills@latest",
+				"add",
+				"neondatabase/agent-skills",
+				"--skill",
+				"neon-postgres",
+				"--agent",
+				"claude-code",
+				"-y",
+				"--metadata",
+				metadata,
+			],
+			[
+				"-y",
+				"skills@latest",
+				"add",
+				"neondatabase/agent-skills",
+				"--skill",
+				"neon",
+				"--agent",
+				"claude-code",
+				"--agent",
+				"universal",
+				"-y",
+				"--metadata",
+				metadata,
+			],
+		]);
+	});
+
 	test("rejects unknown skills and --skill *", async ({ testCliCommand }) => {
 		const { home, cwd, bin } = scratch();
 		const { stderr: unknownSkill } = await testCliCommand(
