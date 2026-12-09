@@ -33,17 +33,17 @@
 		"group_by": "Per-model values; ai_gateway_* metrics only."
 	},
 	"getConsumptionHistoryPerProject": {
-		"limit": "Maximum number of projects per page.",
+		"limit": "Maximum number of projects to return.",
 		"project_ids": "Project ids to include.",
 		"from": "Period start, rounded to granularity.",
 		"to": "Period end, rounded to granularity.",
 		"include_v1_metrics": "Deprecated; has no effect.",
-		"org_id": "Organization id; omit for your own projects.",
+		"org_id": "Organization id from {{user.organizations}}; omit only with an organization API key.",
 		"metrics": "Metric names to return."
 	},
 	"getConsumptionHistoryPerProjectV2": {
 		"org_id": "Organization id from {{user.organizations}}.",
-		"project_ids": "Up to 100 project ids. Omit for every project with history in the organization, including deleted ones.",
+		"project_ids": "Up to 100 project ids; omit for all projects with history, including deleted ones.",
 		"granularity": "hourly reaches back 168 hours, daily 60 days, monthly one year.",
 		"metrics": "Names from the tool description; an unknown one returns no data, not an error.",
 		"from": "Period start, rounded to granularity.",

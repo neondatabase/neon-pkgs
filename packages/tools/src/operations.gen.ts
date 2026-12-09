@@ -2382,12 +2382,12 @@ export const operationFactories = {
 				description: "Retrieves consumption metrics for Scale, Business, and Enterprise plan projects.",
 				inputSchema: z.strictObject({
 	"cursor": zod.zGetConsumptionHistoryPerProjectQuery.shape["cursor"],
-	"limit": zod.zGetConsumptionHistoryPerProjectQuery.shape["limit"].describe("Maximum number of projects per page."),
+	"limit": zod.zGetConsumptionHistoryPerProjectQuery.shape["limit"].describe("Maximum number of projects to return."),
 	"project_ids": zod.zGetConsumptionHistoryPerProjectQuery.shape["project_ids"].describe("Project ids to include."),
 	"from": zod.zGetConsumptionHistoryPerProjectQuery.shape["from"].describe("Period start, rounded to granularity."),
 	"to": zod.zGetConsumptionHistoryPerProjectQuery.shape["to"].describe("Period end, rounded to granularity."),
 	"granularity": zod.zGetConsumptionHistoryPerProjectQuery.shape["granularity"],
-	"org_id": zod.zGetConsumptionHistoryPerProjectQuery.shape["org_id"].describe("Organization id; omit for your own projects."),
+	"org_id": zod.zGetConsumptionHistoryPerProjectQuery.shape["org_id"].describe("Organization id from {{user.organizations}}; omit only with an organization API key."),
 	"include_v1_metrics": zod.zGetConsumptionHistoryPerProjectQuery.shape["include_v1_metrics"].describe("Deprecated; has no effect."),
 	"metrics": zod.zGetConsumptionHistoryPerProjectQuery.shape["metrics"].describe("Metric names to return."),
 }),
@@ -2420,7 +2420,7 @@ export const operationFactories = {
 				inputSchema: z.strictObject({
 	"cursor": zod.zGetConsumptionHistoryPerProjectV2Query.shape["cursor"],
 	"limit": zod.zGetConsumptionHistoryPerProjectV2Query.shape["limit"],
-	"project_ids": zod.zGetConsumptionHistoryPerProjectV2Query.shape["project_ids"].describe("Up to 100 project ids. Omit for every project with history in the organization, including deleted ones."),
+	"project_ids": zod.zGetConsumptionHistoryPerProjectV2Query.shape["project_ids"].describe("Up to 100 project ids; omit for all projects with history, including deleted ones."),
 	"from": zod.zGetConsumptionHistoryPerProjectV2Query.shape["from"].describe("Period start, rounded to granularity."),
 	"to": zod.zGetConsumptionHistoryPerProjectV2Query.shape["to"].describe("Period end, rounded to granularity."),
 	"granularity": zod.zGetConsumptionHistoryPerProjectV2Query.shape["granularity"].describe("hourly reaches back 168 hours, daily 60 days, monthly one year."),
