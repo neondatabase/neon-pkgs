@@ -399,7 +399,8 @@ type DeployProps = BranchScopeProps & {
 	entry?: string;
 	runtime?: string;
 	entrypoint?: string;
-	build?: string;
+	/** `false` from --no-build: skip the build neon.ts declares. */
+	build?: string | false;
 	env?: string[];
 	wait: boolean;
 	bundle: boolean;
@@ -469,7 +470,8 @@ const pythonDeployOptions = async (props: DeployProps) => {
 			`A python314 function deploys from its project directory, and ${source} isn't a directory.`,
 		);
 	}
-	const build = props.build ?? declared?.build;
+	const build =
+		props.build === false ? undefined : (props.build ?? declared?.build);
 	return {
 		slug: props.slug,
 		source,
@@ -548,7 +550,8 @@ const deploy = async (props: DeployProps) => {
 	}
 
 	// A blank --build (or a bare one) would silently skip the build neon.ts declares.
-	if (props.build !== undefined && props.build.trim() === "") {
+	// --no-build arrives as false and means no build.
+	if (typeof props.build === "string" && props.build.trim() === "") {
 		throw new Error(
 			'--build needs a command, such as --build "python manage.py collectstatic --noinput". Leave it out to use neon.ts\'s.',
 		);
@@ -574,33 +577,37 @@ const deploy = async (props: DeployProps) => {
 	const python =
 		runtime === "python314" ? await pythonDeployOptions(props) : undefined;
 
-	// Before packaging, which can take minutes for a Python function: a deploy that would
-	// change the function's runtime is refused first.
-	const branchId = await branchIdFromProps(props);
-
-	// Snapshot the current version before deploy so we can detect the new one
-	// afterward. A missing function (404) or no deployment yet → undefined.
-	let before: number | undefined;
-	try {
-		const fn = await getFunction(
-			props.apiClient,
-			props.projectId,
-			branchId,
-			props.slug,
-		);
-		before = fn.current_deployment?.id;
-		// A function keeps the runtime it was first deployed with.
-		const deployed =
-			fn.active_deployment?.runtime ?? fn.current_deployment?.runtime;
-		if (deployed !== undefined && deployed !== runtime) {
-			throw new Error(
-				`Function "${props.slug}" is deployed as ${deployed}, and a function's runtime can't change, so it can't be deployed as ${runtime}. ` +
-					`To deploy it again, pass --runtime ${deployed}. For ${runtime} code, deploy a new function with another slug.`,
+	// The branch, and the function's current deployment, which later polling compares
+	// against. A missing function (404) or no deployment yet leaves `before` undefined.
+	// A deploy that would change the function's runtime is refused here.
+	const readExisting = async () => {
+		const branchId = await branchIdFromProps(props);
+		let before: number | undefined;
+		try {
+			const fn = await getFunction(
+				props.apiClient,
+				props.projectId,
+				branchId,
+				props.slug,
 			);
+			before = fn.current_deployment?.id;
+			// A function keeps the runtime it was first deployed with.
+			const deployed =
+				fn.active_deployment?.runtime ?? fn.current_deployment?.runtime;
+			if (deployed !== undefined && deployed !== runtime) {
+				throw new Error(
+					`Function "${props.slug}" is deployed as ${deployed}, and a function's runtime can't change, so it can't be deployed as ${runtime}. ` +
+						`To deploy it again, pass --runtime ${deployed}. For ${runtime} code, deploy a new function with another slug.`,
+				);
+			}
+		} catch (err: unknown) {
+			if (!(isNeonApiError(err) && err.status === 404)) throw err;
 		}
-	} catch (err: unknown) {
-		if (!(isNeonApiError(err) && err.status === 404)) throw err;
-	}
+		return { branchId, before };
+	};
+	// Packaging a Python function can take minutes, so it is checked against the API first.
+	// A Node bundle is quick and local, and its errors come before any network round-trip.
+	const early = python ? await readExisting() : undefined;
 
 	let zip: Uint8Array;
 	if (python) {
@@ -637,6 +644,7 @@ const deploy = async (props: DeployProps) => {
 		}
 		zip = zipBundle(bundled.files);
 	}
+	const { branchId, before } = early ?? (await readExisting());
 	await retryOnLock(() =>
 		createDeployment(
 			props.apiClient,

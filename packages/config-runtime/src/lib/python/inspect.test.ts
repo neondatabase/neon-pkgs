@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { inspectPythonProject } from "./inspect.js";
+import { inspectPythonProject, isPackagedProject } from "./inspect.js";
 import { findTestPython, PYTHON_SKIP_REASON, writeTree } from "./test-utils.js";
 
 const python = findTestPython();
@@ -54,10 +54,11 @@ describe.skipIf(python === undefined)(
 			});
 		});
 
-		test("checks a given entrypoint, including under src/", async () => {
+		test("checks a given entrypoint, including under a packaged project's src/", async () => {
 			writeTree(root, {
 				".git/": null,
-				"api/pyproject.toml": "",
+				"api/pyproject.toml":
+					'[build-system]\nrequires = ["uv_build"]\nbuild-backend = "uv_build"\n',
 				"api/src/service/web.py": "server = 1\n",
 			});
 			await expect(inspect("service.web:server")).resolves.toMatchObject({
@@ -67,6 +68,18 @@ describe.skipIf(python === undefined)(
 				app: {
 					error: expect.stringContaining('Did you mean "server"?'),
 				},
+			});
+		});
+
+		test("doesn't look in src/ for a project that isn't a package", async () => {
+			// A deploy only puts src/ on sys.path through a packaged project's .pth.
+			writeTree(root, {
+				".git/": null,
+				"api/pyproject.toml": '[project]\nname = "api"\n',
+				"api/src/service/web.py": "server = 1\n",
+			});
+			await expect(inspect("service.web:server")).resolves.toMatchObject({
+				app: { error: expect.stringContaining("service.web") },
 			});
 		});
 
@@ -85,3 +98,18 @@ describe.skipIf(python === undefined)(
 		});
 	},
 );
+
+describe("isPackagedProject", () => {
+	test("follows tool.uv.package, else [build-system]", () => {
+		expect(isPackagedProject('[project]\nname = "api"\n')).toBe(false);
+		expect(
+			isPackagedProject('[build-system]\nbuild-backend = "uv_build"\n'),
+		).toBe(true);
+		expect(
+			isPackagedProject("[build-system]\n[tool.uv]\npackage = false\n"),
+		).toBe(false);
+		expect(isPackagedProject("[tool.uv]\npackage = true # forced\n")).toBe(
+			true,
+		);
+	});
+});

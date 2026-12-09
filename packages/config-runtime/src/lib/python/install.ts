@@ -59,6 +59,11 @@ export type InstallDependenciesOptions = {
 	projectInVm?: string;
 	/** Environment for uv; defaults to the CLI's own. */
 	env?: NodeJS.ProcessEnv;
+	/**
+	 * The Python 3.14 uv builds any source distribution with: the CLI's own. Without it uv
+	 * uses whatever interpreter it finds, which varies by machine.
+	 */
+	python?: string;
 };
 
 export type InstalledDistribution = {
@@ -165,10 +170,11 @@ export async function installDependencies(
 		);
 
 		await mkdir(target, { recursive: true });
+		const withPython = options.python ? ["--python", options.python] : [];
 		await pipInstall(
 			slug,
 			uv,
-			["-r", requirements],
+			[...withPython, "-r", requirements],
 			target,
 			workspaceRoot,
 			env,
@@ -186,6 +192,7 @@ export async function installDependencies(
 				scratch,
 				workspaceRoot,
 				env,
+				withPython,
 			});
 		}
 
@@ -328,6 +335,7 @@ async function installProjectMetadata(args: {
 	scratch: string;
 	workspaceRoot: string;
 	env: NodeJS.ProcessEnv | undefined;
+	withPython: string[];
 }): Promise<{ pth: string; sourceRoot: string }> {
 	const { slug, project, target } = args;
 	const built = join(args.scratch, "project");
@@ -346,7 +354,7 @@ async function installProjectMetadata(args: {
 	await pipInstall(
 		slug,
 		args.uv,
-		["--no-sources", buildable],
+		[...args.withPython, "--no-sources", buildable],
 		built,
 		args.workspaceRoot,
 		args.env,
