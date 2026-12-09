@@ -74,10 +74,10 @@ const neon = () => createNeonClient({ apiKey: "k", baseUrl, retries: 0 });
 
 /** Aborts `controller` once the response headers are in, so the abort lands mid-body. */
 const abortAfterHeaders =
-	(controller: AbortController): typeof fetch =>
+	(controller: AbortController, reason?: unknown): typeof fetch =>
 	async (input, init) => {
 		const response = await fetch(input, init);
-		controller.abort();
+		controller.abort(reason);
 		return response;
 	};
 
@@ -157,6 +157,24 @@ describe("a response body that stops partway", () => {
 				baseUrl,
 				auth: () => "k",
 				fetch: abortAfterHeaders(controller),
+			}),
+		);
+		const { error } = await getProject({
+			client,
+			path: { project_id: "stall" },
+			signal: controller.signal,
+		});
+
+		expect(error).toBeInstanceOf(NeonAbortError);
+	});
+
+	it("is an abort on a raw call whose signal fires with a reason while the body is read", async () => {
+		const controller = new AbortController();
+		const client = createClient(
+			createConfig({
+				baseUrl,
+				auth: () => "k",
+				fetch: abortAfterHeaders(controller, new Error("shutdown")),
 			}),
 		);
 		const { error } = await getProject({

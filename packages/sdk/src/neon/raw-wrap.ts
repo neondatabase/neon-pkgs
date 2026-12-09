@@ -71,8 +71,10 @@ export function createClient(config: Config = {}): Client {
  *
  * Read from the signal rather than the error, because the generated client reports
  * authentication, serialization, interceptor, transport and parsing faults through one
- * channel — an error named `AbortError` is not evidence about which occurred. A complete
- * response having arrived rules cancellation out; one whose body read failed does not.
+ * channel — an error named `AbortError` is not evidence about which occurred. Once a
+ * response arrived, only a failed body read can be the cancellation. Node 24+ and Bun reject
+ * it with the signal's own `reason`, also through `AbortSignal.any`; Node 22 rejects with a
+ * fresh `AbortError` whatever the reason.
  *
  * This deliberately says nothing about a signal the SDK never saw: the Neon CLI installs
  * its own request timeout inside a custom `fetch` rather than passing `signal`, so its
@@ -85,7 +87,9 @@ function abortedBy(
 ): boolean {
 	return (
 		signal?.aborted === true &&
-		(response === undefined || isBodyReadFailure(error))
+		(response === undefined ||
+			error === signal.reason ||
+			isBodyReadFailure(error))
 	);
 }
 
