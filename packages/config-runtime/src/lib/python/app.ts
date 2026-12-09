@@ -184,7 +184,7 @@ function describeFailure(
 		}
 		case "django-no-asgi":
 			return [
-				`${fn}: manage.py sets up the Django project ${text("settings")}, but there's no asgi.py next to it. Neon runs ASGI apps. Looked for:`,
+				`${fn}: manage.py sets up the Django project ${text("settings")}, but there's no asgi.py next to it or in a package around it. Neon runs ASGI apps. Looked for:`,
 				...list("looked").map((path) => `  ${show(root, path)}`),
 				"Add one (django-admin startproject creates it), or name the app as module:attr.",
 			].join("\n");

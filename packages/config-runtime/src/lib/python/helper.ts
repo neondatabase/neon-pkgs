@@ -12,6 +12,9 @@ export type HelperResponse<T> =
  *
  * `-I` (isolated mode) keeps the developer's `PYTHON*` variables, user site-packages and the
  * current directory out of the helper's interpreter, so it behaves the same on every machine.
+ * `-X utf8` makes stdin and stdout UTF-8, as the request is written: `-I` also ignores
+ * `PYTHONUTF8`, and on Windows a pipe otherwise uses the ANSI code page, which garbles
+ * paths with non-ASCII characters.
  */
 export async function runPythonHelper<T>(
 	python: string,
@@ -19,7 +22,7 @@ export async function runPythonHelper<T>(
 ): Promise<HelperResponse<T>> {
 	const { code, stdout, stderr } = await runCommand(
 		python,
-		["-I", "-c", PYTHON_HELPER_SOURCE],
+		["-I", "-X", "utf8", "-c", PYTHON_HELPER_SOURCE],
 		{ input: JSON.stringify(request) },
 	).catch((cause: Error) => {
 		throw new PlatformError(

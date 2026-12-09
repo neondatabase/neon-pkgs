@@ -82,7 +82,7 @@ describe("zipStagedBundle", () => {
 			}),
 		);
 		expect(message).toContain(
-			'Function "api" bundle is 0.0 MiB uncompressed',
+			'Function "api" bundle is more than 0.0 MiB uncompressed, the limit.',
 		);
 		expect(message).toContain("Largest parts:");
 		expect(message.indexOf("bigpkg")).toBeLessThan(
@@ -221,6 +221,62 @@ describe.skipIf(uv === undefined || python === undefined)(
 					unzipSync(bundle.zip)["static/app.css"],
 				),
 			).toBe("built\n");
+		});
+
+		test("packages a uv workspace member, its workspace dependency and its src layout", async () => {
+			const UV_BUILD =
+				'[build-system]\nrequires = ["uv_build>=0.9,<1"]\nbuild-backend = "uv_build"\n';
+			const repo = join(root, "repo");
+			writeTree(repo, {
+				"pyproject.toml":
+					'[project]\nname = "repo"\nversion = "0"\nrequires-python = ">=3.14"\n[tool.uv]\npackage = false\n[tool.uv.workspace]\nmembers = ["functions/*", "libs/*"]\n',
+				"functions/web/pyproject.toml": `[project]\nname = "web"\nversion = "0.1.0"\nrequires-python = ">=3.14"\ndependencies = ["shared", "purelib"]\n[tool.uv.sources]\nshared = { workspace = true }\n${UV_BUILD}`,
+				"functions/web/src/web/__init__.py": "",
+				"functions/web/src/web/main.py":
+					"from shared import X\napp = X\n",
+				"libs/shared/pyproject.toml": `[project]\nname = "shared"\nversion = "0.1.0"\nrequires-python = ">=3.14"\n${UV_BUILD}`,
+				"libs/shared/src/shared/__init__.py": "X = 1\n",
+			});
+			const locked = spawnSync(uv ?? "uv", ["lock"], {
+				cwd: repo,
+				env,
+				encoding: "utf8",
+			});
+			expect(locked.status, locked.stderr).toBe(0);
+			const source = join(repo, "functions/web");
+			const before = spawnSync("ls", ["-AR", source], {
+				encoding: "utf8",
+			}).stdout;
+
+			const bundle = await buildPythonFunctionBundle({
+				slug: "web",
+				source,
+				entrypoint: "web.main:app",
+				uv,
+				python,
+				processEnv: env,
+			});
+			const files = unzipSync(bundle.zip);
+			const names = Object.keys(files);
+			expect(names).toContain("src/web/main.py");
+			expect(names).toContain(".neon/site-packages/shared/__init__.py");
+			expect(
+				new TextDecoder().decode(files[".neon/site-packages/web.pth"]),
+			).toBe("/opt/function/src\n");
+			// The project's own metadata ships, but it isn't one of its dependencies.
+			expect(
+				names.some((name) =>
+					name.startsWith(".neon/site-packages/web-0.1.0.dist-info/"),
+				),
+			).toBe(true);
+			expect(bundle.distributions.map((d) => d.name)).toEqual([
+				"purelib",
+				"shared",
+			]);
+			// Nothing was built in the developer's tree.
+			expect(
+				spawnSync("ls", ["-AR", source], { encoding: "utf8" }).stdout,
+			).toBe(before);
 		});
 
 		test("refuses an entrypoint whose module isn't in the bundle", async () => {

@@ -35,6 +35,12 @@ export const PYTHON_BUNDLE_LIMITS: PythonBundleLimits = {
 	maxEntries: 262_144,
 };
 
+/**
+ * The most files the ZIP writer can record. fflate writes no ZIP64 records, so the
+ * archive's entry count is 16 bits, and a larger count would corrupt the archive.
+ */
+export const ZIP_WRITER_MAX_ENTRIES = 65_535;
+
 export type PythonBundleOptions = {
 	/** The function's key in neon.ts, for messages. */
 	slug: string;
@@ -143,10 +149,13 @@ export async function buildPythonFunctionBundle(
 		}
 
 		const sitePackages = join(staged, ".neon", "site-packages");
+		// uv reads the workspace and the lock where they are; only the project's own
+		// metadata is built, from the copy.
 		const installed = await installDependencies({
 			slug,
 			uv,
-			project: staged,
+			project: options.source,
+			projectCopy: staged,
 			target: sitePackages,
 			env: processEnv,
 		});
@@ -215,6 +224,7 @@ export async function zipStagedBundle(
 		{};
 	let total = 0;
 	let files = 0;
+	const maxEntries = Math.min(limits.maxEntries, ZIP_WRITER_MAX_ENTRIES);
 	const walk = async (dir: string): Promise<void> => {
 		for (const entry of await readdir(dir, { withFileTypes: true })) {
 			const path = join(dir, entry.name);
@@ -230,14 +240,22 @@ export async function zipStagedBundle(
 				);
 			}
 			files += 1;
-			if (files > limits.maxEntries) {
+			if (files > maxEntries) {
 				throw new PlatformError(
 					ErrorCode.InvalidConfig,
-					`Function "${slug}" bundle has more than ${limits.maxEntries} files, the limit.\n\n${await describeLargest(root)}`,
+					`Function "${slug}" bundle has more than ${maxEntries} files, the limit${maxEntries < limits.maxEntries ? " of the CLI's ZIP writer" : ""}.\n\n${await describeLargest(root)}`,
+				);
+			}
+			// Sizes are added up before anything is read, so an oversized bundle fails at the
+			// limit rather than by running out of memory.
+			total += (await stat(path)).size;
+			if (total > limits.maxTotalBytes) {
+				throw new PlatformError(
+					ErrorCode.InvalidConfig,
+					`Function "${slug}" bundle is more than ${mib(limits.maxTotalBytes)} uncompressed, the limit.\n\n${await describeLargest(root)}`,
 				);
 			}
 			const data = new Uint8Array(await readFile(path));
-			total += data.length;
 			// 0o100000 marks a regular file, as zip tools record it on Unix.
 			entries[name] = [
 				data,
@@ -249,12 +267,6 @@ export async function zipStagedBundle(
 		}
 	};
 	await walk(root);
-	if (total > limits.maxTotalBytes) {
-		throw new PlatformError(
-			ErrorCode.InvalidConfig,
-			`Function "${slug}" bundle is ${mib(total)} uncompressed; the limit is ${mib(limits.maxTotalBytes)}.\n\n${await describeLargest(root)}`,
-		);
-	}
 	const { zipSync } = await import("fflate");
 	const zip = zipSync(entries, { level: 6 });
 	if (zip.length > limits.maxZipBytes) {

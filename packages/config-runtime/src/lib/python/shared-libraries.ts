@@ -55,7 +55,12 @@ export type SharedLibraryCheckResult = {
 	warnings: string[];
 };
 
-type Owner = { name: string; version: string };
+type Owner = {
+	name: string;
+	version: string;
+	/** Its wheel is pure Python (every tag is `-any`), so nothing compiled in it is loaded. */
+	pure: boolean;
+};
 
 /**
  * Check that every compiled file in a bundle can load in the runtime: it is built for
@@ -95,6 +100,7 @@ export async function checkSharedLibraries(
 
 	const wrongPlatform: string[] = [];
 	const missing: string[] = [];
+	const warnings: string[] = [];
 	for (const group of groups.values()) {
 		const infos = await Promise.all(
 			group.files.map(async (file) => ({
@@ -111,6 +117,14 @@ export async function checkSharedLibraries(
 		for (const { file, info } of infos) {
 			const shown = relative(root, file).split(sep).join("/");
 			if (info === undefined || info.machine !== ELF_MACHINE_AARCH64) {
+				if (group.owner?.pure) {
+					// Data a pure-Python wheel ships, such as a helper for another platform:
+					// the developer can't remove it, and the runtime never imports it.
+					warnings.push(
+						`Function "${options.slug}": ${shown} (from ${describe(group.owner)}) isn't built for Linux arm64. ${group.owner.name} is pure Python, so it ships as is, but nothing can load it on Neon.`,
+					);
+					continue;
+				}
 				wrongPlatform.push(
 					`- ${shown}${group.owner ? ` (from ${describe(group.owner)})` : ""} isn't built for Linux arm64${info === undefined ? "" : ` (ELF machine 0x${info.machine.toString(16)})`}.`,
 				);
@@ -158,7 +172,6 @@ export async function checkSharedLibraries(
 		);
 	}
 
-	const warnings: string[] = [];
 	for (const owner of distributions) {
 		const opens = LIBRARIES_OPENED_AT_RUN_TIME[normalizeName(owner.name)];
 		if (opens === undefined) continue;
@@ -191,11 +204,18 @@ async function readOwnership(sitePackages: string): Promise<{
 		const metadata = await readFile(join(dir, "METADATA"), "utf8").catch(
 			() => "",
 		);
+		const tags = (
+			await readFile(join(dir, "WHEEL"), "utf8").catch(() => "")
+		)
+			.split(/\r?\n/)
+			.filter((line) => line.toLowerCase().startsWith("tag:"))
+			.map((line) => line.slice("tag:".length).trim());
 		const owner: Owner = {
 			name:
 				header(metadata, "Name") ??
 				entry.name.replace(/-[^-]*\.dist-info$/, ""),
 			version: header(metadata, "Version") ?? "",
+			pure: tags.length > 0 && tags.every((tag) => tag.endsWith("-any")),
 		};
 		distributions.push(owner);
 		const record = await readFile(join(dir, "RECORD"), "utf8").catch(

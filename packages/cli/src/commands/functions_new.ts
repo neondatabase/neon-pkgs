@@ -1,5 +1,5 @@
 import { writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { ensureCliUv } from "@neon/config-runtime";
 import prompts from "prompts";
 import { recordScaffoldedTemplate } from "../analytics.js";
@@ -20,6 +20,7 @@ import {
 	planConfigRegistration,
 	planEnvExample,
 	planScaffold,
+	pythonFunctionsConfigProblem,
 	type ScaffoldFunction,
 	supportsDeclaredEnv,
 	templateConfigEdits,
@@ -307,6 +308,12 @@ export const scaffoldFromTemplate = async (
 
 	const register = options.addToConfig !== false;
 	const configVersion = installedConfigVersion(projectRoot);
+	if (register && template.python) {
+		const problem = pythonFunctionsConfigProblem(projectRoot);
+		if (problem) {
+			throw new Error(`${problem} Or pass --no-add-to-config.`);
+		}
+	}
 	const envForm = supportsDeclaredEnv(configVersion)
 		? "declaration"
 		: "process-env";
@@ -452,13 +459,17 @@ export const scaffoldFromTemplate = async (
 		.join(", ");
 	const envFile = displayPath(resolveEnvFilePath(location), cwd);
 	const names = environment.join(", ");
-	if (variables && register) {
+	if (variables && register && !template.python) {
 		nextSteps.push(
 			`Set ${variables} in ${envFile} (\`${cli} dev\` loads it automatically).`,
 		);
 		next.push(
 			`Set ${names} in ${envFile} (${cli} dev loads it automatically)`,
 		);
+	} else if (variables && register) {
+		// The deploy below passes it with --env.
+		nextSteps.push(`Set ${variables} in ${envFile}.`);
+		next.push(`Set ${names} in ${envFile}`);
 	} else if (variables) {
 		nextSteps.push(`Set ${variables} in your shell.`);
 		next.push(`Set ${names} in your shell`);
@@ -480,7 +491,15 @@ export const scaffoldFromTemplate = async (
 		);
 		next.push(`Declare ${needed} in neon.ts`);
 	}
-	if (register) {
+	if (register && template.python) {
+		// `neon dev` can't run a Python function yet: it refuses a neon.ts with one.
+		const flag = options.config ? ` --config ${options.config}` : "";
+		const envFlag = variables ? ` --env ${envFile}` : "";
+		nextSteps.push(
+			`Next: \`${cli} config apply${flag}${envFlag}\` to deploy.`,
+		);
+		next.push(`${cli} config apply${flag}${envFlag}`);
+	} else if (register) {
 		const flag = options.config ? ` --config ${options.config}` : "";
 		const envFlag = variables ? ` --env ${envFile}` : "";
 		nextSteps.push(
@@ -488,9 +507,13 @@ export const scaffoldFromTemplate = async (
 		);
 		next.push(`${cli} dev${flag}`, `${cli} config apply${flag}${envFlag}`);
 	} else if (template.python) {
-		// `functions deploy --src` deploys Node only; a Python function deploys from neon.ts.
+		// Declaring it in neon.ts records its entrypoint for every later deploy. `functions
+		// add` resolves --source against neon.ts's directory, so the hint does too.
 		for (const fn of plan.functions) {
-			const source = displayPath(join(targetDir, fn.file), cwd);
+			const rel = relative(projectRoot, join(targetDir, fn.file))
+				.split(sep)
+				.join("/");
+			const source = rel === "" ? "." : rel;
 			const add = `${cli} functions add ${fn.slug} --source ${source} --entrypoint ${fn.python?.entrypoint ?? "main:app"} -y`;
 			nextSteps.push(`Next: \`${add}\` to declare it in neon.ts.`);
 			next.push(add);

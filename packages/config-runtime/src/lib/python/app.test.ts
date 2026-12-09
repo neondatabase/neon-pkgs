@@ -305,6 +305,21 @@ describe.skipIf(python === undefined)(
 				});
 			});
 
+			test("finds asgi.py in the package around a settings package", async () => {
+				tree({
+					"manage.py": manage.replace(
+						'"mysite.settings"',
+						'"config.settings.local"',
+					),
+					"config/settings/local.py": "",
+					"config/asgi.py": "application = 1\n",
+				});
+				await expect(find()).resolves.toMatchObject({
+					app: "config.asgi:application",
+					via: "django",
+				});
+			});
+
 			test("comes before FastAPI's convention", async () => {
 				tree({
 					"manage.py": manage,

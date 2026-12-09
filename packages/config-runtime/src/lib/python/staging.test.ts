@@ -173,10 +173,13 @@ describe("stageSource in a git work tree", () => {
 			".env": "",
 			"__pycache__/x.pyc": "",
 			"neon.ts": "",
+			".neon/project.json": "",
+			"lib/.neon/kept.json": "",
 		});
 		git(root, "add", "-A");
 		const { files } = await stage(root);
-		expect(files).toEqual(["main.py"]);
+		// git lists `.neon/project.json` as one path; the root `.neon` is still left out.
+		expect(files).toEqual(["lib/.neon/kept.json", "main.py"]);
 	});
 
 	test("skips files deleted from the work tree but still in the index", async () => {
@@ -214,6 +217,26 @@ describe("stageSource in a git work tree", () => {
 		expect(message).toContain("is in a git repository");
 		expect(message).toContain("Install git");
 	});
+
+	// The stand-in git is a shell script.
+	test.skipIf(process.platform === "win32")(
+		"fails, rather than copying everything, when git can't read the repository",
+		async () => {
+			initRepo(root);
+			writeTree(root, { "main.py": "", ".gitignore": "secrets.json\n" });
+			writeTree(root, { "secrets.json": "{}" });
+			// What git does in a checkout owned by another user.
+			const failingGit = join(dirname(out), "git");
+			writeFileSync(
+				failingGit,
+				'#!/bin/sh\necho "fatal: detected dubious ownership in repository" >&2\nexit 128\n',
+			);
+			chmodSync(failingGit, 0o755);
+			const message = await failure(stage(root, { git: failingGit }));
+			expect(message).toContain("its ignore rules can't be read");
+			expect(message).toContain("detected dubious ownership");
+		},
+	);
 });
 
 describe("stageSource symlinks", () => {

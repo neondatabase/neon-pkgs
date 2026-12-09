@@ -1,4 +1,10 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	writeFileSync,
+} from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import {
 	asRelativeModulePath,
@@ -362,32 +368,71 @@ export const writeScaffold = (
 	}
 };
 
-/** The `@neon/config` version installed for `projectRoot`, from the nearest `node_modules`. */
-export const installedConfigVersion = (
-	projectRoot: string,
-): string | undefined => {
+/** The `@neon/config` installed for `projectRoot`: its directory in the nearest `node_modules`. */
+const installedConfigDir = (projectRoot: string): string | undefined => {
 	let dir = resolve(projectRoot);
 	while (true) {
-		const manifest = join(
-			dir,
-			"node_modules",
-			"@neon",
-			"config",
-			"package.json",
-		);
-		if (existsSync(manifest)) {
-			const parsed: unknown = JSON.parse(readFileSync(manifest, "utf8"));
-			return typeof parsed === "object" &&
-				parsed !== null &&
-				"version" in parsed &&
-				typeof parsed.version === "string"
-				? parsed.version
-				: undefined;
-		}
+		const installed = join(dir, "node_modules", "@neon", "config");
+		if (existsSync(join(installed, "package.json"))) return installed;
 		const parent = dirname(dir);
 		if (parent === dir) return undefined;
 		dir = parent;
 	}
+};
+
+/** The `@neon/config` version installed for `projectRoot`, from the nearest `node_modules`. */
+export const installedConfigVersion = (
+	projectRoot: string,
+): string | undefined => {
+	const dir = installedConfigDir(projectRoot);
+	if (dir === undefined) return undefined;
+	const parsed: unknown = JSON.parse(
+		readFileSync(join(dir, "package.json"), "utf8"),
+	);
+	return typeof parsed === "object" &&
+		parsed !== null &&
+		"version" in parsed &&
+		typeof parsed.version === "string"
+		? parsed.version
+		: undefined;
+};
+
+/**
+ * Why neon.ts can't declare a python314 function with the project's own `@neon/config`, or
+ * undefined when it can, or when the project has none (neon.ts then loads with the CLI's).
+ * neon.ts runs the copy the project resolves, and one from before Python functions rejects
+ * their `runtime`, `entrypoint` and `build`, so neon.ts would stop loading. The installed
+ * copy is asked whether it knows the runtime, rather than guessed at from its version.
+ */
+export const pythonFunctionsConfigProblem = (
+	projectRoot: string,
+): string | undefined => {
+	const dir = installedConfigDir(projectRoot);
+	if (dir === undefined || mentionsPython(join(dir, "dist")))
+		return undefined;
+	const version = installedConfigVersion(projectRoot);
+	return `The project's @neon/config${version ? ` ${version}` : ""} predates Python functions, so a neon.ts declaring one would stop loading. Upgrade @neon/config in the project first.`;
+};
+
+/** Whether any of the JavaScript under `dir` names the python314 runtime. */
+const mentionsPython = (dir: string): boolean => {
+	const entries = (() => {
+		try {
+			return readdirSync(dir, { withFileTypes: true });
+		} catch {
+			return [];
+		}
+	})();
+	return entries.some((entry) => {
+		const path = join(dir, entry.name);
+		if (entry.isDirectory()) {
+			return entry.name !== "node_modules" && mentionsPython(path);
+		}
+		return (
+			/\.(c|m)?js$/.test(entry.name) &&
+			readFileSync(path, "utf8").includes("python314")
+		);
+	});
 };
 
 /** `{ value, required }` Function env declarations need `@neon/config` 1.13.0 or later. */
