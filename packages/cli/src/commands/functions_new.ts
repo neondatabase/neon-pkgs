@@ -493,7 +493,7 @@ export const scaffoldFromTemplate = async (
 		next.push(`Declare ${needed} in neon.ts`);
 	}
 	if (register && template.python) {
-		// `neon dev` can't run a Python function yet: it refuses a neon.ts with one.
+		// `neon dev` can't run a Python function yet: it leaves one out with a warning.
 		const flag = options.config ? ` --config ${options.config}` : "";
 		const envFlag = variables ? ` --env ${envFile}` : "";
 		nextSteps.push(
