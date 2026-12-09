@@ -41,6 +41,14 @@ export type FunctionsUpdateParams = FunctionsGetParams & UpdateInput;
 export type FunctionsDeleteParams = FunctionsGetParams;
 export type FunctionsDeployParams = FunctionsGetParams & FunctionDeployRequest;
 
+// Node's multipart encoder omits `filename` for a File named "", and the API
+// then reads the part as a text field: a first deploy fails with "no code
+// bundle" and later deploys silently reuse the previous bundle.
+const withFilename = (zip: Blob): Blob =>
+	zip instanceof File && zip.name === ""
+		? new File([zip], "bundle.zip", { type: zip.type })
+		: zip;
+
 /** Branch-scoped Neon Functions. */
 export class Functions<DThrow extends boolean> {
 	readonly customDomains: CustomDomains<DThrow>;
@@ -230,7 +238,7 @@ export class Functions<DThrow extends boolean> {
 				this.#ctx.shouldThrow(opts),
 			);
 		}
-		const { projectId, branchId, slug, ...input } = params;
+		const { projectId, branchId, slug, zip, ...input } = params;
 		return this.#ctx.run(
 			opts,
 			(client, signal) =>
@@ -241,7 +249,10 @@ export class Functions<DThrow extends boolean> {
 						branch_id: branchId,
 						slug,
 					},
-					body: input ?? {},
+					body: {
+						...input,
+						zip: zip === undefined ? undefined : withFilename(zip),
+					},
 					throwOnError: false,
 					signal,
 				}),
