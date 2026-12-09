@@ -6,10 +6,6 @@
  * A library, once in a published image, is never removed, so the list only grows and an
  * out-of-date copy only makes an older CLI stricter. Update it by pasting the image's
  * current file over the text below.
- *
- * Provisional: generated from an Ubuntu 26.04 container with the image's documented
- * packages (python3.14, libpq5, and the wheel standard's base-system libraries) until the
- * image publishes its own list.
  */
 const SYSTEM_LIBRARIES_TXT = `ld-linux-aarch64.so.1
 libBrokenLocale.so.1
@@ -21,11 +17,13 @@ libatomic.so.1
 libattr.so.1
 libaudit.so.1
 libblkid.so.1
+libbpf.so.1
 libbsd.so.0
 libbz2.so.1.0
 libc.so.6
 libc_malloc_debug.so.0
 libcap-ng.so.0
+libcap.so.2
 libcom_err.so.2
 libcrypt.so.1
 libcrypto.so.3
@@ -34,11 +32,13 @@ libdebconfclient.so.0
 libdl.so.2
 libdrop_ambient.so.0
 libe2p.so.2
+libelf.so.1
 libexpat.so.1
 libexpatw.so.1
 libext2fs.so.2
 libffi.so.8
 libformw.so.6
+libfuse3.so.4
 libgcc_s.so.1
 libgcrypt.so.20
 libgio-2.0.so.0
@@ -50,6 +50,7 @@ libgpg-error.so.0
 libgssapi_krb5.so.2
 libgthread-2.0.so.0
 libhistory.so.8
+libjemalloc.so.2
 libk5crypto.so.3
 libkeyutils.so.1
 libkrb5.so.3
@@ -58,10 +59,12 @@ liblber.so.2
 libldap.so.2
 liblz4.so.1
 liblzma.so.5
+liblzo2.so.2
 libm.so.6
 libmd.so.0
 libmemusage.so
 libmenuw.so.6
+libmnl.so.0
 libmount.so.1
 libmvec.so.1
 libncursesw.so.6
@@ -78,6 +81,7 @@ libpcprofile.so
 libpcre2-8.so.0
 libpq.so.5
 libproc2.so.0
+libpsx.so.2
 libpthread.so.0
 libreadline.so.8
 libresolv.so.2
@@ -89,6 +93,8 @@ libsemanage.so.2
 libsepol.so.2
 libsmartcols.so.1
 libsqlite3.so.0
+libsquashfuse.so.0
+libsquashfuse_ll.so.0
 libss.so.2
 libssl.so.3
 libstdc++.so.6
@@ -96,12 +102,15 @@ libsystemd.so.0
 libthread_db.so.1
 libtic.so.6
 libtinfo.so.6
+libtirpc.so.3
 libudev.so.1
 libutil.so.1
 libuuid.so.1
+libxtables.so.12
 libxxhash.so.0
 libz.so.1
 libzstd.so.1
+
 `;
 
 export const SYSTEM_LIBRARIES: ReadonlySet<string> = new Set(
