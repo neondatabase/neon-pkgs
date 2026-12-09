@@ -58,6 +58,26 @@ describe("resolveFunctionsFromConfig", () => {
 		);
 	});
 
+	it("leaves a python314 function out and serves the Node ones beside it", async () => {
+		writeWorkspace(
+			cwd,
+			`export default {
+        functions: {
+          api: { name: 'API', source: './api', runtime: 'python314', entrypoint: 'main:app' },
+          hello: { name: 'Hello', source: './hello.ts' },
+        },
+      };\n`,
+			[],
+		);
+		mkdirSync(join(cwd, "api"));
+		writeFileSync(
+			join(cwd, "hello.ts"),
+			"export default () => new Response('hi');\n",
+		);
+		const resolved = await resolveFunctionsFromConfig(cwd);
+		expect(resolved?.functions.map((fn) => fn.slug)).toEqual(["hello"]);
+	});
+
 	it("returns an empty list when neon.ts declares no functions", async () => {
 		writeWorkspace(cwd, "export default {};\n", []);
 		const resolved = await resolveFunctionsFromConfig(cwd);

@@ -1,4 +1,4 @@
-import { stat } from "node:fs/promises";
+import { realpath, stat } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import {
 	ErrorCode,
@@ -102,7 +102,8 @@ export async function findUvLock(options: {
 	source: string;
 }): Promise<string> {
 	const start = resolve(options.source);
-	let current = start;
+	// From the real directory, as uv looks: a symlinked source's lock is above its target.
+	let current = await realpath(start).catch(() => start);
 	for (;;) {
 		const candidate = join(current, "uv.lock");
 		if (await isFile(candidate)) return candidate;

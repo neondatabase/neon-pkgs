@@ -142,11 +142,16 @@ export async function buildPythonFunctionBundle(
 		});
 		onProgress?.(`Copied ${count(copied.files.length, "source file")}`);
 
+		// The CLI's own Python 3.14 runs the build, builds any source distribution and
+		// compiles the bytecode.
+		const python =
+			options.python ?? (await ensureUvPython({ uv, env: processEnv }));
 		if (options.build) {
 			onProgress?.(`Running the build command: ${options.build}`);
 			const built = await runBuildStep({
 				slug,
 				uv,
+				python,
 				staged,
 				project: source,
 				build: options.build,
@@ -157,9 +162,6 @@ export async function buildPythonFunctionBundle(
 		}
 
 		const sitePackages = join(staged, ".neon", "site-packages");
-		// The CLI's own Python 3.14 builds any source distribution and compiles the bytecode.
-		const python =
-			options.python ?? (await ensureUvPython({ uv, env: processEnv }));
 		// uv reads the workspace and the lock where they are; only the project's own
 		// metadata is built, from the copy.
 		const installed = await installDependencies({
