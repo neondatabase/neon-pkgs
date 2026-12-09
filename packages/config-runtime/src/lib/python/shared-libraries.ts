@@ -129,7 +129,8 @@ export async function checkSharedLibraries(
 			runpath.some((dir) => {
 				const expanded = dir.replace(
 					/\$(ORIGIN\b|\{ORIGIN\})/g,
-					dirname(file),
+					// A function, so a "$" in the path isn't read as a replacement pattern.
+					() => dirname(file),
 				);
 				const candidate = resolve(expanded, library);
 				return isInside(candidate, root) && bundled.has(candidate);

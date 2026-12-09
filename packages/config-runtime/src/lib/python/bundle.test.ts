@@ -303,6 +303,30 @@ describe.skipIf(uv === undefined || python === undefined)(
 			).toBe(before);
 		});
 
+		test("a build sees an empty function variable as unset, as the deployment will", async () => {
+			const bundle = await buildPythonFunctionBundle({
+				slug: "api",
+				source: project,
+				entrypoint: "main:app",
+				// A shell test of whether the variable exists at all.
+				build: `if [ -z "$\{OPTIONAL+x}" ]; then echo unset > state.txt; else echo set > state.txt; fi`,
+				env: { OPTIONAL: "" },
+				uv,
+				python,
+				processEnv: { ...env, OPTIONAL: "from the shell" },
+			});
+			expect(
+				new TextDecoder().decode(unzipSync(bundle.zip)["state.txt"]),
+			).toBe("unset\n");
+		});
+
+		test("without a uv.lock, fails saying to run uv lock", async () => {
+			rmSync(join(project, "uv.lock"));
+			const message = await failure(build({ build: "true" }));
+			expect(message).toContain("no uv.lock");
+			expect(message).toContain("Run `uv lock`");
+		});
+
 		test("refuses an entrypoint whose module isn't in the bundle", async () => {
 			const message = await failure(build({ entrypoint: "server:app" }));
 			expect(message).toContain("server");

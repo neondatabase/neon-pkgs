@@ -127,7 +127,7 @@ const toPlannedFunction = (
 	// rather than serving it as Node.
 	if (fn.runtime === "python314") {
 		throw new Error(
-			`Function "${fn.slug}" is a python314 function. Python functions aren't supported in this version yet.`,
+			`Function "${fn.slug}" is a python314 function, and \`neon dev\` can't run Python functions locally yet. Deploy it with \`neon config apply\`.`,
 		);
 	}
 	const port = devPort(fn.dev);

@@ -190,6 +190,15 @@ describe("rewriteConsoleScripts", () => {
 });
 
 describe("writeConsoleScripts", () => {
+	test("skips a script name that would leave bin/", async () => {
+		writeTree(root, {
+			"evil-1.0.dist-info/entry_points.txt":
+				"[console_scripts]\n../outside = evil:main\nok = evil:main\n",
+		});
+		await expect(writeConsoleScripts(root)).resolves.toEqual(["ok"]);
+		expect(existsSync(join(root, "outside"))).toBe(false);
+	});
+
 	test("writes every entry point's script from entry_points.txt, for the runtime", async () => {
 		writeTree(root, {
 			"alembic-1.0.dist-info/entry_points.txt":
@@ -328,6 +337,14 @@ describe("removeLocalPathRecords and assertNoBuildMachinePaths", () => {
 			assertNoBuildMachinePaths("api", site, ["/root", "/app"]),
 		);
 		expect(message).toContain("  bin/tool contains /root");
+	});
+
+	test("a project at the runtime's own mount point isn't a leak", async () => {
+		const site = join(root, "site");
+		writeTree(site, { "app.pth": "/opt/function/src\n" });
+		await expect(
+			assertNoBuildMachinePaths("api", site, ["/opt/function", "/opt"]),
+		).resolves.toBeUndefined();
 	});
 
 	test("fails naming the file and the path it still holds", async () => {

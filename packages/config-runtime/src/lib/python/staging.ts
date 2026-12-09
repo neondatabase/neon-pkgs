@@ -252,10 +252,10 @@ class Copier {
 	}
 
 	private isExcluded(destinationPath: string, segments: string[]): boolean {
-		const last = segments.at(-1) ?? "";
 		if (segments.some((segment) => EXCLUDED_DIRECTORIES.has(segment)))
 			return true;
-		if (isEnvFile(last)) return true;
+		// A .env/ directory too: git lists its files one by one.
+		if (segments.some(isEnvFile)) return true;
 		// git lists a file under a root `.neon/` as one path, which walking never reaches.
 		if (EXCLUDED_AT_ROOT.has(destinationPath.split("/")[0] ?? ""))
 			return true;
@@ -327,6 +327,29 @@ async function hasGitAbove(dir: string): Promise<boolean> {
 	}
 }
 
+/**
+ * git's environment: paths come back byte for byte, not quoted or translated, and git finds
+ * the repository from the directory it runs in. Hooks export GIT_DIR, GIT_WORK_TREE and
+ * GIT_INDEX_FILE, which would point it at the hook's repository from anywhere.
+ */
+function gitEnv(): NodeJS.ProcessEnv {
+	const env: NodeJS.ProcessEnv = {
+		...process.env,
+		GIT_OPTIONAL_LOCKS: "0",
+		LC_ALL: "C",
+	};
+	for (const name of [
+		"GIT_DIR",
+		"GIT_WORK_TREE",
+		"GIT_INDEX_FILE",
+		"GIT_COMMON_DIR",
+		"GIT_PREFIX",
+	]) {
+		delete env[name];
+	}
+	return env;
+}
+
 type RunResult =
 	| { kind: "ok"; stdout: string }
 	| { kind: "failed"; stderr: string }
@@ -338,7 +361,7 @@ function run(command: string, args: string[], cwd: string): Promise<RunResult> {
 			cwd,
 			stdio: ["ignore", "pipe", "pipe"],
 			// Paths must come back byte for byte, not quoted or translated.
-			env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", LC_ALL: "C" },
+			env: gitEnv(),
 		});
 		const stdout: Buffer[] = [];
 		const stderr: Buffer[] = [];
