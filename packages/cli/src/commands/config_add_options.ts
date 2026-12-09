@@ -142,10 +142,14 @@ export const functionAddHandler = async (args: {
 		...(args.build === false
 			? { build: false as const }
 			: typeof args.build === "string"
-				? { build: args.build }
+				? { build: args.build.trim() }
 				: {}),
 	};
-	if (args.build === true || args.build === "") {
+	// neon.ts refuses a blank build command, so it is never written.
+	if (
+		args.build === true ||
+		(typeof args.build === "string" && args.build.trim() === "")
+	) {
 		throw new Error(
 			'--build needs a command, such as --build "npm run build". Use --no-build for none.',
 		);

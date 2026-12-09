@@ -173,6 +173,14 @@ export async function planPythonFunction(options: {
 			`${notFound(inspection)}\nName the app with --entrypoint module:attr.`,
 		);
 	}
+	// One found in the project (`[tool.fastapi] entrypoint`) wasn't checked against what
+	// neon.ts accepts, and neon.ts would stop loading if it is written as is.
+	const problem = entrypointProblem(entrypoint);
+	if (problem) {
+		throw new Error(
+			`The project's app is ${entrypoint}, but neon.ts can't use it: ${problem}\nName the app with --entrypoint module:attr.`,
+		);
+	}
 	if (!foundApp(final)) {
 		warnings.push(
 			`Couldn't confirm the entrypoint ${entrypoint}: ${notFound(final)}\nIt is written as given. If it's wrong, the first request fails with the runtime's load error.`,
