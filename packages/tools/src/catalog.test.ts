@@ -294,6 +294,38 @@ describe("special mappings", () => {
 		});
 	});
 
+	test.each([
+		["consumption.perProjectV2", "/consumption_history/v2/projects"],
+		["consumption.perBranchV2", "/consumption_history/v2/branches"],
+	] as const)("%s sends group_by only when given", async (id, path) => {
+		const requests: Request[] = [];
+		const tool = createNeonTool(id, {
+			apiKey: "test-key",
+			fetch: async (input, init) => {
+				requests.push(new Request(input, init));
+				return jsonResponse({ projects: [], branches: [] });
+			},
+		});
+		const input = {
+			org_id: "org-id",
+			project_ids: ["project-id"],
+			from: "2026-12-01T00:00:00Z",
+			to: "2026-12-09T00:00:00Z",
+			granularity: "daily" as const,
+			metrics: ["ai_gateway_total_tokens"],
+		};
+
+		await tool.execute({ ...input, group_by: "model" });
+		await tool.execute(input);
+
+		const [grouped, ungrouped] = requests.map(
+			(request) => new URL(request.url),
+		);
+		expect(grouped.pathname).toBe(`/api/v2${path}`);
+		expect(grouped.searchParams.get("group_by")).toBe("model");
+		expect(ungrouped.searchParams.has("group_by")).toBe(false);
+	});
+
 	test("maps snapshot restore finalize rather than finalize_restore", async () => {
 		const requests: Request[] = [];
 		const tools = createNeonTools({

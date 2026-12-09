@@ -7302,6 +7302,15 @@
                         "schema": {
                             "$ref": "#/components/schemas/ConsumptionHistoryQueryMetrics"
                         }
+                    },
+                    {
+                        "name": "group_by",
+                        "description": "Optional. `model` returns each AI Gateway metric once per model, with the model name in\neach metric value's `model` field. Every requested metric must be an `ai_gateway_*`\nmetric, and summing a metric over its models gives the ungrouped value. Omit it for\nthe default response, which has no `model` field. Only available to organizations\nthat have it enabled. An account without an organization, or an organization\nwithout it, gets a 400 with the message \"group_by is not available\" when the\nrequest would read AI Gateway metrics; a request with nothing to read returns an\nempty 200.\n",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "$ref": "#/components/schemas/ConsumptionHistoryGroupBy"
+                        }
                     }
                 ],
                 "responses": {
@@ -7471,6 +7480,15 @@
                         "in": "query",
                         "schema": {
                             "$ref": "#/components/schemas/ConsumptionHistoryQueryMetrics"
+                        }
+                    },
+                    {
+                        "name": "group_by",
+                        "description": "Optional. `model` returns each AI Gateway metric once per model, with the model name in\neach metric value's `model` field. Every requested metric must be an `ai_gateway_*`\nmetric, and summing a metric over its models gives the ungrouped value. Omit it for\nthe default response, which has no `model` field. Only available to organizations\nthat have it enabled. An account without an organization, or an organization\nwithout it, gets a 400 with the message \"group_by is not available\" when the\nrequest would read AI Gateway metrics; a request with nothing to read returns an\nempty 200.\n",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "$ref": "#/components/schemas/ConsumptionHistoryGroupBy"
                         }
                     }
                 ],
@@ -9321,7 +9339,7 @@
             ],
             "post": {
                 "summary": "Query branch logs",
-                "description": "Returns logs emitted by services running on the specified branch,\nordered by timestamp according to `sort_order`.\n\nAll supplied filters are combined with `AND`: a record is returned only\nwhen it matches every filter. `minimum_severity` and `severity_text` are\nindependent filters, so setting both requires a record to clear the\nseverity floor *and* match the exact severity text.\n\nSupply `logql` instead of the structured filters to run a raw LogQL\nexpression. Combining it with any structured filter is rejected rather\nthan silently ignored; `limit`, `sort_order`, and the time window still\napply, because those bound the query rather than form part of the\nexpression.\n\n`source=neon_auth` returns a 404 `telemetry_not_enabled` response when\nNeon Auth logs are not enabled for this project.\n\n`source=ai_gateway` returns a 404 `telemetry_not_enabled` response when\nAI Gateway logs are not enabled for this project.\n\nGive the window either as `since` \u2014 a duration ending at `end_time`, or\nat the current time when `end_time` is omitted \u2014 or as an explicit\n`start_time`. Supplying both is rejected.\n\nA single response holds at most 1,000 records. When `is_truncated` is\n`true`, pass the returned `next_cursor` back as `cursor` to fetch the\nnext page, repeating the time range and every filter unchanged.\n\nIf no time range is supplied, the query covers the previous hour. The\nmaximum supported time range is seven days. `end_time` is exclusive.\n\n**Note**: This endpoint is currently in Private Beta.\n",
+                "description": "Returns logs emitted by services running on the specified branch,\nordered by timestamp according to `sort_order`.\n\nAll supplied filters are combined with `AND`: a record is returned only\nwhen it matches every filter. `minimum_severity` and `severity_text` are\nindependent filters, so setting both requires a record to clear the\nseverity floor *and* match the exact severity text.\n\nSupply `logql` instead of the structured filters to run a raw LogQL\nexpression. Combining it with any structured filter is rejected rather\nthan silently ignored; `limit`, `sort_order`, and the time window still\napply, because those bound the query rather than form part of the\nexpression.\n\n`source=neon_auth` returns a 404 `telemetry_not_enabled` response when\nNeon Auth logs are not enabled for this project.\n\n`source=ai_gateway` returns a 404 `telemetry_not_enabled` response when\nAI Gateway logs are not enabled for this project.\n\nGive the window either as `since` \u2014 a duration ending at `end_time`, or\nat the current time when `end_time` is omitted \u2014 or as an explicit\n`start_time`. Supplying both is rejected.\n\nA response can exceed the requested `limit` to keep a timestamp group\nwhole, up to a maximum of 2,000 records. When `next_cursor` is present,\npass it back as `cursor` to fetch the next page, repeating the time range\nand every filter unchanged. A truncated response can have no\n`next_cursor` when a timestamp group exceeds 2,000 records or a read\nbudget. That cursor sequence then cannot resume the remaining group or\nlater records. A smaller page or time window cannot split records at\nthe same timestamp.\n\nIf no time range is supplied, the query covers the previous hour. The\nmaximum supported time range is seven days. `end_time` is exclusive.\n\n**Note**: This endpoint is currently in Private Beta.\n",
                 "tags": [
                     "Logs"
                 ],
@@ -13080,6 +13098,10 @@
                     "value": {
                         "type": "integer",
                         "description": "Measured quantity for the metric named by `metric_name`."
+                    },
+                    "model": {
+                        "type": "string",
+                        "description": "AI Gateway model the value belongs to, as the model's short id listed by\n`/v1/models` (for example `claude-opus-4-8`). Present only when the request sets\n`group_by=model`. Usage that has no model name is reported as `unknown`.\n"
                     }
                 },
                 "required": [
@@ -13093,6 +13115,13 @@
                     "hourly",
                     "daily",
                     "monthly"
+                ]
+            },
+            "ConsumptionHistoryGroupBy": {
+                "type": "string",
+                "description": "Dimension to split AI Gateway metrics by. `model` returns one value per model.\nOnly available to organizations that have it enabled.\n",
+                "enum": [
+                    "model"
                 ]
             },
             "ConsumptionHistoryQueryMetrics": {
@@ -18269,14 +18298,16 @@
                             "invalid_cursor",
                             "unknown_field",
                             "invalid_logql",
-                            "conflicting_filters"
+                            "conflicting_filters",
+                            "response_too_large"
                         ],
-                        "description": "Machine-readable reason why the request was rejected:\n- `time_range_too_large`: the requested window spans more than seven days.\n- `invalid_time_range`: `end_time` is not after `start_time`.\n- `conflicting_time_range`: both `since` and `start_time` were supplied.\n- `invalid_cursor`: the supplied `cursor` is malformed, expired, or was issued for a\n  different query.\n- `unknown_field`: the requested `field_name` is not one of the fields the log fields\n  endpoint reports for this branch.\n- `invalid_logql`: the supplied `logql` expression does not parse, or uses a\n  construct this endpoint does not accept.\n- `conflicting_filters`: `logql` was supplied alongside one or more structured\n  filters. Use one or the other.\n"
+                        "description": "Machine-readable reason shared by the query and field-values endpoints.\n`invalid_cursor`, `invalid_logql`, `conflicting_filters`, and\n`response_too_large` apply only to the query endpoint.\n- `time_range_too_large`: the requested window spans more than seven days.\n- `invalid_time_range`: `end_time` is not after `start_time`.\n- `conflicting_time_range`: both `since` and `start_time` were supplied.\n- `invalid_cursor`: the supplied `cursor` is malformed, expired, or was issued for a\n  different query.\n- `unknown_field`: the requested `field_name` is not one of the fields the log fields\n  endpoint reports for this branch.\n- `invalid_logql`: the effective log query is malformed, uses an unsupported\n  construct, or exceeds 16,384 bytes after structured filters are compiled,\n  values are quoted, and source exclusions are applied. The size limit applies\n  to both raw `logql` and structured requests, including `body_contains`.\n- `conflicting_filters`: `logql` was supplied alongside one or more structured\n  filters. Use one or the other.\n- `response_too_large`: the first read used to construct the requested page\n  exceeds a read budget. This applies to every page request, including a\n  request with `cursor`. See the query response limits below.\n"
                     }
                 }
             },
             "ProjectBranchLogsQueryRequest": {
                 "type": "object",
+                "description": "The effective LogQL expression must fit within 16,384 bytes after\nstructured filters are compiled, values are quoted, and source exclusions\nare applied. This applies to raw `logql` and all structured filters,\nincluding `body_contains`; larger queries return `invalid_logql`.\n",
                 "x-sensitive": [
                     "body_contains",
                     "logql",
@@ -18306,7 +18337,7 @@
                         "minimum": 1,
                         "maximum": 1000,
                         "default": 100,
-                        "description": "Maximum number of log records to return per page."
+                        "description": "Requested maximum number of log records per page. A complete\ntimestamp group can cause a response to exceed this value, up to\na maximum of 2,000 records.\n"
                     },
                     "cursor": {
                         "type": "string",
@@ -18355,7 +18386,7 @@
                     "logql": {
                         "type": "string",
                         "minLength": 1,
-                        "description": "Escape hatch for selections the structured filters cannot express: a\nraw LogQL expression, evaluated against this branch's log stream.\n\nOnly stream selectors and line filters are accepted \u2014 no\naggregations and no parser stages. Supplying this alongside any\nstructured filter is rejected with `conflicting_filters` rather than\nsilently ignoring one of them. `limit`, `sort_order`, and the time\nwindow still apply.\n\nThis field passes the underlying query language through to the\ncaller, so unlike the rest of this contract it may change as that\nbackend changes. Prefer the structured filters where they suffice.\n",
+                        "description": "Escape hatch for selections the structured filters cannot express: a\nraw LogQL expression, evaluated against this branch's log stream.\n\nSupported forms include one stream selector with `=`, `!=`, `=~`,\nand `!~` matchers, followed by optional line filters using `|=`,\n`!=`, `|~`, and `!~`. Matcher and filter values must be quoted strings.\nFor example, `{service_name=\"postgres\"} |= \"ERROR\"` selects matching\nlog lines containing `ERROR`. Parser stages such as `| json` and\n`| logfmt`, aggregations, formatting stages such as `label_format`,\n`unwrap`, binary expressions, and multiple stream selectors are not\nsupported. Unsupported expressions return `invalid_logql`.\n\nSupplying this alongside any structured filter is rejected with\n`conflicting_filters`. `limit`, `sort_order`, and the time window\nstill apply. The supported query-language subset may evolve;\nprefer structured filters where they suffice.\n",
                         "example": "{entity_type=\"function\"} |~ \"(?i)timeout\""
                     }
                 }
@@ -18397,7 +18428,7 @@
                         "type": "integer",
                         "minimum": 0,
                         "maximum": 24,
-                        "description": "The numeric OpenTelemetry severity."
+                        "description": "The numeric OpenTelemetry severity, when valid and available from the backend."
                     },
                     "severity_text": {
                         "type": "string",
@@ -18414,12 +18445,13 @@
                     "attributes": {
                         "type": "object",
                         "additionalProperties": true,
-                        "description": "Customer-defined OpenTelemetry log and resource attributes."
+                        "description": "Original OpenTelemetry log and resource attributes when available\nfrom the backend, preserving their keys and JSON types. Empty when\nno attributes are available.\n"
                     }
                 }
             },
             "ProjectBranchLogsQueryResponse": {
                 "type": "object",
+                "description": "A response contains at most 2,000 records. Each read used to construct\na page has a 10 MiB encoded-response limit and a 1 MiB aggregate limit\non serialized original attributes, including records fetched to determine\nthe page boundary and cursor.\n\nEvery page request, including a request with `cursor`, starts by reading\nrecords for that page. If this first read exceeds a budget, the request\nreturns HTTP 400 with `response_too_large`. If that read fits but a later\nread to complete its timestamp group exceeds a budget, the request\nreturns HTTP 200 with the fitting records, `is_truncated=true`, and no\n`next_cursor`. A group with more than 2,000 records, or one cut short by\na scan limit, can also produce this terminal truncated response. Without\na cursor, the same sequence cannot resume the remaining group or later\nrecords in the requested window.\n\nA record whose original attributes exceed 1 MiB cannot be returned. Such\na record is not skipped, and valid attributes are not omitted or trimmed\nto make it fit. Smaller page limits can reduce aggregate overflow, but\ncannot make one oversized record or a whole over-budget timestamp group\nfit. Smaller time windows cannot split identical timestamps. More\nselective filters can help only when records have distinguishing fields.\n",
                 "x-sensitive": [
                     "logs",
                     "next_cursor"
@@ -18437,11 +18469,11 @@
                     },
                     "next_cursor": {
                         "type": "string",
-                        "description": "Pagination cursor to pass as `cursor` on the next request. Empty\nwhen the response is not truncated.\n"
+                        "description": "Pagination cursor to pass as `cursor` on the next request when safe\ncontinuation is possible. It can be absent even when `is_truncated`\nis true, including when a timestamp group exceeds a read budget.\nWithout a cursor, that query cannot resume the remaining group.\n"
                     },
                     "is_truncated": {
                         "type": "boolean",
-                        "description": "True when more records matched than were returned."
+                        "description": "True when more records may remain; a continuation request can be\nempty. This does not guarantee resumability: `next_cursor` can be\nabsent when a timestamp group cannot fit within a read budget.\n"
                     }
                 }
             },
@@ -19609,8 +19641,10 @@
                     },
                     "runtime": {
                         "type": "string",
+                        "description": "The function's runtime. Without it, a new function runs on\n`nodejs24` and an existing one keeps its runtime; a function's\nruntime never changes, so naming a different one is refused.\n`python314` runs a Python ASGI app from a bundle the Neon CLI\nbuilds. It is available only to accounts it is enabled for;\nothers get HTTP 403.\n",
                         "enum": [
-                            "nodejs24"
+                            "nodejs24",
+                            "python314"
                         ]
                     },
                     "environment": {

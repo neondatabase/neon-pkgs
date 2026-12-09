@@ -398,7 +398,8 @@ export const zConsumptionHistoryPerProjectResponse = z.strictObject({
 
 export const zConsumptionMetricValue = z.strictObject({
     metric_name: z.string().describe("Name of the consumption metric, such as compute_time or data_storage_bytes_hour."),
-    value: z.int().describe("Measured quantity for the metric named by `metric_name`.")
+    value: z.int().describe("Measured quantity for the metric named by `metric_name`."),
+    model: z.string().describe("AI Gateway model the value belongs to, as the model's short id listed by `/v1/models` (for example `claude-opus-4-8`).").optional()
 });
 
 export const zConsumptionHistoryPerTimeframeV2 = z.strictObject({
@@ -441,6 +442,13 @@ export const zConsumptionHistoryGranularity = z.enum([
     'daily',
     'monthly'
 ]);
+
+/**
+ * Dimension to split AI Gateway metrics by. `model` returns one value per model.
+ * Only available to organizations that have it enabled.
+ *
+ */
+export const zConsumptionHistoryGroupBy = z.enum(['model']).describe("Dimension to split AI Gateway metrics by.");
 
 export const zConsumptionHistoryQueryMetrics = z.array(z.string());
 
@@ -2531,15 +2539,23 @@ export const zProjectBranchLogsInvalidQuery = z.strictObject({
         'invalid_cursor',
         'unknown_field',
         'invalid_logql',
-        'conflicting_filters'
-    ]).describe("Machine-readable reason why the request was rejected: - `time_range_too_large`: the requested window spans more than seven days.")
+        'conflicting_filters',
+        'response_too_large'
+    ]).describe("Machine-readable reason shared by the query and field-values endpoints.")
 });
 
+/**
+ * The effective LogQL expression must fit within 16,384 bytes after
+ * structured filters are compiled, values are quoted, and source exclusions
+ * are applied. This applies to raw `logql` and all structured filters,
+ * including `body_contains`; larger queries return `invalid_logql`.
+ *
+ */
 export const zProjectBranchLogsQueryRequest = z.strictObject({
     since: zProjectBranchLogDuration.optional(),
     start_time: z.iso.datetime().describe("Inclusive beginning of the query window.").optional(),
     end_time: z.iso.datetime().describe("Exclusive end of the query window.").optional(),
-    limit: z.int().gte(1).lte(1000).describe("Maximum number of log records to return per page.").optional(),
+    limit: z.int().gte(1).lte(1000).describe("Requested maximum number of log records per page.").optional(),
     cursor: z.string().describe("Opaque pagination cursor returned as `next_cursor` by a previous call.").optional(),
     sort_order: z.enum(['asc', 'desc']).describe("Order matching records by timestamp.").optional(),
     source: zProjectBranchLogSource.optional(),
@@ -2550,7 +2566,7 @@ export const zProjectBranchLogsQueryRequest = z.strictObject({
     body_contains: z.string().min(1).describe("Match records whose rendered `message` contains this case-sensitive substring.").optional(),
     trace_id: z.string().regex(/^[0-9a-f]{32}$/).describe("Match records associated with this OpenTelemetry trace ID.").optional(),
     logql: z.string().min(1).describe("Escape hatch for selections the structured filters cannot express: a raw LogQL expression, evaluated against this branch's log stream.").optional()
-});
+}).describe("The effective LogQL expression must fit within 16,384 bytes after structured filters are compiled, values are quoted, and source exclusions are applied.");
 
 export const zProjectBranchLogRecord = z.strictObject({
     timestamp: z.iso.datetime().describe("The OpenTelemetry record timestamp in UTC."),
@@ -2559,18 +2575,42 @@ export const zProjectBranchLogRecord = z.strictObject({
     entity_id: z.string().describe("The Neon identifier of the service instance that emitted the record.").optional(),
     service_name: z.string().describe("The OpenTelemetry `service.name` resource attribute.").optional(),
     scope_name: z.string().describe("The OpenTelemetry instrumentation scope name.").optional(),
-    severity_number: z.int().gte(0).lte(24).describe("The numeric OpenTelemetry severity.").optional(),
+    severity_number: z.int().gte(0).lte(24).describe("The numeric OpenTelemetry severity, when valid and available from the backend.").optional(),
     severity_text: z.string().describe("The original OpenTelemetry severity text.").optional(),
     trace_id: z.string().describe("The OpenTelemetry trace ID, when the record belongs to a trace.").optional(),
     span_id: z.string().describe("The OpenTelemetry span ID, when the record belongs to a span.").optional(),
-    attributes: z.record(z.string(), z.unknown()).describe("Customer-defined OpenTelemetry log and resource attributes.")
+    attributes: z.record(z.string(), z.unknown()).describe("Original OpenTelemetry log and resource attributes when available from the backend, preserving their keys and JSON types.")
 });
 
+/**
+ * A response contains at most 2,000 records. Each read used to construct
+ * a page has a 10 MiB encoded-response limit and a 1 MiB aggregate limit
+ * on serialized original attributes, including records fetched to determine
+ * the page boundary and cursor.
+ *
+ * Every page request, including a request with `cursor`, starts by reading
+ * records for that page. If this first read exceeds a budget, the request
+ * returns HTTP 400 with `response_too_large`. If that read fits but a later
+ * read to complete its timestamp group exceeds a budget, the request
+ * returns HTTP 200 with the fitting records, `is_truncated=true`, and no
+ * `next_cursor`. A group with more than 2,000 records, or one cut short by
+ * a scan limit, can also produce this terminal truncated response. Without
+ * a cursor, the same sequence cannot resume the remaining group or later
+ * records in the requested window.
+ *
+ * A record whose original attributes exceed 1 MiB cannot be returned. Such
+ * a record is not skipped, and valid attributes are not omitted or trimmed
+ * to make it fit. Smaller page limits can reduce aggregate overflow, but
+ * cannot make one oversized record or a whole over-budget timestamp group
+ * fit. Smaller time windows cannot split identical timestamps. More
+ * selective filters can help only when records have distinguishing fields.
+ *
+ */
 export const zProjectBranchLogsQueryResponse = z.strictObject({
     logs: z.array(zProjectBranchLogRecord),
-    next_cursor: z.string().describe("Pagination cursor to pass as `cursor` on the next request.").optional(),
-    is_truncated: z.boolean().describe("True when more records matched than were returned.")
-});
+    next_cursor: z.string().describe("Pagination cursor to pass as `cursor` on the next request when safe continuation is possible.").optional(),
+    is_truncated: z.boolean().describe("True when more records may remain; a continuation request can be empty.")
+}).describe("A response contains at most 2,000 records.");
 
 export const zProjectBranchLogFieldsResponse = z.strictObject({
     fields: z.array(z.string()).describe("Log field names observed on this branch, each usable as `field_name` on the log field-values endpoint.")
@@ -2947,7 +2987,7 @@ export const zNeonFunctionDeploymentResponse = z.strictObject({
 
 export const zFunctionDeployRequest = z.strictObject({
     zip: z.string().describe("Optional ZIP archive of the function source code.").optional(),
-    runtime: z.enum(['nodejs24']).optional(),
+    runtime: z.enum(['nodejs24', 'python314']).describe("The function's runtime.").optional(),
     environment: z.string().describe("Optional JSON object (a string-to-string map) patching the deployment's SECRET variables, e.g. {\"KEY\":\"VALUE\"}: a non-empty value upserts, an empty string deletes, and names absent from the patch are inherited from the latest successful deployment.").optional(),
     config: z.string().describe("Optional JSON object (a string-to-string map) patching the deployment's CONFIG variables, with the same patch semantics as `environment`.").optional()
 });
@@ -3830,7 +3870,8 @@ export const zGetConsumptionHistoryPerProjectV2Query = z.strictObject({
         'monthly'
     ]).describe("Specify the granularity of consumption metrics."),
     org_id: z.string().regex(/^[a-z0-9-]{1,60}$/).describe("Organization ID."),
-    metrics: z.array(z.string()).describe("Required. List the metrics to return.")
+    metrics: z.array(z.string()).describe("Required. List the metrics to return."),
+    group_by: z.enum(['model']).describe("Optional. `model` returns each AI Gateway metric once per model, with the model name in each metric value's `model` field.").optional()
 });
 
 export const zGetConsumptionHistoryPerBranchV2Query = z.strictObject({
@@ -3846,7 +3887,8 @@ export const zGetConsumptionHistoryPerBranchV2Query = z.strictObject({
         'monthly'
     ]).describe("Specify the granularity of consumption metrics."),
     org_id: z.string().regex(/^[a-z0-9-]{1,60}$/).describe("Organization ID."),
-    metrics: z.array(z.string()).describe("Required. List the metrics to return.")
+    metrics: z.array(z.string()).describe("Required. List the metrics to return."),
+    group_by: z.enum(['model']).describe("Optional. `model` returns each AI Gateway metric once per model, with the model name in each metric value's `model` field.").optional()
 });
 
 export const zGetOrganizationPath = z.strictObject({
