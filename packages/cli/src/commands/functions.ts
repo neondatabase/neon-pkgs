@@ -1,5 +1,5 @@
 import { statSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, resolve } from "node:path";
 import { FUNCTION_SOURCE_ENTRIES } from "@neon/config";
 import {
 	bundleAsIs,
@@ -450,6 +450,13 @@ const packagePythonForDeploy = async (
 					props.contextFile ? { contextFile: props.contextFile } : {},
 				)
 			: undefined;
+	if (props.entrypoint !== undefined) {
+		const { entrypointProblem } = await import(
+			"../functions/entrypoint.js"
+		);
+		const problem = entrypointProblem(props.entrypoint);
+		if (problem) throw new Error(`--entrypoint ${problem}`);
+	}
 	const entrypoint = props.entrypoint ?? declared?.entrypoint;
 	if (!entrypoint) {
 		throw new Error(
@@ -470,6 +477,8 @@ const packagePythonForDeploy = async (
 		entrypoint,
 		...(build ? { build } : {}),
 		env: { ...(declared?.env ?? {}), ...parseEnvMap(props.env) },
+		// A --context-file inside the function's directory isn't part of the function.
+		...(props.contextFile ? { exclude: [resolve(props.contextFile)] } : {}),
 	});
 };
 
@@ -602,6 +611,15 @@ const deploy = async (props: DeployProps) => {
 			props.slug,
 		);
 		before = fn.current_deployment?.id;
+		// A function keeps the runtime it was first deployed with.
+		const deployed =
+			fn.active_deployment?.runtime ?? fn.current_deployment?.runtime;
+		if (deployed !== undefined && deployed !== runtime) {
+			throw new Error(
+				`Function "${props.slug}" is deployed as ${deployed}, and a function's runtime can't change, so it can't be deployed as ${runtime}. ` +
+					`Deploy ${runtime} code as a new function with another slug.`,
+			);
+		}
 	} catch (err: unknown) {
 		if (!(isNeonApiError(err) && err.status === 404)) throw err;
 	}

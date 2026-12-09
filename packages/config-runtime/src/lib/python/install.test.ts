@@ -16,6 +16,7 @@ import {
 	checkInstalledWheels,
 	consoleScripts,
 	installDependencies,
+	pyprojectName,
 	removeLocalPathRecords,
 	rewriteConsoleScripts,
 	spellings,
@@ -59,7 +60,31 @@ const distInfo = (
 	});
 };
 
+describe("pyprojectName", () => {
+	test("reads [project] name, whatever the version is", () => {
+		expect(
+			pyprojectName(
+				'[build-system]\nname = "not-this"\n\n[project]\nname = "api"  # the app\ndynamic = ["version"]\n',
+			),
+		).toBe("api");
+		expect(pyprojectName("[project]\nname = 'web'\n")).toBe("web");
+	});
+
+	test("leaves anything else to uv", () => {
+		expect(pyprojectName('[tool.uv]\nname = "x"\n')).toBeUndefined();
+		expect(pyprojectName('project = { name = "x" }\n')).toBeUndefined();
+	});
+});
+
 describe("checkInstalledWheels", () => {
+	test("checks the project's own metadata but doesn't list it", async () => {
+		const site = join(root, "site");
+		distInfo(site, "My_App", "0.1.0", ["py3-none-any"]);
+		distInfo(site, "six", "1.0", ["py3-none-any"]);
+		const distributions = await checkInstalledWheels("api", site, "my-app");
+		expect(distributions.map(({ name }) => name)).toEqual(["six"]);
+	});
+
 	test("accepts pure-Python wheels and manylinux arm64 wheels", async () => {
 		const site = join(root, "site");
 		distInfo(site, "six", "1.17.0", ["py2-none-any", "py3-none-any"]);
@@ -288,6 +313,21 @@ describe("removeLocalPathRecords and assertNoBuildMachinePaths", () => {
 			assertNoBuildMachinePaths("api", site, ["C:\\Users\\dev\\api"]),
 		);
 		expect(message).toContain("contains c:/Users/dev/api");
+	});
+
+	test("only counts a whole path, not one that starts a longer name", async () => {
+		const site = join(root, "site");
+		distInfo(site, "pydantic", "2.0", ["py3-none-any"], {
+			RECORD: "pydantic/root_model.py,sha256=x,1\nfastapi/applications.py,sha256=x,1\n",
+		});
+		await expect(
+			assertNoBuildMachinePaths("api", site, ["/root", "/app"]),
+		).resolves.toBeUndefined();
+		writeTree(site, { "bin/tool": "#!/root/.venv/bin/python\n" });
+		const message = await failure(
+			assertNoBuildMachinePaths("api", site, ["/root", "/app"]),
+		);
+		expect(message).toContain("  bin/tool contains /root");
 	});
 
 	test("fails naming the file and the path it still holds", async () => {

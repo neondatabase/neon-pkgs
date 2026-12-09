@@ -483,6 +483,65 @@ describe("diffConfig", () => {
 		expect(deploy).not.toHaveProperty("rename");
 	});
 
+	test("refuses to change a deployed function's runtime", () => {
+		const remoteFunction = (runtime: string) => ({
+			...remote,
+			preview: {
+				buckets: [],
+				functions: [
+					{
+						id: "fn-1",
+						slug: "api",
+						name: "api",
+						invocationUrl: "https://x/functions/api",
+						runtime,
+					},
+				],
+				triggers: [],
+			},
+		});
+		const desired = {
+			authEnabled: false,
+			dataApiEnabled: false,
+			preview: {
+				functions: [
+					{
+						slug: "api",
+						name: "api",
+						source: "./api",
+						env: {},
+						runtime: "python314" as const,
+						bundler: "esbuild" as const,
+						entrypoint: "main:app",
+					},
+				],
+				buckets: [],
+				aiGatewayEnabled: false,
+			},
+		};
+		const changed = diffConfig(desired, remoteFunction("nodejs24"), {
+			updateExisting: true,
+		});
+		expect(changed.plan).toEqual([]);
+		expect(changed.conflicts).toEqual([
+			expect.objectContaining({
+				identifier: "api",
+				field: "runtime",
+				current: "nodejs24",
+				desired: "python314",
+			}),
+		]);
+		expect(changed.conflicts[0]?.reason).toContain(
+			"add it under a new key",
+		);
+
+		const same = diffConfig(desired, remoteFunction("python314"), {
+			updateExisting: false,
+		});
+		expect(same.conflicts).toEqual([]);
+		expect(same.plan.map((p) => p.kind)).toEqual(["deploy-function"]);
+	});
+
 	describe("function display name", () => {
 		const planDeploy = (desiredName: string, remoteName?: string) => {
 			const diff = diffConfig(

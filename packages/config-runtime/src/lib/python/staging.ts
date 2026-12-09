@@ -235,10 +235,8 @@ class Copier {
 		if (segments.some((segment) => EXCLUDED_DIRECTORIES.has(segment)))
 			return true;
 		if (isEnvFile(last)) return true;
-		if (
-			!destinationPath.includes("/") &&
-			EXCLUDED_AT_ROOT.has(destinationPath)
-		)
+		// git lists a file under a root `.neon/` as one path, which walking never reaches.
+		if (EXCLUDED_AT_ROOT.has(destinationPath.split("/")[0] ?? ""))
 			return true;
 		return this.excluded.has(
 			join(this.sourceRoot, ...destinationPath.split("/")),
@@ -264,6 +262,15 @@ async function gitListing(
 			);
 		}
 		return undefined;
+	}
+	if (inside.kind === "failed" && (await hasGitAbove(dir))) {
+		// Not "outside a work tree": git couldn't read this one, such as a checkout owned by
+		// another user ("detected dubious ownership"). Copying everything would ship what it
+		// ignores.
+		throw new PlatformError(
+			ErrorCode.InvalidConfig,
+			`Function "${slug}": ${dir} is in a git repository, but \`${git} rev-parse\` failed, so its ignore rules can't be read: ${inside.stderr.trim()}`,
+		);
 	}
 	if (inside.kind !== "ok" || inside.stdout.trim() !== "true")
 		return undefined;

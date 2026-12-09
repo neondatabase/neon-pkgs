@@ -565,6 +565,34 @@ describe("config add function with a source directory", () => {
 		expect(existsSync(join(workspace, "functions"))).toBe(false);
 	});
 
+	test("refuses a Python function when the project's @neon/config predates them", async () => {
+		writeFileSync(join(workspace, "neon.ts"), renderNeonConfig([]));
+		tree({
+			"api/pyproject.toml": "",
+			"node_modules/@neon/config/package.json": '{"version": "1.14.0"}',
+			"node_modules/@neon/config/dist/index.js":
+				'export const runtimes = ["nodejs24"];\n',
+		});
+		const before = read("neon.ts");
+
+		await expect(
+			addCmd({
+				cwd: workspace,
+				target: {
+					kind: "function",
+					slug: "api",
+					source: "api",
+					python: { entrypoint: "main:app" },
+				},
+				prompter: null,
+				inspectPython: finds(DJANGO),
+			}),
+		).rejects.toThrow(
+			"The project's @neon/config 1.14.0 predates Python functions, so a neon.ts declaring one would stop loading. Upgrade @neon/config in the project first.",
+		);
+		expect(read("neon.ts")).toBe(before);
+	});
+
 	test("creating neon.ts for a Python function installs nothing", async () => {
 		tree({ "api/pyproject.toml": "" });
 		const calls: string[][] = [];

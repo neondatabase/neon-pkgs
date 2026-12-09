@@ -177,15 +177,22 @@ class Finder:
         settings = django_settings_module(manage.tree) if manage is not None else None
         if settings is None:
             return None
-        package = settings.rpartition(".")[0]
-        module_name = f"{package}.asgi" if package else "asgi"
-        if locate_module(module_name, self.roots) is None:
-            raise Failure(
-                kind="django-no-asgi",
-                settings=settings,
-                looked=candidate_paths(module_name, self.roots),
-            )
-        return self.named(module_name, "application", "django", f"{module_name}:application")
+        # asgi.py is next to the settings, or in a package enclosing them: a settings
+        # package such as config.settings.local keeps it in config/.
+        packages = settings.split(".")[:-1]
+        candidates = [
+            ".".join(packages[:depth] + ["asgi"]) for depth in range(len(packages), 0, -1)
+        ] or ["asgi"]
+        for module_name in candidates:
+            if locate_module(module_name, self.roots) is not None:
+                return self.named(
+                    module_name, "application", "django", f"{module_name}:application"
+                )
+        raise Failure(
+            kind="django-no-asgi",
+            settings=settings,
+            looked=[path for name in candidates for path in candidate_paths(name, self.roots)],
+        )
 
     def convention(self, root):
         for relative in CONVENTION_FILES:

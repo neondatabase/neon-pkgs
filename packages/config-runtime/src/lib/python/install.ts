@@ -4,6 +4,7 @@ import {
 	mkdtemp,
 	readdir,
 	readFile,
+	realpath,
 	rename,
 	rm,
 	stat,
@@ -37,8 +38,17 @@ export type InstallDependenciesOptions = {
 	slug: string;
 	/** The CLI's pinned uv. */
 	uv: string;
-	/** The function's project directory, holding its pyproject.toml. */
+	/**
+	 * The function's project directory, holding its pyproject.toml, where it is in the
+	 * developer's tree: uv finds the workspace and the lock from here.
+	 */
 	project: string;
+	/**
+	 * A copy of `project` to build a packaged project's own metadata from, and to find its
+	 * source root in, so that no build backend writes into the developer's tree. Defaults
+	 * to `project`.
+	 */
+	projectCopy?: string;
 	/** Where packages are installed: the bundle's `.neon/site-packages`. */
 	target: string;
 	/**
@@ -103,6 +113,7 @@ export async function installDependencies(
 ): Promise<InstalledDependencies> {
 	const { slug, uv, env } = options;
 	const project = resolve(options.project);
+	const projectCopy = resolve(options.projectCopy ?? options.project);
 	const target = resolve(options.target);
 	const projectInVm = options.projectInVm ?? RUNTIME_ROOT;
 	const scratch = await mkdtemp(join(tmpdir(), "neon-python-install-"));
@@ -110,21 +121,7 @@ export async function installDependencies(
 		const workspaceRoot = (
 			await uvOrFail(slug, uv, ["workspace", "dir"], project, env)
 		).trim();
-		const versionJson = await uvOrFail(
-			slug,
-			uv,
-			["version", "--output-format", "json"],
-			project,
-			env,
-		);
-		const name = (JSON.parse(versionJson) as { package_name?: string })
-			.package_name;
-		if (name === undefined) {
-			throw new PlatformError(
-				ErrorCode.InvalidConfig,
-				`Function "${slug}": uv couldn't read the project name from ${join(project, "pyproject.toml")}.`,
-			);
-		}
+		const name = await projectName(slug, uv, project, env);
 
 		const exportArgs = [
 			"export",
@@ -146,14 +143,17 @@ export async function installDependencies(
 			workspaceRoot,
 			env,
 		);
-		const packaged = withProject
-			.split("\n")
-			.map((line) => line.trim())
-			.some(
-				(line) =>
-					(line === "." || line.startsWith("./")) &&
-					resolve(workspaceRoot, line) === project,
+		// uv prints physical paths, so symlinks (macOS's /var -> /private/var, a linked
+		// checkout) have to be resolved on both sides before comparing.
+		const realProject = await realpath(project);
+		let packaged = false;
+		for (const line of withProject.split("\n").map((raw) => raw.trim())) {
+			if (line !== "." && !line.startsWith("./")) continue;
+			const listed = await realpath(resolve(workspaceRoot, line)).catch(
+				() => undefined,
 			);
+			if (listed === realProject) packaged = true;
+		}
 		const requirements = join(scratch, "requirements.txt");
 		await uvOrFail(
 			slug,
@@ -179,7 +179,7 @@ export async function installDependencies(
 				slug,
 				uv,
 				name,
-				project,
+				project: projectCopy,
 				projectInVm,
 				target,
 				scratch,
@@ -195,6 +195,7 @@ export async function installDependencies(
 		await assertNoBuildMachinePaths(slug, target, [
 			workspaceRoot,
 			project,
+			projectCopy,
 			target,
 			scratch,
 			homedir(),
@@ -208,6 +209,62 @@ export async function installDependencies(
 	} finally {
 		await rm(scratch, { recursive: true, force: true });
 	}
+}
+
+/**
+ * The project's name: `[project] name` in its pyproject.toml. `uv version` is only asked
+ * when that can't be read, because it refuses a project whose version is dynamic, which
+ * uv itself locks and installs without trouble.
+ */
+async function projectName(
+	slug: string,
+	uv: string,
+	project: string,
+	env: NodeJS.ProcessEnv | undefined,
+): Promise<string> {
+	const pyproject = join(project, "pyproject.toml");
+	const declared = pyprojectName(
+		await readFile(pyproject, "utf8").catch(() => ""),
+	);
+	if (declared !== undefined) return declared;
+	const versionJson = await uvOrFail(
+		slug,
+		uv,
+		["version", "--output-format", "json"],
+		project,
+		env,
+	);
+	const name = (JSON.parse(versionJson) as { package_name?: string })
+		.package_name;
+	if (name === undefined) {
+		throw new PlatformError(
+			ErrorCode.InvalidConfig,
+			`Function "${slug}": uv couldn't read the project name from ${pyproject}.`,
+		);
+	}
+	return name;
+}
+
+/**
+ * `name` in the `[project]` table of a pyproject.toml, when it is written the usual way:
+ * `name = "..."` (or with single quotes) on its own line under `[project]`. Anything else
+ * returns undefined, and the caller asks uv.
+ */
+export function pyprojectName(text: string): string | undefined {
+	let inProject = false;
+	for (const raw of text.split(/\r?\n/)) {
+		const line = raw.trim();
+		if (line.startsWith("[")) {
+			inProject = /^\[\s*project\s*\]\s*(#.*)?$/.test(line);
+			continue;
+		}
+		if (!inProject) continue;
+		const match = /^name\s*=\s*(?:"([^"\\]+)"|'([^']+)')\s*(#.*)?$/.exec(
+			line,
+		);
+		if (match) return match[1] ?? match[2];
+	}
+	return undefined;
 }
 
 async function pipInstall(
@@ -273,10 +330,12 @@ async function installProjectMetadata(args: {
 }): Promise<{ pth: string; sourceRoot: string }> {
 	const { slug, project, target } = args;
 	const built = join(args.scratch, "project");
+	// `--no-sources`: a copy of a workspace member is outside the workspace, so uv would
+	// refuse its `{ workspace = true }` sources. With `--no-deps` they decide nothing.
 	await pipInstall(
 		slug,
 		args.uv,
-		[project],
+		["--no-sources", project],
 		built,
 		args.workspaceRoot,
 		args.env,
@@ -409,12 +468,13 @@ export async function checkInstalledWheels(
 		const tags = headers(wheel, "Tag");
 		const built =
 			(await stat(join(dir, "uv_build.json")).catch(() => null)) !== null;
-		distributions.push({ name, version, built, tags });
-
-		if (tags.some(isRuntimeCompatibleTag)) continue;
 		const isProject =
 			projectName !== undefined &&
 			normalizeName(name) === normalizeName(projectName);
+		// The project's own metadata is checked like any wheel, but it isn't a dependency.
+		if (!isProject) distributions.push({ name, version, built, tags });
+
+		if (tags.some(isRuntimeCompatibleTag)) continue;
 		const replacement = KNOWN_REPLACEMENTS[normalizeName(name)];
 		const described = `${name} ${version}`.trim();
 		problems.push(
@@ -619,7 +679,7 @@ export async function assertNoBuildMachinePaths(
 		...new Set(paths.filter((path) => path.length > 1).flatMap(spellings)),
 	]
 		.sort((a, b) => b.length - a.length)
-		.map((path) => ({ path, bytes: Buffer.from(path) }));
+		.map((path) => ({ path, pattern: wholePathPattern(path) }));
 	const files: string[] = [];
 	for (const entry of await readdir(target, { withFileTypes: true })) {
 		const path = join(target, entry.name);
@@ -643,7 +703,9 @@ export async function assertNoBuildMachinePaths(
 	for (const file of files) {
 		const contents = await readFile(file).catch(() => undefined);
 		if (contents === undefined) continue;
-		const needle = needles.find(({ bytes }) => contents.includes(bytes));
+		// latin1 keeps one character per byte, so a UTF-8 path matches its own bytes.
+		const text = contents.toString("latin1");
+		const needle = needles.find(({ pattern }) => pattern.test(text));
 		if (needle !== undefined) {
 			found.push(`  ${relative(target, file)} contains ${needle.path}`);
 		}
@@ -657,6 +719,18 @@ export async function assertNoBuildMachinePaths(
 			].join("\n"),
 		);
 	}
+}
+
+/**
+ * Matches `path` written as a whole path: not the tail of a longer name before it, and
+ * followed by a separator, a quote, whitespace, a comma or the end. A home directory of
+ * `/root` must not match `pydantic/root_model.py` in a RECORD, nor `/app` match
+ * `fastapi/applications.py`.
+ */
+function wholePathPattern(path: string): RegExp {
+	const bytes = Buffer.from(path).toString("latin1");
+	const escaped = bytes.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+	return new RegExp(`(?<![\\w.-])${escaped}(?=[/\\\\"',;\\s]|$)`);
 }
 
 /** uv's error output without its progress lines, which say nothing about the failure. */

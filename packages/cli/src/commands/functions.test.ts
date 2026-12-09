@@ -812,6 +812,42 @@ describe("functions", () => {
 		rmSync(project, { recursive: true, force: true });
 	});
 
+	test("deploy --runtime python314 checks --entrypoint is module:attr before packaging", async ({
+		testCliCommand,
+	}) => {
+		const project = mkdtempSync(join(tmpdir(), "neonctl-python-"));
+		writeFileSync(
+			join(project, "pyproject.toml"),
+			'[project]\nname = "api"\n',
+		);
+		writeFileSync(join(project, "main.py"), "app = 1\n");
+		await testCliCommand(
+			[
+				"functions",
+				"deploy",
+				"api",
+				"--src",
+				project,
+				"--runtime",
+				"python314",
+				"--entrypoint",
+				"main",
+				"--project-id",
+				"test-project-123456",
+				"--branch",
+				"main",
+				"--context-file",
+				join(project, ".neon"),
+			],
+			{
+				mockDir: "single_org",
+				code: 1,
+				stderr: 'ERROR: --entrypoint entrypoint must be module:attr, for example "main:app" or "mysite.asgi:application"',
+			},
+		);
+		rmSync(project, { recursive: true, force: true });
+	});
+
 	test("deploy --entrypoint and --build are only for python314", async ({
 		testCliCommand,
 	}) => {

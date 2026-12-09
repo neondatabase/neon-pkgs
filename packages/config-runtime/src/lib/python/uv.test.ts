@@ -11,9 +11,9 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join, sep } from "node:path";
 import { zipSync } from "fflate";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { failure } from "./test-utils.js";
 import {
 	currentUvPlatform,
@@ -113,7 +113,7 @@ describe("the pinned uv", () => {
 			expect(platform).toBe("linux-arm64");
 		}
 		if (process.platform === "darwin") expect(platform).toMatch(/^darwin-/);
-		if (process.platform === "win32") expect(platform).toBeUndefined();
+		if (process.platform === "win32") expect(platform).toMatch(/^win32-/);
 	});
 });
 
@@ -319,6 +319,18 @@ describe("ensurePinnedUv", () => {
 				ensurePinnedUv({ override: path, fetch }),
 			).resolves.toBe(path);
 			expect(calls).toEqual([]);
+		});
+
+		test("a relative path is made absolute, since uv later runs from other directories", async () => {
+			const path = script(PINNED_UV_VERSION);
+			const cwd = vi.spyOn(process, "cwd").mockReturnValue(root);
+			try {
+				await expect(
+					ensurePinnedUv({ override: `.${sep}${basename(path)}` }),
+				).resolves.toBe(path);
+			} finally {
+				cwd.mockRestore();
+			}
 		});
 
 		test("is refused when it's another version", async () => {

@@ -5,7 +5,7 @@ import {
 	statSync,
 	writeFileSync,
 } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
 	type BranchTarget,
 	type DeployEvent,
@@ -82,6 +82,7 @@ import {
 	planPythonFunction,
 	terminalPrompter,
 } from "../functions/add_python.js";
+import { pythonFunctionsConfigProblem } from "../functions/scaffold.js";
 import { log } from "../log.js";
 import {
 	deprecatedServiceMessage,
@@ -136,16 +137,29 @@ import {
 } from "./config_add_options.js";
 import { autoPullEnvAfterPin } from "./env.js";
 
+/**
+ * The CLI's function bundler. `contextFile` is the effective `--context-file`: one inside a
+ * Python function's directory isn't part of the function, so it is left out of the copy.
+ */
+const neonctlBundler =
+	(contextFile?: string): FunctionBundler =>
+	async (fn) => {
+		if (fn.runtime === "python314") {
+			const [{ pythonBundleOptionsFor }, { packagePythonFunction }] =
+				await Promise.all([
+					import("@neon/config-runtime"),
+					import("../functions/python_bundle.js"),
+				]);
+			return packagePythonFunction({
+				...pythonBundleOptionsFor(fn),
+				...(contextFile ? { exclude: [resolve(contextFile)] } : {}),
+			});
+		}
+		return bundleNodeFunction(fn);
+	};
+
 // A static esbuild import would make pkg snapshot its native binary.
-const neonctlBundler: FunctionBundler = async (fn) => {
-	if (fn.runtime === "python314") {
-		const [{ pythonBundleOptionsFor }, { packagePythonFunction }] =
-			await Promise.all([
-				import("@neon/config-runtime"),
-				import("../functions/python_bundle.js"),
-			]);
-		return packagePythonFunction(pythonBundleOptionsFor(fn));
-	}
+const bundleNodeFunction: FunctionBundler = async (fn) => {
 	if (typeof fn.bundler === "function") {
 		return zipFunctionBundle(fn.slug, await fn.bundler(fn));
 	}
@@ -922,10 +936,20 @@ const planAdd = (
 	}
 };
 
-const functionNext = (explicitConfig: string | undefined): string => {
+/**
+ * What to run after declaring a function. `neon dev` can't run a Python function yet (it
+ * refuses a neon.ts with one), so for those only the deploy is suggested.
+ */
+const functionNext = (
+	explicitConfig: string | undefined,
+	runtime: "nodejs24" | "python314" = "nodejs24",
+): string => {
 	const cli = getCliName();
-	return explicitConfig
-		? `Next: \`${cli} config apply --config ${shellQuote(explicitConfig)}\` to deploy.`
+	if (explicitConfig) {
+		return `Next: \`${cli} config apply --config ${shellQuote(explicitConfig)}\` to deploy.`;
+	}
+	return runtime === "python314"
+		? `Next: \`${cli} config apply\` to deploy.`
 		: `Next: \`${cli} dev\` to run it locally, \`${cli} config apply\` to deploy.`;
 };
 
@@ -974,8 +998,11 @@ const planFunctionAdd = async (
 		}
 		return planAdd(target, configPath, explicitConfig);
 	}
-	const rel = relative(base, dir);
-	const source = rel === "" ? "." : asRelativeModulePath(rel);
+	// neon.ts is shared across machines, so the path is written with `/`. One on another
+	// drive (Windows) has no relative form and stays absolute.
+	const rel = relative(base, dir).split(sep).join("/");
+	const source =
+		rel === "" ? "." : isAbsolute(rel) ? rel : asRelativeModulePath(rel);
 	const edit = {
 		kind: "function" as const,
 		slug: target.slug,
@@ -1062,7 +1089,7 @@ const planFunctionAdd = async (
 			},
 		},
 		python,
-		next: functionNext(explicitConfig),
+		next: functionNext(explicitConfig, "python314"),
 	};
 };
 
@@ -1105,6 +1132,11 @@ export const addCmd = async (props: ConfigAddProps): Promise<void> => {
 					props.inspectPython,
 				)
 			: planAdd(props.target, configPath, props.config);
+	if (plan.python) {
+		// neon.ts runs the project's own @neon/config when it has one.
+		const problem = pythonFunctionsConfigProblem(dirname(configPath));
+		if (problem) throw new Error(problem);
+	}
 	const { source, changes } = editNeonConfig(
 		existing ? readFileSync(existing, "utf8") : renderNeonConfig([]),
 		plan.edit,
@@ -1798,7 +1830,7 @@ export const applyCmd = async (props: ConfigProps): Promise<void> => {
 					event,
 					cwd,
 				}),
-			bundleFunction: neonctlBundler,
+			bundleFunction: neonctlBundler(props.contextFile),
 			...(props.wait === false ? { waitForFunctionBuilds: false } : {}),
 			onWaitForFunctionBuilds: logWaitForFunctionBuilds,
 		});
@@ -2100,7 +2132,7 @@ export const applyPolicyOnCreate = async (props: {
 		...(props.runtimeApi ? { api: props.runtimeApi } : {}),
 		updateExisting: true,
 		allowProtectedBranch: true,
-		bundleFunction: neonctlBundler,
+		bundleFunction: neonctlBundler(props.contextFile),
 		onWaitForFunctionBuilds: logWaitForFunctionBuilds,
 	});
 	logPolicyResult(result, { color: props.color !== false });
@@ -2205,7 +2237,7 @@ export const createBranchFromPolicyOnCheckout = async (props: {
 				...(props.apiKey ? { apiKey: props.apiKey } : {}),
 				...(props.apiHost ? { apiHost: props.apiHost } : {}),
 				...(props.runtimeApi ? { api: props.runtimeApi } : {}),
-				bundleFunction: neonctlBundler,
+				bundleFunction: neonctlBundler(props.contextFile),
 				onWaitForFunctionBuilds: logWaitForFunctionBuilds,
 			},
 		);

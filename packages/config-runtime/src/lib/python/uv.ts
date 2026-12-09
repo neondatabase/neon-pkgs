@@ -9,7 +9,7 @@ import {
 	writeFile,
 } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { ErrorCode, PlatformError } from "@neon/config";
 import { runCommand } from "./run-command.js";
 
@@ -168,8 +168,13 @@ export async function ensurePinnedUv(
 	options: EnsureUvOptions = {},
 ): Promise<string> {
 	if (options.override !== undefined && options.override !== "") {
-		await assertPinnedVersion(options.override);
-		return options.override;
+		// uv runs later from other directories, so a relative path is fixed to this one. A
+		// bare name is looked up on PATH, wherever it runs.
+		const override = /[\\/]/.test(options.override)
+			? resolve(options.override)
+			: options.override;
+		await assertPinnedVersion(override);
+		return override;
 	}
 	const platform = options.platform ?? currentUvPlatform();
 	const downloads = options.downloads ?? PINNED_UV_DOWNLOADS;
@@ -335,6 +340,9 @@ export async function ensureUvPython(
 			[
 				"python",
 				"find",
+				// Not a virtual environment: an activated one, or the project's .venv, would
+				// otherwise be found first.
+				"--system",
 				"--managed-python",
 				"--no-python-downloads",
 				"3.14",
