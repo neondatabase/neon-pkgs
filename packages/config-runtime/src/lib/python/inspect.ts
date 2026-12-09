@@ -1,4 +1,4 @@
-import { stat } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { isPlatformError } from "@neon/config";
 import { describeWsgiApp, type FoundApp, findApp } from "./app.js";
@@ -41,11 +41,19 @@ export async function inspectPythonProject(options: {
 			throw error;
 		},
 	);
-	// A `src/` layout's modules are importable once the project is installed.
+	// A `src/` layout's modules are importable once the project is installed, which a
+	// deploy does only for a packaged project (its .pth); otherwise only the project's own
+	// directory is on sys.path, so that is all that is searched.
 	const src = join(source, "src");
-	const roots = (await stat(src).catch(() => null))?.isDirectory()
-		? [src]
-		: [];
+	const pyproject = await readFile(
+		join(source, "pyproject.toml"),
+		"utf8",
+	).catch(() => "");
+	const roots =
+		isPackagedProject(pyproject) &&
+		(await stat(src).catch(() => null))?.isDirectory()
+			? [src]
+			: [];
 	let app: PythonProjectInspection["app"];
 	try {
 		app = await findApp({
@@ -61,6 +69,31 @@ export async function inspectPythonProject(options: {
 	}
 	const wsgiWarning = describeWsgiApp(slug, app, source);
 	return { lock, app, ...(wsgiWarning ? { wsgiWarning } : {}) };
+}
+
+/**
+ * Whether uv treats the project as a package, as far as pyproject.toml says it plainly:
+ * `tool.uv.package` when it is set, else whether there is a `[build-system]` table.
+ */
+export function isPackagedProject(pyproject: string): boolean {
+	let section = "";
+	let buildSystem = false;
+	let packageSetting: boolean | undefined;
+	for (const raw of pyproject.split(/\r?\n/)) {
+		const line = raw.replace(/#.*$/, "").trim();
+		const header = /^\[\s*([^\]]+?)\s*\]$/.exec(line);
+		if (header) {
+			section = header[1] ?? "";
+			if (section === "build-system") buildSystem = true;
+			continue;
+		}
+		const setting = /^package\s*=\s*(true|false)$/.exec(line);
+		if (section === "tool.uv" && setting)
+			packageSetting = setting[1] === "true";
+		const dotted = /^uv\.package\s*=\s*(true|false)$/.exec(line);
+		if (section === "tool" && dotted) packageSetting = dotted[1] === "true";
+	}
+	return packageSetting ?? buildSystem;
 }
 
 export type CliUvOptions = {
