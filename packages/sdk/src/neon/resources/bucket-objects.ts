@@ -13,6 +13,7 @@ import type {
 	PresignResponse,
 } from "../../client/types.gen.js";
 import type { CallOptions, RequestContext } from "../context.js";
+import { bodyReadError, NeonAbortError, NeonClientError } from "../errors.js";
 import { invalidParamsResult, validateParams } from "../params.js";
 import type { NeonResult, Outcome } from "../result.js";
 
@@ -41,6 +42,57 @@ export type BucketObjectsDeleteByPrefixParams = {
 };
 export type BucketObjectsPresignParams = BucketObjectsGetParams &
 	PresignRequest;
+
+/**
+ * `body` with read failures as typed errors. The call's deadline is released once the
+ * headers arrive, so the caller's `signal` is wired to the stream here instead.
+ */
+function downloadStream(
+	body: ReadableStream<Uint8Array>,
+	status: number,
+	signal: AbortSignal | undefined,
+): ReadableStream<Uint8Array> {
+	const reader = body.getReader();
+	let release = () => {};
+	return new ReadableStream<Uint8Array>({
+		start(controller) {
+			if (!signal) return;
+			const onAbort = () => {
+				controller.error(
+					new NeonAbortError(
+						"The download was aborted by its signal.",
+					),
+				);
+				// A body that already failed rejects the cancel with that failure; the
+				// stream reports the abort instead.
+				reader.cancel(signal.reason).catch(() => undefined);
+			};
+			if (signal.aborted) return onAbort();
+			signal.addEventListener("abort", onAbort, { once: true });
+			release = () => signal.removeEventListener("abort", onAbort);
+		},
+		async pull(controller) {
+			let chunk: ReadableStreamReadResult<Uint8Array>;
+			try {
+				chunk = await reader.read();
+			} catch (cause) {
+				release();
+				controller.error(bodyReadError(cause, status));
+				return;
+			}
+			if (chunk.done) {
+				release();
+				controller.close();
+			} else {
+				controller.enqueue(chunk.value);
+			}
+		},
+		cancel(reason) {
+			release();
+			return reader.cancel(reason);
+		},
+	});
+}
 
 /** Objects inside a branch bucket. */
 export class BucketObjects<DThrow extends boolean> {
@@ -94,16 +146,27 @@ export class BucketObjects<DThrow extends boolean> {
 		);
 	}
 
-	/** @apiCall GET /projects/{project_id}/branches/{branch_id}/buckets/{bucket_name}/objects/{object_key}/download */
-	get(params: BucketObjectsGetParams): Promise<Outcome<Blob, DThrow>>;
+	/**
+	 * The object's bytes as a stream, resolved once the response headers arrive.
+	 * `requestTimeoutMs` bounds the call until then; `signal` also cancels the stream.
+	 * Reading rejects with a `NeonNetworkError` if the connection drops, or a
+	 * `NeonAbortError` if `signal` fires.
+	 *
+	 * @apiCall GET /projects/{project_id}/branches/{branch_id}/buckets/{bucket_name}/objects/{object_key}/download
+	 */
+	get(
+		params: BucketObjectsGetParams,
+	): Promise<Outcome<ReadableStream<Uint8Array>, DThrow>>;
 	get<Throw extends boolean = DThrow>(
 		params: BucketObjectsGetParams,
 		opts: CallOptions<Throw>,
-	): Promise<Outcome<Blob, Throw>>;
+	): Promise<Outcome<ReadableStream<Uint8Array>, Throw>>;
 	get(
 		params: BucketObjectsGetParams,
 		opts?: CallOptions,
-	): Promise<Blob | NeonResult<Blob>> {
+	): Promise<
+		ReadableStream<Uint8Array> | NeonResult<ReadableStream<Uint8Array>>
+	> {
 		const invalid = validateParams(params, "storage.objects.get", {
 			projectId: "string",
 			branchId: "string",
@@ -111,7 +174,7 @@ export class BucketObjects<DThrow extends boolean> {
 			objectKey: "string",
 		});
 		if (invalid) {
-			return invalidParamsResult<Blob>(
+			return invalidParamsResult<ReadableStream<Uint8Array>>(
 				invalid,
 				this.#ctx.shouldThrow(opts),
 			);
@@ -119,8 +182,8 @@ export class BucketObjects<DThrow extends boolean> {
 		const { projectId, branchId, bucketName, objectKey } = params;
 		return this.#ctx.run(
 			opts,
-			(client, signal) =>
-				getProjectBranchBucketObject({
+			async (client, signal) => {
+				const result = await getProjectBranchBucketObject({
 					client,
 					path: {
 						project_id: projectId,
@@ -128,9 +191,27 @@ export class BucketObjects<DThrow extends boolean> {
 						bucket_name: bucketName,
 						object_key: objectKey,
 					},
+					parseAs: "stream",
 					throwOnError: false,
 					signal,
-				}),
+				});
+				if (result.error !== undefined) return result;
+				const { response } = result;
+				const body: unknown = result.data;
+				if (!response || !(body instanceof ReadableStream)) {
+					return {
+						...result,
+						data: undefined,
+						error: new NeonClientError(
+							`The response to the download of ${JSON.stringify(objectKey)} has no ReadableStream body to return.`,
+						),
+					};
+				}
+				return {
+					...result,
+					data: downloadStream(body, response.status, opts?.signal),
+				};
+			},
 			(data) => data,
 		);
 	}

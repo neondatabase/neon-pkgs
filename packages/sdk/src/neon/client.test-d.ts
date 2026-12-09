@@ -1,3 +1,5 @@
+import { createWriteStream } from "node:fs";
+import { Writable } from "node:stream";
 import { expectTypeOf, it } from "vitest";
 import type {
 	Branch,
@@ -714,6 +716,29 @@ it("functions.customDomains is typed", () => {
 	).resolves.toEqualTypeOf<void>();
 });
 
+it("README download snippets typecheck", async () => {
+	const neon = createNeonClient({ apiKey: "x" });
+	const target = {
+		projectId: "p",
+		branchId: "br",
+		bucketName: "backups",
+		objectKey: "db.tar",
+	};
+
+	const streamed = await neon.storage.objects.get(target);
+	expectTypeOf(streamed.data).toEqualTypeOf<
+		ReadableStream<Uint8Array> | undefined
+	>();
+	if (streamed.error) throw streamed.error;
+	await streamed.data.pipeTo(Writable.toWeb(createWriteStream("db.tar")));
+
+	const buffered = await neon.storage.objects.get(target);
+	if (buffered.error) throw buffered.error;
+	expectTypeOf(
+		await new Response(buffered.data).arrayBuffer(),
+	).toEqualTypeOf<ArrayBuffer>();
+});
+
 it("README cancellation snippets typecheck", async () => {
 	const apiKey = "x";
 	const id = "p";
@@ -748,11 +773,10 @@ it("README cancellation snippets typecheck", async () => {
 		slow.error.operations;
 	}
 
-	await bounded.storage.objects.get(
-		{ projectId, branchId, bucketName: "bucket", objectKey: "big.tar" },
-		{
-			requestTimeoutMs: Number.POSITIVE_INFINITY,
-		},
+	const zip = new Blob([]);
+	await bounded.functions.deploy(
+		{ projectId, branchId, slug: "api", zip },
+		{ requestTimeoutMs: Number.POSITIVE_INFINITY },
 	);
 
 	const created = await neon.projects.create(

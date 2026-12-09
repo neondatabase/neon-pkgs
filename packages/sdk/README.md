@@ -113,7 +113,7 @@ The `error` channel carries a typed hierarchy (all `Error` subclasses with a `ki
 | `NeonRequestTimeoutError` | `"timeout"` | `source: "request"`, `timeoutMs` — `requestTimeoutMs` ran out |
 | `NeonWaitTimeoutError` | `"timeout"` | `source: "wait"`, `timeoutMs`, `operations` — readiness budget ran out; pass `operations` to `neon.operations.waitFor` |
 | `NeonAbortError` | `"aborted"` | the caller's `signal` fired |
-| `NeonNetworkError` | `"network"` | `reason` — transport failure (no response) |
+| `NeonNetworkError` | `"network"` | `reason` — transport failure (no response, or the connection dropped mid-body) |
 | `NeonClientError` | `"client"` | SDK-side errors (e.g. ambiguous connection-string selection, invalid `requestTimeoutMs`) |
 
 The error channel is typed as `NeonErrorUnion`, the union of every row below the base.
@@ -225,8 +225,8 @@ if (slow.error?.kind === "timeout" && slow.error.source === "request") {
   /* the request deadline was exceeded */
 }
 
-await bounded.storage.objects.get(
-  { projectId, branchId, bucketName: "bucket", objectKey: "big.tar" },
+await bounded.functions.deploy(
+  { projectId, branchId, slug: "api", zip },
   { requestTimeoutMs: Number.POSITIVE_INFINITY },
 );
 ```
@@ -544,7 +544,7 @@ enabled and the branch S3 endpoint metadata; buckets and objects are nested unde
 | Method | Returns | Notes |
 | --- | --- | --- |
 | `list({ projectId, branchId, bucketName, …query })` | `BucketObjectsListResponse` | `query`: `{ prefix?, delimiter?, cursor?, limit? }` — one page (`folders`, `objects`, `next_cursor`) |
-| `get({ projectId, branchId, bucketName, objectKey })` | `Blob` | raw object bytes |
+| `get({ projectId, branchId, bucketName, objectKey })` | `ReadableStream<Uint8Array>` | raw object bytes, streamed; see below |
 | `delete({ projectId, branchId, bucketName, objectKey })` | **→void** | |
 | `deleteByPrefix({ projectId, branchId, bucketName, prefix })` | `{ deleted: number }` | `prefix` must end with `/` |
 | `presign({ projectId, branchId, bucketName, objectKey, …input })` | `PresignResponse` | `input`: `{ operation: "upload" \| "download", content_type?, expires_in_seconds? }` |
@@ -568,6 +568,37 @@ await fetch(presign.url, {
   headers: { ...presign.headers, "Content-Length": String(bytes.length) },
   body: bytes,
 });
+```
+
+`get` resolves once the response headers arrive, so `requestTimeoutMs` bounds only that
+wait; the call's `signal` also cancels the stream. Reading rejects with a
+`NeonNetworkError` if the connection drops, or a `NeonAbortError` if `signal` fires:
+
+```ts
+import { createWriteStream } from "node:fs";
+import { Writable } from "node:stream";
+
+const { data: body, error } = await neon.storage.objects.get({
+  projectId,
+  branchId,
+  bucketName: "backups",
+  objectKey: "db.tar",
+});
+if (error) throw error;
+await body.pipeTo(Writable.toWeb(createWriteStream("db.tar")));
+```
+
+To buffer a small object instead, read the stream into bytes:
+
+```ts
+const { data: body, error } = await neon.storage.objects.get({
+  projectId,
+  branchId,
+  bucketName: "avatars",
+  objectKey: "user-1.png",
+});
+if (error) throw error;
+const bytes = await new Response(body).arrayBuffer();
 ```
 
 ### `neon.functions`
