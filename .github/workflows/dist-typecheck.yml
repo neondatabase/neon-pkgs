@@ -53,6 +53,9 @@ jobs:
             #     0.45.2's invalid published declarations (also reproducible with a
             #     bare pg-core import). Dedicated checks below compile the backend
             #     with skipLibCheck and retain the strict browser-only check.
+            #     TODO: Once a supported Drizzle release fixes these declarations,
+            #     upgrade and remove skipConsumerCompile and the dedicated backend
+            #     --skip-lib-check invocation after the strict consumer check passes.
             #   namedExports: pass --named-exports to the consumer compile.
             - id: matrix
               env:
