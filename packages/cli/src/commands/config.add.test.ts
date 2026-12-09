@@ -16,6 +16,7 @@ import {
 } from "@neon/config-runtime";
 import { afterEach, beforeEach, describe, expect } from "vitest";
 import { renderNeonConfig } from "../config_template";
+import { PromptCancelled } from "../functions/add_python";
 import { test } from "../test_utils/fixtures";
 import { addCmd } from "./config";
 
@@ -615,6 +616,29 @@ describe("config add function with a source directory", () => {
 		).rejects.toThrow(
 			"The project's app is módulo:app, but neon.ts can't use it",
 		);
+		expect(read("neon.ts")).toBe(before);
+	});
+
+	test("cancelling a question writes nothing and isn't an error", async () => {
+		writeFileSync(join(workspace, "neon.ts"), renderNeonConfig([]));
+		tree({ "api/pyproject.toml": "" });
+		const before = read("neon.ts");
+
+		await expect(
+			addCmd({
+				cwd: workspace,
+				target: { kind: "function", slug: "api", source: "api" },
+				prompter: {
+					async select() {
+						throw new PromptCancelled();
+					},
+					async text() {
+						throw new PromptCancelled();
+					},
+				},
+				inspectPython: finds(DJANGO),
+			}),
+		).resolves.toBeUndefined();
 		expect(read("neon.ts")).toBe(before);
 	});
 

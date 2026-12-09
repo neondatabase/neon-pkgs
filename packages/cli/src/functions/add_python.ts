@@ -107,8 +107,16 @@ export const terminalPrompter: Prompter = {
 	},
 };
 
+/** The developer cancelled a question (Ctrl-C or Esc). A choice, not a failure. */
+export class PromptCancelled extends Error {
+	constructor() {
+		super("Cancelled; nothing was written.");
+		this.name = "PromptCancelled";
+	}
+}
+
 const answered = <T>(value: T | undefined): T => {
-	if (value === undefined) throw new Error("Cancelled; nothing was written.");
+	if (value === undefined) throw new PromptCancelled();
 	return value;
 };
 
