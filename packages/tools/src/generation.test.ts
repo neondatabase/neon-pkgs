@@ -244,7 +244,7 @@ describe("generated operation coverage", () => {
 			description("projects.members.setRole", "confirm_self_demotion"),
 		).toBe("Set true to lower your own role on the project.");
 		expect(description("consumption.perProjectV2", "metrics")).toBe(
-			"Metric names from the tool description. An unknown name returns no data rather than an error.",
+			"Names from the tool description; an unknown one returns no data, not an error.",
 		);
 		expect(description("consumption.perProjectV2", "org_id")).toBe(
 			"Organization id from organizations_user.",

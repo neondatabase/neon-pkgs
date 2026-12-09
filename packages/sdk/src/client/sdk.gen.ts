@@ -5445,9 +5445,14 @@ export const getProjectBranchAiGateway = <ThrowOnError extends boolean = false>(
  * at the current time when `end_time` is omitted — or as an explicit
  * `start_time`. Supplying both is rejected.
  *
- * A single response holds at most 1,000 records. When `is_truncated` is
- * `true`, pass the returned `next_cursor` back as `cursor` to fetch the
- * next page, repeating the time range and every filter unchanged.
+ * A response can exceed the requested `limit` to keep a timestamp group
+ * whole, up to a maximum of 2,000 records. When `next_cursor` is present,
+ * pass it back as `cursor` to fetch the next page, repeating the time range
+ * and every filter unchanged. A truncated response can have no
+ * `next_cursor` when a timestamp group exceeds 2,000 records or a read
+ * budget. That cursor sequence then cannot resume the remaining group or
+ * later records. A smaller page or time window cannot split records at
+ * the same timestamp.
  *
  * If no time range is supplied, the query covers the previous hour. The
  * maximum supported time range is seven days. `end_time` is exclusive.

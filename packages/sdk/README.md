@@ -580,7 +580,7 @@ Branch-scoped Neon Functions (beta).
 | `get({ projectId, branchId, slug })` | `NeonFunction` | |
 | `update({ projectId, branchId, slug, …input })` | `NeonFunction` | `input`: `{ name? }` |
 | `delete({ projectId, branchId, slug })` | **→void** | |
-| `deploy({ projectId, branchId, slug, …input })` | `NeonFunctionDeployment` | multipart — `input`: `{ zip?: Blob \| File, runtime?: "nodejs24", environment?: string, config?: string }` (`environment` patches write-only secret variables and `config` patches config variables the API returns; each is a JSON-encoded `Record<string, string>`) |
+| `deploy({ projectId, branchId, slug, …input })` | `NeonFunctionDeployment` | multipart — `input`: `{ zip?: Blob \| File, runtime?: "nodejs24" \| "python314", environment?: string, config?: string }` (`environment` patches write-only secret variables and `config` patches config variables the API returns; each is a JSON-encoded `Record<string, string>`) |
 
 ```ts
 // Deploy a bundled index.mjs inside a zip (first deploy must include zip)
@@ -997,7 +997,7 @@ const { error } = await neon.operations.waitFor(
 
 ### `neon.consumption`
 
-Cursor-paginated billing metrics. Each takes `{ from, to, granularity, project_ids?, orgId? }` (`perBranchV2` requires `project_ids`; v2 also requires `metrics`). `orgId` defaults to the client's `orgId`. Snake_case `org_id` is still accepted; `orgId` wins when both are set. v2 methods error if no org is set.
+Cursor-paginated billing metrics. Each takes `{ from, to, granularity, project_ids?, orgId? }` (`perBranchV2` requires `project_ids`; v2 also requires `metrics` and accepts `group_by: "model"` to split `ai_gateway_*` metrics per model). `orgId` defaults to the client's `orgId`. Snake_case `org_id` is still accepted; `orgId` wins when both are set. v2 methods error if no org is set.
 
 | Method | Returns |
 | --- | --- |

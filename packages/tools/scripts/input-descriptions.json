@@ -17,31 +17,38 @@
 	"createProjectBranchFunctionDeployment": {
 		"config": "JSON map of config variables, readable through the API, so never secrets. A current secret's name 409s.",
 		"environment": "JSON map of write-only secret variables; an empty value deletes one.",
-		"runtime": "The Node.js runtime for the deployment.",
 		"zip": "Base64 ZIP of the function source; required for the first deployment."
 	},
 	"deleteProjectBranchBucketObjectsByPrefix": {
 		"prefix": "Key prefix to delete, ending in / (for example app/avatars/)."
 	},
 	"getConsumptionHistoryPerBranchV2": {
+		"project_ids": "Project ids to include.",
+		"branch_ids": "Branch ids to include.",
 		"org_id": "Organization id from {{user.organizations}}.",
 		"granularity": "hourly reaches back 168 hours, daily 60 days, monthly one year.",
-		"metrics": "Metric names from the tool description; any other returns HTTP 400.",
-		"from": "Period start, rounded to granularity.",
-		"to": "Period end, rounded to granularity."
-	},
-	"getConsumptionHistoryPerProject": {
+		"metrics": "Names from the tool description; others return HTTP 400.",
 		"from": "Period start, rounded to granularity.",
 		"to": "Period end, rounded to granularity.",
-		"include_v1_metrics": "Deprecated; has no effect."
+		"group_by": "Per-model values; ai_gateway_* metrics only."
+	},
+	"getConsumptionHistoryPerProject": {
+		"limit": "Maximum number of projects per page.",
+		"project_ids": "Project ids to include.",
+		"from": "Period start, rounded to granularity.",
+		"to": "Period end, rounded to granularity.",
+		"include_v1_metrics": "Deprecated; has no effect.",
+		"org_id": "Organization id; omit for your own projects.",
+		"metrics": "Metric names to return."
 	},
 	"getConsumptionHistoryPerProjectV2": {
 		"org_id": "Organization id from {{user.organizations}}.",
 		"project_ids": "Up to 100 project ids. Omit for every project with history in the organization, including deleted ones.",
 		"granularity": "hourly reaches back 168 hours, daily 60 days, monthly one year.",
-		"metrics": "Metric names from the tool description. An unknown name returns no data rather than an error.",
+		"metrics": "Names from the tool description; an unknown one returns no data, not an error.",
 		"from": "Period start, rounded to granularity.",
-		"to": "Period end, rounded to granularity."
+		"to": "Period end, rounded to granularity.",
+		"group_by": "Per-model values; ai_gateway_* metrics only."
 	},
 	"listProjectBranchBucketObjects": {
 		"delimiter": "Groups keys up to this delimiter, usually /, into folders."
