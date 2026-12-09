@@ -78,6 +78,29 @@ describe("resolveFunctionsFromConfig", () => {
 		expect(resolved?.functions.map((fn) => fn.slug)).toEqual(["hello"]);
 	});
 
+	it("doesn't require the env of a python314 function it leaves out", async () => {
+		writeWorkspace(
+			cwd,
+			`export default {
+        functions: {
+          api: {
+            name: 'API', source: './api', runtime: 'python314', entrypoint: 'main:app',
+            env: { API_KEY: { value: process.env.NEON_TEST_UNSET_KEY, required: true } },
+          },
+          hello: { name: 'Hello', source: './hello.ts' },
+        },
+      };\n`,
+			[],
+		);
+		mkdirSync(join(cwd, "api"));
+		writeFileSync(
+			join(cwd, "hello.ts"),
+			"export default () => new Response('hi');\n",
+		);
+		const resolved = await resolveFunctionsFromConfig(cwd);
+		expect(resolved?.functions.map((fn) => fn.slug)).toEqual(["hello"]);
+	});
+
 	it("returns an empty list when neon.ts declares no functions", async () => {
 		writeWorkspace(cwd, "export default {};\n", []);
 		const resolved = await resolveFunctionsFromConfig(cwd);

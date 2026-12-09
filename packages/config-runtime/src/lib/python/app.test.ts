@@ -203,6 +203,18 @@ describe.skipIf(python === undefined)(
 				});
 			});
 
+			test("a tool.fastapi that isn't a table is no setting", async () => {
+				tree({
+					"main.py": "app = 1\n",
+					"pyproject.toml":
+						'[project]\nname = "x"\n[tool]\nfastapi = "main:app"\n',
+				});
+				await expect(find()).resolves.toMatchObject({
+					app: "main:app",
+					via: "convention",
+				});
+			});
+
 			test("a package's __init__.py is a module", async () => {
 				tree({ "service/__init__.py": "app = 1\n" });
 				await expect(
