@@ -617,6 +617,41 @@ describe("raw on-demand client", () => {
 		expect(subscription.getState().status).toBe("live");
 	});
 
+	it("reports the subset capability size limit without failing the parent", async () => {
+		const { subscription, socket } = setup();
+		admit(socket);
+		await expect(
+			subscription.readSubset(subset("x".repeat(262_144))),
+		).rejects.toThrow(
+			"Invalid sealed subset: capability exceeds the 262144-byte UTF-8 limit",
+		);
+		expect(
+			socket.sent.some((message) => message.type === "read_subset"),
+		).toBe(false);
+		expect(subscription.getState().status).toBe("live");
+		const loaded = subscription.readSubset(subset());
+		start(socket);
+		end(socket, 0);
+		await expect(loaded).resolves.toMatchObject({
+			snapshot: { rowCount: 0, lastRow: null },
+		});
+	});
+
+	it("retains the validation cause for malformed subset capabilities", async () => {
+		const { subscription, socket } = setup();
+		admit(socket);
+		await expect(
+			subscription.readSubset({ ...subset(), capability: "not-a-token" }),
+		).rejects.toMatchObject({
+			message: "Invalid sealed subset",
+			cause: { message: "Invalid sealed live query" },
+		});
+		expect(
+			socket.sent.some((message) => message.type === "read_subset"),
+		).toBe(false);
+		expect(subscription.getState().status).toBe("live");
+	});
+
 	it("refuses unsupported materialization and wrong-parent grants before sending", async () => {
 		const { client, subscription, socket } = setup();
 		// Exercise JavaScript callers as well as the compile-time exclusions.

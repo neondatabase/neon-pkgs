@@ -26,9 +26,11 @@ export function validateSealedSubset<Row>(subset: SealedSubset<Row>): void {
 			queryFingerprint: subset.parentQueryFingerprint,
 			expiresAt: subset.expiresAt,
 		});
-		if (new TextEncoder().encode(subset.capability).byteLength > 262_144)
-			throw new Error();
-	} catch {
-		throw new Error("Invalid sealed subset");
+	} catch (cause) {
+		throw new Error("Invalid sealed subset", { cause });
 	}
+	if (new TextEncoder().encode(subset.capability).byteLength > 262_144)
+		throw new Error(
+			"Invalid sealed subset: capability exceeds the 262144-byte UTF-8 limit",
+		);
 }
