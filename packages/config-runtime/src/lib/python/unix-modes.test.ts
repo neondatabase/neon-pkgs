@@ -33,9 +33,13 @@ describe("runsOnLinux", () => {
 });
 
 describe("bundleMode", () => {
-	test("keeps the file's own permissions on macOS and Linux", async () => {
+	test("on macOS and Linux, makes a file readable by all, executable when it is", async () => {
 		await expect(bundleMode(file("a", "x", 0o750), "linux")).resolves.toBe(
-			0o750,
+			0o755,
+		);
+		// What a umask of 077 leaves.
+		await expect(bundleMode(file("c", "x", 0o600), "linux")).resolves.toBe(
+			0o644,
 		);
 		await expect(
 			bundleMode(file("b", "#!/bin/sh\n"), "darwin"),

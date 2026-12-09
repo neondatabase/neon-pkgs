@@ -42,7 +42,7 @@ describe("resolveFunctionsFromConfig", () => {
 		await expect(resolveFunctionsFromConfig(cwd)).resolves.toBeNull();
 	});
 
-	it("refuses a python314 function rather than serving it as Node", async () => {
+	it("leaves a python314 function out rather than serving it as Node", async () => {
 		writeWorkspace(
 			cwd,
 			`export default {
@@ -53,9 +53,9 @@ describe("resolveFunctionsFromConfig", () => {
 			[],
 		);
 		mkdirSync(join(cwd, "api"));
-		await expect(resolveFunctionsFromConfig(cwd)).rejects.toThrow(
-			'Function "api" is a python314 function, and `neon dev` can\'t run Python functions locally yet. Deploy it with `neon config apply`.',
-		);
+		// Nothing left to serve; neon dev itself then says neon.ts has no functions.
+		const resolved = await resolveFunctionsFromConfig(cwd);
+		expect(resolved?.functions).toEqual([]);
 	});
 
 	it("leaves a python314 function out and serves the Node ones beside it", async () => {
