@@ -609,7 +609,7 @@ const inputSchema = compactJsonSchema(
 );
 ```
 
-That keeps Zod's full date-time patterns. `toMcpInputSchema(tool.inputSchema)` from `@neon/tools/mcp` returns the Standard Schema `registerNeonTools` registers, with `pattern: "Z$"` in its JSON Schema.
+That keeps Zod's full date-time patterns. `toMcpInputSchema(tool.inputSchema)` from `@neon/tools/mcp` returns the Standard Schema `registerNeonTools` registers, with `pattern: "Z$"` and without the ±`Number.MAX_SAFE_INTEGER` bounds Zod adds to integers in its JSON Schema.
 
 For a remote MCP server that already authenticated the client, omit `apiKey` at construction. `registerNeonTools` sends `authInfo.token` as the Bearer credential: MCP 2.x `http.authInfo.token`, MCP 1.x `authInfo.token`. The host must put a Neon API key or Neon OAuth access token there. A present `authInfo` with an empty token is an error, not a fall back to a constructor key.
 

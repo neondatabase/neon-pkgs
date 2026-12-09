@@ -129,6 +129,34 @@ describe("toMcpInputSchema", () => {
 		).toMatchObject({ value: { expires_at: "2026-01-01T00:00:00Z" } });
 	});
 
+	test("leaves out Zod's safe-integer bounds and validates them", async () => {
+		const schema = z.strictObject({
+			count: z.int().optional(),
+			seconds: z.int().gte(0).optional(),
+			limit: z.int().gte(1).lte(100).optional(),
+			ratio: z.number().optional(),
+		});
+		const mcpSchema = toMcpInputSchema(schema);
+		const json = mcpSchema["~standard"].jsonSchema.input();
+
+		expect(json).toMatchObject({
+			properties: {
+				count: { type: "integer" },
+				seconds: { type: "integer", minimum: 0 },
+				limit: { type: "integer", minimum: 1, maximum: 100 },
+				ratio: { type: "number" },
+			},
+		});
+		expect(JSON.stringify(json)).not.toContain(
+			String(Number.MAX_SAFE_INTEGER),
+		);
+		expect(
+			await mcpSchema["~standard"].validate({
+				count: Number.MAX_SAFE_INTEGER + 2,
+			}),
+		).toMatchObject({ issues: expect.any(Array) });
+	});
+
 	test("leaves inputs named format or pattern and datetime defaults alone", () => {
 		const at = "2026-01-01T00:00:00Z";
 		const schema = z.strictObject({
