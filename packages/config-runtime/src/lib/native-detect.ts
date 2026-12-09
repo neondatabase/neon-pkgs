@@ -317,6 +317,11 @@ export type ElfDynamicInfo = {
 	needed: string[];
 	/** `DT_SONAME`: the name other files refer to this one by, when it has one. */
 	soname?: string;
+	/**
+	 * `DT_RUNPATH`, else `DT_RPATH`: directories the loader searches for `needed`, split on
+	 * `:`, as written (with `$ORIGIN` unexpanded). Absent when it has neither.
+	 */
+	runpath?: string[];
 };
 
 /** ELF constants for a 64-bit little-endian file, the only kind an arm64 runtime loads. */
@@ -336,6 +341,8 @@ const ELF64 = {
 	dtNeeded: 1n,
 	dtStrtab: 5n,
 	dtSoname: 14n,
+	dtRpath: 15n,
+	dtRunpath: 29n,
 } as const;
 
 /**
@@ -400,6 +407,8 @@ export async function readElfDynamic(
 		const entries = await read(dynamic.offset, Number(dynamic.filesz));
 		const neededOffsets: bigint[] = [];
 		let sonameOffset: bigint | undefined;
+		let rpathOffset: bigint | undefined;
+		let runpathOffset: bigint | undefined;
 		let strtab: bigint | undefined;
 		for (let at = 0; at + 16 <= entries.length; at += 16) {
 			const tag = entries.readBigInt64LE(at);
@@ -407,6 +416,8 @@ export async function readElfDynamic(
 			if (tag === ELF64.dtNull) break;
 			if (tag === ELF64.dtNeeded) neededOffsets.push(value);
 			if (tag === ELF64.dtSoname) sonameOffset = value;
+			if (tag === ELF64.dtRpath) rpathOffset = value;
+			if (tag === ELF64.dtRunpath) runpathOffset = value;
 			if (tag === ELF64.dtStrtab) strtab = value;
 		}
 		if (strtab === undefined) return { machine, needed: [] };
@@ -451,9 +462,20 @@ export async function readElfDynamic(
 			sonameOffset === undefined
 				? undefined
 				: await readString(sonameOffset);
-		return soname === undefined
-			? { machine, needed }
-			: { machine, needed, soname };
+		// DT_RUNPATH replaces DT_RPATH when both are there, as the loader does.
+		const searchOffset = runpathOffset ?? rpathOffset;
+		const runpath =
+			searchOffset === undefined
+				? undefined
+				: (await readString(searchOffset))
+						.split(":")
+						.filter((dir) => dir !== "");
+		return {
+			machine,
+			needed,
+			...(soname === undefined ? {} : { soname }),
+			...(runpath === undefined ? {} : { runpath }),
+		};
 	} finally {
 		await file.close();
 	}

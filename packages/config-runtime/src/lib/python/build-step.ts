@@ -58,6 +58,9 @@ export async function runBuildStep(
 	const env: NodeJS.ProcessEnv = {
 		...options.env,
 		UV_PROJECT_ENVIRONMENT: join(scratch, "venv"),
+		// Imports during the build would leave __pycache__ in the copy, compiled by the build's
+		// interpreter with staging paths. The bundle's bytecode is compiled afterwards.
+		PYTHONDONTWRITEBYTECODE: "1",
 	};
 	// An activated virtualenv isn't the one uv is told to use, and it would only warn.
 	delete env.VIRTUAL_ENV;
