@@ -28,23 +28,11 @@ export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends 
  *
  */
 export const getProjectAdvisorSecurityIssues = <ThrowOnError extends boolean = false>(options: Options<GetProjectAdvisorSecurityIssuesData, ThrowOnError>): RequestResult<GetProjectAdvisorSecurityIssuesResponses, GetProjectAdvisorSecurityIssuesErrors, ThrowOnError> => (options.client ?? client).get<GetProjectAdvisorSecurityIssuesResponses, GetProjectAdvisorSecurityIssuesErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/advisors',
     ...options
 });
@@ -59,23 +47,11 @@ export const getProjectAdvisorSecurityIssues = <ThrowOnError extends boolean = f
  *
  */
 export const listApiKeys = <ThrowOnError extends boolean = false>(options?: Options<ListApiKeysData, ThrowOnError>): RequestResult<ListApiKeysResponses, ListApiKeysErrors, ThrowOnError> => (options?.client ?? client).get<ListApiKeysResponses, ListApiKeysErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/api_keys',
     ...options
 });
@@ -92,23 +68,11 @@ export const listApiKeys = <ThrowOnError extends boolean = false>(options?: Opti
  *
  */
 export const createApiKey = <ThrowOnError extends boolean = false>(options: Options<CreateApiKeyData, ThrowOnError>): RequestResult<CreateApiKeyResponses, CreateApiKeyErrors, ThrowOnError> => (options.client ?? client).post<CreateApiKeyResponses, CreateApiKeyErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/api_keys',
     ...options,
     headers: {
@@ -128,23 +92,11 @@ export const createApiKey = <ThrowOnError extends boolean = false>(options: Opti
  *
  */
 export const revokeApiKey = <ThrowOnError extends boolean = false>(options: Options<RevokeApiKeyData, ThrowOnError>): RequestResult<RevokeApiKeyResponses, RevokeApiKeyErrors, ThrowOnError> => (options.client ?? client).delete<RevokeApiKeyResponses, RevokeApiKeyErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/api_keys/{key_id}',
     ...options
 });
@@ -157,23 +109,11 @@ export const revokeApiKey = <ThrowOnError extends boolean = false>(options: Opti
  *
  */
 export const getProjectOperation = <ThrowOnError extends boolean = false>(options: Options<GetProjectOperationData, ThrowOnError>): RequestResult<GetProjectOperationResponses, GetProjectOperationErrors, ThrowOnError> => (options.client ?? client).get<GetProjectOperationResponses, GetProjectOperationErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/operations/{operation_id}',
     ...options
 });
@@ -189,23 +129,11 @@ export const getProjectOperation = <ThrowOnError extends boolean = false>(option
  *
  */
 export const listProjects = <ThrowOnError extends boolean = false>(options?: Options<ListProjectsData, ThrowOnError>): RequestResult<ListProjectsResponses, ListProjectsErrors, ThrowOnError> => (options?.client ?? client).get<ListProjectsResponses, ListProjectsErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects',
     ...options
 });
@@ -225,23 +153,11 @@ export const listProjects = <ThrowOnError extends boolean = false>(options?: Opt
  *
  */
 export const createProject = <ThrowOnError extends boolean = false>(options: Options<CreateProjectData, ThrowOnError>): RequestResult<CreateProjectResponses, CreateProjectErrors, ThrowOnError> => (options.client ?? client).post<CreateProjectResponses, CreateProjectErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects',
     ...options,
     headers: {
@@ -260,23 +176,11 @@ export const createProject = <ThrowOnError extends boolean = false>(options: Opt
  *
  */
 export const countProjects = <ThrowOnError extends boolean = false>(options?: Options<CountProjectsData, ThrowOnError>): RequestResult<CountProjectsResponses, CountProjectsErrors, ThrowOnError> => (options?.client ?? client).get<CountProjectsResponses, CountProjectsErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/count',
     ...options
 });
@@ -289,23 +193,11 @@ export const countProjects = <ThrowOnError extends boolean = false>(options?: Op
  *
  */
 export const listSharedProjects = <ThrowOnError extends boolean = false>(options?: Options<ListSharedProjectsData, ThrowOnError>): RequestResult<ListSharedProjectsResponses, ListSharedProjectsErrors, ThrowOnError> => (options?.client ?? client).get<ListSharedProjectsResponses, ListSharedProjectsErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/shared',
     ...options
 });
@@ -319,23 +211,11 @@ export const listSharedProjects = <ThrowOnError extends boolean = false>(options
  *
  */
 export const deleteProject = <ThrowOnError extends boolean = false>(options: Options<DeleteProjectData, ThrowOnError>): RequestResult<DeleteProjectResponses, DeleteProjectErrors, ThrowOnError> => (options.client ?? client).delete<DeleteProjectResponses, DeleteProjectErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}',
     ...options
 });
@@ -349,23 +229,11 @@ export const deleteProject = <ThrowOnError extends boolean = false>(options: Opt
  *
  */
 export const getProject = <ThrowOnError extends boolean = false>(options: Options<GetProjectData, ThrowOnError>): RequestResult<GetProjectResponses, GetProjectErrors, ThrowOnError> => (options.client ?? client).get<GetProjectResponses, GetProjectErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}',
     ...options
 });
@@ -378,23 +246,11 @@ export const getProject = <ThrowOnError extends boolean = false>(options: Option
  *
  */
 export const updateProject = <ThrowOnError extends boolean = false>(options: Options<UpdateProjectData, ThrowOnError>): RequestResult<UpdateProjectResponses, UpdateProjectErrors, ThrowOnError> => (options.client ?? client).patch<UpdateProjectResponses, UpdateProjectErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}',
     ...options,
     headers: {
@@ -413,23 +269,11 @@ export const updateProject = <ThrowOnError extends boolean = false>(options: Opt
  *
  */
 export const recoverProject = <ThrowOnError extends boolean = false>(options: Options<RecoverProjectData, ThrowOnError>): RequestResult<RecoverProjectResponses, RecoverProjectErrors, ThrowOnError> => (options.client ?? client).post<RecoverProjectResponses, RecoverProjectErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/recover',
     ...options
 });
@@ -446,23 +290,11 @@ export const recoverProject = <ThrowOnError extends boolean = false>(options: Op
  *
  */
 export const listProjectOperations = <ThrowOnError extends boolean = false>(options: Options<ListProjectOperationsData, ThrowOnError>): RequestResult<ListProjectOperationsResponses, ListProjectOperationsErrors, ThrowOnError> => (options.client ?? client).get<ListProjectOperationsResponses, ListProjectOperationsErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/operations',
     ...options
 });
@@ -473,23 +305,11 @@ export const listProjectOperations = <ThrowOnError extends boolean = false>(opti
  * Retrieves details about users who have access to the project, including the permission `id`, the granted-to email address, and the date project access was granted.
  */
 export const listProjectPermissions = <ThrowOnError extends boolean = false>(options: Options<ListProjectPermissionsData, ThrowOnError>): RequestResult<ListProjectPermissionsResponses, ListProjectPermissionsErrors, ThrowOnError> => (options.client ?? client).get<ListProjectPermissionsResponses, ListProjectPermissionsErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/permissions',
     ...options
 });
@@ -501,23 +321,11 @@ export const listProjectPermissions = <ThrowOnError extends boolean = false>(opt
  *
  */
 export const grantPermissionToProject = <ThrowOnError extends boolean = false>(options: Options<GrantPermissionToProjectData, ThrowOnError>): RequestResult<GrantPermissionToProjectResponses, GrantPermissionToProjectErrors, ThrowOnError> => (options.client ?? client).post<GrantPermissionToProjectResponses, GrantPermissionToProjectErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/permissions',
     ...options,
     headers: {
@@ -536,23 +344,11 @@ export const grantPermissionToProject = <ThrowOnError extends boolean = false>(o
  *
  */
 export const listProjectMembers = <ThrowOnError extends boolean = false>(options: Options<ListProjectMembersData, ThrowOnError>): RequestResult<ListProjectMembersResponses, ListProjectMembersErrors, ThrowOnError> => (options.client ?? client).get<ListProjectMembersResponses, ListProjectMembersErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/members',
     ...options
 });
@@ -566,23 +362,11 @@ export const listProjectMembers = <ThrowOnError extends boolean = false>(options
  *
  */
 export const removeProjectMemberRole = <ThrowOnError extends boolean = false>(options: Options<RemoveProjectMemberRoleData, ThrowOnError>): RequestResult<RemoveProjectMemberRoleResponses, RemoveProjectMemberRoleErrors, ThrowOnError> => (options.client ?? client).delete<RemoveProjectMemberRoleResponses, RemoveProjectMemberRoleErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/members/{member_id}/role',
     ...options
 });
@@ -595,23 +379,11 @@ export const removeProjectMemberRole = <ThrowOnError extends boolean = false>(op
  *
  */
 export const setProjectMemberRole = <ThrowOnError extends boolean = false>(options: Options<SetProjectMemberRoleData, ThrowOnError>): RequestResult<SetProjectMemberRoleResponses, SetProjectMemberRoleErrors, ThrowOnError> => (options.client ?? client).put<SetProjectMemberRoleResponses, SetProjectMemberRoleErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/members/{member_id}/role',
     ...options,
     headers: {
@@ -626,23 +398,11 @@ export const setProjectMemberRole = <ThrowOnError extends boolean = false>(optio
  * Revokes project access from the user associated with the specified permission `id`. You can retrieve a user's permission `id` by listing project access.
  */
 export const revokePermissionFromProject = <ThrowOnError extends boolean = false>(options: Options<RevokePermissionFromProjectData, ThrowOnError>): RequestResult<RevokePermissionFromProjectResponses, RevokePermissionFromProjectErrors, ThrowOnError> => (options.client ?? client).delete<RevokePermissionFromProjectResponses, RevokePermissionFromProjectErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/permissions/{permission_id}',
     ...options
 });
@@ -658,23 +418,11 @@ export const revokePermissionFromProject = <ThrowOnError extends boolean = false
  *
  */
 export const getAvailablePreloadLibraries = <ThrowOnError extends boolean = false>(options: Options<GetAvailablePreloadLibrariesData, ThrowOnError>): RequestResult<GetAvailablePreloadLibrariesResponses, GetAvailablePreloadLibrariesErrors, ThrowOnError> => (options.client ?? client).get<GetAvailablePreloadLibrariesResponses, GetAvailablePreloadLibrariesErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/available_preload_libraries',
     ...options
 });
@@ -689,23 +437,11 @@ export const getAvailablePreloadLibraries = <ThrowOnError extends boolean = fals
  *
  */
 export const createProjectTransferRequest = <ThrowOnError extends boolean = false>(options: Options<CreateProjectTransferRequestData, ThrowOnError>): RequestResult<CreateProjectTransferRequestResponses, CreateProjectTransferRequestErrors, ThrowOnError> => (options.client ?? client).post<CreateProjectTransferRequestResponses, CreateProjectTransferRequestErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/transfer_requests',
     ...options,
     headers: {
@@ -722,23 +458,11 @@ export const createProjectTransferRequest = <ThrowOnError extends boolean = fals
  *
  */
 export const acceptProjectTransferRequest = <ThrowOnError extends boolean = false>(options: Options<AcceptProjectTransferRequestData, ThrowOnError>): RequestResult<AcceptProjectTransferRequestResponses, AcceptProjectTransferRequestErrors, ThrowOnError> => (options.client ?? client).put<AcceptProjectTransferRequestResponses, AcceptProjectTransferRequestErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/transfer_requests/{request_id}',
     ...options,
     headers: {
@@ -754,23 +478,11 @@ export const acceptProjectTransferRequest = <ThrowOnError extends boolean = fals
  *
  */
 export const getProjectJwks = <ThrowOnError extends boolean = false>(options: Options<GetProjectJwksData, ThrowOnError>): RequestResult<GetProjectJwksResponses, GetProjectJwksErrors, ThrowOnError> => (options.client ?? client).get<GetProjectJwksResponses, GetProjectJwksErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/jwks',
     ...options
 });
@@ -792,23 +504,11 @@ export const getProjectJwks = <ThrowOnError extends boolean = false>(options: Op
  *
  */
 export const addProjectJwks = <ThrowOnError extends boolean = false>(options: Options<AddProjectJwksData, ThrowOnError>): RequestResult<AddProjectJwksResponses, AddProjectJwksErrors, ThrowOnError> => (options.client ?? client).post<AddProjectJwksResponses, AddProjectJwksErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/jwks',
     ...options,
     headers: {
@@ -825,23 +525,11 @@ export const addProjectJwks = <ThrowOnError extends boolean = false>(options: Op
  *
  */
 export const deleteProjectJwks = <ThrowOnError extends boolean = false>(options: Options<DeleteProjectJwksData, ThrowOnError>): RequestResult<DeleteProjectJwksResponses, DeleteProjectJwksErrors, ThrowOnError> => (options.client ?? client).delete<DeleteProjectJwksResponses, DeleteProjectJwksErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/jwks/{jwks_id}',
     ...options
 });
@@ -854,23 +542,11 @@ export const deleteProjectJwks = <ThrowOnError extends boolean = false>(options:
  *
  */
 export const deleteProjectBranchDataApi = <ThrowOnError extends boolean = false>(options: Options<DeleteProjectBranchDataApiData, ThrowOnError>): RequestResult<DeleteProjectBranchDataApiResponses, DeleteProjectBranchDataApiErrors, ThrowOnError> => (options.client ?? client).delete<DeleteProjectBranchDataApiResponses, DeleteProjectBranchDataApiErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/data-api/{database_name}',
     ...options
 });
@@ -883,23 +559,11 @@ export const deleteProjectBranchDataApi = <ThrowOnError extends boolean = false>
  *
  */
 export const getProjectBranchDataApi = <ThrowOnError extends boolean = false>(options: Options<GetProjectBranchDataApiData, ThrowOnError>): RequestResult<GetProjectBranchDataApiResponses, GetProjectBranchDataApiErrors, ThrowOnError> => (options.client ?? client).get<GetProjectBranchDataApiResponses, GetProjectBranchDataApiErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/data-api/{database_name}',
     ...options
 });
@@ -913,23 +577,11 @@ export const getProjectBranchDataApi = <ThrowOnError extends boolean = false>(op
  *
  */
 export const updateProjectBranchDataApi = <ThrowOnError extends boolean = false>(options: Options<UpdateProjectBranchDataApiData, ThrowOnError>): RequestResult<UpdateProjectBranchDataApiResponses, UpdateProjectBranchDataApiErrors, ThrowOnError> => (options.client ?? client).patch<UpdateProjectBranchDataApiResponses, UpdateProjectBranchDataApiErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/data-api/{database_name}',
     ...options,
     headers: {
@@ -946,23 +598,11 @@ export const updateProjectBranchDataApi = <ThrowOnError extends boolean = false>
  *
  */
 export const createProjectBranchDataApi = <ThrowOnError extends boolean = false>(options: Options<CreateProjectBranchDataApiData, ThrowOnError>): RequestResult<CreateProjectBranchDataApiResponses, CreateProjectBranchDataApiErrors, ThrowOnError> => (options.client ?? client).post<CreateProjectBranchDataApiResponses, CreateProjectBranchDataApiErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/data-api/{database_name}',
     ...options,
     headers: {
@@ -981,23 +621,11 @@ export const createProjectBranchDataApi = <ThrowOnError extends boolean = false>
  * @deprecated
  */
 export const createNeonAuthIntegration = <ThrowOnError extends boolean = false>(options: Options<CreateNeonAuthIntegrationData, ThrowOnError>): RequestResult<CreateNeonAuthIntegrationResponses, CreateNeonAuthIntegrationErrors, ThrowOnError> => (options.client ?? client).post<CreateNeonAuthIntegrationResponses, CreateNeonAuthIntegrationErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/auth/create',
     ...options,
     headers: {
@@ -1017,23 +645,11 @@ export const createNeonAuthIntegration = <ThrowOnError extends boolean = false>(
  *
  */
 export const disableNeonAuth = <ThrowOnError extends boolean = false>(options: Options<DisableNeonAuthData, ThrowOnError>): RequestResult<DisableNeonAuthResponses, DisableNeonAuthErrors, ThrowOnError> => (options.client ?? client).delete<DisableNeonAuthResponses, DisableNeonAuthErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/auth',
     ...options,
     headers: {
@@ -1050,23 +666,11 @@ export const disableNeonAuth = <ThrowOnError extends boolean = false>(options: O
  *
  */
 export const getNeonAuth = <ThrowOnError extends boolean = false>(options: Options<GetNeonAuthData, ThrowOnError>): RequestResult<GetNeonAuthResponses, GetNeonAuthErrors, ThrowOnError> => (options.client ?? client).get<GetNeonAuthResponses, GetNeonAuthErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/auth',
     ...options
 });
@@ -1079,23 +683,11 @@ export const getNeonAuth = <ThrowOnError extends boolean = false>(options: Optio
  *
  */
 export const createNeonAuth = <ThrowOnError extends boolean = false>(options: Options<CreateNeonAuthData, ThrowOnError>): RequestResult<CreateNeonAuthResponses, CreateNeonAuthErrors, ThrowOnError> => (options.client ?? client).post<CreateNeonAuthResponses, CreateNeonAuthErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/auth',
     ...options,
     headers: {
@@ -1113,23 +705,11 @@ export const createNeonAuth = <ThrowOnError extends boolean = false>(options: Op
  * @deprecated
  */
 export const deleteNeonAuthDomainFromRedirectUriWhitelist = <ThrowOnError extends boolean = false>(options: Options<DeleteNeonAuthDomainFromRedirectUriWhitelistData, ThrowOnError>): RequestResult<DeleteNeonAuthDomainFromRedirectUriWhitelistResponses, DeleteNeonAuthDomainFromRedirectUriWhitelistErrors, ThrowOnError> => (options.client ?? client).delete<DeleteNeonAuthDomainFromRedirectUriWhitelistResponses, DeleteNeonAuthDomainFromRedirectUriWhitelistErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/auth/domains',
     ...options,
     headers: {
@@ -1147,23 +727,11 @@ export const deleteNeonAuthDomainFromRedirectUriWhitelist = <ThrowOnError extend
  * @deprecated
  */
 export const listNeonAuthRedirectUriWhitelistDomains = <ThrowOnError extends boolean = false>(options: Options<ListNeonAuthRedirectUriWhitelistDomainsData, ThrowOnError>): RequestResult<ListNeonAuthRedirectUriWhitelistDomainsResponses, ListNeonAuthRedirectUriWhitelistDomainsErrors, ThrowOnError> => (options.client ?? client).get<ListNeonAuthRedirectUriWhitelistDomainsResponses, ListNeonAuthRedirectUriWhitelistDomainsErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/auth/domains',
     ...options
 });
@@ -1177,23 +745,11 @@ export const listNeonAuthRedirectUriWhitelistDomains = <ThrowOnError extends boo
  * @deprecated
  */
 export const addNeonAuthDomainToRedirectUriWhitelist = <ThrowOnError extends boolean = false>(options: Options<AddNeonAuthDomainToRedirectUriWhitelistData, ThrowOnError>): RequestResult<AddNeonAuthDomainToRedirectUriWhitelistResponses, AddNeonAuthDomainToRedirectUriWhitelistErrors, ThrowOnError> => (options.client ?? client).post<AddNeonAuthDomainToRedirectUriWhitelistResponses, AddNeonAuthDomainToRedirectUriWhitelistErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/auth/domains',
     ...options,
     headers: {
@@ -1210,23 +766,11 @@ export const addNeonAuthDomainToRedirectUriWhitelist = <ThrowOnError extends boo
  *
  */
 export const deleteBranchNeonAuthTrustedDomain = <ThrowOnError extends boolean = false>(options: Options<DeleteBranchNeonAuthTrustedDomainData, ThrowOnError>): RequestResult<DeleteBranchNeonAuthTrustedDomainResponses, DeleteBranchNeonAuthTrustedDomainErrors, ThrowOnError> => (options.client ?? client).delete<DeleteBranchNeonAuthTrustedDomainResponses, DeleteBranchNeonAuthTrustedDomainErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/auth/domains',
     ...options,
     headers: {
@@ -1243,23 +787,11 @@ export const deleteBranchNeonAuthTrustedDomain = <ThrowOnError extends boolean =
  *
  */
 export const listBranchNeonAuthTrustedDomains = <ThrowOnError extends boolean = false>(options: Options<ListBranchNeonAuthTrustedDomainsData, ThrowOnError>): RequestResult<ListBranchNeonAuthTrustedDomainsResponses, ListBranchNeonAuthTrustedDomainsErrors, ThrowOnError> => (options.client ?? client).get<ListBranchNeonAuthTrustedDomainsResponses, ListBranchNeonAuthTrustedDomainsErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/auth/domains',
     ...options
 });
@@ -1272,23 +804,11 @@ export const listBranchNeonAuthTrustedDomains = <ThrowOnError extends boolean = 
  *
  */
 export const addBranchNeonAuthTrustedDomain = <ThrowOnError extends boolean = false>(options: Options<AddBranchNeonAuthTrustedDomainData, ThrowOnError>): RequestResult<AddBranchNeonAuthTrustedDomainResponses, AddBranchNeonAuthTrustedDomainErrors, ThrowOnError> => (options.client ?? client).post<AddBranchNeonAuthTrustedDomainResponses, AddBranchNeonAuthTrustedDomainErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/auth/domains',
     ...options,
     headers: {
@@ -1305,23 +825,11 @@ export const addBranchNeonAuthTrustedDomain = <ThrowOnError extends boolean = fa
  *
  */
 export const createNeonAuthProviderSdkKeys = <ThrowOnError extends boolean = false>(options: Options<CreateNeonAuthProviderSdkKeysData, ThrowOnError>): RequestResult<CreateNeonAuthProviderSdkKeysResponses, CreateNeonAuthProviderSdkKeysErrors, ThrowOnError> => (options.client ?? client).post<CreateNeonAuthProviderSdkKeysResponses, CreateNeonAuthProviderSdkKeysErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/auth/keys',
     ...options,
     headers: {
@@ -1340,23 +848,11 @@ export const createNeonAuthProviderSdkKeys = <ThrowOnError extends boolean = fal
  * @deprecated
  */
 export const createNeonAuthNewUser = <ThrowOnError extends boolean = false>(options: Options<CreateNeonAuthNewUserData, ThrowOnError>): RequestResult<CreateNeonAuthNewUserResponses, CreateNeonAuthNewUserErrors, ThrowOnError> => (options.client ?? client).post<CreateNeonAuthNewUserResponses, CreateNeonAuthNewUserErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/auth/user',
     ...options,
     headers: {
@@ -1374,23 +870,11 @@ export const createNeonAuthNewUser = <ThrowOnError extends boolean = false>(opti
  *
  */
 export const createBranchNeonAuthNewUser = <ThrowOnError extends boolean = false>(options: Options<CreateBranchNeonAuthNewUserData, ThrowOnError>): RequestResult<CreateBranchNeonAuthNewUserResponses, CreateBranchNeonAuthNewUserErrors, ThrowOnError> => (options.client ?? client).post<CreateBranchNeonAuthNewUserResponses, CreateBranchNeonAuthNewUserErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/auth/users',
     ...options,
     headers: {
@@ -1407,23 +891,11 @@ export const createBranchNeonAuthNewUser = <ThrowOnError extends boolean = false
  *
  */
 export const deleteBranchNeonAuthUser = <ThrowOnError extends boolean = false>(options: Options<DeleteBranchNeonAuthUserData, ThrowOnError>): RequestResult<DeleteBranchNeonAuthUserResponses, DeleteBranchNeonAuthUserErrors, ThrowOnError> => (options.client ?? client).delete<DeleteBranchNeonAuthUserResponses, DeleteBranchNeonAuthUserErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/auth/users/{auth_user_id}',
     ...options
 });
@@ -1436,23 +908,11 @@ export const deleteBranchNeonAuthUser = <ThrowOnError extends boolean = false>(o
  *
  */
 export const updateNeonAuthUserRole = <ThrowOnError extends boolean = false>(options: Options<UpdateNeonAuthUserRoleData, ThrowOnError>): RequestResult<UpdateNeonAuthUserRoleResponses, UpdateNeonAuthUserRoleErrors, ThrowOnError> => (options.client ?? client).put<UpdateNeonAuthUserRoleResponses, UpdateNeonAuthUserRoleErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/auth/users/{auth_user_id}/role',
     ...options,
     headers: {
@@ -1470,23 +930,11 @@ export const updateNeonAuthUserRole = <ThrowOnError extends boolean = false>(opt
  * @deprecated
  */
 export const deleteNeonAuthUser = <ThrowOnError extends boolean = false>(options: Options<DeleteNeonAuthUserData, ThrowOnError>): RequestResult<DeleteNeonAuthUserResponses, DeleteNeonAuthUserErrors, ThrowOnError> => (options.client ?? client).delete<DeleteNeonAuthUserResponses, DeleteNeonAuthUserErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/auth/users/{auth_user_id}',
     ...options
 });
@@ -1498,23 +946,11 @@ export const deleteNeonAuthUser = <ThrowOnError extends boolean = false>(options
  *
  */
 export const transferNeonAuthProviderProject = <ThrowOnError extends boolean = false>(options: Options<TransferNeonAuthProviderProjectData, ThrowOnError>): RequestResult<TransferNeonAuthProviderProjectResponses, TransferNeonAuthProviderProjectErrors, ThrowOnError> => (options.client ?? client).post<TransferNeonAuthProviderProjectResponses, TransferNeonAuthProviderProjectErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/auth/transfer_ownership',
     ...options,
     headers: {
@@ -1531,23 +967,11 @@ export const transferNeonAuthProviderProject = <ThrowOnError extends boolean = f
  * @deprecated
  */
 export const listNeonAuthIntegrations = <ThrowOnError extends boolean = false>(options: Options<ListNeonAuthIntegrationsData, ThrowOnError>): RequestResult<ListNeonAuthIntegrationsResponses, ListNeonAuthIntegrationsErrors, ThrowOnError> => (options.client ?? client).get<ListNeonAuthIntegrationsResponses, ListNeonAuthIntegrationsErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/auth/integrations',
     ...options
 });
@@ -1561,23 +985,11 @@ export const listNeonAuthIntegrations = <ThrowOnError extends boolean = false>(o
  * @deprecated
  */
 export const listNeonAuthOauthProviders = <ThrowOnError extends boolean = false>(options: Options<ListNeonAuthOauthProvidersData, ThrowOnError>): RequestResult<ListNeonAuthOauthProvidersResponses, ListNeonAuthOauthProvidersErrors, ThrowOnError> => (options.client ?? client).get<ListNeonAuthOauthProvidersResponses, ListNeonAuthOauthProvidersErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/auth/oauth_providers',
     ...options
 });
@@ -1591,23 +1003,11 @@ export const listNeonAuthOauthProviders = <ThrowOnError extends boolean = false>
  * @deprecated
  */
 export const addNeonAuthOauthProvider = <ThrowOnError extends boolean = false>(options: Options<AddNeonAuthOauthProviderData, ThrowOnError>): RequestResult<AddNeonAuthOauthProviderResponses, AddNeonAuthOauthProviderErrors, ThrowOnError> => (options.client ?? client).post<AddNeonAuthOauthProviderResponses, AddNeonAuthOauthProviderErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/auth/oauth_providers',
     ...options,
     headers: {
@@ -1623,23 +1023,11 @@ export const addNeonAuthOauthProvider = <ThrowOnError extends boolean = false>(o
  *
  */
 export const listBranchNeonAuthOauthProviders = <ThrowOnError extends boolean = false>(options: Options<ListBranchNeonAuthOauthProvidersData, ThrowOnError>): RequestResult<ListBranchNeonAuthOauthProvidersResponses, ListBranchNeonAuthOauthProvidersErrors, ThrowOnError> => (options.client ?? client).get<ListBranchNeonAuthOauthProvidersResponses, ListBranchNeonAuthOauthProvidersErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/auth/oauth_providers',
     ...options
 });
@@ -1652,23 +1040,11 @@ export const listBranchNeonAuthOauthProviders = <ThrowOnError extends boolean = 
  *
  */
 export const addBranchNeonAuthOauthProvider = <ThrowOnError extends boolean = false>(options: Options<AddBranchNeonAuthOauthProviderData, ThrowOnError>): RequestResult<AddBranchNeonAuthOauthProviderResponses, AddBranchNeonAuthOauthProviderErrors, ThrowOnError> => (options.client ?? client).post<AddBranchNeonAuthOauthProviderResponses, AddBranchNeonAuthOauthProviderErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/auth/oauth_providers',
     ...options,
     headers: {
@@ -1686,23 +1062,11 @@ export const addBranchNeonAuthOauthProvider = <ThrowOnError extends boolean = fa
  * @deprecated
  */
 export const deleteNeonAuthOauthProvider = <ThrowOnError extends boolean = false>(options: Options<DeleteNeonAuthOauthProviderData, ThrowOnError>): RequestResult<DeleteNeonAuthOauthProviderResponses, DeleteNeonAuthOauthProviderErrors, ThrowOnError> => (options.client ?? client).delete<DeleteNeonAuthOauthProviderResponses, DeleteNeonAuthOauthProviderErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/auth/oauth_providers/{oauth_provider_id}',
     ...options
 });
@@ -1716,23 +1080,11 @@ export const deleteNeonAuthOauthProvider = <ThrowOnError extends boolean = false
  * @deprecated
  */
 export const updateNeonAuthOauthProvider = <ThrowOnError extends boolean = false>(options: Options<UpdateNeonAuthOauthProviderData, ThrowOnError>): RequestResult<UpdateNeonAuthOauthProviderResponses, UpdateNeonAuthOauthProviderErrors, ThrowOnError> => (options.client ?? client).patch<UpdateNeonAuthOauthProviderResponses, UpdateNeonAuthOauthProviderErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/auth/oauth_providers/{oauth_provider_id}',
     ...options,
     headers: {
@@ -1748,23 +1100,11 @@ export const updateNeonAuthOauthProvider = <ThrowOnError extends boolean = false
  *
  */
 export const deleteBranchNeonAuthOauthProvider = <ThrowOnError extends boolean = false>(options: Options<DeleteBranchNeonAuthOauthProviderData, ThrowOnError>): RequestResult<DeleteBranchNeonAuthOauthProviderResponses, DeleteBranchNeonAuthOauthProviderErrors, ThrowOnError> => (options.client ?? client).delete<DeleteBranchNeonAuthOauthProviderResponses, DeleteBranchNeonAuthOauthProviderErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/auth/oauth_providers/{oauth_provider_id}',
     ...options
 });
@@ -1776,23 +1116,11 @@ export const deleteBranchNeonAuthOauthProvider = <ThrowOnError extends boolean =
  *
  */
 export const updateBranchNeonAuthOauthProvider = <ThrowOnError extends boolean = false>(options: Options<UpdateBranchNeonAuthOauthProviderData, ThrowOnError>): RequestResult<UpdateBranchNeonAuthOauthProviderResponses, UpdateBranchNeonAuthOauthProviderErrors, ThrowOnError> => (options.client ?? client).patch<UpdateBranchNeonAuthOauthProviderResponses, UpdateBranchNeonAuthOauthProviderErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/auth/oauth_providers/{oauth_provider_id}',
     ...options,
     headers: {
@@ -1810,23 +1138,11 @@ export const updateBranchNeonAuthOauthProvider = <ThrowOnError extends boolean =
  * @deprecated
  */
 export const getNeonAuthEmailServer = <ThrowOnError extends boolean = false>(options: Options<GetNeonAuthEmailServerData, ThrowOnError>): RequestResult<GetNeonAuthEmailServerResponses, GetNeonAuthEmailServerErrors, ThrowOnError> => (options.client ?? client).get<GetNeonAuthEmailServerResponses, GetNeonAuthEmailServerErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/auth/email_server',
     ...options
 });
@@ -1840,23 +1156,11 @@ export const getNeonAuthEmailServer = <ThrowOnError extends boolean = false>(opt
  * @deprecated
  */
 export const updateNeonAuthEmailServer = <ThrowOnError extends boolean = false>(options: Options<UpdateNeonAuthEmailServerData, ThrowOnError>): RequestResult<UpdateNeonAuthEmailServerResponses, UpdateNeonAuthEmailServerErrors, ThrowOnError> => (options.client ?? client).patch<UpdateNeonAuthEmailServerResponses, UpdateNeonAuthEmailServerErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/auth/email_server',
     ...options,
     headers: {
@@ -1880,23 +1184,11 @@ export const updateNeonAuthEmailServer = <ThrowOnError extends boolean = false>(
  * @deprecated
  */
 export const sendNeonAuthTestEmail = <ThrowOnError extends boolean = false>(options: Options<SendNeonAuthTestEmailData, ThrowOnError>): RequestResult<SendNeonAuthTestEmailResponses, SendNeonAuthTestEmailErrors, ThrowOnError> => (options.client ?? client).post<SendNeonAuthTestEmailResponses, SendNeonAuthTestEmailErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/auth/send_test_email',
     ...options,
     headers: {
@@ -1918,23 +1210,11 @@ export const sendNeonAuthTestEmail = <ThrowOnError extends boolean = false>(opti
  *
  */
 export const sendNeonAuthEmailProviderTest = <ThrowOnError extends boolean = false>(options: Options<SendNeonAuthEmailProviderTestData, ThrowOnError>): RequestResult<SendNeonAuthEmailProviderTestResponses, SendNeonAuthEmailProviderTestErrors, ThrowOnError> => (options.client ?? client).post<SendNeonAuthEmailProviderTestResponses, SendNeonAuthEmailProviderTestErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/auth/email_provider/test',
     ...options,
     headers: {
@@ -1951,23 +1231,11 @@ export const sendNeonAuthEmailProviderTest = <ThrowOnError extends boolean = fal
  *
  */
 export const getNeonAuthEmailAndPasswordConfig = <ThrowOnError extends boolean = false>(options: Options<GetNeonAuthEmailAndPasswordConfigData, ThrowOnError>): RequestResult<GetNeonAuthEmailAndPasswordConfigResponses, GetNeonAuthEmailAndPasswordConfigErrors, ThrowOnError> => (options.client ?? client).get<GetNeonAuthEmailAndPasswordConfigResponses, GetNeonAuthEmailAndPasswordConfigErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/auth/email_and_password',
     ...options
 });
@@ -1980,23 +1248,11 @@ export const getNeonAuthEmailAndPasswordConfig = <ThrowOnError extends boolean =
  *
  */
 export const updateNeonAuthEmailAndPasswordConfig = <ThrowOnError extends boolean = false>(options: Options<UpdateNeonAuthEmailAndPasswordConfigData, ThrowOnError>): RequestResult<UpdateNeonAuthEmailAndPasswordConfigResponses, UpdateNeonAuthEmailAndPasswordConfigErrors, ThrowOnError> => (options.client ?? client).patch<UpdateNeonAuthEmailAndPasswordConfigResponses, UpdateNeonAuthEmailAndPasswordConfigErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/auth/email_and_password',
     ...options,
     headers: {
@@ -2013,23 +1269,11 @@ export const updateNeonAuthEmailAndPasswordConfig = <ThrowOnError extends boolea
  *
  */
 export const getNeonAuthEmailProvider = <ThrowOnError extends boolean = false>(options: Options<GetNeonAuthEmailProviderData, ThrowOnError>): RequestResult<GetNeonAuthEmailProviderResponses, GetNeonAuthEmailProviderErrors, ThrowOnError> => (options.client ?? client).get<GetNeonAuthEmailProviderResponses, GetNeonAuthEmailProviderErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/auth/email_provider',
     ...options
 });
@@ -2047,23 +1291,11 @@ export const getNeonAuthEmailProvider = <ThrowOnError extends boolean = false>(o
  *
  */
 export const updateNeonAuthEmailProvider = <ThrowOnError extends boolean = false>(options: Options<UpdateNeonAuthEmailProviderData, ThrowOnError>): RequestResult<UpdateNeonAuthEmailProviderResponses, UpdateNeonAuthEmailProviderErrors, ThrowOnError> => (options.client ?? client).patch<UpdateNeonAuthEmailProviderResponses, UpdateNeonAuthEmailProviderErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/auth/email_provider',
     ...options,
     headers: {
@@ -2080,23 +1312,11 @@ export const updateNeonAuthEmailProvider = <ThrowOnError extends boolean = false
  * @deprecated
  */
 export const deleteNeonAuthIntegration = <ThrowOnError extends boolean = false>(options: Options<DeleteNeonAuthIntegrationData, ThrowOnError>): RequestResult<DeleteNeonAuthIntegrationResponses, DeleteNeonAuthIntegrationErrors, ThrowOnError> => (options.client ?? client).delete<DeleteNeonAuthIntegrationResponses, DeleteNeonAuthIntegrationErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/auth/integration/{auth_provider}',
     ...options,
     headers: {
@@ -2113,23 +1333,11 @@ export const deleteNeonAuthIntegration = <ThrowOnError extends boolean = false>(
  *
  */
 export const getConnectionUri = <ThrowOnError extends boolean = false>(options: Options<GetConnectionUriData, ThrowOnError>): RequestResult<GetConnectionUriResponses, GetConnectionUriErrors, ThrowOnError> => (options.client ?? client).get<GetConnectionUriResponses, GetConnectionUriErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/connection_uri',
     ...options
 });
@@ -2142,23 +1350,11 @@ export const getConnectionUri = <ThrowOnError extends boolean = false>(options: 
  *
  */
 export const getNeonAuthAllowLocalhost = <ThrowOnError extends boolean = false>(options: Options<GetNeonAuthAllowLocalhostData, ThrowOnError>): RequestResult<GetNeonAuthAllowLocalhostResponses, GetNeonAuthAllowLocalhostErrors, ThrowOnError> => (options.client ?? client).get<GetNeonAuthAllowLocalhostResponses, GetNeonAuthAllowLocalhostErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/auth/allow_localhost',
     ...options
 });
@@ -2171,23 +1367,11 @@ export const getNeonAuthAllowLocalhost = <ThrowOnError extends boolean = false>(
  *
  */
 export const updateNeonAuthAllowLocalhost = <ThrowOnError extends boolean = false>(options: Options<UpdateNeonAuthAllowLocalhostData, ThrowOnError>): RequestResult<UpdateNeonAuthAllowLocalhostResponses, UpdateNeonAuthAllowLocalhostErrors, ThrowOnError> => (options.client ?? client).patch<UpdateNeonAuthAllowLocalhostResponses, UpdateNeonAuthAllowLocalhostErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/auth/allow_localhost',
     ...options,
     headers: {
@@ -2205,23 +1389,11 @@ export const updateNeonAuthAllowLocalhost = <ThrowOnError extends boolean = fals
  *
  */
 export const updateNeonAuthLogsExport = <ThrowOnError extends boolean = false>(options: Options<UpdateNeonAuthLogsExportData, ThrowOnError>): RequestResult<UpdateNeonAuthLogsExportResponses, UpdateNeonAuthLogsExportErrors, ThrowOnError> => (options.client ?? client).patch<UpdateNeonAuthLogsExportResponses, UpdateNeonAuthLogsExportErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/auth/logs_export',
     ...options,
     headers: {
@@ -2239,23 +1411,11 @@ export const updateNeonAuthLogsExport = <ThrowOnError extends boolean = false>(o
  *
  */
 export const getNeonAuthPluginConfigs = <ThrowOnError extends boolean = false>(options: Options<GetNeonAuthPluginConfigsData, ThrowOnError>): RequestResult<GetNeonAuthPluginConfigsResponses, GetNeonAuthPluginConfigsErrors, ThrowOnError> => (options.client ?? client).get<GetNeonAuthPluginConfigsResponses, GetNeonAuthPluginConfigsErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/auth/plugins',
     ...options
 });
@@ -2268,23 +1428,11 @@ export const getNeonAuthPluginConfigs = <ThrowOnError extends boolean = false>(o
  *
  */
 export const updateNeonAuthOrganizationPlugin = <ThrowOnError extends boolean = false>(options: Options<UpdateNeonAuthOrganizationPluginData, ThrowOnError>): RequestResult<UpdateNeonAuthOrganizationPluginResponses, UpdateNeonAuthOrganizationPluginErrors, ThrowOnError> => (options.client ?? client).patch<UpdateNeonAuthOrganizationPluginResponses, UpdateNeonAuthOrganizationPluginErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/auth/plugins/organization',
     ...options,
     headers: {
@@ -2301,23 +1449,11 @@ export const updateNeonAuthOrganizationPlugin = <ThrowOnError extends boolean = 
  *
  */
 export const updateNeonAuthConfig = <ThrowOnError extends boolean = false>(options: Options<UpdateNeonAuthConfigData, ThrowOnError>): RequestResult<UpdateNeonAuthConfigResponses, UpdateNeonAuthConfigErrors, ThrowOnError> => (options.client ?? client).patch<UpdateNeonAuthConfigResponses, UpdateNeonAuthConfigErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/auth/config',
     ...options,
     headers: {
@@ -2334,23 +1470,11 @@ export const updateNeonAuthConfig = <ThrowOnError extends boolean = false>(optio
  *
  */
 export const updateNeonAuthMagicLinkPlugin = <ThrowOnError extends boolean = false>(options: Options<UpdateNeonAuthMagicLinkPluginData, ThrowOnError>): RequestResult<UpdateNeonAuthMagicLinkPluginResponses, UpdateNeonAuthMagicLinkPluginErrors, ThrowOnError> => (options.client ?? client).patch<UpdateNeonAuthMagicLinkPluginResponses, UpdateNeonAuthMagicLinkPluginErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/auth/plugins/magic-link',
     ...options,
     headers: {
@@ -2367,23 +1491,11 @@ export const updateNeonAuthMagicLinkPlugin = <ThrowOnError extends boolean = fal
  *
  */
 export const getNeonAuthPhoneNumberPlugin = <ThrowOnError extends boolean = false>(options: Options<GetNeonAuthPhoneNumberPluginData, ThrowOnError>): RequestResult<GetNeonAuthPhoneNumberPluginResponses, GetNeonAuthPhoneNumberPluginErrors, ThrowOnError> => (options.client ?? client).get<GetNeonAuthPhoneNumberPluginResponses, GetNeonAuthPhoneNumberPluginErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/auth/plugins/phone-number',
     ...options
 });
@@ -2399,23 +1511,11 @@ export const getNeonAuthPhoneNumberPlugin = <ThrowOnError extends boolean = fals
  *
  */
 export const updateNeonAuthPhoneNumberPlugin = <ThrowOnError extends boolean = false>(options: Options<UpdateNeonAuthPhoneNumberPluginData, ThrowOnError>): RequestResult<UpdateNeonAuthPhoneNumberPluginResponses, UpdateNeonAuthPhoneNumberPluginErrors, ThrowOnError> => (options.client ?? client).patch<UpdateNeonAuthPhoneNumberPluginResponses, UpdateNeonAuthPhoneNumberPluginErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/auth/plugins/phone-number',
     ...options,
     headers: {
@@ -2432,23 +1532,11 @@ export const updateNeonAuthPhoneNumberPlugin = <ThrowOnError extends boolean = f
  *
  */
 export const getNeonAuthOAuthProviderPlugin = <ThrowOnError extends boolean = false>(options: Options<GetNeonAuthOAuthProviderPluginData, ThrowOnError>): RequestResult<GetNeonAuthOAuthProviderPluginResponses, GetNeonAuthOAuthProviderPluginErrors, ThrowOnError> => (options.client ?? client).get<GetNeonAuthOAuthProviderPluginResponses, GetNeonAuthOAuthProviderPluginErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/auth/plugins/oauth-provider',
     ...options
 });
@@ -2464,23 +1552,11 @@ export const getNeonAuthOAuthProviderPlugin = <ThrowOnError extends boolean = fa
  *
  */
 export const updateNeonAuthOAuthProviderPlugin = <ThrowOnError extends boolean = false>(options: Options<UpdateNeonAuthOAuthProviderPluginData, ThrowOnError>): RequestResult<UpdateNeonAuthOAuthProviderPluginResponses, UpdateNeonAuthOAuthProviderPluginErrors, ThrowOnError> => (options.client ?? client).patch<UpdateNeonAuthOAuthProviderPluginResponses, UpdateNeonAuthOAuthProviderPluginErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/auth/plugins/oauth-provider',
     ...options,
     headers: {
@@ -2497,23 +1573,11 @@ export const updateNeonAuthOAuthProviderPlugin = <ThrowOnError extends boolean =
  *
  */
 export const listNeonAuthOAuthClients = <ThrowOnError extends boolean = false>(options: Options<ListNeonAuthOAuthClientsData, ThrowOnError>): RequestResult<ListNeonAuthOAuthClientsResponses, ListNeonAuthOAuthClientsErrors, ThrowOnError> => (options.client ?? client).get<ListNeonAuthOAuthClientsResponses, ListNeonAuthOAuthClientsErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/auth/oauth-provider/clients',
     ...options
 });
@@ -2527,23 +1591,11 @@ export const listNeonAuthOAuthClients = <ThrowOnError extends boolean = false>(o
  *
  */
 export const createNeonAuthOAuthClient = <ThrowOnError extends boolean = false>(options: Options<CreateNeonAuthOAuthClientData, ThrowOnError>): RequestResult<CreateNeonAuthOAuthClientResponses, CreateNeonAuthOAuthClientErrors, ThrowOnError> => (options.client ?? client).post<CreateNeonAuthOAuthClientResponses, CreateNeonAuthOAuthClientErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/auth/oauth-provider/clients',
     ...options,
     headers: {
@@ -2559,23 +1611,11 @@ export const createNeonAuthOAuthClient = <ThrowOnError extends boolean = false>(
  *
  */
 export const deleteNeonAuthOAuthClient = <ThrowOnError extends boolean = false>(options: Options<DeleteNeonAuthOAuthClientData, ThrowOnError>): RequestResult<DeleteNeonAuthOAuthClientResponses, DeleteNeonAuthOAuthClientErrors, ThrowOnError> => (options.client ?? client).delete<DeleteNeonAuthOAuthClientResponses, DeleteNeonAuthOAuthClientErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/auth/oauth-provider/clients/{client_id}',
     ...options
 });
@@ -2588,23 +1628,11 @@ export const deleteNeonAuthOAuthClient = <ThrowOnError extends boolean = false>(
  *
  */
 export const getNeonAuthOAuthClient = <ThrowOnError extends boolean = false>(options: Options<GetNeonAuthOAuthClientData, ThrowOnError>): RequestResult<GetNeonAuthOAuthClientResponses, GetNeonAuthOAuthClientErrors, ThrowOnError> => (options.client ?? client).get<GetNeonAuthOAuthClientResponses, GetNeonAuthOAuthClientErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/auth/oauth-provider/clients/{client_id}',
     ...options
 });
@@ -2617,23 +1645,11 @@ export const getNeonAuthOAuthClient = <ThrowOnError extends boolean = false>(opt
  *
  */
 export const updateNeonAuthOAuthClient = <ThrowOnError extends boolean = false>(options: Options<UpdateNeonAuthOAuthClientData, ThrowOnError>): RequestResult<UpdateNeonAuthOAuthClientResponses, UpdateNeonAuthOAuthClientErrors, ThrowOnError> => (options.client ?? client).patch<UpdateNeonAuthOAuthClientResponses, UpdateNeonAuthOAuthClientErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/auth/oauth-provider/clients/{client_id}',
     ...options,
     headers: {
@@ -2650,23 +1666,11 @@ export const updateNeonAuthOAuthClient = <ThrowOnError extends boolean = false>(
  *
  */
 export const rotateNeonAuthOAuthClientSecret = <ThrowOnError extends boolean = false>(options: Options<RotateNeonAuthOAuthClientSecretData, ThrowOnError>): RequestResult<RotateNeonAuthOAuthClientSecretResponses, RotateNeonAuthOAuthClientSecretErrors, ThrowOnError> => (options.client ?? client).post<RotateNeonAuthOAuthClientSecretResponses, RotateNeonAuthOAuthClientSecretErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/auth/oauth-provider/clients/{client_id}/rotate_secret',
     ...options
 });
@@ -2679,23 +1683,11 @@ export const rotateNeonAuthOAuthClientSecret = <ThrowOnError extends boolean = f
  *
  */
 export const getNeonAuthWebhookConfig = <ThrowOnError extends boolean = false>(options: Options<GetNeonAuthWebhookConfigData, ThrowOnError>): RequestResult<GetNeonAuthWebhookConfigResponses, GetNeonAuthWebhookConfigErrors, ThrowOnError> => (options.client ?? client).get<GetNeonAuthWebhookConfigResponses, GetNeonAuthWebhookConfigErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/auth/webhooks',
     ...options
 });
@@ -2708,23 +1700,11 @@ export const getNeonAuthWebhookConfig = <ThrowOnError extends boolean = false>(o
  *
  */
 export const updateNeonAuthWebhookConfig = <ThrowOnError extends boolean = false>(options: Options<UpdateNeonAuthWebhookConfigData, ThrowOnError>): RequestResult<UpdateNeonAuthWebhookConfigResponses, UpdateNeonAuthWebhookConfigErrors, ThrowOnError> => (options.client ?? client).put<UpdateNeonAuthWebhookConfigResponses, UpdateNeonAuthWebhookConfigErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/auth/webhooks',
     ...options,
     headers: {
@@ -2746,23 +1726,11 @@ export const updateNeonAuthWebhookConfig = <ThrowOnError extends boolean = false
  *
  */
 export const listProjectBranches = <ThrowOnError extends boolean = false>(options: Options<ListProjectBranchesData, ThrowOnError>): RequestResult<ListProjectBranchesResponses, ListProjectBranchesErrors, ThrowOnError> => (options.client ?? client).get<ListProjectBranchesResponses, ListProjectBranchesErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches',
     ...options
 });
@@ -2779,23 +1747,11 @@ export const listProjectBranches = <ThrowOnError extends boolean = false>(option
  *
  */
 export const createProjectBranch = <ThrowOnError extends boolean = false>(options: Options<CreateProjectBranchData, ThrowOnError>): RequestResult<CreateProjectBranchResponses, CreateProjectBranchErrors, ThrowOnError> => (options.client ?? client).post<CreateProjectBranchResponses, CreateProjectBranchErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches',
     ...options,
     headers: {
@@ -2818,23 +1774,11 @@ export const createProjectBranch = <ThrowOnError extends boolean = false>(option
  *
  */
 export const createProjectBranchAnonymized = <ThrowOnError extends boolean = false>(options: Options<CreateProjectBranchAnonymizedData, ThrowOnError>): RequestResult<CreateProjectBranchAnonymizedResponses, CreateProjectBranchAnonymizedErrors, ThrowOnError> => (options.client ?? client).post<CreateProjectBranchAnonymizedResponses, CreateProjectBranchAnonymizedErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branch_anonymized',
     ...options,
     headers: {
@@ -2851,23 +1795,11 @@ export const createProjectBranchAnonymized = <ThrowOnError extends boolean = fal
  *
  */
 export const countProjectBranches = <ThrowOnError extends boolean = false>(options: Options<CountProjectBranchesData, ThrowOnError>): RequestResult<CountProjectBranchesResponses, CountProjectBranchesErrors, ThrowOnError> => (options.client ?? client).get<CountProjectBranchesResponses, CountProjectBranchesErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/count',
     ...options
 });
@@ -2885,23 +1817,11 @@ export const countProjectBranches = <ThrowOnError extends boolean = false>(optio
  *
  */
 export const deleteProjectBranch = <ThrowOnError extends boolean = false>(options: Options<DeleteProjectBranchData, ThrowOnError>): RequestResult<DeleteProjectBranchResponses, DeleteProjectBranchErrors, ThrowOnError> => (options.client ?? client).delete<DeleteProjectBranchResponses, DeleteProjectBranchErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}',
     ...options
 });
@@ -2920,23 +1840,11 @@ export const deleteProjectBranch = <ThrowOnError extends boolean = false>(option
  *
  */
 export const getProjectBranch = <ThrowOnError extends boolean = false>(options: Options<GetProjectBranchData, ThrowOnError>): RequestResult<GetProjectBranchResponses, GetProjectBranchErrors, ThrowOnError> => (options.client ?? client).get<GetProjectBranchResponses, GetProjectBranchErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}',
     ...options
 });
@@ -2949,23 +1857,11 @@ export const getProjectBranch = <ThrowOnError extends boolean = false>(options: 
  *
  */
 export const updateProjectBranch = <ThrowOnError extends boolean = false>(options: Options<UpdateProjectBranchData, ThrowOnError>): RequestResult<UpdateProjectBranchResponses, UpdateProjectBranchErrors, ThrowOnError> => (options.client ?? client).patch<UpdateProjectBranchResponses, UpdateProjectBranchErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}',
     ...options,
     headers: {
@@ -2983,23 +1879,11 @@ export const updateProjectBranch = <ThrowOnError extends boolean = false>(option
  *
  */
 export const restoreProjectBranch = <ThrowOnError extends boolean = false>(options: Options<RestoreProjectBranchData, ThrowOnError>): RequestResult<RestoreProjectBranchResponses, RestoreProjectBranchErrors, ThrowOnError> => (options.client ?? client).post<RestoreProjectBranchResponses, RestoreProjectBranchErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/restore',
     ...options,
     headers: {
@@ -3014,23 +1898,11 @@ export const restoreProjectBranch = <ThrowOnError extends boolean = false>(optio
  * Retrieves the database schema. Specify `lsn` or `timestamp` (not both) to read at a point in time; omit both to read from the database's head.
  */
 export const getProjectBranchSchema = <ThrowOnError extends boolean = false>(options: Options<GetProjectBranchSchemaData, ThrowOnError>): RequestResult<GetProjectBranchSchemaResponses, GetProjectBranchSchemaErrors, ThrowOnError> => (options.client ?? client).get<GetProjectBranchSchemaResponses, GetProjectBranchSchemaErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/schema',
     ...options
 });
@@ -3041,23 +1913,11 @@ export const getProjectBranchSchema = <ThrowOnError extends boolean = false>(opt
  * Compares the schema from the specified database with another branch's schema.
  */
 export const getProjectBranchSchemaComparison = <ThrowOnError extends boolean = false>(options: Options<GetProjectBranchSchemaComparisonData, ThrowOnError>): RequestResult<GetProjectBranchSchemaComparisonResponses, GetProjectBranchSchemaComparisonErrors, ThrowOnError> => (options.client ?? client).get<GetProjectBranchSchemaComparisonResponses, GetProjectBranchSchemaComparisonErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/compare_schema',
     ...options
 });
@@ -3072,23 +1932,11 @@ export const getProjectBranchSchemaComparison = <ThrowOnError extends boolean = 
  *
  */
 export const getMaskingRules = <ThrowOnError extends boolean = false>(options: Options<GetMaskingRulesData, ThrowOnError>): RequestResult<GetMaskingRulesResponses, GetMaskingRulesErrors, ThrowOnError> => (options.client ?? client).get<GetMaskingRulesResponses, GetMaskingRulesErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/masking_rules',
     ...options
 });
@@ -3103,23 +1951,11 @@ export const getMaskingRules = <ThrowOnError extends boolean = false>(options: O
  *
  */
 export const updateMaskingRules = <ThrowOnError extends boolean = false>(options: Options<UpdateMaskingRulesData, ThrowOnError>): RequestResult<UpdateMaskingRulesResponses, UpdateMaskingRulesErrors, ThrowOnError> => (options.client ?? client).patch<UpdateMaskingRulesResponses, UpdateMaskingRulesErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/masking_rules',
     ...options,
     headers: {
@@ -3139,23 +1975,11 @@ export const updateMaskingRules = <ThrowOnError extends boolean = false>(options
  *
  */
 export const getAnonymizedBranchStatus = <ThrowOnError extends boolean = false>(options: Options<GetAnonymizedBranchStatusData, ThrowOnError>): RequestResult<GetAnonymizedBranchStatusResponses, GetAnonymizedBranchStatusErrors, ThrowOnError> => (options.client ?? client).get<GetAnonymizedBranchStatusResponses, GetAnonymizedBranchStatusErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/anonymized_status',
     ...options
 });
@@ -3171,23 +1995,11 @@ export const getAnonymizedBranchStatus = <ThrowOnError extends boolean = false>(
  *
  */
 export const startAnonymization = <ThrowOnError extends boolean = false>(options: Options<StartAnonymizationData, ThrowOnError>): RequestResult<StartAnonymizationResponses, StartAnonymizationErrors, ThrowOnError> => (options.client ?? client).post<StartAnonymizationResponses, StartAnonymizationErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/anonymize',
     ...options
 });
@@ -3201,23 +2013,11 @@ export const startAnonymization = <ThrowOnError extends boolean = false>(options
  *
  */
 export const setDefaultProjectBranch = <ThrowOnError extends boolean = false>(options: Options<SetDefaultProjectBranchData, ThrowOnError>): RequestResult<SetDefaultProjectBranchResponses, SetDefaultProjectBranchErrors, ThrowOnError> => (options.client ?? client).post<SetDefaultProjectBranchResponses, SetDefaultProjectBranchErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/set_as_default',
     ...options
 });
@@ -3236,23 +2036,11 @@ export const setDefaultProjectBranch = <ThrowOnError extends boolean = false>(op
  *
  */
 export const finalizeRestoreBranch = <ThrowOnError extends boolean = false>(options: Options<FinalizeRestoreBranchData, ThrowOnError>): RequestResult<FinalizeRestoreBranchResponses, FinalizeRestoreBranchErrors, ThrowOnError> => (options.client ?? client).post<FinalizeRestoreBranchResponses, FinalizeRestoreBranchErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/finalize_restore',
     ...options,
     headers: {
@@ -3270,23 +2058,11 @@ export const finalizeRestoreBranch = <ThrowOnError extends boolean = false>(opti
  *
  */
 export const listProjectBranchEndpoints = <ThrowOnError extends boolean = false>(options: Options<ListProjectBranchEndpointsData, ThrowOnError>): RequestResult<ListProjectBranchEndpointsResponses, ListProjectBranchEndpointsErrors, ThrowOnError> => (options.client ?? client).get<ListProjectBranchEndpointsResponses, ListProjectBranchEndpointsErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/endpoints',
     ...options
 });
@@ -3300,23 +2076,11 @@ export const listProjectBranchEndpoints = <ThrowOnError extends boolean = false>
  *
  */
 export const listProjectBranchDatabases = <ThrowOnError extends boolean = false>(options: Options<ListProjectBranchDatabasesData, ThrowOnError>): RequestResult<ListProjectBranchDatabasesResponses, ListProjectBranchDatabasesErrors, ThrowOnError> => (options.client ?? client).get<ListProjectBranchDatabasesResponses, ListProjectBranchDatabasesErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/databases',
     ...options
 });
@@ -3330,23 +2094,11 @@ export const listProjectBranchDatabases = <ThrowOnError extends boolean = false>
  *
  */
 export const createProjectBranchDatabase = <ThrowOnError extends boolean = false>(options: Options<CreateProjectBranchDatabaseData, ThrowOnError>): RequestResult<CreateProjectBranchDatabaseResponses, CreateProjectBranchDatabaseErrors, ThrowOnError> => (options.client ?? client).post<CreateProjectBranchDatabaseResponses, CreateProjectBranchDatabaseErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/databases',
     ...options,
     headers: {
@@ -3363,23 +2115,11 @@ export const createProjectBranchDatabase = <ThrowOnError extends boolean = false
  *
  */
 export const deleteProjectBranchDatabase = <ThrowOnError extends boolean = false>(options: Options<DeleteProjectBranchDatabaseData, ThrowOnError>): RequestResult<DeleteProjectBranchDatabaseResponses, DeleteProjectBranchDatabaseErrors, ThrowOnError> => (options.client ?? client).delete<DeleteProjectBranchDatabaseResponses, DeleteProjectBranchDatabaseErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/databases/{database_name}',
     ...options
 });
@@ -3392,23 +2132,11 @@ export const deleteProjectBranchDatabase = <ThrowOnError extends boolean = false
  *
  */
 export const getProjectBranchDatabase = <ThrowOnError extends boolean = false>(options: Options<GetProjectBranchDatabaseData, ThrowOnError>): RequestResult<GetProjectBranchDatabaseResponses, GetProjectBranchDatabaseErrors, ThrowOnError> => (options.client ?? client).get<GetProjectBranchDatabaseResponses, GetProjectBranchDatabaseErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/databases/{database_name}',
     ...options
 });
@@ -3421,23 +2149,11 @@ export const getProjectBranchDatabase = <ThrowOnError extends boolean = false>(o
  *
  */
 export const updateProjectBranchDatabase = <ThrowOnError extends boolean = false>(options: Options<UpdateProjectBranchDatabaseData, ThrowOnError>): RequestResult<UpdateProjectBranchDatabaseResponses, UpdateProjectBranchDatabaseErrors, ThrowOnError> => (options.client ?? client).patch<UpdateProjectBranchDatabaseResponses, UpdateProjectBranchDatabaseErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/databases/{database_name}',
     ...options,
     headers: {
@@ -3454,23 +2170,11 @@ export const updateProjectBranchDatabase = <ThrowOnError extends boolean = false
  *
  */
 export const listProjectBranchRoles = <ThrowOnError extends boolean = false>(options: Options<ListProjectBranchRolesData, ThrowOnError>): RequestResult<ListProjectBranchRolesResponses, ListProjectBranchRolesErrors, ThrowOnError> => (options.client ?? client).get<ListProjectBranchRolesResponses, ListProjectBranchRolesErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/roles',
     ...options
 });
@@ -3486,23 +2190,11 @@ export const listProjectBranchRoles = <ThrowOnError extends boolean = false>(opt
  *
  */
 export const createProjectBranchRole = <ThrowOnError extends boolean = false>(options: Options<CreateProjectBranchRoleData, ThrowOnError>): RequestResult<CreateProjectBranchRoleResponses, CreateProjectBranchRoleErrors, ThrowOnError> => (options.client ?? client).post<CreateProjectBranchRoleResponses, CreateProjectBranchRoleErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/roles',
     ...options,
     headers: {
@@ -3519,23 +2211,11 @@ export const createProjectBranchRole = <ThrowOnError extends boolean = false>(op
  *
  */
 export const deleteProjectBranchRole = <ThrowOnError extends boolean = false>(options: Options<DeleteProjectBranchRoleData, ThrowOnError>): RequestResult<DeleteProjectBranchRoleResponses, DeleteProjectBranchRoleErrors, ThrowOnError> => (options.client ?? client).delete<DeleteProjectBranchRoleResponses, DeleteProjectBranchRoleErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/roles/{role_name}',
     ...options
 });
@@ -3549,23 +2229,11 @@ export const deleteProjectBranchRole = <ThrowOnError extends boolean = false>(op
  *
  */
 export const getProjectBranchRole = <ThrowOnError extends boolean = false>(options: Options<GetProjectBranchRoleData, ThrowOnError>): RequestResult<GetProjectBranchRoleResponses, GetProjectBranchRoleErrors, ThrowOnError> => (options.client ?? client).get<GetProjectBranchRoleResponses, GetProjectBranchRoleErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/roles/{role_name}',
     ...options
 });
@@ -3578,23 +2246,11 @@ export const getProjectBranchRole = <ThrowOnError extends boolean = false>(optio
  *
  */
 export const getProjectBranchRolePassword = <ThrowOnError extends boolean = false>(options: Options<GetProjectBranchRolePasswordData, ThrowOnError>): RequestResult<GetProjectBranchRolePasswordResponses, GetProjectBranchRolePasswordErrors, ThrowOnError> => (options.client ?? client).get<GetProjectBranchRolePasswordResponses, GetProjectBranchRolePasswordErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/roles/{role_name}/reveal_password',
     ...options
 });
@@ -3605,23 +2261,11 @@ export const getProjectBranchRolePassword = <ThrowOnError extends boolean = fals
  * Disables Realtime for the branch and discards its shared secret. Deprovisioning is asynchronous.
  */
 export const disableProjectBranchRealtime = <ThrowOnError extends boolean = false>(options: Options<DisableProjectBranchRealtimeData, ThrowOnError>): RequestResult<DisableProjectBranchRealtimeResponses, DisableProjectBranchRealtimeErrors, ThrowOnError> => (options.client ?? client).delete<DisableProjectBranchRealtimeResponses, DisableProjectBranchRealtimeErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/realtime',
     ...options
 });
@@ -3635,23 +2279,11 @@ export const disableProjectBranchRealtime = <ThrowOnError extends boolean = fals
  *
  */
 export const getProjectBranchRealtime = <ThrowOnError extends boolean = false>(options: Options<GetProjectBranchRealtimeData, ThrowOnError>): RequestResult<GetProjectBranchRealtimeResponses, GetProjectBranchRealtimeErrors, ThrowOnError> => (options.client ?? client).get<GetProjectBranchRealtimeResponses, GetProjectBranchRealtimeErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/realtime',
     ...options
 });
@@ -3664,23 +2296,11 @@ export const getProjectBranchRealtime = <ThrowOnError extends boolean = false>(o
  *
  */
 export const enableProjectBranchRealtime = <ThrowOnError extends boolean = false>(options: Options<EnableProjectBranchRealtimeData, ThrowOnError>): RequestResult<EnableProjectBranchRealtimeResponses, EnableProjectBranchRealtimeErrors, ThrowOnError> => (options.client ?? client).post<EnableProjectBranchRealtimeResponses, EnableProjectBranchRealtimeErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/realtime',
     ...options,
     headers: {
@@ -3698,23 +2318,11 @@ export const enableProjectBranchRealtime = <ThrowOnError extends boolean = false
  *
  */
 export const getProjectBranchRealtimeSecret = <ThrowOnError extends boolean = false>(options: Options<GetProjectBranchRealtimeSecretData, ThrowOnError>): RequestResult<GetProjectBranchRealtimeSecretResponses, GetProjectBranchRealtimeSecretErrors, ThrowOnError> => (options.client ?? client).get<GetProjectBranchRealtimeSecretResponses, GetProjectBranchRealtimeSecretErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/realtime/secret',
     ...options
 });
@@ -3728,23 +2336,11 @@ export const getProjectBranchRealtimeSecret = <ThrowOnError extends boolean = fa
  *
  */
 export const rotateProjectBranchRealtimeSecret = <ThrowOnError extends boolean = false>(options: Options<RotateProjectBranchRealtimeSecretData, ThrowOnError>): RequestResult<RotateProjectBranchRealtimeSecretResponses, RotateProjectBranchRealtimeSecretErrors, ThrowOnError> => (options.client ?? client).post<RotateProjectBranchRealtimeSecretResponses, RotateProjectBranchRealtimeSecretErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/realtime/rotate_secret',
     ...options
 });
@@ -3762,23 +2358,11 @@ export const rotateProjectBranchRealtimeSecret = <ThrowOnError extends boolean =
  *
  */
 export const resetProjectBranchRolePassword = <ThrowOnError extends boolean = false>(options: Options<ResetProjectBranchRolePasswordData, ThrowOnError>): RequestResult<ResetProjectBranchRolePasswordResponses, ResetProjectBranchRolePasswordErrors, ThrowOnError> => (options.client ?? client).post<ResetProjectBranchRolePasswordResponses, ResetProjectBranchRolePasswordErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/roles/{role_name}/reset_password',
     ...options
 });
@@ -3790,23 +2374,11 @@ export const resetProjectBranchRolePassword = <ThrowOnError extends boolean = fa
  *
  */
 export const listProjectVpcEndpoints = <ThrowOnError extends boolean = false>(options: Options<ListProjectVpcEndpointsData, ThrowOnError>): RequestResult<ListProjectVpcEndpointsResponses, ListProjectVpcEndpointsErrors, ThrowOnError> => (options.client ?? client).get<ListProjectVpcEndpointsResponses, ListProjectVpcEndpointsErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/vpc_endpoints',
     ...options
 });
@@ -3818,23 +2390,11 @@ export const listProjectVpcEndpoints = <ThrowOnError extends boolean = false>(op
  *
  */
 export const deleteProjectVpcEndpoint = <ThrowOnError extends boolean = false>(options: Options<DeleteProjectVpcEndpointData, ThrowOnError>): RequestResult<DeleteProjectVpcEndpointResponses, DeleteProjectVpcEndpointErrors, ThrowOnError> => (options.client ?? client).delete<DeleteProjectVpcEndpointResponses, DeleteProjectVpcEndpointErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/vpc_endpoints/{vpc_endpoint_id}',
     ...options
 });
@@ -3850,23 +2410,11 @@ export const deleteProjectVpcEndpoint = <ThrowOnError extends boolean = false>(o
  *
  */
 export const assignProjectVpcEndpoint = <ThrowOnError extends boolean = false>(options: Options<AssignProjectVpcEndpointData, ThrowOnError>): RequestResult<AssignProjectVpcEndpointResponses, AssignProjectVpcEndpointErrors, ThrowOnError> => (options.client ?? client).post<AssignProjectVpcEndpointResponses, AssignProjectVpcEndpointErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/vpc_endpoints/{vpc_endpoint_id}',
     ...options,
     headers: {
@@ -3884,23 +2432,11 @@ export const assignProjectVpcEndpoint = <ThrowOnError extends boolean = false>(o
  *
  */
 export const listProjectEndpoints = <ThrowOnError extends boolean = false>(options: Options<ListProjectEndpointsData, ThrowOnError>): RequestResult<ListProjectEndpointsResponses, ListProjectEndpointsErrors, ThrowOnError> => (options.client ?? client).get<ListProjectEndpointsResponses, ListProjectEndpointsErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/endpoints',
     ...options
 });
@@ -3918,23 +2454,11 @@ export const listProjectEndpoints = <ThrowOnError extends boolean = false>(optio
  *
  */
 export const createProjectEndpoint = <ThrowOnError extends boolean = false>(options: Options<CreateProjectEndpointData, ThrowOnError>): RequestResult<CreateProjectEndpointResponses, CreateProjectEndpointErrors, ThrowOnError> => (options.client ?? client).post<CreateProjectEndpointResponses, CreateProjectEndpointErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/endpoints',
     ...options,
     headers: {
@@ -3956,23 +2480,11 @@ export const createProjectEndpoint = <ThrowOnError extends boolean = false>(opti
  *
  */
 export const deleteProjectEndpoint = <ThrowOnError extends boolean = false>(options: Options<DeleteProjectEndpointData, ThrowOnError>): RequestResult<DeleteProjectEndpointResponses, DeleteProjectEndpointErrors, ThrowOnError> => (options.client ?? client).delete<DeleteProjectEndpointResponses, DeleteProjectEndpointErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/endpoints/{endpoint_id}',
     ...options
 });
@@ -3987,23 +2499,11 @@ export const deleteProjectEndpoint = <ThrowOnError extends boolean = false>(opti
  *
  */
 export const getProjectEndpoint = <ThrowOnError extends boolean = false>(options: Options<GetProjectEndpointData, ThrowOnError>): RequestResult<GetProjectEndpointResponses, GetProjectEndpointErrors, ThrowOnError> => (options.client ?? client).get<GetProjectEndpointResponses, GetProjectEndpointErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/endpoints/{endpoint_id}',
     ...options
 });
@@ -4023,23 +2523,11 @@ export const getProjectEndpoint = <ThrowOnError extends boolean = false>(options
  *
  */
 export const updateProjectEndpoint = <ThrowOnError extends boolean = false>(options: Options<UpdateProjectEndpointData, ThrowOnError>): RequestResult<UpdateProjectEndpointResponses, UpdateProjectEndpointErrors, ThrowOnError> => (options.client ?? client).patch<UpdateProjectEndpointResponses, UpdateProjectEndpointErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/endpoints/{endpoint_id}',
     ...options,
     headers: {
@@ -4059,23 +2547,11 @@ export const updateProjectEndpoint = <ThrowOnError extends boolean = false>(opti
  *
  */
 export const startProjectEndpoint = <ThrowOnError extends boolean = false>(options: Options<StartProjectEndpointData, ThrowOnError>): RequestResult<StartProjectEndpointResponses, StartProjectEndpointErrors, ThrowOnError> => (options.client ?? client).post<StartProjectEndpointResponses, StartProjectEndpointErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/endpoints/{endpoint_id}/start',
     ...options
 });
@@ -4089,23 +2565,11 @@ export const startProjectEndpoint = <ThrowOnError extends boolean = false>(optio
  *
  */
 export const suspendProjectEndpoint = <ThrowOnError extends boolean = false>(options: Options<SuspendProjectEndpointData, ThrowOnError>): RequestResult<SuspendProjectEndpointResponses, SuspendProjectEndpointErrors, ThrowOnError> => (options.client ?? client).post<SuspendProjectEndpointResponses, SuspendProjectEndpointErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/endpoints/{endpoint_id}/suspend',
     ...options
 });
@@ -4119,23 +2583,11 @@ export const suspendProjectEndpoint = <ThrowOnError extends boolean = false>(opt
  *
  */
 export const restartProjectEndpoint = <ThrowOnError extends boolean = false>(options: Options<RestartProjectEndpointData, ThrowOnError>): RequestResult<RestartProjectEndpointResponses, RestartProjectEndpointErrors, ThrowOnError> => (options.client ?? client).post<RestartProjectEndpointResponses, RestartProjectEndpointErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/endpoints/{endpoint_id}/restart',
     ...options
 });
@@ -4149,23 +2601,11 @@ export const restartProjectEndpoint = <ThrowOnError extends boolean = false>(opt
  *
  */
 export const getConsumptionHistoryPerProject = <ThrowOnError extends boolean = false>(options: Options<GetConsumptionHistoryPerProjectData, ThrowOnError>): RequestResult<GetConsumptionHistoryPerProjectResponses, GetConsumptionHistoryPerProjectErrors, ThrowOnError> => (options.client ?? client).get<GetConsumptionHistoryPerProjectResponses, GetConsumptionHistoryPerProjectErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/consumption_history/projects',
     ...options
 });
@@ -4195,23 +2635,11 @@ export const getConsumptionHistoryPerProject = <ThrowOnError extends boolean = f
  *
  */
 export const getConsumptionHistoryPerProjectV2 = <ThrowOnError extends boolean = false>(options: Options<GetConsumptionHistoryPerProjectV2Data, ThrowOnError>): RequestResult<GetConsumptionHistoryPerProjectV2Responses, GetConsumptionHistoryPerProjectV2Errors, ThrowOnError> => (options.client ?? client).get<GetConsumptionHistoryPerProjectV2Responses, GetConsumptionHistoryPerProjectV2Errors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/consumption_history/v2/projects',
     ...options
 });
@@ -4244,23 +2672,11 @@ export const getConsumptionHistoryPerProjectV2 = <ThrowOnError extends boolean =
  *
  */
 export const getConsumptionHistoryPerBranchV2 = <ThrowOnError extends boolean = false>(options: Options<GetConsumptionHistoryPerBranchV2Data, ThrowOnError>): RequestResult<GetConsumptionHistoryPerBranchV2Responses, GetConsumptionHistoryPerBranchV2Errors, ThrowOnError> => (options.client ?? client).get<GetConsumptionHistoryPerBranchV2Responses, GetConsumptionHistoryPerBranchV2Errors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/consumption_history/v2/branches',
     ...options
 });
@@ -4272,23 +2688,11 @@ export const getConsumptionHistoryPerBranchV2 = <ThrowOnError extends boolean = 
  *
  */
 export const getOrganization = <ThrowOnError extends boolean = false>(options: Options<GetOrganizationData, ThrowOnError>): RequestResult<GetOrganizationResponses, GetOrganizationErrors, ThrowOnError> => (options.client ?? client).get<GetOrganizationResponses, GetOrganizationErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/organizations/{org_id}',
     ...options
 });
@@ -4303,23 +2707,11 @@ export const getOrganization = <ThrowOnError extends boolean = false>(options: O
  *
  */
 export const listOrgApiKeys = <ThrowOnError extends boolean = false>(options: Options<ListOrgApiKeysData, ThrowOnError>): RequestResult<ListOrgApiKeysResponses, ListOrgApiKeysErrors, ThrowOnError> => (options.client ?? client).get<ListOrgApiKeysResponses, ListOrgApiKeysErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/organizations/{org_id}/api_keys',
     ...options
 });
@@ -4336,23 +2728,11 @@ export const listOrgApiKeys = <ThrowOnError extends boolean = false>(options: Op
  *
  */
 export const createOrgApiKey = <ThrowOnError extends boolean = false>(options: Options<CreateOrgApiKeyData, ThrowOnError>): RequestResult<CreateOrgApiKeyResponses, CreateOrgApiKeyErrors, ThrowOnError> => (options.client ?? client).post<CreateOrgApiKeyResponses, CreateOrgApiKeyErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/organizations/{org_id}/api_keys',
     ...options,
     headers: {
@@ -4372,23 +2752,11 @@ export const createOrgApiKey = <ThrowOnError extends boolean = false>(options: O
  *
  */
 export const revokeOrgApiKey = <ThrowOnError extends boolean = false>(options: Options<RevokeOrgApiKeyData, ThrowOnError>): RequestResult<RevokeOrgApiKeyResponses, RevokeOrgApiKeyErrors, ThrowOnError> => (options.client ?? client).delete<RevokeOrgApiKeyResponses, RevokeOrgApiKeyErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/organizations/{org_id}/api_keys/{key_id}',
     ...options
 });
@@ -4402,23 +2770,11 @@ export const revokeOrgApiKey = <ThrowOnError extends boolean = false>(options: O
  *
  */
 export const deleteOrganizationSpendingLimit = <ThrowOnError extends boolean = false>(options: Options<DeleteOrganizationSpendingLimitData, ThrowOnError>): RequestResult<DeleteOrganizationSpendingLimitResponses, DeleteOrganizationSpendingLimitErrors, ThrowOnError> => (options.client ?? client).delete<DeleteOrganizationSpendingLimitResponses, DeleteOrganizationSpendingLimitErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/organizations/{org_id}/billing/spending_limit',
     ...options
 });
@@ -4435,23 +2791,11 @@ export const deleteOrganizationSpendingLimit = <ThrowOnError extends boolean = f
  *
  */
 export const getOrganizationSpendingLimit = <ThrowOnError extends boolean = false>(options: Options<GetOrganizationSpendingLimitData, ThrowOnError>): RequestResult<GetOrganizationSpendingLimitResponses, GetOrganizationSpendingLimitErrors, ThrowOnError> => (options.client ?? client).get<GetOrganizationSpendingLimitResponses, GetOrganizationSpendingLimitErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/organizations/{org_id}/billing/spending_limit',
     ...options
 });
@@ -4468,23 +2812,11 @@ export const getOrganizationSpendingLimit = <ThrowOnError extends boolean = fals
  *
  */
 export const setOrganizationSpendingLimit = <ThrowOnError extends boolean = false>(options: Options<SetOrganizationSpendingLimitData, ThrowOnError>): RequestResult<SetOrganizationSpendingLimitResponses, SetOrganizationSpendingLimitErrors, ThrowOnError> => (options.client ?? client).put<SetOrganizationSpendingLimitResponses, SetOrganizationSpendingLimitErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/organizations/{org_id}/billing/spending_limit',
     ...options,
     headers: {
@@ -4500,23 +2832,11 @@ export const setOrganizationSpendingLimit = <ThrowOnError extends boolean = fals
  *
  */
 export const getOrganizationMembers = <ThrowOnError extends boolean = false>(options: Options<GetOrganizationMembersData, ThrowOnError>): RequestResult<GetOrganizationMembersResponses, GetOrganizationMembersErrors, ThrowOnError> => (options.client ?? client).get<GetOrganizationMembersResponses, GetOrganizationMembersErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/organizations/{org_id}/members',
     ...options
 });
@@ -4530,23 +2850,11 @@ export const getOrganizationMembers = <ThrowOnError extends boolean = false>(opt
  *
  */
 export const removeOrganizationMember = <ThrowOnError extends boolean = false>(options: Options<RemoveOrganizationMemberData, ThrowOnError>): RequestResult<RemoveOrganizationMemberResponses, RemoveOrganizationMemberErrors, ThrowOnError> => (options.client ?? client).delete<RemoveOrganizationMemberResponses, RemoveOrganizationMemberErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/organizations/{org_id}/members/{member_id}',
     ...options
 });
@@ -4558,23 +2866,11 @@ export const removeOrganizationMember = <ThrowOnError extends boolean = false>(o
  *
  */
 export const getOrganizationMember = <ThrowOnError extends boolean = false>(options: Options<GetOrganizationMemberData, ThrowOnError>): RequestResult<GetOrganizationMemberResponses, GetOrganizationMemberErrors, ThrowOnError> => (options.client ?? client).get<GetOrganizationMemberResponses, GetOrganizationMemberErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/organizations/{org_id}/members/{member_id}',
     ...options
 });
@@ -4588,23 +2884,11 @@ export const getOrganizationMember = <ThrowOnError extends boolean = false>(opti
  *
  */
 export const updateOrganizationMember = <ThrowOnError extends boolean = false>(options: Options<UpdateOrganizationMemberData, ThrowOnError>): RequestResult<UpdateOrganizationMemberResponses, UpdateOrganizationMemberErrors, ThrowOnError> => (options.client ?? client).patch<UpdateOrganizationMemberResponses, UpdateOrganizationMemberErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/organizations/{org_id}/members/{member_id}',
     ...options,
     headers: {
@@ -4620,23 +2904,11 @@ export const updateOrganizationMember = <ThrowOnError extends boolean = false>(o
  *
  */
 export const getOrganizationInvitations = <ThrowOnError extends boolean = false>(options: Options<GetOrganizationInvitationsData, ThrowOnError>): RequestResult<GetOrganizationInvitationsResponses, GetOrganizationInvitationsErrors, ThrowOnError> => (options.client ?? client).get<GetOrganizationInvitationsResponses, GetOrganizationInvitationsErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/organizations/{org_id}/invitations',
     ...options
 });
@@ -4651,23 +2923,11 @@ export const getOrganizationInvitations = <ThrowOnError extends boolean = false>
  *
  */
 export const createOrganizationInvitations = <ThrowOnError extends boolean = false>(options: Options<CreateOrganizationInvitationsData, ThrowOnError>): RequestResult<CreateOrganizationInvitationsResponses, CreateOrganizationInvitationsErrors, ThrowOnError> => (options.client ?? client).post<CreateOrganizationInvitationsResponses, CreateOrganizationInvitationsErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/organizations/{org_id}/invitations',
     ...options,
     headers: {
@@ -4683,23 +2943,11 @@ export const createOrganizationInvitations = <ThrowOnError extends boolean = fal
  *
  */
 export const transferProjectsFromOrgToOrg = <ThrowOnError extends boolean = false>(options: Options<TransferProjectsFromOrgToOrgData, ThrowOnError>): RequestResult<TransferProjectsFromOrgToOrgResponses, TransferProjectsFromOrgToOrgErrors, ThrowOnError> => (options.client ?? client).post<TransferProjectsFromOrgToOrgResponses, TransferProjectsFromOrgToOrgErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/organizations/{source_org_id}/projects/transfer',
     ...options,
     headers: {
@@ -4715,23 +2963,11 @@ export const transferProjectsFromOrgToOrg = <ThrowOnError extends boolean = fals
  *
  */
 export const listOrganizationVpcEndpointsAllRegions = <ThrowOnError extends boolean = false>(options: Options<ListOrganizationVpcEndpointsAllRegionsData, ThrowOnError>): RequestResult<ListOrganizationVpcEndpointsAllRegionsResponses, ListOrganizationVpcEndpointsAllRegionsErrors, ThrowOnError> => (options.client ?? client).get<ListOrganizationVpcEndpointsAllRegionsResponses, ListOrganizationVpcEndpointsAllRegionsErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/organizations/{org_id}/vpc/vpc_endpoints',
     ...options
 });
@@ -4743,23 +2979,11 @@ export const listOrganizationVpcEndpointsAllRegions = <ThrowOnError extends bool
  *
  */
 export const listOrganizationVpcEndpoints = <ThrowOnError extends boolean = false>(options: Options<ListOrganizationVpcEndpointsData, ThrowOnError>): RequestResult<ListOrganizationVpcEndpointsResponses, ListOrganizationVpcEndpointsErrors, ThrowOnError> => (options.client ?? client).get<ListOrganizationVpcEndpointsResponses, ListOrganizationVpcEndpointsErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/organizations/{org_id}/vpc/region/{region_id}/vpc_endpoints',
     ...options
 });
@@ -4773,23 +2997,11 @@ export const listOrganizationVpcEndpoints = <ThrowOnError extends boolean = fals
  *
  */
 export const deleteOrganizationVpcEndpoint = <ThrowOnError extends boolean = false>(options: Options<DeleteOrganizationVpcEndpointData, ThrowOnError>): RequestResult<DeleteOrganizationVpcEndpointResponses, DeleteOrganizationVpcEndpointErrors, ThrowOnError> => (options.client ?? client).delete<DeleteOrganizationVpcEndpointResponses, DeleteOrganizationVpcEndpointErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/organizations/{org_id}/vpc/region/{region_id}/vpc_endpoints/{vpc_endpoint_id}',
     ...options
 });
@@ -4801,23 +3013,11 @@ export const deleteOrganizationVpcEndpoint = <ThrowOnError extends boolean = fal
  *
  */
 export const getOrganizationVpcEndpointDetails = <ThrowOnError extends boolean = false>(options: Options<GetOrganizationVpcEndpointDetailsData, ThrowOnError>): RequestResult<GetOrganizationVpcEndpointDetailsResponses, GetOrganizationVpcEndpointDetailsErrors, ThrowOnError> => (options.client ?? client).get<GetOrganizationVpcEndpointDetailsResponses, GetOrganizationVpcEndpointDetailsErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/organizations/{org_id}/vpc/region/{region_id}/vpc_endpoints/{vpc_endpoint_id}',
     ...options
 });
@@ -4829,23 +3029,11 @@ export const getOrganizationVpcEndpointDetails = <ThrowOnError extends boolean =
  *
  */
 export const assignOrganizationVpcEndpoint = <ThrowOnError extends boolean = false>(options: Options<AssignOrganizationVpcEndpointData, ThrowOnError>): RequestResult<AssignOrganizationVpcEndpointResponses, AssignOrganizationVpcEndpointErrors, ThrowOnError> => (options.client ?? client).post<AssignOrganizationVpcEndpointResponses, AssignOrganizationVpcEndpointErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/organizations/{org_id}/vpc/region/{region_id}/vpc_endpoints/{vpc_endpoint_id}',
     ...options,
     headers: {
@@ -4868,23 +3056,11 @@ export const assignOrganizationVpcEndpoint = <ThrowOnError extends boolean = fal
  *
  */
 export const getRegionVpcEndpointServices = <ThrowOnError extends boolean = false>(options: Options<GetRegionVpcEndpointServicesData, ThrowOnError>): RequestResult<GetRegionVpcEndpointServicesResponses, GetRegionVpcEndpointServicesErrors, ThrowOnError> => (options.client ?? client).get<GetRegionVpcEndpointServicesResponses, GetRegionVpcEndpointServicesErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/regions/{region_id}/vpc_endpoint_services',
     ...options
 });
@@ -4899,23 +3075,11 @@ export const getRegionVpcEndpointServices = <ThrowOnError extends boolean = fals
  *
  */
 export const getActiveRegions = <ThrowOnError extends boolean = false>(options?: Options<GetActiveRegionsData, ThrowOnError>): RequestResult<GetActiveRegionsResponses, GetActiveRegionsErrors, ThrowOnError> => (options?.client ?? client).get<GetActiveRegionsResponses, GetActiveRegionsErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/regions',
     ...options
 });
@@ -4928,23 +3092,11 @@ export const getActiveRegions = <ThrowOnError extends boolean = false>(options?:
  *
  */
 export const getCurrentUserInfo = <ThrowOnError extends boolean = false>(options?: Options<GetCurrentUserInfoData, ThrowOnError>): RequestResult<GetCurrentUserInfoResponses, GetCurrentUserInfoErrors, ThrowOnError> => (options?.client ?? client).get<GetCurrentUserInfoResponses, GetCurrentUserInfoErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/users/me',
     ...options
 });
@@ -4959,23 +3111,11 @@ export const getCurrentUserInfo = <ThrowOnError extends boolean = false>(options
  *
  */
 export const getCurrentUserOrganizations = <ThrowOnError extends boolean = false>(options?: Options<GetCurrentUserOrganizationsData, ThrowOnError>): RequestResult<GetCurrentUserOrganizationsResponses, GetCurrentUserOrganizationsErrors, ThrowOnError> => (options?.client ?? client).get<GetCurrentUserOrganizationsResponses, GetCurrentUserOrganizationsErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/users/me/organizations',
     ...options
 });
@@ -4989,23 +3129,11 @@ export const getCurrentUserOrganizations = <ThrowOnError extends boolean = false
  * @deprecated
  */
 export const transferProjectsFromUserToOrg = <ThrowOnError extends boolean = false>(options: Options<TransferProjectsFromUserToOrgData, ThrowOnError>): RequestResult<TransferProjectsFromUserToOrgResponses, TransferProjectsFromUserToOrgErrors, ThrowOnError> => (options.client ?? client).post<TransferProjectsFromUserToOrgResponses, TransferProjectsFromUserToOrgErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/users/me/projects/transfer',
     ...options,
     headers: {
@@ -5023,23 +3151,11 @@ export const transferProjectsFromUserToOrg = <ThrowOnError extends boolean = fal
  *
  */
 export const getAuthDetails = <ThrowOnError extends boolean = false>(options?: Options<GetAuthDetailsData, ThrowOnError>): RequestResult<GetAuthDetailsResponses, GetAuthDetailsErrors, ThrowOnError> => (options?.client ?? client).get<GetAuthDetailsResponses, GetAuthDetailsErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/auth',
     ...options
 });
@@ -5052,23 +3168,11 @@ export const getAuthDetails = <ThrowOnError extends boolean = false>(options?: O
  *
  */
 export const createSnapshot = <ThrowOnError extends boolean = false>(options: Options<CreateSnapshotData, ThrowOnError>): RequestResult<CreateSnapshotResponses, CreateSnapshotErrors, ThrowOnError> => (options.client ?? client).post<CreateSnapshotResponses, CreateSnapshotErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/snapshot',
     ...options
 });
@@ -5081,23 +3185,11 @@ export const createSnapshot = <ThrowOnError extends boolean = false>(options: Op
  *
  */
 export const listSnapshots = <ThrowOnError extends boolean = false>(options: Options<ListSnapshotsData, ThrowOnError>): RequestResult<ListSnapshotsResponses, ListSnapshotsErrors, ThrowOnError> => (options.client ?? client).get<ListSnapshotsResponses, ListSnapshotsErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/snapshots',
     ...options
 });
@@ -5109,23 +3201,11 @@ export const listSnapshots = <ThrowOnError extends boolean = false>(options: Opt
  *
  */
 export const deleteSnapshot = <ThrowOnError extends boolean = false>(options: Options<DeleteSnapshotData, ThrowOnError>): RequestResult<DeleteSnapshotResponses, DeleteSnapshotErrors, ThrowOnError> => (options.client ?? client).delete<DeleteSnapshotResponses, DeleteSnapshotErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/snapshots/{snapshot_id}',
     ...options
 });
@@ -5137,23 +3217,11 @@ export const deleteSnapshot = <ThrowOnError extends boolean = false>(options: Op
  *
  */
 export const updateSnapshot = <ThrowOnError extends boolean = false>(options: Options<UpdateSnapshotData, ThrowOnError>): RequestResult<UpdateSnapshotResponses, UpdateSnapshotErrors, ThrowOnError> => (options.client ?? client).patch<UpdateSnapshotResponses, UpdateSnapshotErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/snapshots/{snapshot_id}',
     ...options,
     headers: {
@@ -5170,23 +3238,11 @@ export const updateSnapshot = <ThrowOnError extends boolean = false>(options: Op
  *
  */
 export const restoreSnapshot = <ThrowOnError extends boolean = false>(options: Options<RestoreSnapshotData, ThrowOnError>): RequestResult<RestoreSnapshotResponses, RestoreSnapshotErrors, ThrowOnError> => (options.client ?? client).post<RestoreSnapshotResponses, RestoreSnapshotErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/snapshots/{snapshot_id}/restore',
     ...options,
     headers: {
@@ -5202,23 +3258,11 @@ export const restoreSnapshot = <ThrowOnError extends boolean = false>(options: O
  *
  */
 export const getSnapshotSchedule = <ThrowOnError extends boolean = false>(options: Options<GetSnapshotScheduleData, ThrowOnError>): RequestResult<GetSnapshotScheduleResponses, GetSnapshotScheduleErrors, ThrowOnError> => (options.client ?? client).get<GetSnapshotScheduleResponses, GetSnapshotScheduleErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/backup_schedule',
     ...options
 });
@@ -5231,23 +3275,11 @@ export const getSnapshotSchedule = <ThrowOnError extends boolean = false>(option
  *
  */
 export const setSnapshotSchedule = <ThrowOnError extends boolean = false>(options: Options<SetSnapshotScheduleData, ThrowOnError>): RequestResult<SetSnapshotScheduleResponses, SetSnapshotScheduleErrors, ThrowOnError> => (options.client ?? client).put<SetSnapshotScheduleResponses, SetSnapshotScheduleErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/backup_schedule',
     ...options,
     headers: {
@@ -5266,23 +3298,11 @@ export const setSnapshotSchedule = <ThrowOnError extends boolean = false>(option
  *
  */
 export const listProjectBranchBuckets = <ThrowOnError extends boolean = false>(options: Options<ListProjectBranchBucketsData, ThrowOnError>): RequestResult<ListProjectBranchBucketsResponses, ListProjectBranchBucketsErrors, ThrowOnError> => (options.client ?? client).get<ListProjectBranchBucketsResponses, ListProjectBranchBucketsErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/buckets',
     ...options
 });
@@ -5297,23 +3317,11 @@ export const listProjectBranchBuckets = <ThrowOnError extends boolean = false>(o
  *
  */
 export const createProjectBranchBucket = <ThrowOnError extends boolean = false>(options: Options<CreateProjectBranchBucketData, ThrowOnError>): RequestResult<CreateProjectBranchBucketResponses, CreateProjectBranchBucketErrors, ThrowOnError> => (options.client ?? client).post<CreateProjectBranchBucketResponses, CreateProjectBranchBucketErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/buckets',
     ...options,
     headers: {
@@ -5331,23 +3339,11 @@ export const createProjectBranchBucket = <ThrowOnError extends boolean = false>(
  *
  */
 export const deleteProjectBranchBucket = <ThrowOnError extends boolean = false>(options: Options<DeleteProjectBranchBucketData, ThrowOnError>): RequestResult<DeleteProjectBranchBucketResponses, DeleteProjectBranchBucketErrors, ThrowOnError> => (options.client ?? client).delete<DeleteProjectBranchBucketResponses, DeleteProjectBranchBucketErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/buckets/{bucket_name}',
     ...options
 });
@@ -5364,23 +3360,11 @@ export const deleteProjectBranchBucket = <ThrowOnError extends boolean = false>(
  *
  */
 export const getProjectBranchStorage = <ThrowOnError extends boolean = false>(options: Options<GetProjectBranchStorageData, ThrowOnError>): RequestResult<GetProjectBranchStorageResponses, GetProjectBranchStorageErrors, ThrowOnError> => (options.client ?? client).get<GetProjectBranchStorageResponses, GetProjectBranchStorageErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/storage',
     ...options
 });
@@ -5397,23 +3381,11 @@ export const getProjectBranchStorage = <ThrowOnError extends boolean = false>(op
  *
  */
 export const getProjectBranchAiGateway = <ThrowOnError extends boolean = false>(options: Options<GetProjectBranchAiGatewayData, ThrowOnError>): RequestResult<GetProjectBranchAiGatewayResponses, GetProjectBranchAiGatewayErrors, ThrowOnError> => (options.client ?? client).get<GetProjectBranchAiGatewayResponses, GetProjectBranchAiGatewayErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/ai_gateway',
     ...options
 });
@@ -5456,23 +3428,11 @@ export const getProjectBranchAiGateway = <ThrowOnError extends boolean = false>(
  *
  */
 export const queryProjectBranchLogs = <ThrowOnError extends boolean = false>(options: Options<QueryProjectBranchLogsData, ThrowOnError>): RequestResult<QueryProjectBranchLogsResponses, QueryProjectBranchLogsErrors, ThrowOnError> => (options.client ?? client).post<QueryProjectBranchLogsResponses, QueryProjectBranchLogsErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/logs/query',
     ...options,
     headers: {
@@ -5495,23 +3455,11 @@ export const queryProjectBranchLogs = <ThrowOnError extends boolean = false>(opt
  *
  */
 export const listProjectBranchLogFields = <ThrowOnError extends boolean = false>(options: Options<ListProjectBranchLogFieldsData, ThrowOnError>): RequestResult<ListProjectBranchLogFieldsResponses, ListProjectBranchLogFieldsErrors, ThrowOnError> => (options.client ?? client).get<ListProjectBranchLogFieldsResponses, ListProjectBranchLogFieldsErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/logs/fields',
     ...options
 });
@@ -5532,23 +3480,11 @@ export const listProjectBranchLogFields = <ThrowOnError extends boolean = false>
  *
  */
 export const listProjectBranchLogFieldValues = <ThrowOnError extends boolean = false>(options: Options<ListProjectBranchLogFieldValuesData, ThrowOnError>): RequestResult<ListProjectBranchLogFieldValuesResponses, ListProjectBranchLogFieldValuesErrors, ThrowOnError> => (options.client ?? client).get<ListProjectBranchLogFieldValuesResponses, ListProjectBranchLogFieldValuesErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/logs/fields/{field_name}/values',
     ...options
 });
@@ -5569,23 +3505,11 @@ export const listProjectBranchLogFieldValues = <ThrowOnError extends boolean = f
  *
  */
 export const listProjectBranchBucketObjects = <ThrowOnError extends boolean = false>(options: Options<ListProjectBranchBucketObjectsData, ThrowOnError>): RequestResult<ListProjectBranchBucketObjectsResponses, ListProjectBranchBucketObjectsErrors, ThrowOnError> => (options.client ?? client).get<ListProjectBranchBucketObjectsResponses, ListProjectBranchBucketObjectsErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/buckets/{bucket_name}/objects',
     ...options
 });
@@ -5600,23 +3524,11 @@ export const listProjectBranchBucketObjects = <ThrowOnError extends boolean = fa
  *
  */
 export const deleteProjectBranchBucketObject = <ThrowOnError extends boolean = false>(options: Options<DeleteProjectBranchBucketObjectData, ThrowOnError>): RequestResult<DeleteProjectBranchBucketObjectResponses, DeleteProjectBranchBucketObjectErrors, ThrowOnError> => (options.client ?? client).delete<DeleteProjectBranchBucketObjectResponses, DeleteProjectBranchBucketObjectErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/buckets/{bucket_name}/objects/{object_key}',
     ...options
 });
@@ -5647,23 +3559,11 @@ export const deleteProjectBranchBucketObject = <ThrowOnError extends boolean = f
  *
  */
 export const getProjectBranchBucketObject = <ThrowOnError extends boolean = false>(options: Options<GetProjectBranchBucketObjectData, ThrowOnError>): RequestResult<GetProjectBranchBucketObjectResponses, GetProjectBranchBucketObjectErrors, ThrowOnError> => (options.client ?? client).get<GetProjectBranchBucketObjectResponses, GetProjectBranchBucketObjectErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/buckets/{bucket_name}/objects/{object_key}/download',
     ...options
 });
@@ -5691,23 +3591,11 @@ export const getProjectBranchBucketObject = <ThrowOnError extends boolean = fals
  *
  */
 export const deleteProjectBranchBucketObjectsByPrefix = <ThrowOnError extends boolean = false>(options: Options<DeleteProjectBranchBucketObjectsByPrefixData, ThrowOnError>): RequestResult<DeleteProjectBranchBucketObjectsByPrefixResponses, DeleteProjectBranchBucketObjectsByPrefixErrors, ThrowOnError> => (options.client ?? client).delete<DeleteProjectBranchBucketObjectsByPrefixResponses, DeleteProjectBranchBucketObjectsByPrefixErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/buckets/{bucket_name}/objects-by-prefix',
     ...options
 });
@@ -5738,23 +3626,11 @@ export const deleteProjectBranchBucketObjectsByPrefix = <ThrowOnError extends bo
  *
  */
 export const presignProjectBranchBucketObject = <ThrowOnError extends boolean = false>(options: Options<PresignProjectBranchBucketObjectData, ThrowOnError>): RequestResult<PresignProjectBranchBucketObjectResponses, PresignProjectBranchBucketObjectErrors, ThrowOnError> => (options.client ?? client).post<PresignProjectBranchBucketObjectResponses, PresignProjectBranchBucketObjectErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/buckets/{bucket_name}/objects/{object_key}/presign',
     ...options,
     headers: {
@@ -5773,23 +3649,11 @@ export const presignProjectBranchBucketObject = <ThrowOnError extends boolean = 
  *
  */
 export const listCredentials = <ThrowOnError extends boolean = false>(options: Options<ListCredentialsData, ThrowOnError>): RequestResult<ListCredentialsResponses, ListCredentialsErrors, ThrowOnError> => (options.client ?? client).get<ListCredentialsResponses, ListCredentialsErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/credentials',
     ...options
 });
@@ -5805,23 +3669,11 @@ export const listCredentials = <ThrowOnError extends boolean = false>(options: O
  *
  */
 export const createCredential = <ThrowOnError extends boolean = false>(options: Options<CreateCredentialData, ThrowOnError>): RequestResult<CreateCredentialResponses, CreateCredentialErrors, ThrowOnError> => (options.client ?? client).post<CreateCredentialResponses, CreateCredentialErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/credentials',
     ...options,
     headers: {
@@ -5839,23 +3691,11 @@ export const createCredential = <ThrowOnError extends boolean = false>(options: 
  *
  */
 export const revokeCredential = <ThrowOnError extends boolean = false>(options: Options<RevokeCredentialData, ThrowOnError>): RequestResult<RevokeCredentialResponses, RevokeCredentialErrors, ThrowOnError> => (options.client ?? client).delete<RevokeCredentialResponses, RevokeCredentialErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/credentials/{token_id}',
     ...options
 });
@@ -5882,23 +3722,11 @@ export const revokeCredential = <ThrowOnError extends boolean = false>(options: 
  *
  */
 export const revealCredential = <ThrowOnError extends boolean = false>(options: Options<RevealCredentialData, ThrowOnError>): RequestResult<RevealCredentialResponses, RevealCredentialErrors, ThrowOnError> => (options.client ?? client).post<RevealCredentialResponses, RevealCredentialErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/credentials/{token_id}/reveal',
     ...options
 });
@@ -5943,23 +3771,11 @@ export const revealCredential = <ThrowOnError extends boolean = false>(options: 
  *
  */
 export const rotateCredential = <ThrowOnError extends boolean = false>(options: Options<RotateCredentialData, ThrowOnError>): RequestResult<RotateCredentialResponses, RotateCredentialErrors, ThrowOnError> => (options.client ?? client).post<RotateCredentialResponses, RotateCredentialErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/credentials/{token_id}/rotate',
     ...options
 });
@@ -5973,23 +3789,11 @@ export const rotateCredential = <ThrowOnError extends boolean = false>(options: 
  *
  */
 export const listProjectBranchFunctions = <ThrowOnError extends boolean = false>(options: Options<ListProjectBranchFunctionsData, ThrowOnError>): RequestResult<ListProjectBranchFunctionsResponses, ListProjectBranchFunctionsErrors, ThrowOnError> => (options.client ?? client).get<ListProjectBranchFunctionsResponses, ListProjectBranchFunctionsErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/functions',
     ...options
 });
@@ -6003,23 +3807,11 @@ export const listProjectBranchFunctions = <ThrowOnError extends boolean = false>
  *
  */
 export const deleteProjectBranchFunction = <ThrowOnError extends boolean = false>(options: Options<DeleteProjectBranchFunctionData, ThrowOnError>): RequestResult<DeleteProjectBranchFunctionResponses, DeleteProjectBranchFunctionErrors, ThrowOnError> => (options.client ?? client).delete<DeleteProjectBranchFunctionResponses, DeleteProjectBranchFunctionErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/functions/{slug}',
     ...options
 });
@@ -6033,23 +3825,11 @@ export const deleteProjectBranchFunction = <ThrowOnError extends boolean = false
  *
  */
 export const getProjectBranchFunction = <ThrowOnError extends boolean = false>(options: Options<GetProjectBranchFunctionData, ThrowOnError>): RequestResult<GetProjectBranchFunctionResponses, GetProjectBranchFunctionErrors, ThrowOnError> => (options.client ?? client).get<GetProjectBranchFunctionResponses, GetProjectBranchFunctionErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/functions/{slug}',
     ...options
 });
@@ -6071,23 +3851,11 @@ export const getProjectBranchFunction = <ThrowOnError extends boolean = false>(o
  *
  */
 export const updateProjectBranchFunction = <ThrowOnError extends boolean = false>(options: Options<UpdateProjectBranchFunctionData, ThrowOnError>): RequestResult<UpdateProjectBranchFunctionResponses, UpdateProjectBranchFunctionErrors, ThrowOnError> => (options.client ?? client).patch<UpdateProjectBranchFunctionResponses, UpdateProjectBranchFunctionErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/functions/{slug}',
     ...options,
     headers: {
@@ -6117,23 +3885,11 @@ export const updateProjectBranchFunction = <ThrowOnError extends boolean = false
  */
 export const createProjectBranchFunctionDeployment = <ThrowOnError extends boolean = false>(options: Options<CreateProjectBranchFunctionDeploymentData, ThrowOnError>): RequestResult<CreateProjectBranchFunctionDeploymentResponses, CreateProjectBranchFunctionDeploymentErrors, ThrowOnError> => (options.client ?? client).post<CreateProjectBranchFunctionDeploymentResponses, CreateProjectBranchFunctionDeploymentErrors, ThrowOnError>({
     ...formDataBodySerializer,
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/functions/{slug}/deployments',
     ...options,
     headers: {
@@ -6158,23 +3914,11 @@ export const createProjectBranchFunctionDeployment = <ThrowOnError extends boole
  *
  */
 export const listProjectBranchTriggers = <ThrowOnError extends boolean = false>(options: Options<ListProjectBranchTriggersData, ThrowOnError>): RequestResult<ListProjectBranchTriggersResponses, ListProjectBranchTriggersErrors, ThrowOnError> => (options.client ?? client).get<ListProjectBranchTriggersResponses, ListProjectBranchTriggersErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/triggers',
     ...options
 });
@@ -6196,23 +3940,11 @@ export const listProjectBranchTriggers = <ThrowOnError extends boolean = false>(
  *
  */
 export const createProjectBranchTrigger = <ThrowOnError extends boolean = false>(options: Options<CreateProjectBranchTriggerData, ThrowOnError>): RequestResult<CreateProjectBranchTriggerResponses, CreateProjectBranchTriggerErrors, ThrowOnError> => (options.client ?? client).post<CreateProjectBranchTriggerResponses, CreateProjectBranchTriggerErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/triggers',
     ...options,
     headers: {
@@ -6234,23 +3966,11 @@ export const createProjectBranchTrigger = <ThrowOnError extends boolean = false>
  *
  */
 export const deleteProjectBranchTrigger = <ThrowOnError extends boolean = false>(options: Options<DeleteProjectBranchTriggerData, ThrowOnError>): RequestResult<DeleteProjectBranchTriggerResponses, DeleteProjectBranchTriggerErrors, ThrowOnError> => (options.client ?? client).delete<DeleteProjectBranchTriggerResponses, DeleteProjectBranchTriggerErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/triggers/{trigger_id}',
     ...options
 });
@@ -6265,23 +3985,11 @@ export const deleteProjectBranchTrigger = <ThrowOnError extends boolean = false>
  *
  */
 export const getProjectBranchTrigger = <ThrowOnError extends boolean = false>(options: Options<GetProjectBranchTriggerData, ThrowOnError>): RequestResult<GetProjectBranchTriggerResponses, GetProjectBranchTriggerErrors, ThrowOnError> => (options.client ?? client).get<GetProjectBranchTriggerResponses, GetProjectBranchTriggerErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/triggers/{trigger_id}',
     ...options
 });
@@ -6308,23 +4016,11 @@ export const getProjectBranchTrigger = <ThrowOnError extends boolean = false>(op
  *
  */
 export const updateProjectBranchTrigger = <ThrowOnError extends boolean = false>(options: Options<UpdateProjectBranchTriggerData, ThrowOnError>): RequestResult<UpdateProjectBranchTriggerResponses, UpdateProjectBranchTriggerErrors, ThrowOnError> => (options.client ?? client).patch<UpdateProjectBranchTriggerResponses, UpdateProjectBranchTriggerErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/triggers/{trigger_id}',
     ...options,
     headers: {
@@ -6343,23 +4039,11 @@ export const updateProjectBranchTrigger = <ThrowOnError extends boolean = false>
  *
  */
 export const listProjectBranchCustomDomains = <ThrowOnError extends boolean = false>(options: Options<ListProjectBranchCustomDomainsData, ThrowOnError>): RequestResult<ListProjectBranchCustomDomainsResponses, ListProjectBranchCustomDomainsErrors, ThrowOnError> => (options.client ?? client).get<ListProjectBranchCustomDomainsResponses, ListProjectBranchCustomDomainsErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/custom-domains',
     ...options
 });
@@ -6388,23 +4072,11 @@ export const listProjectBranchCustomDomains = <ThrowOnError extends boolean = fa
  *
  */
 export const registerProjectBranchCustomDomain = <ThrowOnError extends boolean = false>(options: Options<RegisterProjectBranchCustomDomainData, ThrowOnError>): RequestResult<RegisterProjectBranchCustomDomainResponses, RegisterProjectBranchCustomDomainErrors, ThrowOnError> => (options.client ?? client).post<RegisterProjectBranchCustomDomainResponses, RegisterProjectBranchCustomDomainErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/custom-domains',
     ...options,
     headers: {
@@ -6427,23 +4099,11 @@ export const registerProjectBranchCustomDomain = <ThrowOnError extends boolean =
  *
  */
 export const deleteProjectBranchCustomDomain = <ThrowOnError extends boolean = false>(options: Options<DeleteProjectBranchCustomDomainData, ThrowOnError>): RequestResult<DeleteProjectBranchCustomDomainResponses, DeleteProjectBranchCustomDomainErrors, ThrowOnError> => (options.client ?? client).delete<DeleteProjectBranchCustomDomainResponses, DeleteProjectBranchCustomDomainErrors, ThrowOnError>({
-    security: [
-        {
+    security: [{
             key: 'BearerAuth',
             scheme: 'bearer',
             type: 'http'
-        },
-        {
-            in: 'cookie',
-            name: 'zenith',
-            type: 'apiKey'
-        },
-        {
-            in: 'cookie',
-            name: 'keycloak_token',
-            type: 'apiKey'
-        }
-    ],
+        }],
     url: '/projects/{project_id}/branches/{branch_id}/custom-domains/{domain}',
     ...options
 });
