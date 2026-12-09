@@ -22,15 +22,20 @@ export async function runsOnLinux(path: string): Promise<boolean> {
 }
 
 /**
- * The Unix permissions a file gets in the bundle. On macOS and Linux they are the file's
- * own, which git checkouts and uv's installs set. Windows keeps no executable bit, so there
- * a file that {@link runsOnLinux} gets 0o755 and any other file 0o644; without it a console
- * script or a binary a wheel ships (an ffmpeg, a ruff) would fail to start in the VM.
+ * The Unix permissions a file gets in the bundle: 0o755 for one that runs, 0o644 for any
+ * other, so every file is readable whoever the runtime runs as, whatever umask made it. On
+ * macOS and Linux a file runs when any of its execute bits is set, which git checkouts and
+ * uv's installs set. Windows keeps no executable bit, so there a file that
+ * {@link runsOnLinux} counts; without it a console script or a binary a wheel ships (an
+ * ffmpeg, a ruff) would fail to start in the VM.
  */
 export async function bundleMode(
 	path: string,
 	platform: NodeJS.Platform = process.platform,
 ): Promise<number> {
-	if (platform !== "win32") return (await stat(path)).mode & 0o777;
-	return (await runsOnLinux(path)) ? 0o755 : 0o644;
+	const executable =
+		platform === "win32"
+			? await runsOnLinux(path)
+			: ((await stat(path)).mode & 0o111) !== 0;
+	return executable ? 0o755 : 0o644;
 }

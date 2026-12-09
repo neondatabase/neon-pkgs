@@ -73,14 +73,10 @@ export const resolveFunctionsFromConfig = async (
 	});
 
 	const declared = resolved.preview?.functions ?? [];
-	// neon dev can't run Python functions yet. They are left out, so the Node ones beside
-	// them still run, and refused only when nothing else is left to serve.
+	// neon dev can't run Python functions yet. They are left out with a warning, so the Node
+	// ones beside them still run, and a reload that leaves only Python ones stops the rest.
 	const python = declared.filter((fn) => fn.runtime === "python314");
 	const functions = declared.filter((fn) => fn.runtime !== "python314");
-	const [first] = python;
-	if (first !== undefined && functions.length === 0) {
-		throw pythonNotServed(first.slug);
-	}
 	// Only what is served needs its development env: a Python function left out doesn't.
 	const served = new Set(functions.map((fn) => fn.slug));
 	assertFunctionEnv(
@@ -134,6 +130,8 @@ export const findConfigFunctionBySource = async (
 		(fn) => resolveFunctionSource(fn.source, loaded.configDir) === source,
 	);
 	if (!match) return undefined;
+	// Before its env is checked: neon dev won't serve it.
+	if (match.runtime === "python314") throw pythonNotServed(match.slug);
 	// Siblings are not served, so only the matched function's secrets are required.
 	const served = Object.entries(
 		authoredFunctions(loaded.config) ?? {},

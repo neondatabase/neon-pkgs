@@ -607,7 +607,7 @@ const deploy = async (props: DeployProps) => {
 	};
 	// Packaging a Python function can take minutes, so it is checked against the API first.
 	// A Node bundle is quick and local, and its errors come before any network round-trip.
-	const early = python ? await readExisting() : undefined;
+	if (python) await readExisting();
 
 	let zip: Uint8Array;
 	if (python) {
@@ -644,7 +644,9 @@ const deploy = async (props: DeployProps) => {
 		}
 		zip = zipBundle(bundled.files);
 	}
-	const { branchId, before } = early ?? (await readExisting());
+	// Read again after a Python package, which can take minutes: a deployment made meanwhile
+	// mustn't be taken for this one when polling.
+	const { branchId, before } = await readExisting();
 	await retryOnLock(() =>
 		createDeployment(
 			props.apiClient,
