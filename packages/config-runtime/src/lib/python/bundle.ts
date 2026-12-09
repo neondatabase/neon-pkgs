@@ -1,6 +1,6 @@
 import { lstat, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, posix, relative, sep } from "node:path";
+import { join, posix, relative, resolve, sep } from "node:path";
 import {
 	ErrorCode,
 	PlatformError,
@@ -121,6 +121,9 @@ export async function buildPythonFunctionBundle(
 	options: PythonBundleOptions,
 ): Promise<PythonBundle> {
 	const { slug, onProgress } = options;
+	// Resolved once: the build step runs uv from the staged copy, where a relative path
+	// would name something else.
+	const source = resolve(options.source);
 	const processEnv = options.processEnv ?? process.env;
 	const uv =
 		options.uv ?? (await ensurePinnedUv({ override: options.uvOverride }));
@@ -128,7 +131,7 @@ export async function buildPythonFunctionBundle(
 	try {
 		const copied = await stageSource({
 			slug,
-			source: options.source,
+			source,
 			destination: staged,
 			...(options.exclude ? { exclude: options.exclude } : {}),
 		});
@@ -140,7 +143,7 @@ export async function buildPythonFunctionBundle(
 				slug,
 				uv,
 				staged,
-				project: options.source,
+				project: source,
 				build: options.build,
 				env: { ...processEnv, ...(options.env ?? {}) },
 				onOutput: options.onBuildOutput,
@@ -154,7 +157,7 @@ export async function buildPythonFunctionBundle(
 		const installed = await installDependencies({
 			slug,
 			uv,
-			project: options.source,
+			project: source,
 			projectCopy: staged,
 			target: sitePackages,
 			env: processEnv,

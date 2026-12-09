@@ -19,7 +19,11 @@ export const entrypointProblem = (entrypoint: string): string | undefined => {
 		return undefined;
 	} catch (error) {
 		return error instanceof Error
-			? error.message.replace(/^.*?functions\.check\.entrypoint: /s, "")
+			? // Without the schema's own "entrypoint ", which every caller names its own way.
+				error.message.replace(
+					/^.*?functions\.check\.entrypoint: (entrypoint )?/s,
+					"",
+				)
 			: String(error);
 	}
 };

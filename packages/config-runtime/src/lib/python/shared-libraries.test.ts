@@ -16,10 +16,19 @@ const X86_64 = 0x3e;
  * address 0, and a PT_DYNAMIC with the given DT_NEEDED and DT_SONAME entries.
  */
 const elf = (
-	spec: { machine?: number; needed?: string[]; soname?: string } = {},
+	spec: {
+		machine?: number;
+		needed?: string[];
+		soname?: string;
+		runpath?: string;
+	} = {},
 ) => {
 	const needed = spec.needed ?? [];
-	const names = [...needed, ...(spec.soname ? [spec.soname] : [])];
+	const names = [
+		...needed,
+		...(spec.soname ? [spec.soname] : []),
+		...(spec.runpath ? [spec.runpath] : []),
+	];
 	const offsets = new Map<string, number>();
 	let strtab = Buffer.from([0]);
 	for (const name of names) {
@@ -33,6 +42,9 @@ const elf = (
 		...needed.map((name): [number, number] => [1, offsets.get(name) ?? 0]),
 		...(spec.soname
 			? [[14, offsets.get(spec.soname) ?? 0] as [number, number]]
+			: []),
+		...(spec.runpath
+			? [[29, offsets.get(spec.runpath) ?? 0] as [number, number]]
 			: []),
 		[5, strtabOffset],
 		[0, 0],
@@ -202,6 +214,19 @@ describe("checkSharedLibraries", () => {
 		});
 		const message = await failure(check());
 		expect(message).toContain("- consumer 1.0 needs libshared.so.1");
+	});
+
+	test("a library in another wheel counts when the RUNPATH names where it is", async () => {
+		distribution("torch", "2.9.0", {
+			"torch/lib/libc10.so": elf({ soname: "libc10.so" }),
+		});
+		distribution("torchvision", "0.24.0", {
+			"torchvision/_C.so": elf({
+				needed: ["libc10.so"],
+				runpath: "$ORIGIN/../torch/lib",
+			}),
+		});
+		await expect(check()).resolves.toMatchObject({ checked: 2 });
 	});
 
 	test("fails for a library built for another platform", async () => {

@@ -1,5 +1,13 @@
 import { readdir, readFile } from "node:fs/promises";
-import { basename, join, relative, resolve, sep } from "node:path";
+import {
+	basename,
+	dirname,
+	isAbsolute,
+	join,
+	relative,
+	resolve,
+	sep,
+} from "node:path";
 import { ErrorCode, PlatformError } from "@neon/config";
 import { readElfDynamic } from "../native-detect.js";
 import { SYSTEM_LIBRARIES } from "./system-libraries.js";
@@ -86,6 +94,7 @@ export async function checkSharedLibraries(
 	const { owners, distributions } = await readOwnership(sitePackages);
 
 	const files = await sharedLibraries(root);
+	const bundled = await everyFile(root);
 	const groups = new Map<string, { owner?: Owner; files: string[] }>();
 	for (const file of files) {
 		const owner = owners.get(file);
@@ -114,6 +123,17 @@ export async function checkSharedLibraries(
 			if (info?.soname !== undefined) provided.add(info.soname);
 		}
 		const needs = new Map<string, string[]>();
+		// What the loader finds through a file's RUNPATH counts too: torchvision's _C.so
+		// names $ORIGIN/../torch/lib, where the torch wheel ships libc10.so.
+		const onRunpath = (file: string, library: string, runpath: string[]) =>
+			runpath.some((dir) => {
+				const expanded = dir.replace(
+					/\$(ORIGIN\b|\{ORIGIN\})/g,
+					dirname(file),
+				);
+				const candidate = resolve(expanded, library);
+				return isInside(candidate, root) && bundled.has(candidate);
+			});
 		for (const { file, info } of infos) {
 			const shown = relative(root, file).split(sep).join("/");
 			if (info === undefined || info.machine !== ELF_MACHINE_AARCH64) {
@@ -132,6 +152,7 @@ export async function checkSharedLibraries(
 			}
 			for (const library of info.needed) {
 				if (provided.has(library) || system.has(library)) continue;
+				if (onRunpath(file, library, info.runpath ?? [])) continue;
 				needs.set(library, [...(needs.get(library) ?? []), shown]);
 			}
 		}
@@ -244,6 +265,25 @@ function recordPath(line: string): string | undefined {
 	}
 	const comma = line.indexOf(",");
 	return comma === -1 ? line : line.slice(0, comma);
+}
+
+/** Every file under `root`, as absolute paths. */
+async function everyFile(root: string): Promise<Set<string>> {
+	const found = new Set<string>();
+	const walk = async (dir: string) => {
+		for (const entry of await readdir(dir, { withFileTypes: true })) {
+			const path = join(dir, entry.name);
+			if (entry.isDirectory()) await walk(path);
+			else if (entry.isFile()) found.add(path);
+		}
+	};
+	await walk(root);
+	return found;
+}
+
+function isInside(path: string, root: string): boolean {
+	const rel = relative(root, path);
+	return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
 }
 
 /** Every shared library under `root`, as absolute paths. Symlinks are left out. */

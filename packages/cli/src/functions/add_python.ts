@@ -163,7 +163,12 @@ export async function planPythonFunction(options: {
 				? "App entrypoint (module:attr)"
 				: `App entrypoint (module:attr). ${notFound(inspection)}`,
 			found?.app ?? "",
-			(value) => entrypointProblem(value.trim()) ?? true,
+			(value) => {
+				const problem = entrypointProblem(value.trim());
+				return problem === undefined
+					? true
+					: `The entrypoint ${problem}`;
+			},
 		);
 		entrypoint = answer.trim();
 		if (entrypoint !== found?.app) final = await inspect(entrypoint);
@@ -178,7 +183,7 @@ export async function planPythonFunction(options: {
 	const problem = entrypointProblem(entrypoint);
 	if (problem) {
 		throw new Error(
-			`The project's app is ${entrypoint}, but neon.ts can't use it: ${problem}\nName the app with --entrypoint module:attr.`,
+			`The project's app is ${entrypoint}, but neon.ts can't use it: the entrypoint ${problem}\nName the app with --entrypoint module:attr.`,
 		);
 	}
 	if (!foundApp(final)) {

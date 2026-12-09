@@ -842,7 +842,7 @@ describe("functions", () => {
 			{
 				mockDir: "single_org",
 				code: 1,
-				stderr: 'ERROR: --entrypoint entrypoint must be module:attr, for example "main:app" or "mysite.asgi:application"',
+				stderr: 'ERROR: --entrypoint must be module:attr, for example "main:app" or "mysite.asgi:application"',
 			},
 		);
 		rmSync(project, { recursive: true, force: true });

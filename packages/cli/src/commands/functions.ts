@@ -547,6 +547,12 @@ const deploy = async (props: DeployProps) => {
 		);
 	}
 
+	// A blank --build (or a bare one) would silently skip the build neon.ts declares.
+	if (props.build !== undefined && props.build.trim() === "") {
+		throw new Error(
+			'--build needs a command, such as --build "python manage.py collectstatic --noinput". Leave it out to use neon.ts\'s.',
+		);
+	}
 	const runtime = props.runtime ?? "nodejs24";
 	if (
 		runtime !== "python314" &&
@@ -589,7 +595,7 @@ const deploy = async (props: DeployProps) => {
 		if (deployed !== undefined && deployed !== runtime) {
 			throw new Error(
 				`Function "${props.slug}" is deployed as ${deployed}, and a function's runtime can't change, so it can't be deployed as ${runtime}. ` +
-					`Deploy ${runtime} code as a new function with another slug.`,
+					`To deploy it again, pass --runtime ${deployed}. For ${runtime} code, deploy a new function with another slug.`,
 			);
 		}
 	} catch (err: unknown) {
