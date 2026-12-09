@@ -202,7 +202,7 @@ describe("planPythonFunction without a terminal", () => {
 		await expect(
 			plan({}, { flags: { entrypoint: "main" }, asked }),
 		).rejects.toThrow(
-			'--entrypoint entrypoint must be module:attr, for example "main:app" or "mysite.asgi:application"',
+			'--entrypoint must be module:attr, for example "main:app" or "mysite.asgi:application"',
 		);
 		expect(asked).toEqual([]);
 	});
@@ -317,7 +317,7 @@ describe("planPythonFunction in a terminal", () => {
 		const { prompter } = scripted([undefined, "not an entrypoint"]);
 		await expect(
 			plan({ "": { lock: LOCKED, app: app() } }, { prompter }),
-		).rejects.toThrow("invalid answer: entrypoint must be module:attr");
+		).rejects.toThrow("invalid answer: The entrypoint must be module:attr");
 	});
 
 	test("a flag skips its question", async () => {
@@ -335,6 +335,6 @@ describe("planPythonFunction in a terminal", () => {
 test("entrypointProblem uses neon.ts's own rule", () => {
 	expect(entrypointProblem("mysite.asgi:application")).toBeUndefined();
 	expect(entrypointProblem("main:class")).toBe(
-		'entrypoint must be module:attr, for example "main:app" or "mysite.asgi:application"',
+		'must be module:attr, for example "main:app" or "mysite.asgi:application"',
 	);
 });

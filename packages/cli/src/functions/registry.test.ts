@@ -161,7 +161,7 @@ describe("Python templates", () => {
 		],
 		[
 			{ entrypoint: "main" },
-			'a python314 template\'s entrypoint entrypoint must be module:attr, for example "main:app" or "mysite.asgi:application".',
+			'a python314 template\'s entrypoint must be module:attr, for example "main:app" or "mysite.asgi:application".',
 		],
 		[{ files: ["main.py"] }, "files must include pyproject.toml."],
 		[

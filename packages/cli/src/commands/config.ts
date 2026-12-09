@@ -139,11 +139,16 @@ import { autoPullEnvAfterPin } from "./env.js";
 /**
  * The CLI's function bundler. `configPath` is the loaded neon.ts: a Python function's
  * relative `source` is relative to it, as `functions add` writes it and `functions deploy`
- * reads it. `contextFile` is the effective `--context-file`: one inside a Python function's
- * directory isn't part of the function, so it is left out of the copy.
+ * reads it. neon.ts itself, the effective `--context-file` and the `--env` file aren't part
+ * of the function, so a Python function's copy leaves them out even when they sit in its
+ * directory under names the fixed exclusions don't know.
  */
 const neonctlBundler =
-	(options: { configPath: string; contextFile?: string | undefined }) =>
+	(options: {
+		configPath: string;
+		contextFile?: string | undefined;
+		envFile?: string | undefined;
+	}) =>
 	async (fn: Parameters<FunctionBundler>[0]) => {
 		if (fn.runtime === "python314") {
 			const [{ pythonBundleOptionsFor }, { packagePythonFunction }] =
@@ -155,9 +160,16 @@ const neonctlBundler =
 			return packagePythonFunction({
 				...bundle,
 				source: resolve(dirname(options.configPath), bundle.source),
-				...(options.contextFile
-					? { exclude: [resolve(options.contextFile)] }
-					: {}),
+				exclude: [
+					options.configPath,
+					options.contextFile,
+					options.envFile,
+				]
+					.filter(
+						(path): path is string =>
+							path !== undefined && path !== "",
+					)
+					.map((path) => resolve(path)),
 			});
 		}
 		return bundleNodeFunction(fn);
@@ -1871,6 +1883,7 @@ export const applyCmd = async (props: ConfigProps): Promise<void> => {
 			bundleFunction: neonctlBundler({
 				configPath: resolvedPath,
 				contextFile: props.contextFile,
+				envFile: props.env,
 			}),
 			...(props.wait === false ? { waitForFunctionBuilds: false } : {}),
 			onWaitForFunctionBuilds: logWaitForFunctionBuilds,
@@ -2171,6 +2184,7 @@ export const applyPolicyOnCreate = async (props: {
 		bundleFunction: neonctlBundler({
 			configPath,
 			contextFile: props.contextFile,
+			envFile: props.env,
 		}),
 		onWaitForFunctionBuilds: logWaitForFunctionBuilds,
 	});
@@ -2280,6 +2294,7 @@ export const createBranchFromPolicyOnCheckout = async (props: {
 				bundleFunction: neonctlBundler({
 					configPath,
 					contextFile: props.contextFile,
+					envFile: props.env,
 				}),
 				onWaitForFunctionBuilds: logWaitForFunctionBuilds,
 			},
