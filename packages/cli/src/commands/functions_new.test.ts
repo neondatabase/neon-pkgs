@@ -40,6 +40,8 @@ describe("functions new", () => {
 	});
 
 	afterEach(() => {
+		// fakeUv() points NEON_UV into the workspace removed below.
+		vi.unstubAllEnvs();
 		rmSync(workspace, { recursive: true, force: true });
 	});
 

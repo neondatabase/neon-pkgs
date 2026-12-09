@@ -119,6 +119,10 @@ describe.skipIf(python === undefined)(
 					"try:\n    from x import app\nexcept ImportError:\n    app = None\n",
 				],
 				["unpacked", "app, other = make()\n"],
+				[
+					"only when imported",
+					'if __name__ != "__main__":\n    app = 1\n',
+				],
 			])("a name %s counts", async (_how, source) => {
 				tree({ "main.py": source });
 				await expect(find()).resolves.toMatchObject({
