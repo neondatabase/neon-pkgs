@@ -67,7 +67,6 @@ export const resolveFunctionsFromConfig = async (
 	if (!loaded) return null;
 
 	const { config, configDir, configPath } = loaded;
-	assertFunctionEnv(config, "development");
 	const resolved = resolveConfig(config, {
 		name: branchName ?? "local",
 		exists: branchName !== undefined,
@@ -82,6 +81,18 @@ export const resolveFunctionsFromConfig = async (
 	if (first !== undefined && functions.length === 0) {
 		throw pythonNotServed(first.slug);
 	}
+	// Only what is served needs its development env: a Python function left out doesn't.
+	const served = new Set(functions.map((fn) => fn.slug));
+	assertFunctionEnv(
+		{
+			functions: Object.fromEntries(
+				Object.entries(authoredFunctions(config) ?? {}).filter(
+					([slug]) => served.has(slug),
+				),
+			),
+		},
+		"development",
+	);
 	for (const fn of python) {
 		log.warning(
 			"Function %s is a python314 function, and `neon dev` can't run Python functions locally yet, so it isn't served. Deploy it with `neon config apply`.",

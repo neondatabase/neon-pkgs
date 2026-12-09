@@ -956,7 +956,7 @@ const planAdd = (
 
 /**
  * What to run after declaring a function. `neon dev` can't run a Python function yet (it
- * refuses a neon.ts with one), so for those only the deploy is suggested.
+ * leaves one out with a warning), so for those only the deploy is suggested.
  */
 const functionNext = (
 	explicitConfig: string | undefined,

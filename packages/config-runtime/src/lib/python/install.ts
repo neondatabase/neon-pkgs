@@ -573,7 +573,8 @@ export async function writeConsoleScripts(target: string): Promise<string[]> {
 		if (text === undefined) continue;
 		for (const script of consoleScripts(text)) {
 			// The name becomes a file in bin/, so one that would leave it is skipped.
-			if (/[\\/]/.test(script.name) || script.name === "..") continue;
+			if (/[\\/]/.test(script.name) || /^\.\.?$/.test(script.name))
+				continue;
 			await mkdir(bin, { recursive: true });
 			for (const leftover of [
 				`${script.name}.exe`,

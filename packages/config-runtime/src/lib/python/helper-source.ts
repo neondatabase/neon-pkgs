@@ -128,7 +128,10 @@ def fastapi_entrypoint(path):
             data = tomllib.load(handle)
     except tomllib.TOMLDecodeError as error:
         raise Failure(kind="pyproject", file=path, message=str(error)) from None
-    value = data.get("tool", {}).get("fastapi", {}).get("entrypoint")
+    # Only tables count: fastapi = "main:app" directly under [tool] isn't this setting.
+    tool = data.get("tool")
+    fastapi = tool.get("fastapi") if isinstance(tool, dict) else None
+    value = fastapi.get("entrypoint") if isinstance(fastapi, dict) else None
     if value is None:
         return None
     if not isinstance(value, str):
