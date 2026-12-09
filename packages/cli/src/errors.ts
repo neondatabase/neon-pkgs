@@ -191,7 +191,12 @@ export const isNetworkError = (err: unknown): boolean => {
 		if (code !== undefined && NETWORK_ERROR_CODES.has(code)) {
 			return true;
 		}
+		// A PlatformError says what went wrong itself, and may quote another tool: uv's
+		// "Failed to fetch: <index url>" is about a package index, not the Neon API. Its
+		// cause, if any, is still checked.
+		const platformError = code?.startsWith("PLATFORM_") === true;
 		if (
+			!platformError &&
 			current instanceof Error &&
 			NETWORK_ERROR_MESSAGE_PATTERN.test(current.message)
 		) {

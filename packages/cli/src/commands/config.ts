@@ -138,21 +138,27 @@ import {
 import { autoPullEnvAfterPin } from "./env.js";
 
 /**
- * The CLI's function bundler. `contextFile` is the effective `--context-file`: one inside a
- * Python function's directory isn't part of the function, so it is left out of the copy.
+ * The CLI's function bundler. `configPath` is the loaded neon.ts: a Python function's
+ * relative `source` is relative to it, as `functions add` writes it and `functions deploy`
+ * reads it. `contextFile` is the effective `--context-file`: one inside a Python function's
+ * directory isn't part of the function, so it is left out of the copy.
  */
 const neonctlBundler =
-	(contextFile?: string): FunctionBundler =>
-	async (fn) => {
+	(options: { configPath: string; contextFile?: string | undefined }) =>
+	async (fn: Parameters<FunctionBundler>[0]) => {
 		if (fn.runtime === "python314") {
 			const [{ pythonBundleOptionsFor }, { packagePythonFunction }] =
 				await Promise.all([
 					import("@neon/config-runtime"),
 					import("../functions/python_bundle.js"),
 				]);
+			const bundle = pythonBundleOptionsFor(fn);
 			return packagePythonFunction({
-				...pythonBundleOptionsFor(fn),
-				...(contextFile ? { exclude: [resolve(contextFile)] } : {}),
+				...bundle,
+				source: resolve(dirname(options.configPath), bundle.source),
+				...(options.contextFile
+					? { exclude: [resolve(options.contextFile)] }
+					: {}),
 			});
 		}
 		return bundleNodeFunction(fn);
@@ -1664,8 +1670,10 @@ export const planCmd = async (props: ConfigProps): Promise<void> => {
 	if (
 		result.conflicts.some(
 			(conflict) =>
-				conflict.field === "customDomain" &&
-				!reasonAllowsUpdateExisting(conflict.reason),
+				// apply refuses a runtime change whatever the flags.
+				conflict.field === "runtime" ||
+				(conflict.field === "customDomain" &&
+					!reasonAllowsUpdateExisting(conflict.reason)),
 		)
 	) {
 		process.exitCode = 1;
@@ -1830,7 +1838,10 @@ export const applyCmd = async (props: ConfigProps): Promise<void> => {
 					event,
 					cwd,
 				}),
-			bundleFunction: neonctlBundler(props.contextFile),
+			bundleFunction: neonctlBundler({
+				configPath: resolvedPath,
+				contextFile: props.contextFile,
+			}),
 			...(props.wait === false ? { waitForFunctionBuilds: false } : {}),
 			onWaitForFunctionBuilds: logWaitForFunctionBuilds,
 		});
@@ -2096,8 +2107,9 @@ export const applyPolicyOnCreate = async (props: {
 }): Promise<void> => {
 	loadEnvFileIfGiven(props.env);
 	let config: Config;
+	let configPath: string;
 	try {
-		({ config } = await loadProjectConfig({
+		({ config, resolvedPath: configPath } = await loadProjectConfig({
 			...(props.cwd ? { cwd: props.cwd } : {}),
 			...(props.contextFile ? { contextFile: props.contextFile } : {}),
 		}));
@@ -2132,7 +2144,10 @@ export const applyPolicyOnCreate = async (props: {
 		...(props.runtimeApi ? { api: props.runtimeApi } : {}),
 		updateExisting: true,
 		allowProtectedBranch: true,
-		bundleFunction: neonctlBundler(props.contextFile),
+		bundleFunction: neonctlBundler({
+			configPath,
+			contextFile: props.contextFile,
+		}),
 		onWaitForFunctionBuilds: logWaitForFunctionBuilds,
 	});
 	logPolicyResult(result, { color: props.color !== false });
@@ -2217,8 +2232,9 @@ export const createBranchFromPolicyOnCheckout = async (props: {
 }): Promise<{ branchId: string; policyFailure?: string } | null> => {
 	loadEnvFileIfGiven(props.env);
 	let config: Config;
+	let configPath: string;
 	try {
-		({ config } = await loadProjectConfig({
+		({ config, resolvedPath: configPath } = await loadProjectConfig({
 			...(props.cwd ? { cwd: props.cwd } : {}),
 			...(props.contextFile ? { contextFile: props.contextFile } : {}),
 		}));
@@ -2237,7 +2253,10 @@ export const createBranchFromPolicyOnCheckout = async (props: {
 				...(props.apiKey ? { apiKey: props.apiKey } : {}),
 				...(props.apiHost ? { apiHost: props.apiHost } : {}),
 				...(props.runtimeApi ? { api: props.runtimeApi } : {}),
-				bundleFunction: neonctlBundler(props.contextFile),
+				bundleFunction: neonctlBundler({
+					configPath,
+					contextFile: props.contextFile,
+				}),
 				onWaitForFunctionBuilds: logWaitForFunctionBuilds,
 			},
 		);

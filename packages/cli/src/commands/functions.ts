@@ -426,19 +426,18 @@ const parseEnv = (entries: string[] | undefined): string | undefined => {
 };
 
 /**
- * Package a python314 function from `--src`, `--entrypoint` and `--build`, each defaulting
- * to the function's declaration in neon.ts. The app is never searched for: without an
- * entrypoint from either, the deploy stops and names the flag.
+ * What a python314 function is packaged from: `--src`, `--entrypoint` and `--build`, each
+ * defaulting to the function's declaration in neon.ts. The app is never searched for:
+ * without an entrypoint from either, the deploy stops and names the flag. Only checks and
+ * reads neon.ts, so it runs before anything reaches the network.
  */
-const packagePythonForDeploy = async (
-	props: DeployProps,
-): Promise<Uint8Array> => {
+const pythonDeployOptions = async (props: DeployProps) => {
 	if (!props.bundle) {
 		throw new Error(
 			"--no-bundle is for Node functions: the CLI always packages a python314 function itself.",
 		);
 	}
-	const { declaredPythonFunction, packagePythonFunction } = await import(
+	const { declaredPythonFunction } = await import(
 		"../functions/python_bundle.js"
 	);
 	const declared =
@@ -471,7 +470,7 @@ const packagePythonForDeploy = async (
 		);
 	}
 	const build = props.build ?? declared?.build;
-	return packagePythonFunction({
+	return {
 		slug: props.slug,
 		source,
 		entrypoint,
@@ -479,7 +478,7 @@ const packagePythonForDeploy = async (
 		env: { ...(declared?.env ?? {}), ...parseEnvMap(props.env) },
 		// A --context-file inside the function's directory isn't part of the function.
 		...(props.contextFile ? { exclude: [resolve(props.contextFile)] } : {}),
-	});
+	};
 };
 
 const statusHint = (slug: string, projectId: string, branchId: string) =>
@@ -566,9 +565,43 @@ const deploy = async (props: DeployProps) => {
 		throw new Error(`--src path not found: ${src}.`);
 	}
 
+	const python =
+		runtime === "python314" ? await pythonDeployOptions(props) : undefined;
+
+	// Before packaging, which can take minutes for a Python function: a deploy that would
+	// change the function's runtime is refused first.
+	const branchId = await branchIdFromProps(props);
+
+	// Snapshot the current version before deploy so we can detect the new one
+	// afterward. A missing function (404) or no deployment yet → undefined.
+	let before: number | undefined;
+	try {
+		const fn = await getFunction(
+			props.apiClient,
+			props.projectId,
+			branchId,
+			props.slug,
+		);
+		before = fn.current_deployment?.id;
+		// A function keeps the runtime it was first deployed with.
+		const deployed =
+			fn.active_deployment?.runtime ?? fn.current_deployment?.runtime;
+		if (deployed !== undefined && deployed !== runtime) {
+			throw new Error(
+				`Function "${props.slug}" is deployed as ${deployed}, and a function's runtime can't change, so it can't be deployed as ${runtime}. ` +
+					`Deploy ${runtime} code as a new function with another slug.`,
+			);
+		}
+	} catch (err: unknown) {
+		if (!(isNeonApiError(err) && err.status === 404)) throw err;
+	}
+
 	let zip: Uint8Array;
-	if (runtime === "python314") {
-		zip = await packagePythonForDeploy(props);
+	if (python) {
+		const { packagePythonFunction } = await import(
+			"../functions/python_bundle.js"
+		);
+		zip = await packagePythonFunction(python);
 	} else if (!props.bundle) {
 		zip = await zipFunctionBundle(
 			props.slug,
@@ -598,32 +631,6 @@ const deploy = async (props: DeployProps) => {
 		}
 		zip = zipBundle(bundled.files);
 	}
-	const branchId = await branchIdFromProps(props);
-
-	// Snapshot the current version before deploy so we can detect the new one
-	// afterward. A missing function (404) or no deployment yet → undefined.
-	let before: number | undefined;
-	try {
-		const fn = await getFunction(
-			props.apiClient,
-			props.projectId,
-			branchId,
-			props.slug,
-		);
-		before = fn.current_deployment?.id;
-		// A function keeps the runtime it was first deployed with.
-		const deployed =
-			fn.active_deployment?.runtime ?? fn.current_deployment?.runtime;
-		if (deployed !== undefined && deployed !== runtime) {
-			throw new Error(
-				`Function "${props.slug}" is deployed as ${deployed}, and a function's runtime can't change, so it can't be deployed as ${runtime}. ` +
-					`Deploy ${runtime} code as a new function with another slug.`,
-			);
-		}
-	} catch (err: unknown) {
-		if (!(isNeonApiError(err) && err.status === 404)) throw err;
-	}
-
 	await retryOnLock(() =>
 		createDeployment(
 			props.apiClient,

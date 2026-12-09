@@ -1,3 +1,4 @@
+import { ErrorCode, PlatformError } from "@neon/config";
 import {
 	type CredentialInputs,
 	recordCredentialInputs,
@@ -169,6 +170,27 @@ describe("isNetworkError", () => {
 
 	it('detects a browser-style "Failed to fetch" message', () => {
 		expect(isNetworkError(new TypeError("Failed to fetch"))).toBe(true);
+	});
+
+	it("does not mask a PlatformError quoting another tool's fetch failure", () => {
+		const uvFailure = new PlatformError(
+			ErrorCode.InvalidConfig,
+			'Function "api": installing its dependencies failed.\nerror: Failed to fetch: `https://pypi.org/simple/fastapi/`',
+		);
+		expect(isNetworkError(uvFailure)).toBe(false);
+		// The API adapter's own network failures still count, through their cause.
+		const cause = Object.assign(new TypeError("fetch failed"), {
+			cause: Object.assign(new Error("connect ECONNREFUSED"), {
+				code: "ECONNREFUSED",
+			}),
+		});
+		expect(
+			isNetworkError(
+				new PlatformError(ErrorCode.NetworkError, "Could not reach", {
+					cause,
+				}),
+			),
+		).toBe(true);
 	});
 
 	it('detects a "Network Error" message', () => {

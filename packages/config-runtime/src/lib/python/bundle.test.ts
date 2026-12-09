@@ -1,5 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, rmSync } from "node:fs";
+import {
+	chmodSync,
+	mkdirSync,
+	mkdtempSync,
+	rmSync,
+	symlinkSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { unzipSync } from "fflate";
@@ -97,6 +103,24 @@ describe("zipStagedBundle", () => {
 		);
 		expect(tooMany).toContain("has more than 2 files");
 	});
+});
+
+describe("zipStagedBundle with what a build leaves behind", () => {
+	test.skipIf(process.platform === "win32")(
+		"a symlink is refused, naming it and the build",
+		async () => {
+			writeTree(root, {
+				"main.py": "app = 1\n",
+				"node_modules/x/cli.js": "",
+			});
+			mkdirSync(join(root, "node_modules/.bin"), { recursive: true });
+			symlinkSync("../x/cli.js", join(root, "node_modules/.bin/x"));
+			const message = await failure(zipStagedBundle("api", root));
+			expect(message).toContain(
+				'Function "api": the bundle has node_modules/.bin/x, which is a symlink. The build command left it there',
+			);
+		},
+	);
 });
 
 describe("pythonBundleOptionsFor", () => {

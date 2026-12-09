@@ -258,6 +258,33 @@ describe("ensurePinnedUv", () => {
 		expect(message).toContain("set NEON_UV");
 	});
 
+	test("a failure on every address names the first one's error", async () => {
+		const { download } = fakeWheel();
+		// What Node's fetch throws when both IPv4 and IPv6 connections are refused.
+		const refused = async (): Promise<Response> => {
+			throw new TypeError("fetch failed", {
+				cause: Object.assign(
+					new AggregateError(
+						[
+							Object.assign(
+								new Error("connect ECONNREFUSED 1.2.3.4:443"),
+								{ code: "ECONNREFUSED" },
+							),
+						],
+						"",
+					),
+					{ code: "ECONNREFUSED" },
+				),
+			});
+		};
+		const message = await failure(
+			ensurePinnedUv(options(download, refused)),
+		);
+		expect(message).toContain(
+			`${download.url}: the connection failed: connect ECONNREFUSED 1.2.3.4:443\n`,
+		);
+	});
+
 	test("a connection failure names its socket error and leaves no network cause behind", async () => {
 		const { download } = fakeWheel();
 		// What Node's fetch throws when a firewall resets the connection.

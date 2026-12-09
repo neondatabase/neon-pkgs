@@ -228,7 +228,8 @@ const lockPythonProject = async (
 		);
 		return false;
 	}
-	return (await run(uv, ["lock"], dir)).ok;
+	// uv is a native executable, and cmd.exe would split a path with a space in it.
+	return (await run(uv, ["lock"], dir, undefined, { shell: false })).ok;
 };
 
 const assertSlug = (slug: string | undefined): void => {

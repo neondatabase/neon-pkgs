@@ -1,5 +1,5 @@
 import { dirname, isAbsolute, resolve } from "node:path";
-import { resolveConfig } from "@neon/config";
+import { resolveConfig, resolveFunctionEnv } from "@neon/config";
 import {
 	buildPythonFunctionBundle,
 	type PythonBundleOptions,
@@ -49,7 +49,12 @@ export const declaredPythonFunction = async (
 			: resolve(configDir, fn.source),
 		...(fn.entrypoint ? { entrypoint: fn.entrypoint } : {}),
 		...(fn.build ? { build: fn.build } : {}),
-		env: fn.env,
+		// What `neon deploy` gives the build too: literal values and the declared ones that
+		// are set.
+		env: {
+			...fn.env,
+			...resolveFunctionEnv(fn.envVars, "development").env,
+		},
 	};
 };
 

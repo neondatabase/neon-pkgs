@@ -1,4 +1,5 @@
 import {
+	chmod,
 	cp,
 	mkdir,
 	mkdtemp,
@@ -330,12 +331,22 @@ async function installProjectMetadata(args: {
 }): Promise<{ pth: string; sourceRoot: string }> {
 	const { slug, project, target } = args;
 	const built = join(args.scratch, "project");
+	// Built from a throwaway copy: a backend such as setuptools writes build/ and *.egg-info
+	// into the tree it builds, which would otherwise ship in the bundle.
+	const buildable = join(args.scratch, "source");
+	await cp(project, buildable, {
+		recursive: true,
+		filter: (path) =>
+			!relative(project, path)
+				.split(sep)
+				.some((segment) => SKIPPED_DIRECTORIES.has(segment)),
+	});
 	// `--no-sources`: a copy of a workspace member is outside the workspace, so uv would
 	// refuse its `{ workspace = true }` sources. With `--no-deps` they decide nothing.
 	await pipInstall(
 		slug,
 		args.uv,
-		["--no-sources", project],
+		["--no-sources", buildable],
 		built,
 		args.workspaceRoot,
 		args.env,
@@ -563,6 +574,8 @@ export async function writeConsoleScripts(target: string): Promise<string[]> {
 			// A new file rather than an edit in place, in case uv linked it to another copy.
 			await rm(path, { force: true });
 			await writeFile(path, consoleScriptSource(script), { mode: 0o755 });
+			// writeFile's mode is masked by the umask; the bundle records this one.
+			await chmod(path, 0o755);
 			written.push(script.name);
 		}
 	}
@@ -644,6 +657,7 @@ export async function rewriteConsoleScripts(bin: string): Promise<string[]> {
 		await writeFile(path, [`#!${RUNTIME_PYTHON}`, ...rest].join("\n"), {
 			mode,
 		});
+		await chmod(path, mode & 0o777);
 		rewritten.push(entry.name);
 	}
 	return rewritten.sort();

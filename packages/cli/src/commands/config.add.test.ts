@@ -593,6 +593,31 @@ describe("config add function with a source directory", () => {
 		expect(read("neon.ts")).toBe(before);
 	});
 
+	test("refuses an app found in the project that neon.ts can't name", async () => {
+		writeFileSync(join(workspace, "neon.ts"), renderNeonConfig([]));
+		tree({ "api/pyproject.toml": "" });
+		const before = read("neon.ts");
+
+		await expect(
+			addCmd({
+				cwd: workspace,
+				target: { kind: "function", slug: "api", source: "api" },
+				prompter: null,
+				inspectPython: finds({
+					lock: { path: "uv.lock" },
+					app: {
+						app: "módulo:app",
+						via: "pyproject",
+						file: "módulo.py",
+					},
+				}),
+			}),
+		).rejects.toThrow(
+			"The project's app is módulo:app, but neon.ts can't use it",
+		);
+		expect(read("neon.ts")).toBe(before);
+	});
+
 	test("creating neon.ts for a Python function installs nothing", async () => {
 		tree({ "api/pyproject.toml": "" });
 		const calls: string[][] = [];

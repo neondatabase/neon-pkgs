@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
+import { lstat, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, posix, relative, sep } from "node:path";
 import {
@@ -234,9 +234,13 @@ export async function zipStagedBundle(
 			}
 			const name = relative(root, path).split(sep).join("/");
 			if (!entry.isFile()) {
+				// The copy of the source has only files, so the build command left it.
 				throw new PlatformError(
-					ErrorCode.InternalError,
-					`Function "${slug}" bundle has ${name}, which isn't a regular file.`,
+					ErrorCode.InvalidConfig,
+					[
+						`Function "${slug}": the bundle has ${name}, which ${entry.isSymbolicLink() ? "is a symlink" : "isn't a regular file"}. The build command left it there, and a bundle can only hold files.`,
+						"Copy what it points to instead, or remove it (and directories the build only needed, such as node_modules) at the end of the build command.",
+					].join("\n"),
 				);
 			}
 			files += 1;
@@ -304,7 +308,8 @@ async function describeLargest(root: string): Promise<string> {
 }
 
 async function sizeOf(path: string): Promise<number> {
-	const info = await stat(path);
+	// lstat: a symlink the build left behind may dangle or point back up.
+	const info = await lstat(path);
 	if (!info.isDirectory()) return info.size;
 	let total = 0;
 	for (const name of await readdir(path))

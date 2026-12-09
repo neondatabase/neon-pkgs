@@ -265,13 +265,23 @@ export async function ensurePinnedUv(
  */
 function describeFetchFailure(error: unknown): string {
 	if (!(error instanceof Error)) return String(error);
-	const inner = error.cause;
+	let inner = error.cause;
 	if (!(inner instanceof Error)) return error.message;
-	const code = (inner as { code?: unknown }).code;
-	if (typeof code !== "string" || inner.message.includes(code)) {
-		return `the connection failed: ${inner.message}`;
+	// A connection tried on several addresses fails with an AggregateError, which has a code
+	// but no message of its own; its first attempt says what happened.
+	const first: unknown =
+		inner instanceof AggregateError ? inner.errors[0] : undefined;
+	const code =
+		(inner as { code?: unknown }).code ??
+		(first as { code?: unknown } | undefined)?.code;
+	if (inner.message === "" && first instanceof Error) inner = first;
+	const message = (inner as Error).message;
+	if (typeof code !== "string" || message.includes(code)) {
+		return `the connection failed: ${message || "no details"}`;
 	}
-	return `the connection failed: ${code}, ${inner.message}`;
+	return message === ""
+		? `the connection failed: ${code}`
+		: `the connection failed: ${code}, ${message}`;
 }
 
 /** Whether the cache holds an intact binary: present, and matching the hash recorded for it. */
