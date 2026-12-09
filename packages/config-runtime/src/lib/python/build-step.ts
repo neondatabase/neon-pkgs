@@ -16,6 +16,8 @@ export type BuildStepOptions = {
 	 * uv.lock define the environment the command runs in; nothing is written there.
 	 */
 	project: string;
+	/** The Python 3.14 the build runs on: the CLI's own. */
+	python?: string | undefined;
 	/** The function's `build` command from neon.ts, run with `sh -c` (cmd.exe on Windows). */
 	build?: string | undefined;
 	/** The command's environment: the function's environment from neon.ts over the CLI's. */
@@ -126,7 +128,17 @@ async function uvRun(
 	try {
 		return await runCommand(
 			options.uv,
-			["run", "--project", options.project, "--locked", "--", ...command],
+			[
+				"run",
+				"--project",
+				options.project,
+				// The CLI's Python 3.14, which the bundle is built for, not whichever one
+				// requires-python lets uv pick or download.
+				...(options.python ? ["--python", options.python] : []),
+				"--locked",
+				"--",
+				...command,
+			],
 			{ cwd: options.staged, env, onOutput: options.onOutput },
 		);
 	} catch (cause) {

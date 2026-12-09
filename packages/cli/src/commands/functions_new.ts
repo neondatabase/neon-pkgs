@@ -515,7 +515,8 @@ export const scaffoldFromTemplate = async (
 				.split(sep)
 				.join("/");
 			const source = rel === "" ? "." : rel;
-			const add = `${cli} functions add ${fn.slug} --source ${source} --entrypoint ${fn.python?.entrypoint ?? "main:app"} -y`;
+			const config = options.config ? ` --config ${options.config}` : "";
+			const add = `${cli} functions add ${fn.slug}${config} --source ${source} --entrypoint ${fn.python?.entrypoint ?? "main:app"} -y`;
 			nextSteps.push(`Next: \`${add}\` to declare it in neon.ts.`);
 			next.push(add);
 		}

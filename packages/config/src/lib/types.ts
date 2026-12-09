@@ -566,9 +566,11 @@ export interface PythonFunctionDef extends FunctionDefCommon {
 	/**
 	 * A shell command run before deploying, in a copy of the function's directory, through
 	 * `uv run` in the project's environment. Everything it writes into that copy ships with
-	 * the function.
+	 * the function. The copy has no `node_modules`, and a bundle can't hold the symlinks an
+	 * install leaves, so a frontend build installs and cleans up itself, as in the second
+	 * example.
 	 * @example "python manage.py collectstatic --noinput"
-	 * @example "npm run build"
+	 * @example "npm ci && npm run build && rm -rf node_modules"
 	 */
 	build?: string;
 	/** Node functions only. */

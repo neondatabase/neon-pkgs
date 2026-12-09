@@ -135,6 +135,8 @@ export async function installDependencies(
 			name,
 			"--locked",
 			"--no-dev",
+			// Groups in [tool.uv] default-groups (test, lint) aren't the function's either.
+			"--no-default-groups",
 			"--no-editable",
 			"--format",
 			"requirements-txt",
