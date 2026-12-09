@@ -47,8 +47,7 @@ export interface NeonConfig<Throw extends boolean = false> {
 	 *
 	 * Unset by default: calls are unbounded, as they have always been. Set it to bound
 	 * them, and pass `Infinity` on a call that needs to opt back out of a client-wide
-	 * value — a large `functions.deploy` upload, say. `storage.objects.get` resolves with
-	 * a stream once the response headers arrive, so the deadline does not cover reading it.
+	 * value — a large `storage.objects.get` download or a `functions.deploy` upload, say.
 	 *
 	 * Separate from `wait.timeoutMs`, which budgets readiness polling rather than a
 	 * request.

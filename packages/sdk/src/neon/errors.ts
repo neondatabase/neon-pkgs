@@ -351,18 +351,6 @@ export function isBodyReadFailure(error: unknown): boolean {
 	);
 }
 
-/** The error for a response body that stopped partway. */
-export function bodyReadError(
-	cause: unknown,
-	status: number,
-): NeonNetworkError {
-	const reason = describeTransportFailure(cause);
-	return new NeonNetworkError(
-		`Network error: the Neon API's ${status} response ended before its body was complete (${reason}).`,
-		{ cause, reason },
-	);
-}
-
 /**
  * Build the right {@link NeonError} subclass from a raw client result. `error` is the
  * decoded error body (Neon `GeneralError`); `response` is present unless the failure was
@@ -383,10 +371,16 @@ export function toNeonError(
 	}
 	// The generated client reads the body after `fetch` resolved, so a connection that
 	// drops mid-body arrives here with the response's headers and status.
-	if (isBodyReadFailure(error)) return bodyReadError(error, response.status);
+	const status = response.status;
+	if (isBodyReadFailure(error)) {
+		const reason = describeTransportFailure(error);
+		return new NeonNetworkError(
+			`Network error: the Neon API's ${status} response ended before its body was complete (${reason}).`,
+			{ cause: error, reason },
+		);
+	}
 
 	const parsed = readApiErrorBody(error);
-	const status = response.status;
 	const message =
 		parsed.message ?? `Neon API request failed with status ${status}.`;
 	const init = {
