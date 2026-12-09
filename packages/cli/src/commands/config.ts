@@ -75,6 +75,7 @@ import { isCi, isInteractiveTerminal } from "../env.js";
 import { loadEnvFileIntoProcess } from "../env_file.js";
 import { DetailedError } from "../errors.js";
 import {
+	PromptCancelled,
 	type Prompter,
 	type PythonAddFlags,
 	type PythonFunctionPlan,
@@ -1140,16 +1141,26 @@ export const addCmd = async (props: ConfigAddProps): Promise<void> => {
 				? terminalPrompter
 				: undefined
 			: (props.prompter ?? undefined);
-	const plan =
-		props.target.kind === "function"
-			? await planFunctionAdd(
-					props.target,
-					configPath,
-					props.config,
-					prompter,
-					props.inspectPython,
-				)
-			: planAdd(props.target, configPath, props.config);
+	let plan: PlannedAdd;
+	try {
+		plan =
+			props.target.kind === "function"
+				? await planFunctionAdd(
+						props.target,
+						configPath,
+						props.config,
+						prompter,
+						props.inspectPython,
+					)
+				: planAdd(props.target, configPath, props.config);
+	} catch (error) {
+		// Cancelling a question is an answer, so it is reported, not raised.
+		if (error instanceof PromptCancelled) {
+			log.info("%s", error.message);
+			return;
+		}
+		throw error;
+	}
 	if (plan.python) {
 		// neon.ts runs the project's own @neon/config when it has one.
 		const problem = pythonFunctionsConfigProblem(dirname(configPath));
