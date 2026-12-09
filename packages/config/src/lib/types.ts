@@ -697,8 +697,8 @@ export interface PreviewInput {
 /**
  * Per-branch deploy tuning for a single function. Returned (per slug) by the `branch`
  * closure. Deliberately **cannot** change the function's existence, source, name, env
- * **keys**, or memory — so the static secret/function set stays sound. Runtime selection
- * and the custom-domain list may vary per branch.
+ * **keys**, memory or runtime — so the static secret/function set stays sound. `runtime`
+ * may only restate the function's own; the custom-domain list may vary per branch.
  */
 export interface FunctionTuning {
 	/**

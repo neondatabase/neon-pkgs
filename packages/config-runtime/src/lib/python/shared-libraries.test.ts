@@ -221,6 +221,20 @@ describe("checkSharedLibraries", () => {
 		);
 	});
 
+	test("only warns for another platform's library in a pure-Python wheel", async () => {
+		distribution("debugpy", "1.8.0", {
+			"debugpy/attach_linux_amd64.so": elf({ machine: X86_64 }),
+		});
+		write(
+			".neon/site-packages/debugpy-1.8.0.dist-info/WHEEL",
+			"Wheel-Version: 1.0\nTag: py2-none-any\nTag: py3-none-any\n",
+		);
+		const result = await check();
+		expect(result.warnings).toEqual([
+			'Function "api": .neon/site-packages/debugpy/attach_linux_amd64.so (from debugpy 1.8.0) isn\'t built for Linux arm64. debugpy is pure Python, so it ships as is, but nothing can load it on Neon.',
+		]);
+	});
+
 	test("the function's own libraries may use each other and the image", async () => {
 		write("native/ext.so", elf({ needed: ["libhelper.so", "libm.so.6"] }));
 		write("native/libhelper.so", elf({ needed: ["libc.so.6"] }));

@@ -522,10 +522,10 @@ describe("functions new", () => {
 				packages: [],
 				install: "skipped",
 			});
+			// `neon dev` can't run a Python function yet, so only the deploy is suggested.
 			expect(result.next).toEqual([
 				"uv lock --directory functions/pyhello",
-				expect.stringContaining("dev"),
-				expect.stringContaining("config apply"),
+				"neon config apply",
 			]);
 		});
 
