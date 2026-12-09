@@ -37,9 +37,10 @@ export const PYTHON_BUNDLE_LIMITS: PythonBundleLimits = {
 
 /**
  * The most files the ZIP writer can record. fflate writes no ZIP64 records, so the
- * archive's entry count is 16 bits, and a larger count would corrupt the archive.
+ * archive's entry count is 16 bits, and a larger count would corrupt the archive. 0xFFFF
+ * itself tells a reader to look for a ZIP64 record, so the limit is one below it.
  */
-export const ZIP_WRITER_MAX_ENTRIES = 65_535;
+export const ZIP_WRITER_MAX_ENTRIES = 65_534;
 
 export type PythonBundleOptions = {
 	/** The function's key in neon.ts, for messages. */
@@ -152,6 +153,9 @@ export async function buildPythonFunctionBundle(
 		}
 
 		const sitePackages = join(staged, ".neon", "site-packages");
+		// The CLI's own Python 3.14 builds any source distribution and compiles the bytecode.
+		const python =
+			options.python ?? (await ensureUvPython({ uv, env: processEnv }));
 		// uv reads the workspace and the lock where they are; only the project's own
 		// metadata is built, from the copy.
 		const installed = await installDependencies({
@@ -161,6 +165,7 @@ export async function buildPythonFunctionBundle(
 			projectCopy: staged,
 			target: sitePackages,
 			env: processEnv,
+			python,
 		});
 		onProgress?.(
 			`Installed ${count(installed.distributions.length, "package")} for Linux arm64 from uv.lock`,
@@ -186,8 +191,6 @@ export async function buildPythonFunctionBundle(
 		await writeFunctionJson(staged, options.entrypoint);
 		onProgress?.(`App ${options.entrypoint}`);
 
-		const python =
-			options.python ?? (await ensureUvPython({ uv, env: processEnv }));
 		const bytecode = await compileBytecode({
 			python,
 			directories: [{ path: staged, recordedAs: BUNDLE_ROOT_IN_VM }],

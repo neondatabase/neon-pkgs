@@ -103,6 +103,8 @@ class Copier {
 	readonly files: string[] = [];
 	/** Real paths of the directories being copied right now, to catch symlink cycles. */
 	private readonly copying = new Set<string>();
+	/** Whether a directory is a virtual environment, by its path. */
+	private readonly venvs = new Map<string, Promise<boolean>>();
 
 	constructor(
 		private readonly slug: string,
@@ -169,6 +171,12 @@ class Copier {
 		if (this.isExcluded(destinationPath, segments)) return;
 
 		const absolute = join(realDir, ...segments);
+		// A virtual environment by any name (venv/, env/): git lists its files one by one, and
+		// walking reaches the directory itself.
+		for (let depth = 1; depth <= segments.length; depth++) {
+			if (await this.isVenv(join(realDir, ...segments.slice(0, depth))))
+				return;
+		}
 		const stats = await lstat(absolute).catch(() => null);
 		// git lists files deleted from the work tree, and sparse checkouts, from the index.
 		if (stats === null) return;
@@ -228,6 +236,19 @@ class Copier {
 		// The bundle records Unix modes, so executable scripts keep working once deployed.
 		await chmod(to, mode & 0o777);
 		this.files.push(destinationPath);
+	}
+
+	/** Every virtual environment has a pyvenv.cfg at its top. */
+	private isVenv(dir: string): Promise<boolean> {
+		let known = this.venvs.get(dir);
+		if (known === undefined) {
+			known = lstat(join(dir, "pyvenv.cfg")).then(
+				(stats) => stats.isFile(),
+				() => false,
+			);
+			this.venvs.set(dir, known);
+		}
+		return known;
 	}
 
 	private isExcluded(destinationPath: string, segments: string[]): boolean {

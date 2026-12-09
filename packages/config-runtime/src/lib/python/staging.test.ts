@@ -73,6 +73,8 @@ describe("stageSource outside a git work tree", () => {
 			".env.local": "SECRET=2",
 			"pkg/.env.production": "SECRET=3",
 			".venv/lib/x.py": "",
+			"venv/pyvenv.cfg": "home = /usr/bin\n",
+			"venv/lib/site.py": "",
 			"__pycache__/main.cpython-314.pyc": "",
 			"pkg/__pycache__/mod.pyc": "",
 			"pkg/mod.py": "",
@@ -180,6 +182,17 @@ describe("stageSource in a git work tree", () => {
 		const { files } = await stage(root);
 		// git lists `.neon/project.json` as one path; the root `.neon` is still left out.
 		expect(files).toEqual(["lib/.neon/kept.json", "main.py"]);
+	});
+
+	test("leaves out a virtual environment whatever its name", async () => {
+		initRepo(root);
+		writeTree(root, {
+			"main.py": "",
+			"env/pyvenv.cfg": "home = /usr/bin\n",
+			"env/lib/site.py": "",
+		});
+		const { files } = await stage(root);
+		expect(files).toEqual(["main.py"]);
 	});
 
 	test("skips files deleted from the work tree but still in the index", async () => {
