@@ -117,6 +117,23 @@ describe("findUvLock", () => {
 		).resolves.toBe(join(root, "api/uv.lock"));
 	});
 
+	test.skipIf(process.platform === "win32")(
+		"looks above a symlinked source's real directory",
+		async () => {
+			tree({
+				".git": null,
+				"python/uv.lock": "",
+				"python/functions/api/pyproject.toml": "",
+			});
+			symlinkSync(join(root, "python/functions/api"), join(root, "api"));
+			const found = await findUvLock({
+				slug: "api",
+				source: join(root, "api"),
+			});
+			expect(found.endsWith(join("python", "uv.lock"))).toBe(true);
+		},
+	);
+
 	test("finds a workspace root's lock above the function", async () => {
 		tree({
 			".git": null,

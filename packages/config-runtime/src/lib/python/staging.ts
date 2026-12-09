@@ -90,6 +90,16 @@ export async function stageSource(
 
 	const copier = new Copier(slug, source, destination, excluded, git);
 	await copier.copySource();
+	if (copier.files.length === 0 && (await readdir(source)).length > 0) {
+		// Most likely git ignores the whole directory, such as a generated one.
+		throw new PlatformError(
+			ErrorCode.InvalidConfig,
+			[
+				`Function "${slug}": nothing in ${source} would be deployed. Every file there is ignored by git or left out as tool state (.venv, node_modules, .env files).`,
+				"If git ignores the directory, stop ignoring it, or add the files to git.",
+			].join("\n"),
+		);
+	}
 	return { files: copier.files.sort() };
 }
 

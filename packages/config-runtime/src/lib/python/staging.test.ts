@@ -212,6 +212,23 @@ describe("stageSource in a git work tree", () => {
 		expect(files).toEqual(["main.py"]);
 	});
 
+	test("fails when git ignores the whole source directory", async () => {
+		initRepo(root);
+		writeTree(root, {
+			".gitignore": "generated/\n",
+			"generated/api/main.py": "",
+		});
+		const message = await failure(
+			stageSource({
+				slug: "api",
+				source: join(root, "generated/api"),
+				destination: out,
+			}),
+		);
+		expect(message).toContain("nothing in");
+		expect(message).toContain("ignored by git");
+	});
+
 	test("leaves out a virtual environment whatever its name", async () => {
 		initRepo(root);
 		writeTree(root, {

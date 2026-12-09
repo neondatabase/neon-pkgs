@@ -10,6 +10,7 @@ import {
 	resolveConfig,
 	resolveFunctionEnv,
 } from "@neon/config";
+import { log } from "../log.js";
 import { loadProjectConfig } from "../project.js";
 
 /**
@@ -72,7 +73,21 @@ export const resolveFunctionsFromConfig = async (
 		exists: branchName !== undefined,
 	});
 
-	const functions = resolved.preview?.functions ?? [];
+	const declared = resolved.preview?.functions ?? [];
+	// neon dev can't run Python functions yet. They are left out, so the Node ones beside
+	// them still run, and refused only when nothing else is left to serve.
+	const python = declared.filter((fn) => fn.runtime === "python314");
+	const functions = declared.filter((fn) => fn.runtime !== "python314");
+	const [first] = python;
+	if (first !== undefined && functions.length === 0) {
+		throw pythonNotServed(first.slug);
+	}
+	for (const fn of python) {
+		log.warning(
+			"Function %s is a python314 function, and `neon dev` can't run Python functions locally yet, so it isn't served. Deploy it with `neon config apply`.",
+			fn.slug,
+		);
+	}
 	const planned = functions.map((fn) => {
 		const source = resolveFunctionSource(fn.source, configDir);
 		if (!existsSync(source)) {
@@ -119,6 +134,11 @@ export const findConfigFunctionBySource = async (
 const resolveFunctionSource = (source: string, configDir: string): string =>
 	isAbsolute(source) ? source : resolve(configDir, source);
 
+const pythonNotServed = (slug: string): Error =>
+	new Error(
+		`Function "${slug}" is a python314 function, and \`neon dev\` can't run Python functions locally yet. Deploy it with \`neon config apply\`.`,
+	);
+
 const toPlannedFunction = (
 	fn: ResolvedFunctionConfig,
 	source: string,
@@ -126,9 +146,7 @@ const toPlannedFunction = (
 	// neon.ts can declare a Python function before this version can run one; refuse it
 	// rather than serving it as Node.
 	if (fn.runtime === "python314") {
-		throw new Error(
-			`Function "${fn.slug}" is a python314 function, and \`neon dev\` can't run Python functions locally yet. Deploy it with \`neon config apply\`.`,
-		);
+		throw pythonNotServed(fn.slug);
 	}
 	const port = devPort(fn.dev);
 	const declaredEnv = resolveFunctionEnv(fn.envVars, "development").env;
