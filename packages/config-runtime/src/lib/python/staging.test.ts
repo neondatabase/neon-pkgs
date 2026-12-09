@@ -184,6 +184,34 @@ describe("stageSource in a git work tree", () => {
 		expect(files).toEqual(["lib/.neon/kept.json", "main.py"]);
 	});
 
+	test("leaves out a .env directory's files, which git lists one by one", async () => {
+		initRepo(root);
+		writeTree(root, {
+			"main.py": "",
+			".env/secrets.json": "{}",
+			".env.local/key": "",
+		});
+		const { files } = await stage(root);
+		expect(files).toEqual(["main.py"]);
+	});
+
+	test("asks git about the source directory even when a hook exported GIT_DIR", async () => {
+		initRepo(root);
+		writeTree(root, {
+			"api/main.py": "",
+			"api/ignored.py": "",
+			".gitignore": "ignored.py\n",
+		});
+		// What git exports to a hook it runs from the repository root.
+		vi.stubEnv("GIT_DIR", ".git");
+		const { files } = await stageSource({
+			slug: "api",
+			source: join(root, "api"),
+			destination: out,
+		});
+		expect(files).toEqual(["main.py"]);
+	});
+
 	test("leaves out a virtual environment whatever its name", async () => {
 		initRepo(root);
 		writeTree(root, {

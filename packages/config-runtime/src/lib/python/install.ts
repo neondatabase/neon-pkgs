@@ -570,6 +570,8 @@ export async function writeConsoleScripts(target: string): Promise<string[]> {
 		).catch(() => undefined);
 		if (text === undefined) continue;
 		for (const script of consoleScripts(text)) {
+			// The name becomes a file in bin/, so one that would leave it is skipped.
+			if (/[\\/]/.test(script.name) || script.name === "..") continue;
 			await mkdir(bin, { recursive: true });
 			for (const leftover of [
 				`${script.name}.exe`,
@@ -697,8 +699,17 @@ export async function assertNoBuildMachinePaths(
 	target: string,
 	paths: readonly string[],
 ): Promise<void> {
+	// The runtime's own mount point, and the directories above it, are what the CLI writes
+	// into the .pth on purpose; a build machine whose project happens to be there isn't
+	// leaking anything.
+	const runtimePath = (path: string) =>
+		path === RUNTIME_ROOT || RUNTIME_ROOT.startsWith(`${path}/`);
 	const needles = [
-		...new Set(paths.filter((path) => path.length > 1).flatMap(spellings)),
+		...new Set(
+			paths
+				.filter((path) => path.length > 1 && !runtimePath(path))
+				.flatMap(spellings),
+		),
 	]
 		.sort((a, b) => b.length - a.length)
 		.map((path) => ({ path, pattern: wholePathPattern(path) }));

@@ -9,6 +9,7 @@ import {
 import { assertEntrypointModule } from "./app.js";
 import { runBuildStep } from "./build-step.js";
 import { compileBytecode } from "./bytecode.js";
+import { findUvLock } from "./detect.js";
 import { writeFunctionJson } from "./function-json.js";
 import { type InstalledDistribution, installDependencies } from "./install.js";
 import { checkSharedLibraries } from "./shared-libraries.js";
@@ -125,6 +126,9 @@ export async function buildPythonFunctionBundle(
 	// Resolved once: the build step runs uv from the staged copy, where a relative path
 	// would name something else.
 	const source = resolve(options.source);
+	// Before anything else: a missing lock would otherwise surface as the build command's
+	// or uv export's failure.
+	await findUvLock({ slug, source });
 	const processEnv = options.processEnv ?? process.env;
 	const uv =
 		options.uv ?? (await ensurePinnedUv({ override: options.uvOverride }));
@@ -146,7 +150,7 @@ export async function buildPythonFunctionBundle(
 				staged,
 				project: source,
 				build: options.build,
-				env: { ...processEnv, ...(options.env ?? {}) },
+				env: buildEnv(processEnv, options.env),
 				onOutput: options.onBuildOutput,
 			});
 			for (const warning of built.warnings) options.onWarning?.(warning);
@@ -213,6 +217,23 @@ export async function buildPythonFunctionBundle(
 	} finally {
 		await rm(staged, { recursive: true, force: true });
 	}
+}
+
+/**
+ * The build command's environment: the CLI's, with the function's from neon.ts over it. An
+ * empty value is how a deploy removes a variable, so the deployed function won't have it,
+ * and neither does the build.
+ */
+function buildEnv(
+	processEnv: NodeJS.ProcessEnv,
+	functionEnv: Readonly<Record<string, string>> | undefined,
+): NodeJS.ProcessEnv {
+	const env: NodeJS.ProcessEnv = { ...processEnv };
+	for (const [key, value] of Object.entries(functionEnv ?? {})) {
+		if (value === "") delete env[key];
+		else env[key] = value;
+	}
+	return env;
 }
 
 type StagedArchive = Omit<PythonBundle, "distributions">;
