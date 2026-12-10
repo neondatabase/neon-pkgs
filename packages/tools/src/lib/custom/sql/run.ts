@@ -1,5 +1,7 @@
 import type { NeonClient } from "@neon/sdk";
+import { NeonDbError } from "@neondatabase/serverless";
 import * as z from "zod";
+import { NeonToolCallerError } from "../../caller-error.js";
 import {
 	bindTool,
 	publishedId,
@@ -120,6 +122,43 @@ export const runTransaction = async (
 	return query.transaction(
 		statements.map((statement) => query.query(statement)),
 	);
+};
+
+/**
+ * Each statement as its own request, outside a transaction, so statements Postgres
+ * refuses in a transaction block (`CREATE INDEX CONCURRENTLY`) run. Stops at the first
+ * failure; the statements before it stay applied, and the error says how many.
+ */
+export const runStatementsInOrder = async (
+	neonClient: NeonClient<true>,
+	target: ConnectionTarget,
+	statements: readonly string[],
+	context: NeonToolExecutionContext,
+	signal?: AbortSignal,
+): Promise<Row[][]> => {
+	const connection = await resolveConnection(
+		neonClient,
+		target,
+		context,
+		signal,
+	);
+	const query = sqlClient(connection.uri, signal);
+	const results: Row[][] = [];
+	for (const [index, statement] of statements.entries()) {
+		try {
+			results.push(await query.query(statement));
+		} catch (error) {
+			if (
+				statements.length > 1 &&
+				(error instanceof NeonDbError ||
+					error instanceof NeonToolCallerError)
+			) {
+				error.message = `Applied ${index} of ${statements.length} statements; statement ${index + 1} failed: ${error.message}`;
+			}
+			throw error;
+		}
+	}
+	return results;
 };
 
 export const explainStatement = (
