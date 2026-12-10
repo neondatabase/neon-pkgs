@@ -3,6 +3,7 @@ import { recordCommandSuccessExtras } from "../analytics.js";
 import { readContextFile } from "../context.js";
 import { AGENT_MCP_SKIP_MESSAGE } from "../init/copy.js";
 import { log } from "../log.js";
+import { codexTrustWarning } from "../mcp/codex_trust.js";
 import {
 	existingNeonApiKey,
 	installNeonMcpServer,
@@ -345,6 +346,12 @@ export const setupNeonMcp = async (
 				log.warning(
 					"Pi reads MCP servers through pi-mcp-adapter. Install it with `pi install npm:pi-mcp-adapter`, then run /reload in Pi.",
 				);
+			}
+			if (agent === "codex" && plan.scope === "project") {
+				const warning = codexTrustWarning(cwd);
+				if (warning) {
+					log.warning(warning);
+				}
 			}
 		} else {
 			rows.push({
