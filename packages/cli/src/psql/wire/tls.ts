@@ -221,7 +221,7 @@ function certificateSignatureHash(der: Buffer): string {
 
 	const params = readDerHeader(der, end, 0x30);
 	if (params.start === params.end || der[params.start] !== 0xa0) {
-		return DIGEST_BY_OID["1.3.14.3.2.26"];
+		return "sha256";
 	}
 	const hashField = readDerHeader(der, params.start, 0xa0);
 	const hashAlgorithm = readDerHeader(der, hashField.start, 0x30);
@@ -868,8 +868,8 @@ function upgradeToTls(
 						}
 					} catch {
 						// Best-effort: a missing peer cert or an unsupported signature
-						// algorithm => no channel binding. SASL
-						// path will fall back to SCRAM-SHA-256 (non-PLUS).
+						// algorithm => no channel binding. SASL path will fall back to
+						// SCRAM-SHA-256 (non-PLUS).
 						channelBindingData = null;
 					}
 					resolve({
