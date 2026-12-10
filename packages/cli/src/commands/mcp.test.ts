@@ -386,16 +386,37 @@ describe("neon mcp", () => {
 			expect(stderr).not.toMatch(/WARNING/);
 		});
 
-		test("writes every agent when git output is unusable", async ({
+		test("warns when Codex marks the folder untrusted under a trusted git root", async ({
 			testCliCommand,
 		}) => {
 			const { home, cwd } = scratch();
-			const fakeBin = mkdtempSync(join(tmpdir(), "neon-mcp-bin-"));
-			dirs.push(fakeBin);
-			writeFileSync(join(fakeBin, "git"), '#!/bin/sh\necho "$@"\n', {
-				mode: 0o755,
+			gitInit(cwd);
+			const app = join(cwd, "app");
+			mkdirSync(app);
+			mkdirSync(join(home, ".codex"), { recursive: true });
+			writeFileSync(
+				join(home, ".codex", "config.toml"),
+				`[projects."${realpathSync(cwd)}"]\ntrust_level = "trusted"\n[projects."${realpathSync(app)}"]\ntrust_level = "untrusted"\n`,
+			);
+			const { stderr } = await testCliCommand(CODEX_ARGS, {
+				...runOptions(home, app),
+				apiKey: false,
 			});
-			writeFileSync(join(cwd, ".git"), "gitdir: missing/worktrees/wt\n");
+			const appRoot = realpathSync(app);
+			const configPath = join(home, ".codex", "config.toml");
+			expect(strip(stderr)).toContain(
+				`WARNING: Codex ignores .codex/config.toml until you trust ${appRoot}. Open Codex there and choose to trust the folder, or add [projects.'${appRoot}'] with trust_level = "trusted" to ${configPath}.`,
+			);
+		});
+
+		test("writes every agent when .git points to a missing worktree", async ({
+			testCliCommand,
+		}) => {
+			const { home, cwd } = scratch();
+			writeFileSync(
+				join(cwd, ".git"),
+				"gitdir: ../missing-main/worktrees/wt\n",
+			);
 			const { stdout, stderr } = await testCliCommand(
 				[
 					"mcp",
@@ -407,15 +428,7 @@ describe("neon mcp", () => {
 					"--agent",
 					"cursor",
 				],
-				{
-					...runOptions(home, cwd),
-					env: {
-						HOME: home,
-						CI: "true",
-						PATH: `${fakeBin}:${process.env.PATH}`,
-					},
-					apiKey: false,
-				},
+				{ ...runOptions(home, cwd), apiKey: false },
 			);
 			expect(
 				readFileSync(join(cwd, ".codex", "config.toml"), "utf8"),
@@ -430,6 +443,20 @@ describe("neon mcp", () => {
 			expect(strip(stderr)).toContain(
 				`WARNING: Codex ignores .codex/config.toml until you trust ${realpathSync(cwd)}.`,
 			);
+		});
+
+		test("does not warn when a project install runs in HOME", async ({
+			testCliCommand,
+		}) => {
+			const { home } = scratch();
+			const { stderr } = await testCliCommand(CODEX_ARGS, {
+				...runOptions(home, home),
+				apiKey: false,
+			});
+			expect(
+				readFileSync(join(home, ".codex", "config.toml"), "utf8"),
+			).toContain(NEON_MCP_URL);
+			expect(stderr).not.toMatch(/WARNING/);
 		});
 
 		test("does not warn in a worktree whose main repository is trusted", async ({

@@ -7,6 +7,22 @@ function isTable(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function tryRealpath(path: string): string | undefined {
+	try {
+		return realpathSync(path);
+	} catch {
+		return undefined;
+	}
+}
+
+function tryStat(path: string) {
+	try {
+		return statSync(path, { throwIfNoEntry: false });
+	} catch {
+		return undefined;
+	}
+}
+
 /** The main checkout of a worktree whose `.git` file reads `gitdir: <common>/worktrees/<name>`. */
 function mainCheckout(dotGitFile: string): string | undefined {
 	let contents: string;
@@ -24,23 +40,22 @@ function mainCheckout(dotGitFile: string): string | undefined {
 		return undefined;
 	}
 	const main = dirname(dirname(worktrees));
-	return existsSync(main) ? realpathSync(main) : undefined;
+	return existsSync(main) ? tryRealpath(main) : undefined;
 }
 
 /**
- * The paths Codex accepts as this folder's trust key, in the order Codex checks them: the folder
- * itself, the nearest enclosing git root, and for a worktree the main checkout. Like Codex, this
- * finds the root by walking up to the nearest `.git` instead of running git. `suggested` is the
- * git root, which covers every folder in the checkout, or the folder itself outside git.
+ * Paths Codex checks for project trust, in Codex's precedence order: the folder itself, the
+ * nearest enclosing git root, and for a worktree the main checkout. `suggested` is the git root
+ * (covering every subfolder) or the folder itself outside git.
  */
 function codexTrustCandidates(cwd: string): {
 	candidates: string[];
 	suggested: string;
 } {
-	const folder = realpathSync(cwd);
+	const folder = tryRealpath(cwd) ?? resolve(cwd);
 	for (let dir = folder; ; dir = dirname(dir)) {
 		const dotGitPath = join(dir, ".git");
-		const dotGit = statSync(dotGitPath, { throwIfNoEntry: false });
+		const dotGit = tryStat(dotGitPath);
 		if (dotGit) {
 			const main = dotGit.isFile() ? mainCheckout(dotGitPath) : undefined;
 			return {
@@ -54,24 +69,33 @@ function codexTrustCandidates(cwd: string): {
 	}
 }
 
-/** Codex lowercases Windows trust keys and compares them case-insensitively. */
-export function codexTrusts(
+/** Codex checks candidates in order and stops at the first entry with a trust_level; Windows keys fold case. */
+export function codexTrustDecision(
 	projects: unknown,
 	candidates: string[],
 	platform: NodeJS.Platform,
-): boolean {
+): { trusted: true } | { trusted: false; untrustedPath?: string } {
 	if (!isTable(projects)) {
-		return false;
+		return { trusted: false };
 	}
 	const fold = (path: string) =>
 		platform === "win32" ? path.toLowerCase() : path;
-	const wanted = new Set(candidates.map(fold));
-	return Object.entries(projects).some(
-		([key, entry]) =>
-			wanted.has(fold(key)) &&
-			isTable(entry) &&
-			entry.trust_level === "trusted",
-	);
+	const byKey = new Map<string, Record<string, unknown>>();
+	for (const [key, entry] of Object.entries(projects)) {
+		if (isTable(entry)) {
+			byKey.set(fold(key), entry);
+		}
+	}
+	for (const candidate of candidates) {
+		const level = byKey.get(fold(candidate))?.trust_level;
+		if (level === "trusted") {
+			return { trusted: true };
+		}
+		if (level === "untrusted") {
+			return { trusted: false, untrustedPath: candidate };
+		}
+	}
+	return { trusted: false };
 }
 
 function readCodexProjects(configPath: string): unknown {
@@ -86,14 +110,29 @@ function readCodexProjects(configPath: string): unknown {
  * Codex loads a project's `.codex/config.toml` only after the project is trusted in Codex's own
  * config. A config file that is missing or cannot be parsed counts as untrusted.
  */
-export function codexTrustWarning(
-	cwd: string,
-	platform: NodeJS.Platform = process.platform,
-): string | undefined {
+export function codexTrustWarning(cwd: string): string | undefined {
 	const configPath = agents.codex.configPath;
+	const codexHome = tryRealpath(dirname(configPath));
+	const projectCodexDir = tryRealpath(join(cwd, ".codex"));
+	if (codexHome && projectCodexDir) {
+		const fold = (path: string) =>
+			process.platform === "win32" ? path.toLowerCase() : path;
+		if (fold(codexHome) === fold(projectCodexDir)) {
+			return undefined;
+		}
+	}
 	const { candidates, suggested } = codexTrustCandidates(cwd);
-	if (codexTrusts(readCodexProjects(configPath), candidates, platform)) {
+	const decision = codexTrustDecision(
+		readCodexProjects(configPath),
+		candidates,
+		process.platform,
+	);
+	if (decision.trusted) {
 		return undefined;
 	}
-	return `Codex ignores .codex/config.toml until you trust ${suggested}. Open Codex there and choose to trust the folder, or add [projects.'${suggested}'] with trust_level = "trusted" to ${configPath}.`;
+	const target = decision.untrustedPath ?? suggested;
+	const tomlKey = target.includes("'")
+		? JSON.stringify(target)
+		: `'${target}'`;
+	return `Codex ignores .codex/config.toml until you trust ${target}. Open Codex there and choose to trust the folder, or add [projects.${tomlKey}] with trust_level = "trusted" to ${configPath}.`;
 }
