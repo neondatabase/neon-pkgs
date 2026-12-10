@@ -54,21 +54,6 @@ if (process.env.${prefix.toUpperCase()}_CHILD_EXIT) {
 `,
 	);
 	chmodSync(join(bin, "npx"), 0o755);
-	writeFileSync(
-		join(bin, "npm"),
-		`#!/usr/bin/env node
-if (process.argv[2] === "config") {
-  process.stdout.write("before=null\\nmin-release-age=null\\n");
-} else {
-  process.stdout.write(JSON.stringify({
-    time: { "1.0.0": "2020-01-01T00:00:00.000Z" },
-    "dist-tags": { latest: "1.0.0" },
-    versions: ["1.0.0"],
-  }));
-}
-`,
-	);
-	chmodSync(join(bin, "npm"), 0o755);
 	return { bin, argvFile };
 };
 

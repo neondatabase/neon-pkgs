@@ -18,10 +18,11 @@ import { assertSkillsCanRun, resolveSkillsPlan } from "../skills/plan.js";
 import {
 	assertSkillsNode,
 	neonSkillsRetryCommand,
-	resolveSkillsPackage,
 	runSkillsCli,
+	SkillsLookupError,
 	skillsAddArgs,
 	skillsMetadata,
+	skillsReleaseCutoff,
 	skillsUpdateArgs,
 	skillsUpdateDetail,
 	skillsUpdateHadNothing,
@@ -283,6 +284,11 @@ export type SkillsInstallOutcome = {
 	failed: SkillsInstallFailure[];
 };
 
+const failedStep = (error: unknown): string =>
+	error instanceof SkillsLookupError
+		? "skills version lookup failed"
+		: "skills CLI failed";
+
 /**
  * Plans and runs the skills install for every resolved source/invocation. No CLI-only
  * concerns here (no `writer` table, no `recordCommandSuccessExtras`): a caller that only
@@ -316,27 +322,24 @@ export const installSkills = async (
 	}
 
 	const metadata = skillsMetadata("skills");
+	let before: Promise<string | undefined> | undefined;
 	const rows: SkillsInstallRow[] = [];
 	const failed: SkillsInstallFailure[] = [];
 	const scope = scopeLabel(plan.scope);
-	let skillsPackage: Promise<string> | undefined;
 	for (const invocation of plan.invocations) {
 		const skills = invocation.skills.join(", ");
-		let step = "skills version lookup failed";
+		const args = skillsAddArgs({
+			source: invocation.source,
+			skills: invocation.skills,
+			agents: mapped,
+			global: plan.scope === "global",
+			metadata,
+		});
 		try {
-			skillsPackage ??= resolveSkillsPackage(cwd);
-			const spec = await skillsPackage;
-			step = "skills CLI failed";
-			const args = skillsAddArgs({
-				skillsPackage: spec,
-				source: invocation.source,
-				skills: invocation.skills,
-				agents: mapped,
-				global: plan.scope === "global",
-				metadata,
-			});
+			before ??= skillsReleaseCutoff(cwd);
 			await runSkillsCli({
 				args,
+				before: await before,
 				cwd,
 			});
 			rows.push({
@@ -353,7 +356,7 @@ export const installSkills = async (
 				skills,
 				agents: mapped.join(", "),
 				status: "failed",
-				error: step,
+				error: failedStep(error),
 			});
 			failed.push({
 				label: skills,
@@ -450,17 +453,12 @@ const updateHandler = async (props: SkillsProps) => {
 	}
 
 	const rows: SkillsUpdateRow[] = [];
+	const args = skillsUpdateArgs({ global: scope === "global" });
 	let failure: string | undefined;
-	let step = "skills version lookup failed";
 	try {
-		const spec = await resolveSkillsPackage(cwd);
-		step = "skills CLI failed";
-		const args = skillsUpdateArgs({
-			skillsPackage: spec,
-			global: scope === "global",
-		});
 		const result = await runSkillsCli({
 			args,
+			before: await skillsReleaseCutoff(cwd),
 			cwd,
 		});
 		const output = `${result.stdout}\n${result.stderr}`;
@@ -474,7 +472,7 @@ const updateHandler = async (props: SkillsProps) => {
 		rows.push({
 			scope: scopeLabel(scope),
 			status: "failed",
-			error: step,
+			error: failedStep(error),
 		});
 	}
 

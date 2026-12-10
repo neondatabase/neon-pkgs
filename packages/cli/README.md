@@ -1010,7 +1010,7 @@ The default mints an account-wide API key (or reuses the Bearer already configur
 
 ## Install Neon agent skills (`skills`)
 
-`neon skills` installs Neon agent skills by running `npx skills@<version> add`, where `<version>` is the newest stable skills CLI release published at least 7 days ago (or longer, when npm's `min-release-age` or `before` is stricter), looked up with `npm view skills` through your npm configuration. When no release qualifies, or npm's `offline` setting is on, it runs `skills@latest`. `neon skills update` runs the same version. It does not call the Neon API. This command needs Node.js 22.20 or newer. The rest of the CLI supports Node.js 20.19 or newer.
+`neon skills` installs Neon agent skills by running `npx -y --before=<date> skills@latest add`, where `<date>` is 7 days ago, or earlier when npm's `before` or `min-release-age` setting is stricter. npm then installs the newest skills CLI release and the newest release of each of its dependencies published by that date, even when an older skills CLI is installed globally, so the install works behind registries and proxies that refuse newer releases. When npm's `offline` setting is on, it runs `npx -y skills@latest add` without `--before`. `neon skills update` runs the skills CLI the same way. It does not call the Neon API. This command needs Node.js 22.20 or newer. The rest of the CLI supports Node.js 20.19 or newer.
 
 ```bash
 # Interactive: this directory, then agents, then skills.

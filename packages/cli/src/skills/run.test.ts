@@ -9,11 +9,12 @@ import {
 	neonSkillsRetryCommand,
 	nodeMeetsMinimum,
 	npxCommand,
-	resolveSkillsPackage,
 	SKILLS_MIN_NODE,
+	SkillsLookupError,
 	skillsAddArgs,
 	skillsChildEnv,
 	skillsMetadata,
+	skillsReleaseCutoff,
 	skillsUpdateArgs,
 	skillsUpdateDetail,
 	skillsUpdateHadNothing,
@@ -97,7 +98,6 @@ describe("assertSkillsNode", () => {
 describe("skillsAddArgs", () => {
 	test("adds named skills into mapped agents", () => {
 		const args = skillsAddArgs({
-			skillsPackage: "skills@1.4.2",
 			source: "neondatabase/agent-skills",
 			skills: ["neon", "neon-ai-gateway"],
 			agents: ["cursor", "claude-code"],
@@ -105,8 +105,6 @@ describe("skillsAddArgs", () => {
 			metadata: '{"origin":"neon-cli"}',
 		});
 		expect(args).toEqual([
-			"-y",
-			"skills@1.4.2",
 			"add",
 			"neondatabase/agent-skills",
 			"--skill",
@@ -128,7 +126,6 @@ describe("skillsAddArgs", () => {
 	test("passes -g for user-level installs", () => {
 		expect(
 			skillsAddArgs({
-				skillsPackage: "skills@1.4.2",
 				source: "neondatabase/agent-skills",
 				skills: ["neon"],
 				agents: ["cursor"],
@@ -141,7 +138,6 @@ describe("skillsAddArgs", () => {
 	test("rejects an empty skill list", () => {
 		expect(() =>
 			skillsAddArgs({
-				skillsPackage: "skills@1.4.2",
 				source: "neondatabase/agent-skills",
 				skills: [],
 				agents: ["cursor"],
@@ -218,24 +214,30 @@ describe("skillsUpdateDetail", () => {
 
 describe("skillsUpdateArgs", () => {
 	test("defaults to project scope", () => {
-		expect(
-			skillsUpdateArgs({ skillsPackage: "skills@1.4.2", global: false }),
-		).toEqual(["-y", "skills@1.4.2", "update", "-p", "-y"]);
+		expect(skillsUpdateArgs({ global: false })).toEqual([
+			"update",
+			"-p",
+			"-y",
+		]);
 	});
 
 	test("uses -g for user-level updates", () => {
-		expect(
-			skillsUpdateArgs({ skillsPackage: "skills@latest", global: true }),
-		).toEqual(["-y", "skills@latest", "update", "-g", "-y"]);
+		expect(skillsUpdateArgs({ global: true })).toEqual([
+			"update",
+			"-g",
+			"-y",
+		]);
 	});
 });
 
-describe("resolveSkillsPackage", () => {
+describe("skillsReleaseCutoff", () => {
 	test("names the missing npx when npm is not on PATH", async () => {
 		const empty = mkdtempSync(join(tmpdir(), "neon-skills-no-npm-"));
 		vi.stubEnv("PATH", empty);
 		try {
-			await expect(resolveSkillsPackage(empty)).rejects.toThrow(
+			const lookup = skillsReleaseCutoff(empty);
+			await expect(lookup).rejects.toBeInstanceOf(SkillsLookupError);
+			await expect(lookup).rejects.toThrow(
 				/neon skills needs npx \(Node\.js\) to run the skills CLI/,
 			);
 		} finally {
