@@ -64,7 +64,7 @@ const ERROR_MATCHERS = [
 	[/spawn git ENOENT/, "GIT_NOT_FOUND"],
 	[/^Installing the Neon plugin needs Git, /, "GIT_NOT_FOUND"],
 	[
-		/^(Failed to install Neon agent skills|skills CLI failed)/,
+		/^(Failed to install Neon agent skills|skills CLI failed|Could not look up skills versions)/,
 		"SKILLS_CLI_FAILED",
 	],
 	[/^Cannot install the Neon plugin for /, "AGENT_COMMAND_UNAVAILABLE"],

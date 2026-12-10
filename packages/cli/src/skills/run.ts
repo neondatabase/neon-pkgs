@@ -1,13 +1,14 @@
 import { execa } from "execa";
 
 import pkg from "../pkg.js";
+import { resolveAgedPackageSpec } from "../utils/npm_release_age.js";
 import { missingNpxMessage } from "../utils/package_manager.js";
 
 const TELEMETRY_BLOCKERS = ["DISABLE_TELEMETRY", "DO_NOT_TRACK"] as const;
 /**
  * `npm exec --package=…` and `npm exec -c …` export these to the process they start. Our nested
- * `npx` inherits them: `package` turns `skills@latest` into a literal command, and `call` makes
- * it refuse positional arguments.
+ * `npx` inherits them: `package` turns `skills@<version>` into a literal command, and `call`
+ * makes it refuse positional arguments.
  */
 const PARENT_NPM_EXEC = ["NPM_CONFIG_PACKAGE", "NPM_CONFIG_CALL"];
 
@@ -77,10 +78,27 @@ export const assertSkillsNode = (version = process.version): void => {
 	);
 };
 
-/** A bare `skills` makes npx run any copy already installed globally or cached, however old. */
-const SKILLS_PACKAGE = "skills@latest";
+/**
+ * The skills CLI spec npx runs: a release at least 7 days old, else `skills@latest`. Always
+ * versioned, because a bare `skills` makes npx run any copy already installed globally or
+ * cached, however old.
+ */
+export const resolveSkillsPackage = async (cwd: string): Promise<string> => {
+	try {
+		return await resolveAgedPackageSpec("skills", {
+			cwd,
+			env: skillsChildEnv(),
+		});
+	} catch (error) {
+		if (isCommandMissing(error)) {
+			throw new Error(missingNpxMessage("neon skills", "skills CLI"));
+		}
+		throw error;
+	}
+};
 
 export const skillsAddArgs = (options: {
+	skillsPackage: string;
 	source: string;
 	skills: readonly string[];
 	agents: readonly string[];
@@ -90,7 +108,7 @@ export const skillsAddArgs = (options: {
 	if (options.skills.length === 0) {
 		throw new Error("skills add needs at least one --skill.");
 	}
-	const args = ["-y", SKILLS_PACKAGE, "add", options.source];
+	const args = ["-y", options.skillsPackage, "add", options.source];
 	for (const skill of options.skills) {
 		args.push("--skill", skill);
 	}
@@ -164,9 +182,12 @@ export const skillsUpdateDetail = (output: string): string | undefined => {
 	return undefined;
 };
 
-export const skillsUpdateArgs = (options: { global: boolean }): string[] => [
+export const skillsUpdateArgs = (options: {
+	skillsPackage: string;
+	global: boolean;
+}): string[] => [
 	"-y",
-	SKILLS_PACKAGE,
+	options.skillsPackage,
 	"update",
 	options.global ? "-g" : "-p",
 	"-y",

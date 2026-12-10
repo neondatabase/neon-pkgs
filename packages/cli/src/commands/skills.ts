@@ -18,6 +18,7 @@ import { assertSkillsCanRun, resolveSkillsPlan } from "../skills/plan.js";
 import {
 	assertSkillsNode,
 	neonSkillsRetryCommand,
+	resolveSkillsPackage,
 	runSkillsCli,
 	skillsAddArgs,
 	skillsMetadata,
@@ -318,16 +319,22 @@ export const installSkills = async (
 	const rows: SkillsInstallRow[] = [];
 	const failed: SkillsInstallFailure[] = [];
 	const scope = scopeLabel(plan.scope);
+	let skillsPackage: Promise<string> | undefined;
 	for (const invocation of plan.invocations) {
 		const skills = invocation.skills.join(", ");
-		const args = skillsAddArgs({
-			source: invocation.source,
-			skills: invocation.skills,
-			agents: mapped,
-			global: plan.scope === "global",
-			metadata,
-		});
+		let step = "skills version lookup failed";
 		try {
+			skillsPackage ??= resolveSkillsPackage(cwd);
+			const spec = await skillsPackage;
+			step = "skills CLI failed";
+			const args = skillsAddArgs({
+				skillsPackage: spec,
+				source: invocation.source,
+				skills: invocation.skills,
+				agents: mapped,
+				global: plan.scope === "global",
+				metadata,
+			});
 			await runSkillsCli({
 				args,
 				cwd,
@@ -346,7 +353,7 @@ export const installSkills = async (
 				skills,
 				agents: mapped.join(", "),
 				status: "failed",
-				error: "skills CLI failed",
+				error: step,
 			});
 			failed.push({
 				label: skills,
@@ -443,9 +450,15 @@ const updateHandler = async (props: SkillsProps) => {
 	}
 
 	const rows: SkillsUpdateRow[] = [];
-	const args = skillsUpdateArgs({ global: scope === "global" });
 	let failure: string | undefined;
+	let step = "skills version lookup failed";
 	try {
+		const spec = await resolveSkillsPackage(cwd);
+		step = "skills CLI failed";
+		const args = skillsUpdateArgs({
+			skillsPackage: spec,
+			global: scope === "global",
+		});
 		const result = await runSkillsCli({
 			args,
 			cwd,
@@ -461,7 +474,7 @@ const updateHandler = async (props: SkillsProps) => {
 		rows.push({
 			scope: scopeLabel(scope),
 			status: "failed",
-			error: "skills CLI failed",
+			error: step,
 		});
 	}
 

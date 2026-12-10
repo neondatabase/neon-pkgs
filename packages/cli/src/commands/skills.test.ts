@@ -27,6 +27,34 @@ const defaultSkillIds = defaultSkillEntries().map((entry) => entry.skill);
 const skillArgv = (ids: readonly string[]): string[] =>
 	ids.flatMap((id) => ["--skill", id]);
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** `npm view skills@latest time dist-tags versions --json` output, publish times in days ago. */
+const npmView = (
+	versions: Record<string, number>,
+	latest: string,
+	options: { time?: boolean } = {},
+): string => {
+	const now = Date.now();
+	return JSON.stringify({
+		...(options.time === false
+			? {}
+			: {
+					time: Object.fromEntries(
+						Object.entries(versions).map(([version, days]) => [
+							version,
+							new Date(now - days * DAY_MS).toISOString(),
+						]),
+					),
+				}),
+		"dist-tags": { latest },
+		versions: Object.keys(versions),
+	});
+};
+
+const SKILLS_RELEASES = { "1.0.0": 30, "1.1.0": 10, "1.2.0": 2 };
+const AGED_SKILLS = "skills@1.1.0";
+
 const dirs: string[] = [];
 
 afterEach(() => {
@@ -80,11 +108,36 @@ if (process.env.SKILLS_CHILD_EXIT) {
 `,
 	);
 	chmodSync(join(bin, "npx"), 0o755);
+	writeFileSync(
+		join(bin, "npm"),
+		`#!/usr/bin/env node
+const { appendFileSync } = require("node:fs");
+const args = process.argv.slice(2);
+appendFileSync(process.env.SKILLS_NPM_ARGV_FILE, JSON.stringify(args) + "\\n");
+if (args[0] === "config") {
+  process.stdout.write(\`offline=\${process.env.SKILLS_NPM_OFFLINE ?? "false"}\\nbefore=null\\nmin-release-age=null\\n\`);
+  process.exit(0);
+}
+if (process.env.SKILLS_NPM_VIEW_EXIT) {
+  process.stderr.write(process.env.SKILLS_NPM_VIEW_STDERR ?? "");
+  process.exit(Number(process.env.SKILLS_NPM_VIEW_EXIT));
+}
+process.stdout.write(process.env.SKILLS_NPM_VIEW);
+`,
+	);
+	chmodSync(join(bin, "npm"), 0o755);
 	if (opts.projectCursor !== false) {
 		mkdirSync(join(cwd, ".cursor"));
 	}
 	return { home, cwd, bin, argvFile, envFile };
 }
+
+const npmViewCalls = (bin: string): unknown[] =>
+	readFileSync(join(bin, "npm-argv.jsonl"), "utf8")
+		.trim()
+		.split("\n")
+		.map((line) => JSON.parse(line))
+		.filter((args) => Array.isArray(args) && args[0] === "view");
 
 function runOptions(
 	home: string,
@@ -100,6 +153,8 @@ function runOptions(
 			PATH: `${bin}:${join(process.cwd(), "mocks/bin")}:${process.env.PATH}`,
 			SKILLS_ARGV_FILE: join(bin, "argv.json"),
 			SKILLS_ENV_FILE: join(bin, "env.json"),
+			SKILLS_NPM_ARGV_FILE: join(bin, "npm-argv.jsonl"),
+			SKILLS_NPM_VIEW: npmView(SKILLS_RELEASES, "1.2.0"),
 			DISABLE_TELEMETRY: "1",
 			DO_NOT_TRACK: "1",
 			NEON_API_KEY: "should-not-leak",
@@ -132,7 +187,7 @@ describe("neon skills", () => {
 		expect(JSON.parse(readFileSync(argvFile, "utf8"))).toEqual([
 			[
 				"-y",
-				"skills@latest",
+				AGED_SKILLS,
 				"add",
 				"neondatabase/agent-skills",
 				...skillArgv(defaultSkillIds),
@@ -290,7 +345,7 @@ describe("neon skills", () => {
 		expect(JSON.parse(readFileSync(argvFile, "utf8"))).toEqual([
 			[
 				"-y",
-				"skills@latest",
+				AGED_SKILLS,
 				"add",
 				"neondatabase/agent-skills",
 				"--skill",
@@ -307,7 +362,7 @@ describe("neon skills", () => {
 			],
 			[
 				"-y",
-				"skills@latest",
+				AGED_SKILLS,
 				"add",
 				"neondatabase/neon-for-agent-platforms",
 				"--skill",
@@ -323,6 +378,119 @@ describe("neon skills", () => {
 				}),
 			],
 		]);
+		expect(npmViewCalls(bin)).toEqual([
+			[
+				"view",
+				"skills@latest",
+				"time",
+				"dist-tags",
+				"versions",
+				"--json",
+			],
+		]);
+	});
+
+	test("runs skills@latest when the registry reports no publish times", async ({
+		testCliCommand,
+	}) => {
+		const { home, cwd, bin, argvFile } = scratch();
+		await testCliCommand(
+			["skills", "-y"],
+			runOptions(home, cwd, bin, {
+				SKILLS_NPM_VIEW: npmView(SKILLS_RELEASES, "1.2.0", {
+					time: false,
+				}),
+			}),
+		);
+		expect(
+			JSON.parse(readFileSync(argvFile, "utf8"))[0].slice(0, 3),
+		).toEqual(["-y", "skills@latest", "add"]);
+	});
+
+	test("runs skills@latest when every release is newer than 7 days", async ({
+		testCliCommand,
+	}) => {
+		const { home, cwd, bin, argvFile } = scratch();
+		await testCliCommand(
+			["skills", "update", "-y"],
+			runOptions(home, cwd, bin, {
+				SKILLS_NPM_VIEW: npmView({ "0.1.0": 3, "0.2.0": 1 }, "0.2.0"),
+			}),
+		);
+		expect(JSON.parse(readFileSync(argvFile, "utf8"))).toEqual([
+			["-y", "skills@latest", "update", "-p", "-y"],
+		]);
+	});
+
+	test("runs skills@latest without npm view when npm is offline", async ({
+		testCliCommand,
+	}) => {
+		const { home, cwd, bin, argvFile } = scratch();
+		await testCliCommand(
+			["skills", "-y"],
+			runOptions(home, cwd, bin, { SKILLS_NPM_OFFLINE: "true" }),
+		);
+		expect(
+			JSON.parse(readFileSync(argvFile, "utf8"))[0].slice(0, 3),
+		).toEqual(["-y", "skills@latest", "add"]);
+		expect(npmViewCalls(bin)).toEqual([]);
+	});
+
+	test("a failed version lookup fails the install before npx runs", async ({
+		testCliCommand,
+	}) => {
+		const { home, cwd, bin, argvFile } = scratch();
+		const { stdout, stderr } = await testCliCommand(
+			["skills", "-s", "neon", "-s", "neon-postgres-agent-platforms"],
+			{
+				...runOptions(home, cwd, bin, {
+					SKILLS_NPM_VIEW_EXIT: "1",
+					SKILLS_NPM_VIEW_STDERR:
+						"npm error code E401\nnpm error 401 Unauthorized - GET https://registry.example.test/skills",
+				}),
+				code: 1,
+			},
+		);
+		expect(
+			JSON.parse(stdout).map((row: { error: string }) => row.error),
+		).toEqual([
+			"skills version lookup failed",
+			"skills version lookup failed",
+		]);
+		expect(stderr).toMatch(
+			/Could not look up skills versions with `npm view skills@latest`:\s+npm error code E401/,
+		);
+		expect(stderr).toMatch(
+			/Retry with: neon skills -s neon -s neon-postgres-agent-platforms --agent cursor -y/,
+		);
+		expect(npmViewCalls(bin)).toHaveLength(1);
+		expect(() => readFileSync(argvFile, "utf8")).toThrow();
+	});
+
+	test("a failed version lookup fails update before npx runs", async ({
+		testCliCommand,
+	}) => {
+		const { home, cwd, bin, argvFile } = scratch();
+		const { stdout, stderr } = await testCliCommand(
+			["skills", "update", "-y"],
+			{
+				...runOptions(home, cwd, bin, {
+					SKILLS_NPM_VIEW_EXIT: "1",
+					SKILLS_NPM_VIEW_STDERR: "npm error code ENOTFOUND",
+				}),
+				code: 1,
+			},
+		);
+		expect(JSON.parse(stdout)).toEqual([
+			{
+				scope: "this directory",
+				status: "failed",
+				error: "skills version lookup failed",
+			},
+		]);
+		expect(stderr).toMatch(/npm error code ENOTFOUND/);
+		expect(stderr).toMatch(/Retry with: neon skills update -y/);
+		expect(() => readFileSync(argvFile, "utf8")).toThrow();
 	});
 
 	test("rejects unknown skills and --skill *", async ({ testCliCommand }) => {
@@ -366,7 +534,7 @@ describe("neon skills", () => {
 			{ scope: "this directory", status: "updated" },
 		]);
 		expect(JSON.parse(readFileSync(argvFile, "utf8"))).toEqual([
-			["-y", "skills@latest", "update", "-p", "-y"],
+			["-y", AGED_SKILLS, "update", "-p", "-y"],
 		]);
 	});
 
@@ -384,7 +552,7 @@ describe("neon skills", () => {
 			{ scope: "this directory", status: "updated" },
 		]);
 		expect(JSON.parse(readFileSync(argvFile, "utf8"))).toEqual([
-			["-y", "skills@latest", "update", "-p", "-y"],
+			["-y", AGED_SKILLS, "update", "-p", "-y"],
 		]);
 	});
 
@@ -455,7 +623,7 @@ describe("neon skills", () => {
 			runOptions(home, cwd, bin),
 		);
 		expect(JSON.parse(readFileSync(argvFile, "utf8"))).toEqual([
-			["-y", "skills@latest", "update", "-g", "-y"],
+			["-y", AGED_SKILLS, "update", "-g", "-y"],
 		]);
 	});
 

@@ -108,6 +108,10 @@ describe("matchErrorCode", () => {
 			],
 			["skills CLI failed:\nboom", "SKILLS_CLI_FAILED"],
 			[
+				"Could not look up skills versions with `npm view skills@latest`:\nnpm error code E401\nRetry with: neon skills --agent cursor -y",
+				"SKILLS_CLI_FAILED",
+			],
+			[
 				"Failed to install Neon agent skills for: Cursor.\nskills CLI failed:\nboom\nRetry with: neon skills --agent cursor -y",
 				"SKILLS_CLI_FAILED",
 			],
