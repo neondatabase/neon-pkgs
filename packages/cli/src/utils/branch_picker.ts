@@ -1,10 +1,79 @@
-import type { Branch } from "@neon/sdk";
+import type { Branch, Operation } from "@neon/sdk";
 import prompts from "prompts";
 import type { NeonApiClient } from "../api.js";
 import { retryOnLock } from "../api.js";
 import { isCi } from "../env.js";
 import { log } from "../log.js";
 import { EndpointType } from "./api_enums.js";
+
+const TERMINAL_SUCCESS_STATUSES = new Set(["finished", "skipped"]);
+const TERMINAL_FAILURE_STATUSES = new Set(["failed", "error", "cancelled"]);
+const CREATE_BRANCH_POLL_INTERVAL_MS = 250;
+const CREATE_BRANCH_WAIT_TIMEOUT_MS = 60_000;
+
+const createBranchOperationError = (op: Operation): Error => {
+	const detail = op.error ? `: ${op.error}` : "";
+	return new Error(
+		`Branch creation operation ${op.id} ended with status "${op.status}"${detail}.`,
+	);
+};
+
+/**
+ * Wait until every `create_branch` operation in a branch-creation response reaches a
+ * terminal state. Child branch resources such as cloned Object Storage buckets can
+ * report empty while `create_branch` is still running.
+ */
+export const waitForCreateBranchOperations = async (
+	apiClient: Pick<NeonApiClient, "getProjectOperation">,
+	projectId: string,
+	operations: readonly Operation[] | undefined,
+	opts?: { pollIntervalMs?: number; timeoutMs?: number },
+): Promise<void> => {
+	let remaining = (operations ?? []).filter(
+		(op) =>
+			op.action === "create_branch" &&
+			!TERMINAL_SUCCESS_STATUSES.has(op.status),
+	);
+	for (const op of remaining) {
+		if (TERMINAL_FAILURE_STATUSES.has(op.status)) {
+			throw createBranchOperationError(op);
+		}
+	}
+	if (remaining.length === 0) return;
+
+	const pollIntervalMs =
+		opts?.pollIntervalMs ?? CREATE_BRANCH_POLL_INTERVAL_MS;
+	const timeoutMs = opts?.timeoutMs ?? CREATE_BRANCH_WAIT_TIMEOUT_MS;
+	const deadline = Date.now() + timeoutMs;
+
+	while (remaining.length > 0) {
+		const leftMs = deadline - Date.now();
+		if (leftMs <= 0) {
+			const ids = remaining.map((op) => op.id).join(", ");
+			throw new Error(
+				`Timed out after ${timeoutMs}ms waiting for branch creation operation(s) (${ids}) to finish.`,
+			);
+		}
+		await new Promise((resolve) =>
+			setTimeout(resolve, Math.min(pollIntervalMs, leftMs)),
+		);
+		const next: Operation[] = [];
+		for (const op of remaining) {
+			const { data } = await apiClient.getProjectOperation(
+				projectId,
+				op.id,
+			);
+			const current = data.operation;
+			if (TERMINAL_FAILURE_STATUSES.has(current.status)) {
+				throw createBranchOperationError(current);
+			}
+			if (!TERMINAL_SUCCESS_STATUSES.has(current.status)) {
+				next.push(current);
+			}
+		}
+		remaining = next;
+	}
+};
 
 /**
  * Outcome of the interactive branch picker: either an existing branch's id was chosen, or
@@ -122,6 +191,7 @@ export const createBranch = async (
 			endpoints: [{ type: EndpointType.ReadWrite }],
 		}),
 	);
+	await waitForCreateBranchOperations(apiClient, projectId, data.operations);
 	if (defaultBranch.protected) {
 		log.warning(
 			"The parent branch is protected; a unique role password has been generated for the new branch.",
