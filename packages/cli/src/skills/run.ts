@@ -23,16 +23,11 @@ const dropRefusedGitConfig = (env: NodeJS.ProcessEnv): void => {
 	if (!Number.isInteger(count) || count <= 0) {
 		return;
 	}
-	const kept: [string, string][] = [];
+	const kept: [string | undefined, string | undefined][] = [];
 	for (let i = 0; i < count; i += 1) {
 		const key = env[`GIT_CONFIG_KEY_${i}`];
-		const value = env[`GIT_CONFIG_VALUE_${i}`];
-		// An incomplete list fails in git either way; leave it as is.
-		if (key === undefined || value === undefined) {
-			return;
-		}
-		if (!key.trim().toLowerCase().includes(REFUSED_GIT_CONFIG_KEY)) {
-			kept.push([key, value]);
+		if (!key?.trim().toLowerCase().includes(REFUSED_GIT_CONFIG_KEY)) {
+			kept.push([key, env[`GIT_CONFIG_VALUE_${i}`]]);
 		}
 	}
 	if (kept.length === count) {
@@ -46,11 +41,7 @@ const dropRefusedGitConfig = (env: NodeJS.ProcessEnv): void => {
 		env[`GIT_CONFIG_KEY_${i}`] = key;
 		env[`GIT_CONFIG_VALUE_${i}`] = value;
 	});
-	if (kept.length === 0) {
-		delete env.GIT_CONFIG_COUNT;
-	} else {
-		env.GIT_CONFIG_COUNT = String(kept.length);
-	}
+	env.GIT_CONFIG_COUNT = String(kept.length);
 };
 
 export type SkillsMetadataCommand = "skills";

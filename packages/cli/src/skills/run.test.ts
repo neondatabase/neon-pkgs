@@ -122,7 +122,7 @@ describe("skillsChildEnv", () => {
 		});
 	});
 
-	test("removes the git config count when core.fsmonitor was the only entry", () => {
+	test("sets the git config count to 0 when core.fsmonitor was the only entry", () => {
 		expect(
 			skillsChildEnv({
 				PATH: "/usr/bin",
@@ -130,7 +130,7 @@ describe("skillsChildEnv", () => {
 				GIT_CONFIG_KEY_0: "core.fsmonitor",
 				GIT_CONFIG_VALUE_0: "false",
 			}),
-		).toEqual({ PATH: "/usr/bin" });
+		).toEqual({ PATH: "/usr/bin", GIT_CONFIG_COUNT: "0" });
 	});
 
 	test("leaves git config without core.fsmonitor unchanged", () => {
@@ -140,16 +140,6 @@ describe("skillsChildEnv", () => {
 			GIT_CONFIG_VALUE_0: "true",
 		};
 		expect(skillsChildEnv(autocrlf)).toEqual(autocrlf);
-	});
-
-	test("leaves an incomplete git config list unchanged", () => {
-		const missingValue = {
-			GIT_CONFIG_COUNT: "2",
-			GIT_CONFIG_KEY_0: "core.autocrlf",
-			GIT_CONFIG_VALUE_0: "true",
-			GIT_CONFIG_KEY_1: "core.fsmonitor",
-		};
-		expect(skillsChildEnv(missingValue)).toEqual(missingValue);
 	});
 });
 
