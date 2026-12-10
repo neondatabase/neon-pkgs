@@ -3,8 +3,8 @@
  *
  * We don't spin up a real TLS handshake here — we drive `sendSslRequest`
  * against a `net.Socket` stub that responds with 'S' or 'N'. For the
- * channel-binding extraction we feed a synthetic peer cert through
- * `computeChannelBindingData` and check the SHA-256.
+ * channel-binding extraction we feed certificate-shaped DER through
+ * `computeChannelBindingData` and check the digest it picks.
  *
  * Tests for the full `negotiateTls` happy-path (including `tls.connect`)
  * are deferred to the integration suite — they'd require either a self-
@@ -20,7 +20,6 @@ import * as fs from "node:fs";
 import type * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
-import type * as tls from "node:tls";
 import { describe, expect, test } from "vitest";
 
 import {
@@ -157,25 +156,113 @@ describe("negotiateTls", () => {
 // computeChannelBindingData
 // ---------------------------------------------------------------------------
 
+function derTlv(tag: number, content: Buffer): Buffer {
+	const len = content.length;
+	const header =
+		len < 0x80
+			? Buffer.from([tag, len])
+			: len < 0x100
+				? Buffer.from([tag, 0x81, len])
+				: Buffer.from([tag, 0x82, len >> 8, len & 0xff]);
+	return Buffer.concat([header, content]);
+}
+
+function derOid(dotted: string): Buffer {
+	const [first, second, ...rest] = dotted.split(".").map(Number);
+	const bytes = [first * 40 + second];
+	for (const arc of rest) {
+		const septets = [arc & 0x7f];
+		for (let v = arc >> 7; v > 0; v >>= 7)
+			septets.unshift((v & 0x7f) | 0x80);
+		bytes.push(...septets);
+	}
+	return derTlv(0x06, Buffer.from(bytes));
+}
+
+const OID = {
+	md5WithRSA: "1.2.840.113549.1.1.4",
+	sha1WithRSA: "1.2.840.113549.1.1.5",
+	sha256WithRSA: "1.2.840.113549.1.1.11",
+	sha512WithRSA: "1.2.840.113549.1.1.13",
+	ecdsaWithSha1: "1.2.840.10045.4.1",
+	ecdsaWithSha384: "1.2.840.10045.4.3.3",
+	rsassaPss: "1.2.840.113549.1.1.10",
+	sha384: "2.16.840.1.101.3.4.2.2",
+	ed25519: "1.3.101.112",
+} as const;
+
+/**
+ * A certificate-shaped DER: `SEQUENCE { tbsCertificate, signatureAlgorithm,
+ * signatureValue }`. Only the outer structure and the signature algorithm
+ * matter for channel binding; the tbs body is padded past 255 bytes so the
+ * parser has to read two-byte long-form lengths.
+ */
+function certDer(algorithm: Buffer): Buffer {
+	const tbs = derTlv(0x30, Buffer.alloc(300, 0x05));
+	const signatureValue = derTlv(0x03, Buffer.from([0x00, 0x01, 0x02]));
+	return derTlv(0x30, Buffer.concat([tbs, algorithm, signatureValue]));
+}
+
+function algorithmId(oid: string, params?: Buffer): Buffer {
+	return derTlv(
+		0x30,
+		Buffer.concat([derOid(oid), params ?? derTlv(0x05, Buffer.alloc(0))]),
+	);
+}
+
+function pssParams(hashOid?: string): Buffer {
+	return derTlv(
+		0x30,
+		hashOid ? derTlv(0xa0, algorithmId(hashOid)) : Buffer.alloc(0),
+	);
+}
+
+function digest(algorithm: string, data: Buffer): Buffer {
+	return createHash(algorithm).update(data).digest();
+}
+
 describe("computeChannelBindingData", () => {
-	test("hashes peer cert DER bytes with SHA-256", () => {
-		const der = Buffer.from("fake-cert-bytes");
-		const expected = createHash("sha256").update(der).digest();
-		const got = computeChannelBindingData({
-			raw: der,
-		} as unknown as tls.PeerCertificate);
-		expect(got.equals(expected)).toBe(true);
+	test.each([
+		["ecdsa-with-SHA384", "sha384", algorithmId(OID.ecdsaWithSha384)],
+		["sha256WithRSAEncryption", "sha256", algorithmId(OID.sha256WithRSA)],
+		["sha512WithRSAEncryption", "sha512", algorithmId(OID.sha512WithRSA)],
+		["sha1WithRSAEncryption", "sha256", algorithmId(OID.sha1WithRSA)],
+		["md5WithRSAEncryption", "sha256", algorithmId(OID.md5WithRSA)],
+		["ecdsa-with-SHA1", "sha256", algorithmId(OID.ecdsaWithSha1)],
+		[
+			"RSASSA-PSS with SHA-384",
+			"sha384",
+			algorithmId(OID.rsassaPss, pssParams(OID.sha384)),
+		],
+		[
+			"RSASSA-PSS with the default SHA-1",
+			"sha256",
+			algorithmId(OID.rsassaPss, pssParams()),
+		],
+	])("hashes a %s certificate with %s", (_name, expected, algorithm) => {
+		const der = certDer(algorithm);
+		expect(computeChannelBindingData(der)).toEqual(digest(expected, der));
 	});
 
-	test("throws when peer cert has no raw bytes", () => {
+	test("rejects a signature algorithm without a defined hash", () => {
 		expect(() =>
-			computeChannelBindingData({
-				raw: Buffer.alloc(0),
-			} as unknown as tls.PeerCertificate),
-		).toThrow(/no DER bytes/);
+			computeChannelBindingData(certDer(algorithmId(OID.ed25519))),
+		).toThrow(
+			/unsupported server certificate signature algorithm 1\.3\.101\.112/,
+		);
+	});
+
+	test("rejects bytes that are not a certificate", () => {
+		expect(() => computeChannelBindingData(Buffer.alloc(0))).toThrow(
+			/no DER bytes/,
+		);
 		expect(() =>
-			computeChannelBindingData({} as unknown as tls.PeerCertificate),
-		).toThrow(/no DER bytes/);
+			computeChannelBindingData(Buffer.from("fake-cert-bytes")),
+		).toThrow(/malformed server certificate/);
+		const truncatedOid = derTlv(0x06, Buffer.from([0x2a, 0x86]));
+		expect(() =>
+			computeChannelBindingData(certDer(derTlv(0x30, truncatedOid))),
+		).toThrow(/malformed server certificate/);
 	});
 });
 

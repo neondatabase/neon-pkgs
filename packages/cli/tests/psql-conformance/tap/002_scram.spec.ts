@@ -30,6 +30,8 @@
 //      cert connects (upstream bug #17760 / HAVE_X509_GET_SIGNATURE_INFO
 //      branch — we mint an rsassaPss leaf in CertVault and swap the
 //      active cert at runtime).
+//  10. SCRAM + SSL + `channel_binding=require` against a SHA-384-signed
+//      server cert connects (binding data hashed with SHA-384).
 //
 // What's covered by sibling unit tests (NOT re-run here)
 // ---------------------------------------------------------------------------
@@ -42,8 +44,8 @@
 // ---------------------------------------------------------------------------
 // Uses the shared `pg-fixture-tls.ts` container. Two additional users
 // (`scramuser`, `md5user`) and matching `hostssl` HBA rules are wired
-// into that fixture, along with an RSA-PSS server leaf cert (`pss`) in
-// the CertVault.
+// into that fixture, along with an RSA-PSS server leaf cert (`pss`) and
+// a SHA-384-signed leaf (`sha384`) in the CertVault.
 
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -53,6 +55,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
 	isOpensslAvailable,
+	type ServerCertName,
 	setupTlsPg,
 	switchServerCertSql,
 	type TlsPgConn,
@@ -156,6 +159,35 @@ const ensureTls = (): TlsPgConn => {
 		);
 	}
 	return tls;
+};
+
+/**
+ * Switch the active server cert via ALTER SYSTEM + pg_reload_conf. Connects
+ * as the testcontainers superuser (default `testuser`) over sslmode=prefer so
+ * the switch itself isn't blocked by a half-loaded cert state.
+ */
+const switchServerCert = async (name: ServerCertName): Promise<void> => {
+	const wire = await loadWire();
+	const t = ensureTls();
+	const admin = await wire.PgConnection.connect({
+		host: t.host,
+		port: t.port,
+		user: t.user,
+		password: t.password,
+		database: t.db,
+		ssl: "prefer",
+	});
+	try {
+		for (const stmt of switchServerCertSql(name)) {
+			await admin.execSimple(stmt);
+		}
+		await admin.execSimple("SELECT pg_reload_conf()");
+	} finally {
+		await admin.close();
+	}
+	// pg_reload_conf is async; the next SSL handshake picks up the new
+	// cert after a beat.
+	await new Promise((r) => setTimeout(r, 250));
 };
 
 beforeAll(async () => {
@@ -422,38 +454,15 @@ describe.skipIf(!SHOULD_RUN)("tap/002_scram", () => {
 	//    fails.
 	//
 	//    Switches the active server cert to the RSA-PSS leaf, then connects.
-	//    Runs LAST in this file so the cert swap doesn't leak to other
-	//    subtests. (Each spec gets its own fixture instance via
-	//    `setupTlsPg()`, but the cert state still mutates on disk + GUC
-	//    within the lifetime of this one.)
+	//    The cert-switching subtests run LAST in this file so the swap
+	//    doesn't leak to other subtests. (Each spec gets its own fixture
+	//    instance via `setupTlsPg()`, but the cert state still mutates on
+	//    disk + GUC within the lifetime of this one.)
 	// -------------------------------------------------------------------------
 	it("SCRAM + SSL + channel_binding=require connects against an RSA-PSS server cert", async () => {
 		const wire = await loadWire();
 		const t = ensureTls();
-
-		// Switch the active server cert via ALTER SYSTEM + pg_reload_conf.
-		// Connect as the testcontainers superuser (default `testuser`) over
-		// sslmode=prefer so the switch itself isn't blocked by a half-loaded
-		// cert state.
-		const admin = await wire.PgConnection.connect({
-			host: t.host,
-			port: t.port,
-			user: t.user,
-			password: t.password,
-			database: t.db,
-			ssl: "prefer",
-		});
-		try {
-			for (const stmt of switchServerCertSql("pss")) {
-				await admin.execSimple(stmt);
-			}
-			await admin.execSimple("SELECT pg_reload_conf()");
-		} finally {
-			await admin.close();
-		}
-		// pg_reload_conf is async; the next SSL handshake picks up the new
-		// cert after a beat.
-		await new Promise((r) => setTimeout(r, 250));
+		await switchServerCert("pss");
 
 		const conn = await wire.PgConnection.connect({
 			host: t.host,
@@ -466,6 +475,36 @@ describe.skipIf(!SHOULD_RUN)("tap/002_scram", () => {
 		});
 		try {
 			const rs = await conn.execSimple("SELECT 'pss-cert-require'");
+			expect(rs.length).toBeGreaterThan(0);
+		} finally {
+			await conn.close();
+		}
+	});
+
+	// -------------------------------------------------------------------------
+	// 10. SCRAM + SSL + channel_binding=require with a SHA-384-signed server
+	//     cert (not in upstream 002_scram.pl).
+	//
+	//     RFC 5929 §4.1 hashes the cert with its signature digest, so the
+	//     server expects SHA-384 binding data here; a client that always
+	//     hashes with SHA-256 fails with a SCRAM channel-binding mismatch.
+	// -------------------------------------------------------------------------
+	it("SCRAM + SSL + channel_binding=require connects against a SHA-384-signed server cert", async () => {
+		const wire = await loadWire();
+		const t = ensureTls();
+		await switchServerCert("sha384");
+
+		const conn = await wire.PgConnection.connect({
+			host: t.host,
+			port: t.port,
+			user: "scramuser",
+			password: "pencil",
+			database: t.db,
+			ssl: "require",
+			channelBinding: "require",
+		});
+		try {
+			const rs = await conn.execSimple("SELECT 'sha384-cert-require'");
 			expect(rs.length).toBeGreaterThan(0);
 		} finally {
 			await conn.close();

@@ -8,11 +8,11 @@
  *     this module is sync because the wire layer drives it from a state
  *     machine that already buffers bytes.
  *   - The `pg` `Connection` / `Stream` plumbing is removed. Channel binding
- *     data (the certificate hash) is passed in as `Buffer` by the caller,
- *     not derived from a TLS socket. The caller (WP-02) is responsible for
- *     extracting `tls-server-end-point` per RFC 5929 (i.e. SHA-256 over
- *     the cert's `tbsCertificate`, or the cert's own signature hash when
- *     strong enough — that policy lives upstream of this module).
+ *     data (the certificate hash) is supplied by the caller, not derived
+ *     from a TLS socket. The caller (WP-02) is responsible for
+ *     extracting `tls-server-end-point` per RFC 5929 (the cert's own
+ *     signature hash over the DER cert, SHA-256 when that is MD5 or
+ *     SHA-1 — that policy lives upstream of this module).
  *   - Returns Buffer-typed messages because the wire framer consumes
  *     Buffers; upstream pg works in strings because its message reader
  *     does the same.
@@ -42,8 +42,12 @@ export type ScramMechanism = "SCRAM-SHA-256" | "SCRAM-SHA-256-PLUS";
 export type ScramChannelBinding = {
 	/** RFC 5929 channel-binding type. Only `tls-server-end-point` is supported. */
 	type: "tls-server-end-point";
-	/** The hash of the server certificate (e.g. SHA-256 of `tbsCertificate`). */
-	data: Buffer;
+	/**
+	 * Returns the `tls-server-end-point` hash of the server certificate.
+	 * Called only when SCRAM-SHA-256-PLUS is selected, matching libpq, so a
+	 * certificate without a defined binding hash fails only that exchange.
+	 */
+	data: () => Buffer;
 };
 
 export type ScramOptions = {
@@ -155,7 +159,7 @@ function chooseMechanism(
 			gs2Header: gs2,
 			cbindInput: Buffer.concat([
 				Buffer.from(gs2, "utf8"),
-				channelBinding.data,
+				channelBinding.data(),
 			]),
 		};
 	}
