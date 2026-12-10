@@ -156,6 +156,36 @@ describe("stageSource outside a git work tree", () => {
 			rmSync(shared, { recursive: true, force: true });
 		}
 	});
+
+	test("leaves out a named file wherever a link reaches it", async () => {
+		writeTree(root, {
+			"main.py": "",
+			"real/prod.vars": "KEY=1\n",
+			"real/keep.txt": "",
+		});
+		symlinkSync("real", join(root, "linked"));
+		symlinkSync("real/prod.vars", join(root, "alias.vars"));
+		const { files } = await stage(root, {
+			exclude: [join(root, "linked/prod.vars")],
+		});
+		expect(files).toEqual(["linked/keep.txt", "main.py", "real/keep.txt"]);
+	});
+
+	test("leaves out every link in a chain to a named file outside the source", async () => {
+		const shared = mkdtempSync(join(tmpdir(), "neon-stage-shared-"));
+		try {
+			writeTree(shared, { "prod.vars": "KEY=1\n" });
+			writeTree(root, { "main.py": "" });
+			symlinkSync(join(shared, "prod.vars"), join(root, "b.vars"));
+			symlinkSync("b.vars", join(root, "a.vars"));
+			const { files } = await stage(root, {
+				exclude: [join(root, "a.vars")],
+			});
+			expect(files).toEqual(["main.py"]);
+		} finally {
+			rmSync(shared, { recursive: true, force: true });
+		}
+	});
 });
 
 describe("stageSource in a git work tree", () => {

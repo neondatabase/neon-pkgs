@@ -192,9 +192,14 @@ class Copier {
 	): Promise<void> {
 		const segments = path.split("/").filter((segment) => segment !== "");
 		const destinationPath = joinRelative(relativeTo, segments.join("/"));
-		if (this.isExcluded(destinationPath, segments)) return;
-
 		const absolute = join(realDir, ...segments);
+		// By where it really is too: a linked directory reaches a file under another path.
+		if (
+			this.isExcluded(destinationPath, segments) ||
+			this.excluded.has(absolute)
+		)
+			return;
+
 		// A virtual environment by any name (venv/, env/): git lists its files one by one, and
 		// walking reaches the directory itself.
 		for (let depth = 1; depth <= segments.length; depth++) {
@@ -224,6 +229,8 @@ class Copier {
 				`Function "${this.slug}": the symlink ${shown} doesn't resolve to anything. Fix or remove it.`,
 			);
 		}
+		// Another name for a file left out, such as the env file: left out too.
+		if (this.excluded.has(target)) return;
 		if (!isInside(target, this.sourceRoot)) {
 			throw new PlatformError(
 				ErrorCode.InvalidConfig,
