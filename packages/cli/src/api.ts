@@ -753,6 +753,13 @@ export const getApiClient = ({
 					query,
 				}),
 			),
+		getProjectOperation: (projectId: string, operationId: string) =>
+			call(() =>
+				raw.getProjectOperation({
+					client,
+					path: { project_id: projectId, operation_id: operationId },
+				}),
+			),
 
 		// ─── Branches ────────────────────────────────────────────────────────
 		listProjectBranches: ({
