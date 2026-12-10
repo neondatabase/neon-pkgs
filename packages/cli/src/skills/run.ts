@@ -179,6 +179,14 @@ export const skillsUpdateArgs = (options: { global: boolean }): string[] => [
 	"-y",
 ];
 
+/**
+ * The skills CLI clones `neondatabase/*` sources with Git, but it already downloads some GitHub
+ * owners' skills without Git, so a missing git is reported from its failure instead of checked
+ * before it runs.
+ */
+const SKILLS_GIT_MISSING =
+	'Downloading Neon skills needs Git, and "git" was not found on PATH. Install Git (https://git-scm.com/downloads) or add it to PATH, then retry.';
+
 export type SkillsRunResult = {
 	stdout: string;
 	stderr: string;
@@ -207,6 +215,9 @@ export const runSkillsCli = async (options: {
 			const childOut = [error.stderr, error.stdout]
 				.filter((part) => typeof part === "string" && part.length > 0)
 				.join("\n");
+			if (childOut.includes("spawn git ENOENT")) {
+				throw new Error(SKILLS_GIT_MISSING);
+			}
 			const detail = childOut.length > 0 ? childOut : error.shortMessage;
 			throw new Error(
 				detail.length > 0

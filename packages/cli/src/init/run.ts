@@ -122,6 +122,7 @@ import {
 	type InitFunnelAgentSetup,
 	type InitFunnelErrorStep,
 	type InitFunnelOutcome,
+	initErrorCode,
 	initStartProperties,
 	recordInitError,
 	recordInitExit,
@@ -1044,14 +1045,14 @@ export const runInit = async (props: InitProps): Promise<void> => {
 		// Reported after project setup, so an agent that cannot install does not leave the
 		// directory without the link and neon.ts it asked for.
 		const toolingFailures: {
-			kind: ToolingStep["kind"];
+			step: ToolingStep;
 			command: string;
 			error: unknown;
 		}[] = [];
 		let skippedSkillsCommand: string | undefined;
 		const reportedTooling = (): InitToolingPlan => {
 			const dropped = new Set(
-				toolingFailures.map((failure) => failure.kind),
+				toolingFailures.map((failure) => failure.step.kind),
 			);
 			if (skippedSkillsCommand !== undefined) {
 				dropped.add("skills");
@@ -1075,13 +1076,31 @@ export const runInit = async (props: InitProps): Promise<void> => {
 						installed: funnel.agentsInstalled,
 					});
 		};
-		const toolingFailedNextLines = (): string[] =>
-			joinNext(
+		const toolingFailedNextLines = (): string[] => {
+			const gitFailures = toolingFailures.filter(
+				(failure) => initErrorCode(failure.error) === "GIT_NOT_FOUND",
+			);
+			const gitPluginAgents = gitFailures.flatMap((failure) =>
+				failure.step.kind === "plugins"
+					? (failure.step.options.agents ?? [])
+					: [],
+			);
+			const mcpAgents = mcpInstallableAgents("global").filter((id) =>
+				gitPluginAgents.includes(id),
+			);
+			return joinNext(
 				toolingFailedNext(
 					toolingFailures.map((failure) => ({
-						kind: failure.kind,
+						kind: failure.step.kind,
 						command: failure.command,
+						needsGit: gitFailures.includes(failure),
 					})),
+					mcpAgents.length === 0
+						? undefined
+						: [
+								`${getCliName()} mcp -y --oauth`,
+								...mcpAgents.map((agent) => `--agent ${agent}`),
+							].join(" "),
 				),
 				skippedSkillsCommand === undefined
 					? []
@@ -1091,6 +1110,7 @@ export const runInit = async (props: InitProps): Promise<void> => {
 							command: skippedSkillsCommand,
 						}),
 			);
+		};
 		const mcpCommand = (projectIdArg: string | undefined): string =>
 			[
 				`${getCliName()} mcp -y`,
@@ -1147,7 +1167,7 @@ export const runInit = async (props: InitProps): Promise<void> => {
 						mcpState.reason = "cannot-mint";
 					} else {
 						toolingFailures.push({
-							kind: toolingStep.kind,
+							step: toolingStep,
 							command: `${getCliName()} ${toolingStepCommandText(toolingStep)}`,
 							error,
 						});
