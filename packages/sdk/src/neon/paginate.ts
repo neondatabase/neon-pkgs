@@ -3,6 +3,7 @@ import { cancelled, type Deadline, runBounded } from "./deadline.js";
 import { isNeonError, toNeonError } from "./errors.js";
 import { explainRegionUnavailable } from "./region-availability.js";
 import { err, finalize, type NeonResult, type Outcome, ok } from "./result.js";
+import { withRetries } from "./retry.js";
 
 export interface Page<T> {
 	items: T[];
@@ -42,6 +43,7 @@ class PaginatedList<T, D> implements Paginated<T, boolean> {
 	readonly #newDeadline: () => Deadline;
 	readonly #shouldThrow: boolean;
 	readonly #client: Client;
+	readonly #retries: number;
 
 	constructor(
 		fetchPage: (
@@ -52,12 +54,14 @@ class PaginatedList<T, D> implements Paginated<T, boolean> {
 		newDeadline: () => Deadline,
 		shouldThrow: boolean,
 		client: Client,
+		retries: number,
 	) {
 		this.#fetchPage = fetchPage;
 		this.#mapPage = mapPage;
 		this.#newDeadline = newDeadline;
 		this.#shouldThrow = shouldThrow;
 		this.#client = client;
+		this.#retries = retries;
 	}
 
 	async #page(
@@ -70,7 +74,11 @@ class PaginatedList<T, D> implements Paginated<T, boolean> {
 			// does not cover the phases before `fetch` is reached, so a slow auth provider
 			// would otherwise outlast the deadline.
 			raw = await runBounded(deadline, () =>
-				this.#fetchPage(cursor, deadline.signal),
+				withRetries(
+					() => this.#fetchPage(cursor, deadline.signal),
+					this.#retries,
+					deadline,
+				),
 			);
 		} catch (error) {
 			return err(
@@ -166,6 +174,7 @@ class PaginatedList<T, D> implements Paginated<T, boolean> {
  *
  * `shouldThrow` is the policy resolved when the list is built (per-call override, else
  * the client default), the same rule the execution core uses for every other method.
+ * Each page request is retried under the client's `retries`, sharing that deadline.
  */
 export function paginate<T, D>(
 	fetchPage: (
@@ -176,6 +185,7 @@ export function paginate<T, D>(
 	newDeadline: () => Deadline,
 	shouldThrow: boolean,
 	client: Client,
+	retries: number,
 ): Paginated<T, boolean> {
 	return new PaginatedList(
 		fetchPage,
@@ -183,5 +193,6 @@ export function paginate<T, D>(
 		newDeadline,
 		shouldThrow,
 		client,
+		retries,
 	);
 }
