@@ -1,5 +1,7 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
+exports[`functions > a bare deploy takes python314 and the rest from neon.ts 1`] = `""`;
+
 exports[`functions > delete 1`] = `""`;
 
 exports[`functions > delete reports a friendly error when the function is missing 1`] = `""`;
@@ -197,9 +199,7 @@ exports[`functions > deploy rejects the removed --path flag 1`] = `""`;
 
 exports[`functions > deploy requires at least one option 1`] = `""`;
 
-exports[`functions > deploy without --runtime names the flag when neon.ts can't be read 1`] = `""`;
-
-exports[`functions > deploy without --runtime takes python314 from neon.ts 1`] = `""`;
+exports[`functions > deploy without --runtime stays Node, with a warning, when neon.ts can't be read 1`] = `""`;
 
 exports[`functions > domain alias lists custom domains 1`] = `
 "- domain: docs.example.com

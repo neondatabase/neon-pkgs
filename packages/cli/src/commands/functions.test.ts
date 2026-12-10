@@ -854,7 +854,7 @@ describe("functions", () => {
 		}
 	});
 
-	test("deploy without --runtime takes python314 from neon.ts", async ({
+	test("a bare deploy takes python314 and the rest from neon.ts", async ({
 		testCliCommand,
 	}) => {
 		const dir = mkdtempSync(join(tmpdir(), "neonctl-python-"));
@@ -876,8 +876,6 @@ describe("functions", () => {
 					"functions",
 					"deploy",
 					"nodeapi",
-					"--env",
-					"K=V",
 					"--project-id",
 					"test-project-123456",
 					"--branch",
@@ -897,15 +895,11 @@ describe("functions", () => {
 		}
 	});
 
-	test("deploy without --runtime names the flag when neon.ts can't be read", async ({
+	test("deploy without --runtime stays Node, with a warning, when neon.ts can't be read", async ({
 		testCliCommand,
 	}) => {
 		const dir = mkdtempSync(join(tmpdir(), "neonctl-python-"));
 		try {
-			writeFileSync(
-				join(dir, "index.mjs"),
-				"export default { fetch: () => new Response('ok') };\n",
-			);
 			writeFileSync(join(dir, "neon.ts"), "export default {\n");
 			const { stderr } = await testCliCommand(
 				[
@@ -922,10 +916,14 @@ describe("functions", () => {
 				{ mockDir: "single_org", cwd: dir, code: 1 },
 			);
 			expect(stderr).toContain(
-				"ERROR: Couldn't read neon.ts for function \"myfunc\"'s runtime:",
+				'WARNING: Couldn\'t read neon.ts, so function "myfunc" deploys as nodejs24:',
 			);
 			expect(stderr).toContain(
-				"Pass --runtime nodejs24 or --runtime python314 to deploy without it.",
+				"If it's a Python function, pass --runtime python314.",
+			);
+			// The Node path then runs as before neon.ts was read.
+			expect(stderr).toContain(
+				"ERROR: No entry file found in .. Expected one of: index.ts, index.js, index.mjs.",
 			);
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
