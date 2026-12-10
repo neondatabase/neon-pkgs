@@ -1,3 +1,4 @@
+import { recordCredentialInputs } from "@neon-internals/cli-core/auth_selection";
 import { describe, expect, test } from "vitest";
 import { NeonApiError } from "../api.js";
 import { AuthRefreshError } from "../auth.js";
@@ -304,6 +305,49 @@ describe("init funnel payloads", () => {
 			"plugins CLI timed out after 120 seconds. nak_live_<redacted>",
 		);
 		expect(end.error_steps).toEqual(["plugins", "env_pull"]);
+	});
+
+	test("end replaces the profile name the run selected, keeping the error code", () => {
+		recordCredentialInputs({
+			apiKeyFlag: "",
+			apiKeyEnv: "",
+			profileEnv: "",
+			profileFlag: "alice-secret",
+			configDir: "",
+		});
+		try {
+			const end = initEndProperties({
+				initRunId: "run-1",
+				mode: "recommended",
+				agentSetup: null,
+				agentsInstalled: [],
+				toolingInstalled: [],
+				link: null,
+				config: null,
+				services: null,
+				outcome: "error",
+				errors: [
+					{
+						step: "link",
+						error: new Error(
+							'Not signed in: profile "alice-secret" has no stored credential, and this shell has no terminal to start a browser sign-in from.\nSign in with a browser on this machine: `neon login --profile alice-secret`',
+						),
+					},
+				],
+			});
+			expect(end.error_code).toBe("NOT_SIGNED_IN");
+			expect(end.error_message).toBe(
+				'Not signed in: profile "<redacted profile>" has no stored credential, and this shell has no terminal to start a browser sign-in from.\nSign in with a browser on this machine: `neon login --profile <redacted profile>`',
+			);
+		} finally {
+			recordCredentialInputs({
+				apiKeyFlag: "",
+				apiKeyEnv: "",
+				profileEnv: "",
+				profileFlag: "",
+				configDir: "",
+			});
+		}
 	});
 
 	test("end caps the error message", () => {
