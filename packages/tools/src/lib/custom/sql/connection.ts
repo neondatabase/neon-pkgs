@@ -290,6 +290,15 @@ export const sqlTypes: typeof types = {
 		dateTimeParsers.get(oid) ?? types.getTypeParser(oid, format),
 };
 
+/**
+ * Leaves every value as the text Postgres sent. A result can hold far more rows than a
+ * tool returns, so `parseRows` applies `sqlTypes` only to the rows that are kept.
+ */
+export const unparsedTypes: typeof types = {
+	...types,
+	getTypeParser: () => keepText,
+};
+
 type SqlClient = Pick<NeonQueryFunction<false, false>, "query" | "transaction">;
 
 /**
