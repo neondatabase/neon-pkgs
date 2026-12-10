@@ -1,5 +1,6 @@
 import {
 	chmodSync,
+	cpSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
@@ -585,6 +586,35 @@ describe("functions new", () => {
 				"neon functions add pyhello --source functions/pyhello --entrypoint main:app -y",
 			);
 			expect(result.next.join("\n")).not.toContain("functions deploy");
+		});
+
+		it("without neon.ts, says to declare the template's env there", async () => {
+			const dir = join(workspace, ".registry");
+			cpSync(FIXTURE_REGISTRY_DIR, dir, { recursive: true });
+			const manifest = join(dir, "pyhello/template.json");
+			writeFileSync(
+				manifest,
+				JSON.stringify({
+					...JSON.parse(readFileSync(manifest, "utf8")),
+					environment: [
+						{ name: "API_KEY", description: "The API key." },
+					],
+				}),
+			);
+			const result = await scaffoldFromTemplate({
+				cwd: workspace,
+				registry: await openRegistry({ kind: "dir", dir }),
+				interactive: false,
+				install: false,
+				template: "pyhello",
+				addToConfig: false,
+			});
+			if (result.cancelled) throw new Error("unexpected cancel");
+
+			expect(result.nextSteps).toContain(
+				"After adding it, declare API_KEY (The API key.) in its env in neon.ts, and set them in .env.local.",
+			);
+			expect(result.next.join("\n")).not.toContain("in your shell");
 		});
 
 		it("writes a neon.ts that loads and resolves", async () => {
