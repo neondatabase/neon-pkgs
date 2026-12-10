@@ -756,6 +756,23 @@ and PostgreSQL `statement_timeout`, which may be disabled; there is no separate
 subset deadline. Parent reset, unsubscribe and disconnect retain their cleanup
 behavior.
 
+Local abort does not free the backend read slot. Later SDK reads for that
+subscription stay queued until the original read ends. In particular, with
+`statement_timeout` disabled, stalled SQL can keep them waiting indefinitely;
+there is no end-to-end deadline for queueing or delivery either.
+
+To recover a stalled read, unsubscribe and create a replacement subscription:
+
+```ts
+subscription.unsubscribe();
+const replacement = client.subscribe(sealedQuery, { mode: "on-demand" });
+```
+
+Reattach update listeners and automatic renewal as needed, clear the old
+subscription's cached rows and loaded-subset coverage, and load the required
+subsets again. The replacement starts a new subscription; it does not resume
+the abandoned read.
+
 `sealedSubset` comes from the server's `query.sealSubset(...)`, optionally
 through a shared sealing endpoint. Sealing and loading remain separate:
 `readSubset` accepts an already sealed subset. Parent queries must be
