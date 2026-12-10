@@ -930,6 +930,73 @@ describe("functions", () => {
 		}
 	});
 
+	test("deploy without --runtime refuses a Python project when neon.ts can't be read", async ({
+		testCliCommand,
+	}) => {
+		const dir = mkdtempSync(join(tmpdir(), "neonctl-python-"));
+		try {
+			writeFileSync(join(dir, "neon.ts"), "export default {\n");
+			writeFileSync(
+				join(dir, "pyproject.toml"),
+				'[project]\nname = "api"\n',
+			);
+			writeFileSync(
+				join(dir, "index.mjs"),
+				"export default { fetch: () => new Response('ok') };\n",
+			);
+			const { stderr } = await testCliCommand(
+				[
+					"functions",
+					"deploy",
+					"myfunc",
+					"--env",
+					"K=V",
+					"--project-id",
+					"test-project-123456",
+					"--branch",
+					"main",
+				],
+				{ mockDir: "single_org", cwd: dir, code: 1 },
+			);
+			expect(stderr).toContain(
+				"ERROR: Couldn't read neon.ts for function \"myfunc\"'s runtime, and . has a pyproject.toml:",
+			);
+			expect(stderr).toContain(
+				"Pass --runtime python314, or --runtime nodejs24 if it's a Node function.",
+			);
+			expect(stderr).not.toContain("WARNING");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("a bare deploy with an unreadable neon.ts asks for an option, without a warning", async ({
+		testCliCommand,
+	}) => {
+		const dir = mkdtempSync(join(tmpdir(), "neonctl-python-"));
+		try {
+			writeFileSync(join(dir, "neon.ts"), "export default {\n");
+			const { stderr } = await testCliCommand(
+				[
+					"functions",
+					"deploy",
+					"myfunc",
+					"--project-id",
+					"test-project-123456",
+					"--branch",
+					"main",
+				],
+				{ mockDir: "single_org", cwd: dir, code: 1 },
+			);
+			expect(stderr).toContain(
+				"ERROR: Provide at least one option to deploy",
+			);
+			expect(stderr).not.toContain("WARNING");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
 	test("deploy --runtime python314 checks --entrypoint is module:attr before packaging", async ({
 		testCliCommand,
 	}) => {

@@ -1,5 +1,5 @@
-import { statSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { existsSync, statSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { FUNCTION_SOURCE_ENTRIES } from "@neon/config";
 import {
 	bundleAsIs,
@@ -490,31 +490,29 @@ const pythonDeployOptions = async (
 	};
 };
 
+/** What neon.ts says about a function's runtime: its python314 declaration, or why it couldn't be read. */
+type RuntimeSource = {
+	declared?: DeclaredPythonFunction;
+	unreadable?: string;
+};
+
 /**
  * The function's python314 declaration in neon.ts, which `--runtime` defaults to like the
  * other flags: deploying a Python function as Node by mistake would fix its runtime for
- * good. Undefined without a neon.ts or a python314 declaration of the slug. A neon.ts that
- * can't be read leaves the runtime nodejs24, as before neon.ts was read, with a warning:
- * a Node deploy never needed neon.ts.
+ * good. Neither field is set without a neon.ts or a python314 declaration of the slug.
  */
-const declaredRuntimeSource = async (
-	props: DeployProps,
-): Promise<DeclaredPythonFunction | undefined> => {
+const runtimeSource = async (props: DeployProps): Promise<RuntimeSource> => {
 	const { declaredPythonFunction } = await import(
 		"../functions/python_bundle.js"
 	);
 	try {
-		return await declaredPythonFunction(
+		const declared = await declaredPythonFunction(
 			props.slug,
 			props.contextFile ? { contextFile: props.contextFile } : {},
 		);
+		return declared ? { declared } : {};
 	} catch (err) {
-		const message = err instanceof Error ? err.message : String(err);
-		log.warning(
-			`Couldn't read neon.ts, so function "${props.slug}" deploys as nodejs24: ${message}\n` +
-				"If it's a Python function, pass --runtime python314.",
-		);
-		return undefined;
+		return { unreadable: err instanceof Error ? err.message : String(err) };
 	}
 };
 
@@ -563,10 +561,10 @@ const deploy = async (props: DeployProps) => {
 	}
 
 	// neon.ts is read once, and only when --runtime is left out.
-	let declaration: Promise<DeclaredPythonFunction | undefined> | undefined;
-	const declared = () => {
-		declaration ??= declaredRuntimeSource(props);
-		return declaration;
+	let reading: Promise<RuntimeSource> | undefined;
+	const fromNeonTs = () => {
+		reading ??= runtimeSource(props);
+		return reading;
 	};
 
 	// Defaults do not count as deploy options; explicit `--no-bundle` does. A function
@@ -580,7 +578,10 @@ const deploy = async (props: DeployProps) => {
 		props.bundle === false;
 	if (
 		!hasOption &&
-		!(FUNCTION_SLUG_PATTERN.test(props.slug) && (await declared()))
+		!(
+			FUNCTION_SLUG_PATTERN.test(props.slug) &&
+			(await fromNeonTs()).declared
+		)
 	) {
 		throw new Error(
 			"Provide at least one option to deploy, e.g. --src, --env, or --no-bundle. " +
@@ -602,15 +603,33 @@ const deploy = async (props: DeployProps) => {
 			'--build needs a command, such as --build "python manage.py collectstatic --noinput". Leave it out to use neon.ts\'s.',
 		);
 	}
-	const python314 =
-		props.runtime === undefined ? await declared() : undefined;
-	const runtime = props.runtime ?? (python314 ? "python314" : "nodejs24");
+	const neonTs: RuntimeSource =
+		props.runtime === undefined ? await fromNeonTs() : {};
+	// Without neon.ts a Node deploy goes ahead as it always did, but not from a directory
+	// that looks like a Python project, which could then be created as Node for good.
+	if (
+		neonTs.unreadable !== undefined &&
+		existsSync(join(props.src ?? ".", "pyproject.toml"))
+	) {
+		throw new Error(
+			`Couldn't read neon.ts for function "${props.slug}"'s runtime, and ${props.src ?? "."} has a pyproject.toml: ${neonTs.unreadable}\n` +
+				"Pass --runtime python314, or --runtime nodejs24 if it's a Node function.",
+		);
+	}
+	const runtime =
+		props.runtime ?? (neonTs.declared ? "python314" : "nodejs24");
 	if (
 		runtime !== "python314" &&
 		(props.entrypoint !== undefined || props.build !== undefined)
 	) {
 		throw new Error(
 			"--entrypoint and --build are for Python functions. Add --runtime python314.",
+		);
+	}
+	if (neonTs.unreadable !== undefined) {
+		log.warning(
+			`Couldn't read neon.ts, so function "${props.slug}" deploys as nodejs24: ${neonTs.unreadable}\n` +
+				"If it's a Python function, pass --runtime python314.",
 		);
 	}
 	const environment = parseEnv(props.env);
@@ -624,7 +643,7 @@ const deploy = async (props: DeployProps) => {
 
 	const python =
 		runtime === "python314"
-			? await pythonDeployOptions(props, python314)
+			? await pythonDeployOptions(props, neonTs.declared)
 			: undefined;
 
 	// The branch, and the function's current deployment, which later polling compares

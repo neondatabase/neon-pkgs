@@ -2,6 +2,8 @@
 
 exports[`functions > a bare deploy takes python314 and the rest from neon.ts 1`] = `""`;
 
+exports[`functions > a bare deploy with an unreadable neon.ts asks for an option, without a warning 1`] = `""`;
+
 exports[`functions > delete 1`] = `""`;
 
 exports[`functions > delete reports a friendly error when the function is missing 1`] = `""`;
@@ -198,6 +200,8 @@ exports[`functions > deploy rejects the removed --entry flag 1`] = `""`;
 exports[`functions > deploy rejects the removed --path flag 1`] = `""`;
 
 exports[`functions > deploy requires at least one option 1`] = `""`;
+
+exports[`functions > deploy without --runtime refuses a Python project when neon.ts can't be read 1`] = `""`;
 
 exports[`functions > deploy without --runtime stays Node, with a warning, when neon.ts can't be read 1`] = `""`;
 
