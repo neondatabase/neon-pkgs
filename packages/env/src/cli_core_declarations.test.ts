@@ -23,7 +23,9 @@ afterEach(() => {
  *
  * Other entries import `profiles.ts`, so holding its entry resolution open until it has been
  * transformed lets one of those imports win the race whenever the bundler allows it. A bundler
- * that resolves every entry before loading any module just waits out the hold.
+ * that resolves every entry before loading any module loads nothing while the hold is open, so
+ * the hold ends after 100 ms. A bundler that loads during resolution starts loading within a
+ * millisecond, and the hold then lasts until `profiles.ts` is transformed.
  */
 describe("@neon-internals/cli-core build", () => {
 	it("emits a declaration for every entry when another entry imports it first", async () => {
@@ -31,10 +33,14 @@ describe("@neon-internals/cli-core build", () => {
 		// tsdown 0.14 hands rolldown a top-level `define`, which rolldown warns about on every build.
 		vi.spyOn(console, "warn").mockImplementation(() => {});
 		let held = false;
+		let holding = false;
+		let loadedWhileHeld = false;
 		let profilesTransformed: () => void = () => {};
 		const transformed = new Promise<void>((resolve) => {
 			profilesTransformed = resolve;
 		});
+		const sleep = (ms: number) =>
+			new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 		await build({
 			config: join(cliCoreDir, "tsdown.config.ts"),
@@ -50,13 +56,19 @@ describe("@neon-internals/cli-core build", () => {
 							source.endsWith("/profiles.ts")
 						) {
 							held = true;
-							await Promise.race([
-								transformed,
-								new Promise((resolve) =>
-									setTimeout(resolve, 1000),
-								),
-							]);
+							holding = true;
+							await Promise.race([transformed, sleep(100)]);
+							if (loadedWhileHeld)
+								await Promise.race([
+									transformed,
+									sleep(10_000),
+								]);
+							holding = false;
 						}
+						return null;
+					},
+					load() {
+						if (holding) loadedWhileHeld = true;
 						return null;
 					},
 					transform(_code, id) {
