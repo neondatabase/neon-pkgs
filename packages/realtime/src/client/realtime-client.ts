@@ -182,8 +182,8 @@ class RealtimeClientImpl implements RealtimeClient {
  * and recoverable disconnects retry with capped jittered backoff until the
  * connection recovers or the client is closed.
  *
- * @param options - Browser client configuration, including the proxy WebSocket
- * URL.
+ * @param options - Browser client configuration, including the Realtime
+ * endpoint URL.
  * @returns A client that opens its connection when the first query subscribes.
  */
 export function createRealtimeClient(
