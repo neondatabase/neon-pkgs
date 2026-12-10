@@ -1,5 +1,9 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
+exports[`functions > a bare deploy takes python314 and the rest from neon.ts 1`] = `""`;
+
+exports[`functions > a bare deploy with an unreadable neon.ts asks for an option, without a warning 1`] = `""`;
+
 exports[`functions > delete 1`] = `""`;
 
 exports[`functions > delete reports a friendly error when the function is missing 1`] = `""`;
@@ -14,6 +18,8 @@ Memory         256 MiB
 Created At     2026-06-03T00:00:00Z
 "
 `;
+
+exports[`functions > deploy --entrypoint and --build are only for python314 1`] = `""`;
 
 exports[`functions > deploy --env encodes environment as JSON 1`] = `
 "id: 1
@@ -70,6 +76,14 @@ created_at: 2026-06-03T00:00:00Z
 invocation_url: https://nowaitfunc.functions.neon.tech
 "
 `;
+
+exports[`functions > deploy --runtime python314 checks --entrypoint is module:attr before packaging 1`] = `""`;
+
+exports[`functions > deploy --runtime python314 names --entrypoint when neither it nor neon.ts gives the app 1`] = `""`;
+
+exports[`functions > deploy --runtime python314 refuses --no-bundle 1`] = `""`;
+
+exports[`functions > deploy --runtime python314 refuses a function deployed as Node, before packaging 1`] = `""`;
 
 exports[`functions > deploy --src pointing at a file uses it as the entry 1`] = `
 "id: 1
@@ -186,6 +200,10 @@ exports[`functions > deploy rejects the removed --entry flag 1`] = `""`;
 exports[`functions > deploy rejects the removed --path flag 1`] = `""`;
 
 exports[`functions > deploy requires at least one option 1`] = `""`;
+
+exports[`functions > deploy without --runtime refuses a Python project when neon.ts can't be read 1`] = `""`;
+
+exports[`functions > deploy without --runtime stays Node, with a warning, when neon.ts can't be read 1`] = `""`;
 
 exports[`functions > domain alias lists custom domains 1`] = `
 "- domain: docs.example.com

@@ -1,5 +1,6 @@
 import { writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
+import { ensureCliUv } from "@neon/config-runtime";
 import prompts from "prompts";
 import { recordScaffoldedTemplate } from "../analytics.js";
 import { isInteractiveTerminal } from "../env.js";
@@ -19,6 +20,7 @@ import {
 	planConfigRegistration,
 	planEnvExample,
 	planScaffold,
+	pythonFunctionsConfigProblem,
 	type ScaffoldFunction,
 	supportsDeclaredEnv,
 	templateConfigEdits,
@@ -60,6 +62,7 @@ const TEMPLATE_FIELDS = ["id", "title", "provider", "description"] as const;
 
 const NEW_FUNCTION_FIELDS = [
 	"template",
+	"runtime",
 	"layout",
 	"operations",
 	"routes",
@@ -104,6 +107,8 @@ export type ScaffoldFromTemplateResult =
 			template: string;
 			title: string;
 			provider: string;
+			/** `python314` for a Python template, whose install step is `uv lock`. */
+			runtime: "nodejs24" | "python314";
 			layout: TemplateLayout;
 			operations: string[];
 			routes?: string[];
@@ -202,6 +207,31 @@ const confirm = async (message: string, initial: boolean) => {
 	return answer.value as boolean | undefined;
 };
 
+/** `uv lock` in a scaffolded Python project, with the CLI's pinned uv. */
+const lockPythonProject = async (
+	dir: string,
+	run: typeof runCommandWithDetail = runCommandWithDetail,
+): Promise<boolean> => {
+	let uv: string;
+	try {
+		uv = await ensureCliUv({
+			uvOverride: process.env.NEON_UV,
+			onDownload: () =>
+				log.info(
+					"Downloading uv to lock the project. This happens once per machine.",
+				),
+		});
+	} catch (error) {
+		log.warning(
+			"%s",
+			error instanceof Error ? error.message : String(error),
+		);
+		return false;
+	}
+	// uv is a native executable, and cmd.exe would split a path with a space in it.
+	return (await run(uv, ["lock"], dir, undefined, { shell: false })).ok;
+};
+
 const assertSlug = (slug: string | undefined): void => {
 	if (slug === undefined || FUNCTION_SLUG_PATTERN.test(slug)) return;
 	const suggestion = deriveFunctionSlug(slug);
@@ -279,6 +309,12 @@ export const scaffoldFromTemplate = async (
 
 	const register = options.addToConfig !== false;
 	const configVersion = installedConfigVersion(projectRoot);
+	if (register && template.python) {
+		const problem = pythonFunctionsConfigProblem(projectRoot);
+		if (problem) {
+			throw new Error(`${problem} Or pass --no-add-to-config.`);
+		}
+	}
 	const envForm = supportsDeclaredEnv(configVersion)
 		? "declaration"
 		: "process-env";
@@ -327,17 +363,28 @@ export const scaffoldFromTemplate = async (
 	const pm = resolvePackageManager(projectRoot);
 	const installHint = (packages: readonly string[], exact = false) =>
 		installCommandFrom(projectRoot, pm, packages, { exact });
-	const configPackages = registration?.created
-		? missingDependencies(projectRoot)
-		: [];
+	// The CLI loads neon.ts with its own @neon/config, so a Python function needs no npm
+	// packages; its install step is locking the project with uv.
+	const configPackages =
+		registration?.created && !template.python
+			? missingDependencies(projectRoot)
+			: [];
 	const packages = [...configPackages, ...dependencies];
 	let install = options.install === true;
-	if (options.install === undefined && packages.length > 0 && interactive) {
-		install =
-			(await confirm(
-				`Install ${packages.join(", ")} with ${pm}?`,
-				true,
-			)) === true;
+	if (options.install === undefined && interactive) {
+		if (template.python) {
+			install =
+				(await confirm(
+					`Lock its dependencies with uv (\`uv lock\` in ${directory})?`,
+					true,
+				)) === true;
+		} else if (packages.length > 0) {
+			install =
+				(await confirm(
+					`Install ${packages.join(", ")} with ${pm}?`,
+					true,
+				)) === true;
+		}
 	}
 	if (configPackages.length > 0) {
 		await ensureConfigPackages(projectRoot, {
@@ -348,6 +395,16 @@ export const scaffoldFromTemplate = async (
 		});
 	}
 	let installed = false;
+	const lockHint = `uv lock --directory ${directory}`;
+	if (install && template.python) {
+		installed = await lockPythonProject(targetDir, options.run);
+		if (!installed) {
+			log.warning(
+				"Could not lock the project. Run by hand: `%s`",
+				lockHint,
+			);
+		}
+	}
 	if (install && dependencies.length > 0) {
 		installed = (
 			await (options.run ?? runCommandWithDetail)(
@@ -377,9 +434,14 @@ export const scaffoldFromTemplate = async (
 	}));
 	const nextSteps: string[] = [];
 	const next: string[] = [];
-	const missingConfig = registration?.created
-		? missingDependencies(projectRoot)
-		: [];
+	const missingConfig =
+		configPackages.length > 0 ? missingDependencies(projectRoot) : [];
+	if (template.python && !installed) {
+		nextSteps.push(
+			`Lock its dependencies: \`${lockHint}\` (a deploy needs uv.lock).`,
+		);
+		next.push(lockHint);
+	}
 	if (missingConfig.length > 0) {
 		nextSteps.push(
 			`Install the Neon config packages: \`${installHint(missingConfig)}\``,
@@ -398,12 +460,24 @@ export const scaffoldFromTemplate = async (
 		.join(", ");
 	const envFile = displayPath(resolveEnvFilePath(location), cwd);
 	const names = environment.join(", ");
-	if (variables && register) {
+	if (variables && register && !template.python) {
 		nextSteps.push(
 			`Set ${variables} in ${envFile} (\`${cli} dev\` loads it automatically).`,
 		);
 		next.push(
 			`Set ${names} in ${envFile} (${cli} dev loads it automatically)`,
+		);
+	} else if (variables && register) {
+		// The deploy below passes it with --env.
+		nextSteps.push(`Set ${variables} in ${envFile}.`);
+		next.push(`Set ${names} in ${envFile}`);
+	} else if (variables && template.python) {
+		// `functions add` declares no env, and a deploy sends only the env neon.ts declares.
+		nextSteps.push(
+			`After adding it, declare ${variables} in its env in neon.ts, and set them in ${envFile}.`,
+		);
+		next.push(
+			`Declare ${names} in its env in neon.ts, and set them in ${envFile}`,
 		);
 	} else if (variables) {
 		nextSteps.push(`Set ${variables} in your shell.`);
@@ -426,13 +500,34 @@ export const scaffoldFromTemplate = async (
 		);
 		next.push(`Declare ${needed} in neon.ts`);
 	}
-	if (register) {
+	if (register && template.python) {
+		// `neon dev` can't run a Python function yet: it leaves one out with a warning.
+		const flag = options.config ? ` --config ${options.config}` : "";
+		const envFlag = variables ? ` --env ${envFile}` : "";
+		nextSteps.push(
+			`Next: \`${cli} config apply${flag}${envFlag}\` to deploy.`,
+		);
+		next.push(`${cli} config apply${flag}${envFlag}`);
+	} else if (register) {
 		const flag = options.config ? ` --config ${options.config}` : "";
 		const envFlag = variables ? ` --env ${envFile}` : "";
 		nextSteps.push(
 			`Next: \`${cli} dev${flag}\` to run it locally, \`${cli} config apply${flag}${envFlag}\` to deploy.`,
 		);
 		next.push(`${cli} dev${flag}`, `${cli} config apply${flag}${envFlag}`);
+	} else if (template.python) {
+		// Declaring it in neon.ts records its entrypoint for every later deploy. `functions
+		// add` resolves --source against neon.ts's directory, so the hint does too.
+		for (const fn of plan.functions) {
+			const rel = relative(projectRoot, join(targetDir, fn.file))
+				.split(sep)
+				.join("/");
+			const source = rel === "" ? "." : rel;
+			const config = options.config ? ` --config ${options.config}` : "";
+			const add = `${cli} functions add ${fn.slug}${config} --source ${source} --entrypoint ${fn.python?.entrypoint ?? "main:app"} -y`;
+			nextSteps.push(`Next: \`${add}\` to declare it in neon.ts.`);
+			next.push(add);
+		}
 	} else {
 		const envFlags = environment
 			.map((name) => ` --env ${name}=<value>`)
@@ -454,6 +549,7 @@ export const scaffoldFromTemplate = async (
 		template: template.id,
 		title: template.title,
 		provider,
+		runtime: template.python ? "python314" : "nodejs24",
 		layout: plan.layout,
 		operations: operations.map(({ id }) => id),
 		...(plan.routes ? { routes: plan.routes } : {}),
@@ -472,8 +568,13 @@ export const scaffoldFromTemplate = async (
 		packages,
 		packageManager: pm,
 		installed,
-		install:
-			packages.length === 0 || !install
+		install: template.python
+			? !install
+				? "skipped"
+				: installed
+					? "installed"
+					: "failed"
+			: packages.length === 0 || !install
 				? "skipped"
 				: missingConfig.length > 0 ||
 						(dependencies.length > 0 && !installed)
@@ -520,7 +621,17 @@ export const formatNewFunctionDone = (result: ScaffoldedTemplate): string => {
 			? `${result.config.path} ${result.config.action}: ${result.config.changes.join(", ")}`
 			: "not added",
 	});
-	if (result.packages.length > 0) {
+	if (result.runtime === "python314") {
+		rows.push({
+			label: "Dependencies",
+			value:
+				result.install === "failed"
+					? "uv lock failed"
+					: result.install === "installed"
+						? "locked with uv"
+						: "not locked",
+		});
+	} else if (result.packages.length > 0) {
 		rows.push({
 			label: "Dependencies",
 			value:
@@ -617,6 +728,7 @@ export const handleNew = async (props: NewFunctionProps): Promise<void> => {
 		writer(props).end(
 			{
 				template: result.template,
+				runtime: result.runtime,
 				layout: result.layout,
 				operations: result.operations,
 				routes: result.routes ?? null,

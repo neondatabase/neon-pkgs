@@ -180,6 +180,44 @@ export default defineConfig({
 	);
 
 	test(
+		"a function slug object offers the runtime and both runtimes' options",
+		() => {
+			const completions = memberCompletionsAt(`
+import { defineConfig } from "./define-config.js";
+export default defineConfig({
+	functions: { api: { name: "API", source: "./api", /*|*/ } },
+});
+`);
+			expect(completions).toEqual(
+				expect.arrayContaining([
+					"runtime",
+					"entrypoint",
+					"build",
+					"bundler",
+					"externalPackages",
+				]),
+			);
+		},
+		LANGUAGE_SERVICE_TIMEOUT_MS,
+	);
+
+	test(
+		"a python314 function offers its own options",
+		() => {
+			const completions = memberCompletionsAt(`
+import { defineConfig } from "./define-config.js";
+export default defineConfig({
+	functions: { api: { name: "API", source: "./api", runtime: "python314", /*|*/ } },
+});
+`);
+			expect(completions).toEqual(
+				expect.arrayContaining(["entrypoint", "build", "env"]),
+			);
+		},
+		LANGUAGE_SERVICE_TIMEOUT_MS,
+	);
+
+	test(
 		"the defineConfig preview key is not marked deprecated",
 		() => {
 			const preview = memberCompletionEntriesAt(`

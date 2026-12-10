@@ -368,6 +368,22 @@ function diffPreview(args: {
 
 	for (const fn of preview.functions) {
 		const existing = state.functions.find((f) => f.slug === fn.slug);
+		// A function keeps the runtime it was first deployed with; changing language means a
+		// new function. Refused here, so apply stops before packaging or changing anything.
+		if (
+			existing?.runtime !== undefined &&
+			existing.runtime !== fn.runtime
+		) {
+			conflicts.push({
+				kind: "branch",
+				identifier: fn.slug,
+				field: "runtime",
+				current: existing.runtime,
+				desired: fn.runtime,
+				reason: `function "${fn.slug}" is deployed as ${existing.runtime}, but neon.ts makes it ${fn.runtime}, and a function's runtime can't change. To move it to ${fn.runtime}, add it under a new key in neon.ts, deploy that, and remove "${fn.slug}" once nothing calls it.`,
+			});
+			continue;
+		}
 		const currentName = existing?.name ?? fn.slug;
 		// The API stores the name trimmed; comparing untrimmed would report a rename on every push.
 		const rename =

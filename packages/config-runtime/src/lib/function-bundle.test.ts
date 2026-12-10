@@ -129,6 +129,19 @@ const pkgJson = (
 	);
 
 describe("buildFunctionBundle", () => {
+	test("packages a python314 function as Python, never as Node", async () => {
+		// Without an entrypoint it fails before anything runs: the Python path needs one,
+		// and the Node path would have bundled the directory as JavaScript.
+		await expect(
+			buildFunctionBundle({
+				...fn(join(dir, "api")),
+				runtime: "python314",
+			}),
+		).rejects.toThrow(
+			'Function "fn1" is a python314 function without an entrypoint.',
+		);
+	});
+
 	test("bundles a handler with esbuild and returns a ZIP containing index.mjs (no sourcemap)", async () => {
 		const helper = join(dir, "shared.ts");
 		writeFileSync(helper, "export const greeting = 'hello from neon';\n");

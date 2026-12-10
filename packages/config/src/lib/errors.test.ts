@@ -71,6 +71,22 @@ describe("PushConflictError", () => {
 		expect(err.message).not.toContain("updateExisting");
 	});
 
+	test("a runtime change doesn't suggest --update-existing", () => {
+		const err = new PushConflictError([
+			{
+				kind: "branch",
+				identifier: "api",
+				field: "runtime",
+				current: "nodejs24",
+				desired: "python314",
+				reason: 'function "api" is deployed as nodejs24, but neon.ts makes it python314.',
+			},
+		]);
+		expect(err.message).toContain("add it under a new key");
+		expect(err.message).not.toContain("--update-existing");
+		expect(err.message).not.toContain("updateExisting");
+	});
+
 	test("a hostname containing updateexisting stays a blocking conflict", () => {
 		const err = new PushConflictError([
 			{

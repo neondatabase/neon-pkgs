@@ -1,4 +1,5 @@
 import { type Dirent, readdirSync, realpathSync } from "node:fs";
+import { open } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import { externalPackageRoot } from "@neon/config";
 import { RUNTIME_TARGET, RUNTIME_TARGET_LABEL } from "./native-packages.js";
@@ -306,4 +307,176 @@ export function describeNativeFinding(
 		`Do not add includeFiles: false to silence it: that externalizes "${name}" and ships`,
 		`nothing for it, so a top-level import of it would then fail on every invoke.`,
 	].join("\n");
+}
+
+/** What a shared library's dynamic section says about it, read without loading it. */
+export type ElfDynamicInfo = {
+	/** `e_machine`: 0xb7 is AArch64, the Functions runtime's. */
+	machine: number;
+	/** `DT_NEEDED`: the libraries the dynamic loader must find for this one to load. */
+	needed: string[];
+	/** `DT_SONAME`: the name other files refer to this one by, when it has one. */
+	soname?: string;
+	/**
+	 * `DT_RUNPATH`, else `DT_RPATH`: directories the loader searches for `needed`, split on
+	 * `:`, as written (with `$ORIGIN` unexpanded). Absent when it has neither.
+	 */
+	runpath?: string[];
+};
+
+/** ELF constants for a 64-bit little-endian file, the only kind an arm64 runtime loads. */
+const ELF64 = {
+	classOffset: 4,
+	class64: 2,
+	dataOffset: 5,
+	littleEndian: 1,
+	machineOffset: 18,
+	phoffOffset: 32,
+	phentsizeOffset: 54,
+	phnumOffset: 56,
+	headerBytes: 64,
+	ptLoad: 1,
+	ptDynamic: 2,
+	dtNull: 0n,
+	dtNeeded: 1n,
+	dtStrtab: 5n,
+	dtSoname: 14n,
+	dtRpath: 15n,
+	dtRunpath: 29n,
+} as const;
+
+/**
+ * Read a shared library's `DT_NEEDED` entries, `DT_SONAME` and machine type, from its program
+ * headers and dynamic segment, which is what the dynamic loader itself uses (section headers
+ * can be stripped). Only those parts of the file are read, so a large library costs little.
+ *
+ * Returns `undefined` for a file that isn't a 64-bit little-endian ELF, such as a Mach-O
+ * library built on a Mac; the caller reports it. A malformed ELF throws.
+ */
+export async function readElfDynamic(
+	path: string,
+): Promise<ElfDynamicInfo | undefined> {
+	const file = await open(path, "r");
+	try {
+		const read = async (offset: number | bigint, length: number) => {
+			const buffer = Buffer.alloc(length);
+			const { bytesRead } = await file.read(
+				buffer,
+				0,
+				length,
+				Number(offset),
+			);
+			if (bytesRead !== length) {
+				throw new Error(
+					`${path} is truncated: its ELF headers point past its end`,
+				);
+			}
+			return buffer;
+		};
+		const header = Buffer.alloc(ELF64.headerBytes);
+		const { bytesRead } = await file.read(header, 0, ELF64.headerBytes, 0);
+		if (
+			bytesRead < ELF64.headerBytes ||
+			header.subarray(0, 4).toString("binary") !== "\x7fELF" ||
+			header[ELF64.classOffset] !== ELF64.class64 ||
+			header[ELF64.dataOffset] !== ELF64.littleEndian
+		) {
+			return undefined;
+		}
+		const machine = header.readUInt16LE(ELF64.machineOffset);
+		const phoff = header.readBigUInt64LE(ELF64.phoffOffset);
+		const phentsize = header.readUInt16LE(ELF64.phentsizeOffset);
+		const phnum = header.readUInt16LE(ELF64.phnumOffset);
+
+		const loads: { vaddr: bigint; offset: bigint; filesz: bigint }[] = [];
+		let dynamic: { offset: bigint; filesz: bigint } | undefined;
+		const table =
+			phnum > 0 ? await read(phoff, phentsize * phnum) : Buffer.alloc(0);
+		for (let i = 0; i < phnum; i++) {
+			const entry = table.subarray(i * phentsize, (i + 1) * phentsize);
+			const type = entry.readUInt32LE(0);
+			const offset = entry.readBigUInt64LE(8);
+			const vaddr = entry.readBigUInt64LE(16);
+			const filesz = entry.readBigUInt64LE(32);
+			if (type === ELF64.ptLoad) loads.push({ vaddr, offset, filesz });
+			if (type === ELF64.ptDynamic) dynamic = { offset, filesz };
+		}
+		// A static library or a plain object file: it needs nothing at load time.
+		if (dynamic === undefined) return { machine, needed: [] };
+
+		const entries = await read(dynamic.offset, Number(dynamic.filesz));
+		const neededOffsets: bigint[] = [];
+		let sonameOffset: bigint | undefined;
+		let rpathOffset: bigint | undefined;
+		let runpathOffset: bigint | undefined;
+		let strtab: bigint | undefined;
+		for (let at = 0; at + 16 <= entries.length; at += 16) {
+			const tag = entries.readBigInt64LE(at);
+			const value = entries.readBigUInt64LE(at + 8);
+			if (tag === ELF64.dtNull) break;
+			if (tag === ELF64.dtNeeded) neededOffsets.push(value);
+			if (tag === ELF64.dtSoname) sonameOffset = value;
+			if (tag === ELF64.dtRpath) rpathOffset = value;
+			if (tag === ELF64.dtRunpath) runpathOffset = value;
+			if (tag === ELF64.dtStrtab) strtab = value;
+		}
+		if (strtab === undefined) return { machine, needed: [] };
+		// DT_STRTAB is a virtual address; the segment that maps it gives the file offset.
+		const address = strtab;
+		const segment = loads.find(
+			(load) =>
+				address >= load.vaddr && address < load.vaddr + load.filesz,
+		);
+		if (segment === undefined) {
+			throw new Error(
+				`${path} has a string table outside its loaded segments`,
+			);
+		}
+		const strtabOffset = segment.offset + (address - segment.vaddr);
+		const readString = async (offset: bigint) => {
+			const chunks: Buffer[] = [];
+			let at = strtabOffset + offset;
+			for (;;) {
+				const chunk = Buffer.alloc(256);
+				const { bytesRead: got } = await file.read(
+					chunk,
+					0,
+					256,
+					Number(at),
+				);
+				const end = chunk.subarray(0, got).indexOf(0);
+				if (end !== -1) {
+					chunks.push(chunk.subarray(0, end));
+					return Buffer.concat(chunks).toString("utf8");
+				}
+				if (got === 0)
+					throw new Error(`${path} has an unterminated string`);
+				chunks.push(chunk.subarray(0, got));
+				at += BigInt(got);
+			}
+		};
+		const needed: string[] = [];
+		for (const offset of neededOffsets)
+			needed.push(await readString(offset));
+		const soname =
+			sonameOffset === undefined
+				? undefined
+				: await readString(sonameOffset);
+		// DT_RUNPATH replaces DT_RPATH when both are there, as the loader does.
+		const searchOffset = runpathOffset ?? rpathOffset;
+		const runpath =
+			searchOffset === undefined
+				? undefined
+				: (await readString(searchOffset))
+						.split(":")
+						.filter((dir) => dir !== "");
+		return {
+			machine,
+			needed,
+			...(soname === undefined ? {} : { soname }),
+			...(runpath === undefined ? {} : { runpath }),
+		};
+	} finally {
+		await file.close();
+	}
 }

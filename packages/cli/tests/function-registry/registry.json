@@ -6,6 +6,7 @@
 		{ "id": "uploads", "title": "Uploads", "description": "Separate layout whose functions ship a neon.ts.", "path": "uploads/template.json", "categories": ["first-party"] },
 		{ "id": "digest", "title": "Digest", "description": "Router layout whose send operation ships a neon.ts.", "path": "digest/template.json", "categories": ["first-party"] },
 		{ "id": "ticker", "title": "Ticker", "description": "No operations, with a neon.ts.", "path": "ticker/template.json", "categories": ["first-party"] },
-		{ "id": "pinger", "title": "Pinger", "description": "No operations, with a required and an optional variable.", "path": "pinger/template.json", "categories": ["first-party"] }
+		{ "id": "pinger", "title": "Pinger", "description": "No operations, with a required and an optional variable.", "path": "pinger/template.json", "categories": ["first-party"] },
+		{ "id": "pyhello", "title": "Python hello", "description": "A Python project.", "path": "pyhello/template.json", "categories": ["first-party"] }
 	]
 }

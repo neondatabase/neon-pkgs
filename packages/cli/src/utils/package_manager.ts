@@ -663,6 +663,8 @@ export const runCommandWithDetail = (
 	args: string[],
 	cwd: string,
 	env?: NodeJS.ProcessEnv,
+	/** `shell: false` for a native executable whose path may hold spaces, such as uv. */
+	options: { shell?: boolean } = {},
 ): Promise<CommandResult> =>
 	new Promise((resolvePromise) => {
 		const pipeUnlessTerminal = (stream: NodeJS.WriteStream) =>
@@ -675,7 +677,7 @@ export const runCommandWithDetail = (
 				pipeUnlessTerminal(process.stdout),
 				pipeUnlessTerminal(process.stderr),
 			],
-			shell: process.platform === "win32",
+			shell: options.shell ?? process.platform === "win32",
 			env: commandEnv(env),
 		});
 		let output = "";

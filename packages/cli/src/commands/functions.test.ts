@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect } from "vitest";
@@ -775,6 +775,315 @@ describe("functions", () => {
 			},
 		);
 		rmSync(emptyDir, { recursive: true, force: true });
+	});
+
+	test("deploy --runtime python314 names --entrypoint when neither it nor neon.ts gives the app", async ({
+		testCliCommand,
+	}) => {
+		const project = mkdtempSync(join(tmpdir(), "neonctl-python-"));
+		writeFileSync(
+			join(project, "pyproject.toml"),
+			'[project]\nname = "api"\n',
+		);
+		await testCliCommand(
+			[
+				"functions",
+				"deploy",
+				"api",
+				"--src",
+				project,
+				"--runtime",
+				"python314",
+				"--project-id",
+				"test-project-123456",
+				"--branch",
+				"main",
+				"--context-file",
+				join(project, ".neon"),
+			],
+			{
+				mockDir: "single_org",
+				code: 1,
+				stderr:
+					'ERROR: Function "api" needs its ASGI app: pass --entrypoint module:attr, such as --entrypoint main:app, ' +
+					'or declare the function in neon.ts with runtime "python314" and an entrypoint.',
+			},
+		);
+		rmSync(project, { recursive: true, force: true });
+	});
+
+	test("deploy --runtime python314 refuses a function deployed as Node, before packaging", async ({
+		testCliCommand,
+	}) => {
+		const project = mkdtempSync(join(tmpdir(), "neonctl-python-"));
+		try {
+			writeFileSync(
+				join(project, "pyproject.toml"),
+				'[project]\nname = "api"\n',
+			);
+			writeFileSync(join(project, "main.py"), "app = 1\n");
+			await testCliCommand(
+				[
+					"functions",
+					"deploy",
+					"nodeapi",
+					"--src",
+					project,
+					"--runtime",
+					"python314",
+					"--entrypoint",
+					"main:app",
+					"--no-build",
+					"--project-id",
+					"test-project-123456",
+					"--branch",
+					"main",
+					"--context-file",
+					join(project, ".neon"),
+				],
+				{
+					mockDir: "single_org",
+					code: 1,
+					stderr:
+						"ERROR: Function \"nodeapi\" is deployed as nodejs24, and a function's runtime can't change, so it can't be deployed as python314. " +
+						"To deploy it again, pass --runtime nodejs24. For python314 code, deploy a new function with another slug.",
+				},
+			);
+		} finally {
+			rmSync(project, { recursive: true, force: true });
+		}
+	});
+
+	test("a bare deploy takes python314 and the rest from neon.ts", async ({
+		testCliCommand,
+	}) => {
+		const dir = mkdtempSync(join(tmpdir(), "neonctl-python-"));
+		try {
+			mkdirSync(join(dir, "api"));
+			writeFileSync(
+				join(dir, "api", "pyproject.toml"),
+				'[project]\nname = "api"\n',
+			);
+			writeFileSync(
+				join(dir, "neon.ts"),
+				'import { defineConfig } from "@neon/config/v1";\n' +
+					'export default defineConfig({ functions: { nodeapi: { name: "api", source: "./api", runtime: "python314", entrypoint: "main:app" } } });\n',
+			);
+			// nodeapi is deployed as nodejs24, so the Python path's runtime check stops it
+			// before anything is packaged.
+			await testCliCommand(
+				[
+					"functions",
+					"deploy",
+					"nodeapi",
+					"--project-id",
+					"test-project-123456",
+					"--branch",
+					"main",
+				],
+				{
+					mockDir: "single_org",
+					cwd: dir,
+					code: 1,
+					stderr:
+						"ERROR: Function \"nodeapi\" is deployed as nodejs24, and a function's runtime can't change, so it can't be deployed as python314. " +
+						"To deploy it again, pass --runtime nodejs24. For python314 code, deploy a new function with another slug.",
+				},
+			);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("deploy without --runtime stays Node, with a warning, when neon.ts can't be read", async ({
+		testCliCommand,
+	}) => {
+		const dir = mkdtempSync(join(tmpdir(), "neonctl-python-"));
+		try {
+			writeFileSync(join(dir, "neon.ts"), "export default {\n");
+			const { stderr } = await testCliCommand(
+				[
+					"functions",
+					"deploy",
+					"myfunc",
+					"--env",
+					"K=V",
+					"--project-id",
+					"test-project-123456",
+					"--branch",
+					"main",
+				],
+				{ mockDir: "single_org", cwd: dir, code: 1 },
+			);
+			expect(stderr).toContain(
+				'WARNING: Couldn\'t read neon.ts, so function "myfunc" deploys as nodejs24:',
+			);
+			expect(stderr).toContain(
+				"If it's a Python function, pass --runtime python314.",
+			);
+			// The Node path then runs as before neon.ts was read.
+			expect(stderr).toContain(
+				"ERROR: No entry file found in .. Expected one of: index.ts, index.js, index.mjs.",
+			);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("deploy without --runtime refuses a Python project when neon.ts can't be read", async ({
+		testCliCommand,
+	}) => {
+		const dir = mkdtempSync(join(tmpdir(), "neonctl-python-"));
+		try {
+			writeFileSync(join(dir, "neon.ts"), "export default {\n");
+			writeFileSync(
+				join(dir, "pyproject.toml"),
+				'[project]\nname = "api"\n',
+			);
+			writeFileSync(
+				join(dir, "index.mjs"),
+				"export default { fetch: () => new Response('ok') };\n",
+			);
+			const { stderr } = await testCliCommand(
+				[
+					"functions",
+					"deploy",
+					"myfunc",
+					"--env",
+					"K=V",
+					"--project-id",
+					"test-project-123456",
+					"--branch",
+					"main",
+				],
+				{ mockDir: "single_org", cwd: dir, code: 1 },
+			);
+			expect(stderr).toContain(
+				"ERROR: Couldn't read neon.ts for function \"myfunc\"'s runtime, and . has a pyproject.toml:",
+			);
+			expect(stderr).toContain(
+				"Pass --runtime python314, or --runtime nodejs24 if it's a Node function.",
+			);
+			expect(stderr).not.toContain("WARNING");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("a bare deploy with an unreadable neon.ts asks for an option, without a warning", async ({
+		testCliCommand,
+	}) => {
+		const dir = mkdtempSync(join(tmpdir(), "neonctl-python-"));
+		try {
+			writeFileSync(join(dir, "neon.ts"), "export default {\n");
+			const { stderr } = await testCliCommand(
+				[
+					"functions",
+					"deploy",
+					"myfunc",
+					"--project-id",
+					"test-project-123456",
+					"--branch",
+					"main",
+				],
+				{ mockDir: "single_org", cwd: dir, code: 1 },
+			);
+			expect(stderr).toContain(
+				"ERROR: Provide at least one option to deploy",
+			);
+			expect(stderr).not.toContain("WARNING");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("deploy --runtime python314 checks --entrypoint is module:attr before packaging", async ({
+		testCliCommand,
+	}) => {
+		const project = mkdtempSync(join(tmpdir(), "neonctl-python-"));
+		writeFileSync(
+			join(project, "pyproject.toml"),
+			'[project]\nname = "api"\n',
+		);
+		writeFileSync(join(project, "main.py"), "app = 1\n");
+		await testCliCommand(
+			[
+				"functions",
+				"deploy",
+				"api",
+				"--src",
+				project,
+				"--runtime",
+				"python314",
+				"--entrypoint",
+				"main",
+				"--project-id",
+				"test-project-123456",
+				"--branch",
+				"main",
+				"--context-file",
+				join(project, ".neon"),
+			],
+			{
+				mockDir: "single_org",
+				code: 1,
+				stderr: 'ERROR: --entrypoint must be module:attr, for example "main:app" or "mysite.asgi:application"',
+			},
+		);
+		rmSync(project, { recursive: true, force: true });
+	});
+
+	test("deploy --entrypoint and --build are only for python314", async ({
+		testCliCommand,
+	}) => {
+		await testCliCommand(
+			[
+				"functions",
+				"deploy",
+				"myfunc",
+				"--src",
+				fnDir,
+				"--entrypoint",
+				"main:app",
+				"--project-id",
+				"test-project-123456",
+				"--branch",
+				"main",
+			],
+			{
+				mockDir: "single_org",
+				code: 1,
+				stderr: "ERROR: --entrypoint and --build are for Python functions. Add --runtime python314.",
+			},
+		);
+	});
+
+	test("deploy --runtime python314 refuses --no-bundle", async ({
+		testCliCommand,
+	}) => {
+		await testCliCommand(
+			[
+				"functions",
+				"deploy",
+				"api",
+				"--src",
+				fnDir,
+				"--runtime",
+				"python314",
+				"--entrypoint",
+				"main:app",
+				"--no-bundle",
+				"--project-id",
+				"test-project-123456",
+				"--branch",
+				"main",
+			],
+			{
+				mockDir: "single_org",
+				code: 1,
+				stderr: "ERROR: --no-bundle is for Node functions: the CLI always packages a python314 function itself.",
+			},
+		);
 	});
 
 	test("deploy requires at least one option", async ({ testCliCommand }) => {

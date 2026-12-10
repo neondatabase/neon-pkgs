@@ -31,6 +31,7 @@ Apps and starters that work with these packages live in [`neondatabase/examples`
 | `@neon/tools` | Type-safe agent tools for the `@neon/sdk` ergonomic client, with MCP, Eve, and Mastra adapters. |
 | `@neon/effect` | Effect v4 bindings for the `@neon/sdk` ergonomic client: Effects, paginated Streams, tagged errors and request cancellation on interruption. |
 | `@neon/functions` | Runtime helpers for Neon Functions: `waitUntil`, `upgradeWebSocket` (fetch handler or Hono route via `@neon/functions/hono`), `attachDatabasePool`, and `parseTriggerInvocation` (`@neon/functions/triggers`). |
+| `neon-functions` (PyPI) | Runtime helpers for Python Neon Functions: `wait_until`. Lives in [`python/neon-functions`](./python/neon-functions). |
 | `@neon/object-storage` | Neon Storage credential adapter for using short-lived resource tokens with the AWS S3 SDK. |
 | [`@neon/durable-streams`](./packages/durable-streams) | Embeddable Durable Streams HTTP server using Neon Postgres, Object Storage, and Realtime. |
 | `@neon/ai-sdk-provider` | Community [Vercel AI SDK](https://ai-sdk.dev) provider for the Neon AI Gateway. |
@@ -67,6 +68,7 @@ CLI rather than a library, and the replacement is a command on a CLI most users 
 
 ```
 packages/   # the published SDKs, libraries, CLIs, and plugins (one per folder)
+python/     # the published Python packages, built with uv rather than pnpm
 tests/      # test-only tooling that is never published (the live Neon e2e harness)
 ```
 

@@ -35,16 +35,29 @@ type FunctionBundleOptions = {
 	nativeDeps?: Partial<NativeTraceDeps>;
 	/** Callers own advisory output because this library has no output sink. */
 	onWarning?: (message: string) => void;
+	/** For a python314 function: a uv binary to use instead of downloading the pinned one. */
+	uvOverride?: string;
 };
 
 /**
- * Honors `fn.bundler`. The packaged CLI never calls this — it injects its own
- * bundler so esbuild stays out of the pkg graph.
+ * Honors `fn.bundler`, and packages a python314 function with
+ * {@link buildPythonFunctionBundle}. The packaged CLI never calls this — it injects its
+ * own bundler so esbuild stays out of the pkg graph.
  */
 export async function buildFunctionBundle(
 	fn: ResolvedFunctionConfig,
 	options: FunctionBundleOptions = {},
 ): Promise<Uint8Array> {
+	if (fn.runtime === "python314") {
+		const { buildPythonFunctionBundle, pythonBundleOptionsFor } =
+			await import("./python/bundle.js");
+		const bundle = await buildPythonFunctionBundle({
+			...pythonBundleOptionsFor(fn),
+			uvOverride: options.uvOverride,
+			onWarning: options.onWarning,
+		});
+		return bundle.zip;
+	}
 	const { bundler } = fn;
 	if (bundler === undefined || bundler === "esbuild") {
 		return bundleWithEsbuild(fn, options);

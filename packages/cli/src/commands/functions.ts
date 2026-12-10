@@ -1,5 +1,5 @@
-import { statSync } from "node:fs";
-import { dirname } from "node:path";
+import { existsSync, statSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { FUNCTION_SOURCE_ENTRIES } from "@neon/config";
 import {
 	bundleAsIs,
@@ -17,6 +17,7 @@ import {
 	registerCustomDomain,
 } from "../custom_domains_api.js";
 import { REDACTED_INVALID_VALUE } from "../errors.js";
+import type { DeclaredPythonFunction } from "../functions/python_bundle.js";
 import {
 	createDeployment,
 	deleteFunction,
@@ -36,6 +37,10 @@ import {
 } from "../utils/function_slug.js";
 import { zipBundle } from "../utils/zip.js";
 import { writer } from "../writer.js";
+import {
+	functionAddBuilder,
+	functionAddHandler,
+} from "./config_add_options.js";
 import { DEPLOY_COMMANDS_EPILOGUE } from "./deploy_help.js";
 import { handleNew, listTemplates } from "./functions_new.js";
 
@@ -214,6 +219,16 @@ export const builder = (argv: yargs.Argv) =>
 					}),
 			(args) => handleNew(args as any),
 		)
+		.command(
+			"add <slug>",
+			"Add a function to neon.ts from a handler file or an existing Node or Python project (the same as `config add function`)",
+			(yargs) =>
+				functionAddBuilder(yargs).options({
+					"project-id": { hidden: true },
+					branch: { hidden: true },
+				}),
+			(args) => functionAddHandler(args as any),
+		)
 		.command("templates", "Browse Function Registry templates", (yargs) =>
 			yargs.command(
 				"list",
@@ -240,7 +255,7 @@ export const builder = (argv: yargs.Argv) =>
 					.options({
 						src: {
 							describe:
-								"Function source: a directory containing index.ts, index.js, or index.mjs (first file match is the entry), or a path to the entry file",
+								"Function source: a directory containing index.ts, index.js, or index.mjs (first file match is the entry), or a path to the entry file. For python314, a uv project directory (pyproject.toml and uv.lock); defaults to the function's source in neon.ts",
 							type: "string",
 						},
 						// Removed flags, kept hidden so old invocations fail loudly instead
@@ -254,9 +269,20 @@ export const builder = (argv: yargs.Argv) =>
 							hidden: true,
 						},
 						runtime: {
-							describe: "Function runtime",
+							describe:
+								"Function runtime. Defaults to the function's runtime in neon.ts, else nodejs24",
 							type: "string",
-							choices: ["nodejs24"],
+							choices: ["nodejs24", "python314"],
+						},
+						entrypoint: {
+							describe:
+								"python314: the ASGI app as module:attr, such as main:app. Defaults to the function's entrypoint in neon.ts",
+							type: "string",
+						},
+						build: {
+							describe:
+								"python314: a shell command run in a copy of --src before packaging, such as Django's collectstatic. Defaults to the function's build in neon.ts",
+							type: "string",
 						},
 						env: {
 							describe:
@@ -374,15 +400,18 @@ type DeployProps = BranchScopeProps & {
 	path?: string;
 	entry?: string;
 	runtime?: string;
+	entrypoint?: string;
+	/** `false` from --no-build: skip the build neon.ts declares. */
+	build?: string | false;
 	env?: string[];
 	wait: boolean;
 	bundle: boolean;
+	contextFile?: string;
 };
 
-const parseEnv = (entries: string[] | undefined): string | undefined => {
-	if (!entries || entries.length === 0) return undefined;
+const parseEnvMap = (entries: string[] | undefined): Record<string, string> => {
 	const map: Record<string, string> = {};
-	for (const entry of entries) {
+	for (const entry of entries ?? []) {
 		const eq = entry.indexOf("=");
 		if (eq <= 0) {
 			throw new Error(
@@ -391,7 +420,100 @@ const parseEnv = (entries: string[] | undefined): string | undefined => {
 		}
 		map[entry.slice(0, eq)] = entry.slice(eq + 1);
 	}
-	return JSON.stringify(map);
+	return map;
+};
+
+const parseEnv = (entries: string[] | undefined): string | undefined => {
+	if (!entries || entries.length === 0) return undefined;
+	return JSON.stringify(parseEnvMap(entries));
+};
+
+/**
+ * What a python314 function is packaged from: `--src`, `--entrypoint` and `--build`, each
+ * defaulting to the function's declaration in neon.ts. The app is never searched for:
+ * without an entrypoint from either, the deploy stops and names the flag. Only checks and
+ * reads neon.ts, so it runs before anything reaches the network.
+ */
+const pythonDeployOptions = async (
+	props: DeployProps,
+	/** The declaration already read from neon.ts, when the runtime came from it. */
+	preloaded?: DeclaredPythonFunction,
+) => {
+	if (!props.bundle) {
+		throw new Error(
+			"--no-bundle is for Node functions: the CLI always packages a python314 function itself.",
+		);
+	}
+	const { declaredPythonFunction } = await import(
+		"../functions/python_bundle.js"
+	);
+	const declared =
+		preloaded ??
+		(props.src === undefined ||
+		props.entrypoint === undefined ||
+		props.build === undefined
+			? await declaredPythonFunction(
+					props.slug,
+					props.contextFile ? { contextFile: props.contextFile } : {},
+				)
+			: undefined);
+	if (props.entrypoint !== undefined) {
+		const { entrypointProblem } = await import(
+			"../functions/entrypoint.js"
+		);
+		const problem = entrypointProblem(props.entrypoint);
+		if (problem) throw new Error(`--entrypoint ${problem}`);
+	}
+	const entrypoint = props.entrypoint ?? declared?.entrypoint;
+	if (!entrypoint) {
+		throw new Error(
+			`Function "${props.slug}" needs its ASGI app: pass --entrypoint module:attr, such as --entrypoint main:app, ` +
+				`or declare the function in neon.ts with runtime "python314" and an entrypoint.`,
+		);
+	}
+	const source = props.src ?? declared?.source ?? ".";
+	if (statSync(source, { throwIfNoEntry: false })?.isDirectory() !== true) {
+		throw new Error(
+			`A python314 function deploys from its project directory, and ${source} isn't a directory.`,
+		);
+	}
+	const build =
+		props.build === false ? undefined : (props.build ?? declared?.build);
+	return {
+		slug: props.slug,
+		source,
+		entrypoint,
+		...(build ? { build } : {}),
+		env: { ...(declared?.env ?? {}), ...parseEnvMap(props.env) },
+		// A --context-file inside the function's directory isn't part of the function.
+		...(props.contextFile ? { exclude: [resolve(props.contextFile)] } : {}),
+	};
+};
+
+/** What neon.ts says about a function's runtime: its python314 declaration, or why it couldn't be read. */
+type RuntimeSource = {
+	declared?: DeclaredPythonFunction;
+	unreadable?: string;
+};
+
+/**
+ * The function's python314 declaration in neon.ts, which `--runtime` defaults to like the
+ * other flags: deploying a Python function as Node by mistake would fix its runtime for
+ * good. Neither field is set without a neon.ts or a python314 declaration of the slug.
+ */
+const runtimeSource = async (props: DeployProps): Promise<RuntimeSource> => {
+	const { declaredPythonFunction } = await import(
+		"../functions/python_bundle.js"
+	);
+	try {
+		const declared = await declaredPythonFunction(
+			props.slug,
+			props.contextFile ? { contextFile: props.contextFile } : {},
+		);
+		return declared ? { declared } : {};
+	} catch (err) {
+		return { unreadable: err instanceof Error ? err.message : String(err) };
+	}
 };
 
 const statusHint = (slug: string, projectId: string, branchId: string) =>
@@ -438,13 +560,29 @@ const deploy = async (props: DeployProps) => {
 		);
 	}
 
-	// Defaults do not count as deploy options; explicit `--no-bundle` does.
+	// neon.ts is read once, and only when --runtime is left out.
+	let reading: Promise<RuntimeSource> | undefined;
+	const fromNeonTs = () => {
+		reading ??= runtimeSource(props);
+		return reading;
+	};
+
+	// Defaults do not count as deploy options; explicit `--no-bundle` does. A function
+	// neon.ts declares as python314 needs none: its declaration says what to deploy.
 	const hasOption =
 		props.src !== undefined ||
 		props.env !== undefined ||
 		props.runtime !== undefined ||
+		props.entrypoint !== undefined ||
+		props.build !== undefined ||
 		props.bundle === false;
-	if (!hasOption) {
+	if (
+		!hasOption &&
+		!(
+			FUNCTION_SLUG_PATTERN.test(props.slug) &&
+			(await fromNeonTs()).declared
+		)
+	) {
 		throw new Error(
 			"Provide at least one option to deploy, e.g. --src, --env, or --no-bundle. " +
 				`See: ${getCliName()} function deploy --help.`,
@@ -458,17 +596,95 @@ const deploy = async (props: DeployProps) => {
 		);
 	}
 
-	const src = props.src ?? ".";
-	const runtime = props.runtime ?? "nodejs24";
-
+	// A blank --build (or a bare one) would silently skip the build neon.ts declares.
+	// --no-build arrives as false and means no build.
+	if (typeof props.build === "string" && props.build.trim() === "") {
+		throw new Error(
+			'--build needs a command, such as --build "python manage.py collectstatic --noinput". Leave it out to use neon.ts\'s.',
+		);
+	}
+	const neonTs: RuntimeSource =
+		props.runtime === undefined ? await fromNeonTs() : {};
+	// Without neon.ts a Node deploy goes ahead as it always did, but not from a directory
+	// that looks like a Python project, which could then be created as Node for good.
+	if (
+		neonTs.unreadable !== undefined &&
+		existsSync(join(props.src ?? ".", "pyproject.toml"))
+	) {
+		throw new Error(
+			`Couldn't read neon.ts for function "${props.slug}"'s runtime, and ${props.src ?? "."} has a pyproject.toml: ${neonTs.unreadable}\n` +
+				"Pass --runtime python314, or --runtime nodejs24 if it's a Node function.",
+		);
+	}
+	const runtime =
+		props.runtime ?? (neonTs.declared ? "python314" : "nodejs24");
+	if (
+		runtime !== "python314" &&
+		(props.entrypoint !== undefined || props.build !== undefined)
+	) {
+		throw new Error(
+			"--entrypoint and --build are for Python functions. Add --runtime python314.",
+		);
+	}
+	if (neonTs.unreadable !== undefined) {
+		log.warning(
+			`Couldn't read neon.ts, so function "${props.slug}" deploys as nodejs24: ${neonTs.unreadable}\n` +
+				"If it's a Python function, pass --runtime python314.",
+		);
+	}
 	const environment = parseEnv(props.env);
-	const srcStat = statSync(src, { throwIfNoEntry: false });
-	if (srcStat === undefined) {
+	const src = props.src ?? ".";
+	if (
+		runtime !== "python314" &&
+		statSync(src, { throwIfNoEntry: false }) === undefined
+	) {
 		throw new Error(`--src path not found: ${src}.`);
 	}
 
+	const python =
+		runtime === "python314"
+			? await pythonDeployOptions(props, neonTs.declared)
+			: undefined;
+
+	// The branch, and the function's current deployment, which later polling compares
+	// against. A missing function (404) or no deployment yet leaves `before` undefined.
+	// A deploy that would change the function's runtime is refused here.
+	const readExisting = async () => {
+		const branchId = await branchIdFromProps(props);
+		let before: number | undefined;
+		try {
+			const fn = await getFunction(
+				props.apiClient,
+				props.projectId,
+				branchId,
+				props.slug,
+			);
+			before = fn.current_deployment?.id;
+			// A function keeps the runtime it was first deployed with.
+			const deployed =
+				fn.active_deployment?.runtime ?? fn.current_deployment?.runtime;
+			if (deployed !== undefined && deployed !== runtime) {
+				throw new Error(
+					`Function "${props.slug}" is deployed as ${deployed}, and a function's runtime can't change, so it can't be deployed as ${runtime}. ` +
+						`To deploy it again, pass --runtime ${deployed}. For ${runtime} code, deploy a new function with another slug.`,
+				);
+			}
+		} catch (err: unknown) {
+			if (!(isNeonApiError(err) && err.status === 404)) throw err;
+		}
+		return { branchId, before };
+	};
+	// Packaging a Python function can take minutes, so it is checked against the API first.
+	// A Node bundle is quick and local, and its errors come before any network round-trip.
+	if (python) await readExisting();
+
 	let zip: Uint8Array;
-	if (!props.bundle) {
+	if (python) {
+		const { packagePythonFunction } = await import(
+			"../functions/python_bundle.js"
+		);
+		zip = await packagePythonFunction(python);
+	} else if (!props.bundle) {
 		zip = await zipFunctionBundle(
 			props.slug,
 			await bundleAsIs(
@@ -497,23 +713,9 @@ const deploy = async (props: DeployProps) => {
 		}
 		zip = zipBundle(bundled.files);
 	}
-	const branchId = await branchIdFromProps(props);
-
-	// Snapshot the current version before deploy so we can detect the new one
-	// afterward. A missing function (404) or no deployment yet → undefined.
-	let before: number | undefined;
-	try {
-		const fn = await getFunction(
-			props.apiClient,
-			props.projectId,
-			branchId,
-			props.slug,
-		);
-		before = fn.current_deployment?.id;
-	} catch (err: unknown) {
-		if (!(isNeonApiError(err) && err.status === 404)) throw err;
-	}
-
+	// Read again after a Python package, which can take minutes: a deployment made meanwhile
+	// mustn't be taken for this one when polling.
+	const { branchId, before } = await readExisting();
 	await retryOnLock(() =>
 		createDeployment(
 			props.apiClient,

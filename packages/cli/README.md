@@ -781,6 +781,7 @@ neon config add data-api                    # dataApi: true, and auth: true (the
 neon config add ai-gateway                  # aiGateway: true
 neon config add function sendemail          # functions.sendemail + functions/sendemail.ts
 neon config add function sendemail --name "Send email" --source ./src/send.ts
+neon functions add api --source ./api       # the same command: a Node or Python project directory
 neon config add bucket uploads              # buckets.uploads = { access: 'private' }
 neon config add bucket assets --access public_read
 ```
@@ -795,6 +796,20 @@ Next: `neon dev` to run it locally, `neon config apply` to deploy.
 ```
 
 - **Functions** take a slug of 1-20 lowercase letters and digits, the same rule `plan` enforces. The handler file is written first and an existing file is never overwritten, so pointing `--source` at code you already have works. A `.js` `neon.ts` gets a `.js` handler.
+- **A source directory** (`--source ./api`) is a Node project, with an `index.ts`, `index.js` or `index.mjs`, or a Python one, with a `pyproject.toml`. `neon functions add` is the same command. A terminal asks which runtime, proposing what the directory looks like; `--runtime` answers it.
+- **A Python project** is read once, here, without running any of it: the CLI finds its ASGI app (`[tool.fastapi] entrypoint`, a Django project's `asgi.py`, or FastAPI's `main.py`/`app.py`/`api.py` convention) and the framework that creates it, then asks you to confirm the framework, the `entrypoint` and a `build` command (Django proposes `python manage.py collectstatic --noinput`; choose None to have no build, or Something else to type one). What you confirm is written to `neon.ts`, and deploys use exactly that, never looking at the project again. `neon dev` can't run Python functions yet, so the next step it prints is the deploy. `--entrypoint`, `--framework` and `--build` (or `--no-build`) answer the questions, and `-y` takes what was found. A Flask app gets told how to wrap it with a2wsgi. Reading the project uses the CLI's own uv and Python 3.14, downloaded into its cache the first time; `NEON_UV` points it at a uv you provide. When the project has its own `@neon/config` from before Python functions, which can't load one, the command refuses and says to upgrade it.
+
+```
+$ neon functions add site --source ./site
+✔ Runtime › Python 3.14 (python314)
+✔ Framework › Django
+✔ App entrypoint (module:attr) … mysite.asgi:application
+✔ Build command, run before each deploy › python manage.py collectstatic --noinput
+Updated neon.ts: added functions.site.
+collectstatic needs STATIC_ROOT in the project's settings, for example STATIC_ROOT = BASE_DIR / "staticfiles".
+Next: `neon config apply` to deploy.
+```
+
 - Enabling a service that `neon.ts` already enables changes nothing and exits 0. Adding a function slug or bucket name that already exists is an error.
 - `--config <path>` edits a specific file; otherwise the closest `neon.ts` above the current directory is used, and the suggested `plan` / `apply` commands repeat the flag.
 - `--no-install` applies when the command had to create `neon.ts`; editing an existing file never installs anything.
@@ -1176,6 +1191,8 @@ neon functions new <template> --operation <id> --operation <id> --install
 Without a template, a terminal asks which one to use; anything else exits with the available IDs. Like `bootstrap`, it asks once whether to install the template's dependencies (plus `@neon/config` and `@neon/env` when it creates `neon.ts`): `--yes` installs, `--no-install` skips, and a run without a terminal leaves the install command under `Next:`.
 
 A template's `layout` decides what you get. `router` writes one module per operation plus a generated `index.ts` that dispatches on the URL path, and declares one function. `separate` declares each operation as its own function under the slug the template gives it. Without `--operation` or `--all-operations`, a TTY asks which operations to include and anything else uses the template's recommended ones.
+
+A Python template sets `"runtime": "python314"`, its app as `"entrypoint"` (`module:attr`), and the `"files"` of its uv project under `functions/`, which must include `pyproject.toml`. Those files are copied as they are into `functions/<slug>/`, and the function is declared with `runtime: "python314"` and the template's `entrypoint`, so deploys need nothing more. Its dependencies are in its `pyproject.toml`, so its install step locks them with the CLI's own uv (`uv lock`, asked once like an npm install; `--yes` locks, `--no-install` leaves `uv lock --directory functions/<slug>` under `Next:`). Creating `neon.ts` for it installs no npm packages. With `--no-add-to-config`, `Next:` shows the `neon functions add` command that declares it. A Python template ships no `neon.ts` of its own: only a `.ts` module can.
 
 Variables a template needs are declared on each function in `neon.ts` (`env: { API_KEY: { value: process.env.API_KEY, required: true } }`, with `required` taken from the template) and added, without values, to `.env.example` next to it. A project whose installed `@neon/config` is older than 1.13.0 gets `API_KEY: process.env.API_KEY!` instead, with a warning to upgrade. Values are never written to `.env` or `.env.local` for you: a blank placeholder there would deploy as an empty string and delete the live value. Put the real value in the file `env pull` uses and deploy with `neon config apply --env <that file>`. `neon dev` loads it automatically.
 

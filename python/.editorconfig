@@ -1,0 +1,4 @@
+# PEP 8 indentation for the Python packages, overriding the repo-wide tabs.
+[*]
+indent_style = space
+indent_size = 4

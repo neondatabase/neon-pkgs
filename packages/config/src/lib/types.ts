@@ -313,11 +313,10 @@ export type DataApiConfig = DataApiNeonAuthConfig | DataApiExternalAuthConfig;
 export type DataApiInput = boolean | DataApiConfig;
 
 /**
- * Supported function runtimes. Mirrors the Neon Functions deploy API `runtime` enum.
- * Only `nodejs24` exists today; kept as a union so adding runtimes later is a
- * non-breaking, type-checked change.
+ * Function runtimes. Mirrors the Neon Functions deploy API `runtime` enum. A function's
+ * runtime is fixed for its lifetime: switching between Node and Python means a new function.
  */
-export type FunctionRuntime = "nodejs24";
+export type FunctionRuntime = "nodejs24" | "python314";
 
 /**
  * Local-development settings for a function, used by `neon dev` when it serves every
@@ -417,25 +416,19 @@ export type FunctionEnvVar =
 /** One entry of {@link FunctionDef.env}: a literal string or a {@link FunctionEnvVar}. */
 export type FunctionEnvValue = string | FunctionEnvVar;
 
-/**
- * Static definition of a Neon Function. Declares that the function
- * **exists** on every branch; its branch-unique slug is the **record key** in
- * `functions` (or deprecated {@link PreviewInput.functions}), so slugs are statically enumerable,
- * cannot duplicate, and the `branch` closure can only tune slugs that are declared here.
- * Runtime tuning is **not** here — it varies per branch and lives in the `branch` closure
- * (see {@link FunctionTuning}). Memory is fixed by the platform policy for now and is not
- * user-configurable.
- */
-export interface FunctionDef {
+/** What every function has, whatever its runtime. See {@link FunctionDef}. */
+interface FunctionDefCommon {
 	/** Free-form display name. @example "Hello World" */
 	name: string;
 	/**
 	 * Path to the entry module or source directory, relative to `neon.ts` (or
-	 * absolute). A file is the entry; a directory is searched for `index.ts`,
-	 * then `index.js`, then `index.mjs`. A JS function value has no source path
-	 * for a bundler to resolve.
+	 * absolute). For a Node function, a file is the entry; a directory is searched for
+	 * `index.ts`, then `index.js`, then `index.mjs`. A JS function value has no source path
+	 * for a bundler to resolve. For a Python function, it is the directory holding the
+	 * project's `pyproject.toml`.
 	 * @example "./functions/hello-world.ts"
 	 * @example ".mastra/output"
+	 * @example "./api"
 	 */
 	source: string;
 	/**
@@ -452,6 +445,31 @@ export interface FunctionDef {
 	 * @example { RESEND_API_KEY: { value: process.env.RESEND_API_KEY, required: true }, LOG_LEVEL: "info" }
 	 */
 	env?: Record<string, FunctionEnvValue>;
+	/**
+	 * Local-development settings used by `neon dev` when serving every function from
+	 * `neon.ts`. Ignored at deploy time. See {@link FunctionDevConfig}.
+	 */
+	dev?: FunctionDevConfig;
+	/**
+	 * Customer-owned hostnames that should point at this function.
+	 * v1 only supports functions. Hostnames are unique across functions in the resolved
+	 * policy. Applied after the function is deployed, on the project's default branch.
+	 * Other branches apply a list only when {@link FunctionTuning.customDomains} sets one.
+	 * Domains that exist remotely but are omitted here are left alone — delete with
+	 * `neon function domains delete`.
+	 *
+	 * @example ["docs.example.com"]
+	 */
+	customDomains?: string[];
+}
+
+/** A Node function, bundled with esbuild unless {@link bundler} says otherwise. */
+export interface NodeFunctionDef extends FunctionDefCommon {
+	/**
+	 * The function's runtime. Optional: a function without one is a Node function. It can't
+	 * change once the function is deployed.
+	 */
+	runtime?: "nodejs24";
 	/**
 	 * Ship a dependency's real files into the deployed archive instead of bundling it —
 	 * `sharp` and other packages backed by a native binary.
@@ -524,23 +542,54 @@ export interface FunctionDef {
 	 * @example (fn) => myFrameworkBuild(fn.source)
 	 */
 	bundler?: FunctionBundlerInput;
-	/**
-	 * Local-development settings used by `neon dev` when serving every function from
-	 * `neon.ts`. Ignored at deploy time. See {@link FunctionDevConfig}.
-	 */
-	dev?: FunctionDevConfig;
-	/**
-	 * Customer-owned hostnames that should point at this function.
-	 * v1 only supports functions. Hostnames are unique across functions in the resolved
-	 * policy. Applied after the function is deployed, on the project's default branch.
-	 * Other branches apply a list only when {@link FunctionTuning.customDomains} sets one.
-	 * Domains that exist remotely but are omitted here are left alone — delete with
-	 * `neon function domains delete`.
-	 *
-	 * @example ["docs.example.com"]
-	 */
-	customDomains?: string[];
+	/** Python functions only. */
+	entrypoint?: never;
+	/** Python functions only. */
+	build?: never;
 }
+
+/**
+ * A Python function: a uv project (a `pyproject.toml` and a `uv.lock`) whose ASGI app is
+ * deployed with its dependencies installed for the runtime. Deploys use exactly what is
+ * declared here; `neon functions add` looks at the project once and writes it in.
+ */
+export interface PythonFunctionDef extends FunctionDefCommon {
+	/** The function's runtime. It can't change once the function is deployed. */
+	runtime: "python314";
+	/**
+	 * The ASGI app to run, as `module:attr`: a module importable from `source` (or from the
+	 * project's installed packages) and a name it defines.
+	 * @example "main:app"
+	 * @example "mysite.asgi:application"
+	 */
+	entrypoint: string;
+	/**
+	 * A shell command run before deploying, in a copy of the function's directory, through
+	 * `uv run` in the project's environment. Everything it writes into that copy ships with
+	 * the function. The copy has no `node_modules`, and a bundle can't hold the symlinks an
+	 * install leaves, so a frontend build installs and cleans up itself, as in the second
+	 * example.
+	 * @example "python manage.py collectstatic --noinput"
+	 * @example "npm ci && npm run build && rm -rf node_modules"
+	 */
+	build?: string;
+	/** Node functions only. */
+	externalPackages?: never;
+	/** Node functions only. */
+	bundler?: never;
+}
+
+/**
+ * Static definition of a Neon Function. Declares that the function
+ * **exists** on every branch; its branch-unique slug is the **record key** in
+ * `functions` (or deprecated {@link PreviewInput.functions}), so slugs are statically enumerable,
+ * cannot duplicate, and the `branch` closure can only tune slugs that are declared here.
+ * Memory is fixed by the platform policy for now and is not user-configurable.
+ *
+ * A function is a Node function ({@link NodeFunctionDef}) or a Python function
+ * ({@link PythonFunctionDef}, `runtime: "python314"`). Without a `runtime` it is Node.
+ */
+export type FunctionDef = NodeFunctionDef | PythonFunctionDef;
 
 /**
  * A trigger that invokes a function. The trigger name is the record key in
@@ -650,11 +699,14 @@ export interface PreviewInput {
 /**
  * Per-branch deploy tuning for a single function. Returned (per slug) by the `branch`
  * closure. Deliberately **cannot** change the function's existence, source, name, env
- * **keys**, or memory — so the static secret/function set stays sound. Runtime selection
- * and the custom-domain list may vary per branch.
+ * **keys**, memory or runtime — so the static secret/function set stays sound. `runtime`
+ * may only restate the function's own; the custom-domain list may vary per branch.
  */
 export interface FunctionTuning {
-	/** Runtime to execute the function with. Defaults to `"nodejs24"`. */
+	/**
+	 * The function's runtime. A branch can't change it: when set, it must be the function's
+	 * own runtime. Set a Python function's runtime on its definition, not here.
+	 */
 	runtime?: FunctionRuntime;
 	/**
 	 * When present, replaces {@link FunctionDef.customDomains} for this branch.
@@ -1115,6 +1167,10 @@ export interface ResolvedFunctionConfig {
 	 */
 	externalPackages?: ResolvedExternalPackage[];
 	runtime: FunctionRuntime;
+	/** {@link PythonFunctionDef.entrypoint}, when set. */
+	entrypoint?: string;
+	/** {@link PythonFunctionDef.build}, when set. */
+	build?: string;
 	bundler: FunctionBundlerInput;
 	/**
 	 * Local-development settings, passed through untouched from {@link FunctionDef.dev}

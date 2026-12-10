@@ -10,6 +10,7 @@ import {
 	resolveConfig,
 	resolveFunctionEnv,
 } from "@neon/config";
+import { log } from "../log.js";
 import { loadProjectConfig } from "../project.js";
 
 /**
@@ -66,13 +67,34 @@ export const resolveFunctionsFromConfig = async (
 	if (!loaded) return null;
 
 	const { config, configDir, configPath } = loaded;
-	assertFunctionEnv(config, "development");
 	const resolved = resolveConfig(config, {
 		name: branchName ?? "local",
 		exists: branchName !== undefined,
 	});
 
-	const functions = resolved.preview?.functions ?? [];
+	const declared = resolved.preview?.functions ?? [];
+	// neon dev can't run Python functions yet. They are left out with a warning, so the Node
+	// ones beside them still run, and a reload that leaves only Python ones stops the rest.
+	const python = declared.filter((fn) => fn.runtime === "python314");
+	const functions = declared.filter((fn) => fn.runtime !== "python314");
+	// Only what is served needs its development env: a Python function left out doesn't.
+	const served = new Set(functions.map((fn) => fn.slug));
+	assertFunctionEnv(
+		{
+			functions: Object.fromEntries(
+				Object.entries(authoredFunctions(config) ?? {}).filter(
+					([slug]) => served.has(slug),
+				),
+			),
+		},
+		"development",
+	);
+	for (const fn of python) {
+		log.warning(
+			"Function %s is a python314 function, and `neon dev` can't run Python functions locally yet, so it isn't served. Deploy it with `neon config apply`.",
+			fn.slug,
+		);
+	}
 	const planned = functions.map((fn) => {
 		const source = resolveFunctionSource(fn.source, configDir);
 		if (!existsSync(source)) {
@@ -108,6 +130,8 @@ export const findConfigFunctionBySource = async (
 		(fn) => resolveFunctionSource(fn.source, loaded.configDir) === source,
 	);
 	if (!match) return undefined;
+	// Before its env is checked: neon dev won't serve it.
+	if (match.runtime === "python314") throw pythonNotServed(match.slug);
 	// Siblings are not served, so only the matched function's secrets are required.
 	const served = Object.entries(
 		authoredFunctions(loaded.config) ?? {},
@@ -119,10 +143,20 @@ export const findConfigFunctionBySource = async (
 const resolveFunctionSource = (source: string, configDir: string): string =>
 	isAbsolute(source) ? source : resolve(configDir, source);
 
+const pythonNotServed = (slug: string): Error =>
+	new Error(
+		`Function "${slug}" is a python314 function, and \`neon dev\` can't run Python functions locally yet. Deploy it with \`neon config apply\`.`,
+	);
+
 const toPlannedFunction = (
 	fn: ResolvedFunctionConfig,
 	source: string,
 ): PlannedFunction => {
+	// neon.ts can declare a Python function before this version can run one; refuse it
+	// rather than serving it as Node.
+	if (fn.runtime === "python314") {
+		throw pythonNotServed(fn.slug);
+	}
 	const port = devPort(fn.dev);
 	const declaredEnv = resolveFunctionEnv(fn.envVars, "development").env;
 	const unsetEnv = Object.entries(fn.envVars ?? {})

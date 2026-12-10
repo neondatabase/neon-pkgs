@@ -920,6 +920,73 @@ describe("pushConfig", () => {
 		expect(Array.from(input)).toEqual([1, 2, 3, 4]);
 	});
 
+	test("deploys a python314 function's bundle with its runtime", async () => {
+		const { api, projectId } = seededFake();
+		const config = defineConfig({
+			functions: {
+				api: {
+					name: "API",
+					source: "./api",
+					runtime: "python314",
+					entrypoint: "main:app",
+				},
+			},
+		});
+		const bundled: {
+			slug: string;
+			runtime: string;
+			entrypoint?: string;
+		}[] = [];
+		await pushConfig(config, {
+			api,
+			projectId,
+			branchId: "br-main",
+			waitForFunctionBuilds: false,
+			bundleFunction: async (fn) => {
+				bundled.push({
+					slug: fn.slug,
+					runtime: fn.runtime,
+					...(fn.entrypoint ? { entrypoint: fn.entrypoint } : {}),
+				});
+				return new Uint8Array([5, 6]);
+			},
+		});
+		expect(bundled).toEqual([
+			{ slug: "api", runtime: "python314", entrypoint: "main:app" },
+		]);
+		const deploys = api.history.filter(
+			(h) => h.method === "deployBranchFunction",
+		);
+		expect(deploys).toHaveLength(1);
+		const input = deploys[0].args[3] as {
+			bundle: Uint8Array;
+			runtime: string;
+		};
+		expect(input.runtime).toBe("python314");
+		expect(Array.from(input.bundle)).toEqual([5, 6]);
+	});
+
+	test("still plans a python314 function on a dry run", async () => {
+		const { api, projectId } = seededFake();
+		const config = defineConfig({
+			functions: {
+				api: {
+					name: "API",
+					source: "./api",
+					runtime: "python314",
+					entrypoint: "main:app",
+				},
+			},
+		});
+		const result = await pushConfig(config, {
+			api,
+			projectId,
+			branchId: "br-main",
+			dryRun: true,
+		});
+		expect(JSON.stringify(result)).toContain("python314");
+	});
+
 	describe("declared function env", () => {
 		const declaredConfig = (values: Record<string, string | undefined>) =>
 			defineConfig({
