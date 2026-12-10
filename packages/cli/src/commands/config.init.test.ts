@@ -322,6 +322,46 @@ describe("config init", () => {
 		expect(runs[0]).not.toContain("--force");
 	});
 
+	test("retries once after a transient npm network error and succeeds", async () => {
+		const runs: string[][] = [];
+		await initCmd({
+			cwd: workspace,
+			requireInstall: true,
+			packageManager: "npm",
+			run: (_pm, args) => {
+				runs.push(args);
+				if (runs.length === 1) {
+					return Promise.resolve({ ok: false, detail: "ECONNRESET" });
+				}
+				return Promise.resolve({ ok: true });
+			},
+		});
+
+		expect(runs).toHaveLength(2);
+		expect(runs[0]).toEqual(["install", "@neon/config", "@neon/env"]);
+		expect(runs[1]).toEqual(runs[0]);
+	});
+
+	test("fails after retrying once when a transient network error persists", async () => {
+		const runs: string[][] = [];
+		const failed = initCmd({
+			cwd: workspace,
+			requireInstall: true,
+			packageManager: "npm",
+			run: (_pm, args) => {
+				runs.push(args);
+				return Promise.resolve({ ok: false, detail: "ECONNRESET" });
+			},
+		});
+
+		await expect(failed).rejects.toMatchObject({
+			message:
+				"Could not install the Neon dependencies with npm (ECONNRESET).",
+			detail: "ECONNRESET",
+		});
+		expect(runs).toHaveLength(2);
+	});
+
 	// A script under pnpm can run npm, so pnpm's install can report npm's code.
 	test.each([
 		"ERR_PNPM_PEER_DEP_ISSUES",
