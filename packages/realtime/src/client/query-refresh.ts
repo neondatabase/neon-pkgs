@@ -1,10 +1,14 @@
+import {
+	capabilityLifetime,
+	readClock,
+	refreshLeadMs,
+} from "./capability-lifetime.js";
 import type { QueryRefreshEventSink } from "./diagnostics.js";
 import { subscriptionEventsFor } from "./diagnostics.js";
 import type { NoInferCompat } from "./no-infer.js";
 import { type SealedLiveQuery, validateSealedQuery } from "./sealed-query.js";
 import type { LiveQueryState, RawLiveQuerySubscription } from "./types.js";
 
-const REFRESH_EARLY_MS = 10_000;
 const REFRESH_RETRY_MS = 1_000;
 
 interface QueryRefreshControllerOptions<Row> {
@@ -38,8 +42,12 @@ interface StatefulSubscription {
  *
  * Most applications should supply `refreshQuery` to their React or
  * TanStack DB integration instead of constructing this class. Integration
- * authors can use it to refresh shortly before expiry and keep retrying across
- * capability expiry or an arbitrarily long transport outage. Refreshes stop
+ * authors can use it to refresh well before expiry and keep retrying across
+ * capability expiry or an arbitrarily long transport outage. Expiry is
+ * measured from when each capability was requested, on the local clocks, so
+ * clock skew cannot delay a refresh. In a browser, the controller re-checks as
+ * soon as a hidden page becomes visible again, because hidden pages and
+ * sleeping devices delay timers. Refreshes stop
  * once the associated subscription is in error or closed, because neither
  * state can accept a replacement capability.
  *
@@ -57,9 +65,12 @@ export class QueryRefreshController<Row> {
 	private appliedReplacementId = 0;
 	private refreshEvents: QueryRefreshEventSink;
 	private subscription?: StatefulSubscription;
+	private stopWatchingVisibility?: () => void;
 
 	constructor(private readonly options: QueryRefreshControllerOptions<Row>) {
 		this.query = options.query;
+		// Start measuring the initial capability's lifetime now.
+		capabilityLifetime(this.query);
 		this.refreshQuery = options.refreshQuery;
 		this.subscription = options.subscription;
 		this.refreshEvents = subscriptionEventsFor(
@@ -127,6 +138,9 @@ export class QueryRefreshController<Row> {
 		if (this.active) return;
 		this.active = true;
 		this.refreshStopped = false;
+		this.stopWatchingVisibility = watchVisibility(() =>
+			this.recheckSchedule(),
+		);
 		this.scheduleRefresh();
 	}
 
@@ -134,17 +148,27 @@ export class QueryRefreshController<Row> {
 	stop(): void {
 		this.active = false;
 		this.generation += 1;
+		this.stopWatchingVisibility?.();
+		this.stopWatchingVisibility = undefined;
 		this.clearTimer();
 		this.refreshInFlight = false;
 		this.refreshStopped = false;
 	}
 
+	/**
+	 * A hidden page or a sleeping device delays timers, possibly past expiry.
+	 * Recompute a waiting refresh from the capability's lifetime, which runs
+	 * it at once if it is already due.
+	 */
+	private recheckSchedule(): void {
+		if (this.refreshTimer === undefined || this.refreshInFlight) return;
+		this.scheduleRefresh();
+	}
+
 	private scheduleRefresh(delay?: number): void {
 		this.clearTimer();
 		if (!this.active || !this.refreshQuery || this.refreshStopped) return;
-		const refreshDelay =
-			delay ??
-			Math.max(0, this.query.expiresAt - Date.now() - REFRESH_EARLY_MS);
+		const refreshDelay = delay ?? Math.max(0, this.untilRefreshDue());
 		this.refreshEvents.scheduled(refreshDelay, this.query.expiresAt);
 		this.refreshTimer = setTimeout(() => {
 			this.refreshTimer = undefined;
@@ -168,6 +192,7 @@ export class QueryRefreshController<Row> {
 		this.refreshInFlight = true;
 		const generation = this.generation;
 		this.refreshEvents.callbackStarted();
+		const requestedAt = readClock();
 		try {
 			const query = await refreshQuery();
 			if (!this.isCurrent(generation)) return;
@@ -185,6 +210,8 @@ export class QueryRefreshController<Row> {
 				return;
 			}
 			this.refreshEvents.callbackSucceeded();
+			// The capability was issued after the request started.
+			capabilityLifetime(query, requestedAt);
 
 			// Do not let a pending wire renewal prevent the next capability from
 			// being obtained. During a long outage, each newer capability supersedes
@@ -194,10 +221,7 @@ export class QueryRefreshController<Row> {
 			// A short remaining lifetime or clock skew can keep every replacement
 			// inside the early-refresh window. Pace successful refreshes too.
 			this.scheduleRefresh(
-				Math.max(
-					REFRESH_RETRY_MS,
-					query.expiresAt - Date.now() - REFRESH_EARLY_MS,
-				),
+				Math.max(REFRESH_RETRY_MS, this.untilRefreshDue()),
 			);
 			void this.renewSubscriptionRecoverably(query, generation);
 		} catch (error) {
@@ -234,6 +258,13 @@ export class QueryRefreshController<Row> {
 		}
 	}
 
+	/** Milliseconds until the current capability should be refreshed. */
+	private untilRefreshDue(): number {
+		const lifetime = capabilityLifetime(this.query);
+		if (!lifetime) return 0;
+		return lifetime.remainingMs() - refreshLeadMs(lifetime.lifetimeMs);
+	}
+
 	private subscriptionEnded(): boolean {
 		const status = this.subscription?.getState().status;
 		return status === "error" || status === "closed";
@@ -253,4 +284,31 @@ export class QueryRefreshController<Row> {
 		if (this.refreshTimer !== undefined) clearTimeout(this.refreshTimer);
 		this.refreshTimer = undefined;
 	}
+}
+
+interface VisibilityDocument {
+	readonly visibilityState?: string;
+	addEventListener(type: string, listener: () => void): void;
+	removeEventListener(type: string, listener: () => void): void;
+}
+
+/**
+ * Call `visible` whenever a hidden page becomes visible again. Environments
+ * without a DOM document, such as Node.js and React Native, rely on the
+ * refresh timer alone; the connection still re-checks expiry before renewing.
+ */
+function watchVisibility(visible: () => void): (() => void) | undefined {
+	const document = (globalThis as { document?: Partial<VisibilityDocument> })
+		.document;
+	if (
+		typeof document?.addEventListener !== "function" ||
+		typeof document.removeEventListener !== "function"
+	)
+		return undefined;
+	const target = document as VisibilityDocument;
+	const listener = () => {
+		if (target.visibilityState !== "hidden") visible();
+	};
+	target.addEventListener("visibilitychange", listener);
+	return () => target.removeEventListener("visibilitychange", listener);
 }

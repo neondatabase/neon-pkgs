@@ -12,6 +12,40 @@ afterEach(() => {
 });
 
 describe("QueryRefreshController", () => {
+	it("refreshes at once when a page becomes visible after its refresh fell due", async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(0);
+		const page = Object.assign(new EventTarget(), {
+			visibilityState: "visible",
+		});
+		vi.stubGlobal("document", page);
+		const replacement = { ...query(110), issuedAt: 50_000 };
+		const refreshQuery = vi.fn(async () => replacement);
+		const renewSubscription = vi.fn(async () => {});
+		const controller = new QueryRefreshController({
+			query: { ...query(60), issuedAt: 0 },
+			refreshQuery,
+			renewSubscription,
+			onRefreshExhausted: vi.fn(),
+		});
+		try {
+			controller.start();
+			await vi.advanceTimersByTimeAsync(10_000);
+			// Hidden and asleep for 40 s: the refresh, due at 40 s, never ran.
+			page.visibilityState = "hidden";
+			page.dispatchEvent(new Event("visibilitychange"));
+			vi.setSystemTime(Date.now() + 40_000);
+			page.visibilityState = "visible";
+			page.dispatchEvent(new Event("visibilitychange"));
+			await vi.advanceTimersByTimeAsync(0);
+			expect(refreshQuery).toHaveBeenCalledOnce();
+			expect(renewSubscription).toHaveBeenCalledWith(replacement);
+		} finally {
+			controller.stop();
+			vi.unstubAllGlobals();
+		}
+	});
+
 	it("paces successful refreshes within the early-refresh window", async () => {
 		vi.useFakeTimers();
 		vi.setSystemTime(0);

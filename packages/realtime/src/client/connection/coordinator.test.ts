@@ -1647,6 +1647,179 @@ describe("subscription load-shedding recovery", () => {
 	});
 });
 
+describe("ConnectionCoordinator capability expiry", () => {
+	// Realtime ends a subscription exactly at expiry and then treats a renew
+	// or unsubscribe naming its live ID as a protocol violation.
+	function issued(capability: string, issuedAt = Date.now()) {
+		return { capability, issuedAt, expiresAt: issuedAt + 60_000 };
+	}
+
+	function admitRequest(
+		socket: FakeWebSocket,
+		requestId: string,
+		liveId: string,
+	): void {
+		socket.receive({
+			type: "subscribed",
+			request_id: requestId,
+			live_id: liveId,
+			epoch: "1",
+			first_sequence: "1",
+			columns: [],
+		});
+	}
+
+	it("resubscribes instead of renewing a capability that expires before the renewal can arrive", async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(0);
+		const callbacks = target();
+		const coordinator = createCoordinator();
+		try {
+			const handle = coordinator.subscribe(issued("initial"), callbacks);
+			const socket = admit();
+			await vi.advanceTimersByTimeAsync(56_000);
+
+			const renewal = handle.renew(issued("replacement"));
+			expect(
+				socket.sent.filter((message) => message.type === "renew"),
+			).toEqual([]);
+			expect(socket.sent.at(-1)).toEqual({
+				type: "subscribe",
+				request_id: "2",
+				authorization: "replacement",
+			});
+			expect(callbacks.connecting).toHaveBeenCalledOnce();
+
+			// Realtime ends the old live ID at expiry; the client expects it.
+			socket.receive({
+				type: "subscription_error",
+				live_id: "41",
+				code: "authorization_expired",
+				message: "expired",
+			});
+			admitRequest(socket, "2", "42");
+			await expect(renewal).resolves.toBeUndefined();
+			expect(callbacks.queryUnavailable).not.toHaveBeenCalled();
+			expect(callbacks.failed).not.toHaveBeenCalled();
+			expect(socket.readyState).toBe(FakeWebSocket.OPEN);
+		} finally {
+			coordinator.close();
+		}
+	});
+
+	it("does not renew after a device sleep that the monotonic clock missed", async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(0);
+		const coordinator = createCoordinator();
+		try {
+			const handle = coordinator.subscribe(issued("initial"), target());
+			const socket = admit();
+			await vi.advanceTimersByTimeAsync(30_000);
+			// Asleep for 40 s: the wall clock advances, timers and the
+			// monotonic clock do not.
+			vi.setSystemTime(Date.now() + 40_000);
+
+			void handle.renew(issued("replacement")).catch(() => undefined);
+			expect(socket.sent.at(-1)).toMatchObject({
+				type: "subscribe",
+				authorization: "replacement",
+			});
+		} finally {
+			coordinator.close();
+		}
+	});
+
+	it("does not send a renewal queued behind one that crossed a subscription_error", async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(0);
+		const callbacks = target();
+		const coordinator = createCoordinator();
+		try {
+			const handle = coordinator.subscribe(issued("initial"), callbacks);
+			const socket = admit();
+			await vi.advanceTimersByTimeAsync(30_000);
+			const inFlight = handle.renew(issued("in flight"));
+			void inFlight.catch(() => undefined);
+			const queued = handle.renew(issued("queued"));
+			expect(socket.sent.at(-1)).toMatchObject({
+				type: "renew",
+				authorization: "in flight",
+			});
+
+			socket.receive({
+				type: "subscription_error",
+				live_id: "41",
+				code: "authorization_expired",
+				message: "expired",
+			});
+			expect(
+				socket.sent.filter((message) => message.type === "renew"),
+			).toHaveLength(1);
+			expect(socket.sent.at(-1)).toEqual({
+				type: "subscribe",
+				request_id: "2",
+				authorization: "queued",
+			});
+			admitRequest(socket, "2", "42");
+			await expect(queued).resolves.toBeUndefined();
+			expect(callbacks.failed).not.toHaveBeenCalled();
+		} finally {
+			coordinator.close();
+		}
+	});
+
+	it("leaves an expiring live ID to end on the server instead of unsubscribing", async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(0);
+		const expiring = target();
+		const other = target();
+		const coordinator = createCoordinator();
+		try {
+			const handle = coordinator.subscribe(issued("expiring"), expiring);
+			const socket = admit();
+			coordinator.subscribe(issued("other"), other);
+			await vi.advanceTimersByTimeAsync(57_000);
+			admitRequest(socket, "2", "42");
+
+			handle.unsubscribe();
+			expect(
+				socket.sent.filter((message) => message.type === "unsubscribe"),
+			).toEqual([]);
+			socket.receive({
+				type: "subscription_error",
+				live_id: "41",
+				code: "authorization_expired",
+				message: "expired",
+			});
+			expect(other.failed).not.toHaveBeenCalled();
+			expect(expiring.failed).not.toHaveBeenCalled();
+			expect(socket.readyState).toBe(FakeWebSocket.OPEN);
+		} finally {
+			coordinator.close();
+		}
+	});
+
+	it("still unsubscribes a live ID whose capability has time left", async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(0);
+		const coordinator = createCoordinator();
+		try {
+			const handle = coordinator.subscribe(issued("initial"), target());
+			const socket = admit();
+			coordinator.subscribe(issued("other"), target());
+			await vi.advanceTimersByTimeAsync(50_000);
+
+			handle.unsubscribe();
+			expect(socket.sent.at(-1)).toEqual({
+				type: "unsubscribe",
+				live_id: "41",
+			});
+		} finally {
+			coordinator.close();
+		}
+	});
+});
+
 function createCoordinator(
 	options: Partial<ConnectionCoordinatorOptions> = {},
 ): ConnectionCoordinator {

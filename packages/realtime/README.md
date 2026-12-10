@@ -404,6 +404,15 @@ is called. Calling it moves the subscription to `connecting` and opens a new
 subscription behind the same public object. Its next complete result replaces
 the retained rows and returns it to `live`.
 
+Realtime ends a subscription exactly when its capability expires, so the SDK
+renews in place only while the current capability has at least 5 seconds left.
+Closer to expiry, or after a sleeping device or hidden tab delayed the refresh
+past it, `renew()` opens a new subscription with the replacement instead. The
+SDK measures each capability's remaining lifetime on the device's own clocks,
+from its `issuedAt` and `expiresAt`, so a device clock that disagrees with the
+server's does not delay renewal. Return the sealed query to the browser as a
+whole object so that `issuedAt` arrives with it.
+
 After a mutation returns its PostgreSQL transaction ID, use `awaitTxId()` to
 wait until that transaction has been applied to this subscription:
 

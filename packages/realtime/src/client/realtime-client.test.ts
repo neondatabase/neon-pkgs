@@ -2043,6 +2043,165 @@ describe("RealtimeClient", () => {
 	});
 });
 
+describe("RealtimeClient capability expiry", () => {
+	// Realtime ends a subscription exactly at its capability's expiry, then
+	// closes the connection with protocol_error if a renew names its live ID.
+	function issued(
+		capabilityId: string,
+		issuerClockOffsetMs = 0,
+	): SealedLiveQuery<MessageRow> {
+		const issuedAt = Date.now() + issuerClockOffsetMs;
+		return {
+			...query(capabilityId),
+			issuedAt,
+			expiresAt: issuedAt + 60_000,
+		};
+	}
+
+	function answerPings(socket: FakeWebSocket): void {
+		const send = socket.send.bind(socket);
+		socket.send = (data) => {
+			send(data);
+			const message = JSON.parse(data);
+			if (message.type === "ping")
+				socket.receive({ type: "pong", token: message.token });
+		};
+	}
+
+	function renewals(socket: FakeWebSocket): Record<string, unknown>[] {
+		return socket.sent.filter((message) => message.type === "renew");
+	}
+
+	function start(
+		initial: SealedLiveQuery<MessageRow>,
+		refreshQuery: () => Promise<SealedLiveQuery<MessageRow>>,
+	) {
+		useFakeWebSocket();
+		const client = createRealtimeClient({ url: "ws://live.test/v1" });
+		const subscription = client.subscribe(initial);
+		const socket = connectAndAdmit();
+		answerPings(socket);
+		baselineSync(socket, "cached");
+		const controller = new QueryRefreshController({
+			query: initial,
+			refreshQuery,
+			renewSubscription: (replacement) => subscription.renew(replacement),
+			onRefreshExhausted: vi.fn(),
+			subscription,
+		});
+		controller.start();
+		return {
+			socket,
+			subscription,
+			close: () => {
+				controller.stop();
+				client.close();
+			},
+		};
+	}
+
+	it("refreshes when a third of the capability's lifetime remains", async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(0);
+		const replacement = vi.fn(async () => issued("replacement"));
+		const { socket, close } = start(issued("initial"), replacement);
+		try {
+			await vi.advanceTimersByTimeAsync(39_999);
+			expect(replacement).not.toHaveBeenCalled();
+			await vi.advanceTimersByTimeAsync(1);
+			expect(replacement).toHaveBeenCalledOnce();
+			expect(renewals(socket)).toEqual([
+				expect.objectContaining({ live_id: "41" }),
+			]);
+		} finally {
+			close();
+		}
+	});
+
+	it("renews on time when the local clock is behind the issuer's", async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(0);
+		// Realtime and the issuer agree; this device's clock is 30 s slow, so
+		// each capability looks 30 s longer-lived than it is.
+		const behindMs = 30_000;
+		const refreshQuery = vi.fn(async () => issued("replacement", behindMs));
+		const { socket, close } = start(
+			issued("initial", behindMs),
+			refreshQuery,
+		);
+		try {
+			// The initial capability ends 60 s from now, on Realtime's clock.
+			await vi.advanceTimersByTimeAsync(55_000);
+			expect(refreshQuery).toHaveBeenCalledOnce();
+			expect(renewals(socket)).toHaveLength(1);
+			socket.receive({ type: "renewed", live_id: "41" });
+			// Each replacement is measured from its request, not its expiresAt.
+			await vi.advanceTimersByTimeAsync(40_000);
+			expect(refreshQuery).toHaveBeenCalledTimes(2);
+			expect(renewals(socket)).toHaveLength(2);
+		} finally {
+			close();
+		}
+	});
+
+	it("resubscribes rather than renews when a refresh is delayed past expiry", async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(0);
+		const replacement = issued("replacement");
+		const refreshQuery = vi.fn(async () => replacement);
+		const { socket, subscription, close } = start(
+			issued("initial"),
+			refreshQuery,
+		);
+		try {
+			await vi.advanceTimersByTimeAsync(35_000);
+			// The device sleeps for 30 s. Timers and the monotonic clock stop;
+			// the wall clock does not. The refresh is now overdue.
+			vi.setSystemTime(Date.now() + 30_000);
+			await vi.advanceTimersByTimeAsync(15_000);
+			expect(refreshQuery).toHaveBeenCalledOnce();
+			expect(renewals(socket)).toEqual([]);
+			expect(
+				socket.sent
+					.filter((message) => message.type === "subscribe")
+					.at(-1),
+			).toEqual({
+				type: "subscribe",
+				request_id: "2",
+				authorization: replacement.capability,
+			});
+			// Realtime ended the old live ID at expiry.
+			socket.receive({
+				type: "subscription_error",
+				live_id: "41",
+				code: "authorization_expired",
+				message: "expired",
+			});
+			socket.receive({
+				type: "subscribed",
+				request_id: "2",
+				live_id: "42",
+				epoch: "1",
+				first_sequence: "1",
+				columns: [
+					{ name: "id", type_oid: 23, typmod: -1, codec: "pg_text" },
+					{
+						name: "title",
+						type_oid: 25,
+						typmod: -1,
+						codec: "pg_text",
+					},
+				],
+			});
+			baselineSync(socket, "refreshed", "42");
+			expect(subscription.getState().status).toBe("live");
+			expect(socket.readyState).toBe(1);
+		} finally {
+			close();
+		}
+	});
+});
+
 function useFakeWebSocket(): void {
 	vi.stubGlobal("WebSocket", FakeWebSocket);
 }
