@@ -812,6 +812,48 @@ describe("functions", () => {
 		rmSync(project, { recursive: true, force: true });
 	});
 
+	test("deploy --runtime python314 refuses a function deployed as Node, before packaging", async ({
+		testCliCommand,
+	}) => {
+		const project = mkdtempSync(join(tmpdir(), "neonctl-python-"));
+		try {
+			writeFileSync(
+				join(project, "pyproject.toml"),
+				'[project]\nname = "api"\n',
+			);
+			writeFileSync(join(project, "main.py"), "app = 1\n");
+			await testCliCommand(
+				[
+					"functions",
+					"deploy",
+					"nodeapi",
+					"--src",
+					project,
+					"--runtime",
+					"python314",
+					"--entrypoint",
+					"main:app",
+					"--no-build",
+					"--project-id",
+					"test-project-123456",
+					"--branch",
+					"main",
+					"--context-file",
+					join(project, ".neon"),
+				],
+				{
+					mockDir: "single_org",
+					code: 1,
+					stderr:
+						"ERROR: Function \"nodeapi\" is deployed as nodejs24, and a function's runtime can't change, so it can't be deployed as python314. " +
+						"To deploy it again, pass --runtime nodejs24. For python314 code, deploy a new function with another slug.",
+				},
+			);
+		} finally {
+			rmSync(project, { recursive: true, force: true });
+		}
+	});
+
 	test("deploy --runtime python314 checks --entrypoint is module:attr before packaging", async ({
 		testCliCommand,
 	}) => {

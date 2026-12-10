@@ -79,6 +79,8 @@ exports[`functions > deploy --runtime python314 names --entrypoint when neither 
 
 exports[`functions > deploy --runtime python314 refuses --no-bundle 1`] = `""`;
 
+exports[`functions > deploy --runtime python314 refuses a function deployed as Node, before packaging 1`] = `""`;
+
 exports[`functions > deploy --src pointing at a file uses it as the entry 1`] = `
 "id: 1
 status: building
