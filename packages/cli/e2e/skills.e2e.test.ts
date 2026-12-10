@@ -1,8 +1,10 @@
 import {
 	existsSync,
+	lstatSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
+	realpathSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
@@ -84,6 +86,52 @@ describe("neon skills install", () => {
 				readFileSync(join(app, "skills-lock.json"), "utf8"),
 			);
 			expect(Object.keys(lock.skills)).toEqual(["neon"]);
+		});
+	}
+
+	for (const scope of ["project", "global"] as const) {
+		it(`updates the shared .agents/skills copy an agent links to (${scope})`, async () => {
+			const { app, home, neon } = machine();
+			const root = scope === "global" ? home : app;
+			const scopeArgs = scope === "global" ? ["--global"] : [];
+			const linked = await neon(
+				[
+					"skills",
+					...scopeArgs,
+					"-y",
+					"-s",
+					"neon",
+					"--agent",
+					"claude-code",
+					"--agent",
+					"cursor",
+				],
+				false,
+			);
+			expect(linked.code, linked.stderr).toBe(0);
+			const shared = join(root, ".agents", "skills", "neon");
+			const agentDir = join(root, ".claude", "skills", "neon");
+			expect(lstatSync(agentDir).isSymbolicLink()).toBe(true);
+			const skillMd = join(shared, "SKILL.md");
+			const original = readFileSync(skillMd, "utf8");
+			writeFileSync(skillMd, `${original}\nstale copy\n`);
+
+			const update = await neon(
+				[
+					"skills",
+					...scopeArgs,
+					"-y",
+					"-s",
+					"neon",
+					"--agent",
+					"claude-code",
+				],
+				false,
+			);
+			expect(update.code, update.stderr).toBe(0);
+			expect(lstatSync(agentDir).isSymbolicLink()).toBe(true);
+			expect(realpathSync(agentDir)).toBe(realpathSync(shared));
+			expect(readFileSync(skillMd, "utf8")).toBe(original);
 		});
 	}
 });
