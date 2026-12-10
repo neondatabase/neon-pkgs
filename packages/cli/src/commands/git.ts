@@ -85,7 +85,8 @@ export const builder = (argv: yargs.Argv) =>
 				yargs.options({
 					"env-pull": {
 						describe:
-							"Pull the branch's Neon env vars into a local .env after sync. On by default.",
+							"Pull the branch's Neon env vars into a local .env (or each envFiles entry in " +
+							"neon.ts) after sync. On by default.",
 						type: "boolean",
 						default: true,
 					},

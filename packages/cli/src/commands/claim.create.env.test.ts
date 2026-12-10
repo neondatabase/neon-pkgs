@@ -36,6 +36,7 @@ import type {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readClaimableCredentials } from "../claimable/state.js";
 import { readEnvFile } from "../env_file.js";
+import { withTestUserinfo } from "../test_utils/connection_uri.js";
 import { create } from "./claim.js";
 
 const PROJECT_ID = "patient-art-12345";
@@ -126,7 +127,10 @@ class FakeNeonApi implements NeonApi {
 			? `${BRANCH_ID}-pooler.fake.neon.tech`
 			: `${BRANCH_ID}.fake.neon.tech`;
 		return {
-			uri: `postgresql://${input.roleName}:pw@${host}/${input.databaseName}?sslmode=require`,
+			uri: withTestUserinfo(
+				`postgresql://${host}/${input.databaseName}?sslmode=require`,
+				input.roleName,
+			),
 		};
 	}
 	auth: NeonAuthSnapshot | null = null;
@@ -487,6 +491,49 @@ describe("claim create env pull", () => {
 		expect(existsSync(join(cwd, ".env.local"))).toBe(false);
 		expect(readClaimableCredentials(configDir, PROJECT_ID)).toBeNull();
 		expect(api.credentialCreateCalls).toBe(0);
+	});
+
+	it("writes only the env file it reports, even when neon.ts lists envFiles", async () => {
+		const service = await startService();
+		const { cwd, configDir, contextFile } = workspace();
+		mkdirSync(join(cwd, "apps/web"), { recursive: true });
+		writeFileSync(
+			join(cwd, "neon.ts"),
+			'export default { envFiles: ["apps/web/.env.local"] };\n',
+		);
+		const written: string[] = [];
+		const stdout = vi
+			.spyOn(process.stdout, "write")
+			.mockImplementation((chunk: string | Uint8Array) => {
+				written.push(String(chunk));
+				return true;
+			});
+		const stderr = vi
+			.spyOn(process.stderr, "write")
+			.mockImplementation(() => true);
+		cleanups.push(() => {
+			stdout.mockRestore();
+			stderr.mockRestore();
+		});
+
+		await create({
+			_: ["claim", "create"],
+			output: "json",
+			configDir,
+			contextFile,
+			claimableHost: service.origin,
+			apiKey: "",
+			envPull: true,
+			cwd,
+			runtimeApi: new FakeNeonApi(),
+			apiClient: fakeApiClient as never,
+		});
+
+		expect(JSON.parse(written.join(""))).toMatchObject({
+			env_file: join(cwd, ".env.local"),
+		});
+		expect(readEnvFile(join(cwd, ".env.local")).DATABASE_URL).toBeDefined();
+		expect(existsSync(join(cwd, "apps/web/.env.local"))).toBe(false);
 	});
 
 	it("uses --config for the env pull, not a different neon.ts in cwd", async () => {
