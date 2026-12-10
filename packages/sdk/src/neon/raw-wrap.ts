@@ -20,6 +20,7 @@ import {
 	createClient as createGeneratedClient,
 } from "../client/client/index.js";
 import {
+	isBodyReadFailure,
 	NeonAbortError,
 	NeonClientError,
 	type NeonErrorUnion,
@@ -70,8 +71,10 @@ export function createClient(config: Config = {}): Client {
  *
  * Read from the signal rather than the error, because the generated client reports
  * authentication, serialization, interceptor, transport and parsing faults through one
- * channel — an error named `AbortError` is not evidence about which occurred. A response
- * having arrived rules cancellation out.
+ * channel — an error named `AbortError` is not evidence about which occurred. Once a
+ * response arrived, only a failed body read can be the cancellation. Node 24+ and Bun reject
+ * it with the signal's own `reason`, also through `AbortSignal.any`; Node 22 rejects with a
+ * fresh `AbortError` whatever the reason.
  *
  * This deliberately says nothing about a signal the SDK never saw: the Neon CLI installs
  * its own request timeout inside a custom `fetch` rather than passing `signal`, so its
@@ -79,9 +82,15 @@ export function createClient(config: Config = {}): Client {
  */
 function abortedBy(
 	signal: AbortSignal | undefined,
+	error: unknown,
 	response: Response | undefined,
 ): boolean {
-	return response === undefined && signal?.aborted === true;
+	return (
+		signal?.aborted === true &&
+		(response === undefined ||
+			error === signal.reason ||
+			isBodyReadFailure(error))
+	);
 }
 
 /**
@@ -165,7 +174,7 @@ export function wrapRaw<F extends AnyRawFn>(fn: F & AnyRawFn) {
 			responseStyle: "fields",
 		});
 		if (raw.error !== undefined && raw.error !== null) {
-			const error = abortedBy(options.signal, raw.response)
+			const error = abortedBy(options.signal, raw.error, raw.response)
 				? new NeonAbortError("The request was aborted by its signal.", {
 						cause: raw.error,
 					})

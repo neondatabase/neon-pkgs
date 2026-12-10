@@ -113,7 +113,7 @@ The `error` channel carries a typed hierarchy (all `Error` subclasses with a `ki
 | `NeonRequestTimeoutError` | `"timeout"` | `source: "request"`, `timeoutMs` — `requestTimeoutMs` ran out |
 | `NeonWaitTimeoutError` | `"timeout"` | `source: "wait"`, `timeoutMs`, `operations` — readiness budget ran out; pass `operations` to `neon.operations.waitFor` |
 | `NeonAbortError` | `"aborted"` | the caller's `signal` fired |
-| `NeonNetworkError` | `"network"` | `reason` — transport failure (no response) |
+| `NeonNetworkError` | `"network"` | `reason` — transport failure (no response, or the connection dropped mid-body) |
 | `NeonClientError` | `"client"` | SDK-side errors (e.g. ambiguous connection-string selection, invalid `requestTimeoutMs`) |
 
 The error channel is typed as `NeonErrorUnion`, the union of every row below the base.
