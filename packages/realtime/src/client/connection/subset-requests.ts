@@ -31,7 +31,6 @@ interface Request {
 	readonly reject: (error: unknown) => void;
 	cleanup?: () => void;
 	registration?: Registration;
-	liveId?: string;
 	settled: boolean;
 }
 
@@ -64,25 +63,6 @@ export class SubsetRequests {
 				) {
 					try {
 						request.registration.cancel(signal?.reason);
-						if (
-							this.current === request &&
-							request.liveId &&
-							this.owner.liveId() === request.liveId
-						) {
-							if (
-								!this.owner.send({
-									type: "cancel_subset",
-									live_id: request.liveId,
-									epoch: request.registration.epoch,
-									subset_id: request.id,
-								})
-							)
-								this.owner.transportFailed(
-									new Error(
-										"Subset cancellation transport closed",
-									),
-								);
-						}
 					} catch (error) {
 						this.owner.transportFailed(error);
 					}
@@ -127,7 +107,6 @@ export class SubsetRequests {
 				const id = this.owner.nextId();
 				request.id = id;
 				this.current = request;
-				request.liveId = liveId;
 				try {
 					request.registration = this.owner.register(liveId, id, {
 						completed: () => {

@@ -38,6 +38,8 @@ class FakeSubscription implements MaterializedLiveQuerySubscription<Row> {
 	unsubscribed = false;
 	onReady?: () => void;
 
+	getColumns = (): undefined => undefined;
+
 	getState = (): LiveQueryState => this.state;
 
 	getSnapshot = (): LiveQuerySnapshot<Row> => ({
