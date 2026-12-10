@@ -12,7 +12,7 @@ import {
 	writeFile,
 } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { join, posix, relative, resolve, sep } from "node:path";
+import { join, posix, relative, resolve, sep, win32 } from "node:path";
 import { ErrorCode, PlatformError } from "@neon/config";
 import { runCommand } from "./run-command.js";
 
@@ -200,7 +200,7 @@ export async function installDependencies(
 
 		const distributions = await checkInstalledWheels(slug, target, name);
 		await writeConsoleScripts(target);
-		await rewriteConsoleScripts(join(target, "bin"));
+		await rewriteConsoleScripts(join(target, "bin"), options.python);
 		await removeLocalPathRecords(target);
 		await assertNoBuildMachinePaths(slug, target, [
 			workspaceRoot,
@@ -635,22 +635,76 @@ function consoleScriptSource({ module, attr }: ConsoleScript): string {
 	].join("\n");
 }
 
+/** An interpreter's file name: python, python3.14, pythonw.exe and the like. */
+const PYTHON_NAME = /^pythonw?[0-9.]*t?(\.exe)?$/i;
+
 /**
- * The interpreter flags of a Python shebang line (`#!/usr/bin/python3 -s`, `#!/usr/bin/env
- * python3`, a quoted or plain Windows path to python.exe), or undefined when the line runs
- * something else. Only the interpreter's file name decides, so a path or a flag that merely
- * mentions python doesn't count.
+ * What a script's header says to run it with, when that is Python: the interpreter's
+ * flags, and how many lines the header takes. Undefined for anything else.
+ *
+ * `python`, the interpreter the CLI passed to uv, is recognised by its directory, which
+ * can hold spaces with or without quotes (uv doesn't quote a Windows path). Other Python
+ * shebangs (`#!python`, `#!/usr/bin/env python3`, a quoted path) are read word by word,
+ * and the `/bin/sh` exec form installers use for a path a shebang can't hold, as shell
+ * words.
  */
-function pythonShebangFlags(line: string): string | undefined {
-	const command = /^#!\s*(.*?)\s*$/.exec(line)?.[1] ?? "";
+function pythonHeader(
+	lines: readonly string[],
+	python: string | undefined,
+): { flags: string[]; lines: number } | undefined {
+	const command = (lines[0] ?? "").replace(/^#!\s*/, "").trimEnd();
+	const exec = lines[1]?.trimEnd() ?? "";
+	if (command === "/bin/sh" && exec.startsWith("'''exec' ")) {
+		const parts = shellWords(exec);
+		const run = parts?.indexOf("$0") ?? -1;
+		if (parts?.[0] !== "exec" || run < 2 || parts[run + 1] !== "$@")
+			return undefined;
+		if (!PYTHON_NAME.test(win32.basename(parts[1] ?? ""))) return undefined;
+		return {
+			flags: parts.slice(2, run),
+			lines: lines[2]?.trim() === "' '''" ? 3 : 2,
+		};
+	}
+	const known =
+		python === undefined ? undefined : afterKnown(command, python);
+	if (known !== undefined) return { flags: words(known), lines: 1 };
 	let [interpreter, rest] = splitWord(command);
-	if (/^env(\.exe)?$/i.test(fileName(interpreter))) {
+	if (/^env(\.exe)?$/i.test(win32.basename(interpreter))) {
 		[interpreter, rest] = splitWord(rest.replace(/^-S\s+/, ""));
 	}
-	return /^python[0-9.]*(\.exe)?$/i.test(fileName(interpreter))
-		? rest
+	return PYTHON_NAME.test(win32.basename(interpreter))
+		? { flags: words(rest), lines: 1 }
 		: undefined;
 }
+
+/**
+ * What follows an interpreter in `python`'s directory at the start of `command`, or
+ * undefined when `command` doesn't start with one.
+ */
+function afterKnown(command: string, python: string): string | undefined {
+	const windows = /^[A-Za-z]:[\\/]/.test(python);
+	const dir = windows ? win32.dirname(python) : posix.dirname(python);
+	for (const spelling of spellings(dir)) {
+		for (const quote of ['"', ""]) {
+			const prefix = `${quote}${spelling}`;
+			if (!command.startsWith(prefix)) continue;
+			const name = /^[\\/]([^\s"\\/]+)(.*)$/.exec(
+				command.slice(prefix.length),
+			);
+			if (!name || !PYTHON_NAME.test(name[1] ?? "")) continue;
+			let rest = name[2] ?? "";
+			if (quote) {
+				if (!rest.startsWith(quote)) continue;
+				rest = rest.slice(quote.length);
+			}
+			if (rest === "" || /^\s/.test(rest)) return rest;
+		}
+	}
+	return undefined;
+}
+
+const words = (text: string): string[] =>
+	text.split(/\s+/).filter((word) => word !== "");
 
 /** The first word of `text`, quoted or not, and what follows it. */
 function splitWord(text: string): [string, string] {
@@ -660,13 +714,69 @@ function splitWord(text: string): [string, string] {
 		: ["", ""];
 }
 
-const fileName = (path: string): string => path.split(/[\\/]/).at(-1) ?? "";
+/** A line split into POSIX shell words, with quotes and backslashes removed. */
+function shellWords(line: string): string[] | undefined {
+	const result: string[] = [];
+	let word: string | undefined;
+	for (let i = 0; i < line.length; i++) {
+		const c = line[i] ?? "";
+		if (c === "'") {
+			const end = line.indexOf("'", i + 1);
+			if (end === -1) return undefined;
+			word = (word ?? "") + line.slice(i + 1, end);
+			i = end;
+		} else if (c === '"') {
+			let value = "";
+			let j = i + 1;
+			for (; j < line.length && line[j] !== '"'; j++) {
+				if (line[j] === "\\" && j + 1 < line.length) j++;
+				value += line[j];
+			}
+			if (j >= line.length) return undefined;
+			word = (word ?? "") + value;
+			i = j;
+		} else if (c === "\\" && i + 1 < line.length) {
+			word = (word ?? "") + line[++i];
+		} else if (/\s/.test(c)) {
+			if (word !== undefined) result.push(word);
+			word = undefined;
+		} else {
+			word = (word ?? "") + c;
+		}
+	}
+	if (word !== undefined) result.push(word);
+	return result;
+}
+
+/**
+ * The runtime's header for a script with these interpreter flags. Linux passes everything
+ * after a shebang's interpreter as one argument, so more than one flag goes through the
+ * same `/bin/sh` exec form installers use.
+ */
+function runtimeHeader(flags: readonly string[]): string {
+	if (flags.length === 0) return `#!${RUNTIME_PYTHON}`;
+	if (flags.length === 1) return `#!${RUNTIME_PYTHON} ${flags[0]}`;
+	const quoted = flags.map((flag) =>
+		/^[\w@%+=:,./-]+$/.test(flag)
+			? flag
+			: `'${flag.replace(/'/g, "'\\''")}'`,
+	);
+	return [
+		"#!/bin/sh",
+		`'''exec' ${RUNTIME_PYTHON} ${quoted.join(" ")} "$0" "$@"`,
+		"' '''",
+	].join("\n");
+}
 
 /**
  * Point console scripts at the runtime's interpreter. `uv pip install --target` writes this
- * machine's Python into each script's shebang, often under the developer's home directory.
+ * machine's Python, `python`, into each script's shebang, often under the developer's home
+ * directory. Only the header changes: the rest of the file is kept byte for byte.
  */
-export async function rewriteConsoleScripts(bin: string): Promise<string[]> {
+export async function rewriteConsoleScripts(
+	bin: string,
+	python?: string,
+): Promise<string[]> {
 	const entries = await readdir(bin, { withFileTypes: true }).catch(() => []);
 	const rewritten: string[] = [];
 	for (const entry of entries) {
@@ -674,39 +784,31 @@ export async function rewriteConsoleScripts(bin: string): Promise<string[]> {
 		const path = join(bin, entry.name);
 		const contents = await readFile(path);
 		if (contents.subarray(0, 2).toString("latin1") !== "#!") continue;
-		const text = contents.toString("utf8");
-		const lines = text.split("\n");
-		const first = lines[0] ?? "";
-		let rest: string[] | undefined;
-		// The script keeps its interpreter flags (-s, -u).
-		let flags: string | undefined = pythonShebangFlags(first);
-		const trampoline = lines[1] ?? "";
-		if (flags !== undefined) {
-			rest = lines.slice(1);
-		} else if (
-			/^#!\/bin\/sh\s*$/.test(first) &&
-			trampoline.startsWith("'''exec' ")
-		) {
-			// The form installers use for an interpreter path a shebang can't hold:
-			// '''exec' "<python>" <flags> "$0" "$@"
-			const [, args] = splitWord(
-				trampoline.slice("'''exec' ".length).trim(),
-			);
-			flags = args.replace(/\s*"\$0" "\$@"$/, "");
-			rest = lines.slice(lines[2]?.trim() === "' '''" ? 3 : 2);
+		// The first three lines, each with the offset of the newline that ends it.
+		const ends: number[] = [];
+		for (let at = 0; ends.length < 3; ) {
+			const end = contents.indexOf(0x0a, at);
+			ends.push(end === -1 ? contents.length : end);
+			if (end === -1) break;
+			at = end + 1;
 		}
-		if (rest === undefined) continue;
+		const lines = ends.map((end, index) =>
+			contents
+				.subarray(index === 0 ? 0 : (ends[index - 1] ?? 0) + 1, end)
+				.toString("utf8"),
+		);
+		const header = pythonHeader(lines, python);
+		if (header === undefined) continue;
+		const body = contents.subarray(
+			ends[header.lines - 1] ?? contents.length,
+		);
 		const mode = (await stat(path)).mode;
 		// A new file rather than an edit in place, in case it is linked to another copy.
 		await rm(path);
 		await writeFile(
 			path,
-			[`#!${RUNTIME_PYTHON}${flags ? ` ${flags}` : ""}`, ...rest].join(
-				"\n",
-			),
-			{
-				mode,
-			},
+			Buffer.concat([Buffer.from(runtimeHeader(header.flags)), body]),
+			{ mode },
 		);
 		await chmod(path, mode & 0o777);
 		rewritten.push(entry.name);
@@ -731,9 +833,9 @@ export async function removeLocalPathRecords(target: string): Promise<void> {
 }
 
 /**
- * Fail if a file the installer writes still names a path on this machine. Checks console
- * scripts, `.pth` files and install records; a package's own files are as its author built
- * them.
+ * Fail if a file the installer writes still names a path on this machine. Checks scripts in
+ * `bin/`, `.pth` files and install records; a package's own files, compiled programs in
+ * `bin/` included, are as its author built them.
  */
 export async function assertNoBuildMachinePaths(
 	slug: string,
@@ -755,6 +857,7 @@ export async function assertNoBuildMachinePaths(
 		.sort((a, b) => b.length - a.length)
 		.map((path) => ({ path, pattern: wholePathPattern(path) }));
 	const files: string[] = [];
+	const scripts = new Set<string>();
 	for (const entry of await readdir(target, { withFileTypes: true })) {
 		const path = join(target, entry.name);
 		if (entry.isFile() && entry.name.endsWith(".pth")) files.push(path);
@@ -769,14 +872,21 @@ export async function assertNoBuildMachinePaths(
 		}
 		if (entry.isDirectory() && entry.name === "bin") {
 			for (const script of await readdir(path, { withFileTypes: true })) {
-				if (script.isFile()) files.push(join(path, script.name));
+				if (script.isFile()) scripts.add(join(path, script.name));
 			}
 		}
 	}
 	const found: string[] = [];
-	for (const file of files) {
+	for (const file of [...files, ...scripts]) {
 		const contents = await readFile(file).catch(() => undefined);
 		if (contents === undefined) continue;
+		// A compiled program in bin/ is copied as its author built it, and can name paths
+		// from their machine (a Rust binary's /root/.cargo/...); only scripts are written.
+		if (
+			scripts.has(file) &&
+			contents.subarray(0, 2).toString("latin1") !== "#!"
+		)
+			continue;
 		// latin1 keeps one character per byte, so a UTF-8 path matches its own bytes.
 		const text = contents.toString("latin1");
 		const needle = needles.find(({ pattern }) => pattern.test(text));
