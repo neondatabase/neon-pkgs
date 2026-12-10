@@ -178,13 +178,26 @@ describe("rewriteConsoleScripts", () => {
 		writeTree(bin, {
 			plain: "#!C:\\Users\\dev\\python\\python.exe\r\nimport sys\r\n",
 			quoted: '#!"C:\\Program Files\\Python314\\python.exe"\nimport sys\n',
+			"plain-flags":
+				"#!C:\\Users\\dev\\python\\python.exe -s\r\nimport sys\r\n",
+			"quoted-flags":
+				'#!"C:\\Program Files\\Python314\\python.exe" -u\nimport sys\n',
 		});
 		await expect(rewriteConsoleScripts(bin)).resolves.toEqual([
 			"plain",
+			"plain-flags",
 			"quoted",
+			"quoted-flags",
 		]);
 		expect(readFileSync(join(bin, "quoted"), "utf8")).toBe(
 			"#!/usr/bin/python3.14\nimport sys\n",
+		);
+		expect(readFileSync(join(bin, "quoted-flags"), "utf8")).toBe(
+			"#!/usr/bin/python3.14 -u\nimport sys\n",
+		);
+		// Linux reads a carriage return as part of the interpreter's last argument.
+		expect(readFileSync(join(bin, "plain-flags"), "utf8")).toBe(
+			"#!/usr/bin/python3.14 -s\nimport sys\r\n",
 		);
 	});
 });
