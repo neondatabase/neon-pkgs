@@ -429,7 +429,7 @@ describe("raw on-demand client", () => {
 		);
 	});
 
-	it("cancels a started read, releases held changes and keeps the parent live", async () => {
+	it("locally aborts a started read without sending a backend command", async () => {
 		const { subscription, socket } = setup();
 		admit(socket);
 		const updates: OnDemandLiveQueryUpdate<Row>[] = [];
@@ -452,10 +452,10 @@ describe("raw on-demand client", () => {
 				batch: { source: "stream", txids: ["7"] },
 			},
 		]);
-		expect(socket.sent.at(-1)).toMatchObject({
-			type: "cancel_subset",
-			epoch: "1",
-		});
+		expect(socket.sent.at(-1)).toMatchObject({ type: "read_subset" });
+		expect(
+			socket.sent.filter((message) => message.type === "read_subset"),
+		).toHaveLength(1);
 		end(socket);
 		expect(subscription.getState().status).toBe("live");
 	});
@@ -528,7 +528,10 @@ describe("raw on-demand client", () => {
 		const next = subscription.readSubset(subset("next"));
 		controller.abort("cancel before start");
 		await expect(cancelled).resolves.toBe("cancel before start");
-		expect(socket.sent.at(-1)).toMatchObject({ type: "cancel_subset" });
+		expect(socket.sent.at(-1)).toMatchObject({ type: "read_subset" });
+		expect(
+			socket.sent.filter((message) => message.type === "read_subset"),
+		).toHaveLength(1);
 		start(socket);
 		rows(socket, [{ row_key: a, values: ["1", "discarded"] }]);
 		end(socket);
