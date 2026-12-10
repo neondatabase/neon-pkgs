@@ -77,7 +77,7 @@ import {
 } from "./protocol.js";
 import type { ScramClient } from "./sasl.js";
 import { createScramClient } from "./sasl.js";
-import { negotiateTls } from "./tls.js";
+import { computeChannelBindingData, negotiateTls } from "./tls.js";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -468,7 +468,7 @@ export class PgConnection implements Connection {
 
 	// -- Auth state (only used during state=auth)
 	private scram: ScramClient | null = null;
-	private readonly channelBindingData: Buffer | null;
+	private readonly peerCertificate: Buffer | null;
 	/**
 	 * True once the server has sent ANY authentication challenge (Cleartext,
 	 * MD5, SASL, ...). Used by the AuthenticationOk handler to distinguish
@@ -493,11 +493,11 @@ export class PgConnection implements Connection {
 	private constructor(
 		socket: AnySocket,
 		opts: ConnectOptions,
-		channelBindingData: Buffer | null,
+		peerCertificate: Buffer | null,
 	) {
 		this.socket = socket;
 		this.opts = opts;
-		this.channelBindingData = channelBindingData;
+		this.peerCertificate = peerCertificate;
 		this._password = opts.password ?? null;
 
 		socket.on("data", (chunk: Buffer) => {
@@ -725,7 +725,7 @@ export class PgConnection implements Connection {
 
 		const rawSocket = await openSocket(opts, addressOverride);
 		let socket: AnySocket = rawSocket;
-		let channelBindingData: Buffer | null = null;
+		let peerCertificate: Buffer | null = null;
 		try {
 			// verify-ca skips hostname check; verify-full = default Node behavior.
 			// require/prefer/allow accept any cert chain (libpq default).
@@ -799,7 +799,7 @@ export class PgConnection implements Connection {
 			);
 			if (tlsResult.kind === "tls") {
 				socket = tlsResult.socket;
-				channelBindingData = tlsResult.channelBindingData;
+				peerCertificate = tlsResult.peerCertificate;
 			} else {
 				socket = tlsResult.socket;
 			}
@@ -812,7 +812,7 @@ export class PgConnection implements Connection {
 			throw err;
 		}
 
-		const conn = new PgConnection(socket, opts, channelBindingData);
+		const conn = new PgConnection(socket, opts, peerCertificate);
 		await conn.startup();
 		return conn;
 	}
@@ -1646,7 +1646,7 @@ export class PgConnection implements Connection {
 				}
 				if (
 					this.opts.channelBinding === "require" &&
-					this.channelBindingData === null
+					this.peerCertificate === null
 				) {
 					this.failStartup(
 						new Error(
@@ -1656,16 +1656,20 @@ export class PgConnection implements Connection {
 					return;
 				}
 				try {
+					const peerCertificate = this.peerCertificate;
 					this.scram = createScramClient({
 						user: this.opts.user,
 						password: this.opts.password,
 						mechanisms: msg.mechanisms,
 						channelBinding:
-							this.channelBindingData !== null &&
+							peerCertificate !== null &&
 							this.opts.channelBinding !== "disable"
 								? {
 										type: "tls-server-end-point",
-										data: this.channelBindingData,
+										data: () =>
+											computeChannelBindingData(
+												peerCertificate,
+											),
 									}
 								: undefined,
 					});

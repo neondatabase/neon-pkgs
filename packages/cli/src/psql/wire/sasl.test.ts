@@ -170,7 +170,10 @@ describe("createScramClient", () => {
 			user: "user",
 			password: "pencil",
 			mechanisms: ["SCRAM-SHA-256", "SCRAM-SHA-256-PLUS"],
-			channelBinding: { type: "tls-server-end-point", data: cbData },
+			channelBinding: {
+				type: "tls-server-end-point",
+				data: () => cbData,
+			},
 			randomBytes: fixedRandom(NONCE_18),
 		});
 		expect(client.mechanism).toBe("SCRAM-SHA-256-PLUS");
@@ -216,7 +219,9 @@ describe("createScramClient", () => {
 			mechanisms: ["SCRAM-SHA-256"],
 			channelBinding: {
 				type: "tls-server-end-point",
-				data: Buffer.alloc(32, 0xaa),
+				data: () => {
+					throw new Error("binding data is only needed for PLUS");
+				},
 			},
 			randomBytes: fixedRandom(NONCE_18),
 		});

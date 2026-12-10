@@ -14,9 +14,9 @@
  *      negotiated TLS session for SCRAM-SHA-256-PLUS. Per RFC 5929 §4 the
  *      data is the hash of the peer certificate computed with the cert's
  *      own signature hash, unless that hash is MD5 or SHA-1 — in which
- *      case the binding uses SHA-256. libpq's policy (`fe-secure-openssl.c`
- *      `PgChannelBinding`) is "always SHA-256 of the DER cert", which is
- *      also what the PG server expects. We follow libpq.
+ *      case the binding uses SHA-256. libpq and the PG server
+ *      (`pgtls_get_peer_certificate_hash`, `be_tls_get_certificate_hash`)
+ *      follow that rule, and so do we.
  *
  * Notes:
  *   - We deliberately do NOT validate the server cert here; that's the
@@ -63,11 +63,12 @@ export type TlsResult =
 			kind: "tls";
 			socket: tls.TLSSocket;
 			/**
-			 * `tls-server-end-point` channel-binding material (RFC 5929 §4).
-			 * `null` only if the peer cert was unavailable (extremely unusual on
-			 * a successful TLS handshake; a custom Agent could trigger this).
+			 * DER-encoded peer certificate, the input to
+			 * {@link computeChannelBindingData}. `null` only if the peer cert was
+			 * unavailable (extremely unusual on a successful TLS handshake; a
+			 * custom Agent could trigger this).
 			 */
-			channelBindingData: Buffer | null;
+			peerCertificate: Buffer | null;
 	  };
 
 /**
@@ -136,22 +137,141 @@ export type TlsFileOptions = {
 	sslkeylogfile?: string;
 };
 
+type ChannelBindingDigest = "sha224" | "sha256" | "sha384" | "sha512";
+
+const RSASSA_PSS_OID = "1.2.840.113549.1.1.10";
+
+/** Certificate signature algorithm OID → `tls-server-end-point` digest. */
+const SIGNATURE_DIGESTS: Record<string, ChannelBindingDigest> = {
+	"1.2.840.113549.1.1.4": "sha256", // md5WithRSAEncryption
+	"1.2.840.113549.1.1.5": "sha256", // sha1WithRSAEncryption
+	"1.2.840.113549.1.1.14": "sha224", // sha224WithRSAEncryption
+	"1.2.840.113549.1.1.11": "sha256", // sha256WithRSAEncryption
+	"1.2.840.113549.1.1.12": "sha384", // sha384WithRSAEncryption
+	"1.2.840.113549.1.1.13": "sha512", // sha512WithRSAEncryption
+	"1.2.840.10045.4.1": "sha256", // ecdsa-with-SHA1
+	"1.2.840.10045.4.3.1": "sha224", // ecdsa-with-SHA224
+	"1.2.840.10045.4.3.2": "sha256", // ecdsa-with-SHA256
+	"1.2.840.10045.4.3.3": "sha384", // ecdsa-with-SHA384
+	"1.2.840.10045.4.3.4": "sha512", // ecdsa-with-SHA512
+	"1.2.840.10040.4.3": "sha256", // dsa-with-sha1
+	"2.16.840.1.101.3.4.3.1": "sha224", // dsa-with-sha224
+	"2.16.840.1.101.3.4.3.2": "sha256", // dsa-with-sha256
+	"2.16.840.1.101.3.4.3.3": "sha384", // dsa-with-sha384
+	"2.16.840.1.101.3.4.3.4": "sha512", // dsa-with-sha512
+};
+
+/** RSASSA-PSS `hashAlgorithm` OID → `tls-server-end-point` digest. */
+const PSS_HASH_DIGESTS: Record<string, ChannelBindingDigest> = {
+	"1.3.14.3.2.26": "sha256", // sha1
+	"2.16.840.1.101.3.4.2.4": "sha224", // sha224
+	"2.16.840.1.101.3.4.2.1": "sha256", // sha256
+	"2.16.840.1.101.3.4.2.2": "sha384", // sha384
+	"2.16.840.1.101.3.4.2.3": "sha512", // sha512
+};
+
+type DerElement = { tag: number; start: number; end: number };
+
+function malformedCertificate(): Error {
+	return new Error("TLS channel binding: malformed server certificate");
+}
+
+function readDer(
+	der: Buffer,
+	offset: number,
+	limit: number,
+	tag: number,
+): DerElement {
+	if (offset + 2 > limit || der[offset] !== tag) throw malformedCertificate();
+	let length = der[offset + 1];
+	let start = offset + 2;
+	if (length & 0x80) {
+		const lengthBytes = length & 0x7f;
+		if (
+			lengthBytes === 0 ||
+			lengthBytes > 4 ||
+			start + lengthBytes > limit
+		) {
+			throw malformedCertificate();
+		}
+		length = der.readUIntBE(start, lengthBytes);
+		start += lengthBytes;
+	}
+	const end = start + length;
+	if (end > limit) throw malformedCertificate();
+	return { tag, start, end };
+}
+
+function decodeOid(der: Buffer, oid: DerElement): string {
+	const arcs: number[] = [];
+	let value = 0;
+	for (let i = oid.start; i < oid.end; i++) {
+		value = value * 128 + (der[i] & 0x7f);
+		if ((der[i] & 0x80) === 0) {
+			arcs.push(value);
+			value = 0;
+		}
+	}
+	const first = arcs.shift();
+	if (first === undefined || der[oid.end - 1] & 0x80) {
+		throw malformedCertificate();
+	}
+	const root = Math.min(Math.floor(first / 40), 2);
+	return [root, first - root * 40, ...arcs].join(".");
+}
+
 /**
- * Hash of the peer cert for `tls-server-end-point`. libpq always uses SHA-256
- * of the DER-encoded certificate; we match that.
- *
- * Exposed for tests so we can stub the peer cert.
+ * Digest for `tls-server-end-point` per RFC 5929 §4.1, matching libpq: the
+ * hash of the certificate's signature algorithm, with MD5 and SHA-1 replaced
+ * by SHA-256. Read from the DER because `X509Certificate.signatureAlgorithm`
+ * is missing on the Node versions the CLI supports.
  */
-export function computeChannelBindingData(cert: tls.PeerCertificate): Buffer {
-	// `cert.raw` is the DER-encoded certificate. Strict typing in @types/node
-	// marks it as `Buffer | undefined` on some versions, hence the guard.
-	const raw: Buffer | undefined = cert.raw;
-	if (!raw || raw.length === 0) {
+function channelBindingDigest(der: Buffer): ChannelBindingDigest {
+	const cert = readDer(der, 0, der.length, 0x30);
+	const tbs = readDer(der, cert.start, cert.end, 0x30);
+	const algorithm = readDer(der, tbs.end, cert.end, 0x30);
+	const oidElement = readDer(der, algorithm.start, algorithm.end, 0x06);
+	const oid = decodeOid(der, oidElement);
+	if (oid === RSASSA_PSS_OID) {
+		const params = readDer(der, oidElement.end, algorithm.end, 0x30);
+		// `hashAlgorithm [0]` is optional and defaults to SHA-1 (RFC 4055).
+		if (params.start === params.end || der[params.start] !== 0xa0) {
+			return "sha256";
+		}
+		const hashTag = readDer(der, params.start, params.end, 0xa0);
+		const hashAlgorithm = readDer(der, hashTag.start, hashTag.end, 0x30);
+		const hashOid = decodeOid(
+			der,
+			readDer(der, hashAlgorithm.start, hashAlgorithm.end, 0x06),
+		);
+		const digest = PSS_HASH_DIGESTS[hashOid];
+		if (digest === undefined) {
+			throw new Error(
+				`TLS channel binding: unsupported RSASSA-PSS hash algorithm ${hashOid}`,
+			);
+		}
+		return digest;
+	}
+	const digest = SIGNATURE_DIGESTS[oid];
+	if (digest === undefined) {
+		throw new Error(
+			`TLS channel binding: unsupported server certificate signature algorithm ${oid}`,
+		);
+	}
+	return digest;
+}
+
+/**
+ * `tls-server-end-point` channel-binding data for the DER-encoded peer
+ * certificate.
+ */
+export function computeChannelBindingData(der: Buffer): Buffer {
+	if (der.length === 0) {
 		throw new Error(
 			"TLS channel binding: peer certificate has no DER bytes",
 		);
 	}
-	return createHash("sha256").update(raw).digest();
+	return createHash(channelBindingDigest(der)).update(der).digest();
 }
 
 /**
@@ -745,7 +865,7 @@ function upgradeToTls(
 						);
 						return;
 					}
-					let channelBindingData: Buffer | null = null;
+					let peerCertificate: Buffer | null = null;
 					try {
 						// Prefer the modern X509Certificate API (Node 15.6+): it returns a
 						// proper `X509Certificate` instance whose `.raw` is the
@@ -759,9 +879,7 @@ function upgradeToTls(
 							}
 						).getPeerX509Certificate?.();
 						if (x509?.raw && x509.raw.length > 0) {
-							channelBindingData = createHash("sha256")
-								.update(x509.raw)
-								.digest();
+							peerCertificate = x509.raw;
 						} else {
 							// `detailed = true` gets us the full peer cert chain. Some
 							// Node/OpenSSL combinations leave `.raw` undefined on the legacy
@@ -770,19 +888,18 @@ function upgradeToTls(
 							const peerCert =
 								established.getPeerCertificate(true);
 							if (peerCert?.raw && peerCert.raw.length > 0) {
-								channelBindingData =
-									computeChannelBindingData(peerCert);
+								peerCertificate = peerCert.raw;
 							}
 						}
 					} catch {
 						// Best-effort: a missing peer cert => no channel binding. SASL
 						// path will fall back to SCRAM-SHA-256 (non-PLUS).
-						channelBindingData = null;
+						peerCertificate = null;
 					}
 					resolve({
 						kind: "tls",
 						socket: established,
-						channelBindingData,
+						peerCertificate,
 					});
 				},
 			);

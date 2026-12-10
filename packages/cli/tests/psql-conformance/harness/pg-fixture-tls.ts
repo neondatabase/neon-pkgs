@@ -102,6 +102,7 @@ const PG_IMAGE_DEFAULT = "postgres:18.0";
 //   server-multi-name.crt       SAN DNS:dns1.localhost +
 //                               DNS:dns2.localhost +
 //                               DNS:*.wildcard.localhost
+//   server-sha384.crt           as cn-and-san, signed with SHA-384
 //   client-ssltestuser.crt      CN=ssltestuser, signed by client_ca
 //   client-anotheruser.crt      CN=anotheruser, signed by client_ca
 //   client-ssltestuser-enc.key  same key as ssltestuser but encrypted
@@ -126,7 +127,12 @@ export type ServerCertName =
 	 * certificate (upstream bug #17760 + the `HAVE_X509_GET_SIGNATURE_INFO`
 	 * branch in libpq). SAN matches `cn-and-san` so verify-full works.
 	 */
-	| "pss";
+	| "pss"
+	/**
+	 * `cn-and-san` signed with SHA-384, so `tls-server-end-point` must hash
+	 * with SHA-384 rather than SHA-256 (RFC 5929 §4.1).
+	 */
+	| "sha384";
 
 /** Identifier for a client cert the spec can pass via sslcert/sslkey. */
 export type ClientCertName =
@@ -264,6 +270,12 @@ export class CertVault {
 			"DNS:dns2.localhost",
 			"DNS:*.wildcard.localhost",
 		]);
+		this.mintServerCert(
+			"sha384",
+			"/CN=localhost",
+			["DNS:localhost", "DNS:127.0.0.1", "DNS:*.localhost"],
+			"sha384",
+		);
 		this.mintRsaPssServerCert();
 
 		// 6. Client leaf certs — signed by the client CA.
@@ -557,6 +569,7 @@ export class CertVault {
 		name: ServerCertName,
 		subj: string,
 		sanEntries: string[],
+		digest?: "sha384",
 	): void {
 		const slug = `server-${name}`;
 		const key = this.path(`${slug}.key`);
@@ -598,6 +611,7 @@ export class CertVault {
 			"-CAkey",
 			this.path("server_ca.key"),
 			"-CAcreateserial",
+			...(digest ? [`-${digest}`] : []),
 			"-out",
 			cert,
 			"-days",
@@ -1162,6 +1176,7 @@ function allServerCertFiles(
 		"ip-in-san",
 		"multi-name",
 		"pss",
+		"sha384",
 	];
 	const out: { host: string; container: string }[] = [];
 	for (const n of names) {
