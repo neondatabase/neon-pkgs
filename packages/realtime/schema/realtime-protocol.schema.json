@@ -271,18 +271,6 @@
         },
         {
           "type": "object",
-          "$comment": "Idempotently cancel one accepted or queued read in its original epoch without cancelling its parent. Each accepted read ends with subset_end or subset_error; that terminal response may already be in flight. A reset invalidates reads of the old epoch without requiring individual terminal responses.",
-          "required": ["type", "live_id", "epoch", "subset_id"],
-          "properties": {
-            "type": { "const": "cancel_subset" },
-            "live_id": { "$ref": "#/$defs/u64" },
-            "epoch": { "$ref": "#/$defs/u64" },
-            "subset_id": { "$ref": "#/$defs/u64" }
-          },
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
           "required": ["type", "token"],
           "properties": {
             "type": { "enum": ["ping", "pong"] },
@@ -409,7 +397,7 @@
         },
         {
           "type": "object",
-          "$comment": "Certifies the complete finite result, including an empty result. Apply original rows as upserts followed by every buffered post-cut change atomically. Row absence never removes cached rows. Failed or cancelled reads never emit a successful end.",
+          "$comment": "Certifies the complete finite result, including an empty result. Apply original rows as upserts followed by every buffered post-cut change atomically. Row absence never removes cached rows. Failed backend reads never emit a successful end. A locally aborted read still consumes its normal terminal response and discards its result.",
           "required": ["type", "live_id", "epoch", "subset_id", "batch_count"],
           "properties": {
             "type": { "const": "subset_end" },

@@ -749,6 +749,13 @@ const { subsetId, snapshot } = await subscription.readSubset(sealedSubset, {
 // snapshot: { rowCount, lastRow }
 ```
 
+Aborting rejects the local read and discards its result; it does not cancel the
+backend query. The SDK consumes that read's terminal response before sending the
+next read for the same subscription. Subsets use the existing worker lifecycle
+and PostgreSQL `statement_timeout`, which may be disabled; there is no separate
+subset deadline. Parent reset, unsubscribe and disconnect retain their cleanup
+behavior.
+
 `sealedSubset` comes from the server's `query.sealSubset(...)`, optionally
 through a shared sealing endpoint. Sealing and loading remain separate:
 `readSubset` accepts an already sealed subset. Parent queries must be
