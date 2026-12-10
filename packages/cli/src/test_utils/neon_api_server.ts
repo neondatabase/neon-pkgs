@@ -9,6 +9,8 @@ export type NeonApiServer = {
 	rejectAll: (value: boolean) => void;
 	failUserLookup: (value: boolean) => void;
 	addBranch: (branch: Branch) => void;
+	/** Answers the next branch request with the SSO step-up error that names `stepUpUrl`. */
+	requireSsoStepUp: (stepUpUrl: string) => void;
 	/** `<project id>/<branch id>` for every DELETE the server answered with 200. */
 	deletedBranches: () => string[];
 	seenTokens: () => string[];
@@ -27,6 +29,7 @@ export const startNeonApiServer = async (
 	const seen: string[] = [];
 	let rejectAll = false;
 	let failUserLookup = false;
+	let ssoStepUpUrl: string | undefined;
 
 	const server = createServer((req, res) => {
 		const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
@@ -56,6 +59,14 @@ export const startNeonApiServer = async (
 		}
 
 		if (projectBranches !== undefined) {
+			if (ssoStepUpUrl !== undefined) {
+				const message = `This organization requires SSO authorization. Open ${ssoStepUpUrl} in your browser to authorize, then retry.`;
+				ssoStepUpUrl = undefined;
+				return json(res, 403, {
+					code: "SSO_AUTHORIZATION_REQUIRED",
+					message,
+				});
+			}
 			if (branchId === undefined && req.method === "GET") {
 				return json(res, 200, {
 					branches: projectBranches,
@@ -111,6 +122,9 @@ export const startNeonApiServer = async (
 				...(branches.get(branch.project_id) ?? []),
 				branch,
 			]);
+		},
+		requireSsoStepUp: (stepUpUrl: string) => {
+			ssoStepUpUrl = stepUpUrl;
 		},
 		deletedBranches: () => [...deleted],
 		seenTokens: () => [...seen],
