@@ -674,8 +674,9 @@ const selectOrg = async (props: CommonProps) => {
 			return organizations[0].id;
 		}
 		// Org IDs only: thrown messages go to `CLI Error` telemetry, and org names are user-written.
+		// Leading with "No interactive terminal." classifies the error as NON_INTERACTIVE.
 		throw new Error(
-			`Multiple organizations found, please provide one with the --org-id option: ${organizations
+			`No interactive terminal. Multiple organizations found; pass --org-id with one of: ${organizations
 				.map((org: Organization) => org.id)
 				.join(", ")}`,
 		);

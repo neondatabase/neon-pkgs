@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node-pty";
 import { beforeAll, describe, expect, it } from "vitest";
+import { matchErrorCode } from "../errors.js";
 
 // `projects list` starts the owned and shared listings together but reads the owned one
 // first. Request counts can't tell that from a sequential run, so these tests control
@@ -264,11 +265,16 @@ describe("projects list", () => {
 		);
 		expect(result.code).toBe(1);
 		expect(result.stdout).toBe("");
-		expect(result.stderr).toContain(
-			"ERROR: Multiple organizations found, please provide one with the --org-id option: org-alpha, org-beta",
+		const errorLine = result.stderr
+			.split("\n")
+			.find((line) => line.startsWith("ERROR: "));
+		const errorMessage = errorLine?.slice("ERROR: ".length);
+		expect(errorMessage).toBe(
+			"No interactive terminal. Multiple organizations found; pass --org-id with one of: org-alpha, org-beta",
 		);
 		expect(result.stderr).not.toContain("Alpha");
 		expect(result.stderr).not.toContain("Beta");
+		expect(matchErrorCode(errorMessage)).toBe("NON_INTERACTIVE");
 	});
 
 	it("recovers from a missing org id and exits while the shared listing is stalled", async () => {
