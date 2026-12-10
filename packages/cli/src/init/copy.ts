@@ -169,23 +169,31 @@ export const PROGRESS = {
 
 /**
  * `guidance` is `signInGuidance` for this environment without Claimable Neon, which init
- * offers in its own block. `deferred` is true when init was given account flags, so `link`
+ * offers in its own block. `deferred` is true when init was given link flags, so `link`
  * carries them.
  */
 export const unattendedUnauthedNext = (input: {
 	guidance: string;
 	link: string;
 	deferred: boolean;
-	/** `claim create` refuses a directory that pins a project or an organization. */
-	claimable: boolean;
+	/** The `claim create` command to offer; omitted leaves Claimable Neon out. */
+	claimCreate?: string;
 }): string[] => {
-	const cli = getCliName();
 	const signIn = input.guidance.split("\n");
+	const claimable =
+		input.claimCreate !== undefined
+			? [
+					"",
+					"Or create a claimable project without an account. It expires in 72 hours unless claimed.",
+					input.claimCreate,
+				]
+			: [];
 	if (input.deferred) {
 		return [
 			"Authenticate the CLI, then link the project.",
 			...signIn,
 			input.link,
+			...claimable,
 		];
 	}
 	return [
@@ -194,13 +202,7 @@ export const unattendedUnauthedNext = (input: {
 		...signIn,
 		"Then link a project:",
 		input.link,
-		...(input.claimable
-			? [
-					"",
-					"Or create a claimable project without an account. It expires in 72 hours unless claimed.",
-					`${cli} claim create`,
-				]
-			: []),
+		...claimable,
 	];
 };
 

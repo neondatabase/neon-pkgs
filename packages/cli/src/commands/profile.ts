@@ -1104,7 +1104,6 @@ const rotateKey = async (props: ProfileProps & { name: string }) => {
 					cli: getCliName(),
 					profile: name,
 					explicitProfile: true,
-					offerClaimable: false,
 					audience: authAudience({ forceAuth: props.forceAuth }),
 					commands: {
 						signIn: `${getCliName()} profile create ${name} --mint`,

@@ -19,6 +19,7 @@ import { isCi } from "../env.js";
 import { log } from "../log.js";
 import type { CommonProps } from "../types.js";
 import { neonSafeBranchName } from "../utils/branch_name.js";
+import { quoteFlagValue } from "../utils/cli_name.js";
 import {
 	currentGitBranch,
 	GIT_HOOK_ENV_FLAG,
@@ -35,7 +36,6 @@ import {
 } from "../utils/git.js";
 import { writer } from "../writer.js";
 import { handler as checkoutHandler } from "./checkout.js";
-import { quoteFlagValue } from "./link.js";
 
 type GitProps = CommonProps & {
 	projectId?: string;

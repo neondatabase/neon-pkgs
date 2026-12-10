@@ -41,7 +41,7 @@ import {
 	createBranch,
 	pickBranchInteractively,
 } from "../utils/branch_picker.js";
-import { getCliName } from "../utils/cli_name.js";
+import { getCliName, quoteFlagValue } from "../utils/cli_name.js";
 import {
 	listAllProjectBranches,
 	type ResolvedBranchRef,
@@ -387,13 +387,6 @@ const orgNeedsProjectError = (
 			}${session}`,
 		].join("\n"),
 	);
-};
-
-export const quoteFlagValue = (value: string): string => {
-	if (/^[A-Za-z0-9_./:@-]+$/.test(value)) {
-		return value;
-	}
-	return `'${value.replace(/'/g, `'\\''`)}'`;
 };
 
 const sessionRetryFlags = (props: LinkProps): string => {

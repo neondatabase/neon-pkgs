@@ -140,7 +140,7 @@ const defaults = {
 	cli: "neon",
 	profile: "DEFAULT",
 	explicitProfile: false,
-	offerClaimable: true,
+	claimCreate: "neon claim create",
 };
 
 describe("signInGuidance", () => {
@@ -158,10 +158,23 @@ describe("signInGuidance", () => {
 		expect(
 			signInGuidance({
 				...defaults,
-				offerClaimable: false,
+				claimCreate: undefined,
 				audience: terminal,
 			}),
 		).not.toContain("claim create");
+	});
+
+	it("prints the caller's claim create command verbatim", () => {
+		expect(
+			signInGuidance({
+				...defaults,
+				claimCreate:
+					"neon claim create --project-name 'my app' --region-id aws-eu-central-1",
+				audience: terminal,
+			}).split("\n"),
+		).toContain(
+			"Or create a temporary project without an account: `neon claim create --project-name 'my app' --region-id aws-eu-central-1` (it expires in 72 hours unless claimed)",
+		);
 	});
 
 	it("names an explicitly selected profile in every command", () => {
@@ -169,7 +182,7 @@ describe("signInGuidance", () => {
 			...defaults,
 			profile: "work",
 			explicitProfile: true,
-			offerClaimable: false,
+			claimCreate: undefined,
 			audience: terminal,
 		});
 		expect(text).toContain("`neon login --profile work`");
@@ -191,7 +204,7 @@ describe("signInGuidance", () => {
 				...defaults,
 				profile: "work",
 				explicitProfile: true,
-				offerClaimable: false,
+				claimCreate: undefined,
 				audience: ci,
 			}),
 		).toBe(
@@ -202,7 +215,7 @@ describe("signInGuidance", () => {
 	it("uses the caller's commands, for init's --config-dir and rotate-key's --mint", () => {
 		const text = signInGuidance({
 			...defaults,
-			offerClaimable: false,
+			claimCreate: undefined,
 			audience: terminal,
 			commands: {
 				signIn: "neon profile create DEFAULT --mint",

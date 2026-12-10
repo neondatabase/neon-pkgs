@@ -22,7 +22,7 @@ import {
 	initCmd,
 } from "../commands/config.js";
 import type { EnvPullProps, PullOutcome } from "../commands/env.js";
-import { quoteFlagValue, runLink } from "../commands/link.js";
+import { runLink } from "../commands/link.js";
 import { defaultDir } from "../config.js";
 import {
 	CONFIG_INIT_SERVICES,
@@ -48,7 +48,12 @@ import {
 import { hasNeonConfigFile } from "../project.js";
 import { skillsInstallableAgents } from "../skills/targets.js";
 import type { CommonProps } from "../types.js";
-import { getCliName } from "../utils/cli_name.js";
+import {
+	commandLine,
+	type FlagPairs,
+	getCliName,
+	quoteFlagValue,
+} from "../utils/cli_name.js";
 import {
 	inferPackageManager,
 	type PackageManager,
@@ -264,20 +269,16 @@ const isLinked = (contextFile: string): boolean => {
 	return typeof projectId === "string" && projectId.length > 0;
 };
 
-type FlagPairs = [string, string | undefined][];
-
-const commandLine = (command: string, pairs: FlagPairs): string =>
-	[
-		`${getCliName()} ${command}`,
-		...pairs.flatMap(([flag, value]) =>
-			value === undefined ? [] : [`${flag} ${quoteFlagValue(value)}`],
-		),
-	].join(" ");
-
 const deferredLinkCommands = (
 	props: InitProps,
 	inputs: InitLinkInputs,
-): { login: string; link: string; envPull: string; saveKey: string } => {
+): {
+	login: string;
+	link: string;
+	claimCreate: string;
+	envPull: string;
+	saveKey: string;
+} => {
 	const session: FlagPairs = [
 		["--profile", props.profile],
 		[
@@ -302,6 +303,13 @@ const deferredLinkCommands = (
 			...context,
 			...session,
 		]),
+		// `claim create` refuses --profile.
+		claimCreate: commandLine("claim create", [
+			["--project-name", inputs.projectName],
+			["--region-id", inputs.regionId],
+			...context,
+			session[1],
+		]),
 		envPull: commandLine("env pull", [...context, ...session]),
 		// `--api-key -` refuses a terminal on stdin, so the key is piped in.
 		saveKey: `echo "$KEY" | ${commandLine(
@@ -322,7 +330,6 @@ const initSignInGuidance = (
 		explicitProfile: Boolean(
 			props.profile?.trim() || process.env.NEON_PROFILE?.trim(),
 		),
-		offerClaimable: false,
 		audience: authAudience(),
 		commands: { signIn: commands.login, saveKey: commands.saveKey },
 	});
@@ -1683,6 +1690,7 @@ export const runInit = async (props: InitProps): Promise<void> => {
 				}),
 			);
 		} else if (pendingUnauthed) {
+			const pinned = readContextFile(contextFile);
 			next.push(
 				...unattendedUnauthedNext({
 					guidance: initSignInGuidance(props, commands),
@@ -1690,9 +1698,13 @@ export const runInit = async (props: InitProps): Promise<void> => {
 						? commands.link
 						: `${getCliName()} link`,
 					deferred: hasExplicitLinkInputs,
-					claimable:
-						readContextFile(contextFile).projectId === undefined &&
-						readContextFile(contextFile).orgId === undefined,
+					// `claim create` takes no account flags and refuses a directory that pins a project or an organization.
+					claimCreate:
+						!hasAccountLinkInputs &&
+						pinned.projectId === undefined &&
+						pinned.orgId === undefined
+							? commands.claimCreate
+							: undefined,
 				}),
 			);
 			const deferredMcp = mcpDeferredNext();
