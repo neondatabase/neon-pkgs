@@ -697,7 +697,7 @@ describe("config add function with a source directory", () => {
 			"Runtime",
 			"Framework",
 			"App entrypoint (module:attr)",
-			"Build command, run before each deploy (empty for none)",
+			"Build command, run before each deploy",
 		]);
 		expect(questions[0].initial).toBe("python314");
 	});

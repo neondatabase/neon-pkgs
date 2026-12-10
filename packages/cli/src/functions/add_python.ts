@@ -204,11 +204,29 @@ export async function planPythonFunction(options: {
 	const proposed = FRAMEWORK_BUILD[framework];
 	let build = flags.build === false ? undefined : (flags.build ?? proposed);
 	if (prompter && flags.build === undefined) {
-		const answer = await prompter.text(
-			"Build command, run before each deploy (empty for none)",
-			proposed ?? "",
-		);
-		build = answer.trim() === "" ? undefined : answer.trim();
+		// A text prompt answers an empty input with its initial value, so a proposed command
+		// is a choice, and "none" can really be chosen.
+		const choice =
+			proposed === undefined
+				? "other"
+				: await prompter.select(
+						"Build command, run before each deploy",
+						[
+							{ title: proposed, value: "proposed" },
+							{ title: "None", value: "none" },
+							{ title: "Something else", value: "other" },
+						] as const,
+						"proposed",
+					);
+		if (choice === "other") {
+			const answer = await prompter.text(
+				"Build command, run before each deploy (empty for none)",
+				"",
+			);
+			build = answer.trim() === "" ? undefined : answer.trim();
+		} else {
+			build = choice === "proposed" ? proposed : undefined;
+		}
 	}
 	if (build?.includes("collectstatic")) {
 		notes.push(

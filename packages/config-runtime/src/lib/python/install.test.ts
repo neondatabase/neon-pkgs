@@ -2,11 +2,13 @@ import { spawnSync } from "node:child_process";
 import {
 	chmodSync,
 	existsSync,
+	mkdirSync,
 	mkdtempSync,
 	readdirSync,
 	readFileSync,
 	rmSync,
 	statSync,
+	writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -183,8 +185,9 @@ describe("rewriteConsoleScripts", () => {
 			"flag-names-python",
 			"trampoline-flags",
 		]);
+		// Linux passes a shebang's arguments as one, so two go through the exec form.
 		expect(readFileSync(join(bin, "flag-names-python"), "utf8")).toBe(
-			"#!/usr/bin/python3.14 -W ignore::DeprecationWarning:python\nimport sys\n",
+			`#!/bin/sh\n'''exec' /usr/bin/python3.14 -W ignore::DeprecationWarning:python "$0" "$@"\n' '''\nimport sys\n`,
 		);
 		expect(readFileSync(join(bin, "env-flags"), "utf8")).toBe(
 			"#!/usr/bin/python3.14 -u\nimport sys\n",
@@ -194,6 +197,54 @@ describe("rewriteConsoleScripts", () => {
 		);
 		expect(readFileSync(join(bin, "mentions-python"), "utf8")).toBe(
 			"#!/bin/sh # python helper\necho hi\n",
+		);
+	});
+
+	test("knows the interpreter it installed with, spaces and all", async () => {
+		const bin = join(root, "bin");
+		const python =
+			"C:\\Users\\Jane Doe\\AppData\\Local\\neon\\python\\cpython-3.14\\python.exe";
+		writeTree(bin, {
+			plain: `#!${python} -s\r\nimport sys\r\n`,
+			gui: "#!C:\\Users\\Jane Doe\\AppData\\Local\\neon\\python\\cpython-3.14\\pythonw.exe\nimport sys\n",
+			other: "#!C:\\Users\\Jane Doe\\tools\\sh.exe\necho hi\n",
+		});
+		await expect(rewriteConsoleScripts(bin, python)).resolves.toEqual([
+			"gui",
+			"plain",
+		]);
+		expect(readFileSync(join(bin, "plain"), "utf8")).toBe(
+			"#!/usr/bin/python3.14 -s\nimport sys\r\n",
+		);
+		expect(readFileSync(join(bin, "gui"), "utf8")).toBe(
+			"#!/usr/bin/python3.14\nimport sys\n",
+		);
+	});
+
+	test("reads the exec form's interpreter as the shell does", async () => {
+		const bin = join(root, "bin");
+		writeTree(bin, {
+			quoted: `#!/bin/sh\n'''exec' '/Users/O'\\''Connor/py/bin/python3.14' -s -u "$0" "$@"\n' '''\nimport sys\n`,
+		});
+		await expect(rewriteConsoleScripts(bin)).resolves.toEqual(["quoted"]);
+		expect(readFileSync(join(bin, "quoted"), "utf8")).toBe(
+			`#!/bin/sh\n'''exec' /usr/bin/python3.14 -s -u "$0" "$@"\n' '''\nimport sys\n`,
+		);
+	});
+
+	test("keeps the bytes after the shebang as they are", async () => {
+		const bin = join(root, "bin");
+		mkdirSync(bin, { recursive: true });
+		const body = Buffer.from([
+			0x0a, 0x23, 0xe9, 0xff, 0x00, 0x50, 0x4b, 0x0a,
+		]);
+		writeFileSync(
+			join(bin, "zipapp"),
+			Buffer.concat([Buffer.from("#!python"), body]),
+		);
+		await expect(rewriteConsoleScripts(bin)).resolves.toEqual(["zipapp"]);
+		expect(readFileSync(join(bin, "zipapp"))).toEqual(
+			Buffer.concat([Buffer.from("#!/usr/bin/python3.14"), body]),
 		);
 	});
 
@@ -380,6 +431,17 @@ describe("removeLocalPathRecords and assertNoBuildMachinePaths", () => {
 			assertNoBuildMachinePaths("api", site, ["/root", "/app"]),
 		);
 		expect(message).toContain("  bin/tool contains /root");
+	});
+
+	test("doesn't read a compiled program in bin/ as a script", async () => {
+		const site = join(root, "site");
+		writeTree(site, {
+			"bin/ruff":
+				"\u007fELF\u0000panicked at /root/.cargo/registry/src/x.rs\u0000",
+		});
+		await expect(
+			assertNoBuildMachinePaths("api", site, ["/root"]),
+		).resolves.toBeUndefined();
 	});
 
 	test("a project at the runtime's own mount point isn't a leak", async () => {
