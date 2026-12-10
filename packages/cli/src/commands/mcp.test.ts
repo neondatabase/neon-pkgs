@@ -459,6 +459,26 @@ describe("neon mcp", () => {
 			expect(stderr).not.toMatch(/WARNING/);
 		});
 
+		test("does not warn when Codex config uses TOML syntax @iarna/toml cannot parse", async ({
+			testCliCommand,
+		}) => {
+			const { home, cwd } = scratch();
+			gitInit(cwd);
+			mkdirSync(join(home, ".codex"), { recursive: true });
+			writeFileSync(
+				join(home, ".codex", "config.toml"),
+				`x = ["a", 1]\n[projects."${realpathSync(cwd)}"]\ntrust_level = "trusted"\n`,
+			);
+			const { stderr } = await testCliCommand(CODEX_ARGS, {
+				...runOptions(home, cwd),
+				apiKey: false,
+			});
+			expect(
+				readFileSync(join(cwd, ".codex", "config.toml"), "utf8"),
+			).toContain(NEON_MCP_URL);
+			expect(stderr).not.toMatch(/WARNING/);
+		});
+
 		test("does not warn in a worktree whose main repository is trusted", async ({
 			testCliCommand,
 		}) => {

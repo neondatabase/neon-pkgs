@@ -98,17 +98,37 @@ export function codexTrustDecision(
 	return { trusted: false };
 }
 
-function readCodexProjects(configPath: string): unknown {
+type ReadCodexProjectsResult =
+	| { status: "missing" }
+	| { status: "unreadable" }
+	| { status: "parsed"; projects: unknown };
+
+function readCodexProjects(configPath: string): ReadCodexProjectsResult {
+	let raw: string;
 	try {
-		return parseToml(readFileSync(configPath, "utf8")).projects;
+		raw = readFileSync(configPath, "utf8");
+	} catch (error) {
+		if (
+			typeof error === "object" &&
+			error !== null &&
+			"code" in error &&
+			error.code === "ENOENT"
+		) {
+			return { status: "missing" };
+		}
+		return { status: "unreadable" };
+	}
+	try {
+		return { status: "parsed", projects: parseToml(raw).projects };
 	} catch {
-		return undefined;
+		return { status: "unreadable" };
 	}
 }
 
 /**
  * Codex loads a project's `.codex/config.toml` only after the project is trusted in Codex's own
- * config. A config file that is missing or cannot be parsed counts as untrusted.
+ * config. A missing config file counts as untrusted; an existing config file that cannot be read
+ * or parsed skips the check so the hint cannot tell the user to add a duplicate `[projects]` table.
  */
 export function codexTrustWarning(cwd: string): string | undefined {
 	const configPath = agents.codex.configPath;
@@ -121,9 +141,13 @@ export function codexTrustWarning(cwd: string): string | undefined {
 			return undefined;
 		}
 	}
+	const loaded = readCodexProjects(configPath);
+	if (loaded.status === "unreadable") {
+		return undefined;
+	}
 	const { candidates, suggested } = codexTrustCandidates(cwd);
 	const decision = codexTrustDecision(
-		readCodexProjects(configPath),
+		loaded.status === "parsed" ? loaded.projects : undefined,
 		candidates,
 		process.platform,
 	);
