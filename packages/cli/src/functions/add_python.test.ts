@@ -256,9 +256,9 @@ describe("planPythonFunction in a terminal", () => {
 				initial: "mysite.asgi:application",
 			},
 			{
-				message:
-					"Build command, run before each deploy (empty for none)",
-				initial: "python manage.py collectstatic --noinput",
+				message: "Build command, run before each deploy",
+				initial: "proposed",
+				choices: ["proposed", "none", "other"],
 			},
 		]);
 		expect(result).toMatchObject({
@@ -267,9 +267,9 @@ describe("planPythonFunction in a terminal", () => {
 		});
 	});
 
-	test("checks an entrypoint the developer types, and an empty build means none", async () => {
+	test("checks an entrypoint the developer types, and can decline the proposed build", async () => {
 		const asked: (string | undefined)[] = [];
-		const { prompter } = scripted([undefined, "web:server", ""]);
+		const { prompter } = scripted([undefined, "web:server", "none"]);
 		const result = await plan(
 			{
 				"": { lock: LOCKED, app: DJANGO },
@@ -287,6 +287,24 @@ describe("planPythonFunction in a terminal", () => {
 			notes: [],
 			warnings: [],
 		});
+	});
+
+	test("takes another build command typed in place of the proposed one", async () => {
+		const { prompter, questions } = scripted([
+			undefined,
+			undefined,
+			"other",
+			"  npm run build  ",
+		]);
+		const result = await plan(
+			{ "": { lock: LOCKED, app: DJANGO } },
+			{ prompter },
+		);
+		expect(questions.at(-1)).toEqual({
+			message: "Build command, run before each deploy (empty for none)",
+			initial: "",
+		});
+		expect(result).toMatchObject({ build: "npm run build" });
 	});
 
 	test("without an app, says why and asks for one", async () => {
