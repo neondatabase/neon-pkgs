@@ -265,8 +265,10 @@ describe("projects list", () => {
 		expect(result.code).toBe(1);
 		expect(result.stdout).toBe("");
 		expect(result.stderr).toContain(
-			"ERROR: Multiple organizations found, please provide one with the --org-id option: org-alpha (Alpha), org-beta (Beta)",
+			"ERROR: Multiple organizations found, please provide one with the --org-id option: org-alpha, org-beta",
 		);
+		expect(result.stderr).not.toContain("Alpha");
+		expect(result.stderr).not.toContain("Beta");
 	});
 
 	it("recovers from a missing org id and exits while the shared listing is stalled", async () => {

@@ -673,9 +673,10 @@ const selectOrg = async (props: CommonProps) => {
 		if (organizations.length === 1) {
 			return organizations[0].id;
 		}
+		// Org IDs only: thrown messages go to `CLI Error` telemetry, and org names are user-written.
 		throw new Error(
 			`Multiple organizations found, please provide one with the --org-id option: ${organizations
-				.map((org: Organization) => `${org.id} (${org.name})`)
+				.map((org: Organization) => org.id)
 				.join(", ")}`,
 		);
 	}
