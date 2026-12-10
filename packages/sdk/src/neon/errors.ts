@@ -203,7 +203,10 @@ export class NeonAbortError extends NeonError {
 	}
 }
 
-/** A transport-level failure (DNS, connection, abort) — no HTTP response received. */
+/**
+ * A transport-level failure (DNS, connection, abort) — no HTTP response received, or the
+ * connection dropped before the response body was complete.
+ */
 export class NeonNetworkError extends NeonError {
 	declare readonly kind: "network";
 	/**
@@ -334,6 +337,21 @@ export function describeTransportFailure(error: unknown): string {
 }
 
 /**
+ * Whether `error` is how `fetch` rejects a read of a response body that did not finish:
+ * a `TypeError` when the connection dropped (undici's `terminated`), or an `AbortError` or
+ * `TimeoutError` when the request's signal fired. The SDK classifies its own signals from
+ * the deadline first, so the names matter for a caller-supplied `fetch` that aborts with
+ * `AbortSignal.timeout`. A decoded error body is JSON or text, never an `Error`.
+ */
+export function isBodyReadFailure(error: unknown): boolean {
+	return (
+		error instanceof TypeError ||
+		(error instanceof Error &&
+			(error.name === "AbortError" || error.name === "TimeoutError"))
+	);
+}
+
+/**
  * Build the right {@link NeonError} subclass from a raw client result. `error` is the
  * decoded error body (Neon `GeneralError`); `response` is present unless the failure was
  * transport-level.
@@ -351,9 +369,18 @@ export function toNeonError(
 			{ cause: error, reason },
 		);
 	}
+	// The generated client reads the body after `fetch` resolved, so a connection that
+	// drops mid-body arrives here with the response's headers and status.
+	const status = response.status;
+	if (isBodyReadFailure(error)) {
+		const reason = describeTransportFailure(error);
+		return new NeonNetworkError(
+			`Network error: the Neon API's ${status} response ended before its body was complete (${reason}).`,
+			{ cause: error, reason },
+		);
+	}
 
 	const parsed = readApiErrorBody(error);
-	const status = response.status;
 	const message =
 		parsed.message ?? `Neon API request failed with status ${status}.`;
 	const init = {
