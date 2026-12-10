@@ -58,6 +58,7 @@ describe("createNeonTools", () => {
 			data: [{ id: "project-1" }, { id: "project-2" }],
 		});
 		expect(requests).toHaveLength(2);
+		expect(requests[0].url).toContain("limit=100");
 		expect(requests[0].url).toContain("search=demo");
 		expect(requests[0].url).not.toContain("cursor=");
 		expect(requests[1].url).toContain("cursor=page-2");
