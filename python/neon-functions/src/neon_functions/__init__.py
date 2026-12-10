@@ -1,8 +1,8 @@
 """Runtime helpers for Python Neon Functions.
 
 The same code runs on Neon and anywhere else. On Neon, the platform's Python driver serves
-each call. Anywhere else (``neon dev``, a plain ``uvicorn``, tests), a local fallback keeps the
-code working with no Neon-specific branching.
+each call. Anywhere else (a plain ``uvicorn``, tests), a local fallback keeps the code working
+with no Neon-specific branching.
 """
 
 from __future__ import annotations

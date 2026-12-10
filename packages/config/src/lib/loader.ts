@@ -1,7 +1,6 @@
 import { existsSync, statSync } from "node:fs";
-import { createRequire } from "node:module";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { defineConfig } from "./define-config.js";
 import { ConfigLoadError, ErrorCode, isPlatformError } from "./errors.js";
@@ -254,15 +253,21 @@ async function importModule(
  * A project that has one keeps using it: that is the version it pinned and type-checks
  * against, and loading it is what every earlier release did. The loader validates the
  * exported config with its own `defineConfig` either way, so mixing copies is already safe.
+ *
+ * Only `node_modules` directories count, looked up from the config's directory the way an
+ * ES module's import is. `require.resolve` would also search NODE_PATH and Node's global
+ * folders, which native `import()` never does, and pnpm's bin shims set NODE_PATH for every
+ * command they start. A CLI run through pnpm would then take a repository with no
+ * `node_modules` for one with a copy, and a `neon.mjs` would fail to import it.
  */
 function projectResolvesNeonConfig(configPath: string): boolean {
-	try {
-		createRequire(configPath).resolve("@neon/config");
-		return true;
-	} catch (err) {
-		// Any other failure, such as an exports map without a `require`/`default` condition,
-		// still means a copy is installed, and jiti will find it the same way.
-		return (err as NodeJS.ErrnoException).code !== "MODULE_NOT_FOUND";
+	let dir = dirname(configPath);
+	while (true) {
+		const installed = join(dir, "node_modules", "@neon", "config");
+		if (existsSync(join(installed, "package.json"))) return true;
+		const parent = dirname(dir);
+		if (parent === dir) return false;
+		dir = parent;
 	}
 }
 
