@@ -116,6 +116,10 @@ describe("matchErrorCode", () => {
 			],
 			["skills CLI failed:\nboom", "SKILLS_CLI_FAILED"],
 			[
+				"Could not read npm's release settings with `npm config get offline before min-release-age`:\nnpm error code EACCES\nRetry with: neon skills --agent cursor -y",
+				"SKILLS_CLI_FAILED",
+			],
+			[
 				"Failed to install Neon agent skills for: Cursor.\nskills CLI failed:\nboom\nRetry with: neon skills --agent cursor -y",
 				"SKILLS_CLI_FAILED",
 			],

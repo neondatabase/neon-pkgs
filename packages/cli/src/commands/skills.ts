@@ -19,8 +19,10 @@ import {
 	assertSkillsNode,
 	neonSkillsRetryCommand,
 	runSkillsCli,
+	SkillsLookupError,
 	skillsAddArgs,
 	skillsMetadata,
+	skillsReleaseCutoff,
 	skillsUpdateArgs,
 	skillsUpdateDetail,
 	skillsUpdateHadNothing,
@@ -283,6 +285,11 @@ export type SkillsInstallOutcome = {
 	failed: SkillsInstallFailure[];
 };
 
+const failedStep = (error: unknown): string =>
+	error instanceof SkillsLookupError
+		? "skills version lookup failed"
+		: "skills CLI failed";
+
 /**
  * Plans and runs the skills install for every resolved source/invocation. No CLI-only
  * concerns here (no `writer` table, no `recordCommandSuccessExtras`): a caller that only
@@ -316,6 +323,7 @@ export const installSkills = async (
 	}
 
 	const metadata = skillsMetadata("skills");
+	let before: Promise<string | undefined> | undefined;
 	const rows: SkillsInstallRow[] = [];
 	const failed: SkillsInstallFailure[] = [];
 	const scope = scopeLabel(plan.scope);
@@ -337,8 +345,10 @@ export const installSkills = async (
 			metadata,
 		});
 		try {
+			before ??= skillsReleaseCutoff(cwd);
 			await runSkillsCli({
 				args,
+				before: await before,
 				cwd,
 			});
 			rows.push({
@@ -355,7 +365,7 @@ export const installSkills = async (
 				skills,
 				agents: mapped.join(", "),
 				status: "failed",
-				error: "skills CLI failed",
+				error: failedStep(error),
 			});
 			failed.push({
 				label: skills,
@@ -457,6 +467,7 @@ const updateHandler = async (props: SkillsProps) => {
 	try {
 		const result = await runSkillsCli({
 			args,
+			before: await skillsReleaseCutoff(cwd),
 			cwd,
 		});
 		const output = `${result.stdout}\n${result.stderr}`;
@@ -470,7 +481,7 @@ const updateHandler = async (props: SkillsProps) => {
 		rows.push({
 			scope: scopeLabel(scope),
 			status: "failed",
-			error: "skills CLI failed",
+			error: failedStep(error),
 		});
 	}
 
