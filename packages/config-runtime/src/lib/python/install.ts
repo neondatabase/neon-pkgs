@@ -635,8 +635,32 @@ function consoleScriptSource({ module, attr }: ConsoleScript): string {
 	].join("\n");
 }
 
-/** A Python shebang, with the interpreter flags after it, if any, in group 1. */
-const PYTHON_SHEBANG = /^#!.*python[0-9.]*(?:\.exe)?"?(?:\s+(.*?))?\s*$/i;
+/**
+ * The interpreter flags of a Python shebang line (`#!/usr/bin/python3 -s`, `#!/usr/bin/env
+ * python3`, a quoted or plain Windows path to python.exe), or undefined when the line runs
+ * something else. Only the interpreter's file name decides, so a path or a flag that merely
+ * mentions python doesn't count.
+ */
+function pythonShebangFlags(line: string): string | undefined {
+	const command = /^#!\s*(.*?)\s*$/.exec(line)?.[1] ?? "";
+	let [interpreter, rest] = splitWord(command);
+	if (/^env(\.exe)?$/i.test(fileName(interpreter))) {
+		[interpreter, rest] = splitWord(rest.replace(/^-S\s+/, ""));
+	}
+	return /^python[0-9.]*(\.exe)?$/i.test(fileName(interpreter))
+		? rest
+		: undefined;
+}
+
+/** The first word of `text`, quoted or not, and what follows it. */
+function splitWord(text: string): [string, string] {
+	const match = /^(?:"([^"]*)"|'([^']*)'|(\S+))\s*(.*)$/.exec(text);
+	return match
+		? [match[1] ?? match[2] ?? match[3] ?? "", match[4] ?? ""]
+		: ["", ""];
+}
+
+const fileName = (path: string): string => path.split(/[\\/]/).at(-1) ?? "";
 
 /**
  * Point console scripts at the runtime's interpreter. `uv pip install --target` writes this
@@ -654,18 +678,21 @@ export async function rewriteConsoleScripts(bin: string): Promise<string[]> {
 		const lines = text.split("\n");
 		const first = lines[0] ?? "";
 		let rest: string[] | undefined;
-		let flags = "";
-		// Also a Windows interpreter path, such as #!"C:\Program Files\Python314\python.exe",
-		// and either kind followed by interpreter flags (-s, -u), which the script keeps.
-		const python = PYTHON_SHEBANG.exec(first);
-		if (python) {
+		// The script keeps its interpreter flags (-s, -u).
+		let flags: string | undefined = pythonShebangFlags(first);
+		const trampoline = lines[1] ?? "";
+		if (flags !== undefined) {
 			rest = lines.slice(1);
-			flags = python[1] ? ` ${python[1]}` : "";
 		} else if (
 			/^#!\/bin\/sh\s*$/.test(first) &&
-			lines[1]?.startsWith("'''exec' ")
+			trampoline.startsWith("'''exec' ")
 		) {
-			// The form installers use for an interpreter path a shebang can't hold.
+			// The form installers use for an interpreter path a shebang can't hold:
+			// '''exec' "<python>" <flags> "$0" "$@"
+			const [, args] = splitWord(
+				trampoline.slice("'''exec' ".length).trim(),
+			);
+			flags = args.replace(/\s*"\$0" "\$@"$/, "");
 			rest = lines.slice(lines[2]?.trim() === "' '''" ? 3 : 2);
 		}
 		if (rest === undefined) continue;
@@ -674,7 +701,9 @@ export async function rewriteConsoleScripts(bin: string): Promise<string[]> {
 		await rm(path);
 		await writeFile(
 			path,
-			[`#!${RUNTIME_PYTHON}${flags}`, ...rest].join("\n"),
+			[`#!${RUNTIME_PYTHON}${flags ? ` ${flags}` : ""}`, ...rest].join(
+				"\n",
+			),
 			{
 				mode,
 			},
