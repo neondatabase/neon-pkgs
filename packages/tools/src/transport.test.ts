@@ -87,6 +87,52 @@ describe("JSON-safe transport", () => {
 	});
 });
 
+describe("consumption group_by forwarding", () => {
+	const query = {
+		org_id: "org-test",
+		from: "2026-06-01T00:00:00Z",
+		to: "2026-06-02T00:00:00Z",
+		metrics: ["ai_gateway_total_tokens"],
+	};
+
+	const setup = (key: "projects" | "branches") => {
+		const urls: URL[] = [];
+		const tools = createNeonTools({
+			apiKey: "test-key",
+			tools: ["consumption.perProjectV2", "consumption.perBranchV2"],
+			fetch: async (input, init) => {
+				urls.push(new URL(requestFrom(input, init).url));
+				return new Response(
+					JSON.stringify({ [key]: [], pagination: {} }),
+					{ headers: { "content-type": "application/json" } },
+				);
+			},
+		});
+		return { urls, tools };
+	};
+
+	test("perProjectV2 sends group_by in the query", async () => {
+		const { urls, tools } = setup("projects");
+		await tools["consumption.perProjectV2"].execute({
+			...query,
+			granularity: "daily",
+			group_by: "model",
+		});
+		expect(urls[0]?.searchParams.get("group_by")).toBe("model");
+	});
+
+	test("perBranchV2 sends group_by in the query", async () => {
+		const { urls, tools } = setup("branches");
+		await tools["consumption.perBranchV2"].execute({
+			...query,
+			granularity: "daily",
+			group_by: "model",
+			project_ids: ["project-id"],
+		});
+		expect(urls[0]?.searchParams.get("group_by")).toBe("model");
+	});
+});
+
 describe("auth.oauthProviders field forwarding", () => {
 	const appleFields = {
 		client_id: "com.example.service",

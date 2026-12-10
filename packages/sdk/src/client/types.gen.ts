@@ -1176,9 +1176,23 @@ export type ConsumptionMetricValue = {
      * Measured quantity for the metric named by `metric_name`.
      */
     value: number;
+    /**
+     * AI Gateway model the value belongs to, as the model's short id listed by
+     * `/v1/models` (for example `claude-opus-4-8`). Present only when the request sets
+     * `group_by=model`. Usage that has no model name is reported as `unknown`.
+     *
+     */
+    model?: string;
 };
 
 export type ConsumptionHistoryGranularity = 'hourly' | 'daily' | 'monthly';
+
+/**
+ * Dimension to split AI Gateway metrics by. `model` returns one value per model.
+ * Only available to organizations that have it enabled.
+ *
+ */
+export type ConsumptionHistoryGroupBy = 'model';
 
 export type ConsumptionHistoryQueryMetrics = Array<string>;
 
@@ -12021,6 +12035,18 @@ export type GetConsumptionHistoryPerProjectV2Data = {
          *
          */
         metrics: ConsumptionHistoryQueryMetrics;
+        /**
+         * Optional. `model` returns each AI Gateway metric once per model, with the model name in
+         * each metric value's `model` field. Every requested metric must be an `ai_gateway_*`
+         * metric, and summing a metric over its models gives the ungrouped value. Omit it for
+         * the default response, which has no `model` field. Only available to organizations
+         * that have it enabled. An account without an organization, or an organization
+         * without it, gets a 400 with the message "group_by is not available" when the
+         * request would read AI Gateway metrics; a request with nothing to read returns an
+         * empty 200.
+         *
+         */
+        group_by?: ConsumptionHistoryGroupBy;
     };
     url: '/consumption_history/v2/projects';
 };
@@ -12178,6 +12204,18 @@ export type GetConsumptionHistoryPerBranchV2Data = {
          *
          */
         metrics: ConsumptionHistoryQueryMetrics;
+        /**
+         * Optional. `model` returns each AI Gateway metric once per model, with the model name in
+         * each metric value's `model` field. Every requested metric must be an `ai_gateway_*`
+         * metric, and summing a metric over its models gives the ungrouped value. Omit it for
+         * the default response, which has no `model` field. Only available to organizations
+         * that have it enabled. An account without an organization, or an organization
+         * without it, gets a 400 with the message "group_by is not available" when the
+         * request would read AI Gateway metrics; a request with nothing to read returns an
+         * empty 200.
+         *
+         */
+        group_by?: ConsumptionHistoryGroupBy;
     };
     url: '/consumption_history/v2/branches';
 };

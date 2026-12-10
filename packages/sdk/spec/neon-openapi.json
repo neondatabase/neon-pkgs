@@ -7302,6 +7302,15 @@
                         "schema": {
                             "$ref": "#/components/schemas/ConsumptionHistoryQueryMetrics"
                         }
+                    },
+                    {
+                        "name": "group_by",
+                        "description": "Optional. `model` returns each AI Gateway metric once per model, with the model name in\neach metric value's `model` field. Every requested metric must be an `ai_gateway_*`\nmetric, and summing a metric over its models gives the ungrouped value. Omit it for\nthe default response, which has no `model` field. Only available to organizations\nthat have it enabled. An account without an organization, or an organization\nwithout it, gets a 400 with the message \"group_by is not available\" when the\nrequest would read AI Gateway metrics; a request with nothing to read returns an\nempty 200.\n",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "$ref": "#/components/schemas/ConsumptionHistoryGroupBy"
+                        }
                     }
                 ],
                 "responses": {
@@ -7471,6 +7480,15 @@
                         "in": "query",
                         "schema": {
                             "$ref": "#/components/schemas/ConsumptionHistoryQueryMetrics"
+                        }
+                    },
+                    {
+                        "name": "group_by",
+                        "description": "Optional. `model` returns each AI Gateway metric once per model, with the model name in\neach metric value's `model` field. Every requested metric must be an `ai_gateway_*`\nmetric, and summing a metric over its models gives the ungrouped value. Omit it for\nthe default response, which has no `model` field. Only available to organizations\nthat have it enabled. An account without an organization, or an organization\nwithout it, gets a 400 with the message \"group_by is not available\" when the\nrequest would read AI Gateway metrics; a request with nothing to read returns an\nempty 200.\n",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "$ref": "#/components/schemas/ConsumptionHistoryGroupBy"
                         }
                     }
                 ],
@@ -13080,6 +13098,10 @@
                     "value": {
                         "type": "integer",
                         "description": "Measured quantity for the metric named by `metric_name`."
+                    },
+                    "model": {
+                        "type": "string",
+                        "description": "AI Gateway model the value belongs to, as the model's short id listed by\n`/v1/models` (for example `claude-opus-4-8`). Present only when the request sets\n`group_by=model`. Usage that has no model name is reported as `unknown`.\n"
                     }
                 },
                 "required": [
@@ -13093,6 +13115,13 @@
                     "hourly",
                     "daily",
                     "monthly"
+                ]
+            },
+            "ConsumptionHistoryGroupBy": {
+                "type": "string",
+                "description": "Dimension to split AI Gateway metrics by. `model` returns one value per model.\nOnly available to organizations that have it enabled.\n",
+                "enum": [
+                    "model"
                 ]
             },
             "ConsumptionHistoryQueryMetrics": {
