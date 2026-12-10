@@ -7,9 +7,12 @@ import { monotonicNow } from "./connection/timer.js";
  * sends either message only while its estimate of the capability's remaining
  * life is at least this margin.
  *
- * Policy value. It assumes that the frame reaches Realtime within 5 s of being
- * sent, and that Realtime's clock is within 5 s of the estimate below. A frame
- * delayed longer, or a larger clock difference, can still arrive late.
+ * Policy value: one shared headroom, not separate allowances. It must cover
+ * both how far the estimate below overstates the time Realtime will allow
+ * (local clock error, the issuer's clock differing from Realtime's) and how
+ * long the frame takes to reach Realtime and be processed. Errors that are
+ * each smaller can add up past it: for example, Realtime's clock 4 s ahead
+ * plus 3 s of delivery makes a frame sent with an estimated 6 s left late.
  */
 export const CONTROL_FRAME_MARGIN_MS = 5_000;
 

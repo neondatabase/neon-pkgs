@@ -16,10 +16,12 @@ export interface SealedLiveQuery<Row> {
 	/** Capability expiry as Unix milliseconds. */
 	readonly expiresAt: number;
 	/**
-	 * Capability issue time as Unix milliseconds. The client uses the lifetime,
+	 * Capability issue time as Unix milliseconds. For a capability received
+	 * soon after it was issued, the client uses the lifetime,
 	 * `expiresAt - issuedAt`, to avoid acting late when its own clock is behind
-	 * the issuer's. Optional; capabilities sealed by earlier SDK versions do
-	 * not have it.
+	 * the issuer's. It cannot help a capability that was already old when
+	 * received. Optional; capabilities sealed by earlier SDK versions do not
+	 * have it.
 	 */
 	readonly issuedAt?: number;
 	/**

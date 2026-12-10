@@ -415,15 +415,22 @@ subscription's first result, which raw listeners receive as a new `rows`
 update. Unsubscribing that close to expiry leaves Realtime to end the old
 subscription when its capability expires.
 
-The estimate uses the device's clocks: `expiresAt` against the wall clock, and
-the lifetime `expiresAt - issuedAt` counted from when the client received the
-capability, whichever is smaller. Return the sealed query to the browser as a
-whole object, so that `issuedAt` arrives with it; without it, a device clock
-behind the server's makes the SDK act late. A late frame is still possible when
-it takes more than 5 seconds to reach Realtime, when a capability that was
-already old arrives on a device whose clock is behind, when the issuing
-server's clock differs from Realtime's by more than the margin, or when an
-unsubscribe crosses Realtime ending the subscription for another reason.
+The estimate uses the device's clocks and takes the smallest of three:
+`expiresAt` against the wall clock now; `expiresAt` against the wall clock when
+the client received the capability, less the monotonic time since, so setting
+the clock back does not extend it; and the lifetime `expiresAt - issuedAt`, less
+the monotonic time since receipt. Return the sealed query to the browser as a
+whole object, so that `issuedAt` arrives with it. It keeps a freshly issued
+capability on a device whose clock is behind the server's from making the SDK
+act late; it cannot help a capability that was already old when received.
+
+The 5 seconds are one shared headroom for both the estimate's error and the
+time a frame takes to reach Realtime, so a late frame is still possible when
+the two together exceed it, for example the server's clock 4 seconds ahead
+plus 3 seconds of delivery. That includes slow delivery, a device clock behind
+the server's with a capability that was already old, and the issuing server's
+clock differing from Realtime's. An unsubscribe can also cross Realtime ending
+the subscription for another reason.
 
 After a mutation returns its PostgreSQL transaction ID, use `awaitTxId()` to
 wait until that transaction has been applied to this subscription:
