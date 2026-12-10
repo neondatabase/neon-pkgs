@@ -15,8 +15,7 @@
  *      data is the hash of the peer certificate computed with the cert's
  *      own signature hash, unless that hash is MD5 or SHA-1 — in which
  *      case the binding uses SHA-256. libpq (`pgtls_get_peer_certificate_hash`)
- *      and the server compute it the same way, so a certificate signed with
- *      `ecdsa-with-SHA384` binds with SHA-384.
+ *      and the server compute it the same way.
  *
  * Notes:
  *   - We deliberately do NOT validate the server cert here; that's the
@@ -148,6 +147,15 @@ const SIGNATURE_HASH_BY_OID: Record<string, string> = {
 	"1.2.840.10045.4.3.4": "sha512", // ecdsa-with-SHA512
 };
 
+const RSASSA_PSS_OID = "1.2.840.113549.1.1.10";
+
+const DIGEST_BY_OID: Record<string, string> = {
+	"1.3.14.3.2.26": "sha256", // SHA-1
+	"2.16.840.1.101.3.4.2.1": "sha256",
+	"2.16.840.1.101.3.4.2.2": "sha384",
+	"2.16.840.1.101.3.4.2.3": "sha512",
+};
+
 function readDerHeader(
 	der: Buffer,
 	offset: number,
@@ -185,38 +193,58 @@ function decodeOid(bytes: Buffer): string {
 	return parts.join(".");
 }
 
-/** OID of `Certificate.signatureAlgorithm` (RFC 5280 §4.1.1.2). */
-function certificateSignatureOid(der: Buffer): string {
+function readOid(der: Buffer, offset: number): { oid: string; end: number } {
+	const { start, end } = readDerHeader(der, offset, 0x06);
+	return { oid: decodeOid(der.subarray(start, end)), end };
+}
+
+function unsupported(algorithm: string): Error {
+	return new Error(
+		`TLS channel binding: unsupported certificate signature algorithm ${algorithm}`,
+	);
+}
+
+/**
+ * Hash of `Certificate.signatureAlgorithm` (RFC 5280 §4.1.1.2). RSASSA-PSS
+ * carries its hash in the parameters, defaulting to SHA-1 (RFC 4055 §3.1).
+ */
+function certificateSignatureHash(der: Buffer): string {
 	const certificate = readDerHeader(der, 0, 0x30);
 	const tbs = readDerHeader(der, certificate.start, 0x30);
 	const algorithm = readDerHeader(der, tbs.end, 0x30);
-	const oid = readDerHeader(der, algorithm.start, 0x06);
-	return decodeOid(der.subarray(oid.start, oid.end));
+	const { oid, end } = readOid(der, algorithm.start);
+	if (oid !== RSASSA_PSS_OID) {
+		const hash = SIGNATURE_HASH_BY_OID[oid];
+		if (!hash) throw unsupported(oid);
+		return hash;
+	}
+
+	const params = readDerHeader(der, end, 0x30);
+	if (params.start === params.end || der[params.start] !== 0xa0) {
+		return DIGEST_BY_OID["1.3.14.3.2.26"];
+	}
+	const hashField = readDerHeader(der, params.start, 0xa0);
+	const hashAlgorithm = readDerHeader(der, hashField.start, 0x30);
+	const hashOid = readOid(der, hashAlgorithm.start).oid;
+	const hash = DIGEST_BY_OID[hashOid];
+	if (!hash) throw unsupported(`${oid} with hash ${hashOid}`);
+	return hash;
 }
 
 /**
  * `tls-server-end-point` channel-binding data (RFC 5929 §4.1): the DER
  * certificate hashed with its signature's hash, with MD5 and SHA-1 replaced
- * by SHA-256. Signature algorithms without a fixed hash (RSA-PSS, EdDSA)
- * throw, which leaves channel binding unavailable.
+ * by SHA-256. Signature algorithms without a fixed hash (EdDSA) throw, which
+ * leaves channel binding unavailable.
  */
 export function computeChannelBindingData(cert: { raw?: Buffer }): Buffer {
-	// `cert.raw` is the DER-encoded certificate. Strict typing in @types/node
-	// marks it as `Buffer | undefined` on some versions, hence the guard.
-	const raw: Buffer | undefined = cert.raw;
+	const raw = cert.raw;
 	if (!raw || raw.length === 0) {
 		throw new Error(
 			"TLS channel binding: peer certificate has no DER bytes",
 		);
 	}
-	const oid = certificateSignatureOid(raw);
-	const hash = SIGNATURE_HASH_BY_OID[oid];
-	if (!hash) {
-		throw new Error(
-			`TLS channel binding: unsupported certificate signature algorithm ${oid}`,
-		);
-	}
-	return createHash(hash).update(raw).digest();
+	return createHash(certificateSignatureHash(raw)).update(raw).digest();
 }
 
 /**
@@ -839,7 +867,8 @@ function upgradeToTls(
 							}
 						}
 					} catch {
-						// Best-effort: a missing peer cert => no channel binding. SASL
+						// Best-effort: a missing peer cert or an unsupported signature
+						// algorithm => no channel binding. SASL
 						// path will fall back to SCRAM-SHA-256 (non-PLUS).
 						channelBindingData = null;
 					}
