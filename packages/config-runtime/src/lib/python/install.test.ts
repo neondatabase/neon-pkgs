@@ -167,6 +167,36 @@ describe("rewriteConsoleScripts", () => {
 		);
 	});
 
+	test("keeps interpreter flags, and leaves a script that only mentions python alone", async () => {
+		const bin = join(root, "bin");
+		const home = homedir();
+		writeTree(bin, {
+			"flag-names-python": `#!${home}/py/bin/python3.14 -W ignore::DeprecationWarning:python\nimport sys\n`,
+			"env-flags": "#!/usr/bin/env -S python3 -u\nimport sys\n",
+			"trampoline-flags": `#!/bin/sh\n'''exec' "${home}/my python/bin/python3.14" -s "$0" "$@"\n' '''\nimport sys\n`,
+			"mentions-python": "#!/bin/sh # python helper\necho hi\n",
+			"python-dir":
+				"#!C:\\Program Files\\Python 3.14\\bin\\sh.exe\necho hi\n",
+		});
+		await expect(rewriteConsoleScripts(bin)).resolves.toEqual([
+			"env-flags",
+			"flag-names-python",
+			"trampoline-flags",
+		]);
+		expect(readFileSync(join(bin, "flag-names-python"), "utf8")).toBe(
+			"#!/usr/bin/python3.14 -W ignore::DeprecationWarning:python\nimport sys\n",
+		);
+		expect(readFileSync(join(bin, "env-flags"), "utf8")).toBe(
+			"#!/usr/bin/python3.14 -u\nimport sys\n",
+		);
+		expect(readFileSync(join(bin, "trampoline-flags"), "utf8")).toBe(
+			"#!/usr/bin/python3.14 -s\nimport sys\n",
+		);
+		expect(readFileSync(join(bin, "mentions-python"), "utf8")).toBe(
+			"#!/bin/sh # python helper\necho hi\n",
+		);
+	});
+
 	test("does nothing without a bin directory", async () => {
 		await expect(
 			rewriteConsoleScripts(join(root, "missing")),
