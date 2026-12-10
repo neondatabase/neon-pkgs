@@ -11,7 +11,8 @@ export type ClaimableCapability =
 	| "auth"
 	| "storage"
 	| "functions"
-	| "ai_gateway";
+	| "ai_gateway"
+	| "realtime";
 
 export type CapabilityDecision =
 	| { capability: string; granted: true }
@@ -378,6 +379,7 @@ export class ClaimableClient {
 			jwt_audience?: string;
 			settings?: Record<string, unknown>;
 		};
+		realtime?: { allowed_origins?: string[] };
 	}): Promise<Registration> {
 		return parseRegistrationResponse(
 			await this.request("/v1/agent/identity", {
@@ -394,6 +396,9 @@ export class ClaimableClient {
 						: {}),
 					...(input.dataApi !== undefined
 						? { data_api: input.dataApi }
+						: {}),
+					...(input.realtime !== undefined
+						? { realtime: input.realtime }
 						: {}),
 				},
 			}),
