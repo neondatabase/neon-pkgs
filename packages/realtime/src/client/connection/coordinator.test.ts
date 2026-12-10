@@ -8,6 +8,7 @@ import type { WebSocketLike } from "../types.js";
 import {
 	type ConnectionCallbacks,
 	ConnectionCoordinator,
+	ConnectionCoordinatorError,
 	type ConnectionCoordinatorOptions,
 } from "./coordinator.js";
 
@@ -1690,15 +1691,16 @@ describe("ConnectionCoordinator capability expiry", () => {
 			});
 			expect(callbacks.connecting).toHaveBeenCalledOnce();
 
-			// Realtime ends the old live ID at expiry; the client expects it.
+			// The new subscription is admitted before Realtime ends the old
+			// live ID at expiry; the client expects that error and ignores it.
+			admitRequest(socket, "2", "42");
+			await expect(renewal).resolves.toBeUndefined();
 			socket.receive({
 				type: "subscription_error",
 				live_id: "41",
 				code: "authorization_expired",
 				message: "expired",
 			});
-			admitRequest(socket, "2", "42");
-			await expect(renewal).resolves.toBeUndefined();
 			expect(callbacks.queryUnavailable).not.toHaveBeenCalled();
 			expect(callbacks.failed).not.toHaveBeenCalled();
 			expect(socket.readyState).toBe(FakeWebSocket.OPEN);
@@ -1763,6 +1765,90 @@ describe("ConnectionCoordinator capability expiry", () => {
 			admitRequest(socket, "2", "42");
 			await expect(queued).resolves.toBeUndefined();
 			expect(callbacks.failed).not.toHaveBeenCalled();
+		} finally {
+			coordinator.close();
+		}
+	});
+
+	it("does not unsubscribe a late admission whose pending request failed near expiry", async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(0);
+		const failing = target();
+		const other = target();
+		const coordinator = createCoordinator();
+		try {
+			const handle = coordinator.subscribe(issued("pending"), failing);
+			const socket = defined(FakeWebSocket.instances[0]);
+			socket.open();
+			socket.receive({ type: "ready" });
+			coordinator.subscribe(issued("other"), other);
+			admitRequest(socket, "2", "42");
+			// Fail the first subscription while its admission is in flight.
+			handle.fail(
+				new ConnectionCoordinatorError("parser_error", false, "failed"),
+			);
+			await vi.advanceTimersByTimeAsync(57_000);
+			admitRequest(socket, "1", "41");
+			expect(
+				socket.sent.filter((message) => message.type === "unsubscribe"),
+			).toEqual([]);
+			socket.receive({
+				type: "subscription_error",
+				live_id: "41",
+				code: "authorization_expired",
+				message: "expired",
+			});
+			expect(other.failed).not.toHaveBeenCalled();
+			expect(socket.readyState).toBe(FakeWebSocket.OPEN);
+		} finally {
+			coordinator.close();
+		}
+	});
+
+	it("judges a capability received old by its expiry, not its full lifetime", async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(100_000);
+		const coordinator = createCoordinator();
+		try {
+			// Server-rendered 52 s before the client subscribed with it.
+			const handle = coordinator.subscribe(
+				issued("server-rendered", 48_000),
+				target(),
+			);
+			const socket = admit();
+			await vi.advanceTimersByTimeAsync(4_000);
+			void handle.renew(issued("replacement")).catch(() => undefined);
+			expect(
+				socket.sent.filter((message) => message.type === "renew"),
+			).toEqual([]);
+			expect(socket.sent.at(-1)).toMatchObject({
+				type: "subscribe",
+				authorization: "replacement",
+			});
+		} finally {
+			coordinator.close();
+		}
+	});
+
+	it("judges a capability without an issue time by its expiry", async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(0);
+		const coordinator = createCoordinator();
+		try {
+			const handle = coordinator.subscribe(
+				{ capability: "legacy", expiresAt: 60_000 },
+				target(),
+			);
+			const socket = admit();
+			await vi.advanceTimersByTimeAsync(56_000);
+			void handle.renew(issued("replacement")).catch(() => undefined);
+			expect(
+				socket.sent.filter((message) => message.type === "renew"),
+			).toEqual([]);
+			expect(socket.sent.at(-1)).toMatchObject({
+				type: "subscribe",
+				authorization: "replacement",
+			});
 		} finally {
 			coordinator.close();
 		}

@@ -2144,11 +2144,77 @@ describe("RealtimeClient capability expiry", () => {
 		}
 	});
 
+	it("does not treat a cached refresh result as freshly issued", async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(100_000);
+		const initial = issued("initial");
+		// The app's first refresh, at 140 s, returns a capability it cached
+		// at 90 s.
+		const cached = issued("cached", -10_000);
+		const expiries = new Map([
+			[initial.capability, initial.expiresAt],
+			[cached.capability, cached.expiresAt],
+		]);
+		let refreshes = 0;
+		const refreshQuery = vi.fn(async () => {
+			if (refreshes++ === 0) return cached;
+			const replacement = issued(`fresh ${refreshes}`);
+			expiries.set(replacement.capability, replacement.expiresAt);
+			return replacement;
+		});
+		const { socket, close } = start(initial, refreshQuery);
+		// Model Realtime: record the expiry of the capability it holds for the
+		// live ID at the moment each renew arrives, and admit resubscribes.
+		let held = initial.expiresAt;
+		let nextLiveId = 42;
+		const arrivals: { readonly at: number; readonly expiresAt: number }[] =
+			[];
+		const send = socket.send.bind(socket);
+		socket.send = (data) => {
+			send(data);
+			const message = JSON.parse(data);
+			if (message.type === "subscribe") {
+				held = defined(expiries.get(message.authorization));
+				const liveId = String(nextLiveId++);
+				queueMicrotask(() =>
+					socket.receive({
+						type: "subscribed",
+						request_id: message.request_id,
+						live_id: liveId,
+						epoch: "1",
+						first_sequence: "1",
+						columns: [],
+					}),
+				);
+			}
+			if (message.type !== "renew") return;
+			arrivals.push({ at: Date.now(), expiresAt: held });
+			held = defined(expiries.get(message.authorization));
+			queueMicrotask(() =>
+				socket.receive({ type: "renewed", live_id: message.live_id }),
+			);
+		};
+		try {
+			await vi.advanceTimersByTimeAsync(200_000);
+			expect(refreshQuery.mock.calls.length).toBeGreaterThan(3);
+			expect(arrivals.length).toBeGreaterThan(3);
+			for (const arrival of arrivals)
+				expect(arrival.expiresAt - arrival.at).toBeGreaterThanOrEqual(
+					5_000,
+				);
+		} finally {
+			close();
+		}
+	});
+
 	it("resubscribes rather than renews when a refresh is delayed past expiry", async () => {
 		vi.useFakeTimers();
 		vi.setSystemTime(0);
-		const replacement = issued("replacement");
-		const refreshQuery = vi.fn(async () => replacement);
+		let replacement: SealedLiveQuery<MessageRow> | undefined;
+		const refreshQuery = vi.fn(async () => {
+			replacement = issued("replacement");
+			return replacement;
+		});
 		const { socket, subscription, close } = start(
 			issued("initial"),
 			refreshQuery,
@@ -2168,7 +2234,7 @@ describe("RealtimeClient capability expiry", () => {
 			).toEqual({
 				type: "subscribe",
 				request_id: "2",
-				authorization: replacement.capability,
+				authorization: replacement?.capability,
 			});
 			// Realtime ended the old live ID at expiry.
 			socket.receive({
