@@ -746,7 +746,7 @@ export const initCmd = async (props: ConfigInitProps): Promise<void> => {
 
 	if (!props.silent) {
 		log.info(
-			"Next: edit neon.ts, then run `neon config plan` to preview and `neon config apply`.",
+			"Next: edit neon.ts, then run `neon deploy` (or `neon config plan` to preview it).",
 		);
 	}
 };
