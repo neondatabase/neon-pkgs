@@ -251,6 +251,31 @@ The auth wiring (`authProvider`, `jwksUrl`, …) is set when the Data API is fir
 
 Because the provider cannot change, `neon init --services data-api` and `config pull` declare what the live Data API has rather than assuming Neon Auth: when the linked branch's Data API verifies an external IdP (or the API does not say and Neon Auth is off on the branch), they write `dataApi: { authProvider: "external", … }` with whatever wiring the API reports and leave `auth` alone. Otherwise they write `dataApi: true` with `auth: true`.
 
+### Env files (`envFiles`)
+
+`envFiles` lists the dotenv files the Neon CLI writes the branch's env vars into, for a monorepo with `neon.ts` at the root and an env file per app:
+
+```ts
+export default defineConfig({
+  envFiles: ["apps/api/.env.local", "apps/web/.env.local"],
+});
+```
+
+To pick the files per branch, pass a function. It receives the same frozen `BranchTarget` as the `branch` closure (`name`, `id`, `exists`, `parentId`, `isDefault`, `isProtected`, `expiresAt`) for the branch being pulled, and returns the list. With this one, the database package gets connection strings for every branch except protected ones:
+
+```ts
+export default defineConfig({
+  envFiles: (branch) =>
+    branch.isProtected
+      ? ["apps/web/.env.local"]
+      : ["apps/web/.env.local", "packages/database/.env"],
+});
+```
+
+A pull writes only the files the list names, so a file left out keeps the variables an earlier pull wrote: after a pull of a protected branch, `packages/database/.env` above still holds the previous branch's. Keep each app on one file across branches, too. If a function returns `apps/web/.env` for one branch and `apps/web/.env.local` for another, Next.js loads `.env.local` over `.env`, so the old `.env.local` values stay in effect.
+
+Paths are relative to the directory that holds `neon.ts` and must stay inside it. Validation rejects an empty list, absolute paths, backslashes, `..` segments that leave the directory, a path ending in `/`, and two entries that name the same file. A function's list is checked the same way each time it runs, and the error names the branch. `resolveEnvFiles(config, branch)` returns the list for a branch. The field configures local tooling only and has no effect on `apply`.
+
 ## Functions
 
 The three operations mirror the Terraform mental model: **`inspect`** (read live state), **`plan`** (dry-run diff), **`apply`** (reconcile).
