@@ -1,5 +1,26 @@
 # @neon/auth
 
+## 0.9.0
+
+### Minor Changes
+
+- 51f49d1: `createNeonAuth()` and `createAuthServer()` now expose the phone number methods: `signIn.phoneNumber()`, `phoneNumber.sendOtp()`, `phoneNumber.verify()`, `phoneNumber.requestPasswordReset()` and `phoneNumber.resetPassword()`. `signIn.phoneNumber()` and `phoneNumber.verify()` set the session cookies the same way as `signIn.email()`. The phone number plugin must be enabled on the Neon Auth project.
+
+### Patch Changes
+
+- ca2d18e: Fix documentation snippets that destructured `{ session, user }` or assigned the whole `getSession()` result to `session`. It resolves to `{ data, error }`, so the examples now read `const { data } = await auth.getSession()`. The Next.js guide also notes that `NEON_AUTH_COOKIE_SECRET` must be set at `next build`.
+- 413a50c: Fix social account linking for apps that use the route handler without the middleware, and recover when a session verifier fails to redeem.
+
+  - A `get-session` request that carries `neon_auth_session_verifier` now skips the session cache and goes upstream with its query string intact, so the server can redeem the verifier and commit the pending link. The cache answered from the existing session before, so the link never completed.
+  - The browser client now strips the verifier from the page URL when a `get-session` redeems it or the server definitively rejects it. Only a successful `get-session` stripped it before. A rejected verifier left in the URL made every later `get-session` fail, so the app looked signed out. Rejection means a 4xx whose error code says the verifier is unknown, expired, used, or can't be redeemed from this browser (for example `VERIFICATION_NOT_FOUND`, `LINK_SESSION_NOT_FOUND`, `LINK_SESSION_MISMATCH`). Any other failure, such as a 5xx, 408, 425, 429 or a 401/403 without one of those codes, keeps the verifier so a retry can still redeem it. Other requests that carry the verifier, such as `/token`, never strip it.
+  - When the server rejects the verifier during the middleware exchange on a page navigation, the middleware now redirects to the same URL without it, adding `?error=<code>` unless the URL already has an `error` param. Other failures leave the verifier in place for a retry. Requests to the auth API are no longer exchanged by the middleware: the route handler redeems the verifier and returns the upstream status and body, so a client `getSession()` still sees a rejection such as 400 `VERIFICATION_NOT_FOUND`.
+  - Add a `basePath` middleware option (default `/api/auth`) for apps that mount the auth route handler elsewhere. The middleware skips authentication under it instead of `/api/auth`, and leaves session verifiers on requests under it to the route handler.
+
+  **Upgrade step for custom mounts:** if you mount the auth route handler outside `/api/auth` and make it public through `publicRoutes`, also set `basePath` to that mount. For example, with the handler at `/identity` and `publicRoutes: ['/identity']`, add `basePath: '/identity'`. `publicRoutes` only skips authentication; it doesn't hand session verifiers to the route handler. Without `basePath`, a `getSession()` that carries a spent verifier and a challenge cookie used to return 400 `VERIFICATION_NOT_FOUND`, and now the middleware redirects it and it ends in a 200 with no session. The browser client must also use the same prefix: `createAuthClient()` from `@neon/auth/next` calls `/api/auth`, so use `createAuthClient(url, { adapter: BetterAuthReactAdapter() })` from `@neon/auth` with the full mount URL. See the custom-mount notes in the Next.js setup guide (`NEXT-JS.md`).
+
+- f0e9828: On the OAuth provider routes (`/oauth2/token`, `/oauth2/consent` and the rest), expose the response's `error` and `error_description` as `oauthError` and `oauthErrorDescription` on the thrown error. Its `message` is `error_description`, else `error`, else the HTTP fallback, when the body has no `message`. `.code` stays derived from the HTTP status. Other routes are unchanged.
+- 3436f19: Raise the Better Auth 1.7 patch-range floor to 1.7.16, matching the Neon Auth server while preserving dependency deduplication.
+
 ## 0.8.2
 
 ### Patch Changes
