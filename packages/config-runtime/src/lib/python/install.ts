@@ -538,10 +538,6 @@ function isRuntimeCompatibleTag(tag: string): boolean {
 }
 
 /**
- * Point console scripts at the runtime's interpreter. `uv pip install --target` writes this
- * machine's Python into each script's shebang, often under the developer's home directory.
- */
-/**
  * Write every installed package's console scripts into `bin/` as the runtime runs them: a
  * Python file with `#!/usr/bin/python3.14` that calls the entry point, the script pip and uv
  * write. They come from each `*.dist-info/entry_points.txt` rather than from what uv wrote,
@@ -639,6 +635,10 @@ function consoleScriptSource({ module, attr }: ConsoleScript): string {
 	].join("\n");
 }
 
+/**
+ * Point console scripts at the runtime's interpreter. `uv pip install --target` writes this
+ * machine's Python into each script's shebang, often under the developer's home directory.
+ */
 export async function rewriteConsoleScripts(bin: string): Promise<string[]> {
 	const entries = await readdir(bin, { withFileTypes: true }).catch(() => []);
 	const rewritten: string[] = [];
@@ -818,7 +818,6 @@ async function runUv(
 	}
 }
 
-/** PEP 503 normalization: lowercase, with runs of `-`, `_` and `.` as one `-`. */
 /**
  * The ways a path can be written into a file. A Windows path also appears with forward
  * slashes (in `file:` URLs and some records) and with either case of drive letter.
@@ -833,6 +832,7 @@ export function spellings(path: string): string[] {
 	]);
 }
 
+/** PEP 503 normalization: lowercase, with runs of `-`, `_` and `.` as one `-`. */
 export function normalizeName(name: string): string {
 	return name.toLowerCase().replace(/[-_.]+/g, "-");
 }

@@ -8,7 +8,7 @@ import {
 	realpath,
 	stat,
 } from "node:fs/promises";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { ErrorCode, PlatformError } from "@neon/config";
 
 /** Directory names never copied, at any depth: tool state and caches, never app code. */
@@ -81,11 +81,7 @@ export async function stageSource(
 	const destination = resolve(options.destination);
 	await prepareDestination(slug, source, destination);
 	const excluded = new Set(
-		await Promise.all(
-			(options.exclude ?? []).map((path) =>
-				realpath(path).catch(() => resolve(path)),
-			),
-		),
+		(await Promise.all((options.exclude ?? []).map(excludedPaths))).flat(),
 	);
 
 	const copier = new Copier(slug, source, destination, excluded, git);
@@ -101,6 +97,24 @@ export async function stageSource(
 		);
 	}
 	return { files: copier.files.sort() };
+}
+
+/**
+ * The real paths to leave out for one excluded file. Its directory is resolved as the
+ * source is, so the path matches how the copy reaches it. When the file is a symlink, its
+ * target is left out too: the link must neither be copied as what it points to, nor fail
+ * the copy for pointing outside the source.
+ */
+async function excludedPaths(path: string): Promise<string[]> {
+	const given = resolve(path);
+	const inRealDirectory = await realpath(dirname(given)).then(
+		(dir) => join(dir, basename(given)),
+		() => given,
+	);
+	const target = await realpath(given).catch(() => undefined);
+	return target === undefined || target === inRealDirectory
+		? [inRealDirectory]
+		: [inRealDirectory, target];
 }
 
 /**
