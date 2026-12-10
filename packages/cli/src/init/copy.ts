@@ -345,6 +345,15 @@ export const toolingFailedNext = (
 		failure.command,
 	]);
 
+export const skillsNeedNodeNext = (input: {
+	required: string;
+	found: string;
+	command: string;
+}): string[] => [
+	`Neon skills need Node.js ${input.required} or newer, and this is Node.js ${input.found.replace(/^v/, "")}. Upgrade Node.js, then install them:`,
+	input.command,
+];
+
 export const mcpAfterLinkNext = (mcp: string): string[] => [
 	"Then configure the Neon MCP server for that project:",
 	mcp,
