@@ -635,6 +635,9 @@ function consoleScriptSource({ module, attr }: ConsoleScript): string {
 	].join("\n");
 }
 
+/** A Python shebang, with the interpreter flags after it, if any, in group 1. */
+const PYTHON_SHEBANG = /^#!.*python[0-9.]*(?:\.exe)?"?(?:\s+(.*?))?\s*$/i;
+
 /**
  * Point console scripts at the runtime's interpreter. `uv pip install --target` writes this
  * machine's Python into each script's shebang, often under the developer's home directory.
@@ -651,11 +654,13 @@ export async function rewriteConsoleScripts(bin: string): Promise<string[]> {
 		const lines = text.split("\n");
 		const first = lines[0] ?? "";
 		let rest: string[] | undefined;
-		// Also a Windows interpreter path, such as #!"C:\Program Files\Python314\python.exe".
-		if (
-			/^#!.*python[0-9.]*(\.exe)?"?\s*$|^#!.*python[0-9.]*\s/i.test(first)
-		) {
+		let flags = "";
+		// Also a Windows interpreter path, such as #!"C:\Program Files\Python314\python.exe",
+		// and either kind followed by interpreter flags (-s, -u), which the script keeps.
+		const python = PYTHON_SHEBANG.exec(first);
+		if (python) {
 			rest = lines.slice(1);
+			flags = python[1] ? ` ${python[1]}` : "";
 		} else if (
 			/^#!\/bin\/sh\s*$/.test(first) &&
 			lines[1]?.startsWith("'''exec' ")
@@ -667,9 +672,13 @@ export async function rewriteConsoleScripts(bin: string): Promise<string[]> {
 		const mode = (await stat(path)).mode;
 		// A new file rather than an edit in place, in case it is linked to another copy.
 		await rm(path);
-		await writeFile(path, [`#!${RUNTIME_PYTHON}`, ...rest].join("\n"), {
-			mode,
-		});
+		await writeFile(
+			path,
+			[`#!${RUNTIME_PYTHON}${flags}`, ...rest].join("\n"),
+			{
+				mode,
+			},
+		);
 		await chmod(path, mode & 0o777);
 		rewritten.push(entry.name);
 	}
