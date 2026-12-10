@@ -1,8 +1,13 @@
-import { expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { ReplayBudget } from "../../src/replay-budget.js";
 import { ownedResponseBody } from "../../src/response-body.js";
 
+afterEach(() => {
+	vi.useRealTimers();
+});
+
 test("verified pages retain their reservation through backpressure and release at EOF", async () => {
+	vi.useFakeTimers();
 	const budget = new ReplayBudget(300000);
 	const payload = Buffer.alloc(150000, 55);
 	const body = ownedResponseBody(payload, {
@@ -28,6 +33,7 @@ test("verified pages retain their reservation through backpressure and release a
 });
 
 test("cancellation and response expiry release capacity exactly once", async () => {
+	vi.useFakeTimers();
 	const budget = new ReplayBudget(32);
 	const abort = new AbortController();
 	const body = ownedResponseBody(Buffer.from("payload"), {
@@ -43,11 +49,20 @@ test("cancellation and response expiry release capacity exactly once", async () 
 		release: budget.acquire(7),
 		timeoutMs: 5,
 	});
-	await expect(expired.getReader().read()).resolves.toMatchObject({
+	const reader = expired.getReader();
+	await expect(reader.read()).resolves.toMatchObject({
 		done: false,
 	});
-	await new Promise((resolve) => setTimeout(resolve, 15));
+	expect(budget.activeBytes).toBe(7);
+	await vi.advanceTimersByTimeAsync(5);
 	expect(budget.activeBytes).toBe(0);
+	expect(budget.activeRequests).toBe(0);
+	await expect(reader.read()).rejects.toMatchObject({
+		status: 503,
+		code: "RESPONSE_DEADLINE",
+	});
+	expect(budget.activeBytes).toBe(0);
+	expect(budget.activeRequests).toBe(0);
 });
 
 test("request and memory budgets reject excess work and tolerate repeated release", () => {
