@@ -281,6 +281,18 @@ const DEPENDENCY_FIELDS = [
 	"optionalDependencies",
 ] as const;
 
+// npm's make-fetch-happen retries network errors while waiting for response
+// headers, but pacote does not retry a socket drop mid-tarball stream (e.g.
+// read ECONNRESET). Retry once on these transient codes before failing.
+const TRANSIENT_INSTALL_NETWORK_ERRORS = new Set([
+	"ECONNRESET",
+	"ETIMEDOUT",
+	"EAI_AGAIN",
+	"ERR_SOCKET_TIMEOUT",
+]);
+
+const TRANSIENT_INSTALL_RETRY_DELAY_MS = 1_000;
+
 // npm re-checks the whole tree on every add, so retrying without --force fails again.
 const isNpmPeerConflict = (pm: PackageManager, detail: string): boolean =>
 	pm === "npm" && detail === "ERESOLVE";
@@ -659,7 +671,20 @@ export const ensureConfigPackages = async (
 	if (!props.silent) {
 		log.info("Installing %s with %s…", missing.join(", "), pm);
 	}
-	const result = await run(pm, args, cwd);
+	let result = await run(pm, args, cwd);
+	if (!result.ok && TRANSIENT_INSTALL_NETWORK_ERRORS.has(result.detail)) {
+		if (!props.silent) {
+			log.warning(
+				"Install with %s hit a transient network error (%s); retrying once…",
+				pm,
+				result.detail,
+			);
+		}
+		await new Promise((resolve) =>
+			setTimeout(resolve, TRANSIENT_INSTALL_RETRY_DELAY_MS),
+		);
+		result = await run(pm, args, cwd);
+	}
 	if (!result.ok) {
 		const peerConflict = isNpmPeerConflict(pm, result.detail);
 		const retry = installCommandFrom(cwd, pm, missing, {
