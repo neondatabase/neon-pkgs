@@ -471,6 +471,14 @@ export const scaffoldFromTemplate = async (
 		// The deploy below passes it with --env.
 		nextSteps.push(`Set ${variables} in ${envFile}.`);
 		next.push(`Set ${names} in ${envFile}`);
+	} else if (variables && template.python) {
+		// `functions add` declares no env, and a deploy sends only the env neon.ts declares.
+		nextSteps.push(
+			`After adding it, declare ${variables} in its env in neon.ts, and set them in ${envFile}.`,
+		);
+		next.push(
+			`Declare ${names} in its env in neon.ts, and set them in ${envFile}`,
+		);
 	} else if (variables) {
 		nextSteps.push(`Set ${variables} in your shell.`);
 		next.push(`Set ${names} in your shell`);
