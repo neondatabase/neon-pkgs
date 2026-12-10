@@ -1,5 +1,18 @@
 # @neon/sdk
 
+## 7.23.0
+
+### Minor Changes
+
+- c3f03ac: Refresh the vendored Neon OpenAPI spec. `neon.consumption.perProjectV2` and `perBranchV2` accept `group_by: "model"` (type `ConsumptionHistoryGroupBy`), which returns each `ai_gateway_*` metric once per model with the model name in each value's new `model` field. Project settings add `postgres_telemetry_enabled`, the raw `updateProject` response adds `failed_restart_endpoint_ids`, function deploys accept the `python314` runtime, and the logs query error `reason` adds `response_too_large`.
+
+### Patch Changes
+
+- e05a45a: API calls now send the API key only in the `Authorization: Bearer` header. Before, each generated API operation also sent it in `zenith` and `keycloak_token` cookies, and an `apiKey` function ran three times per request instead of once.
+- a494710: `neon.functions.deploy` now uploads a `zip` given as a `File` with an empty name. Before, the API ignored it, so a first deploy failed with "no code bundle" and a redeploy kept serving the previous code.
+- 4b3e668: A response whose connection drops before its body is complete now returns a `NeonNetworkError` (`kind: "network"`, with `reason` such as `UND_ERR_SOCKET`) instead of a `NeonApiError` with the response's status and the message `terminated`.
+- 9149ca9: `retries` now applies to every page of a paginated method (`page()`, `all()`, `for await`) and to readiness polls (`waitForReadiness`, `operations.waitFor`, and the `realtime` mutations). These requests were sent once, so a single `423`, `429`, `503` or dropped GET connection failed the whole list or wait.
+
 ## 7.22.0
 
 ### Minor Changes
