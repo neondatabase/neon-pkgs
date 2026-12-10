@@ -353,6 +353,31 @@ describe("a 401 from the Neon API", () => {
 		expect(existsSync(credentialsFile())).toBe(true);
 	});
 
+	it("runs the retried subcommand with its original arguments", async () => {
+		const before = seedCredentials();
+		api.reject(before.access_token as string);
+		api.addBranch({
+			id: "br-ci-run-1",
+			name: "ci-run",
+			project_id: "p-ci",
+		});
+
+		const result = await runCli([
+			"branches",
+			"delete",
+			"ci-run",
+			"--project-id",
+			"p-ci",
+		]);
+
+		expect({ code: result.code, stderr: result.stderr }).toEqual({
+			code: 0,
+			stderr: "",
+		});
+		expect(api.deletedBranches()).toEqual(["p-ci/br-ci-run-1"]);
+		expect(oauth.rotations()).toBe(1);
+	});
+
 	it("keeps the credentials and reports an expired session when the grant is dead", async () => {
 		const before = seedCredentials();
 		api.reject(before.access_token as string);

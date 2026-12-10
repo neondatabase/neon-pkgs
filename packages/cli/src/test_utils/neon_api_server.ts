@@ -1,11 +1,16 @@
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
+type Branch = { id: string; name: string; project_id: string };
+
 export type NeonApiServer = {
 	url: string;
 	reject: (accessToken: string) => void;
 	rejectAll: (value: boolean) => void;
 	failUserLookup: (value: boolean) => void;
+	addBranch: (branch: Branch) => void;
+	/** `<project id>/<branch id>` for every DELETE the server answered with 200. */
+	deletedBranches: () => string[];
 	seenTokens: () => string[];
 	stop: () => Promise<void>;
 };
@@ -17,6 +22,8 @@ export const startNeonApiServer = async (
 	},
 ): Promise<NeonApiServer> => {
 	const rejected = new Set<string>();
+	const branches = new Map<string, Branch[]>();
+	const deleted: string[] = [];
 	const seen: string[] = [];
 	let rejectAll = false;
 	let failUserLookup = false;
@@ -30,15 +37,37 @@ export const startNeonApiServer = async (
 
 		seen.push(token);
 
+		const [, projectId, branchId] =
+			/^\/projects\/([^/]+)\/branches(?:\/([^/]+))?$/.exec(
+				url.pathname,
+			) ?? [];
+		const projectBranches =
+			projectId === undefined ? undefined : branches.get(projectId);
 		if (
 			url.pathname !== "/users/me" &&
-			url.pathname !== "/users/me/organizations"
+			url.pathname !== "/users/me/organizations" &&
+			projectBranches === undefined
 		) {
 			return json(res, 404, { message: "Not Found" });
 		}
 
 		if (rejectAll || token === "" || rejected.has(token)) {
 			return json(res, 401, { message: "Unauthorized" });
+		}
+
+		if (projectBranches !== undefined) {
+			if (branchId === undefined && req.method === "GET") {
+				return json(res, 200, {
+					branches: projectBranches,
+					annotations: {},
+				});
+			}
+			const branch = projectBranches.find((b) => b.id === branchId);
+			if (branch !== undefined && req.method === "DELETE") {
+				deleted.push(`${projectId}/${branch.id}`);
+				return json(res, 200, { branch, operations: [] });
+			}
+			return json(res, 404, { message: "Not Found" });
 		}
 
 		if (url.pathname === "/users/me/organizations") {
@@ -77,6 +106,13 @@ export const startNeonApiServer = async (
 		failUserLookup: (value: boolean) => {
 			failUserLookup = value;
 		},
+		addBranch: (branch: Branch) => {
+			branches.set(branch.project_id, [
+				...(branches.get(branch.project_id) ?? []),
+				branch,
+			]);
+		},
+		deletedBranches: () => [...deleted],
 		seenTokens: () => [...seen],
 		stop: () => closeServer(server),
 	};
