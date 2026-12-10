@@ -737,7 +737,7 @@ describe("config add function with a source directory", () => {
 			"Python flags on a Node project",
 			{ "web/index.ts": "" },
 			{ source: "web", python: { entrypoint: "main:app" } },
-			"--entrypoint, --framework and --build are for Python functions.",
+			"--entrypoint, --framework and --build are for Python functions. Add --runtime python314.",
 		],
 		[
 			"a Python function from a handler file",

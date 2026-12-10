@@ -1064,7 +1064,9 @@ const planFunctionAdd = async (
 			);
 		}
 		if (hasPythonFlags(target.python)) {
-			throw new Error(`${PYTHON_ONLY_FLAGS} are for Python functions.`);
+			throw new Error(
+				`${PYTHON_ONLY_FLAGS} are for Python functions. Add --runtime python314.`,
+			);
 		}
 		return { edit, next: functionNext(explicitConfig) };
 	}
