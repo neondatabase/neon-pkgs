@@ -132,6 +132,30 @@ describe("stageSource outside a git work tree", () => {
 		});
 		expect(files).toEqual(["main.py"]);
 	});
+
+	test("leaves out a named file that is a symlink, and what it points to", async () => {
+		writeTree(root, { "main.py": "", "secrets/prod.vars": "KEY=1\n" });
+		symlinkSync("secrets/prod.vars", join(root, "active.vars"));
+		const { files } = await stage(root, {
+			exclude: [join(root, "active.vars")],
+		});
+		expect(files).toEqual(["main.py"]);
+	});
+
+	test("leaves out a named symlink that points outside the source instead of failing", async () => {
+		const shared = mkdtempSync(join(tmpdir(), "neon-stage-shared-"));
+		try {
+			writeTree(shared, { "prod.vars": "KEY=1\n" });
+			writeTree(root, { "main.py": "" });
+			symlinkSync(join(shared, "prod.vars"), join(root, "prod.vars"));
+			const { files } = await stage(root, {
+				exclude: [join(root, "prod.vars")],
+			});
+			expect(files).toEqual(["main.py"]);
+		} finally {
+			rmSync(shared, { recursive: true, force: true });
+		}
+	});
 });
 
 describe("stageSource in a git work tree", () => {
