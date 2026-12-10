@@ -14,9 +14,9 @@
  *      negotiated TLS session for SCRAM-SHA-256-PLUS. Per RFC 5929 §4 the
  *      data is the hash of the peer certificate computed with the cert's
  *      own signature hash, unless that hash is MD5 or SHA-1 — in which
- *      case the binding uses SHA-256. libpq's policy (`fe-secure-openssl.c`
- *      `PgChannelBinding`) is "always SHA-256 of the DER cert", which is
- *      also what the PG server expects. We follow libpq.
+ *      case the binding uses SHA-256. libpq (`pgtls_get_peer_certificate_hash`)
+ *      and the server compute it the same way, so a certificate signed with
+ *      `ecdsa-with-SHA384` binds with SHA-384.
  *
  * Notes:
  *   - We deliberately do NOT validate the server cert here; that's the
@@ -136,13 +136,71 @@ export type TlsFileOptions = {
 	sslkeylogfile?: string;
 };
 
+const SIGNATURE_HASH_BY_OID: Record<string, string> = {
+	"1.2.840.113549.1.1.4": "sha256", // md5WithRSAEncryption
+	"1.2.840.113549.1.1.5": "sha256", // sha1WithRSAEncryption
+	"1.2.840.113549.1.1.11": "sha256", // sha256WithRSAEncryption
+	"1.2.840.113549.1.1.12": "sha384", // sha384WithRSAEncryption
+	"1.2.840.113549.1.1.13": "sha512", // sha512WithRSAEncryption
+	"1.2.840.10045.4.1": "sha256", // ecdsa-with-SHA1
+	"1.2.840.10045.4.3.2": "sha256", // ecdsa-with-SHA256
+	"1.2.840.10045.4.3.3": "sha384", // ecdsa-with-SHA384
+	"1.2.840.10045.4.3.4": "sha512", // ecdsa-with-SHA512
+};
+
+function readDerHeader(
+	der: Buffer,
+	offset: number,
+	tag: number,
+): { start: number; end: number } {
+	if (der[offset] !== tag) {
+		throw new Error(
+			`TLS channel binding: unexpected DER tag 0x${der[offset]?.toString(16)} at ${offset}`,
+		);
+	}
+	let length = der[offset + 1];
+	let start = offset + 2;
+	if (length & 0x80) {
+		const bytes = length & 0x7f;
+		length = 0;
+		for (let i = 0; i < bytes; i++) length = length * 256 + der[start + i];
+		start += bytes;
+	}
+	if (start + length > der.length) {
+		throw new Error("TLS channel binding: truncated DER certificate");
+	}
+	return { start, end: start + length };
+}
+
+function decodeOid(bytes: Buffer): string {
+	const parts = [Math.floor(bytes[0] / 40), bytes[0] % 40];
+	let value = 0;
+	for (const byte of bytes.subarray(1)) {
+		value = value * 128 + (byte & 0x7f);
+		if (!(byte & 0x80)) {
+			parts.push(value);
+			value = 0;
+		}
+	}
+	return parts.join(".");
+}
+
+/** OID of `Certificate.signatureAlgorithm` (RFC 5280 §4.1.1.2). */
+function certificateSignatureOid(der: Buffer): string {
+	const certificate = readDerHeader(der, 0, 0x30);
+	const tbs = readDerHeader(der, certificate.start, 0x30);
+	const algorithm = readDerHeader(der, tbs.end, 0x30);
+	const oid = readDerHeader(der, algorithm.start, 0x06);
+	return decodeOid(der.subarray(oid.start, oid.end));
+}
+
 /**
- * Hash of the peer cert for `tls-server-end-point`. libpq always uses SHA-256
- * of the DER-encoded certificate; we match that.
- *
- * Exposed for tests so we can stub the peer cert.
+ * `tls-server-end-point` channel-binding data (RFC 5929 §4.1): the DER
+ * certificate hashed with its signature's hash, with MD5 and SHA-1 replaced
+ * by SHA-256. Signature algorithms without a fixed hash (RSA-PSS, EdDSA)
+ * throw, which leaves channel binding unavailable.
  */
-export function computeChannelBindingData(cert: tls.PeerCertificate): Buffer {
+export function computeChannelBindingData(cert: { raw?: Buffer }): Buffer {
 	// `cert.raw` is the DER-encoded certificate. Strict typing in @types/node
 	// marks it as `Buffer | undefined` on some versions, hence the guard.
 	const raw: Buffer | undefined = cert.raw;
@@ -151,7 +209,14 @@ export function computeChannelBindingData(cert: tls.PeerCertificate): Buffer {
 			"TLS channel binding: peer certificate has no DER bytes",
 		);
 	}
-	return createHash("sha256").update(raw).digest();
+	const oid = certificateSignatureOid(raw);
+	const hash = SIGNATURE_HASH_BY_OID[oid];
+	if (!hash) {
+		throw new Error(
+			`TLS channel binding: unsupported certificate signature algorithm ${oid}`,
+		);
+	}
+	return createHash(hash).update(raw).digest();
 }
 
 /**
@@ -759,9 +824,8 @@ function upgradeToTls(
 							}
 						).getPeerX509Certificate?.();
 						if (x509?.raw && x509.raw.length > 0) {
-							channelBindingData = createHash("sha256")
-								.update(x509.raw)
-								.digest();
+							channelBindingData =
+								computeChannelBindingData(x509);
 						} else {
 							// `detailed = true` gets us the full peer cert chain. Some
 							// Node/OpenSSL combinations leave `.raw` undefined on the legacy
