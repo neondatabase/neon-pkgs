@@ -405,7 +405,7 @@ describe("neon mcp", () => {
 			const appRoot = realpathSync(app);
 			const configPath = join(home, ".codex", "config.toml");
 			expect(strip(stderr)).toContain(
-				`WARNING: Codex ignores .codex/config.toml until you trust ${appRoot}. Open Codex there and choose to trust the folder, or add [projects.'${appRoot}'] with trust_level = "trusted" to ${configPath}.`,
+				`WARNING: Codex ignores .codex/config.toml because ${appRoot} is marked untrusted. Open Codex there and choose to trust the folder, or set trust_level = "trusted" for it in ${configPath}.`,
 			);
 		});
 
@@ -415,7 +415,7 @@ describe("neon mcp", () => {
 			const { home, cwd } = scratch();
 			writeFileSync(
 				join(cwd, ".git"),
-				"gitdir: ../missing-main/worktrees/wt\n",
+				"gitdir: ../missing-main/.git/worktrees/wt\n",
 			);
 			const { stdout, stderr } = await testCliCommand(
 				[

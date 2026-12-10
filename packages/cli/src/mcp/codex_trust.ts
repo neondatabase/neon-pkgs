@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { parse as parseToml } from "@iarna/toml";
 import { agents } from "add-mcp";
@@ -40,7 +40,7 @@ function mainCheckout(dotGitFile: string): string | undefined {
 		return undefined;
 	}
 	const main = dirname(dirname(worktrees));
-	return existsSync(main) ? tryRealpath(main) : undefined;
+	return tryRealpath(main);
 }
 
 /**
@@ -130,9 +130,11 @@ export function codexTrustWarning(cwd: string): string | undefined {
 	if (decision.trusted) {
 		return undefined;
 	}
-	const target = decision.untrustedPath ?? suggested;
-	const tomlKey = target.includes("'")
-		? JSON.stringify(target)
-		: `'${target}'`;
-	return `Codex ignores .codex/config.toml until you trust ${target}. Open Codex there and choose to trust the folder, or add [projects.${tomlKey}] with trust_level = "trusted" to ${configPath}.`;
+	if (decision.untrustedPath) {
+		return `Codex ignores .codex/config.toml because ${decision.untrustedPath} is marked untrusted. Open Codex there and choose to trust the folder, or set trust_level = "trusted" for it in ${configPath}.`;
+	}
+	const tomlKey = suggested.includes("'")
+		? JSON.stringify(suggested)
+		: `'${suggested}'`;
+	return `Codex ignores .codex/config.toml until you trust ${suggested}. Open Codex there and choose to trust the folder, or add [projects.${tomlKey}] with trust_level = "trusted" to ${configPath}.`;
 }
