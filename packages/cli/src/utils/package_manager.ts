@@ -456,6 +456,29 @@ export const missingNpxMessage = (command: string, tool: string): string => {
 };
 
 /**
+ * What to do after an install with `pm` failed because `pm` is not on PATH, or undefined
+ * when it is on PATH. Checked with `which` rather than read off the spawn error: on Windows
+ * the spawn goes through cmd.exe, which exits non-zero instead of raising ENOENT.
+ *
+ * Yarn gets no install command: `npm install -g yarn` is Yarn Classic, which a Berry
+ * project's lockfile does not work with.
+ */
+export const missingPackageManagerHint = (
+	pm: PackageManager,
+): string | undefined => {
+	if (installedPackageManagers().includes(pm)) return undefined;
+	const install =
+		pm === "yarn" ? undefined : globalInstallWithoutYarn("npm", pm);
+	const fix =
+		pm === "npm"
+			? "Otherwise install Node.js from nodejs.org, which comes with npm."
+			: install
+				? `Otherwise install it with \`${install.command} ${install.args.join(" ")}\`.`
+				: `Otherwise install ${pm}.`;
+	return `${pm} is not on PATH. If ${pm} is installed, add its directory to PATH in the shell that runs this command: installers often add it only in ~/.zshrc or ~/.bashrc, which non-interactive shells skip. ${fix}`;
+};
+
+/**
  * A shell-ready line that runs `binary` out of the project's own
  * `node_modules/.bin`.
  *
