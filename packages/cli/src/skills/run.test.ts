@@ -14,7 +14,7 @@ import {
 	skillsAddArgs,
 	skillsChildEnv,
 	skillsMetadata,
-	skillsReleaseCutoff,
+	skillsReleaseAgeFlag,
 	skillsUpdateArgs,
 	skillsUpdateDetail,
 	skillsUpdateHadNothing,
@@ -230,12 +230,12 @@ describe("skillsUpdateArgs", () => {
 	});
 });
 
-describe("skillsReleaseCutoff", () => {
+describe("skillsReleaseAgeFlag", () => {
 	test("names the missing npx when npm is not on PATH", async () => {
 		const empty = mkdtempSync(join(tmpdir(), "neon-skills-no-npm-"));
 		vi.stubEnv("PATH", empty);
 		try {
-			const lookup = skillsReleaseCutoff(empty);
+			const lookup = skillsReleaseAgeFlag(empty);
 			await expect(lookup).rejects.toBeInstanceOf(SkillsLookupError);
 			await expect(lookup).rejects.toThrow(
 				/neon skills needs npx \(Node\.js\) to run the skills CLI/,

@@ -1,5 +1,21 @@
 # @neon/tools
 
+## 2.23.0
+
+### Minor Changes
+
+- c3f03ac: The `consumption.perProjectV2` and `consumption.perBranchV2` tools take a `group_by` input (`model`) that splits AI Gateway metrics per model, and their results carry each value's `model`. `functions.deploy` accepts the `python314` runtime, and project settings add `postgres_telemetry_enabled`. `registerNeonTools` from `@neon/tools/mcp` no longer publishes the ±`Number.MAX_SAFE_INTEGER` bounds Zod adds to integer inputs; the tools still validate them.
+
+### Patch Changes
+
+- Updated dependencies [e05a45a]
+- Updated dependencies [a494710]
+- Updated dependencies [4b3e668]
+- Updated dependencies [9149ca9]
+- Updated dependencies [c3f03ac]
+  - @neon/sdk@7.23.0
+  - @neon/effect@0.5.17
+
 ## 2.22.1
 
 ### Patch Changes

@@ -1,7 +1,7 @@
 import { execa } from "execa";
 
 import pkg from "../pkg.js";
-import { npxReleaseCutoff } from "../utils/npm_release_age.js";
+import { npxReleaseAgeFlag } from "../utils/npm_release_age.js";
 import { missingNpxMessage } from "../utils/package_manager.js";
 
 const TELEMETRY_BLOCKERS = ["DISABLE_TELEMETRY", "DO_NOT_TRACK"] as const;
@@ -69,13 +69,20 @@ export const nodeMeetsMinimum = (current: string, minimum: string): boolean => {
 	return true;
 };
 
+export const skillsNodeError = (
+	version = process.version,
+): Error | undefined =>
+	nodeMeetsMinimum(version, SKILLS_MIN_NODE)
+		? undefined
+		: new Error(
+				`neon skills needs Node.js ${SKILLS_MIN_NODE} or newer to run the skills CLI. This process is Node.js ${version.replace(/^v/, "")}. Upgrade Node.js, then retry.`,
+			);
+
 export const assertSkillsNode = (version = process.version): void => {
-	if (nodeMeetsMinimum(version, SKILLS_MIN_NODE)) {
-		return;
+	const error = skillsNodeError(version);
+	if (error) {
+		throw error;
 	}
-	throw new Error(
-		`neon skills needs Node.js ${SKILLS_MIN_NODE} or newer to run the skills CLI. This process is Node.js ${version.replace(/^v/, "")}. Upgrade Node.js, then retry.`,
-	);
 };
 
 /** A bare `skills` makes npx run any copy already installed globally or cached, however old. */
@@ -171,6 +178,14 @@ export const skillsUpdateArgs = (options: { global: boolean }): string[] => [
 	"-y",
 ];
 
+/**
+ * The skills CLI clones `neondatabase/*` sources with Git, but it already downloads some GitHub
+ * owners' skills without Git, so a missing git is reported from its failure instead of checked
+ * before it runs.
+ */
+const SKILLS_GIT_MISSING =
+	'Downloading Neon skills needs Git, and "git" was not found on PATH. Install Git (https://git-scm.com/downloads) or add it to PATH, then retry.';
+
 export type SkillsRunResult = {
 	stdout: string;
 	stderr: string;
@@ -180,15 +195,16 @@ export type SkillsRunResult = {
 export class SkillsLookupError extends Error {}
 
 /**
- * The `--before` date for the skills CLI run: releases at least 7 days old, for the skills
- * CLI and every dependency npx installs with it, so registries and proxies that refuse newer
- * tarballs still serve the install. `undefined` when npm is offline.
+ * The npx flag for the skills CLI run (`--before=<date>` or `--min-release-age=7`): releases at
+ * least 7 days old, for the skills CLI and every dependency npx installs with it, so registries
+ * and proxies that refuse newer tarballs still serve the install. `undefined` when npx needs
+ * none (see `releaseAgeFlag`).
  */
-export const skillsReleaseCutoff = async (
+export const skillsReleaseAgeFlag = async (
 	cwd: string,
 ): Promise<string | undefined> => {
 	try {
-		return await npxReleaseCutoff({ cwd, env: skillsChildEnv() });
+		return await npxReleaseAgeFlag({ cwd, env: skillsChildEnv() });
 	} catch (error) {
 		throw new SkillsLookupError(
 			isCommandMissing(error)
@@ -200,16 +216,16 @@ export const skillsReleaseCutoff = async (
 	}
 };
 
-/** Runs `npx -y [--before=<date>] skills@latest <args>`. */
+/** Runs `npx -y [<releaseAge>] skills@latest <args>`. */
 export const runSkillsCli = async (options: {
 	args: readonly string[];
-	before: string | undefined;
+	releaseAge: string | undefined;
 	cwd: string;
 }): Promise<SkillsRunResult> => {
 	assertSkillsNode();
 	const args = [
 		"-y",
-		...(options.before === undefined ? [] : [`--before=${options.before}`]),
+		...(options.releaseAge === undefined ? [] : [options.releaseAge]),
 		SKILLS_PACKAGE,
 		...options.args,
 	];
@@ -231,6 +247,9 @@ export const runSkillsCli = async (options: {
 			const childOut = [error.stderr, error.stdout]
 				.filter((part) => typeof part === "string" && part.length > 0)
 				.join("\n");
+			if (childOut.includes("spawn git ENOENT")) {
+				throw new Error(SKILLS_GIT_MISSING);
+			}
 			const detail = childOut.length > 0 ? childOut : error.shortMessage;
 			throw new Error(
 				detail.length > 0

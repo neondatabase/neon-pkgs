@@ -106,9 +106,17 @@ describe("matchErrorCode", () => {
 					.message,
 				"GIT_NOT_FOUND",
 			],
+			[
+				'Downloading Neon skills needs Git, and "git" was not found on PATH. Install Git (https://git-scm.com/downloads) or add it to PATH, then retry.\nRetry with: neon skills --agent cursor -y',
+				"GIT_NOT_FOUND",
+			],
+			[
+				'Failed to install Neon agent skills for: neon.\nDownloading Neon skills needs Git, and "git" was not found on PATH. Install Git (https://git-scm.com/downloads) or add it to PATH, then retry.\nRetry with: neon skills -s neon --agent cursor -y',
+				"GIT_NOT_FOUND",
+			],
 			["skills CLI failed:\nboom", "SKILLS_CLI_FAILED"],
 			[
-				"Could not read npm's release settings with `npm config get offline before min-release-age`:\nnpm error code EACCES\nRetry with: neon skills --agent cursor -y",
+				"Could not read npm's release settings with `npm config get npm-version offline before min-release-age`:\nnpm error code EACCES\nRetry with: neon skills --agent cursor -y",
 				"SKILLS_CLI_FAILED",
 			],
 			[

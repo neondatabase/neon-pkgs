@@ -5,6 +5,7 @@ packages:
     - "internals/*"
     # Test-only, never published. Same reason.
     - "tests/e2e-harness"
+    - "tests/npm-versions"
 
 # pnpm 10 blocks dependency lifecycle/build scripts by default. node-pty has
 # no linux-x64 prebuild, so it must run its `install` (node-gyp) step to

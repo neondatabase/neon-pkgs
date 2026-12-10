@@ -1,0 +1,10 @@
+{
+	"name": "@neon/npm-versions",
+	"version": "0.0.0",
+	"private": true,
+	"description": "Test-only npm releases for the CLI tests that run npx under a specific npm. Never published.",
+	"dependencies": {
+		"npm-10.9": "npm:npm@10.9.4",
+		"npm-11.13": "npm:npm@11.13.0"
+	}
+}

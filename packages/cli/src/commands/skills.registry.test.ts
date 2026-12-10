@@ -13,6 +13,7 @@ import { execa } from "execa";
 import { afterEach, describe, expect } from "vitest";
 
 import { test } from "../test_utils/fixtures";
+import { pinnedNpmBin } from "../test_utils/npm_versions";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -80,7 +81,7 @@ const tempDir = (prefix: string): string => {
 };
 
 /** An npm environment that reads no user or global `.npmrc` and caches in `home`. */
-const npmEnv = (home: string, registry: string): Record<string, string> => {
+const npmEnv = (home: string, registry: string) => {
 	const userconfig = join(home, ".npmrc");
 	const globalconfig = join(home, "global-npmrc");
 	writeFileSync(userconfig, "");
@@ -221,20 +222,74 @@ const runs = (file: string) =>
 		.split("\n")
 		.map((line) => JSON.parse(line));
 
+type NpmCase = {
+	name: string;
+	npm?: "10.9" | "11.13";
+	npmrc?: { location: "user" | "project" | "global"; content: string };
+};
+
+/** npm 11.10 through 11.14 refuse `--before` while an `.npmrc` sets `min-release-age`, and the reverse. */
+const NPM_CASES: NpmCase[] = [
+	{ name: "the npm on PATH" },
+	{ name: "npm 11.13 with no .npmrc settings", npm: "11.13" },
+	...(["user", "project", "global"] as const).map((location) => ({
+		name: `npm 11.13 with min-release-age=3 in the ${location} .npmrc`,
+		npm: "11.13" as const,
+		npmrc: { location, content: "min-release-age=3\n" },
+	})),
+	{
+		name: "npm 11.13 with min-release-age=14 in the user .npmrc",
+		npm: "11.13",
+		npmrc: { location: "user", content: "min-release-age=14\n" },
+	},
+	...[3, 10].map((days) => ({
+		name: `npm 11.13 with before ${days} days ago in the project .npmrc`,
+		npm: "11.13" as const,
+		npmrc: {
+			location: "project" as const,
+			content: `before=${new Date(Date.now() - days * DAY_MS).toISOString()}\n`,
+		},
+	})),
+	{
+		name: "npm 10.9 with min-release-age=3 in the user .npmrc",
+		npm: "10.9",
+		npmrc: { location: "user", content: "min-release-age=3\n" },
+	},
+];
+
 describe("neon skills behind a registry that refuses releases newer than 7 days", {
 	timeout: 120_000,
 }, () => {
-	test("installs and updates with releases at least 7 days old, dependencies included", async ({
+	test.for(
+		NPM_CASES,
+	)("installs and updates without a refused tarball: $name", async (npmCase, {
 		testCliCommand,
 	}) => {
 		const registry = await gatedRegistry();
 		const home = tempDir("neon-gated-home-");
 		const cwd = tempDir("neon-gated-cwd-");
 		const runFile = join(home, "skills-runs.jsonl");
+		const env = npmEnv(home, registry.url);
+		if (npmCase.npm !== undefined) {
+			const bin = pinnedNpmBin(npmCase.npm);
+			dirs.push(bin);
+			env.PATH = `${bin}:${env.PATH}`;
+		}
+		if (npmCase.npmrc !== undefined) {
+			const { location, content } = npmCase.npmrc;
+			writeFileSync(
+				location === "user"
+					? env.npm_config_userconfig
+					: location === "global"
+						? env.npm_config_globalconfig
+						: join(cwd, ".npmrc"),
+				content,
+			);
+		}
 		const options = {
 			cwd,
 			env: {
-				...npmEnv(home, registry.url),
+				...env,
 				CI: "true",
 				FAKE_SKILLS_RUNS: runFile,
 			},

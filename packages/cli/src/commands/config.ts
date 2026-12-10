@@ -105,6 +105,7 @@ import {
 	type AddOptions,
 	formatInstallCommand,
 	installArgs,
+	missingPackageManagerHint,
 	type PackageManager,
 	resolvePackageManager,
 	runCommandWithDetail,
@@ -287,6 +288,14 @@ const isNpmPeerConflict = (pm: PackageManager, detail: string): boolean =>
 const PEER_CONFLICT_HINT =
 	"npm stops on a peer dependency conflict in this project's dependency tree. --force accepts the conflict, which npm reports as a warning, and installs the Neon packages along with any peer dependencies the tree is missing.";
 
+const installFailureHint = (
+	pm: PackageManager,
+	detail: string,
+): string | undefined =>
+	isNpmPeerConflict(pm, detail)
+		? PEER_CONFLICT_HINT
+		: missingPackageManagerHint(pm);
+
 export class ConfigInstallFailed extends DetailedError {
 	/** The retry to run by hand. */
 	readonly command: string;
@@ -299,9 +308,7 @@ export class ConfigInstallFailed extends DetailedError {
 		);
 		this.name = "ConfigInstallFailed";
 		this.command = command;
-		this.hint = isNpmPeerConflict(pm, detail)
-			? PEER_CONFLICT_HINT
-			: undefined;
+		this.hint = installFailureHint(pm, detail);
 	}
 }
 
@@ -661,11 +668,12 @@ export const ensureConfigPackages = async (
 		if (props.requireInstall) {
 			throw new ConfigInstallFailed(retry, pm, result.detail);
 		}
+		const hint = installFailureHint(pm, result.detail);
 		log.warning(
 			"Could not install the config packages automatically with %s (%s).%s Run by hand: %s",
 			pm,
 			result.detail,
-			peerConflict ? ` ${PEER_CONFLICT_HINT}` : "",
+			hint ? ` ${hint}` : "",
 			retry,
 		);
 	}

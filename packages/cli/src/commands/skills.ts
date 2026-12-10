@@ -22,13 +22,14 @@ import {
 	SkillsLookupError,
 	skillsAddArgs,
 	skillsMetadata,
-	skillsReleaseCutoff,
+	skillsReleaseAgeFlag,
 	skillsUpdateArgs,
 	skillsUpdateDetail,
 	skillsUpdateHadNothing,
 } from "../skills/run.js";
 import {
 	mappedSkillsAgentNames,
+	skillsCliTargets,
 	skillsInstallableAgents,
 } from "../skills/targets.js";
 import { confirmSkillsUpdate } from "../skills/wizard.js";
@@ -322,24 +323,32 @@ export const installSkills = async (
 	}
 
 	const metadata = skillsMetadata("skills");
-	let before: Promise<string | undefined> | undefined;
+	let releaseAge: Promise<string | undefined> | undefined;
 	const rows: SkillsInstallRow[] = [];
 	const failed: SkillsInstallFailure[] = [];
 	const scope = scopeLabel(plan.scope);
-	for (const invocation of plan.invocations) {
-		const skills = invocation.skills.join(", ");
-		const args = skillsAddArgs({
-			source: invocation.source,
+	const targets = plan.invocations.flatMap((invocation) =>
+		skillsCliTargets({
 			skills: invocation.skills,
 			agents: mapped,
+			global: plan.scope === "global",
+			cwd,
+		}).map((target) => ({ source: invocation.source, ...target })),
+	);
+	for (const target of targets) {
+		const skills = target.skills.join(", ");
+		const args = skillsAddArgs({
+			source: target.source,
+			skills: target.skills,
+			agents: target.agents,
 			global: plan.scope === "global",
 			metadata,
 		});
 		try {
-			before ??= skillsReleaseCutoff(cwd);
+			releaseAge ??= skillsReleaseAgeFlag(cwd);
 			await runSkillsCli({
 				args,
-				before: await before,
+				releaseAge: await releaseAge,
 				cwd,
 			});
 			rows.push({
@@ -361,7 +370,7 @@ export const installSkills = async (
 			failed.push({
 				label: skills,
 				message,
-				skills: invocation.skills,
+				skills: target.skills,
 			});
 		}
 	}
@@ -458,7 +467,7 @@ const updateHandler = async (props: SkillsProps) => {
 	try {
 		const result = await runSkillsCli({
 			args,
-			before: await skillsReleaseCutoff(cwd),
+			releaseAge: await skillsReleaseAgeFlag(cwd),
 			cwd,
 		});
 		const output = `${result.stdout}\n${result.stderr}`;
