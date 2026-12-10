@@ -17,7 +17,6 @@
 	"createProjectBranchFunctionDeployment": {
 		"config": "JSON map of config variables, readable through the API, so never secrets. A current secret's name 409s.",
 		"environment": "JSON map of write-only secret variables; an empty value deletes one.",
-		"runtime": "The Node.js runtime for the deployment.",
 		"zip": "Base64 ZIP of the function source; required for the first deployment."
 	},
 	"deleteProjectBranchBucketObjectsByPrefix": {
@@ -27,6 +26,7 @@
 		"org_id": "Organization id from {{user.organizations}}.",
 		"granularity": "hourly reaches back 168 hours, daily 60 days, monthly one year.",
 		"metrics": "Metric names from the tool description; any other returns HTTP 400.",
+		"group_by": "model splits each metric per AI Gateway model, named in each value's model field. Every metric must then be ai_gateway_*; HTTP 400 where per-model grouping is not enabled.",
 		"from": "Period start, rounded to granularity.",
 		"to": "Period end, rounded to granularity."
 	},
@@ -40,6 +40,7 @@
 		"project_ids": "Up to 100 project ids. Omit for every project with history in the organization, including deleted ones.",
 		"granularity": "hourly reaches back 168 hours, daily 60 days, monthly one year.",
 		"metrics": "Metric names from the tool description. An unknown name returns no data rather than an error.",
+		"group_by": "model splits each metric per AI Gateway model, named in each value's model field. Every metric must then be ai_gateway_*; HTTP 400 where per-model grouping is not enabled.",
 		"from": "Period start, rounded to granularity.",
 		"to": "Period end, rounded to granularity."
 	},
