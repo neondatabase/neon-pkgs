@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect } from "vitest";
@@ -851,6 +851,84 @@ describe("functions", () => {
 			);
 		} finally {
 			rmSync(project, { recursive: true, force: true });
+		}
+	});
+
+	test("deploy without --runtime takes python314 from neon.ts", async ({
+		testCliCommand,
+	}) => {
+		const dir = mkdtempSync(join(tmpdir(), "neonctl-python-"));
+		try {
+			mkdirSync(join(dir, "api"));
+			writeFileSync(
+				join(dir, "api", "pyproject.toml"),
+				'[project]\nname = "api"\n',
+			);
+			writeFileSync(
+				join(dir, "neon.ts"),
+				'import { defineConfig } from "@neon/config/v1";\n' +
+					'export default defineConfig({ functions: { nodeapi: { name: "api", source: "./api", runtime: "python314", entrypoint: "main:app" } } });\n',
+			);
+			// nodeapi is deployed as nodejs24, so the Python path's runtime check stops it
+			// before anything is packaged.
+			await testCliCommand(
+				[
+					"functions",
+					"deploy",
+					"nodeapi",
+					"--env",
+					"K=V",
+					"--project-id",
+					"test-project-123456",
+					"--branch",
+					"main",
+				],
+				{
+					mockDir: "single_org",
+					cwd: dir,
+					code: 1,
+					stderr:
+						"ERROR: Function \"nodeapi\" is deployed as nodejs24, and a function's runtime can't change, so it can't be deployed as python314. " +
+						"To deploy it again, pass --runtime nodejs24. For python314 code, deploy a new function with another slug.",
+				},
+			);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("deploy without --runtime names the flag when neon.ts can't be read", async ({
+		testCliCommand,
+	}) => {
+		const dir = mkdtempSync(join(tmpdir(), "neonctl-python-"));
+		try {
+			writeFileSync(
+				join(dir, "index.mjs"),
+				"export default { fetch: () => new Response('ok') };\n",
+			);
+			writeFileSync(join(dir, "neon.ts"), "export default {\n");
+			const { stderr } = await testCliCommand(
+				[
+					"functions",
+					"deploy",
+					"myfunc",
+					"--env",
+					"K=V",
+					"--project-id",
+					"test-project-123456",
+					"--branch",
+					"main",
+				],
+				{ mockDir: "single_org", cwd: dir, code: 1 },
+			);
+			expect(stderr).toContain(
+				"ERROR: Couldn't read neon.ts for function \"myfunc\"'s runtime:",
+			);
+			expect(stderr).toContain(
+				"Pass --runtime nodejs24 or --runtime python314 to deploy without it.",
+			);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
 		}
 	});
 
