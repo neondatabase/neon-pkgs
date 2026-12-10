@@ -17,6 +17,12 @@ import { NEON_EMBEDDING_MODEL_IDS } from "../src/lib/neon-embedding-options.js";
 import { assertGatewayEnv, withRateLimitRetry } from "./helpers.js";
 
 const PROMPT = "Reply with exactly the single word pong.";
+/**
+ * The Gemini image models sometimes answer the prompt with an image, which costs 1120 output
+ * tokens on top of their reasoning (up to 954 tokens observed). A cap below that sum makes
+ * the gateway return finish_reason "length" with neither text nor an image.
+ */
+const MAX_OUTPUT_TOKENS = 4096;
 const CONCURRENCY = 4;
 
 type EmbeddingProviderOptions = { neon: { dimensions: number } };
@@ -24,6 +30,7 @@ type EmbeddingProviderOptions = { neon: { dimensions: number } };
 interface Generation {
 	text: string;
 	hasImage: boolean;
+	finishReason: string;
 }
 
 function containsImage(files: readonly { mediaType: string }[]): boolean {
@@ -49,10 +56,14 @@ const SDK_RUNNERS: readonly [SdkRunner, SdkRunner] = [
 				generateTextV6({
 					model: neon(modelId),
 					prompt: PROMPT,
-					maxOutputTokens: 2048,
+					maxOutputTokens: MAX_OUTPUT_TOKENS,
 				}),
 			);
-			return { text: result.text, hasImage: containsImage(result.files) };
+			return {
+				text: result.text,
+				hasImage: containsImage(result.files),
+				finishReason: result.finishReason,
+			};
 		},
 		async embed(model, value, providerOptions) {
 			const result = await withRateLimitRetry(() =>
@@ -74,10 +85,14 @@ const SDK_RUNNERS: readonly [SdkRunner, SdkRunner] = [
 				generateTextV7({
 					model: neon(modelId),
 					prompt: PROMPT,
-					maxOutputTokens: 2048,
+					maxOutputTokens: MAX_OUTPUT_TOKENS,
 				}),
 			);
-			return { text: result.text, hasImage: containsImage(result.files) };
+			return {
+				text: result.text,
+				hasImage: containsImage(result.files),
+				finishReason: result.finishReason,
+			};
 		},
 		async embed(model, value, providerOptions) {
 			const result = await withRateLimitRetry(() =>
@@ -200,10 +215,11 @@ async function verifyAllModels(
 		const results = await Promise.all(
 			batch.map(async (modelId) => {
 				try {
-					const { text, hasImage } = await runner.generate(modelId);
+					const { text, hasImage, finishReason } =
+						await runner.generate(modelId);
 					if (text.trim().length > 0) return null;
 					if (imageOutputIds.has(modelId) && hasImage) return null;
-					return `${modelId}: generated an empty response`;
+					return `${modelId}: generated an empty response (finishReason: ${finishReason})`;
 				} catch (error) {
 					const message =
 						error instanceof Error ? error.message : String(error);
