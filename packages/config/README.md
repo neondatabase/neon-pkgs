@@ -13,10 +13,11 @@ npm install @neon/config
 > **Requirements:** Node.js >= 20.19.
 
 A repository that only declares its services in `neon.ts`, such as one holding only Python
-functions, doesn't need this package installed. When `loadConfigFromFile` can't resolve an
-installed `@neon/config` from the config's directory, it serves the `@neon/config` and
+functions, doesn't need this package installed. When no `node_modules` at or above the
+config's directory holds `@neon/config`, `loadConfigFromFile` serves the `@neon/config` and
 `@neon/config/v1` imports from its own copy, which for the `neon` CLI is the one it ships. A
-project that has the package installed keeps using its own copy.
+copy reachable only through `NODE_PATH` doesn't count. A project that has the package
+installed keeps using its own copy.
 
 ## Define a policy
 

@@ -464,6 +464,50 @@ export default defineConfig({ functions: { api: { name: "API", source: "./api" }
 		}
 	}, 30_000);
 
+	// pnpm's bin shims set NODE_PATH for every command they start, so a CLI run through pnpm
+	// can require.resolve a copy from any directory. An ES module's import never looks there.
+	test("ignores a copy that only NODE_PATH reaches", async () => {
+		const seen = "__neonConfigDefineConfigSeenWithNodePath";
+		const marker = "__neonConfigLoadedFromNodePath";
+		const repo = makeTempRepo({
+			"neon.mjs": `import { defineConfig } from "@neon/config/v1";
+globalThis.${seen} = defineConfig;
+export default defineConfig({ functions: { api: { name: "API", source: "./api" } } });`,
+		});
+		const nodePath = makeTempRepo({
+			"@neon/config/package.json": JSON.stringify({
+				name: "@neon/config",
+				type: "module",
+				exports: { ".": "./index.js", "./v1": "./v1.js" },
+			}),
+			"@neon/config/index.js": "export {};",
+			"@neon/config/v1.js": `export function defineConfig(config) {
+  globalThis.${marker} = true;
+  return config;
+}`,
+		});
+		const g = globalThis as Record<string, unknown>;
+		process.env.NODE_PATH = nodePath.root;
+		nodeModule._initPaths();
+		try {
+			expect(
+				createRequire(join(repo.root, "neon.mjs")).resolve(
+					"@neon/config",
+				),
+			).toMatch(/@neon[\\/]config[\\/]index\.js$/);
+			const { config } = await loadConfigFromFile({ cwd: repo.root });
+			expect(config.functions?.api?.source).toBe("./api");
+			const own = await import("../v1.js");
+			expect(g[seen]).toBe(own.defineConfig);
+			expect(g[marker]).toBeUndefined();
+		} finally {
+			delete g[seen];
+			delete g[marker];
+			repo.cleanup();
+			nodePath.cleanup();
+		}
+	}, 30_000);
+
 	test("surfaces validation errors from the loader's own copy verbatim", async () => {
 		const repo = makeTempRepo({
 			"neon.ts": `import { defineConfig } from "@neon/config/v1";

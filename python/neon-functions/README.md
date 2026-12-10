@@ -4,8 +4,8 @@ Runtime helpers for Python [Neon Functions](https://neon.com).
 
 - **`wait_until`**: keep detached background work running after the response has been sent.
 
-The same code runs on Neon and anywhere else (`neon dev`, `uvicorn`, your tests), with no
-Neon-specific branching.
+The same code runs on Neon and anywhere else (`uvicorn`, your tests), with no Neon-specific
+branching.
 
 ## Install
 
