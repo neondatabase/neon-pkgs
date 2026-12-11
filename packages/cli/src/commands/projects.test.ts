@@ -259,7 +259,7 @@ describe("projects", () => {
 			["projects", "update", "test", "--enable-logical-replication"],
 			{
 				code: 1,
-				stderr: "ERROR: Enabling logical replication requires confirmation. Re-run interactively or pass --yes.",
+				stderr: "ERROR: No interactive terminal. Enabling logical replication requires confirmation; re-run interactively or pass --yes.",
 			},
 		);
 	});

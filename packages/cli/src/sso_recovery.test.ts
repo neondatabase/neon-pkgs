@@ -5,14 +5,12 @@ import { recoverFromSSO } from "./sso_recovery.js";
 
 vi.mock("open", () => ({ default: vi.fn() }));
 vi.mock("prompts", () => ({ default: vi.fn() }));
-vi.mock("./env.js", () => ({ isCi: vi.fn() }));
 vi.mock("./log.js", () => ({
 	log: { info: vi.fn(), error: vi.fn(), warning: vi.fn(), debug: vi.fn() },
 }));
 
 import open from "open";
 import prompts from "prompts";
-import { isCi } from "./env.js";
 import { log } from "./log.js";
 
 const STEP_UP_URL = "https://console.local/sso-step-up/org-1";
@@ -26,10 +24,11 @@ function fakeChild(): EventEmitter {
 const originalStdoutTTY = process.stdout.isTTY;
 const originalStdinTTY = process.stdin.isTTY;
 const originalArgv = process.argv;
+const originalCi = process.env.CI;
 
 /** Put the process in an interactive state (a real TTY on both streams, not CI, no --yes). */
 function makeInteractive() {
-	vi.mocked(isCi).mockReturnValue(false);
+	delete process.env.CI;
 	process.stdout.isTTY = true;
 	process.stdin.isTTY = true;
 	// A clean argv with no skip-prompts flag, so the default state is genuinely interactive.
@@ -48,6 +47,11 @@ afterEach(() => {
 	process.stdout.isTTY = originalStdoutTTY;
 	process.stdin.isTTY = originalStdinTTY;
 	process.argv = originalArgv;
+	if (originalCi === undefined) {
+		delete process.env.CI;
+	} else {
+		process.env.CI = originalCi;
+	}
 });
 
 // The step-up URL is carried in the message; the HTTP status varies (403, or 404-masked), so
@@ -122,7 +126,7 @@ describe("recoverFromSSO", () => {
 	});
 
 	it("prints the URL and does NOT open a browser or prompt in CI", async () => {
-		vi.mocked(isCi).mockReturnValue(true);
+		process.env.CI = "true";
 
 		const result = await recoverFromSSO(
 			ssoError("SSO_AUTHORIZATION_REQUIRED"),
@@ -138,8 +142,23 @@ describe("recoverFromSSO", () => {
 	});
 
 	it("prints the URL and does NOT open a browser or prompt without a TTY", async () => {
-		vi.mocked(isCi).mockReturnValue(false);
 		process.stdout.isTTY = false; // e.g. piped stdout / unattended shell
+
+		const result = await recoverFromSSO(
+			ssoError("SSO_AUTHORIZATION_REQUIRED"),
+			true,
+		);
+
+		expect(result).toBe(false);
+		expect(open).not.toHaveBeenCalled();
+		expect(prompts).not.toHaveBeenCalled();
+		expect(log.error).toHaveBeenCalledWith(
+			expect.stringContaining(STEP_UP_URL),
+		);
+	});
+
+	it("prints the URL and does NOT open a browser or prompt when stdin is not a TTY", async () => {
+		process.stdin.isTTY = false;
 
 		const result = await recoverFromSSO(
 			ssoError("SSO_AUTHORIZATION_REQUIRED"),

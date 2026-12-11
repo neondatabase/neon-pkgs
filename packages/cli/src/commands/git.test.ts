@@ -213,16 +213,20 @@ describe("cleanup", () => {
 
 		const spy = vi.spyOn(process, "cwd").mockReturnValue(repo);
 		try {
-			// `pruneNeonBranches: true` without `yes: true` and no TTY refuses non-interactively.
-			await cleanup({
-				apiClient: client as never,
-				apiKey: "",
-				apiHost: "",
-				output: "json",
-				contextFile,
-				projectId: "proj",
-				pruneNeonBranches: true,
-			});
+			// `pruneNeonBranches: true` without `yes: true` and no TTY refuses non-interactively and fails.
+			await expect(
+				cleanup({
+					apiClient: client as never,
+					apiKey: "",
+					apiHost: "",
+					output: "json",
+					contextFile,
+					projectId: "proj",
+					pruneNeonBranches: true,
+				}),
+			).rejects.toThrow(
+				/^No interactive terminal\. Refusing to delete 1 Neon branch\(es\) without confirmation; re-run interactively or pass --yes\.$/,
+			);
 		} finally {
 			spy.mockRestore();
 		}

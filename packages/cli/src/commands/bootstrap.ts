@@ -6,7 +6,7 @@ import {
 	recordCommandSuccessExtras,
 	recordScaffoldedTemplate,
 } from "../analytics.js";
-import { isCi } from "../env.js";
+import { isInteractiveTerminal } from "../env.js";
 import { resolveEnvFilePath } from "../env_file.js";
 import { didYouMean, REDACTED_INVALID_VALUE } from "../errors.js";
 import type { InitAuthOptions } from "../init/auth.js";
@@ -290,8 +290,7 @@ export const handler = async (
 	// --default is a non-interactive quick start: it fills in the template and
 	// directory and runs setup without asking, so it must not fall into the
 	// prompt path even on a TTY.
-	const interactive =
-		!props.default && Boolean(process.stdout.isTTY) && !isCi();
+	const interactive = !props.default && isInteractiveTerminal();
 	if (props.deploy) {
 		assertDeployable(props, interactive);
 	}
@@ -366,7 +365,7 @@ const resolveSelectedTemplate = async (
 
 	if (!interactive) {
 		throw new Error(
-			`No template selected. Re-run in an interactive terminal to pick one, or pass --template <id>. Available templates: ${templateIds(templates)}.`,
+			`No interactive terminal. No template selected; pass --template <id>. Available templates: ${templateIds(templates)}.`,
 		);
 	}
 
@@ -402,7 +401,7 @@ const resolveTargetDir = async (
 		}
 		if (!interactive) {
 			throw new Error(
-				`No target directory given. Pass one, e.g. \`${getCliName()} bootstrap my-app\` (or "." for the current directory).`,
+				`No interactive terminal. No target directory given; pass one, e.g. \`${getCliName()} bootstrap my-app\` (or "." for the current directory).`,
 			);
 		}
 		const { value } = await prompts({
@@ -787,7 +786,7 @@ const assertDeployable = (
 	}
 	if (!interactive && !props.default) {
 		throw new BootstrapInputError(
-			"--deploy outside an interactive terminal needs --default (-y).",
+			"No interactive terminal. --deploy needs --default (-y).",
 			"DEPLOY_NEEDS_DEFAULT",
 		);
 	}

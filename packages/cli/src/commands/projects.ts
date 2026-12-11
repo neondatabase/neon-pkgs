@@ -15,7 +15,7 @@ import {
 	scopedKeyProject,
 } from "../api.js";
 import { readContextFile, updateContextFile } from "../context.js";
-import { isCi, isInteractiveTerminal } from "../env.js";
+import { canPrompt } from "../env.js";
 import { log } from "../log.js";
 import {
 	projectCreateRequest,
@@ -501,9 +501,9 @@ const update = async (
 			);
 		}
 		if (!props.yes) {
-			if (isCi() || !process.stdin.isTTY) {
+			if (!canPrompt(props)) {
 				throw new Error(
-					"Enabling logical replication requires confirmation. Re-run interactively or pass --yes.",
+					"No interactive terminal. Enabling logical replication requires confirmation; re-run interactively or pass --yes.",
 				);
 			}
 			const { proceed } = await prompts({
@@ -669,7 +669,7 @@ const selectOrg = async (props: CommonProps) => {
 		);
 	}
 
-	if (!isInteractiveTerminal()) {
+	if (!canPrompt(props)) {
 		if (organizations.length === 1) {
 			return organizations[0].id;
 		}
