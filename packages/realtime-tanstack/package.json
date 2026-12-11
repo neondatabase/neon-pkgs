@@ -28,10 +28,16 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
+    },
+    "./server": {
+      "types": "./dist/server.d.ts",
+      "import": "./dist/server.js",
+      "default": "./dist/server.js"
     }
   },
   "files": [
     "README.md",
+    "THIRD_PARTY_NOTICES.md",
     "dist/",
     "package.json"
   ],
