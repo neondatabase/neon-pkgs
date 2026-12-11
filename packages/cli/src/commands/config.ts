@@ -64,7 +64,7 @@ import {
 	neonConfigFilename,
 	readContextFile,
 } from "../context.js";
-import { isCi, isInteractiveTerminal } from "../env.js";
+import { canPrompt, isCi, isInteractiveTerminal } from "../env.js";
 import { loadEnvFileIntoProcess } from "../env_file.js";
 import { DetailedError } from "../errors.js";
 import { log } from "../log.js";
@@ -476,7 +476,7 @@ const resolveServices = async (
 	if (props.pickServices) {
 		return props.pickServices();
 	}
-	if (isCi() || !process.stdout.isTTY) {
+	if (!isInteractiveTerminal()) {
 		return [];
 	}
 	return pickServicesInteractively();
@@ -1685,7 +1685,7 @@ export const applyCmd = async (props: ConfigProps): Promise<void> => {
 				if (context.overrides.length > 0) {
 					reportConflicts(props, context.overrides);
 				}
-				if (!canPromptForApply(props)) return false;
+				if (!canPrompt(props)) return false;
 				const proceed = await askToApply(context);
 				declined = !proceed;
 				return proceed;
@@ -1873,12 +1873,6 @@ const reportPushResult = (
 	}
 	out.text(`\nUtilized services: ${services.join(", ")}\n`);
 };
-
-/** A prompt needs both ends of a terminal, and would corrupt `-o json|yaml` on stdout. */
-const canPromptForApply = (props: ConfigProps): boolean =>
-	isInteractiveTerminal() &&
-	props.output !== "json" &&
-	props.output !== "yaml";
 
 const askToApply = async (context: PushConfirmContext): Promise<boolean> => {
 	const branch = JSON.stringify(context.branchName);
