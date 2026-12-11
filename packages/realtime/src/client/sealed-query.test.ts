@@ -75,6 +75,18 @@ describe("sealed query envelope check", () => {
 		).not.toThrow();
 	});
 
+	it.each([
+		"HPKE-P256-SHA256-A256GCM",
+		"HPKE-FUTURE-SHA256-A256GCM",
+	])("accepts a v3 envelope of another HPKE suite, %s", (alg) => {
+		const header = Buffer.from(
+			JSON.stringify({ alg, kid: "V0jKYYUsyVy0kRrL17dVJA", v: 3 }),
+		).toString("base64url");
+		expect(() =>
+			validateSealedQuery(withCapability(`${header}.enc..ciphertext.`)),
+		).not.toThrow();
+	});
+
 	it("accepts a v3 envelope without TextDecoder or atob", () => {
 		vi.stubGlobal("TextDecoder", undefined);
 		vi.stubGlobal("atob", undefined);
@@ -114,8 +126,20 @@ describe("sealed query envelope check", () => {
 			`${Buffer.from('{"alg":"HPKE-XWING-SHA256-A256GCM","kid":"","v":3}').toString("base64url")}.enc..ciphertext.`,
 		],
 		[
-			"an unknown alg",
-			`${Buffer.from('{"alg":"HPKE-X25519","kid":"k","v":3}').toString("base64url")}.enc..ciphertext.`,
+			"a non-HPKE alg",
+			`${Buffer.from('{"alg":"ECDH-ES","kid":"k","v":3}').toString("base64url")}.enc..ciphertext.`,
+		],
+		[
+			"an alg of just the HPKE- prefix",
+			`${Buffer.from('{"alg":"HPKE-","kid":"k","v":3}').toString("base64url")}.enc..ciphertext.`,
+		],
+		[
+			"a non-string alg",
+			`${Buffer.from('{"alg":3,"kid":"k","v":3}').toString("base64url")}.enc..ciphertext.`,
+		],
+		[
+			"an HPKE alg with v 2",
+			`${Buffer.from('{"alg":"HPKE-XWING-SHA256-A256GCM","kid":"k","v":2}').toString("base64url")}.enc..ciphertext.`,
 		],
 		[
 			"a v1/v2 header in the v3 layout",

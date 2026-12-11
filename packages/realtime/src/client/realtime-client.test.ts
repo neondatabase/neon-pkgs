@@ -2236,14 +2236,18 @@ describe("RealtimeClient credential recovery", () => {
 		client.close();
 	});
 
-	it("never retries a rejected v3 envelope with a legacy token", async () => {
+	it.each([
+		["X-Wing", undefined],
+		// A suite newer than this client: it still counts as an envelope.
+		["a later HPKE suite", "HPKE-FUTURE-SHA256-A256GCM"],
+	])("never retries a rejected v3 envelope of %s with a legacy token", async (_, alg) => {
 		vi.useFakeTimers();
 		useFakeWebSocket();
 		// The branch's keys endpoint answers "no key" during the recovery, so
 		// the app's refresh falls back to the secret.
 		const refreshQuery = vi.fn(async () => legacyV2Query("secret"));
 		const { client, subscription } = refreshedSubscription(
-			envelopeQuery("held"),
+			envelopeQuery("held", QUERY_FINGERPRINT, alg),
 			refreshQuery,
 		);
 		const socket = connectAndAdmit();
@@ -2654,10 +2658,11 @@ function legacyV2Query(
 function envelopeQuery(
 	payload: string,
 	queryFingerprint = QUERY_FINGERPRINT,
+	alg = "HPKE-XWING-SHA256-A256GCM",
 ): SealedLiveQuery<MessageRow> {
 	const header = Buffer.from(
 		JSON.stringify({
-			alg: "HPKE-XWING-SHA256-A256GCM",
+			alg,
 			kid: "V0jKYYUsyVy0kRrL17dVJA",
 			v: 3,
 		}),

@@ -36,15 +36,22 @@ export function validateSealedQuery<Row>(query: SealedLiveQuery<Row>): void {
 	}
 }
 
-const ENVELOPE_ALG = "HPKE-XWING-SHA256-A256GCM";
+// Any HPKE suite with v 3, as the proxy routes it: the client never opens an
+// envelope, so a newer suite from the server must pass an older bundle.
+function isEnvelopeHeader(header: Record<string, unknown>): boolean {
+	return (
+		typeof header.alg === "string" &&
+		header.alg.length > "HPKE-".length &&
+		header.alg.startsWith("HPKE-") &&
+		header.v === 3
+	);
+}
 
 /** Whether a capability is a v3 envelope rather than a legacy token. */
 export function isEnvelopeCapability(capability: string): boolean {
 	try {
-		return (
-			capabilityHeader(capability.split(".")[0] ?? "")?.alg ===
-			ENVELOPE_ALG
-		);
+		const header = capabilityHeader(capability.split(".")[0] ?? "");
+		return header !== undefined && isEnvelopeHeader(header);
 	} catch {
 		return false;
 	}
@@ -73,7 +80,7 @@ function validCapabilityShape(capability: string): boolean {
 				(header.v === 1 || header.v === 2)
 			);
 		}
-		if (header.alg === ENVELOPE_ALG) {
+		if (isEnvelopeHeader(header)) {
 			// enc in segment 2; segments 3 and 5 are empty.
 			return (
 				!!second &&
@@ -81,8 +88,7 @@ function validCapabilityShape(capability: string): boolean {
 				fifth === "" &&
 				keys === "alg,kid,v" &&
 				typeof header.kid === "string" &&
-				header.kid !== "" &&
-				header.v === 3
+				header.kid !== ""
 			);
 		}
 		return false;
