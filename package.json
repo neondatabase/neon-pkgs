@@ -46,7 +46,8 @@
 			"vite@8.3.8>postcss": "8.5.33",
 			"postcss@8.5.33>source-map-js": "1.2.2",
 			"ast-v8-to-istanbul@1.0.8>js-tokens": "10.0.0",
-			"@napi-rs/wasm-runtime@1.2.6>@tybys/wasm-util": "0.10.4"
+			"@napi-rs/wasm-runtime@1.2.6>@tybys/wasm-util": "0.10.4",
+			"tsdown@0.14.1>rolldown": "1.2.19"
 		}
 	},
 	"engines": {
