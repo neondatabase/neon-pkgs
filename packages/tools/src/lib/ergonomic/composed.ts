@@ -364,7 +364,7 @@ export const createBranchTool = (options: ToolClientOptions) =>
 			id: publishedId("branches.create"),
 			title: "Create branch",
 			description:
-				"Creates a branch from its parent's current data, with a read-write compute unless no_compute, and waits until it is ready. Returns no connection string; use {{postgres.connectionString}}.",
+				"Creates a branch from its parent's current data, with a read-write compute unless no_compute, and waits until it is ready. Use it for an isolated copy to develop or test on. Returns no connection string; use {{postgres.connectionString}}.",
 			inputSchema: createBranchInputSchema,
 			outputSchema: output.Branch,
 			annotations: writeAnnotations,
@@ -458,7 +458,7 @@ export const createProjectTool = (options: ToolClientOptions) =>
 			id: publishedId("projects.create"),
 			title: "Create project",
 			description:
-				"Creates a project with a default branch and read-write compute and waits until it is ready. Returns no connection string; use {{postgres.connectionString}}.",
+				"Creates a project with a default branch and read-write compute and waits until it is ready. Use it for a new Postgres database. Returns no connection string; use {{postgres.connectionString}}.",
 			inputSchema: createProjectInputSchema,
 			outputSchema: output.Project,
 			annotations: writeAnnotations,

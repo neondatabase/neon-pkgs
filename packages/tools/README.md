@@ -432,7 +432,7 @@ const tools = createNeonTools({
 	},
 });
 tools["projects.create"].description;
-// "Creates a project with a default branch and read-write compute and waits until it is ready. Returns no connection string; use get_connection_string."
+// "Creates a project with a default branch and read-write compute and waits until it is ready. Use it for a new Postgres database. Returns no connection string; use get_connection_string."
 tools["postgres.connectionString"].description;
 // "Get a connection string. Call it after create_projects."
 ```
