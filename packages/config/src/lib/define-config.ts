@@ -432,7 +432,7 @@ function resolveFunctionConfig(
 	const customDomains = resolveFunctionCustomDomains(def, tuning, branch);
 	return {
 		slug,
-		name: def.name,
+		name: def.name ?? slug,
 		source: def.source,
 		...splitFunctionEnv(def.env),
 		runtime: tuning.runtime ?? DEFAULT_FUNCTION_RUNTIME,

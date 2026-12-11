@@ -427,8 +427,8 @@ export type FunctionEnvValue = string | FunctionEnvVar;
  * user-configurable.
  */
 export interface FunctionDef {
-	/** Free-form display name. @example "Hello World" */
-	name: string;
+	/** Free-form display name. Defaults to the function's slug. @example "Hello World" */
+	name?: string;
 	/**
 	 * Path to the entry module or source directory, relative to `neon.ts` (or
 	 * absolute). A file is the entry; a directory is searched for `index.ts`,

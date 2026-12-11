@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { defineConfig, resolveConfig } from "./define-config.js";
 import { diffConfig, type PlanStep, type RemoteState } from "./diff.js";
 import type {
 	NeonScheduleTriggerSnapshot,
@@ -484,6 +485,38 @@ describe("diffConfig", () => {
 	});
 
 	describe("function display name", () => {
+		test.each([
+			"functions",
+			"preview.functions",
+		])("plans deploys with default and explicit names from %s", (path) => {
+			const functions = {
+				api: { source: "./api.ts" },
+				worker: { name: "Background worker", source: "./worker.ts" },
+			};
+			const config = defineConfig(
+				path === "functions"
+					? { functions }
+					: { preview: { functions } },
+			);
+			const resolved = resolveConfig(config, {
+				name: "main",
+				exists: true,
+			});
+			const { plan } = diffConfig(resolved, remote, {
+				updateExisting: false,
+			});
+
+			expect(plan).toMatchObject([
+				{ kind: "deploy-function", fn: { slug: "api", name: "api" } },
+				{
+					kind: "deploy-function",
+					fn: { slug: "worker", name: "Background worker" },
+					rename: { current: "worker", desired: "Background worker" },
+				},
+			]);
+			expect(plan[0]).not.toHaveProperty("rename");
+		});
+
 		const planDeploy = (desiredName: string, remoteName?: string) => {
 			const diff = diffConfig(
 				{
