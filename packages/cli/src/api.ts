@@ -77,9 +77,10 @@ let longRequests: Dispatcher | undefined;
  * default would fail it at 5 with `UND_ERR_HEADERS_TIMEOUT`, which the CLI reports as an
  * unreachable API. Proxy-aware when a proxy is configured, like the global dispatcher.
  *
- * Only requests sent through {@link getApiClient} get it. `@neon/config` uploads the
- * function archives of `neon deploy` and `neon config apply` with the global `fetch`, so
- * those uploads still wait at most 5 minutes for the console's answer.
+ * Every request the CLI's own clients send with such a timeout gets it: {@link getApiClient}'s,
+ * and `@neon/sdk`'s through {@link cliFetch}. `@neon/config` uploads the function archives of
+ * `neon deploy` and `neon config apply` with the global `fetch`, so those uploads still wait
+ * at most 5 minutes for the console's answer.
  */
 function longRequestDispatcher(): Dispatcher {
 	longRequests ??= withoutUndiciTimeouts(

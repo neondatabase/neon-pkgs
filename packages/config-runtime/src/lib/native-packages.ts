@@ -224,6 +224,9 @@ export type ArchiveLimits = {
  * The service's limits, as the public API spec states them for a function deploy's `zip`:
  * 256 MiB compressed, 1 GiB extracted, 262,144 entries. The service also allows at most
  * 262,144 directories, counting those the file paths imply; that one is not checked here.
+ *
+ * An archive of 65,535 entries or more must be written as ZIP64, which `zipFunctionBundle`
+ * does and fflate's `zipSync` does not. These checks pass either way.
  */
 export const DEFAULT_ARCHIVE_LIMITS: ArchiveLimits = {
 	maxZipBytes: 256 * 1024 * 1024,
