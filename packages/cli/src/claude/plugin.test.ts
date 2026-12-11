@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 
@@ -10,6 +10,9 @@ import {
 } from "./plugin.js";
 
 const read = (path: string) => readFileSync(path, "utf8");
+
+/** The launch's Node, as `neon claude` passes it. */
+const NODE = "/opt/node/bin/node";
 const readJson = (path: string): unknown => JSON.parse(read(path));
 
 /** The YAML frontmatter of an agent or skill file, as key → raw value. */
@@ -67,6 +70,7 @@ describe("writeRoutingPlugin", () => {
 			models: ["claude-haiku-5-5", "gpt-6-2-astra"],
 			routerName: "stable",
 			pricing: { "claude-haiku-5-5": { prompt: "0.0000001" } },
+			node: NODE,
 		});
 		const root = plugin.dir;
 		expect(root).toBe(join(dir.path, "plugin"));
@@ -122,7 +126,7 @@ describe("writeRoutingPlugin", () => {
 						hooks: [
 							{
 								type: "command",
-								command: `node "\${CLAUDE_PLUGIN_ROOT}/hooks/route.mjs"`,
+								command: `${NODE} "\${CLAUDE_PLUGIN_ROOT}/hooks/route.mjs"`,
 								timeout: 25,
 							},
 						],
@@ -134,7 +138,7 @@ describe("writeRoutingPlugin", () => {
 						hooks: [
 							{
 								type: "command",
-								command: `node "\${CLAUDE_PLUGIN_ROOT}/hooks/orchestrator.mjs"`,
+								command: `${NODE} "\${CLAUDE_PLUGIN_ROOT}/hooks/orchestrator.mjs"`,
 								timeout: 10,
 							},
 						],
@@ -181,7 +185,7 @@ describe("writeRoutingPlugin", () => {
 		// The status line runs the plugin's script, refreshed for background subagents.
 		expect(plugin.statusLine).toEqual({
 			type: "command",
-			command: `node ${join(root, "scripts/statusline.mjs")}`,
+			command: `${NODE} ${join(root, "scripts/statusline.mjs")}`,
 			padding: 0,
 			refreshInterval: 2,
 		});
@@ -198,11 +202,18 @@ describe("writeRoutingPlugin", () => {
 			name: "smart-router",
 			description: expect.stringContaining("smart routing"),
 			"argument-hint": "on|off|logs|usage",
-			"allowed-tools": `Bash(node ${script}:*)`,
+			"allowed-tools": `Bash(${NODE} ${script}:*)`,
 			"disable-model-invocation": "true",
 		});
-		// The arguments are single-quoted, so the shell expands nothing in them.
-		expect(bare).toContain(`!\`node ${script} '$ARGUMENTS'\``);
+		// M2: the arguments reach the script through a quoted heredoc with a per-launch
+		// delimiter, so the shell expands nothing in them.
+		const block = /```!\n([\s\S]*?)\n```/.exec(bare)?.[1] ?? "";
+		expect(block).toMatch(
+			new RegExp(
+				`^${NODE} ${script} <<'(NEON_SMART_ROUTER_[0-9a-f]{32})'\n\\$ARGUMENTS\n\\1$`,
+			),
+		);
+		expect(bare).not.toContain("'$ARGUMENTS'");
 		const routerHeader = /<!--([\s\S]*?)-->/.exec(bare)?.[1] ?? "";
 		expect(routerHeader).toContain(
 			"databricks/unity-gateway (skills/smart-router/SKILL.md)",
@@ -215,5 +226,51 @@ describe("writeRoutingPlugin", () => {
 		// Everything stays private to the user, like the settings file.
 		expect(statSync(join(root, "hooks")).mode & 0o777).toBe(0o700);
 		expect(statSync(join(root, "menu.json")).mode & 0o777).toBe(0o600);
+		// M3: the --add-dir copy, which Claude Code's file tools can reach, is read-only.
+		const skillDir = join(plugin.addDir, ".claude/skills/smart-router");
+		expect(statSync(join(skillDir, "SKILL.md")).mode & 0o777).toBe(0o400);
+		for (const path of [
+			plugin.addDir,
+			join(plugin.addDir, ".claude"),
+			join(plugin.addDir, ".claude/skills"),
+			skillDir,
+		]) {
+			expect(statSync(path).mode & 0o777).toBe(0o500);
+		}
+		await dir.remove();
+		expect(existsSync(dir.path)).toBe(false);
+	});
+
+	test("quotes a Node path that needs it, and draws a new heredoc delimiter per launch", async () => {
+		dir = await createLaunchDir();
+		const node = "/Users/me/Node Versions/bin/node";
+		const props = {
+			models: ["a", "b"],
+			routerName: "stable",
+			pricing: {},
+			node,
+		};
+		const plugin = await writeRoutingPlugin(dir, props);
+		const hooks = readJson(join(plugin.dir, "hooks/hooks.json")) as {
+			hooks: { PreToolUse: { hooks: { command: string }[] }[] };
+		};
+		expect(hooks.hooks.PreToolUse[0].hooks[0].command).toBe(
+			`"${node}" "\${CLAUDE_PLUGIN_ROOT}/hooks/route.mjs"`,
+		);
+		expect(plugin.statusLine.command).toBe(
+			`"${node}" ${join(plugin.dir, "scripts/statusline.mjs")}`,
+		);
+		const other = await createLaunchDir();
+		try {
+			const delimiter = (root: string) =>
+				/<<'(NEON_SMART_ROUTER_[0-9a-f]+)'/.exec(
+					read(join(root, "skills/smart-router/SKILL.md")),
+				)?.[1];
+			const again = await writeRoutingPlugin(other, props);
+			expect(delimiter(plugin.dir)).toBeDefined();
+			expect(delimiter(again.dir)).not.toBe(delimiter(plugin.dir));
+		} finally {
+			await other.remove();
+		}
 	});
 });

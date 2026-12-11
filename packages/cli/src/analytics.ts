@@ -721,6 +721,9 @@ export const commandSuccessProperties = (
 });
 
 const analyticsCommand = (args: AnalyticsEventArgs): string => {
+	// `neon claude` rejects positionals, which are usually a prompt typed before `--`: keep them
+	// out of the command, even on the error event sent for that rejection.
+	if (args._[0] === "claude") return "claude";
 	const command = args._.join(" ");
 	const prompt = args.question ?? args.prompt;
 	const raw =

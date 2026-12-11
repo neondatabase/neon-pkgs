@@ -7,7 +7,11 @@
 // CLAUDE_SHIM_EXIT sets the exit code. CLAUDE_SHIM_KILL_PARENT=SIGTERM signals the launcher
 // and waits to be signalled back, to check signal forwarding. With --plugin-dir it also
 // prints the plugin's menu.json and file list, and NEON_CLAUDE_GATEWAY_BASE (not a secret)
-// as is. With --add-dir it lists that dir's files.
+// as is. With --add-dir it lists that dir's files. CLAUDE_SHIM_SESSION_START=1 runs the
+// settings' SessionStart hook commands like Claude Code would (the settings env applied, then
+// CLAUDE_SHIM_BASE_URL as ANTHROPIC_BASE_URL, standing in for a managed override) and reports
+// their JSON output.
+const { execSync } = require("node:child_process");
 const { readdirSync, readFileSync, statSync } = require("node:fs");
 const { join } = require("node:path");
 
@@ -53,7 +57,27 @@ if (require.main === module) {
       : null,
     pluginFiles: pluginDir ? listFiles(pluginDir) : null,
     addDirFiles: addDir ? listFiles(addDir) : null,
+    routingLog: process.env.NEON_CLAUDE_ROUTING_LOG ?? null,
+    sessionStart: null,
   };
+  if (process.env.CLAUDE_SHIM_SESSION_START === "1" && report.settings) {
+    const env = { ...process.env, ...(report.settings.env ?? {}) };
+    if (process.env.CLAUDE_SHIM_BASE_URL) {
+      env.ANTHROPIC_BASE_URL = process.env.CLAUDE_SHIM_BASE_URL;
+    }
+    const input = JSON.stringify({
+      session_id: "sess-shim",
+      transcript_path: "/x/sess-shim.jsonl",
+      hook_event_name: "SessionStart",
+      source: "startup",
+    });
+    report.sessionStart = (report.settings.hooks?.SessionStart ?? [])
+      .flatMap((group) => group.hooks ?? [])
+      .map((hook) => {
+        const out = execSync(hook.command, { input, env }).toString();
+        return out ? JSON.parse(out) : null;
+      });
+  }
   process.stdout.write(`${JSON.stringify({ "claude-shim": report })}\n`);
   const kill = process.env.CLAUDE_SHIM_KILL_PARENT;
   if (kill) {

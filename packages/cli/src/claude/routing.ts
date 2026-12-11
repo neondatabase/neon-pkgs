@@ -13,18 +13,21 @@ export const MAX_ROUTE_OPTIONS = 128;
 
 const ROUTES_PATH = "/ai-gateway/routing/v1/routes";
 
-/** Each launch-time request; the hook has its own, shorter budget. */
-const REQUEST_TIMEOUT_MS = 20_000;
+/**
+ * All of launch-time discovery (the listing pages and `routes:validate`) shares this budget,
+ * so a slow gateway delays the launch by at most this much. The hook has its own, per spawn.
+ */
+export const DISCOVERY_BUDGET_MS = 10_000;
 
 /** A catalog this many pages long is a paging bug, not a catalog. */
 const MAX_MODEL_PAGES = 20;
 
 const LAUNCH_USER_AGENT = `neon-cli/${pkg.version} (neon-claude)`;
 
-/** Either the models to route between (2 or more), or why routing is off for this launch. */
 /** A model's per-token USD prices, as the gateway's model listing gives them. */
 export type ModelPricing = Record<string, unknown>;
 
+/** Either the models to route between (2 or more), or why routing is off for this launch. */
 export type SmartRoutingPlan =
 	| { models: string[]; pricing: Record<string, ModelPricing> }
 	| { unavailable: string };
@@ -62,6 +65,7 @@ const requestJson = async (
 	what: string,
 	url: string,
 	token: string,
+	signal: AbortSignal,
 	body?: unknown,
 ): Promise<{ status: number; text: string }> => {
 	try {
@@ -76,19 +80,23 @@ const requestJson = async (
 					: { "Content-Type": "application/json" }),
 			},
 			body: body === undefined ? undefined : JSON.stringify(body),
-			signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+			signal,
 		});
 		return { status: response.status, text: await response.text() };
 	} catch (err) {
+		if (signal.aborted) {
+			const reason: unknown = signal.reason;
+			throw new RoutingUnavailable(
+				`${what} failed (${reason instanceof Error && reason.name === "TimeoutError" ? "timed out" : "interrupted"})`,
+			);
+		}
 		// fetch wraps the network error, whose code (ECONNREFUSED, ENOTFOUND) is the useful part.
 		const inner = (err as { cause?: unknown } | undefined)?.cause;
 		const cause =
 			isObject(inner) && "code" in inner
 				? String(inner.code)
 				: err instanceof Error
-					? err.name === "TimeoutError"
-						? "timed out"
-						: err.message
+					? err.message
 					: String(err);
 		throw new RoutingUnavailable(`${what} failed (${cause})`);
 	}
@@ -101,6 +109,7 @@ const requestJson = async (
 const listEnabledModels = async (
 	baseUrl: string,
 	token: string,
+	signal: AbortSignal,
 ): Promise<{ models: string[]; pricing: Record<string, ModelPricing> }> => {
 	const models: string[] = [];
 	const pricing: Record<string, ModelPricing> = {};
@@ -113,6 +122,7 @@ const listEnabledModels = async (
 			"listing models",
 			url.toString(),
 			token,
+			signal,
 		);
 		if (status !== 200)
 			throw httpFailure("listing models failed", status, text);
@@ -147,7 +157,7 @@ const listEnabledModels = async (
 
 /**
  * At most MAX_ROUTE_OPTIONS models. Under the cap the catalog order is kept; over it,
- * Claude models go first so routing keeps the parent's own family, as ug does.
+ * Claude models go first so routing keeps the parent's own family.
  */
 export const capRouteModels = (models: readonly string[]): string[] => {
 	if (models.length <= MAX_ROUTE_OPTIONS) return [...models];
@@ -165,11 +175,13 @@ const validateModels = async (
 	token: string,
 	models: string[],
 	routerName: string,
+	signal: AbortSignal,
 ): Promise<string[]> => {
 	const { status, text } = await requestJson(
 		"routes:validate",
 		`${baseUrl}${ROUTES_PATH}:validate`,
 		token,
+		signal,
 		{
 			route_options: routeOptions(models),
 			route_selector: { router_name: routerName },
@@ -224,16 +236,27 @@ const validateModels = async (
 };
 
 /**
- * Lists the gateway's models and validates them with its router. Never throws: anything
- * that goes wrong is a reason to launch without routing.
+ * Lists the gateway's models and validates them with its router, within one total budget
+ * that `signal` (the launcher's Ctrl+C) can also cut short. Never throws: anything that goes
+ * wrong is a reason to launch without routing.
  */
 export const prepareSmartRouting = async (props: {
 	baseUrl: string;
 	token: string;
 	routerName: string;
+	signal?: AbortSignal;
+	budgetMs?: number;
 }): Promise<SmartRoutingPlan> => {
+	const budget = AbortSignal.timeout(props.budgetMs ?? DISCOVERY_BUDGET_MS);
+	const signal = props.signal
+		? AbortSignal.any([props.signal, budget])
+		: budget;
 	try {
-		const listed = await listEnabledModels(props.baseUrl, props.token);
+		const listed = await listEnabledModels(
+			props.baseUrl,
+			props.token,
+			signal,
+		);
 		const models = capRouteModels(listed.models);
 		if (models.length < 2) {
 			return {
@@ -246,12 +269,11 @@ export const prepareSmartRouting = async (props: {
 				props.token,
 				models,
 				props.routerName,
+				signal,
 			),
 			pricing: listed.pricing,
 		};
 	} catch (err) {
-		if (err instanceof RoutingUnavailable)
-			return { unavailable: err.message };
 		return {
 			unavailable: err instanceof Error ? err.message : String(err),
 		};

@@ -15,7 +15,7 @@ export type RecordedRequest = {
 	body: unknown;
 };
 
-type Fixtures = {
+export type Fixtures = {
 	runMockServer: (
 		mockDir: string,
 		onRequest?: (request: RecordedRequest) => void,

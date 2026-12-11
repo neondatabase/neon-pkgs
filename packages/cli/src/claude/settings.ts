@@ -11,6 +11,31 @@ export const GATEWAY_TOKEN_ENV = "NEON_CLAUDE_GATEWAY_TOKEN";
 
 export const DEFAULT_MODEL = "claude-sonnet-5-5";
 
+/** What Claude Code's `/model` aliases map to on the gateway. */
+export const PINNED_MODELS = {
+	opus: "claude-opus-5-5",
+	sonnet: "claude-sonnet-5-5",
+	haiku: "claude-haiku-5-5",
+} as const;
+
+/**
+ * Blanked in the launch settings, so the user's environment can't pick another backend or add
+ * a credential: the keys Claude Code would send, and every provider switch it honours (as of
+ * 2.1.325; `CLAUDE_CODE_USE_GATEWAY` is the host-managed gateway).
+ */
+const BLANKED_ENV = [
+	"ANTHROPIC_API_KEY",
+	"ANTHROPIC_AUTH_TOKEN",
+	"ANTHROPIC_CUSTOM_HEADERS",
+	"CLAUDE_CODE_USE_BEDROCK",
+	"CLAUDE_CODE_USE_VERTEX",
+	"CLAUDE_CODE_USE_FOUNDRY",
+	"CLAUDE_CODE_USE_ANTHROPIC_AWS",
+	"CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+	"CLAUDE_CODE_USE_MANTLE",
+	"CLAUDE_CODE_USE_GATEWAY",
+] as const;
+
 export type ClaudeSettings = Record<string, unknown>;
 
 /**
@@ -18,8 +43,9 @@ export type ClaudeSettings = Record<string, unknown>;
  * Anthropic dialect.
  *
  * The model ids are Neon's bare ids. The gateway matches them exactly, so Claude Code's own
- * default ids and `[1m]` suffixes would get a 400. The empty values switch off any provider or
- * key the user's environment selects, so the request cannot leave for another backend.
+ * default ids and `[1m]` suffixes would get a 400. The empty values switch off any provider,
+ * key or header the user's environment selects, so the request cannot leave for another
+ * backend. Managed settings outrank these; `managed.ts` checks them before the launch.
  */
 export const buildGatewaySettings = ({
 	baseUrl,
@@ -31,14 +57,11 @@ export const buildGatewaySettings = ({
 	apiKeyHelper: `printenv ${GATEWAY_TOKEN_ENV}`,
 	env: {
 		ANTHROPIC_BASE_URL: `${baseUrl}/anthropic`,
-		ANTHROPIC_API_KEY: "",
-		ANTHROPIC_AUTH_TOKEN: "",
-		CLAUDE_CODE_USE_BEDROCK: "",
-		CLAUDE_CODE_USE_VERTEX: "",
+		...Object.fromEntries(BLANKED_ENV.map((name) => [name, ""])),
 		ANTHROPIC_MODEL: model,
-		ANTHROPIC_DEFAULT_OPUS_MODEL: "claude-opus-5-5",
-		ANTHROPIC_DEFAULT_SONNET_MODEL: "claude-sonnet-5-5",
-		ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku-5-5",
+		ANTHROPIC_DEFAULT_OPUS_MODEL: PINNED_MODELS.opus,
+		ANTHROPIC_DEFAULT_SONNET_MODEL: PINNED_MODELS.sonnet,
+		ANTHROPIC_DEFAULT_HAIKU_MODEL: PINNED_MODELS.haiku,
 		CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS: "1",
 	},
 });
@@ -99,6 +122,35 @@ export const readUserSettings = async (
 					: String(err);
 		throw new Error(`Could not read --settings ${value}: ${reason}`);
 	}
+};
+
+/**
+ * The launch model: `--model`, else the passthrough `--settings` `model`, else the default.
+ * Claude Code itself ignores the settings `model` once `ANTHROPIC_MODEL` is set, so it is read
+ * here.
+ */
+export const resolveLaunchModel = (
+	flag: string | undefined,
+	userSettings: ClaudeSettings,
+): string => {
+	if (flag) return flag;
+	const { model } = userSettings;
+	return typeof model === "string" && model.trim() ? model : DEFAULT_MODEL;
+};
+
+/** Appends a SessionStart hook group after the user's own, keeping their other hooks. */
+export const addSessionStartHook = (
+	settings: ClaudeSettings,
+	group: Record<string, unknown>,
+): ClaudeSettings => {
+	const hooks = isPlainObject(settings.hooks) ? settings.hooks : {};
+	const sessionStart = Array.isArray(hooks.SessionStart)
+		? hooks.SessionStart
+		: [];
+	return {
+		...settings,
+		hooks: { ...hooks, SessionStart: [...sessionStart, group] },
+	};
 };
 
 /** Deep-merges plain objects; for anything else, including arrays, `ours` wins outright. */

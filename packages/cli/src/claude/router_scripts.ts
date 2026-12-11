@@ -1,3 +1,5 @@
+import { MODEL_KEY_SOURCE, ROUTED_AGENT_PREFIX } from "./script_shared.js";
+
 /**
  * The `/smart-router` command and the status line of `neon claude --smart-routing`, shipped
  * as strings like the routing hook (see route_hook.ts), so they reach `dist` and the binary
@@ -5,10 +7,9 @@
  *
  * Adapted from databricks/unity-gateway, Copyright (2026) Databricks, Inc., licensed under
  * the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). The text of
- * `/smart-router` follows ug's skill-relay text path: its CLI toggle replies, its text usage
- * report (smart_routing/codex_savings.py) and its `smart-router-logs --format table` boxes
- * (smart_routing/session_log.py), each relayed in a fenced text block.
- * The status line follows its Claude mod (smart-routing-status.ts, claude_statusline.py).
+ * `/smart-router` follows the upstream's skill-relay text path: its CLI toggle replies, its
+ * text usage report and its `smart-router-logs --format table` boxes, each relayed in a
+ * fenced text block. The status line follows its Claude status line.
  * Modified for Neon: data sources, names, and the router's Est. cost in the logs detail.
  *
  * The UX:
@@ -27,10 +28,10 @@
  * routing hook's JSONL log. Every figure is an estimate. Nothing prints a prompt or a token.
  *
  * The sources are template literals, so they must not contain a backtick or a dollar sign
- * followed by a brace.
+ * followed by a brace, except for the shared pieces templated in.
  */
 
-/** The header of every generated script: each carries text adapted from ug. */
+/** The header of every generated script: each carries text adapted from the upstream. */
 export const SCRIPT_ATTRIBUTION = [
 	"// Adapted from databricks/unity-gateway, Copyright (2026) Databricks, Inc., licensed under",
 	"// the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0).",
@@ -44,7 +45,6 @@ export const ROUTER_LIB_SOURCE =
 	String.raw`// Written by neon claude --smart-routing. Shared by /smart-router and the status line.
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -56,7 +56,7 @@ const ID_PREFIX_CHARS = 8;
 const MIN_ID_PREFIX_CHARS = 4;
 const DETAIL_LABEL_WIDTH = 17;
 const PROMPT_PLACEHOLDER = "(prompt not recorded)";
-const ROUTED_AGENT_MARKER = /(^|:)neon-route-/;
+const ROUTED_AGENT_MARKER = /(^|:)${ROUTED_AGENT_PREFIX}/;
 const PICO = 1000000000000n;
 
 export const isObject = (value) =>
@@ -106,18 +106,8 @@ const prices = () => {
   return isObject(pricing) && isObject(pricing.models) ? pricing.models : {};
 };
 
-/** A model id as the price list spells it: the gateway reports system.ai.<id>. */
-export const modelKey = (model) => {
-  let name = model.trim().toLowerCase().replace(/\[[^\]]*\]$/, "");
-  name = name.slice(name.lastIndexOf("/") + 1);
-  for (const prefix of ["system.ai.", "databricks-"]) {
-    if (name.startsWith(prefix)) {
-      name = name.slice(prefix.length);
-      break;
-    }
-  }
-  return name.replace(/\./g, "-");
-};
+/** A model id as the price list spells it. */
+export ${MODEL_KEY_SOURCE}
 
 const clean = (text) => String(text).replace(/[\u0000-\u001f\u007f-\u009f]/g, "�");
 
@@ -307,7 +297,7 @@ const fixed = (pico, digits, grouped = false) => {
   return whole + (digits ? "." + fraction : "");
 };
 
-/** ug's _report_cost: six decimals under a cent, else four; grouped thousands. */
+/** The upstream report's cost format: six decimals under a cent, else four; grouped thousands. */
 const reportCost = (pico) => {
   const magnitude = abs(pico);
   const sign = pico < 0n ? "-" : "";
@@ -315,7 +305,7 @@ const reportCost = (pico) => {
   return sign + "$" + fixed(magnitude, magnitude > 0n && magnitude < PICO / 100n ? 6 : 4, true);
 };
 
-/** ug's savings segment: a saving, or an honest cost increase. */
+/** The upstream's savings segment: a saving, or an honest cost increase. */
 export const savingsSegment = (saved, baseline) => {
   const magnitude = abs(saved);
   const percent = (magnitude * 100n * 2n + baseline) / (baseline * 2n);
@@ -390,7 +380,7 @@ export const summarize = (transcriptPath) => {
   return { status: "ok", running, actual, baseline, rerouted, requests, models };
 };
 
-// ---- /smart-router usage: ug's text report (smart_routing/codex_savings.py) ----
+// ---- /smart-router usage: the upstream's text usage report ----
 
 export const USAGE_UNAVAILABLE =
   "A Smart Routing usage estimate is not available yet. " +
@@ -442,16 +432,16 @@ export const usageReport = (summary) => {
   return lines.join("\n");
 };
 
-// ---- /smart-router logs: ug's --format table rendering (smart_routing/session_log.py) ----
-
-const routingLogPath = () =>
-  process.env.NEON_CLAUDE_ROUTING_LOG || join(homedir(), ".neon", "claude-routing.jsonl");
+// ---- /smart-router logs: the upstream's --format table rendering ----
 
 /** The session's routed decisions, oldest first. A decision's id hashes its log line. */
 export const sessionDecisions = (sessionId) => {
+  // neon claude sets the log's path for the session; without it there is no log to read.
+  const file = process.env.NEON_CLAUDE_ROUTING_LOG;
+  if (!file) return [];
   let text;
   try {
-    text = readFileSync(routingLogPath(), "utf8");
+    text = readFileSync(file, "utf8");
   } catch {
     return [];
   }
@@ -509,7 +499,7 @@ export const logsTable = (decisions) => {
   ].join("\n");
 };
 
-/** ug's skill checks an id before running anything, and otherwise asks for one from the table. */
+/** The upstream skill checks an id before running anything, and otherwise asks for one from the table. */
 export const ID_PATTERN = /^[0-9a-f]{4,32}$/;
 export const ID_HINT =
   "Ask for an ID from the table: an ID is 4 to 32 hex characters (0-9a-f). See /smart-router logs";
@@ -525,18 +515,35 @@ export const findDecision = (decisions, query) => {
   return matches[0];
 };
 
+/**
+ * A labelled value wrapped to the box, like Python's textwrap with break_long_words: a word
+ * longer than a whole line fills the rest of the current line and carries on below.
+ */
 const wrap = (label, value) => {
+  const indent = " ".repeat(DETAIL_LABEL_WIDTH);
   const lines = [];
   let line = label.padEnd(DETAIL_LABEL_WIDTH);
   let empty = true;
-  for (const word of value.split(/\s+/).filter(Boolean)) {
+  const newLine = () => {
+    lines.push(line);
+    line = indent;
+    empty = true;
+  };
+  for (let word of value.split(/\s+/).filter(Boolean)) {
     if (!empty && line.length + 1 + word.length > BOX_WIDTH) {
-      lines.push(line);
-      line = " ".repeat(DETAIL_LABEL_WIDTH);
-      empty = true;
+      if (word.length <= BOX_WIDTH - DETAIL_LABEL_WIDTH) newLine();
     }
-    line += (empty ? "" : " ") + word;
-    empty = false;
+    while (word) {
+      const room = BOX_WIDTH - line.length - (empty ? 0 : 1);
+      if (room <= 0) {
+        newLine();
+        continue;
+      }
+      line += (empty ? "" : " ") + word.slice(0, room);
+      word = word.slice(room);
+      empty = false;
+      if (word) newLine();
+    }
   }
   lines.push(line.trimEnd());
   return lines;
@@ -603,7 +610,7 @@ import {
 } from "./lib.mjs";
 
 const USAGE = "Usage: /smart-router on|off|logs|usage";
-// ug's CLI prints its toggle replies with print_success, which leads with this mark.
+// The upstream CLI prints its toggle replies with a leading success mark.
 const SUCCESS = "✔ ";
 
 const toggle = (enabled) => {
@@ -624,7 +631,7 @@ const logs = (args) => {
   if (args.length !== 2 || args[0] !== "--id") return USAGE;
   const query = args[1];
   if (!ID_PATTERN.test(query)) return ID_HINT;
-  // Lookup failures read like ug's smart-router-logs in text mode: "error: <message>".
+  // Lookup failures read like the upstream's smart-router-logs in text mode: "error: <message>".
   try {
     return decisionDetail(findDecision(decisions, query));
   } catch (err) {
@@ -636,14 +643,24 @@ const usage = () => {
   const session = currentSession();
   if (!routingEnabled() || !session || !session.transcriptPath) return USAGE_UNAVAILABLE;
   const summary = summarize(session.transcriptPath);
-  // Like ug, no estimate without a positive baseline to compare against.
+  // Like the upstream, no estimate without a positive baseline to compare against.
   if (summary.status === "unavailable" || (summary.status === "ok" && summary.baseline <= 0n)) return USAGE_UNAVAILABLE;
   return usageReport(summary);
 };
 
-const run = () => {
-  // The command passes its arguments as one word; split it the way a shell would not.
-  const args = process.argv.slice(2).join(" ").trim().split(/\s+/).filter(Boolean);
+/**
+ * The skill passes the typed text on stdin, through a quoted heredoc, so the shell expands
+ * nothing in it; arguments on the command line work too. Either is split on whitespace.
+ */
+const typedText = async () => {
+  if (process.argv.length > 2) return process.argv.slice(2).join(" ");
+  const chunks = [];
+  for await (const chunk of process.stdin) chunks.push(chunk);
+  return Buffer.concat(chunks).toString("utf8");
+};
+
+const run = (typed) => {
+  const args = typed.trim().split(/\s+/).filter(Boolean);
   const action = (args[0] ?? "").toLowerCase();
   if ((action === "on" || action === "off") && args.length === 1) return toggle(action === "on");
   if (action === "logs") return logs(args.slice(1));
@@ -653,7 +670,7 @@ const run = () => {
 
 let text;
 try {
-  text = run();
+  text = run(await typedText());
 } catch {
   text = USAGE_UNAVAILABLE;
 }
@@ -749,17 +766,22 @@ export const shellPath = (path: string): string =>
 
 /**
  * The `smart-router` skill: `/smart-router` (from `--add-dir`) and
- * `/neon-smart-routing:smart-router` (from the plugin). It runs the launch's script with the
- * typed arguments in single quotes, so the shell expands nothing in them, and the model only
- * relays the output. Users invoke it; the model does not.
+ * `/neon-smart-routing:smart-router` (from the plugin). Its shell block hands the typed
+ * arguments to the launch's script on stdin, in a quoted heredoc whose delimiter is drawn per
+ * launch, so the shell expands nothing in them and no typed line can end the heredoc early.
+ * The model only relays the output. Users invoke it; the model does not.
  */
-export const smartRouterSkill = (scriptPath: string): string => {
-	const script = shellPath(scriptPath);
+export const smartRouterSkill = (
+	scriptPath: string,
+	node: string,
+	delimiter: string,
+): string => {
+	const command = `${shellPath(node)} ${shellPath(scriptPath)}`;
 	return `---
 name: smart-router
 description: Turn Neon smart routing of subagents on or off for this session, list this session's routing decisions, or show estimated spending and savings. Usage /smart-router on|off|logs|usage.
 argument-hint: on|off|logs|usage
-allowed-tools: Bash(node ${script}:*)
+allowed-tools: Bash(${command}:*)
 disable-model-invocation: true
 ---
 
@@ -772,7 +794,11 @@ Modified for Neon: a launch-scoped script runs the command, and the wording.
 
 # Smart Router
 
-!\`node ${script} '$ARGUMENTS'\`
+\`\`\`!
+${command} <<'${delimiter}'
+$ARGUMENTS
+${delimiter}
+\`\`\`
 
 Relay the output above and stop. For \`usage\`, reply with ONLY a fenced \`text\` code block
 containing the report exactly, with no text before or after it. Preserve every row and
@@ -789,6 +815,8 @@ not show file paths or internal names unless the user asks about the implementat
 
 The usage figures are estimates: this session's token counts from its transcript, priced
 with the gateway's list prices. A routed subagent's baseline is the lead model it ran under.
+Actual leaves out Claude Code's background calls (the auto-mode classifier, session titles and summaries),
+which the transcript does not record.
 
 This affects subsequent subagent model selection in the current session, not the lead model.
 When the output says Smart Router is off, earlier neon-orchestrator instructions are

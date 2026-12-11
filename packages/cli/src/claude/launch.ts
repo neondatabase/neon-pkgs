@@ -3,7 +3,14 @@ import {
 	type StdioOptions,
 	spawn,
 } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+	chmod,
+	mkdir,
+	mkdtemp,
+	readdir,
+	rm,
+	writeFile,
+} from "node:fs/promises";
 import { constants, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -18,12 +25,29 @@ export type LaunchDir = {
 	 * parent dirs are created with mode 0700.
 	 */
 	writePrivateFile: (name: string, content: string) => Promise<string>;
+	/**
+	 * Makes `name`, a dir relative to the launch dir, read-only to everyone: files 0400, dirs
+	 * 0500. `remove` restores write access first.
+	 */
+	makeReadOnly: (name: string) => Promise<void>;
 	remove: () => Promise<void>;
+};
+
+/** Every dir under `dir`, `dir` included, parents first. */
+const dirsUnder = async (dir: string): Promise<string[]> => {
+	const dirs = [dir];
+	for (const entry of await readdir(dir, { withFileTypes: true })) {
+		if (entry.isDirectory()) {
+			dirs.push(...(await dirsUnder(join(dir, entry.name))));
+		}
+	}
+	return dirs;
 };
 
 export const createLaunchDir = async (): Promise<LaunchDir> => {
 	// mkdtemp creates the dir with mode 0700.
 	const path = await mkdtemp(join(tmpdir(), "neon-claude-"));
+	const readOnly: string[] = [];
 	return {
 		path,
 		writePrivateFile: async (name, content) => {
@@ -32,7 +56,27 @@ export const createLaunchDir = async (): Promise<LaunchDir> => {
 			await writeFile(file, content, { mode: 0o600, flag: "wx" });
 			return file;
 		},
-		remove: () => rm(path, { recursive: true, force: true }),
+		makeReadOnly: async (name) => {
+			const dirs = await dirsUnder(join(path, name));
+			// Children first, so each dir is still writable while its entries change.
+			for (const dir of [...dirs].reverse()) {
+				for (const entry of await readdir(dir, {
+					withFileTypes: true,
+				})) {
+					if (entry.isFile())
+						await chmod(join(dir, entry.name), 0o400);
+				}
+				await chmod(dir, 0o500);
+			}
+			readOnly.push(...dirs);
+		},
+		remove: async () => {
+			// rm can't unlink entries of a dir without write access.
+			for (const dir of readOnly) {
+				await chmod(dir, 0o700).catch(() => {});
+			}
+			await rm(path, { recursive: true, force: true });
+		},
 	};
 };
 
@@ -57,8 +101,12 @@ const RELAYED_SIGNALS: NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
 export class SignalRelay {
 	received?: NodeJS.Signals;
 	private child?: ChildProcess;
+	private readonly aborted = new AbortController();
+	/** Aborted by the first signal, to cut short whatever the launch is waiting for. */
+	readonly signal = this.aborted.signal;
 	private readonly onSignal = (signal: NodeJS.Signals) => {
 		this.received ??= signal;
+		this.aborted.abort();
 		const child = this.child;
 		if (child && child.exitCode === null && child.signalCode === null) {
 			child.kill(signal);

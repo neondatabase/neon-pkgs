@@ -1,19 +1,22 @@
+import { MODEL_KEY_SOURCE, ROUTED_AGENT_PREFIX } from "./script_shared.js";
+
 /**
  * The scripts the smart-routing plugin runs as Claude Code hooks, shipped as strings so they
  * reach `dist` and the standalone binary with the code that writes them. Each is a
- * self-contained Node ESM file: built-ins and global `fetch` only, since it runs under
- * whatever `node` Claude Code finds, with no access to the CLI's dependencies.
+ * self-contained Node ESM file: built-ins and global `fetch` only, since it runs under the
+ * launch's Node with no access to the CLI's dependencies.
  *
  * Both fail open. A hook that prints nothing and exits 0 leaves Claude Code doing what it
  * would have done without the plugin.
  *
  * The sources are template literals, so they must not contain a backtick or a dollar sign
- * followed by a brace.
+ * followed by a brace, except for the shared pieces templated in.
  */
 
 /**
  * PreToolUse on Agent|Task: picks a model for a general-purpose subagent with the gateway's
- * `routes:select`, and points the spawn at the plugin agent pinned to that model.
+ * `routes:select`, and points the spawn at the plugin agent pinned to that model. A spawn
+ * that names its own `model` is left alone: the caller chose it.
  *
  * `updatedInput` is returned without a `permissionDecision`, so the user's permission rules
  * still decide whether the spawn runs.
@@ -30,11 +33,10 @@ import {
   readFileSync,
   readSync,
 } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const ROUTED_AGENT_MARKER = "neon-route-";
+const ROUTED_AGENT_MARKER = ${JSON.stringify(ROUTED_AGENT_PREFIX)};
 const DEFAULT_TIMEOUT_MS = 20000;
 const RATIONALE_CHARS = 200;
 const TRANSCRIPT_TAIL_BYTES = 256 * 1024;
@@ -56,12 +58,14 @@ const readStdin = async () => {
   return Buffer.concat(chunks).toString("utf8");
 };
 
-/** One JSONL line per decision. It never holds the prompt or the token. */
+/**
+ * One JSONL line per decision, in NEON_CLAUDE_ROUTING_LOG (neon claude sets it). It never
+ * holds the prompt or the token.
+ */
 const writeRecord = (record) => {
   try {
-    const file =
-      process.env.NEON_CLAUDE_ROUTING_LOG ||
-      join(homedir(), ".neon", "claude-routing.jsonl");
+    const file = process.env.NEON_CLAUDE_ROUTING_LOG;
+    if (!file) return;
     mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
     appendFileSync(file, JSON.stringify(record) + "\n", { mode: 0o600 });
   } catch {
@@ -79,18 +83,7 @@ const routingEnabled = () => {
   }
 };
 
-/** A model id as the price list spells it: the gateway reports system.ai.<id>. */
-const modelKey = (model) => {
-  let name = model.trim().toLowerCase().replace(/\[[^\]]*\]$/, "");
-  name = name.slice(name.lastIndexOf("/") + 1);
-  for (const prefix of ["system.ai.", "databricks-"]) {
-    if (name.startsWith(prefix)) {
-      name = name.slice(prefix.length);
-      break;
-    }
-  }
-  return name.replace(/\./g, "-");
-};
+${MODEL_KEY_SOURCE}
 
 /** The lead's latest model in the transcript tail, else the launch model. */
 const parentModel = (transcriptPath) => {
@@ -252,6 +245,10 @@ const decide = async (payload, record) => {
     record.outcome = "skipped:subagent_type";
     return undefined;
   }
+  if (typeof input.model === "string" && input.model.trim() !== "") {
+    record.outcome = "skipped:explicit_model";
+    return undefined;
+  }
   const token = process.env.NEON_CLAUDE_GATEWAY_TOKEN;
   const base = process.env.NEON_CLAUDE_GATEWAY_BASE;
   if (!token || !base) {
@@ -276,6 +273,7 @@ const decide = async (payload, record) => {
     const option = menu.options.find((candidate) => candidate.model === picked.model);
     if (!option) throw new RouteError("unoffered_pick");
     record.picked = option.model;
+    // An empty model would still override the routed agent's own.
     const { model: _model, ...rest } = input;
     record.outcome = "routed";
     return {
@@ -322,6 +320,8 @@ const main = async () => {
   return output;
 };
 
+// A reader that went away (EPIPE) is not worth a crash: the spawn runs unchanged.
+process.stdout.on("error", () => process.exit(0));
 // Exit only once stdout is flushed: pipes are asynchronous on some platforms.
 const finish = (output) => {
   if (output) process.stdout.write(JSON.stringify(output), () => process.exit(0));
@@ -389,7 +389,10 @@ const main = async () => {
   if (!routingEnabled()) return undefined;
   const text = readFileSync(SKILL, "utf8");
   const end = text.startsWith("---\n") ? text.indexOf("\n---\n", 4) : -1;
-  const body = end === -1 ? text : text.slice(end + 5).trimStart();
+  // The attribution comment is for readers of the file, not for the model.
+  const body = (end === -1 ? text : text.slice(end + 5))
+    .trimStart()
+    .replace(/^<!--[\s\S]*?-->\s*/, "");
   return {
     hookSpecificOutput: {
       hookEventName: "SessionStart",
@@ -400,6 +403,7 @@ const main = async () => {
   };
 };
 
+process.stdout.on("error", () => process.exit(0));
 const finish = (output) => {
   if (output) process.stdout.write(JSON.stringify(output), () => process.exit(0));
   else process.exit(0);

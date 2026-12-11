@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { join } from "node:path";
 
 import pkg from "../pkg.js";
@@ -13,15 +13,13 @@ import {
 	smartRouterSkill,
 } from "./router_scripts.js";
 import type { ModelPricing } from "./routing.js";
+import { ROUTED_AGENT_PREFIX } from "./script_shared.js";
 
 /**
  * The launch-scoped Claude Code plugin behind `neon claude --smart-routing`, loaded with
  * `--plugin-dir`. Claude Code addresses a plugin's agents as `<plugin name>:<agent name>`.
  */
 export const ROUTING_PLUGIN_NAME = "neon-smart-routing";
-
-/** Every routed agent's name starts with this; the hook uses it to skip routed spawns. */
-const ROUTED_AGENT_PREFIX = "neon-route-";
 
 const PLUGIN_SUBDIR = "plugin";
 
@@ -88,29 +86,31 @@ const agentFile = (name: string, model: string): string =>
 		"",
 	].join("\n");
 
-const nodeHook = (script: string, timeout: number) => ({
-	type: "command",
-	command: `node "\${CLAUDE_PLUGIN_ROOT}/hooks/${script}"`,
-	timeout,
-});
-
-const HOOKS = {
-	description: "Neon smart routing for subagents",
-	hooks: {
-		PreToolUse: [
-			{
-				matcher: "Agent|Task",
-				// The script gives up on the gateway after 20 seconds, inside this limit.
-				hooks: [nodeHook("route.mjs", 25)],
-			},
-		],
-		SessionStart: [
-			{
-				matcher: "startup|resume|clear|compact",
-				hooks: [nodeHook("orchestrator.mjs", 10)],
-			},
-		],
-	},
+/** `node` is the launch's Node by absolute path, so the hooks don't depend on PATH. */
+const hooksFile = (node: string) => {
+	const nodeHook = (script: string, timeout: number) => ({
+		type: "command",
+		command: `${shellPath(node)} "\${CLAUDE_PLUGIN_ROOT}/hooks/${script}"`,
+		timeout,
+	});
+	return {
+		description: "Neon smart routing for subagents",
+		hooks: {
+			PreToolUse: [
+				{
+					matcher: "Agent|Task",
+					// The script gives up on the gateway after 20 seconds, inside this limit.
+					hooks: [nodeHook("route.mjs", 25)],
+				},
+			],
+			SessionStart: [
+				{
+					matcher: "startup|resume|clear|compact",
+					hooks: [nodeHook("orchestrator.mjs", 10)],
+				},
+			],
+		},
+	};
 };
 
 const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
@@ -126,7 +126,8 @@ export type RoutingPlugin = {
 
 /**
  * Writes the plugin into the launch dir, so it is removed with it. `models` are the options
- * `routes:validate` found eligible; `pricing` is the gateway's per-model prices.
+ * `routes:validate` found eligible; `pricing` is the gateway's per-model prices; `node` runs
+ * the hooks, the status line and `/smart-router`.
  */
 export const writeRoutingPlugin = async (
 	dir: LaunchDir,
@@ -134,6 +135,7 @@ export const writeRoutingPlugin = async (
 		models: readonly string[];
 		routerName: string;
 		pricing: Record<string, ModelPricing>;
+		node: string;
 	},
 ): Promise<RoutingPlugin> => {
 	const write = (name: string, content: string) =>
@@ -167,7 +169,7 @@ export const writeRoutingPlugin = async (
 			})),
 		}),
 	);
-	await write("hooks/hooks.json", json(HOOKS));
+	await write("hooks/hooks.json", json(hooksFile(props.node)));
 	await write("hooks/route.mjs", ROUTE_HOOK_SOURCE);
 	await write("hooks/orchestrator.mjs", ORCHESTRATOR_HOOK_SOURCE);
 	await write("skills/neon-orchestrator/SKILL.md", ORCHESTRATOR_SKILL);
@@ -178,18 +180,24 @@ export const writeRoutingPlugin = async (
 	await write("scripts/lib.mjs", ROUTER_LIB_SOURCE);
 	await write("scripts/smart-router.mjs", SMART_ROUTER_SCRIPT_SOURCE);
 	await write("scripts/statusline.mjs", STATUSLINE_SOURCE);
-	const skill = smartRouterSkill(join(root, "scripts", "smart-router.mjs"));
+	const skill = smartRouterSkill(
+		join(root, "scripts", "smart-router.mjs"),
+		props.node,
+		`NEON_SMART_ROUTER_${randomBytes(16).toString("hex")}`,
+	);
 	await write("skills/smart-router/SKILL.md", skill);
 	await dir.writePrivateFile(
 		`${SKILL_DIR_SUBDIR}/.claude/skills/smart-router/SKILL.md`,
 		skill,
 	);
+	// The added dir is open to Claude Code's file tools; nothing there should be rewritten.
+	await dir.makeReadOnly(SKILL_DIR_SUBDIR);
 	return {
 		dir: root,
 		addDir: join(dir.path, SKILL_DIR_SUBDIR),
 		statusLine: {
 			type: "command",
-			command: `node ${shellPath(join(root, "scripts", "statusline.mjs"))}`,
+			command: `${shellPath(props.node)} ${shellPath(join(root, "scripts", "statusline.mjs"))}`,
 			padding: 0,
 			refreshInterval: STATUS_LINE_REFRESH_SECONDS,
 		},

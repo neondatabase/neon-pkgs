@@ -1,8 +1,15 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import {
 	afterAll,
 	beforeAll,
@@ -284,6 +291,7 @@ beforeAll(async () => {
 		models: MODELS,
 		routerName: "stable",
 		pricing: PRICING,
+		node: process.execPath,
 	}));
 });
 
@@ -304,6 +312,7 @@ const run = (
 	script: string,
 	args: string[],
 	stdin = "",
+	env: Record<string, string | undefined> = {},
 ): Promise<{ stdout: string; stderr: string; code: number | null }> =>
 	new Promise((resolve, reject) => {
 		const child = spawn(
@@ -315,6 +324,7 @@ const run = (
 					HOME: tmpdir(),
 					NEON_CLAUDE_GATEWAY_TOKEN: TOKEN,
 					NEON_CLAUDE_ROUTING_LOG: logFile,
+					...env,
 				},
 				stdio: "pipe",
 			},
@@ -708,6 +718,161 @@ describe("statusline.mjs", () => {
 	])("garbage stdin %j gives the plain state line", async ([stdin]) => {
 		expect(plain(await statusline(stdin))).toBe(
 			"neon smart router  ON  — routing subagents",
+		);
+	});
+});
+
+describe("the /smart-router command line (M2)", () => {
+	/** What Claude Code runs for `/smart-router <typed>`: the skill's ```! block, substituted. */
+	const typed = (text: string) => {
+		const skill = readFileSync(
+			join(root, "skills/smart-router/SKILL.md"),
+			"utf8",
+		);
+		const block = /```!\n([\s\S]*?)\n```/.exec(skill)?.[1];
+		if (!block) throw new Error(`no shell block in ${skill}`);
+		return execFileSync(
+			"bash",
+			["-c", block.split("$ARGUMENTS").join(text)],
+			{
+				env: {
+					PATH: process.env.PATH,
+					HOME: tmpdir(),
+					NEON_CLAUDE_ROUTING_LOG: logFile,
+				},
+			},
+		)
+			.toString()
+			.trimEnd();
+	};
+
+	test("typed arguments reach the script", () => {
+		expect(typed("off")).toBe("✔ Smart Router is off for this session");
+		expect(state()).toEqual({ enabled: false });
+		expect(typed("  ON ")).toBe("✔ Smart Router is on for this session");
+	});
+
+	test.for([
+		["a quote", "on'"],
+		["a semicolon", "logs; touch MARKER"],
+		["a command substitution", "$(touch MARKER)"],
+		["backticks", "`touch MARKER`"],
+		// biome-ignore lint/suspicious/noTemplateCurlyInString: a shell payload, not a template.
+		["a variable", "${HOME}"],
+		["a newline", "on\ntouch MARKER"],
+	])("%s is text, not shell", ([, payload]) => {
+		const marker = join(
+			mkdtempSync(join(tmpdir(), "neon-sr-inject-")),
+			"x",
+		);
+		expect(typed(payload.split("MARKER").join(marker))).toBe(
+			"Usage: /smart-router on|off|logs|usage",
+		);
+		expect(existsSync(marker)).toBe(false);
+		expect(state()).toEqual({ enabled: true });
+	});
+});
+
+describe("logs detail wrapping (r1)", () => {
+	test("a word longer than the box breaks across lines like textwrap", async () => {
+		writeSession(root);
+		const word = `${"abcdefghij".repeat(15)}END`;
+		const line = JSON.stringify({
+			...ROUTED_1,
+			rationale: `See ${word} now`,
+		});
+		writeFileSync(logFile, `${line}\n`);
+		const out = await smartRouter(`logs --id ${lineId(line)}`);
+		const box = out.split("\n").filter((row) => row.startsWith("│"));
+		for (const row of box) expect(row).toHaveLength(77);
+		const rationale = box
+			.map((row) => row.slice(2, -2).trimEnd())
+			.filter(
+				(row, i, rows) =>
+					rows.findIndex((r) => r.startsWith("Rationale:")) <= i,
+			)
+			.slice(0, 4)
+			.map((row) => row.slice(17))
+			.join("");
+		expect(rationale).toContain(word);
+	});
+});
+
+describe("the generated scripts (M4, M6, M7)", () => {
+	test("logs reads only NEON_CLAUDE_ROUTING_LOG, never ~/.neon", async () => {
+		writeSession(root);
+		const home = mkdtempSync(join(tmpdir(), "neon-sr-home-"));
+		mkdirSync(join(home, ".neon"));
+		writeFileSync(
+			join(home, ".neon", "claude-routing.jsonl"),
+			`${JSON.stringify(ROUTED_1)}\n`,
+		);
+		const result = await run("smart-router.mjs", ["logs"], "", {
+			HOME: home,
+			NEON_CLAUDE_ROUTING_LOG: undefined,
+		});
+		expect(result.stdout).toContain(
+			"No routed subagents recorded this session yet.",
+		);
+	});
+
+	test("modelKey strips the gateway's system.ai. echo but keeps a databricks- prefix", () => {
+		const lib = pathToFileURL(join(root, "scripts/lib.mjs")).href;
+		const keys = execFileSync(process.execPath, [
+			"--input-type=module",
+			"-e",
+			`import { modelKey } from ${JSON.stringify(lib)};
+console.log(JSON.stringify(["system.ai.claude-sonnet-5-5", "databricks-claude-x", "a/b.c[1m]"].map(modelKey)));`,
+		]).toString();
+		expect(JSON.parse(keys)).toEqual([
+			"claude-sonnet-5-5",
+			"databricks-claude-x",
+			"b-c",
+		]);
+	});
+
+	test.for([
+		["scripts/lib.mjs"],
+		["scripts/smart-router.mjs"],
+		["scripts/statusline.mjs"],
+		["hooks/route.mjs"],
+		["hooks/orchestrator.mjs"],
+	])("%s names the upstream once, in its header, and no other repo's lines", ([
+		file,
+	]) => {
+		const text = readFileSync(join(root, file), "utf8");
+		expect(
+			text.split("databricks/unity-gateway").length,
+		).toBeLessThanOrEqual(2);
+		if (text.includes("databricks/unity-gateway")) {
+			expect(text.indexOf("databricks/unity-gateway")).toBeLessThan(100);
+		}
+		expect(text).not.toMatch(/\bug\b|\bUG\b/);
+		expect(text).not.toMatch(/\.(py|ts|go):\d/);
+		expect(text).not.toMatch(/\.py\b/);
+	});
+
+	test.for([
+		["router_scripts.ts"],
+		["route_hook.ts"],
+		["routing.ts"],
+		["plugin.ts"],
+	])("%s says databricks/unity-gateway, not ug", ([file]) => {
+		const text = readFileSync(
+			new URL(`./${file}`, import.meta.url),
+			"utf8",
+		);
+		expect(text).not.toMatch(/\bug\b|\bug's\b/);
+		expect(text).not.toMatch(/\.(py|ts|go):\d/);
+	});
+
+	test("the skill says Actual leaves out background calls", () => {
+		const skill = readFileSync(
+			join(root, "skills/smart-router/SKILL.md"),
+			"utf8",
+		);
+		expect(skill).toContain(
+			"Actual leaves out Claude Code's background calls (the auto-mode classifier, session titles and summaries)",
 		);
 	});
 });

@@ -125,14 +125,19 @@ export const parseGatewayCatalog = (body: unknown): GatewayCatalog | null => {
 	return unavailable ? { enabledIds, unavailable } : { enabledIds };
 };
 
-/** `/v1/models` is served only on the unified dialect; `/openai/v1` returns 404. */
+/**
+ * `/v1/models` is served only on the unified dialect; `/openai/v1` returns 404. `signal`
+ * bounds the request; without it, it runs as long as fetch does.
+ */
 export const fetchGatewayCatalog = async (
 	baseUrl: string,
 	token: string,
+	signal?: AbortSignal,
 ): Promise<GatewayCatalog | null> => {
 	try {
 		const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/models`, {
 			headers: { Authorization: `Bearer ${token}` },
+			...(signal ? { signal } : {}),
 		});
 		if (!res.ok) return null;
 		return parseGatewayCatalog(await res.json());

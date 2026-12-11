@@ -13,10 +13,13 @@ import { capRouteModels, prepareSmartRouting } from "./routing.js";
 
 const TOKEN = "nt_live_routingtoken_secret";
 
+/** A handler's answer that never comes. */
+const HANG = "hang";
+
 type Handler = (
 	url: URL,
 	body: unknown,
-) => { status: number; body: unknown } | undefined;
+) => { status: number; body: unknown } | typeof HANG | undefined;
 
 let handler: Handler;
 let received: {
@@ -45,6 +48,7 @@ beforeAll(async () => {
 				status: 404,
 				body: "404 page not found",
 			};
+			if (answer === HANG) return;
 			res.writeHead(answer.status, {
 				"content-type": "application/json",
 			});
@@ -62,6 +66,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+	server.closeAllConnections();
 	await new Promise((resolve) => server.close(resolve));
 });
 
@@ -275,5 +280,43 @@ describe("prepareSmartRouting", () => {
 			unavailable: expect.stringMatching(/^listing models failed/),
 		});
 		expect(JSON.stringify(result)).not.toContain(TOKEN);
+	});
+});
+
+describe("the discovery budget (M5)", () => {
+	const listing = (url: URL) =>
+		url.pathname === "/anthropic/v1/models"
+			? {
+					status: 200,
+					body: { data: [model("a"), model("b")], has_more: false },
+				}
+			: HANG;
+
+	test("one budget for all of discovery: a hung validate times out", async () => {
+		handler = listing;
+		const started = Date.now();
+		expect(
+			await prepareSmartRouting({
+				baseUrl: base,
+				token: TOKEN,
+				routerName: "stable",
+				budgetMs: 300,
+			}),
+		).toEqual({ unavailable: "routes:validate failed (timed out)" });
+		expect(Date.now() - started).toBeLessThan(2000);
+	});
+
+	test("Ctrl+C aborts discovery through the signal", async () => {
+		handler = () => HANG;
+		const controller = new AbortController();
+		setTimeout(() => controller.abort(), 100);
+		expect(
+			await prepareSmartRouting({
+				baseUrl: base,
+				token: TOKEN,
+				routerName: "stable",
+				signal: controller.signal,
+			}),
+		).toEqual({ unavailable: "listing models failed (interrupted)" });
 	});
 });

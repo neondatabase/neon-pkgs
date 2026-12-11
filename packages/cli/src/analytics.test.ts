@@ -220,6 +220,14 @@ describe("getAnalyticsEventProperties", () => {
 		).toBe("ask How do schema-only branches work?");
 	});
 
+	it("keeps text typed after neon claude out of command (I7)", () => {
+		expect(
+			getAnalyticsEventProperties({
+				_: ["claude", "fix", "the", "SECRET-PROMPT"],
+			}).command,
+		).toBe("claude");
+	});
+
 	it("puts a positional ask question on command the same way", () => {
 		expect(
 			getAnalyticsEventProperties({

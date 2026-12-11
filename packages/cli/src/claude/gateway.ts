@@ -1,5 +1,10 @@
 import { isNeonApiError, type NeonApiClient, retryOnLock } from "../api.js";
 import { log } from "../log.js";
+import {
+	aiGatewayModelsUrl,
+	buildAiGatewayNotice,
+	fetchGatewayCatalog,
+} from "../utils/ai_gateway_notice.js";
 
 const MINUTE_MS = 60_000;
 const UNIT_MS = { m: MINUTE_MS, h: 60 * MINUTE_MS, d: 24 * 60 * MINUTE_MS };
@@ -161,6 +166,49 @@ export const revokeGatewayCredential = async (props: {
 			`Could not revoke the gateway credential ${tokenId}; it expires on its own at ${expiresAt}. ` +
 				`Revoke it now with: neon credentials revoke ${tokenId} --project-id ${props.projectId} --branch ${props.branchId}` +
 				` (${err instanceof Error ? err.message : String(err)})`,
+		);
+	}
+};
+
+/** The catalog check gives up after this; an unread catalog never blocks the launch. */
+const CATALOG_TIMEOUT_MS = 10_000;
+
+/**
+ * After the mint: whether the account can serve the models this launch needs, from one GET of
+ * the branch gateway's `/v1/models`. Warns as `neon env pull` does (credits, a reduced model
+ * set), and fails when one of `models` is not enabled. An unreadable catalog stays silent.
+ */
+export const checkAccountModels = async (props: {
+	baseUrl: string;
+	token: string;
+	models: readonly string[];
+	projectId: string;
+	branchId: string;
+	signal: AbortSignal;
+}): Promise<void> => {
+	const catalog = await fetchGatewayCatalog(
+		props.baseUrl,
+		props.token,
+		AbortSignal.any([
+			props.signal,
+			AbortSignal.timeout(CATALOG_TIMEOUT_MS),
+		]),
+	);
+	const moreModelsUrl = aiGatewayModelsUrl(props.projectId, props.branchId);
+	const notice = buildAiGatewayNotice({
+		catalog: catalog ?? undefined,
+		moreModelsUrl,
+	});
+	if (notice) log.warning(notice.message);
+	if (!catalog) return;
+	const enabled = new Set(catalog.enabledIds);
+	const missing = [...new Set(props.models)].filter(
+		(model) => !enabled.has(model),
+	);
+	if (missing.length > 0) {
+		throw new Error(
+			`The AI Gateway doesn't serve ${missing.join(", ")} to this account, so Claude Code can't start on it. ` +
+				`Pick another model with --model, or request access: ${moreModelsUrl}`,
 		);
 	}
 };

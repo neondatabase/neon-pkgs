@@ -60,6 +60,7 @@ beforeAll(async () => {
 		models: MODELS,
 		routerName: "stable",
 		pricing: {},
+		node: process.execPath,
 	}));
 	hook = join(root, "hooks/route.mjs");
 });
@@ -148,11 +149,11 @@ const records = (): Record<string, unknown>[] =>
 
 describe("route.mjs", () => {
 	test("routes a general-purpose spawn to the picked model's agent", async () => {
+		// M8: no `model` here; a spawn that names one is left alone.
 		const input = {
 			description: "primes",
 			prompt: PROMPT,
 			subagent_type: "general-purpose",
-			model: "opus",
 			run_in_background: true,
 		};
 		const result = await runHook(payload(input));
@@ -242,6 +243,11 @@ describe("route.mjs", () => {
 				subagent_type: "neon-smart-routing:neon-route-claude-haiku-5-5",
 			},
 			"skipped:already_routed",
+		],
+		[
+			"a spawn with an explicit model (M8)",
+			{ prompt: PROMPT, subagent_type: "general-purpose", model: "opus" },
+			"skipped:explicit_model",
 		],
 	] as const)("skips %s", async ([, input, outcome]) => {
 		const result = await runHook(payload(input));
@@ -442,6 +448,74 @@ describe("route.mjs", () => {
 		});
 	});
 
+	test("a missing menu.json changes nothing (m1)", async () => {
+		const menu = join(root, "menu.json");
+		const saved = readFileSync(menu, "utf8");
+		rmSync(menu);
+		try {
+			const result = await runHook(payload({ prompt: PROMPT }));
+			expect(result).toMatchObject({ code: 0, stdout: "", stderr: "" });
+			expect(received).toHaveLength(0);
+			expect(records()[0].outcome).toBe("error:menu");
+		} finally {
+			writeFileSync(menu, saved, { mode: 0o600 });
+		}
+	});
+
+	test("without NEON_CLAUDE_ROUTING_LOG it writes no log, and nothing under ~/.neon (M4)", async () => {
+		const home = mkdtempSync(join(tmpdir(), "neon-route-home-"));
+		const result = await runHook(payload({ prompt: PROMPT }), {
+			HOME: home,
+			NEON_CLAUDE_ROUTING_LOG: undefined,
+		});
+		expect(
+			JSON.parse(result.stdout).hookSpecificOutput.updatedInput
+				.subagent_type,
+		).toBe("neon-smart-routing:neon-route-claude-haiku-5-5");
+		expect(existsSync(join(home, ".neon"))).toBe(false);
+	});
+
+	test("a reader that closed stdout early is not a crash (m8)", async () => {
+		const child = spawn(process.execPath, [hook], {
+			env: {
+				PATH: process.env.PATH,
+				NEON_CLAUDE_GATEWAY_TOKEN: TOKEN,
+				NEON_CLAUDE_GATEWAY_BASE: base,
+				NEON_CLAUDE_ROUTING_LOG: logFile,
+			},
+			stdio: "pipe",
+		});
+		let stderr = "";
+		child.stderr.on("data", (d: Buffer) => (stderr += d.toString()));
+		child.stdout.destroy();
+		child.stdin.end(JSON.stringify(payload({ prompt: PROMPT })));
+		const code = await new Promise((resolve) => child.on("exit", resolve));
+		expect(code).toBe(0);
+		expect(stderr).not.toContain("EPIPE");
+	});
+
+	test("the parent model keeps a databricks- prefix; only system.ai. is the gateway's (M6)", async () => {
+		const transcript = join(
+			mkdtempSync(join(tmpdir(), "neon-route-tx-")),
+			"t.jsonl",
+		);
+		writeFileSync(
+			transcript,
+			JSON.stringify({
+				type: "assistant",
+				message: {
+					id: "m1",
+					model: "system.ai.databricks-claude-sonnet-5-5",
+				},
+			}),
+		);
+		await runHook({
+			...payload({ prompt: PROMPT }),
+			transcript_path: transcript,
+		});
+		expect(records()[0].parent_model).toBe("databricks-claude-sonnet-5-5");
+	});
+
 	test("without a transcript, the parent model comes from ANTHROPIC_MODEL", async () => {
 		await runHook(payload({ prompt: PROMPT }), {
 			ANTHROPIC_MODEL: "claude-sonnet-5-5",
@@ -484,6 +558,15 @@ describe("orchestrator.mjs", () => {
 		const result = await runHook(start, {}, orchestrator());
 		expect(result).toMatchObject({ code: 0, stdout: "" });
 		expect(existsSync(join(root, "session.json"))).toBe(true);
+	});
+
+	test("the injected workflow leaves out the skill's attribution comment (m9)", async () => {
+		const result = await runHook(start, {}, orchestrator());
+		const context: string = JSON.parse(result.stdout).hookSpecificOutput
+			.additionalContext;
+		expect(context).not.toContain("<!--");
+		expect(context).not.toContain("Copyright");
+		expect(context).toContain("neon-orchestrator");
 	});
 
 	test("bad stdin still injects the workflow", async () => {
