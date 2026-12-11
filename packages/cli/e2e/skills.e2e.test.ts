@@ -1,8 +1,10 @@
 import {
 	existsSync,
+	lstatSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
+	realpathSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
@@ -86,6 +88,75 @@ describe("neon skills install", () => {
 			expect(Object.keys(lock.skills)).toEqual(["neon"]);
 		});
 	}
+
+	for (const scope of ["project", "global"] as const) {
+		it(`updates the shared .agents/skills copy an agent links to (${scope})`, async () => {
+			const { app, home, neon } = machine();
+			const root = scope === "global" ? home : app;
+			const scopeArgs = scope === "global" ? ["--global"] : [];
+			const linked = await neon(
+				[
+					"skills",
+					...scopeArgs,
+					"-y",
+					"-s",
+					"neon",
+					"--agent",
+					"claude-code",
+					"--agent",
+					"cursor",
+				],
+				false,
+			);
+			expect(linked.code, linked.stderr).toBe(0);
+			const shared = join(root, ".agents", "skills", "neon");
+			const agentDir = join(root, ".claude", "skills", "neon");
+			expect(lstatSync(agentDir).isSymbolicLink()).toBe(true);
+			const skillMd = join(shared, "SKILL.md");
+			const original = readFileSync(skillMd, "utf8");
+			writeFileSync(skillMd, `${original}\nstale copy\n`);
+
+			const update = await neon(
+				[
+					"skills",
+					...scopeArgs,
+					"-y",
+					"-s",
+					"neon",
+					"--agent",
+					"claude-code",
+				],
+				false,
+			);
+			expect(update.code, update.stderr).toBe(0);
+			expect(lstatSync(agentDir).isSymbolicLink()).toBe(true);
+			expect(realpathSync(agentDir)).toBe(realpathSync(shared));
+			expect(readFileSync(skillMd, "utf8")).toBe(original);
+		});
+	}
+
+	it("installs from a GitHub Copilot CLI shell, which exports core.fsmonitor to git", async () => {
+		const { app, neon } = machine({
+			GIT_CONFIG_COUNT: "4",
+			GIT_CONFIG_KEY_0: "core.quotePath",
+			GIT_CONFIG_VALUE_0: "false",
+			GIT_CONFIG_KEY_1: "safe.bareRepository",
+			GIT_CONFIG_VALUE_1: "explicit",
+			GIT_CONFIG_KEY_2: "credential.interactive",
+			GIT_CONFIG_VALUE_2: "false",
+			GIT_CONFIG_KEY_3: "core.fsmonitor",
+			GIT_CONFIG_VALUE_3: "false",
+		});
+		const install = await neon(
+			["skills", "-y", "-s", "neon", "--agent", "cursor"],
+			false,
+		);
+		expect(install.code, install.stderr).toBe(0);
+		const lock = JSON.parse(
+			readFileSync(join(app, "skills-lock.json"), "utf8"),
+		);
+		expect(Object.keys(lock.skills)).toEqual(["neon"]);
+	});
 });
 
 describe("neon skills status", () => {

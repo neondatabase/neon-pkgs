@@ -21,7 +21,7 @@ import {
 } from "./plan.js";
 import {
 	explainStatement,
-	runTransaction,
+	runStatementsInOrder,
 	sqlRowsOutputSchema,
 	sqlWriteAnnotations,
 } from "./run.js";
@@ -227,13 +227,15 @@ export const completeQueryTuningTool = (options: ToolClientOptions) =>
 		},
 		async (neonClient, input, signal, context) => {
 			const operationLog: string[] = [];
-			let results: Awaited<ReturnType<typeof runTransaction>> | undefined;
+			let results:
+				| Awaited<ReturnType<typeof runStatementsInOrder>>
+				| undefined;
 			if (
 				input.apply_changes &&
 				input.suggested_sql_statements.length > 0
 			) {
 				operationLog.push("Applying optimizations to main branch...");
-				results = await runTransaction(
+				results = await runStatementsInOrder(
 					neonClient,
 					{
 						project_id: input.project_id,

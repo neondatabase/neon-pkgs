@@ -1089,7 +1089,7 @@ export const operationFactories = {
 	"branch_id": zod.zCreateProjectBranchFunctionDeploymentPath.shape["branch_id"].describe("A br-... id, not a name."),
 	"slug": zod.zCreateProjectBranchFunctionDeploymentPath.shape["slug"],
 	"zip": z.base64().describe("Base64 ZIP of the function source; required for the first deployment.").optional(),
-	"runtime": zod.zCreateProjectBranchFunctionDeploymentBody.shape["runtime"].describe("The Node.js runtime for the deployment."),
+	"runtime": zod.zCreateProjectBranchFunctionDeploymentBody.shape["runtime"],
 	"environment": zod.zCreateProjectBranchFunctionDeploymentBody.shape["environment"].describe("JSON map of write-only secret variables; an empty value deletes one."),
 	"config": zod.zCreateProjectBranchFunctionDeploymentBody.shape["config"].describe("JSON map of config variables, readable through the API, so never secrets. A current secret's name 409s."),
 }),
@@ -2352,6 +2352,7 @@ export const operationFactories = {
 	"granularity": zod.zGetConsumptionHistoryPerBranchV2Query.shape["granularity"].describe("hourly reaches back 168 hours, daily 60 days, monthly one year."),
 	"org_id": zod.zGetConsumptionHistoryPerBranchV2Query.shape["org_id"].describe("Organization id from {{user.organizations}}."),
 	"metrics": zod.zGetConsumptionHistoryPerBranchV2Query.shape["metrics"].describe("Metric names from the tool description; any other returns HTTP 400."),
+	"group_by": zod.zGetConsumptionHistoryPerBranchV2Query.shape["group_by"].describe("model splits each metric per AI Gateway model, named in each value's model field. Every metric must then be ai_gateway_*; HTTP 400 where per-model grouping is not enabled."),
 }),
 				annotations: { readOnlyHint: true, openWorldHint: false },
 				requiresApproval: false,
@@ -2364,7 +2365,7 @@ export const operationFactories = {
 				},
 				invoke: (client, input, signal) =>
 					raw.getConsumptionHistoryPerBranchV2({
-			query: optionalGroup({ "cursor": input["cursor"], "limit": input["limit"], "project_ids": input["project_ids"], "branch_ids": input["branch_ids"], "from": input["from"], "to": input["to"], "granularity": input["granularity"], "org_id": input["org_id"], "metrics": input["metrics"] }, true),
+			query: optionalGroup({ "cursor": input["cursor"], "limit": input["limit"], "project_ids": input["project_ids"], "branch_ids": input["branch_ids"], "from": input["from"], "to": input["to"], "granularity": input["granularity"], "org_id": input["org_id"], "metrics": input["metrics"], "group_by": input["group_by"] }, true),
 			client,
 			signal,
 			throwOnError: true,
@@ -2425,6 +2426,7 @@ export const operationFactories = {
 	"granularity": zod.zGetConsumptionHistoryPerProjectV2Query.shape["granularity"].describe("hourly reaches back 168 hours, daily 60 days, monthly one year."),
 	"org_id": zod.zGetConsumptionHistoryPerProjectV2Query.shape["org_id"].describe("Organization id from {{user.organizations}}."),
 	"metrics": zod.zGetConsumptionHistoryPerProjectV2Query.shape["metrics"].describe("Metric names from the tool description. An unknown name returns no data rather than an error."),
+	"group_by": zod.zGetConsumptionHistoryPerProjectV2Query.shape["group_by"].describe("model splits each metric per AI Gateway model, named in each value's model field. Every metric must then be ai_gateway_*; HTTP 400 where per-model grouping is not enabled."),
 }),
 				annotations: { readOnlyHint: true, openWorldHint: false },
 				requiresApproval: false,
@@ -2437,7 +2439,7 @@ export const operationFactories = {
 				},
 				invoke: (client, input, signal) =>
 					raw.getConsumptionHistoryPerProjectV2({
-			query: optionalGroup({ "cursor": input["cursor"], "limit": input["limit"], "project_ids": input["project_ids"], "from": input["from"], "to": input["to"], "granularity": input["granularity"], "org_id": input["org_id"], "metrics": input["metrics"] }, true),
+			query: optionalGroup({ "cursor": input["cursor"], "limit": input["limit"], "project_ids": input["project_ids"], "from": input["from"], "to": input["to"], "granularity": input["granularity"], "org_id": input["org_id"], "metrics": input["metrics"], "group_by": input["group_by"] }, true),
 			client,
 			signal,
 			throwOnError: true,

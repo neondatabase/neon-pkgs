@@ -105,6 +105,7 @@ import {
 	type AddOptions,
 	formatInstallCommand,
 	installArgs,
+	missingPackageManagerHint,
 	type PackageManager,
 	resolvePackageManager,
 	runCommandWithDetail,
@@ -280,12 +281,32 @@ const DEPENDENCY_FIELDS = [
 	"optionalDependencies",
 ] as const;
 
+// npm's make-fetch-happen retries network errors while waiting for response
+// headers, but pacote does not retry a socket drop mid-tarball stream (e.g.
+// read ECONNRESET). Retry once on these transient codes before failing.
+const TRANSIENT_INSTALL_NETWORK_ERRORS = new Set([
+	"ECONNRESET",
+	"ETIMEDOUT",
+	"EAI_AGAIN",
+	"ERR_SOCKET_TIMEOUT",
+]);
+
+const TRANSIENT_INSTALL_RETRY_DELAY_MS = 1_000;
+
 // npm re-checks the whole tree on every add, so retrying without --force fails again.
 const isNpmPeerConflict = (pm: PackageManager, detail: string): boolean =>
 	pm === "npm" && detail === "ERESOLVE";
 
 const PEER_CONFLICT_HINT =
 	"npm stops on a peer dependency conflict in this project's dependency tree. --force accepts the conflict, which npm reports as a warning, and installs the Neon packages along with any peer dependencies the tree is missing.";
+
+const installFailureHint = (
+	pm: PackageManager,
+	detail: string,
+): string | undefined =>
+	isNpmPeerConflict(pm, detail)
+		? PEER_CONFLICT_HINT
+		: missingPackageManagerHint(pm);
 
 export class ConfigInstallFailed extends DetailedError {
 	/** The retry to run by hand. */
@@ -299,9 +320,7 @@ export class ConfigInstallFailed extends DetailedError {
 		);
 		this.name = "ConfigInstallFailed";
 		this.command = command;
-		this.hint = isNpmPeerConflict(pm, detail)
-			? PEER_CONFLICT_HINT
-			: undefined;
+		this.hint = installFailureHint(pm, detail);
 	}
 }
 
@@ -652,7 +671,20 @@ export const ensureConfigPackages = async (
 	if (!props.silent) {
 		log.info("Installing %s with %s…", missing.join(", "), pm);
 	}
-	const result = await run(pm, args, cwd);
+	let result = await run(pm, args, cwd);
+	if (!result.ok && TRANSIENT_INSTALL_NETWORK_ERRORS.has(result.detail)) {
+		if (!props.silent) {
+			log.warning(
+				"Install with %s hit a transient network error (%s); retrying once…",
+				pm,
+				result.detail,
+			);
+		}
+		await new Promise((resolve) =>
+			setTimeout(resolve, TRANSIENT_INSTALL_RETRY_DELAY_MS),
+		);
+		result = await run(pm, args, cwd);
+	}
 	if (!result.ok) {
 		const peerConflict = isNpmPeerConflict(pm, result.detail);
 		const retry = installCommandFrom(cwd, pm, missing, {
@@ -661,11 +693,12 @@ export const ensureConfigPackages = async (
 		if (props.requireInstall) {
 			throw new ConfigInstallFailed(retry, pm, result.detail);
 		}
+		const hint = installFailureHint(pm, result.detail);
 		log.warning(
 			"Could not install the config packages automatically with %s (%s).%s Run by hand: %s",
 			pm,
 			result.detail,
-			peerConflict ? ` ${PEER_CONFLICT_HINT}` : "",
+			hint ? ` ${hint}` : "",
 			retry,
 		);
 	}

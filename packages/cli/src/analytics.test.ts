@@ -1,3 +1,11 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+	assertValidProfileName,
+	DEFAULT_PROFILE,
+	resolveProfile,
+} from "@neon-internals/cli-core/profiles";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -5,12 +13,16 @@ import {
 	commandSuccessProperties,
 	getAnalyticsEventProperties,
 	getErrorAnalyticsEventProperties,
+	initAnalyticsClientMiddleware,
 	recordCommandSuccessExtras,
 	recordScaffoldedTemplate,
+	redactProfileNames,
 	storedCredentialAttribution,
 	takeCommandSuccessExtras,
 	telemetryCredential,
 } from "./analytics.js";
+import { matchErrorCode } from "./errors.js";
+import { resolveApiKeyFromEnv } from "./utils/middlewares.js";
 
 afterEach(() => {
 	takeCommandSuccessExtras();
@@ -409,5 +421,185 @@ describe("getErrorAnalyticsEventProperties credential ids", () => {
 		expect(properties.stack).not.toContain(
 			"nak_live_0123456789abcdef0123456789abcdef",
 		);
+	});
+});
+
+describe("profile names in error telemetry", () => {
+	const dirs: string[] = [];
+	const configWith = (profiles: Record<string, unknown>): string => {
+		const dir = mkdtempSync(join(tmpdir(), "neon-profile-telemetry-"));
+		dirs.push(dir);
+		writeFileSync(
+			join(dir, "profiles.json"),
+			JSON.stringify({ version: 1, profiles }),
+		);
+		return dir;
+	};
+	/** The two global middlewares that record the run's profile inputs, in `index.ts` order. */
+	const run = (args: { _: string[]; profile?: string; name?: string }) => {
+		resolveApiKeyFromEnv({ ...args });
+		initAnalyticsClientMiddleware({ ...args, analytics: false });
+	};
+	const thrown = (fn: () => unknown): Error => {
+		try {
+			fn();
+		} catch (error) {
+			if (error instanceof Error) return error;
+		}
+		throw new Error("expected an error");
+	};
+	const telemetry = (error: Error) =>
+		getErrorAnalyticsEventProperties(error, matchErrorCode(error.message));
+
+	afterEach(() => {
+		vi.unstubAllEnvs();
+		run({ _: [] });
+		for (const dir of dirs.splice(0)) {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("replaces the typed name and the stored names of `Unknown profile`", () => {
+		const dir = configWith({
+			DEFAULT: { credentials: "credentials.json" },
+			"acme-prod": { credentials: "credentials.acme-prod.json" },
+			"bob.personal": { credentials: "credentials.bob.personal.json" },
+		});
+		run({ _: ["projects", "list"], profile: "alice-secret" });
+		const error = thrown(() => resolveProfile(dir, "alice-secret"));
+		const properties = telemetry(error);
+
+		expect(properties.message).toBe(
+			'Unknown profile "<redacted profile>". Known profiles: <redacted profiles>. Create it with `neon profile create <redacted profile>`.',
+		);
+		expect(properties.errCode).toBe("UNKNOWN_ERROR");
+		for (const name of ["alice-secret", "acme-prod", "bob.personal"]) {
+			expect(properties.stack).not.toContain(name);
+		}
+		expect(error.message).toContain("alice-secret");
+	});
+
+	it("replaces NEON_PROFILE and the argument of a profile subcommand", () => {
+		vi.stubEnv("NEON_PROFILE", "  from-env ");
+		run({ _: ["profile", "create"], name: "carol secret!" });
+
+		expect(
+			telemetry(new Error("Profile from-env holds a browser sign-in."))
+				.message,
+		).toBe("Profile <redacted profile> holds a browser sign-in.");
+		expect(
+			telemetry(thrown(() => assertValidProfileName("carol secret!")))
+				.message,
+		).toBe(
+			'Invalid profile name "<redacted profile>". Use letters, digits, dot, dash or underscore, starting with a letter or digit.',
+		);
+	});
+
+	it("keeps the error code the original message matched", () => {
+		run({ _: ["projects", "list"], profile: "acme-prod" });
+		const properties = telemetry(
+			new Error(
+				'Not signed in: profile "acme-prod" has no stored credential, and this shell has no terminal to start a browser sign-in from.',
+			),
+		);
+
+		expect(properties.errCode).toBe("NOT_SIGNED_IN");
+		expect(properties.message).toBe(
+			'Not signed in: profile "<redacted profile>" has no stored credential, and this shell has no terminal to start a browser sign-in from.',
+		);
+	});
+
+	it("leaves stack frames and resources named by another command's --name alone", () => {
+		run({ _: ["branches", "create"], profile: "src", name: "main" });
+		const error = new Error(
+			'Branch main already exists for profile "src".',
+		);
+		const properties = telemetry(error);
+
+		expect(properties.message).toBe(
+			'Branch main already exists for profile "<redacted profile>".',
+		);
+		expect(properties.stack).toBe(
+			`Error: ${properties.message}${error.stack?.slice(`Error: ${error.message}`.length)}`,
+		);
+		expect(properties.stack).toMatch(/[\\/]src[\\/]/);
+	});
+
+	it("replaces stored names quoted by a malformed profiles.json", () => {
+		for (const [profiles, name] of [
+			[{ "acme\nprod": { credentials: "x.json" } }, "acme\nprod"],
+			[{ "acme-prod": {} }, "acme-prod"],
+			[
+				{ "acme-prod": { credentials: "x.json", apiHost: "nope" } },
+				"acme-prod",
+			],
+		] as const) {
+			const dir = configWith(profiles);
+			const message = telemetry(
+				thrown(() => resolveProfile(dir, DEFAULT_PROFILE)),
+			).message;
+			expect(message).not.toContain(name);
+			expect(message).toContain('"<redacted profile>"');
+		}
+	});
+
+	it("replaces stored names whatever word the run typed", () => {
+		const dir = configWith({ "acme-prod": { credentials: "x.json" } });
+		for (const word of [
+			"it",
+			"with",
+			"Create",
+			"Known",
+			"profiles",
+			"profile",
+		]) {
+			run({ _: ["projects", "list"], profile: word });
+			const message = telemetry(
+				thrown(() => resolveProfile(dir, "alice-secret")),
+			).message;
+			expect(message).not.toContain("acme-prod");
+			expect(message).not.toContain("<<");
+		}
+	});
+
+	it("ignores a typed name that is only whitespace", () => {
+		vi.stubEnv("NEON_PROFILE", " ");
+		run({ _: ["projects", "list"] });
+		const message =
+			'Fix the file before working with profile "DEFAULT" — it is the only record.';
+
+		expect(telemetry(new Error(message)).message).toBe(message);
+	});
+
+	it("leaves frames alone when the stack no longer starts with the message", () => {
+		run({ _: ["projects", "list"], profile: "src" });
+		const error = new Error("profile src is unusable");
+		const frames = error.stack?.slice(error.stack.indexOf("\n")) ?? "";
+		error.message = "changed after it was thrown";
+
+		expect(telemetry(error).stack).toBe(
+			`Error: profile <redacted profile> is unusable${frames}`,
+		);
+	});
+
+	it("matches whole names only, dots included", () => {
+		const names = [
+			"work",
+			"bob",
+			"bob.personal",
+			"a+b(c",
+			"profile",
+			"DEFAULT",
+		];
+
+		expect(
+			redactProfileNames(
+				"credentials.work.json, network, work-2, bob.personal, a+b(c, profile DEFAULT, <redacted profile>",
+				names,
+			),
+		).toBe(
+			"credentials.<redacted profile>.json, network, work-2, <redacted profile>, <redacted profile>, <redacted profile> DEFAULT, <redacted profile>",
+		);
+		expect(redactProfileNames("work", [])).toBe("work");
 	});
 });
