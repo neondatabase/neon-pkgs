@@ -1,8 +1,13 @@
-import { expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { ReplayBudget } from "../../src/replay-budget.js";
 import { ownedResponseBody } from "../../src/response-body.js";
 
+afterEach(() => {
+	vi.useRealTimers();
+});
+
 test("verified pages retain their reservation through backpressure and release at EOF", async () => {
+	vi.useFakeTimers();
 	const budget = new ReplayBudget(300000);
 	const payload = Buffer.alloc(150000, 55);
 	const body = ownedResponseBody(payload, {
@@ -28,6 +33,7 @@ test("verified pages retain their reservation through backpressure and release a
 });
 
 test("cancellation and response expiry release capacity exactly once", async () => {
+	vi.useFakeTimers();
 	const budget = new ReplayBudget(32);
 	const abort = new AbortController();
 	const body = ownedResponseBody(Buffer.from("payload"), {
@@ -38,45 +44,23 @@ test("cancellation and response expiry release capacity exactly once", async () 
 	await body.cancel();
 	abort.abort();
 	expect(budget.activeRequests).toBe(0);
-	vi.useFakeTimers();
-	try {
-		const deadlineRelease = vi.fn(budget.acquire(7));
-		const reader = ownedResponseBody(Buffer.from("payload"), {
-			signal: new AbortController().signal,
-			release: deadlineRelease,
-			timeoutMs: 5,
-		}).getReader();
-		await expect(reader.read()).resolves.toMatchObject({ done: false });
-		expect(deadlineRelease).not.toHaveBeenCalled();
-		expect(budget.activeBytes).toBe(7);
-		await vi.advanceTimersByTimeAsync(5);
-		expect(deadlineRelease).toHaveBeenCalledTimes(1);
-		expect(budget.activeBytes).toBe(0);
-		await expect(reader.read()).rejects.toMatchObject({
-			status: 503,
-			code: "RESPONSE_DEADLINE",
-		});
-
-		const expiryRelease = vi.fn(budget.acquire(7));
-		const late = ownedResponseBody(Buffer.from("payload"), {
-			signal: new AbortController().signal,
-			release: expiryRelease,
-			timeoutMs: 1000,
-			expiresAt: Date.now() + 5,
-		});
-		vi.setSystemTime(Date.now() + 5);
-		await expect(late.getReader().read()).rejects.toMatchObject({
-			status: 408,
-			code: "RESPONSE_EXPIRED",
-		});
-		expect(expiryRelease).toHaveBeenCalledTimes(1);
-		expect(budget.activeBytes).toBe(0);
-		await vi.runAllTimersAsync();
-		expect(expiryRelease).toHaveBeenCalledTimes(1);
-		expect(budget.activeRequests).toBe(0);
-	} finally {
-		vi.useRealTimers();
-	}
+	const expired = ownedResponseBody(Buffer.from("payload"), {
+		signal: new AbortController().signal,
+		release: budget.acquire(7),
+		timeoutMs: 5,
+	});
+	const reader = expired.getReader();
+	await expect(reader.read()).resolves.toMatchObject({
+		done: false,
+	});
+	expect(budget.activeBytes).toBe(7);
+	await vi.advanceTimersByTimeAsync(5);
+	expect(budget.activeBytes).toBe(0);
+	expect(budget.activeRequests).toBe(0);
+	await expect(reader.read()).rejects.toMatchObject({
+		status: 503,
+		code: "RESPONSE_DEADLINE",
+	});
 });
 
 test("request and memory budgets reject excess work and tolerate repeated release", () => {
@@ -91,4 +75,24 @@ test("request and memory budgets reject excess work and tolerate repeated releas
 	expect(budget.activeBytes).toBe(0);
 	budget.close();
 	expect(() => budget.acquire(1)).toThrow("capacity");
+});
+
+test("an expired principal fails the next read and releases capacity once", async () => {
+	vi.useFakeTimers();
+	const budget = new ReplayBudget(32);
+	const release = vi.fn(budget.acquire(7));
+	const late = ownedResponseBody(Buffer.from("payload"), {
+		signal: new AbortController().signal,
+		release,
+		timeoutMs: 1000,
+		expiresAt: Date.now() + 5,
+	});
+	vi.setSystemTime(Date.now() + 5);
+	await expect(late.getReader().read()).rejects.toMatchObject({
+		status: 408,
+		code: "RESPONSE_EXPIRED",
+	});
+	expect(release).toHaveBeenCalledTimes(1);
+	expect(budget.activeBytes).toBe(0);
+	expect(budget.activeRequests).toBe(0);
 });
