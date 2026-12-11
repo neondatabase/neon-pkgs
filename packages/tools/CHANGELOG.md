@@ -1,5 +1,14 @@
 # @neon/tools
 
+## 2.23.1
+
+### Patch Changes
+
+- 3864db3: `queryTuning.complete` now applies `suggested_sql_statements` one at a time, in order, outside a transaction, so `CREATE INDEX CONCURRENTLY` works. When one of several statements fails, the rest are skipped and the error says how many were already applied.
+- Updated dependencies [7596337]
+  - @neon/sdk@7.23.1
+  - @neon/effect@0.5.18
+
 ## 2.23.0
 
 ### Minor Changes

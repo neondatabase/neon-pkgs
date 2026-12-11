@@ -1,5 +1,30 @@
 # neon
 
+## 9.15.5
+
+### Patch Changes
+
+- 0881f4c: `neon bucket object list` no longer prints "No objects found." under the folder list when every object in the listed level sits inside a folder. The message now appears only when the listing is empty.
+- 661bb85: A command that the CLI retries after refreshing an expired sign-in or completing an SSO step-up now runs with its original arguments. Before, the retry of a subcommand with a required argument, such as `neon branches delete <id|name>`, failed with "Not enough non-option arguments".
+- 89bdbca: Fix the standalone `neon` binaries failing to evaluate `neon.ts` or `neon.mjs`, so `neon env pull`, `neon config plan`, and the other commands that read the project config work in them.
+- 7596337: When a host answers with a 2xx HTML page instead of the Neon API, for example an `--api-host` that points at a web app or a proxy page, `@neon/sdk` now returns a `NeonClientError` that names the URL. `neon projects list` prints that error instead of crashing with a `TypeError`, and commands such as `neon orgs list` no longer print empty results.
+- 4df2e7f: When `neon init`, `neon config init`, `neon config add`, or `neon functions new` cannot install `@neon/config` and `@neon/env` because the project's package manager (such as pnpm or bun) is not on PATH, the output now says so, and says to add it to PATH or install it, for example with `npm install -g pnpm`.
+- 76d4ea4: `neon init` no longer fails at the skills step on Node.js older than 22.20 when it picks the agent setup itself, as `neon init -y` does. It skips skills, finishes the plugin, MCP, link, and `neon.ts` steps, and lists the `neon skills` command to run after you upgrade Node.js. `--skill` and MCP flags still fail on an older Node.js.
+- a05c727: `neon init -y` now fails at the link step and says why when your stored credential can't be read, such as a locked OS keyring item or a damaged `credentials.json` or `profiles.json`, as other commands do. Before, it treated you as signed out: it skipped the link and exited 0, or, from a coding agent, reported a failed browser sign-in. Without `--mcp-auth`, init's MCP step still configures OAuth in that case.
+- 98da924: Without Git, `neon init` now says which plugin and skills retries need Git and prints a `neon mcp --oauth` command that sets up the Neon MCP server for the plugin's agents without it. `neon skills` and `neon skills update` print one sentence naming Git instead of the skills CLI's clone error.
+- 1be541c: `neon mcp --project --agent codex` (and `neon init` / `neon bootstrap` with project-level MCP for Codex) now warns when Codex does not trust the project yet. Codex skips a project's `.codex/config.toml` until you trust the folder, so the Neon server stayed missing even though the CLI reported it as installed.
+- f2c5170: `neon projects list` and `neon projects create` no longer open the organization picker without a terminal. With one organization they use it; with several they fail with an error that lists the IDs to pass with `--org-id`.
+- d159b62: Errors sent with telemetry now replace profile names, the ones you pass with `--profile`, `NEON_PROFILE`, or `neon profile create|rotate-key|remove` and the ones listed in `profiles.json`, with `<redacted profile>`. The terminal still prints them.
+- aa40ad3: Retry installing `@neon/config` and `@neon/env` once in `neon init` and `neon config init` when the package manager fails with a transient network error (`ECONNRESET`, `ETIMEDOUT`, `EAI_AGAIN`, or `ERR_SOCKET_TIMEOUT`).
+- 40f7afc: `neon skills`, `neon skills update`, and the skills step of `neon init` and `neon bootstrap` now work in shells that set `core.fsmonitor` through `GIT_CONFIG_*` environment variables, as GitHub Copilot CLI does, instead of failing because the skills CLI refused to clone.
+- f53bbfd: `neon skills`, `neon init`, and `neon bootstrap` now update a skill's shared copy in `.agents/skills` when installing for one agent, and keep that agent's link to it. Before, they replaced the link with a standalone copy in the agent's own folder (such as `.claude/skills`) and left the shared copy outdated.
+- 7f673d2: Wait for the `create_branch` operation to finish before returning a newly created branch in `neon checkout --create`, interactive `neon link` branch creation, and `@neon/config`'s `createBranch`. Previously, reading the new branch's Object Storage buckets immediately after creation could race with branch cloning and return an empty list, causing `neon checkout --create` to strip existing `AWS_*` variables from `.env.local`.
+- Updated dependencies [7596337]
+- Updated dependencies [7f673d2]
+  - @neon/sdk@7.23.1
+  - @neon/config@1.14.20
+  - @neon/config-runtime@1.14.11
+
 ## 9.15.4
 
 ### Patch Changes

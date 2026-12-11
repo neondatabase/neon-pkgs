@@ -1,5 +1,13 @@
 # @neondatabase/config
 
+## 1.14.20
+
+### Patch Changes
+
+- 7f673d2: Wait for the `create_branch` operation to finish before returning a newly created branch in `neon checkout --create`, interactive `neon link` branch creation, and `@neon/config`'s `createBranch`. Previously, reading the new branch's Object Storage buckets immediately after creation could race with branch cloning and return an empty list, causing `neon checkout --create` to strip existing `AWS_*` variables from `.env.local`.
+- Updated dependencies [7596337]
+  - @neon/sdk@7.23.1
+
 ## 1.14.19
 
 ### Patch Changes
