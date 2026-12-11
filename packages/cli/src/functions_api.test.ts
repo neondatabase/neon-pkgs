@@ -1,6 +1,7 @@
 import { describe, expect, test, vi } from "vitest";
 import type { RequestParams } from "./api.js";
 import {
+	CONSOLE_DEPLOY_BUDGET_MS,
 	createDeployment,
 	DEPLOY_REQUEST_TIMEOUT_MS,
 } from "./functions_api.js";
@@ -27,8 +28,11 @@ describe("createDeployment", () => {
 			path: "/projects/proj/branches/br-main/functions/hello/deployments",
 			timeoutMs: DEPLOY_REQUEST_TIMEOUT_MS,
 		});
-		// Long enough for a 256 MiB upload at the console's 5-minute read budget, plus its
-		// call to computeplatform.
-		expect(DEPLOY_REQUEST_TIMEOUT_MS).toBeGreaterThan(5 * 60_000);
+		// Longer than all the console allows itself: its 5-minute read of the upload, then
+		// its 6-minute call to computeplatform.
+		expect(CONSOLE_DEPLOY_BUDGET_MS).toBe(11 * 60_000);
+		expect(DEPLOY_REQUEST_TIMEOUT_MS).toBeGreaterThan(
+			CONSOLE_DEPLOY_BUDGET_MS,
+		);
 	});
 });

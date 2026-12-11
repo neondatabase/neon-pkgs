@@ -1051,11 +1051,6 @@ describe("traceNativePackages", () => {
 				slug: "resize",
 				packages: ["sharp"],
 				projectDir: dir,
-				limits: {
-					maxZipBytes: 64 * 1024 * 1024,
-					maxTotalBytes: 256 * 1024 * 1024,
-					maxEntries: 16384,
-				},
 			});
 			const names = Object.keys(entries);
 

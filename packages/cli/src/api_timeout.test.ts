@@ -1,6 +1,15 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { Agent } from "undici";
+import {
+	afterAll,
+	afterEach,
+	beforeAll,
+	describe,
+	expect,
+	it,
+	vi,
+} from "vitest";
 import { getApiClient, isNeonApiError } from "./api.js";
 import { isNetworkError } from "./errors.js";
 import { fromSdkError, getNeonClient } from "./neon_client.js";
@@ -213,6 +222,21 @@ describe("a request() slower than the client's timeout", () => {
 		expect(data).toEqual({ ok: true });
 	});
 
+	it("is answered through the dispatcher a timeout over 5 minutes uses", async () => {
+		// That dispatcher is undici's npm build, while `fetch` is Node's own.
+		const api = getApiClient({
+			apiKey: "test",
+			apiHost: slowHost,
+			requestTimeoutMs: 100,
+		});
+		const { data } = await api.request<{ ok: boolean }>({
+			path: "projects",
+			method: "GET",
+			timeoutMs: 6 * 60_000,
+		});
+		expect(data).toEqual({ ok: true });
+	});
+
 	it("still times out at the client's timeout without one", async () => {
 		// Calibrates the case above: the server really is slower than the client allows.
 		const api = getApiClient({
@@ -223,5 +247,40 @@ describe("a request() slower than the client's timeout", () => {
 		await expect(
 			api.request({ path: "projects", method: "GET" }),
 		).rejects.toMatchObject({ code: "ECONNABORTED" });
+	});
+});
+
+describe("the dispatcher a request is sent through", () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	async function dispatcherFor(timeoutMs?: number): Promise<unknown> {
+		const send = vi.fn(
+			async (_input: unknown, _init?: { dispatcher?: unknown }) =>
+				new Response("{}", { status: 200 }),
+		);
+		vi.stubGlobal("fetch", send);
+		const api = getApiClient({ apiKey: "test", apiHost });
+		await api.request({
+			path: "projects",
+			method: "GET",
+			...(timeoutMs === undefined ? {} : { timeoutMs }),
+		});
+		expect(send).toHaveBeenCalledOnce();
+		return send.mock.calls[0][1]?.dispatcher;
+	}
+
+	it("is the global one while undici's own 5-minute timeouts cannot fire first", async () => {
+		expect(await dispatcherFor()).toBeUndefined();
+		expect(await dispatcherFor(300_000)).toBeUndefined();
+	});
+
+	it("turns undici's 5-minute timeouts off for a longer request", async () => {
+		// Otherwise a deploy the console answers after 5 to 6 minutes of work fails with
+		// UND_ERR_HEADERS_TIMEOUT before the request's own timeout.
+		const dispatcher = await dispatcherFor(6 * 60_000);
+		expect(dispatcher).toBeInstanceOf(Agent);
+		expect(await dispatcherFor(12 * 60_000)).toBe(dispatcher);
 	});
 });

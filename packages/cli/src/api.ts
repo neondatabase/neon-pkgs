@@ -16,7 +16,12 @@ import { Readable } from "node:stream";
 import * as raw from "@neon/sdk/raw";
 
 import { type Client, createClient, createConfig } from "@neon/sdk/raw";
-import { EnvHttpProxyAgent, setGlobalDispatcher } from "undici";
+import {
+	Agent,
+	type Dispatcher,
+	EnvHttpProxyAgent,
+	setGlobalDispatcher,
+} from "undici";
 
 import { log } from "./log.js";
 import pkg from "./pkg.js";
@@ -34,8 +39,34 @@ const PROXY_ENV_VARS = [
 	"ALL_PROXY",
 	"all_proxy",
 ];
-if (PROXY_ENV_VARS.some((name) => process.env[name])) {
+const proxyConfigured = PROXY_ENV_VARS.some((name) => process.env[name]);
+if (proxyConfigured) {
 	setGlobalDispatcher(new EnvHttpProxyAgent());
+}
+
+/**
+ * undici's own limits on how long a response's headers, and then each chunk of its body,
+ * may take: 300,000 ms each, measured from the last byte sent or received. A request whose
+ * timeout is longer would still be cut off by them, so it goes through
+ * {@link longRequestDispatcher} instead.
+ */
+const UNDICI_DEFAULT_TIMEOUT_MS = 300_000;
+
+let longRequests: Dispatcher | undefined;
+
+/**
+ * The dispatcher for a request whose timeout is longer than undici's defaults. It turns
+ * those off, so the request's `AbortSignal` is its only deadline. A deploy's upload can
+ * be followed by up to 6 minutes of the console's work before it answers, and undici's
+ * default would fail it at 5 with `UND_ERR_HEADERS_TIMEOUT`, which the CLI reports as an
+ * unreachable API. Proxy-aware when a proxy is configured, like the global dispatcher.
+ */
+function longRequestDispatcher(): Dispatcher {
+	const options = { headersTimeout: 0, bodyTimeout: 0 };
+	longRequests ??= proxyConfigured
+		? new EnvHttpProxyAgent(options)
+		: new Agent(options);
+	return longRequests;
 }
 
 export type ApiCallProps = {
@@ -426,8 +457,16 @@ const makeTimedFetch =
 			init?.method ?? (input instanceof Request ? input.method : "GET");
 		const url = input instanceof Request ? input.url : String(input);
 		log.debug("%s %s", method.toUpperCase(), url);
+		const dispatcher =
+			requestTimeoutMs > UNDICI_DEFAULT_TIMEOUT_MS
+				? { dispatcher: longRequestDispatcher() }
+				: {};
 		try {
-			const response = await fetch(input, { ...init, signal });
+			const response = await fetch(input, {
+				...init,
+				signal,
+				...dispatcher,
+			} as RequestInit);
 			log.debug("%d %s", response.status, response.statusText);
 			return response;
 		} catch (err) {

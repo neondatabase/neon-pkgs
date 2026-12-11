@@ -12,13 +12,11 @@ import {
 } from "@neon/config";
 import {
 	apply,
-	assertZipWithinLimits,
 	bundleAsIs,
 	type Config,
 	type ConflictReport,
 	createBranch as createBranchFromPolicy,
 	describeNativeFinding,
-	enforceLimits,
 	type FunctionBundler,
 	findUndeclaredNativePackages,
 	inspect,
@@ -158,11 +156,9 @@ const neonctlBundler: FunctionBundler = async (fn) => {
 	for (const warning of traced.warnings) log.warning(warning);
 	const entries = { ...files, ...traced.entries };
 	// Re-checked against the final archive: the staged files were measured without the
-	// bundle, so the entry count and uncompressed total are only complete now.
-	enforceLimits(fn.slug, entries);
-	const zip = zipBundle(entries);
-	assertZipWithinLimits(fn.slug, zip, entries);
-	return zip;
+	// bundle, so the entry count and uncompressed total are only complete now. Staged trees
+	// can pass 65,535 files, which only `zipFunctionBundle` writes as ZIP64.
+	return zipFunctionBundle(fn.slug, entries);
 };
 
 // Hostnames are user-controlled; matching /updateExisting/i classified

@@ -131,6 +131,38 @@ const typescriptUnbundledMessage = (
 		: `Function "${fn.slug}" bundler is "none" but ${fn.source} is TypeScript. ` +
 			`Use the default esbuild bundler, or emit index.mjs / index.js.`;
 
+/**
+ * Run at most `max` of the tasks given to the returned function at once; the rest wait
+ * their turn, in order.
+ */
+export function concurrencyLimit(
+	max: number,
+): <T>(task: () => Promise<T>) => Promise<T> {
+	let active = 0;
+	const waiting: Array<() => void> = [];
+	return async (task) => {
+		if (active < max) active++;
+		else await new Promise<void>((resolve) => waiting.push(resolve));
+		try {
+			return await task();
+		} finally {
+			// A finished task hands its slot straight to the next one, so a task that
+			// starts in between cannot take it too.
+			const next = waiting.shift();
+			if (next) next();
+			else active--;
+		}
+	};
+}
+
+/**
+ * Directory packaging reads at most this many files at once. `readFile` keeps a file open
+ * across several thread-pool steps, so starting every read in a tree of tens of thousands
+ * of files together holds nearly all of them open at once, and passes the process's limit
+ * on open files (EMFILE). The archive limits allow 262,144 files.
+ */
+const limitReads = concurrencyLimit(64);
+
 async function collectDirectory(
 	root: string,
 	dir: string,
@@ -165,7 +197,9 @@ async function collectDirectory(
 				}
 			}
 			const key = relative(root, abs).split(sep).join("/");
-			entries[key] = new Uint8Array(await readFile(abs));
+			entries[key] = await limitReads(
+				async () => new Uint8Array(await readFile(abs)),
+			);
 		}),
 	);
 }
