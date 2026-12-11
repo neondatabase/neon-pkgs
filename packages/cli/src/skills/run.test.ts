@@ -82,6 +82,70 @@ describe("skillsChildEnv", () => {
 			npm_config_userconfig: "/tmp/home/.npmrc",
 		});
 	});
+
+	test("drops the core.fsmonitor that GitHub Copilot CLI exports, keeps its other git config", () => {
+		const env = skillsChildEnv({
+			GIT_CONFIG_COUNT: "4",
+			GIT_CONFIG_KEY_0: "core.quotePath",
+			GIT_CONFIG_VALUE_0: "false",
+			GIT_CONFIG_KEY_1: "safe.bareRepository",
+			GIT_CONFIG_VALUE_1: "explicit",
+			GIT_CONFIG_KEY_2: "credential.interactive",
+			GIT_CONFIG_VALUE_2: "false",
+			GIT_CONFIG_KEY_3: "core.fsmonitor",
+			GIT_CONFIG_VALUE_3: "false",
+		});
+		expect(env).toEqual({
+			GIT_CONFIG_COUNT: "3",
+			GIT_CONFIG_KEY_0: "core.quotePath",
+			GIT_CONFIG_VALUE_0: "false",
+			GIT_CONFIG_KEY_1: "safe.bareRepository",
+			GIT_CONFIG_VALUE_1: "explicit",
+			GIT_CONFIG_KEY_2: "credential.interactive",
+			GIT_CONFIG_VALUE_2: "false",
+		});
+	});
+
+	test("moves the git config after a dropped core.fsmonitor key down in order", () => {
+		const env = skillsChildEnv({
+			GIT_CONFIG_COUNT: "4",
+			GIT_CONFIG_KEY_0: "Core.FsMonitor",
+			GIT_CONFIG_VALUE_0: "true",
+			GIT_CONFIG_KEY_1: "core.autocrlf",
+			GIT_CONFIG_VALUE_1: "true",
+			GIT_CONFIG_KEY_2: "core.fsmonitorHookVersion",
+			GIT_CONFIG_VALUE_2: "2",
+			GIT_CONFIG_KEY_3: "http.sslVerify",
+			GIT_CONFIG_VALUE_3: "true",
+		});
+		expect(env).toEqual({
+			GIT_CONFIG_COUNT: "2",
+			GIT_CONFIG_KEY_0: "core.autocrlf",
+			GIT_CONFIG_VALUE_0: "true",
+			GIT_CONFIG_KEY_1: "http.sslVerify",
+			GIT_CONFIG_VALUE_1: "true",
+		});
+	});
+
+	test("sets the git config count to 0 when core.fsmonitor was the only entry", () => {
+		expect(
+			skillsChildEnv({
+				PATH: "/usr/bin",
+				GIT_CONFIG_COUNT: "1",
+				GIT_CONFIG_KEY_0: "core.fsmonitor",
+				GIT_CONFIG_VALUE_0: "false",
+			}),
+		).toEqual({ PATH: "/usr/bin", GIT_CONFIG_COUNT: "0" });
+	});
+
+	test("leaves git config without core.fsmonitor unchanged", () => {
+		const autocrlf = {
+			GIT_CONFIG_COUNT: "1",
+			GIT_CONFIG_KEY_0: "core.autocrlf",
+			GIT_CONFIG_VALUE_0: "true",
+		};
+		expect(skillsChildEnv(autocrlf)).toEqual(autocrlf);
+	});
 });
 
 describe("assertSkillsNode", () => {
