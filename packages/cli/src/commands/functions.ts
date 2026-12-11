@@ -96,6 +96,27 @@ const deploymentTableView = (dep: NeonFunctionDeployment) => ({
 
 const FUNCTION_TABLE_FIELDS = ["slug", "name", "URL", "created_at"] as const;
 
+const ENV_VARIABLE_FIELDS = ["name", "class", "value"] as const;
+
+// One row per env variable of a deployment, sorted by name. Config names are class
+// `config` with their readable value; every other name is a `secret` with no value.
+const envVariableRows = (dep: NeonFunctionDeployment | undefined) => {
+	const config = dep?.config ?? {};
+	const configNames = new Set(Object.keys(config));
+	const names = new Set([
+		...(dep?.environment ?? []),
+		...(dep?.secrets ?? []),
+		...configNames,
+	]);
+	return [...names]
+		.sort()
+		.map((name) =>
+			configNames.has(name)
+				? { name, class: "config", value: config[name] }
+				: { name, class: "secret", value: "" },
+		);
+};
+
 // In table mode a failed build's reason gets its own "Deployment error"
 // section after the deployment table; json/yaml carry the raw `error` field.
 const writeDeploymentErrorSection = (
@@ -260,7 +281,13 @@ export const builder = (argv: yargs.Argv) =>
 						},
 						env: {
 							describe:
-								"Environment variable as KEY=VALUE (repeatable)",
+								"Secret variable as KEY=VALUE (repeatable). Write-only: the value is never returned by the API",
+							type: "string",
+							array: true,
+						},
+						config: {
+							describe:
+								"Config variable as KEY=VALUE (repeatable). Its value is readable in the API and console. A name that is already a secret cannot become config (409). Passing a config name to --env moves it to secrets",
 							type: "string",
 							array: true,
 						},
@@ -300,7 +327,7 @@ export const builder = (argv: yargs.Argv) =>
 					.options({
 						"list-env-variables": {
 							describe:
-								"List the environment variable names of the active deployment",
+								"List the environment variables of the active deployment with their class (secret or config) and, for config, their value",
 							type: "boolean",
 							alias: "E",
 							default: false,
@@ -375,23 +402,28 @@ type DeployProps = BranchScopeProps & {
 	entry?: string;
 	runtime?: string;
 	env?: string[];
+	config?: string[];
 	wait: boolean;
 	bundle: boolean;
 };
 
-const parseEnv = (entries: string[] | undefined): string | undefined => {
+// Parses a repeatable KEY=VALUE flag (--env, --config). Undefined when the flag is absent.
+const parseKeyValues = (
+	flag: string,
+	entries: string[] | undefined,
+): Record<string, string> | undefined => {
 	if (!entries || entries.length === 0) return undefined;
 	const map: Record<string, string> = {};
 	for (const entry of entries) {
 		const eq = entry.indexOf("=");
 		if (eq <= 0) {
 			throw new Error(
-				`Invalid --env value ${REDACTED_INVALID_VALUE}. Expected KEY=VALUE.`,
+				`Invalid ${flag} value ${REDACTED_INVALID_VALUE}. Expected KEY=VALUE.`,
 			);
 		}
 		map[entry.slice(0, eq)] = entry.slice(eq + 1);
 	}
-	return JSON.stringify(map);
+	return map;
 };
 
 const statusHint = (slug: string, projectId: string, branchId: string) =>
@@ -442,6 +474,7 @@ const deploy = async (props: DeployProps) => {
 	const hasOption =
 		props.src !== undefined ||
 		props.env !== undefined ||
+		props.config !== undefined ||
 		props.runtime !== undefined ||
 		props.bundle === false;
 	if (!hasOption) {
@@ -461,7 +494,17 @@ const deploy = async (props: DeployProps) => {
 	const src = props.src ?? ".";
 	const runtime = props.runtime ?? "nodejs24";
 
-	const environment = parseEnv(props.env);
+	const secrets = parseKeyValues("--env", props.env);
+	const config = parseKeyValues("--config", props.config);
+	const secretNames = new Set(Object.keys(secrets ?? {}));
+	const both = Object.keys(config ?? {}).find((name) =>
+		secretNames.has(name),
+	);
+	if (both !== undefined) {
+		throw new Error(
+			`"${both}" is given to both --env and --config. A variable is either a secret (--env) or config (--config), not both.`,
+		);
+	}
 	const srcStat = statSync(src, { throwIfNoEntry: false });
 	if (srcStat === undefined) {
 		throw new Error(`--src path not found: ${src}.`);
@@ -523,7 +566,8 @@ const deploy = async (props: DeployProps) => {
 			{
 				zip,
 				runtime,
-				environment,
+				environment: secrets && JSON.stringify(secrets),
+				config: config && JSON.stringify(config),
 			},
 		),
 	);
@@ -671,15 +715,11 @@ const get = async (
 		}
 	}
 	if (props.listEnvVariables) {
-		out.write(
-			(fn.active_deployment?.environment ?? []).map((name) => ({ name })),
-			{
-				fields: ["name"],
-				title: "Environment",
-				emptyMessage:
-					"No environment variables on the active deployment.",
-			},
-		);
+		out.write(envVariableRows(fn.active_deployment), {
+			fields: ENV_VARIABLE_FIELDS,
+			title: "Environment",
+			emptyMessage: "No environment variables on the active deployment.",
+		});
 	}
 	out.end();
 };
