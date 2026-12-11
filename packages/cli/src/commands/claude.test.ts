@@ -1,7 +1,9 @@
 import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { createServer, type IncomingHttpHeaders } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { describe, expect } from "vitest";
+import { describe, expect, onTestFinished } from "vitest";
 
 import { type RecordedRequest, test } from "../test_utils/fixtures";
 
@@ -18,6 +20,8 @@ type ShimReport = {
 	settingsPath: string | null;
 	settingsMode: string | null;
 	settings: Record<string, unknown> | null;
+	gatewayBase: string | null;
+	pluginMenu: Record<string, unknown> | null;
 };
 
 /** What `mocks/bin/claude` printed. */
@@ -70,6 +74,63 @@ const revokes = (requests: RecordedRequest[]) =>
 	);
 
 const emptyBinDir = () => mkdtempSync(join(tmpdir(), "neon-claude-nobin-"));
+
+type GatewayRequest = {
+	method: string;
+	url: string;
+	headers: IncomingHttpHeaders;
+	body: unknown;
+};
+
+/**
+ * A fake AI Gateway data plane for `--smart-routing`: a two-model catalog, and a
+ * `routes:validate` that answers with `validate`. Closed when the test ends.
+ */
+const fakeGateway = async (
+	validate: (options: unknown[]) => { status: number; body: unknown },
+) => {
+	const requests: GatewayRequest[] = [];
+	const server = createServer((req, res) => {
+		const chunks: Buffer[] = [];
+		req.on("data", (c: Buffer) => chunks.push(c));
+		req.on("end", () => {
+			const text = Buffer.concat(chunks).toString();
+			const body: unknown = text ? JSON.parse(text) : undefined;
+			requests.push({
+				method: req.method ?? "",
+				url: req.url ?? "",
+				headers: req.headers,
+				body,
+			});
+			const answer = req.url?.startsWith("/anthropic/v1/models")
+				? {
+						status: 200,
+						body: {
+							data: [
+								{ id: "claude-haiku-5-5", enabled: true },
+								{ id: "gpt-6-2-astra", enabled: true },
+							],
+							has_more: false,
+						},
+					}
+				: validate(
+						(body as { route_options: unknown[] }).route_options,
+					);
+			res.writeHead(answer.status, {
+				"content-type": "application/json",
+			});
+			res.end(JSON.stringify(answer.body));
+		});
+	});
+	await new Promise<void>((resolve) =>
+		server.listen(0, "127.0.0.1", resolve),
+	);
+	onTestFinished(
+		() => new Promise<void>((resolve) => server.close(() => resolve())),
+	);
+	const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+	return { url, requests };
+};
 
 describe("claude", () => {
 	test("launches claude with launch-scoped settings and forwards args after --", async ({
@@ -381,5 +442,164 @@ describe("claude", () => {
 		);
 		expect(stderr).toContain(message);
 		expect(requests.filter((r) => r.method === "POST")).toHaveLength(0);
+	});
+
+	describe("--smart-routing", () => {
+		test("adds the routing plugin and the gateway base", async ({
+			testCliCommand,
+		}) => {
+			const gateway = await fakeGateway((options) => ({
+				status: 200,
+				body: { eligible_route_options: options, is_supported: true },
+			}));
+			const { requests, onRequest } = recorder();
+			const { stdout, stderr } = await testCliCommand(
+				[
+					"claude",
+					...PROJECT,
+					"--gateway-url",
+					gateway.url,
+					"--smart-routing",
+					"--router-name",
+					"canary",
+					"--",
+					"-p",
+					"hi",
+				],
+				{ snapshot: false, onRequest },
+			);
+			const report = shimReport(stdout);
+			const pluginDir = join(
+				dirname(report.settingsPath ?? ""),
+				"plugin",
+			);
+			expect(report.argv).toEqual([
+				"--settings",
+				report.settingsPath,
+				"--plugin-dir",
+				pluginDir,
+				"-p",
+				"hi",
+			]);
+			expect(report.gatewayBase).toBe(gateway.url);
+			expect(report.pluginMenu).toMatchObject({
+				router_name: "canary",
+				options: [
+					{
+						model: "claude-haiku-5-5",
+						agent: "neon-smart-routing:neon-route-claude-haiku-5-5",
+					},
+					{
+						model: "gpt-6-2-astra",
+						agent: "neon-smart-routing:neon-route-gpt-6-2-astra",
+					},
+				],
+			});
+
+			// Discovery and validation ran with the launch's own credential.
+			expect(gateway.requests.map((r) => `${r.method} ${r.url}`)).toEqual(
+				[
+					"GET /anthropic/v1/models?limit=1000",
+					"POST /ai-gateway/routing/v1/routes:validate",
+				],
+			);
+			for (const request of gateway.requests) {
+				expect(request.headers.authorization).toBe(`Bearer ${TOKEN}`);
+			}
+			expect(
+				(gateway.requests[1].body as { route_selector: unknown })
+					.route_selector,
+			).toEqual({
+				router_name: "canary",
+			});
+			expect(stdout).not.toContain(TOKEN);
+			expect(stderr).not.toContain(TOKEN);
+			expect(stderr).not.toContain("smart routing unavailable");
+
+			// The plugin goes with the launch dir, and the credential is revoked.
+			expect(existsSync(pluginDir)).toBe(false);
+			expect(revokes(requests)).toHaveLength(1);
+		});
+
+		test("an unsupported menu warns and launches without the plugin", async ({
+			testCliCommand,
+		}) => {
+			const gateway = await fakeGateway((options) => ({
+				status: 200,
+				body: { eligible_route_options: options, is_supported: false },
+			}));
+			const { stdout, stderr } = await testCliCommand(
+				[
+					"claude",
+					...PROJECT,
+					"--gateway-url",
+					gateway.url,
+					"--smart-routing",
+				],
+				{ snapshot: false },
+			);
+			expect(stderr).toContain(
+				"WARNING: smart routing unavailable: the router does not support this model list; launching without it",
+			);
+			const report = shimReport(stdout);
+			expect(report.argv).toEqual(["--settings", report.settingsPath]);
+			expect(report.gatewayBase).toBeNull();
+			expect(report.settings).toEqual(expectedSettings(gateway.url));
+		});
+
+		test("routing not available (404) warns and launches without the plugin", async ({
+			testCliCommand,
+		}) => {
+			const gateway = await fakeGateway(() => ({
+				status: 404,
+				body: { message: "Not Found" },
+			}));
+			const { stdout, stderr } = await testCliCommand(
+				[
+					"claude",
+					...PROJECT,
+					"--gateway-url",
+					gateway.url,
+					"--smart-routing",
+				],
+				{ snapshot: false },
+			);
+			expect(stderr).toContain(
+				"WARNING: smart routing unavailable: smart routing isn't available for this account (HTTP 404); launching without it",
+			);
+			expect(shimReport(stdout).argv).not.toContain("--plugin-dir");
+		});
+
+		test("without the flag, nothing is discovered or added", async ({
+			testCliCommand,
+		}) => {
+			const gateway = await fakeGateway(() => ({
+				status: 500,
+				body: {},
+			}));
+			const { stdout } = await testCliCommand(
+				["claude", ...PROJECT, "--gateway-url", gateway.url],
+				{ snapshot: false },
+			);
+			const report = shimReport(stdout);
+			expect(report.argv).toEqual(["--settings", report.settingsPath]);
+			expect(report.gatewayBase).toBeNull();
+			expect(gateway.requests).toHaveLength(0);
+		});
+	});
+
+	test("revokes the credential when the launch dir cannot be created", async ({
+		testCliCommand,
+	}) => {
+		const { requests, onRequest } = recorder();
+		const { stderr } = await testCliCommand(["claude", ...PROJECT], {
+			snapshot: false,
+			onRequest,
+			code: 1,
+			env: { TMPDIR: join(emptyBinDir(), "missing") },
+		});
+		expect(stderr).toContain("ENOENT");
+		expect(credentialPosts(requests)).toHaveLength(1);
+		expect(revokes(requests)).toHaveLength(1);
 	});
 });

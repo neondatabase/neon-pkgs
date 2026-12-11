@@ -1,5 +1,6 @@
 import type yargs from "yargs";
 import { DEFAULT_TOKEN_TTL } from "../claude/gateway.js";
+import { DEFAULT_ROUTER_NAME } from "../claude/routing.js";
 import { type ClaudeProps, runClaude } from "../claude/run.js";
 import { DEFAULT_MODEL } from "../claude/settings.js";
 import { fillSingleProject } from "../utils/enrichers.js";
@@ -16,6 +17,10 @@ export const builder = (argv: yargs.Argv) =>
 		.example(
 			'$0 claude --branch dev -- -p "Explain this repo"',
 			"Run one prompt on the dev branch's gateway",
+		)
+		.example(
+			"$0 claude --smart-routing",
+			"Route subagents to models picked by the gateway's router",
 		)
 		.options({
 			"project-id": {
@@ -46,6 +51,17 @@ export const builder = (argv: yargs.Argv) =>
 				describe:
 					"Path to the Claude Code binary (default: claude on PATH)",
 				type: "string",
+			},
+			"smart-routing": {
+				describe:
+					"Run each general-purpose subagent on a model the gateway's router picks for its task",
+				type: "boolean",
+				default: false,
+			},
+			"router-name": {
+				describe: "Router to ask with --smart-routing",
+				type: "string",
+				default: DEFAULT_ROUTER_NAME,
 			},
 		})
 		.middleware(fillSingleProject as any);

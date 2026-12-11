@@ -13,9 +13,12 @@ import {
 import {
 	createLaunchDir,
 	exitCodeFor,
+	type LaunchDir,
 	SignalRelay,
 	spawnClaude,
 } from "./launch.js";
+import { writeRoutingPlugin } from "./plugin.js";
+import { DEFAULT_ROUTER_NAME, prepareSmartRouting } from "./routing.js";
 import {
 	buildGatewaySettings,
 	DEFAULT_MODEL,
@@ -34,8 +37,13 @@ export type ClaudeProps = BranchScopeProps & {
 	tokenTtl?: string;
 	gatewayUrl?: string;
 	claudeBin?: string;
+	smartRouting?: boolean;
+	routerName?: string;
 	"--"?: string[];
 };
+
+/** Tells the plugin's routing hook where the gateway is. Not a secret, unlike the token. */
+export const GATEWAY_BASE_ENV = "NEON_CLAUDE_GATEWAY_BASE";
 
 /**
  * Launches Claude Code against the branch's AI Gateway and resolves with the exit code to
@@ -79,12 +87,22 @@ export const runClaude = async (props: ClaudeProps): Promise<number> => {
 			branchName: branch.branchName,
 			ttlMs: ttl.ms,
 		});
-		const dir = await createLaunchDir();
+		let dir: LaunchDir | undefined;
 		try {
+			// Inside the try, so a failed mkdtemp still revokes the credential.
+			dir = await createLaunchDir();
 			const settingsFile = await dir.writePrivateFile(
 				"settings.json",
 				JSON.stringify(settings, null, 2),
 			);
+			const routing = props.smartRouting
+				? await smartRoutingArgs({
+						dir,
+						baseUrl,
+						token: credential.token,
+						routerName: props.routerName ?? DEFAULT_ROUTER_NAME,
+					})
+				: undefined;
 			if (relay.received) {
 				return exitCodeFor(null, relay.received);
 			}
@@ -97,14 +115,23 @@ export const runClaude = async (props: ClaudeProps): Promise<number> => {
 			});
 			const code = await spawnClaude(
 				claudeBin,
-				["--settings", settingsFile, ...passthrough],
-				{ ...process.env, [GATEWAY_TOKEN_ENV]: credential.token },
+				[
+					"--settings",
+					settingsFile,
+					...(routing?.args ?? []),
+					...passthrough,
+				],
+				{
+					...process.env,
+					...routing?.env,
+					[GATEWAY_TOKEN_ENV]: credential.token,
+				},
 				{ relay },
 			);
 			await flushed;
 			return code;
 		} finally {
-			await dir.remove();
+			await dir?.remove();
 			await revokeGatewayCredential({
 				apiClient: props.apiClient,
 				projectId: props.projectId,
@@ -115,4 +142,34 @@ export const runClaude = async (props: ClaudeProps): Promise<number> => {
 	} finally {
 		relay.stop();
 	}
+};
+
+/**
+ * The extra argv and env that turn on smart routing, or none when the gateway can't route
+ * for this launch; then Claude Code starts exactly as it would without the flag.
+ */
+const smartRoutingArgs = async (props: {
+	dir: LaunchDir;
+	baseUrl: string;
+	token: string;
+	routerName: string;
+}): Promise<{ args: string[]; env: Record<string, string> } | undefined> => {
+	const plan = await prepareSmartRouting(props);
+	if ("unavailable" in plan) {
+		log.warning(
+			`smart routing unavailable: ${plan.unavailable}; launching without it`,
+		);
+		return undefined;
+	}
+	const pluginDir = await writeRoutingPlugin(props.dir, {
+		models: plan.models,
+		routerName: props.routerName,
+	});
+	log.info(
+		`Smart routing is on: subagents are routed between ${plan.models.length} models (router ${props.routerName}).`,
+	);
+	return {
+		args: ["--plugin-dir", pluginDir],
+		env: { [GATEWAY_BASE_ENV]: props.baseUrl },
+	};
 };

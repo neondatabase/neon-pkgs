@@ -5,8 +5,10 @@
 // object to stdout: the argv, the names (never the values) of the env vars the launcher
 // sets, whether the gateway token is present, and the --settings file's path, mode and JSON.
 // CLAUDE_SHIM_EXIT sets the exit code. CLAUDE_SHIM_KILL_PARENT=SIGTERM signals the launcher
-// and waits to be signalled back, to check signal forwarding.
+// and waits to be signalled back, to check signal forwarding. With --plugin-dir it also
+// prints the plugin's menu.json, and NEON_CLAUDE_GATEWAY_BASE (not a secret) as is.
 const { readFileSync, statSync } = require("node:fs");
+const { join } = require("node:path");
 
 if (require.main === module) {
   const args = process.argv.slice(2);
@@ -18,6 +20,8 @@ if (require.main === module) {
   }
   const at = args.indexOf("--settings");
   const settingsPath = at === -1 ? null : args[at + 1];
+  const pluginAt = args.indexOf("--plugin-dir");
+  const pluginDir = pluginAt === -1 ? null : args[pluginAt + 1];
   const report = {
     argv: args,
     envNames: Object.keys(process.env)
@@ -30,6 +34,10 @@ if (require.main === module) {
       : null,
     settings: settingsPath
       ? JSON.parse(readFileSync(settingsPath, "utf8"))
+      : null,
+    gatewayBase: process.env.NEON_CLAUDE_GATEWAY_BASE ?? null,
+    pluginMenu: pluginDir
+      ? JSON.parse(readFileSync(join(pluginDir, "menu.json"), "utf8"))
       : null,
   };
   process.stdout.write(`${JSON.stringify({ "claude-shim": report })}\n`);

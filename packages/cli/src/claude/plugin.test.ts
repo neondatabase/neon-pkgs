@@ -1,0 +1,160 @@
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, test } from "vitest";
+
+import { createLaunchDir, type LaunchDir } from "./launch.js";
+import {
+	ROUTING_PLUGIN_NAME,
+	routedAgentNames,
+	writeRoutingPlugin,
+} from "./plugin.js";
+
+const read = (path: string) => readFileSync(path, "utf8");
+const readJson = (path: string): unknown => JSON.parse(read(path));
+
+/** The YAML frontmatter of an agent or skill file, as key → raw value. */
+const frontmatter = (text: string): Record<string, string> => {
+	const match = /^---\n([\s\S]*?)\n---\n/.exec(text);
+	if (!match) throw new Error(`no frontmatter in: ${text}`);
+	return Object.fromEntries(
+		match[1]
+			.split("\n")
+			.filter((line) => /^[a-z]+:/.test(line))
+			.map((line) => {
+				const at = line.indexOf(":");
+				return [line.slice(0, at), line.slice(at + 1).trim()];
+			}),
+	);
+};
+
+describe("routedAgentNames", () => {
+	test("maps each model to a plugin-scoped, name-safe agent", () => {
+		expect(
+			routedAgentNames([
+				"claude-haiku-5-5",
+				"gpt-6-2-astra",
+				"Some.Model/v2",
+			]),
+		).toEqual(
+			new Map([
+				["claude-haiku-5-5", "neon-route-claude-haiku-5-5"],
+				["gpt-6-2-astra", "neon-route-gpt-6-2-astra"],
+				["Some.Model/v2", "neon-route-some-model-v2"],
+			]),
+		);
+	});
+
+	test("ids that slug the same stay distinct", () => {
+		const names = routedAgentNames(["a.b", "a-b", "a_b"]);
+		expect(new Set(names.values()).size).toBe(3);
+		// The first keeps the readable name.
+		expect(names.get("a.b")).toBe("neon-route-a-b");
+		for (const name of names.values()) {
+			expect(name).toMatch(/^neon-route-[a-z0-9]+(-[a-z0-9]+)*$/);
+		}
+	});
+});
+
+describe("writeRoutingPlugin", () => {
+	let dir: LaunchDir | undefined;
+	afterEach(async () => {
+		await dir?.remove();
+	});
+
+	test("writes the plugin manifest, agents, menu, hooks and skill", async () => {
+		dir = await createLaunchDir();
+		const root = await writeRoutingPlugin(dir, {
+			models: ["claude-haiku-5-5", "gpt-6-2-astra"],
+			routerName: "stable",
+		});
+		expect(root).toBe(join(dir.path, "plugin"));
+
+		const manifest = readJson(join(root, ".claude-plugin/plugin.json"));
+		expect(manifest).toMatchObject({
+			name: "neon-smart-routing",
+			version: expect.stringMatching(/^\d+\.\d+\.\d+/),
+			description: expect.any(String),
+		});
+
+		expect(readdirSync(join(root, "agents")).sort()).toEqual([
+			"neon-route-claude-haiku-5-5.md",
+			"neon-route-gpt-6-2-astra.md",
+		]);
+		const agent = read(join(root, "agents/neon-route-gpt-6-2-astra.md"));
+		expect(frontmatter(agent)).toEqual({
+			name: '"neon-route-gpt-6-2-astra"',
+			description:
+				'"General-purpose agent (model chosen by Neon smart routing)"',
+			model: '"gpt-6-2-astra"',
+		});
+		// No tools restriction, so the agent inherits every tool.
+		expect(agent).not.toMatch(/^tools:/m);
+		const body = agent.replace(/^---\n[\s\S]*?\n---\n/, "").trim();
+		expect(body.length).toBeGreaterThan(50);
+
+		expect(readJson(join(root, "menu.json"))).toEqual({
+			router_name: "stable",
+			user_agent: expect.stringMatching(
+				/^neon-cli\/\d+\.\d+\.\d+\S* \(neon-claude-route\)$/,
+			),
+			options: [
+				{
+					model: "claude-haiku-5-5",
+					harness: "claude",
+					agent: `${ROUTING_PLUGIN_NAME}:neon-route-claude-haiku-5-5`,
+				},
+				{
+					model: "gpt-6-2-astra",
+					harness: "claude",
+					agent: `${ROUTING_PLUGIN_NAME}:neon-route-gpt-6-2-astra`,
+				},
+			],
+		});
+
+		expect(readJson(join(root, "hooks/hooks.json"))).toEqual({
+			description: expect.any(String),
+			hooks: {
+				PreToolUse: [
+					{
+						matcher: "Agent|Task",
+						hooks: [
+							{
+								type: "command",
+								command: `node "\${CLAUDE_PLUGIN_ROOT}/hooks/route.mjs"`,
+								timeout: 25,
+							},
+						],
+					},
+				],
+				SessionStart: [
+					{
+						matcher: "startup|resume|clear|compact",
+						hooks: [
+							{
+								type: "command",
+								command: `node "\${CLAUDE_PLUGIN_ROOT}/hooks/orchestrator.mjs"`,
+								timeout: 10,
+							},
+						],
+					},
+				],
+			},
+		});
+		expect(read(join(root, "hooks/route.mjs"))).toContain("routes:select");
+		expect(read(join(root, "hooks/orchestrator.mjs"))).toContain(
+			"additionalContext",
+		);
+
+		const skill = read(join(root, "skills/neon-orchestrator/SKILL.md"));
+		expect(frontmatter(skill)).toMatchObject({
+			name: "neon-orchestrator",
+		});
+		expect(skill).toContain("Apache License, Version 2.0");
+		expect(skill).toContain("Copyright (2026) Databricks, Inc.");
+		expect(skill).not.toMatch(/\bug\b|UG|Unity Gateway|ucode/);
+
+		// Everything stays private to the user, like the settings file.
+		expect(statSync(join(root, "hooks")).mode & 0o777).toBe(0o700);
+		expect(statSync(join(root, "menu.json")).mode & 0o777).toBe(0o600);
+	});
+});

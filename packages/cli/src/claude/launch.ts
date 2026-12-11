@@ -3,17 +3,20 @@ import {
 	type StdioOptions,
 	spawn,
 } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { constants, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 /**
- * A private temp dir for one launch: the settings file now, and anything else a launch
- * needs to hand Claude Code by path. Removed on exit.
+ * A private temp dir for one launch: the settings file, the smart-routing plugin, and
+ * anything else a launch needs to hand Claude Code by path. Removed on exit.
  */
 export type LaunchDir = {
 	path: string;
-	/** Writes `name` inside the dir with mode 0600 and returns its path. */
+	/**
+	 * Writes `name`, a path relative to the dir, with mode 0600 and returns its path. Missing
+	 * parent dirs are created with mode 0700.
+	 */
 	writePrivateFile: (name: string, content: string) => Promise<string>;
 	remove: () => Promise<void>;
 };
@@ -25,6 +28,7 @@ export const createLaunchDir = async (): Promise<LaunchDir> => {
 		path,
 		writePrivateFile: async (name, content) => {
 			const file = join(path, name);
+			await mkdir(dirname(file), { recursive: true, mode: 0o700 });
 			await writeFile(file, content, { mode: 0o600, flag: "wx" });
 			return file;
 		},
