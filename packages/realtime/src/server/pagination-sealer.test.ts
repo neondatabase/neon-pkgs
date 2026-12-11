@@ -76,6 +76,49 @@ it("runs structural validation before policy, and policy before sealing", async 
 	expect(sealSubset).not.toHaveBeenCalled();
 });
 
+it.each([
+	"asc",
+	"desc",
+] as const)("uses native UUID ordering and parameterized continuation (%s)", async (direction) => {
+	const sealSubset = vi.fn(
+		async (_read: RawSqlQuery<unknown>) => ({}) as SealedSubset<unknown>,
+	);
+	const seal = createPaginationSubsetSealer({ sealSubset });
+	const ordering = [
+		{ column: "token", direction, nulls: "last", type: "uuid" },
+	];
+	for (const after of [
+		null,
+		["80000000-0000-0000-0000-000000000000"],
+		[null],
+	]) {
+		await seal({ version: 1, ordering, after, limit: 5 });
+		const read = sealSubset.mock.calls.at(-1)?.[0];
+		expect(read?.sql).toContain(
+			`ORDER BY CAST("__parent"."token" AS pg_catalog.uuid) ${direction.toUpperCase()} NULLS LAST`,
+		);
+		expect(read?.sql).not.toContain("pg_catalog.text");
+		expect(read?.sql).not.toContain("COLLATE");
+		if (after?.[0]) {
+			expect(read?.sql).toContain(
+				`CAST("__parent"."token" AS pg_catalog.uuid) ${direction === "asc" ? ">" : "<"} CAST($1 AS pg_catalog.uuid)`,
+			);
+			expect(
+				read?.parameters.map((parameter) => parameter.value),
+			).toEqual([after[0], "5"]);
+		}
+	}
+	await expect(
+		seal({
+			version: 1,
+			ordering,
+			after: ["FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF"],
+			limit: 5,
+		}),
+	).rejects.toThrow(/supported uuid decoding/);
+	expect(sealSubset).toHaveBeenCalledTimes(3);
+});
+
 it("rejects invalid or extra transport fields and mismatched boundary width", async () => {
 	const seal = createPaginationSubsetSealer({
 		sealSubset: async () => ({}) as SealedSubset<unknown>,

@@ -43,10 +43,10 @@ function compile(demand: PaginationDemand): RawSqlQuery<unknown> {
 			case "bool":
 			case "int2":
 			case "int4":
+			case "uuid":
 				return `CAST(${sql} AS pg_catalog.${type})`;
 			case "text":
 			case "varchar":
-			case "uuid":
 				return `(CAST(${sql} AS pg_catalog.text) COLLATE pg_catalog."C")`;
 		}
 	};

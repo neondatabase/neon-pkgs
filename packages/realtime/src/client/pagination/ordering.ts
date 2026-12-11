@@ -16,7 +16,7 @@ import type { LiveQueryColumn } from "../types.js";
 import type { PaginationOrdering } from "./types.js";
 
 /**
- * Compare booleans, integer numbers and C-collated text in PostgreSQL order.
+ * Compare booleans, integer numbers, UUIDs and C-collated text in PostgreSQL order.
  * The fields must include a unique tie-breaker and retain default row decoding.
  */
 export function createPaginationOrdering<Row>(
@@ -94,8 +94,11 @@ function makeOrdering<Row>(
 					throw new Error(
 						"Pagination ordering values must have matching types",
 					);
+				// Canonical lowercase UUIDs sort lexically in PostgreSQL byte order.
 				const compared =
-					typeof x === "string" && typeof y === "string"
+					typeof x === "string" &&
+					typeof y === "string" &&
+					types?.[index] !== "uuid"
 						? compareText(x, y)
 						: x < y
 							? -1
