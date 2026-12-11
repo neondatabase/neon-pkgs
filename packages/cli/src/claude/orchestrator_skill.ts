@@ -4,8 +4,8 @@
  * model the Neon AI Gateway router picks. The SessionStart hook injects its body, which is
  * what turns it on for a session.
  *
- * Adapted from the smart-router-orchestrator skill (`SKILL.claude.md`), Apache-2.0; the
- * attribution header below travels with the file.
+ * Adapted from databricks/unity-gateway's `skills/smart-router-orchestrator/SKILL.claude.md`
+ * (Apache-2.0); the attribution header below travels with the file.
  */
 export const ORCHESTRATOR_SKILL = `---
 name: neon-orchestrator
@@ -19,10 +19,11 @@ description: >-
 ---
 
 <!--
-Adapted from the smart-router-orchestrator skill, Copyright (2026) Databricks, Inc.,
-which derives from omnigent-ai/omnigent. Licensed under the Apache License, Version 2.0
-(http://www.apache.org/licenses/LICENSE-2.0). Modified for Neon: activation, the subagent
-adapter, and wording.
+Adapted from databricks/unity-gateway (skills/smart-router-orchestrator/SKILL.claude.md),
+Copyright (2026) Databricks, Inc., licensed under the Apache License, Version 2.0
+(http://www.apache.org/licenses/LICENSE-2.0). That workflow was originally adapted from
+donvito/codex-astra-luna-orchestrator, also under the Apache License, Version 2.0.
+Modified for Neon: activation, the subagent adapter, and wording.
 -->
 
 # Neon orchestrator

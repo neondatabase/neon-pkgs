@@ -149,8 +149,15 @@ describe("writeRoutingPlugin", () => {
 		expect(frontmatter(skill)).toMatchObject({
 			name: "neon-orchestrator",
 		});
-		expect(skill).toContain("Apache License, Version 2.0");
-		expect(skill).toContain("Copyright (2026) Databricks, Inc.");
+		// The attribution header: the source repo and file, its upstream, and the license.
+		const header = /<!--([\s\S]*?)-->/.exec(skill)?.[1] ?? "";
+		expect(header).toContain(
+			"databricks/unity-gateway (skills/smart-router-orchestrator/SKILL.claude.md)",
+		);
+		expect(header).toContain("donvito/codex-astra-luna-orchestrator");
+		expect(header).toContain("Apache License, Version 2.0");
+		expect(header).toContain("Copyright (2026) Databricks, Inc.");
+		expect(skill).not.toMatch(/omnigent/i);
 		expect(skill).not.toMatch(/\bug\b|UG|Unity Gateway|ucode/);
 
 		// Everything stays private to the user, like the settings file.
