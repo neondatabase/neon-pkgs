@@ -132,7 +132,7 @@ describe("tool references", () => {
 			createNeonTool("projects.create", { apiKey: "test-key" })
 				.description,
 		).toBe(
-			"Creates a project with a default branch and read-write compute and waits until it is ready. Returns no connection string; use connection_string_postgres.",
+			"Creates a project with a default branch and read-write compute and waits until it is ready. Use it for a new Postgres database. Returns no connection string; use connection_string_postgres.",
 		);
 	});
 
@@ -153,7 +153,7 @@ describe("tool references", () => {
 			name: (id) => `neon_${id}`,
 		});
 		expect(tools["projects.create"].description).toBe(
-			"Creates a project with a default branch and read-write compute and waits until it is ready. Returns no connection string; use neon_get_connection_string.",
+			"Creates a project with a default branch and read-write compute and waits until it is ready. Use it for a new Postgres database. Returns no connection string; use neon_get_connection_string.",
 		);
 		expect(
 			inputDescription(
@@ -390,7 +390,7 @@ describe("README", () => {
 			},
 		});
 		expect(tools["projects.create"].description).toBe(
-			"Creates a project with a default branch and read-write compute and waits until it is ready. Returns no connection string; use get_connection_string.",
+			"Creates a project with a default branch and read-write compute and waits until it is ready. Use it for a new Postgres database. Returns no connection string; use get_connection_string.",
 		);
 		expect(tools["postgres.connectionString"].description).toBe(
 			"Get a connection string. Call it after create_projects.",
