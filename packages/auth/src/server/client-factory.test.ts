@@ -13,13 +13,15 @@ import {
 	type LocalBetterAuth,
 	startLocalBetterAuth,
 } from "../test/local-better-auth";
-import { createAuthServer } from "./client-factory";
+import { createAuthServer, type NeonAuthServerConfig } from "./client-factory";
 import {
 	NEON_AUTH_SESSION_COOKIE_NAME,
 	NEON_AUTH_SESSION_DATA_COOKIE_NAME,
 } from "./constants";
+import type { ResolvedNeonAuthLogging } from "./logger";
 import type { RequestContext } from "./request-context";
-import type { NeonAuthServer } from "./types";
+import { signSessionDataCookie } from "./session/operations";
+import type { NeonAuthServer, RequireSessionData } from "./types";
 
 const TEST_SECRET = "test-secret-at-least-32-characters-long!";
 const TEST_BASE_URL = "https://auth.example.com";
@@ -867,5 +869,135 @@ describe("createAuthServer phone number session cookies", () => {
 
 		expect(fetchMock).toHaveBeenCalledTimes(1);
 		expect(setCookieSpy).not.toHaveBeenCalled();
+	});
+});
+
+describe("createAuthServer getSession", () => {
+	const originalFetch = globalThis.fetch;
+	let fetchMock: ReturnType<typeof vi.fn>;
+	let log: ResolvedNeonAuthLogging;
+
+	beforeEach(() => {
+		fetchMock = vi.fn();
+		globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch;
+		log = { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() };
+	});
+
+	afterEach(() => {
+		globalThis.fetch = originalFetch;
+	});
+
+	const make = (context: NeonAuthServerConfig["context"]) =>
+		createAuthServer({
+			baseUrl: TEST_BASE_URL,
+			context,
+			cookieSecret: TEST_SECRET,
+			log,
+		});
+
+	const withCookies = (cookies: string) => () => ({
+		...makeContext(),
+		getCookies: () => cookies,
+	});
+
+	function sessionData(): RequireSessionData {
+		const now = new Date();
+		return {
+			session: {
+				id: "s1",
+				userId: "u1",
+				token: "tok",
+				expiresAt: new Date(Date.now() + 3_600_000),
+				createdAt: now,
+				updatedAt: now,
+			},
+			user: {
+				id: "u1",
+				email: "a@b.com",
+				emailVerified: true,
+				name: "A",
+				createdAt: now,
+				updatedAt: now,
+			},
+		};
+	}
+
+	// Next.js rejects `cookies()` and `headers()` like this while it prerenders
+	// a route that reads the request.
+	const prerenderError = Object.assign(new Error("prerender interrupted"), {
+		digest: "HANGING_PROMISE_REJECTION",
+	});
+
+	test.each([
+		["the context factory rejects", () => Promise.reject(prerenderError)],
+		[
+			"the context factory throws",
+			() => {
+				throw prerenderError;
+			},
+		],
+		[
+			"getCookies rejects",
+			() => ({
+				...makeContext(),
+				getCookies: () => Promise.reject(prerenderError),
+			}),
+		],
+	] satisfies [
+		string,
+		NeonAuthServerConfig["context"],
+	][])("rethrows the framework's error without logging when %s", async (_, context) => {
+		await expect(make(context).getSession()).rejects.toBe(prerenderError);
+
+		expect(log.error).not.toHaveBeenCalled();
+		expect(log.warn).not.toHaveBeenCalled();
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	test("returns the session from a valid session_data cookie without calling upstream", async () => {
+		const { value } = await signSessionDataCookie(
+			sessionData(),
+			TEST_SECRET,
+		);
+
+		const { data } = await make(
+			withCookies(
+				`${NEON_AUTH_SESSION_COOKIE_NAME}=tok; ${NEON_AUTH_SESSION_DATA_COOKIE_NAME}=${value}`,
+			),
+		).getSession();
+
+		expect(data?.user.id).toBe("u1");
+		expect(fetchMock).not.toHaveBeenCalled();
+		expect(log.warn).not.toHaveBeenCalled();
+	});
+
+	test("falls back to upstream when session_data does not verify", async () => {
+		fetchMock.mockResolvedValueOnce(Response.json(sessionData()));
+
+		const { data } = await make(
+			withCookies(
+				`${NEON_AUTH_SESSION_COOKIE_NAME}=tok; ${NEON_AUTH_SESSION_DATA_COOKIE_NAME}=not-a-jwt`,
+			),
+		).getSession();
+
+		expect(data?.user.id).toBe("u1");
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		expect(log.warn).not.toHaveBeenCalled();
+	});
+
+	test("skips the cookie cache when disableCookieCache is set", async () => {
+		const { value } = await signSessionDataCookie(
+			sessionData(),
+			TEST_SECRET,
+		);
+		fetchMock.mockResolvedValueOnce(Response.json(sessionData()));
+
+		await make(
+			withCookies(
+				`${NEON_AUTH_SESSION_COOKIE_NAME}=tok; ${NEON_AUTH_SESSION_DATA_COOKIE_NAME}=${value}`,
+			),
+		).getSession({ query: { disableCookieCache: "true" } });
+
+		expect(fetchMock).toHaveBeenCalledTimes(1);
 	});
 });
