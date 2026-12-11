@@ -287,6 +287,70 @@ describe("applyNeonCapabilities system messages", () => {
 		}
 	});
 
+	it("moves a single later Gemma system message to the front", () => {
+		const { options, warnings } = applyNeonCapabilities(
+			"gemma-3-12b",
+			call({
+				prompt: [user("q1"), assistant("a1"), system("a"), user("q2")],
+			}),
+		);
+
+		expect(options.prompt).toEqual([
+			system("a"),
+			user("q1"),
+			assistant("a1"),
+			user("q2"),
+		]);
+		expect(warnings).toEqual([]);
+	});
+
+	it("joins every Gemma system message at the front", () => {
+		for (const [prompt, expected] of [
+			[
+				[
+					system("a"),
+					user("q1"),
+					assistant("a1"),
+					system("b"),
+					user("q2"),
+				],
+				[system("a\n\nb"), user("q1"), assistant("a1"), user("q2")],
+			],
+			[
+				[system("a"), system("b"), user("hi")],
+				[system("a\n\nb"), user("hi")],
+			],
+			// Leaves two user turns in a row, which the gateway accepts for Gemma.
+			[
+				[user("q1"), system("a"), user("q2")],
+				[system("a"), user("q1"), user("q2")],
+			],
+		]) {
+			expect(
+				applyNeonCapabilities("gemma-3-12b", call({ prompt })).options
+					.prompt,
+			).toEqual(expected);
+		}
+	});
+
+	it("applies to Gemma ids behind the databricks- prefix", () => {
+		const { options } = applyNeonCapabilities(
+			"databricks-gemma-3-12b",
+			call({
+				prompt: [user("q1"), assistant("a1"), system("a"), user("q2")],
+			}),
+		);
+
+		expect(options.prompt[0]).toEqual(system("a"));
+	});
+
+	it("leaves a single leading Gemma system message untouched", () => {
+		const options = call({ prompt: [system("a"), user("hi")] });
+		expect(applyNeonCapabilities("gemma-3-12b", options).options).toBe(
+			options,
+		);
+	});
+
 	it("sends every system message unchanged to models that accept several", () => {
 		const prompt = [
 			system("a"),

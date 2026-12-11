@@ -24,6 +24,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function recordingProvider() {
 	const systemCounts: number[] = [];
+	const roles: unknown[][] = [];
 	const provider = createNeon({
 		fetch: async (input, init) => {
 			const body: unknown =
@@ -36,17 +37,27 @@ function recordingProvider() {
 						(m) => isRecord(m) && m.role === "system",
 					).length,
 				);
+				roles.push(
+					body.messages.map((m) =>
+						isRecord(m) ? m.role : undefined,
+					),
+				);
 			}
 			return fetch(input, init);
 		},
 	});
-	return { provider, systemCounts };
+	return { provider, systemCounts, roles };
 }
 
 /** Rate-limit retries send the same request again, so every attempt must match. */
 function expectSystemCount(systemCounts: number[], expected: number) {
 	expect(systemCounts.length).toBeGreaterThan(0);
 	expect(systemCounts).toEqual(systemCounts.map(() => expected));
+}
+
+function expectRoles(roles: unknown[][], expected: string[]) {
+	expect(roles.length).toBeGreaterThan(0);
+	expect(roles).toEqual(roles.map(() => expected));
 }
 
 describe(`e2e — several system messages on Gemini (${MATRIX_MODELS.google})`, () => {
@@ -82,6 +93,43 @@ describe(`e2e — several system messages on Gemini (${MATRIX_MODELS.google})`, 
 		);
 
 		expectSystemCount(systemCounts, 1);
+		expect(text.toLowerCase()).toContain("rome");
+	});
+});
+
+// Gemma's chat template rejects `messages` as sent, with or without `system`.
+describe("e2e — system messages on Gemma (gemma-3-12b)", () => {
+	const modelId = "gemma-3-12b";
+
+	it("generateText sends one leading system message and succeeds", async () => {
+		const { provider, roles } = recordingProvider();
+		const { text } = await withRateLimitRetry(() =>
+			generateText({
+				model: provider(modelId),
+				system: "Answer in one word.",
+				messages,
+				allowSystemInMessages: true,
+				maxOutputTokens: 512,
+			}),
+		);
+
+		expectRoles(roles, ["system", "user", "assistant", "user"]);
+		expect(text.toLowerCase()).toContain("rome");
+	});
+
+	it("streamText moves a lone later system message to the front and succeeds", async () => {
+		const { provider, roles } = recordingProvider();
+		const text = await withRateLimitRetry(
+			async () =>
+				streamText({
+					model: provider(modelId),
+					messages,
+					allowSystemInMessages: true,
+					maxOutputTokens: 512,
+				}).text,
+		);
+
+		expectRoles(roles, ["system", "user", "assistant", "user"]);
 		expect(text.toLowerCase()).toContain("rome");
 	});
 });
