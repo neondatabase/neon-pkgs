@@ -15,7 +15,7 @@ import {
 	scopedKeyProject,
 } from "../api.js";
 import { readContextFile, updateContextFile } from "../context.js";
-import { isCi } from "../env.js";
+import { isCi, isInteractiveTerminal } from "../env.js";
 import { log } from "../log.js";
 import {
 	projectCreateRequest,
@@ -641,7 +641,7 @@ const handleMissingOrgId = async (
 	try {
 		await cmd(args as any);
 	} catch (err) {
-		if (!isCi() && isOrgIdError(err)) {
+		if (isOrgIdError(err)) {
 			const orgId = await selectOrg(args as any);
 			await cmd({ ...args, orgId });
 		} else {
@@ -666,6 +666,19 @@ const selectOrg = async (props: CommonProps) => {
 	if (!organizations?.length) {
 		throw new Error(
 			`You don't belong to any organizations. Please create an organization first.`,
+		);
+	}
+
+	if (!isInteractiveTerminal()) {
+		if (organizations.length === 1) {
+			return organizations[0].id;
+		}
+		// Org IDs only: thrown messages go to `CLI Error` telemetry, and org names are user-written.
+		// Leading with "No interactive terminal." classifies the error as NON_INTERACTIVE.
+		throw new Error(
+			`No interactive terminal. Multiple organizations found; pass --org-id with one of: ${organizations
+				.map((org: Organization) => org.id)
+				.join(", ")}`,
 		);
 	}
 
