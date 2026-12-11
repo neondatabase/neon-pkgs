@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { ReplayBudget } from "../../src/replay-budget.js";
 import { ownedResponseBody } from "../../src/response-body.js";
 
@@ -38,16 +38,45 @@ test("cancellation and response expiry release capacity exactly once", async () 
 	await body.cancel();
 	abort.abort();
 	expect(budget.activeRequests).toBe(0);
-	const expired = ownedResponseBody(Buffer.from("payload"), {
-		signal: new AbortController().signal,
-		release: budget.acquire(7),
-		timeoutMs: 5,
-	});
-	await expect(expired.getReader().read()).resolves.toMatchObject({
-		done: false,
-	});
-	await new Promise((resolve) => setTimeout(resolve, 15));
-	expect(budget.activeBytes).toBe(0);
+	vi.useFakeTimers();
+	try {
+		const deadlineRelease = vi.fn(budget.acquire(7));
+		const reader = ownedResponseBody(Buffer.from("payload"), {
+			signal: new AbortController().signal,
+			release: deadlineRelease,
+			timeoutMs: 5,
+		}).getReader();
+		await expect(reader.read()).resolves.toMatchObject({ done: false });
+		expect(deadlineRelease).not.toHaveBeenCalled();
+		expect(budget.activeBytes).toBe(7);
+		await vi.advanceTimersByTimeAsync(5);
+		expect(deadlineRelease).toHaveBeenCalledTimes(1);
+		expect(budget.activeBytes).toBe(0);
+		await expect(reader.read()).rejects.toMatchObject({
+			status: 503,
+			code: "RESPONSE_DEADLINE",
+		});
+
+		const expiryRelease = vi.fn(budget.acquire(7));
+		const late = ownedResponseBody(Buffer.from("payload"), {
+			signal: new AbortController().signal,
+			release: expiryRelease,
+			timeoutMs: 1000,
+			expiresAt: Date.now() + 5,
+		});
+		vi.setSystemTime(Date.now() + 5);
+		await expect(late.getReader().read()).rejects.toMatchObject({
+			status: 408,
+			code: "RESPONSE_EXPIRED",
+		});
+		expect(expiryRelease).toHaveBeenCalledTimes(1);
+		expect(budget.activeBytes).toBe(0);
+		await vi.runAllTimersAsync();
+		expect(expiryRelease).toHaveBeenCalledTimes(1);
+		expect(budget.activeRequests).toBe(0);
+	} finally {
+		vi.useRealTimers();
+	}
 });
 
 test("request and memory budgets reject excess work and tolerate repeated release", () => {
