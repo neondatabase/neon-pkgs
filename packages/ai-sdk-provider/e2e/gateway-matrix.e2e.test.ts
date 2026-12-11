@@ -82,22 +82,17 @@ function modelOptions(family: MatrixFamily) {
 function formatDiagnostic(fields: {
 	finishReason: string;
 	rawFinishReason: string | undefined;
-	text?: string;
+	text: string;
 	rawUsage: unknown;
 	requestId: string | undefined;
 }): string {
-	const parts = [
+	return [
 		`finishReason=${fields.finishReason}`,
 		`rawFinishReason=${JSON.stringify(fields.rawFinishReason)}`,
-	];
-	if (fields.text !== undefined) {
-		parts.push(`text=${JSON.stringify(fields.text)}`);
-	}
-	parts.push(
+		`text=${JSON.stringify(fields.text)}`,
 		`usage=${JSON.stringify(fields.rawUsage)}`,
 		`requestId=${fields.requestId ?? "none"}`,
-	);
-	return parts.join(" ");
+	].join(" ");
 }
 
 assertGatewayEnv();
@@ -500,17 +495,12 @@ describe("e2e — Neon AI Gateway capability matrix", () => {
 				fetch: async (input, init) => {
 					const response = await fetch(input, init);
 					if (response.ok) {
-						const body = (await response
-							.clone()
-							.json()
-							.catch(() => undefined)) as
-							| {
-									choices?: Array<{
-										message?: { content?: unknown };
-									}>;
-							  }
-							| undefined;
-						rawContent = body?.choices?.[0]?.message?.content;
+						const body = (await response.clone().json()) as {
+							choices?: Array<{
+								message?: { content?: unknown };
+							}>;
+						};
+						rawContent = body.choices?.[0]?.message?.content;
 					}
 					return response;
 				},
@@ -532,6 +522,7 @@ describe("e2e — Neon AI Gateway capability matrix", () => {
 				formatDiagnostic({
 					finishReason: result.finishReason,
 					rawFinishReason: result.rawFinishReason,
+					text: result.text,
 					rawUsage: result.usage.raw,
 					requestId: result.response.headers?.["x-request-id"],
 				}),
@@ -539,9 +530,20 @@ describe("e2e — Neon AI Gateway capability matrix", () => {
 		}, 180_000);
 
 		it("streamText returns text", async () => {
+			let rawStreamPromise: Promise<string> | undefined;
+			const recording = createNeon({
+				fetch: async (input, init) => {
+					const response = await fetch(input, init);
+					if (response.ok) {
+						rawStreamPromise = response.clone().text();
+					}
+					return response;
+				},
+			});
 			const outcome = await withRateLimitRetry(async () => {
+				rawStreamPromise = undefined;
 				const result = streamText({
-					model: neon(ARRAY_CONTENT_MODEL),
+					model: recording(ARRAY_CONTENT_MODEL),
 					prompt: ARRAY_CONTENT_PROMPT,
 					maxOutputTokens: 4096,
 				});
@@ -549,8 +551,19 @@ describe("e2e — Neon AI Gateway capability matrix", () => {
 				for await (const part of result.textStream) {
 					collected += part;
 				}
+				const rawSse = (await rawStreamPromise) ?? "";
+				const sawArrayDelta = rawSse.split(/\r?\n/).some((line) => {
+					if (!line.startsWith("data:")) return false;
+					const payload = line.slice(5).trim();
+					if (!payload || payload === "[DONE]") return false;
+					const parsed = JSON.parse(payload) as {
+						choices?: Array<{ delta?: { content?: unknown } }>;
+					};
+					return Array.isArray(parsed.choices?.[0]?.delta?.content);
+				});
 				const usage = await result.usage;
 				return {
+					sawArrayDelta,
 					text: collected,
 					finishReason: await result.finishReason,
 					rawFinishReason: await result.rawFinishReason,
@@ -560,6 +573,10 @@ describe("e2e — Neon AI Gateway capability matrix", () => {
 					],
 				};
 			});
+			expect(
+				outcome.sawArrayDelta,
+				`${ARRAY_CONTENT_MODEL} stream returned no array delta.content frames; pick another model that still returns array content or retire the normalizer`,
+			).toBe(true);
 			expect(
 				outcome.text.trim().length,
 				formatDiagnostic(outcome),
