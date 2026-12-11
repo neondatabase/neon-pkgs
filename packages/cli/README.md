@@ -1237,6 +1237,20 @@ neon credentials revoke nak_live_…
 
 All sub-commands honor the [global options](#global-options), including `--output json|yaml|table`.
 
+## Claude Code on the AI Gateway (`claude`)
+
+`neon claude` starts [Claude Code](https://docs.claude.com/en/docs/claude-code/setup) with every model request going to the branch's Neon AI Gateway, so Neon bills the usage and applies the gateway's per-credential limits. Beta. It needs Claude Code 2.1.290 or newer on `PATH` (or `--claude-bin <path>`). Arguments after `--` go to Claude Code unchanged.
+
+```bash
+neon claude                                     # the linked (or default) branch
+neon claude --branch dev --model claude-opus-5-5
+neon claude -- -p "Explain this repo"           # everything after -- goes to claude
+```
+
+Each launch mints a branch credential scoped to `ai_gateway:invoke`, named `neon-claude <branch> <UTC timestamp>`, that expires after `--token-ttl` (default `12h`; `30m`, `12h`, `7d`, from 2 minutes to 365 days: the API's 1-minute minimum plus a margin for latency), and revokes it when Claude Code exits, including on SIGINT, SIGTERM, and SIGHUP. If the revoke fails, a warning names the `neon credentials revoke` command. The token reaches Claude Code only as the `NEON_CLAUDE_GATEWAY_TOKEN` environment variable, read by an `apiKeyHelper`. It is never in argv or on disk.
+
+The gateway's model ids are Neon's (`claude-sonnet-5-5` by default; `/model` choices map to `claude-opus-5-5`, `claude-sonnet-5-5`, and `claude-haiku-5-5`). The launch passes them in a temporary `--settings` file (mode 0600, deleted on exit) that also clears `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, and the Bedrock and Vertex switches. Claude Code reads only one `--settings`, so a `--settings <file-or-json>` after `--` is merged into the launch's settings, whose keys win. `--gateway-url` or `NEON_AI_GATEWAY_BASE_URL` sets the gateway's base URL and skips looking it up.
+
 ## Postgres (`postgres`)
 
 `neon postgres` (aliases `neon pg` and `neon lakebase`) groups the Postgres commands: `computes`, `databases`, `roles`, `connection-string` (`cs`), and `psql`. `neon postgres roles list` and `neon roles list` run the same command; the top-level spellings keep working.
@@ -1680,6 +1694,7 @@ Every subcommand except `list` takes `--org-id`. Without it, the CLI uses the or
 | snapshots                                                                  | `list`, `get`, `create`, `update`, `delete`, `restore`, `finalize`, `schedule get`, `schedule set`           | Manage snapshots                   |
 | triggers                                                                   | `list`, `get`, `create`, `update`, `enable`, `disable`, `delete`                                             | Manage function triggers           |
 | credentials                                                                | `list`, `create`, `reveal`, `rotate`, `revoke`                                                               | Manage branch credentials          |
+| [claude](#claude-code-on-the-ai-gateway-claude)                            |                                                                                                              | Run Claude Code on the AI Gateway  |
 | [connection-string](https://neon.com/docs/reference/cli-connection-string) |                                                                                                              | Get connection string              |
 | [psql](https://neon.com/docs/reference/cli-psql)                           |                                                                                                              | Connect to a database via psql     |
 | set-context                                                                |                                                                                                              | Deprecated; use `link`             |

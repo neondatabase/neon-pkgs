@@ -72,6 +72,8 @@ const NO_SUBCOMMANDS_VERBS = [
 
 	"psql",
 
+	"claude",
+
 	"set-context",
 
 	"checkout",

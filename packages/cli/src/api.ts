@@ -1607,6 +1607,15 @@ export const getApiClient = ({
 				}),
 			),
 
+		// ─── Branch AI Gateway ───────────────────────────────────────────────
+		getBranchAiGateway: (projectId: string, branchId: string) =>
+			call(() =>
+				raw.getProjectBranchAiGateway({
+					client,
+					path: { project_id: projectId, branch_id: branchId },
+				}),
+			),
+
 		// ─── Branch credentials ──────────────────────────────────────────────
 		listCredentials: (projectId: string, branchId: string) =>
 			call(() =>

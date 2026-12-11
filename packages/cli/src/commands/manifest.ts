@@ -251,6 +251,11 @@ export const commandManifest: CommandEntry[] = [
 		load: () => import("./credentials.js"),
 	},
 	{
+		command: "claude",
+		describe: "Launch Claude Code on the branch's Neon AI Gateway",
+		load: () => import("./claude.js"),
+	},
+	{
 		command: "dev",
 		describe: "Run Neon Functions locally with a dev server",
 		load: () => import("./dev.js"),

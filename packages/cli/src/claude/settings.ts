@@ -1,0 +1,116 @@
+import { readFile } from "node:fs/promises";
+
+/**
+ * The env var that carries the gateway token to Claude Code. It is the only place the token
+ * goes: never argv, never the settings file. `apiKeyHelper` reads it back, and hooks that call
+ * the gateway themselves read it too.
+ */
+export const GATEWAY_TOKEN_ENV = "NEON_CLAUDE_GATEWAY_TOKEN";
+
+export const DEFAULT_MODEL = "claude-sonnet-5-5";
+
+export type ClaudeSettings = Record<string, unknown>;
+
+/**
+ * Launch-scoped Claude Code settings that send every model request to the gateway's
+ * Anthropic dialect.
+ *
+ * The model ids are Neon's bare ids. The gateway matches them exactly, so Claude Code's own
+ * default ids and `[1m]` suffixes would get a 400. The empty values switch off any provider or
+ * key the user's environment selects, so the request cannot leave for another backend.
+ */
+export const buildGatewaySettings = ({
+	baseUrl,
+	model,
+}: {
+	baseUrl: string;
+	model: string;
+}): ClaudeSettings => ({
+	apiKeyHelper: `printenv ${GATEWAY_TOKEN_ENV}`,
+	env: {
+		ANTHROPIC_BASE_URL: `${baseUrl}/anthropic`,
+		ANTHROPIC_API_KEY: "",
+		ANTHROPIC_AUTH_TOKEN: "",
+		CLAUDE_CODE_USE_BEDROCK: "",
+		CLAUDE_CODE_USE_VERTEX: "",
+		ANTHROPIC_MODEL: model,
+		ANTHROPIC_DEFAULT_OPUS_MODEL: "claude-opus-5-5",
+		ANTHROPIC_DEFAULT_SONNET_MODEL: "claude-sonnet-5-5",
+		ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku-5-5",
+		CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS: "1",
+	},
+});
+
+const SETTINGS_FLAG = "--settings";
+
+/**
+ * Claude Code honours only one `--settings`, so a user's own is taken out of the passthrough
+ * args and merged into ours. With several, the last one wins.
+ */
+export const splitSettingsArg = (
+	args: readonly string[],
+): { settings?: string; rest: string[] } => {
+	const rest: string[] = [];
+	let settings: string | undefined;
+	for (let i = 0; i < args.length; i++) {
+		const arg = args[i];
+		if (arg === SETTINGS_FLAG) {
+			if (i + 1 >= args.length) {
+				throw new Error(
+					"--settings needs a value: a settings file path or a JSON object",
+				);
+			}
+			settings = args[++i];
+		} else if (arg.startsWith(`${SETTINGS_FLAG}=`)) {
+			settings = arg.slice(SETTINGS_FLAG.length + 1);
+		} else {
+			rest.push(arg);
+		}
+	}
+	return settings === undefined ? { rest } : { settings, rest };
+};
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+	typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** Like Claude Code's `--settings`: a JSON object inline, or else a path to a JSON file. */
+export const readUserSettings = async (
+	value: string,
+): Promise<ClaudeSettings> => {
+	try {
+		const text = value.trimStart().startsWith("{")
+			? value
+			: await readFile(value, "utf8");
+		const parsed: unknown = JSON.parse(text);
+		if (!isPlainObject(parsed)) {
+			throw new Error("not a JSON object");
+		}
+		return parsed;
+	} catch (err) {
+		const reason =
+			err instanceof Error &&
+			"code" in err &&
+			typeof err.code === "string"
+				? err.code
+				: err instanceof Error
+					? err.message
+					: String(err);
+		throw new Error(`Could not read --settings ${value}: ${reason}`);
+	}
+};
+
+/** Deep-merges plain objects; for anything else, including arrays, `ours` wins outright. */
+export const mergeSettings = (
+	theirs: ClaudeSettings,
+	ours: ClaudeSettings,
+): ClaudeSettings => {
+	const merged: ClaudeSettings = { ...theirs };
+	for (const [key, value] of Object.entries(ours)) {
+		const existing = merged[key];
+		merged[key] =
+			isPlainObject(existing) && isPlainObject(value)
+				? mergeSettings(existing, value)
+				: value;
+	}
+	return merged;
+};
