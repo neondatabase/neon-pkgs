@@ -73,7 +73,8 @@ let fallbackSuite: Promise<CipherSuite> | undefined;
  * HPKE base mode, X-Wing (MLKEM768-X25519), HKDF-SHA256, AES-256-GCM. It runs
  * on Web Crypto where the runtime has ML-KEM and X25519 there. Elsewhere, such
  * as Node 22, `hpke` throws NotSupportedError, and the same suite runs in
- * JavaScript from @panva/hpke-noble, loaded only then.
+ * JavaScript from @panva/hpke-noble, loaded only then. So does it where `hpke`
+ * can't build its Web Crypto suite at all, as without a global SubtleCrypto.
  */
 async function hpkeSeal(
 	publicKey: Uint8Array,
@@ -89,11 +90,10 @@ async function hpkeSeal(
 			);
 			return await sealWith(nativeSuite, publicKey, plaintext, aad);
 		} catch (error) {
-			if (
-				!(error instanceof Error && error.name === "NotSupportedError")
-			) {
-				throw error;
-			}
+			const unsupported =
+				!nativeSuite ||
+				(error instanceof Error && error.name === "NotSupportedError");
+			if (!unsupported) throw error;
 			fallbackSuite ??= import("@panva/hpke-noble").then(
 				(noble) =>
 					new CipherSuite(

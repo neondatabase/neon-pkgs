@@ -99,12 +99,14 @@ describe("X-Wing", () => {
 		}
 	});
 
-	it("opens the draft-ietf-hpke-pq vector for MLKEM768-X25519, HKDF-SHA256", async () => {
+	it.each(
+		kems,
+	)("opens the draft-ietf-hpke-pq vector for MLKEM768-X25519, HKDF-SHA256 with %s", async (_, kem) => {
 		// The closest published vector: the same KEM and KDF, so the same key
 		// schedule apart from the AEAD.
 		const { hpke } = vectors;
 		const suite = new CipherSuite(
-			NOBLE_XWING,
+			kem,
 			KDF_HKDF_SHA256,
 			AEAD_ChaCha20Poly1305,
 		);
@@ -290,6 +292,7 @@ describe("Realtime envelope v3 sealing", () => {
 describe("Realtime envelope v3 suite selection", () => {
 	afterEach(() => {
 		vi.restoreAllMocks();
+		vi.unstubAllGlobals();
 	});
 
 	// Each test loads its own copy of the module, so the suite choice starts
@@ -322,6 +325,18 @@ describe("Realtime envelope v3 suite selection", () => {
 				JSON.parse((await openEnvelope(envelope, primary)).plaintext),
 			).toEqual(claims);
 		}
+	});
+
+	it("falls back where hpke can't build the Web Crypto suite", async () => {
+		// hpke reads the global SubtleCrypto as it builds the KEM.
+		vi.stubGlobal("SubtleCrypto", undefined);
+		const { sealEnvelope: seal } = await freshEnvelopeModule();
+		const key = await importRealtimePublicKey(primary);
+		const claims = fixtureByName("password").claims;
+		const envelope = await seal(key, claims);
+		expect(
+			JSON.parse((await openEnvelope(envelope, primary)).plaintext),
+		).toEqual(claims);
 	});
 
 	it("doesn't fall back on other errors", async () => {
