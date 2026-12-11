@@ -357,18 +357,26 @@ describe("Realtime envelope v3 suite selection", () => {
 		).toEqual(claims);
 	});
 
-	it.skipIf(kems.length < 2)(
-		"doesn't fall back when sealing itself fails",
-		async () => {
-			const sealCall = vi
-				.spyOn(CipherSuite.prototype, "Seal")
-				.mockRejectedValueOnce(new Error("seal failed"));
-			const { sealEnvelope: seal } = await freshEnvelopeModule();
-			const key = await importRealtimePublicKey(primary);
-			await expect(
-				seal(key, fixtureByName("password").claims),
-			).rejects.toThrow("seal failed");
-			expect(sealCall).toHaveBeenCalledOnce();
-		},
-	);
+	it("doesn't fall back when sealing itself fails", async () => {
+		const { sealEnvelope: seal } = await freshEnvelopeModule();
+		// The hpke the fresh module uses. The first key import and seal are the
+		// Web Crypto suite's: the import succeeds, even on a runtime without
+		// X-Wing there, and the seal fails. A fallback would seal for real.
+		const { CipherSuite: Suite } = await import("hpke");
+		vi.spyOn(Suite.prototype, "DeserializePublicKey").mockResolvedValueOnce(
+			{
+				algorithm: { name: "MLKEM768-X25519" },
+				extractable: true,
+				type: "public",
+			},
+		);
+		const sealCall = vi
+			.spyOn(Suite.prototype, "Seal")
+			.mockRejectedValueOnce(new Error("seal failed"));
+		const key = await importRealtimePublicKey(primary);
+		await expect(
+			seal(key, fixtureByName("password").claims),
+		).rejects.toThrow("seal failed");
+		expect(sealCall).toHaveBeenCalledOnce();
+	});
 });
