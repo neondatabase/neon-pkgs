@@ -149,22 +149,22 @@ export const compareSchemaInputSchema = z.strictObject({
 });
 
 export const lokiQueryRangeInputSchema = z.strictObject({
-	project_id: zod.zQueryProjectBranchLogsPath.shape.project_id.describe(
+	project_id: zod.zGetProjectBranchPath.shape.project_id.describe(
 		pathInputDescriptions.project_id,
 	),
-	branch_id: zod.zQueryProjectBranchLogsPath.shape.branch_id.describe(
+	branch_id: zod.zGetProjectBranchPath.shape.branch_id.describe(
 		pathInputDescriptions.branch_id,
 	),
 	query: z
 		.string()
 		.min(1)
 		.describe(
-			'LogQL stream selector with optional line filters, e.g. {entity_type="function"} |= "error". The source label is entity_type. No parsers, formatting stages, or metric queries.',
+			"LogQL stream selector with optional line or string metadata filters, or the supported log-volume expression. The source label is entity_type.",
 		),
 	since: z
 		.string()
 		.describe(
-			"Lookback as a Go duration such as 30m or 24h, ending at end or now. Defaults to 1h. start takes precedence.",
+			"Lookback as a Go duration such as 30m or 24h, ending at end or now. The server sets the default. start takes precedence.",
 		)
 		.optional(),
 	start: z
@@ -183,6 +183,12 @@ export const lokiQueryRangeInputSchema = z.strictObject({
 		.positive()
 		.describe("Maximum log lines. The server enforces its own cap.")
 		.optional(),
+	step: z
+		.string()
+		.describe(
+			"Log-volume evaluation step as seconds or a duration, at least 1ms.",
+		)
+		.optional(),
 	direction: z
 		.enum(["forward", "backward"])
 		.describe("backward (default) is newest first.")
@@ -192,17 +198,43 @@ export const lokiQueryRangeInputSchema = z.strictObject({
 const lokiQueryRangeOutputSchema = z.looseObject({
 	status: z.string().describe("Loki's response status, `success`."),
 	data: z
-		.looseObject({
-			resultType: z.string(),
-			result: z.array(
-				z.looseObject({
-					stream: z.record(z.string(), z.string()),
-					values: z.array(z.array(z.string())),
-				}),
-			),
-		})
+		.union([
+			z.looseObject({
+				resultType: z.literal("streams"),
+				result: z.array(
+					z.looseObject({
+						stream: z.record(z.string(), z.string()),
+						values: z.array(
+							z.union([
+								z.tuple([z.string(), z.string()]),
+								z.tuple([
+									z.string(),
+									z.string(),
+									z.looseObject({
+										structuredMetadata: z
+											.record(z.string(), z.string())
+											.nullish(),
+									}),
+								]),
+							]),
+						),
+					}),
+				),
+				encodingFlags: z.array(z.string()).nullish(),
+			}),
+			z.looseObject({
+				resultType: z.literal("matrix"),
+				result: z.array(
+					z.looseObject({
+						metric: z.record(z.string(), z.string()),
+						values: z.array(z.tuple([z.number(), z.string()])),
+					}),
+				),
+				encodingFlags: z.array(z.string()).nullish(),
+			}),
+		])
 		.describe(
-			"Log streams: each has its labels and `[timestamp_ns, line]` pairs.",
+			"Streams contain timestamp strings, lines and optional metadata; matrix series contain Unix-second timestamps and string counts.",
 		),
 	warnings: z.array(z.string()).nullish().describe("Loki query warnings."),
 });
@@ -215,7 +247,7 @@ export const lokiQueryRangeTool = (options: ToolClientOptions) =>
 			id: publishedId("logs.loki.queryRange"),
 			title: "Query branch logs (Loki)",
 			description:
-				"Runs a LogQL range query on a branch's logs and returns Loki's response: data.result groups lines by stream label as [nanosecond timestamp, line]. {{logs.query}} has structured filters; {{logs.fields}} and {{logs.fieldValues}} list labels. No cursor: limit lines, or the silent 10,000 cap, may mean more exist; narrow the window.",
+				"Queries logs or supported log-volume matrices. Stream values are [timestamp_ns,line] or [timestamp_ns,line,metadata], which may be empty; data.encodingFlags records negotiation. structuredMetadata.attributes is the original string and may not be valid JSON. No cursor: limit-sized results may be incomplete without warnings. {{logs.loki.labels}} and {{logs.loki.labelValues}} discover labels. Neon Auth logs may contain end-user IPs, user agents and IDs; don't echo them unasked.",
 			inputSchema: lokiQueryRangeInputSchema,
 			outputSchema: lokiQueryRangeOutputSchema,
 			annotations: {
@@ -240,11 +272,121 @@ export const lokiQueryRangeTool = (options: ToolClientOptions) =>
 					projectId: input.project_id,
 					branchId: input.branch_id,
 					query: input.query,
+					includeMetadata: true,
 					since: input.since,
 					start: input.start,
 					end: input.end,
 					limit: input.limit,
 					direction: input.direction,
+					step: input.step,
+				},
+				{ signal },
+			),
+	);
+
+const lokiLabelsInputSchema = z.strictObject({
+	project_id: zod.zGetProjectBranchPath.shape.project_id.describe(
+		pathInputDescriptions.project_id,
+	),
+	branch_id: zod.zGetProjectBranchPath.shape.branch_id.describe(
+		pathInputDescriptions.branch_id,
+	),
+	query: z
+		.string()
+		.optional()
+		.describe("Optional LogQL stream selector, without line filters."),
+	since: z
+		.string()
+		.optional()
+		.describe(
+			"Lookback as a Go duration. Explicit start takes precedence.",
+		),
+	start: z
+		.string()
+		.optional()
+		.describe("Window start as RFC 3339 or Unix nanoseconds."),
+	end: z
+		.string()
+		.optional()
+		.describe("Window end as RFC 3339 or Unix nanoseconds."),
+});
+
+const lokiLabelsOutputSchema = z.looseObject({
+	status: z.string(),
+	data: z.array(z.string()),
+	warnings: z.array(z.string()).nullish(),
+});
+
+export const lokiLabelsTool = (options: ToolClientOptions) =>
+	bindTool(
+		options,
+		{
+			operationId: "logs.loki.labels",
+			id: publishedId("logs.loki.labels"),
+			title: "List log labels",
+			description:
+				"Lists discoverable stream labels for {{logs.loki.queryRange}}. AI Gateway queries can work when label discovery returns 404.",
+			inputSchema: lokiLabelsInputSchema,
+			outputSchema: lokiLabelsOutputSchema,
+			annotations: readAnnotations,
+			requiresApproval: false,
+			metadata: {
+				method: "GET",
+				readOnlySafe: true,
+				path: "/telemetry/v1/projects/{project_id}/branches/{branch_id}/loki/api/v1/labels",
+				stability: "beta",
+				deprecated: false,
+				tags: ["Branch"],
+			},
+		},
+		(neon, input, signal) =>
+			neon.logs.loki.labels(
+				{
+					projectId: input.project_id,
+					branchId: input.branch_id,
+					query: input.query,
+					since: input.since,
+					start: input.start,
+					end: input.end,
+				},
+				{ signal },
+			),
+	);
+
+export const lokiLabelValuesTool = (options: ToolClientOptions) =>
+	bindTool(
+		options,
+		{
+			operationId: "logs.loki.labelValues",
+			id: publishedId("logs.loki.labelValues"),
+			title: "List log label values",
+			description:
+				"Lists values for a stream label from {{logs.loki.labels}}.",
+			inputSchema: lokiLabelsInputSchema.extend({
+				name: z.string().describe("Stream label name."),
+			}),
+			outputSchema: lokiLabelsOutputSchema,
+			annotations: readAnnotations,
+			requiresApproval: false,
+			metadata: {
+				method: "GET",
+				readOnlySafe: true,
+				path: "/telemetry/v1/projects/{project_id}/branches/{branch_id}/loki/api/v1/label/{name}/values",
+				stability: "beta",
+				deprecated: false,
+				tags: ["Branch"],
+			},
+		},
+		(neon, input, signal) =>
+			neon.logs.loki.labelValues(
+				{
+					projectId: input.project_id,
+					branchId: input.branch_id,
+					name: input.name,
+					query: input.query,
+					since: input.since,
+					start: input.start,
+					end: input.end,
 				},
 				{ signal },
 			),

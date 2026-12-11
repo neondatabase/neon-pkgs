@@ -18,7 +18,6 @@ import type {
 	NeonAuthWebhookConfig,
 	Operation,
 	Project,
-	ProjectBranchLogRecord,
 	ProjectListItem,
 	ProjectPermission,
 	Realtime,
@@ -33,6 +32,7 @@ import { createNeonClient, type NeonClient } from "./client.js";
 import type { Page, Paginated } from "./paginate.js";
 import type { BranchConnection } from "./resources/branches.js";
 import type { NeonIncidentsReport } from "./resources/incidents.js";
+import type { LokiQueryRangeResponse } from "./resources/loki.js";
 import type { ProjectConnection } from "./resources/projects.js";
 import type { NeonResult } from "./result.js";
 
@@ -44,6 +44,22 @@ it("default client returns the { data, error } envelope", () => {
 	expectTypeOf(neon.projects.create()).resolves.toEqualTypeOf<
 		NeonResult<Project>
 	>();
+});
+
+it("models both native Loki result types", () => {
+	const response = null as unknown as LokiQueryRangeResponse;
+	if (response.data.resultType === "matrix") {
+		expectTypeOf<
+			(typeof response.data.result)[number]["values"][number]
+		>().toEqualTypeOf<[number, string]>();
+	} else {
+		expectTypeOf<
+			(typeof response.data.result)[number]["values"][number]
+		>().toEqualTypeOf<
+			| [string, string]
+			| [string, string, { structuredMetadata?: Record<string, string> }]
+		>();
+	}
 });
 
 it("throwOnError on the client narrows methods to the bare resource", () => {
@@ -833,8 +849,12 @@ it("paginated lists honour throwOnError on page() and all()", async () => {
 		Paginated<Operation, true>
 	>();
 	expectTypeOf(
-		throwing.logs.query({ projectId: "p", branchId: "br" }),
-	).toEqualTypeOf<Paginated<ProjectBranchLogRecord, true>>();
+		throwing.logs.loki.queryRange({
+			projectId: "p",
+			branchId: "br",
+			query: "{}",
+		}),
+	).toEqualTypeOf<Promise<LokiQueryRangeResponse>>();
 	expectTypeOf(
 		throwing.consumption.perProject(consumptionQuery),
 	).toEqualTypeOf<Paginated<ConsumptionHistoryPerProject, true>>();

@@ -53,19 +53,14 @@ import {
 	createProjectTool,
 	createRoleTool,
 	getDefaultTool,
+	lokiLabelsTool,
+	lokiLabelValuesTool,
 	lokiQueryRangeTool,
 	resetFromParentTool,
 	restoreSnapshotTool,
 	setScheduleTool,
 } from "./composed.js";
 import type { NeonToolId } from "./ids.js";
-
-const logReadAnnotations = {
-	readOnlyHint: true,
-	destructiveHint: false,
-	idempotentHint: true,
-	openWorldHint: false,
-} as const;
 
 const listIncidentsInputSchema = z.strictObject({});
 
@@ -1357,73 +1352,9 @@ export const toolFactories = {
 					{ signal },
 				),
 		}),
-	"logs.query": (options) =>
-		fromGenerated(options, {
-			id: "logs.query",
-			generated: "queryProjectBranchLogs",
-			output: z.array(output.ProjectBranchLogRecord),
-			omit: ["cursor"],
-			list: true,
-			annotations: logReadAnnotations,
-			requiresApproval: false,
-			readOnlySafe: true,
-			run: (neon, input, signal) =>
-				collectPages(
-					neon.logs.query(
-						{
-							projectId: input.project_id,
-							branchId: input.branch_id,
-							since: input.since,
-							start_time: input.start_time,
-							end_time: input.end_time,
-							limit: input.limit,
-							sort_order: input.sort_order,
-							source: input.source,
-							service_name: input.service_name,
-							scope_name: input.scope_name,
-							minimum_severity: input.minimum_severity,
-							severity_text: input.severity_text,
-							body_contains: input.body_contains,
-							trace_id: input.trace_id,
-							logql: input.logql,
-						},
-						{ signal },
-					),
-					input.limit,
-				),
-		}),
-	"logs.fields": (options) =>
-		fromGenerated(options, {
-			id: "logs.fields",
-			generated: "listProjectBranchLogFields",
-			output: output.ProjectBranchLogFieldsResponse.shape.fields,
-			run: (neon, input, signal) =>
-				neon.logs.fields(
-					{ projectId: input.project_id, branchId: input.branch_id },
-					{ signal },
-				),
-		}),
-	"logs.fieldValues": (options) =>
-		fromGenerated(options, {
-			id: "logs.fieldValues",
-			generated: "listProjectBranchLogFieldValues",
-			output: output.ProjectBranchLogFieldValuesResponse,
-			run: (neon, input, signal) =>
-				neon.logs.fieldValues(
-					{
-						projectId: input.project_id,
-						branchId: input.branch_id,
-						fieldName: input.field_name,
-						since: input.since,
-						start_time: input.start_time,
-						end_time: input.end_time,
-						source: input.source,
-						limit: input.limit,
-					},
-					{ signal },
-				),
-		}),
 	"logs.loki.queryRange": lokiQueryRangeTool,
+	"logs.loki.labels": lokiLabelsTool,
+	"logs.loki.labelValues": lokiLabelValuesTool,
 	"snapshots.list": (options) =>
 		fromGenerated(options, {
 			id: "snapshots.list",

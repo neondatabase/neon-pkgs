@@ -6,8 +6,8 @@
  * - **`createNeonClient`** — the ergonomic client. Auth once, `{ data, error }` results
  *   (or `throwOnError`), retries, readiness polling, auto-pagination, and typed errors,
  *   organized into resource namespaces (`neon.projects.*`, `neon.operations.*`, …).
- * - **`raw`** — the full generated 1:1 surface (every endpoint as a standalone,
- *   tree-shakeable function + client primitives). Also at the `@neon/sdk/raw` subpath.
+ * - **`raw`** — generated standalone, tree-shakeable functions for the vendored
+ *   management spec, plus client primitives. Also at the `@neon/sdk/raw` subpath.
  *
  * All request/response/error types are re-exported flat for `import type { … }`.
  *
@@ -177,16 +177,11 @@ export {
 	type NeonServiceStatus,
 } from "./neon/resources/incidents.js";
 export type {
-	LogFieldValuesQuery,
-	LogQueryInput,
-	LogsFieldsParams,
-	LogsFieldValuesParams,
-	LogsQueryParams,
-} from "./neon/resources/logs.js";
-export type {
+	LokiEntryMetadata,
 	LokiLabelsParams,
 	LokiLabelsResponse,
 	LokiLabelValuesParams,
+	LokiMatrixSeries,
 	LokiQueryRangeParams,
 	LokiQueryRangeResponse,
 	LokiStream,

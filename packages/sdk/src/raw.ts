@@ -1,5 +1,5 @@
 /**
- * The raw, 1:1 surface — every endpoint as a standalone function plus the client
+ * The raw surface — vendored management operations as standalone functions plus the client
  * primitives. Reachable as a namespace (`import { raw } from "@neon/sdk"`) or, for
  * guaranteed per-function tree-shaking, via this subpath:
  * `import { listProjects } from "@neon/sdk/raw"`.

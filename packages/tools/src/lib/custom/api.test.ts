@@ -43,6 +43,19 @@ describe("api.call policy", () => {
 		context: Parameters<(typeof tools)["api.call"]["execute"]>[1],
 	) => errorName(tools["api.call"].execute({ method: "GET", path }, context));
 
+	test("refuses retired log routes and telemetry paths before sending a request", async () => {
+		for (const path of [
+			"/projects/p/branches/b/logs/query",
+			"/projects/p/branches/b/logs/fields",
+			"/projects/p/branches/b/logs/fields/service_name/values",
+			"/projects/p/branches/b/%6cogs/query",
+			"/telemetry/v1/projects/p/branches/b/loki/api/v1/query_range",
+			"/projects/p/branches/b/loki/api/v1/query_range",
+		]) {
+			expect(await call(path, {}), path).toBe("NeonToolCallerError");
+		}
+	});
+
 	test("reaches every route when every secret is allowed", async () => {
 		expect(await call("/projects", {})).toBe("NeonNetworkError");
 		expect(
@@ -135,6 +148,64 @@ describe("api.search", () => {
 			apiSpecUrl: `${specUrl}${path}`,
 			tools: ["api.search"],
 		})["api.search"];
+
+	test("directs log discovery to typed tools instead of retired management operations", async () => {
+		const spec = JSON.parse(vendoredSpecText);
+		spec.paths["/projects/{project_id}/branches/{branch_id}/logs/query"] = {
+			post: {
+				operationId: "queryProjectBranchLogs",
+				summary: "Query logs",
+				responses: { "200": { description: "ok" } },
+			},
+		};
+		const tool = createNeonTools({
+			apiSpecUrl: "https://spec.example/retired-logs",
+			tools: [
+				"api.search",
+				"logs.loki.queryRange",
+				"logs.loki.labels",
+				"logs.loki.labelValues",
+			],
+			names: {
+				"logs.loki.queryRange": "custom_query",
+				"logs.loki.labels": "custom_labels",
+				"logs.loki.labelValues": "custom_values",
+			},
+			fetch: async () => Response.json(spec),
+		})["api.search"];
+		const { data } = await tool.execute({ query: "logs", limit: 20 });
+		expect(data.guidance).toContain("this tool's description");
+		expect(tool.description).toContain("custom_query");
+		expect(tool.description).toContain("custom_labels");
+		expect(
+			data.endpoints.some((item) => item.path.includes("/logs/query")),
+		).toBe(false);
+	});
+
+	test("does not offer relative telemetry paths to the management API caller", async () => {
+		const spec = {
+			openapi: "3.0.3",
+			servers: [{ url: "https://custom.example/telemetry/v1" }],
+			paths: {
+				"/projects/{project_id}/branches/{branch_id}/loki/api/v1/query_range":
+					{
+						get: {
+							operationId: "queryBranchLogsLoki",
+							summary: "Query logs",
+							responses: { "200": { description: "ok" } },
+						},
+					},
+			},
+		};
+		const tool = createNeonTools({
+			apiSpecUrl: "https://spec.example/telemetry",
+			tools: ["api.search"],
+			fetch: async () => Response.json(spec),
+		})["api.search"];
+		const { data } = await tool.execute({ query: "logs" });
+		expect(data.endpoints).toEqual([]);
+		expect(data.guidance).toContain("this tool's description");
+	});
 
 	test("returns ranked endpoints with the fields api.call takes", async () => {
 		const { data } = await searchTool("/ranked").execute({

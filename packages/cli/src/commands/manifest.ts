@@ -118,8 +118,7 @@ export const commandManifest: CommandEntry[] = [
 	},
 	{
 		command: "logs",
-		describe:
-			"Query branch logs with structured filters, LogQL, or the Loki API",
+		describe: "Query branch logs with LogQL and discover stream labels",
 		load: () => import("./logs.js"),
 	},
 	{

@@ -18,10 +18,14 @@ export interface LokiWindow {
 export type LokiQueryRangeParams = {
 	projectId: string;
 	branchId: string;
-	/** LogQL: stream selectors and line filters only. */
+	/** LogQL log query or supported log-volume expression. */
 	query: string;
+	/** Request categorized per-entry metadata. Unset keeps Loki's pair encoding. */
+	includeMetadata?: boolean;
 	/** Maximum log lines. The server enforces its own cap. */
 	limit?: number;
+	/** Log-volume evaluation step, as seconds or a duration. */
+	step?: string;
 	/** `backward` is newest first. */
 	direction?: "forward" | "backward";
 } & LokiWindow;
@@ -35,21 +39,43 @@ export type LokiLabelsParams = {
 
 export type LokiLabelValuesParams = LokiLabelsParams & { name: string };
 
-/** One stream: its label set, then `[timestamp, line]` pairs with nanosecond timestamps. */
+/** The `attributes` metadata value, when present, is the original stored string. */
+export type LokiEntryMetadata = { structuredMetadata?: Record<string, string> };
+
+/** One stream: its label set and entries with Unix-nanosecond timestamp strings. */
 export interface LokiStream {
 	stream: Record<string, string>;
-	values: [timestamp: string, line: string][];
+	values: (
+		| [timestamp: string, line: string]
+		| [timestamp: string, line: string, metadata: LokiEntryMetadata]
+	)[];
+}
+
+/** A log-volume series: Unix-second evaluation timestamps and string counts. */
+export interface LokiMatrixSeries {
+	metric: Record<string, string>;
+	values: [timestamp: number, count: string][];
 }
 
 /**
  * The `query_range` body as Loki defines it. There is no continuation cursor. A result
  * holding `limit` lines, or the server's cap (10,000 observed, reached without a
- * `warnings` entry), may be incomplete; only a narrower window or selector returns the
- * rest.
+ * `warnings` entry), may be incomplete. Narrowing the window or selector can help,
+ * but does not guarantee complete results. Stored timestamps have microsecond precision.
  */
 export interface LokiQueryRangeResponse {
 	status: "success";
-	data: { resultType: "streams"; result: LokiStream[] };
+	data:
+		| {
+				resultType: "streams";
+				result: LokiStream[];
+				encodingFlags?: string[];
+		  }
+		| {
+				resultType: "matrix";
+				result: LokiMatrixSeries[];
+				encodingFlags?: string[];
+		  };
 	warnings?: string[];
 }
 
@@ -64,9 +90,8 @@ const SECURITY = [{ scheme: "bearer", type: "http" }] as const;
 
 /**
  * The branch's Loki-compatible read API, `/telemetry/v1/.../loki/api/v1`, on the same
- * origin as the client's `baseUrl`. It reads the same records as {@link Logs.query} and
- * returns Loki's response bodies unchanged: streams grouped by label set, nanosecond
- * timestamps, and any server `warnings`.
+ * origin as the client's `baseUrl`. Returns Loki's response bodies unchanged, including
+ * streams grouped by label set, timestamp strings, metadata and server `warnings`.
  *
  * Not part of the Neon OpenAPI spec, so these methods are hand-written over the raw
  * client. Region-gated like the rest of `neon.logs`: outside a telemetry region the
@@ -106,12 +131,13 @@ export class Loki<DThrow extends boolean> {
 				this.#ctx.shouldThrow(opts),
 			);
 		}
-		const { projectId, branchId, ...query } = params;
+		const { projectId, branchId, includeMetadata, ...query } = params;
 		return this.#get<LokiQueryRangeResponse>(
 			opts,
 			"/query_range",
 			{ project_id: projectId, branch_id: branchId },
 			query,
+			includeMetadata,
 		);
 	}
 
@@ -191,6 +217,7 @@ export class Loki<DThrow extends boolean> {
 		endpoint: string,
 		path: Record<string, string>,
 		query: Record<string, unknown>,
+		includeMetadata = false,
 	): Promise<T | NeonResult<T>> {
 		return this.#ctx.run(
 			opts,
@@ -202,6 +229,14 @@ export class Loki<DThrow extends boolean> {
 					).toString(),
 					url: `/projects/{project_id}/branches/{branch_id}/loki/api/v1${endpoint}`,
 					security: SECURITY,
+					...(includeMetadata
+						? {
+								headers: {
+									"X-Loki-Response-Encoding-Flags":
+										"categorize-labels",
+								},
+							}
+						: {}),
 					path,
 					query,
 					throwOnError: false,

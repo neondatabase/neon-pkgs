@@ -4104,38 +4104,6 @@ export const zGetProjectBranchAiGatewayPath = z.strictObject({
     branch_id: z.string().regex(/^[a-z0-9-]{1,60}$/).describe("The Neon branch ID")
 });
 
-export const zQueryProjectBranchLogsBody = zProjectBranchLogsQueryRequest;
-
-export const zQueryProjectBranchLogsPath = z.strictObject({
-    project_id: z.string().regex(/^[a-z0-9-]{1,60}$/).describe("The Neon project ID"),
-    branch_id: z.string().regex(/^[a-z0-9-]{1,60}$/).describe("The Neon branch ID")
-});
-
-export const zListProjectBranchLogFieldsPath = z.strictObject({
-    project_id: z.string().regex(/^[a-z0-9-]{1,60}$/).describe("The Neon project ID"),
-    branch_id: z.string().regex(/^[a-z0-9-]{1,60}$/).describe("The Neon branch ID")
-});
-
-export const zListProjectBranchLogFieldValuesPath = z.strictObject({
-    project_id: z.string().regex(/^[a-z0-9-]{1,60}$/).describe("The Neon project ID"),
-    branch_id: z.string().regex(/^[a-z0-9-]{1,60}$/).describe("The Neon branch ID"),
-    field_name: z.string().min(1).describe("The log field whose distinct values should be returned.")
-});
-
-export const zListProjectBranchLogFieldValuesQuery = z.strictObject({
-    since: z.string().regex(/^[0-9]{1,6}(ms|s|m|h|d)$/).describe("Length of the lookup window, ending at `end_time` or at the current time when `end_time` is omitted.").optional(),
-    start_time: z.iso.datetime().describe("Inclusive beginning of the lookup window.").optional(),
-    end_time: z.iso.datetime().describe("Exclusive end of the lookup window.").optional(),
-    source: z.enum([
-        'function',
-        'storage',
-        'pg_endpoint',
-        'neon_auth',
-        'ai_gateway'
-    ]).describe("Only consider records emitted by this Neon service.").optional(),
-    limit: z.int().gte(1).lte(1000).describe("Maximum number of distinct values to return.").optional()
-});
-
 export const zListProjectBranchBucketObjectsPath = z.strictObject({
     project_id: z.string().regex(/^[a-z0-9-]{1,60}$/).describe("The Neon project ID"),
     branch_id: z.string().regex(/^[a-z0-9-]{1,60}$/).describe("The Neon branch ID"),

@@ -45,10 +45,6 @@ export const WRAPPED: ReadonlySet<string> = new Set([
 	"finalizeRestoreBranch",
 	"restoreProjectBranch",
 	"getProjectBranchSchemaComparison",
-	// logs (branch-scoped)
-	"queryProjectBranchLogs",
-	"listProjectBranchLogFields",
-	"listProjectBranchLogFieldValues",
 	// neon auth (branch-scoped)
 	"getNeonAuth",
 	"createNeonAuth",
@@ -326,8 +322,6 @@ export const EXPECTED_OPERATIONS: ReadonlySet<string> = new Set([
 	"listProjectBranchEndpoints",
 	"listProjectBranchRoles",
 	"listProjectBranchFunctions",
-	"listProjectBranchLogFields",
-	"listProjectBranchLogFieldValues",
 	"listProjectBranchTriggers",
 	"listProjectBranches",
 	"listProjectEndpoints",
@@ -339,7 +333,6 @@ export const EXPECTED_OPERATIONS: ReadonlySet<string> = new Set([
 	"listSharedProjects",
 	"listSnapshots",
 	"presignProjectBranchBucketObject",
-	"queryProjectBranchLogs",
 	"recoverProject",
 	"registerProjectBranchCustomDomain",
 	"removeOrganizationMember",

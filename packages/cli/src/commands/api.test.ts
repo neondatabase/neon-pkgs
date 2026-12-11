@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 
 import { stripAnsi } from "../human_table";
 import { test } from "../test_utils/fixtures";
+import { describeOperation, getEndpoints } from "../utils/openapi";
 import {
 	buildBody,
 	buildQuery,
@@ -18,6 +19,37 @@ import {
 	parseTypedValue,
 	setDeep,
 } from "./api";
+
+it("does not advertise legacy or telemetry log routes as management API operations", () => {
+	const legacy = "/projects/{project_id}/branches/{branch_id}/logs/query";
+	const native =
+		"/projects/{project_id}/branches/{branch_id}/loki/api/v1/query_range";
+	const rootedNative = `/telemetry/v1${native}`;
+	const spec = {
+		paths: {
+			"/projects": { get: {} },
+			[legacy]: { post: {} },
+			[native]: { get: {} },
+			[rootedNative]: { get: {} },
+		},
+	};
+	expect(getEndpoints(spec).map((endpoint) => endpoint.path)).toEqual([
+		"/projects",
+	]);
+	expect(() => describeOperation(spec, legacy, "POST")).toThrow(
+		"neon logs query",
+	);
+	expect(() =>
+		describeOperation(
+			spec,
+			"/projects/p/branches/b/loki/api/v1/query_range",
+			"GET",
+		),
+	).toThrow("neon logs query");
+	expect(() => describeOperation(spec, rootedNative, "GET")).toThrow(
+		"neon logs query",
+	);
+});
 
 const DESCRIBE_SPEC = {
 	paths: {

@@ -54,7 +54,7 @@
 		"build": "tsc --noEmit && tsdown && tsc -p tsconfig.build.json && node scripts/check-dist.mjs",
 		"prepare": "npm run build",
 		"generate": "openapi-ts && node scripts/generate-raw.mjs",
-		"spec:pull": "curl -fsSL https://neon.com/api_spec/release/v2.json -o spec/neon-openapi.json",
+		"spec:pull": "curl -fsSL https://neon.com/api_spec/release/v2.json -o spec/neon-openapi.json && node scripts/filter-retired-log-operations.mjs",
 		"test": "vitest --passWithNoTests",
 		"test:ci": "vitest run --passWithNoTests",
 		"test:types": "vitest run --typecheck.enabled --typecheck.only",

@@ -39,7 +39,7 @@ const generatedSchemaSource = readFileSync(
 
 describe("generated operation coverage", () => {
 	test("matches every operationId in the vendored OpenAPI document", () => {
-		expect(operationIds).toHaveLength(195);
+		expect(operationIds).toHaveLength(192);
 		expect([...operationIds].sort()).toEqual(specOperationIds);
 	});
 
@@ -112,7 +112,7 @@ describe("generated operation coverage", () => {
 		).toBe(false);
 	});
 
-	test("requires approval for mutations and treats logs.query as a read", () => {
+	test("requires approval for mutations and treats logs.loki.queryRange as a read", () => {
 		const deleteProject = createNeonTool("projects.delete", {
 			apiKey: "test-key",
 		});
@@ -122,11 +122,13 @@ describe("generated operation coverage", () => {
 		});
 		expect(deleteProject.requiresApproval).toBe(true);
 
-		const logsQuery = createNeonTool("logs.query", { apiKey: "test-key" });
+		const logsQuery = createNeonTool("logs.loki.queryRange", {
+			apiKey: "test-key",
+		});
 		expect(logsQuery.annotations.readOnlyHint).toBe(true);
 		expect(logsQuery.annotations.destructiveHint).toBe(false);
 		expect(logsQuery.requiresApproval).toBe(false);
-		expect(logsQuery.description).toContain("every page");
+		expect(logsQuery.description).toContain("No cursor");
 
 		const roles = createNeonTool("postgres.roles.list", {
 			apiKey: "test-key",

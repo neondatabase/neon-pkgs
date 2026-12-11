@@ -137,8 +137,6 @@ export const operationIds = [
 	"listProjectBranchEndpoints",
 	"listProjectBranches",
 	"listProjectBranchFunctions",
-	"listProjectBranchLogFields",
-	"listProjectBranchLogFieldValues",
 	"listProjectBranchRoles",
 	"listProjectBranchTriggers",
 	"listProjectEndpoints",
@@ -150,7 +148,6 @@ export const operationIds = [
 	"listSharedProjects",
 	"listSnapshots",
 	"presignProjectBranchBucketObject",
-	"queryProjectBranchLogs",
 	"recoverProject",
 	"registerProjectBranchCustomDomain",
 	"removeOrganizationMember",
@@ -4250,73 +4247,6 @@ export const operationFactories = {
 			}),
 			client,
 		),
-	"listProjectBranchLogFields": (client: Client) =>
-		bindOperation(
-			defineOperation({
-				operationId: "listProjectBranchLogFields",
-				id: "list_project_branch_log_fields",
-				title: "List branch log fields",
-				description: "Lists the low-cardinality log fields observed on this branch whose distinct values can be discovered with the log field-values endpoint.",
-				inputSchema: z.strictObject({
-	"project_id": zod.zListProjectBranchLogFieldsPath.shape["project_id"].describe("Project id."),
-	"branch_id": zod.zListProjectBranchLogFieldsPath.shape["branch_id"].describe("A br-... id, not a name."),
-}),
-				annotations: { readOnlyHint: true, openWorldHint: false },
-				requiresApproval: false,
-				metadata: {
-					method: "GET",
-					path: "/projects/{project_id}/branches/{branch_id}/logs/fields",
-					stability: "beta",
-					deprecated: false,
-					tags: ["Logs"],
-				},
-				invoke: (client, input, signal) =>
-					raw.listProjectBranchLogFields({
-			path: optionalGroup({ "project_id": input["project_id"], "branch_id": input["branch_id"] }, true),
-			client,
-			signal,
-			throwOnError: true,
-		}),
-			}),
-			client,
-		),
-	"listProjectBranchLogFieldValues": (client: Client) =>
-		bindOperation(
-			defineOperation({
-				operationId: "listProjectBranchLogFieldValues",
-				id: "list_project_branch_log_field_values",
-				title: "List branch log field values",
-				description: "Lists the distinct values observed for a low-cardinality log field in the requested time range.",
-				inputSchema: z.strictObject({
-	"project_id": zod.zListProjectBranchLogFieldValuesPath.shape["project_id"].describe("Project id."),
-	"branch_id": zod.zListProjectBranchLogFieldValuesPath.shape["branch_id"].describe("A br-... id, not a name."),
-	"field_name": zod.zListProjectBranchLogFieldValuesPath.shape["field_name"].describe("A field name from {{logs.fields}}."),
-	"since": zod.zListProjectBranchLogFieldValuesQuery.shape["since"].optional(),
-	"start_time": zod.zListProjectBranchLogFieldValuesQuery.shape["start_time"].optional(),
-	"end_time": zod.zListProjectBranchLogFieldValuesQuery.shape["end_time"].optional(),
-	"source": zod.zListProjectBranchLogFieldValuesQuery.shape["source"].describe("Only this service's records; neon_auth and ai_gateway 404 telemetry_not_enabled when their logs are off.").optional(),
-	"limit": zod.zListProjectBranchLogFieldValuesQuery.shape["limit"].optional(),
-}),
-				annotations: { readOnlyHint: true, openWorldHint: false },
-				requiresApproval: false,
-				metadata: {
-					method: "GET",
-					path: "/projects/{project_id}/branches/{branch_id}/logs/fields/{field_name}/values",
-					stability: "beta",
-					deprecated: false,
-					tags: ["Logs"],
-				},
-				invoke: (client, input, signal) =>
-					raw.listProjectBranchLogFieldValues({
-			path: optionalGroup({ "project_id": input["project_id"], "branch_id": input["branch_id"], "field_name": input["field_name"] }, true),
-			query: optionalGroup({ "since": input["since"], "start_time": input["start_time"], "end_time": input["end_time"], "source": input["source"], "limit": input["limit"] }, false),
-			client,
-			signal,
-			throwOnError: true,
-		}),
-			}),
-			client,
-		),
 	"listProjectBranchRoles": (client: Client) =>
 		bindOperation(
 			defineOperation({
@@ -4652,51 +4582,6 @@ export const operationFactories = {
 					raw.presignProjectBranchBucketObject({
 			path: optionalGroup({ "project_id": input["project_id"], "branch_id": input["branch_id"], "bucket_name": input["bucket_name"], "object_key": input["object_key"] }, true),
 			body: optionalGroup({ "operation": input["operation"], "content_type": input["content_type"], "expires_in_seconds": input["expires_in_seconds"] }, true),
-			client,
-			signal,
-			throwOnError: true,
-		}),
-			}),
-			client,
-		),
-	"queryProjectBranchLogs": (client: Client) =>
-		bindOperation(
-			defineOperation({
-				operationId: "queryProjectBranchLogs",
-				id: "query_project_branch_logs",
-				title: "Query branch logs",
-				description: "Returns logs emitted by services running on the specified branch, ordered by timestamp according to `sort_order`.",
-				inputSchema: z.strictObject({
-	"project_id": zod.zQueryProjectBranchLogsPath.shape["project_id"].describe("Project id."),
-	"branch_id": zod.zQueryProjectBranchLogsPath.shape["branch_id"].describe("A br-... id, not a name."),
-	"since": zod.zQueryProjectBranchLogsBody.shape["since"],
-	"start_time": zod.zQueryProjectBranchLogsBody.shape["start_time"],
-	"end_time": zod.zQueryProjectBranchLogsBody.shape["end_time"],
-	"limit": zod.zQueryProjectBranchLogsBody.shape["limit"],
-	"cursor": zod.zQueryProjectBranchLogsBody.shape["cursor"],
-	"sort_order": zod.zQueryProjectBranchLogsBody.shape["sort_order"],
-	"source": zod.zQueryProjectBranchLogsBody.shape["source"].describe("Only this service's records; neon_auth and ai_gateway 404 telemetry_not_enabled when their logs are off."),
-	"service_name": zod.zQueryProjectBranchLogsBody.shape["service_name"],
-	"scope_name": zod.zQueryProjectBranchLogsBody.shape["scope_name"],
-	"minimum_severity": zod.zQueryProjectBranchLogsBody.shape["minimum_severity"],
-	"severity_text": zod.zQueryProjectBranchLogsBody.shape["severity_text"],
-	"body_contains": zod.zQueryProjectBranchLogsBody.shape["body_contains"],
-	"trace_id": zod.zQueryProjectBranchLogsBody.shape["trace_id"],
-	"logql": zod.zQueryProjectBranchLogsBody.shape["logql"],
-}),
-				annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
-				requiresApproval: true,
-				metadata: {
-					method: "POST",
-					path: "/projects/{project_id}/branches/{branch_id}/logs/query",
-					stability: "beta",
-					deprecated: false,
-					tags: ["Logs"],
-				},
-				invoke: (client, input, signal) =>
-					raw.queryProjectBranchLogs({
-			path: optionalGroup({ "project_id": input["project_id"], "branch_id": input["branch_id"] }, true),
-			body: optionalGroup({ "since": input["since"], "start_time": input["start_time"], "end_time": input["end_time"], "limit": input["limit"], "cursor": input["cursor"], "sort_order": input["sort_order"], "source": input["source"], "service_name": input["service_name"], "scope_name": input["scope_name"], "minimum_severity": input["minimum_severity"], "severity_text": input["severity_text"], "body_contains": input["body_contains"], "trace_id": input["trace_id"], "logql": input["logql"] }, true),
 			client,
 			signal,
 			throwOnError: true,

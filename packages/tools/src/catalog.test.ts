@@ -272,10 +272,23 @@ describe("special mappings", () => {
 			status: "success",
 			data: {
 				resultType: "streams",
+				encodingFlags: ["categorize-labels"],
 				result: [
 					{
 						stream: { entity_type: "function" },
-						values: [["1793988960709494000", "invoke end"]],
+						values: [
+							["1793988960709494000", "invoke end"],
+							["1793988960709494000", "empty", {}],
+							[
+								"1793988960709494000",
+								"rich",
+								{
+									structuredMetadata: {
+										attributes: '{"retry":true}',
+									},
+								},
+							],
+						],
 					},
 				],
 			},
@@ -294,6 +307,7 @@ describe("special mappings", () => {
 
 		expect(tool.id).toBe("query_range_logs_loki");
 		expect(tool.annotations.readOnlyHint).toBe(true);
+		expect(tool.description).toContain("don't echo them unasked");
 		expect(
 			tool.inputSchema.safeParse({
 				project_id: "p-1",
@@ -311,6 +325,21 @@ describe("special mappings", () => {
 		});
 
 		expect(result).toEqual({ data: body });
+		expect(tool.outputSchema.safeParse(body).success).toBe(true);
+		expect(
+			tool.outputSchema.safeParse({
+				...body,
+				data: {
+					...body.data,
+					result: [
+						{ stream: {}, values: [[{}, "bad", {}, "extra"]] },
+					],
+				},
+			}).success,
+		).toBe(false);
+		expect(requests[0].headers.get("x-loki-response-encoding-flags")).toBe(
+			"categorize-labels",
+		);
 		const url = new URL(requests[0].url);
 		expect(url.pathname).toBe(
 			"/telemetry/v1/projects/p-1/branches/br-1/loki/api/v1/query_range",
@@ -320,6 +349,130 @@ describe("special mappings", () => {
 			since: "30m",
 			limit: "10",
 		});
+	});
+
+	test("default log discovery executes the three native tools on a custom origin", async () => {
+		const requests: Request[] = [];
+		const tools = createNeonTools({
+			apiKey: "test-key",
+			baseUrl: "https://custom.example/api/v2",
+			tools: toolIds,
+			fetch: async (input, init) => {
+				const request = new Request(input, init);
+				requests.push(request);
+				return jsonResponse(
+					request.url.includes("query_range")
+						? {
+								status: "success",
+								data: { resultType: "streams", result: [] },
+							}
+						: { status: "success", data: ["service_name"] },
+				);
+			},
+		});
+		expect(toolIds).not.toContain("logs.query");
+		expect(toolIds).not.toContain("logs.fields");
+		expect(toolIds).not.toContain("logs.fieldValues");
+		await tools["logs.loki.queryRange"].execute({
+			project_id: "p",
+			branch_id: "b",
+			query: "{}",
+		});
+		await tools["logs.loki.labels"].execute({
+			project_id: "p",
+			branch_id: "b",
+		});
+		await tools["logs.loki.labelValues"].execute({
+			project_id: "p",
+			branch_id: "b",
+			name: "service_name",
+		});
+		expect(
+			requests.map(
+				(request) =>
+					new URL(request.url).origin + new URL(request.url).pathname,
+			),
+		).toEqual([
+			"https://custom.example/telemetry/v1/projects/p/branches/b/loki/api/v1/query_range",
+			"https://custom.example/telemetry/v1/projects/p/branches/b/loki/api/v1/labels",
+			"https://custom.example/telemetry/v1/projects/p/branches/b/loki/api/v1/label/service_name/values",
+		]);
+		expect(requests[0].headers.get("x-loki-response-encoding-flags")).toBe(
+			"categorize-labels",
+		);
+	});
+
+	test("preserves and validates native log-volume matrix results", async () => {
+		const body = {
+			status: "success",
+			data: {
+				resultType: "matrix",
+				result: [
+					{
+						metric: { service_name: "postgres" },
+						values: [[1700000000, "42"]],
+					},
+				],
+			},
+		};
+		const requests: Request[] = [];
+		const tool = createNeonTools({
+			apiKey: "test-key",
+			tools: ["logs.loki.queryRange"],
+			fetch: async (input, init) => {
+				requests.push(new Request(input, init));
+				return jsonResponse(body);
+			},
+		})["logs.loki.queryRange"];
+		const result = await tool.execute({
+			project_id: "p",
+			branch_id: "b",
+			query: 'sum by (service_name) (count_over_time({service_name="postgres"}[1m]))',
+			step: "30s",
+		});
+		expect(result.data).toEqual(body);
+		expect(new URL(requests[0].url).searchParams.get("step")).toBe("30s");
+		expect(tool.outputSchema.safeParse(body).success).toBe(true);
+		expect(
+			tool.outputSchema.safeParse({
+				...body,
+				data: {
+					...body.data,
+					result: [{ metric: {}, values: [["bad", 3, 4]] }],
+				},
+			}).success,
+		).toBe(false);
+	});
+
+	test("native log tool inputs reject invalid project and branch IDs", () => {
+		const tools = createNeonTools({
+			apiKey: "test",
+			tools: [
+				"logs.loki.queryRange",
+				"logs.loki.labels",
+				"logs.loki.labelValues",
+			],
+		});
+		expect(
+			tools["logs.loki.queryRange"].inputSchema.safeParse({
+				project_id: "bad project",
+				branch_id: "b",
+				query: "{}",
+			}).success,
+		).toBe(false);
+		expect(
+			tools["logs.loki.labels"].inputSchema.safeParse({
+				project_id: "p",
+				branch_id: "",
+			}).success,
+		).toBe(false);
+		expect(
+			tools["logs.loki.labelValues"].inputSchema.safeParse({
+				project_id: "p",
+				branch_id: "",
+				name: "service_name",
+			}).success,
+		).toBe(false);
 	});
 
 	test("maps snapshot restore finalize rather than finalize_restore", async () => {

@@ -29,7 +29,7 @@
    - A custom tool (`src/lib/custom/`) when it calls Postgres, neon.com, or several SDK methods.
 
    Every tool declares the shape of its `data`: `output` for `fromGenerated` (an `output.gen.ts` component, `z.array(...)` for a list, `z.null()` for an empty response), `outputSchema` for `bindTool` and `bindPublicTool`. Use loose objects and `.nullish()` for fields that may be absent. `tsc` fails on `outputSchemasHoldResults` in `catalog.test-d.ts` when a schema does not accept the type `execute()` returns, and names the tool.
-4. Write its description (below), and add `"<mcp name>": "<selector>"` to `scripts/mcp-tool-names.json` if the Neon MCP server publishes it.
+4. Write its description (below), and add `"<mcp name>": "<selector>"` to `scripts/mcp-tool-names.json` if it belongs in the versioned Neon MCP consumer contract.
 5. Run the checks:
 
    ```bash
@@ -71,7 +71,7 @@ A description names another tool as `{{selector}}`. `createNeonTools` and `creat
 }
 ```
 
-`scripts/mcp-tool-names.json` maps every tool the Neon MCP server publishes to its selector:
+`scripts/mcp-tool-names.json` maps the intended Neon MCP consumer names for this package version to selectors. The hosted server may still use an older version:
 
 ```json
 {

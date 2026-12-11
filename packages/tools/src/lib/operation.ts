@@ -113,8 +113,10 @@ export type JsonSafe<Value> = unknown extends Value
 					? JsonSafeBlob
 					: Value extends string | number | boolean
 						? Value
-						: Value extends readonly (infer Item)[]
-							? JsonSafe<Item>[]
+						: Value extends readonly unknown[]
+							? number extends Value["length"]
+								? JsonSafe<Value[number]>[]
+								: { [Key in keyof Value]: JsonSafe<Value[Key]> }
 							: Value extends object
 								? { [Key in keyof Value]: JsonSafe<Value[Key]> }
 								: unknown;

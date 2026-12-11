@@ -95,7 +95,7 @@ const LOGS_EXPORT_NOT_BETTER_AUTH =
 	"Logs export is only available for Managed Better Auth branches.";
 
 const LOGS_EXPORT_QUERY_HINT =
-	"Read the exported events with neon logs query --source neon_auth. A query covers at most the last 7 days.";
+	"Read the exported events with neon logs query '{entity_type=\"neon_auth\"}'.";
 
 const SUPPORTED_OAUTH_PROVIDERS = [
 	NeonAuthOauthProviderId.Google,

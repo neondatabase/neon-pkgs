@@ -16,6 +16,7 @@ const ENVELOPE = {
 	],
 	data: {
 		resultType: "streams",
+		encodingFlags: ["categorize-labels"],
 		result: [
 			{
 				stream: {
@@ -23,7 +24,15 @@ const ENVELOPE = {
 					severity_text: "ERROR",
 				},
 				values: [
-					["1793491200123456000", "error & a+b=1\nsecond line\u001b"],
+					[
+						"1793491200123456000",
+						"error & a+b=1\nsecond line\u001b",
+						{
+							structuredMetadata: {
+								attributes: '{"retry":true}',
+							},
+						},
+					],
 				],
 			},
 		],
@@ -166,6 +175,9 @@ describe("logs loki through dist/cli.js", () => {
 		const request = requests.at(-1)!;
 		expect(request.method).toBe("GET");
 		expect(request.headers.authorization).toBe("Bearer test-loki-key");
+		expect(request.headers["x-loki-response-encoding-flags"]).toBe(
+			"categorize-labels",
+		);
 		expect(request.headers["user-agent"]).toMatch(/^neonctl v/);
 		expect(Object.fromEntries(request.url.searchParams)).toEqual({
 			query: EXPRESSION,
@@ -173,6 +185,75 @@ describe("logs loki through dist/cli.js", () => {
 			limit: "200",
 			direction: "forward",
 		});
+	});
+
+	it("runs the primary query and label commands through the same native API", async () => {
+		const scope = [
+			"--project-id",
+			"test-project",
+			"--branch",
+			"br-test-main-123456",
+		];
+		const query = await run([EXPRESSION, ...scope, "--since", "30m"], 0, {
+			command: ["logs", "query"],
+		});
+		expect(JSON.parse(query.stdout)).toEqual(ENVELOPE);
+		expect(requests.at(-1)?.headers["x-loki-response-encoding-flags"]).toBe(
+			"categorize-labels",
+		);
+		reply.body = { status: "success", data: ["service_name"] };
+		const labels = await run(scope, 0, { command: ["logs", "labels"] });
+		expect(JSON.parse(labels.stdout)).toEqual(reply.body);
+		await run(["service_name", ...scope], 0, {
+			command: ["logs", "label-values"],
+		});
+		expect(requests.map(({ url }) => url.pathname)).toEqual([
+			"/telemetry/v1/projects/test-project/branches/br-test-main-123456/loki/api/v1/query_range",
+			"/telemetry/v1/projects/test-project/branches/br-test-main-123456/loki/api/v1/labels",
+			"/telemetry/v1/projects/test-project/branches/br-test-main-123456/loki/api/v1/label/service_name/values",
+		]);
+	});
+
+	it("preserves a log-volume matrix envelope", async () => {
+		reply.body = {
+			status: "success",
+			data: {
+				resultType: "matrix",
+				result: [
+					{
+						metric: { service_name: "postgres" },
+						values: [[1700000000, "42"]],
+					},
+				],
+			},
+		};
+		const { stdout } = await run(
+			[
+				'sum by (service_name) (count_over_time({service_name="postgres"}[1m]))',
+				"--project-id",
+				"test-project",
+				"--step",
+				"30s",
+			],
+			0,
+			{ command: ["logs", "query"] },
+		);
+		expect(JSON.parse(stdout)).toEqual(reply.body);
+		expect(requests.at(-1)?.url.searchParams.get("step")).toBe("30s");
+	});
+
+	it("rejects a conflicting named value rather than silently ignoring it", async () => {
+		const query = await run([EXPRESSION, "--query", "{}"], 1, {
+			command: ["logs", "query"],
+		});
+		expect(query.stderr).toContain("query");
+		const labels = await run(
+			["service_name", "--name", "severity_text"],
+			1,
+			{ command: ["logs", "label-values"] },
+		);
+		expect(labels.stderr).toContain("name");
+		expect(requests).toEqual([]);
 	});
 
 	it("accepts named bounds without losing nanosecond precision", async () => {
@@ -337,7 +418,7 @@ describe("logs loki through dist/cli.js", () => {
 		const { stdout, stderr } = await run(["--help"], 0, {
 			authenticated: false,
 		});
-		expect(stdout).toContain("neon logs loki [query]");
+		expect(stdout).toContain("neon logs loki [expression]");
 		expect(stdout).toContain("label/<name>/values");
 		expect(stdout).toContain("--since");
 		expect(stdout).toContain("--start");
@@ -348,10 +429,8 @@ describe("logs loki through dist/cli.js", () => {
 		expect(stdout).toContain("--output");
 		expect(stdout).toContain("nanoseconds");
 		expect(stdout).toContain("warnings");
-		expect(stdout).toContain("no continuation cursor");
-		expect(stdout).toContain(
-			"metric queries, parser stages and live tailing are unsupported",
-		);
+		expect(stdout).toContain("no cursor");
+		expect(stdout).toContain("log-volume");
 		expect(stderr).toBe("");
 		expect(requests).toEqual([]);
 	});
@@ -363,13 +442,13 @@ describe("logs loki through dist/cli.js", () => {
 			command: [],
 		});
 		expect(root).toContain("neon logs");
-		expect(root).toContain("Loki API");
+		expect(root).toContain("LogQL");
 		expect(root).not.toMatch(/^neon loki/m);
 		const { stdout: parent } = await run(["--help"], 0, {
 			...options,
 			command: ["logs"],
 		});
-		expect(parent).toContain("neon logs loki [query]");
+		expect(parent).toContain("neon logs loki [expression]");
 		expect(parent).toContain("neon logs query");
 		const { stdout: bare } = await run([], 0, {
 			...options,
@@ -380,7 +459,7 @@ describe("logs loki through dist/cli.js", () => {
 			...options,
 			command: ["logs", "query"],
 		});
-		expect(query).toContain("neon logs loki");
+		expect(query).toContain("neon logs query");
 		expect(requests).toEqual([]);
 	});
 
@@ -391,13 +470,14 @@ describe("logs loki through dist/cli.js", () => {
 			{ command: [], authenticated: false },
 		);
 		expect(stdout.split("\n")).toEqual(
-			expect.arrayContaining(["query", "fields", "field-values", "loki"]),
+			expect.arrayContaining(["query", "labels", "label-values", "loki"]),
 		);
 		expect(requests).toEqual([]);
 	});
 
 	it.each([
 		[400, "logql: unsupported pipeline stage"],
+		[422, "metadata budget exceeded"],
 		[404, "telemetry is not available for this project"],
 		[429, "rate limit exceeded"],
 		[502, "query backend error"],

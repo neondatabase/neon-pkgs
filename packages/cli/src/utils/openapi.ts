@@ -20,7 +20,14 @@ import {
 import { log } from "../log.js";
 
 export const DEFAULT_SPEC_URL = NEON_OPENAPI_SPEC_URL;
-export { listEndpoints as getEndpoints };
+
+const isLogRoute = (path: string) =>
+	/^(?:\/telemetry\/v1)?\/projects\/[^/]+\/branches\/[^/]+\/(?:logs\/(?:query|fields(?:\/[^/]+\/values)?)|loki\/api\/v1\/(?:query_range|labels|label\/[^/]+\/values))$/i.test(
+		path,
+	);
+
+export const getEndpoints = (spec: OpenApiSpec) =>
+	listEndpoints(spec).filter((endpoint) => !isLogRoute(endpoint.path));
 
 const CACHE_FILE = "openapi-spec.json";
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -95,6 +102,11 @@ export function describeOperation(
 	path: string,
 	method: string,
 ): EndpointDescription {
+	if (isLogRoute(path)) {
+		throw new Error(
+			"For branch logs, use neon logs query, neon logs labels, or neon logs label-values.",
+		);
+	}
 	try {
 		return describeEndpoint(spec, path, method);
 	} catch (err) {

@@ -1,7 +1,20 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, expectTypeOf, test } from "vitest";
+import type { JsonSafe } from "./operation.js";
 import { toToolResult } from "./result.js";
 
 describe("toToolResult", () => {
+	test("preserves tuple positions while converting JSON values", async () => {
+		const input: [Date, bigint, undefined] = [
+			new Date("2026-11-09T00:00:00Z"),
+			10n,
+			undefined,
+		];
+		const { data } = await toToolResult(input);
+		expectTypeOf<JsonSafe<typeof input>>().toEqualTypeOf<
+			[string, string, null]
+		>();
+		expect(data).toEqual(["2026-11-09T00:00:00.000Z", "10", null]);
+	});
 	test("serializes a Buffer the way JSON.stringify does", async () => {
 		const payload = Buffer.from([0xde, 0xad, 0xbe, 0xef]);
 		const { data } = await toToolResult([{ payload }]);

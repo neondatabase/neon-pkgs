@@ -131,8 +131,6 @@ import {
 	listProjectBranchEndpoints as _listProjectBranchEndpoints,
 	listProjectBranches as _listProjectBranches,
 	listProjectBranchFunctions as _listProjectBranchFunctions,
-	listProjectBranchLogFields as _listProjectBranchLogFields,
-	listProjectBranchLogFieldValues as _listProjectBranchLogFieldValues,
 	listProjectBranchRoles as _listProjectBranchRoles,
 	listProjectBranchTriggers as _listProjectBranchTriggers,
 	listProjectEndpoints as _listProjectEndpoints,
@@ -144,7 +142,6 @@ import {
 	listSharedProjects as _listSharedProjects,
 	listSnapshots as _listSnapshots,
 	presignProjectBranchBucketObject as _presignProjectBranchBucketObject,
-	queryProjectBranchLogs as _queryProjectBranchLogs,
 	recoverProject as _recoverProject,
 	registerProjectBranchCustomDomain as _registerProjectBranchCustomDomain,
 	removeOrganizationMember as _removeOrganizationMember,
@@ -328,8 +325,6 @@ export const listProjectBranchDatabases = wrapRaw(_listProjectBranchDatabases);
 export const listProjectBranchEndpoints = wrapRaw(_listProjectBranchEndpoints);
 export const listProjectBranches = wrapRaw(_listProjectBranches);
 export const listProjectBranchFunctions = wrapRaw(_listProjectBranchFunctions);
-export const listProjectBranchLogFields = wrapRaw(_listProjectBranchLogFields);
-export const listProjectBranchLogFieldValues = wrapRaw(_listProjectBranchLogFieldValues);
 export const listProjectBranchRoles = wrapRaw(_listProjectBranchRoles);
 export const listProjectBranchTriggers = wrapRaw(_listProjectBranchTriggers);
 export const listProjectEndpoints = wrapRaw(_listProjectEndpoints);
@@ -341,7 +336,6 @@ export const listProjectVpcEndpoints = wrapRaw(_listProjectVpcEndpoints);
 export const listSharedProjects = wrapRaw(_listSharedProjects);
 export const listSnapshots = wrapRaw(_listSnapshots);
 export const presignProjectBranchBucketObject = wrapRaw(_presignProjectBranchBucketObject);
-export const queryProjectBranchLogs = wrapRaw(_queryProjectBranchLogs);
 export const recoverProject = wrapRaw(_recoverProject);
 export const registerProjectBranchCustomDomain = wrapRaw(_registerProjectBranchCustomDomain);
 export const removeOrganizationMember = wrapRaw(_removeOrganizationMember);

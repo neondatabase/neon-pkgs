@@ -87,7 +87,6 @@ These paginated methods return `Stream<Item, NeonEffectError>`:
 - `projects.list`, `projects.members.list`
 - `branches.list`, `operations.list`
 - `functions.list`, `functions.customDomains.list`
-- `logs.query`
 - `consumption.perProject`, `consumption.perProjectV2`, `consumption.perBranchV2`
 
 Every other method returns `Effect<T, NeonEffectError>`, including array results such as `regions.list` and `postgres.roles.list`. Successful Effects yield the SDK resource directly.

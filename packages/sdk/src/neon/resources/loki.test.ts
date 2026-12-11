@@ -37,6 +37,30 @@ const streams = {
 };
 
 describe("logs.loki", () => {
+	it("preserves a supported log-volume matrix response", async () => {
+		const body = {
+			status: "success",
+			data: {
+				resultType: "matrix",
+				result: [
+					{
+						metric: { service_name: "postgres" },
+						values: [[1700000000, "42"]],
+					},
+				],
+			},
+		};
+		const { neon, requests } = neonAnswering(body);
+		const { data, error } = await neon.logs.loki.queryRange({
+			projectId: "p-1",
+			branchId: "br-1",
+			query: 'sum by (service_name) (count_over_time({service_name="postgres"}[1m]))',
+			step: "30s",
+		});
+		expect(error).toBeUndefined();
+		expect(data).toEqual(body);
+		expect(new URL(requests[0].url).searchParams.get("step")).toBe("30s");
+	});
 	it("queries the telemetry API on the client's origin and returns Loki's body unchanged", async () => {
 		const { neon, requests } = neonAnswering(streams);
 
@@ -65,6 +89,79 @@ describe("logs.loki", () => {
 		expect(requests[0]?.headers.get("authorization")).toBe(
 			"Bearer test-key",
 		);
+		expect(requests[0]?.headers.has("x-loki-response-encoding-flags")).toBe(
+			false,
+		);
+	});
+
+	it("requests metadata without changing the query and preserves the native envelope", async () => {
+		const body = {
+			status: "success",
+			data: {
+				resultType: "streams",
+				encodingFlags: ["categorize-labels"],
+				result: [
+					{
+						stream: {},
+						values: [
+							["1793988960709494000", "legacy"],
+							["1793988960709494000", "no metadata", {}],
+							[
+								"1793988960709494000",
+								"malformed",
+								{
+									structuredMetadata: {
+										attributes: "not json",
+									},
+								},
+							],
+							[
+								"1793988960709494000",
+								"rich",
+								{
+									structuredMetadata: {
+										attributes:
+											'{"http.status":503,"nested":{"ok":true}}',
+									},
+								},
+							],
+						],
+					},
+				],
+			},
+			warnings: ["partial"],
+		};
+		const { neon, requests } = neonAnswering(body);
+		const { data } = await neon.logs.loki.queryRange({
+			projectId: "p-1",
+			branchId: "br-1",
+			query: "{}",
+			includeMetadata: true,
+		});
+		expect(data).toEqual(body);
+		expect(requests[0]?.headers.get("x-loki-response-encoding-flags")).toBe(
+			"categorize-labels",
+		);
+		expect(
+			new URL(requests[0]?.url ?? "").searchParams.has("includeMetadata"),
+		).toBe(false);
+	});
+
+	it("propagates a metadata budget failure without retrying or returning empty logs", async () => {
+		const { neon, requests } = neonAnswering(
+			{ status: "error", error: "metadata budget exceeded" },
+			422,
+		);
+		const result = await neon.logs.loki.queryRange({
+			projectId: "p-1",
+			branchId: "br-1",
+			query: "{}",
+			includeMetadata: true,
+		});
+		expect(result.data).toBeUndefined();
+		expect(result.error).toBeInstanceOf(NeonApiError);
+		expect(result.error?.message).toBe("metadata budget exceeded");
+		expect(requests).toHaveLength(1);
 	});
 
 	it("keeps a custom baseUrl's origin", async () => {

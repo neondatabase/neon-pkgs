@@ -148,42 +148,35 @@ describe("named operation inputs", () => {
 		});
 	});
 
-	it("keeps named log selectors and filters stable across lazy pages", async () => {
+	it("sends named log query parameters to the telemetry origin", async () => {
 		const requests: Request[] = [];
 		const client = createNeonClient({
 			apiKey: "unused",
 			fetch: async (input, init) => {
-				requests.push(
-					input instanceof Request ? input : new Request(input, init),
-				);
+				requests.push(new Request(input, init));
 				return Response.json({
-					logs: [{ message: `page ${requests.length}` }],
-					is_truncated: requests.length === 1,
-					next_cursor: requests.length === 1 ? "next" : "",
+					status: "success",
+					data: { resultType: "streams", result: [] },
 				});
 			},
 		});
-		const params = { projectId: "p", branchId: "b", since: "1h", limit: 2 };
-		const list = client.logs.query(params);
-		params.projectId = "different";
-		params.since = "2h";
-		expect(requests).toHaveLength(0);
-		const result = await list.all();
-		expect(result.error).toBeUndefined();
-		expect(requests).toHaveLength(2);
-		for (const request of requests) {
-			expect(new URL(request.url).pathname).toBe(
-				"/api/v2/projects/p/branches/b/logs/query",
-			);
-		}
-		expect(await requestAt(requests, 0).json()).toEqual({
+		const result = await client.logs.loki.queryRange({
+			projectId: "p",
+			branchId: "b",
+			query: "{}",
 			since: "1h",
 			limit: 2,
 		});
-		expect(await requestAt(requests, 1).json()).toEqual({
+		expect(result.error).toBeUndefined();
+		expect(requests).toHaveLength(1);
+		const url = new URL(requests[0].url);
+		expect(url.pathname).toBe(
+			"/telemetry/v1/projects/p/branches/b/loki/api/v1/query_range",
+		);
+		expect(Object.fromEntries(url.searchParams)).toEqual({
+			query: "{}",
 			since: "1h",
-			limit: 2,
-			cursor: "next",
+			limit: "2",
 		});
 	});
 

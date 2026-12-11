@@ -5,7 +5,7 @@ The official TypeScript SDK for the [Neon API](https://neon.com/docs/reference/a
 Two layers, one package:
 
 - **`createNeonClient`** — an ergonomic client (auth once, `{ data, error }` results, typed errors, retries, readiness polling, auto-pagination, workflows), organized into resource namespaces.
-- **`raw`** — the full generated 1:1 surface: every endpoint as a standalone, tree-shakeable function. Also at the `@neon/sdk/raw` subpath.
+- **`raw`** — generated standalone, tree-shakeable functions for the vendored management spec. Also at the `@neon/sdk/raw` subpath.
 
 This major release takes named parameter objects on ergonomic resource methods.
 
@@ -775,159 +775,49 @@ enable Realtime on the new branch.
 
 ### `neon.logs`
 
-Branch-scoped logs from the services running on a branch — Neon Functions, object
-storage, Postgres computes, Neon Auth, and the AI Gateway (private beta).
-
-Being private beta shows. On a given branch the three calls answer the same way, except that
-`fields` takes no `source`:
-
-| Branch state | Response |
-| --- | --- |
-| Telemetry not available in the branch's region | `404`, `reason: "telemetry_not_enabled"` |
-| `source: "neon_auth"` (on `query` or `fieldValues`) while the project's Neon Auth logs are not enabled | `404`, `reason: "telemetry_not_enabled"` |
-| `source: "ai_gateway"` (on `query` or `fieldValues`) while the project's AI Gateway logs are not enabled | `404`, `reason: "telemetry_not_enabled"` |
-| Project or branch missing, or no access to it | `404`, `reason: "branch_not_found"` |
-| Telemetry available, nothing recorded in the window | `200` with an empty `logs` / `values` array |
-| Telemetry available, backend down | `503`, which the client retries on by default |
-| Log read capacity exhausted | `429` with `Retry-After`, which the client retries by default when the delay is at most 10 seconds and fits the request deadline; otherwise, or once retries run out, `NeonRateLimitError` |
-
-**The two 404s need different handling, and only `reason` tells them apart.** Telemetry is
-region-gated and the region is fixed at project creation, so without `source: "neon_auth"`
-or `source: "ai_gateway"`, `telemetry_not_enabled` is a permanent property of the branch
-and an ordinary outcome to design around. With one of those two sources it means only that
-the project's logs for that service are not enabled; the other sources can still return
-logs, and the answer can change.
-`branch_not_found` is a real error — a wrong id or a key without access — and should not
-be absorbed into the same path. Both arrive as `NeonNotFoundError`, and `reason` is not
-lifted onto the error, so it has to be read off the API's body, which the SDK keeps as
-`unknown`:
-
-```ts
-import { NeonNotFoundError } from "@neon/sdk";
-
-function logsUnavailableReason(error: unknown): string | undefined {
-  if (!(error instanceof NeonNotFoundError)) return undefined;
-  const body = error.body;
-  if (typeof body !== "object" || body === null || !("reason" in body)) return undefined;
-  return typeof body.reason === "string" ? body.reason : undefined;
-}
-
-const { error } = await neon.logs.fields({ projectId, branchId });
-if (error) {
-  if (logsUnavailableReason(error) === "telemetry_not_enabled") {
-    // no logs on this branch, ever — carry on
-  } else throw error;
-}
-```
-
-Two more limits worth knowing, because the spec is wider than the backend. `source` is a
-five-value enum, but only `function` and `storage` were observed emitting; no branch
-produced a `pg_endpoint` record, and `neon_auth` and `ai_gateway` have so far answered only
-with an empty array or the `404` above. And `minimum_severity` can be rejected outright with a
-`400` (`NeonApiError`, `kind: "api"`) reading
-`"minimum_severity is not supported by this branch's log backend"` — so filter on
-`severity_text` if you need it to work everywhere.
+Branch logs use the native Loki API on the origin of the client's `baseUrl`.
 
 | Method | Returns | Notes |
 | --- | --- | --- |
-| `query({ projectId, branchId, …input })` | **[P]** `ProjectBranchLogRecord` | `input`: `{ since?, start_time?, end_time?, limit?, sort_order?, source?, service_name?, scope_name?, minimum_severity?, severity_text?, body_contains?, trace_id?, logql? }` — filters combine with `AND` |
-| `fields({ projectId, branchId })` | `string[]` | field names this branch has emitted, usable as `fieldName` below |
-| `fieldValues({ projectId, branchId, fieldName, …query })` | `ProjectBranchLogFieldValuesResponse` | `query`: `{ since?, start_time?, end_time?, source?, limit? }` — check `is_truncated` |
-
-Give the window as **either** `since` (`"30m"`, `"6h"`, `"7d"`) **or** `start_time`;
-supplying both is rejected with `conflicting_time_range`. `logql` replaces the seven
-content filters rather than adding to them — combining them is rejected with
-`conflicting_filters` — while `limit`, `sort_order`, and the time window still apply
-alongside it. Seven days is the widest range served. **The default window differs
-between the two calls:** `query` covers the last hour, `fieldValues` the last six, so a
-value discovered by one is not guaranteed to appear in the other.
-
-`query` pages for you, replaying the filters unchanged as the endpoint requires. If a
-page reports more records than it returned but no cursor to reach them, the walk fails
-with a `NeonClientError` rather than handing back a partial result as if it
-were complete.
+| `logs.loki.queryRange({ projectId, branchId, query, …params })` | `LokiQueryRangeResponse` | `since`, `start`, `end`, `limit`, `direction`, `step`, and `includeMetadata` are optional. |
+| `logs.loki.labels({ projectId, branchId, …params })` | `LokiLabelsResponse` | Lists discoverable stream labels. |
+| `logs.loki.labelValues({ projectId, branchId, name, …params })` | `LokiLabelsResponse` | Lists values of a stream label. |
 
 ```ts
-// Errors from a function over the last 6 hours, newest first
-const { data: errors } = await neon.logs
-  .query({
-    projectId,
-    branchId,
-    since: "6h",
-    source: "function",
-    // some branches' log backends reject minimum_severity; severity_text always works
-    minimum_severity: "error",
-  })
-  .all();
-
-// Paging replays the filters for you — the endpoint returns wrong results otherwise
-for await (const line of neon.logs.query({ projectId, branchId, since: "1h" })) {
-  console.log(line.timestamp, line.message);
-}
-
-// Discover what you can enumerate, then read one field's values
-const { data: fields } = await neon.logs.fields({ projectId, branchId });
-// e.g. ["service_name", "severity_text", "scope_name", "entity_type"]
-
-const { data: services } = await neon.logs.fieldValues(
-  { projectId, branchId, fieldName: "service_name", since: "24h" },
-);
-console.log(services?.values);
-if (services?.is_truncated) {
-  // an arbitrary subset — narrow `since` or `source` before filtering on it
-}
+const result = await neon.logs.loki.queryRange({
+  projectId, branchId,
+  query: '{entity_type="function"} |= "timeout"',
+  since: "30m", limit: 100, includeMetadata: true,
+}, { throwOnError: true });
+console.log(result.data.result, result.warnings);
 ```
 
-**`fieldName` must be a name `fields` returned.** The enumerable set and the filterable
-set overlap rather than nest: `source` is a filter — on `query` and on `fieldValues`' own
-query — but is not enumerable, so `fieldValues({ …, fieldName: "source" })` answers `400` with
-`reason: "unknown_field"`; `entity_type` is enumerable but is not a filter on `query`.
+Log queries support stream selectors, line filters and string metadata filters. `since`
+uses Go durations (`1h30m`, not `7d`); `start` takes precedence over `since`. `start`
+and `end` accept RFC 3339 or Unix-nanosecond strings. A supplied `since` must still be valid
+when `start` is set. Stream timestamps remain strings; stored
+timestamps and query bounds have microsecond precision. The server controls limits and
+maximum windows. There is no cursor: results at the requested limit or server cap may be
+incomplete even without a warning. Narrowing the window or selector can help but does not
+guarantee completeness.
 
-`fields` returns a bare `string[]` because its response carries nothing else.
-`fieldValues` returns the whole response, because `is_truncated` is what decides whether
-the values can be trusted and unwrapping would hide it.
+With `includeMetadata: true`, entries can be `[timestamp, line, { structuredMetadata }]`;
+the third object can be empty. Without it, entries are `[timestamp, line]`. Metadata values
+are strings. The `attributes` value preserves the original stored string, which is usually
+a JSON object but can be malformed or nonobject; when it is an object, parse it once to
+recover original names and types. `data.encodingFlags` and warnings are preserved.
+A metadata budget failure is returned as an error, not an empty response. Cross-origin browser
+requests cannot currently negotiate this header through Console's CORS policy.
 
-#### `neon.logs.loki`
+Discovery advertises low-cardinality stream labels `service_name`, `severity_text`,
+`scope_name`, and `entity_type`, not every searchable metadata field. AI Gateway-only
+queries may succeed while label discovery returns 404. `queryRange` also returns a matrix
+for the server's supported log-volume expression; those series have Unix-second numeric
+timestamps and string counts.
 
-The same records through the branch's Loki-compatible read API
-(`/telemetry/v1/projects/{project_id}/branches/{branch_id}/loki/api/v1`, on the origin of
-`baseUrl`). Each method resolves to Loki's response body unchanged: `query_range` groups
-lines by stream labels and keeps timestamps as nanosecond strings, where `logs.query`
-returns one normalized record per line with second-precision timestamps.
-
-| Method | Returns | Notes |
-| --- | --- | --- |
-| `queryRange({ projectId, branchId, query, …params })` | `LokiQueryRangeResponse` | `params`: `{ since?, start?, end?, limit?, direction? }`. LogQL stream selectors and line filters only |
-| `labels({ projectId, branchId, …params })` | `LokiLabelsResponse` | `params`: `{ since?, start?, end?, query? }` |
-| `labelValues({ projectId, branchId, name, …params })` | `LokiLabelsResponse` | `params`: `{ since?, start?, end?, query? }`; `query` is a stream selector without line filters |
-
-`start` and `end` take RFC 3339 or Unix nanoseconds as strings. There is no cursor. A
-result holding `limit` lines, or the server's cap (10,000 lines observed, reached without a
-`warnings` entry), may be incomplete; only a narrower window or selector returns the rest.
-A rejected query is a `NeonApiError` carrying Loki's `error` text.
-
-```ts
-const result = await neon.logs.loki.queryRange(
-  {
-    projectId,
-    branchId,
-    query: '{entity_type="function"} |= "error"',
-    since: "30m",
-    limit: 100,
-  },
-  { throwOnError: true },
-);
-let lines = 0;
-for (const { stream, values } of result.data.result) {
-  for (const [timestamp, line] of values) {
-    console.log(timestamp, stream.service_name, line);
-    lines++;
-  }
-}
-if (lines === 100 || result.warnings?.length) {
-  // possibly incomplete: narrow `since` or the selector
-}
-```
+The former `logs.query`, `logs.fields`, `logs.fieldValues`, and their raw management
+operations were removed. `logs.query().all()` has no automatic replacement: use a bounded
+`queryRange` result and account for possible incompleteness.
 
 ### `neon.snapshots`
 
@@ -1272,9 +1162,11 @@ const { fields } = describeEndpoint(spec, "/projects/old-flower-123/branches", "
 
 ---
 
-## Raw layer (every endpoint, 1:1)
+## Raw layer
 
-Anything not wrapped above is available raw. Pass `neon.client` to reuse the client's auth:
+Operations in the vendored management spec are available raw. The retired management log
+operations are excluded; use `neon.logs.loki` for branch logs. Pass `neon.client` to reuse
+the client's auth:
 
 ```ts
 import { raw } from "@neon/sdk";

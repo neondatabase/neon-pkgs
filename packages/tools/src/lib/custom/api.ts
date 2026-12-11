@@ -125,6 +125,7 @@ const fieldSchema = z.looseObject({
 });
 
 const searchApiOutputSchema = z.looseObject({
+	guidance: z.string().nullish(),
 	endpoints: z
 		.array(
 			z.looseObject({
@@ -155,7 +156,7 @@ export const searchApiTool = (options: ToolClientOptions) => {
 			id: publishedId("api.search"),
 			title: "Search the Neon API",
 			description:
-				"Finds Neon API endpoints for a task no other tool covers, with the fields {{api.call}} takes.",
+				"Finds management API endpoints for a task no other tool covers, with the fields {{api.call}} takes. For logs use {{logs.loki.queryRange}}, {{logs.loki.labels}}, or {{logs.loki.labelValues}}.",
 			inputSchema: searchApiInputSchema,
 			outputSchema: searchApiOutputSchema,
 			annotations: {
@@ -180,8 +181,21 @@ export const searchApiTool = (options: ToolClientOptions) => {
 				context.signal,
 			);
 			return {
-				endpoints: searchEndpoints(spec, query, { limit }).map(
-					(endpoint) => {
+				...(/\b(?:logs?|loki|logql)\b/i.test(query)
+					? {
+							guidance:
+								"For branch logs, use the query and label tools named in this tool's description. The generic API caller uses the management API only.",
+						}
+					: {}),
+				endpoints: searchEndpoints(spec, query, { limit: 20 })
+					.filter(
+						(endpoint) =>
+							!isRetiredLogPath(endpoint.path) &&
+							!isNativeLogPath(endpoint.path) &&
+							!endpoint.path.startsWith("/telemetry/"),
+					)
+					.slice(0, limit)
+					.map((endpoint) => {
 						const described = describeEndpoint(
 							spec,
 							endpoint.path,
@@ -198,8 +212,7 @@ export const searchApiTool = (options: ToolClientOptions) => {
 								: { content_type: described.contentType }),
 							fields: described.fields.map(briefField),
 						};
-					},
-				),
+					}),
 			};
 		},
 	);
@@ -234,6 +247,16 @@ const callApiOutputSchema = z
 const reachesStoredSecrets = (segments: readonly string[]) =>
 	segments.some((segment) => segment.toLowerCase() === "auth");
 
+const isRetiredLogPath = (path: string) =>
+	/^\/projects\/[^/]+\/branches\/[^/]+\/logs\/(?:query|fields(?:\/[^/]+\/values)?)$/i.test(
+		path,
+	);
+
+const isNativeLogPath = (path: string) =>
+	/^\/projects\/[^/]+\/branches\/[^/]+\/loki\/api\/v1\/(?:query_range|labels|label\/[^/]+\/values)$/i.test(
+		path,
+	);
+
 export const callApiTool = (options: ToolClientOptions) =>
 	bindTool(
 		options,
@@ -242,7 +265,7 @@ export const callApiTool = (options: ToolClientOptions) =>
 			id: publishedId("api.call"),
 			title: "Call the Neon API",
 			description:
-				"Sends one request to any Neon API endpoint, for a task no other tool covers; find it with {{api.search}} first. NEVER run a write autonomously: run it only when the user's own message asks for it and unambiguously identifies its target; otherwise ask first.",
+				"Sends one management API request for a task no other tool covers; find it with {{api.search}} first. For logs use {{logs.loki.queryRange}}, {{logs.loki.labels}}, or {{logs.loki.labelValues}}. NEVER run a write autonomously: run it only when the user's own message asks for it and unambiguously identifies its target; otherwise ask first.",
 			inputSchema: callApiInputSchema,
 			outputSchema: callApiOutputSchema,
 			annotations: {
@@ -267,6 +290,15 @@ export const callApiTool = (options: ToolClientOptions) =>
 			const { data: segments, error } = parseApiPath(path);
 			if (error) {
 				throw error;
+			}
+			if (
+				isRetiredLogPath(`/${segments.join("/")}`) ||
+				isNativeLogPath(`/${segments.join("/")}`) ||
+				segments[0] === "telemetry"
+			) {
+				throw new NeonToolCallerError(
+					"For branch logs, use the query and label tools named in this tool's description.",
+				);
 			}
 			if (
 				(context.secrets ?? "all") !== "all" &&

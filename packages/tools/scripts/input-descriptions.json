@@ -47,15 +47,8 @@
 	"listProjectBranchBucketObjects": {
 		"delimiter": "Groups keys up to this delimiter, usually /, into folders."
 	},
-	"listProjectBranchLogFieldValues": {
-		"field_name": "A field name from {{logs.fields}}.",
-		"source": "Only this service's records; neon_auth and ai_gateway 404 telemetry_not_enabled when their logs are off."
-	},
 	"listProjects": {
 		"org_id": "Organization id from {{user.organizations}}; required with a personal API key."
-	},
-	"queryProjectBranchLogs": {
-		"source": "Only this service's records; neon_auth and ai_gateway 404 telemetry_not_enabled when their logs are off."
 	},
 	"registerProjectBranchCustomDomain": {
 		"entity_id": "The function slug from {{functions.list}}."

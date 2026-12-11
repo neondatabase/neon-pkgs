@@ -62,15 +62,13 @@ function reply(key: string): { status: number; body?: unknown } {
 			return { status: 202 };
 		case "GET /projects/p-1/branches/br-1/realtime":
 			return { status: 200, body: { enabled: true, pending: false } };
-		case "POST /projects/p-1/branches/br-1/logs/query":
+		case "GET /telemetry/v1/projects/p-1/branches/br-1/loki/api/v1/query_range":
 			return {
 				status: 200,
-				body: { logs: [{ message: "a" }], is_truncated: false },
-			};
-		case "POST /projects/p-1/branches/br-2/logs/query":
-			return {
-				status: 200,
-				body: { logs: [{ message: "a" }], is_truncated: true },
+				body: {
+					status: "success",
+					data: { resultType: "streams", result: [] },
+				},
 			};
 		default:
 			return { status: 404, body: { message: `no route for ${key}` } };
@@ -205,31 +203,34 @@ describe("list pages", () => {
 		expect(received).toEqual(["GET /projects", "GET /projects"]);
 	});
 
-	it("retry a 503 on a logs.query POST", async () => {
-		const query = "POST /projects/p-1/branches/br-1/logs/query";
+	it("retries a 503 on a Loki query", async () => {
+		const query =
+			"GET /telemetry/v1/projects/p-1/branches/br-1/loki/api/v1/query_range";
 		fail(query, 1);
 		const neon = createNeonClient({ apiKey: "k", baseUrl, retries: 2 });
-
-		const { data, error } = await neon.logs
-			.query({ projectId: "p-1", branchId: "br-1" })
-			.all();
-
+		const { data, error } = await neon.logs.loki.queryRange({
+			projectId: "p-1",
+			branchId: "br-1",
+			query: "{}",
+		});
 		expect(error).toBeUndefined();
-		expect(data).toEqual([{ message: "a" }]);
+		expect(data?.data.result).toEqual([]);
 		expect(received).toEqual([query, query]);
 	});
 
-	it("send a truncated logs page with no cursor once", async () => {
+	it("does not retry a metadata budget failure", async () => {
+		const query =
+			"GET /telemetry/v1/projects/p-1/branches/br-1/loki/api/v1/query_range";
+		fail(query, 1, 422);
 		const neon = createNeonClient({ apiKey: "k", baseUrl, retries: 2 });
-
-		const { error } = await neon.logs
-			.query({ projectId: "p-1", branchId: "br-2" })
-			.all();
-
-		expect(error?.kind).toBe("client");
-		expect(received).toEqual([
-			"POST /projects/p-1/branches/br-2/logs/query",
-		]);
+		const { error } = await neon.logs.loki.queryRange({
+			projectId: "p-1",
+			branchId: "br-1",
+			query: "{}",
+			includeMetadata: true,
+		});
+		expect(error).toBeDefined();
+		expect(received).toEqual([query]);
 	});
 
 	it("stop at an abort during the retry delay", async () => {

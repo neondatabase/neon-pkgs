@@ -116,7 +116,6 @@ const PAGINATED = {
 	"operations.list": true,
 	"functions.list": true,
 	"functions.customDomains.list": true,
-	"logs.query": true,
 	"consumption.perProject": true,
 	"consumption.perProjectV2": true,
 	"consumption.perBranchV2": true,
