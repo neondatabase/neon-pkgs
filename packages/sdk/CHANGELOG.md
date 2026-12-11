@@ -1,5 +1,11 @@
 # @neon/sdk
 
+## 7.23.1
+
+### Patch Changes
+
+- 7596337: When a host answers with a 2xx HTML page instead of the Neon API, for example an `--api-host` that points at a web app or a proxy page, `@neon/sdk` now returns a `NeonClientError` that names the URL. `neon projects list` prints that error instead of crashing with a `TypeError`, and commands such as `neon orgs list` no longer print empty results.
+
 ## 7.23.0
 
 ### Minor Changes
