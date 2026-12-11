@@ -7,12 +7,6 @@ import {
 import type { Config } from "@neon/config-runtime";
 import type { NeonService } from "./neon_services.js";
 
-export type ClaimableService = Exclude<NeonService, "realtime">;
-
-export const isClaimableService = (
-	service: NeonService,
-): service is ClaimableService => service !== "realtime";
-
 const isToggleEnabled = (
 	toggle: boolean | { enabled?: boolean } | undefined,
 ): boolean => {
@@ -44,10 +38,18 @@ export const declaredNeonServices = (config: Config): NeonService[] => {
 	return services;
 };
 
-export const declaredClaimableNeonServices = (
+export type ClaimableRealtimeOptions = { allowed_origins?: string[] };
+
+/** `preview.realtime: true` enables Realtime without touching allowed origins. */
+export const claimableRealtimeOptions = (
 	config: Config,
-): ClaimableService[] =>
-	declaredNeonServices(config).filter(isClaimableService);
+): ClaimableRealtimeOptions | undefined => {
+	const realtime = config.preview?.realtime;
+	if (typeof realtime !== "object" || realtime.allowedOrigins === undefined) {
+		return undefined;
+	}
+	return { allowed_origins: [...realtime.allowedOrigins] };
+};
 
 export type ClaimableDataApiCreateBody = {
 	auth_provider: "neon_auth" | "external";

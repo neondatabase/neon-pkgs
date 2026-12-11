@@ -1836,6 +1836,88 @@ describe("env pull on a claimable project", () => {
 			}),
 		).rejects.toThrow(/--service auth: branch .* no Neon Auth integration/);
 	});
+
+	const enabledRealtime = () => ({
+		getProjectBranchRealtime: async () => ({
+			enabled: true,
+			pending: false,
+			invocationUrl: "https://realtime.fake.neon.tech/v1",
+		}),
+	});
+
+	it("includes Realtime when the live GET shows it enabled", async () => {
+		const api = new FakeNeonApi(enabledRealtime());
+
+		await pull(claimableProps(api, cwd), { implyAiGateway: true });
+
+		const env = readEnvFile(join(cwd, ".env.local"));
+		const { secret } = await api.getProjectBranchRealtimeSecret(
+			PROJECT_ID,
+			BRANCH_ID,
+		);
+		expect(env.DATABASE_URL).toBeDefined();
+		expect(env.NEON_REALTIME_URL).toBe("wss://realtime.fake.neon.tech/v1");
+		expect(env.NEON_REALTIME_SECRET).toBe(secret);
+		expect(api.credentialCreateCalls).toBe(0);
+	});
+
+	it("writes Postgres when the project's region has no Realtime", async () => {
+		const api = new FakeNeonApi({
+			getProjectBranchRealtime: async () => {
+				throw new PlatformError(
+					ErrorCode.NotFound,
+					"Realtime is not available for this project",
+					{ details: { status: 404 } },
+				);
+			},
+		});
+
+		await pull(claimableProps(api, cwd), { implyAiGateway: true });
+
+		const env = readEnvFile(join(cwd, ".env.local"));
+		expect(env.DATABASE_URL).toBeDefined();
+		expect(env.NEON_REALTIME_URL).toBeUndefined();
+	});
+
+	it("pulls Realtime from neon.ts when the GET shows it enabled", async () => {
+		writeFileSync(
+			join(cwd, "neon.ts"),
+			"export default { preview: { realtime: { allowedOrigins: ['http://localhost:3000'] } } };\n",
+		);
+		const api = new FakeNeonApi(enabledRealtime());
+
+		await pull(claimableProps(api, cwd));
+
+		const env = readEnvFile(join(cwd, ".env.local"));
+		expect(env.DATABASE_URL).toBeDefined();
+		expect(env.NEON_REALTIME_URL).toBe("wss://realtime.fake.neon.tech/v1");
+		expect(env.NEON_REALTIME_SECRET).toBeDefined();
+	});
+
+	it("fails when neon.ts declares Realtime that is not on the branch", async () => {
+		writeFileSync(
+			join(cwd, "neon.ts"),
+			"export default { preview: { realtime: true } };\n",
+		);
+		const api = new FakeNeonApi();
+
+		await expect(pull(claimableProps(api, cwd))).rejects.toThrow(
+			/realtime.*neon deploy/s,
+		);
+		expect(existsSync(join(cwd, ".env.local"))).toBe(false);
+	});
+
+	it("pulls --service realtime instead of skipping it", async () => {
+		const api = new FakeNeonApi(enabledRealtime());
+		const logged = await captureLog(async () => {
+			await pull({ ...claimableProps(api, cwd), services: ["realtime"] });
+		});
+
+		const env = readEnvFile(join(cwd, ".env.local"));
+		expect(env.NEON_REALTIME_URL).toBe("wss://realtime.fake.neon.tech/v1");
+		expect(env.DATABASE_URL).toBeUndefined();
+		expect(logged).not.toMatch(/Skipped realtime/);
+	});
 });
 
 /**
