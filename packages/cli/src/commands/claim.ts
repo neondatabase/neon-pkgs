@@ -501,7 +501,7 @@ export const create = async (
 				projectId: registration.project.id,
 				branch: registration.project.branchId,
 				cwd,
-				file: props.file,
+				file: envFile,
 				...(props.config ? { config: props.config } : {}),
 				...(props.runtimeApi ? { runtimeApi: props.runtimeApi } : {}),
 			});

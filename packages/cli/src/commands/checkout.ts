@@ -88,9 +88,9 @@ export const builder = (argv: yargs.Argv) =>
 			},
 			"env-pull": {
 				describe:
-					"Pull the branch's Neon env vars (DATABASE_URL, …) into a local .env after " +
-					"checkout. On by default; use --no-env-pull to skip (e.g. when injecting env at " +
-					"runtime with `neon-env run` / `neon dev`).",
+					"Pull the branch's Neon env vars (DATABASE_URL, …) into a local .env (or each " +
+					"envFiles entry in neon.ts) after checkout. On by default; use --no-env-pull to " +
+					"skip (e.g. when injecting env at runtime with `neon-env run` / `neon dev`).",
 				type: "boolean",
 				default: true,
 			},
