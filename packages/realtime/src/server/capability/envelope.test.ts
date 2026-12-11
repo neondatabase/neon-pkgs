@@ -339,14 +339,36 @@ describe("Realtime envelope v3 suite selection", () => {
 		).toEqual(claims);
 	});
 
-	it("doesn't fall back on other errors", async () => {
+	it.each([
+		["a DataError", new DOMException("refused", "DataError")],
+		["a SyntaxError", new DOMException("refused", "SyntaxError")],
+		// As from another realm's DOMException, which hpke can't recognize.
+		["a plain Error", new Error("refused")],
+	])("falls back where Web Crypto refuses a valid key with %s", async (_, refusal) => {
 		vi.spyOn(globalThis.crypto.subtle, "importKey").mockRejectedValue(
-			new Error("unexpected"),
+			refusal,
 		);
 		const { sealEnvelope: seal } = await freshEnvelopeModule();
 		const key = await importRealtimePublicKey(primary);
-		await expect(
-			seal(key, fixtureByName("password").claims),
-		).rejects.toThrow();
+		const claims = fixtureByName("password").claims;
+		const envelope = await seal(key, claims);
+		expect(
+			JSON.parse((await openEnvelope(envelope, primary)).plaintext),
+		).toEqual(claims);
 	});
+
+	it.skipIf(kems.length < 2)(
+		"doesn't fall back when sealing itself fails",
+		async () => {
+			const sealCall = vi
+				.spyOn(CipherSuite.prototype, "Seal")
+				.mockRejectedValueOnce(new Error("seal failed"));
+			const { sealEnvelope: seal } = await freshEnvelopeModule();
+			const key = await importRealtimePublicKey(primary);
+			await expect(
+				seal(key, fixtureByName("password").claims),
+			).rejects.toThrow("seal failed");
+			expect(sealCall).toHaveBeenCalledOnce();
+		},
+	);
 });

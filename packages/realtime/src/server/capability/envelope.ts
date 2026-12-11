@@ -3,6 +3,7 @@ import {
 	CipherSuite,
 	KDF_HKDF_SHA256,
 	KEM_MLKEM768_X25519,
+	type Key,
 } from "hpke";
 import { encodeBase64Url, encodeHex, utf8 } from "./crypto.js";
 import type { RealtimeQueryCapabilityV3 } from "./schema/realtime-query-capability-v3.gen.js";
@@ -71,10 +72,11 @@ let fallbackSuite: Promise<CipherSuite> | undefined;
 
 /**
  * HPKE base mode, X-Wing (MLKEM768-X25519), HKDF-SHA256, AES-256-GCM. It runs
- * on Web Crypto where the runtime has ML-KEM and X25519 there. Elsewhere, such
- * as Node 22, `hpke` throws NotSupportedError, and the same suite runs in
- * JavaScript from @panva/hpke-noble, loaded only then. So does it where `hpke`
- * can't build its Web Crypto suite at all, as without a global SubtleCrypto.
+ * on Web Crypto where the runtime has ML-KEM and X25519 there, and elsewhere
+ * (Node 22, for one) in JavaScript from @panva/hpke-noble, loaded only then.
+ * The key has passed isXWingPublicKey, so if Web Crypto can't build the suite
+ * or import the key, however it fails, this runtime can't do X-Wing there.
+ * Sealing errors other than NotSupportedError aren't retried.
  */
 async function hpkeSeal(
 	publicKey: Uint8Array,
@@ -82,41 +84,62 @@ async function hpkeSeal(
 	aad: Uint8Array,
 ): Promise<{ readonly enc: Uint8Array; readonly ciphertext: Uint8Array }> {
 	if (!fallbackSuite) {
+		let key: Key | undefined;
 		try {
 			nativeSuite ??= new CipherSuite(
 				KEM_MLKEM768_X25519,
 				KDF_HKDF_SHA256,
 				AEAD_AES_256_GCM,
 			);
-			return await sealWith(nativeSuite, publicKey, plaintext, aad);
-		} catch (error) {
-			const unsupported =
-				!nativeSuite ||
-				(error instanceof Error && error.name === "NotSupportedError");
-			if (!unsupported) throw error;
-			fallbackSuite ??= import("@panva/hpke-noble").then(
-				(noble) =>
-					new CipherSuite(
-						noble.KEM_MLKEM768_X25519,
-						noble.KDF_HKDF_SHA256,
-						noble.AEAD_AES_256_GCM,
-					),
-			);
+			key = await nativeSuite.DeserializePublicKey(publicKey);
+		} catch {
+			// Falls back below.
 		}
+		if (nativeSuite && key) {
+			try {
+				return await sealTo(nativeSuite, key, plaintext, aad);
+			} catch (error) {
+				if (
+					!(
+						error instanceof Error &&
+						error.name === "NotSupportedError"
+					)
+				) {
+					throw error;
+				}
+			}
+		}
+		fallbackSuite ??= import("@panva/hpke-noble").then(
+			(noble) =>
+				new CipherSuite(
+					noble.KEM_MLKEM768_X25519,
+					noble.KDF_HKDF_SHA256,
+					noble.AEAD_AES_256_GCM,
+				),
+		);
 	}
-	return sealWith(await fallbackSuite, publicKey, plaintext, aad);
+	const suite = await fallbackSuite;
+	return sealTo(
+		suite,
+		await suite.DeserializePublicKey(publicKey),
+		plaintext,
+		aad,
+	);
 }
 
-async function sealWith(
+async function sealTo(
 	suite: CipherSuite,
-	publicKey: Uint8Array,
+	key: Key,
 	plaintext: Uint8Array,
 	aad: Uint8Array,
 ) {
 	const { encapsulatedSecret, ciphertext } = await suite.Seal(
-		await suite.DeserializePublicKey(publicKey),
+		key,
 		plaintext,
-		{ info: ENVELOPE_INFO, aad },
+		{
+			info: ENVELOPE_INFO,
+			aad,
+		},
 	);
 	return { enc: encapsulatedSecret, ciphertext };
 }
