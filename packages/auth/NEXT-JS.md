@@ -141,17 +141,26 @@ export const authClient = createAuthClient(process.env.NEXT_PUBLIC_AUTH_URL!, {
 **Upgrading a custom mount:** if you already mount the handler outside `/api/auth` and list it in `publicRoutes` (for example `publicRoutes: ['/identity']` with the handler at `/identity`), add `basePath: '/identity'`. `publicRoutes` only skips authentication. Without `basePath`, the middleware treats a `get-session` that carries a spent session verifier and a challenge cookie as a page navigation: it redirects, and the client gets a 200 with no session instead of the 400 `VERIFICATION_NOT_FOUND`.
 
 **Server Components:**
+
+`auth.getSession()` reads cookies, so call it in a component rendered inside `<Suspense>`. With `cacheComponents` enabled, `next build` fails when a page reads the session outside `<Suspense>`, and also when it exports `dynamic = 'force-dynamic'`. Database queries in a Server Component follow the same rule.
+
 ```typescript
 // app/dashboard/page.tsx
+import { Suspense } from 'react';
 import { auth } from '@/lib/auth/server';
 
-// Server components using `auth` methods must be rendered dynamically
-export const dynamic = 'force-dynamic'
-
-export default async function Page() {
+async function Greeting() {
   const { data } = await auth.getSession();
   if (!data?.user) return <div>Not logged in</div>;
   return <div>Hello {data.user.name}</div>;
+}
+
+export default function Page() {
+  return (
+    <Suspense fallback={null}>
+      <Greeting />
+    </Suspense>
+  );
 }
 ```
 
@@ -284,6 +293,10 @@ import { Auth } from "@/components/auth/auth"
 
 const validAuthPaths = new Set<string>(Object.values(viewPaths.auth))
 
+export function generateStaticParams() {
+  return [...validAuthPaths].map((path) => ({ path }))
+}
+
 export default async function AuthPage({
   params,
 }: {
@@ -314,6 +327,10 @@ import { notFound } from "next/navigation"
 import { Settings } from "@/components/auth/settings/settings"
 
 const validSettingsPaths = new Set<string>(Object.values(viewPaths.settings))
+
+export function generateStaticParams() {
+  return [...validSettingsPaths].map((path) => ({ path }))
+}
 
 export default async function SettingsPage({
   params,
@@ -351,7 +368,7 @@ export function Header() {
 
 ### React Server Components
 
-Use the `auth.getSession()` function to access session and user data in React Server Components. It resolves to `{ data, error }`; `data` holds the `session` and its `user`:
+Use the `auth.getSession()` function to access session and user data in React Server Components. It resolves to `{ data, error }`; `data` holds the `session` and its `user`. Render the component inside `<Suspense>` (`<Suspense fallback={null}><SessionCard /></Suspense>`), as in [Setting up auth server](#3-setting-up-auth-server):
 
 ```typescript
 // app/components/session-card.tsx

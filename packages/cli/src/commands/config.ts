@@ -384,16 +384,11 @@ const authWiringSteps = (dir: string): string[] | undefined => {
 	) {
 		return undefined;
 	}
-	const srcDir = existsSync(join(dir, "src", "app")) ? "src/" : "";
 	const install = installCommandFrom(dir, resolvePackageManager(dir), [
 		"@neon/auth",
 	]);
 	return [
-		`1. Install the SDK (needs Next.js 16 or later): ${install}`,
-		"2. Add NEON_AUTH_COOKIE_SECRET (32+ characters: openssl rand -base64 32) to the env file next to NEON_AUTH_BASE_URL.",
-		`3. ${srcDir}lib/auth/server.ts: import { createNeonAuth } from "@neon/auth/next/server"; export const auth = createNeonAuth({ baseUrl: process.env.NEON_AUTH_BASE_URL!, cookies: { secret: process.env.NEON_AUTH_COOKIE_SECRET! } });`,
-		`4. ${srcDir}app/api/auth/[...path]/route.ts: import { auth } from "@/lib/auth/server"; export const { GET, POST, PUT, PATCH, DELETE } = auth.handler();`,
-		"5. Check that GET /api/auth/get-session returns JSON, not a 404 page.",
+		`Install: ${install}`,
 		"Guide: https://neon.com/docs/auth/quick-start/nextjs-api-only.md",
 	];
 };
@@ -1761,7 +1756,7 @@ export const applyCmd = async (props: ConfigProps): Promise<void> => {
 		: undefined;
 	if (authSteps) {
 		log.warning(
-			"Neon Auth is enabled on the branch, but this Next.js app does not depend on @neon/auth, so /api/auth/get-session returns 404 until these steps are done:",
+			"Neon Auth is enabled on the branch, but this Next.js app does not depend on @neon/auth, so /api/auth/get-session returns 404 until the SDK is installed and wired up.",
 		);
 		for (const step of authSteps) log.info(`  ${step}`);
 	}

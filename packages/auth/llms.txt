@@ -279,11 +279,15 @@ export default auth.middleware({ loginUrl: '/auth/sign-in' });
 import { createAuthClient } from '@neon/auth/next';
 export const authClient = createAuthClient();
 
-// Server Components
+// Server Components: getSession() reads cookies, so call it in a component rendered
+// inside <Suspense>. With cacheComponents, `next build` fails on a read outside
+// <Suspense> and on `export const dynamic = 'force-dynamic'`.
 import { auth } from '@/lib/auth/server';
-// Server components using `auth` methods must be rendered dynamically
-export const dynamic = 'force-dynamic';
-const { data } = await auth.getSession(); // { session, user }, or null when signed out
+async function Greeting() {
+  const { data } = await auth.getSession(); // { session, user }, or null when signed out
+  return <p>{data?.user ? `Hello ${data.user.name}` : 'Not logged in'}</p>;
+}
+// <Suspense fallback={null}><Greeting /></Suspense>
 
 // Server Actions
 import { auth } from '@/lib/auth/server';
@@ -330,7 +334,7 @@ Next.js wiring (full code in [NEXT-JS.md](./NEXT-JS.md)):
 
 - `lib/auth/client.ts`: `createAuthClient()` from `@neon/auth/next` (no arguments).
 - `app/providers.tsx`: `QueryClientProvider`, then the copied `AuthProvider` from `@/components/auth/auth-provider` with `authClient`, `Link` from `next/link`, `redirectTo`, and a `navigate` that does `const path = getSafeRedirectTo(to, window.location.origin); const target = path.startsWith('//') ? '/' : path;` (`getSafeRedirectTo` from `@better-auth-ui/core`) and then `replace ? router.replace(target) : router.push(target)`, plus one `<Toaster />` from `@/components/ui/sonner`.
-- `app/auth/[path]/page.tsx` renders `<Auth path={path} />`; `app/settings/[path]/page.tsx` renders `<Settings path={path} />`. Valid paths are `Object.values(viewPaths.auth)` and `Object.values(viewPaths.settings)` from `@better-auth-ui/core`.
+- `app/auth/[path]/page.tsx` renders `<Auth path={path} />`; `app/settings/[path]/page.tsx` renders `<Settings path={path} />`. Each page builds its set of valid paths, `new Set(Object.values(viewPaths.auth))` and `new Set(Object.values(viewPaths.settings))` from `@better-auth-ui/core`, exports `generateStaticParams()` returning `[...validPaths].map((path) => ({ path }))`, and calls `notFound()` for any other `path`. With `cacheComponents`, `next build` fails on a page that reads `params` without `generateStaticParams`.
 - `app/api/auth/[...path]/route.ts`: `export const { GET, POST, PUT, DELETE, PATCH } = auth.handler();`
 - `proxy.ts`: `export default auth.middleware({ loginUrl: '/auth/sign-in', publicRoutes: ['/'] });`
 

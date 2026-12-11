@@ -1453,30 +1453,10 @@ describe("config commands", () => {
 
 			expect(JSON.parse(read()).applied).toBeDefined();
 			expect(stderr).toContain(
-				"WARNING: Neon Auth is enabled on the branch, but this Next.js app does not depend on @neon/auth, so /api/auth/get-session returns 404 until these steps are done:",
+				"WARNING: Neon Auth is enabled on the branch, but this Next.js app does not depend on @neon/auth, so /api/auth/get-session returns 404 until the SDK is installed and wired up.\n",
 			);
-			expect(stderr).toContain("npm install @neon/auth");
-			expect(stderr).toContain(
-				'lib/auth/server.ts: import { createNeonAuth } from "@neon/auth/next/server";',
-			);
-			expect(stderr).toContain("  4. app/api/auth/[...path]/route.ts: ");
-			expect(stderr).toContain("GET /api/auth/get-session");
-		});
-
-		it("puts the files under src/ when the app uses a src directory", async () => {
-			const api = new FakeNeonApi();
-			const { stream } = captureOut();
-			writePackageJson({ next: "16.0.0" });
-			mkdirSync(join(cwd, "src", "app"), { recursive: true });
-			const config = writeConfig("export default { auth: true };\n");
-
-			const stderr = await captureStderr(() =>
-				applyCmd({ ...baseProps(api, stream), config }),
-			);
-
-			expect(stderr).toContain("  3. src/lib/auth/server.ts: ");
-			expect(stderr).toContain(
-				"  4. src/app/api/auth/[...path]/route.ts: ",
+			expect(stderr).toMatch(
+				/\n {2}Install: cd .+ && npm install @neon\/auth\n {2}Guide: https:\/\/neon\.com\/docs\/auth\/quick-start\/nextjs-api-only\.md\n/,
 			);
 		});
 
