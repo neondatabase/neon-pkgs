@@ -8,13 +8,7 @@ import {
 	withRateLimitRetry,
 } from "./helpers.js";
 
-/**
- * Gemini on the Chat Completions route answers a second system message with
- * `400 Gemini models only support one system prompt.`, whether or not the two
- * are adjacent. The AI SDK sends the `system` option and every system entry in
- * `messages` as separate system messages, so the provider joins them for
- * Gemini. Every other family accepts several and gets them unchanged.
- */
+// Gemini on Chat Completions rejects a second system message with a 400.
 assertGatewayEnv();
 
 const messages: ModelMessage[] = [
@@ -24,23 +18,35 @@ const messages: ModelMessage[] = [
 	{ role: "user", content: "What is the capital of Italy?" },
 ];
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
 function recordingProvider() {
 	const systemCounts: number[] = [];
 	const provider = createNeon({
 		fetch: async (input, init) => {
-			if (typeof init?.body === "string") {
-				const body = JSON.parse(init.body) as {
-					messages?: Array<{ role: string }>;
-				};
+			const body: unknown =
+				typeof init?.body === "string"
+					? JSON.parse(init.body)
+					: undefined;
+			if (isRecord(body) && Array.isArray(body.messages)) {
 				systemCounts.push(
-					body.messages?.filter((m) => m.role === "system").length ??
-						0,
+					body.messages.filter(
+						(m) => isRecord(m) && m.role === "system",
+					).length,
 				);
 			}
 			return fetch(input, init);
 		},
 	});
 	return { provider, systemCounts };
+}
+
+/** Rate-limit retries send the same request again, so every attempt must match. */
+function expectSystemCount(systemCounts: number[], expected: number) {
+	expect(systemCounts.length).toBeGreaterThan(0);
+	expect(systemCounts).toEqual(systemCounts.map(() => expected));
 }
 
 describe(`e2e — several system messages on Gemini (${MATRIX_MODELS.google})`, () => {
@@ -58,7 +64,7 @@ describe(`e2e — several system messages on Gemini (${MATRIX_MODELS.google})`, 
 			}),
 		);
 
-		expect(systemCounts).toEqual([1]);
+		expectSystemCount(systemCounts, 1);
 		expect(text.toLowerCase()).toContain("rome");
 	});
 
@@ -75,7 +81,7 @@ describe(`e2e — several system messages on Gemini (${MATRIX_MODELS.google})`, 
 				}).text,
 		);
 
-		expect(systemCounts).toEqual([1]);
+		expectSystemCount(systemCounts, 1);
 		expect(text.toLowerCase()).toContain("rome");
 	});
 });
@@ -93,7 +99,7 @@ describe(`e2e — several system messages elsewhere on Chat Completions (${MATRI
 			}),
 		);
 
-		expect(systemCounts).toEqual([2]);
+		expectSystemCount(systemCounts, 2);
 		expect(text.toLowerCase()).toContain("rome");
 	});
 });
