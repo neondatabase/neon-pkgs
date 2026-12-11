@@ -7,7 +7,7 @@ import {
 } from "ai";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { neon } from "../src/index.js";
+import { createNeon, neon } from "../src/index.js";
 import {
 	assertGatewayEnv,
 	expectNoHardFailureWarnings,
@@ -77,6 +77,27 @@ function modelOptions(family: MatrixFamily) {
 			openai: { reasoningEffort: "low" as const },
 		},
 	};
+}
+
+function formatDiagnostic(fields: {
+	finishReason: string;
+	rawFinishReason: string | undefined;
+	text?: string;
+	rawUsage: unknown;
+	requestId: string | undefined;
+}): string {
+	const parts = [
+		`finishReason=${fields.finishReason}`,
+		`rawFinishReason=${JSON.stringify(fields.rawFinishReason)}`,
+	];
+	if (fields.text !== undefined) {
+		parts.push(`text=${JSON.stringify(fields.text)}`);
+	}
+	parts.push(
+		`usage=${JSON.stringify(fields.rawUsage)}`,
+		`requestId=${fields.requestId ?? "none"}`,
+	);
+	return parts.join(" ");
 }
 
 assertGatewayEnv();
@@ -294,9 +315,6 @@ describe("e2e — Neon AI Gateway capability matrix", () => {
 			outcome.finishReason === "other" &&
 			(outcome.outputTokens ?? 0) === 0;
 
-		const formatImageOutcome = (outcome: ImageOutcome) =>
-			`finishReason=${outcome.finishReason} rawFinishReason=${JSON.stringify(outcome.rawFinishReason)} text=${JSON.stringify(outcome.text)} usage=${JSON.stringify(outcome.rawUsage)} requestId=${outcome.requestId ?? "none"}`;
-
 		const runWithEmptyImageRetry = async (
 			run: () => Promise<ImageOutcome>,
 		): Promise<ImageOutcome> => {
@@ -305,7 +323,7 @@ describe("e2e — Neon AI Gateway capability matrix", () => {
 				return first;
 			}
 			console.warn(
-				`${IMAGE_MODEL} returned an empty upstream completion (${formatImageOutcome(first)}); retrying once`,
+				`${IMAGE_MODEL} returned an empty upstream completion (${formatDiagnostic(first)}); retrying once`,
 			);
 			return withRateLimitRetry(run);
 		};
@@ -326,7 +344,7 @@ describe("e2e — Neon AI Gateway capability matrix", () => {
 					requestId: result.response.headers?.["x-request-id"],
 				};
 			});
-			expect(outcome.files, formatImageOutcome(outcome)).toHaveLength(1);
+			expect(outcome.files, formatDiagnostic(outcome)).toHaveLength(1);
 			expect(outcome.files[0].mediaType).toBe("image/png");
 			expect([...outcome.files[0].uint8Array.subarray(0, 4)]).toEqual(
 				PNG_MAGIC,
@@ -357,7 +375,7 @@ describe("e2e — Neon AI Gateway capability matrix", () => {
 					],
 				};
 			});
-			expect(outcome.files, formatImageOutcome(outcome)).toHaveLength(1);
+			expect(outcome.files, formatDiagnostic(outcome)).toHaveLength(1);
 			expect(outcome.files[0].mediaType).toBe("image/png");
 			expect([...outcome.files[0].uint8Array.subarray(0, 4)]).toEqual(
 				PNG_MAGIC,
@@ -469,26 +487,54 @@ describe("e2e — Neon AI Gateway capability matrix", () => {
 	});
 
 	describe("array content normalization on the chat route", () => {
-		// The gateway now returns string `content` for gpt-oss (#308) and
-		// gemini-4-argon, while gemini-3-pro-image still returns an array of
-		// parts (`reasoning` + `text`) on both non-streaming and streaming
-		// `/v1/chat/completions` responses. Keep headroom for its reasoning
-		// tokens so it does not hit the output cap before emitting text.
+		// gemini-3-pro-image returns array `content` (`reasoning` + `text`) on
+		// both non-streaming and streaming `/v1/chat/completions` responses.
+		// Its reasoning tokens need headroom under the output cap.
 		const ARRAY_CONTENT_MODEL = "gemini-3-pro-image";
 		const ARRAY_CONTENT_PROMPT =
 			"Reply with exactly three words of plain text. Do not generate an image.";
 
 		it("generateText works and does not throw on the array shape", async () => {
-			const result = await withRateLimitRetry(() =>
-				generateText({
-					model: neon(ARRAY_CONTENT_MODEL),
+			let rawContent: unknown;
+			const recording = createNeon({
+				fetch: async (input, init) => {
+					const response = await fetch(input, init);
+					if (response.ok) {
+						const body = (await response
+							.clone()
+							.json()
+							.catch(() => undefined)) as
+							| {
+									choices?: Array<{
+										message?: { content?: unknown };
+									}>;
+							  }
+							| undefined;
+						rawContent = body?.choices?.[0]?.message?.content;
+					}
+					return response;
+				},
+			});
+			const result = await withRateLimitRetry(() => {
+				rawContent = undefined;
+				return generateText({
+					model: recording(ARRAY_CONTENT_MODEL),
 					prompt: ARRAY_CONTENT_PROMPT,
 					maxOutputTokens: 4096,
-				}),
-			);
+				});
+			});
+			expect(
+				Array.isArray(rawContent),
+				`${ARRAY_CONTENT_MODEL} returned non-array content (${typeof rawContent}); pick another model that still returns array content or retire the normalizer`,
+			).toBe(true);
 			expect(
 				result.text.trim().length,
-				`finishReason=${result.finishReason} rawFinishReason=${JSON.stringify(result.rawFinishReason)} usage=${JSON.stringify(result.usage.raw)} requestId=${result.response.headers?.["x-request-id"] ?? "none"}`,
+				formatDiagnostic({
+					finishReason: result.finishReason,
+					rawFinishReason: result.rawFinishReason,
+					rawUsage: result.usage.raw,
+					requestId: result.response.headers?.["x-request-id"],
+				}),
 			).toBeGreaterThan(0);
 		}, 180_000);
 
@@ -516,7 +562,7 @@ describe("e2e — Neon AI Gateway capability matrix", () => {
 			});
 			expect(
 				outcome.text.trim().length,
-				`finishReason=${outcome.finishReason} rawFinishReason=${JSON.stringify(outcome.rawFinishReason)} usage=${JSON.stringify(outcome.rawUsage)} requestId=${outcome.requestId ?? "none"}`,
+				formatDiagnostic(outcome),
 			).toBeGreaterThan(0);
 		}, 180_000);
 	});
