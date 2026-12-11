@@ -52,7 +52,7 @@ const envelopeFixtures = JSON.parse(
 	}[];
 };
 const V3_HEADER = Buffer.from(
-	'{"alg":"HPKE-P256-SHA256-A256GCM","kid":"V0jKYYUsyVy0kRrL17dVJA","v":3}',
+	'{"alg":"HPKE-XWING-SHA256-A256GCM","kid":"V0jKYYUsyVy0kRrL17dVJA","v":3}',
 ).toString("base64url");
 
 function withCapability(capability: string): SealedLiveQuery<unknown> {
@@ -107,11 +107,11 @@ describe("sealed query envelope check", () => {
 		["an empty ciphertext", `${V3_HEADER}.enc...`],
 		[
 			"a header without kid",
-			`${Buffer.from('{"alg":"HPKE-P256-SHA256-A256GCM","v":3}').toString("base64url")}.enc..ciphertext.`,
+			`${Buffer.from('{"alg":"HPKE-XWING-SHA256-A256GCM","v":3}').toString("base64url")}.enc..ciphertext.`,
 		],
 		[
 			"an empty kid",
-			`${Buffer.from('{"alg":"HPKE-P256-SHA256-A256GCM","kid":"","v":3}').toString("base64url")}.enc..ciphertext.`,
+			`${Buffer.from('{"alg":"HPKE-XWING-SHA256-A256GCM","kid":"","v":3}').toString("base64url")}.enc..ciphertext.`,
 		],
 		[
 			"an unknown alg",

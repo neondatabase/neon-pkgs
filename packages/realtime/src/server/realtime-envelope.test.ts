@@ -61,11 +61,9 @@ function keysFetch(keys: readonly unknown[] = [publicJwk(primary)]) {
 function publicJwk(key: FixtureKey) {
 	return {
 		kid: key.kid,
-		kty: "EC",
-		crv: "P-256",
-		x: key.x,
-		y: key.y,
-		alg: "HPKE-P256-SHA256-A256GCM",
+		kty: "AKP",
+		alg: "HPKE-XWING-SHA256-A256GCM",
+		pub: key.pub,
 		use: "enc",
 	};
 }
@@ -146,7 +144,7 @@ describe("Realtime backend SDK with a database URL", () => {
 		expect(fetch).toHaveBeenCalledWith(KEYS_URL, expect.anything());
 		const { header, claims } = await claimsOf(sealed.capability);
 		expect(header).toEqual({
-			alg: "HPKE-P256-SHA256-A256GCM",
+			alg: "HPKE-XWING-SHA256-A256GCM",
 			kid: primary.kid,
 			v: 3,
 		});
@@ -568,14 +566,20 @@ describe("Realtime backend SDK with a database URL", () => {
 });
 
 describe("Low-level envelope helpers", () => {
+	const publicKey = {
+		kid: primary.kid,
+		alg: "HPKE-XWING-SHA256-A256GCM",
+		pub: primary.pub,
+	} as const;
+
 	it("fetches the branch's public key without caching", async () => {
 		const fetch = keysFetch();
 		await expect(
 			fetchRealtimeKey(REALTIME_URL, { fetch }),
 		).resolves.toEqual({
 			kid: primary.kid,
-			x: primary.x,
-			y: primary.y,
+			alg: "HPKE-XWING-SHA256-A256GCM",
+			pub: primary.pub,
 		});
 		await fetchRealtimeKey(REALTIME_URL, { fetch });
 		expect(fetch).toHaveBeenCalledTimes(2);
@@ -595,7 +599,7 @@ describe("Low-level envelope helpers", () => {
 
 	it("seals an envelope for any user and credential", async () => {
 		const sealed = await sealRealtimeEnvelope({
-			key: { kid: primary.kid, x: primary.x, y: primary.y },
+			key: publicKey,
 			db: "neondb",
 			user: "app_user",
 			credential: "wrong-password",
@@ -615,13 +619,17 @@ describe("Low-level envelope helpers", () => {
 		[{ credential: "" }, "Invalid Realtime credential"],
 		[{ db: "" }, "Invalid Realtime database name"],
 		[
-			{ key: { kid: primary.kid, x: primary.x, y: primary.x } },
+			{ key: { ...publicKey, pub: secondary.pub.slice(0, -2) } },
 			"Invalid Realtime public key",
+		],
+		[
+			{ key: { ...publicKey, alg: "HPKE-P256-SHA256-A256GCM" } },
+			"Unsupported Realtime key algorithm",
 		],
 	])("validates its input (%j)", async (override, message) => {
 		await expect(
 			sealRealtimeEnvelope({
-				key: { kid: primary.kid, x: primary.x, y: primary.y },
+				key: publicKey,
 				db: "neondb",
 				user: "neondb_owner",
 				credential: "pw",

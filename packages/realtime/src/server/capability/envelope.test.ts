@@ -1,10 +1,15 @@
-import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
-import { describe, expect, it } from "vitest";
+import {
+	AEAD_ChaCha20Poly1305,
+	KDF_HKDF_SHA256,
+	KEM_MLKEM768_X25519 as NOBLE_XWING,
+} from "@panva/hpke-noble";
+import { CipherSuite, KEM_MLKEM768_X25519 } from "hpke";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	type EnvelopeClaims,
-	envelopeSuite,
+	isXWingPublicKey,
 	sealEnvelope,
 } from "./envelope.js";
 import {
@@ -12,37 +17,15 @@ import {
 	type FixtureKey,
 	fromBase64Url,
 	openEnvelope,
+	publicKeyOf,
 	toBase64Url,
 } from "./envelope.test-helpers.js";
 import { createEnvelopeIssuer } from "./issuer.js";
 import { importRealtimePublicKey } from "./keys.js";
-
-// RFC 9180 test vector for mode_base, DHKEM(P-256, HKDF-SHA256), HKDF-SHA256,
-// AES-256-GCM: the one entry with mode 0, kem_id 16, kdf_id 1, aead_id 2 in
-// test-vectors.json of cfrg/draft-irtf-cfrg-hpke at
-// 5f503c564da00b0687b3de75f1dfbdfc4079ad31. Only sequence number 0 applies,
-// since envelopes are single-shot.
-const RFC9180 = {
-	info: "4f6465206f6e2061204772656369616e2055726e",
-	ikmR: "a0ce15d49e28bd47a18a97e147582d814b08cbe00109fed5ec27d1b4e9f6f5e3",
-	ikmE: "a90d3417c3da9cb6c6ae19b4b5dd6cc9529a4cc24efb7ae0ace1f31887a8cd6c",
-	skRm: "317f915db7bc629c48fe765587897e01e282d3e8445f79f27f65d031a88082b2",
-	skEm: "90345e3a1d116c1dd39ae76d95ab858c142223a63e44f8f85318cfa91a84858e",
-	pkRm: "04abc7e49a4c6b3566d77d0304addc6ed0e98512ffccf505e6a8e3eb25c685136f853148544876de76c0f2ef99cdc3a05ccf5ded7860c7c021238f9e2073d2356c",
-	pkEm: "04c06b4f6bebc7bb495cb797ab753f911aff80aefb86fd8b6fcc35525f3ab5f03e0b21bd31a86c6048af3cb2d98e0d3bf01da5cc4c39ff5370d331a4f1f7d5a4e0",
-	enc: "04c06b4f6bebc7bb495cb797ab753f911aff80aefb86fd8b6fcc35525f3ab5f03e0b21bd31a86c6048af3cb2d98e0d3bf01da5cc4c39ff5370d331a4f1f7d5a4e0",
-	encryption: {
-		aad: "436f756e742d30",
-		pt: "4265617574792069732074727574682c20747275746820626561757479",
-		ct: "58c61a45059d0c5704560e9d88b564a8b63f1364b8d1fcb3c4c6ddc1d291742465e902cd216f8908da49f8f96f",
-	},
-} as const;
+import vectors from "./xwing.test-vectors.json";
 
 const hex = (value: string) => new Uint8Array(Buffer.from(value, "hex"));
-const toHex = (value: ArrayBuffer | Uint8Array) =>
-	Buffer.from(
-		value instanceof Uint8Array ? value : new Uint8Array(value),
-	).toString("hex");
+const toHex = (value: Uint8Array) => Buffer.from(value).toString("hex");
 
 interface Fixtures {
 	readonly now: number;
@@ -65,90 +48,117 @@ const fixtures = JSON.parse(
 ) as Fixtures;
 const primary = fixtures.keys[0] as FixtureKey;
 
-/** The generator's ephemeral key input for a fixture name. */
-function fixtureEphemeral(name: string): Uint8Array {
-	return new Uint8Array(
-		createHash("sha256")
-			.update(`neon-realtime/envelope/v3/fixtures/ephemeral/${name}`)
-			.digest(),
-	);
-}
-
 function fixtureByName(name: string) {
 	const fixture = fixtures.valid.find((entry) => entry.name === name);
 	if (!fixture) throw new Error(`missing fixture ${name}`);
 	return fixture;
 }
 
-describe("HPKE suite", () => {
-	const suite = envelopeSuite();
+/** Whether this runtime's Web Crypto has what `hpke`'s X-Wing needs. */
+async function webCryptoHasXWing(): Promise<boolean> {
+	try {
+		await KEM_MLKEM768_X25519().DeserializePrivateKey(
+			new Uint8Array(32),
+			false,
+		);
+		return true;
+	} catch {
+		return false;
+	}
+}
 
-	it("derives the RFC 9180 recipient and ephemeral key pairs", async () => {
-		const recipient = await suite.kem.deriveKeyPair(hex(RFC9180.ikmR));
-		const ephemeral = await suite.kem.deriveKeyPair(hex(RFC9180.ikmE));
-		expect(
-			toHex(await suite.kem.serializePrivateKey(recipient.privateKey)),
-		).toBe(RFC9180.skRm);
-		expect(
-			toHex(await suite.kem.serializePublicKey(recipient.publicKey)),
-		).toBe(RFC9180.pkRm);
-		expect(
-			toHex(await suite.kem.serializePrivateKey(ephemeral.privateKey)),
-		).toBe(RFC9180.skEm);
-		expect(
-			toHex(await suite.kem.serializePublicKey(ephemeral.publicKey)),
-		).toBe(RFC9180.pkEm);
+const kems = [
+	["JavaScript", NOBLE_XWING] as const,
+	...((await webCryptoHasXWing())
+		? [["Web Crypto", KEM_MLKEM768_X25519] as const]
+		: []),
+];
+
+describe("X-Wing", () => {
+	it("derives each X-Wing draft public key from its seed", () => {
+		for (const vector of vectors.xwing.vectors) {
+			expect(toHex(publicKeyOf(toBase64Url(hex(vector.seed))))).toBe(
+				vector.pk,
+			);
+		}
 	});
 
-	it("seals the RFC 9180 plaintext to the vector's enc and ciphertext", async () => {
-		const recipientPublicKey = await suite.kem.deserializePublicKey(
-			hex(RFC9180.pkRm),
-		);
-		const { ct, enc } = await suite.seal(
-			{
-				recipientPublicKey,
-				info: hex(RFC9180.info),
-				ekm: hex(RFC9180.ikmE),
-			},
-			hex(RFC9180.encryption.pt),
-			hex(RFC9180.encryption.aad),
-		);
-		expect(toHex(enc)).toBe(RFC9180.enc);
-		expect(toHex(ct)).toBe(RFC9180.encryption.ct);
+	it.each(
+		kems,
+	)("decapsulates each X-Wing draft ciphertext with %s", async (_, factory) => {
+		const kem = factory();
+		for (const vector of vectors.xwing.vectors) {
+			const key = await kem.DeserializePrivateKey(
+				hex(vector.seed),
+				false,
+			);
+			expect(toHex(await kem.Decap(hex(vector.ct), key, undefined))).toBe(
+				vector.ss,
+			);
+		}
 	});
 
-	it("opens the RFC 9180 ciphertext with the recipient key", async () => {
-		const recipientKey = await suite.kem.deserializePrivateKey(
-			hex(RFC9180.skRm),
+	it("opens the draft-ietf-hpke-pq vector for MLKEM768-X25519, HKDF-SHA256", async () => {
+		// The closest published vector: the same KEM and KDF, so the same key
+		// schedule apart from the AEAD.
+		const { hpke } = vectors;
+		const suite = new CipherSuite(
+			NOBLE_XWING,
+			KDF_HKDF_SHA256,
+			AEAD_ChaCha20Poly1305,
 		);
-		const plaintext = await suite.open(
-			{ recipientKey, enc: hex(RFC9180.enc), info: hex(RFC9180.info) },
-			hex(RFC9180.encryption.ct),
-			hex(RFC9180.encryption.aad),
+		expect([suite.KEM.id, suite.KDF.id, suite.AEAD.id]).toEqual([
+			hpke.kem_id,
+			hpke.kdf_id,
+			hpke.aead_id,
+		]);
+		const plaintext = await suite.Open(
+			await suite.DeserializePrivateKey(hex(hpke.skRm)),
+			hex(hpke.enc),
+			hex(hpke.encryption.ct),
+			{ info: hex(hpke.info), aad: hex(hpke.encryption.aad) },
 		);
-		expect(toHex(plaintext)).toBe(RFC9180.encryption.pt);
+		expect(toHex(plaintext)).toBe(hpke.encryption.pt);
 	});
 
-	it("rejects a public key that is not on the curve", async () => {
-		const offCurve = hex(RFC9180.pkRm);
-		offCurve[64] = (offCurve[64] ?? 0) ^ 0x01;
-		await expect(
-			suite.kem.deserializePublicKey(offCurve),
-		).rejects.toThrow();
+	it("accepts only 1216-byte public keys whose ML-KEM coefficients are below q", () => {
+		const valid = hex(vectors.xwing.vectors[0]?.pk ?? "");
+		expect(isXWingPublicKey(valid)).toBe(true);
+		expect(isXWingPublicKey(valid.subarray(0, 1215))).toBe(false);
+		expect(isXWingPublicKey(Uint8Array.from([...valid, 0]))).toBe(false);
+		// q = 3329 = 0xd01 as the first coefficient: its low byte, then the low
+		// nibble of the next byte.
+		const firstAtQ = Uint8Array.from(valid);
+		firstAtQ[0] = 0x01;
+		firstAtQ[1] = ((firstAtQ[1] as number) & 0xf0) | 0x0d;
+		expect(isXWingPublicKey(firstAtQ)).toBe(false);
+		firstAtQ[0] = 0x00;
+		expect(isXWingPublicKey(firstAtQ)).toBe(true);
+		// q as the last coefficient: a high nibble, then the last byte.
+		const lastAtQ = Uint8Array.from(valid);
+		lastAtQ[1150] = ((lastAtQ[1150] as number) & 0x0f) | 0x10;
+		lastAtQ[1151] = 0xd0;
+		expect(isXWingPublicKey(lastAtQ)).toBe(false);
 	});
 });
 
 describe("Realtime envelope v3 sealing", () => {
+	// X-Wing's encapsulation is random, so an envelope can't match a fixture
+	// byte for byte. Its header and plaintext still must.
 	it.each(
 		fixtures.valid.map((fixture) => [fixture.name, fixture] as const),
-	)("reproduces the %s fixture byte for byte", async (name, fixture) => {
+	)("seals the %s fixture's header and claims", async (_, fixture) => {
 		const key = await importRealtimePublicKey(primary);
-		expect(
-			await sealEnvelope(key, fixture.claims, fixtureEphemeral(name)),
-		).toBe(fixture.envelope);
+		const envelope = await sealEnvelope(key, fixture.claims);
+		const [header, enc] = envelope.split(".");
+		expect(header).toBe(fixture.envelope.split(".")[0]);
+		expect(fromBase64Url(enc ?? "")).toHaveLength(1120);
+		expect((await openEnvelope(envelope, primary)).plaintext).toBe(
+			(await openEnvelope(fixture.envelope, primary)).plaintext,
+		);
 	});
 
-	it("builds the same claims and envelope as the fixture generator", async () => {
+	it("builds the same claims and header as the fixture generator", async () => {
 		const fixture = fixtureByName("password");
 		const key = await importRealtimePublicKey(primary);
 		const issue = createEnvelopeIssuer({
@@ -158,7 +168,6 @@ describe("Realtime envelope v3 sealing", () => {
 			}),
 			database: "neondb",
 			clock: () => fixtures.now * 1_000,
-			ephemeralKeyMaterial: () => fixtureEphemeral("password"),
 		});
 
 		const sealed = await issue(
@@ -170,14 +179,17 @@ describe("Realtime envelope v3 sealing", () => {
 			key,
 		);
 
-		expect(sealed).toEqual({
-			capability: fixture.envelope,
-			queryFingerprint: fixture.claims.query_fingerprint,
-			expiresAt: fixture.claims.exp * 1_000,
-		});
+		expect(sealed.queryFingerprint).toBe(fixture.claims.query_fingerprint);
+		expect(sealed.expiresAt).toBe(fixture.claims.exp * 1_000);
+		expect(sealed.capability.split(".")[0]).toBe(
+			fixture.envelope.split(".")[0],
+		);
+		expect((await openEnvelope(sealed.capability, primary)).plaintext).toBe(
+			JSON.stringify(fixture.claims),
+		);
 	});
 
-	it("uses a fresh ephemeral key for every envelope", async () => {
+	it("encapsulates afresh for every envelope", async () => {
 		const key = await importRealtimePublicKey(primary);
 		const claims = fixtureByName("password").claims;
 		const first = (await sealEnvelope(key, claims)).split(".");
@@ -196,10 +208,9 @@ describe("Realtime envelope v3 sealing", () => {
 		const [header, enc, empty3, ciphertext, empty5, extra] =
 			envelope.split(".");
 		expect(Buffer.from(header ?? "", "base64url").toString()).toBe(
-			`{"alg":"HPKE-P256-SHA256-A256GCM","kid":"${primary.kid}","v":3}`,
+			`{"alg":"HPKE-XWING-SHA256-A256GCM","kid":"${primary.kid}","v":3}`,
 		);
-		expect(fromBase64Url(enc ?? "")).toHaveLength(65);
-		expect(fromBase64Url(enc ?? "")[0]).toBe(0x04);
+		expect(fromBase64Url(enc ?? "")).toHaveLength(1120);
 		expect(empty3).toBe("");
 		expect(fromBase64Url(ciphertext ?? "").length).toBeGreaterThanOrEqual(
 			17,
@@ -224,7 +235,7 @@ describe("Realtime envelope v3 sealing", () => {
 		const segments = envelope.split(".");
 		segments[0] = toBase64Url(
 			new TextEncoder().encode(
-				`{"alg":"HPKE-P256-SHA256-A256GCM","kid":"${primary.kid}","v":3} `,
+				`{"alg":"HPKE-XWING-SHA256-A256GCM","kid":"${primary.kid}","v":3} `,
 			),
 		);
 		await expect(
@@ -242,5 +253,54 @@ describe("Realtime envelope v3 sealing", () => {
 		await expect(sealEnvelope(key, claims)).rejects.toThrow(
 			"Live-query capability exceeds the size limit",
 		);
+	});
+});
+
+describe("Realtime envelope v3 suite selection", () => {
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	// Each test loads its own copy of the module, so the suite choice starts
+	// afresh.
+	const freshEnvelopeModule = async () => {
+		vi.resetModules();
+		return import("./envelope.js");
+	};
+
+	it("falls back to the JavaScript suite where Web Crypto lacks X-Wing", async () => {
+		// What `hpke` sees on Node 22, which can't import an ML-KEM key.
+		const importKey = vi
+			.spyOn(globalThis.crypto.subtle, "importKey")
+			.mockRejectedValue(
+				new DOMException("unsupported", "NotSupportedError"),
+			);
+		const { sealEnvelope: seal } = await freshEnvelopeModule();
+		const key = await importRealtimePublicKey(primary);
+		const claims = fixtureByName("password").claims;
+
+		const first = await seal(key, claims);
+		const webCryptoTries = importKey.mock.calls.length;
+		const second = await seal(key, claims);
+
+		expect(webCryptoTries).toBeGreaterThan(0);
+		// The fallback is kept: Web Crypto isn't tried again.
+		expect(importKey).toHaveBeenCalledTimes(webCryptoTries);
+		for (const envelope of [first, second]) {
+			expect(
+				JSON.parse((await openEnvelope(envelope, primary)).plaintext),
+			).toEqual(claims);
+		}
+	});
+
+	it("doesn't fall back on other errors", async () => {
+		vi.spyOn(globalThis.crypto.subtle, "importKey").mockRejectedValue(
+			new Error("unexpected"),
+		);
+		const { sealEnvelope: seal } = await freshEnvelopeModule();
+		const key = await importRealtimePublicKey(primary);
+		await expect(
+			seal(key, fixtureByName("password").claims),
+		).rejects.toThrow();
 	});
 });

@@ -81,8 +81,6 @@ interface EnvelopeIssuerOptions {
 	readonly database: string;
 	readonly errorDetails?: ErrorDetails;
 	readonly clock?: () => number;
-	/** Tests only: fixes each envelope's ephemeral key. */
-	readonly ephemeralKeyMaterial?: () => Uint8Array;
 }
 
 /** Seals one prepared query and the login to a branch key. */
@@ -115,11 +113,7 @@ export function createEnvelopeIssuer(
 			),
 			auth: { user: login.user, credential: login.credential },
 		};
-		const capability = await sealEnvelope(
-			key,
-			claims,
-			options.ephemeralKeyMaterial?.(),
-		);
+		const capability = await sealEnvelope(key, claims);
 		return issued(capability, fingerprint, claims.exp);
 	};
 }

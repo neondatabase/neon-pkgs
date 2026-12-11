@@ -21,19 +21,21 @@
       ""
     ],
     "base64url": "RFC 4648 section 5 without padding. Decoders reject padding, characters outside the alphabet, and non-zero unused trailing bits.",
-    "protectedSerialization": "{\"alg\":\"HPKE-P256-SHA256-A256GCM\",\"kid\":\"<kid>\",\"v\":3}",
+    "protectedSerialization": "{\"alg\":\"HPKE-XWING-SHA256-A256GCM\",\"kid\":\"<kid>\",\"v\":3}",
     "hpke": {
       "rfc": 9180,
       "mode": 0,
-      "kemId": 16,
+      "kem": "X-Wing (MLKEM768-X25519)",
+      "kemId": 25722,
       "kdfId": 1,
       "aeadId": 2,
       "sequenceNumber": 0
     },
     "info": "ASCII(neon-realtime/envelope/v3)",
     "aad": "ASCII(base64url(protected))",
-    "encBytes": 65,
-    "encFormat": "uncompressed SEC1 P-256 point: 0x04 || X || Y",
+    "encBytes": 1120,
+    "encFormat": "X-Wing ciphertext: ML-KEM-768 ciphertext (1088 bytes) || ephemeral X25519 public key (32 bytes)",
+    "publicKeyBytes": 1216,
     "tagBytes": 16,
     "minCiphertextBytes": 17,
     "plaintext": "UTF-8 JSON claims",
@@ -73,7 +75,7 @@
       "additionalProperties": false,
       "required": ["alg", "kid", "v"],
       "properties": {
-        "alg": { "const": "HPKE-P256-SHA256-A256GCM" },
+        "alg": { "const": "HPKE-XWING-SHA256-A256GCM" },
         "kid": { "$ref": "#/$defs/keyId" },
         "v": { "const": 3 }
       }

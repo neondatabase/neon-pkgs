@@ -1,10 +1,12 @@
 // Generates schema/realtime-envelope-v3.fixtures.json: sealed v3 envelopes that
 // the Realtime proxy vendors for its parser tests.
 //
-// The output is deterministic. Keys come from deriveKeyPair() on fixed labels,
-// and every envelope passes a fixed ephemeral key to @hpke/core through `ekm`,
-// its input for tests. This script does not import the SDK, so the SDK's own
-// sealer is checked against it rather than against itself.
+// The output is deterministic. Each key's X-Wing seed is a hash of a fixed
+// label, and each envelope's encapsulation takes a hash of its name in place of
+// X-Wing's 64 random bytes. That needs a test-only KEM: @noble/post-quantum's
+// X-Wing with explicit randomness, inside `hpke`. This script does not import
+// the SDK, so the SDK's own sealer is checked against it rather than against
+// itself.
 //
 // Run `node scripts/generate-envelope-fixtures.mjs` to rewrite the file, or add
 // `--check` to fail when the committed file is stale.
@@ -13,12 +15,13 @@ import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
+import { ml_kem768_x25519 } from "@noble/post-quantum/hybrid.js";
 import {
-  Aes256Gcm,
-  CipherSuite,
-  DhkemP256HkdfSha256,
-  HkdfSha256,
-} from "@hpke/core";
+  AEAD_AES_256_GCM,
+  KDF_HKDF_SHA256,
+  KEM_MLKEM768_X25519,
+} from "@panva/hpke-noble";
+import { CipherSuite } from "hpke";
 
 const outputUrl = new URL(
   "../schema/realtime-envelope-v3.fixtures.json",
@@ -28,7 +31,11 @@ const outputUrl = new URL(
 const NOW = 1_767_225_600; // 2026-01-01T00:00:00Z
 const LIFETIME_SECONDS = 60;
 const INFO = "neon-realtime/envelope/v3";
-const ALG = "HPKE-P256-SHA256-A256GCM";
+const ALG = "HPKE-XWING-SHA256-A256GCM";
+const OTHER_HPKE_ALG = "HPKE-P256-SHA256-A256GCM";
+const ENC_BYTES = 1120;
+// enc is the ML-KEM-768 ciphertext, then the X25519 ephemeral public key.
+const MLKEM_CIPHERTEXT_BYTES = 1088;
 const MAX_SQL_BYTES = 131_072;
 const MAX_CREDENTIAL_BYTES = 16_384;
 const FINGERPRINT_DOMAIN = "neon-live-query-fingerprint-v1\0";
@@ -36,25 +43,29 @@ const FINGERPRINT_DOMAIN = "neon-live-query-fingerprint-v1\0";
 // JWTs, and the proxy vendors this file, so neither shape may appear in it.
 const PASSWORD = "fixture-password-correct-horse";
 
-// P-256 field prime and curve coefficient b (a = -3).
-const P = BigInt(
-  "0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff",
-);
-const B = BigInt(
-  "0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b",
-);
+const suite = new CipherSuite(KEM_MLKEM768_X25519, KDF_HKDF_SHA256, AEAD_AES_256_GCM);
 
-const suite = new CipherSuite({
-  kem: new DhkemP256HkdfSha256(),
-  kdf: new HkdfSha256(),
-  aead: new Aes256Gcm(),
-});
+/** The suite, but its encapsulation uses `randomness`. Tests only. */
+function fixedRandomnessSuite(randomness) {
+  const kem = KEM_MLKEM768_X25519();
+  const fixedKem = () => ({
+    ...kem,
+    async Encap(publicKey) {
+      const { cipherText, sharedSecret } = ml_kem768_x25519.encapsulate(
+        await kem.SerializePublicKey(publicKey),
+        randomness,
+      );
+      return { shared_secret: sharedSecret, enc: cipherText };
+    },
+  });
+  return new CipherSuite(fixedKem, KDF_HKDF_SHA256, AEAD_AES_256_GCM);
+}
 const encoder = new TextEncoder();
 const utf8 = (value) => encoder.encode(value);
 
-function label(name) {
+function label(name, algorithm = "sha256") {
   return new Uint8Array(
-    createHash("sha256")
+    createHash(algorithm)
       .update(`neon-realtime/envelope/v3/fixtures/${name}`)
       .digest(),
   );
@@ -72,19 +83,17 @@ function header(kid) {
   return JSON.stringify({ alg: ALG, kid, v: 3 });
 }
 
+// Any 32 bytes are an X-Wing private key (its seed).
 async function fixtureKey(name) {
-  const pair = await suite.kem.deriveKeyPair(label(`key/${name}`));
-  const sk = new Uint8Array(await suite.kem.serializePrivateKey(pair.privateKey));
-  const pk = new Uint8Array(await suite.kem.serializePublicKey(pair.publicKey));
-  if (sk.length !== 32 || pk.length !== 65 || pk[0] !== 0x04) {
-    throw new Error(`unexpected key encoding for ${name}`);
-  }
+  const sk = label(`key/${name}`);
+  const pk = ml_kem768_x25519.keygen(sk).publicKey;
+  if (pk.length !== 1216) throw new Error(`unexpected key encoding for ${name}`);
   return {
     kid: b64url(label(`kid/${name}`).subarray(0, 16)),
     sk,
     pk,
-    publicKey: pair.publicKey,
-    privateKey: pair.privateKey,
+    publicKey: await suite.DeserializePublicKey(pk),
+    privateKey: await suite.DeserializePrivateKey(sk),
   };
 }
 
@@ -130,22 +139,35 @@ function b64(value) {
 /** Seal `plaintext` to `key` under the exact `headerJson` text. */
 async function seal(key, headerJson, plaintext, ephemeral) {
   const encodedHeader = b64url(utf8(headerJson));
-  const { ct, enc } = await suite.seal(
-    {
-      recipientPublicKey: key.publicKey,
+  const { encapsulatedSecret, ciphertext } = await fixedRandomnessSuite(
+    label(`ephemeral/${ephemeral}`, "sha512"),
+  ).Seal(key.publicKey, typeof plaintext === "string" ? utf8(plaintext) : plaintext, {
+    info: utf8(INFO),
+    aad: utf8(encodedHeader),
+  });
+  return [encodedHeader, b64url(encapsulatedSecret), "", b64url(ciphertext), ""].join(".");
+}
+
+async function opens(envelope, key) {
+  const [encodedHeader, encodedEnc, , encodedCiphertext] = envelope.split(".");
+  try {
+    return await suite.Open(key.privateKey, fromB64url(encodedEnc), fromB64url(encodedCiphertext), {
       info: utf8(INFO),
-      ekm: label(`ephemeral/${ephemeral}`),
-    },
-    typeof plaintext === "string" ? utf8(plaintext) : plaintext,
-    utf8(encodedHeader),
-  );
-  return [
-    encodedHeader,
-    b64url(new Uint8Array(enc)),
-    "",
-    b64url(new Uint8Array(ct)),
-    "",
-  ].join(".");
+      aad: utf8(encodedHeader),
+    });
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether X-Wing decapsulation of `enc` succeeds, so only HPKE open can fail. */
+function decapsulates(enc, key) {
+  try {
+    ml_kem768_x25519.decapsulate(enc, key.sk);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function replaceSegment(envelope, index, value) {
@@ -154,31 +176,10 @@ function replaceSegment(envelope, index, value) {
   return segments.join(".");
 }
 
-function bigIntFrom(bytes) {
-  return BigInt(`0x${Buffer.from(bytes).toString("hex")}`);
-}
-
-function bytesFrom(value) {
-  return new Uint8Array(Buffer.from(value.toString(16).padStart(64, "0"), "hex"));
-}
-
-function mod(value) {
-  const result = value % P;
-  return result < 0n ? result + P : result;
-}
-
-function onCurve(x, y) {
-  return mod(y * y) === mod(x * x * x - 3n * x + B);
-}
-
-function point(enc) {
-  return { x: enc.subarray(1, 33), y: enc.subarray(33, 65) };
-}
-
-function expectOnCurve(x, y, expected, name) {
-  if (onCurve(bigIntFrom(x), bigIntFrom(y)) !== expected) {
-    throw new Error(`${name}: point is unexpectedly ${expected ? "off" : "on"} the curve`);
-  }
+function withBitFlipped(bytes, index) {
+  const copy = Uint8Array.from(bytes);
+  copy[index] ^= 0x01;
+  return copy;
 }
 
 /**
@@ -275,7 +276,8 @@ async function build() {
 
   const [, encodedEnc, , encodedCiphertext] = passwordEnvelope.split(".");
   const enc = fromB64url(encodedEnc);
-  const { x, y } = point(enc);
+  if (enc.length !== ENC_BYTES) throw new Error("enc is not an X-Wing ciphertext");
+  const withEnc = (bytes) => replaceSegment(passwordEnvelope, 1, b64url(bytes));
 
   // Header and key selection.
   addInvalid(
@@ -290,39 +292,20 @@ async function build() {
     replaceSegment(passwordEnvelope, 3, b64url(ciphertext)),
     "decrypt_failed",
   );
-  // Negating Y flips only the y-parity bit of the compressed form, and the point
-  // stays on the curve, so the failure is decryption rather than key agreement.
-  const negatedY = bytesFrom(P - bigIntFrom(y));
-  expectOnCurve(x, negatedY, true, "changed_enc");
+  // ML-KEM rejects implicitly and X25519 takes any point but a low-order one,
+  // so a changed bit in either part decapsulates, to the wrong shared secret.
+  addInvalid("changed_enc_mlkem", withEnc(withBitFlipped(enc, 0)), "decrypt_failed");
   addInvalid(
-    "changed_enc",
-    replaceSegment(passwordEnvelope, 1, b64url(Uint8Array.from([0x04, ...x, ...negatedY]))),
+    "changed_enc_x25519",
+    withEnc(withBitFlipped(enc, MLKEM_CIPHERTEXT_BYTES)),
     "decrypt_failed",
   );
-  const offCurveY = Uint8Array.from(y);
-  offCurveY[31] ^= 0x01;
-  expectOnCurve(x, offCurveY, false, "off_curve_enc");
-  addInvalid(
-    "off_curve_enc",
-    replaceSegment(passwordEnvelope, 1, b64url(Uint8Array.from([0x04, ...x, ...offCurveY]))),
-    "invalid_enc",
-  );
-  const yParity = y[31] & 1;
-  addInvalid(
-    "compressed_enc",
-    replaceSegment(passwordEnvelope, 1, b64url(Uint8Array.from([0x02 | yParity, ...x]))),
-    "invalid_enc",
-  );
-  addInvalid(
-    "hybrid_enc",
-    replaceSegment(passwordEnvelope, 1, b64url(Uint8Array.from([0x06 | yParity, ...x, ...y]))),
-    "invalid_enc",
-  );
-  addInvalid(
-    "short_enc",
-    replaceSegment(passwordEnvelope, 1, b64url(enc.subarray(0, 64))),
-    "invalid_enc",
-  );
+  addInvalid("short_enc", withEnc(enc.subarray(0, ENC_BYTES - 1)), "invalid_enc");
+  addInvalid("long_enc", withEnc(Uint8Array.from([...enc, 0])), "invalid_enc");
+  // All zeros is a low-order X25519 point: its shared secret is all zeros.
+  const lowOrder = Uint8Array.from(enc);
+  lowOrder.fill(0, MLKEM_CIPHERTEXT_BYTES);
+  addInvalid("low_order_enc", withEnc(lowOrder), "invalid_enc");
   addInvalid(
     "unknown_kid",
     await sealClaims("unknown_kid", JSON.stringify(claims()), header(unknown.kid), unknown),
@@ -343,6 +326,15 @@ async function build() {
       b64url(legacyCiphertext),
       b64url(legacyTag),
     ].join("."),
+    "unsupported_header",
+  );
+  addInvalid(
+    "other_hpke_suite",
+    await sealClaims(
+      "other_hpke_suite",
+      JSON.stringify(claims()),
+      JSON.stringify({ alg: OTHER_HPKE_ALG, kid: primary.kid, v: 3 }),
+    ),
     "unsupported_header",
   );
   addInvalid(
@@ -379,12 +371,12 @@ async function build() {
     replaceSegment(passwordEnvelope, 1, `${encodedEnc}=`),
     "malformed",
   );
-  // 65 bytes leave two unused bits in the last character. Setting one keeps the
-  // decoded bytes for a lenient decoder.
+  // 1120 bytes leave four unused bits in the last character. Setting one keeps
+  // the decoded bytes for a lenient decoder.
   const alphabet =
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
   const lastIndex = alphabet.indexOf(encodedEnc.at(-1));
-  if ((lastIndex & 0b11) !== 0) throw new Error("enc is not canonical");
+  if ((lastIndex & 0b1111) !== 0) throw new Error("enc is not canonical");
   addInvalid(
     "non_canonical_base64url",
     replaceSegment(
@@ -501,32 +493,39 @@ async function build() {
     "invalid_claims",
   );
 
-  // Self-check: every valid envelope opens with its key to exactly its claims.
+  // Self-checks: every valid envelope opens with its key to exactly its claims,
+  // and each enc case fails where its reason says.
   for (const fixture of valid) {
-    const [encodedHeader, encodedEncValue, , encodedCt] = fixture.envelope.split(".");
-    const plaintext = await suite.open(
-      {
-        recipientKey: primary.privateKey,
-        enc: fromB64url(encodedEncValue),
-        info: utf8(INFO),
-      },
-      fromB64url(encodedCt),
-      utf8(encodedHeader),
-    );
-    if (new TextDecoder().decode(plaintext) !== JSON.stringify(fixture.claims)) {
+    const plaintext = await opens(fixture.envelope, primary);
+    if (!plaintext || new TextDecoder().decode(plaintext) !== JSON.stringify(fixture.claims)) {
       throw new Error(`${fixture.name}: does not open to its claims`);
+    }
+  }
+  for (const fixture of invalid) {
+    const fixtureEnc = fromB64url(fixture.envelope.split(".")[1]);
+    if (fixture.reason === "decrypt_failed") {
+      for (const key of [primary, secondary]) {
+        if (!decapsulates(fixtureEnc, key) || (await opens(fixture.envelope, key))) {
+          throw new Error(`${fixture.name}: must decapsulate, then fail to open`);
+        }
+      }
+    }
+    if (fixture.reason === "invalid_enc" && fixtureEnc.length === ENC_BYTES) {
+      if (decapsulates(fixtureEnc, primary)) {
+        throw new Error(`${fixture.name}: must fail X-Wing decapsulation`);
+      }
     }
   }
 
   const keyEntry = (key) => ({
     kid: key.kid,
+    alg: ALG,
     sk: b64url(key.sk),
-    x: b64url(key.pk.subarray(1, 33)),
-    y: b64url(key.pk.subarray(33, 65)),
+    pub: b64url(key.pk),
   });
   return {
     description: "Neon Realtime envelope v3 fixtures",
-    suite: { mode: 0, kem_id: 16, kdf_id: 1, aead_id: 2 },
+    suite: { mode: 0, kem_id: 0x647a, kdf_id: 1, aead_id: 2 },
     info: INFO,
     now: NOW,
     keys: [keyEntry(primary), keyEntry(secondary)],

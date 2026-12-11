@@ -686,11 +686,9 @@ function baselineSync(
 function publicJwk(key: FixtureKey) {
 	return {
 		kid: key.kid,
-		kty: "EC",
-		crv: "P-256",
-		x: key.x,
-		y: key.y,
-		alg: "HPKE-P256-SHA256-A256GCM",
+		kty: "AKP",
+		alg: "HPKE-XWING-SHA256-A256GCM",
+		pub: key.pub,
 		use: "enc",
 	};
 }

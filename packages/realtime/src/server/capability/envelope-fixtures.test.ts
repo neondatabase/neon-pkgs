@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
+import { DecapError, OpenError } from "hpke";
 import { describe, expect, it } from "vitest";
 import {
 	ENVELOPE_INFO,
@@ -9,8 +10,7 @@ import {
 	type FixtureKey,
 	fromBase64Url,
 	openEnvelope,
-	publicPointOf,
-	testSuite,
+	publicKeyOf,
 	toBase64Url,
 } from "./envelope.test-helpers.js";
 import { queryFingerprint } from "./fingerprint.js";
@@ -66,12 +66,14 @@ const REQUIRED_VALID = [
 const REQUIRED_INVALID: Record<string, string> = {
 	changed_header: "decrypt_failed",
 	changed_ciphertext: "decrypt_failed",
-	changed_enc: "decrypt_failed",
-	off_curve_enc: "invalid_enc",
-	compressed_enc: "invalid_enc",
+	changed_enc_mlkem: "decrypt_failed",
+	changed_enc_x25519: "decrypt_failed",
 	short_enc: "invalid_enc",
+	long_enc: "invalid_enc",
+	low_order_enc: "invalid_enc",
 	unknown_kid: "unknown_kid",
 	dir_alg_v3: "unsupported_header",
+	other_hpke_suite: "unsupported_header",
 	hpke_alg_v2: "unsupported_header",
 	extra_header_key: "unsupported_header",
 	duplicate_header_key: "unsupported_header",
@@ -102,6 +104,7 @@ const REASONS = new Set([
 	"not_yet_valid",
 ]);
 
+const ALG = "HPKE-XWING-SHA256-A256GCM";
 const primaryKey = fixtures.keys[0] as FixtureKey;
 
 function headerOf(envelope: string): Record<string, unknown> {
@@ -142,7 +145,7 @@ describe("Realtime envelope v3 fixtures", () => {
 		expect(fixtures.description).toBe("Neon Realtime envelope v3 fixtures");
 		expect(fixtures.suite).toEqual({
 			mode: 0,
-			kem_id: 16,
+			kem_id: 0x647a,
 			kdf_id: 1,
 			aead_id: 2,
 		});
@@ -150,14 +153,14 @@ describe("Realtime envelope v3 fixtures", () => {
 		expect(fixtures.now).toBe(1_767_225_600);
 	});
 
-	it("publish keys whose public points match their private scalars", () => {
+	it("publish keys whose public keys match their seeds", () => {
 		expect(fixtures.keys.length).toBeGreaterThanOrEqual(2);
 		for (const key of fixtures.keys) {
 			expect(key.kid).toMatch(/^[A-Za-z0-9_-]{21}[AQgw]$/);
+			expect(key.alg).toBe(ALG);
 			expect(fromBase64Url(key.sk)).toHaveLength(32);
-			const point = publicPointOf(key.sk);
-			expect(toBase64Url(point.subarray(1, 33))).toBe(key.x);
-			expect(toBase64Url(point.subarray(33, 65))).toBe(key.y);
+			expect(fromBase64Url(key.pub)).toHaveLength(1216);
+			expect(toBase64Url(publicKeyOf(key.sk))).toBe(key.pub);
 		}
 		expect(new Set(fixtures.keys.map((key) => key.kid)).size).toBe(
 			fixtures.keys.length,
@@ -187,7 +190,7 @@ describe("Realtime envelope v3 fixtures", () => {
 		expect(segments).toHaveLength(5);
 		expect(segments[2]).toBe("");
 		expect(segments[4]).toBe("");
-		expect(fromBase64Url(segments[1] ?? "")).toHaveLength(65);
+		expect(fromBase64Url(segments[1] ?? "")).toHaveLength(1120);
 		expect(new TextEncoder().encode(fixture.envelope).length).toBeLessThan(
 			262_144,
 		);
@@ -196,9 +199,7 @@ describe("Realtime envelope v3 fixtures", () => {
 			fixture.envelope,
 			primaryKey,
 		);
-		expect(header).toBe(
-			`{"alg":"HPKE-P256-SHA256-A256GCM","kid":"${primaryKey.kid}","v":3}`,
-		);
+		expect(header).toBe(`{"alg":"${ALG}","kid":"${primaryKey.kid}","v":3}`);
 		expect(plaintext).toBe(JSON.stringify(fixture.claims));
 		expect(
 			validate({ protected: JSON.parse(header), claims: fixture.claims }),
@@ -255,35 +256,32 @@ describe("Realtime envelope v3 fixtures", () => {
 				.filter((fixture) => fixture.reason === reason)
 				.map((fixture) => [fixture.name, fixture] as const);
 
+		// Decapsulation succeeds, to the wrong shared secret, so only the AEAD
+		// open fails.
 		it.each(
 			byReason("decrypt_failed"),
-		)("%s parses but no key opens it", async (_, fixture) => {
+		)("%s decapsulates but no key opens it", async (_, fixture) => {
 			expect(fixture.envelope.split(".")).toHaveLength(5);
 			expect(keyFor(fixture.envelope)).toBeDefined();
 			for (const key of fixtures.keys) {
 				await expect(
 					openEnvelope(fixture.envelope, key),
-				).rejects.toThrow();
+				).rejects.toBeInstanceOf(OpenError);
 			}
 		});
 
 		it.each(
 			byReason("invalid_enc"),
-		)("%s carries an enc that is not an uncompressed P-256 point", async (_, fixture) => {
-			const enc = fromBase64Url(fixture.envelope.split(".")[1] ?? "");
-			if (enc.length === 65 && enc[0] === 0x04) {
-				await expect(
-					testSuite.kem.deserializePublicKey(enc),
-				).rejects.toThrow();
-			}
+		)("%s carries an enc that X-Wing refuses to decapsulate", async (_, fixture) => {
+			await expect(
+				openEnvelope(fixture.envelope, primaryKey),
+			).rejects.toBeInstanceOf(DecapError);
 		});
 
 		it.each(
 			byReason("unknown_kid"),
 		)("%s names a key the fixtures do not hold", (_, fixture) => {
-			expect(headerOf(fixture.envelope).alg).toBe(
-				"HPKE-P256-SHA256-A256GCM",
-			);
+			expect(headerOf(fixture.envelope).alg).toBe(ALG);
 			expect(keyFor(fixture.envelope)).toBeUndefined();
 		});
 

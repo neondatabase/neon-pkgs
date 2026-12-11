@@ -36,7 +36,7 @@ export function validateSealedQuery<Row>(query: SealedLiveQuery<Row>): void {
 	}
 }
 
-const ENVELOPE_ALG = "HPKE-P256-SHA256-A256GCM";
+const ENVELOPE_ALG = "HPKE-XWING-SHA256-A256GCM";
 
 /** Whether a capability is a v3 envelope rather than a legacy token. */
 export function isEnvelopeCapability(capability: string): boolean {

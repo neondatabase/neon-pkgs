@@ -2657,7 +2657,7 @@ function envelopeQuery(
 ): SealedLiveQuery<MessageRow> {
 	const header = Buffer.from(
 		JSON.stringify({
-			alg: "HPKE-P256-SHA256-A256GCM",
+			alg: "HPKE-XWING-SHA256-A256GCM",
 			kid: "V0jKYYUsyVy0kRrL17dVJA",
 			v: 3,
 		}),

@@ -91,10 +91,13 @@ on that client must target the same database.
 ### Credentials
 
 `databaseUrl` is a Postgres connection string, such as `DATABASE_URL`. Each
-capability is a v3 envelope, sealed with HPKE (P-256) to the branch's public
-key, that carries the URL's user and password. Realtime opens it and checks
-that login against Postgres, so password changes, `NOLOGIN` and role settings
-apply to Realtime too. No Realtime secret is involved.
+capability is a v3 envelope, sealed with HPKE (X-Wing, a hybrid of ML-KEM-768
+and X25519) to the branch's public key, that carries the URL's user and
+password. Realtime opens it and checks that login against Postgres, so password
+changes, `NOLOGIN` and role settings apply to Realtime too. No Realtime secret
+is involved. The SDK seals with Web Crypto where it has X-Wing (Node 24, which
+logs an `ExperimentalWarning` for it) and with a JavaScript implementation
+elsewhere (Node 22, edge runtimes).
 
 - **Role.** Realtime supports only `neondb_owner` for now. Another user is a
   configuration error when `createRealtime()` runs.

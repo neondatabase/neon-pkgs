@@ -1,15 +1,20 @@
 import {
-	Aes256Gcm,
+	AEAD_AES_256_GCM,
 	CipherSuite,
-	DhkemP256HkdfSha256,
-	HkdfSha256,
-} from "@hpke/core";
+	KDF_HKDF_SHA256,
+	KEM_MLKEM768_X25519,
+} from "hpke";
 import { encodeBase64Url, utf8 } from "./crypto.js";
 import type { RealtimeQueryCapabilityV3 } from "./schema/realtime-query-capability-v3.gen.js";
 
-export const ENVELOPE_ALG = "HPKE-P256-SHA256-A256GCM";
+export const ENVELOPE_ALG = "HPKE-XWING-SHA256-A256GCM";
 const ENVELOPE_INFO = utf8("neon-realtime/envelope/v3");
 const MAX_ENVELOPE_BYTES = 256 * 1024;
+// ML-KEM-768's encapsulation key (1152 bytes of packed 12-bit coefficients,
+// then a 32-byte seed), then X25519's 32-byte public key.
+const XWING_PUBLIC_KEY_BYTES = 1216;
+const MLKEM_COEFFICIENT_BYTES = 1152;
+const MLKEM_Q = 3329;
 
 export type EnvelopeHeader = RealtimeQueryCapabilityV3["protected"];
 export type EnvelopeClaims = RealtimeQueryCapabilityV3["claims"];
@@ -23,48 +28,103 @@ export interface EnvelopeLogin {
 /** A branch public key the SDK seals to. */
 export interface EnvelopeKey {
 	readonly kid: string;
-	readonly publicKey: CryptoKey;
+	/** The X-Wing public key, checked with {@link isXWingPublicKey}. */
+	readonly publicKey: Uint8Array;
 }
 
-let suite: CipherSuite | undefined;
+/**
+ * Whether `key` is a valid X-Wing public key: 1216 bytes, with every ML-KEM
+ * coefficient below q (FIPS 203's encapsulation key check). Web Crypto checks
+ * this on import, but the JavaScript suite only once it seals, so checking it
+ * here treats a key the same on every runtime.
+ */
+export function isXWingPublicKey(key: Uint8Array): boolean {
+	if (key.length !== XWING_PUBLIC_KEY_BYTES) return false;
+	for (let i = 0; i < MLKEM_COEFFICIENT_BYTES; i += 3) {
+		const b0 = key[i] as number;
+		const b1 = key[i + 1] as number;
+		const b2 = key[i + 2] as number;
+		if ((b0 | ((b1 & 0x0f) << 8)) >= MLKEM_Q) return false;
+		if (((b1 >> 4) | (b2 << 4)) >= MLKEM_Q) return false;
+	}
+	return true;
+}
 
-/** HPKE base mode, DHKEM(P-256, HKDF-SHA256), HKDF-SHA256, AES-256-GCM. */
-export function envelopeSuite(): CipherSuite {
-	suite ??= new CipherSuite({
-		kem: new DhkemP256HkdfSha256(),
-		kdf: new HkdfSha256(),
-		aead: new Aes256Gcm(),
-	});
-	return suite;
+let nativeSuite: CipherSuite | undefined;
+let fallbackSuite: Promise<CipherSuite> | undefined;
+
+/**
+ * HPKE base mode, X-Wing (MLKEM768-X25519), HKDF-SHA256, AES-256-GCM. It runs
+ * on Web Crypto where the runtime has ML-KEM and X25519 there. Elsewhere, such
+ * as Node 22, `hpke` throws NotSupportedError, and the same suite runs in
+ * JavaScript from @panva/hpke-noble, loaded only then.
+ */
+async function hpkeSeal(
+	publicKey: Uint8Array,
+	plaintext: Uint8Array,
+	aad: Uint8Array,
+): Promise<{ readonly enc: Uint8Array; readonly ciphertext: Uint8Array }> {
+	if (!fallbackSuite) {
+		try {
+			nativeSuite ??= new CipherSuite(
+				KEM_MLKEM768_X25519,
+				KDF_HKDF_SHA256,
+				AEAD_AES_256_GCM,
+			);
+			return await sealWith(nativeSuite, publicKey, plaintext, aad);
+		} catch (error) {
+			if (
+				!(error instanceof Error && error.name === "NotSupportedError")
+			) {
+				throw error;
+			}
+			fallbackSuite ??= import("@panva/hpke-noble").then(
+				(noble) =>
+					new CipherSuite(
+						noble.KEM_MLKEM768_X25519,
+						noble.KDF_HKDF_SHA256,
+						noble.AEAD_AES_256_GCM,
+					),
+			);
+		}
+	}
+	return sealWith(await fallbackSuite, publicKey, plaintext, aad);
+}
+
+async function sealWith(
+	suite: CipherSuite,
+	publicKey: Uint8Array,
+	plaintext: Uint8Array,
+	aad: Uint8Array,
+) {
+	const { encapsulatedSecret, ciphertext } = await suite.Seal(
+		await suite.DeserializePublicKey(publicKey),
+		plaintext,
+		{ info: ENVELOPE_INFO, aad },
+	);
+	return { enc: encapsulatedSecret, ciphertext };
 }
 
 /**
  * Seal claims to a branch key as a five-segment v3 envelope. The base64url
  * header text is the associated data, so the header cannot be changed.
- *
- * @param ephemeralKeyMaterial - Tests only: fixes the sender's ephemeral key.
  */
 export async function sealEnvelope(
 	key: EnvelopeKey,
 	claims: EnvelopeClaims,
-	ephemeralKeyMaterial?: Uint8Array,
 ): Promise<string> {
 	const header: EnvelopeHeader = { alg: ENVELOPE_ALG, kid: key.kid, v: 3 };
 	const encodedHeader = encodeBase64Url(utf8(JSON.stringify(header)));
-	const { ct, enc } = await envelopeSuite().seal(
-		{
-			recipientPublicKey: key.publicKey,
-			info: ENVELOPE_INFO,
-			...(ephemeralKeyMaterial ? { ekm: ephemeralKeyMaterial } : {}),
-		},
+	const { enc, ciphertext } = await hpkeSeal(
+		key.publicKey,
 		utf8(JSON.stringify(claims)),
 		utf8(encodedHeader),
 	);
 	const envelope = [
 		encodedHeader,
-		encodeBase64Url(new Uint8Array(enc)),
+		encodeBase64Url(enc),
 		"",
-		encodeBase64Url(new Uint8Array(ct)),
+		encodeBase64Url(ciphertext),
 		"",
 	].join(".");
 	if (utf8(envelope).length > MAX_ENVELOPE_BYTES) {

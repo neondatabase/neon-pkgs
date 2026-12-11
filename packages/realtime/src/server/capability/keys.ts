@@ -1,5 +1,9 @@
 import { decodeBase64UrlStrict } from "./crypto.js";
-import { ENVELOPE_ALG, type EnvelopeKey, envelopeSuite } from "./envelope.js";
+import {
+	ENVELOPE_ALG,
+	type EnvelopeKey,
+	isXWingPublicKey,
+} from "./envelope.js";
 
 const KEYS_PATH = "/.well-known/neon-realtime-keys";
 const MAX_CACHE_SECONDS = 600;
@@ -23,14 +27,17 @@ export type RealtimeFetch = (
 	init: RequestInit,
 ) => Promise<Response>;
 
-/** Public half of a branch's current Realtime key, as JWK coordinates. */
+/** Public half of a branch's current Realtime key, as the endpoint lists it. */
 export interface RealtimePublicKey {
 	/** Key ID, 16 bytes in base64url. */
 	readonly kid: string;
-	/** P-256 x coordinate, 32 bytes in base64url. */
-	readonly x: string;
-	/** P-256 y coordinate, 32 bytes in base64url. */
-	readonly y: string;
+	/**
+	 * The key's HPKE suite, and so its envelopes' header `alg`. This SDK
+	 * supports `"HPKE-XWING-SHA256-A256GCM"`.
+	 */
+	readonly alg: string;
+	/** X-Wing public key, 1216 bytes in base64url. */
+	readonly pub: string;
 }
 
 interface ResolvedKey extends EnvelopeKey {
@@ -405,16 +412,16 @@ async function usableKeys(
 async function usableKey(
 	entry: unknown,
 ): Promise<RealtimeListedKey | undefined> {
+	// Entries of a suite this SDK doesn't know are skipped, so the proxy can
+	// list a newer one first.
 	if (
 		!isRecord(entry) ||
-		entry.kty !== "EC" ||
-		entry.crv !== "P-256" ||
+		entry.kty !== "AKP" ||
 		entry.alg !== ENVELOPE_ALG ||
 		entry.use !== "enc" ||
 		typeof entry.kid !== "string" ||
 		!KID_PATTERN.test(entry.kid) ||
-		typeof entry.x !== "string" ||
-		typeof entry.y !== "string"
+		typeof entry.pub !== "string"
 	)
 		return undefined;
 	// A proxy from before time windows lists one key without use_since.
@@ -422,7 +429,7 @@ async function usableKey(
 	if (!Number.isSafeInteger(useSince) || (useSince as number) < 0) {
 		return undefined;
 	}
-	const jwk = { kid: entry.kid, x: entry.x, y: entry.y };
+	const jwk = { kid: entry.kid, alg: ENVELOPE_ALG, pub: entry.pub };
 	try {
 		return {
 			key: { ...(await importRealtimePublicKey(jwk)), jwk },
@@ -433,28 +440,26 @@ async function usableKey(
 	}
 }
 
-/** Import a public key; rejects coordinates that are not a P-256 point. */
+/** Import a public key; rejects one that is not a valid X-Wing key. */
 export async function importRealtimePublicKey(
 	key: RealtimePublicKey,
 ): Promise<EnvelopeKey> {
 	if (typeof key.kid !== "string" || !KID_PATTERN.test(key.kid)) {
 		throw new Error("Invalid Realtime key ID");
 	}
+	if (key.alg !== ENVELOPE_ALG) {
+		throw new Error("Unsupported Realtime key algorithm");
+	}
+	let publicKey: Uint8Array | undefined;
 	try {
-		const x = decodeBase64UrlStrict(key.x);
-		const y = decodeBase64UrlStrict(key.y);
-		if (x.length !== 32 || y.length !== 32) throw new Error();
-		const point = new Uint8Array(65);
-		point[0] = 0x04;
-		point.set(x, 1);
-		point.set(y, 33);
-		return {
-			kid: key.kid,
-			publicKey: await envelopeSuite().kem.deserializePublicKey(point),
-		};
+		publicKey = decodeBase64UrlStrict(key.pub);
 	} catch {
+		// Reported below.
+	}
+	if (!publicKey || !isXWingPublicKey(publicKey)) {
 		throw new Error("Invalid Realtime public key");
 	}
+	return { kid: key.kid, publicKey };
 }
 
 /**

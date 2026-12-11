@@ -4,7 +4,11 @@ import type { AddressInfo } from "node:net";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defined } from "../../defined.test-helpers.js";
-import type { FixtureKey } from "./envelope.test-helpers.js";
+import {
+	type FixtureKey,
+	fromBase64Url,
+	toBase64Url,
+} from "./envelope.test-helpers.js";
 import {
 	cachedRealtimeKey,
 	clearRealtimeKeyCache,
@@ -31,11 +35,9 @@ const NOW = 1_767_225_600;
 function jwk(key: FixtureKey, overrides: Record<string, unknown> = {}) {
 	return {
 		kid: key.kid,
-		kty: "EC",
-		crv: "P-256",
-		x: key.x,
-		y: key.y,
-		alg: "HPKE-P256-SHA256-A256GCM",
+		kty: "AKP",
+		alg: "HPKE-XWING-SHA256-A256GCM",
+		pub: key.pub,
 		use: "enc",
 		...overrides,
 	};
@@ -75,6 +77,14 @@ function oldProxyResponse(): Response {
 		status: 400,
 		headers: { "content-type": "text/plain; charset=utf-8" },
 	});
+}
+
+/** The public key with its first ML-KEM coefficient set to q, 3329. */
+function withCoefficientAtQ(pub: string): Uint8Array {
+	const bytes = fromBase64Url(pub);
+	bytes[0] = 0x01;
+	bytes[1] = ((bytes[1] as number) & 0xf0) | 0x0d;
+	return bytes;
 }
 
 async function keyFrom(fetchImpl: RealtimeFetch) {
@@ -129,10 +139,10 @@ describe("Realtime key cache", () => {
 		expect(key.kid).toBe(primary.kid);
 		expect(key.jwk).toEqual({
 			kid: primary.kid,
-			x: primary.x,
-			y: primary.y,
+			alg: "HPKE-XWING-SHA256-A256GCM",
+			pub: primary.pub,
 		});
-		expect(key.publicKey.type).toBe("public");
+		expect(key.publicKey).toEqual(fromBase64Url(primary.pub));
 		expect(fetchImpl).toHaveBeenCalledWith(
 			KEYS_URL,
 			expect.objectContaining({
@@ -636,24 +646,25 @@ describe("Realtime key cache", () => {
 
 	it.each([
 		["the wrong kty", [jwk(primary, { kty: "OKP" })]],
-		["the wrong crv", [jwk(primary, { crv: "P-384" })]],
-		["the wrong alg", [jwk(primary, { alg: "ECDH-ES" })]],
+		["another suite", [jwk(primary, { alg: "HPKE-P256-SHA256-A256GCM" })]],
 		["the wrong use", [jwk(primary, { use: "sig" })]],
 		["a malformed kid", [jwk(primary, { kid: "short" })]],
-		["padded coordinates", [jwk(primary, { x: `${primary.x}=` })]],
+		["no pub", [jwk(primary, { pub: undefined })]],
+		["a padded pub", [jwk(primary, { pub: `${primary.pub}=` })]],
+		["a 1215-byte pub", [jwk(primary, { pub: primary.pub.slice(0, -2) })]],
+		[
+			"an ML-KEM coefficient of q or more",
+			[
+				jwk(primary, {
+					pub: toBase64Url(withCoefficientAtQ(primary.pub)),
+				}),
+			],
+		],
 		["a fractional use_since", [jwk(primary, { use_since: NOW + 0.5 })]],
 		["a negative use_since", [jwk(primary, { use_since: -1 })]],
 		["a string use_since", [jwk(primary, { use_since: String(NOW) })]],
 		["a null use_since", [jwk(primary, { use_since: null })]],
 		["an unsafe use_since", [jwk(primary, { use_since: 2 ** 53 })]],
-		[
-			"a point off the curve",
-			[
-				jwk(primary, {
-					y: primary.x === primary.y ? secondary.y : primary.x,
-				}),
-			],
-		],
 	])("cannot tell, and throws, for %s", async (_, keys) => {
 		const fetchImpl = fetchReturning(() => keysResponse(keys));
 		await expect(cachedRealtimeKey(KEYS_URL, fetchImpl)).rejects.toThrow(
@@ -718,7 +729,15 @@ describe("Realtime key cache", () => {
 
 	it("skips unusable entries and takes the first usable key", async () => {
 		const fetchImpl = fetchReturning(() =>
-			keysResponse([jwk(primary, { use: "sig" }), jwk(secondary)]),
+			keysResponse([
+				// A suite this SDK doesn't know yet, listed first.
+				jwk(primary, {
+					alg: "HPKE-FUTURE-SHA256-A256GCM",
+					pub: "AAAA",
+				}),
+				jwk(primary, { use: "sig" }),
+				jwk(secondary),
+			]),
 		);
 		expect((await keyFrom(fetchImpl)).kid).toBe(secondary.kid);
 	});

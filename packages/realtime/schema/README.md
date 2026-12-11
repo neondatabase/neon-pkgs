@@ -18,7 +18,8 @@ HPKE suite.
 invalid, for the proxy's parser tests. Hadron vendors it the same way as the
 schemas. `scripts/generate-envelope-fixtures.mjs` regenerates it
 deterministically (`pnpm --filter @neon/realtime generate:fixtures`), using
-`@hpke/core` directly rather than the SDK. The build and tests fail when the
+`hpke` directly rather than the SDK, with X-Wing encapsulation from
+`@noble/post-quantum` on fixed randomness. The build and tests fail when the
 committed file is stale. The fixtures hold test keys only and are not
 published to npm.
 

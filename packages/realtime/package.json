@@ -77,11 +77,13 @@
     "tsc": "tsc"
   },
   "dependencies": {
-    "@hpke/core": "^1.10.0",
+    "@panva/hpke-noble": "^1.1.9",
     "base64-js": "catalog:",
+    "hpke": "^1.1.10",
     "postgres-array": "^3.0.4"
   },
   "devDependencies": {
+    "@noble/post-quantum": "^0.7.1",
     "@types/node": "catalog:",
     "@types/ws": "^8.18.2",
     "@vitest/coverage-v8": "catalog:",
