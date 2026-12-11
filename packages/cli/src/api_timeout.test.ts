@@ -1,6 +1,6 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { Agent } from "undici";
+import { Agent, Dispatcher } from "undici";
 import {
 	afterAll,
 	afterEach,
@@ -10,7 +10,7 @@ import {
 	it,
 	vi,
 } from "vitest";
-import { getApiClient, isNeonApiError } from "./api.js";
+import { getApiClient, isNeonApiError, withoutUndiciTimeouts } from "./api.js";
 import { isNetworkError } from "./errors.js";
 import { fromSdkError, getNeonClient } from "./neon_client.js";
 
@@ -279,8 +279,56 @@ describe("the dispatcher a request is sent through", () => {
 	it("turns undici's 5-minute timeouts off for a longer request", async () => {
 		// Otherwise a deploy the console answers after 5 to 6 minutes of work fails with
 		// UND_ERR_HEADERS_TIMEOUT before the request's own timeout.
+		// An Agent, or an EnvHttpProxyAgent when a proxy is configured.
 		const dispatcher = await dispatcherFor(6 * 60_000);
-		expect(dispatcher).toBeInstanceOf(Agent);
+		expect(dispatcher).toBeInstanceOf(Dispatcher);
 		expect(await dispatcherFor(12 * 60_000)).toBe(dispatcher);
+	});
+});
+
+describe("withoutUndiciTimeouts", () => {
+	let late: Server;
+	let lateUrl: string;
+
+	beforeAll(async () => {
+		// Sends its headers 2 s after the request: undici's timers fire up to about a second
+		// late, so a shorter wait can be answered before the agent's 100 ms timeout fires.
+		late = createServer((_req, res) => {
+			setTimeout(() => {
+				res.writeHead(200, { "Content-Type": "application/json" });
+				res.end('{"ok":true}');
+			}, 2_000);
+		});
+		await new Promise<void>((resolve) =>
+			late.listen(0, "127.0.0.1", resolve),
+		);
+		const { port } = late.address() as AddressInfo;
+		lateUrl = `http://127.0.0.1:${port}/`;
+	});
+
+	afterAll(async () => {
+		late.closeAllConnections?.();
+		await new Promise<void>((resolve, reject) =>
+			late.close((error) => (error ? reject(error) : resolve())),
+		);
+	});
+
+	// Stands in for undici's 300 s default, which is too long to wait out.
+	const impatient = () =>
+		new Agent({ headersTimeout: 100, bodyTimeout: 100 });
+
+	it("overrides the timeouts the agent was built with", async () => {
+		const response = await fetch(lateUrl, {
+			dispatcher: withoutUndiciTimeouts(impatient()),
+		} as RequestInit);
+		expect(await response.json()).toEqual({ ok: true });
+	});
+
+	it("calibration: the agent alone gives up first", async () => {
+		await expect(
+			fetch(lateUrl, { dispatcher: impatient() } as RequestInit),
+		).rejects.toMatchObject({
+			cause: { code: "UND_ERR_HEADERS_TIMEOUT" },
+		});
 	});
 });

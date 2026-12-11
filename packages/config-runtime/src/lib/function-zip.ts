@@ -27,11 +27,15 @@ const ZIP64_EOCD_SIGNATURE = 0x06064b50;
 const ZIP64_EOCD_LENGTH = 56;
 const ZIP64_LOCATOR_SIGNATURE = 0x07064b50;
 const ZIP64_LOCATOR_LENGTH = 20;
-/** The most entries the classic end-of-central-directory record can count. */
-const MAX_CLASSIC_ENTRIES = 0xffff;
+/**
+ * The classic end-of-central-directory record's count field holds at most 0xFFFF, and that
+ * value itself means "read the ZIP64 record", so ZIP64 starts at 65,535 entries, as Go's
+ * `archive/zip` writes it.
+ */
+const ZIP64_ENTRY_COUNT = 0xffff;
 
 /**
- * Give an archive of more than 65,535 entries the ZIP64 records it needs.
+ * Give an archive of 65,535 entries or more the ZIP64 records it needs.
  *
  * fflate's `zipSync` never writes ZIP64. Its end-of-central-directory record counts
  * entries in 16 bits, so 65,536 files are recorded as 0, and readers that trust the
@@ -42,7 +46,7 @@ const MAX_CLASSIC_ENTRIES = 0xffff;
  * classic counts to 0xFFFF, which tells readers to use the ZIP64 record: what Info-ZIP
  * writes when only the entry count overflows. Sizes and offsets stay 32-bit, which
  * holds while an archive is under 4 GiB (the service refuses one over 256 MiB). An
- * archive of 65,535 entries or fewer is returned unchanged.
+ * archive of fewer entries is returned unchanged.
  */
 export function withZip64EntryCount(zip: Uint8Array): Uint8Array {
 	const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
@@ -71,7 +75,7 @@ export function withZip64EntryCount(zip: Uint8Array): Uint8Array {
 			view.getUint16(at + 30, true) +
 			view.getUint16(at + 32, true);
 	}
-	if (entries <= MAX_CLASSIC_ENTRIES) return zip;
+	if (entries < ZIP64_ENTRY_COUNT) return zip;
 
 	const out = new Uint8Array(
 		eocd + ZIP64_EOCD_LENGTH + ZIP64_LOCATOR_LENGTH + EOCD_LENGTH,
@@ -102,8 +106,8 @@ export function withZip64EntryCount(zip: Uint8Array): Uint8Array {
 	w.setUint32(end, EOCD_SIGNATURE, true);
 	w.setUint16(end + 4, 0, true); // this disk
 	w.setUint16(end + 6, 0, true); // the disk the central directory starts on
-	w.setUint16(end + 8, MAX_CLASSIC_ENTRIES, true); // in the ZIP64 record
-	w.setUint16(end + 10, MAX_CLASSIC_ENTRIES, true); // in the ZIP64 record
+	w.setUint16(end + 8, ZIP64_ENTRY_COUNT, true); // in the ZIP64 record
+	w.setUint16(end + 10, ZIP64_ENTRY_COUNT, true); // in the ZIP64 record
 	w.setUint32(end + 12, centralSize, true);
 	w.setUint32(end + 16, centralOffset, true);
 	w.setUint16(end + 20, 0, true); // comment length

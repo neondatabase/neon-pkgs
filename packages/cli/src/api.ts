@@ -52,6 +52,22 @@ if (proxyConfigured) {
  */
 const UNDICI_DEFAULT_TIMEOUT_MS = 300_000;
 
+/**
+ * `dispatcher`, with undici's headers and body timeouts turned off for every request it
+ * sends. They are set on each request rather than on the agent because undici reads a
+ * request's own values first, and because an agent's options do not always reach the
+ * connections it makes: undici 7.28's `ProxyAgent` drops them for a SOCKS proxy.
+ */
+export function withoutUndiciTimeouts(dispatcher: Dispatcher): Dispatcher {
+	return dispatcher.compose(
+		(dispatch) => (options, handler) =>
+			dispatch(
+				{ ...options, headersTimeout: 0, bodyTimeout: 0 },
+				handler,
+			),
+	);
+}
+
 let longRequests: Dispatcher | undefined;
 
 /**
@@ -60,12 +76,15 @@ let longRequests: Dispatcher | undefined;
  * be followed by up to 6 minutes of the console's work before it answers, and undici's
  * default would fail it at 5 with `UND_ERR_HEADERS_TIMEOUT`, which the CLI reports as an
  * unreachable API. Proxy-aware when a proxy is configured, like the global dispatcher.
+ *
+ * Only requests sent through {@link getApiClient} get it. `@neon/config` uploads the
+ * function archives of `neon deploy` and `neon config apply` with the global `fetch`, so
+ * those uploads still wait at most 5 minutes for the console's answer.
  */
 function longRequestDispatcher(): Dispatcher {
-	const options = { headersTimeout: 0, bodyTimeout: 0 };
-	longRequests ??= proxyConfigured
-		? new EnvHttpProxyAgent(options)
-		: new Agent(options);
+	longRequests ??= withoutUndiciTimeouts(
+		proxyConfigured ? new EnvHttpProxyAgent() : new Agent(),
+	);
 	return longRequests;
 }
 

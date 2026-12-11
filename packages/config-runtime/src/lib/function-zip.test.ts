@@ -1,6 +1,6 @@
 import { unzipSync, zipSync } from "fflate";
-import { describe, expect, test } from "vitest";
-import { zipEntries } from "./function-zip.js";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { withZip64EntryCount, zipEntries } from "./function-zip.js";
 
 const manyEntries = (count: number): Record<string, Uint8Array> => {
 	// One shared buffer: the entry count is what is under test, not the bytes.
@@ -18,14 +18,23 @@ const endRecord = (zip: Uint8Array) => {
 };
 
 describe("zipEntries", () => {
-	test("leaves an archive of 65,535 entries or fewer as fflate writes it", async () => {
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	test("leaves an archive of fewer than 65,535 entries as fflate writes it", async () => {
+		// fflate stamps each entry with the time, at 2-second resolution.
+		vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 0, 1) });
 		const entries = manyEntries(3);
 		expect(await zipEntries(entries)).toEqual(
 			zipSync(entries, { level: 6 }),
 		);
 	});
 
-	test("writes ZIP64 records for more than 65,535 entries, so every entry is read back", async () => {
+	test("writes ZIP64 records for more than 65,535 entries, so every entry is read back", {
+		// Under coverage, 65k deflates and inflates can exceed Vitest's 5s default in CI.
+		timeout: 30_000,
+	}, async () => {
 		const count = 65_536 + 7;
 		const zip = await zipEntries(manyEntries(count));
 
@@ -45,5 +54,19 @@ describe("zipEntries", () => {
 		expect(view.getBigUint64(zip64 + 48, true)).toBe(
 			BigInt(view.getUint32(at + 16, true)),
 		);
+	});
+
+	test("starts ZIP64 at exactly 65,535 entries, whose classic count would read as ZIP64's marker", {
+		timeout: 30_000,
+	}, () => {
+		const below = zipSync(manyEntries(65_534), { level: 0 });
+		expect(withZip64EntryCount(below)).toBe(below);
+
+		const zip = withZip64EntryCount(
+			zipSync(manyEntries(65_535), { level: 0 }),
+		);
+		const { view, at } = endRecord(zip);
+		expect(view.getUint32(at - 20, true)).toBe(0x07064b50);
+		expect(Object.keys(unzipSync(zip))).toHaveLength(65_535);
 	});
 });

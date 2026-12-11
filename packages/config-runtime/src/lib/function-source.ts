@@ -139,7 +139,10 @@ export function concurrencyLimit(
 	max: number,
 ): <T>(task: () => Promise<T>) => Promise<T> {
 	let active = 0;
-	const waiting: Array<() => void> = [];
+	// A queue read from `head`: `shift()` on an array this long (one entry per file still
+	// waiting, up to 262,144) copies the whole array each time, which took seconds.
+	let waiting: Array<() => void> = [];
+	let head = 0;
 	return async (task) => {
 		if (active < max) active++;
 		else await new Promise<void>((resolve) => waiting.push(resolve));
@@ -148,9 +151,16 @@ export function concurrencyLimit(
 		} finally {
 			// A finished task hands its slot straight to the next one, so a task that
 			// starts in between cannot take it too.
-			const next = waiting.shift();
-			if (next) next();
-			else active--;
+			if (head < waiting.length) {
+				const next = waiting[head++];
+				if (head === waiting.length) {
+					waiting = [];
+					head = 0;
+				}
+				next();
+			} else {
+				active--;
+			}
 		}
 	};
 }
