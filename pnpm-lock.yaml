@@ -34,8 +34,8 @@ catalogs:
       specifier: ^3.0.9
       version: 3.0.9
     ws:
-      specifier: ^8.21.2
-      version: 8.21.2
+      specifier: ^8.23.0
+      version: 8.23.2
   durable-streams:
     '@vitest/coverage-v8':
       specifier: 4.1.12
@@ -259,7 +259,7 @@ importers:
         version: 5.9.3
       vite-tsconfig-paths:
         specifier: 5.1.4
-        version: 5.1.4(typescript@5.9.3)(vite@6.4.1(@types/node@20.19.17)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.39.0)(tsx@4.22.3)(yaml@2.9.1))
+        version: 5.1.4(typescript@5.9.3)(vite@8.3.8(@types/node@20.19.17)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.39.0)(tsx@4.22.3)(yaml@2.9.1))
       vitest:
         specifier: 'catalog:'
         version: 3.0.9(@types/debug@4.1.13)(@types/node@20.19.17)(jiti@2.7.0)(jsdom@29.1.1(@noble/hashes@2.4.0))(lightningcss@1.33.0)(msw@2.6.8(@types/node@20.19.17)(typescript@5.9.3))(terser@5.39.0)(tsx@4.22.3)(yaml@2.9.1)
@@ -364,7 +364,7 @@ importers:
         version: 3.0.1
       ws:
         specifier: 'catalog:'
-        version: 8.21.2
+        version: 8.23.2
       yaml:
         specifier: ^2.9.0
         version: 2.9.0
@@ -627,7 +627,7 @@ importers:
         version: 2.5.0
       ws:
         specifier: 'catalog:'
-        version: 8.21.2
+        version: 8.23.2
     devDependencies:
       '@durable-streams/server-conformance-tests':
         specifier: 0.3.7
@@ -1059,7 +1059,7 @@ importers:
         version: 3.0.9(@types/debug@4.1.13)(@types/node@20.19.17)(jiti@2.7.0)(jsdom@29.1.1(@noble/hashes@2.4.0))(lightningcss@1.33.0)(msw@2.6.8(@types/node@20.19.17)(typescript@5.9.3))(terser@5.39.0)(tsx@4.22.3)(yaml@2.9.1)
       ws:
         specifier: 'catalog:'
-        version: 8.21.2
+        version: 8.23.2
 
   packages/realtime-drizzle:
     devDependencies:
@@ -4948,6 +4948,7 @@ packages:
   dts-resolver@2.1.1:
     resolution: {integrity: sha512-3BiGFhB6mj5Kv+W2vdJseQUYW+SKVzAFJL6YNP6ursbrwy1fXHRotfHi3xLNxe4wZl/K8qbAFeCDjZLjzqxxRw==}
     engines: {node: '>=20.18.0'}
+    deprecated: 'Deprecated: oxc-resolver now has a built-in .d.ts resolver. Use ResolverFactory#resolveDtsSync from oxc-resolver >= 11.25.0 instead. See https://github.com/sxzz/dts-resolver#migration'
     peerDependencies:
       oxc-resolver: '>=11.0.0'
     peerDependenciesMeta:
@@ -5424,6 +5425,7 @@ packages:
   glob@13.0.6:
     resolution: {integrity: sha512-Wjlyrolmm8uDpm/ogGyXZXb1Z+Ca2B8NbJwqBVg0axK9GbBeoS7yGV6vjXnYdGm6X53iehEuxxbyiKp8QmN4Vw==}
     engines: {node: 18 || 20 || >=22}
+    deprecated: Old versions of glob are not supported, and contain widely publicized security vulnerabilities, which have been fixed in the current version. Please update. Support for old versions may be purchased (at exorbitant rates) by contacting i@izs.me
 
   glob@8.1.0:
     resolution: {integrity: sha512-r8hpEjiQEYlF2QU0df3dS+nxxSIreXQS1qRhMJM0Q5NDdR386C7jb7Hwwod8Fgiuex+k0GFjgft18yvxm5XoCQ==}
@@ -5992,6 +5994,7 @@ packages:
   marked-terminal@7.3.0:
     resolution: {integrity: sha512-t4rBvPsHc57uE/2nJOLmMbZCQ4tgAccAED3ngXQqW6g+TxA488JzJ+FK3lQkzBQOI1mRV/r/Kq+1ZlJ4D0owQw==}
     engines: {node: '>=16.0.0'}
+    deprecated: Contains a bug, please upgrade to 7.3.1
     peerDependencies:
       marked: '>=1 <16'
 
@@ -7879,6 +7882,18 @@ packages:
 
   ws@8.21.2:
     resolution: {integrity: sha512-54dMVAo4WIe6SKy3vBgN+9bJZqqQ8IMRevAkOLQALhi49qkkQDQfWdAZ8KQlXiEabw88ARXXdUrlvtbKQX+aKw==}
+    engines: {node: '>=10.0.0'}
+    peerDependencies:
+      bufferutil: ^4.0.1
+      utf-8-validate: '>=5.0.2'
+    peerDependenciesMeta:
+      bufferutil:
+        optional: true
+      utf-8-validate:
+        optional: true
+
+  ws@8.23.2:
+    resolution: {integrity: sha512-k8Zc7HsqpROHbKpQHKLrwhmxCjtQjinQaM0+9KTmMvwl+kKvLKS3DZWvJYcBVcc1bRX0lo9T0zgVwmmclQ9V7g==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -14332,13 +14347,13 @@ snapshots:
       - tsx
       - yaml
 
-  vite-tsconfig-paths@5.1.4(typescript@5.9.3)(vite@6.4.1(@types/node@20.19.17)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.39.0)(tsx@4.22.3)(yaml@2.9.1)):
+  vite-tsconfig-paths@5.1.4(typescript@5.9.3)(vite@8.3.8(@types/node@20.19.17)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.39.0)(tsx@4.22.3)(yaml@2.9.1)):
     dependencies:
       debug: 4.4.3
       globrex: 0.1.2
       tsconfck: 3.1.6(typescript@5.9.3)
     optionalDependencies:
-      vite: 6.4.1(@types/node@20.19.17)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.39.0)(tsx@4.22.3)(yaml@2.9.1)
+      vite: 8.3.8(@types/node@20.19.17)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.39.0)(tsx@4.22.3)(yaml@2.9.1)
     transitivePeerDependencies:
       - supports-color
       - typescript
@@ -14559,6 +14574,8 @@ snapshots:
   ws@8.21.0: {}
 
   ws@8.21.2: {}
+
+  ws@8.23.2: {}
 
   wsl-utils@0.1.0:
     dependencies:
