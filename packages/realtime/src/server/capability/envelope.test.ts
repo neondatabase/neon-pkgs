@@ -5,7 +5,7 @@ import {
 	KDF_HKDF_SHA256,
 	KEM_MLKEM768_X25519 as NOBLE_XWING,
 } from "@panva/hpke-noble";
-import { CipherSuite, KEM_MLKEM768_X25519 } from "hpke";
+import { CipherSuite, KEM_MLKEM768_X25519, NotSupportedError } from "hpke";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	type EnvelopeClaims,
@@ -378,5 +378,35 @@ describe("Realtime envelope v3 suite selection", () => {
 			seal(key, fixtureByName("password").claims),
 		).rejects.toThrow("seal failed");
 		expect(sealCall).toHaveBeenCalledOnce();
+	});
+
+	it.each([
+		["hpke's", new NotSupportedError("unsupported")],
+		[
+			"another realm's",
+			{ name: "NotSupportedError", message: "unsupported" },
+		],
+	])("falls back when sealing throws %s NotSupportedError", async (_, refusal) => {
+		const { sealEnvelope: seal } = await freshEnvelopeModule();
+		// As where Web Crypto imports ML-KEM and X25519 keys but can't
+		// encapsulate. The fallback then seals for real.
+		const { CipherSuite: Suite } = await import("hpke");
+		vi.spyOn(Suite.prototype, "DeserializePublicKey").mockResolvedValueOnce(
+			{
+				algorithm: { name: "MLKEM768-X25519" },
+				extractable: true,
+				type: "public",
+			},
+		);
+		const sealCall = vi
+			.spyOn(Suite.prototype, "Seal")
+			.mockRejectedValueOnce(refusal);
+		const key = await importRealtimePublicKey(primary);
+		const claims = fixtureByName("password").claims;
+		const envelope = await seal(key, claims);
+		expect(sealCall).toHaveBeenCalledTimes(2);
+		expect(
+			JSON.parse((await openEnvelope(envelope, primary)).plaintext),
+		).toEqual(claims);
 	});
 });

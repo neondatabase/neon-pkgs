@@ -99,11 +99,10 @@ async function hpkeSeal(
 			try {
 				return await sealTo(nativeSuite, key, plaintext, aad);
 			} catch (error) {
+				// By name, as a DOMException from another realm isn't an Error here.
 				if (
-					!(
-						error instanceof Error &&
-						error.name === "NotSupportedError"
-					)
+					(error as { name?: unknown } | null)?.name !==
+					"NotSupportedError"
 				) {
 					throw error;
 				}
