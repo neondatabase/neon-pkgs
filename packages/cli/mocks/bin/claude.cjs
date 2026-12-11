@@ -6,9 +6,19 @@
 // sets, whether the gateway token is present, and the --settings file's path, mode and JSON.
 // CLAUDE_SHIM_EXIT sets the exit code. CLAUDE_SHIM_KILL_PARENT=SIGTERM signals the launcher
 // and waits to be signalled back, to check signal forwarding. With --plugin-dir it also
-// prints the plugin's menu.json, and NEON_CLAUDE_GATEWAY_BASE (not a secret) as is.
-const { readFileSync, statSync } = require("node:fs");
+// prints the plugin's menu.json and file list, and NEON_CLAUDE_GATEWAY_BASE (not a secret)
+// as is. With --add-dir it lists that dir's files.
+const { readdirSync, readFileSync, statSync } = require("node:fs");
 const { join } = require("node:path");
+
+/** Every file under dir, as sorted relative paths. */
+const listFiles = (dir) =>
+  readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) =>
+      join(entry.parentPath ?? entry.path, entry.name).slice(dir.length + 1),
+    )
+    .sort();
 
 if (require.main === module) {
   const args = process.argv.slice(2);
@@ -22,6 +32,8 @@ if (require.main === module) {
   const settingsPath = at === -1 ? null : args[at + 1];
   const pluginAt = args.indexOf("--plugin-dir");
   const pluginDir = pluginAt === -1 ? null : args[pluginAt + 1];
+  const addDirAt = args.indexOf("--add-dir");
+  const addDir = addDirAt === -1 ? null : args[addDirAt + 1];
   const report = {
     argv: args,
     envNames: Object.keys(process.env)
@@ -39,6 +51,8 @@ if (require.main === module) {
     pluginMenu: pluginDir
       ? JSON.parse(readFileSync(join(pluginDir, "menu.json"), "utf8"))
       : null,
+    pluginFiles: pluginDir ? listFiles(pluginDir) : null,
+    addDirFiles: addDir ? listFiles(addDir) : null,
   };
   process.stdout.write(`${JSON.stringify({ "claude-shim": report })}\n`);
   const kill = process.env.CLAUDE_SHIM_KILL_PARENT;

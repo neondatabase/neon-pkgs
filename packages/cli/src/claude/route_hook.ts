@@ -21,7 +21,15 @@
 export const ROUTE_HOOK_SOURCE = String.raw`// Written by neon claude --smart-routing. Routes general-purpose subagents through
 // Neon AI Gateway routes:select. Fails open: on any error it prints nothing and exits 0.
 import { createHash } from "node:crypto";
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import {
+  appendFileSync,
+  closeSync,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -29,6 +37,7 @@ import { fileURLToPath } from "node:url";
 const ROUTED_AGENT_MARKER = "neon-route-";
 const DEFAULT_TIMEOUT_MS = 20000;
 const RATIONALE_CHARS = 200;
+const TRANSCRIPT_TAIL_BYTES = 256 * 1024;
 const pluginRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 class RouteError extends Error {
@@ -58,6 +67,93 @@ const writeRecord = (record) => {
   } catch {
     // Logging is best effort; it never changes the decision.
   }
+};
+
+/** /smart-router off writes {"enabled":false}. Anything else, or no file, means on. */
+const routingEnabled = () => {
+  try {
+    const state = JSON.parse(readFileSync(join(pluginRoot, "state.json"), "utf8"));
+    return !(isObject(state) && state.enabled === false);
+  } catch {
+    return true;
+  }
+};
+
+/** A model id as the price list spells it: the gateway reports system.ai.<id>. */
+const modelKey = (model) => {
+  let name = model.trim().toLowerCase().replace(/\[[^\]]*\]$/, "");
+  name = name.slice(name.lastIndexOf("/") + 1);
+  for (const prefix of ["system.ai.", "databricks-"]) {
+    if (name.startsWith(prefix)) {
+      name = name.slice(prefix.length);
+      break;
+    }
+  }
+  return name.replace(/\./g, "-");
+};
+
+/** The lead's latest model in the transcript tail, else the launch model. */
+const parentModel = (transcriptPath) => {
+  try {
+    if (typeof transcriptPath === "string" && transcriptPath) {
+      const fd = openSync(transcriptPath, "r");
+      let text;
+      try {
+        const size = fstatSync(fd).size;
+        const length = Math.min(size, TRANSCRIPT_TAIL_BYTES);
+        const buffer = Buffer.alloc(length);
+        readSync(fd, buffer, 0, length, size - length);
+        text = buffer.toString("utf8");
+      } finally {
+        closeSync(fd);
+      }
+      const lines = text.split("\n");
+      for (let i = lines.length - 1; i >= 0; i--) {
+        let entry;
+        try {
+          entry = JSON.parse(lines[i]);
+        } catch {
+          continue;
+        }
+        const model = isObject(entry) && isObject(entry.message) ? entry.message.model : undefined;
+        if (
+          entry.type === "assistant" &&
+          entry.isSidechain !== true &&
+          typeof model === "string" &&
+          model &&
+          !model.startsWith("<")
+        ) {
+          return modelKey(model);
+        }
+      }
+    }
+  } catch {
+    // Fall through to the launch model.
+  }
+  const launch = process.env.ANTHROPIC_MODEL;
+  return launch ? modelKey(launch) : null;
+};
+
+/** The router's estimated_cost_usd for a model, from params.routing_explanation. */
+const estimatedCost = (explanation, model) => {
+  if (!model || !isObject(explanation) || !Array.isArray(explanation.models)) return null;
+  const entry = explanation.models.find((candidate) => isObject(candidate) && candidate.id === model);
+  const cost = isObject(entry) ? entry.estimated_cost_usd : undefined;
+  return typeof cost === "number" && Number.isFinite(cost) && cost >= 0 ? cost : null;
+};
+
+const parseExplanation = (selection) => {
+  let value = isObject(selection) && isObject(selection.params)
+    ? selection.params.routing_explanation
+    : undefined;
+  if (typeof value === "string") {
+    try {
+      value = JSON.parse(value);
+    } catch {
+      return undefined;
+    }
+  }
+  return isObject(value) ? value : undefined;
 };
 
 const timeoutMs = () => {
@@ -121,6 +217,7 @@ const select = async ({ base, token, menu, prompt, sessionId }) => {
     rationale: typeof body.rationale === "string"
       ? body.rationale.slice(0, RATIONALE_CHARS)
       : null,
+    explanation: parseExplanation(selection),
   };
 };
 
@@ -142,6 +239,10 @@ const decide = async (payload, record) => {
   }
   record.prompt_sha256 = createHash("sha256").update(prompt).digest("hex");
   record.prompt_len = prompt.length;
+  if (!routingEnabled()) {
+    record.outcome = "skipped:disabled";
+    return undefined;
+  }
   if (typeof type === "string" && type.includes(ROUTED_AGENT_MARKER)) {
     record.outcome = "skipped:already_routed";
     return undefined;
@@ -165,10 +266,13 @@ const decide = async (payload, record) => {
   }
   if (!isObject(menu) || !Array.isArray(menu.options)) throw new RouteError("menu");
   record.offered = menu.options.map((option) => option.model);
+  record.parent_model = parentModel(payload.transcript_path);
   const started = Date.now();
   try {
     const picked = await select({ base, token, menu, prompt, sessionId: payload.session_id });
     record.rationale = picked.rationale;
+    record.est_cost_picked_usd = estimatedCost(picked.explanation, picked.model);
+    record.est_cost_parent_usd = estimatedCost(picked.explanation, record.parent_model);
     const option = menu.options.find((candidate) => candidate.model === picked.model);
     if (!option) throw new RouteError("unoffered_pick");
     record.picked = option.model;
@@ -197,6 +301,9 @@ const main = async () => {
     rationale: null,
     latency_ms: null,
     outcome: "error:internal",
+    parent_model: null,
+    est_cost_picked_usd: null,
+    est_cost_parent_usd: null,
   };
   let output;
   try {
@@ -229,34 +336,74 @@ main().then(finish, () => finish(undefined));
  * workflow is turned on for the session (the skill file alone does not activate it).
  */
 export const ORCHESTRATOR_HOOK_SOURCE = String.raw`// Written by neon claude --smart-routing. Activates the neon-orchestrator workflow for the
-// session. Fails open: on any error it prints nothing and exits 0.
-import { readFileSync } from "node:fs";
+// session, and remembers the session for /smart-router. Fails open: on any error it prints
+// nothing and exits 0.
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const SKILL = join(
-  dirname(fileURLToPath(import.meta.url)),
-  "..",
-  "skills",
-  "neon-orchestrator",
-  "SKILL.md",
-);
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const SKILL = join(root, "skills", "neon-orchestrator", "SKILL.md");
 
-try {
+const isObject = (value) =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const readStdin = async () => {
+  const chunks = [];
+  for await (const chunk of process.stdin) chunks.push(chunk);
+  return Buffer.concat(chunks).toString("utf8");
+};
+
+/** /smart-router reads the session's id and transcript from here. */
+const rememberSession = (payload) => {
+  if (!isObject(payload) || typeof payload.session_id !== "string") return;
+  const file = join(root, "session.json");
+  const temp = file + "." + process.pid + ".tmp";
+  writeFileSync(
+    temp,
+    JSON.stringify({
+      session_id: payload.session_id,
+      transcript_path: typeof payload.transcript_path === "string" ? payload.transcript_path : null,
+    }) + "\n",
+    { mode: 0o600 },
+  );
+  renameSync(temp, file);
+};
+
+const routingEnabled = () => {
+  try {
+    const state = JSON.parse(readFileSync(join(root, "state.json"), "utf8"));
+    return !(isObject(state) && state.enabled === false);
+  } catch {
+    return true;
+  }
+};
+
+const main = async () => {
+  try {
+    rememberSession(JSON.parse(await readStdin()));
+  } catch {
+    // Without it, /smart-router logs and usage show nothing; routing still works.
+  }
+  // While /smart-router off is in effect, a resumed or compacted session gets no workflow.
+  if (!routingEnabled()) return undefined;
   const text = readFileSync(SKILL, "utf8");
   const end = text.startsWith("---\n") ? text.indexOf("\n---\n", 4) : -1;
   const body = end === -1 ? text : text.slice(end + 5).trimStart();
-  process.stdout.write(
-    JSON.stringify({
-      hookSpecificOutput: {
-        hookEventName: "SessionStart",
-        additionalContext:
-          "Neon smart routing is on for this session. Apply the neon-orchestrator workflow below.\n\n" +
-          body,
-      },
-    }),
-  );
-} catch {
-  // Without the skill the session runs as it would without the plugin.
-}
+  return {
+    hookSpecificOutput: {
+      hookEventName: "SessionStart",
+      additionalContext:
+        "Neon smart routing is on for this session. Apply the neon-orchestrator workflow below.\n\n" +
+        body,
+    },
+  };
+};
+
+const finish = (output) => {
+  if (output) process.stdout.write(JSON.stringify(output), () => process.exit(0));
+  else process.exit(0);
+};
+
+main().then(finish, () => finish(undefined));
 `;

@@ -22,6 +22,8 @@ type ShimReport = {
 	settings: Record<string, unknown> | null;
 	gatewayBase: string | null;
 	pluginMenu: Record<string, unknown> | null;
+	pluginFiles: string[] | null;
+	addDirFiles: string[] | null;
 };
 
 /** What `mocks/bin/claude` printed. */
@@ -74,6 +76,18 @@ const revokes = (requests: RecordedRequest[]) =>
 	);
 
 const emptyBinDir = () => mkdtempSync(join(tmpdir(), "neon-claude-nobin-"));
+
+/** A Claude config dir (CLAUDE_CONFIG_DIR), with a settings.json when given one. */
+const claudeConfigDir = (settings?: Record<string, unknown>) => {
+	const dir = mkdtempSync(join(tmpdir(), "neon-claude-config-"));
+	if (settings) {
+		writeFileSync(join(dir, "settings.json"), JSON.stringify(settings));
+	}
+	return dir;
+};
+
+const NEON_STATUS_LINE_OFF =
+	"WARNING: a custom statusLine is set, so the Neon smart routing status line is off; /smart-router still works";
 
 type GatewayRequest = {
 	method: string;
@@ -445,7 +459,7 @@ describe("claude", () => {
 	});
 
 	describe("--smart-routing", () => {
-		test("adds the routing plugin and the gateway base", async ({
+		test("adds the routing plugin, the /smart-router skill and the status line", async ({
 			testCliCommand,
 		}) => {
 			const gateway = await fakeGateway((options) => ({
@@ -466,18 +480,23 @@ describe("claude", () => {
 					"-p",
 					"hi",
 				],
-				{ snapshot: false, onRequest },
+				{
+					snapshot: false,
+					onRequest,
+					env: { CLAUDE_CONFIG_DIR: claudeConfigDir() },
+				},
 			);
 			const report = shimReport(stdout);
-			const pluginDir = join(
-				dirname(report.settingsPath ?? ""),
-				"plugin",
-			);
+			const launchDir = dirname(report.settingsPath ?? "");
+			const pluginDir = join(launchDir, "plugin");
+			const addDir = join(launchDir, "skill-dir");
 			expect(report.argv).toEqual([
 				"--settings",
 				report.settingsPath,
 				"--plugin-dir",
 				pluginDir,
+				"--add-dir",
+				addDir,
 				"-p",
 				"hi",
 			]);
@@ -494,6 +513,28 @@ describe("claude", () => {
 						agent: "neon-smart-routing:neon-route-gpt-6-2-astra",
 					},
 				],
+			});
+			expect(report.pluginFiles).toEqual(
+				expect.arrayContaining([
+					"pricing.json",
+					"state.json",
+					"scripts/lib.mjs",
+					"scripts/smart-router.mjs",
+					"scripts/statusline.mjs",
+					"skills/smart-router/SKILL.md",
+				]),
+			);
+			expect(report.addDirFiles).toEqual([
+				".claude/skills/smart-router/SKILL.md",
+			]);
+			expect(report.settings).toEqual({
+				...expectedSettings(gateway.url),
+				statusLine: {
+					type: "command",
+					command: `node ${join(pluginDir, "scripts/statusline.mjs")}`,
+					padding: 0,
+					refreshInterval: 2,
+				},
 			});
 
 			// Discovery and validation ran with the launch's own credential.
@@ -515,10 +556,72 @@ describe("claude", () => {
 			expect(stdout).not.toContain(TOKEN);
 			expect(stderr).not.toContain(TOKEN);
 			expect(stderr).not.toContain("smart routing unavailable");
+			expect(stderr).not.toContain("statusLine");
 
 			// The plugin goes with the launch dir, and the credential is revoked.
 			expect(existsSync(pluginDir)).toBe(false);
+			expect(existsSync(addDir)).toBe(false);
 			expect(revokes(requests)).toHaveLength(1);
+		});
+
+		test("a passthrough --settings statusLine is kept, with one warning", async ({
+			testCliCommand,
+		}) => {
+			const gateway = await fakeGateway((options) => ({
+				status: 200,
+				body: { eligible_route_options: options, is_supported: true },
+			}));
+			const mine = { type: "command", command: "my-status" };
+			const { stdout, stderr } = await testCliCommand(
+				[
+					"claude",
+					...PROJECT,
+					"--gateway-url",
+					gateway.url,
+					"--smart-routing",
+					"--",
+					"--settings",
+					JSON.stringify({ statusLine: mine }),
+				],
+				{
+					snapshot: false,
+					env: { CLAUDE_CONFIG_DIR: claudeConfigDir() },
+				},
+			);
+			const report = shimReport(stdout);
+			expect(report.settings?.statusLine).toEqual(mine);
+			expect(report.argv).toContain("--plugin-dir");
+			expect(stderr.split(NEON_STATUS_LINE_OFF)).toHaveLength(2);
+		});
+
+		test("a statusLine in the user's Claude settings is kept, with one warning", async ({
+			testCliCommand,
+		}) => {
+			const gateway = await fakeGateway((options) => ({
+				status: 200,
+				body: { eligible_route_options: options, is_supported: true },
+			}));
+			const { stdout, stderr } = await testCliCommand(
+				[
+					"claude",
+					...PROJECT,
+					"--gateway-url",
+					gateway.url,
+					"--smart-routing",
+				],
+				{
+					snapshot: false,
+					env: {
+						CLAUDE_CONFIG_DIR: claudeConfigDir({
+							statusLine: { type: "command", command: "mine" },
+						}),
+					},
+				},
+			);
+			const report = shimReport(stdout);
+			expect(report.settings).not.toHaveProperty("statusLine");
+			expect(report.argv).toContain("--plugin-dir");
+			expect(stderr.split(NEON_STATUS_LINE_OFF)).toHaveLength(2);
 		});
 
 		test("an unsupported menu warns and launches without the plugin", async ({
@@ -577,14 +680,20 @@ describe("claude", () => {
 				status: 500,
 				body: {},
 			}));
-			const { stdout } = await testCliCommand(
+			const { stdout, stderr } = await testCliCommand(
 				["claude", ...PROJECT, "--gateway-url", gateway.url],
-				{ snapshot: false },
+				{
+					snapshot: false,
+					env: { CLAUDE_CONFIG_DIR: claudeConfigDir() },
+				},
 			);
 			const report = shimReport(stdout);
 			expect(report.argv).toEqual(["--settings", report.settingsPath]);
+			expect(report.settings).toEqual(expectedSettings(gateway.url));
 			expect(report.gatewayBase).toBeNull();
+			expect(report.pluginFiles).toBeNull();
 			expect(gateway.requests).toHaveLength(0);
+			expect(stderr).not.toContain("statusLine");
 		});
 	});
 

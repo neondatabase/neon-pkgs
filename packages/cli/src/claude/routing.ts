@@ -22,7 +22,12 @@ const MAX_MODEL_PAGES = 20;
 const LAUNCH_USER_AGENT = `neon-cli/${pkg.version} (neon-claude)`;
 
 /** Either the models to route between (2 or more), or why routing is off for this launch. */
-export type SmartRoutingPlan = { models: string[] } | { unavailable: string };
+/** A model's per-token USD prices, as the gateway's model listing gives them. */
+export type ModelPricing = Record<string, unknown>;
+
+export type SmartRoutingPlan =
+	| { models: string[]; pricing: Record<string, ModelPricing> }
+	| { unavailable: string };
 
 class RoutingUnavailable extends Error {}
 
@@ -89,12 +94,16 @@ const requestJson = async (
 	}
 };
 
-/** Every enabled model in the gateway's Anthropic-dialect catalog, in catalog order. */
+/**
+ * Every enabled model in the gateway's Anthropic-dialect catalog, in catalog order, and the
+ * `pricing` of those that list one (for the plugin's spend estimates).
+ */
 const listEnabledModels = async (
 	baseUrl: string,
 	token: string,
-): Promise<string[]> => {
+): Promise<{ models: string[]; pricing: Record<string, ModelPricing> }> => {
 	const models: string[] = [];
+	const pricing: Record<string, ModelPricing> = {};
 	let afterId: string | undefined;
 	for (let page = 0; page < MAX_MODEL_PAGES; page++) {
 		const url = new URL(`${baseUrl}/anthropic/v1/models`);
@@ -125,10 +134,11 @@ const listEnabledModels = async (
 				typeof item.id === "string"
 			) {
 				models.push(item.id);
+				if (isObject(item.pricing)) pricing[item.id] = item.pricing;
 			}
 		}
 		if (body.has_more !== true || typeof body.last_id !== "string") {
-			return [...new Set(models)];
+			return { models: [...new Set(models)], pricing };
 		}
 		afterId = body.last_id;
 	}
@@ -223,9 +233,8 @@ export const prepareSmartRouting = async (props: {
 	routerName: string;
 }): Promise<SmartRoutingPlan> => {
 	try {
-		const models = capRouteModels(
-			await listEnabledModels(props.baseUrl, props.token),
-		);
+		const listed = await listEnabledModels(props.baseUrl, props.token);
+		const models = capRouteModels(listed.models);
 		if (models.length < 2) {
 			return {
 				unavailable: `only ${models.length} model${models.length === 1 ? " is" : "s are"} enabled on the gateway`,
@@ -238,6 +247,7 @@ export const prepareSmartRouting = async (props: {
 				models,
 				props.routerName,
 			),
+			pricing: listed.pricing,
 		};
 	} catch (err) {
 		if (err instanceof RoutingUnavailable)

@@ -135,6 +135,7 @@ describe("prepareSmartRouting", () => {
 		]);
 		expect(await prepare()).toEqual({
 			models: ["claude-sonnet-5-5", "gpt-6-2-astra"],
+			pricing: {},
 		});
 
 		const [first, second, validate] = received;
@@ -169,7 +170,30 @@ describe("prepareSmartRouting", () => {
 				is_supported: true,
 			},
 		}));
-		expect(await prepare()).toEqual({ models: ["a", "c"] });
+		expect(await prepare()).toEqual({ models: ["a", "c"], pricing: {} });
+	});
+
+	test("captures each enabled model's pricing for the spend estimates", async () => {
+		const priced = (id: string, pricing: unknown, enabled = true) => ({
+			...model(id, enabled),
+			pricing,
+		});
+		const sonnet = { prompt: "0.000002", completion: "0.00001" };
+		handler = catalog([
+			[
+				priced("claude-sonnet-5-5", sonnet),
+				priced("gpt-6-1-terra", { prompt: "0.000001" }),
+				priced("old-model", { prompt: "1" }, false),
+				priced("no-pricing", "n/a"),
+			],
+		]);
+		expect(await prepare()).toEqual({
+			models: ["claude-sonnet-5-5", "gpt-6-1-terra", "no-pricing"],
+			pricing: {
+				"claude-sonnet-5-5": sonnet,
+				"gpt-6-1-terra": { prompt: "0.000001" },
+			},
+		});
 	});
 
 	test.for([

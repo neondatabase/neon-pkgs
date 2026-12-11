@@ -19,7 +19,7 @@ const frontmatter = (text: string): Record<string, string> => {
 	return Object.fromEntries(
 		match[1]
 			.split("\n")
-			.filter((line) => /^[a-z]+:/.test(line))
+			.filter((line) => /^[a-z-]+:/.test(line))
 			.map((line) => {
 				const at = line.indexOf(":");
 				return [line.slice(0, at), line.slice(at + 1).trim()];
@@ -63,10 +63,12 @@ describe("writeRoutingPlugin", () => {
 
 	test("writes the plugin manifest, agents, menu, hooks and skill", async () => {
 		dir = await createLaunchDir();
-		const root = await writeRoutingPlugin(dir, {
+		const plugin = await writeRoutingPlugin(dir, {
 			models: ["claude-haiku-5-5", "gpt-6-2-astra"],
 			routerName: "stable",
+			pricing: { "claude-haiku-5-5": { prompt: "0.0000001" } },
 		});
+		const root = plugin.dir;
 		expect(root).toBe(join(dir.path, "plugin"));
 
 		const manifest = readJson(join(root, ".claude-plugin/plugin.json"));
@@ -159,6 +161,56 @@ describe("writeRoutingPlugin", () => {
 		expect(header).toContain("Copyright (2026) Databricks, Inc.");
 		expect(skill).not.toMatch(/omnigent/i);
 		expect(skill).not.toMatch(/\bug\b|UG|Unity Gateway|ucode/);
+
+		// Routing starts on, and the launch's prices are kept for the estimates.
+		expect(readJson(join(root, "state.json"))).toEqual({ enabled: true });
+		expect(readJson(join(root, "pricing.json"))).toEqual({
+			models: { "claude-haiku-5-5": { prompt: "0.0000001" } },
+		});
+		expect(statSync(join(root, "state.json")).mode & 0o777).toBe(0o600);
+		for (const script of [
+			"lib.mjs",
+			"smart-router.mjs",
+			"statusline.mjs",
+		]) {
+			expect(read(join(root, "scripts", script)).length).toBeGreaterThan(
+				100,
+			);
+		}
+
+		// The status line runs the plugin's script, refreshed for background subagents.
+		expect(plugin.statusLine).toEqual({
+			type: "command",
+			command: `node ${join(root, "scripts/statusline.mjs")}`,
+			padding: 0,
+			refreshInterval: 2,
+		});
+
+		// /smart-router: the same skill in the plugin (namespaced) and in a dir passed with
+		// --add-dir (bare name, like a user skill).
+		expect(plugin.addDir).toBe(join(dir.path, "skill-dir"));
+		const bare = read(
+			join(plugin.addDir, ".claude/skills/smart-router/SKILL.md"),
+		);
+		expect(read(join(root, "skills/smart-router/SKILL.md"))).toBe(bare);
+		const script = join(root, "scripts/smart-router.mjs");
+		expect(frontmatter(bare)).toEqual({
+			name: "smart-router",
+			description: expect.stringContaining("smart routing"),
+			"argument-hint": "on|off|logs|usage",
+			"allowed-tools": `Bash(node ${script}:*)`,
+			"disable-model-invocation": "true",
+		});
+		// The arguments are single-quoted, so the shell expands nothing in them.
+		expect(bare).toContain(`!\`node ${script} '$ARGUMENTS'\``);
+		const routerHeader = /<!--([\s\S]*?)-->/.exec(bare)?.[1] ?? "";
+		expect(routerHeader).toContain(
+			"databricks/unity-gateway (skills/smart-router/SKILL.md)",
+		);
+		expect(routerHeader).toContain("Apache License, Version 2.0");
+		expect(bare).not.toMatch(
+			/\bug\b|UG|Unity Gateway|ucode|Databricks(?!, Inc\.)|Isaac/,
+		);
 
 		// Everything stays private to the user, like the settings file.
 		expect(statSync(join(root, "hooks")).mode & 0o777).toBe(0o700);

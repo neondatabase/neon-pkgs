@@ -5,6 +5,14 @@ import pkg from "../pkg.js";
 import type { LaunchDir } from "./launch.js";
 import { ORCHESTRATOR_SKILL } from "./orchestrator_skill.js";
 import { ORCHESTRATOR_HOOK_SOURCE, ROUTE_HOOK_SOURCE } from "./route_hook.js";
+import {
+	ROUTER_LIB_SOURCE,
+	SMART_ROUTER_SCRIPT_SOURCE,
+	STATUSLINE_SOURCE,
+	shellPath,
+	smartRouterSkill,
+} from "./router_scripts.js";
+import type { ModelPricing } from "./routing.js";
 
 /**
  * The launch-scoped Claude Code plugin behind `neon claude --smart-routing`, loaded with
@@ -16,6 +24,16 @@ export const ROUTING_PLUGIN_NAME = "neon-smart-routing";
 const ROUTED_AGENT_PREFIX = "neon-route-";
 
 const PLUGIN_SUBDIR = "plugin";
+
+/**
+ * Passed with `--add-dir`: Claude Code loads `.claude/skills` from added dirs under their bare
+ * names, so `/smart-router` works as it does for a user-level skill. The plugin's own copy is
+ * `/neon-smart-routing:smart-router`.
+ */
+const SKILL_DIR_SUBDIR = "skill-dir";
+
+/** How often the status line refreshes, in seconds, besides Claude Code's own updates. */
+const STATUS_LINE_REFRESH_SECONDS = 2;
 
 const SLUG_CHARS = 48;
 
@@ -97,16 +115,30 @@ const HOOKS = {
 
 const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 
+export type RoutingPlugin = {
+	/** For `--plugin-dir`. */
+	dir: string;
+	/** For `--add-dir`: holds the bare `/smart-router` skill. */
+	addDir: string;
+	/** The launch settings' `statusLine`, unless the user has their own. */
+	statusLine: Record<string, unknown>;
+};
+
 /**
- * Writes the plugin into the launch dir, so it is removed with it, and returns the path to
- * pass to `--plugin-dir`. `models` are the options `routes:validate` found eligible.
+ * Writes the plugin into the launch dir, so it is removed with it. `models` are the options
+ * `routes:validate` found eligible; `pricing` is the gateway's per-model prices.
  */
 export const writeRoutingPlugin = async (
 	dir: LaunchDir,
-	props: { models: readonly string[]; routerName: string },
-): Promise<string> => {
+	props: {
+		models: readonly string[];
+		routerName: string;
+		pricing: Record<string, ModelPricing>;
+	},
+): Promise<RoutingPlugin> => {
 	const write = (name: string, content: string) =>
 		dir.writePrivateFile(`${PLUGIN_SUBDIR}/${name}`, content);
+	const root = join(dir.path, PLUGIN_SUBDIR);
 	const names = routedAgentNames(props.models);
 
 	await write(
@@ -139,5 +171,27 @@ export const writeRoutingPlugin = async (
 	await write("hooks/route.mjs", ROUTE_HOOK_SOURCE);
 	await write("hooks/orchestrator.mjs", ORCHESTRATOR_HOOK_SOURCE);
 	await write("skills/neon-orchestrator/SKILL.md", ORCHESTRATOR_SKILL);
-	return join(dir.path, PLUGIN_SUBDIR);
+
+	// Routing starts on; /smart-router off flips it and the hook reads it on every spawn.
+	await write("state.json", json({ enabled: true }));
+	await write("pricing.json", json({ models: props.pricing }));
+	await write("scripts/lib.mjs", ROUTER_LIB_SOURCE);
+	await write("scripts/smart-router.mjs", SMART_ROUTER_SCRIPT_SOURCE);
+	await write("scripts/statusline.mjs", STATUSLINE_SOURCE);
+	const skill = smartRouterSkill(join(root, "scripts", "smart-router.mjs"));
+	await write("skills/smart-router/SKILL.md", skill);
+	await dir.writePrivateFile(
+		`${SKILL_DIR_SUBDIR}/.claude/skills/smart-router/SKILL.md`,
+		skill,
+	);
+	return {
+		dir: root,
+		addDir: join(dir.path, SKILL_DIR_SUBDIR),
+		statusLine: {
+			type: "command",
+			command: `node ${shellPath(join(root, "scripts", "statusline.mjs"))}`,
+			padding: 0,
+			refreshInterval: STATUS_LINE_REFRESH_SECONDS,
+		},
+	};
 };

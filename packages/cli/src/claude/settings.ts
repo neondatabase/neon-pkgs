@@ -1,4 +1,6 @@
 import { readFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
 
 /**
  * The env var that carries the gateway token to Claude Code. It is the only place the token
@@ -113,4 +115,37 @@ export const mergeSettings = (
 				: value;
 	}
 	return merged;
+};
+
+/**
+ * Whether the user has their own `statusLine`: in the passthrough `--settings`, or in the
+ * Claude Code user, project or local settings, which our `--settings` would override.
+ * Unreadable files count as having none.
+ */
+export const hasCustomStatusLine = async (
+	userSettings: ClaudeSettings,
+	{
+		env = process.env,
+		cwd = process.cwd(),
+	}: { env?: NodeJS.ProcessEnv; cwd?: string } = {},
+): Promise<boolean> => {
+	if (userSettings.statusLine !== undefined) return true;
+	const files = [
+		join(
+			env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"),
+			"settings.json",
+		),
+		join(cwd, ".claude", "settings.json"),
+		join(cwd, ".claude", "settings.local.json"),
+	];
+	for (const file of files) {
+		try {
+			const parsed: unknown = JSON.parse(await readFile(file, "utf8"));
+			if (isPlainObject(parsed) && parsed.statusLine !== undefined)
+				return true;
+		} catch {
+			// Missing or not JSON: no status line from this file.
+		}
+	}
+	return false;
 };

@@ -1,0 +1,702 @@
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+	afterAll,
+	beforeAll,
+	beforeEach,
+	describe,
+	expect,
+	test,
+} from "vitest";
+
+import { createLaunchDir, type LaunchDir } from "./launch.js";
+import { writeRoutingPlugin } from "./plugin.js";
+
+const TOKEN = "nt_live_scripttoken_secret";
+const SECRET_PROMPT = "SECRET-PROMPT-TEXT do the thing";
+const SESSION = "sess-1";
+const MODELS = ["claude-sonnet-5-5", "gpt-6-1-terra", "claude-haiku-5-5"];
+
+/** Per-token USD prices, in the gateway's `/anthropic/v1/models` `pricing` shape. */
+const PRICING = {
+	"claude-sonnet-5-5": {
+		prompt: "0.000002",
+		completion: "0.00001",
+		input_cache_read: "0.0000002",
+		input_cache_write: "0.0000025",
+	},
+	"gpt-6-1-terra": {
+		prompt: "0.000001",
+		completion: "0.000005",
+		input_cache_read: "0.00000005",
+		input_cache_write: "0.00000125",
+		overrides: [
+			{
+				min_prompt_tokens: 272000,
+				prompt: "0.000002",
+				completion: "0.0000075",
+			},
+		],
+	},
+	"claude-haiku-5-5": {
+		prompt: "0.0000001",
+		completion: "0.0000005",
+		input_cache_read: "0.00000001",
+		input_cache_write: "0.000000125",
+	},
+	// No cache-write rate: a response that wrote cache cannot be priced.
+	"glm-5-3-flash": { prompt: "0.00000015", completion: "0.0000005" },
+};
+
+const HOURS_AGO = Date.now() - 2.5 * 3600 * 1000;
+const at = (seconds: number) =>
+	new Date(HOURS_AGO + seconds * 1000).toISOString();
+
+const usage = (
+	input: number,
+	output: number,
+	cacheRead = 0,
+	cacheWrite = 0,
+) => ({
+	input_tokens: input,
+	output_tokens: output,
+	cache_read_input_tokens: cacheRead,
+	cache_creation_input_tokens: cacheWrite,
+});
+
+const assistant = (
+	id: string,
+	model: string,
+	seconds: number,
+	tokens: ReturnType<typeof usage>,
+	extra: Record<string, unknown> = {},
+	content: unknown[] = [{ type: "text", text: "ok" }],
+) => ({
+	type: "assistant",
+	timestamp: at(seconds),
+	...extra,
+	message: { id, model, role: "assistant", content, usage: tokens },
+});
+
+const jsonl = (lines: unknown[]) =>
+	lines.map((line) => JSON.stringify(line)).join("\n") + "\n";
+
+/**
+ * The fixture session, priced by hand (USD):
+ * - main m1 (sonnet): 1000 in × 2e-6 + 2000 cache write × 2.5e-6 + 100 out × 1e-5 = 0.008
+ * - main m2 (sonnet, two transcript lines for one response; the last counts):
+ *   10 × 2e-6 + 3000 cache read × 2e-7 + 500 × 1e-5 = 0.00562
+ * - routed child c1 on gpt-6-1-terra: 20000 × 1e-6 + 4000 × 5e-6 + 10000 × 5e-8 = 0.0405;
+ *   at the parent's sonnet prices: 20000 × 2e-6 + 4000 × 1e-5 + 10000 × 2e-7 = 0.082
+ * - unrouted Explore child u1 on haiku: 1000 × 1e-7 + 1000 × 5e-7 = 0.0006, in both totals
+ * Actual 0.05472, baseline 0.09622, saved 0.0415 = 43% of the baseline.
+ */
+const writeSession = (root: string, mainExtra: unknown[] = []) => {
+	const projects = mkdtempSync(join(tmpdir(), "neon-router-tx-"));
+	const transcript = join(projects, `${SESSION}.jsonl`);
+	writeFileSync(
+		transcript,
+		jsonl([
+			{
+				type: "user",
+				timestamp: at(0),
+				message: { role: "user", content: SECRET_PROMPT },
+			},
+			assistant(
+				"m1",
+				"system.ai.claude-sonnet-5-5",
+				1,
+				usage(1000, 100, 0, 2000),
+			),
+			assistant(
+				"m2",
+				"system.ai.claude-sonnet-5-5",
+				5,
+				usage(10, 1, 3000, 0),
+			),
+			assistant(
+				"m2",
+				"system.ai.claude-sonnet-5-5",
+				5,
+				usage(10, 500, 3000, 0),
+				{},
+				[
+					{
+						type: "tool_use",
+						id: "T1",
+						name: "Agent",
+						input: { prompt: SECRET_PROMPT },
+					},
+					{
+						type: "tool_use",
+						id: "T2",
+						name: "Agent",
+						input: { prompt: SECRET_PROMPT },
+					},
+				],
+			),
+			{
+				type: "user",
+				timestamp: at(6),
+				toolUseResult: { status: "async_launched", agentId: "c1" },
+				message: {
+					role: "user",
+					content: [
+						{
+							type: "tool_result",
+							tool_use_id: "T1",
+							content: "launched",
+						},
+					],
+				},
+			},
+			{
+				type: "user",
+				timestamp: at(30),
+				message: {
+					role: "user",
+					content: [
+						{
+							type: "tool_result",
+							tool_use_id: "T2",
+							content: "done",
+						},
+					],
+				},
+			},
+			{
+				type: "user",
+				timestamp: at(40),
+				message: {
+					role: "user",
+					content:
+						"<task-notification>\n<task-id>c1</task-id>\n<status>completed</status>\n</task-notification>",
+				},
+			},
+			{
+				type: "assistant",
+				timestamp: at(41),
+				message: { id: "x", model: "<synthetic>", usage: usage(0, 0) },
+			},
+			...mainExtra,
+		]),
+	);
+	const subagents = join(projects, SESSION, "subagents");
+	mkdirSync(subagents, { recursive: true });
+	writeFileSync(
+		join(subagents, "agent-c1.meta.json"),
+		JSON.stringify({
+			agentType: "neon-smart-routing:neon-route-gpt-6-1-terra",
+		}),
+	);
+	writeFileSync(
+		join(subagents, "agent-c1.jsonl"),
+		jsonl([
+			{
+				type: "user",
+				isSidechain: true,
+				timestamp: at(7),
+				message: { role: "user", content: SECRET_PROMPT },
+			},
+			assistant(
+				"c1-r1",
+				"gpt-6-1-terra",
+				10,
+				usage(20000, 4000, 10000, 0),
+				{ isSidechain: true },
+			),
+		]),
+	);
+	writeFileSync(
+		join(subagents, "agent-u1.meta.json"),
+		JSON.stringify({ agentType: "Explore" }),
+	);
+	writeFileSync(
+		join(subagents, "agent-u1.jsonl"),
+		jsonl([
+			assistant(
+				"u1-r1",
+				"system.ai.claude-haiku-5-5",
+				20,
+				usage(1000, 1000),
+				{ isSidechain: true },
+			),
+		]),
+	);
+	writeFileSync(
+		join(root, "session.json"),
+		JSON.stringify({ session_id: SESSION, transcript_path: transcript }),
+	);
+	return { transcript, subagents };
+};
+
+const ROUTED_1 = {
+	ts: at(6),
+	session_id: SESSION,
+	subagent_type_in: "general-purpose",
+	prompt_sha256: "a".repeat(64),
+	prompt_len: 31,
+	offered: MODELS,
+	picked: "gpt-6-1-terra",
+	rationale: "Selected gpt-6-1-terra. Chosen by the escalation rule.",
+	latency_ms: 2408,
+	outcome: "routed",
+	parent_model: "claude-sonnet-5-5",
+	est_cost_picked_usd: 0.0465,
+	est_cost_parent_usd: 0.0519,
+};
+const ROUTING_LINES = [
+	JSON.stringify(ROUTED_1),
+	JSON.stringify({
+		...ROUTED_1,
+		ts: at(8),
+		outcome: "skipped:subagent_type",
+		picked: null,
+	}),
+	JSON.stringify({
+		...ROUTED_1,
+		session_id: "other",
+		picked: "claude-haiku-5-5",
+	}),
+	JSON.stringify({
+		...ROUTED_1,
+		ts: new Date(Date.now() - 30_000).toISOString(),
+		picked: "claude-haiku-5-5",
+		latency_ms: 900,
+		est_cost_picked_usd: null,
+		est_cost_parent_usd: null,
+	}),
+	"{garbage",
+];
+const lineId = (line: string) =>
+	createHash("sha256").update(line).digest("hex").slice(0, 8);
+
+let dir: LaunchDir;
+let root: string;
+let logFile: string;
+
+beforeAll(async () => {
+	dir = await createLaunchDir();
+	({ dir: root } = await writeRoutingPlugin(dir, {
+		models: MODELS,
+		routerName: "stable",
+		pricing: PRICING,
+	}));
+});
+
+afterAll(async () => {
+	await dir.remove();
+});
+
+beforeEach(() => {
+	writeFileSync(join(root, "state.json"), '{"enabled":true}\n');
+	logFile = join(
+		mkdtempSync(join(tmpdir(), "neon-router-log-")),
+		"routing.jsonl",
+	);
+	writeFileSync(logFile, ROUTING_LINES.join("\n") + "\n");
+});
+
+const run = (
+	script: string,
+	args: string[],
+	stdin = "",
+): Promise<{ stdout: string; stderr: string; code: number | null }> =>
+	new Promise((resolve, reject) => {
+		const child = spawn(
+			process.execPath,
+			[join(root, "scripts", script), ...args],
+			{
+				env: {
+					PATH: process.env.PATH,
+					HOME: tmpdir(),
+					NEON_CLAUDE_GATEWAY_TOKEN: TOKEN,
+					NEON_CLAUDE_ROUTING_LOG: logFile,
+				},
+				stdio: "pipe",
+			},
+		);
+		let stdout = "";
+		let stderr = "";
+		child.stdout.on("data", (d: Buffer) => (stdout += d.toString()));
+		child.stderr.on("data", (d: Buffer) => (stderr += d.toString()));
+		child.on("error", reject);
+		child.on("exit", (code) => resolve({ stdout, stderr, code }));
+		child.stdin.end(stdin);
+	});
+
+/** `/smart-router <args>`: the skill passes the arguments as one single-quoted word. */
+const smartRouter = async (args: string) => {
+	const result = await run("smart-router.mjs", [args]);
+	expect(result.code).toBe(0);
+	expect(result.stdout).not.toContain(TOKEN);
+	expect(result.stdout).not.toContain("SECRET-PROMPT");
+	return result.stdout.trimEnd();
+};
+
+const state = () => JSON.parse(readFileSync(join(root, "state.json"), "utf8"));
+
+const plain = (text: string) => text.replace(/\x1b\[[0-9;]*m/g, "");
+
+/** A table row's cells: columns are separated by two or more spaces. */
+const cells = (line: string) => line.trim().split(/\s{2,}/);
+
+describe("smart-router.mjs", () => {
+	test("off and on toggle the state, with ug's replies", async () => {
+		expect(await smartRouter("off")).toBe(
+			"Smart Router is off for this session",
+		);
+		expect(state()).toEqual({ enabled: false });
+		expect(await smartRouter("off")).toBe(
+			"Smart Router is already off for this session",
+		);
+		expect(await smartRouter(" ON ")).toBe(
+			"Smart Router is on for this session",
+		);
+		expect(state()).toEqual({ enabled: true });
+		expect(await smartRouter("on")).toBe(
+			"Smart Router is already on for this session",
+		);
+	});
+
+	test.for([
+		[""],
+		["status"],
+		["on off"],
+	])("%j prints the usage line", async ([args]) => {
+		expect(await smartRouter(args)).toBe(
+			"Usage: /smart-router on|off|logs|usage",
+		);
+	});
+
+	test("usage prices the session's responses and the routing savings", async () => {
+		writeSession(root);
+		const lines = (await smartRouter("usage")).split("\n");
+		expect(lines.slice(0, 4)).toEqual([
+			"Smart Routing usage",
+			"Actual estimated cost:   $0.0547",
+			"Baseline estimated cost: $0.0962",
+			"Smart Routing   Est. saved $0.04 (43%)",
+		]);
+		const requests = lines.indexOf(
+			"Requests (completed responses; newest last)",
+		);
+		expect(requests).toBeGreaterThan(0);
+		expect(lines.slice(requests + 1, requests + 6).map(cells)).toEqual([
+			["When", "Model", "Baseline", "Would cost", "Actual", "Saved"],
+			[
+				"2h ago",
+				"claude-sonnet-5-5",
+				"claude-sonnet-5-5",
+				"$0.008000",
+				"$0.008000",
+				"$0.0000",
+			],
+			[
+				"2h ago",
+				"claude-sonnet-5-5",
+				"claude-sonnet-5-5",
+				"$0.005620",
+				"$0.005620",
+				"$0.0000",
+			],
+			[
+				"2h ago",
+				"gpt-6-1-terra",
+				"claude-sonnet-5-5",
+				"$0.0820",
+				"$0.0405",
+				"$0.0415",
+			],
+			[
+				"2h ago",
+				"claude-haiku-5-5",
+				"claude-haiku-5-5",
+				"$0.000600",
+				"$0.000600",
+				"$0.0000",
+			],
+		]);
+		const models = lines.indexOf("Usage by model");
+		expect(lines.slice(models + 1)).toEqual([
+			"claude-sonnet-5-5 ($0.0136)",
+			"  1,010 input, 600 output, 3,000 cache read, 2,000 cache write",
+			"gpt-6-1-terra ($0.0405)",
+			"  20,000 input, 4,000 output, 10,000 cache read, 0 cache write",
+			"claude-haiku-5-5 ($0.0006)",
+			"  1,000 input, 1,000 output, 0 cache read, 0 cache write",
+		]);
+	});
+
+	test("usage before any response", async () => {
+		const projects = mkdtempSync(join(tmpdir(), "neon-router-tx-"));
+		const transcript = join(projects, "empty.jsonl");
+		writeFileSync(transcript, "");
+		writeFileSync(
+			join(root, "session.json"),
+			JSON.stringify({
+				session_id: SESSION,
+				transcript_path: transcript,
+			}),
+		);
+		expect(await smartRouter("usage")).toBe(
+			"Smart Routing usage\nNo completed requests yet. Run a task to see costs and savings.",
+		);
+	});
+
+	test.for([
+		["routing is off", "off"],
+		["a used token class has no price", "unpriced"],
+		["there is no session yet", "nosession"],
+	] as const)("usage is unavailable when %s", async ([, kind]) => {
+		if (kind === "off") {
+			writeSession(root);
+			writeFileSync(join(root, "state.json"), '{"enabled":false}');
+		} else if (kind === "unpriced") {
+			const { subagents } = writeSession(root);
+			writeFileSync(
+				join(subagents, "agent-g1.jsonl"),
+				jsonl([
+					assistant("g1", "glm-5-3-flash", 25, usage(10, 10, 0, 50), {
+						isSidechain: true,
+					}),
+				]),
+			);
+		} else {
+			writeFileSync(join(root, "session.json"), "{");
+		}
+		expect(await smartRouter("usage")).toBe(
+			"A Smart Routing usage estimate is not available yet. Use /usage for Claude usage and limits.",
+		);
+	});
+
+	test("a long-context response uses the gateway's override prices", async () => {
+		const { subagents } = writeSession(root);
+		// 300000 prompt tokens is over gpt-6-1-terra's 272000 override:
+		// 300000 × 2e-6 + 1000 × 7.5e-6 = 0.6075; at sonnet prices 0.6 + 0.01 = 0.61.
+		writeFileSync(
+			join(subagents, "agent-c1.jsonl"),
+			jsonl([
+				assistant("c1-r1", "gpt-6-1-terra", 10, usage(300000, 1000), {
+					isSidechain: true,
+				}),
+			]),
+		);
+		const out = await smartRouter("usage");
+		expect(out).toContain("gpt-6-1-terra ($0.6075)");
+		expect(
+			out
+				.split("\n")
+				.map(cells)
+				.find((row) => row[1] === "gpt-6-1-terra"),
+		).toEqual([
+			"2h ago",
+			"gpt-6-1-terra",
+			"claude-sonnet-5-5",
+			"$0.6100",
+			"$0.6075",
+			"$0.002500",
+		]);
+	});
+
+	test("logs lists this session's routed subagents, without prompts", async () => {
+		writeSession(root);
+		const lines = (await smartRouter("logs")).split("\n");
+		expect(lines[0]).toBe(
+			"2 routed subagents this session (showing last 2)",
+		);
+		expect(lines[1]).toBe("");
+		expect(lines[2]).toMatch(/^┌─+┐$/);
+		const body = lines
+			.slice(3, 6)
+			.map((line) => cells(line.replace(/^│|│$/g, "")));
+		expect(body).toEqual([
+			["ID", "WHEN", "TASK", "MODEL", "ROUTING"],
+			[
+				lineId(ROUTING_LINES[0]),
+				"2h ago",
+				"(prompt not recorded)",
+				"gpt-6-1-terra",
+				"2408 ms",
+			],
+			[
+				lineId(ROUTING_LINES[3]),
+				"just now",
+				"(prompt not recorded)",
+				"claude-haiku-5-5",
+				"900 ms",
+			],
+		]);
+		expect(lines[6]).toMatch(/^└─+┘$/);
+		expect(lines[7]).toBe("Show one: /smart-router logs --id <ID>");
+		// Every box line has the same width.
+		expect(new Set(lines.slice(2, 7).map((line) => line.length)).size).toBe(
+			1,
+		);
+	});
+
+	test("logs --id shows one decision with the router's cost estimates", async () => {
+		writeSession(root);
+		const id = lineId(ROUTING_LINES[0]);
+		const lines = (await smartRouter(`logs --id ${id.slice(0, 6)}`))
+			.split("\n")
+			.map((line) => line.replace(/^│ ?| ?│$/g, "").trimEnd());
+		expect(lines).toEqual([
+			expect.stringMatching(/^┌─+┐$/),
+			`Routing decision ${id} · 2h ago`,
+			"",
+			"Prompt preview:  (prompt not recorded)",
+			"Agent type:      general-purpose",
+			"Selected:        gpt-6-1-terra",
+			"Routing time:    2.4s",
+			"Rationale:       Selected gpt-6-1-terra. Chosen by the escalation rule.",
+			"",
+			"Candidates",
+			"  ○ claude-sonnet-5-5 · Est. cost: 0.0519 USD",
+			"  ● gpt-6-1-terra  (selected) · Est. cost: 0.0465 USD",
+			"  ○ claude-haiku-5-5",
+			expect.stringMatching(/^└─+┘$/),
+			"Back to the list: /smart-router logs",
+		]);
+	});
+
+	test.for([
+		["zz", "Use an ID from the table: /smart-router logs"],
+		["abc", "Use an ID from the table: /smart-router logs"],
+		["ffffffff", "decision not found"],
+	])("logs --id %s", async ([id, message]) => {
+		writeSession(root);
+		expect(await smartRouter(`logs --id ${id}`)).toBe(message);
+	});
+
+	test("logs with nothing routed", async () => {
+		writeFileSync(logFile, "");
+		writeSession(root);
+		const lines = (await smartRouter("logs")).split("\n");
+		expect(lines[1]).toMatch(
+			/^│ No routed subagents recorded this session yet\.\s+│$/,
+		);
+	});
+});
+
+describe("statusline.mjs", () => {
+	const statusline = async (stdin: string) => {
+		const result = await run("statusline.mjs", [], stdin);
+		expect(result.code).toBe(0);
+		expect(result.stderr).toBe("");
+		expect(result.stdout).not.toContain("\n");
+		return result.stdout;
+	};
+	const input = (transcript: string) =>
+		JSON.stringify({
+			session_id: SESSION,
+			transcript_path: transcript,
+			model: { id: "claude-sonnet-5-5" },
+		});
+
+	test("ON, with the session's savings", async () => {
+		const { transcript } = writeSession(root);
+		const out = await statusline(input(transcript));
+		expect(plain(out)).toBe(
+			"neon smart router  ON  — routing subagents  savings: $0.04 ",
+		);
+		// The savings segment is ug's: bold black on green.
+		expect(out).toContain("\x1b[1;30;42m savings: $0.04 \x1b[0m");
+		// A cached second run gives the same line.
+		expect(await statusline(input(transcript))).toBe(out);
+	});
+
+	test("counts running subagents", async () => {
+		const { transcript } = writeSession(root, [
+			assistant(
+				"m3",
+				"system.ai.claude-sonnet-5-5",
+				50,
+				usage(1, 1),
+				{},
+				[{ type: "tool_use", id: "T3", name: "Agent", input: {} }],
+			),
+		]);
+		expect(plain(await statusline(input(transcript)))).toContain(
+			"— routing subagents · 1 subagent running ",
+		);
+	});
+
+	test("a completion notice written before the launch result still ends the subagent", async () => {
+		// Seen in Claude Code 2.1.325: the queue-operation notice precedes the tool_result line.
+		const { transcript } = writeSession(root, [
+			assistant(
+				"m4",
+				"system.ai.claude-sonnet-5-5",
+				60,
+				usage(1, 1),
+				{},
+				[{ type: "tool_use", id: "T4", name: "Agent", input: {} }],
+			),
+			{
+				type: "queue-operation",
+				timestamp: at(61),
+				content:
+					"<task-notification>\n<task-id>z4</task-id>\n<status>failed</status>\n</task-notification>",
+			},
+			{
+				type: "user",
+				timestamp: at(61),
+				toolUseResult: { status: "async_launched", agentId: "z4" },
+				message: {
+					role: "user",
+					content: [
+						{
+							type: "tool_result",
+							tool_use_id: "T4",
+							content: "launched",
+						},
+					],
+				},
+			},
+		]);
+		expect(plain(await statusline(input(transcript)))).not.toContain(
+			"running",
+		);
+	});
+
+	test("OFF, with the way back and no amount", async () => {
+		const { transcript } = writeSession(root);
+		writeFileSync(join(root, "state.json"), '{"enabled":false}');
+		expect(plain(await statusline(input(transcript)))).toBe(
+			"neon smart router  OFF  — Reenable with '/smart-router on'",
+		);
+	});
+
+	test("no savings segment until routing changed a model", async () => {
+		const projects = mkdtempSync(join(tmpdir(), "neon-router-tx-"));
+		const transcript = join(projects, "main-only.jsonl");
+		writeFileSync(
+			transcript,
+			jsonl([
+				assistant(
+					"m1",
+					"system.ai.claude-sonnet-5-5",
+					1,
+					usage(1000, 100),
+				),
+			]),
+		);
+		expect(plain(await statusline(input(transcript)))).toBe(
+			"neon smart router  ON  — routing subagents",
+		);
+	});
+
+	test.for([
+		["{not json"],
+		[""],
+		['{"session_id":7,"transcript_path":"/nope"}'],
+	])("garbage stdin %j gives the plain state line", async ([stdin]) => {
+		expect(plain(await statusline(stdin))).toBe(
+			"neon smart router  ON  — routing subagents",
+		);
+	});
+});

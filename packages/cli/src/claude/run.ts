@@ -21,8 +21,10 @@ import { writeRoutingPlugin } from "./plugin.js";
 import { DEFAULT_ROUTER_NAME, prepareSmartRouting } from "./routing.js";
 import {
 	buildGatewaySettings,
+	type ClaudeSettings,
 	DEFAULT_MODEL,
 	GATEWAY_TOKEN_ENV,
+	hasCustomStatusLine,
 	mergeSettings,
 	readUserSettings,
 	splitSettingsArg,
@@ -91,18 +93,25 @@ export const runClaude = async (props: ClaudeProps): Promise<number> => {
 		try {
 			// Inside the try, so a failed mkdtemp still revokes the credential.
 			dir = await createLaunchDir();
-			const settingsFile = await dir.writePrivateFile(
-				"settings.json",
-				JSON.stringify(settings, null, 2),
-			);
 			const routing = props.smartRouting
 				? await smartRoutingArgs({
 						dir,
 						baseUrl,
 						token: credential.token,
 						routerName: props.routerName ?? DEFAULT_ROUTER_NAME,
+						userSettings,
 					})
 				: undefined;
+			const settingsFile = await dir.writePrivateFile(
+				"settings.json",
+				JSON.stringify(
+					routing?.statusLine
+						? { ...settings, statusLine: routing.statusLine }
+						: settings,
+					null,
+					2,
+				),
+			);
 			if (relay.received) {
 				return exitCodeFor(null, relay.received);
 			}
@@ -145,15 +154,23 @@ export const runClaude = async (props: ClaudeProps): Promise<number> => {
 };
 
 /**
- * The extra argv and env that turn on smart routing, or none when the gateway can't route
- * for this launch; then Claude Code starts exactly as it would without the flag.
+ * The extra argv, env and status line that turn on smart routing, or none when the gateway
+ * can't route for this launch; then Claude Code starts exactly as it would without the flag.
  */
 const smartRoutingArgs = async (props: {
 	dir: LaunchDir;
 	baseUrl: string;
 	token: string;
 	routerName: string;
-}): Promise<{ args: string[]; env: Record<string, string> } | undefined> => {
+	userSettings: ClaudeSettings;
+}): Promise<
+	| {
+			args: string[];
+			env: Record<string, string>;
+			statusLine?: Record<string, unknown>;
+	  }
+	| undefined
+> => {
 	const plan = await prepareSmartRouting(props);
 	if ("unavailable" in plan) {
 		log.warning(
@@ -161,15 +178,24 @@ const smartRoutingArgs = async (props: {
 		);
 		return undefined;
 	}
-	const pluginDir = await writeRoutingPlugin(props.dir, {
+	const plugin = await writeRoutingPlugin(props.dir, {
 		models: plan.models,
 		routerName: props.routerName,
+		pricing: plan.pricing,
 	});
 	log.info(
-		`Smart routing is on: subagents are routed between ${plan.models.length} models (router ${props.routerName}).`,
+		`Smart routing is on: subagents are routed between ${plan.models.length} models (router ${props.routerName}). Use /smart-router on|off|logs|usage.`,
 	);
+	// Our --settings would override the user's own status line, so theirs wins.
+	const customStatusLine = await hasCustomStatusLine(props.userSettings);
+	if (customStatusLine) {
+		log.warning(
+			"a custom statusLine is set, so the Neon smart routing status line is off; /smart-router still works",
+		);
+	}
 	return {
-		args: ["--plugin-dir", pluginDir],
+		args: ["--plugin-dir", plugin.dir, "--add-dir", plugin.addDir],
 		env: { [GATEWAY_BASE_ENV]: props.baseUrl },
+		...(customStatusLine ? {} : { statusLine: plugin.statusLine }),
 	};
 };

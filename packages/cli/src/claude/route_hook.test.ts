@@ -1,5 +1,12 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -28,6 +35,7 @@ let received: Received[];
 let server: Server;
 let base: string;
 let dir: LaunchDir;
+let root: string;
 let hook: string;
 
 beforeAll(async () => {
@@ -48,10 +56,11 @@ beforeAll(async () => {
 	);
 	base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 	dir = await createLaunchDir();
-	const root = await writeRoutingPlugin(dir, {
+	({ dir: root } = await writeRoutingPlugin(dir, {
 		models: MODELS,
 		routerName: "stable",
-	});
+		pricing: {},
+	}));
 	hook = join(root, "hooks/route.mjs");
 });
 
@@ -78,6 +87,8 @@ const pick =
 let logFile: string;
 beforeEach(() => {
 	received = [];
+	// Each test starts from the launch state: routing on.
+	writeFileSync(join(root, "state.json"), '{"enabled":true}\n');
 	respond = pick("claude-haiku-5-5");
 	logFile = join(
 		mkdtempSync(join(tmpdir(), "neon-route-log-")),
@@ -96,6 +107,7 @@ const payload = (toolInput: Record<string, unknown>) => ({
 const runHook = (
 	input: unknown,
 	env: Record<string, string | undefined> = {},
+	script = hook,
 ): Promise<{
 	stdout: string;
 	stderr: string;
@@ -104,7 +116,7 @@ const runHook = (
 }> =>
 	new Promise((resolve, reject) => {
 		const started = Date.now();
-		const child = spawn(process.execPath, [hook], {
+		const child = spawn(process.execPath, [script], {
 			env: {
 				PATH: process.env.PATH,
 				HOME: tmpdir(),
@@ -205,6 +217,9 @@ describe("route.mjs", () => {
 			rationale: "x".repeat(200),
 			latency_ms: expect.any(Number),
 			outcome: "routed",
+			parent_model: null,
+			est_cost_picked_usd: null,
+			est_cost_parent_usd: null,
 		});
 		const raw = readFileSync(logFile, "utf8");
 		expect(raw).not.toContain("SECRET-PROMPT-TEXT");
@@ -318,5 +333,162 @@ describe("route.mjs", () => {
 			JSON.parse(result.stdout).hookSpecificOutput.updatedInput
 				.subagent_type,
 		).toBe("neon-smart-routing:neon-route-claude-haiku-5-5");
+	});
+	test("a disabled state skips routing", async () => {
+		writeFileSync(join(root, "state.json"), '{"enabled":false}\n');
+		const result = await runHook(payload({ prompt: PROMPT }));
+		expect(result).toMatchObject({ code: 0, stdout: "" });
+		expect(received).toHaveLength(0);
+		expect(records()[0]).toMatchObject({
+			outcome: "skipped:disabled",
+			picked: null,
+		});
+	});
+
+	test.for([
+		["a missing state file", undefined],
+		["a malformed state file", "{not json"],
+		["a state file without a boolean", '{"enabled":"no"}'],
+	] as const)("%s means routing is on", async ([, content]) => {
+		const state = join(root, "state.json");
+		if (content === undefined) rmSync(state);
+		else writeFileSync(state, content);
+		const result = await runHook(payload({ prompt: PROMPT }));
+		expect(
+			JSON.parse(result.stdout).hookSpecificOutput.updatedInput
+				.subagent_type,
+		).toBe("neon-smart-routing:neon-route-claude-haiku-5-5");
+		expect(records()[0].outcome).toBe("routed");
+	});
+
+	test("records the router's cost estimates for the pick and the parent model", async () => {
+		const explanation = {
+			selected_model: "gpt-6-2-astra",
+			summary: "s",
+			models: [
+				{
+					id: "claude-sonnet-5-5",
+					estimated_cost_usd: 0.0519,
+					selected: false,
+				},
+				{
+					id: "gpt-6-2-astra",
+					estimated_cost_usd: 0.0465,
+					selected: true,
+				},
+				{
+					id: "claude-haiku-5-5",
+					estimated_cost_usd: 0.0123,
+					selected: false,
+				},
+			],
+		};
+		respond = (res) => {
+			res.writeHead(200, { "content-type": "application/json" });
+			res.end(
+				JSON.stringify({
+					route_selection: [
+						{
+							route_option: {
+								model: "gpt-6-2-astra",
+								harness: "claude",
+							},
+							// The gateway sends the explanation as a JSON string.
+							params: {
+								routing_explanation:
+									JSON.stringify(explanation),
+							},
+						},
+					],
+					rationale: "r",
+				}),
+			);
+		};
+		// The parent model is the lead's latest model in the transcript.
+		const transcript = join(
+			mkdtempSync(join(tmpdir(), "neon-route-tx-")),
+			"t.jsonl",
+		);
+		writeFileSync(
+			transcript,
+			[
+				{
+					type: "assistant",
+					message: { id: "m1", model: "system.ai.claude-opus-5-5" },
+				},
+				{
+					type: "assistant",
+					message: { id: "m2", model: "system.ai.claude-sonnet-5-5" },
+				},
+				{
+					type: "assistant",
+					isSidechain: true,
+					message: { id: "m3", model: "gpt-6-luna" },
+				},
+			]
+				.map((line) => JSON.stringify(line))
+				.join("\n"),
+		);
+		await runHook({
+			...payload({ prompt: PROMPT }),
+			transcript_path: transcript,
+		});
+		expect(records()[0]).toMatchObject({
+			outcome: "routed",
+			picked: "gpt-6-2-astra",
+			parent_model: "claude-sonnet-5-5",
+			est_cost_picked_usd: 0.0465,
+			est_cost_parent_usd: 0.0519,
+		});
+	});
+
+	test("without a transcript, the parent model comes from ANTHROPIC_MODEL", async () => {
+		await runHook(payload({ prompt: PROMPT }), {
+			ANTHROPIC_MODEL: "claude-sonnet-5-5",
+		});
+		expect(records()[0]).toMatchObject({
+			parent_model: "claude-sonnet-5-5",
+			est_cost_picked_usd: null,
+			est_cost_parent_usd: null,
+		});
+	});
+});
+
+describe("orchestrator.mjs", () => {
+	const orchestrator = () => join(root, "hooks/orchestrator.mjs");
+	const start = {
+		session_id: "sess-9",
+		transcript_path: "/x/sess-9.jsonl",
+		hook_event_name: "SessionStart",
+		source: "startup",
+	};
+
+	test("injects the workflow and remembers the session for /smart-router", async () => {
+		rmSync(join(root, "session.json"), { force: true });
+		const result = await runHook(start, {}, orchestrator());
+		expect(result.code).toBe(0);
+		expect(
+			JSON.parse(result.stdout).hookSpecificOutput.additionalContext,
+		).toContain("neon-orchestrator");
+		expect(
+			JSON.parse(readFileSync(join(root, "session.json"), "utf8")),
+		).toEqual({
+			session_id: "sess-9",
+			transcript_path: "/x/sess-9.jsonl",
+		});
+		expect(statSync(join(root, "session.json")).mode & 0o777).toBe(0o600);
+	});
+
+	test("injects nothing while routing is off", async () => {
+		writeFileSync(join(root, "state.json"), '{"enabled":false}');
+		const result = await runHook(start, {}, orchestrator());
+		expect(result).toMatchObject({ code: 0, stdout: "" });
+		expect(existsSync(join(root, "session.json"))).toBe(true);
+	});
+
+	test("bad stdin still injects the workflow", async () => {
+		const result = await runHook("nope", {}, orchestrator());
+		expect(result.code).toBe(0);
+		expect(result.stdout).toContain("additionalContext");
 	});
 });
