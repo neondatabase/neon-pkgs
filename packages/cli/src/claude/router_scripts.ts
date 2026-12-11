@@ -3,7 +3,14 @@
  * as strings like the routing hook (see route_hook.ts), so they reach `dist` and the binary
  * with the code that writes them. Plain Node ESM, built-ins only.
  *
- * The UX follows databricks/unity-gateway's Claude Code smart router (Apache-2.0):
+ * Adapted from databricks/unity-gateway, Copyright (2026) Databricks, Inc., licensed under
+ * the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). The text of
+ * `/smart-router` follows ug's skill-relay text path: its CLI toggle replies, its text usage
+ * report (smart_routing/codex_savings.py) and its Markdown logs (smart_routing/session_log.py).
+ * The status line follows its Claude mod (smart-routing-status.ts, claude_statusline.py).
+ * Modified for Neon: data sources, names, and the router's Est. cost in the logs detail.
+ *
+ * The UX:
  * - `/smart-router on|off|logs|usage`, its replies, and its usage line;
  * - `logs`: the routing-decision table and the one-decision view, with the router's
  *   `Est. cost: … USD` estimates;
@@ -22,8 +29,18 @@
  * followed by a brace.
  */
 
+/** The header of every generated script: each carries text adapted from ug. */
+export const SCRIPT_ATTRIBUTION = [
+	"// Adapted from databricks/unity-gateway, Copyright (2026) Databricks, Inc., licensed under",
+	"// the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0).",
+	"// Modified for Neon: data sources, names, and wording.",
+	"",
+].join("\n");
+
 /** `scripts/lib.mjs`: state, session, transcripts, pricing and formatting. */
-export const ROUTER_LIB_SOURCE = String.raw`// Written by neon claude --smart-routing. Shared by /smart-router and the status line.
+export const ROUTER_LIB_SOURCE =
+	SCRIPT_ATTRIBUTION +
+	String.raw`// Written by neon claude --smart-routing. Shared by /smart-router and the status line.
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -32,11 +49,9 @@ import { fileURLToPath } from "node:url";
 
 export const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
-const BOX_WIDTH = 73;
 const TABLE_MAX_ROWS = 20;
 const ID_PREFIX_CHARS = 8;
 const MIN_ID_PREFIX_CHARS = 4;
-const DETAIL_LABEL_WIDTH = 17;
 const PROMPT_PLACEHOLDER = "(prompt not recorded)";
 const ROUTED_AGENT_MARKER = /(^|:)neon-route-/;
 const PICO = 1000000000000n;
@@ -289,14 +304,12 @@ const fixed = (pico, digits, grouped = false) => {
   return whole + (digits ? "." + fraction : "");
 };
 
-const usageCost = (pico) =>
-  pico > 0n && pico < PICO / 10000n ? "<$0.0001" : "$" + fixed(pico, 4);
-
-const requestCost = (pico) => {
+/** ug's _report_cost: six decimals under a cent, else four; grouped thousands. */
+const reportCost = (pico) => {
   const magnitude = abs(pico);
   const sign = pico < 0n ? "-" : "";
   if (magnitude > 0n && magnitude < PICO / 1000000n) return sign + "<$0.000001";
-  return sign + "$" + fixed(magnitude, magnitude > 0n && magnitude < PICO / 100n ? 6 : 4);
+  return sign + "$" + fixed(magnitude, magnitude > 0n && magnitude < PICO / 100n ? 6 : 4, true);
 };
 
 /** ug's savings segment: a saving, or an honest cost increase. */
@@ -374,60 +387,59 @@ export const summarize = (transcriptPath) => {
   return { status: "ok", running, actual, baseline, rerouted, requests, models };
 };
 
-// ---- /smart-router usage ----
+// ---- /smart-router usage: ug's text report (smart_routing/codex_savings.py) ----
 
 export const USAGE_UNAVAILABLE =
-  "A Smart Routing usage estimate is not available yet. Use /usage for Claude usage and limits.";
+  "A Smart Routing usage estimate is not available yet. " +
+  "It requires savings enabled in a fresh session, complete usage and current endpoint prices.";
 
-const table = (headers, rows) => {
+const REQUEST_HISTORY_LIMIT = 200;
+
+/** A rich Table with box=None, padding (0, 1), collapse_padding and no edge, at width 80. */
+const textTable = (headers, rows) => {
   const widths = headers.map((header, i) => Math.max(header.length, ...rows.map((row) => row[i].length)));
-  return [headers, ...rows].map((row) =>
-    row.map((cell, i) => cell.padEnd(widths[i])).join("  ").trimEnd(),
-  );
+  return [headers, ...rows].map((row) => " " + row.map((cell, i) => cell.padEnd(widths[i])).join(" ") + " ");
 };
 
 export const usageReport = (summary) => {
-  const lines = ["Smart Routing usage"];
+  const lines = ["Smart Routing usage", "Completed turns; current command excluded."];
   if (summary.status === "empty") {
     lines.push("No completed requests yet. Run a task to see costs and savings.");
     return lines.join("\n");
   }
-  const saved = summary.baseline - summary.actual;
-  lines.push("Actual estimated cost:   " + usageCost(summary.actual));
-  lines.push("Baseline estimated cost: " + usageCost(summary.baseline));
-  if (summary.baseline > 0n) {
-    const segment = savingsSegment(saved, summary.baseline);
-    lines.push("Smart Routing   Est. " + (segment.saved ? "saved" : "extra cost") + " " + segment.amount + " (" + segment.percent + ")");
-  }
-  lines.push("", "Requests (completed responses; newest last)");
-  const shown = summary.requests.slice(-TABLE_MAX_ROWS);
+  const segment = savingsSegment(summary.baseline - summary.actual, summary.baseline);
+  lines.push("Actual estimated cost:   " + reportCost(summary.actual));
+  lines.push("Baseline estimated cost: " + reportCost(summary.baseline));
+  lines.push("Est. " + (segment.saved ? "saved" : "extra cost") + ": " + segment.amount + " (" + segment.percent + ")");
+  lines.push("", "Requests (newest last)");
+  const shown = summary.requests.slice(-REQUEST_HISTORY_LIMIT);
   const now = Date.now() / 1000;
   lines.push(
-    ...table(
+    ...textTable(
       ["When", "Model", "Baseline", "Would cost", "Actual", "Saved"],
       shown.map((row) => [
-        row.at === null ? "Unknown" : age(row.at, now),
+        age(row.at, now),
         clean(row.model),
         clean(row.baseline_model),
-        requestCost(row.baseline),
-        requestCost(row.actual),
-        requestCost(row.baseline - row.actual),
+        reportCost(row.baseline),
+        reportCost(row.actual),
+        reportCost(row.baseline - row.actual),
       ]),
     ),
   );
   if (shown.length < summary.requests.length) {
-    lines.push("Older or unavailable requests are not shown; their retained totals are included above.");
+    lines.push("Older or unavailable requests are omitted; totals include retained usage.");
   }
   lines.push("", "Usage by model");
   for (const [model, row] of summary.models) {
     const n = (value) => value.toLocaleString("en-US");
-    lines.push(clean(model) + " (" + usageCost(row.cost) + ")");
+    lines.push(clean(model) + " (" + reportCost(row.cost) + ")");
     lines.push("  " + n(row.tokens.input) + " input, " + n(row.tokens.output) + " output, " + n(row.tokens.cache_read) + " cache read, " + n(row.tokens.cache_write) + " cache write");
   }
   return lines.join("\n");
 };
 
-// ---- /smart-router logs ----
+// ---- /smart-router logs: ug's Markdown rendering (smart_routing/session_log.py) ----
 
 const routingLogPath = () =>
   process.env.NEON_CLAUDE_ROUTING_LOG || join(homedir(), ".neon", "claude-routing.jsonl");
@@ -455,48 +467,45 @@ export const sessionDecisions = (sessionId) => {
   return decisions;
 };
 
-const truncate = (text, width) => (text.length <= width ? text : text.slice(0, width - 1) + "…");
-
-const drawBox = (lines) => {
-  const border = "─".repeat(BOX_WIDTH + 2);
-  return ["┌" + border + "┐", ...lines.map((line) => "│ " + line.padEnd(BOX_WIDTH) + " │"), "└" + border + "┘"].join("\n");
-};
-
 const at = (record) => Date.parse(record.ts) / 1000;
 const routingMs = (record) => (Number.isFinite(record.latency_ms) ? record.latency_ms : 0);
+const TICK = String.fromCharCode(96);
+
+/** ug's _markdown_text: one line, HTML-escaped, Markdown punctuation as character references. */
+const markdownText = (text) =>
+  clean(text)
+    .split(/\s+/)
+    .filter(Boolean)
+    .join(" ")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/[\\\x60*_\[\]{}()!|~$]/g, (match) => "&#" + match.charCodeAt(0) + ";");
+
+const markdownTable = (headers, rows) =>
+  [headers, headers.map(() => "---"), ...rows]
+    .map((row) => "| " + row.map(markdownText).join(" | ") + " |")
+    .join("\n");
 
 export const logsTable = (decisions) => {
-  if (decisions.length === 0) return drawBox(["No routed subagents recorded this session yet."]);
+  if (decisions.length === 0) return "No routed subagents recorded this session yet.";
   const shown = decisions.slice(-TABLE_MAX_ROWS);
   const now = Date.now() / 1000;
-  const headers = ["ID", "WHEN", "TASK", "MODEL", "ROUTING"];
   const rows = shown.map(({ id, record }) => [
-    id.slice(0, ID_PREFIX_CHARS),
+    clean(id.slice(0, ID_PREFIX_CHARS)),
     age(at(record), now),
     PROMPT_PLACEHOLDER,
     clean(record.picked),
     Math.round(routingMs(record)) + " ms",
   ]);
-  const widths = headers.map((header, i) => Math.max(header.length, ...rows.map((row) => row[i].length)));
-  // Fit the box: the task column shrinks first, then the model.
-  let overflow = widths.reduce((sum, width) => sum + width, 0) + 2 * (widths.length - 1) - BOX_WIDTH;
-  widths[2] = Math.max(12, widths[2] - Math.max(overflow, 0));
-  overflow = widths.reduce((sum, width) => sum + width, 0) + 2 * (widths.length - 1) - BOX_WIDTH;
-  widths[3] = Math.max(headers[3].length, widths[3] - Math.max(overflow, 0));
-  const lines = [headers, ...rows].map((row) =>
-    row.map((cell, i) => truncate(cell, widths[i]).padEnd(widths[i])).join("  "),
-  );
   return [
     decisions.length + " routed subagents this session (showing last " + shown.length + ")",
-    "",
-    drawBox(lines),
-    "Show one: /smart-router logs --id <ID>",
-  ].join("\n");
+    markdownTable(["ID", "WHEN", "TASK", "MODEL", "ROUTING"], rows),
+    "Show one: " + TICK + "/smart-router logs --id <ID>" + TICK,
+  ].join("\n\n");
 };
 
-export const ID_HINT = "Use an ID from the table: /smart-router logs";
-
-/** An exact id, or a unique prefix of at least four characters. */
+/** ug's find_decision: an exact id, or a unique prefix of at least four characters. */
 export const findDecision = (decisions, query) => {
   const exact = decisions.find((decision) => decision.id === query);
   if (exact) return exact;
@@ -507,23 +516,7 @@ export const findDecision = (decisions, query) => {
   return matches[0];
 };
 
-const wrap = (label, value) => {
-  const lines = [];
-  let line = label.padEnd(DETAIL_LABEL_WIDTH);
-  let empty = true;
-  for (const word of value.split(/\s+/).filter(Boolean)) {
-    if (!empty && line.length + 1 + word.length > BOX_WIDTH) {
-      lines.push(line);
-      line = " ".repeat(DETAIL_LABEL_WIDTH);
-      empty = true;
-    }
-    line += (empty ? "" : " ") + word;
-    empty = false;
-  }
-  lines.push(line.trimEnd());
-  return lines;
-};
-
+/** ug's routing-logs Est. cost text, for the router's estimates (Neon addition to this view). */
 const estimatedCostText = (value) => {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return undefined;
   const amount = value > 0 && value < 1e-6 ? "<0.000001" : value.toFixed(6).replace(/\.?0+$/, "");
@@ -531,47 +524,46 @@ const estimatedCostText = (value) => {
 };
 
 export const decisionDetail = ({ id, record }) => {
-  const subagent = typeof record.subagent_type_in === "string" && record.subagent_type_in && !ROUTED_AGENT_MARKER.test(record.subagent_type_in)
+  const subagent = typeof record.subagent_type_in === "string" && !ROUTED_AGENT_MARKER.test(record.subagent_type_in)
     ? record.subagent_type_in
     : undefined;
-  const rationale = typeof record.rationale === "string" && record.rationale.trim()
-    ? record.rationale
-    : "No rationale returned.";
-  const fields = [["Prompt preview:", PROMPT_PLACEHOLDER]];
-  if (subagent) fields.push(["Agent type:", clean(subagent)]);
-  fields.push(
-    ["Selected:", clean(record.picked)],
-    ["Routing time:", (routingMs(record) / 1000).toFixed(1) + "s"],
-    ["Rationale:", clean(rationale)],
+  const rationale = (typeof record.rationale === "string" ? record.rationale.trim() : "") || "No rationale returned.";
+  const rows = [["Prompt preview", PROMPT_PLACEHOLDER]];
+  if (subagent !== undefined) rows.push(["Agent type", clean(subagent)]);
+  rows.push(
+    ["Selected", clean(record.picked)],
+    ["Routing time", (routingMs(record) / 1000).toFixed(1) + "s"],
+    ["Rationale", clean(rationale)],
   );
   const lines = [
-    "Routing decision " + id.slice(0, ID_PREFIX_CHARS) + " · " + age(at(record)),
+    "### " + markdownText("Routing decision " + clean(id.slice(0, ID_PREFIX_CHARS)) + " · " + age(at(record))),
     "",
-    ...fields.flatMap(([label, value]) => wrap(label, value)),
+    markdownTable(["Field", "Value"], rows),
   ];
   const offered = Array.isArray(record.offered) ? record.offered.filter((model) => typeof model === "string") : [];
   if (offered.length) {
-    lines.push("", "Candidates");
+    lines.push("", "**Candidates**", "");
     for (const model of offered) {
       const selected = model === record.picked;
       const cost = estimatedCostText(
         selected ? record.est_cost_picked_usd : model === record.parent_model ? record.est_cost_parent_usd : undefined,
       );
-      const line = "  " + (selected ? "●" : "○") + " " + clean(model) + (selected ? "  (selected)" : "") + (cost ? " · " + cost : "");
-      lines.push(truncate(line, BOX_WIDTH));
+      lines.push("- " + markdownText(model) + (selected ? "  (selected)" : "") + (cost ? " · " + markdownText(cost) : ""));
     }
   }
-  return drawBox(lines) + "\nBack to the list: /smart-router logs";
+  lines.push("", "Back to the list: " + TICK + "/smart-router logs" + TICK);
+  return lines.join("\n");
 };
 `;
 
 /** `scripts/smart-router.mjs <args>`: what `/smart-router` runs. Always exits 0. */
-export const SMART_ROUTER_SCRIPT_SOURCE = String.raw`// Written by neon claude --smart-routing: /smart-router on|off|logs|usage.
+export const SMART_ROUTER_SCRIPT_SOURCE =
+	SCRIPT_ATTRIBUTION +
+	String.raw`// Written by neon claude --smart-routing: /smart-router on|off|logs|usage.
 import {
   currentSession,
   decisionDetail,
   findDecision,
-  ID_HINT,
   logsTable,
   routingEnabled,
   sessionDecisions,
@@ -582,16 +574,18 @@ import {
 } from "./lib.mjs";
 
 const USAGE = "Usage: /smart-router on|off|logs|usage";
+// ug's CLI prints its toggle replies with print_success, which leads with this mark.
+const SUCCESS = "✔ ";
 
 const toggle = (enabled) => {
   const state = enabled ? "on" : "off";
-  if (routingEnabled() === enabled) return "Smart Router is already " + state + " for this session";
+  if (routingEnabled() === enabled) return SUCCESS + "Smart Router is already " + state + " for this session";
   try {
     setRoutingEnabled(enabled);
   } catch {
     return "Could not update Smart Router. Check the launch directory's permissions; retry or restart neon claude.";
   }
-  return "Smart Router is " + state + " for this session";
+  return SUCCESS + "Smart Router is " + state + " for this session";
 };
 
 const logs = (args) => {
@@ -599,12 +593,11 @@ const logs = (args) => {
   const decisions = session ? sessionDecisions(session.sessionId) : [];
   if (args.length === 0) return logsTable(decisions);
   if (args.length !== 2 || args[0] !== "--id") return USAGE;
-  const query = args[1].toLowerCase();
-  if (!/^[0-9a-f]{4,64}$/.test(query)) return ID_HINT;
+  // Text-mode failures read like ug's smart-router-logs: "error: <message>".
   try {
-    return decisionDetail(findDecision(decisions, query));
+    return decisionDetail(findDecision(decisions, args[1].toLowerCase()));
   } catch (err) {
-    return err instanceof Error ? err.message : ID_HINT;
+    return "error: " + (err instanceof Error ? err.message : "decision not found");
   }
 };
 
@@ -612,7 +605,9 @@ const usage = () => {
   const session = currentSession();
   if (!routingEnabled() || !session || !session.transcriptPath) return USAGE_UNAVAILABLE;
   const summary = summarize(session.transcriptPath);
-  return summary.status === "unavailable" ? USAGE_UNAVAILABLE : usageReport(summary);
+  // Like ug, no estimate without a positive baseline to compare against.
+  if (summary.status === "unavailable" || (summary.status === "ok" && summary.baseline <= 0n)) return USAGE_UNAVAILABLE;
+  return usageReport(summary);
 };
 
 const run = () => {
@@ -635,7 +630,9 @@ process.stdout.write(text + "\n", () => process.exit(0));
 `;
 
 /** `scripts/statusline.mjs`: the `statusLine` command. One line, always exits 0. */
-export const STATUSLINE_SOURCE = `// Written by neon claude --smart-routing: the Neon smart router status line.
+export const STATUSLINE_SOURCE =
+	SCRIPT_ATTRIBUTION +
+	`// Written by neon claude --smart-routing: the Neon smart router status line.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -746,11 +743,12 @@ Modified for Neon: a launch-scoped script runs the command, and the wording.
 
 !\`node ${script} '$ARGUMENTS'\`
 
-Relay the output above and stop. For \`logs\` and \`usage\`, reply with ONLY a fenced \`text\`
-code block containing it exactly, with no text before or after it: preserve every row and
-amount, and do not recalculate, summarize, or run other tools. Otherwise return the one-line
-result as it is. Keep replies in ordinary product language; do not show file paths or internal
-names unless the user asks about the implementation.
+Relay the output above and stop. For \`usage\`, reply with ONLY a fenced \`text\` code block
+containing the report exactly, with no text before or after it. Preserve every row and
+amount; do not recalculate, summarize, or run other tools. For \`logs\`, reply with ONLY the
+output exactly, as Markdown, with no text before or after it. Otherwise return the result
+briefly, then stop. Keep replies in ordinary product language; do not show file paths or
+internal names unless the user asks about the implementation.
 
 The usage figures are estimates: this session's token counts from its transcript, priced
 with the gateway's list prices. A routed subagent's baseline is the lead model it ran under.

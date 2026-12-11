@@ -341,24 +341,22 @@ const state = () => JSON.parse(readFileSync(join(root, "state.json"), "utf8"));
 
 const plain = (text: string) => text.replace(/\x1b\[[0-9;]*m/g, "");
 
-/** A table row's cells: columns are separated by two or more spaces. */
-const cells = (line: string) => line.trim().split(/\s{2,}/);
-
 describe("smart-router.mjs", () => {
-	test("off and on toggle the state, with ug's replies", async () => {
+	test("off and on toggle the state, with ug's CLI replies", async () => {
+		// ug's CLI (cli.py:4395-4396) prints them with print_success's check mark.
 		expect(await smartRouter("off")).toBe(
-			"Smart Router is off for this session",
+			"✔ Smart Router is off for this session",
 		);
 		expect(state()).toEqual({ enabled: false });
 		expect(await smartRouter("off")).toBe(
-			"Smart Router is already off for this session",
+			"✔ Smart Router is already off for this session",
 		);
 		expect(await smartRouter(" ON ")).toBe(
-			"Smart Router is on for this session",
+			"✔ Smart Router is on for this session",
 		);
 		expect(state()).toEqual({ enabled: true });
 		expect(await smartRouter("on")).toBe(
-			"Smart Router is already on for this session",
+			"✔ Smart Router is already on for this session",
 		);
 	});
 
@@ -372,63 +370,33 @@ describe("smart-router.mjs", () => {
 		);
 	});
 
-	test("usage prices the session's responses and the routing savings", async () => {
+	test("usage is ug's text report, with the hand-priced totals", async () => {
 		writeSession(root);
-		const lines = (await smartRouter("usage")).split("\n");
-		expect(lines.slice(0, 4)).toEqual([
-			"Smart Routing usage",
-			"Actual estimated cost:   $0.0547",
-			"Baseline estimated cost: $0.0962",
-			"Smart Routing   Est. saved $0.04 (43%)",
-		]);
-		const requests = lines.indexOf(
-			"Requests (completed responses; newest last)",
+		// The expected text is what ug's render_usage_report prints for these figures.
+		expect(await smartRouter("usage")).toBe(
+			[
+				"Smart Routing usage",
+				"Completed turns; current command excluded.",
+				"Actual estimated cost:   $0.0547",
+				"Baseline estimated cost: $0.0962",
+				"Est. saved: $0.04 (43%)",
+				"",
+				"Requests (newest last)",
+				" When   Model             Baseline          Would cost Actual    Saved   ",
+				" 2h ago claude-sonnet-5-5 claude-sonnet-5-5 $0.008000  $0.008000 $0.0000 ",
+				" 2h ago claude-sonnet-5-5 claude-sonnet-5-5 $0.005620  $0.005620 $0.0000 ",
+				" 2h ago gpt-6-1-terra     claude-sonnet-5-5 $0.0820    $0.0405   $0.0415 ",
+				" 2h ago claude-haiku-5-5  claude-haiku-5-5  $0.000600  $0.000600 $0.0000 ",
+				"",
+				"Usage by model",
+				"claude-sonnet-5-5 ($0.0136)",
+				"  1,010 input, 600 output, 3,000 cache read, 2,000 cache write",
+				"gpt-6-1-terra ($0.0405)",
+				"  20,000 input, 4,000 output, 10,000 cache read, 0 cache write",
+				"claude-haiku-5-5 ($0.000600)",
+				"  1,000 input, 1,000 output, 0 cache read, 0 cache write",
+			].join("\n"),
 		);
-		expect(requests).toBeGreaterThan(0);
-		expect(lines.slice(requests + 1, requests + 6).map(cells)).toEqual([
-			["When", "Model", "Baseline", "Would cost", "Actual", "Saved"],
-			[
-				"2h ago",
-				"claude-sonnet-5-5",
-				"claude-sonnet-5-5",
-				"$0.008000",
-				"$0.008000",
-				"$0.0000",
-			],
-			[
-				"2h ago",
-				"claude-sonnet-5-5",
-				"claude-sonnet-5-5",
-				"$0.005620",
-				"$0.005620",
-				"$0.0000",
-			],
-			[
-				"2h ago",
-				"gpt-6-1-terra",
-				"claude-sonnet-5-5",
-				"$0.0820",
-				"$0.0405",
-				"$0.0415",
-			],
-			[
-				"2h ago",
-				"claude-haiku-5-5",
-				"claude-haiku-5-5",
-				"$0.000600",
-				"$0.000600",
-				"$0.0000",
-			],
-		]);
-		const models = lines.indexOf("Usage by model");
-		expect(lines.slice(models + 1)).toEqual([
-			"claude-sonnet-5-5 ($0.0136)",
-			"  1,010 input, 600 output, 3,000 cache read, 2,000 cache write",
-			"gpt-6-1-terra ($0.0405)",
-			"  20,000 input, 4,000 output, 10,000 cache read, 0 cache write",
-			"claude-haiku-5-5 ($0.0006)",
-			"  1,000 input, 1,000 output, 0 cache read, 0 cache write",
-		]);
 	});
 
 	test("usage before any response", async () => {
@@ -443,7 +411,7 @@ describe("smart-router.mjs", () => {
 			}),
 		);
 		expect(await smartRouter("usage")).toBe(
-			"Smart Routing usage\nNo completed requests yet. Run a task to see costs and savings.",
+			"Smart Routing usage\nCompleted turns; current command excluded.\nNo completed requests yet. Run a task to see costs and savings.",
 		);
 	});
 
@@ -451,6 +419,7 @@ describe("smart-router.mjs", () => {
 		["routing is off", "off"],
 		["a used token class has no price", "unpriced"],
 		["there is no session yet", "nosession"],
+		["nothing has a cost", "free"],
 	] as const)("usage is unavailable when %s", async ([, kind]) => {
 		if (kind === "off") {
 			writeSession(root);
@@ -465,11 +434,32 @@ describe("smart-router.mjs", () => {
 					}),
 				]),
 			);
+		} else if (kind === "free") {
+			const projects = mkdtempSync(join(tmpdir(), "neon-router-tx-"));
+			const transcript = join(projects, "free.jsonl");
+			writeFileSync(
+				transcript,
+				jsonl([
+					assistant(
+						"m0",
+						"system.ai.claude-sonnet-5-5",
+						1,
+						usage(0, 0),
+					),
+				]),
+			);
+			writeFileSync(
+				join(root, "session.json"),
+				JSON.stringify({
+					session_id: SESSION,
+					transcript_path: transcript,
+				}),
+			);
 		} else {
 			writeFileSync(join(root, "session.json"), "{");
 		}
 		expect(await smartRouter("usage")).toBe(
-			"A Smart Routing usage estimate is not available yet. Use /usage for Claude usage and limits.",
+			"A Smart Routing usage estimate is not available yet. It requires savings enabled in a fresh session, complete usage and current endpoint prices.",
 		);
 	});
 
@@ -490,10 +480,11 @@ describe("smart-router.mjs", () => {
 		expect(
 			out
 				.split("\n")
-				.map(cells)
-				.find((row) => row[1] === "gpt-6-1-terra"),
+				.map((line) => line.trim().split(/\s+/))
+				.find((row) => row[2] === "gpt-6-1-terra"),
 		).toEqual([
-			"2h ago",
+			"2h",
+			"ago",
 			"gpt-6-1-terra",
 			"claude-sonnet-5-5",
 			"$0.6100",
@@ -502,71 +493,52 @@ describe("smart-router.mjs", () => {
 		]);
 	});
 
-	test("logs lists this session's routed subagents, without prompts", async () => {
+	test("logs is ug's Markdown table of this session's routed subagents", async () => {
 		writeSession(root);
-		const lines = (await smartRouter("logs")).split("\n");
-		expect(lines[0]).toBe(
-			"2 routed subagents this session (showing last 2)",
-		);
-		expect(lines[1]).toBe("");
-		expect(lines[2]).toMatch(/^┌─+┐$/);
-		const body = lines
-			.slice(3, 6)
-			.map((line) => cells(line.replace(/^│|│$/g, "")));
-		expect(body).toEqual([
-			["ID", "WHEN", "TASK", "MODEL", "ROUTING"],
+		expect(await smartRouter("logs")).toBe(
 			[
-				lineId(ROUTING_LINES[0]),
-				"2h ago",
-				"(prompt not recorded)",
-				"gpt-6-1-terra",
-				"2408 ms",
-			],
-			[
-				lineId(ROUTING_LINES[3]),
-				"just now",
-				"(prompt not recorded)",
-				"claude-haiku-5-5",
-				"900 ms",
-			],
-		]);
-		expect(lines[6]).toMatch(/^└─+┘$/);
-		expect(lines[7]).toBe("Show one: /smart-router logs --id <ID>");
-		// Every box line has the same width.
-		expect(new Set(lines.slice(2, 7).map((line) => line.length)).size).toBe(
-			1,
+				"2 routed subagents this session (showing last 2)",
+				"",
+				"| ID | WHEN | TASK | MODEL | ROUTING |",
+				"| --- | --- | --- | --- | --- |",
+				`| ${lineId(ROUTING_LINES[0])} | 2h ago | &#40;prompt not recorded&#41; | gpt-6-1-terra | 2408 ms |`,
+				`| ${lineId(ROUTING_LINES[3])} | just now | &#40;prompt not recorded&#41; | claude-haiku-5-5 | 900 ms |`,
+				"",
+				"Show one: `/smart-router logs --id <ID>`",
+			].join("\n"),
 		);
 	});
 
-	test("logs --id shows one decision with the router's cost estimates", async () => {
+	test("logs --id is ug's Markdown detail, plus the router's cost estimates", async () => {
 		writeSession(root);
 		const id = lineId(ROUTING_LINES[0]);
-		const lines = (await smartRouter(`logs --id ${id.slice(0, 6)}`))
-			.split("\n")
-			.map((line) => line.replace(/^│ ?| ?│$/g, "").trimEnd());
-		expect(lines).toEqual([
-			expect.stringMatching(/^┌─+┐$/),
-			`Routing decision ${id} · 2h ago`,
-			"",
-			"Prompt preview:  (prompt not recorded)",
-			"Agent type:      general-purpose",
-			"Selected:        gpt-6-1-terra",
-			"Routing time:    2.4s",
-			"Rationale:       Selected gpt-6-1-terra. Chosen by the escalation rule.",
-			"",
-			"Candidates",
-			"  ○ claude-sonnet-5-5 · Est. cost: 0.0519 USD",
-			"  ● gpt-6-1-terra  (selected) · Est. cost: 0.0465 USD",
-			"  ○ claude-haiku-5-5",
-			expect.stringMatching(/^└─+┘$/),
-			"Back to the list: /smart-router logs",
-		]);
+		expect(await smartRouter(`logs --id ${id.slice(0, 6)}`)).toBe(
+			[
+				`### Routing decision ${id} · 2h ago`,
+				"",
+				"| Field | Value |",
+				"| --- | --- |",
+				"| Prompt preview | &#40;prompt not recorded&#41; |",
+				"| Agent type | general-purpose |",
+				"| Selected | gpt-6-1-terra |",
+				"| Routing time | 2.4s |",
+				"| Rationale | Selected gpt-6-1-terra. Chosen by the escalation rule. |",
+				"",
+				"**Candidates**",
+				"",
+				"- claude-sonnet-5-5 · Est. cost: 0.0519 USD",
+				"- gpt-6-1-terra  (selected) · Est. cost: 0.0465 USD",
+				"- claude-haiku-5-5",
+				"",
+				"Back to the list: `/smart-router logs`",
+			].join("\n"),
+		);
 	});
 
 	test.for([
-		["zz", "Use an ID from the table: /smart-router logs"],
-		["abc", "Use an ID from the table: /smart-router logs"],
-		["ffffffff", "decision not found"],
+		["zz", "error: decision id must be at least 4 characters"],
+		["abc", "error: decision id must be at least 4 characters"],
+		["ffffffff", "error: decision not found"],
 	])("logs --id %s", async ([id, message]) => {
 		writeSession(root);
 		expect(await smartRouter(`logs --id ${id}`)).toBe(message);
@@ -575,10 +547,24 @@ describe("smart-router.mjs", () => {
 	test("logs with nothing routed", async () => {
 		writeFileSync(logFile, "");
 		writeSession(root);
-		const lines = (await smartRouter("logs")).split("\n");
-		expect(lines[1]).toMatch(
-			/^│ No routed subagents recorded this session yet\.\s+│$/,
+		expect(await smartRouter("logs")).toBe(
+			"No routed subagents recorded this session yet.",
 		);
+	});
+
+	test.for([
+		["lib.mjs"],
+		["smart-router.mjs"],
+		["statusline.mjs"],
+	])("%s carries the ug attribution header", ([script]) => {
+		const header = readFileSync(join(root, "scripts", script), "utf8")
+			.split("\n")
+			.filter((line) => line.startsWith("//"))
+			.slice(0, 4)
+			.join("\n");
+		expect(header).toContain("databricks/unity-gateway");
+		expect(header).toContain("Copyright (2026) Databricks, Inc.");
+		expect(header).toContain("Apache License, Version 2.0");
 	});
 });
 
