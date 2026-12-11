@@ -15916,8 +15916,8 @@
                     },
                     "jwt_role_claim_key": {
                         "type": "string",
-                        "description": "JWT claim key to use for role extraction",
-                        "default": ".role"
+                        "description": "JSON path to the JWT claim that holds the database role: `$` followed by `.name`, `[\"key\"]` or `[n]` segments, such as `$.role` or `$.user.role`.",
+                        "default": "$.role"
                     },
                     "jwt_cache_max_lifetime": {
                         "type": "integer",

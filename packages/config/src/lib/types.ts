@@ -246,7 +246,7 @@ export interface DataApiSettings {
 	dbMaxRows?: number;
 	/** Schemas exposed via the API (`db_schemas`). Default `["public"]`. */
 	dbSchemas?: string[];
-	/** JWT claim key used for role extraction (`jwt_role_claim_key`). Default `".role"`. */
+	/** JSON path to the JWT claim that holds the database role, such as `"$.user.role"` (`jwt_role_claim_key`). Default `"$.role"`. */
 	jwtRoleClaimKey?: string;
 	/** Maximum lifetime of the JWT cache, in seconds (`jwt_cache_max_lifetime`). */
 	jwtCacheMaxLifetime?: number;
