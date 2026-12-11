@@ -79,6 +79,13 @@ function oldProxyResponse(): Response {
 	});
 }
 
+/** The public key with an all-zero X25519 part, a point of small order. */
+function withZeroX25519(pub: string): Uint8Array {
+	const bytes = fromBase64Url(pub);
+	bytes.fill(0, 1184);
+	return bytes;
+}
+
 /** The public key with its first ML-KEM coefficient set to q, 3329. */
 function withCoefficientAtQ(pub: string): Uint8Array {
 	const bytes = fromBase64Url(pub);
@@ -660,6 +667,10 @@ describe("Realtime key cache", () => {
 				}),
 			],
 		],
+		[
+			"an X25519 part of small order",
+			[jwk(primary, { pub: toBase64Url(withZeroX25519(primary.pub)) })],
+		],
 		["a fractional use_since", [jwk(primary, { use_since: NOW + 0.5 })]],
 		["a negative use_since", [jwk(primary, { use_since: -1 })]],
 		["a string use_since", [jwk(primary, { use_since: String(NOW) })]],
@@ -736,6 +747,8 @@ describe("Realtime key cache", () => {
 					pub: "AAAA",
 				}),
 				jwk(primary, { use: "sig" }),
+				// One it would otherwise pick, but can't seal to.
+				jwk(primary, { pub: toBase64Url(withZeroX25519(primary.pub)) }),
 				jwk(secondary),
 			]),
 		);

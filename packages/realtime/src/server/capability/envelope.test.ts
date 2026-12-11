@@ -18,6 +18,7 @@ import {
 	fromBase64Url,
 	openEnvelope,
 	publicKeyOf,
+	testSuite,
 	toBase64Url,
 } from "./envelope.test-helpers.js";
 import { createEnvelopeIssuer } from "./issuer.js";
@@ -139,6 +140,36 @@ describe("X-Wing", () => {
 		lastAtQ[1150] = ((lastAtQ[1150] as number) & 0x0f) | 0x10;
 		lastAtQ[1151] = 0xd0;
 		expect(isXWingPublicKey(lastAtQ)).toBe(false);
+	});
+
+	// The X25519 values of small order: 0, 1, the two points of order 8, and
+	// p - 1, p and p + 1, little-endian.
+	const LOW_ORDER = [
+		"0000000000000000000000000000000000000000000000000000000000000000",
+		"0100000000000000000000000000000000000000000000000000000000000000",
+		"e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800",
+		"5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f1157",
+		"ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+		"edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+		"eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+	].flatMap((value) => {
+		const withTopBit = hex(value);
+		withTopBit[31] = (withTopBit[31] as number) | 0x80;
+		return [hex(value), withTopBit];
+	});
+
+	it.each(
+		LOW_ORDER.map((value) => [toHex(value), value] as const),
+	)("refuses an X25519 part of small order, %s, which can't be sealed to", async (_, value) => {
+		const key = hex(vectors.xwing.vectors[0]?.pk ?? "");
+		key.set(value, 1184);
+		expect(isXWingPublicKey(key)).toBe(false);
+		await expect(
+			testSuite.Seal(
+				await testSuite.DeserializePublicKey(key),
+				new Uint8Array(1),
+			),
+		).rejects.toThrow();
 	});
 });
 

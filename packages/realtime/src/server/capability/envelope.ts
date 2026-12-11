@@ -4,7 +4,7 @@ import {
 	KDF_HKDF_SHA256,
 	KEM_MLKEM768_X25519,
 } from "hpke";
-import { encodeBase64Url, utf8 } from "./crypto.js";
+import { encodeBase64Url, encodeHex, utf8 } from "./crypto.js";
 import type { RealtimeQueryCapabilityV3 } from "./schema/realtime-query-capability-v3.gen.js";
 
 export const ENVELOPE_ALG = "HPKE-XWING-SHA256-A256GCM";
@@ -14,7 +14,20 @@ const MAX_ENVELOPE_BYTES = 256 * 1024;
 // then a 32-byte seed), then X25519's 32-byte public key.
 const XWING_PUBLIC_KEY_BYTES = 1216;
 const MLKEM_COEFFICIENT_BYTES = 1152;
+const MLKEM_PUBLIC_KEY_BYTES = 1184;
 const MLKEM_Q = 3329;
+// X25519 public values of small order, as libsodium lists them, with the top
+// bit cleared since X25519 ignores it. Sealing to one gives an all-zero shared
+// secret, which both suites refuse.
+const LOW_ORDER_X25519 = new Set([
+	"0000000000000000000000000000000000000000000000000000000000000000",
+	"0100000000000000000000000000000000000000000000000000000000000000",
+	"e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800",
+	"5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f1157",
+	"ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+	"edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+	"eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+]);
 
 export type EnvelopeHeader = RealtimeQueryCapabilityV3["protected"];
 export type EnvelopeClaims = RealtimeQueryCapabilityV3["claims"];
@@ -33,10 +46,11 @@ export interface EnvelopeKey {
 }
 
 /**
- * Whether `key` is a valid X-Wing public key: 1216 bytes, with every ML-KEM
- * coefficient below q (FIPS 203's encapsulation key check). Web Crypto checks
- * this on import, but the JavaScript suite only once it seals, so checking it
- * here treats a key the same on every runtime.
+ * Whether `key` is an X-Wing public key the SDK can seal to: 1216 bytes, every
+ * ML-KEM coefficient below q (FIPS 203's encapsulation key check), and an
+ * X25519 part that isn't of small order. Web Crypto checks the coefficients on
+ * import, but the JavaScript suite only once it seals, so checking here treats
+ * a key the same on every runtime.
  */
 export function isXWingPublicKey(key: Uint8Array): boolean {
 	if (key.length !== XWING_PUBLIC_KEY_BYTES) return false;
@@ -47,7 +61,9 @@ export function isXWingPublicKey(key: Uint8Array): boolean {
 		if ((b0 | ((b1 & 0x0f) << 8)) >= MLKEM_Q) return false;
 		if (((b1 >> 4) | (b2 << 4)) >= MLKEM_Q) return false;
 	}
-	return true;
+	const x25519 = key.slice(MLKEM_PUBLIC_KEY_BYTES);
+	x25519[31] = (x25519[31] as number) & 0x7f;
+	return !LOW_ORDER_X25519.has(encodeHex(x25519));
 }
 
 let nativeSuite: CipherSuite | undefined;
