@@ -441,6 +441,9 @@ describe.sequential("e2e — @neon/tools SQL tools", () => {
 			"id",
 			"name",
 		]);
+		expect(data.raw.indexes.map((index) => index.name)).toEqual([
+			"items_pkey",
+		]);
 		expect(data.raw.constraints).toContainEqual(
 			expect.objectContaining({ type: "PRIMARY KEY" }),
 		);
@@ -453,6 +456,42 @@ describe.sequential("e2e — @neon/tools SQL tools", () => {
 		await expect(missing).rejects.toThrow(
 			"Table not found: does_not_exist",
 		);
+	});
+
+	it("schema.describeTable lists indexes on the partitioned parent", async () => {
+		await run(
+			"CREATE TABLE parted (id int PRIMARY KEY, value int) PARTITION BY RANGE (id)",
+		);
+		try {
+			await run(
+				"CREATE TABLE parted_1 PARTITION OF parted FOR VALUES FROM (0) TO (1000)",
+			);
+			await run(
+				"CREATE TABLE parted_2 PARTITION OF parted FOR VALUES FROM (1000) TO (2000)",
+			);
+			await run("CREATE INDEX parted_value_idx ON parted (value)");
+			await run(
+				"CREATE INDEX parted_1_child_only ON parted_1 (id, value)",
+			);
+
+			const { data } = await tools["schema.describeTable"].execute({
+				project_id: projectId,
+				table_name: "public.parted",
+			});
+			expect(data.raw.indexes.map((index) => index.name).sort()).toEqual([
+				"parted_pkey",
+				"parted_value_idx",
+			]);
+			expect(data.raw.constraints).toContainEqual({
+				name: "parted_pkey",
+				type: "PRIMARY KEY",
+				definition: "PRIMARY KEY (id)",
+			});
+			expect(data.formatted).toContain("Indexes:\n");
+			expect(data.formatted).toContain("  parted_value_idx (");
+		} finally {
+			await run("DROP TABLE parted");
+		}
 	});
 
 	it("schema.describeTable lists every constraint, including EXCLUDE and no NOT NULL rows, for the owner and a SELECT-only role", async () => {

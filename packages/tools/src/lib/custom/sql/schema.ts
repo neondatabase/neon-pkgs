@@ -111,7 +111,7 @@ const DESCRIBE_INDEXES_SQL = `
 	FROM pg_catalog.pg_class t
 	JOIN pg_catalog.pg_index ix ON t.oid = ix.indrelid
 	JOIN pg_catalog.pg_class i ON i.oid = ix.indexrelid
-	WHERE t.oid = $1::oid AND t.relkind = 'r';
+	WHERE t.oid = $1::oid AND t.relkind IN ('r', 'p');
 `;
 
 // information_schema.table_constraints hides constraints from a role that
