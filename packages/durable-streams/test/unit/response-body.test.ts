@@ -95,4 +95,6 @@ test("an expired principal fails the next read and releases capacity once", asyn
 	expect(release).toHaveBeenCalledTimes(1);
 	expect(budget.activeBytes).toBe(0);
 	expect(budget.activeRequests).toBe(0);
+	await vi.runAllTimersAsync();
+	expect(release).toHaveBeenCalledTimes(1);
 });
