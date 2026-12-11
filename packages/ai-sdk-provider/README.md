@@ -61,7 +61,7 @@ Routing matches on the model id.
 
 `generateText` and `streamText` work with any text model available to your branch. `generateObject`, `streamObject`, and single- or multi-step tool calls work with OpenAI (including Codex), Meta, Alibaba, and Zhipu AI models. Gemini currently supports `generateText` and `streamText`; structured output and multi-step tools are not supported. Vision input works on models that accept images.
 
-Gemini accepts one system message per request, so for Gemini ids the provider joins the `system` option and every system message in `messages` into one, separated by a blank line, at the position of the first. Other models receive each system message unchanged.
+Gemini accepts one system message per request, so for Gemini ids the provider joins the `system` option and every system message in `messages` into one, separated by a blank line, at the position of the first. Gemma accepts a system message only as the first message, so for Gemma ids the provider joins them the same way and moves the result to the front. Other models receive each system message unchanged.
 
 Claude models use the Messages API. On both that route and Chat Completions the provider removes call options the gateway rejects and reports each one in `result.warnings` instead of failing the request — see [Dropped call options](#dropped-call-options). Unsupported Responses API storage options throw before a request is sent — see [Errors](#errors).
 
