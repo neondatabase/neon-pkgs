@@ -522,6 +522,11 @@ export type RequestParams = {
 	 * override any default when they need to.
 	 */
 	headers?: Record<string, string>;
+	/**
+	 * This request's timeout, in place of the client's `requestTimeoutMs`. For a request
+	 * whose body alone can take longer than the client's timeout to send.
+	 */
+	timeoutMs?: number;
 };
 
 /** The fetch {@link getApiClient} sends requests with, for clients built outside it. */
@@ -637,9 +642,13 @@ export const getApiClient = ({
 			}
 		}
 
+		const send =
+			params.timeoutMs === undefined
+				? fetchWithTimeout
+				: makeTimedFetch(validateRequestTimeout(params.timeoutMs));
 		let response: Response;
 		try {
-			response = await fetchWithTimeout(url, {
+			response = await send(url, {
 				method: params.method,
 				headers,
 				...(payload !== undefined ? { body: payload } : {}),

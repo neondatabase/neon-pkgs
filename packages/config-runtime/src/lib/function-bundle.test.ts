@@ -21,7 +21,11 @@ import {
 	buildFunctionBundle,
 	ESM_CJS_INTEROP_BANNER,
 } from "./function-bundle.js";
-import type { NativeTraceDeps } from "./native-packages.js";
+import {
+	type ArchiveLimits,
+	DEFAULT_ARCHIVE_LIMITS,
+	type NativeTraceDeps,
+} from "./native-packages.js";
 
 let dir: string;
 beforeAll(() => {
@@ -567,13 +571,20 @@ describe("buildFunctionBundle staging external package files", () => {
 			randomFillSync(big, offset, Math.min(65536, big.length - offset));
 		}
 
-		const message = await buildFunctionBundle(fn(source, ["fake-addon"]), {
-			onWarning: collectWarning,
-			nativeDeps: fakeNativeDeps({
-				"node_modules/fake-addon/package.json": pkgJson("fake-addon"),
-				"node_modules/fake-addon/lib/huge.so.1": big,
-			}),
-		}).then(
+		// The real 256 MiB limit would need a 256 MiB random file. This path has no limits
+		// option, so lower the default it reads instead.
+		const message = await withDefaultLimits(
+			{ maxZipBytes: 10 * 1024 * 1024 },
+			() =>
+				buildFunctionBundle(fn(source, ["fake-addon"]), {
+					onWarning: collectWarning,
+					nativeDeps: fakeNativeDeps({
+						"node_modules/fake-addon/package.json":
+							pkgJson("fake-addon"),
+						"node_modules/fake-addon/lib/huge.so.1": big,
+					}),
+				}),
+		).then(
 			() => "unexpectedly succeeded",
 			(e: unknown) => (e as Error).message,
 		);
@@ -585,6 +596,20 @@ describe("buildFunctionBundle staging external package files", () => {
 
 const unzipEntries = (zip: Uint8Array): Record<string, Uint8Array> =>
 	unzipSync(zip);
+
+/** Run `body` with {@link DEFAULT_ARCHIVE_LIMITS} changed, and restore them afterwards. */
+async function withDefaultLimits<T>(
+	limits: Partial<ArchiveLimits>,
+	body: () => Promise<T>,
+): Promise<T> {
+	const saved = { ...DEFAULT_ARCHIVE_LIMITS };
+	Object.assign(DEFAULT_ARCHIVE_LIMITS, limits);
+	try {
+		return await body();
+	} finally {
+		Object.assign(DEFAULT_ARCHIVE_LIMITS, saved);
+	}
+}
 
 const textOf = (data: Uint8Array): string => new TextDecoder().decode(data);
 
@@ -723,10 +748,11 @@ describe("buildFunctionBundle (inline function bundler)", () => {
 	});
 
 	test("enforces the archive limits on an inline bundler's output", async () => {
-		// Allocating megabytes would slow this check without increasing coverage.
+		// Allocating megabytes would slow this check without increasing coverage. Every
+		// file shares one buffer, and the entry count is checked before anything is zipped.
 		const entry = new TextEncoder().encode("export default {};");
 		const files: FunctionBundle = { "index.mjs": entry };
-		for (let i = 0; i < 4100; i++) {
+		for (let i = 0; i < DEFAULT_ARCHIVE_LIMITS.maxEntries; i++) {
 			files[`chunk-${i}.mjs`] = entry;
 		}
 

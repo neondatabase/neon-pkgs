@@ -1,0 +1,34 @@
+import { describe, expect, test, vi } from "vitest";
+import type { RequestParams } from "./api.js";
+import {
+	createDeployment,
+	DEPLOY_REQUEST_TIMEOUT_MS,
+} from "./functions_api.js";
+import type { CommonProps } from "./types.js";
+
+describe("createDeployment", () => {
+	test("gives the upload the deploy timeout, not the client's 60 s", async () => {
+		const request = vi.fn(async (_params: RequestParams) => ({
+			data: {},
+			status: 201,
+			statusText: "Created",
+			headers: {},
+		}));
+		const apiClient = { request } as unknown as CommonProps["apiClient"];
+
+		await createDeployment(apiClient, "proj", "br-main", "hello", {
+			zip: new Uint8Array([1, 2, 3]),
+			runtime: "nodejs24",
+		});
+
+		expect(request).toHaveBeenCalledOnce();
+		expect(request.mock.calls[0][0]).toMatchObject({
+			method: "POST",
+			path: "/projects/proj/branches/br-main/functions/hello/deployments",
+			timeoutMs: DEPLOY_REQUEST_TIMEOUT_MS,
+		});
+		// Long enough for a 256 MiB upload at the console's 5-minute read budget, plus its
+		// call to computeplatform.
+		expect(DEPLOY_REQUEST_TIMEOUT_MS).toBeGreaterThan(5 * 60_000);
+	});
+});

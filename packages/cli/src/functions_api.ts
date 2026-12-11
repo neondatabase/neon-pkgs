@@ -105,6 +105,14 @@ export type DeployParams = {
 	config?: string; // JSON-encoded string-to-string map: patch of the config set
 };
 
+/**
+ * How long a deploy request may take. The console reads a deploy's body for up to 5
+ * minutes, then gives its call to computeplatform up to 6, and a 256 MiB archive needs
+ * about 7 Mbit/s to upload in 5 minutes. The CLI's usual 60 s would cut off a 256 MiB
+ * upload the service still accepts on any link slower than about 36 Mbit/s.
+ */
+export const DEPLOY_REQUEST_TIMEOUT_MS = 11 * 60_000;
+
 export const createDeployment = async (
 	apiClient: ApiClient,
 	projectId: string,
@@ -133,5 +141,6 @@ export const createDeployment = async (
 		type: ContentType.FormData,
 		body: form,
 		secure: true,
+		timeoutMs: DEPLOY_REQUEST_TIMEOUT_MS,
 	});
 };

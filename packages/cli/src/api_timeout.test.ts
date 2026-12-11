@@ -93,6 +93,25 @@ describe("a request that times out", () => {
 		}
 	});
 
+	it("times out at request()'s own timeoutMs, ahead of the client's", async () => {
+		const api = getApiClient({ apiKey: "test", apiHost });
+		const started = Date.now();
+		try {
+			await api.request({
+				path: "projects",
+				method: "GET",
+				timeoutMs: 150,
+			});
+			throw new Error("expected the request to time out");
+		} catch (err) {
+			if (!isNeonApiError(err)) throw err;
+			expect(err.code).toBe("ECONNABORTED");
+			expect(err.message).toBe("Request timed out");
+		}
+		// The client's 60 s default would hold the test until Vitest's own timeout.
+		expect(Date.now() - started).toBeLessThan(5_000);
+	});
+
 	it("classifies the @neon/sdk client path the same way", async () => {
 		const neon = getNeonClient({
 			apiKey: "test",
@@ -142,5 +161,67 @@ describe("an invalid requestTimeoutMs", () => {
 				requestTimeoutMs: 2 ** 31 - 1,
 			}),
 		).not.toThrow();
+	});
+
+	it("is refused as a request() timeoutMs too, before anything is sent", async () => {
+		const api = getApiClient({ apiKey: "test", apiHost });
+		for (const timeoutMs of [0, 1.5, 2 ** 31]) {
+			await expect(
+				api.request({ path: "projects", method: "GET", timeoutMs }),
+			).rejects.toThrow(/must be a whole number/);
+		}
+	});
+});
+
+describe("a request() slower than the client's timeout", () => {
+	let slow: Server;
+	let slowHost: string;
+
+	beforeAll(async () => {
+		// Answers, but only after the client's own timeout has passed.
+		slow = createServer((_req, res) => {
+			setTimeout(() => {
+				res.writeHead(200, { "Content-Type": "application/json" });
+				res.end('{"ok":true}');
+			}, 400);
+		});
+		await new Promise<void>((resolve) =>
+			slow.listen(0, "127.0.0.1", resolve),
+		);
+		const { port } = slow.address() as AddressInfo;
+		slowHost = `http://127.0.0.1:${port}`;
+	});
+
+	afterAll(async () => {
+		slow.closeAllConnections?.();
+		await new Promise<void>((resolve, reject) =>
+			slow.close((error) => (error ? reject(error) : resolve())),
+		);
+	});
+
+	it("succeeds when its timeoutMs allows for it", async () => {
+		const api = getApiClient({
+			apiKey: "test",
+			apiHost: slowHost,
+			requestTimeoutMs: 100,
+		});
+		const { data } = await api.request<{ ok: boolean }>({
+			path: "projects",
+			method: "GET",
+			timeoutMs: 5_000,
+		});
+		expect(data).toEqual({ ok: true });
+	});
+
+	it("still times out at the client's timeout without one", async () => {
+		// Calibrates the case above: the server really is slower than the client allows.
+		const api = getApiClient({
+			apiKey: "test",
+			apiHost: slowHost,
+			requestTimeoutMs: 100,
+		});
+		await expect(
+			api.request({ path: "projects", method: "GET" }),
+		).rejects.toMatchObject({ code: "ECONNABORTED" });
 	});
 });
