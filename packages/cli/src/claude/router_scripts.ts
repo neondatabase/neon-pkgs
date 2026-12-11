@@ -6,7 +6,8 @@
  * Adapted from databricks/unity-gateway, Copyright (2026) Databricks, Inc., licensed under
  * the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). The text of
  * `/smart-router` follows ug's skill-relay text path: its CLI toggle replies, its text usage
- * report (smart_routing/codex_savings.py) and its Markdown logs (smart_routing/session_log.py).
+ * report (smart_routing/codex_savings.py) and its `smart-router-logs --format table` boxes
+ * (smart_routing/session_log.py), each relayed in a fenced text block.
  * The status line follows its Claude mod (smart-routing-status.ts, claude_statusline.py).
  * Modified for Neon: data sources, names, and the router's Est. cost in the logs detail.
  *
@@ -50,8 +51,10 @@ import { fileURLToPath } from "node:url";
 export const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 const TABLE_MAX_ROWS = 20;
+const BOX_WIDTH = 73;
 const ID_PREFIX_CHARS = 8;
 const MIN_ID_PREFIX_CHARS = 4;
+const DETAIL_LABEL_WIDTH = 17;
 const PROMPT_PLACEHOLDER = "(prompt not recorded)";
 const ROUTED_AGENT_MARKER = /(^|:)neon-route-/;
 const PICO = 1000000000000n;
@@ -439,7 +442,7 @@ export const usageReport = (summary) => {
   return lines.join("\n");
 };
 
-// ---- /smart-router logs: ug's Markdown rendering (smart_routing/session_log.py) ----
+// ---- /smart-router logs: ug's --format table rendering (smart_routing/session_log.py) ----
 
 const routingLogPath = () =>
   process.env.NEON_CLAUDE_ROUTING_LOG || join(homedir(), ".neon", "claude-routing.jsonl");
@@ -467,45 +470,51 @@ export const sessionDecisions = (sessionId) => {
   return decisions;
 };
 
+const truncate = (text, width) => (text.length <= width ? text : text.slice(0, width - 1) + "…");
+
+const drawBox = (lines) => {
+  const border = "─".repeat(BOX_WIDTH + 2);
+  return ["┌" + border + "┐", ...lines.map((line) => "│ " + line.padEnd(BOX_WIDTH) + " │"), "└" + border + "┘"].join("\n");
+};
+
 const at = (record) => Date.parse(record.ts) / 1000;
 const routingMs = (record) => (Number.isFinite(record.latency_ms) ? record.latency_ms : 0);
-const TICK = String.fromCharCode(96);
-
-/** ug's _markdown_text: one line, HTML-escaped, Markdown punctuation as character references. */
-const markdownText = (text) =>
-  clean(text)
-    .split(/\s+/)
-    .filter(Boolean)
-    .join(" ")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/[\\\x60*_\[\]{}()!|~$]/g, (match) => "&#" + match.charCodeAt(0) + ";");
-
-const markdownTable = (headers, rows) =>
-  [headers, headers.map(() => "---"), ...rows]
-    .map((row) => "| " + row.map(markdownText).join(" | ") + " |")
-    .join("\n");
 
 export const logsTable = (decisions) => {
-  if (decisions.length === 0) return "No routed subagents recorded this session yet.";
+  if (decisions.length === 0) return drawBox(["No routed subagents recorded this session yet."]);
   const shown = decisions.slice(-TABLE_MAX_ROWS);
   const now = Date.now() / 1000;
+  const headers = ["ID", "WHEN", "TASK", "MODEL", "ROUTING"];
   const rows = shown.map(({ id, record }) => [
-    clean(id.slice(0, ID_PREFIX_CHARS)),
+    id.slice(0, ID_PREFIX_CHARS),
     age(at(record), now),
     PROMPT_PLACEHOLDER,
     clean(record.picked),
     Math.round(routingMs(record)) + " ms",
   ]);
+  const widths = headers.map((header, i) => Math.max(header.length, ...rows.map((row) => row[i].length)));
+  // Fit the box: the task column shrinks first, then the model.
+  let overflow = widths.reduce((sum, width) => sum + width, 0) + 2 * (widths.length - 1) - BOX_WIDTH;
+  widths[2] = Math.max(12, widths[2] - Math.max(overflow, 0));
+  overflow = widths.reduce((sum, width) => sum + width, 0) + 2 * (widths.length - 1) - BOX_WIDTH;
+  widths[3] = Math.max(headers[3].length, widths[3] - Math.max(overflow, 0));
+  const lines = [headers, ...rows].map((row) =>
+    row.map((cell, i) => truncate(cell, widths[i]).padEnd(widths[i])).join("  "),
+  );
   return [
     decisions.length + " routed subagents this session (showing last " + shown.length + ")",
-    markdownTable(["ID", "WHEN", "TASK", "MODEL", "ROUTING"], rows),
-    "Show one: " + TICK + "/smart-router logs --id <ID>" + TICK,
-  ].join("\n\n");
+    "",
+    drawBox(lines),
+    "Show one: /smart-router logs --id <ID>",
+  ].join("\n");
 };
 
-/** ug's find_decision: an exact id, or a unique prefix of at least four characters. */
+/** ug's skill checks an id before running anything, and otherwise asks for one from the table. */
+export const ID_PATTERN = /^[0-9a-f]{4,32}$/;
+export const ID_HINT =
+  "Ask for an ID from the table: an ID is 4 to 32 hex characters (0-9a-f). See /smart-router logs";
+
+/** An exact id, or a unique prefix of at least four characters. */
 export const findDecision = (decisions, query) => {
   const exact = decisions.find((decision) => decision.id === query);
   if (exact) return exact;
@@ -516,7 +525,23 @@ export const findDecision = (decisions, query) => {
   return matches[0];
 };
 
-/** ug's routing-logs Est. cost text, for the router's estimates (Neon addition to this view). */
+const wrap = (label, value) => {
+  const lines = [];
+  let line = label.padEnd(DETAIL_LABEL_WIDTH);
+  let empty = true;
+  for (const word of value.split(/\s+/).filter(Boolean)) {
+    if (!empty && line.length + 1 + word.length > BOX_WIDTH) {
+      lines.push(line);
+      line = " ".repeat(DETAIL_LABEL_WIDTH);
+      empty = true;
+    }
+    line += (empty ? "" : " ") + word;
+    empty = false;
+  }
+  lines.push(line.trimEnd());
+  return lines;
+};
+
 const estimatedCostText = (value) => {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return undefined;
   const amount = value > 0 && value < 1e-6 ? "<0.000001" : value.toFixed(6).replace(/\.?0+$/, "");
@@ -524,35 +549,37 @@ const estimatedCostText = (value) => {
 };
 
 export const decisionDetail = ({ id, record }) => {
-  const subagent = typeof record.subagent_type_in === "string" && !ROUTED_AGENT_MARKER.test(record.subagent_type_in)
+  const subagent = typeof record.subagent_type_in === "string" && record.subagent_type_in && !ROUTED_AGENT_MARKER.test(record.subagent_type_in)
     ? record.subagent_type_in
     : undefined;
-  const rationale = (typeof record.rationale === "string" ? record.rationale.trim() : "") || "No rationale returned.";
-  const rows = [["Prompt preview", PROMPT_PLACEHOLDER]];
-  if (subagent !== undefined) rows.push(["Agent type", clean(subagent)]);
-  rows.push(
-    ["Selected", clean(record.picked)],
-    ["Routing time", (routingMs(record) / 1000).toFixed(1) + "s"],
-    ["Rationale", clean(rationale)],
+  const rationale = typeof record.rationale === "string" && record.rationale.trim()
+    ? record.rationale
+    : "No rationale returned.";
+  const fields = [["Prompt preview:", PROMPT_PLACEHOLDER]];
+  if (subagent) fields.push(["Agent type:", clean(subagent)]);
+  fields.push(
+    ["Selected:", clean(record.picked)],
+    ["Routing time:", (routingMs(record) / 1000).toFixed(1) + "s"],
+    ["Rationale:", clean(rationale)],
   );
   const lines = [
-    "### " + markdownText("Routing decision " + clean(id.slice(0, ID_PREFIX_CHARS)) + " · " + age(at(record))),
+    "Routing decision " + id.slice(0, ID_PREFIX_CHARS) + " · " + age(at(record)),
     "",
-    markdownTable(["Field", "Value"], rows),
+    ...fields.flatMap(([label, value]) => wrap(label, value)),
   ];
   const offered = Array.isArray(record.offered) ? record.offered.filter((model) => typeof model === "string") : [];
   if (offered.length) {
-    lines.push("", "**Candidates**", "");
+    lines.push("", "Candidates");
     for (const model of offered) {
       const selected = model === record.picked;
       const cost = estimatedCostText(
         selected ? record.est_cost_picked_usd : model === record.parent_model ? record.est_cost_parent_usd : undefined,
       );
-      lines.push("- " + markdownText(model) + (selected ? "  (selected)" : "") + (cost ? " · " + markdownText(cost) : ""));
+      const line = "  " + (selected ? "●" : "○") + " " + clean(model) + (selected ? "  (selected)" : "") + (cost ? " · " + cost : "");
+      lines.push(truncate(line, BOX_WIDTH));
     }
   }
-  lines.push("", "Back to the list: " + TICK + "/smart-router logs" + TICK);
-  return lines.join("\n");
+  return drawBox(lines) + "\nBack to the list: /smart-router logs";
 };
 `;
 
@@ -564,6 +591,8 @@ import {
   currentSession,
   decisionDetail,
   findDecision,
+  ID_HINT,
+  ID_PATTERN,
   logsTable,
   routingEnabled,
   sessionDecisions,
@@ -593,9 +622,11 @@ const logs = (args) => {
   const decisions = session ? sessionDecisions(session.sessionId) : [];
   if (args.length === 0) return logsTable(decisions);
   if (args.length !== 2 || args[0] !== "--id") return USAGE;
-  // Text-mode failures read like ug's smart-router-logs: "error: <message>".
+  const query = args[1];
+  if (!ID_PATTERN.test(query)) return ID_HINT;
+  // Lookup failures read like ug's smart-router-logs in text mode: "error: <message>".
   try {
-    return decisionDetail(findDecision(decisions, args[1].toLowerCase()));
+    return decisionDetail(findDecision(decisions, query));
   } catch (err) {
     return "error: " + (err instanceof Error ? err.message : "decision not found");
   }
@@ -745,10 +776,16 @@ Modified for Neon: a launch-scoped script runs the command, and the wording.
 
 Relay the output above and stop. For \`usage\`, reply with ONLY a fenced \`text\` code block
 containing the report exactly, with no text before or after it. Preserve every row and
-amount; do not recalculate, summarize, or run other tools. For \`logs\`, reply with ONLY the
-output exactly, as Markdown, with no text before or after it. Otherwise return the result
-briefly, then stop. Keep replies in ordinary product language; do not show file paths or
-internal names unless the user asks about the implementation.
+amount; do not recalculate, summarize, or run other tools.
+
+For \`logs\`, reply with ONLY a fenced code block (\`\`\`text) containing its stdout exactly,
+with no text before or after it. Without the fence, Claude Code reflows the text and loses the
+alignment. Do not reformat, summarize, or drop rows. For \`logs --id <ID>\`, reply the same
+way, like the overview. If the output asks for an ID from the table, ask the user for an ID
+from the table and stop.
+
+Otherwise return the result briefly, then stop. Keep replies in ordinary product language; do
+not show file paths or internal names unless the user asks about the implementation.
 
 The usage figures are estimates: this session's token counts from its transcript, priced
 with the gateway's list prices. A routed subagent's baseline is the lead model it ran under.

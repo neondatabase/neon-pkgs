@@ -493,51 +493,71 @@ describe("smart-router.mjs", () => {
 		]);
 	});
 
-	test("logs is ug's Markdown table of this session's routed subagents", async () => {
+	test("logs is ug's --format table box of this session's routed subagents", async () => {
 		writeSession(root);
-		expect(await smartRouter("logs")).toBe(
+		const out = await smartRouter("logs");
+		const border = "─".repeat(75);
+		const row = (cells: string) => `│ ${cells.padEnd(73)} │`;
+		const id0 = lineId(ROUTING_LINES[0]);
+		const id3 = lineId(ROUTING_LINES[3]);
+		expect(out).toBe(
 			[
 				"2 routed subagents this session (showing last 2)",
 				"",
-				"| ID | WHEN | TASK | MODEL | ROUTING |",
-				"| --- | --- | --- | --- | --- |",
-				`| ${lineId(ROUTING_LINES[0])} | 2h ago | &#40;prompt not recorded&#41; | gpt-6-1-terra | 2408 ms |`,
-				`| ${lineId(ROUTING_LINES[3])} | just now | &#40;prompt not recorded&#41; | claude-haiku-5-5 | 900 ms |`,
-				"",
-				"Show one: `/smart-router logs --id <ID>`",
+				`┌${border}┐`,
+				row(
+					"ID        WHEN      TASK                   MODEL             ROUTING",
+				),
+				row(
+					`${id0}  2h ago    (prompt not recorded)  gpt-6-1-terra     2408 ms`,
+				),
+				row(
+					`${id3}  just now  (prompt not recorded)  claude-haiku-5-5  900 ms `,
+				),
+				`└${border}┘`,
+				"Show one: /smart-router logs --id <ID>",
 			].join("\n"),
 		);
+		expect(out).not.toContain("&#");
 	});
 
-	test("logs --id is ug's Markdown detail, plus the router's cost estimates", async () => {
+	test("logs --id is ug's --format table detail, plus the router's cost estimates", async () => {
 		writeSession(root);
 		const id = lineId(ROUTING_LINES[0]);
-		expect(await smartRouter(`logs --id ${id.slice(0, 6)}`)).toBe(
+		const out = await smartRouter(`logs --id ${id.slice(0, 6)}`);
+		const border = "─".repeat(75);
+		const row = (text: string) => `│ ${text.padEnd(73)} │`;
+		expect(out).toBe(
 			[
-				`### Routing decision ${id} · 2h ago`,
-				"",
-				"| Field | Value |",
-				"| --- | --- |",
-				"| Prompt preview | &#40;prompt not recorded&#41; |",
-				"| Agent type | general-purpose |",
-				"| Selected | gpt-6-1-terra |",
-				"| Routing time | 2.4s |",
-				"| Rationale | Selected gpt-6-1-terra. Chosen by the escalation rule. |",
-				"",
-				"**Candidates**",
-				"",
-				"- claude-sonnet-5-5 · Est. cost: 0.0519 USD",
-				"- gpt-6-1-terra  (selected) · Est. cost: 0.0465 USD",
-				"- claude-haiku-5-5",
-				"",
-				"Back to the list: `/smart-router logs`",
+				`┌${border}┐`,
+				row(`Routing decision ${id} · 2h ago`),
+				row(""),
+				row("Prompt preview:  (prompt not recorded)"),
+				row("Agent type:      general-purpose"),
+				row("Selected:        gpt-6-1-terra"),
+				row("Routing time:    2.4s"),
+				row(
+					"Rationale:       Selected gpt-6-1-terra. Chosen by the escalation rule.",
+				),
+				row(""),
+				row("Candidates"),
+				row("  ○ claude-sonnet-5-5 · Est. cost: 0.0519 USD"),
+				row("  ● gpt-6-1-terra  (selected) · Est. cost: 0.0465 USD"),
+				row("  ○ claude-haiku-5-5"),
+				`└${border}┘`,
+				"Back to the list: /smart-router logs",
 			].join("\n"),
 		);
+		expect(out).not.toContain("&#");
 	});
 
+	const ID_HINT =
+		"Ask for an ID from the table: an ID is 4 to 32 hex characters (0-9a-f). See /smart-router logs";
 	test.for([
-		["zz", "error: decision id must be at least 4 characters"],
-		["abc", "error: decision id must be at least 4 characters"],
+		["zz", ID_HINT],
+		["abc", ID_HINT],
+		["ABCD", ID_HINT],
+		["a".repeat(33), ID_HINT],
 		["ffffffff", "error: decision not found"],
 	])("logs --id %s", async ([id, message]) => {
 		writeSession(root);
@@ -547,8 +567,13 @@ describe("smart-router.mjs", () => {
 	test("logs with nothing routed", async () => {
 		writeFileSync(logFile, "");
 		writeSession(root);
+		const border = "─".repeat(75);
 		expect(await smartRouter("logs")).toBe(
-			"No routed subagents recorded this session yet.",
+			[
+				`┌${border}┐`,
+				`│ ${"No routed subagents recorded this session yet.".padEnd(73)} │`,
+				`└${border}┘`,
+			].join("\n"),
 		);
 	});
 
