@@ -1,5 +1,11 @@
 # @neon/ai-sdk-provider
 
+## 1.9.1
+
+### Patch Changes
+
+- 0a4d9ac: Gemini models no longer fail with `Gemini models only support one system prompt.` when a call passes the `system` option together with system messages, or several system messages: the provider joins them into one for Gemini ids.
+
 ## 1.9.0
 
 ### Minor Changes
