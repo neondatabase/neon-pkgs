@@ -3016,7 +3016,7 @@ export type DataApiSettings = {
      */
     db_schemas?: Array<string>;
     /**
-     * JWT claim key to use for role extraction
+     * JSON path to the JWT claim that holds the database role: `$` followed by `.name`, `["key"]` or `[n]` segments, such as `$.role` or `$.user.role`.
      */
     jwt_role_claim_key?: string;
     /**
