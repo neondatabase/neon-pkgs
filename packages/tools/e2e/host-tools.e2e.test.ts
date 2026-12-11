@@ -1071,6 +1071,77 @@ describe.sequential("e2e — @neon/tools SQL tools", () => {
 		expect(await branchExists(temporaryBranchId)).toBe(false);
 	});
 
+	const itemsIndexNames = async () => {
+		const { data } = await tools["schema.describeTable"].execute({
+			project_id: projectId,
+			table_name: "items",
+		});
+		return data.raw.indexes.map((index) => index.name);
+	};
+
+	it("queryTuning.complete applies CREATE INDEX CONCURRENTLY, which Postgres refuses inside a transaction", async () => {
+		const { data: prepared } = await tools["queryTuning.prepare"].execute({
+			project_id: projectId,
+			database_name: "neondb",
+			sql: "SELECT name FROM items WHERE id = 2",
+		});
+		const temporaryBranchId = prepared.complete.temporary_branch_id;
+		const statement =
+			"CREATE INDEX CONCURRENTLY items_id_name_idx ON items (id, name)";
+
+		const { data: completed } = await tools["queryTuning.complete"].execute(
+			{
+				...prepared.complete,
+				suggested_sql_statements: [statement],
+				apply_changes: true,
+			},
+		);
+		expect(completed).toMatchObject({
+			appliedChanges: [statement],
+			results: [[]],
+			deletedBranches: [temporaryBranchId],
+		});
+		expect(await itemsIndexNames()).toContain("items_id_name_idx");
+		expect(await branchExists(temporaryBranchId)).toBe(false);
+	});
+
+	it("queryTuning.complete stops at the first failing statement and says which ones were applied", async () => {
+		const { data: prepared } = await tools["queryTuning.prepare"].execute({
+			project_id: projectId,
+			database_name: "neondb",
+			sql: "SELECT count(*) FROM items WHERE lower(name) = 'b'",
+		});
+		const temporaryBranchId = prepared.complete.temporary_branch_id;
+
+		try {
+			const failure = tools["queryTuning.complete"].execute({
+				...prepared.complete,
+				suggested_sql_statements: [
+					"CREATE INDEX items_lower_name_idx ON items (lower(name))",
+					"CREATE INDEX missing_table_idx ON missing_table (id)",
+					"CREATE INDEX items_id_desc_idx ON items (id DESC)",
+				],
+				apply_changes: true,
+			});
+			await expect(failure).rejects.toBeInstanceOf(NeonDbError);
+			await expect(failure).rejects.toMatchObject({
+				code: "42P01",
+				message:
+					'Applied 1 of 3 statements; statement 2 failed: relation "missing_table" does not exist',
+			});
+			const indexes = await itemsIndexNames();
+			expect(indexes).toContain("items_lower_name_idx");
+			expect(indexes).not.toContain("items_id_desc_idx");
+		} finally {
+			await tools["queryTuning.complete"].execute({
+				...prepared.complete,
+				suggested_sql_statements: [],
+				apply_changes: false,
+			});
+		}
+		expect(await branchExists(temporaryBranchId)).toBe(false);
+	});
+
 	it("a readiness timeout in the prepare tools deletes the temporary branch", async () => {
 		const impatient = holdingOutputContract(
 			createNeonTools({

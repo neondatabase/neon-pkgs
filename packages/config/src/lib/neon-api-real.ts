@@ -87,7 +87,8 @@ import type {
 } from "./types.js";
 import { wrapNeonError } from "./wrap-neon-error.js";
 
-type ApiClient = ReturnType<typeof createNeonClient>["client"];
+type SdkNeonClient = ReturnType<typeof createNeonClient<false>>;
+type ApiClient = SdkNeonClient["client"];
 const DEFAULT_NEON_API_BASE_URL = "https://console.neon.tech/api/v2";
 
 /**
@@ -440,14 +441,15 @@ export function createRealNeonApi(options: {
 
 	// The SDK runs its own retries by default; this adapter does its own 423-aware
 	// `retryOnLocked`, so disable the SDK's to avoid compounding backoff.
-	const client = createNeonClient({
+	const neon = createNeonClient({
 		apiKey: options.apiKey,
 		retries: 0,
+		throwOnError: false,
 		...(options.baseUrl ? { baseUrl: options.baseUrl } : {}),
-	}).client;
+	});
 
 	return new RealNeonApi(
-		client,
+		neon,
 		{
 			maxAttempts: options.retryOnLocked?.maxAttempts ?? 12,
 			initialDelayMs: options.retryOnLocked?.initialDelayMs ?? 250,
@@ -522,11 +524,15 @@ export async function collectCursorPages<T>(
 }
 
 class RealNeonApi implements NeonApi {
+	private readonly client: ApiClient;
+
 	constructor(
-		private readonly client: ApiClient,
+		private readonly neon: SdkNeonClient,
 		private readonly retryConfig: RetryConfig,
 		private readonly restConfig: RestConfig,
-	) {}
+	) {
+		this.client = neon.client;
+	}
 
 	private retry<T>(fn: () => Promise<T>): Promise<T> {
 		return retryOnLocked(fn, this.retryConfig);
@@ -724,8 +730,9 @@ class RealNeonApi implements NeonApi {
 			},
 			endpoints: [endpointOptions],
 		};
-		return this.call(
-			`createBranch(${projectId}/${input.name})`,
+		const op = `createBranch(${projectId}/${input.name})`;
+		const created = await this.call(
+			op,
 			async () => {
 				const data = unwrap(
 					await rawCreateProjectBranch({
@@ -737,10 +744,29 @@ class RealNeonApi implements NeonApi {
 				return {
 					branch: branchToSnapshot(data.branch),
 					endpoints: (data.endpoints ?? []).map(endpointToSnapshot),
+					operations: data.operations ?? [],
 				};
 			},
 			{ projectId, mutating: true },
 		);
+		// Child branch resources (such as cloned Object Storage buckets) can return
+		// empty until the create_branch operation finishes.
+		const createOps = created.operations.filter(
+			(operation) => operation.action === "create_branch",
+		);
+		if (createOps.length > 0) {
+			const waited = await this.neon.operations.waitFor(
+				{ operations: createOps },
+				{ pollIntervalMs: 250, timeoutMs: 60_000 },
+			);
+			if (waited.error) {
+				throw wrapNeonError(waited.error, { op, projectId });
+			}
+		}
+		return {
+			branch: created.branch,
+			endpoints: created.endpoints,
+		};
 	}
 
 	async updateBranch(

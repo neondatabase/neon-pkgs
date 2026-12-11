@@ -1,6 +1,11 @@
 // FILE IS GENERATED, DO NOT EDIT
 
 export const projectCreateRequest = {
+  'project.settings.postgres_telemetry_enabled': {
+              type: "boolean",
+              description: "Postgres telemetry preference for the project. Saving this preference in a project update restarts active computes, even when the value is unchanged.",
+              demandOption: false,
+  },
   'project.settings.quota.active_time_seconds': {
               type: "number",
               description: "The total amount of wall-clock time allowed to be spent by the project's compute endpoints.\n",
@@ -150,6 +155,11 @@ export const projectCreateRequest = {
 } as const;
 
 export const projectUpdateRequest = {
+  'project.settings.postgres_telemetry_enabled': {
+              type: "boolean",
+              description: "Postgres telemetry preference for the project. Saving this preference in a project update restarts active computes, even when the value is unchanged.",
+              demandOption: false,
+  },
   'project.settings.quota.active_time_seconds': {
               type: "number",
               description: "The total amount of wall-clock time allowed to be spent by the project's compute endpoints.\n",
