@@ -2,6 +2,7 @@ import {
 	createRealtime,
 	pgParam,
 	type SealedLiveQuery,
+	type SealedSubset,
 } from "@neon/realtime/server";
 import {
 	CamelCasePlugin,
@@ -11,7 +12,7 @@ import {
 	type PostgresPool,
 	sql,
 } from "kysely";
-import { describe, expect, expectTypeOf, it } from "vitest";
+import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import { kyselyAdapter } from "./index.js";
 
 interface Database {
@@ -37,6 +38,54 @@ interface CamelCaseDatabase {
 const SECRET = "nrt_live_1BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc";
 
 describe("Kysely query adapter", () => {
+	it("builds typed subset callbacks over aliased parent output", async () => {
+		const db = createDatabase<Database>();
+		const adapter = kyselyAdapter();
+		const prepare = vi.fn(adapter.prepare);
+		const realtime = createRealtime({
+			secret: SECRET,
+			db: "app",
+			adapter: { ...adapter, prepare },
+		});
+		const parent = db
+			.selectFrom("messages")
+			.select(["id", "body as label", "sent_at"])
+			.where("channel_id", "=", "private-channel");
+		const query = realtime.query(parent);
+		const subset = await query.sealSubset((subsetQuery) => {
+			const checkTypes = () => {
+				// @ts-expect-error the parent does not expose channel_id
+				subsetQuery.where("channel_id", "=", "private-channel");
+				// @ts-expect-error label is a string
+				subsetQuery.where("label", "=", 7);
+			};
+			void checkTypes;
+			return subsetQuery
+				.where("label", "=", "hello")
+				.orderBy("id")
+				.limit(50);
+		});
+		expectTypeOf(subset).toEqualTypeOf<
+			SealedSubset<{ id: number; label: string; sent_at: Date }>
+		>();
+		expect(prepare.mock.calls[1]?.[0]?.toOperationNode().kind).toBe(
+			"SelectQueryNode",
+		);
+		expect(prepare.mock.results[1]?.value).toMatchObject({
+			sql: 'select * from "__parent" as "__parent" where "label" = $1 order by "id" limit $2',
+			parameters: [
+				{ typeOid: 0, value: "hello" },
+				{ typeOid: 0, value: "50" },
+			],
+		});
+		await query.sealSubset(
+			db.selectFrom(query.source).selectAll().where("id", ">", 7),
+		);
+		expect(prepare.mock.results[2]?.value.parameters).toEqual([
+			{ typeOid: 0, value: "7" },
+		]);
+	});
+
 	it("seals a concrete select while preserving its inferred row type", async () => {
 		const db = createDatabase<Database>();
 		const realtime = createRealtime({

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import { type SealedLiveQuery, validateSealedQuery } from "./sealed-query.js";
+import type { SealedSubset } from "./sealed-subset.js";
 import type {
 	MaterializedLiveQuerySubscription,
 	RawLiveQuerySubscription,
@@ -132,3 +133,13 @@ function sealedQuery(
 		expiresAt: 1,
 	};
 }
+
+it("preserves subset row types through JSON-aware transports", () => {
+	type Transported = JsonTransport<SealedSubset<TimestampRow>>;
+	type Row = Transported extends SealedSubset<infer Result> ? Result : never;
+	expectTypeOf<Row>().toEqualTypeOf<TimestampRow>();
+	expectTypeOf<Transported["capability"]>().toEqualTypeOf<string>();
+	expectTypeOf<
+		Transported["parentQueryFingerprint"]
+	>().toEqualTypeOf<string>();
+});

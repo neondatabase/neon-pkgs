@@ -285,7 +285,7 @@ describe("ConnectionCoordinator", () => {
 		const coordinator = createCoordinator();
 		coordinator.subscribe({ capability: "token" }, callbacks);
 		const socket = defined(FakeWebSocket.instances[0]);
-		expect(socket.protocols).toBe("neon.realtime.v3");
+		expect(socket.protocols).toBe("neon.realtime.v4");
 		socket.open();
 		expect(socket.sent).toEqual([]);
 		socket.receive({ type: "ready" });
