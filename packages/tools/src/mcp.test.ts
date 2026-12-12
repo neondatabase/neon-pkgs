@@ -834,15 +834,11 @@ describe("MCP catalog size", () => {
 		expect(deploy?.description).not.toContain("config");
 		expect(deploy?.inputSchema.properties).not.toHaveProperty("config");
 		expect(deploy?.inputSchema.properties).toHaveProperty("environment");
-
-		const outputData = (
-			deploy?.outputSchema as {
-				properties?: {
-					data?: { properties?: Record<string, unknown> };
-				};
-			}
-		)?.properties?.data?.properties;
-		expect(outputData).toHaveProperty("config");
-		expect(outputData).toHaveProperty("secrets");
+		expect(deploy?.outputSchema).toHaveProperty(
+			"properties.data.properties.config",
+		);
+		expect(deploy?.outputSchema).toHaveProperty(
+			"properties.data.properties.secrets",
+		);
 	});
 });

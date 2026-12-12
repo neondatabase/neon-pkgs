@@ -23,7 +23,6 @@ type FunctionsDeployInputSchema = ReturnType<
 >["inputSchema"];
 type FunctionsDeployInputKeys = keyof FunctionsDeployInputSchema["shape"];
 
-// Omitted tools keep their ZodObject shape type minus the omitted keys.
 export const functionsDeployShapePreserved: "environment" extends FunctionsDeployInputKeys
 	? "config" extends FunctionsDeployInputKeys
 		? never
