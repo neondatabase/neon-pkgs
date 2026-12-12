@@ -16,6 +16,15 @@ export interface SealedLiveQuery<Row> {
 	/** Capability expiry as Unix milliseconds. */
 	readonly expiresAt: number;
 	/**
+	 * Capability issue time as Unix milliseconds. For a capability received
+	 * soon after it was issued, the client uses the lifetime,
+	 * `expiresAt - issuedAt`, to avoid acting late when its own clock is behind
+	 * the issuer's. It cannot help a capability that was already old when
+	 * received. Optional; capabilities sealed by earlier SDK versions do not
+	 * have it.
+	 */
+	readonly issuedAt?: number;
+	/**
 	 * @internal A scalar phantom keeps JSON-aware framework types from
 	 * serializing the live row type. This property is not present at runtime.
 	 */
@@ -30,7 +39,11 @@ export function validateSealedQuery<Row>(query: SealedLiveQuery<Row>): void {
 		typeof query.queryFingerprint !== "string" ||
 		!/^[0-9a-f]{64}$/.test(query.queryFingerprint) ||
 		!Number.isSafeInteger(query.expiresAt) ||
-		query.expiresAt <= 0
+		query.expiresAt <= 0 ||
+		(query.issuedAt !== undefined &&
+			(!Number.isSafeInteger(query.issuedAt) ||
+				query.issuedAt < 0 ||
+				query.issuedAt >= query.expiresAt))
 	) {
 		throw new Error("Invalid sealed live query");
 	}

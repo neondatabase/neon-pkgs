@@ -1,10 +1,10 @@
+import { CapabilityDeadline } from "./capability-lifetime.js";
 import type { QueryRefreshEventSink } from "./diagnostics.js";
 import { subscriptionEventsFor } from "./diagnostics.js";
 import type { NoInferCompat } from "./no-infer.js";
 import { type SealedLiveQuery, validateSealedQuery } from "./sealed-query.js";
 import type { LiveQueryState, RawLiveQuerySubscription } from "./types.js";
 
-const REFRESH_EARLY_MS = 10_000;
 const REFRESH_RETRY_MS = 1_000;
 
 interface QueryRefreshControllerOptions<Row> {
@@ -38,8 +38,9 @@ interface StatefulSubscription {
  *
  * Most applications should supply `refreshQuery` to their React or
  * TanStack DB integration instead of constructing this class. Integration
- * authors can use it to refresh shortly before expiry and keep retrying across
- * capability expiry or an arbitrarily long transport outage. Refreshes stop
+ * authors can use it to refresh before expiry, when a third of the
+ * capability's lifetime remains, and keep retrying across capability expiry
+ * or an arbitrarily long transport outage. Refreshes stop
  * once the associated subscription is in error or closed, because neither
  * state can accept a replacement capability.
  *
@@ -47,6 +48,8 @@ interface StatefulSubscription {
  */
 export class QueryRefreshController<Row> {
 	private query: SealedLiveQuery<Row>;
+	/** When `query` should be refreshed; see `CapabilityDeadline`. */
+	private deadline: CapabilityDeadline;
 	private refreshQuery?: () => Promise<SealedLiveQuery<Row>>;
 	private refreshTimer?: ReturnType<typeof setTimeout>;
 	private refreshInFlight = false;
@@ -60,6 +63,7 @@ export class QueryRefreshController<Row> {
 
 	constructor(private readonly options: QueryRefreshControllerOptions<Row>) {
 		this.query = options.query;
+		this.deadline = CapabilityDeadline.of(options.query);
 		this.refreshQuery = options.refreshQuery;
 		this.subscription = options.subscription;
 		this.refreshEvents = subscriptionEventsFor(
@@ -107,6 +111,7 @@ export class QueryRefreshController<Row> {
 	 */
 	async replaceSealedQuery(query: SealedLiveQuery<Row>): Promise<void> {
 		this.assertSameQuery(query);
+		const deadline = CapabilityDeadline.of(query);
 		const generation = this.generation;
 		const replacementId = ++this.nextReplacementId;
 		await this.options.renewSubscription(query);
@@ -117,6 +122,7 @@ export class QueryRefreshController<Row> {
 			return;
 		this.appliedReplacementId = replacementId;
 		this.query = query;
+		this.deadline = deadline;
 		this.refreshStopped = false;
 		this.options.onSubscriptionRenewed?.();
 		this.scheduleRefresh();
@@ -143,8 +149,7 @@ export class QueryRefreshController<Row> {
 		this.clearTimer();
 		if (!this.active || !this.refreshQuery || this.refreshStopped) return;
 		const refreshDelay =
-			delay ??
-			Math.max(0, this.query.expiresAt - Date.now() - REFRESH_EARLY_MS);
+			delay ?? Math.max(0, this.deadline.refreshDueInMs());
 		this.refreshEvents.scheduled(refreshDelay, this.query.expiresAt);
 		this.refreshTimer = setTimeout(() => {
 			this.refreshTimer = undefined;
@@ -168,6 +173,7 @@ export class QueryRefreshController<Row> {
 		this.refreshInFlight = true;
 		const generation = this.generation;
 		this.refreshEvents.callbackStarted();
+		const requestedAt = CapabilityDeadline.requestStarted();
 		try {
 			const query = await refreshQuery();
 			if (!this.isCurrent(generation)) return;
@@ -191,13 +197,11 @@ export class QueryRefreshController<Row> {
 			// the one still waiting for acceptance.
 			this.appliedReplacementId = ++this.nextReplacementId;
 			this.query = query;
+			this.deadline = CapabilityDeadline.of(query, requestedAt);
 			// A short remaining lifetime or clock skew can keep every replacement
 			// inside the early-refresh window. Pace successful refreshes too.
 			this.scheduleRefresh(
-				Math.max(
-					REFRESH_RETRY_MS,
-					query.expiresAt - Date.now() - REFRESH_EARLY_MS,
-				),
+				Math.max(REFRESH_RETRY_MS, this.deadline.refreshDueInMs()),
 			);
 			void this.renewSubscriptionRecoverably(query, generation);
 		} catch (error) {

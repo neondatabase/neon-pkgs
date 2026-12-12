@@ -1,5 +1,9 @@
 import { clientMetadata, type RealtimeWrapper } from "../../usage-metadata.js";
 import {
+	CapabilityDeadline,
+	type CapabilityTiming,
+} from "../capability-lifetime.js";
+import {
 	type ClientEventSink,
 	SILENT_CLIENT_EVENTS,
 	type SubscriptionEventSink,
@@ -36,7 +40,7 @@ const SOCKET_CLOSE_GRACE_MS = 1_000;
 const NORMAL_CLOSE = 1_000;
 const APPLICATION_CLOSE = 4_000;
 
-export interface ConnectionSealedQuery {
+export interface ConnectionSealedQuery extends CapabilityTiming {
 	readonly capability: string;
 }
 
@@ -85,6 +89,7 @@ export class ConnectionCoordinatorError extends Error {
 
 interface Renewal {
 	readonly query: ConnectionSealedQuery;
+	readonly deadline: CapabilityDeadline;
 	readonly resolve: () => void;
 	readonly reject: (error: Error) => void;
 }
@@ -95,17 +100,30 @@ type ManagedSubscriptionState =
 	| "failed"
 	| "closed";
 
+/** One subscribe request, kept until its reply arrives. */
+interface PendingRequest {
+	readonly subscription: ManagedSubscription;
+	/** Expiry of the capability the request carries. */
+	readonly deadline: CapabilityDeadline;
+}
+
 class ManagedSubscription {
 	state: ManagedSubscriptionState = "active";
 	requestId?: string;
 	requestedCapability?: string;
 	acceptedCapability?: string;
+	/**
+	 * Expiry of the capability Realtime holds for `liveId`. Without it, the
+	 * live ID is not addressed with `renew` or `unsubscribe`.
+	 */
+	acceptedDeadline?: CapabilityDeadline;
 	liveId?: string;
 	renewing?: Renewal;
 	queuedRenewals: Renewal[] = [];
 
 	constructor(
 		public query: ConnectionSealedQuery,
+		public queryDeadline: CapabilityDeadline,
 		readonly callbacks: ConnectionCallbacks,
 		readonly events: SubscriptionEventSink,
 		readonly recovery: SubscriptionRecovery,
@@ -117,6 +135,7 @@ class ManagedSubscription {
 		this.requestId = undefined;
 		this.requestedCapability = undefined;
 		this.acceptedCapability = undefined;
+		this.acceptedDeadline = undefined;
 		this.liveId = undefined;
 		if (this.renewing) {
 			this.queuedRenewals.unshift(this.renewing);
@@ -133,9 +152,13 @@ export class ConnectionCoordinator {
 	// The managed subset participating in the wire lifecycle. Subscriptions
 	// awaiting replacement query, failed, or closed are excluded.
 	private readonly activeSubscriptions = new Set<ManagedSubscription>();
-	private readonly pendingRequests = new Map<string, ManagedSubscription>();
+	private readonly pendingRequests = new Map<string, PendingRequest>();
 	private readonly liveSubscriptions = new Map<string, ManagedSubscription>();
 	private readonly detachingLiveIds = new Set<string>();
+	// Live IDs left for Realtime to end at expiry, because a renew or
+	// unsubscribe naming them might arrive after it has forgotten them. Their
+	// frames are ignored until their subscription_error arrives.
+	private readonly expiringLiveIds = new Set<string>();
 	private readonly reconciler: BaselineSyncPublicationReconciler;
 	private readonly webSocketFactory: WebSocketFactory;
 	private readonly metadata: string;
@@ -209,6 +232,7 @@ export class ConnectionCoordinator {
 		const events = callbacks.events ?? this.events.createSubscription();
 		const managed: ManagedSubscription = new ManagedSubscription(
 			query,
+			CapabilityDeadline.of(query),
 			callbacks,
 			events,
 			new SubscriptionRecovery(this.options.reconnect, {
@@ -251,6 +275,7 @@ export class ConnectionCoordinator {
 		this.pendingRequests.clear();
 		this.liveSubscriptions.clear();
 		this.detachingLiveIds.clear();
+		this.expiringLiveIds.clear();
 		this.reconciler.clear();
 		this.closeSocket(NORMAL_CLOSE, "client closed");
 	}
@@ -274,7 +299,9 @@ export class ConnectionCoordinator {
 				),
 			);
 		}
+		const deadline = CapabilityDeadline.of(query);
 		subscription.query = query;
+		subscription.queryDeadline = deadline;
 		this.rejectQueuedRenewals(
 			subscription,
 			new ConnectionCoordinatorError(
@@ -286,6 +313,7 @@ export class ConnectionCoordinator {
 		const renewal = promiseWithResolvers<void>();
 		const pending: Renewal = {
 			query,
+			deadline,
 			resolve: () => renewal.resolve(),
 			reject: renewal.reject,
 		};
@@ -314,10 +342,7 @@ export class ConnectionCoordinator {
 			new Error("Live-query subscription is closed"),
 		);
 		if (subscription.liveId) {
-			this.reconciler.deactivate(subscription.liveId);
-			this.liveSubscriptions.delete(subscription.liveId);
-			this.detachingLiveIds.add(subscription.liveId);
-			this.send({ type: "unsubscribe", live_id: subscription.liveId });
+			this.detach(subscription.liveId, subscription.acceptedDeadline);
 		}
 		if (this.activeSubscriptions.size === 0) {
 			this.cancelReconnectEpisode();
@@ -476,8 +501,10 @@ export class ConnectionCoordinator {
 	private admitted(
 		message: Extract<ServerMessage, { type: "subscribed" }>,
 	): void {
-		const subscription = this.pendingRequests.get(message.request_id);
+		const request = this.pendingRequests.get(message.request_id);
+		const subscription = request?.subscription;
 		if (
+			!request ||
 			!subscription ||
 			subscription.liveId ||
 			this.liveSubscriptions.has(message.live_id)
@@ -499,9 +526,7 @@ export class ConnectionCoordinator {
 				columnCount: message.columns.length,
 				target: subscription.callbacks.reconciliation,
 			});
-			this.reconciler.deactivate(message.live_id);
-			this.detachingLiveIds.add(message.live_id);
-			this.send({ type: "unsubscribe", live_id: message.live_id });
+			this.detach(message.live_id, request.deadline);
 			return;
 		}
 		if (subscription.state !== "active") {
@@ -515,6 +540,7 @@ export class ConnectionCoordinator {
 		}
 		subscription.liveId = message.live_id;
 		subscription.acceptedCapability = acceptedCapability;
+		subscription.acceptedDeadline = request.deadline;
 		this.liveSubscriptions.set(message.live_id, subscription);
 		subscription.callbacks.admitted(message.columns);
 		this.reconciler.add({
@@ -525,19 +551,22 @@ export class ConnectionCoordinator {
 			target: subscription.callbacks.reconciliation,
 			lifecycle: subscription.recovery,
 		});
+		// Clear the request first: the renewal below may subscribe again.
+		subscription.requestedCapability = undefined;
 		if (acceptedCapability === subscription.query.capability) {
 			this.resolveRenewals(subscription);
 		} else if (subscription.queuedRenewals.length > 0) {
 			this.sendNextRenewal(subscription);
 		}
-		subscription.requestedCapability = undefined;
 		subscription.events.admitted();
 	}
 
 	private rejected(
 		message: Extract<ServerMessage, { type: "subscribe_rejected" }>,
 	): void {
-		const subscription = this.pendingRequests.get(message.request_id);
+		const subscription = this.pendingRequests.get(
+			message.request_id,
+		)?.subscription;
 		if (!subscription)
 			throw new ProtocolError("unknown subscribe request ID");
 		this.pendingRequests.delete(message.request_id);
@@ -572,20 +601,28 @@ export class ConnectionCoordinator {
 
 	private renewed(liveId: string): void {
 		// A renewal sent before unsubscribe may finish while detach is pending.
-		if (this.detachingLiveIds.has(liveId)) return;
+		if (
+			this.detachingLiveIds.has(liveId) ||
+			this.expiringLiveIds.has(liveId)
+		)
+			return;
 		const subscription = this.liveSubscriptions.get(liveId);
 		if (!subscription?.renewing)
 			throw new ProtocolError("unexpected renewal response");
 		const renewal = subscription.renewing;
 		subscription.renewing = undefined;
 		subscription.acceptedCapability = renewal.query.capability;
+		subscription.acceptedDeadline = renewal.deadline;
 		renewal.resolve();
 		subscription.events.renewed();
 		this.sendNextRenewal(subscription);
 	}
 
 	private unsubscribed(liveId: string): void {
-		if (this.detachingLiveIds.delete(liveId)) {
+		if (
+			this.detachingLiveIds.delete(liveId) ||
+			this.expiringLiveIds.delete(liveId)
+		) {
 			this.reconciler.remove(liveId);
 			return;
 		}
@@ -606,6 +643,11 @@ export class ConnectionCoordinator {
 		const { live_id: liveId, code, sqlstate: sqlState } = message;
 		// Cancellation can already be queued when we unsubscribe a late admission.
 		if (this.detachingLiveIds.has(liveId)) return;
+		// A live ID left to expire ends here, usually with authorization_expired.
+		if (this.expiringLiveIds.delete(liveId)) {
+			this.reconciler.remove(liveId);
+			return;
+		}
 		const subscription = this.liveSubscriptions.get(liveId);
 		if (!subscription)
 			throw new ProtocolError("unknown subscription error live ID");
@@ -695,7 +737,10 @@ export class ConnectionCoordinator {
 		const requestId = this.requestId.toString();
 		subscription.requestId = requestId;
 		subscription.requestedCapability = subscription.query.capability;
-		this.pendingRequests.set(requestId, subscription);
+		this.pendingRequests.set(requestId, {
+			subscription,
+			deadline: subscription.queryDeadline,
+		});
 		if (subscription.queuedRenewals.length > 0) {
 			subscription.events.renewalStarted();
 		}
@@ -714,6 +759,11 @@ export class ConnectionCoordinator {
 			!this.ready
 		)
 			return;
+		if (subscription.queuedRenewals.length === 0) return;
+		if (!subscription.acceptedDeadline?.addressable()) {
+			this.resubscribeBeforeExpiry(subscription, subscription.liveId);
+			return;
+		}
 		const renewal = subscription.queuedRenewals.shift();
 		if (!renewal) return;
 		subscription.renewing = renewal;
@@ -725,12 +775,62 @@ export class ConnectionCoordinator {
 		});
 	}
 
+	/**
+	 * The capability Realtime holds for this live ID may expire before a renew
+	 * reaches it. Leave the live ID for Realtime to end and subscribe again
+	 * with the newest capability, as after `authorization_expired`. Queued
+	 * renewals settle when the new subscription is admitted. The subscription
+	 * shows `connecting` until the new subscription's first result.
+	 */
+	private resubscribeBeforeExpiry(
+		subscription: ManagedSubscription,
+		liveId: string,
+	): void {
+		this.leaveToExpire(liveId);
+		subscription.resetWire();
+		subscription.events.queryUnavailable(
+			new ConnectionCoordinatorError(
+				"authorization_expired",
+				true,
+				"Live-query capability expires before a renewal can arrive",
+			),
+		);
+		subscription.callbacks.connecting();
+		this.sendSubscribe(subscription);
+	}
+
+	/**
+	 * Stop delivering a live ID's frames and end it on the server. If its
+	 * capability may expire before an `unsubscribe` reaches Realtime, or its
+	 * expiry is unknown, leave it for Realtime to end at expiry instead.
+	 */
+	private detach(
+		liveId: string,
+		deadline: CapabilityDeadline | undefined,
+	): void {
+		if (!deadline?.addressable()) {
+			this.leaveToExpire(liveId);
+			return;
+		}
+		this.reconciler.deactivate(liveId);
+		this.liveSubscriptions.delete(liveId);
+		this.detachingLiveIds.add(liveId);
+		this.send({ type: "unsubscribe", live_id: liveId });
+	}
+
+	private leaveToExpire(liveId: string): void {
+		this.reconciler.deactivate(liveId);
+		this.liveSubscriptions.delete(liveId);
+		this.expiringLiveIds.add(liveId);
+	}
+
 	private disconnected(): void {
 		this.ready = false;
 		this.cancelStabilityTimer();
 		this.pendingRequests.clear();
 		this.liveSubscriptions.clear();
 		this.detachingLiveIds.clear();
+		this.expiringLiveIds.clear();
 		this.reconciler.clear();
 		if (
 			!this.disposed &&
@@ -880,12 +980,7 @@ export class ConnectionCoordinator {
 		subscription.state = "failed";
 		this.activeSubscriptions.delete(subscription);
 		const liveId = subscription.liveId;
-		if (liveId) {
-			this.reconciler.deactivate(liveId);
-			this.liveSubscriptions.delete(liveId);
-			this.detachingLiveIds.add(liveId);
-			this.send({ type: "unsubscribe", live_id: liveId });
-		}
+		if (liveId) this.detach(liveId, subscription.acceptedDeadline);
 		// A local retry deadline can expire while admission is in flight. Keep
 		// its correlation until the reply so a late acceptance is unsubscribed.
 		subscription.resetWire();

@@ -52,6 +52,19 @@ describe("sealed query row types", () => {
 		expect(() => validateSealedQuery(sealedQuery())).not.toThrow();
 	});
 
+	it("accepts an optional issue time before expiry", () => {
+		const query = { ...sealedQuery(), expiresAt: 60_000 };
+		expect(() => validateSealedQuery(query)).not.toThrow();
+		expect(() =>
+			validateSealedQuery({ ...query, issuedAt: 0 }),
+		).not.toThrow();
+		for (const issuedAt of [60_000, -1, 1.5, Number.NaN]) {
+			expect(() => validateSealedQuery({ ...query, issuedAt })).toThrow(
+				"Invalid sealed live query",
+			);
+		}
+	});
+
 	it("rejects non-ASCII protected headers", () => {
 		expect(() =>
 			validateSealedQuery(sealedQuery({ note: "café" })),
