@@ -228,7 +228,7 @@ describe("orgs", () => {
 			["orgs", "spending-limit", "delete", "--org-id", "org-7"],
 			{
 				stderr: expect.stringContaining(
-					"Spending notification threshold removed from org-7",
+					"Spending limit removed from org-7",
 				),
 				snapshot: false,
 			},
