@@ -1,5 +1,9 @@
 import type { RealtimeWrapper } from "../usage-metadata.js";
 import type { NoInferCompat } from "./no-infer.js";
+import type {
+	PaginatedLiveQueryOptions,
+	PaginatedLiveQuerySubscription,
+} from "./pagination/types.js";
 import type { PostgreSQLParsers } from "./postgres/parsers.js";
 import type { WireColumn } from "./protocol/messages.js";
 import type { SealedLiveQuery } from "./sealed-query.js";
@@ -610,6 +614,20 @@ export interface RealtimeClientOptions {
 
 /** A client that multiplexes independently disposable subscriptions. */
 export interface RealtimeClient {
+	/** Seal the parent automatically and load pages on request; return immediately. */
+	subscribePaginated<Row, Demand>(
+		options: AutoRenewOptions<Row> &
+			PaginatedLiveQueryOptions<NoInferCompat<Row>, Demand>,
+	): AutoRenewingSubscription<PaginatedLiveQuerySubscription<Row>>;
+	subscribePaginated<Row, Demand>(
+		query: SealedLiveQuery<Row>,
+		options: PaginatedLiveQueryOptions<NoInferCompat<Row>, Demand> &
+			AutoRenewOptions<NoInferCompat<Row>>,
+	): AutoRenewingSubscription<PaginatedLiveQuerySubscription<Row>>;
+	subscribePaginated<Row, Demand>(
+		query: SealedLiveQuery<Row>,
+		options: PaginatedLiveQueryOptions<NoInferCompat<Row>, Demand>,
+	): PaginatedLiveQuerySubscription<Row>;
 	/** Seal and start an on-demand subscription; return immediately while connecting. */
 	subscribe<Row>(
 		options: AutoRenewOptions<Row> &

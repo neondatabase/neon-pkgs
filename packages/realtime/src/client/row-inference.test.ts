@@ -1,6 +1,8 @@
 import { expectTypeOf, it } from "vitest";
 import type { RawSqlQuery, RealtimeDirectServer } from "../server/realtime.js";
 import { rawSql } from "../server/realtime.js";
+import { createPaginationOrdering } from "./pagination/ordering.js";
+import type { PaginatedLiveQuerySubscription } from "./pagination/types.js";
 import { QueryRefreshController } from "./query-refresh.js";
 import type { SealedLiveQuery } from "./sealed-query.js";
 import type { SealedSubset } from "./sealed-subset.js";
@@ -220,3 +222,111 @@ it("only exposes automatic renewal with a correctly typed sealing callback", () 
 	}
 	expectTypeOf(check).toBeFunction();
 });
+
+it("infers paginated rows and demand independently and exposes renewal only with a parent sealer", () => {
+	function check(
+		client: RealtimeClient,
+		query: SealedLiveQuery<TimestampRow>,
+		subset: SealedSubset<TimestampRow>,
+	) {
+		const paginated = client.subscribePaginated(query, {
+			pageSize: 50,
+			ordering: {
+				compare: (a, b) => {
+					expectTypeOf(a).toEqualTypeOf<TimestampRow>();
+					return a.id - b.id;
+				},
+				createDemand: ({ after, limit }) => ({
+					afterId: after?.id ?? null,
+					limit,
+				}),
+			},
+			sealer: {
+				sealSubset: async ({ demand }) => {
+					expectTypeOf(demand).toEqualTypeOf<{
+						afterId: number | null;
+						limit: number;
+					}>();
+					return [subset];
+				},
+			},
+		});
+		expectTypeOf(paginated).toEqualTypeOf<
+			PaginatedLiveQuerySubscription<TimestampRow>
+		>();
+		expectTypeOf(
+			QueryRefreshController.forSubscription(paginated),
+		).toEqualTypeOf<QueryRefreshController<TimestampRow> | undefined>();
+		expectTypeOf(paginated.getSnapshot().data).toEqualTypeOf<
+			readonly TimestampRow[]
+		>();
+		// @ts-expect-error Parent renewal is not configured.
+		paginated.autoRenew();
+		client
+			.subscribePaginated(query, {
+				pageSize: 50,
+				ordering: {
+					compare: (a, b) => a.id - b.id,
+					createDemand: ({ after }) => after?.id,
+				},
+				sealer: {
+					seal: async () => query,
+					sealSubset: async () => [subset],
+				},
+			})
+			.autoRenew();
+	}
+	expectTypeOf(check).toBeFunction();
+});
+
+// A nested generic factory must take Row from the sealed parent, not its column strings.
+function declarativeColumns(
+	client: RealtimeClient,
+	query: SealedLiveQuery<{ id: number; priority: number }>,
+) {
+	const sealer = {
+		sealSubset: async () =>
+			[{}] as unknown as import("./sealing.js").NonEmptyArray<
+				import("./sealed-subset.js").SealedSubset<{
+					id: number;
+					priority: number;
+				}>
+			>,
+	};
+	const initialSealer = { ...sealer, seal: async () => query };
+	const automaticallySealed = client.subscribePaginated({
+		pageSize: 5,
+		ordering: createPaginationOrdering([
+			{ column: "priority" },
+			{ column: "id" },
+		]),
+		sealer: initialSealer,
+	});
+	automaticallySealed.autoRenew();
+	expectTypeOf(automaticallySealed.getSnapshot().data).toEqualTypeOf<
+		readonly { id: number; priority: number }[]
+	>();
+	client.subscribePaginated({
+		sealer: initialSealer,
+		pageSize: 5,
+		// @ts-expect-error Column names are inferred from sealer.seal's row type.
+		ordering: createPaginationOrdering([{ column: "missing" }]),
+	});
+	client.subscribePaginated(query, {
+		pageSize: 5,
+		ordering: createPaginationOrdering([
+			{ column: "priority" },
+			{ column: "id" },
+		]),
+		sealer,
+	});
+	client.subscribePaginated(query, {
+		pageSize: 5,
+		// @ts-expect-error Column is not an exposed parent field.
+		ordering: createPaginationOrdering([{ column: "missing" }]),
+		sealer,
+	});
+	// @ts-expect-error An explicit Row also rejects an unknown output.
+	createPaginationOrdering<{ id: number }>([{ column: "missing" }]);
+}
+void declarativeColumns;
