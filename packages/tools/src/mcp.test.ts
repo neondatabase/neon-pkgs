@@ -805,7 +805,17 @@ describe("MCP catalog size", () => {
 		).not.toContain("{{");
 	});
 
-	test("omits config from functions.deploy MCP input while keeping output fields", async () => {
+	test("omits config from functions.deploy MCP schemas while still accepting it in responses", async () => {
+		const deployment = {
+			id: 1,
+			status: "pending",
+			memory_mib: 2048,
+			runtime: "nodejs24",
+			created_at: "2026-01-01T00:00:00Z",
+			environment: ["API_KEY"],
+			secrets: ["API_KEY"],
+			config: { LOG_LEVEL: "info" },
+		};
 		const server = new McpServerV2({
 			name: "test-server",
 			version: "1.0.0",
@@ -815,6 +825,11 @@ describe("MCP catalog size", () => {
 			createNeonTools({
 				apiKey: "test-key",
 				tools: ["functions.deploy"],
+				fetch: async () =>
+					new Response(JSON.stringify({ deployment }), {
+						status: 201,
+						headers: { "content-type": "application/json" },
+					}),
 			}),
 		);
 		const client = new ClientV2({ name: "test-client", version: "1.0.0" });
@@ -831,14 +846,26 @@ describe("MCP catalog size", () => {
 			(tool) => tool.name === publishedId("functions.deploy"),
 		);
 		expect(deploy).toBeDefined();
-		expect(deploy?.description).not.toContain("config");
+		expect(JSON.stringify(deploy)).not.toContain("config");
 		expect(deploy?.inputSchema.properties).not.toHaveProperty("config");
 		expect(deploy?.inputSchema.properties).toHaveProperty("environment");
-		expect(deploy?.outputSchema).toHaveProperty(
+		expect(deploy?.outputSchema).not.toHaveProperty(
 			"properties.data.properties.config",
 		);
 		expect(deploy?.outputSchema).toHaveProperty(
 			"properties.data.properties.secrets",
 		);
+
+		const called = await client.callTool({
+			name: publishedId("functions.deploy"),
+			arguments: {
+				project_id: "proj-1",
+				branch_id: "br-1",
+				slug: "hello",
+				environment: JSON.stringify({ API_KEY: "secret" }),
+			},
+		});
+		expect(called.isError).toBeUndefined();
+		expect(called.structuredContent).toEqual({ data: deployment });
 	});
 });

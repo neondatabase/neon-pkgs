@@ -1058,7 +1058,7 @@ export const toolFactories = {
 			generated: "createProjectBranchFunctionDeployment",
 			// Functions config variables are gated behind a per-project flag (400 function_config_variables_unavailable).
 			omit: ["config"],
-			output: output.NeonFunctionDeployment,
+			output: output.NeonFunctionDeployment.omit({ config: true }),
 			run: (neon, input, signal) =>
 				neon.functions.deploy(
 					{
