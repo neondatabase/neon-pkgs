@@ -1,5 +1,5 @@
 ---
-"@neon/tools": minor
+"@neon/tools": major
 ---
 
 `functions.deploy` omits the `config` input until Functions config variables reach GA, and describes `environment` as all environment variables. Projects with config variables enabled can still pass `config` through `@neon/sdk`'s `neon.functions.deploy`.
