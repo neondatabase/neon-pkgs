@@ -255,6 +255,10 @@ describe("generated operation coverage", () => {
 		expect(description("functions.deploy", "zip")).toBe(
 			"Base64 ZIP of the function source; required for the first deployment.",
 		);
+		expect(description("functions.deploy", "environment")).toBe(
+			"JSON map of environment variables; an empty value deletes one.",
+		);
+		expect(description("functions.deploy", "config")).toBeUndefined();
 		expect(
 			description("postgres.dataApi.create", "add_default_grants"),
 		).toBe(

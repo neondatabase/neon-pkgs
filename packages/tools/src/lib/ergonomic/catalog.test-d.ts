@@ -17,3 +17,15 @@ type OutputSchemaMismatches = {
 export const outputSchemasHoldResults: [OutputSchemaMismatches] extends [never]
 	? true
 	: OutputSchemaMismatches = true;
+
+type FunctionsDeployInputSchema = ReturnType<
+	(typeof toolFactories)["functions.deploy"]
+>["inputSchema"];
+type FunctionsDeployInputKeys = keyof FunctionsDeployInputSchema["shape"];
+
+// Omitted tools keep their ZodObject shape type minus the omitted keys.
+export const functionsDeployShapePreserved: "environment" extends FunctionsDeployInputKeys
+	? "config" extends FunctionsDeployInputKeys
+		? never
+		: true
+	: never = true;

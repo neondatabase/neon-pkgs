@@ -804,4 +804,45 @@ describe("MCP catalog size", () => {
 			JSON.stringify(listed.map((tool) => tool.outputSchema)),
 		).not.toContain("{{");
 	});
+
+	test("omits config from functions.deploy MCP input while keeping output fields", async () => {
+		const server = new McpServerV2({
+			name: "test-server",
+			version: "1.0.0",
+		});
+		registerNeonToolsV2(
+			server,
+			createNeonTools({
+				apiKey: "test-key",
+				tools: ["functions.deploy"],
+			}),
+		);
+		const client = new ClientV2({ name: "test-client", version: "1.0.0" });
+		const [clientTransport, serverTransport] =
+			InMemoryTransportV2.createLinkedPair();
+		await Promise.all([
+			server.connect(serverTransport),
+			client.connect(clientTransport),
+		]);
+		closeables.push(client, server);
+
+		const listed = await client.listTools();
+		const deploy = listed.tools.find(
+			(tool) => tool.name === publishedId("functions.deploy"),
+		);
+		expect(deploy).toBeDefined();
+		expect(deploy?.description).not.toContain("config");
+		expect(deploy?.inputSchema.properties).not.toHaveProperty("config");
+		expect(deploy?.inputSchema.properties).toHaveProperty("environment");
+
+		const outputData = (
+			deploy?.outputSchema as {
+				properties?: {
+					data?: { properties?: Record<string, unknown> };
+				};
+			}
+		)?.properties?.data?.properties;
+		expect(outputData).toHaveProperty("config");
+		expect(outputData).toHaveProperty("secrets");
+	});
 });
