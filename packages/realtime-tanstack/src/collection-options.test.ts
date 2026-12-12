@@ -1,8 +1,11 @@
 import type {
+	AutoRenewingSubscription,
+	AutoRenewOptions,
 	LiveQueryChange,
 	LiveQueryState,
 	MaterializedLiveQueryOptions,
 	MaterializedLiveQuerySubscription,
+	QuerySealer,
 	RawLiveQueryOptions,
 	RawLiveQueryRow,
 	RawLiveQuerySubscription,
@@ -11,7 +14,10 @@ import type {
 	RealtimeLogEntry,
 	SealedLiveQuery,
 } from "@neon/realtime/client";
-import { createRealtimeClient } from "@neon/realtime/client";
+import {
+	createRealtimeClient,
+	QueryRefreshController,
+} from "@neon/realtime/client";
 import { collectionOptions, createCollection, DbClient } from "@tanstack/db";
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import {
@@ -965,18 +971,28 @@ class TestClient<Row extends object> implements RealtimeClient {
 	) {}
 
 	subscribe<CurrentRow>(
+		query: SealedLiveQuery<CurrentRow>,
+		options: MaterializedLiveQueryOptions<CurrentRow> &
+			AutoRenewOptions<CurrentRow>,
+	): AutoRenewingSubscription<MaterializedLiveQuerySubscription<CurrentRow>>;
+	subscribe<CurrentRow>(
+		query: SealedLiveQuery<CurrentRow>,
+		options: RawLiveQueryOptions<CurrentRow> & AutoRenewOptions<CurrentRow>,
+	): AutoRenewingSubscription<RawLiveQuerySubscription<CurrentRow>>;
+
+	subscribe<CurrentRow>(
 		_query: SealedLiveQuery<CurrentRow>,
 		_options?: MaterializedLiveQueryOptions<CurrentRow>,
 	): MaterializedLiveQuerySubscription<CurrentRow>;
 	subscribe<CurrentRow>(
 		_query: SealedLiveQuery<CurrentRow>,
-		_options: RawLiveQueryOptions,
+		_options: RawLiveQueryOptions<CurrentRow>,
 	): RawLiveQuerySubscription<CurrentRow>;
 	subscribe<CurrentRow>(
 		query: SealedLiveQuery<CurrentRow>,
 		options?:
 			| MaterializedLiveQueryOptions<CurrentRow>
-			| RawLiveQueryOptions,
+			| RawLiveQueryOptions<CurrentRow>,
 	):
 		| MaterializedLiveQuerySubscription<CurrentRow>
 		| RawLiveQuerySubscription<CurrentRow> {
@@ -988,6 +1004,7 @@ class TestClient<Row extends object> implements RealtimeClient {
 		const subscription = new TestRawSubscription<CurrentRow>(
 			query,
 			this.initialState,
+			options.sealer,
 		);
 		this.subscriptions.push(
 			subscription as unknown as TestRawSubscription<Row>,
@@ -1027,12 +1044,30 @@ class TestRawSubscription<Row> implements RawLiveQuerySubscription<Row> {
 	}> = [];
 	unsubscribed = false;
 	private currentState: LiveQueryState;
+	private readonly refresh: QueryRefreshController<Row>;
 
 	constructor(
 		readonly query: SealedLiveQuery<Row>,
 		initialState: LiveQueryState,
+		sealer?: QuerySealer<Row>,
 	) {
 		this.currentState = initialState;
+		this.refresh = new QueryRefreshController({
+			query,
+			refreshQuery: sealer?.seal,
+			renewSubscription: (replacement) => this.renew(replacement),
+			onRefreshExhausted: (error) =>
+				this.state({
+					status: "error",
+					error: Object.assign(
+						error instanceof Error
+							? error
+							: new Error(String(error)),
+						{ code: "QUERY_REFRESH_FAILED", retryable: false },
+					),
+				}),
+			subscription: this,
+		});
 	}
 
 	getState = (): LiveQueryState => this.currentState;
@@ -1074,7 +1109,13 @@ class TestRawSubscription<Row> implements RawLiveQuerySubscription<Row> {
 		this.state({ status: "connecting", error: undefined });
 	};
 
+	autoRenew = (): (() => void) => {
+		this.refresh.start();
+		return () => this.refresh.stop();
+	};
+
 	unsubscribe = (): void => {
+		this.refresh.stop();
 		this.unsubscribed = true;
 		this.currentState = { status: "closed", error: undefined };
 		this.rejectWaiters(new Error("Live-query subscription is closed"));

@@ -1,6 +1,6 @@
-import { QueryRefreshController } from "../client/query-refresh.js";
 import type { SealedLiveQuery } from "../client/sealed-query.js";
 import type {
+	AutoRenewingSubscription,
 	LiveQuerySnapshot,
 	LiveQueryState,
 	MaterializedLiveQuerySubscription,
@@ -18,25 +18,17 @@ export function manageDirectSubscription<
 	Row,
 	Subscription extends RawLiveQuerySubscription<Row>,
 >(
-	subscription: Subscription,
-	query: SealedLiveQuery<Row>,
-	refreshQuery: () => Promise<SealedLiveQuery<Row>>,
+	subscription: AutoRenewingSubscription<Subscription>,
 	removed: () => void,
 ): ManagedDirectSubscription<Subscription> {
 	let stopped = false;
 	let detachStateListener: () => void = () => undefined;
-	const refresh = new QueryRefreshController({
-		query,
-		refreshQuery,
-		renewSubscription: (query) => subscription.renew(query),
-		onRefreshExhausted: () => undefined,
-		subscription,
-	});
+	const stopRenewing = subscription.autoRenew();
 
 	const stopRefresh = () => {
 		if (stopped) return;
 		stopped = true;
-		refresh.stop();
+		stopRenewing();
 		detachStateListener();
 		removed();
 	};
@@ -51,8 +43,7 @@ export function manageDirectSubscription<
 			subscription.onStateChange(listener),
 		awaitTxId: (txid: string, timeout?: number) =>
 			subscription.awaitTxId(txid, timeout),
-		renew: (query: SealedLiveQuery<Row>) =>
-			refresh.replaceSealedQuery(query),
+		renew: (query: SealedLiveQuery<Row>) => subscription.renew(query),
 		unsubscribe: () => {
 			stopRefresh();
 			subscription.unsubscribe();
@@ -72,7 +63,6 @@ export function manageDirectSubscription<
 			}
 		: base;
 
-	refresh.start();
 	return Object.freeze({
 		subscription: Object.freeze(managed) as Subscription,
 		stopRefresh,
