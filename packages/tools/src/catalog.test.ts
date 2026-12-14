@@ -843,6 +843,7 @@ describe("special mappings", () => {
 			"organizations.invitations.create",
 			"organizations.spendingLimit.set",
 			"organizations.spendingLimit.delete",
+			"organizations.spendingLimit.disable",
 			"organizations.apiKeys.create",
 			"organizations.apiKeys.revoke",
 		] as const) {
@@ -874,6 +875,8 @@ describe("special mappings", () => {
 			fetch: async (input, init) => {
 				const request = new Request(input, init);
 				requests.push(request);
+				if (request.url.endsWith("/billing/spending_limit"))
+					return jsonResponse({ spending_limit_cents: 5000 });
 				if (request.url.includes("/members")) {
 					return jsonResponse({
 						members: [
