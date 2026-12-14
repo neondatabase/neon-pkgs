@@ -74,6 +74,19 @@ export const createBranchInputSchema = z
 		),
 		name: branchCreateFields.name,
 		parent_id: parentIdField,
+		parent_lsn: branchCreateFields.parent_lsn
+			.unwrap()
+			.regex(/^[\da-fA-F]{1,8}\/[\da-fA-F]{1,8}$/)
+			.optional()
+			.describe("Parent WAL position, e.g. 0/19FEBF0."),
+		parent_timestamp: z.iso
+			.datetime({ offset: true })
+			// JSON Schema's date-time already covers offsets. Omit Zod's duplicate regex from tools/list.
+			.meta({ pattern: undefined })
+			.optional()
+			.describe(
+				"RFC 3339 time on the parent, e.g. 2026-01-02T03:04:05Z.",
+			),
 		compute: computeSettingsSchema,
 		no_compute: z
 			.boolean()
@@ -83,6 +96,16 @@ export const createBranchInputSchema = z
 			.optional(),
 	})
 	.superRefine((value, ctx) => {
+		if (
+			value.parent_lsn !== undefined &&
+			value.parent_timestamp !== undefined
+		) {
+			ctx.addIssue({
+				code: "custom",
+				message: "Pass parent_lsn or parent_timestamp, not both.",
+				path: ["parent_timestamp"],
+			});
+		}
 		if (value.no_compute === true && value.compute !== undefined) {
 			ctx.addIssue({
 				code: "custom",
@@ -367,7 +390,7 @@ export const createBranchTool = (options: ToolClientOptions) =>
 			id: publishedId("branches.create"),
 			title: "Create branch",
 			description:
-				"Creates a branch from its parent's current data, with a read-write compute unless no_compute, and waits until it is ready. Returns no connection string; use {{postgres.connectionString}}.",
+				"Creates a branch from the parent's latest data by default. For recovery, pass either parent_lsn or parent_timestamp within the parent's restore window. Adds a read-write compute unless no_compute and waits for readiness. Returns no connection string; use {{postgres.connectionString}}.",
 			inputSchema: createBranchInputSchema,
 			outputSchema: output.Branch,
 			annotations: writeAnnotations,
@@ -381,28 +404,17 @@ export const createBranchTool = (options: ToolClientOptions) =>
 				tags: ["Branch"],
 			},
 		},
-		(neon, input, signal) => {
-			if (input.no_compute === true) {
-				return neon.branches.create(
-					{
-						projectId: input.project_id,
-						name: input.name,
-						parent_id: input.parent_id,
-						noCompute: true,
-					},
-					{ signal },
-				);
-			}
-			return neon.branches.create(
+		(neon, { project_id, compute, no_compute, ...branch }, signal) =>
+			neon.branches.create(
 				{
-					projectId: input.project_id,
-					name: input.name,
-					parent_id: input.parent_id,
-					compute: mapCompute(input.compute),
+					projectId: project_id,
+					...branch,
+					...(no_compute
+						? { noCompute: true }
+						: { compute: mapCompute(compute) }),
 				},
 				{ signal },
-			);
-		},
+			),
 	);
 
 const branchConnectionOutputSchema = z.looseObject({
