@@ -1,7 +1,9 @@
 import copy
+import email.message
 import json
 import pickle
 import unittest
+from collections.abc import Mapping
 
 from neon_functions import (
     ScheduleData,
@@ -129,6 +131,21 @@ class ReadsTheHeader(unittest.TestCase):
         ]
         self.assertEqual(parse_trigger_delivery(scope_headers, SCHEDULE_BODY), PARSED_SCHEDULE)
 
+    def test_from_two_item_lists(self) -> None:
+        # The ASGI spec allows each header to be a two-item list rather than a tuple.
+        scope_headers = [[b"x-neon-trigger-invocation-id", SCHEDULE_INVOCATION_ID.encode()]]
+        # Typed as tuples, as asgiref types them, so a list needs the ignore.
+        delivery = parse_trigger_delivery(scope_headers, SCHEDULE_BODY)  # type: ignore[arg-type]
+        self.assertEqual(delivery, PARSED_SCHEDULE)
+
+    def test_from_a_header_object_that_has_items_but_is_not_a_mapping(self) -> None:
+        message = email.message.Message()
+        message["TE"] = "trailers"
+        message["X-Neon-Trigger-Invocation-Id"] = SCHEDULE_INVOCATION_ID
+        self.assertNotIsInstance(message, Mapping)
+        delivery = parse_trigger_delivery(message, SCHEDULE_BODY)  # type: ignore[arg-type]
+        self.assertEqual(delivery, PARSED_SCHEDULE)
+
     def test_a_repeated_header_does_not_match(self) -> None:
         scope_headers = [
             (b"x-neon-trigger-invocation-id", SCHEDULE_INVOCATION_ID.encode()),
@@ -145,6 +162,17 @@ class ReadsTheHeader(unittest.TestCase):
         numeric_value: object = [("x-neon-trigger-invocation-id", 42)]
         with self.assertRaisesRegex(TypeError, "not int"):
             parse_trigger_delivery(numeric_value, SCHEDULE_BODY)  # type: ignore[arg-type]
+        not_pairs: tuple[object, ...] = (
+            memoryview(b"x-neon-trigger-invocation-id: id"),
+            ["x-neon-trigger-invocation-id: id"],
+            ["TE"],
+            [("x-neon-trigger-invocation-id",)],
+            [("x-neon-trigger-invocation-id", "id", "extra")],
+        )
+        for headers_input in not_pairs:
+            with self.subTest(headers=headers_input):
+                with self.assertRaises(TypeError):
+                    parse_trigger_delivery(headers_input, SCHEDULE_BODY)  # type: ignore[arg-type]
 
 
 class Fails(unittest.TestCase):
@@ -171,15 +199,21 @@ class Fails(unittest.TestCase):
     def test_invalid_body_for_a_malformed_payload_even_when_the_header_is_set(self) -> None:
         unknown_type = schedule_body()
         unknown_type["trigger"]["type"] = "object_storage"  # type: ignore[index]
+        no_type = schedule_body()
+        del no_type["trigger"]["type"]  # type: ignore[attr-defined]
+        storage_data = schedule_body(data=copy.deepcopy(STORAGE_BODY["data"]))
         malformed: tuple[object, ...] = (
             None,
             [],
             "null",
             schedule_body(version=2),
             schedule_body(version=True),
+            schedule_body(version="1"),
             schedule_body(trigger=None),
             schedule_body(data=[]),
             unknown_type,
+            no_type,
+            storage_data,
         )
         for body in malformed:
             with self.subTest(body=body):
@@ -203,10 +237,12 @@ class Fails(unittest.TestCase):
             with self.subTest(body=body):
                 self.assert_fails("invalid_body", SCHEDULE_INVOCATION_ID, body)
 
-    def test_invalid_body_when_storage_object_created_data_omits_object_key(self) -> None:
-        body = copy.deepcopy(STORAGE_BODY)
-        body["data"] = {"bucket_name": "uploads"}
-        self.assert_fails("invalid_body", STORAGE_INVOCATION_ID, body)
+    def test_invalid_body_when_storage_object_created_data_lacks_a_field(self) -> None:
+        for data in ({"bucket_name": "uploads"}, {"bucket_name": "", "object_key": "smoke.txt"}):
+            with self.subTest(data=data):
+                body = copy.deepcopy(STORAGE_BODY)
+                body["data"] = data
+                self.assert_fails("invalid_body", STORAGE_INVOCATION_ID, body)
 
 
 class TheError(unittest.TestCase):

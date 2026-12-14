@@ -58,6 +58,8 @@ schedule or when an object is created in a bucket. `parse_trigger_delivery(heade
 checks that a request is one of those deliveries and returns what it carries:
 
 ```python
+from typing import assert_never
+
 from fastapi import FastAPI, HTTPException, Request
 from neon_functions import (
     ScheduleTriggerInvocation,
@@ -81,6 +83,9 @@ async def on_trigger(request: Request):
             return {"scheduled_at": delivery.data.scheduled_at}
         case StorageObjectCreatedTriggerInvocation():
             return {"bucket": delivery.data.bucket_name, "key": delivery.data.object_key}
+        case _:
+            # A type checker flags this when a later release adds a kind of delivery.
+            assert_never(delivery)
 ```
 
 A request is a valid delivery when its `x-neon-trigger-invocation-id` header matches the
@@ -88,9 +93,16 @@ body's `invocation_id` and the body has the shape of a delivery this package kno
 router removes `x-neon-*` headers that clients send, so on Neon the header can only have come
 from a trigger. Off Neon anyone can send it, so there the check proves nothing.
 
+Pass headers that keep each name as the client sent it. The router removes
+`x-neon-trigger-invocation-id` but not `x_neon_trigger_invocation_id`, and older Django
+releases (5.1 and earlier, and early 4.2 and 5.2 patch releases) merge `_` and `-` in header
+names. In those, a client's `x_neon_trigger_invocation_id` would pass for the platform's
+header in `request.headers`. With Django, pass `request.scope["headers"]`, which is safe on
+every release.
+
 | Argument | Accepts |
 | --- | --- |
-| `headers` | Any mapping of header names to values (`request.headers` in FastAPI, Starlette or Django, a `dict`), or `(name, value)` pairs of `str` or `bytes`, such as the ASGI scope's `headers`. Names are case-insensitive. |
+| `headers` | Any mapping, or object whose `items()` gives header names and values (`request.headers` in FastAPI or Starlette, a `dict`), or `(name, value)` pairs of `str` or `bytes`, such as the ASGI scope's `headers`. Names are case-insensitive. |
 | `body` | The raw body (`bytes`, `bytearray`, `memoryview` or `str`), which is decoded as JSON, or a body you have already decoded. |
 
 It returns a frozen dataclass:
@@ -110,16 +122,17 @@ A request that isn't a valid delivery raises `TriggerDeliveryError`, a `ValueErr
 
 | `error.reason` | When | `error.status_code` | `str(error)` |
 | --- | --- | --- | --- |
-| `missing_header` | The header is missing or blank. It is checked before the body is read. | 401 | `Missing x-neon-trigger-invocation-id header` |
+| `missing_header` | The header is missing or blank. It is checked before the body is parsed. | 401 | `Missing x-neon-trigger-invocation-id header` |
 | `invocation_id_mismatch` | The header doesn't match the body's `invocation_id`. | 401 | `Invocation id mismatch` |
 | `invalid_body` | The body isn't JSON, lacks a required field, or comes from a trigger type this package doesn't know yet. | 400 | `Invalid trigger payload` |
 
-The checks, the reasons and the messages are the same as `parseTriggerDelivery` and the Hono
-`parseTrigger` in the `@neon/functions` npm package.
+The checks and the reasons are the same as `parseTriggerDelivery` in the `@neon/functions` npm
+package. The status codes and messages are the same as its Hono `parseTrigger` helper, which
+accepts only schedule deliveries.
 
 ## How it finds the platform
 
-On Neon, the platform's Python driver serves the calls through a versioned hook. Your
+On Neon, the platform's Python driver serves `wait_until` through a versioned hook. Your
 `uv.lock` pins this package while the platform updates on its own schedule, so the platform
 keeps serving every hook version it has shipped, and this package asks for the newest one it
 knows. Off the platform there is no hook, and the local behaviour applies.
