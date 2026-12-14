@@ -185,9 +185,25 @@ describe("roles.create with scoped access", () => {
 
 describe("roles.update", () => {
 	it("sends PATCH with role.type and forwards idempotencyKey only when given", async () => {
+		let call = 0;
 		const { neon, requests } = scopedClient({
-			"PATCH /api/v2/projects/p/branches/br/roles/app": () =>
-				json({ role: { name: "app", authentication_method: "oidc" } }),
+			"PATCH /api/v2/projects/p/branches/br/roles/app": () => {
+				call += 1;
+				return call === 1
+					? json({
+							role: {
+								name: "app",
+								authentication_method: "oidc",
+							},
+						})
+					: json({
+							role: {
+								name: "app",
+								authentication_method: "password",
+								password: "npg_new_password",
+							},
+						});
+			},
 		});
 
 		const first = await neon.postgres.roles.update(
@@ -210,7 +226,11 @@ describe("roles.update", () => {
 			name: "app",
 			authentication_method: "oidc",
 		});
-		expect(second.error).toBeUndefined();
+		expect(second.data).toEqual({
+			name: "app",
+			authentication_method: "password",
+			password: "npg_new_password",
+		});
 		expect(requests[0]?.headers.get("x-neon-idempotency-key")).toBeNull();
 		expect(await requests[0]?.clone().json()).toEqual({
 			role: { type: "oidc" },

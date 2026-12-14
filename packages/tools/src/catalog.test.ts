@@ -1462,7 +1462,7 @@ describe("special mappings", () => {
 			branch_id: "br",
 			role_name: "app",
 			type: "oidc",
-			"X-Neon-Idempotency-Key": key,
+			idempotency_key: key,
 		});
 		expect(data).toEqual({ name: "app" });
 		expect(requests[1].method).toBe("PATCH");

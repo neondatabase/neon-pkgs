@@ -1,5 +1,8 @@
 import * as z from "zod";
-import { pathInputDescriptions } from "../../descriptions.gen.js";
+import {
+	pathInputDescriptions,
+	toolDescriptions,
+} from "../../descriptions.gen.js";
 import * as output from "../../generated/output.gen.js";
 import * as zod from "../../generated/zod.gen.js";
 import {
@@ -403,11 +406,9 @@ export const createBranchTool = (options: ToolClientOptions) =>
 	);
 
 const branchConnectionOutputSchema = z.looseObject({
-	branch: output.Branch.describe("The created branch."),
-	endpoint: output.Endpoint.describe("The branch's read-write compute."),
-	connectionString: z
-		.string()
-		.describe("Connection string for the branch's database."),
+	branch: output.Branch.describe("Created branch."),
+	endpoint: output.Endpoint.describe("Branch read-write compute."),
+	connectionString: z.string().describe("Branch database connection string."),
 });
 
 export const createBranchAndConnectTool = (options: ToolClientOptions) =>
@@ -476,10 +477,10 @@ export const createProjectTool = (options: ToolClientOptions) =>
 	);
 
 const projectConnectionOutputSchema = z.looseObject({
-	project: output.Project.describe("The created project."),
+	project: output.Project.describe("Created project."),
 	connectionString: z
 		.string()
-		.describe("Connection string for the default branch's database."),
+		.describe("Default branch database connection string."),
 });
 
 export const createProjectAndConnectTool = (options: ToolClientOptions) =>
@@ -712,6 +713,61 @@ export const createRoleTool = (options: ToolClientOptions) =>
 			}
 			return neon.postgres.roles.create(role, { signal });
 		},
+	);
+
+const updateRoleInputSchema = z.strictObject({
+	project_id: zod.zUpdateProjectBranchRolePath.shape.project_id.describe(
+		pathInputDescriptions.project_id,
+	),
+	branch_id: zod.zUpdateProjectBranchRolePath.shape.branch_id.describe(
+		pathInputDescriptions.branch_id,
+	),
+	role_name: zod.zUpdateProjectBranchRolePath.shape.role_name,
+	type: zod.zUpdateProjectBranchRoleBody.shape.role.shape.type,
+	idempotency_key:
+		zod.zUpdateProjectBranchRoleHeaders.shape[
+			"X-Neon-Idempotency-Key"
+		].optional(),
+});
+
+export const updateRoleTool = (options: ToolClientOptions) =>
+	bindTool(
+		options,
+		{
+			operationId: "postgres.roles.update",
+			id: publishedId("postgres.roles.update"),
+			title: "Switch role authentication",
+			description:
+				toolDescriptions["postgres.roles.update"] ??
+				"Switches a role between password and OIDC authentication.",
+			inputSchema: updateRoleInputSchema,
+			outputSchema: output.Role,
+			annotations: writeAnnotations,
+			requiresApproval: true,
+			metadata: {
+				method: "PATCH",
+				readOnlySafe: false,
+				secretOutputFields: [{ path: "$.password", kind: "setup" }],
+				returnsOnlySecrets: true,
+				path: "/projects/{project_id}/branches/{branch_id}/roles/{role_name}",
+				stability: "beta",
+				deprecated: false,
+				tags: ["Branch"],
+			},
+		},
+		(neon, input, signal) =>
+			neon.postgres.roles.update(
+				{
+					projectId: input.project_id,
+					branchId: input.branch_id,
+					roleName: input.role_name,
+					type: input.type,
+					...(input.idempotency_key === undefined
+						? {}
+						: { idempotencyKey: input.idempotency_key }),
+				},
+				{ signal },
+			),
 	);
 
 export const restoreSnapshotTool = (options: ToolClientOptions) =>

@@ -62,6 +62,7 @@ import {
 	resetFromParentTool,
 	restoreSnapshotTool,
 	setScheduleTool,
+	updateRoleTool,
 } from "./composed.js";
 import type { NeonToolId } from "./ids.js";
 
@@ -646,25 +647,7 @@ export const toolFactories = {
 				),
 		}),
 	"postgres.roles.create": createRoleTool,
-	"postgres.roles.update": (options) =>
-		fromGenerated(options, {
-			id: "postgres.roles.update",
-			generated: "updateProjectBranchRole",
-			output: output.Role,
-			secretOutputFields: [{ path: "$.password", kind: "setup" }],
-			returnsOnlySecrets: true,
-			run: (neon, input, signal) =>
-				neon.postgres.roles.update(
-					{
-						projectId: input.project_id,
-						branchId: input.branch_id,
-						roleName: input.role_name,
-						type: input.type,
-						idempotencyKey: input["X-Neon-Idempotency-Key"],
-					},
-					{ signal },
-				),
-		}),
+	"postgres.roles.update": updateRoleTool,
 	"postgres.roles.delete": (options) =>
 		fromGenerated(options, {
 			id: "postgres.roles.delete",

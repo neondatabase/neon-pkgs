@@ -1,6 +1,5 @@
 import type * as z from "zod";
 import { toolDescriptions } from "../../descriptions.gen.js";
-import * as output from "../../generated/output.gen.js";
 import {
 	bindTool,
 	publishedId,
@@ -10,7 +9,7 @@ import {
 	setSpendingLimitInput,
 	spendingLimitApi,
 	spendingLimitInput,
-	type spendingLimitResponse,
+	spendingLimitResponse,
 } from "./spending-limit-api.js";
 
 const notices = [
@@ -61,7 +60,7 @@ export const getSpendingLimitTool = (options: ToolClientOptions) =>
 			title: "Get spending limit",
 			description: "Gets spending limit and usage.",
 			inputSchema: spendingLimitInput,
-			outputSchema: output.SpendingLimitResponse,
+			outputSchema: spendingLimitResponse,
 			annotations: {
 				readOnlyHint: true,
 				destructiveHint: false,
@@ -86,7 +85,7 @@ export const setSpendingLimitTool = (options: ToolClientOptions) =>
 				toolDescriptions["organizations.spendingLimit.set"] ??
 				"Sets spending limit; admin only.",
 			inputSchema: setSpendingLimitInput,
-			outputSchema: output.SpendingLimitResponse,
+			outputSchema: spendingLimitResponse,
 			annotations,
 			requiresApproval: true,
 			metadata: { ...metadata, method: "PUT", readOnlySafe: false },
@@ -105,7 +104,7 @@ export const disableSpendingLimitTool = (options: ToolClientOptions) =>
 			description:
 				"Disables suspension; keeps limit and emails. Admin only.",
 			inputSchema: spendingLimitInput,
-			outputSchema: output.SpendingLimitResponse,
+			outputSchema: spendingLimitResponse,
 			annotations,
 			requiresApproval: true,
 			metadata: {
