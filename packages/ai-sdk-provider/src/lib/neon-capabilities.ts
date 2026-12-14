@@ -1,5 +1,7 @@
 import type {
 	LanguageModelV3CallOptions,
+	LanguageModelV3Message,
+	LanguageModelV3Prompt,
 	LanguageModelV3StreamPart,
 	SharedV3ProviderOptions,
 	SharedV3Warning,
@@ -16,7 +18,8 @@ const REASONING_EFFORT_DETAILS =
 /**
  * Drop call options the resolved model's upstream backend does not accept and
  * collect a warning for each, so callers get a clear signal instead of a hard
- * `400` from the gateway.
+ * `400` from the gateway. For Gemini, several system messages are also joined
+ * into one, without a warning, since no instruction is dropped.
  */
 export function applyNeonCapabilities(
 	modelId: string,
@@ -121,10 +124,57 @@ export function applyNeonCapabilities(
 		}
 	}
 
+	if (caps.family === "google") {
+		const prompt = joinSystemMessages(options.prompt);
+		if (prompt !== options.prompt) {
+			patch.prompt = prompt;
+		}
+	}
+
 	if (Object.keys(patch).length === 0) {
 		return { options, warnings };
 	}
 	return { options: { ...options, ...patch }, warnings };
+}
+
+type SystemMessage = Extract<LanguageModelV3Message, { role: "system" }>;
+
+/**
+ * Gemini answers a second system message with `400 Gemini models only support
+ * one system prompt.`, adjacent or not, while one system message is accepted
+ * at any position. Join them into one where the first was, so the AI SDK's
+ * `system` option and system entries in `messages` can be combined.
+ */
+function joinSystemMessages(
+	prompt: LanguageModelV3Prompt,
+): LanguageModelV3Prompt {
+	const systems = prompt.filter(
+		(message): message is SystemMessage => message.role === "system",
+	);
+	if (systems.length < 2) {
+		return prompt;
+	}
+
+	let providerOptions: SharedV3ProviderOptions | undefined;
+	for (const message of systems) {
+		for (const [key, group] of Object.entries(
+			message.providerOptions ?? {},
+		)) {
+			providerOptions ??= {};
+			providerOptions[key] = { ...providerOptions[key], ...group };
+		}
+	}
+	const joined: SystemMessage = {
+		role: "system",
+		content: systems.map((message) => message.content).join("\n\n"),
+		...(providerOptions ? { providerOptions } : {}),
+	};
+
+	return prompt
+		.filter(
+			(message) => message.role !== "system" || message === systems[0],
+		)
+		.map((message) => (message === systems[0] ? joined : message));
 }
 
 /**
