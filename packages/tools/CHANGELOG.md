@@ -1,5 +1,11 @@
 # @neon/tools
 
+## 3.2.0
+
+### Minor Changes
+
+- 02c4e8d: Pass `parent_lsn` or `parent_timestamp` to `branches.create` to recover data from a point within the parent's restore window. Omit both to branch from the latest data.
+
 ## 3.1.0
 
 ### Minor Changes
