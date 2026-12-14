@@ -1,5 +1,13 @@
 # @neondatabase/config-runtime
 
+## 1.14.12
+
+### Patch Changes
+
+- e9e973b: Exclude `*.test-d.*` type-test files from the published build so the package tarball no longer ships `run-hook.test-d` or bundled Vitest dependencies (`vitest`, `@vitest/*`, `chai`, `expect-type`, `loupe`, `tinyrainbow`).
+- Updated dependencies [77b736a]
+  - @neon/config@1.14.21
+
 ## 1.14.11
 
 ### Patch Changes

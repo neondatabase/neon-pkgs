@@ -1,5 +1,16 @@
 # neon
 
+## 9.16.1
+
+### Patch Changes
+
+- Updated dependencies [e9e973b]
+- Updated dependencies [77b736a]
+- Updated dependencies [77b736a]
+  - @neon/config-runtime@1.14.12
+  - @neon/config@1.14.21
+  - @neon/sdk@7.24.0
+
 ## 9.16.0
 
 ### Minor Changes

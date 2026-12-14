@@ -1,5 +1,23 @@
 # @neon/tools
 
+## 3.1.0
+
+### Minor Changes
+
+- 52fcea3: Publish MCP names `get_organization_spending_limit`, `set_organization_spending_limit`, and `disable_organization_spending_limit`. Extend organization spending-limit tools with observed usage and asynchronous enforcement status. New limits default to suspension when rollout is available; omitted enforcement preserves existing limits, including notification-only settings. Explicit false creates notifications only. Add a disable tool using the atomic bodyless POST endpoint to preserve the current amount or null and emails, including concurrent changes or deletion. Disabling requires server support and uses the SDK's standard HTTP 423/429/503 retries without retrying ambiguous network failures or using a legacy fallback. Limits save successfully before current-invoice usage is observed, retaining the amount and enabled setting. Enabled limits awaiting an evaluable current-invoice usage observation have null usage and observation time with pending limit and enforcement status until evaluation; new notification-only limits have limit status off. Existing unexpired blocks stay reached while usage is unavailable. Increases and disables need no fresh observation and retain existing recovery behavior, including safe increases using the last observation to stay active or await recovery acknowledgement. Validate integer cents without precision loss and retain monitoring-delay and storage-charge guidance.
+- 77b736a: Add `postgres.roles.update` to switch a Postgres role between password and OIDC authentication, and refresh generated OpenAPI schemas and tool definitions.
+
+### Patch Changes
+
+- 52fcea3: Reduce MCP catalog size by omitting the protocol's default-false readOnlyHint from published annotations. Internal annotations, other advisory hints, and approval metadata are preserved.
+- 52fcea3: Reduce MCP output-schema size by publishing simple nullable arrays with a shared items schema. Accepted output values and returned data are unchanged.
+- 52fcea3: Keep spending-limit tool help within the MCP catalog budget by removing duplicated suspension defaults from the set-tool description. Input help and result notices retain the defaults, saved-mode preservation, and notifications-only guidance. Preserve unrelated organization help, including showing and storing one-time API keys.
+- 52fcea3: Publish `delete_organization_spending_limit` using the existing admin-only spending-limit delete tool. Delete removes the threshold, suspension, and notification emails; use `disable_organization_spending_limit` to retain the threshold and emails. Delete requires approval and is unavailable in read-only mode.
+- 52fcea3: Give generic Organization Admin guidance for organization permission denials across MCP tools. Reserve Organization Billing guidance for spending-limit denials.
+- Updated dependencies [77b736a]
+  - @neon/sdk@7.24.0
+  - @neon/effect@0.5.19
+
 ## 3.0.0
 
 ### Major Changes
