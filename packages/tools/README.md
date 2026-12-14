@@ -371,7 +371,7 @@ await tools["realtime.secret"].execute(
 | `projects.createAndConnect`, `branches.createAndConnect` | `$.connectionString` | `setup` | no |
 | `postgres.roles.list` | `$[*].password` | `setup` | no |
 | `postgres.roles.get`, `postgres.roles.create` | `$.password` | `setup` | no |
-| `postgres.roles.resetPassword` | `$.password` | `setup` | yes |
+| `postgres.roles.update`, `postgres.roles.resetPassword` | `$.password` | `setup` | yes |
 | `credentials.create` | `$.api_token`, `$.s3_secret_access_key` | `setup` | no |
 | `credentials.rotate` | `$.api_token`, `$.s3_secret_access_key` | `setup` | yes |
 | `realtime.secret` | `$.secret` | `setup` | yes |
@@ -407,6 +407,8 @@ An abort `signal` on `execute` or a wait timeout stops the poll, not the create:
 These public client methods are not tools: `operations.waitFor`, `postgres.roles.password`, `storage.objects.get`, `credentials.reveal`, `logs.loki.labels`, and `logs.loki.labelValues`. Waiting is what the write tools already do. Loki labels are the log fields, so `logs.fields` and `logs.fieldValues` are the discovery tools for both `logs.query` and `logs.loki.queryRange`; the latter returns Loki's response, with lines grouped by stream labels, and nanosecond timestamp strings. `realtime.secret` is a GET that requires approval: it returns the branch's Realtime secret, which an application backend seals queries with. After `realtime.rotateSecret`, it returns the new value once `pending` is `false`. `projects.create` and `branches.create` return the created resource without a connection string; `createAndConnect` returns a URI. `postgres.dataApi.get` returns `{ enabled: false }` for a database without a Data API, where the SDK method throws `NeonNotFoundError`, and adds `enabled: true` to a configured one; a missing branch or database still throws. `triggers.create` and `triggers.update` take the OpenAPI discriminator as a nested `body` field. `credentials.rotate` requires approval and is not idempotent: a lost success already replaced the secret; create a replacement and revoke the rotated credential.
 
 ## Roles
+
+`postgres.roles.update` switches a role to `type: "oidc"` or `type: "password"`. OIDC requires an active Vercel Marketplace installation, removes the password, and authenticates with a short-lived Vercel Marketplace OIDC token (see [`@neon/sdk`'s `neon.postgres.roles`](../sdk/README.md#neonpostgresroles)). Switching back returns a new password, so `secrets: "none"` blocks this tool before either switch. The API returns `404` when switching is not enabled for the project, and rejects same-mode switches and OAuth or no-login roles.
 
 `postgres.roles.create` (`create_postgres_roles`) defaults to `access: "admin"`, which joins `neon_superuser`. Pass `read_only` or `read_write` for a least-privilege credential. Scoped roles are created with SQL as the database owner; see [`@neon/sdk`'s `neon.postgres.roles`](../sdk/README.md#neonpostgresroles) for the grants and limits.
 

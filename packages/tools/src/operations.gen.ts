@@ -67,6 +67,7 @@ export const operationIds = [
 	"deleteProjectVPCEndpoint",
 	"deleteSnapshot",
 	"disableNeonAuth",
+	"disableOrganizationSpendingLimit",
 	"disableProjectBranchRealtime",
 	"enableProjectBranchRealtime",
 	"finalizeRestoreBranch",
@@ -201,6 +202,7 @@ export const operationIds = [
 	"updateProjectBranchDataAPI",
 	"updateProjectBranchDatabase",
 	"updateProjectBranchFunction",
+	"updateProjectBranchRole",
 	"updateProjectBranchTrigger",
 	"updateProjectEndpoint",
 	"updateSnapshot"
@@ -1543,7 +1545,7 @@ export const operationFactories = {
 				operationId: "deleteOrganizationSpendingLimit",
 				id: "delete_organization_spending_limit",
 				title: "Remove organization spending notification threshold",
-				description: "Removes the organization's monthly spending notification threshold, which stops the spending notification emails.",
+				description: "Removes the configured monthly spending limit for the specified organization.",
 				inputSchema: z.strictObject({
 	"org_id": zod.zDeleteOrganizationSpendingLimitPath.shape["org_id"].describe("Organization id."),
 }),
@@ -2083,6 +2085,35 @@ export const operationFactories = {
 					raw.disableNeonAuth({
 			path: optionalGroup({ "project_id": input["project_id"], "branch_id": input["branch_id"] }, true),
 			body: optionalGroup({ "delete_data": input["delete_data"] }, false),
+			client,
+			signal,
+			throwOnError: true,
+		}),
+			}),
+			client,
+		),
+	"disableOrganizationSpendingLimit": (client: Client) =>
+		bindOperation(
+			defineOperation({
+				operationId: "disableOrganizationSpendingLimit",
+				id: "disable_organization_spending_limit",
+				title: "Disable organization spending limit enforcement",
+				description: "Disables service suspension without changing the spending notification threshold or emails.",
+				inputSchema: z.strictObject({
+	"org_id": zod.zDisableOrganizationSpendingLimitPath.shape["org_id"].describe("Organization id."),
+}),
+				annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+				requiresApproval: true,
+				metadata: {
+					method: "POST",
+					path: "/organizations/{org_id}/billing/spending_limit/disable",
+					stability: "beta",
+					deprecated: false,
+					tags: ["Organizations"],
+				},
+				invoke: (client, input, signal) =>
+					raw.disableOrganizationSpendingLimit({
+			path: optionalGroup({ "org_id": input["org_id"] }, true),
 			client,
 			signal,
 			throwOnError: true,
@@ -2961,7 +2992,7 @@ export const operationFactories = {
 				operationId: "getOrganizationSpendingLimit",
 				id: "get_organization_spending_limit",
 				title: "Retrieve organization spending notification threshold",
-				description: "Returns the organization's monthly spending notification threshold, in cents.",
+				description: "Returns the organization's monthly spending notification threshold, in cents, and spending limit status.",
 				inputSchema: z.strictObject({
 	"org_id": zod.zGetOrganizationSpendingLimitPath.shape["org_id"].describe("Organization id."),
 }),
@@ -5308,10 +5339,11 @@ export const operationFactories = {
 				operationId: "setOrganizationSpendingLimit",
 				id: "set_organization_spending_limit",
 				title: "Set organization spending notification threshold",
-				description: "Sets a monthly spending notification threshold for the organization, in cents.",
+				description: "Sets the monthly spending limit for the specified organization.",
 				inputSchema: z.strictObject({
 	"org_id": zod.zSetOrganizationSpendingLimitPath.shape["org_id"].describe("Organization id."),
 	"spending_limit_cents": zod.zSetOrganizationSpendingLimitBody.shape["spending_limit_cents"].describe("Monthly threshold in cents."),
+	"spending_limit_enabled": zod.zSetOrganizationSpendingLimitBody.shape["spending_limit_enabled"].describe("Set false for notifications only. With suspension enabled, usage detection can lag by 1-2 hours and storage charges continue."),
 }),
 				annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
 				requiresApproval: true,
@@ -5325,7 +5357,7 @@ export const operationFactories = {
 				invoke: (client, input, signal) =>
 					raw.setOrganizationSpendingLimit({
 			path: optionalGroup({ "org_id": input["org_id"] }, true),
-			body: optionalGroup({ "spending_limit_cents": input["spending_limit_cents"] }, true),
+			body: optionalGroup({ "spending_limit_cents": input["spending_limit_cents"], "spending_limit_enabled": input["spending_limit_enabled"] }, true),
 			client,
 			signal,
 			throwOnError: true,
@@ -6330,6 +6362,41 @@ export const operationFactories = {
 					raw.updateProjectBranchFunction({
 			path: optionalGroup({ "project_id": input["project_id"], "branch_id": input["branch_id"], "slug": input["slug"] }, true),
 			body: optionalGroup({ "name": input["name"] }, true),
+			client,
+			signal,
+			throwOnError: true,
+		}),
+			}),
+			client,
+		),
+	"updateProjectBranchRole": (client: Client) =>
+		bindOperation(
+			defineOperation({
+				operationId: "updateProjectBranchRole",
+				id: "update_project_branch_role",
+				title: "Switch role authentication",
+				description: "Switches an existing role between password and OIDC authentication without changing its ownership or grants.",
+				inputSchema: z.strictObject({
+	"project_id": zod.zUpdateProjectBranchRolePath.shape["project_id"].describe("Project id."),
+	"branch_id": zod.zUpdateProjectBranchRolePath.shape["branch_id"].describe("A br-... id, not a name."),
+	"role_name": zod.zUpdateProjectBranchRolePath.shape["role_name"],
+	"X-Neon-Idempotency-Key": zod.zUpdateProjectBranchRoleHeaders.shape["X-Neon-Idempotency-Key"].optional(),
+	"type": zod.zUpdateProjectBranchRoleBody.shape["role"].shape["type"],
+}),
+				annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+				requiresApproval: true,
+				metadata: {
+					method: "PATCH",
+					path: "/projects/{project_id}/branches/{branch_id}/roles/{role_name}",
+					stability: "beta",
+					deprecated: false,
+					tags: ["Branch"],
+				},
+				invoke: (client, input, signal) =>
+					raw.updateProjectBranchRole({
+			path: optionalGroup({ "project_id": input["project_id"], "branch_id": input["branch_id"], "role_name": input["role_name"] }, true),
+			headers: optionalGroup({ "X-Neon-Idempotency-Key": input["X-Neon-Idempotency-Key"] }, false),
+			body: optionalGroup({ "role": optionalGroup({ "type": input["type"] }, true) }, true),
 			client,
 			signal,
 			throwOnError: true,

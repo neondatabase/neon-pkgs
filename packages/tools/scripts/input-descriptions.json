@@ -68,7 +68,8 @@
 		"permission_id": "The permission id from {{projects.permissions.list}}."
 	},
 	"setOrganizationSpendingLimit": {
-		"spending_limit_cents": "Monthly threshold in cents."
+		"spending_limit_cents": "Monthly threshold in cents.",
+		"spending_limit_enabled": "Set false for notifications only. With suspension enabled, usage detection can lag by 1-2 hours and storage charges continue."
 	},
 	"setProjectMemberRole": {
 		"member_id": "The organization member ID",

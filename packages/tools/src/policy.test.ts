@@ -245,6 +245,7 @@ const SECRET_OUTPUT_FIELDS = {
 	"postgres.roles.list": ["setup $[*].password"],
 	"postgres.roles.get": ["setup $.password"],
 	"postgres.roles.create": ["setup $.password"],
+	"postgres.roles.update": ["setup $.password"],
 	"postgres.roles.resetPassword": ["setup $.password"],
 	"storage.objects.presign": ["setup $.url"],
 	"credentials.create": ["setup $.api_token", "setup $.s3_secret_access_key"],
@@ -273,6 +274,7 @@ const SECRET_OUTPUT_FIELDS = {
 
 const RETURNS_ONLY_SECRETS = [
 	"postgres.connectionString",
+	"postgres.roles.update",
 	"postgres.roles.resetPassword",
 	"storage.objects.presign",
 	"credentials.rotate",
@@ -337,11 +339,22 @@ describe("secrets", () => {
 	test("none refuses a tool whose result is the secret before any request", async () => {
 		const tools = createNeonTools({
 			apiKey: "test-key",
-			tools: ["realtime.secret", "credentials.list"],
+			tools: [
+				"realtime.secret",
+				"credentials.list",
+				"postgres.roles.update",
+			],
 			secrets: "none",
 			baseUrl: NO_NEON_API,
 		});
 		const ids = { project_id: "project-id", branch_id: "branch-id" };
+
+		const update = tools["postgres.roles.update"];
+		const role = { ...ids, role_name: "app", type: "password" } as const;
+		await expect(update.execute(role)).rejects.toThrow('secrets: "none"');
+		await expect(
+			update.execute(role, { readOnly: true, secrets: "setup" }),
+		).rejects.toThrow("read-only mode");
 
 		const refused = tools["realtime.secret"].execute(ids);
 		await expect(refused).rejects.toBeInstanceOf(NeonClientError);

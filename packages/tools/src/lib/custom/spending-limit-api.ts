@@ -33,38 +33,34 @@ export const spendingLimitResponse = z.looseObject({
 	warning: z.string().nullish(),
 });
 
-/** Typed adapter for the additive API fields not yet in the SDK's generated spec. */
+/** Validates spending-limit responses against the strict safe-integer contract. */
 export const spendingLimitApi = (
 	neon: NeonClient<true>,
 	signal?: AbortSignal,
-) => {
-	const path = (orgId: string) =>
-		`/organizations/${encodeURIComponent(orgId)}/billing/spending_limit`;
-	return {
-		async disable(orgId: string) {
-			return spendingLimitResponse.parse(
-				await neon.request(
-					{ method: "POST", path: `${path(orgId)}/disable` },
-					{ signal },
-				),
-			);
-		},
-		async get(orgId: string) {
-			return spendingLimitResponse.parse(
-				await neon.request(
-					{ method: "GET", path: path(orgId) },
-					{ signal },
-				),
-			);
-		},
-		async set(input: z.infer<typeof setSpendingLimitInput>) {
-			const { org_id, ...body } = input;
-			return spendingLimitResponse.parse(
-				await neon.request(
-					{ method: "PUT", path: path(org_id), body },
-					{ signal },
-				),
-			);
-		},
-	};
-};
+) => ({
+	async disable(orgId: string) {
+		return spendingLimitResponse.parse(
+			await neon.organizations.spendingLimit.disable(
+				{ orgId },
+				{ signal },
+			),
+		);
+	},
+	async get(orgId: string) {
+		return spendingLimitResponse.parse(
+			await neon.organizations.spendingLimit.get({ orgId }, { signal }),
+		);
+	},
+	async set(input: z.infer<typeof setSpendingLimitInput>) {
+		return spendingLimitResponse.parse(
+			await neon.organizations.spendingLimit.set(
+				{
+					orgId: input.org_id,
+					spendingLimitCents: input.spending_limit_cents,
+					spendingLimitEnabled: input.spending_limit_enabled,
+				},
+				{ signal },
+			),
+		);
+	},
+});

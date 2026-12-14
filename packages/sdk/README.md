@@ -45,7 +45,7 @@ const { project, connectionString } = data;
 | --- | --- | --- | --- |
 | `apiKey` | `string \| (() => string \| Promise<string>)` | — (required) | Neon API key, or a function returning it (sync/async). Sent as a Bearer token. Missing or `""` throws a `"client"`-kind error when the client is created, not a 401 on the first call. |
 | `throwOnError` | `boolean` | `false` | When `true`, methods return the resource directly and **throw** on error. When `false`, they return `{ data, error }`. **Narrows return types** at the type level. |
-| `waitForReadiness` | `boolean` | — (unset) | Omit to use per-method defaults: `projects.create`, `projects.createAndConnect`, `branches.create`, and `branches.createAndConnect` poll until `operations` finish, and `realtime.enable` polls until the Realtime state is no longer `pending`; other mutations do not. Set `false` to disable polling on those five. Set `true` to poll on every mutation that returns operations, and on the `neon.realtime` mutations. |
+| `waitForReadiness` | `boolean` | unset | Omit to use [per-method defaults](#readiness--workflows). Set `false` to disable polling or `true` to poll on every mutation that returns operations and on the `neon.realtime` mutations. |
 | `wait` | `{ pollIntervalMs?: number; timeoutMs?: number }` | `1000` / `300000` | Tuning for the readiness poller. |
 | `retries` | `number` | `2` | Automatic retries with backoff on always-safe statuses (`423`, `429`, `503`), and on a `GET` whose connection dropped before a response (`ECONNRESET`, `EPIPE`, `UND_ERR_SOCKET`). Mutations are never resent after a dropped connection. Covers each list page and each readiness poll; a poll's retries count against `wait.timeoutMs`. Must be a non-negative integer (`0` disables retries). `NaN`, `Infinity`, a fraction, or a negative throws a `client`-kind error at construction. |
 | `requestTimeoutMs` | `number` | — (unbounded) | Deadline for a request **and** its retries. Aborts the request and resolves with a `NeonTimeoutError`. Pass `Infinity` per call to opt out of a client-wide value. Separate from `wait.timeoutMs`. |
@@ -302,7 +302,7 @@ consuming it twice gets a fresh deadline each time.
 
 Neon mutations are asynchronous (they return `operations`). `waitForReadiness` blocks until they settle.
 
-Omit the client option to use per-method defaults: `projects.create`, `projects.createAndConnect`, `branches.create`, `branches.createAndConnect`, and `realtime.enable` poll; other mutations (for example `projects.update`) do not. `createNeonClient({ waitForReadiness: false })` disables polling on those five. `createNeonClient({ waitForReadiness: true })` enables it on every mutation that returns operations, and on the `neon.realtime` mutations, which poll the Realtime state instead. Per-call `{ waitForReadiness }` still wins. The connect workflows also hand back a connection string. Per-call `wait` overrides the client's poll interval and timeout for that call, field by field: `{ wait: { timeoutMs: 600_000 } }` keeps the client's `pollIntervalMs`. The primitive is `neon.operations.waitFor({ operations })`.
+Omit the client option to use per-method defaults: `projects.create`, `projects.createAndConnect`, `branches.create`, `branches.createAndConnect`, `postgres.roles.update`, and `realtime.enable` poll; other mutations (for example `projects.update`) do not. `createNeonClient({ waitForReadiness: false })` disables polling on those methods. `createNeonClient({ waitForReadiness: true })` enables it on every mutation that returns operations, and on the `neon.realtime` mutations, which poll the Realtime state instead. Per-call `{ waitForReadiness }` still wins. The connect workflows also hand back a connection string. Per-call `wait` overrides the client's poll interval and timeout for that call, field by field: `{ wait: { timeoutMs: 600_000 } }` keeps the client's `pollIntervalMs`. The primitive is `neon.operations.waitFor({ operations })`.
 
 ```ts
 const neon = createNeonClient({ apiKey });
@@ -456,6 +456,7 @@ With `waitForReadiness`, `create`, `update`, `start`, `suspend`, and `restart` r
 | `list({ projectId, branchId })` | `Role[]` |
 | `get({ projectId, branchId, roleName })` | `Role` |
 | `create({ projectId, branchId, name, no_login?, access?, databaseName?, schemas? })` | `Role` (carries the password unless `no_login`) |
+| `update({ projectId, branchId, roleName, type, idempotencyKey? })` | `Role` (switches between `"password"` and `"oidc"`, preserving ownership and grants) |
 | `delete({ projectId, branchId, roleName })` | **→void** |
 | `password({ projectId, branchId, roleName })` | `string` (reveals the password) |
 | `resetPassword({ projectId, branchId, roleName })` | `Role` (carries the new password) |
@@ -466,6 +467,12 @@ const roleParams = { projectId, branchId, roleName: "neondb_owner" };
 const { data: password } = await neon.postgres.roles.password(roleParams);
 const { data: role } = await neon.postgres.roles.resetPassword(roleParams);
 // role.password holds the new secret
+```
+
+Switching to OIDC requires an active Vercel Marketplace installation and removes the role's password, so existing password-based `DATABASE_URL` credentials stop working. Authenticate with a short-lived Vercel Marketplace OIDC token (for example via `@vercel/integrations`; see the [Vercel Marketplace OIDC integration example](https://github.com/vercel/example-marketplace-integration#marketplace-resource-tokens-oidc)). Switching back to `"password"` issues a new password; update your application's credentials and Vercel environment variables before reconnecting. The endpoint returns `404` when switching is not enabled for the project, and rejects same-mode switches and OAuth or no-login roles. The SDK waits for the switch by default. Reuse `idempotencyKey` only for retries of the same switch.
+
+```ts
+await neon.postgres.roles.update({ projectId, branchId, roleName, type: "oidc" });
 ```
 
 `access` decides what the role may do:
@@ -1038,8 +1045,8 @@ await neon.consumption.perProject({
 ### `neon.organizations`
 
 Every method takes `orgId`, which defaults to the client's `orgId`; with neither, the call
-fails with a `NeonClientError` before any request. Role changes, member removal, the
-spending notification threshold changes, and creating or revoking keys need an organization admin.
+fails with a `NeonClientError` before any request. Role changes, member removal,
+spending limit changes, and creating or revoking keys need an organization admin.
 
 | Method | Returns | Notes |
 | --- | --- | --- |
@@ -1051,7 +1058,8 @@ spending notification threshold changes, and creating or revoking keys need an o
 | `invitations.list({ orgId? })` | `Invitation[]` | |
 | `invitations.create({ orgId?, invitations })` | `Invitation[]` | `invitations`: `[{ email, role }]`; each invitee is emailed |
 | `spendingLimit.get({ orgId? })` | `SpendingLimitResponse` | `spending_limit_cents` is `null` when unset |
-| `spendingLimit.set({ orgId?, spendingLimitCents })` | `SpendingLimitResponse` | Launch and Scale plans; sets a spending notification threshold (emails at 80% and 100%, does not suspend computes) |
+| `spendingLimit.set({ orgId?, spendingLimitCents, spendingLimitEnabled? })` | `SpendingLimitResponse` | Paid plans (422 on Free or when unavailable). New limits suspend eligible services by default where available. Changing only the amount preserves the current setting. |
+| `spendingLimit.disable({ orgId? })` | `SpendingLimitResponse` | Paid plans (422 on Free or when unavailable). Turns off suspension and keeps the threshold and emails. Services recover asynchronously. |
 | `spendingLimit.delete({ orgId? })` | **→void** | idempotent |
 | `apiKeys.list({ orgId? })` | `OrgApiKeysListResponseItem[]` | `project_id` is set on project-scoped keys |
 | `apiKeys.create({ orgId?, keyName, projectId? })` | `OrgApiKeyCreateResponse` | the `key` token is shown **once**; needs a personal API key |
@@ -1069,7 +1077,10 @@ for await (const { member, user } of neon.organizations.members.list({
   console.log(user.email, member.role);
 }
 
-await neon.organizations.spendingLimit.set({ spendingLimitCents: 50_000 }); // $500
+await neon.organizations.spendingLimit.set({
+  spendingLimitCents: 50_000, // $500
+  spendingLimitEnabled: false, // Email admins at 80% and 100% only.
+});
 ```
 
 ### `neon.regions` / `neon.user`
