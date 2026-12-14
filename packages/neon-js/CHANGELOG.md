@@ -1,5 +1,21 @@
 # @neon/neon-js
 
+## 0.11.0
+
+### Minor Changes
+
+- `@neon/neon-js` re-exports `@neon/auth` and now pins `@neon/auth@0.9.0`, whose middleware leaves requests under the auth route handler's mount to the route handler instead of exchanging or redirecting them itself. Apps that mount the handler anywhere other than `/api/auth` must set the middleware's `basePath` option to that mount; `publicRoutes` alone only skips authentication and does not hand session verifiers to the handler. See the custom-mount notes in `@neon/auth`'s Next.js setup guide (`NEXT-JS.md`).
+
+### Patch Changes
+
+- ca2d18e: Fix documentation snippets that destructured `{ session, user }` or assigned the whole `getSession()` result to `session`. It resolves to `{ data, error }`, so the examples now read `const { data } = await auth.getSession()`. The Next.js guide also notes that `NEON_AUTH_COOKIE_SECRET` must be set at `next build`.
+- Updated dependencies [ca2d18e]
+- Updated dependencies [413a50c]
+- Updated dependencies [f0e9828]
+- Updated dependencies [51f49d1]
+- Updated dependencies [3436f19]
+  - @neon/auth@0.9.0
+
 ## 0.10.2
 
 ### Patch Changes
