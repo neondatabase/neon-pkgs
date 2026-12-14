@@ -363,7 +363,7 @@ export const lokiLabelValuesTool = (options: ToolClientOptions) =>
 			description:
 				"Lists values for a stream label from {{logs.loki.labels}}.",
 			inputSchema: lokiLabelsInputSchema.extend({
-				name: z.string().describe("Stream label name."),
+				name: z.string().min(1).describe("Stream label name."),
 			}),
 			outputSchema: lokiLabelsOutputSchema,
 			annotations: readAnnotations,

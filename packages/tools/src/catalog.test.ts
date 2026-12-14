@@ -475,6 +475,26 @@ describe("special mappings", () => {
 		).toBe(false);
 	});
 
+	test("rejects an empty log label name before making a request", async () => {
+		const requests: Request[] = [];
+		const tools = createNeonTools({
+			apiKey: "test",
+			tools: ["logs.loki.labelValues"],
+			fetch: async (input, init) => {
+				requests.push(new Request(input, init));
+				return jsonResponse({ status: "success", data: [] });
+			},
+		});
+		await expect(
+			tools["logs.loki.labelValues"].execute({
+				project_id: "p",
+				branch_id: "b",
+				name: "",
+			}),
+		).rejects.toThrow();
+		expect(requests).toEqual([]);
+	});
+
 	test("maps snapshot restore finalize rather than finalize_restore", async () => {
 		const requests: Request[] = [];
 		const tools = createNeonTools({

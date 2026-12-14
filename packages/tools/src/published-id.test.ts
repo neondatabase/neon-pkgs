@@ -15,7 +15,9 @@ describe("publishedId", () => {
 		expect(publishedId("postgres.roles.resetPassword")).toBe(
 			"reset_password_postgres_roles",
 		);
-		expect(publishedId("logs.query")).toBe("query_logs");
+		expect(publishedId("logs.loki.queryRange")).toBe(
+			"query_range_logs_loki",
+		);
 		expect(publishedId("user.me")).toBe("me_user");
 		expect(publishedId("regions.list")).toBe("list_regions");
 		expect(publishedId("functions.customDomains.list")).toBe(

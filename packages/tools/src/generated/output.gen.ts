@@ -524,26 +524,6 @@ export const BranchStorage = z.looseObject({ enabled: z.boolean(), s3_endpoint: 
 
 export const BranchStorageNotEnabled = z.looseObject({ code: z.string(), message: z.string(), reason: z.string() });
 
-export const ProjectBranchLogSource = z.string();
-
-export const ProjectBranchLogSeverity = z.string();
-
-export const ProjectBranchLogDuration = z.string();
-
-export const ProjectBranchLogsNotAvailable = z.looseObject({ code: z.string(), message: z.string(), reason: z.string() });
-
-export const ProjectBranchLogsInvalidQuery = z.looseObject({ code: z.string(), message: z.string(), reason: z.string() });
-
-export const ProjectBranchLogsQueryRequest = z.looseObject({ since: ProjectBranchLogDuration.nullish(), start_time: z.string().nullish(), end_time: z.string().nullish(), limit: z.number().nullish(), cursor: z.string().nullish(), sort_order: z.string().nullish(), source: ProjectBranchLogSource.nullish(), service_name: z.string().nullish(), scope_name: z.string().nullish(), minimum_severity: ProjectBranchLogSeverity.nullish(), severity_text: z.string().nullish(), body_contains: z.string().nullish(), trace_id: z.string().nullish(), logql: z.string().nullish() });
-
-export const ProjectBranchLogRecord = z.looseObject({ timestamp: z.string(), message: z.string(), source: ProjectBranchLogSource.nullish(), entity_id: z.string().nullish(), service_name: z.string().nullish(), scope_name: z.string().nullish(), severity_number: z.number().nullish(), severity_text: z.string().nullish(), trace_id: z.string().nullish(), span_id: z.string().nullish(), attributes: z.record(z.string(), z.unknown()) });
-
-export const ProjectBranchLogsQueryResponse = z.looseObject({ logs: z.array(ProjectBranchLogRecord), next_cursor: z.string().nullish(), is_truncated: z.boolean() });
-
-export const ProjectBranchLogFieldsResponse = z.looseObject({ fields: z.array(z.string()) });
-
-export const ProjectBranchLogFieldValuesResponse = z.looseObject({ values: z.array(z.string()), is_truncated: z.boolean() });
-
 export const BranchAiGateway = z.looseObject({ enabled: z.boolean(), base_url: z.string() });
 
 export const BranchAiGatewayNotEnabled = z.looseObject({ code: z.string(), message: z.string(), reason: z.string() });
