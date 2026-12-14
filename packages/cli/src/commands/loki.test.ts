@@ -462,7 +462,7 @@ describe("logs loki through dist/cli.js", () => {
 		expect(stdout).toContain("--limit");
 		expect(stdout).toContain("--direction");
 		expect(stdout.replace(/\s+/g, " ")).toContain('"forward", "backward"');
-		expect(stdout).toContain("--output");
+		expect(stdout).toContain("--output json (default) or yaml");
 		expect(stdout).toContain("nanoseconds");
 		expect(stdout).toContain("warnings");
 		expect(stdout).toContain("no cursor");

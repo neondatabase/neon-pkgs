@@ -125,7 +125,7 @@ const output = (argv: yargs.Argv, commandName: string) =>
 const queryDescription =
 	"LogQL stream query or supported log-volume expression";
 const epilogue =
-	"Stream queries support selectors, line filters and string metadata filters; parser/format stages and general metric queries are unsupported. The native envelope preserves warnings. Stream results have no cursor and may be incomplete at the limit even without a warning. Timestamps are Unix-nanosecond strings with microsecond storage precision; matrix timestamps are Unix seconds. Label discovery can return 404 when an AI Gateway query succeeds.";
+	"Stream queries support selectors, line filters and string metadata filters; parser/format stages and general metric queries are unsupported. Use --output json (default) or yaml. The native envelope preserves warnings. Stream results have no cursor and may be incomplete at the limit even without a warning. Timestamps are Unix-nanosecond strings with microsecond storage precision; matrix timestamps are Unix seconds. Label discovery can return 404 when an AI Gateway query succeeds.";
 
 export const queryBuilder = (argv: yargs.Argv) =>
 	output(
