@@ -60,7 +60,7 @@ export interface OrganizationInvitationCreateParams extends OrganizationParams {
 }
 export type OrganizationSpendingLimitGetParams = OrganizationParams;
 export interface OrganizationSpendingLimitSetParams extends OrganizationParams {
-	/** Monthly limit in cents. Must be positive; use `delete` to clear it. */
+	/** Monthly spending limit in cents. Must be positive; use `delete` to clear it. */
 	spendingLimitCents: number;
 	/** Set false for notifications only. Omit to keep an existing setting or enable suspension where available for a new limit. */
 	spendingLimitEnabled?: boolean;

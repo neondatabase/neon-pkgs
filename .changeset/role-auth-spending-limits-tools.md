@@ -2,4 +2,4 @@
 "@neon/tools": minor
 ---
 
-Add `postgres.roles.update` to switch authentication and `organizations.spendingLimit.disable` to keep alerts while turning off suspension. `organizations.spendingLimit.set` now accepts `spending_limit_enabled`, and spending limit results include usage and enforcement status when available.
+Add `postgres.roles.update` to switch a Postgres role between password and OIDC authentication, and refresh generated OpenAPI schemas and tool definitions.

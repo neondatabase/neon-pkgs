@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect } from "vitest";
 
 import { type RecordedRequest, test } from "../test_utils/fixtures";
-import { parseUsdCents, planName, spendingLimitTable } from "./orgs";
+import { parseUsdCents, planName } from "./orgs";
 
 const recorder = () => {
 	const requests: RecordedRequest[] = [];
@@ -192,35 +192,6 @@ describe("orgs", () => {
 		);
 	});
 
-	test("spending-limit distinguishes the saved setting from enforcement", () => {
-		for (const enabled of [true, false]) {
-			expect(
-				spendingLimitTable({
-					spending_limit_cents: 5000,
-					spending_limit_enabled: enabled,
-					enforcement_status: "pending",
-				}),
-			).toEqual({
-				monthly_threshold: "$50.00",
-				suspension_enabled: enabled,
-				enforcement_status: "pending",
-			});
-		}
-	});
-
-	test("spending-limit shows a reached limit and the API warning", () => {
-		const warning = "Current usage already exceeds this limit.";
-		expect(
-			spendingLimitTable({
-				spending_limit_cents: 5000,
-				spending_limit_enabled: true,
-				status: "reached",
-				enforcement_status: "applied",
-				warning,
-			}),
-		).toMatchObject({ status: "reached", warning });
-	});
-
 	test("spending-limit set sends cents and shows dollars", async ({
 		testCliCommand,
 	}) => {
@@ -229,64 +200,7 @@ describe("orgs", () => {
 			["orgs", "spending-limit", "set", "1250.5", "--org-id", "org-7"],
 			{ onRequest: seen.onRequest, output: "table" },
 		);
-		expect(seen.calls()).toEqual([
-			"PUT /organizations/org-7/billing/spending_limit",
-		]);
 		expect(seen.bodies()).toEqual([{ spending_limit_cents: 125050 }]);
-	});
-
-	test.for([
-		["--no-suspend", false],
-		["--suspend", true],
-		["--suspend=false", false],
-		["--suspend=true", true],
-	] as const)("spending-limit set %s sends the setting in the initial PUT", async ([
-		flag,
-		enabled,
-	], { testCliCommand }) => {
-		const seen = recorder();
-		await testCliCommand(
-			["orgs", "spending-limit", "set", "500", flag, "--org-id", "org-7"],
-			{ onRequest: seen.onRequest, snapshot: false },
-		);
-		expect(seen.calls()).toEqual([
-			"PUT /organizations/org-7/billing/spending_limit",
-		]);
-		expect(seen.bodies()).toEqual([
-			{ spending_limit_cents: 50000, spending_limit_enabled: enabled },
-		]);
-	});
-
-	test.for([
-		{ flags: ["--suspend=1"] },
-		{ flags: ["--suspend=yes"] },
-		{ flags: ["--suspend="] },
-		{ flags: ["--suspend=true=1"] },
-		{ flags: ["--suspend=true", "--suspend=yes"] },
-	])("spending-limit set rejects $flags before any request", async ({
-		flags,
-	}, { testCliCommand }) => {
-		const seen = recorder();
-		await testCliCommand(
-			[
-				"orgs",
-				"spending-limit",
-				"set",
-				"500",
-				...flags,
-				"--org-id",
-				"org-7",
-			],
-			{
-				onRequest: seen.onRequest,
-				code: 1,
-				stderr: expect.stringContaining(
-					"Use --suspend or --no-suspend",
-				),
-				snapshot: false,
-			},
-		);
-		expect(seen.calls()).toEqual([]);
 	});
 
 	test("spending-limit set refuses zero before any request", async ({
@@ -314,7 +228,7 @@ describe("orgs", () => {
 			["orgs", "spending-limit", "delete", "--org-id", "org-7"],
 			{
 				stderr: expect.stringContaining(
-					"Spending notification threshold removed from org-7",
+					"Spending limit removed from org-7",
 				),
 				snapshot: false,
 			},

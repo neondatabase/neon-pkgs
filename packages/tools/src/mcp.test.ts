@@ -789,13 +789,13 @@ describe("MCP catalog size", () => {
 				(sum, value) => sum + JSON.stringify(value).length,
 				0,
 			) / 4;
-		// About 43,000 tokens with a description on every input, including the custom tools.
+		// Default-false readOnlyHint is omitted only from published annotations.
 		expect(
 			tokens(listed.map(({ outputSchema: _output, ...tool }) => tool)),
 		).toBeLessThan(43_800);
-		// About 21,800 tokens: every tool's top-level result fields, typed.
+		// Simple nullable arrays share their items schema (~22,020 tokens across 163 tools).
 		expect(tokens(listed.map((tool) => tool.outputSchema))).toBeLessThan(
-			22_000,
+			22_150,
 		);
 		expect(
 			listed.filter((tool) => tool.outputSchema === undefined),

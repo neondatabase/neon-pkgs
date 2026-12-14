@@ -1,8 +1,8 @@
 {
 	"*": {
-		"branch_id": "br-... ID.",
-		"org_id": "Org ID.",
-		"project_id": "Project ID"
+		"branch_id": "A br-... id, not a name.",
+		"org_id": "Organization id.",
+		"project_id": "Project id."
 	},
 	"countProjects": {
 		"org_id": "Organization id from {{user.organizations}}; required with a personal API key."

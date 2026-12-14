@@ -138,10 +138,8 @@ export const toolDescriptions: Readonly<Partial<Record<NeonToolId, string>>> = {
 	"organizations.members.remove": "Removes a member from an organization. Admins only; the last admin cannot be removed.",
 	"organizations.invitations.list": "Lists an organization's pending and accepted invitations.",
 	"organizations.invitations.create": "Invites people to an organization by email; existing Neon users join at once, others are asked to sign up.",
-	"organizations.spendingLimit.get": "Gets an organization's monthly limit (null when unset), observed spending and suspension status.",
-	"organizations.spendingLimit.set": "Sets an organization's monthly spending limit. Neon emails admins at 80% and 100%. New limits suspend eligible services by default where available. Amount-only updates preserve the setting.",
-	"organizations.spendingLimit.disable": "Disables service suspension without changing the spending threshold or emails. Recovery is asynchronous.",
-	"organizations.spendingLimit.delete": "Removes an organization's spending limit and stops notification emails.",
+	"organizations.spendingLimit.set": "Sets spending limit; admin only.",
+	"organizations.spendingLimit.delete": "Deletes an organization's spending-limit threshold, notification emails, and suspension. Admin only; idempotent. To turn off suspension while keeping the threshold and emails, use {{organizations.spendingLimit.disable}}.",
 	"organizations.apiKeys.list": "Lists an organization's API keys, without their tokens.",
 	"organizations.apiKeys.create": "Creates an organization API key, optionally limited to one project. The key is returned once: show it to the user and tell them to store it.",
 	"organizations.apiKeys.revoke": "Revokes an organization API key. Irreversible.",
@@ -151,7 +149,7 @@ export const toolDescriptions: Readonly<Partial<Record<NeonToolId, string>>> = {
 
 /** Descriptions every operation gives these path parameters. */
 export const pathInputDescriptions = {
-	"branch_id": "br-... ID.",
-	"org_id": "Org ID.",
-	"project_id": "Project ID"
+	"branch_id": "A br-... id, not a name.",
+	"org_id": "Organization id.",
+	"project_id": "Project id."
 } as const;
