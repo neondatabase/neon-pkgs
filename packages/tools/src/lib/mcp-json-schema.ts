@@ -53,6 +53,26 @@ const compactUnion = (members: unknown[]): Record<string, unknown> => {
 				(other) => JSON.stringify(other) === JSON.stringify(member),
 			) === index,
 	);
+	if (unique.length === 2) {
+		const array = unique.find(
+			(member) =>
+				isPlainObject(member) &&
+				member.type === "array" &&
+				member.items !== undefined &&
+				Object.keys(member).every(
+					(key) => key === "type" || key === "items",
+				),
+		);
+		const hasNull = unique.some(
+			(member) =>
+				isPlainObject(member) &&
+				member.type === "null" &&
+				jsonType(member) !== undefined,
+		);
+		if (isPlainObject(array) && hasNull) {
+			return { type: ["array", "null"], items: array.items };
+		}
+	}
 	const types = unique.map((member) =>
 		isPlainObject(member) ? jsonType(member) : undefined,
 	);
@@ -207,12 +227,14 @@ const ZOD_ISO_DATETIME_PATTERN = z.toJSONSchema(z.iso.datetime()).pattern;
 /**
  * `z.iso.datetime()` publishes a 256-character pattern next to
  * `format: "date-time"`. Its main constraint beyond `format` is a `Z` offset,
- * so `tools/list` carries `Z$` instead. `validate` still runs the full schema.
- * Other patterns are published unchanged.
+ * so `tools/list` carries `Z$` instead. `z.int()` publishes `minimum` and
+ * `maximum` of ±`Number.MAX_SAFE_INTEGER`, which `tools/list` leaves out.
+ * `validate` still runs the full schema. Other patterns and bounds are
+ * published unchanged.
  */
-const compactDateTimePatterns = (node: unknown): unknown => {
+const compactZodConstraints = (node: unknown): unknown => {
 	if (Array.isArray(node)) {
-		return node.map(compactDateTimePatterns);
+		return node.map(compactZodConstraints);
 	}
 	if (!isPlainObject(node)) {
 		return node;
@@ -220,7 +242,7 @@ const compactDateTimePatterns = (node: unknown): unknown => {
 	const out = Object.fromEntries(
 		Object.entries(node).map(([key, value]) => [
 			key,
-			compactDateTimePatterns(value),
+			compactZodConstraints(value),
 		]),
 	);
 	if (
@@ -230,11 +252,19 @@ const compactDateTimePatterns = (node: unknown): unknown => {
 	) {
 		out.pattern = "Z$";
 	}
+	if (out.type === "integer") {
+		if (out.minimum === Number.MIN_SAFE_INTEGER) {
+			delete out.minimum;
+		}
+		if (out.maximum === Number.MAX_SAFE_INTEGER) {
+			delete out.maximum;
+		}
+	}
 	return out;
 };
 
 export const toMcpInputSchema = (schema: z.ZodType): McpStandardSchema => {
-	const json = compactDateTimePatterns(
+	const json = compactZodConstraints(
 		compactJsonSchema(z.toJSONSchema(schema, { io: "input" })),
 	);
 	if (!isPlainObject(json)) {

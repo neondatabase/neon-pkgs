@@ -83,6 +83,18 @@ describe("Realtime backend SDK", () => {
 		expect(createQuery).toHaveBeenCalledTimes(2);
 	});
 
+	it("leaves subset relation enforcement to the backend", async () => {
+		const realtime = createRealtime({ secret: SECRET, db: "app" });
+		const query = realtime.query(messagesByOwner("alice"));
+		const subset = await query.sealSubset(
+			rawSql("SELECT id FROM another_relation"),
+		);
+		expect(await capabilityClaims(subset.capability)).toMatchObject({
+			purpose: "read_subset",
+			sql: "SELECT id FROM another_relation",
+		});
+	});
+
 	it("seals subsets against the captured raw parent with independent bindings", async () => {
 		const realtime = createRealtime({ secret: SECRET, db: "app" });
 		const query = realtime.query(messagesByOwner("alice"));

@@ -966,7 +966,7 @@ Init pulls the branch's env vars once, after the `neon.ts` step, so the pull inc
 
 A failed step stops the rest. `--profile` and `--config-dir` are forwarded to each child. `--output json` and `--output yaml` are refused; the commands init runs print their own output.
 
-`skills` needs Node.js 22.20 or newer. See [`plugins`](#install-the-neon-plugin-plugins), [`skills`](#install-neon-agent-skills-skills), [`link`](#linking-a-project), and [`mcp`](#install-the-neon-mcp-server-mcp) for what those commands write.
+`skills` needs Node.js 22.20 or newer. When init picks the agent setup itself (Recommended, or `--agent` or `--claimable` without `--skill` or MCP flags), an older Node.js skips skills, finishes the other steps, and lists the `neon skills` command to run after you upgrade. `--skill` and MCP flags still fail. See [`plugins`](#install-the-neon-plugin-plugins), [`skills`](#install-neon-agent-skills-skills), [`link`](#linking-a-project), and [`mcp`](#install-the-neon-mcp-server-mcp) for what those commands write.
 
 ## Install the Neon MCP server (`mcp`)
 
@@ -1002,7 +1002,7 @@ On a TTY the command asks for config location (global is the default), then agen
 
 `-y` skips those questions. `neon mcp -y` writes `https://mcp.neon.tech/mcp` into global config for globally installed apps, else the host CLI agent, reuses an existing Neon MCP API key or mints an account-wide key, leaves write tools enabled, exposes every tool category, and does not pin a project (including from `.neon`). `--agent`, `--project`, `--oauth`, `--read-only`, `--project-id` and `--category` still apply with `-y`. `--read-only` and `--category` are flags only and are never prompted. A linked project-folder install asks whether to pin MCP tools to that `.neon` project (`?projectId=`). If you pin and selected API-key auth, the minted key is limited to that project too. An unlinked project folder does not ask. Global installs never add that param unless you pass `--project-id`. Without a TTY, pass `-y` to mint into every detected agent, `--agent <name>` to name them, or `--oauth` to write the URL only. If `-y` finds no agent, it exits: pass `--agent <name>`, run from a supported agent, or omit `-y` in a terminal to pick. `neon mcp --help` lists the server URL, those `-y` defaults, the supported agent names, and the `--category` values.
 
-Supported agents: `antigravity`, `cline`, `cline-cli`, `claude-code`, `codex`, `cursor`, `factory-droid`, `fx`, `gemini-cli`, `goose`, `github-copilot-cli`, `grok-build`, `hermes`, `junie`, `kilo-code`, `kimi-code`, `kiro-cli`, `mcporter`, `opencode`, `pi`, `vscode`, `windsurf`, `zed`. Project installs drop `antigravity`, `cline`, `cline-cli`, `fx`, `goose`, `hermes` and `windsurf`. `claude-desktop` is a known name that is then skipped. fx only takes `--oauth`; with an API key it is skipped. Pi reads MCP servers through [`pi-mcp-adapter`](https://github.com/nicobailon/pi-mcp-adapter) (`pi install npm:pi-mcp-adapter`).
+Supported agents: `antigravity`, `cline`, `cline-cli`, `claude-code`, `codex`, `cursor`, `factory-droid`, `fx`, `gemini-cli`, `goose`, `github-copilot-cli`, `grok-build`, `hermes`, `junie`, `kilo-code`, `kimi-code`, `kiro-cli`, `mcporter`, `opencode`, `pi`, `vscode`, `windsurf`, `zed`. Project installs drop `antigravity`, `cline`, `cline-cli`, `fx`, `goose`, `hermes` and `windsurf`. `claude-desktop` is a known name that is then skipped. fx only takes `--oauth`; with an API key it is skipped. Pi reads MCP servers through [`pi-mcp-adapter`](https://github.com/nicobailon/pi-mcp-adapter) (`pi install npm:pi-mcp-adapter`). Codex loads a project's `.codex/config.toml` only after you trust the project, so `--project` with `codex` warns when Codex does not trust it yet.
 
 GitHub Copilot CLI project installs write into `.mcp.json`, or into `.github/mcp.json` when only that file exists. Claude Code project installs always write `.mcp.json`. Copilot CLI reads `.mcp.json` first, so once that file exists it no longer reads `.github/mcp.json`.
 
@@ -1648,13 +1648,76 @@ neon orgs invitations create --email dev@example.com --email ops@example.com --r
 neon orgs spending-limit get
 neon orgs spending-limit set 500                      # US dollars per month
 neon orgs spending-limit delete
+neon org spending-limit get --org-id org-example
+neon org spending-limit set --org-id org-example --amount 100.25
+neon org spending-limit set --org-id org-example --amount 100.25 --suspend-on-limit
+neon org spending-limit set --org-id org-example --amount 100.25 --suspend-on-limit=false
+neon org spending-limit disable --org-id org-example
+neon org spending-limit get --org-id org-example --output json
 ```
 
 Every subcommand except `list` takes `--org-id`. Without it, the CLI uses the organization in `.neon`, then the only organization you belong to, and otherwise fails naming `--org-id`. `orgs get` also takes the id as a positional argument.
 
 `members update` and `invitations create` take `--role`: `admin`, `member`, `editor`, `viewer`, or `collaborator`. The API decides which of them an organization accepts. Every invitee is emailed, and anyone who already has a Neon account joins immediately.
 
-`spending-limit set` takes dollars with up to two decimals and sends cents. It sets a spending notification threshold, not a cap: Neon emails organization admins at 80% and 100% and does not suspend computes. To suspend computes at a quota, set [per-project consumption limits](https://neon.com/docs/guides/consumption-limits). JSON and YAML output keep the API's `spending_limit_cents`, and `members list` keeps the API's `{ member, user }` items. Role changes, member removal, and spending notification threshold changes need an organization admin.
+`spending-limit set` takes dollars with up to two decimals and sends cents. The threshold sends emails at 80% and 100%. When no limit is configured, the server defaults a new limit to suspension only if the organization's spending-limit feature is available. Amount-only updates to an existing configured limit preserve its saved suspension setting; an existing notification-only threshold stays notification-only. JSON and YAML output keep the API's `spending_limit_cents`, and `members list` keeps the API's `{ member, user }` items. Role changes, member removal, and the spending limit writes need an organization admin.
+
+The existing `spending-limit` table also shows any returned suspension warning and
+limit/acknowledgement status. Servers that omit these fields keep the amount-only
+display; JSON and YAML preserve the API response without adding display fields.
+
+`org spending-limit set --amount` accepts positive USD amounts with at most two decimal
+places, from $0.01 through $90071992547409.91. Cent conversion is exact; input or
+API integers outside JavaScript's safe range are rejected rather than rounded.
+Omitting `--suspend-on-limit` uses the server's new-limit default or preserves an
+existing configured limit's saved setting. Use `--suspend-on-limit` to explicitly
+enable suspension, or `--suspend-on-limit=false` to create or update a
+notification-only limit, including when suspension is available. Creating a limit
+with suspension enabled, enabling suspension on an existing notification-only limit,
+and lowering a limit while suspension is enabled all succeed before current-invoice
+usage is observed. The configured amount and suspension setting are retained.
+For enabled limits awaiting an evaluable current-invoice usage observation,
+`current_usage_cents` and `usage_observed_at` are null, and `status` and
+`enforcement_status` stay `pending` until evaluation. An existing unexpired
+spending-limit block stays `reached` while usage is unavailable. New notification-only
+limits have limit status `off`. Increases and disables need no fresh observation and
+retain existing recovery behavior; safe increases can use the last observation to
+stay `active` or await recovery acknowledgement.
+Both positional `set <usd>` and `set --amount <usd>` accept
+`--suspend-on-limit=false` for notification-only configuration. Pass exactly one
+amount, using either the positional argument or the option. The CLI leaves omitted
+options out of the request so the server applies its availability gate and defaults.
+
+`disable` sends a bodyless POST to
+`/organizations/{org_id}/billing/spending_limit/disable`. The server atomically
+turns suspension off while preserving the current notification amount, including
+concurrent changes or deletion; an unset threshold stays unset. It requires no
+invoice observation. Older servers can reject the new endpoint; the CLI surfaces
+that error without falling back to GET/PUT or DELETE. Disable uses the same safe
+423/429/503 retries and 401/SSO authentication recovery as other commands; an
+ambiguous network failure is not retried.
+Spending limit writes require an Organization Admin on an eligible non-free plan.
+
+Table, JSON, and YAML output show the server's current-invoice usage, observation
+time, invoice-period ID, limit and enforcement status, generation, period end,
+monitoring delay, and any successful-save warning. Older servers can omit optional
+fields: tables mark them unavailable/unsupported and structured output leaves them
+absent. Missing status never establishes that enforcement is off or applied.
+
+Billing resets on the first day of each UTC calendar month. Only the current open
+invoice counts, even when plan changes create several invoices in a month. Usage
+detection can lag by 1–2 hours and actual spending can exceed the spending limit. Storage
+charges continue; lift the spending limit before deleting stored data to reduce those charges.
+Choose a threshold below your maximum acceptable bill.
+
+Successful saves accept configuration asynchronously. A `pending` limit status applies
+to enabled limits awaiting an evaluable current-invoice usage observation. Enforcement status can
+also be `pending` while control planes acknowledge the current restriction or clear.
+`applied` confirms acknowledgements, not that every running workload has finished stopping or
+resuming. Raising or disabling the spending limit clears only spending-limit restrictions; other
+restrictions may remain. Use `get` to check later status. Existing commands that
+are blocked by the spending limit exit unsuccessfully with `SPENDING_LIMIT_EXCEEDED` and Organization
+Billing guidance, without retrying the denial.
 
 ## Commands
 

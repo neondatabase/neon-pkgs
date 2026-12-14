@@ -130,7 +130,7 @@ Custom tools combine several requests into one call, or call Postgres or neon.co
 | `migrations.prepare` | `prepare_migrations` | Runs `migration_sql` on a new temporary branch and returns `{ complete, temporary_branch, migration_result }`. `complete` holds exactly the fields `migrations.complete` takes (`migration_id`, `migration_sql`, `database_name`, `project_id`, `temporary_branch_id`, `parent_branch_id`); `temporary_branch` is `{ id, name, parent_id }`; `migration_result` holds each statement's rows. |
 | `migrations.complete` | `complete_migrations` | Applies the migration to the parent unless `apply_changes` is false, deletes the temporary branch, and returns `{ applied, deletedBranchId?, cleanupError?, migrationResult? }`. |
 | `queryTuning.prepare` | `prepare_query_tuning` | Runs `EXPLAIN ANALYZE` on a new temporary branch and returns `{ complete, execution_plan, table_schemas, sql, baseline_metrics }`. `complete` holds `tuning_id`, `database_name`, `project_id`, `temporary_branch_id`, and `role_name` when one was passed; `baseline_metrics` holds time, cost, rows, and buffer counters of the root plan node. |
-| `queryTuning.complete` | `complete_query_tuning` | Applies `suggested_sql_statements` when `apply_changes` is true, deletes the temporary branch unless `should_delete_temporary_branch` is false, and returns `{ appliedChanges?, results?, deletedBranches?, message }`. |
+| `queryTuning.complete` | `complete_query_tuning` | Applies `suggested_sql_statements` when `apply_changes` is true, one at a time and outside a transaction, so `CREATE INDEX CONCURRENTLY` works; the first failure stops the rest, and when there are several statements its error says how many were applied. Deletes the temporary branch unless `should_delete_temporary_branch` is false, and returns `{ appliedChanges?, results?, deletedBranches?, message }`. |
 | `docs.search` | `search_docs` | `{ hits: [{ title, url, slug, category, breadcrumb, heading, excerpt }] }` from neon.com site search. |
 | `docs.get` | `get_docs` | `{ url, markdown }` for one neon.com page slug, without the agent skills note and feedback footer neon.com adds for agents that browse the site. |
 | `api.search` | `search_api` | `{ endpoints: [{ method, path, summary, operation_id, body_required, content_type?, fields }] }`: the endpoints of the released Neon OpenAPI spec that match `query`, best first, with each one's path, query, header, and body fields (body fields as dotted paths, descriptions cut to one sentence). Needs no credential. |
@@ -266,6 +266,18 @@ await tools["api.call"].execute({
 ```
 
 Neon's feedback reporting counts `manual_test`, `neon_agent`, `neon_cli`, `neon_mcp`, and `neon_website` by name and any other `feedbackSource`, including the default, as `other`.
+
+## Organization spending limits
+
+MCP names: `get_organization_spending_limit`, `set_organization_spending_limit`, `disable_organization_spending_limit`, and `delete_organization_spending_limit`.
+
+`organizations.spendingLimit.get` reads the notification threshold, observed current-invoice usage and optional enforcement status. `organizations.spendingLimit.set` takes a positive safe integer `spending_limit_cents` in USD cents (10000 means $100.00). For a new limit, omitting `spending_limit_enabled` defaults suspension on when the organization's `organization_spending_limits_enabled` rollout flag is available. For an existing limit, omission and amount-only updates preserve the saved enforcement setting: existing notification-only limits stay off. Explicit `false` creates a notification-only limit; explicit `true` requests suspension. The tools forward an omitted boolean unchanged and let the API choose the applicable default.
+
+Saving a new limit, enabling suspension on an existing limit, and lowering an enforced amount all succeed before current-invoice usage is observed. The configured `spending_limit_cents` and `spending_limit_enabled` are retained. For enabled limits awaiting an evaluable current-invoice usage observation, `current_usage_cents` and `usage_observed_at` are null, and `status` and `enforcement_status` stay `pending` until evaluation. An existing unexpired spending-limit block stays `reached` while usage is unavailable. New notification-only limits have limit status `off`. Increases and disables need no fresh observation and retain existing recovery behavior; safe increases can use the last observation to stay `active` or await recovery acknowledgement. `organizations.spendingLimit.disable` sends a bodyless POST to `/organizations/{org_id}/billing/spending_limit/disable`, atomically turning off suspension while retaining the current amount or null and notification emails, including concurrent amount changes or deletion. Disabling requires no usage observation. Disable uses the SDK's standard HTTP 423/429/503 retries, honoring `Retry-After`; ambiguous network failures and permanent errors such as HTTP 403/404/405 are not retried. Older servers can reject this endpoint; there is no legacy GET/PUT/DELETE fallback. `organizations.spendingLimit.delete` sends a bodyless DELETE to `/organizations/{org_id}/billing/spending_limit`, removing the threshold, suspension, and notification emails; deleting an unset limit also succeeds. Use disable instead to retain the threshold and emails. The CLI exposes the same deletion as `neon orgs spending-limit delete`. Global rollout gates remain off by default; creating a limit does not enable those gates.
+
+Writes require Organization Admin permission from the API. This additive contract needs the organization spending-limit API rollout; no SDK schema upgrade is required. Missing status is unavailable or unsupported, never proof enforcement is off or applied. Results preserve optional status fields and include operational `notice` alongside any backend warning. Accepted saves do not confirm workload shutdown or recovery: a `pending` limit status applies to enabled limits awaiting an evaluable current-invoice usage observation; enforcement status can also be `pending` while control planes acknowledge a restriction or clear. `applied` does not mean all workloads finished stopping or resuming. Other restrictions may remain.
+
+Billing resets on the first UTC calendar day of each month. Only the current open invoice counts, including when a month contains multiple invoices. Detection can lag by 1-2 hours, actual bills can exceed the threshold, and storage charges continue during suspension. Deleting stored objects requires lifting the restriction. The tools do not compute usage or enforcement decisions. Unsafe int64 values outside JavaScript's exact integer range are rejected rather than rounded.
 
 ## Read-only
 
@@ -580,6 +592,8 @@ Every tool also publishes an `outputSchema` for its `structuredContent`, `{ data
 
 That is an excerpt of `list_branches`. The schema types the fields of `data`, or of each list item, and stops there: a nested object is `{ "type": "object" }`. Enums are strings and extra fields are allowed, so a new API value or field still validates. Descriptions appear only where this package wrote them. The server checks every successful result against this schema, the same check a validating MCP client runs; a result that breaks it becomes an `isError` result reading `Output validation error`. Failures return `{ error }` and are not checked.
 
+Simple nullable arrays publish as `{ "type": ["array", "null"], "items": ... }` on MCP 2. The MCP 1 SDK may serialize the equivalent `anyOf` form when it converts the schema through Zod.
+
 `tool.outputSchema` is the full Zod schema of `data`. Hosts that register tools themselves can publish the same compact form:
 
 ```ts
@@ -609,7 +623,7 @@ const inputSchema = compactJsonSchema(
 );
 ```
 
-That keeps Zod's full date-time patterns. `toMcpInputSchema(tool.inputSchema)` from `@neon/tools/mcp` returns the Standard Schema `registerNeonTools` registers, with `pattern: "Z$"` in its JSON Schema.
+That keeps Zod's full date-time patterns. `toMcpInputSchema(tool.inputSchema)` from `@neon/tools/mcp` returns the Standard Schema `registerNeonTools` registers, with `pattern: "Z$"` and without the ±`Number.MAX_SAFE_INTEGER` bounds Zod adds to integers in its JSON Schema.
 
 For a remote MCP server that already authenticated the client, omit `apiKey` at construction. `registerNeonTools` sends `authInfo.token` as the Bearer credential: MCP 2.x `http.authInfo.token`, MCP 1.x `authInfo.token`. The host must put a Neon API key or Neon OAuth access token there. A present `authInfo` with an empty token is an error, not a fall back to a constructor key.
 
@@ -632,7 +646,7 @@ MCP 1.x still receives Zod input schemas, including their `.describe()` copy. Ge
 
 The adapter returns both text content and object-valued `structuredContent`. Execution failures use `isError: true` with `{ error: { message, name, kind, status, code, source, timeoutMs, requestId, reason, operationId } }` when those fields exist on the thrown error. A wait timeout has `kind: "timeout"` and `source: "wait"`.
 
-MCP annotations are advisory; the protocol does not enforce approval. Tools expose `neon/requiresApproval` in MCP `_meta`. Hosts must read that value and enforce their own approval policy before execution.
+MCP annotations are advisory; the protocol does not enforce approval. Published annotations omit `readOnlyHint: false`, the protocol default; internal tool annotations keep the explicit flag. Tools expose `neon/requiresApproval` in MCP `_meta`. Hosts must read that value and enforce their own approval policy before execution.
 
 ## Eve
 

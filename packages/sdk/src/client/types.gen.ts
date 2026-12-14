@@ -797,6 +797,10 @@ export type AcceptProjectTransferRequestSatisfiesPlanError = {
 };
 
 export type ProjectSettingsData = {
+    /**
+     * Postgres telemetry preference for the project. Saving this preference in a project update restarts active computes, even when the value is unchanged.
+     */
+    postgres_telemetry_enabled?: boolean;
     quota?: ProjectQuota;
     allowed_ips?: AllowedIps;
     /**
@@ -1176,9 +1180,23 @@ export type ConsumptionMetricValue = {
      * Measured quantity for the metric named by `metric_name`.
      */
     value: number;
+    /**
+     * AI Gateway model the value belongs to, as the model's short id listed by
+     * `/v1/models` (for example `claude-opus-4-8`). Present only when the request sets
+     * `group_by=model`. Usage that has no model name is reported as `unknown`.
+     *
+     */
+    model?: string;
 };
 
 export type ConsumptionHistoryGranularity = 'hourly' | 'daily' | 'monthly';
+
+/**
+ * Dimension to split AI Gateway metrics by. `model` returns one value per model.
+ * Only available to organizations that have it enabled.
+ *
+ */
+export type ConsumptionHistoryGroupBy = 'model';
 
 export type ConsumptionHistoryQueryMetrics = Array<string>;
 
@@ -4455,7 +4473,9 @@ export type ProjectBranchLogsInvalidQuery = {
     code: string;
     message: string;
     /**
-     * Machine-readable reason why the request was rejected:
+     * Machine-readable reason shared by the query and field-values endpoints.
+     * `invalid_cursor`, `invalid_logql`, `conflicting_filters`, and
+     * `response_too_large` apply only to the query endpoint.
      * - `time_range_too_large`: the requested window spans more than seven days.
      * - `invalid_time_range`: `end_time` is not after `start_time`.
      * - `conflicting_time_range`: both `since` and `start_time` were supplied.
@@ -4463,15 +4483,27 @@ export type ProjectBranchLogsInvalidQuery = {
      * different query.
      * - `unknown_field`: the requested `field_name` is not one of the fields the log fields
      * endpoint reports for this branch.
-     * - `invalid_logql`: the supplied `logql` expression does not parse, or uses a
-     * construct this endpoint does not accept.
+     * - `invalid_logql`: the effective log query is malformed, uses an unsupported
+     * construct, or exceeds 16,384 bytes after structured filters are compiled,
+     * values are quoted, and source exclusions are applied. The size limit applies
+     * to both raw `logql` and structured requests, including `body_contains`.
      * - `conflicting_filters`: `logql` was supplied alongside one or more structured
      * filters. Use one or the other.
+     * - `response_too_large`: the first read used to construct the requested page
+     * exceeds a read budget. This applies to every page request, including a
+     * request with `cursor`. See the query response limits below.
      *
      */
-    reason: 'time_range_too_large' | 'invalid_time_range' | 'conflicting_time_range' | 'invalid_cursor' | 'unknown_field' | 'invalid_logql' | 'conflicting_filters';
+    reason: 'time_range_too_large' | 'invalid_time_range' | 'conflicting_time_range' | 'invalid_cursor' | 'unknown_field' | 'invalid_logql' | 'conflicting_filters' | 'response_too_large';
 };
 
+/**
+ * The effective LogQL expression must fit within 16,384 bytes after
+ * structured filters are compiled, values are quoted, and source exclusions
+ * are applied. This applies to raw `logql` and all structured filters,
+ * including `body_contains`; larger queries return `invalid_logql`.
+ *
+ */
 export type ProjectBranchLogsQueryRequest = {
     /**
      * Length of the query window, ending at `end_time` or at the current
@@ -4493,7 +4525,10 @@ export type ProjectBranchLogsQueryRequest = {
      */
     end_time?: string;
     /**
-     * Maximum number of log records to return per page.
+     * Requested maximum number of log records per page. A complete
+     * timestamp group can cause a response to exceed this value, up to
+     * a maximum of 2,000 records.
+     *
      */
     limit?: number;
     /**
@@ -4547,15 +4582,19 @@ export type ProjectBranchLogsQueryRequest = {
      * Escape hatch for selections the structured filters cannot express: a
      * raw LogQL expression, evaluated against this branch's log stream.
      *
-     * Only stream selectors and line filters are accepted — no
-     * aggregations and no parser stages. Supplying this alongside any
-     * structured filter is rejected with `conflicting_filters` rather than
-     * silently ignoring one of them. `limit`, `sort_order`, and the time
-     * window still apply.
+     * Supported forms include one stream selector with `=`, `!=`, `=~`,
+     * and `!~` matchers, followed by optional line filters using `|=`,
+     * `!=`, `|~`, and `!~`. Matcher and filter values must be quoted strings.
+     * For example, `{service_name="postgres"} |= "ERROR"` selects matching
+     * log lines containing `ERROR`. Parser stages such as `| json` and
+     * `| logfmt`, aggregations, formatting stages such as `label_format`,
+     * `unwrap`, binary expressions, and multiple stream selectors are not
+     * supported. Unsupported expressions return `invalid_logql`.
      *
-     * This field passes the underlying query language through to the
-     * caller, so unlike the rest of this contract it may change as that
-     * backend changes. Prefer the structured filters where they suffice.
+     * Supplying this alongside any structured filter is rejected with
+     * `conflicting_filters`. `limit`, `sort_order`, and the time window
+     * still apply. The supported query-language subset may evolve;
+     * prefer structured filters where they suffice.
      *
      */
     logql?: string;
@@ -4590,7 +4629,7 @@ export type ProjectBranchLogRecord = {
      */
     scope_name?: string;
     /**
-     * The numeric OpenTelemetry severity.
+     * The numeric OpenTelemetry severity, when valid and available from the backend.
      */
     severity_number?: number;
     /**
@@ -4606,23 +4645,55 @@ export type ProjectBranchLogRecord = {
      */
     span_id?: string;
     /**
-     * Customer-defined OpenTelemetry log and resource attributes.
+     * Original OpenTelemetry log and resource attributes when available
+     * from the backend, preserving their keys and JSON types. Empty when
+     * no attributes are available.
+     *
      */
     attributes: {
         [key: string]: unknown;
     };
 };
 
+/**
+ * A response contains at most 2,000 records. Each read used to construct
+ * a page has a 10 MiB encoded-response limit and a 1 MiB aggregate limit
+ * on serialized original attributes, including records fetched to determine
+ * the page boundary and cursor.
+ *
+ * Every page request, including a request with `cursor`, starts by reading
+ * records for that page. If this first read exceeds a budget, the request
+ * returns HTTP 400 with `response_too_large`. If that read fits but a later
+ * read to complete its timestamp group exceeds a budget, the request
+ * returns HTTP 200 with the fitting records, `is_truncated=true`, and no
+ * `next_cursor`. A group with more than 2,000 records, or one cut short by
+ * a scan limit, can also produce this terminal truncated response. Without
+ * a cursor, the same sequence cannot resume the remaining group or later
+ * records in the requested window.
+ *
+ * A record whose original attributes exceed 1 MiB cannot be returned. Such
+ * a record is not skipped, and valid attributes are not omitted or trimmed
+ * to make it fit. Smaller page limits can reduce aggregate overflow, but
+ * cannot make one oversized record or a whole over-budget timestamp group
+ * fit. Smaller time windows cannot split identical timestamps. More
+ * selective filters can help only when records have distinguishing fields.
+ *
+ */
 export type ProjectBranchLogsQueryResponse = {
     logs: Array<ProjectBranchLogRecord>;
     /**
-     * Pagination cursor to pass as `cursor` on the next request. Empty
-     * when the response is not truncated.
+     * Pagination cursor to pass as `cursor` on the next request when safe
+     * continuation is possible. It can be absent even when `is_truncated`
+     * is true, including when a timestamp group exceeds a read budget.
+     * Without a cursor, that query cannot resume the remaining group.
      *
      */
     next_cursor?: string;
     /**
-     * True when more records matched than were returned.
+     * True when more records may remain; a continuation request can be
+     * empty. This does not guarantee resumability: `next_cursor` can be
+     * absent when a timestamp group cannot fit within a read budget.
+     *
      */
     is_truncated: boolean;
 };
@@ -5466,7 +5537,16 @@ export type FunctionDeployRequest = {
      *
      */
     zip?: Blob | File;
-    runtime?: 'nodejs24';
+    /**
+     * The function's runtime. Without it, a new function runs on
+     * `nodejs24` and an existing one keeps its runtime; a function's
+     * runtime never changes, so naming a different one is refused.
+     * `python314` runs a Python ASGI app from a bundle the Neon CLI
+     * builds. It is available only to accounts it is enabled for;
+     * others get HTTP 403.
+     *
+     */
+    runtime?: 'nodejs24' | 'python314';
     /**
      * Optional JSON object (a string-to-string map) patching the
      * deployment's SECRET variables, e.g. {"KEY":"VALUE"}: a non-empty
@@ -6099,7 +6179,12 @@ export type UpdateProjectResponses = {
     /**
      * Updated the specified project
      */
-    200: ProjectResponse & OperationsResponse;
+    200: ProjectResponse & OperationsResponse & {
+        /**
+         * IDs of compute endpoints whose restarts could not be scheduled.
+         */
+        failed_restart_endpoint_ids?: Array<string>;
+    };
 };
 
 export type UpdateProjectResponse = UpdateProjectResponses[keyof UpdateProjectResponses];
@@ -12021,6 +12106,18 @@ export type GetConsumptionHistoryPerProjectV2Data = {
          *
          */
         metrics: ConsumptionHistoryQueryMetrics;
+        /**
+         * Optional. `model` returns each AI Gateway metric once per model, with the model name in
+         * each metric value's `model` field. Every requested metric must be an `ai_gateway_*`
+         * metric, and summing a metric over its models gives the ungrouped value. Omit it for
+         * the default response, which has no `model` field. Only available to organizations
+         * that have it enabled. An account without an organization, or an organization
+         * without it, gets a 400 with the message "group_by is not available" when the
+         * request would read AI Gateway metrics; a request with nothing to read returns an
+         * empty 200.
+         *
+         */
+        group_by?: ConsumptionHistoryGroupBy;
     };
     url: '/consumption_history/v2/projects';
 };
@@ -12178,6 +12275,18 @@ export type GetConsumptionHistoryPerBranchV2Data = {
          *
          */
         metrics: ConsumptionHistoryQueryMetrics;
+        /**
+         * Optional. `model` returns each AI Gateway metric once per model, with the model name in
+         * each metric value's `model` field. Every requested metric must be an `ai_gateway_*`
+         * metric, and summing a metric over its models gives the ungrouped value. Omit it for
+         * the default response, which has no `model` field. Only available to organizations
+         * that have it enabled. An account without an organization, or an organization
+         * without it, gets a 400 with the message "group_by is not available" when the
+         * request would read AI Gateway metrics; a request with nothing to read returns an
+         * empty 200.
+         *
+         */
+        group_by?: ConsumptionHistoryGroupBy;
     };
     url: '/consumption_history/v2/branches';
 };

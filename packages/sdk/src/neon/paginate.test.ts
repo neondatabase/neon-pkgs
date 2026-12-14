@@ -20,6 +20,7 @@ describe("paginate throwOnError", () => {
 			unboundedDeadline,
 			false,
 			unusedClient,
+			0,
 		);
 
 		const page = await list.page();
@@ -52,6 +53,7 @@ describe("paginate throwOnError", () => {
 			unboundedDeadline,
 			true,
 			unusedClient,
+			0,
 		);
 
 		const page = await list.page();
@@ -72,6 +74,7 @@ describe("paginate throwOnError", () => {
 			unboundedDeadline,
 			true,
 			unusedClient,
+			0,
 		);
 
 		await expect(list.page("c1")).rejects.toBe(error);
