@@ -94,11 +94,9 @@ function makeOrdering<Row>(
 					throw new Error(
 						"Pagination ordering values must have matching types",
 					);
-				// Canonical lowercase UUIDs sort lexically in PostgreSQL byte order.
+				// Canonical lowercase UUIDs also use this code-point text ordering.
 				const compared =
-					typeof x === "string" &&
-					typeof y === "string" &&
-					types?.[index] !== "uuid"
+					typeof x === "string" && typeof y === "string"
 						? compareText(x, y)
 						: x < y
 							? -1
