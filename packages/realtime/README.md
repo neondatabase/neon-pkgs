@@ -917,6 +917,10 @@ named computed outputs. Direction defaults to ascending; nulls default to last
 for ascending and first for descending. Include a unique tie-breaker. The helper
 produces the same comparison and demand callbacks as the custom API.
 
+The complete ordering must be unique over the parent's result rows; otherwise
+pagination may skip rows tied at a page boundary. The helper cannot infer
+uniqueness from result-column metadata, so the application must ensure it.
+
 On the application backend, pair its generated demand with the server helper:
 
 ```ts
@@ -934,6 +938,10 @@ Authentication and transport remain application-owned. The optional policy
 hook receives validated demand; it can be asynchronous and rejects by throwing.
 The helper always preserves all parent output columns and binds cursor values
 as parameters.
+
+The client's `pageSize` is a requested size, not a server-enforced maximum.
+The helper has no default maximum; use `validate` to enforce the application's
+limit when sealing, as in the example above.
 
 The initial supported ordering types are PostgreSQL `bool`, `int2`, `int4`,
 `text`, `varchar` and `uuid`, using default result decoding. Text and UUID keys
@@ -1055,6 +1063,30 @@ it retains eager baselines and partial refreshes. Existing clients continue
 using their original protocol versions. There is no fallback that could turn
 an on-demand subscription into an eager download. Custom WebSocket test servers
 must accept v4 and implement its framing.
+
+`RealtimeClient` also gains the required `subscribePaginated` method. Custom
+implementations and typed test doubles must implement it. Clients constructed
+with `createRealtimeClient()` already provide the method.
+
+## Pagination conformance tests
+
+The default `test:ci` suite stays offline. To execute generated pagination SQL
+against a disposable PostgreSQL container, with Docker running:
+
+```sh
+pnpm --filter @neon/realtime build
+pnpm --filter @neon/realtime test:conformance
+```
+
+The suite consumes `fixtures/pagination-conformance.json`, generates SQL through
+`createPaginationSubsetSealer`, and compares PostgreSQL results with both the
+fixture's expected IDs and the client comparator. It covers all supported scalar
+types, directions, null placements, tied keys, aliases, computed outputs and
+mixed multi-column ordering. CI runs PostgreSQL 18 and 19 beta 1; set
+`REALTIME_CONFORMANCE_PG_IMAGE` to select the container image locally.
+
+After an intentional ordering-contract change, regenerate the fixture from the
+built SDK with `node packages/realtime/scripts/generate-pagination-conformance.mjs`.
 
 ## Protocol schemas
 

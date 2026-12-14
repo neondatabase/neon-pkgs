@@ -1027,9 +1027,15 @@ importers:
       '@hpke/core':
         specifier: ^1.10.0
         version: 1.10.0
+      '@testcontainers/postgresql':
+        specifier: ^11.14.0
+        version: 11.14.0
       '@types/node':
         specifier: 'catalog:'
         version: 20.19.17
+      '@types/pg':
+        specifier: 8.20.0
+        version: 8.20.0
       '@types/ws':
         specifier: ^8.18.2
         version: 8.18.2
@@ -1051,6 +1057,9 @@ importers:
       json-schema-to-typescript:
         specifier: ^16.0.0
         version: 16.0.0
+      pg:
+        specifier: ^8.23.1
+        version: 8.23.1
       tsdown:
         specifier: 'catalog:'
         version: 0.14.1(@arethetypeswrong/core@0.18.3)(typescript@5.9.3)
