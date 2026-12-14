@@ -659,6 +659,50 @@ describe("raw on-demand client", () => {
 		expect(await queued).toBeInstanceOf(Error);
 	});
 
+	it("ignores a late subset error after parent termination and keeps a sibling usable", async () => {
+		const { client, subscription, socket } = setup();
+		admit(socket);
+		const sibling = client.subscribe(query(), { mode: "on-demand" });
+		const command = socket.sent
+			.filter((message) => message.type === "subscribe")
+			.at(-1);
+		socket.receive({
+			type: "subscribed",
+			request_id: command?.request_id,
+			live_id: "10",
+			epoch: "1",
+			first_sequence: "1",
+			columns,
+		});
+		const pending = subscription
+			.readSubset(subset())
+			.catch((error) => error);
+		const read = readCommand(socket);
+		socket.receive({
+			type: "subscription_error",
+			live_id: "9",
+			code: "authorization_expired",
+			message: "authorization expired",
+		});
+		expect(await pending).toBeInstanceOf(Error);
+		socket.receive({
+			type: "subset_error",
+			live_id: "9",
+			epoch: "1",
+			subset_id: read.subset_id,
+			code: "invalidated",
+			message: "subset parent unavailable or invalidated",
+		});
+		expect(socket.readyState).toBe(1);
+		expect(sibling.getState().status).toBe("live");
+		const next = sibling.readSubset(subset());
+		start(socket);
+		end(socket, 0);
+		await expect(next).resolves.toMatchObject({
+			snapshot: { rowCount: 0 },
+		});
+	});
+
 	it("keeps renewal on the shared owner and reuses the latest parent after reconnect", async () => {
 		vi.useFakeTimers();
 		const replacement = { ...query(), capability: token("replacement") };
