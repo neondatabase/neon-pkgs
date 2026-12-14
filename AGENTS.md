@@ -693,6 +693,15 @@ To cut one:
 The `release` Claude Code skill (`.claude/skills/release/`) automates this end to end,
 including a git-vs-npm check that flags packages which changed but lack a changeset.
 
+### Python packages
+
+The packages under `python/` (currently `neon-functions`) publish to PyPI through the same
+external workflow (`databricks/secure-public-registry-releases-eng` → `neon-pkgs.yml`,
+`-f package=neon-functions`), not from a workflow in this repo. They have no changesets: a
+release is a PR that bumps `version` in the package's `pyproject.toml` and runs `uv lock`, then
+the dispatch. [`python/neon-functions/RELEASING.md`](python/neon-functions/RELEASING.md) has the
+steps. PyPI never accepts the same version twice.
+
 ### Publish order
 
 **Always publish `neon` before `neonctl`.** `neonctl` wraps `neon`: `pnpm pack` turns its
