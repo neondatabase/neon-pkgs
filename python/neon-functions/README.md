@@ -58,7 +58,7 @@ schedule or when an object is created in a bucket. `parse_trigger_delivery(heade
 checks that a request is one of those deliveries and returns what it carries:
 
 ```python
-from typing import assert_never
+from typing import assert_never  # Python 3.11+; on 3.10, import it from typing_extensions
 
 from fastapi import FastAPI, HTTPException, Request
 from neon_functions import (

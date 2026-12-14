@@ -3,14 +3,20 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from typing import Any, Literal, TypeAlias, Union
+from typing import Any, Literal, Protocol, TypeAlias, Union, cast
 
 TriggerType: TypeAlias = Literal["schedule", "storage_object_created"]
 TriggerDeliveryErrorReason: TypeAlias = Literal[
     "missing_header", "invalid_body", "invocation_id_mismatch"
 ]
+
+class _HeaderItems(Protocol):
+    """A headers object whose items() gives (name, value) pairs: a mapping, or email's Message."""
+
+    def items(self) -> Iterable[tuple[str | bytes, str | bytes]]: ...
+
 
 # Neon's router drops every x-neon-* header a client sends and stamps this one only on trigger
 # deliveries, so on Neon a present value can only have come from the platform.
@@ -98,7 +104,7 @@ class TriggerDeliveryError(ValueError):
 
 
 def parse_trigger_delivery(
-    headers: Mapping[str, str] | Iterable[tuple[str | bytes, str | bytes]],
+    headers: _HeaderItems | Iterable[tuple[str | bytes, str | bytes]],
     body: object,
 ) -> TriggerDelivery:
     """Check that a request is a Function Trigger delivery and return what it carries.
@@ -140,7 +146,7 @@ def parse_trigger_delivery(
 
 
 def _invocation_id_header(
-    headers: Mapping[str, str] | Iterable[tuple[str | bytes, str | bytes]],
+    headers: _HeaderItems | Iterable[tuple[str | bytes, str | bytes]],
 ) -> str:
     if isinstance(headers, (str, bytes, bytearray, memoryview)):
         raise TypeError(
@@ -150,16 +156,23 @@ def _invocation_id_header(
     # Duck-typed rather than checked against Mapping, so header objects that have items() but
     # aren't registered Mappings (email.message.Message, wsgiref's Headers) are read by pair.
     items = getattr(headers, "items", None)
-    pairs: Iterable[Any] = items() if callable(items) else headers
+    pairs: Iterable[Any] = items() if callable(items) else cast("Iterable[Any]", headers)
     values = []
     for pair in pairs:
-        # ASGI allows a pair to be a two-item list as well as a tuple.
-        is_pair = isinstance(pair, Sequence) and not isinstance(pair, (str, bytes, bytearray))
-        if not is_pair or len(pair) != 2:
+        # ASGI allows any two-item iterable as a pair. A str of length 2 would unpack too.
+        if isinstance(pair, (str, bytes, bytearray, memoryview)):
             raise TypeError(f"headers must give (name, value) pairs, not {type(pair).__name__}")
-        name, value = pair
-        if _header_text(name).lower() == _INVOCATION_ID_HEADER:
-            values.append(_header_text(value).strip())
+        try:
+            name, value = pair
+        except (TypeError, ValueError):
+            raise TypeError(
+                f"headers must give (name, value) pairs, not {type(pair).__name__}"
+            ) from None
+        # Every pair is checked, not only the one this looks for, so passing the request or
+        # the ASGI scope instead of its headers fails here rather than as missing_header.
+        name_text, value_text = _header_text(name), _header_text(value)
+        if name_text.lower() == _INVOCATION_ID_HEADER:
+            values.append(value_text.strip())
     # A repeated header reads as its values joined with ", ", as the WHATWG Headers.get() the
     # Node package uses gives it, so it can't match a single invocation id.
     return ", ".join(values)
