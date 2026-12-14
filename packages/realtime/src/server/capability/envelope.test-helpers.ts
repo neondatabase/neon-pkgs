@@ -1,28 +1,29 @@
-import { createECDH } from "node:crypto";
-
+import { ml_kem768_x25519 } from "@noble/post-quantum/hybrid.js";
 import {
-	Aes256Gcm,
-	CipherSuite,
-	DhkemP256HkdfSha256,
-	HkdfSha256,
-} from "@hpke/core";
+	AEAD_AES_256_GCM,
+	KDF_HKDF_SHA256,
+	KEM_MLKEM768_X25519,
+} from "@panva/hpke-noble";
 import Ajv2020 from "ajv/dist/2020.js";
+import { CipherSuite } from "hpke";
 import envelopeSchema from "../../../schema/realtime-query-capability-v3.schema.json";
 
 export const ENVELOPE_INFO = "neon-realtime/envelope/v3";
 
 export interface FixtureKey {
 	readonly kid: string;
+	readonly alg: string;
 	readonly sk: string;
-	readonly x: string;
-	readonly y: string;
+	readonly pub: string;
 }
 
-export const testSuite = new CipherSuite({
-	kem: new DhkemP256HkdfSha256(),
-	kdf: new HkdfSha256(),
-	aead: new Aes256Gcm(),
-});
+// The JavaScript suite on every runtime, so tests on a runtime where the SDK
+// seals with Web Crypto check one implementation against the other.
+export const testSuite = new CipherSuite(
+	KEM_MLKEM768_X25519,
+	KDF_HKDF_SHA256,
+	AEAD_AES_256_GCM,
+);
 
 export function fromBase64Url(value: string): Uint8Array {
 	return new Uint8Array(Buffer.from(value, "base64url"));
@@ -32,11 +33,9 @@ export function toBase64Url(value: Uint8Array): string {
 	return Buffer.from(value).toString("base64url");
 }
 
-/** Public point of a fixture key, derived from its private scalar. */
-export function publicPointOf(sk: string): Uint8Array {
-	const ecdh = createECDH("prime256v1");
-	ecdh.setPrivateKey(fromBase64Url(sk));
-	return new Uint8Array(ecdh.getPublicKey());
+/** Public key of a fixture key, derived from its X-Wing seed. */
+export function publicKeyOf(sk: string): Uint8Array {
+	return ml_kem768_x25519.keygen(fromBase64Url(sk)).publicKey;
 }
 
 /** Open a v3 envelope with a fixture key; throws when HPKE open fails. */
@@ -46,17 +45,14 @@ export async function openEnvelope(
 ): Promise<{ readonly header: string; readonly plaintext: string }> {
 	const [encodedHeader = "", encodedEnc = "", , encodedCiphertext = ""] =
 		envelope.split(".");
-	const recipientKey = await testSuite.kem.deserializePrivateKey(
-		fromBase64Url(key.sk),
-	);
-	const plaintext = await testSuite.open(
-		{
-			recipientKey,
-			enc: fromBase64Url(encodedEnc),
-			info: new TextEncoder().encode(ENVELOPE_INFO),
-		},
+	const plaintext = await testSuite.Open(
+		await testSuite.DeserializePrivateKey(fromBase64Url(key.sk)),
+		fromBase64Url(encodedEnc),
 		fromBase64Url(encodedCiphertext),
-		new TextEncoder().encode(encodedHeader),
+		{
+			info: new TextEncoder().encode(ENVELOPE_INFO),
+			aad: new TextEncoder().encode(encodedHeader),
+		},
 	);
 	return {
 		header: Buffer.from(encodedHeader, "base64url").toString("utf8"),

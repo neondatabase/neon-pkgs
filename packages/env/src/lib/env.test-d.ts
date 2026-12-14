@@ -3,28 +3,26 @@ import {
 	defineConfig,
 	type FunctionEnvVar,
 } from "@neon/config/v1";
+import { describe, expectTypeOf, test } from "vitest";
+// The package's public entry, so these check what applications see.
 import type {
 	FetchEnvOptions,
 	FilteredNeonEnv,
+	FunctionSlugOf,
 	NeonAiGatewayEnv,
 	NeonAuthEnv,
 	NeonBranchEnv,
 	NeonDataApiEnv,
 	NeonEnv,
+	NeonFunctionEnv,
 	NeonPostgresEnv,
 	NeonRealtimeEnv,
 	NeonStorageEnv,
 	SelectableEnvKey,
 	SelectedNeonEnv,
-} from "@neon-internals/env-core/env";
-import { fetchEnv } from "@neon-internals/env-core/env";
-import { describe, expectTypeOf, test } from "vitest";
-import type {
-	FunctionSlugOf,
-	NeonFunctionEnv,
-	NoFunctionScopeHint,
-} from "./parse-env.js";
-import { parseEnv } from "./parse-env.js";
+} from "../index.js";
+import { fetchEnv, parseEnv } from "../index.js";
+import type { NoFunctionScopeHint } from "./parse-env.js";
 
 // Type-level tests for `parseEnv`. Run via `pnpm --filter @neon/env test:types`
 // (Vitest typecheck mode) and additionally enforced by `tsc --noEmit` during the build,
@@ -75,11 +73,47 @@ describe("parseEnv key filter (types)", () => {
 	test("Realtime keys are selectable only when the policy enables Realtime", () => {
 		const config = defineConfig({ preview: { realtime: true } });
 		const env = parseEnv(config, ["NEON_REALTIME_SECRET"]);
+		// Selecting the secret explicitly makes it required, as before.
 		expectTypeOf(env).toEqualTypeOf<{
 			realtime: { secret: string };
 		}>();
 		// @ts-expect-error Realtime is not enabled by an empty policy.
 		parseEnv(defineConfig({}), ["NEON_REALTIME_SECRET"]);
+	});
+
+	test("the Realtime secret stays a required string, selected or not", () => {
+		const config = defineConfig({ preview: { realtime: true } });
+		expectTypeOf<NeonRealtimeEnv>().toEqualTypeOf<{
+			url: string;
+			secret: string;
+		}>();
+		const secret: string = parseEnv(config).realtime.secret;
+		void secret;
+		expectTypeOf(fetchEnv(config, { projectId: "proj", branch: "main" }))
+			.resolves.toHaveProperty("realtime")
+			.toEqualTypeOf<NeonRealtimeEnv>();
+		expectTypeOf(
+			parseEnv(config, ["NEON_REALTIME_URL", "NEON_REALTIME_SECRET"]),
+		).toEqualTypeOf<{ realtime: { url: string; secret: string } }>();
+		expectTypeOf(
+			fetchEnv(config, {
+				projectId: "proj",
+				branch: "main",
+				keys: ["NEON_REALTIME_URL", "NEON_REALTIME_SECRET"],
+			}),
+		).toEqualTypeOf<
+			Promise<{ realtime: { url: string; secret: string } }>
+		>();
+	});
+
+	test("optionalKeys is not part of the public fetchEnv options", () => {
+		const config = defineConfig({ preview: { realtime: true } });
+		fetchEnv(config, {
+			projectId: "proj",
+			branch: "main",
+			// @ts-expect-error The CLI's internal option is not public.
+			optionalKeys: ["NEON_REALTIME_SECRET"],
+		});
 	});
 
 	test("SelectableEnvKey reflects exactly the policy's namespaces", () => {

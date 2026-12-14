@@ -69,4 +69,16 @@ describe("the built package", () => {
 		);
 		expect(types).not.toMatch(/\bConfig\$\d/);
 	});
+
+	it("keeps the internals' options out of the published types", () => {
+		const types = readFileSync(join(distDir, "index.d.ts"), "utf8");
+		for (const internal of [
+			"FetchEnvKeysOptions",
+			"FunctionHostSuffixMode",
+			"optionalKeys",
+			"omitKeys",
+		]) {
+			expect(types).not.toContain(internal);
+		}
+	});
 });

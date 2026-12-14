@@ -16,6 +16,7 @@ import {
 	createNeonApiFromOptions,
 	deriveCredentialScopes,
 	ErrorCode,
+	isPlatformError,
 	type NeonApi,
 	type NeonBranchSnapshot,
 	type NeonBranchStorageSnapshot,
@@ -684,7 +685,20 @@ export async function fetchEnv(
 	options: FetchEnvOptions & { keys?: readonly string[] },
 ): Promise<unknown> {
 	if (options.keys) assertStorageCredentialKeyPair(options.keys);
-	return fetchEnvKeys(config, options, options.keys ?? null);
+	// Options beyond `FetchEnvOptions` are internal to the CLI. Pass only the public ones,
+	// so an untyped caller gets what the public call has always resolved, and required. The
+	// type makes a new public option fail to compile until it's listed here.
+	const publicOptions = {
+		projectId: options.projectId,
+		branch: options.branch,
+		branchId: options.branchId,
+		apiKey: options.apiKey,
+		apiHost: options.apiHost,
+		api: options.api,
+		roleName: options.roleName,
+		databaseName: options.databaseName,
+	} satisfies Record<keyof FetchEnvOptions, unknown>;
+	return fetchEnvKeys(config, publicOptions, options.keys ?? null);
 }
 
 function assertStorageCredentialKeyPair(keys: readonly string[]): void {
@@ -728,7 +742,8 @@ const REALTIME_POLL_INTERVAL_MS = 1_000;
 /**
  * Wait for asynchronous Realtime provisioning/rotation before reading its secret. The
  * secret endpoint deliberately returns 404 until provisioning finishes, and during a
- * rotation it can still expose the previous key while `pending` is true.
+ * rotation it can still expose the previous key while `pending` is true. Once Realtime is
+ * provisioned, a 404 means the branch's secret is turned off.
  */
 async function resolveRealtimeEnv(args: {
 	api: NeonApi;
@@ -778,10 +793,8 @@ async function resolveRealtimeEnv(args: {
 						"fetchEnv cannot resolve NEON_REALTIME_SECRET: this NeonApi adapter does not implement getProjectBranchRealtimeSecret.",
 					);
 				}
-				secret = await getSecret.call(
-					args.api,
-					args.projectId,
-					args.branch.id,
+				secret = await realtimeSecretIfOn(() =>
+					getSecret.call(args.api, args.projectId, args.branch.id),
 				);
 			}
 			if (!secret?.pending) {
@@ -808,6 +821,21 @@ async function resolveRealtimeEnv(args: {
 		}
 	}
 	return resolvedEnv;
+}
+
+/** The branch's Realtime secret, or `undefined` while it is turned off (a 404). */
+async function realtimeSecretIfOn(
+	read: () => Promise<NeonRealtimeSecret>,
+): Promise<NeonRealtimeSecret | undefined> {
+	try {
+		return await read();
+	} catch (error) {
+		// `isPlatformError`, not `instanceof`: an adapter may bring its own copy of the package.
+		if (isPlatformError(error) && error.code === ErrorCode.NotFound) {
+			return undefined;
+		}
+		throw error;
+	}
 }
 
 function requiredRealtimeInvocationUrl(
@@ -876,6 +904,12 @@ export type FetchEnvKeysOptions = FetchEnvOptions & {
 	 * without converting an unscoped fetch into a static policy-key list.
 	 */
 	omitKeys?: readonly string[];
+	/**
+	 * Keys to leave out, rather than fail, when the branch lacks them. Internal to the CLI's
+	 * service-level pulls: the Realtime secret exists only while the branch's secret is on.
+	 * Public callers always get the secret, or an error.
+	 */
+	optionalKeys?: readonly "NEON_REALTIME_SECRET"[];
 };
 
 /**
@@ -1090,10 +1124,18 @@ export async function fetchEnvKeysState(
 			);
 		}
 		if (wants(K.realtime.secret)) {
-			realtimeEnv.secret = requiredValue(
-				realtime.secret,
-				"shared secret for enabled Realtime",
-			);
+			if (realtime.secret !== undefined) {
+				realtimeEnv.secret = realtime.secret;
+			} else if (!options.optionalKeys?.includes(K.realtime.secret)) {
+				throw new PlatformError(
+					ErrorCode.NotFound,
+					[
+						`fetchEnv: branch ${branch.name} (${branch.id}) has its Realtime secret turned off, so there is no NEON_REALTIME_SECRET.`,
+						"Seal Realtime queries with DATABASE_URL instead, and leave NEON_REALTIME_SECRET out of the selected keys.",
+					].join(" "),
+					{ details: { projectId, branchId: branch.id } },
+				);
+			}
 		}
 		result.realtime = realtimeEnv;
 	}

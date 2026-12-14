@@ -26,7 +26,7 @@ export function validateSealedQuery<Row>(query: SealedLiveQuery<Row>): void {
 	if (
 		!query ||
 		typeof query.capability !== "string" ||
-		!validCompactJweHeader(query.capability) ||
+		!validCapabilityShape(query.capability) ||
 		typeof query.queryFingerprint !== "string" ||
 		!/^[0-9a-f]{64}$/.test(query.queryFingerprint) ||
 		!Number.isSafeInteger(query.expiresAt) ||
@@ -36,30 +36,74 @@ export function validateSealedQuery<Row>(query: SealedLiveQuery<Row>): void {
 	}
 }
 
-function validCompactJweHeader(capability: string): boolean {
+// Any HPKE suite with v 3, as the proxy routes it: the client never opens an
+// envelope, so a newer suite from the server must pass an older bundle.
+function isEnvelopeHeader(header: Record<string, unknown>): boolean {
+	return (
+		typeof header.alg === "string" &&
+		header.alg.length > "HPKE-".length &&
+		header.alg.startsWith("HPKE-") &&
+		header.v === 3
+	);
+}
+
+/** Whether a capability is a v3 envelope rather than a legacy token. */
+export function isEnvelopeCapability(capability: string): boolean {
 	try {
-		const segments = capability.split(".");
-		if (
-			segments.length !== 5 ||
-			segments[1] !== "" ||
-			segments.some((part, index) => index !== 1 && !part)
-		)
-			return false;
-		const encodedHeader = segments[0];
-		if (!encodedHeader) return false;
-		const header = JSON.parse(
-			decodeAscii(decodeBase64Url(encodedHeader)),
-		) as unknown;
-		return (
-			isRecord(header) &&
-			Object.keys(header).sort().join(",") === "alg,enc,v" &&
-			header.alg === "dir" &&
-			header.enc === "A256GCM" &&
-			(header.v === 1 || header.v === 2)
-		);
+		const header = capabilityHeader(capability.split(".")[0] ?? "");
+		return header !== undefined && isEnvelopeHeader(header);
 	} catch {
 		return false;
 	}
+}
+
+/**
+ * Check only the public framing: a v1/v2 `dir` JWE, or a v3 HPKE envelope.
+ * Everything past the header stays opaque to the client.
+ */
+function validCapabilityShape(capability: string): boolean {
+	try {
+		const segments = capability.split(".");
+		if (segments.length !== 5) return false;
+		const [encodedHeader, second, third, fourth, fifth] = segments;
+		if (!encodedHeader || !fourth) return false;
+		const header = capabilityHeader(encodedHeader);
+		if (!header) return false;
+		const keys = Object.keys(header).sort().join(",");
+		if (header.alg === "dir") {
+			return (
+				second === "" &&
+				!!third &&
+				!!fifth &&
+				keys === "alg,enc,v" &&
+				header.enc === "A256GCM" &&
+				(header.v === 1 || header.v === 2)
+			);
+		}
+		if (isEnvelopeHeader(header)) {
+			// enc in segment 2; segments 3 and 5 are empty.
+			return (
+				!!second &&
+				third === "" &&
+				fifth === "" &&
+				keys === "alg,kid,v" &&
+				typeof header.kid === "string" &&
+				header.kid !== ""
+			);
+		}
+		return false;
+	} catch {
+		return false;
+	}
+}
+
+function capabilityHeader(
+	encodedHeader: string,
+): Record<string, unknown> | undefined {
+	const header = JSON.parse(
+		decodeAscii(decodeBase64Url(encodedHeader)),
+	) as unknown;
+	return isRecord(header) ? header : undefined;
 }
 
 function decodeAscii(value: Uint8Array): string {

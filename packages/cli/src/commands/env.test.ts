@@ -40,6 +40,7 @@ import { clearAuthContext, setAuthContext } from "../auth_context.js";
 import { writeClaimableCredentials } from "../claimable/state.js";
 import { readEnvFile } from "../env_file.js";
 import { matchErrorCode } from "../errors.js";
+import { resolveHookEnv } from "../utils/hooks.js";
 import {
 	type AutoPullResult,
 	autoPullEnvAfterPin,
@@ -48,6 +49,7 @@ import {
 	type PullOutcome,
 	pull,
 } from "./env.js";
+import { subscribe } from "./subscribe.js";
 
 const PROJECT_ID = "patient-art-12345";
 const BRANCH_ID = "br-snowy-frost-12345";
@@ -462,6 +464,22 @@ const fakeApiClient = {
 	}),
 };
 
+/** A branch with Realtime on and its secret off: the API answers 404 for the secret. */
+const secretOffApi = () =>
+	new FakeNeonApi({
+		getProjectBranchRealtime: async () => ({
+			enabled: true,
+			pending: false,
+			invocationUrl: "https://realtime.fake.neon.tech/v1",
+		}),
+		getProjectBranchRealtimeSecret: async () => {
+			throw new PlatformError(
+				ErrorCode.NotFound,
+				"getProjectBranchRealtimeSecret failed: resource not found on Neon.",
+			);
+		},
+	});
+
 const baseProps = (api: FakeNeonApi, cwd: string): EnvPullProps => ({
 	apiClient: fakeApiClient as never,
 	apiKey: "",
@@ -591,6 +609,27 @@ describe("env pull", () => {
 			NEON_REALTIME_SECRET: "nrt_live_1_bare-pull",
 		});
 		expect(env).not.toHaveProperty("NEON_REALTIME_DATABASE_NAME");
+	});
+
+	it("pulls Realtime without a secret, and drops a stale one, once the secret is off", async () => {
+		const stale = "stale";
+		writeFileSync(
+			join(cwd, ".env.local"),
+			`NEON_REALTIME_SECRET=${stale}\n`,
+		);
+		await pull(baseProps(secretOffApi(), cwd));
+
+		const env = readEnvFile(join(cwd, ".env.local"));
+		expect(env.NEON_REALTIME_URL).toBe("wss://realtime.fake.neon.tech/v1");
+		expect(env).not.toHaveProperty("NEON_REALTIME_SECRET");
+	});
+
+	it("resolves an after hook's env without a secret that is off", async () => {
+		const env = await resolveHookEnv(
+			{ preview: { realtime: true } },
+			{ api: secretOffApi(), projectId: PROJECT_ID, branch: BRANCH_NAME },
+		);
+		expect(env?.postgres.databaseUrl).toMatch(/^postgres/);
 	});
 
 	it("updates an existing .env in place, preserving other keys", async () => {
@@ -907,6 +946,110 @@ describe("env pull --service", () => {
 		});
 		expect(env).not.toHaveProperty("NEON_REALTIME_DATABASE_NAME");
 		expect(env.DATABASE_URL).toBeUndefined();
+	});
+
+	it("pulls Realtime without a secret, and drops a stale one, once the secret is off", async () => {
+		const stale = "stale";
+		writeFileSync(
+			join(cwd, ".env.local"),
+			`NEON_REALTIME_SECRET=${stale}\n`,
+		);
+		const api = new FakeNeonApi({
+			getProjectBranchRealtime: async () => ({
+				enabled: true,
+				pending: false,
+				invocationUrl: "https://realtime.fake.neon.tech/v1",
+			}),
+			getProjectBranchRealtimeSecret: async () => {
+				throw new PlatformError(
+					ErrorCode.NotFound,
+					"getProjectBranchRealtimeSecret failed: resource not found on Neon.",
+				);
+			},
+		});
+
+		await pull({ ...baseProps(api, cwd), services: ["realtime"] });
+
+		const env = readEnvFile(join(cwd, ".env.local"));
+		expect(env.NEON_REALTIME_URL).toBe("wss://realtime.fake.neon.tech/v1");
+		expect(env).not.toHaveProperty("NEON_REALTIME_SECRET");
+	});
+
+	it("fails clearly, and leaves the file alone, when --env selects a secret that is off", async () => {
+		const stale = "stale";
+		writeFileSync(
+			join(cwd, ".env.local"),
+			`NEON_REALTIME_SECRET=${stale}\n`,
+		);
+		const api = new FakeNeonApi({
+			getProjectBranchRealtime: async () => ({
+				enabled: true,
+				pending: false,
+				invocationUrl: "https://realtime.fake.neon.tech/v1",
+			}),
+			getProjectBranchRealtimeSecret: async () => {
+				throw new PlatformError(
+					ErrorCode.NotFound,
+					"getProjectBranchRealtimeSecret failed: resource not found on Neon.",
+				);
+			},
+		});
+
+		await expect(
+			pull({ ...baseProps(api, cwd), envKeys: ["NEON_REALTIME_SECRET"] }),
+		).rejects.toThrow(
+			/branch .* has its Realtime secret turned off, so there is no NEON_REALTIME_SECRET/,
+		);
+		expect(readEnvFile(join(cwd, ".env.local"))).toEqual({
+			NEON_REALTIME_SECRET: stale,
+		});
+	});
+
+	it("subscribes with DATABASE_URL alone on a branch whose Realtime secret is off", async () => {
+		const api = new FakeNeonApi({
+			getProjectBranchRealtime: async () => ({
+				enabled: true,
+				pending: false,
+				invocationUrl: "https://realtime.fake.neon.tech/v1",
+			}),
+			getProjectBranchRealtimeSecret: async () => {
+				throw new PlatformError(
+					ErrorCode.NotFound,
+					"getProjectBranchRealtimeSecret failed: resource not found on Neon.",
+				);
+			},
+		});
+		const getSecret = vi.spyOn(api, "getProjectBranchRealtimeSecret");
+		let connection: unknown;
+		const stop = new Error("connected");
+
+		await expect(
+			subscribe(
+				{
+					...baseProps(api, cwd),
+					query: "SELECT 1",
+					changes: false,
+					signal: new AbortController().signal,
+					out: process.stdout,
+					output: "json",
+				},
+				{
+					resolveBranchId: async () => BRANCH_ID,
+					connect: async (options) => {
+						connection = options;
+						throw stop;
+					},
+				},
+			),
+		).rejects.toBe(stop);
+
+		expect(connection).toEqual({
+			url: "wss://realtime.fake.neon.tech/v1",
+			databaseUrl: expect.stringMatching(/^postgres/),
+			database: expect.any(String),
+			debugMode: false,
+		});
+		expect(getSecret).toHaveBeenCalledOnce();
 	});
 
 	it("fails by name when a selected service is not on the branch", async () => {

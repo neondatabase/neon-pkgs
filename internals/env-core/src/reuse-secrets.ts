@@ -12,6 +12,7 @@ import {
 	credentialName,
 	defaultAiGatewayCredential,
 	defaultStorageCredential,
+	type FetchEnvKeysOptions,
 	type FetchEnvOptions,
 	type FunctionHostSuffixMode,
 	fetchEnvKeysState,
@@ -128,6 +129,8 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 		revokeSuperseded?: boolean;
 		/** `always` adds `NEON_FUNCTION_HOST_SUFFIX` to a branch read that has no policy. */
 		functionHostSuffix?: FunctionHostSuffixMode;
+		/** See {@link FetchEnvKeysOptions.optionalKeys}. */
+		optionalKeys?: FetchEnvKeysOptions["optionalKeys"];
 		/** The target branch, when the caller listed it already. */
 		resolvedBranch?: NeonBranchSnapshot;
 	},

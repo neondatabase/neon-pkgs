@@ -232,7 +232,12 @@ export const resolveHookEnv = async (
 	options: FetchEnvKeysOptions,
 ): Promise<HookEnv | undefined> => {
 	try {
-		const resolved = await fetchEnvKeys(config, options, null);
+		// A branch whose Realtime secret is turned off still runs the hook, without it.
+		const resolved = await fetchEnvKeys(
+			config,
+			{ ...options, optionalKeys: ["NEON_REALTIME_SECRET"] },
+			null,
+		);
 		return shapeHookEnv(resolved);
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err);

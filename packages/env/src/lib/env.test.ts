@@ -2,6 +2,7 @@ import {
 	defineConfig,
 	ErrorCode,
 	type GetConnectionUriInput,
+	PlatformError,
 } from "@neon/config/v1";
 import {
 	fetchEnv,
@@ -410,6 +411,145 @@ describe("fetchEnv", () => {
 		expect(entries).not.toHaveProperty("NEON_REALTIME_DATABASE_NAME");
 	});
 
+	describe("on a branch whose Realtime secret is turned off", () => {
+		/** The API answers 404 for the secret while it is turned off. */
+		class SecretOffApi extends FakeNeonApi {
+			override async getProjectBranchRealtimeSecret(): Promise<never> {
+				throw new PlatformError(
+					ErrorCode.NotFound,
+					"getProjectBranchRealtimeSecret failed: resource not found on Neon.",
+				);
+			}
+		}
+
+		function secretOffBranch() {
+			const { api, projectId } = seededFake(new SecretOffApi());
+			api.seedRealtime(projectId, "br-main", {
+				enabled: true,
+				pending: false,
+				invocationUrl: "https://realtime.example.test/v1",
+			});
+			return { api, projectId, branchId: "br-main" };
+		}
+
+		const turnedOff = {
+			code: ErrorCode.NotFound,
+			message: expect.stringContaining(
+				"branch main (br-main) has its Realtime secret turned off, so there is no NEON_REALTIME_SECRET",
+			),
+		};
+
+		test("fails clearly without a selection, as before", async () => {
+			await expect(
+				fetchEnv(
+					defineConfig({ preview: { realtime: true } }),
+					secretOffBranch(),
+				),
+			).rejects.toMatchObject(turnedOff);
+		});
+
+		test("fails clearly when the secret is selected explicitly", async () => {
+			await expect(
+				fetchEnv(defineConfig({ preview: { realtime: true } }), {
+					...secretOffBranch(),
+					keys: ["NEON_REALTIME_URL", "NEON_REALTIME_SECRET"],
+				}),
+			).rejects.toMatchObject(turnedOff);
+		});
+
+		test("ignores the CLI's internal options passed to the public fetchEnv", async () => {
+			// As an untyped caller could: the options aren't in the public types.
+			const options = Object.assign(secretOffBranch(), {
+				optionalKeys: ["NEON_REALTIME_SECRET"],
+				omitKeys: ["NEON_REALTIME_SECRET"],
+			});
+			await expect(
+				fetchEnv(
+					defineConfig({ preview: { realtime: true } }),
+					options,
+				),
+			).rejects.toMatchObject(turnedOff);
+		});
+
+		test("works for a selection without the secret", async () => {
+			const env = await fetchEnv(
+				defineConfig({ preview: { realtime: true } }),
+				{ ...secretOffBranch(), keys: ["NEON_REALTIME_URL"] },
+			);
+			expect(env).toEqual({
+				realtime: { url: "wss://realtime.example.test/v1" },
+			});
+		});
+
+		test("leaves the secret out for the CLI's internal optionalKeys", async () => {
+			const env = await fetchEnvKeys(
+				defineConfig({ preview: { realtime: true } }),
+				{
+					...secretOffBranch(),
+					optionalKeys: ["NEON_REALTIME_SECRET"],
+				},
+				null,
+			);
+			expect(env.realtime).toEqual({
+				url: "wss://realtime.example.test/v1",
+			});
+			expect(toEntries(env)).not.toHaveProperty("NEON_REALTIME_SECRET");
+		});
+
+		test("recognizes the 404 from an adapter with its own copy of the package", async () => {
+			const { api, projectId } = seededFake(
+				new (class extends FakeNeonApi {
+					override async getProjectBranchRealtimeSecret(): Promise<never> {
+						// Not this realm's PlatformError, so `instanceof` misses it.
+						throw Object.assign(
+							new Error("resource not found on Neon."),
+							{
+								code: ErrorCode.NotFound,
+							},
+						);
+					}
+				})(),
+			);
+			api.seedRealtime(projectId, "br-main", {
+				enabled: true,
+				pending: false,
+				invocationUrl: "https://realtime.example.test/v1",
+			});
+			await expect(
+				fetchEnv(defineConfig({ preview: { realtime: true } }), {
+					api,
+					projectId,
+					branchId: "br-main",
+				}),
+			).rejects.toMatchObject(turnedOff);
+		});
+
+		test("still reports other errors reading the secret", async () => {
+			const { api, projectId } = seededFake(
+				new (class extends FakeNeonApi {
+					override async getProjectBranchRealtimeSecret(): Promise<never> {
+						throw new PlatformError(
+							ErrorCode.Unauthorized,
+							"API key rejected",
+						);
+					}
+				})(),
+			);
+			api.seedRealtime(projectId, "br-main", {
+				enabled: true,
+				pending: false,
+				invocationUrl: "https://realtime.example.test/v1",
+			});
+			await expect(
+				fetchEnv(defineConfig({ preview: { realtime: true } }), {
+					api,
+					projectId,
+					branchId: "br-main",
+				}),
+			).rejects.toMatchObject({ code: ErrorCode.Unauthorized });
+		});
+	});
+
 	test("waits for pending Realtime provisioning before reading the secret", async () => {
 		vi.useFakeTimers();
 		try {
@@ -798,6 +938,26 @@ describe("parseEnv", () => {
 		);
 		// @ts-expect-error disabled Realtime must not add its namespace.
 		disabled.realtime;
+	});
+
+	test.each([
+		["unset", undefined, "NEON_REALTIME_SECRET is missing"],
+		["empty", "", "NEON_REALTIME_SECRET must not be empty"],
+	])("still requires the Realtime secret (%s), selected or not", (_, secret, issue) => {
+		vi.stubEnv("DATABASE_URL", "postgres://pooled");
+		vi.stubEnv("DATABASE_URL_UNPOOLED", "postgres://direct");
+		vi.stubEnv("NEON_REALTIME_URL", "wss://realtime.example.test/v1");
+		if (secret !== undefined) vi.stubEnv("NEON_REALTIME_SECRET", secret);
+
+		const config = defineConfig({ preview: { realtime: true } });
+		expect(() => parseEnv(config)).toThrowError(issue);
+		expect(() => parseEnv(config, ["NEON_REALTIME_SECRET"])).toThrowError(
+			issue,
+		);
+		// A branch whose secret is off selects its keys without it.
+		expect(parseEnv(config, ["NEON_REALTIME_URL"])).toEqual({
+			realtime: { url: "wss://realtime.example.test/v1" },
+		});
 	});
 
 	describe("key filter", () => {
@@ -1336,6 +1496,19 @@ describe("function host suffix", () => {
 			projectId,
 			branchId: "br-main",
 		});
+
+		expect(env.branch).toEqual({ name: "main", id: "br-main" });
+	});
+
+	test("the public fetchEnv ignores the CLI's internal `always`", async () => {
+		const { api, projectId } = seededFake();
+		// As an untyped caller could: the option isn't in the public types.
+		const options = Object.assign(
+			{ api, projectId, branchId: "br-main" },
+			{ functionHostSuffix: "always" },
+		);
+
+		const env = await fetchEnv(defineConfig({}), options);
 
 		expect(env.branch).toEqual({ name: "main", id: "br-main" });
 	});
