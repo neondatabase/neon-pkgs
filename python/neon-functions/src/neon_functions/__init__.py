@@ -21,6 +21,8 @@ from neon_functions._triggers import (
     Trigger,
     TriggerDelivery,
     TriggerDeliveryError,
+    TriggerDeliveryErrorReason,
+    TriggerType,
     parse_trigger_delivery,
 )
 
@@ -32,6 +34,8 @@ __all__ = [
     "Trigger",
     "TriggerDelivery",
     "TriggerDeliveryError",
+    "TriggerDeliveryErrorReason",
+    "TriggerType",
     "parse_trigger_delivery",
     "wait_until",
 ]

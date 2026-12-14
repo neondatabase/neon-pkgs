@@ -15,7 +15,7 @@ from neon_functions import (
     parse_trigger_delivery,
 )
 
-# The same deliveries as the @neon/functions tests, so both packages are held to one contract.
+# The same deliveries as the @neon/functions tests (parse-trigger-invocation.test.ts).
 SCHEDULE_INVOCATION_ID = "ucBDafV0gB8qoEM4UcdIu84Qx5JCAXYwpRnPVAagPa0"
 SCHEDULE_BODY = {
     "version": 1,
@@ -143,8 +143,36 @@ class ReadsTheHeader(unittest.TestCase):
         message["TE"] = "trailers"
         message["X-Neon-Trigger-Invocation-Id"] = SCHEDULE_INVOCATION_ID
         self.assertNotIsInstance(message, Mapping)
-        delivery = parse_trigger_delivery(message, SCHEDULE_BODY)  # type: ignore[arg-type]
+        delivery = parse_trigger_delivery(message, SCHEDULE_BODY)
         self.assertEqual(delivery, PARSED_SCHEDULE)
+
+    def test_from_any_two_item_iterable(self) -> None:
+        # The ASGI spec only asks for two-item iterables, not tuples or lists.
+        pairs = [iter((b"x-neon-trigger-invocation-id", SCHEDULE_INVOCATION_ID.encode()))]
+        delivery = parse_trigger_delivery(pairs, SCHEDULE_BODY)  # type: ignore[arg-type]
+        self.assertEqual(delivery, PARSED_SCHEDULE)
+
+    def test_from_a_mapping_of_bytes(self) -> None:
+        scope_headers = {b"x-neon-trigger-invocation-id": SCHEDULE_INVOCATION_ID.encode()}
+        self.assertEqual(parse_trigger_delivery(scope_headers, SCHEDULE_BODY), PARSED_SCHEDULE)
+
+    def test_rejects_the_request_or_scope_passed_in_place_of_its_headers(self) -> None:
+        # A Starlette Request is a Mapping over its ASGI scope, so it type-checks as headers.
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "headers": [(b"x-neon-trigger-invocation-id", SCHEDULE_INVOCATION_ID.encode())],
+        }
+        with self.assertRaisesRegex(TypeError, "not dict"):
+            parse_trigger_delivery(scope, SCHEDULE_BODY)  # type: ignore[arg-type]
+
+    def test_rejects_a_bad_value_under_any_header_name(self) -> None:
+        bad: dict[str, object] = {
+            "x-count": 3,
+            "x-neon-trigger-invocation-id": SCHEDULE_INVOCATION_ID,
+        }
+        with self.assertRaisesRegex(TypeError, "not int"):
+            parse_trigger_delivery(bad, SCHEDULE_BODY)  # type: ignore[arg-type]
 
     def test_a_repeated_header_does_not_match(self) -> None:
         scope_headers = [
@@ -168,6 +196,7 @@ class ReadsTheHeader(unittest.TestCase):
             ["TE"],
             [("x-neon-trigger-invocation-id",)],
             [("x-neon-trigger-invocation-id", "id", "extra")],
+            [42],
         )
         for headers_input in not_pairs:
             with self.subTest(headers=headers_input):
