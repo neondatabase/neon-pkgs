@@ -1272,33 +1272,25 @@ neon inspect db stalled-queries --output json
 
 Every sub-command resolves the project through the standard chain (`--project-id`, then the `.neon` context file, then `NEON_PROJECT_ID`, then a single-project auto-detect), and takes `--branch <id|name>`, defaulting to the project's default branch. `logs query` searches the previous hour by default; `logs field-values` searches the previous six hours. The maximum time window is seven days.
 
-Use `neon logs query` for structured filters or LogQL with formatted records and cursor
-pagination. Use [`neon logs loki`](#loki-api-logs-loki) for the Loki read API, label
-discovery, and the complete Loki JSON response. Both appear in `neon logs --help`.
+Choose a command based on the result you need. `neon logs query --logql` accepts LogQL
+but keeps the structured-record response; [`neon logs loki`](#loki-api-logs-loki)
+calls Loki's read endpoints and keeps the Loki response format.
+
+| Need | Command | Output and paging |
+| --- | --- | --- |
+| Filter records by source, trace ID, or message text with structured filters; use LogQL with formatted records | `neon logs query` | Table by default, or JSON/YAML. Continue with `--cursor` when `next_cursor` is returned. |
+| Discover fields and values before choosing structured filters | `neon logs fields`; `neon logs field-values <field>` | `field-values` searches the last six hours by default. |
+| Discover Loki labels or run a LogQL query that should return Loki's native response | `neon logs loki [query]` with `--endpoint labels` or `--endpoint label/<name>/values` | JSON by default, or YAML. No continuation cursor; a range query may be incomplete at `--limit` or the server's 10,000-line cap. |
 
 ```bash
-# The last 30 minutes on the default branch
-neon logs query --since 30m
+# Same LogQL selection and time window; structured records support cursor paging
+neon logs query --since 30m --limit 100 --logql '{entity_type="function"} |= "timeout"'
 
-# Postgres compute errors on main, oldest first
-neon logs query --branch main --source pg_endpoint --minimum-severity error --sort-order asc
-
-# An explicit window (--start-time replaces --since; --end-time works with either)
-neon logs query --start-time 2025-01-01T00:00:00Z --end-time 2025-01-01T01:00:00Z
-
-# One request trace, across every service that took part in it
-neon logs query --trace-id 4bf92f3577b34da6a3ce929d0e0e4736
-
-# What the structured filters cannot express: a raw LogQL selection. It replaces
-# them, but the window, --limit, --sort-order and --cursor still apply.
-neon logs query --since 1h --logql '{entity_type="function"} |= "timeout"'
-
-# Which fields this branch supports, and the values it has actually seen
-neon logs fields
-neon logs field-values service_name --since 6h --source function
+# Loki returns its native response, without a continuation cursor
+neon logs loki '{entity_type="function"} |= "timeout"' --since 30m --limit 100
 ```
 
-A response holds at most `--limit` records (1–1000; default 100). When more matched, table output prints the `--cursor` to repeat the same query with; `--output json|yaml` returns `is_truncated` and `next_cursor` on the envelope instead, so nothing but the payload lands on stdout. Table output shows the common fields; use structured output for the complete records:
+`--limit` accepts 1–1000 records (100 by default). A response may exceed that limit to keep a timestamp group together, up to 2,000 records. For a truncated response with a continuation cursor, table output prints the `--cursor` value for the next request; `--output json|yaml` returns `is_truncated` and `next_cursor` on the envelope. If a response is truncated without a cursor, the CLI errors without printing records. Table output shows the common fields; use structured output for the complete records:
 
 ```console
 $ neon logs query --since 24h --output json
