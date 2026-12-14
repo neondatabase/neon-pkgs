@@ -182,3 +182,42 @@ describe("roles.create with scoped access", () => {
 		);
 	});
 });
+
+describe("roles.update", () => {
+	it("sends PATCH with role.type and forwards idempotencyKey only when given", async () => {
+		const { neon, requests } = scopedClient({
+			"PATCH /api/v2/projects/p/branches/br/roles/app": () =>
+				json({ role: { name: "app", authentication_method: "oidc" } }),
+		});
+
+		const first = await neon.postgres.roles.update(
+			{ projectId: "p", branchId: "br", roleName: "app", type: "oidc" },
+			{ waitForReadiness: false },
+		);
+		const key = "550e8400-e29b-41d4-a716-446655440000";
+		const second = await neon.postgres.roles.update(
+			{
+				projectId: "p",
+				branchId: "br",
+				roleName: "app",
+				type: "password",
+				idempotencyKey: key,
+			},
+			{ waitForReadiness: false },
+		);
+
+		expect(first.data).toEqual({
+			name: "app",
+			authentication_method: "oidc",
+		});
+		expect(second.error).toBeUndefined();
+		expect(requests[0]?.headers.get("x-neon-idempotency-key")).toBeNull();
+		expect(await requests[0]?.clone().json()).toEqual({
+			role: { type: "oidc" },
+		});
+		expect(requests[1]?.headers.get("x-neon-idempotency-key")).toBe(key);
+		expect(await requests[1]?.clone().json()).toEqual({
+			role: { type: "password" },
+		});
+	});
+});

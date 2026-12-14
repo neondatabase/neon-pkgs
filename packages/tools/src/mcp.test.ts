@@ -793,9 +793,9 @@ describe("MCP catalog size", () => {
 		expect(
 			tokens(listed.map(({ outputSchema: _output, ...tool }) => tool)),
 		).toBeLessThan(43_800);
-		// Simple nullable arrays share their items schema (~22,020 tokens across 163 tools).
+		// Simple nullable arrays and objects share their inner schema, and const implies type.
 		expect(tokens(listed.map((tool) => tool.outputSchema))).toBeLessThan(
-			22_150,
+			22_000,
 		);
 		expect(
 			listed.filter((tool) => tool.outputSchema === undefined),
