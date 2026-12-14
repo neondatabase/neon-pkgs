@@ -180,6 +180,17 @@ export const searchApiTool = (options: ToolClientOptions) => {
 				loadSpec(url, options.fetch),
 				context.signal,
 			);
+			const searchable = {
+				...spec,
+				paths: Object.fromEntries(
+					Object.entries(spec.paths ?? {}).filter(
+						([path]) =>
+							!isRetiredLogPath(path) &&
+							!isNativeLogPath(path) &&
+							!path.startsWith("/telemetry/"),
+					),
+				),
+			};
 			return {
 				...(/\b(?:logs?|loki|logql)\b/i.test(query)
 					? {
@@ -187,15 +198,8 @@ export const searchApiTool = (options: ToolClientOptions) => {
 								"For branch logs, use the query and label tools named in this tool's description. The generic API caller uses the management API only.",
 						}
 					: {}),
-				endpoints: searchEndpoints(spec, query, { limit: 20 })
-					.filter(
-						(endpoint) =>
-							!isRetiredLogPath(endpoint.path) &&
-							!isNativeLogPath(endpoint.path) &&
-							!endpoint.path.startsWith("/telemetry/"),
-					)
-					.slice(0, limit)
-					.map((endpoint) => {
+				endpoints: searchEndpoints(searchable, query, { limit }).map(
+					(endpoint) => {
 						const described = describeEndpoint(
 							spec,
 							endpoint.path,
@@ -212,7 +216,8 @@ export const searchApiTool = (options: ToolClientOptions) => {
 								: { content_type: described.contentType }),
 							fields: described.fields.map(briefField),
 						};
-					}),
+					},
+				),
 			};
 		},
 	);

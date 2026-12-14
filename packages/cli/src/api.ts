@@ -400,7 +400,19 @@ const makeTimedFetch =
 		const method =
 			init?.method ?? (input instanceof Request ? input.method : "GET");
 		const url = input instanceof Request ? input.url : String(input);
-		log.debug("%s %s", method.toUpperCase(), url);
+		let debugUrl = url;
+		if (
+			/\/telemetry\/v1\/projects\/[^/]+\/branches\/[^/]+\/loki\/api\/v1\//.test(
+				url,
+			)
+		) {
+			const parsed = new URL(url);
+			if (parsed.searchParams.has("query")) {
+				parsed.searchParams.set("query", "[redacted]");
+				debugUrl = parsed.toString();
+			}
+		}
+		log.debug("%s %s", method.toUpperCase(), debugUrl);
 		try {
 			const response = await fetch(input, { ...init, signal });
 			log.debug("%d %s", response.status, response.statusText);

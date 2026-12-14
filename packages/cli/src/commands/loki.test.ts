@@ -104,7 +104,11 @@ describe("logs loki through dist/cli.js", () => {
 	const run = async (
 		args: string[],
 		code = 0,
-		{ command = ["logs", "loki"], authenticated = true } = {},
+		{
+			command = ["logs", "loki"],
+			authenticated = true,
+			debug = false,
+		} = {},
 	) => {
 		const result = await new Promise<{
 			stdout: string;
@@ -132,6 +136,7 @@ describe("logs loki through dist/cli.js", () => {
 						NO_UPDATE_NOTIFIER: "1",
 						NO_COLOR: "1",
 						CI: "true",
+						...(debug ? { DEBUG: "1" } : {}),
 					},
 				},
 				(error, stdout, stderr) => {
@@ -212,6 +217,37 @@ describe("logs loki through dist/cli.js", () => {
 			"/telemetry/v1/projects/test-project/branches/br-test-main-123456/loki/api/v1/labels",
 			"/telemetry/v1/projects/test-project/branches/br-test-main-123456/loki/api/v1/label/service_name/values",
 		]);
+	});
+
+	it("does not print LogQL filters in debug output", async () => {
+		const query = '{entity_type="function"} |= "SECRET_MARKER/term"';
+		const { stderr } = await run(
+			[query, "--project-id", "test-project"],
+			0,
+			{
+				command: ["logs", "query"],
+				debug: true,
+			},
+		);
+		expect(requests.at(-1)?.url.searchParams.get("query")).toBe(query);
+		expect(stderr).toContain("DEBUG:");
+		expect(stderr).not.toContain("SECRET_MARKER");
+		expect(stderr).not.toContain(new URLSearchParams({ query }).toString());
+
+		const selector = '{entity_type="SECRET_MARKER/term"}';
+		const labels = await run(
+			["--query", selector, "--project-id", "test-project"],
+			0,
+			{
+				command: ["logs", "labels"],
+				debug: true,
+			},
+		);
+		expect(requests.at(-1)?.url.searchParams.get("query")).toBe(selector);
+		expect(labels.stderr).not.toContain("SECRET_MARKER");
+		expect(labels.stderr).not.toContain(
+			new URLSearchParams({ query: selector }).toString(),
+		);
 	});
 
 	it("preserves a log-volume matrix envelope", async () => {

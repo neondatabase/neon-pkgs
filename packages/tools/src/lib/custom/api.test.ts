@@ -207,6 +207,35 @@ describe("api.search", () => {
 		expect(data.guidance).toContain("this tool's description");
 	});
 
+	test("fills the requested search limit after excluding retired log routes", async () => {
+		const operation = {
+			get: {
+				operationId: "branch",
+				summary: "branch",
+				responses: { "200": { description: "ok" } },
+			},
+		};
+		const paths: Record<string, typeof operation> = {
+			"/projects/{project_id}/branches/{branch_id}/logs/query": operation,
+			"/projects/{project_id}/branches/{branch_id}/logs/fields":
+				operation,
+			"/projects/{project_id}/branches/{branch_id}/logs/fields/{field_name}/values":
+				operation,
+		};
+		for (let index = 0; index < 25; index++)
+			paths[`/z-${index}`] = operation;
+		const tool = createNeonTools({
+			apiSpecUrl: "https://spec.example/branch-search-limit",
+			tools: ["api.search"],
+			fetch: async () => Response.json({ openapi: "3.0.3", paths }),
+		})["api.search"];
+		const { data } = await tool.execute({ query: "branch", limit: 20 });
+		expect(data.endpoints).toHaveLength(20);
+		expect(
+			data.endpoints.every((endpoint) => endpoint.path.startsWith("/z-")),
+		).toBe(true);
+	});
+
 	test("returns ranked endpoints with the fields api.call takes", async () => {
 		const { data } = await searchTool("/ranked").execute({
 			query: "create branch",
