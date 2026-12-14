@@ -238,6 +238,8 @@ describe("orgs", () => {
 	test.for([
 		["--no-suspend", false],
 		["--suspend", true],
+		["--suspend=false", false],
+		["--suspend=true", true],
 	] as const)("spending-limit set %s sends the setting in the initial PUT", async ([
 		flag,
 		enabled,
@@ -253,6 +255,38 @@ describe("orgs", () => {
 		expect(seen.bodies()).toEqual([
 			{ spending_limit_cents: 50000, spending_limit_enabled: enabled },
 		]);
+	});
+
+	test.for([
+		{ flags: ["--suspend=1"] },
+		{ flags: ["--suspend=yes"] },
+		{ flags: ["--suspend="] },
+		{ flags: ["--suspend=true=1"] },
+		{ flags: ["--suspend=true", "--suspend=yes"] },
+	])("spending-limit set rejects $flags before any request", async ({
+		flags,
+	}, { testCliCommand }) => {
+		const seen = recorder();
+		await testCliCommand(
+			[
+				"orgs",
+				"spending-limit",
+				"set",
+				"500",
+				...flags,
+				"--org-id",
+				"org-7",
+			],
+			{
+				onRequest: seen.onRequest,
+				code: 1,
+				stderr: expect.stringContaining(
+					"Use --suspend or --no-suspend",
+				),
+				snapshot: false,
+			},
+		);
+		expect(seen.calls()).toEqual([]);
 	});
 
 	test("spending-limit set refuses zero before any request", async ({

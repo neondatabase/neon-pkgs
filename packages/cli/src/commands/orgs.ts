@@ -58,6 +58,22 @@ const orgIdOption = {
 const guarded = (yargs: yargs.Argv) =>
 	yargs.strict().check(noPassthrough("orgs"));
 
+const validateSuspendFlag = () => {
+	// Yargs converts every explicit boolean value except "true" to false before coerce runs.
+	for (const arg of process.argv.slice(2)) {
+		if (arg === "--") break;
+		if (
+			arg.startsWith("--suspend=") &&
+			arg !== "--suspend=true" &&
+			arg !== "--suspend=false"
+		) {
+			throw new Error(
+				"Invalid --suspend value. Use --suspend or --no-suspend, or specify --suspend=true or --suspend=false.",
+			);
+		}
+	}
+};
+
 const roleOption = (describe: string) =>
 	({
 		role: {
@@ -206,8 +222,9 @@ export const builder = (argv: yargs.Argv) => {
 					.command(
 						"set <usd>",
 						"Set the monthly spending limit. New limits suspend eligible services by default where available. Changing only the amount keeps the current setting. Admin only",
-						(yargs) =>
-							guarded(
+						(yargs) => {
+							validateSuspendFlag();
+							return guarded(
 								yargs
 									.positional("usd", {
 										describe:
@@ -219,7 +236,8 @@ export const builder = (argv: yargs.Argv) => {
 											"Suspend eligible services at the limit. Use --no-suspend for email notifications only",
 										type: "boolean",
 									}),
-							),
+							);
+						},
 						async (args) =>
 							await setSpendingLimit(
 								args as unknown as SetSpendingLimitProps,
