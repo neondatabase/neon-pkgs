@@ -2,9 +2,11 @@ import { createServer, type RequestListener, type Server } from "node:http";
 import type { Branch, Operation } from "@neon/sdk";
 import { afterEach, describe, expect, it } from "vitest";
 import { getApiClient } from "../api.js";
+import { matchErrorCode } from "../errors.js";
 import {
 	createBranch,
 	pickBranchInteractively,
+	promptNewBranchName,
 	waitForCreateBranchOperations,
 } from "./branch_picker.js";
 
@@ -62,10 +64,18 @@ const defaultBranch: Branch = {
 };
 
 describe("pickBranchInteractively", () => {
-	const originalIsTTY = process.stdout.isTTY;
+	const originalStdoutIsTTY = process.stdout.isTTY;
+	const originalStdinIsTTY = process.stdin.isTTY;
+	const originalCi = process.env.CI;
 
 	afterEach(() => {
-		process.stdout.isTTY = originalIsTTY;
+		process.stdout.isTTY = originalStdoutIsTTY;
+		process.stdin.isTTY = originalStdinIsTTY;
+		if (originalCi === undefined) {
+			delete process.env.CI;
+		} else {
+			process.env.CI = originalCi;
+		}
 	});
 
 	it("throws the caller-supplied message when there is no interactive terminal", async () => {
@@ -81,6 +91,38 @@ describe("pickBranchInteractively", () => {
 		).rejects.toThrow("no TTY: pass a branch explicitly");
 	});
 
+	it("throws when stdout is a TTY but stdin is piped", async () => {
+		delete process.env.CI;
+		process.stdout.isTTY = true;
+		process.stdin.isTTY = false;
+
+		await expect(
+			pickBranchInteractively([], {
+				message: "Which branch would you like to link?",
+				nonInteractiveMessage:
+					"No interactive terminal. Pass --branch <name-or-id>.",
+			}),
+		).rejects.toThrow(
+			"No interactive terminal. Pass --branch <name-or-id>.",
+		);
+	});
+
+	it("throws when stdin is a TTY but stdout is piped", async () => {
+		delete process.env.CI;
+		process.stdin.isTTY = true;
+		process.stdout.isTTY = false;
+
+		await expect(
+			pickBranchInteractively([], {
+				message: "Which branch would you like to link?",
+				nonInteractiveMessage:
+					"No interactive terminal. Pass --branch <name-or-id>.",
+			}),
+		).rejects.toThrow(
+			"No interactive terminal. Pass --branch <name-or-id>.",
+		);
+	});
+
 	it("uses the message verbatim so each command can tailor its guidance", async () => {
 		process.stdout.isTTY = false;
 
@@ -88,10 +130,30 @@ describe("pickBranchInteractively", () => {
 			pickBranchInteractively([], {
 				message: "Which branch would you like to check out?",
 				nonInteractiveMessage:
-					"No branch specified. Pass a branch name or id (e.g. `neon checkout main`), " +
+					"No interactive terminal. Pass a branch name or id (e.g. `neon checkout main`), " +
 					"or run interactively to pick one from a list.",
 			}),
 		).rejects.toThrow(/neon checkout main/);
+	});
+
+	it("promptNewBranchName rejects with NON_INTERACTIVE when either stream is not a TTY", async () => {
+		delete process.env.CI;
+		process.stdout.isTTY = true;
+		process.stdin.isTTY = false;
+
+		let thrown: unknown;
+		try {
+			await promptNewBranchName([]);
+		} catch (error) {
+			thrown = error;
+		}
+		expect(thrown).toBeInstanceOf(Error);
+		expect((thrown as Error).message).toBe(
+			"No interactive terminal. Pass a branch name explicitly.",
+		);
+		expect(matchErrorCode((thrown as Error).message)).toBe(
+			"NON_INTERACTIVE",
+		);
 	});
 });
 

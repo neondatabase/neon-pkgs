@@ -7,6 +7,11 @@ export const isCi = (env: NodeJS.Dict<string> = process.env) => {
 export const isInteractiveTerminal = (): boolean =>
 	!isCi() && Boolean(process.stdin.isTTY) && Boolean(process.stdout.isTTY);
 
+export const canPrompt = (props?: { output?: string }): boolean =>
+	isInteractiveTerminal() &&
+	props?.output !== "json" &&
+	props?.output !== "yaml";
+
 export const isDebug = () => {
 	return Boolean(process.env.DEBUG);
 };

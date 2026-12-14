@@ -1056,7 +1056,9 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "functions.deploy",
 			generated: "createProjectBranchFunctionDeployment",
-			output: output.NeonFunctionDeployment,
+			// Functions config variables are gated behind a per-project flag (400 function_config_variables_unavailable).
+			omit: ["config"],
+			output: output.NeonFunctionDeployment.omit({ config: true }),
 			run: (neon, input, signal) =>
 				neon.functions.deploy(
 					{
@@ -1069,7 +1071,6 @@ export const toolFactories = {
 								: decodeBase64(input.zip),
 						runtime: input.runtime,
 						environment: input.environment,
-						config: input.config,
 					},
 					{ signal },
 				),

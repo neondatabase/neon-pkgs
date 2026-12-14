@@ -59,7 +59,7 @@ import {
 	signInGuidance,
 } from "../auth_context.js";
 import { storeFor } from "../credential_io.js";
-import { isCi } from "../env.js";
+import { isCi, isInteractiveTerminal } from "../env.js";
 import {
 	type Hosts,
 	hostsForProfile,
@@ -1245,14 +1245,9 @@ const remove = async (props: ProfileProps & { name: string; yes: boolean }) => {
 	const profile = resolveProfile(props.configDir, name);
 
 	if (!props.yes) {
-		// Both halves, as every other prompt in the CLI checks. `isCi()` alone left the shape
-		// a pipeline actually produces — stdin held by a pipe, `CI` unset — where `prompts`
-		// draws a question nobody can answer: with stdin open it waits for input that never
-		// comes, and at EOF it resolves to nothing, the event loop drains, and the process
-		// exits 0 having removed nothing. Exiting 0 is the worse half: an agent reads success.
-		if (isCi() || !process.stdin.isTTY) {
+		if (!isInteractiveTerminal()) {
 			throw new Error(
-				"Refusing to remove a profile without confirmation when stdin is not a terminal. Pass --yes.",
+				"No interactive terminal. Removing a profile requires confirmation; re-run interactively or pass --yes.",
 			);
 		}
 		const who = profile.label ?? profile.userId ?? "unknown account";

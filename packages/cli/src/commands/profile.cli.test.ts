@@ -1406,7 +1406,7 @@ describe("profile remove", () => {
 		]);
 
 		expect(code).toBe(1);
-		expect(stderr).toContain("stdin is not a terminal");
+		expect(stderr).toContain("No interactive terminal.");
 		expect(stderr).toContain("--yes");
 		// The half that made exiting 0 dangerous: it really was still there.
 		expect(existsSync(resolve(dir, "credentials.work.json"))).toBe(true);
@@ -1431,7 +1431,8 @@ describe("profile remove", () => {
 		);
 
 		expect(code).toBe(1);
-		expect(stderr).toContain("Pass --yes");
+		expect(stderr).toContain("No interactive terminal.");
+		expect(stderr).toContain("--yes");
 		expect(existsSync(resolve(dir, "credentials.work.json"))).toBe(true);
 	});
 

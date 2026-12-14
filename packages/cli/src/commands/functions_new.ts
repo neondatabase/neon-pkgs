@@ -2,7 +2,7 @@ import { writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import prompts from "prompts";
 import { recordScaffoldedTemplate } from "../analytics.js";
-import { isInteractiveTerminal } from "../env.js";
+import { canPrompt } from "../env.js";
 import { resolveEnvFilePath } from "../env_file.js";
 import { didYouMean, REDACTED_INVALID_VALUE } from "../errors.js";
 import {
@@ -569,8 +569,7 @@ const pickTemplate = async (
 };
 
 export const handleNew = async (props: NewFunctionProps): Promise<void> => {
-	const interactive =
-		props.yes !== true && !structured(props) && isInteractiveTerminal();
+	const interactive = props.yes !== true && canPrompt(props);
 	assertSlug(props.slug);
 	const registry = await openRegistry();
 	let template = props.template;

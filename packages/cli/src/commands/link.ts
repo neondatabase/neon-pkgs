@@ -833,7 +833,7 @@ const resolveBranchFromList = async (
 		const picked = await pickBranchInteractively(branches, {
 			message: "Which branch would you like to link?",
 			nonInteractiveMessage:
-				"No branch could be selected without an interactive terminal. " +
+				"No interactive terminal. " +
 				`Pass --branch <name-or-id>, or -y to pin the default branch.`,
 		});
 		if (picked.kind === "existing") {

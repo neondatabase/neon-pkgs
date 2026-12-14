@@ -29,7 +29,7 @@ import {
 	isClaimableService,
 } from "../config_services.js";
 import { applyContext, contextBranch, readContextFile } from "../context.js";
-import { isCi } from "../env.js";
+import { canPrompt, isCi } from "../env.js";
 import { resolveEnvFilePath } from "../env_file.js";
 import { log } from "../log.js";
 import {
@@ -770,9 +770,9 @@ const deleteProject = async (props: DeleteProps): Promise<void> => {
 	const { projectId, credentials, client, contextMatches } =
 		resolveTarget(props);
 	if (!props.yes) {
-		if (isCi() || !process.stdin.isTTY) {
+		if (!canPrompt(props)) {
 			throw new Error(
-				"Deleting a claimable project requires confirmation. Re-run interactively or pass --yes.",
+				"No interactive terminal. Deleting a claimable project requires confirmation; re-run interactively or pass --yes.",
 			);
 		}
 		const { proceed } = await prompts({
