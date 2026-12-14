@@ -105,7 +105,9 @@ Each call issues fresh credentials for the captured definition.
 A subset selects the parent's full output from the reserved `__parent` relation,
 with optional filtering, ordering, limit and offset. Its placeholders start at
 `$1` independently of the parent's. A grant is bound to that exact parent;
-the service validates the subset's structure when it is read. Put row access
+the service validates the subset's structure when it is read. Sealing does not
+parse or authorize the subset SQL: the backend independently rejects reads
+outside `__parent`, even if the application server sealed them. Put row access
 restrictions in the parent because an on-demand subscription receives its
 complete change stream, including changes to unloaded rows. Subset grants
 cannot subscribe to or renew a parent query.
@@ -758,7 +760,11 @@ Aborting rejects the local read and discards its result; it does not cancel the
 backend query. The SDK consumes that read's terminal response before sending the
 next read for the same subscription. Subsets use the existing worker lifecycle
 and PostgreSQL `statement_timeout`, which may be disabled; there is no separate
-subset deadline. Parent reset, unsubscribe and disconnect retain their cleanup
+subset deadline. Live changes buffered during an active subset read have no
+separate count or byte cap, as with baseline and partial-refresh buffering.
+Cancellation immediately flushes that live backlog; waiting for the read's wire
+terminal does not continue buffering on its behalf. A shared backlog-budget
+policy is separate work. Parent reset, unsubscribe and disconnect retain their cleanup
 behavior.
 
 Local abort does not free the backend read slot. Later SDK reads for that

@@ -2,7 +2,7 @@ import type { Branch, Operation } from "@neon/sdk";
 import prompts from "prompts";
 import type { NeonApiClient } from "../api.js";
 import { retryOnLock } from "../api.js";
-import { isCi } from "../env.js";
+import { isInteractiveTerminal } from "../env.js";
 import { log } from "../log.js";
 import { EndpointType } from "./api_enums.js";
 
@@ -116,7 +116,7 @@ export const pickBranchInteractively = async (
 	branches: Branch[],
 	opts: { message: string; nonInteractiveMessage: string },
 ): Promise<PickedBranch> => {
-	if (isCi() || !process.stdout.isTTY) {
+	if (!isInteractiveTerminal()) {
 		throw new Error(opts.nonInteractiveMessage);
 	}
 	const defaultBranchIndex = branches.findIndex((b: Branch) => b.default);
@@ -150,6 +150,11 @@ export const pickBranchInteractively = async (
 export const promptNewBranchName = async (
 	branches: Branch[],
 ): Promise<string> => {
+	if (!isInteractiveTerminal()) {
+		throw new Error(
+			"No interactive terminal. Pass a branch name explicitly.",
+		);
+	}
 	const existing = new Set(branches.map((b: Branch) => b.name));
 	const { name } = await prompts({
 		type: "text",
