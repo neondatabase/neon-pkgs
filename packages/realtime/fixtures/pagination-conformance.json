@@ -1,788 +1,2047 @@
 {
   "oracle": "@neon/realtime createPaginationOrdering v1",
-  "cases": [
+  "pageSize": 2,
+  "rows": [
     {
-      "label": "priority-asc-nulls-first-after-start",
-      "sql": "SELECT * FROM __parent ORDER BY CAST(\"__parent\".\"priority\" AS pg_catalog.int2) ASC NULLS FIRST, CAST(\"__parent\".\"id\" AS pg_catalog.int4) ASC NULLS LAST LIMIT $1",
-      "parameters": [
+      "id": 1,
+      "priority": 2,
+      "rank": 4,
+      "flag": true,
+      "name": "𐀀",
+      "label": "𐀀",
+      "token": "00000000-0000-0000-0000-000000000001"
+    },
+    {
+      "id": 2,
+      "priority": 2,
+      "rank": 4,
+      "flag": false,
+      "name": "",
+      "label": "",
+      "token": "00000000-0000-0000-0000-000000000002"
+    },
+    {
+      "id": 3,
+      "priority": null,
+      "rank": null,
+      "flag": null,
+      "name": "a",
+      "label": "a",
+      "token": null
+    },
+    {
+      "id": 4,
+      "priority": 1,
+      "rank": 2,
+      "flag": true,
+      "name": "ä",
+      "label": "ä",
+      "token": "00000000-0000-0000-0000-000000000004"
+    },
+    {
+      "id": 5,
+      "priority": null,
+      "rank": null,
+      "flag": false,
+      "name": null,
+      "label": null,
+      "token": "00000000-0000-0000-0000-000000000005"
+    },
+    {
+      "id": 6,
+      "priority": -1,
+      "rank": -2,
+      "flag": null,
+      "name": "a",
+      "label": "a",
+      "token": "00000000-0000-0000-0000-000000000006"
+    }
+  ],
+  "suites": [
+    {
+      "label": "priority-asc-nulls-first",
+      "ordering": [
         {
-          "typeOid": 0,
-          "value": "2"
+          "column": "priority",
+          "direction": "asc",
+          "nulls": "first"
+        },
+        {
+          "column": "id"
         }
       ],
-      "expected": [
-        "3",
-        "5"
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "3",
+            "5"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "5",
+            "6"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": [
+            "6",
+            "4"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": [
+            "4",
+            "1"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "1",
+            "2"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "2"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": []
+        }
       ]
     },
     {
-      "label": "priority-asc-nulls-first-after-5",
-      "sql": "SELECT * FROM __parent WHERE ((CAST(\"__parent\".\"priority\" AS pg_catalog.int2) IS NOT NULL) OR (CAST(\"__parent\".\"priority\" AS pg_catalog.int2) IS NULL AND (CAST(\"__parent\".\"id\" AS pg_catalog.int4) IS NULL OR CAST(\"__parent\".\"id\" AS pg_catalog.int4) > CAST($1 AS pg_catalog.int4)))) ORDER BY CAST(\"__parent\".\"priority\" AS pg_catalog.int2) ASC NULLS FIRST, CAST(\"__parent\".\"id\" AS pg_catalog.int4) ASC NULLS LAST LIMIT $2",
-      "parameters": [
+      "label": "priority-asc-nulls-last",
+      "ordering": [
         {
-          "typeOid": 0,
-          "value": "5"
+          "column": "priority",
+          "direction": "asc",
+          "nulls": "last"
         },
         {
-          "typeOid": 0,
-          "value": "2"
+          "column": "id"
         }
       ],
-      "expected": [
-        "6",
-        "4"
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "6",
+            "4"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": [
+            "4",
+            "1"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "1",
+            "2"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "2",
+            "3"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "3",
+            "5"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "5"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": []
+        }
       ]
     },
     {
-      "label": "priority-asc-nulls-first-after-4",
-      "sql": "SELECT * FROM __parent WHERE (((CAST(\"__parent\".\"priority\" AS pg_catalog.int2) > CAST($1 AS pg_catalog.int2))) OR (CAST(\"__parent\".\"priority\" AS pg_catalog.int2) = CAST($1 AS pg_catalog.int2) AND (CAST(\"__parent\".\"id\" AS pg_catalog.int4) IS NULL OR CAST(\"__parent\".\"id\" AS pg_catalog.int4) > CAST($2 AS pg_catalog.int4)))) ORDER BY CAST(\"__parent\".\"priority\" AS pg_catalog.int2) ASC NULLS FIRST, CAST(\"__parent\".\"id\" AS pg_catalog.int4) ASC NULLS LAST LIMIT $3",
-      "parameters": [
+      "label": "priority-desc-nulls-first",
+      "ordering": [
         {
-          "typeOid": 0,
-          "value": "1"
+          "column": "priority",
+          "direction": "desc",
+          "nulls": "first"
         },
         {
-          "typeOid": 0,
-          "value": "4"
-        },
-        {
-          "typeOid": 0,
-          "value": "2"
+          "column": "id"
         }
       ],
-      "expected": [
-        "1",
-        "2"
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "3",
+            "5"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "5",
+            "1"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": [
+            "1",
+            "2"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "2",
+            "4"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "4",
+            "6"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "6"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": []
+        }
       ]
     },
     {
-      "label": "priority-asc-nulls-first-after-2",
-      "sql": "SELECT * FROM __parent WHERE (((CAST(\"__parent\".\"priority\" AS pg_catalog.int2) > CAST($1 AS pg_catalog.int2))) OR (CAST(\"__parent\".\"priority\" AS pg_catalog.int2) = CAST($1 AS pg_catalog.int2) AND (CAST(\"__parent\".\"id\" AS pg_catalog.int4) IS NULL OR CAST(\"__parent\".\"id\" AS pg_catalog.int4) > CAST($2 AS pg_catalog.int4)))) ORDER BY CAST(\"__parent\".\"priority\" AS pg_catalog.int2) ASC NULLS FIRST, CAST(\"__parent\".\"id\" AS pg_catalog.int4) ASC NULLS LAST LIMIT $3",
-      "parameters": [
+      "label": "priority-desc-nulls-last",
+      "ordering": [
         {
-          "typeOid": 0,
-          "value": "2"
+          "column": "priority",
+          "direction": "desc",
+          "nulls": "last"
         },
         {
-          "typeOid": 0,
-          "value": "2"
+          "column": "id"
+        }
+      ],
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "1",
+            "2"
+          ]
         },
         {
-          "typeOid": 0,
-          "value": "2"
-        }
-      ],
-      "expected": []
-    },
-    {
-      "label": "priority-asc-nulls-last-after-start",
-      "sql": "SELECT * FROM __parent ORDER BY CAST(\"__parent\".\"priority\" AS pg_catalog.int2) ASC NULLS LAST, CAST(\"__parent\".\"id\" AS pg_catalog.int4) ASC NULLS LAST LIMIT $1",
-      "parameters": [
+          "afterId": 1,
+          "expected": [
+            "2",
+            "4"
+          ]
+        },
         {
-          "typeOid": 0,
-          "value": "2"
+          "afterId": 2,
+          "expected": [
+            "4",
+            "6"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "6",
+            "3"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": [
+            "3",
+            "5"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "5"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": []
         }
-      ],
-      "expected": [
-        "6",
-        "4"
       ]
     },
     {
-      "label": "priority-asc-nulls-last-after-4",
-      "sql": "SELECT * FROM __parent WHERE (((CAST(\"__parent\".\"priority\" AS pg_catalog.int2) IS NULL OR CAST(\"__parent\".\"priority\" AS pg_catalog.int2) > CAST($1 AS pg_catalog.int2))) OR (CAST(\"__parent\".\"priority\" AS pg_catalog.int2) = CAST($1 AS pg_catalog.int2) AND (CAST(\"__parent\".\"id\" AS pg_catalog.int4) IS NULL OR CAST(\"__parent\".\"id\" AS pg_catalog.int4) > CAST($2 AS pg_catalog.int4)))) ORDER BY CAST(\"__parent\".\"priority\" AS pg_catalog.int2) ASC NULLS LAST, CAST(\"__parent\".\"id\" AS pg_catalog.int4) ASC NULLS LAST LIMIT $3",
-      "parameters": [
+      "label": "rank-asc-nulls-first",
+      "ordering": [
         {
-          "typeOid": 0,
-          "value": "1"
+          "column": "rank",
+          "direction": "asc",
+          "nulls": "first"
         },
         {
-          "typeOid": 0,
-          "value": "4"
-        },
-        {
-          "typeOid": 0,
-          "value": "2"
+          "column": "id"
         }
       ],
-      "expected": [
-        "1",
-        "2"
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "3",
+            "5"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "5",
+            "6"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": [
+            "6",
+            "4"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": [
+            "4",
+            "1"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "1",
+            "2"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "2"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": []
+        }
       ]
     },
     {
-      "label": "priority-asc-nulls-last-after-2",
-      "sql": "SELECT * FROM __parent WHERE (((CAST(\"__parent\".\"priority\" AS pg_catalog.int2) IS NULL OR CAST(\"__parent\".\"priority\" AS pg_catalog.int2) > CAST($1 AS pg_catalog.int2))) OR (CAST(\"__parent\".\"priority\" AS pg_catalog.int2) = CAST($1 AS pg_catalog.int2) AND (CAST(\"__parent\".\"id\" AS pg_catalog.int4) IS NULL OR CAST(\"__parent\".\"id\" AS pg_catalog.int4) > CAST($2 AS pg_catalog.int4)))) ORDER BY CAST(\"__parent\".\"priority\" AS pg_catalog.int2) ASC NULLS LAST, CAST(\"__parent\".\"id\" AS pg_catalog.int4) ASC NULLS LAST LIMIT $3",
-      "parameters": [
+      "label": "rank-asc-nulls-last",
+      "ordering": [
         {
-          "typeOid": 0,
-          "value": "2"
+          "column": "rank",
+          "direction": "asc",
+          "nulls": "last"
         },
         {
-          "typeOid": 0,
-          "value": "2"
-        },
-        {
-          "typeOid": 0,
-          "value": "2"
+          "column": "id"
         }
       ],
-      "expected": [
-        "3",
-        "5"
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "6",
+            "4"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": [
+            "4",
+            "1"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "1",
+            "2"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "2",
+            "3"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "3",
+            "5"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "5"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": []
+        }
       ]
     },
     {
-      "label": "priority-asc-nulls-last-after-5",
-      "sql": "SELECT * FROM __parent WHERE ((FALSE) OR (CAST(\"__parent\".\"priority\" AS pg_catalog.int2) IS NULL AND (CAST(\"__parent\".\"id\" AS pg_catalog.int4) IS NULL OR CAST(\"__parent\".\"id\" AS pg_catalog.int4) > CAST($1 AS pg_catalog.int4)))) ORDER BY CAST(\"__parent\".\"priority\" AS pg_catalog.int2) ASC NULLS LAST, CAST(\"__parent\".\"id\" AS pg_catalog.int4) ASC NULLS LAST LIMIT $2",
-      "parameters": [
+      "label": "rank-desc-nulls-first",
+      "ordering": [
         {
-          "typeOid": 0,
-          "value": "5"
+          "column": "rank",
+          "direction": "desc",
+          "nulls": "first"
         },
         {
-          "typeOid": 0,
-          "value": "2"
+          "column": "id"
         }
       ],
-      "expected": []
-    },
-    {
-      "label": "priority-desc-nulls-first-after-start",
-      "sql": "SELECT * FROM __parent ORDER BY CAST(\"__parent\".\"priority\" AS pg_catalog.int2) DESC NULLS FIRST, CAST(\"__parent\".\"id\" AS pg_catalog.int4) ASC NULLS LAST LIMIT $1",
-      "parameters": [
+      "cases": [
         {
-          "typeOid": 0,
-          "value": "2"
+          "afterId": null,
+          "expected": [
+            "3",
+            "5"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "5",
+            "1"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": [
+            "1",
+            "2"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "2",
+            "4"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "4",
+            "6"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "6"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": []
         }
-      ],
-      "expected": [
-        "3",
-        "5"
       ]
     },
     {
-      "label": "priority-desc-nulls-first-after-5",
-      "sql": "SELECT * FROM __parent WHERE ((CAST(\"__parent\".\"priority\" AS pg_catalog.int2) IS NOT NULL) OR (CAST(\"__parent\".\"priority\" AS pg_catalog.int2) IS NULL AND (CAST(\"__parent\".\"id\" AS pg_catalog.int4) IS NULL OR CAST(\"__parent\".\"id\" AS pg_catalog.int4) > CAST($1 AS pg_catalog.int4)))) ORDER BY CAST(\"__parent\".\"priority\" AS pg_catalog.int2) DESC NULLS FIRST, CAST(\"__parent\".\"id\" AS pg_catalog.int4) ASC NULLS LAST LIMIT $2",
-      "parameters": [
+      "label": "rank-desc-nulls-last",
+      "ordering": [
         {
-          "typeOid": 0,
-          "value": "5"
+          "column": "rank",
+          "direction": "desc",
+          "nulls": "last"
         },
         {
-          "typeOid": 0,
-          "value": "2"
+          "column": "id"
         }
       ],
-      "expected": [
-        "1",
-        "2"
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "1",
+            "2"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "2",
+            "4"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "4",
+            "6"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "6",
+            "3"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": [
+            "3",
+            "5"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "5"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": []
+        }
       ]
     },
     {
-      "label": "priority-desc-nulls-first-after-2",
-      "sql": "SELECT * FROM __parent WHERE (((CAST(\"__parent\".\"priority\" AS pg_catalog.int2) < CAST($1 AS pg_catalog.int2))) OR (CAST(\"__parent\".\"priority\" AS pg_catalog.int2) = CAST($1 AS pg_catalog.int2) AND (CAST(\"__parent\".\"id\" AS pg_catalog.int4) IS NULL OR CAST(\"__parent\".\"id\" AS pg_catalog.int4) > CAST($2 AS pg_catalog.int4)))) ORDER BY CAST(\"__parent\".\"priority\" AS pg_catalog.int2) DESC NULLS FIRST, CAST(\"__parent\".\"id\" AS pg_catalog.int4) ASC NULLS LAST LIMIT $3",
-      "parameters": [
+      "label": "flag-asc-nulls-first",
+      "ordering": [
         {
-          "typeOid": 0,
-          "value": "2"
+          "column": "flag",
+          "direction": "asc",
+          "nulls": "first"
         },
         {
-          "typeOid": 0,
-          "value": "2"
-        },
-        {
-          "typeOid": 0,
-          "value": "2"
+          "column": "id"
         }
       ],
-      "expected": [
-        "4",
-        "6"
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "3",
+            "6"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "6",
+            "2"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": [
+            "2",
+            "5"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "5",
+            "1"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": [
+            "1",
+            "4"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "4"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": []
+        }
       ]
     },
     {
-      "label": "priority-desc-nulls-first-after-6",
-      "sql": "SELECT * FROM __parent WHERE (((CAST(\"__parent\".\"priority\" AS pg_catalog.int2) < CAST($1 AS pg_catalog.int2))) OR (CAST(\"__parent\".\"priority\" AS pg_catalog.int2) = CAST($1 AS pg_catalog.int2) AND (CAST(\"__parent\".\"id\" AS pg_catalog.int4) IS NULL OR CAST(\"__parent\".\"id\" AS pg_catalog.int4) > CAST($2 AS pg_catalog.int4)))) ORDER BY CAST(\"__parent\".\"priority\" AS pg_catalog.int2) DESC NULLS FIRST, CAST(\"__parent\".\"id\" AS pg_catalog.int4) ASC NULLS LAST LIMIT $3",
-      "parameters": [
+      "label": "flag-asc-nulls-last",
+      "ordering": [
         {
-          "typeOid": 0,
-          "value": "-1"
+          "column": "flag",
+          "direction": "asc",
+          "nulls": "last"
         },
         {
-          "typeOid": 0,
-          "value": "6"
+          "column": "id"
+        }
+      ],
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "2",
+            "5"
+          ]
         },
         {
-          "typeOid": 0,
-          "value": "2"
-        }
-      ],
-      "expected": []
-    },
-    {
-      "label": "priority-desc-nulls-last-after-start",
-      "sql": "SELECT * FROM __parent ORDER BY CAST(\"__parent\".\"priority\" AS pg_catalog.int2) DESC NULLS LAST, CAST(\"__parent\".\"id\" AS pg_catalog.int4) ASC NULLS LAST LIMIT $1",
-      "parameters": [
+          "afterId": 2,
+          "expected": [
+            "5",
+            "1"
+          ]
+        },
         {
-          "typeOid": 0,
-          "value": "2"
+          "afterId": 5,
+          "expected": [
+            "1",
+            "4"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "4",
+            "3"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "3",
+            "6"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "6"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": []
         }
-      ],
-      "expected": [
-        "1",
-        "2"
       ]
     },
     {
-      "label": "priority-desc-nulls-last-after-2",
-      "sql": "SELECT * FROM __parent WHERE (((CAST(\"__parent\".\"priority\" AS pg_catalog.int2) IS NULL OR CAST(\"__parent\".\"priority\" AS pg_catalog.int2) < CAST($1 AS pg_catalog.int2))) OR (CAST(\"__parent\".\"priority\" AS pg_catalog.int2) = CAST($1 AS pg_catalog.int2) AND (CAST(\"__parent\".\"id\" AS pg_catalog.int4) IS NULL OR CAST(\"__parent\".\"id\" AS pg_catalog.int4) > CAST($2 AS pg_catalog.int4)))) ORDER BY CAST(\"__parent\".\"priority\" AS pg_catalog.int2) DESC NULLS LAST, CAST(\"__parent\".\"id\" AS pg_catalog.int4) ASC NULLS LAST LIMIT $3",
-      "parameters": [
+      "label": "flag-desc-nulls-first",
+      "ordering": [
         {
-          "typeOid": 0,
-          "value": "2"
+          "column": "flag",
+          "direction": "desc",
+          "nulls": "first"
         },
         {
-          "typeOid": 0,
-          "value": "2"
-        },
-        {
-          "typeOid": 0,
-          "value": "2"
+          "column": "id"
         }
       ],
-      "expected": [
-        "4",
-        "6"
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "3",
+            "6"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "6",
+            "1"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": [
+            "1",
+            "4"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "4",
+            "2"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "2",
+            "5"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "5"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": []
+        }
       ]
     },
     {
-      "label": "priority-desc-nulls-last-after-6",
-      "sql": "SELECT * FROM __parent WHERE (((CAST(\"__parent\".\"priority\" AS pg_catalog.int2) IS NULL OR CAST(\"__parent\".\"priority\" AS pg_catalog.int2) < CAST($1 AS pg_catalog.int2))) OR (CAST(\"__parent\".\"priority\" AS pg_catalog.int2) = CAST($1 AS pg_catalog.int2) AND (CAST(\"__parent\".\"id\" AS pg_catalog.int4) IS NULL OR CAST(\"__parent\".\"id\" AS pg_catalog.int4) > CAST($2 AS pg_catalog.int4)))) ORDER BY CAST(\"__parent\".\"priority\" AS pg_catalog.int2) DESC NULLS LAST, CAST(\"__parent\".\"id\" AS pg_catalog.int4) ASC NULLS LAST LIMIT $3",
-      "parameters": [
+      "label": "flag-desc-nulls-last",
+      "ordering": [
         {
-          "typeOid": 0,
-          "value": "-1"
+          "column": "flag",
+          "direction": "desc",
+          "nulls": "last"
         },
         {
-          "typeOid": 0,
-          "value": "6"
-        },
-        {
-          "typeOid": 0,
-          "value": "2"
+          "column": "id"
         }
       ],
-      "expected": [
-        "3",
-        "5"
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "1",
+            "4"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "4",
+            "2"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "2",
+            "5"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "5",
+            "3"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": [
+            "3",
+            "6"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "6"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": []
+        }
       ]
     },
     {
-      "label": "priority-desc-nulls-last-after-5",
-      "sql": "SELECT * FROM __parent WHERE ((FALSE) OR (CAST(\"__parent\".\"priority\" AS pg_catalog.int2) IS NULL AND (CAST(\"__parent\".\"id\" AS pg_catalog.int4) IS NULL OR CAST(\"__parent\".\"id\" AS pg_catalog.int4) > CAST($1 AS pg_catalog.int4)))) ORDER BY CAST(\"__parent\".\"priority\" AS pg_catalog.int2) DESC NULLS LAST, CAST(\"__parent\".\"id\" AS pg_catalog.int4) ASC NULLS LAST LIMIT $2",
-      "parameters": [
+      "label": "name-asc-nulls-first",
+      "ordering": [
         {
-          "typeOid": 0,
-          "value": "5"
+          "column": "name",
+          "direction": "asc",
+          "nulls": "first"
         },
         {
-          "typeOid": 0,
-          "value": "2"
+          "column": "id"
         }
       ],
-      "expected": []
-    },
-    {
-      "label": "rank-asc-nulls-first-after-start",
-      "sql": "SELECT * FROM __parent ORDER BY CAST(\"__parent\".\"rank\" AS pg_catalog.int4) ASC NULLS FIRST, CAST(\"__parent\".\"id\" AS pg_catalog.int4) ASC NULLS LAST LIMIT $1",
-      "parameters": [
+      "cases": [
         {
-          "typeOid": 0,
-          "value": "2"
+          "afterId": null,
+          "expected": [
+            "5",
+            "3"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": [
+            "3",
+            "6"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "6",
+            "4"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": [
+            "4",
+            "2"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "2",
+            "1"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "1"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": []
         }
-      ],
-      "expected": [
-        "3",
-        "5"
       ]
     },
     {
-      "label": "rank-asc-nulls-first-after-5",
-      "sql": "SELECT * FROM __parent WHERE ((CAST(\"__parent\".\"rank\" AS pg_catalog.int4) IS NOT NULL) OR (CAST(\"__parent\".\"rank\" AS pg_catalog.int4) IS NULL AND (CAST(\"__parent\".\"id\" AS pg_catalog.int4) IS NULL OR CAST(\"__parent\".\"id\" AS pg_catalog.int4) > CAST($1 AS pg_catalog.int4)))) ORDER BY CAST(\"__parent\".\"rank\" AS pg_catalog.int4) ASC NULLS FIRST, CAST(\"__parent\".\"id\" AS pg_catalog.int4) ASC NULLS LAST LIMIT $2",
-      "parameters": [
+      "label": "name-asc-nulls-last",
+      "ordering": [
         {
-          "typeOid": 0,
-          "value": "5"
+          "column": "name",
+          "direction": "asc",
+          "nulls": "last"
         },
         {
-          "typeOid": 0,
-          "value": "2"
+          "column": "id"
         }
       ],
-      "expected": [
-        "6",
-        "4"
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "3",
+            "6"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "6",
+            "4"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": [
+            "4",
+            "2"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "2",
+            "1"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "1",
+            "5"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "5"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": []
+        }
       ]
     },
     {
-      "label": "rank-asc-nulls-first-after-4",
-      "sql": "SELECT * FROM __parent WHERE (((CAST(\"__parent\".\"rank\" AS pg_catalog.int4) > CAST($1 AS pg_catalog.int4))) OR (CAST(\"__parent\".\"rank\" AS pg_catalog.int4) = CAST($1 AS pg_catalog.int4) AND (CAST(\"__parent\".\"id\" AS pg_catalog.int4) IS NULL OR CAST(\"__parent\".\"id\" AS pg_catalog.int4) > CAST($2 AS pg_catalog.int4)))) ORDER BY CAST(\"__parent\".\"rank\" AS pg_catalog.int4) ASC NULLS FIRST, CAST(\"__parent\".\"id\" AS pg_catalog.int4) ASC NULLS LAST LIMIT $3",
-      "parameters": [
+      "label": "name-desc-nulls-first",
+      "ordering": [
         {
-          "typeOid": 0,
-          "value": "2"
+          "column": "name",
+          "direction": "desc",
+          "nulls": "first"
         },
         {
-          "typeOid": 0,
-          "value": "4"
-        },
-        {
-          "typeOid": 0,
-          "value": "2"
+          "column": "id"
         }
       ],
-      "expected": [
-        "1",
-        "2"
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "5",
+            "1"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": [
+            "1",
+            "2"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "2",
+            "4"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "4",
+            "3"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "3",
+            "6"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "6"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": []
+        }
       ]
     },
     {
-      "label": "rank-asc-nulls-first-after-2",
-      "sql": "SELECT * FROM __parent WHERE (((CAST(\"__parent\".\"rank\" AS pg_catalog.int4) > CAST($1 AS pg_catalog.int4))) OR (CAST(\"__parent\".\"rank\" AS pg_catalog.int4) = CAST($1 AS pg_catalog.int4) AND (CAST(\"__parent\".\"id\" AS pg_catalog.int4) IS NULL OR CAST(\"__parent\".\"id\" AS pg_catalog.int4) > CAST($2 AS pg_catalog.int4)))) ORDER BY CAST(\"__parent\".\"rank\" AS pg_catalog.int4) ASC NULLS FIRST, CAST(\"__parent\".\"id\" AS pg_catalog.int4) ASC NULLS LAST LIMIT $3",
-      "parameters": [
+      "label": "name-desc-nulls-last",
+      "ordering": [
         {
-          "typeOid": 0,
-          "value": "4"
+          "column": "name",
+          "direction": "desc",
+          "nulls": "last"
         },
         {
-          "typeOid": 0,
-          "value": "2"
+          "column": "id"
+        }
+      ],
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "1",
+            "2"
+          ]
         },
         {
-          "typeOid": 0,
-          "value": "2"
-        }
-      ],
-      "expected": []
-    },
-    {
-      "label": "rank-asc-nulls-last-after-start",
-      "sql": "SELECT * FROM __parent ORDER BY CAST(\"__parent\".\"rank\" AS pg_catalog.int4) ASC NULLS LAST, CAST(\"__parent\".\"id\" AS pg_catalog.int4) ASC NULLS LAST LIMIT $1",
-      "parameters": [
+          "afterId": 1,
+          "expected": [
+            "2",
+            "4"
+          ]
+        },
         {
-          "typeOid": 0,
-          "value": "2"
+          "afterId": 2,
+          "expected": [
+            "4",
+            "3"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "3",
+            "6"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "6",
+            "5"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": [
+            "5"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": []
         }
-      ],
-      "expected": [
-        "6",
-        "4"
       ]
     },
     {
-      "label": "rank-asc-nulls-last-after-4",
-      "sql": "SELECT * FROM __parent WHERE (((CAST(\"__parent\".\"rank\" AS pg_catalog.int4) IS NULL OR CAST(\"__parent\".\"rank\" AS pg_catalog.int4) > CAST($1 AS pg_catalog.int4))) OR (CAST(\"__parent\".\"rank\" AS pg_catalog.int4) = CAST($1 AS pg_catalog.int4) AND (CAST(\"__parent\".\"id\" AS pg_catalog.int4) IS NULL OR CAST(\"__parent\".\"id\" AS pg_catalog.int4) > CAST($2 AS pg_catalog.int4)))) ORDER BY CAST(\"__parent\".\"rank\" AS pg_catalog.int4) ASC NULLS LAST, CAST(\"__parent\".\"id\" AS pg_catalog.int4) ASC NULLS LAST LIMIT $3",
-      "parameters": [
+      "label": "label-asc-nulls-first",
+      "ordering": [
         {
-          "typeOid": 0,
-          "value": "2"
+          "column": "label",
+          "direction": "asc",
+          "nulls": "first"
         },
         {
-          "typeOid": 0,
-          "value": "4"
-        },
-        {
-          "typeOid": 0,
-          "value": "2"
+          "column": "id"
         }
       ],
-      "expected": [
-        "1",
-        "2"
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "5",
+            "3"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": [
+            "3",
+            "6"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "6",
+            "4"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": [
+            "4",
+            "2"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "2",
+            "1"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "1"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": []
+        }
       ]
     },
     {
-      "label": "rank-asc-nulls-last-after-2",
-      "sql": "SELECT * FROM __parent WHERE (((CAST(\"__parent\".\"rank\" AS pg_catalog.int4) IS NULL OR CAST(\"__parent\".\"rank\" AS pg_catalog.int4) > CAST($1 AS pg_catalog.int4))) OR (CAST(\"__parent\".\"rank\" AS pg_catalog.int4) = CAST($1 AS pg_catalog.int4) AND (CAST(\"__parent\".\"id\" AS pg_catalog.int4) IS NULL OR CAST(\"__parent\".\"id\" AS pg_catalog.int4) > CAST($2 AS pg_catalog.int4)))) ORDER BY CAST(\"__parent\".\"rank\" AS pg_catalog.int4) ASC NULLS LAST, CAST(\"__parent\".\"id\" AS pg_catalog.int4) ASC NULLS LAST LIMIT $3",
-      "parameters": [
+      "label": "label-asc-nulls-last",
+      "ordering": [
         {
-          "typeOid": 0,
-          "value": "4"
+          "column": "label",
+          "direction": "asc",
+          "nulls": "last"
         },
         {
-          "typeOid": 0,
-          "value": "2"
-        },
-        {
-          "typeOid": 0,
-          "value": "2"
+          "column": "id"
         }
       ],
-      "expected": [
-        "3",
-        "5"
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "3",
+            "6"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "6",
+            "4"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": [
+            "4",
+            "2"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "2",
+            "1"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "1",
+            "5"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "5"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": []
+        }
       ]
     },
     {
-      "label": "rank-asc-nulls-last-after-5",
-      "sql": "SELECT * FROM __parent WHERE ((FALSE) OR (CAST(\"__parent\".\"rank\" AS pg_catalog.int4) IS NULL AND (CAST(\"__parent\".\"id\" AS pg_catalog.int4) IS NULL OR CAST(\"__parent\".\"id\" AS pg_catalog.int4) > CAST($1 AS pg_catalog.int4)))) ORDER BY CAST(\"__parent\".\"rank\" AS pg_catalog.int4) ASC NULLS LAST, CAST(\"__parent\".\"id\" AS pg_catalog.int4) ASC NULLS LAST LIMIT $2",
-      "parameters": [
+      "label": "label-desc-nulls-first",
+      "ordering": [
         {
-          "typeOid": 0,
-          "value": "5"
+          "column": "label",
+          "direction": "desc",
+          "nulls": "first"
         },
         {
-          "typeOid": 0,
-          "value": "2"
+          "column": "id"
         }
       ],
-      "expected": []
-    },
-    {
-      "label": "rank-desc-nulls-first-after-start",
-      "sql": "SELECT * FROM __parent ORDER BY CAST(\"__parent\".\"rank\" AS pg_catalog.int4) DESC NULLS FIRST, CAST(\"__parent\".\"id\" AS pg_catalog.int4) ASC NULLS LAST LIMIT $1",
-      "parameters": [
+      "cases": [
         {
-          "typeOid": 0,
-          "value": "2"
+          "afterId": null,
+          "expected": [
+            "5",
+            "1"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": [
+            "1",
+            "2"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "2",
+            "4"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "4",
+            "3"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "3",
+            "6"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "6"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": []
         }
-      ],
-      "expected": [
-        "3",
-        "5"
       ]
     },
     {
-      "label": "rank-desc-nulls-first-after-5",
-      "sql": "SELECT * FROM __parent WHERE ((CAST(\"__parent\".\"rank\" AS pg_catalog.int4) IS NOT NULL) OR (CAST(\"__parent\".\"rank\" AS pg_catalog.int4) IS NULL AND (CAST(\"__parent\".\"id\" AS pg_catalog.int4) IS NULL OR CAST(\"__parent\".\"id\" AS pg_catalog.int4) > CAST($1 AS pg_catalog.int4)))) ORDER BY CAST(\"__parent\".\"rank\" AS pg_catalog.int4) DESC NULLS FIRST, CAST(\"__parent\".\"id\" AS pg_catalog.int4) ASC NULLS LAST LIMIT $2",
-      "parameters": [
+      "label": "label-desc-nulls-last",
+      "ordering": [
         {
-          "typeOid": 0,
-          "value": "5"
+          "column": "label",
+          "direction": "desc",
+          "nulls": "last"
         },
         {
-          "typeOid": 0,
-          "value": "2"
+          "column": "id"
         }
       ],
-      "expected": [
-        "1",
-        "2"
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "1",
+            "2"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "2",
+            "4"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "4",
+            "3"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "3",
+            "6"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "6",
+            "5"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": [
+            "5"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": []
+        }
       ]
     },
     {
-      "label": "rank-desc-nulls-first-after-2",
-      "sql": "SELECT * FROM __parent WHERE (((CAST(\"__parent\".\"rank\" AS pg_catalog.int4) < CAST($1 AS pg_catalog.int4))) OR (CAST(\"__parent\".\"rank\" AS pg_catalog.int4) = CAST($1 AS pg_catalog.int4) AND (CAST(\"__parent\".\"id\" AS pg_catalog.int4) IS NULL OR CAST(\"__parent\".\"id\" AS pg_catalog.int4) > CAST($2 AS pg_catalog.int4)))) ORDER BY CAST(\"__parent\".\"rank\" AS pg_catalog.int4) DESC NULLS FIRST, CAST(\"__parent\".\"id\" AS pg_catalog.int4) ASC NULLS LAST LIMIT $3",
-      "parameters": [
+      "label": "token-asc-nulls-first",
+      "ordering": [
         {
-          "typeOid": 0,
-          "value": "4"
+          "column": "token",
+          "direction": "asc",
+          "nulls": "first"
         },
         {
-          "typeOid": 0,
-          "value": "2"
-        },
-        {
-          "typeOid": 0,
-          "value": "2"
+          "column": "id"
         }
       ],
-      "expected": [
-        "4",
-        "6"
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "3",
+            "1"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "1",
+            "2"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "2",
+            "4"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "4",
+            "5"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "5",
+            "6"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": [
+            "6"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": []
+        }
       ]
     },
     {
-      "label": "rank-desc-nulls-first-after-6",
-      "sql": "SELECT * FROM __parent WHERE (((CAST(\"__parent\".\"rank\" AS pg_catalog.int4) < CAST($1 AS pg_catalog.int4))) OR (CAST(\"__parent\".\"rank\" AS pg_catalog.int4) = CAST($1 AS pg_catalog.int4) AND (CAST(\"__parent\".\"id\" AS pg_catalog.int4) IS NULL OR CAST(\"__parent\".\"id\" AS pg_catalog.int4) > CAST($2 AS pg_catalog.int4)))) ORDER BY CAST(\"__parent\".\"rank\" AS pg_catalog.int4) DESC NULLS FIRST, CAST(\"__parent\".\"id\" AS pg_catalog.int4) ASC NULLS LAST LIMIT $3",
-      "parameters": [
+      "label": "token-asc-nulls-last",
+      "ordering": [
         {
-          "typeOid": 0,
-          "value": "-2"
+          "column": "token",
+          "direction": "asc",
+          "nulls": "last"
         },
         {
-          "typeOid": 0,
-          "value": "6"
+          "column": "id"
+        }
+      ],
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "1",
+            "2"
+          ]
         },
         {
-          "typeOid": 0,
-          "value": "2"
-        }
-      ],
-      "expected": []
-    },
-    {
-      "label": "rank-desc-nulls-last-after-start",
-      "sql": "SELECT * FROM __parent ORDER BY CAST(\"__parent\".\"rank\" AS pg_catalog.int4) DESC NULLS LAST, CAST(\"__parent\".\"id\" AS pg_catalog.int4) ASC NULLS LAST LIMIT $1",
-      "parameters": [
+          "afterId": 1,
+          "expected": [
+            "2",
+            "4"
+          ]
+        },
         {
-          "typeOid": 0,
-          "value": "2"
+          "afterId": 2,
+          "expected": [
+            "4",
+            "5"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "5",
+            "6"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": [
+            "6",
+            "3"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": [
+            "3"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": []
         }
-      ],
-      "expected": [
-        "1",
-        "2"
       ]
     },
     {
-      "label": "rank-desc-nulls-last-after-2",
-      "sql": "SELECT * FROM __parent WHERE (((CAST(\"__parent\".\"rank\" AS pg_catalog.int4) IS NULL OR CAST(\"__parent\".\"rank\" AS pg_catalog.int4) < CAST($1 AS pg_catalog.int4))) OR (CAST(\"__parent\".\"rank\" AS pg_catalog.int4) = CAST($1 AS pg_catalog.int4) AND (CAST(\"__parent\".\"id\" AS pg_catalog.int4) IS NULL OR CAST(\"__parent\".\"id\" AS pg_catalog.int4) > CAST($2 AS pg_catalog.int4)))) ORDER BY CAST(\"__parent\".\"rank\" AS pg_catalog.int4) DESC NULLS LAST, CAST(\"__parent\".\"id\" AS pg_catalog.int4) ASC NULLS LAST LIMIT $3",
-      "parameters": [
+      "label": "token-desc-nulls-first",
+      "ordering": [
         {
-          "typeOid": 0,
-          "value": "4"
+          "column": "token",
+          "direction": "desc",
+          "nulls": "first"
         },
         {
-          "typeOid": 0,
-          "value": "2"
-        },
-        {
-          "typeOid": 0,
-          "value": "2"
+          "column": "id"
         }
       ],
-      "expected": [
-        "4",
-        "6"
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "3",
+            "6"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "6",
+            "5"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": [
+            "5",
+            "4"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": [
+            "4",
+            "2"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "2",
+            "1"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "1"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": []
+        }
       ]
     },
     {
-      "label": "rank-desc-nulls-last-after-6",
-      "sql": "SELECT * FROM __parent WHERE (((CAST(\"__parent\".\"rank\" AS pg_catalog.int4) IS NULL OR CAST(\"__parent\".\"rank\" AS pg_catalog.int4) < CAST($1 AS pg_catalog.int4))) OR (CAST(\"__parent\".\"rank\" AS pg_catalog.int4) = CAST($1 AS pg_catalog.int4) AND (CAST(\"__parent\".\"id\" AS pg_catalog.int4) IS NULL OR CAST(\"__parent\".\"id\" AS pg_catalog.int4) > CAST($2 AS pg_catalog.int4)))) ORDER BY CAST(\"__parent\".\"rank\" AS pg_catalog.int4) DESC NULLS LAST, CAST(\"__parent\".\"id\" AS pg_catalog.int4) ASC NULLS LAST LIMIT $3",
-      "parameters": [
+      "label": "token-desc-nulls-last",
+      "ordering": [
         {
-          "typeOid": 0,
-          "value": "-2"
+          "column": "token",
+          "direction": "desc",
+          "nulls": "last"
         },
         {
-          "typeOid": 0,
-          "value": "6"
-        },
-        {
-          "typeOid": 0,
-          "value": "2"
+          "column": "id"
         }
       ],
-      "expected": [
-        "3",
-        "5"
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "6",
+            "5"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": [
+            "5",
+            "4"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": [
+            "4",
+            "2"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "2",
+            "1"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "1",
+            "3"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "3"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": []
+        }
       ]
     },
     {
-      "label": "rank-desc-nulls-last-after-5",
-      "sql": "SELECT * FROM __parent WHERE ((FALSE) OR (CAST(\"__parent\".\"rank\" AS pg_catalog.int4) IS NULL AND (CAST(\"__parent\".\"id\" AS pg_catalog.int4) IS NULL OR CAST(\"__parent\".\"id\" AS pg_catalog.int4) > CAST($1 AS pg_catalog.int4)))) ORDER BY CAST(\"__parent\".\"rank\" AS pg_catalog.int4) DESC NULLS LAST, CAST(\"__parent\".\"id\" AS pg_catalog.int4) ASC NULLS LAST LIMIT $2",
-      "parameters": [
+      "label": "quoted\"name-asc-nulls-first",
+      "ordering": [
         {
-          "typeOid": 0,
-          "value": "5"
+          "column": "quoted\"name",
+          "direction": "asc",
+          "nulls": "first"
         },
         {
-          "typeOid": 0,
-          "value": "2"
+          "column": "id"
         }
       ],
-      "expected": []
-    },
-    {
-      "label": "flag-asc-nulls-first-after-start",
-      "sql": "SELECT * FROM __parent ORDER BY CAST(\"__parent\".\"flag\" AS pg_catalog.bool) ASC NULLS FIRST, CAST(\"__parent\".\"id\" AS pg_catalog.int4) ASC NULLS LAST LIMIT $1",
-      "parameters": [
+      "cases": [
         {
-          "typeOid": 0,
-          "value": "2"
+          "afterId": null,
+          "expected": [
+            "5",
+            "3"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": [
+            "3",
+            "6"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "6",
+            "4"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": [
+            "4",
+            "2"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "2",
+            "1"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "1"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": []
         }
-      ],
-      "expected": [
-        "3",
-        "6"
       ]
     },
     {
-      "label": "flag-asc-nulls-first-after-6",
-      "sql": "SELECT * FROM __parent WHERE ((CAST(\"__parent\".\"flag\" AS pg_catalog.bool) IS NOT NULL) OR (CAST(\"__parent\".\"flag\" AS pg_catalog.bool) IS NULL AND (CAST(\"__parent\".\"id\" AS pg_catalog.int4) IS NULL OR CAST(\"__parent\".\"id\" AS pg_catalog.int4) > CAST($1 AS pg_catalog.int4)))) ORDER BY CAST(\"__parent\".\"flag\" AS pg_catalog.bool) ASC NULLS FIRST, CAST(\"__parent\".\"id\" AS pg_catalog.int4) ASC NULLS LAST LIMIT $2",
-      "parameters": [
+      "label": "quoted\"name-asc-nulls-last",
+      "ordering": [
         {
-          "typeOid": 0,
-          "value": "6"
+          "column": "quoted\"name",
+          "direction": "asc",
+          "nulls": "last"
         },
         {
-          "typeOid": 0,
-          "value": "2"
+          "column": "id"
         }
       ],
-      "expected": [
-        "2",
-        "5"
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "3",
+            "6"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "6",
+            "4"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": [
+            "4",
+            "2"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "2",
+            "1"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "1",
+            "5"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "5"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": []
+        }
       ]
     },
     {
-      "label": "flag-asc-nulls-first-after-5",
-      "sql": "SELECT * FROM __parent WHERE (((CAST(\"__parent\".\"flag\" AS pg_catalog.bool) > CAST($1 AS pg_catalog.bool))) OR (CAST(\"__parent\".\"flag\" AS pg_catalog.bool) = CAST($1 AS pg_catalog.bool) AND (CAST(\"__parent\".\"id\" AS pg_catalog.int4) IS NULL OR CAST(\"__parent\".\"id\" AS pg_catalog.int4) > CAST($2 AS pg_catalog.int4)))) ORDER BY CAST(\"__parent\".\"flag\" AS pg_catalog.bool) ASC NULLS FIRST, CAST(\"__parent\".\"id\" AS pg_catalog.int4) ASC NULLS LAST LIMIT $3",
-      "parameters": [
+      "label": "quoted\"name-desc-nulls-first",
+      "ordering": [
         {
-          "typeOid": 0,
-          "value": "false"
+          "column": "quoted\"name",
+          "direction": "desc",
+          "nulls": "first"
         },
         {
-          "typeOid": 0,
-          "value": "5"
-        },
-        {
-          "typeOid": 0,
-          "value": "2"
+          "column": "id"
         }
       ],
-      "expected": [
-        "1",
-        "4"
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "5",
+            "1"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": [
+            "1",
+            "2"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "2",
+            "4"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "4",
+            "3"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "3",
+            "6"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "6"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": []
+        }
       ]
     },
     {
-      "label": "flag-asc-nulls-first-after-4",
-      "sql": "SELECT * FROM __parent WHERE (((CAST(\"__parent\".\"flag\" AS pg_catalog.bool) > CAST($1 AS pg_catalog.bool))) OR (CAST(\"__parent\".\"flag\" AS pg_catalog.bool) = CAST($1 AS pg_catalog.bool) AND (CAST(\"__parent\".\"id\" AS pg_catalog.int4) IS NULL OR CAST(\"__parent\".\"id\" AS pg_catalog.int4) > CAST($2 AS pg_catalog.int4)))) ORDER BY CAST(\"__parent\".\"flag\" AS pg_catalog.bool) ASC NULLS FIRST, CAST(\"__parent\".\"id\" AS pg_catalog.int4) ASC NULLS LAST LIMIT $3",
-      "parameters": [
+      "label": "quoted\"name-desc-nulls-last",
+      "ordering": [
         {
-          "typeOid": 0,
-          "value": "true"
+          "column": "quoted\"name",
+          "direction": "desc",
+          "nulls": "last"
         },
         {
-          "typeOid": 0,
-          "value": "4"
+          "column": "id"
+        }
+      ],
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "1",
+            "2"
+          ]
         },
         {
-          "typeOid": 0,
-          "value": "2"
-        }
-      ],
-      "expected": []
-    },
-    {
-      "label": "flag-asc-nulls-last-after-start",
-      "sql": "SELECT * FROM __parent ORDER BY CAST(\"__parent\".\"flag\" AS pg_catalog.bool) ASC NULLS LAST, CAST(\"__parent\".\"id\" AS pg_catalog.int4) ASC NULLS LAST LIMIT $1",
-      "parameters": [
+          "afterId": 1,
+          "expected": [
+            "2",
+            "4"
+          ]
+        },
         {
-          "typeOid": 0,
-          "value": "2"
+          "afterId": 2,
+          "expected": [
+            "4",
+            "3"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "3",
+            "6"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "6",
+            "5"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": [
+            "5"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": []
         }
-      ],
-      "expected": [
-        "2",
-        "5"
       ]
     },
     {
-      "label": "flag-asc-nulls-last-after-5",
-      "sql": "SELECT * FROM __parent WHERE (((CAST(\"__parent\".\"flag\" AS pg_catalog.bool) IS NULL OR CAST(\"__parent\".\"flag\" AS pg_catalog.bool) > CAST($1 AS pg_catalog.bool))) OR (CAST(\"__parent\".\"flag\" AS pg_catalog.bool) = CAST($1 AS pg_catalog.bool) AND (CAST(\"__parent\".\"id\" AS pg_catalog.int4) IS NULL OR CAST(\"__parent\".\"id\" AS pg_catalog.int4) > CAST($2 AS pg_catalog.int4)))) ORDER BY CAST(\"__parent\".\"flag\" AS pg_catalog.bool) ASC NULLS LAST, CAST(\"__parent\".\"id\" AS pg_catalog.int4) ASC NULLS LAST LIMIT $3",
-      "parameters": [
+      "label": "computed rank-asc-nulls-first",
+      "ordering": [
         {
-          "typeOid": 0,
-          "value": "false"
+          "column": "computed rank",
+          "direction": "asc",
+          "nulls": "first"
         },
         {
-          "typeOid": 0,
-          "value": "5"
-        },
-        {
-          "typeOid": 0,
-          "value": "2"
+          "column": "id"
         }
       ],
-      "expected": [
-        "1",
-        "4"
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "3",
+            "5"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "5",
+            "6"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": [
+            "6",
+            "1"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": [
+            "1",
+            "2"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "2",
+            "4"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "4"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": []
+        }
       ]
     },
     {
-      "label": "flag-asc-nulls-last-after-4",
-      "sql": "SELECT * FROM __parent WHERE (((CAST(\"__parent\".\"flag\" AS pg_catalog.bool) IS NULL OR CAST(\"__parent\".\"flag\" AS pg_catalog.bool) > CAST($1 AS pg_catalog.bool))) OR (CAST(\"__parent\".\"flag\" AS pg_catalog.bool) = CAST($1 AS pg_catalog.bool) AND (CAST(\"__parent\".\"id\" AS pg_catalog.int4) IS NULL OR CAST(\"__parent\".\"id\" AS pg_catalog.int4) > CAST($2 AS pg_catalog.int4)))) ORDER BY CAST(\"__parent\".\"flag\" AS pg_catalog.bool) ASC NULLS LAST, CAST(\"__parent\".\"id\" AS pg_catalog.int4) ASC NULLS LAST LIMIT $3",
-      "parameters": [
+      "label": "computed rank-asc-nulls-last",
+      "ordering": [
         {
-          "typeOid": 0,
-          "value": "true"
+          "column": "computed rank",
+          "direction": "asc",
+          "nulls": "last"
         },
         {
-          "typeOid": 0,
-          "value": "4"
-        },
-        {
-          "typeOid": 0,
-          "value": "2"
+          "column": "id"
         }
       ],
-      "expected": [
-        "3",
-        "6"
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "6",
+            "1"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": [
+            "1",
+            "2"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "2",
+            "4"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "4",
+            "3"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "3",
+            "5"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "5"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": []
+        }
       ]
     },
     {
-      "label": "flag-asc-nulls-last-after-6",
-      "sql": "SELECT * FROM __parent WHERE ((FALSE) OR (CAST(\"__parent\".\"flag\" AS pg_catalog.bool) IS NULL AND (CAST(\"__parent\".\"id\" AS pg_catalog.int4) IS NULL OR CAST(\"__parent\".\"id\" AS pg_catalog.int4) > CAST($1 AS pg_catalog.int4)))) ORDER BY CAST(\"__parent\".\"flag\" AS pg_catalog.bool) ASC NULLS LAST, CAST(\"__parent\".\"id\" AS pg_catalog.int4) ASC NULLS LAST LIMIT $2",
-      "parameters": [
+      "label": "computed rank-desc-nulls-first",
+      "ordering": [
         {
-          "typeOid": 0,
-          "value": "6"
+          "column": "computed rank",
+          "direction": "desc",
+          "nulls": "first"
         },
         {
-          "typeOid": 0,
-          "value": "2"
+          "column": "id"
         }
       ],
-      "expected": []
-    },
-    {
-      "label": "flag-desc-nulls-first-after-start",
-      "sql": "SELECT * FROM __parent ORDER BY CAST(\"__parent\".\"flag\" AS pg_catalog.bool) DESC NULLS FIRST, CAST(\"__parent\".\"id\" AS pg_catalog.int4) ASC NULLS LAST LIMIT $1",
-      "parameters": [
+      "cases": [
         {
-          "typeOid": 0,
-          "value": "2"
+          "afterId": null,
+          "expected": [
+            "3",
+            "5"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "5",
+            "2"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": [
+            "2",
+            "4"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "4",
+            "1"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "1",
+            "6"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "6"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": []
         }
-      ],
-      "expected": [
-        "3",
-        "6"
       ]
     },
     {
-      "label": "flag-desc-nulls-first-after-6",
-      "sql": "SELECT * FROM __parent WHERE ((CAST(\"__parent\".\"flag\" AS pg_catalog.bool) IS NOT NULL) OR (CAST(\"__parent\".\"flag\" AS pg_catalog.bool) IS NULL AND (CAST(\"__parent\".\"id\" AS pg_catalog.int4) IS NULL OR CAST(\"__parent\".\"id\" AS pg_catalog.int4) > CAST($1 AS pg_catalog.int4)))) ORDER BY CAST(\"__parent\".\"flag\" AS pg_catalog.bool) DESC NULLS FIRST, CAST(\"__parent\".\"id\" AS pg_catalog.int4) ASC NULLS LAST LIMIT $2",
-      "parameters": [
+      "label": "computed rank-desc-nulls-last",
+      "ordering": [
         {
-          "typeOid": 0,
-          "value": "6"
+          "column": "computed rank",
+          "direction": "desc",
+          "nulls": "last"
         },
         {
-          "typeOid": 0,
-          "value": "2"
+          "column": "id"
         }
       ],
-      "expected": [
-        "1",
-        "4"
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "2",
+            "4"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "4",
+            "1"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "1",
+            "6"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "6",
+            "3"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": [
+            "3",
+            "5"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "5"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": []
+        }
       ]
     },
     {
-      "label": "flag-desc-nulls-first-after-4",
-      "sql": "SELECT * FROM __parent WHERE (((CAST(\"__parent\".\"flag\" AS pg_catalog.bool) < CAST($1 AS pg_catalog.bool))) OR (CAST(\"__parent\".\"flag\" AS pg_catalog.bool) = CAST($1 AS pg_catalog.bool) AND (CAST(\"__parent\".\"id\" AS pg_catalog.int4) IS NULL OR CAST(\"__parent\".\"id\" AS pg_catalog.int4) > CAST($2 AS pg_catalog.int4)))) ORDER BY CAST(\"__parent\".\"flag\" AS pg_catalog.bool) DESC NULLS FIRST, CAST(\"__parent\".\"id\" AS pg_catalog.int4) ASC NULLS LAST LIMIT $3",
-      "parameters": [
+      "label": "mixed-three-column-ordering",
+      "ordering": [
         {
-          "typeOid": 0,
-          "value": "true"
+          "column": "flag",
+          "direction": "desc",
+          "nulls": "last"
         },
         {
-          "typeOid": 0,
-          "value": "4"
+          "column": "priority",
+          "direction": "asc",
+          "nulls": "first"
         },
         {
-          "typeOid": 0,
-          "value": "2"
+          "column": "id",
+          "direction": "desc"
         }
       ],
-      "expected": [
-        "2",
-        "5"
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "4",
+            "1"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "1",
+            "5"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "5",
+            "2"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": [
+            "2",
+            "3"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "3",
+            "6"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "6"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": []
+        }
       ]
     },
     {

@@ -30,6 +30,8 @@ import type {
 	NeonFunctionDeploymentSnapshot,
 	NeonFunctionSnapshot,
 	NeonProjectSnapshot,
+	NeonRealtimeSecret,
+	NeonRealtimeSnapshot,
 	NeonRoleSnapshot,
 	NeonTriggerSnapshot,
 } from "@neon/config";
@@ -43,7 +45,10 @@ const BRANCH_ID = "br-snowy-frost-12345";
 const BRANCH_NAME = "main";
 const ACCESS_TOKEN = "claimable-access-token";
 
+const REALTIME_SECRET = "realtime-secret-for-tests";
+
 class FakeNeonApi implements NeonApi {
+	realtime: NeonRealtimeSnapshot = { enabled: false, pending: false };
 	credentialCreateCalls = 0;
 	connectionUriCalls = 0;
 	failConnectionUri = false;
@@ -147,6 +152,12 @@ class FakeNeonApi implements NeonApi {
 		throw new Error("not implemented");
 	}
 	async deleteProjectBranchDataApi(): Promise<void> {}
+	async getProjectBranchRealtime(): Promise<NeonRealtimeSnapshot> {
+		return this.realtime;
+	}
+	async getProjectBranchRealtimeSecret(): Promise<NeonRealtimeSecret> {
+		return { secret: REALTIME_SECRET, pending: false };
+	}
 	async listBranchBuckets(): Promise<NeonBucketSnapshot[]> {
 		return [];
 	}
@@ -281,6 +292,7 @@ describe("claim create env pull", () => {
 
 	const startService = async () => {
 		const seen: string[] = [];
+		const identityBodies: unknown[] = [];
 		let deleted = false;
 		const server = await listen(async (req, res) => {
 			const url = req.url ?? "";
@@ -289,6 +301,7 @@ describe("claim create env pull", () => {
 				const body = JSON.parse(await readBody(req)) as {
 					capabilities?: string[];
 				};
+				identityBodies.push(body);
 				const capabilities = (body.capabilities ?? ["postgres"]).map(
 					(capability) =>
 						REQUIRES_CLAIM.has(capability)
@@ -347,7 +360,12 @@ describe("claim create env pull", () => {
 			);
 		});
 		cleanups.push(() => server.close());
-		return { origin: server.origin, seen, wasDeleted: () => deleted };
+		return {
+			origin: server.origin,
+			seen,
+			identityBodies,
+			wasDeleted: () => deleted,
+		};
 	};
 
 	const runCreate = async (
@@ -421,6 +439,53 @@ describe("claim create env pull", () => {
 		expect(env.NEON_DATA_API_URL).toBe(
 			"https://data.fake.neon.tech/rest/v1",
 		);
+	});
+
+	it("requests Realtime with neon.ts allowed origins and pulls its env", async () => {
+		const service = await startService();
+		const api = new FakeNeonApi();
+		api.realtime = {
+			enabled: true,
+			pending: false,
+			invocationUrl: "https://realtime.fake.neon.tech/",
+		};
+		const { cwd, configDir, contextFile } = workspace();
+		writeFileSync(
+			join(cwd, "neon.ts"),
+			"export default { preview: { realtime: { allowedOrigins: ['http://localhost:3000'] } } };\n",
+		);
+		const stdout = vi
+			.spyOn(process.stdout, "write")
+			.mockImplementation(() => true);
+		cleanups.push(() => stdout.mockRestore());
+
+		await create({
+			_: ["claim", "create"],
+			output: "json",
+			configDir,
+			contextFile,
+			claimableHost: service.origin,
+			apiKey: "",
+			envPull: true,
+			cwd,
+			config: join(cwd, "neon.ts"),
+			services: ["realtime"],
+			realtime: { allowed_origins: ["http://localhost:3000"] },
+			runtimeApi: api,
+			apiClient: fakeApiClient as never,
+		});
+
+		expect(service.identityBodies).toEqual([
+			expect.objectContaining({
+				capabilities: ["postgres", "realtime"],
+				realtime: { allowed_origins: ["http://localhost:3000"] },
+			}),
+		]);
+		const env = readEnvFile(join(cwd, ".env.local"));
+		expect(env.DATABASE_URL).toBeDefined();
+		expect(env.NEON_REALTIME_URL).toBe("wss://realtime.fake.neon.tech/");
+		expect(env.NEON_REALTIME_SECRET).toBe(REALTIME_SECRET);
+		expect(service.wasDeleted()).toBe(false);
 	});
 
 	it("skips the dotenv file when --no-env-pull", async () => {

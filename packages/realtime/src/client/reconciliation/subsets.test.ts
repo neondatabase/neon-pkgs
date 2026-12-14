@@ -245,6 +245,30 @@ describe("finite subset reconciliation", () => {
 		expect(next.completed).toHaveBeenCalledOnce();
 	});
 
+	it.each([
+		"completion",
+		"error",
+		"cancellation",
+	])("settles a detached read when %s failure handling throws", (kind) => {
+		const { reconciler, sink, observer, handle } = setup();
+		reconciler.accept(start());
+		keyedPublication(reconciler, "p1", "1", "1", [upsert(ROW_A, "held")]);
+		const failure = new Error("malformed additive result");
+		sink.prepare.mockImplementationOnce(() => {
+			throw failure;
+		});
+		const run = () => {
+			if (kind === "completion") reconciler.accept(end(0));
+			else if (kind === "error") reconciler.accept(error());
+			else handle.cancel(failure);
+		};
+		expect(run).toThrow(failure);
+		expect(observer.failed).toHaveBeenCalledOnce();
+		expect(observer.completed).not.toHaveBeenCalled();
+		reconciler.deactivate("9");
+		expect(observer.failed).toHaveBeenCalledOnce();
+	});
+
 	it("completes after delivery even if a listener then cancels and unsubscribes", () => {
 		const { reconciler, sink, observer, handle } = setup();
 		sink.publishBatch.mockImplementation(() => {

@@ -1,5 +1,56 @@
 # neon
 
+## 9.16.0
+
+### Minor Changes
+
+- 8982c10: `neon claim create --service realtime` and `preview.realtime` in `neon.ts` now provision Neon Realtime on an unclaimed project, including `allowedOrigins`, and `neon env pull` and `neon deploy` handle Realtime there. `env pull` writes `NEON_REALTIME_URL` and `NEON_REALTIME_SECRET`. Realtime is available in aws-us-east-2, aws-us-east-1, aws-eu-central-1, and aws-ap-southeast-1.
+- 52fcea3: Extend `org(s) spending-limit` with `set --amount`, `--suspend-on-limit[=false]`, and `disable`, preserving `get`, `set <usd>`, and `delete`, with support for table, JSON, and YAML status output. New limits default to service suspension when available; amount-only updates to existing limits preserve their saved setting. Use `--suspend-on-limit=false` for notifications only. Disabling uses the atomic bodyless POST endpoint to retain the current notification amount, including concurrent changes or deletion, and requires server support, with standard safe-response retries and authentication recovery but no legacy fallback. Report asynchronous acknowledgements, current-invoice usage, warnings, and monitoring delay, and show actionable Organization Billing guidance for spending-limit denials across existing commands. Both amount forms validate and print the same state. Reject suspension flag literals other than true or false, retain raw API responses in JSON/YAML, and explain notification-only saves when suspension is unavailable for the organization. Limits save successfully before current-invoice usage is observed, retaining the amount and enabled setting. Enabled limits awaiting an evaluable current-invoice usage observation have null usage and observation time with pending limit and enforcement status until evaluation; new notification-only limits have limit status off. Existing unexpired blocks stay reached while usage is unavailable. Increases and disables need no fresh observation and retain existing recovery behavior, including safe increases using the last observation to stay active or await recovery acknowledgement. Remove the obsolete usage-specific 503 refusal hint while keeping transient retries.
+
+### Patch Changes
+
+- 730199c: Require both stdin and stdout to be interactive terminals (and non-structured output where `-o json`/`-o yaml` applies) before opening interactive prompts across `projects`, `claim`, `profile`, `bootstrap`, `checkout`, `config`, and `git`. Non-interactive refusals exit non-zero (including `neon git cleanup --prune-neon-branches`) with `No interactive terminal.` errors.
+
+## 9.15.5
+
+### Patch Changes
+
+- 0881f4c: `neon bucket object list` no longer prints "No objects found." under the folder list when every object in the listed level sits inside a folder. The message now appears only when the listing is empty.
+- 661bb85: A command that the CLI retries after refreshing an expired sign-in or completing an SSO step-up now runs with its original arguments. Before, the retry of a subcommand with a required argument, such as `neon branches delete <id|name>`, failed with "Not enough non-option arguments".
+- 89bdbca: Fix the standalone `neon` binaries failing to evaluate `neon.ts` or `neon.mjs`, so `neon env pull`, `neon config plan`, and the other commands that read the project config work in them.
+- 7596337: When a host answers with a 2xx HTML page instead of the Neon API, for example an `--api-host` that points at a web app or a proxy page, `@neon/sdk` now returns a `NeonClientError` that names the URL. `neon projects list` prints that error instead of crashing with a `TypeError`, and commands such as `neon orgs list` no longer print empty results.
+- 4df2e7f: When `neon init`, `neon config init`, `neon config add`, or `neon functions new` cannot install `@neon/config` and `@neon/env` because the project's package manager (such as pnpm or bun) is not on PATH, the output now says so, and says to add it to PATH or install it, for example with `npm install -g pnpm`.
+- 76d4ea4: `neon init` no longer fails at the skills step on Node.js older than 22.20 when it picks the agent setup itself, as `neon init -y` does. It skips skills, finishes the plugin, MCP, link, and `neon.ts` steps, and lists the `neon skills` command to run after you upgrade Node.js. `--skill` and MCP flags still fail on an older Node.js.
+- a05c727: `neon init -y` now fails at the link step and says why when your stored credential can't be read, such as a locked OS keyring item or a damaged `credentials.json` or `profiles.json`, as other commands do. Before, it treated you as signed out: it skipped the link and exited 0, or, from a coding agent, reported a failed browser sign-in. Without `--mcp-auth`, init's MCP step still configures OAuth in that case.
+- 98da924: Without Git, `neon init` now says which plugin and skills retries need Git and prints a `neon mcp --oauth` command that sets up the Neon MCP server for the plugin's agents without it. `neon skills` and `neon skills update` print one sentence naming Git instead of the skills CLI's clone error.
+- 1be541c: `neon mcp --project --agent codex` (and `neon init` / `neon bootstrap` with project-level MCP for Codex) now warns when Codex does not trust the project yet. Codex skips a project's `.codex/config.toml` until you trust the folder, so the Neon server stayed missing even though the CLI reported it as installed.
+- f2c5170: `neon projects list` and `neon projects create` no longer open the organization picker without a terminal. With one organization they use it; with several they fail with an error that lists the IDs to pass with `--org-id`.
+- d159b62: Errors sent with telemetry now replace profile names, the ones you pass with `--profile`, `NEON_PROFILE`, or `neon profile create|rotate-key|remove` and the ones listed in `profiles.json`, with `<redacted profile>`. The terminal still prints them.
+- aa40ad3: Retry installing `@neon/config` and `@neon/env` once in `neon init` and `neon config init` when the package manager fails with a transient network error (`ECONNRESET`, `ETIMEDOUT`, `EAI_AGAIN`, or `ERR_SOCKET_TIMEOUT`).
+- 40f7afc: `neon skills`, `neon skills update`, and the skills step of `neon init` and `neon bootstrap` now work in shells that set `core.fsmonitor` through `GIT_CONFIG_*` environment variables, as GitHub Copilot CLI does, instead of failing because the skills CLI refused to clone.
+- f53bbfd: `neon skills`, `neon init`, and `neon bootstrap` now update a skill's shared copy in `.agents/skills` when installing for one agent, and keep that agent's link to it. Before, they replaced the link with a standalone copy in the agent's own folder (such as `.claude/skills`) and left the shared copy outdated.
+- 7f673d2: Wait for the `create_branch` operation to finish before returning a newly created branch in `neon checkout --create`, interactive `neon link` branch creation, and `@neon/config`'s `createBranch`. Previously, reading the new branch's Object Storage buckets immediately after creation could race with branch cloning and return an empty list, causing `neon checkout --create` to strip existing `AWS_*` variables from `.env.local`.
+- Updated dependencies [7596337]
+- Updated dependencies [7f673d2]
+  - @neon/sdk@7.23.1
+  - @neon/config@1.14.20
+  - @neon/config-runtime@1.14.11
+
+## 9.15.4
+
+### Patch Changes
+
+- 8c89f15: The embedded psql (used when no native `psql` is on `PATH`, or with `NEONCTL_PSQL_FALLBACK=1`) connects again to endpoints whose TLS certificate is signed with ECDSA SHA-384, such as Let's Encrypt's current ECDSA certificates. It failed with `insecure connection: secure channel data mismatch` because it always hashed the certificate with SHA-256 for SCRAM channel binding.
+- e05a45a: API calls now send the API key only in the `Authorization: Bearer` header. Before, each generated API operation also sent it in `zenith` and `keycloak_token` cookies, and an `apiKey` function ran three times per request instead of once.
+- Updated dependencies [e05a45a]
+- Updated dependencies [a494710]
+- Updated dependencies [4b3e668]
+- Updated dependencies [9149ca9]
+- Updated dependencies [c3f03ac]
+  - @neon/sdk@7.23.0
+  - @neon/config@1.14.19
+  - @neon/config-runtime@1.14.10
+
 ## 9.15.3
 
 ### Patch Changes

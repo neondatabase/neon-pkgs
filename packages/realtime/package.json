@@ -82,7 +82,8 @@
     "prepare": "npm run build",
     "test": "vitest --passWithNoTests",
     "test:ci": "npm run generate:check && vitest run --passWithNoTests",
-    "tsc": "tsc"
+    "tsc": "tsc",
+    "test:conformance": "vitest run --config vitest.conformance.config.ts"
   },
   "dependencies": {
     "base64-js": "catalog:",
@@ -90,7 +91,9 @@
   },
   "devDependencies": {
     "@hpke/core": "^1.10.0",
+    "@testcontainers/postgresql": "^11.14.0",
     "@types/node": "catalog:",
+    "@types/pg": "8.20.0",
     "@types/ws": "^8.18.2",
     "@vitest/coverage-v8": "catalog:",
     "ajv": "^8.20.0",
@@ -98,6 +101,7 @@
     "fast-check": "^4.9.0",
     "hono": "4.12.25",
     "json-schema-to-typescript": "^16.0.0",
+    "pg": "^8.23.1",
     "tsdown": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:",

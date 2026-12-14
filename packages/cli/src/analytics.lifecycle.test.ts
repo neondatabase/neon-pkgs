@@ -343,3 +343,36 @@ describe("analytics account lookup", () => {
 		}
 	});
 });
+
+describe("CLI Error payload", () => {
+	it("sends the error code with the profile names replaced", async () => {
+		const { analytics, args } = await setup("http://127.0.0.1:1");
+		const { resolveApiKeyFromEnv } = await import("./utils/middlewares.js");
+		const removing = {
+			...args,
+			_: ["profile", "remove"],
+			name: "acme-prod",
+		};
+		resolveApiKeyFromEnv(removing);
+		analytics.initAnalyticsClientMiddleware(removing);
+
+		analytics.sendError(
+			new Error(
+				'Unknown profile "acme-prod". Known profiles: DEFAULT, bob. Create it with `neon profile create acme-prod`.',
+			),
+			"UNKNOWN_ERROR",
+		);
+		await analytics.closeAnalytics();
+
+		const error = events.find((event) => event.event === "CLI Error");
+		expect(error?.properties).toMatchObject({
+			errCode: "UNKNOWN_ERROR",
+			message:
+				'Unknown profile "<redacted profile>". Known profiles: <redacted profiles>. Create it with `neon profile create <redacted profile>`.',
+		});
+		expect(error?.properties?.stack).toMatch(
+			/^Error: Unknown profile "<redacted profile>"\. Known profiles: <redacted profiles>\./,
+		);
+		expect(JSON.stringify(events)).not.toMatch(/acme-prod|\bbob\b/);
+	});
+});

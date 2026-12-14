@@ -1,0 +1,46 @@
+name: Realtime pagination conformance
+
+on:
+    pull_request:
+        paths:
+            - "packages/realtime/**"
+            - ".github/workflows/realtime-pagination-conformance.yml"
+            - "pnpm-lock.yaml"
+    push:
+        branches: [main]
+        paths:
+            - "packages/realtime/**"
+            - ".github/workflows/realtime-pagination-conformance.yml"
+            - "pnpm-lock.yaml"
+
+permissions:
+    contents: read
+    id-token: write
+
+concurrency:
+    group: realtime-pagination-conformance-${{ github.ref }}
+    cancel-in-progress: true
+
+jobs:
+    pagination-conformance:
+        name: Pagination SQL (PG ${{ matrix.pg }})
+        runs-on:
+            group: databricks-ghec-untrusted-runner-group
+            labels: linux-ubuntu-latest-untrusted-2core-8gb
+        strategy:
+            fail-fast: false
+            matrix:
+                pg: ["18-alpine", "19beta1-alpine"]
+        steps:
+            - name: Harden the runner (Audit all outbound calls)
+              uses: step-security/harden-runner@0634a2670c59f64b4a01f0f96f84700a4088b9f0 # v2.12.0
+              with:
+                  egress-policy: audit
+            - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+            - uses: ./.github/actions/prepare
+            - name: Build Realtime
+              run: pnpm --filter @neon/realtime build
+            - name: Run pagination conformance suite
+              env:
+                  REALTIME_CONFORMANCE_PG_IMAGE: postgres:${{ matrix.pg }}
+              run: pnpm --filter @neon/realtime test:conformance

@@ -4,7 +4,7 @@
  * We don't spin up a real TLS handshake here — we drive `sendSslRequest`
  * against a `net.Socket` stub that responds with 'S' or 'N'. For the
  * channel-binding extraction we feed a synthetic peer cert through
- * `computeChannelBindingData` and check the SHA-256.
+ * `computeChannelBindingData` and check the hash it picks.
  *
  * Tests for the full `negotiateTls` happy-path (including `tls.connect`)
  * are deferred to the integration suite — they'd require either a self-
@@ -20,7 +20,6 @@ import * as fs from "node:fs";
 import type * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
-import type * as tls from "node:tls";
 import { describe, expect, test } from "vitest";
 
 import {
@@ -157,25 +156,52 @@ describe("negotiateTls", () => {
 // computeChannelBindingData
 // ---------------------------------------------------------------------------
 
+// Self-signed certificates minted with `openssl req -x509`, DER as base64.
+const CERTS = {
+	ec384: "MIIBijCCARGgAwIBAgIUI8Ij1r3RmdKQS8bo6Sl7L8www7MwCgYIKoZIzj0EAwMwDTELMAkGA1UEAwwCY2IwHhcNMjYxMjEwMDAzOTUyWhcNMjYxMjExMDAzOTUyWjANMQswCQYDVQQDDAJjYjB2MBAGByqGSM49AgEGBSuBBAAiA2IABAnK2INElfLmiUfIiYOFNFaDE8hujsFEA9nK5szB5en/k2gx+yH6vPZ8Ws0+llVe+wP+XstXyvpFMpLiMCIj8H/seXhkXfOIk6C6UFqz2J98ifjnKiwrkpkdrMK7PEzMeaMyMDAwHQYDVR0OBBYEFE4qZfFwuRADkxcqorn6VJHfPpUtMA8GA1UdEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwMDZwAwZAIwRnRnehZpQR5yH7S5mcSdOtBWPeQZIwSNSK6Tu5uBVHDaM7q9QXVTt6sttuuoG7DeAjAUMv5zCwzo6U7KdVMGCVSmLhE1xyu1wS7LNS5GvH9G9D7Tq7bUn7933zaKa+KP304=",
+	ec256: "MIIBTTCB9KADAgECAhQx1sef8hJpTClQkerGkkSwG5IalTAKBggqhkjOPQQDAjANMQswCQYDVQQDDAJjYjAeFw0yNjEyMTAwMDM5NTJaFw0yNjEyMTEwMDM5NTJaMA0xCzAJBgNVBAMMAmNiMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEpANMCJqoGcK3iTYM4asnLPlJTrSAbX0HQWzsUpcGI7fCNu1WmDMsyKlyatLIUAwwiKV1pYjkDRl8BALMPNqHl6MyMDAwHQYDVR0OBBYEFDGXu90V31OS53nH57JT1nxC0fujMA8GA1UdEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSAAwRQIhAL8wtcF2ofYiL9EPg1POzpjEwh3tJ1Ym+qHsgQIHaQ2wAiAM1PMwQXyigJkVkOvMLtpeyKNurWIDOZPEZhtvPoNktQ==",
+	ec512: "MIIBTTCB9KADAgECAhQGKDHBVCX1rZ7WezzpaYPH2qWmODAKBggqhkjOPQQDBDANMQswCQYDVQQDDAJjYjAeFw0yNjEyMTAwMDM5NTJaFw0yNjEyMTEwMDM5NTJaMA0xCzAJBgNVBAMMAmNiMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEi3p0RM0vuza4pF2XOsvkCTs6Wm30qzl6dBVefzEzv3PNblJbStEE//OJ5I3iRx5XHe/S6W70jPqie0IhzOTUYaMyMDAwHQYDVR0OBBYEFBH8Ll1b9T+5eQEu5uWAkbBlECrJMA8GA1UdEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwQDSAAwRQIgG2LdbwVi9FzetUwUrr1V5522aCoiB8ljfH+g8/8qpM8CIQDxEXn76UAidjgOTf4z5nkQsO7zMGLs6XQGu7lOl0nsPQ==",
+	ec1: "MIIBSzCB86ADAgECAhQnabzdObwOeGEnY3jZFT7twfWkTjAJBgcqhkjOPQQBMA0xCzAJBgNVBAMMAmNiMB4XDTI2MTIxMDAwMzk1MloXDTI2MTIxMTAwMzk1MlowDTELMAkGA1UEAwwCY2IwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAARkVJuJqGykL6Ldque95f/dhqb7L9Z9KKG5TE5wDftQw8T4YTviSus3F9xkw+9Luk06GNFMtypWfaQlrv8jSgeQozIwMDAdBgNVHQ4EFgQUIojEWNVXa6cShUrO39yrbaIi05IwDwYDVR0TAQH/BAUwAwEB/zAJBgcqhkjOPQQBA0gAMEUCIQDTlmy11ZZ/b+zaFuqgT1DvU4/ff4HL/xy+9l0Lv6dFxQIgK+uqw40CrVPrVAtFVYnsgpRZLOaH8w/7qfFvZpRuxNM=",
+	rsa384: "MIIB1TCCAT6gAwIBAgIUDuJ+jbWLpffbuyZ+UqsKEkVIVmAwDQYJKoZIhvcNAQEMBQAwDTELMAkGA1UEAwwCY2IwHhcNMjYxMjEwMDAzOTUzWhcNMjYxMjExMDAzOTUzWjANMQswCQYDVQQDDAJjYjCBnzANBgkqhkiG9w0BAQEFAAOBjQAwgYkCgYEAu7e3tf7WAzJXjMNid5YVdPYAPQKz8HqJi65fbSI1+EZ5ZwcivSdcIKm7DBc9p44mF265brbREw+mb1FMs99D3fNx5vA5VjlqsY1RjxA00bg6CCOznweKTEyX8BGkxWcmK9P78+E2f0+HI0PNod8fDyux25Z7s8KB17QEtht8uvsCAwEAAaMyMDAwHQYDVR0OBBYEFGrLyhY/lr4wtC6E0y2U6gW91Fv1MA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQEMBQADgYEABZCb4eiWhdzlb0ro+Ohc8W8JlP3RyTasnxbfrOxLqpERM6XlDzejvfvANeIQnPgBcr304RFxr2SqMk8eBPb0OEvRNlrQ/UjFs1sW8BaXibuHcfBQOlOU5W06PF02AyMYmaAi1Eeio1XVbB3j4+PGAH1XktoJaT+0ED6QKxTfwIA=",
+	pss384: "MIICPTCCAXKgAwIBAgIUQ4+QhoYRAUg4CaOjjMz74XE1QV8wQQYJKoZIhvcNAQEKMDSgDzANBglghkgBZQMEAgIFAKEcMBoGCSqGSIb3DQEBCDANBglghkgBZQMEAgIFAKIDAgEgMA0xCzAJBgNVBAMMAmNiMB4XDTI2MTIxMDAwNDYxM1oXDTI2MTIxMTAwNDYxM1owDTELMAkGA1UEAwwCY2IwgZ8wDQYJKoZIhvcNAQEBBQADgY0AMIGJAoGBANDIl23nirA6GzGK2bcmVVp2+6cmnBTXzH6W0XoiZCqymWNLyy8GRu/op8Kqzr27ZX0EijRWn8qs6URsFFfyZk5q+Xtv1sMvdYz32NvLpwx0+Kjb34kma1g/6LbEBFgECRM1eaZSfq31VZYPpqpTXD9ek2u+WoF2QvbNHR+CZMTHAgMBAAGjMjAwMB0GA1UdDgQWBBTN5tkhY7MwkpUrY6vFBtPpliDPIjAPBgNVHRMBAf8EBTADAQH/MEEGCSqGSIb3DQEBCjA0oA8wDQYJYIZIAWUDBAICBQChHDAaBgkqhkiG9w0BAQgwDQYJYIZIAWUDBAICBQCiAwIBIAOBgQBmENSRefAt8MCFASfyKwr3bBT0pNFkRxPmK9M2DFdbH4SzOYc9MZWiqV5nrWRA5/qR5y2T+w2GLIF050s1Zec+C2wsunD5V/Hm9gCWr7PgXO3IAMWYpuBy1EYxp6iAjea/R8j6pi4ZBMqGachUJHQ3GbVWfFOZmnbnir5RSmAOWw==",
+	pss256: "MIICOzCCAXCgAwIBAgIUPKUntUYQMRlqcKe4MWOI363fshIwQQYJKoZIhvcNAQEKMDSgDzANBglghkgBZQMEAgEFAKEcMBoGCSqGSIb3DQEBCDANBglghkgBZQMEAgEFAKIDAgEgMA0xCzAJBgNVBAMMAmNiMB4XDTI2MTIxMDAwNDYxM1oXDTI2MTIxMTAwNDYxM1owDTELMAkGA1UEAwwCY2IwgZ0wCwYJKoZIhvcNAQEKA4GNADCBiQKBgQCgKgt32kZx2p1AwRPDHp4Mp2oNm29Z63NqdaQtkQ/ML2WoLQL/qoF503P2Eif/o+VSetP5uPn+NKmPOEvejwy930f3C3JFJs4YGUhqej44aPw/1n7D6xOBxhk/XwzGZ6pDDuqRZXPdfEkqR2GRU5lX9GLYWc08+DUEoGrAwdrQ6QIDAQABozIwMDAdBgNVHQ4EFgQUiqUo4FbmguWKYTaLR3DQP+wOpkowDwYDVR0TAQH/BAUwAwEB/zBBBgkqhkiG9w0BAQowNKAPMA0GCWCGSAFlAwQCAQUAoRwwGgYJKoZIhvcNAQEIMA0GCWCGSAFlAwQCAQUAogMCASADgYEAQ6g5WJahYKNfX6GdOmw94EeoeOdDGo49b4QG+aNvD4E61ugyha/U8ayFGFEG8W36UJY3ZV3xZ1AqqE0LVslCCw7GzH3FJyw5mcwcdxTOvr1bx20JlALchdbgHpBpyGER2PneFF4hzm92SbVPtz8DnjpEC/GNgzZZ0AJAC21bJCw=",
+	pss1: "MIIB1TCCAT6gAwIBAgIULt33UwEPOjMfIDi8vzhT6H+JeL8wDQYJKoZIhvcNAQEKMAAwDTELMAkGA1UEAwwCY2IwHhcNMjYxMjEwMDA0ODQyWhcNMjYxMjExMDA0ODQyWjANMQswCQYDVQQDDAJjYjCBnzANBgkqhkiG9w0BAQEFAAOBjQAwgYkCgYEA7FmU0HpVp5LwaZVcwPnk77bYZf48f/FYiARbg2ALopK/ifQaTSLJAPJjrmjnD95VMhdfid70ShHIQ7+jVk1chqpNhZfTmMq21DOZZo8+pGFE2gy6+DfR6NlB+8Ao3UrPgAAfpHImt4J7RArsRrfoUT116gUB8PXS262kXZ5Fjj8CAwEAAaMyMDAwHQYDVR0OBBYEFLxnzeopJxoGp0jJXng1EDwdAX2+MA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQEKMAADgYEAhbPB6FgeVcnABbroTE7IJBTeqPzeFxErRI/Oni9+bXXLeJh7oBCwlCuiqKl7ZSpz/a61hv7secB8dfP/32OkV89gXMMr7hFKaMSNDEdBbnz8j1FmbIv52V1qoU/dmMVh0Jy3v9iZeKsmAPOQeH8pinzdgdvzmbgHcRuOoad1qgA=",
+	ed25519:
+		"MIIBDTCBwKADAgECAhQVWPpRcKDnm1lcUCx3KYcU3tc00zAFBgMrZXAwDTELMAkGA1UEAwwCY2IwHhcNMjYxMjEwMDAzOTUzWhcNMjYxMjExMDAzOTUzWjANMQswCQYDVQQDDAJjYjAqMAUGAytlcAMhAG61YPiuuhqEFWsfS4POIbG8rMrruT91BVdFQ546KlOgozIwMDAdBgNVHQ4EFgQUV4v05wMjWd50U0qp6vnqSiOqtT4wDwYDVR0TAQH/BAUwAwEB/zAFBgMrZXADQQDP5yRHQ08L2Mv4eN9V3khV5+YxX+rWpknNvXd/BjLE/DMCpQtm+mPTroFLmhjvhuj7kHI4jJfPfFBxCoWWS7sE",
+} as const;
+
 describe("computeChannelBindingData", () => {
-	test("hashes peer cert DER bytes with SHA-256", () => {
-		const der = Buffer.from("fake-cert-bytes");
-		const expected = createHash("sha256").update(der).digest();
-		const got = computeChannelBindingData({
-			raw: der,
-		} as unknown as tls.PeerCertificate);
-		expect(got.equals(expected)).toBe(true);
+	test.each([
+		["ecdsa-with-SHA384", "ec384", "sha384"],
+		["ecdsa-with-SHA256", "ec256", "sha256"],
+		["ecdsa-with-SHA512", "ec512", "sha512"],
+		["sha384WithRSAEncryption", "rsa384", "sha384"],
+		["ecdsa-with-SHA1 (upgraded to SHA-256)", "ec1", "sha256"],
+		["RSASSA-PSS with SHA-384", "pss384", "sha384"],
+		["RSASSA-PSS with SHA-256", "pss256", "sha256"],
+		[
+			"RSASSA-PSS with default SHA-1 (upgraded to SHA-256)",
+			"pss1",
+			"sha256",
+		],
+	] as const)("hashes a %s certificate with its signature hash", (_, cert, hash) => {
+		const raw = Buffer.from(CERTS[cert], "base64");
+		const got = computeChannelBindingData({ raw });
+		expect(got.equals(createHash(hash).update(raw).digest())).toBe(true);
+	});
+
+	test("throws for a signature algorithm without a fixed hash", () => {
+		const raw = Buffer.from(CERTS.ed25519, "base64");
+		expect(() => computeChannelBindingData({ raw })).toThrow(
+			/unsupported certificate signature algorithm 1\.3\.101\.112/,
+		);
 	});
 
 	test("throws when peer cert has no raw bytes", () => {
 		expect(() =>
-			computeChannelBindingData({
-				raw: Buffer.alloc(0),
-			} as unknown as tls.PeerCertificate),
+			computeChannelBindingData({ raw: Buffer.alloc(0) }),
 		).toThrow(/no DER bytes/);
-		expect(() =>
-			computeChannelBindingData({} as unknown as tls.PeerCertificate),
-		).toThrow(/no DER bytes/);
+		expect(() => computeChannelBindingData({})).toThrow(/no DER bytes/);
 	});
 });
 

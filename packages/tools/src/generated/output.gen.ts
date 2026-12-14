@@ -74,7 +74,7 @@ export const ProjectAuditLogLevel = z.string();
 
 export const PreloadLibraries = z.looseObject({ use_defaults: z.boolean().nullish(), enabled_libraries: z.array(z.string()).nullish() });
 
-export const ProjectSettingsData = z.looseObject({ quota: ProjectQuota.nullish(), allowed_ips: AllowedIps.nullish(), enable_logical_replication: z.boolean().nullish(), maintenance_window: MaintenanceWindow.nullish(), block_public_connections: z.boolean().nullish(), block_vpc_connections: z.boolean().nullish(), audit_log_level: ProjectAuditLogLevel.nullish(), hipaa: z.boolean().nullish(), preload_libraries: PreloadLibraries.nullish() });
+export const ProjectSettingsData = z.looseObject({ postgres_telemetry_enabled: z.boolean().nullish(), quota: ProjectQuota.nullish(), allowed_ips: AllowedIps.nullish(), enable_logical_replication: z.boolean().nullish(), maintenance_window: MaintenanceWindow.nullish(), block_public_connections: z.boolean().nullish(), block_vpc_connections: z.boolean().nullish(), audit_log_level: ProjectAuditLogLevel.nullish(), hipaa: z.boolean().nullish(), preload_libraries: PreloadLibraries.nullish() });
 
 export const PgVersion = z.number();
 
@@ -150,7 +150,7 @@ export const ConsumptionHistoryPerProject = z.looseObject({ project_id: z.string
 
 export const ConsumptionHistoryPerProjectResponse = z.looseObject({ projects: z.array(ConsumptionHistoryPerProject) });
 
-export const ConsumptionMetricValue = z.looseObject({ metric_name: z.string(), value: z.number() });
+export const ConsumptionMetricValue = z.looseObject({ metric_name: z.string(), value: z.number(), model: z.string().nullish() });
 
 export const ConsumptionHistoryPerTimeframeV2 = z.looseObject({ timeframe_start: z.string().nullish(), timeframe_end: z.string().nullish(), metrics: z.array(ConsumptionMetricValue).nullish() });
 
@@ -167,6 +167,8 @@ export const ConsumptionHistoryPerBranchV2 = z.looseObject({ project_id: z.strin
 export const ConsumptionHistoryPerBranchV2Response = z.looseObject({ branches: z.array(ConsumptionHistoryPerBranchV2), degraded_sources: ConsumptionHistoryDegradedSources.nullish() });
 
 export const ConsumptionHistoryGranularity = z.string();
+
+export const ConsumptionHistoryGroupBy = z.string();
 
 export const ConsumptionHistoryQueryMetrics = z.array(z.string());
 
