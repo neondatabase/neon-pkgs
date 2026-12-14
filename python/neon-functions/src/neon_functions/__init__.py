@@ -1,8 +1,9 @@
 """Runtime helpers for Python Neon Functions.
 
 The same code runs on Neon and anywhere else. On Neon, the platform's Python driver serves
-each call. Anywhere else (a plain ``uvicorn``, tests), a local fallback keeps the code working
-with no Neon-specific branching.
+``wait_until``. Anywhere else (a plain ``uvicorn``, tests), a local fallback keeps the code
+working with no Neon-specific branching. ``parse_trigger_delivery`` only reads the request it's
+given, so it behaves the same everywhere.
 """
 
 from __future__ import annotations
@@ -12,7 +13,28 @@ import inspect
 from collections.abc import Awaitable
 from typing import Any
 
-__all__ = ["wait_until"]
+from neon_functions._triggers import (
+    ScheduleData,
+    ScheduleTriggerInvocation,
+    StorageObjectCreatedData,
+    StorageObjectCreatedTriggerInvocation,
+    Trigger,
+    TriggerDelivery,
+    TriggerDeliveryError,
+    parse_trigger_delivery,
+)
+
+__all__ = [
+    "ScheduleData",
+    "ScheduleTriggerInvocation",
+    "StorageObjectCreatedData",
+    "StorageObjectCreatedTriggerInvocation",
+    "Trigger",
+    "TriggerDelivery",
+    "TriggerDeliveryError",
+    "parse_trigger_delivery",
+    "wait_until",
+]
 
 try:
     # Importable only inside a Neon Function's VM, where the image installs the driver.

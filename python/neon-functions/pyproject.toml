@@ -1,7 +1,7 @@
 [project]
 name = "neon-functions"
 version = "0.1.0"
-description = "Runtime helpers for Python Neon Functions: wait_until for background work that outlives the response."
+description = "Runtime helpers for Python Neon Functions: wait_until for background work that outlives the response, and parse_trigger_delivery for Function Trigger deliveries."
 readme = "README.md"
 license = "Apache-2.0"
 authors = [{ name = "Neon" }]
@@ -9,7 +9,7 @@ authors = [{ name = "Neon" }]
 # hosts) must still be able to lock this package, so the floor is the oldest supported CPython.
 requires-python = ">=3.10"
 dependencies = []
-keywords = ["neon", "functions", "serverless", "asgi", "fastapi"]
+keywords = ["neon", "functions", "serverless", "asgi", "fastapi", "triggers"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Framework :: AsyncIO",
