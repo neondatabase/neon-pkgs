@@ -508,6 +508,9 @@ export class ConnectionCoordinator {
 				const subscription = this.liveSubscriptions.get(
 					message.live_id,
 				);
+				// A read already sent when its parent terminates can receive a
+				// read-scoped error after the parent's terminal message.
+				if (message.type === "subset_error" && !subscription) return;
 				this.reconciler.accept(message, mvcc);
 				if (
 					message.type === "subset_end" ||
