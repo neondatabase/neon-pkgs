@@ -1,3 +1,4 @@
+export type { RealtimeWrapper } from "../usage-metadata.js";
 export type {
 	PostgreSQLBytesParser,
 	PostgreSQLParserForOid,
@@ -26,6 +27,7 @@ export type {
 	AutoRenewOptions,
 	LiveQueryBatchInfo,
 	LiveQueryChange,
+	LiveQueryColumn,
 	LiveQueryError,
 	LiveQuerySnapshot,
 	LiveQueryState,

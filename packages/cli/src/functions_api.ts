@@ -9,8 +9,9 @@ export type NeonFunctionDeployment = {
 	memory_mib: number;
 	runtime: string;
 	created_at: string;
-	// Env variable NAMES, sorted by the server. Values are write-only and are
-	// never returned by the API.
+	// Env variable NAMES, secrets and config alike, sorted by the server.
+	// Secret values are write-only; config values are returned in the
+	// response's `config` map.
 	environment?: string[];
 	// Build failure reason; present only when status is 'failed'.
 	error?: string;

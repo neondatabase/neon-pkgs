@@ -15,8 +15,9 @@
 		"add_default_grants": "Grants the authenticated role read and write access to public-schema tables, including tables the database owner creates later. Without it, the Data API can read no table until you GRANT access. Never grants anonymous."
 	},
 	"createProjectBranchFunctionDeployment": {
-		"runtime": "The Node.js runtime for the deployment.",
-		"zip": "Base64-encoded ZIP of the function source. Omit to reuse the latest bundle; required for the first deployment."
+		"config": "JSON map of config variables, readable through the API, so never secrets. Returns 400 function_config_variables_unavailable when not enabled for the project.",
+		"environment": "JSON map of environment variables; an empty value deletes one.",
+		"zip": "Base64 ZIP of the function source; required for the first deployment."
 	},
 	"deleteProjectBranchBucketObjectsByPrefix": {
 		"prefix": "Key prefix to delete, ending in / (for example app/avatars/)."
@@ -25,6 +26,7 @@
 		"org_id": "Organization id from {{user.organizations}}.",
 		"granularity": "hourly reaches back 168 hours, daily 60 days, monthly one year.",
 		"metrics": "Metric names from the tool description; any other returns HTTP 400.",
+		"group_by": "model splits each metric per AI Gateway model, named in each value's model field. Every metric must then be ai_gateway_*; HTTP 400 where per-model grouping is not enabled.",
 		"from": "Period start, rounded to granularity.",
 		"to": "Period end, rounded to granularity."
 	},
@@ -38,6 +40,7 @@
 		"project_ids": "Up to 100 project ids. Omit for every project with history in the organization, including deleted ones.",
 		"granularity": "hourly reaches back 168 hours, daily 60 days, monthly one year.",
 		"metrics": "Metric names from the tool description. An unknown name returns no data rather than an error.",
+		"group_by": "model splits each metric per AI Gateway model, named in each value's model field. Every metric must then be ai_gateway_*; HTTP 400 where per-model grouping is not enabled.",
 		"from": "Period start, rounded to granularity.",
 		"to": "Period end, rounded to granularity."
 	},
@@ -46,13 +49,13 @@
 	},
 	"listProjectBranchLogFieldValues": {
 		"field_name": "A field name from {{logs.fields}}.",
-		"source": "Only consider records emitted by this Neon service. neon_auth returns 404 telemetry_not_enabled when the project's Neon Auth logs are not enabled, even when other sources return logs."
+		"source": "Only this service's records; neon_auth and ai_gateway 404 telemetry_not_enabled when their logs are off."
 	},
 	"listProjects": {
 		"org_id": "Organization id from {{user.organizations}}; required with a personal API key."
 	},
 	"queryProjectBranchLogs": {
-		"source": "Only this Neon service's records. neon_auth 404s telemetry_not_enabled when the project's Neon Auth logs are off."
+		"source": "Only this service's records; neon_auth and ai_gateway 404 telemetry_not_enabled when their logs are off."
 	},
 	"registerProjectBranchCustomDomain": {
 		"entity_id": "The function slug from {{functions.list}}."

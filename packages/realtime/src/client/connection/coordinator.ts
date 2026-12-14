@@ -1,4 +1,4 @@
-import { REALTIME_CLIENT_METADATA } from "../../usage-metadata.js";
+import { clientMetadata, type RealtimeWrapper } from "../../usage-metadata.js";
 import {
 	type ClientEventSink,
 	SILENT_CLIENT_EVENTS,
@@ -12,6 +12,7 @@ import {
 	REALTIME_SUBPROTOCOL,
 } from "../protocol/index.js";
 import type { ServerMessage, WireColumn } from "../protocol/messages.js";
+import { PublicLiveQueryError } from "../query-error.js";
 import {
 	BaselineSyncPublicationReconciler,
 	type ReconciliationEventSink,
@@ -54,6 +55,7 @@ export interface ConnectionCallbacks {
 }
 
 export interface ConnectionCoordinatorOptions {
+	readonly wrapper?: RealtimeWrapper;
 	readonly url: string;
 	readonly webSocketFactory?: WebSocketFactory;
 	readonly reconnect?: boolean | ReconnectOptions;
@@ -148,6 +150,7 @@ export class ConnectionCoordinator {
 	private readonly detachingLiveIds = new Set<string>();
 	private readonly reconciler: BaselineSyncPublicationReconciler;
 	private readonly webSocketFactory: WebSocketFactory;
+	private readonly metadata: string;
 	private readonly reconnect?: ReconnectBackoff;
 	private readonly heartbeat?: ConnectionHeartbeat;
 	private readonly events: ClientEventSink;
@@ -169,6 +172,7 @@ export class ConnectionCoordinator {
 
 	constructor(private readonly options: ConnectionCoordinatorOptions) {
 		if (!options.url) throw new Error("Realtime requires a WebSocket URL");
+		this.metadata = clientMetadata(options.wrapper);
 		this.events = options.events ?? SILENT_CLIENT_EVENTS;
 		this.reconciler = new BaselineSyncPublicationReconciler(
 			this.events === SILENT_CLIENT_EVENTS
@@ -461,7 +465,7 @@ export class ConnectionCoordinator {
 			this.ready = true;
 			this.send({
 				type: "client_info",
-				metadata: REALTIME_CLIENT_METADATA,
+				metadata: this.metadata,
 			});
 			this.events.connection.ready();
 			this.pendingConnectionError = undefined;
@@ -601,7 +605,13 @@ export class ConnectionCoordinator {
 					? {
 							ready: () => subscription.recovery.ready(),
 							interrupted: () => {
-								subscription.subsets?.invalidate();
+								subscription.subsets?.invalidate(
+									new PublicLiveQueryError(
+										"invalidated",
+										true,
+										"Subset read invalidated by reset",
+									),
+								);
 								subscription.recovery.interrupted();
 							},
 						}

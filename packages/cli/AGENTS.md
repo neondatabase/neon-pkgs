@@ -6,9 +6,11 @@
 - `-y` / `--yes` / `--default` is the non-interactive path. If it cannot decide, the error names the flag (and values) to pass.
 - Every command exposes flags for every interactive question so it can run with no TTY.
 
-Coding-agent targeting is `--agent <name>` (repeatable) on `skills`, `plugins`, `mcp`, `init`, and `bootstrap`; detection on `-y` (global config, project folders, and the host CLI), and on `skills --skill` without a TTY; or omit `-y` in a terminal to pick. Standalone plugin, skills, and MCP commands require at least one agent. Interactive init/bootstrap agent pickers can confirm an empty selection to skip that setup step and continue; Custom init selects skills and MCP agents independently. `init` Recommended may install the plugin and skills/MCP in one run when detected agents need both; `bootstrap` still refuses that mix. Interactive Custom init finishes agent setup before project setup, then calls link or `claim create` in process. `--no-link` skips linking without prompting. `link` has no `--agent`. `neon init -y` is Recommended: it sets up the current directory in place, links only when authenticated, and writes `neon.ts` unless `--no-config`: seeded from the branch when init links an existing project without `--services`, else the starter policy. `-y` with `--skill`, MCP flags, `--no-agent-setup`, or `--claimable` is Custom. `--skill` selects skills; MCP flags select skills and MCP. neon.ts flags on `init` are `--config` / `--no-config` / `--services`; `--services realtime` declares the Realtime branch feature. Init suppresses link's own neon.ts offer.
+Coding-agent targeting is `--agent <name>` (repeatable) on `skills`, `plugins`, `mcp`, `init`, and `bootstrap`; detection on `-y` (global config, project folders, and the host CLI), and on `skills --skill` without a TTY; or omit `-y` in a terminal to pick. Standalone plugin, skills, and MCP commands require at least one agent. Interactive init/bootstrap agent pickers can confirm an empty selection to skip that setup step and continue; Custom init selects skills and MCP agents independently. `init` Recommended may install the plugin and skills/MCP in one run when detected agents need both; `bootstrap` still refuses that mix. Interactive Custom init finishes agent setup before project setup, then calls link or `claim create` in process. `--no-link` skips linking without prompting. `link` has no `--agent`. `neon init -y` is Recommended: it sets up the current directory in place, links when authenticated (or signs in first when a detected coding agent runs it on this machine outside CI), and writes `neon.ts` unless `--no-config`: seeded from the branch when init links an existing project without `--services`, else the starter policy. `-y` with `--skill`, MCP flags, `--no-agent-setup`, or `--claimable` is Custom. `--skill` selects skills; MCP flags select skills and MCP. neon.ts flags on `init` are `--config` / `--no-config` / `--services`; `--services realtime` declares the Realtime branch feature. Init suppresses link's own neon.ts offer.
 
 Message prefixes: `ERROR:` only when the command failed (throw), `WARNING:` only when it succeeded but the user must act (`log.warning`). Results, negative answers ("Not signed in"), progress, and next steps go through `log.info`, which prints no prefix. See [CONTRIBUTING.md](./CONTRIBUTING.md#message-prefixes).
+
+Auth guidance: every message that says how to authenticate comes from `src/auth_context.ts` (`signInGuidance`, `signInStartedMessage`, `ciKeyGuidance`, `authFailureMessage`), matched to the environment by `authAudience()`: CI, a remote session (SSH, or Linux without a display, unless `BROWSER` is set), a coding agent or no terminal, or a person at a terminal. `authAudience()` picks wording only; `canSignInUnattended()` is the one check that lets `neon init -y` start a sign-in. Do not write sign-in or API key instructions anywhere else.
 
 Human output (`-o table`, the default) is for a terminal. `-o json` and `-o yaml` are for scripts. Never parse the human format in a script, a test that is checking a machine contract, or an agent workflow that needs a field.
 
@@ -92,3 +94,78 @@ object with `_` set to the command it's standing in for, call `ensureAuth` on it
 
 External executables — `npx`, package managers, git, the skills/plugins CLIs — stay
 subprocesses. This is about not re-entering our own CLI.
+
+<!-- BEGIN @tanstack/oracles (template 4) -->
+
+## Oracle tests
+
+This repository tests its design with `@tanstack/oracles`. An oracle
+captures the code's design as laws and enforces them against an independent
+model. Work oracle first, production second.
+
+**Who owns what.** The laws belong to the people who maintain this
+repository: what the code promises, the authority for each promise, and its
+limits. Propose a law, but do not adopt or change one without their
+approval. The production code that the oracles own is yours. Whenever you
+change it, do a good job, not a minimal or lazy one: the fast, small,
+elegant version, as an optimizing compiler for the oracle would write it.
+Anything that keeps every oracle passing is allowed, so a big refactor is
+fine when it makes the code better; the oracle is the review. Keep it in
+proportion to the task: improve the code the work touches, and when you see
+a larger win elsewhere, offer it instead of turning the task into a long
+optimization project.
+
+**How the work goes.**
+
+- **Probe first.** Before you propose anything, call the real code with
+  small scripts and show what they print. Every law and every finding comes
+  with a probe that can be rerun.
+- **Propose the laws, then build only the approved ones.** Each law is a
+  "For every …" sentence with where its promise is written: the docs, a
+  test, or a maintainer's decision. A question nobody has decided is fine:
+  state it as a limit.
+- **Red first, like TDD, but the oracle goes red.** A bug becomes a law and
+  a history that fail on the unchanged code. Then fix production at once,
+  and show the run going green.
+- **Never weaken or quarantine an oracle:** no skip, no `test.fails`, no
+  loosened expectation, no switch that turns a check off.
+- **Build the strongest model the laws need.** Compare every observable
+  result they speak about. The model states the rule a user relies on,
+  never the code's algorithm, even when the docs describe that algorithm.
+  Give each law a calibration: a wrong answer the check must reject.
+- **Run the oracles only through the gap check, never Vitest alone.** It
+  prints each test file's result first, then each gap as it is judged, and
+  ends with one `oracle-gaps: done` line. A run
+  can take minutes: start it in the background with output to a log at a
+  path of its own (never a fixed path under `/tmp`), and read the new lines
+  every few seconds, acting on a failure first. Stop a
+  run only by the process ID you recorded, never by name.
+- **Green is not done.** A gap is a change to the owned code that no law
+  notices. There are no equivalent mutants: never call one equivalent.
+  Widen the histories or the check until the oracle sees it, and keep going
+  until a bug or a design question turns up.
+- **Report classes of bugs:** the rule broken, and the measured share of
+  generated inputs that break it. Never call one minor.
+
+**Skills.**
+
+- To explore an area of the code (or the whole repository), find where an
+  oracle would help, or propose a new one, read
+  `packages/cli/node_modules/@tanstack/oracles/skills/oracles-explore/SKILL.md` in full
+  and follow it.
+- Before you create or change an oracle, or change production code that an
+  oracle owns, read `packages/cli/node_modules/@tanstack/oracles/skills/oracles-design/SKILL.md`
+  in full and follow it.
+- Before you review oracle work, read
+  `packages/cli/node_modules/@tanstack/oracles/skills/oracles-review/SKILL.md` in full.
+- Before you act on review findings, read
+  `packages/cli/node_modules/@tanstack/oracles/skills/oracles-evaluate-review/SKILL.md` in
+  full.
+- Lint each oracle file and each changed production file after you edit it
+  (`pnpm --filter neon lint:oracles` for the oracle rules, `pnpm lint:ci` for
+  Biome). Fix every report. Do not disable a rule.
+- Typecheck each oracle file after you edit it (Vitest strips types without
+  checking them): `pnpm --filter neon exec tsc -p tsconfig.oracles.json`.
+- Oracle files: `packages/cli/tests/oracles/**/*.oracle.ts`. Gap check, from `packages/cli`: `pnpm exec oracle-gaps --package . --source src/env_file.ts,src/functions/template_config.ts,src/functions/scaffold.ts --config vitest.oracle.config.ts --seed 1`.
+
+<!-- END @tanstack/oracles -->

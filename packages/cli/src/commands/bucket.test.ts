@@ -145,7 +145,7 @@ describe("bucket", () => {
 			cwd: TEST_TMP,
 			code: 1,
 			snapshot: false,
-			stderr: "ERROR: No Neon project is linked here, and a project-scoped API key cannot list projects to pick one (not allowed to perform actions outside the project this key is scoped to). Run the command from the directory you linked with `neon link`, or pass --project-id (and --branch for a branch other than the default).",
+			stderr: "ERROR: No Neon project is linked here, and a project-scoped API key cannot list projects to pick one (not allowed to perform actions outside the project this key is scoped to). Run the command from the directory you linked with `neon link`, pass --project-id, or set NEON_PROJECT_ID (and pass --branch for a branch other than the default).",
 		});
 	});
 
@@ -176,6 +176,34 @@ describe("bucket", () => {
 			{
 				mockDir: "single_org",
 				outputTable: true,
+			},
+		);
+	});
+
+	test("object list with table output shows only folders when every object is nested", async ({
+		testCliCommand,
+	}) => {
+		await testCliCommand(
+			["bucket", "object", "list", "folders-only", ...SCOPE],
+			{
+				mockDir: "single_org",
+				outputTable: true,
+				snapshot: false,
+				stdout: "folders Name hello/",
+			},
+		);
+	});
+
+	test("object list with table output reports an empty bucket", async ({
+		testCliCommand,
+	}) => {
+		await testCliCommand(
+			["bucket", "object", "list", "empty-bucket", ...SCOPE],
+			{
+				mockDir: "single_org",
+				outputTable: true,
+				snapshot: false,
+				stdout: "No objects found.",
 			},
 		);
 	});

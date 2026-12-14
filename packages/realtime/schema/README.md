@@ -78,7 +78,7 @@ capability v2. Deploy a proxy that serves protocol v4 before releasing it.
 Protocols v1–v3 remain available for previously released clients.
 
 Protocol v4 adds `subscribe.mode` (eager by default) and finite
-`read_subset`/`cancel_subset` commands scoped to an admitted live ID and epoch.
+`read_subset` commands scoped to an admitted live ID and epoch.
 Each read carries a client-generated subset ID, echoed by its
 `subset_start`, indexed `subset_batch` frames and terminal `subset_end` or
 `subset_error`. The start's `first_sequence` identifies the exact stream cut:
@@ -90,8 +90,10 @@ do not sort them by row identity.
 On-demand admission has no baseline. Parents must be eligible incremental
 unordered collections; their changes contain no moves or segment holes. An
 epoch reset invalidates loaded subsets without sending a replacement result.
-Only one finite read runs per subscription at a time; cancelled reads consume
-their terminal frame before the next read is sent. Read failures do not fail
+Only one finite read runs per subscription at a time. Aborting a read locally
+discards its result; its terminal frame is consumed before the next read is sent.
+Aborting does not send a backend cancellation command. Reads reuse the existing
+worker lifecycle and PostgreSQL statement timeout, without a subset-specific deadline. Read failures do not fail
 the parent subscription.
 
 Protocol v3 adds partial refreshes. A publication can commit a hole

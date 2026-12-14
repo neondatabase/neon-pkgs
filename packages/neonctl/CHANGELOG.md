@@ -1,5 +1,142 @@
 # neonctl
 
+## 9.16.0
+
+### Patch Changes
+
+- Updated dependencies [8982c10]
+- Updated dependencies [730199c]
+- Updated dependencies [52fcea3]
+  - neon@9.16.0
+
+## 9.15.5
+
+### Patch Changes
+
+- Updated dependencies [0881f4c]
+- Updated dependencies [661bb85]
+- Updated dependencies [89bdbca]
+- Updated dependencies [7596337]
+- Updated dependencies [4df2e7f]
+- Updated dependencies [76d4ea4]
+- Updated dependencies [a05c727]
+- Updated dependencies [98da924]
+- Updated dependencies [1be541c]
+- Updated dependencies [f2c5170]
+- Updated dependencies [d159b62]
+- Updated dependencies [aa40ad3]
+- Updated dependencies [40f7afc]
+- Updated dependencies [f53bbfd]
+- Updated dependencies [7f673d2]
+  - neon@9.15.5
+
+## 9.15.4
+
+### Patch Changes
+
+- Updated dependencies [8c89f15]
+- Updated dependencies [e05a45a]
+  - neon@9.15.4
+
+## 9.15.3
+
+### Patch Changes
+
+- Updated dependencies [7ce9546]
+- Updated dependencies [d78d3a8]
+- Updated dependencies [da68ca8]
+  - neon@9.15.3
+
+## 9.15.2
+
+### Patch Changes
+
+- Updated dependencies [553e34e]
+  - neon@9.15.2
+
+## 9.15.1
+
+### Patch Changes
+
+- neon@9.15.1
+
+## 9.15.0
+
+### Patch Changes
+
+- Updated dependencies [34be361]
+  - neon@9.15.0
+
+## 9.14.0
+
+### Patch Changes
+
+- Updated dependencies [749f1fb]
+- Updated dependencies [209e8b4]
+- Updated dependencies [fa0b247]
+  - neon@9.14.0
+
+## 9.13.0
+
+### Patch Changes
+
+- Updated dependencies [3d6015a]
+  - neon@9.13.0
+
+## 9.12.4
+
+### Patch Changes
+
+- Updated dependencies [df2919e]
+  - neon@9.12.4
+
+## 9.12.3
+
+### Patch Changes
+
+- Updated dependencies [43d9513]
+  - neon@9.12.3
+
+## 9.12.2
+
+### Patch Changes
+
+- Updated dependencies [486c4ab]
+- Updated dependencies [ec0db85]
+  - neon@9.12.2
+
+## 9.12.1
+
+### Patch Changes
+
+- Updated dependencies [e28e33d]
+  - neon@9.12.1
+
+## 9.12.0
+
+### Patch Changes
+
+- Updated dependencies [3eac1d5]
+  - neon@9.12.0
+
+## 9.11.4
+
+### Patch Changes
+
+- Updated dependencies [3e38c65]
+- Updated dependencies [9450947]
+- Updated dependencies [fedb0ce]
+- Updated dependencies [bdf52f4]
+- Updated dependencies [de832d2]
+  - neon@9.11.4
+
+## 9.11.3
+
+### Patch Changes
+
+- Updated dependencies [1d50e46]
+  - neon@9.11.3
+
 ## 9.11.2
 
 ### Patch Changes

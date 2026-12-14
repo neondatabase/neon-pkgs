@@ -274,21 +274,21 @@ describe("logs", () => {
 		});
 	});
 
-	test("query sends --source neon_auth", async ({ testCliCommand }) => {
-		const sink = join(TEST_TMP, "query-neon-auth.json");
+	test.for([
+		"neon_auth",
+		"ai_gateway",
+	])("query sends --source %s", async (source, { testCliCommand }) => {
+		const sink = join(TEST_TMP, `query-${source}.json`);
 		process.env.NEONCTL_TEST_LOGS_QUERY_SINK = sink;
 
-		await testCliCommand(
-			["logs", "query", "--source", "neon_auth", ...SCOPE],
-			{
-				mockDir: "single_org",
-				snapshot: false,
-			},
-		);
+		await testCliCommand(["logs", "query", "--source", source, ...SCOPE], {
+			mockDir: "single_org",
+			snapshot: false,
+		});
 
 		expect(JSON.parse(readFileSync(sink, "utf8"))).toEqual({
 			limit: 100,
-			source: "neon_auth",
+			source,
 		});
 	});
 
@@ -760,10 +760,11 @@ describe("logs", () => {
 		});
 	});
 
-	test("field-values sends --source neon_auth", async ({
-		testCliCommand,
-	}) => {
-		const sink = join(TEST_TMP, "field-values-neon-auth.json");
+	test.for([
+		"neon_auth",
+		"ai_gateway",
+	])("field-values sends --source %s", async (source, { testCliCommand }) => {
+		const sink = join(TEST_TMP, `field-values-${source}.json`);
 		process.env.NEONCTL_TEST_LOGS_FIELD_VALUES_SINK = sink;
 
 		await testCliCommand(
@@ -772,14 +773,14 @@ describe("logs", () => {
 				"field-values",
 				"service_name",
 				"--source",
-				"neon_auth",
+				source,
 				...SCOPE,
 			],
 			{ mockDir: "single_org", snapshot: false },
 		);
 
 		expect(JSON.parse(readFileSync(sink, "utf8")).query).toEqual({
-			source: "neon_auth",
+			source,
 		});
 	});
 

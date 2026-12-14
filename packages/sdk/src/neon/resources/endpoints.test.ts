@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { createNeonClient } from "../client.js";
-import { NeonNotFoundError, NeonOperationError } from "../errors.js";
+import {
+	NeonNotFoundError,
+	NeonOperationError,
+	NeonWaitTimeoutError,
+} from "../errors.js";
 
 type Step = () => Response;
 
@@ -226,6 +230,42 @@ describe("endpoint mutations with readiness polling", () => {
 		expect(error?.message).toBe(
 			`Operation op-1 (promote_replica) ${expected} ` +
 				"Neon accepted the request, so part of the change may already be applied. Wait for the project's other operations to finish, then check the current state of these resources before retrying.",
+		);
+	});
+
+	it("names the operations still running when the wait times out, and the next step", async () => {
+		const applyConfig = {
+			...operation("running"),
+			action: "apply_config",
+			branch_id: "br-1",
+			endpoint_id: "ep-1",
+		};
+		const startCompute = {
+			...applyConfig,
+			id: "op-2",
+			action: "start_compute",
+		};
+		const { neon } = endpointsClient({
+			[`POST ${ENDPOINT}/restart`]: () =>
+				json({
+					endpoint: accepted,
+					operations: [applyConfig, startCompute],
+				}),
+			[`GET ${OPERATION}`]: () => json({ operation: applyConfig }),
+			"GET /api/v2/projects/p/operations/op-2": () =>
+				json({ operation: startCompute }),
+		});
+		const { error } = await neon.postgres.endpoints.restart(
+			{ projectId: "p", endpointId: "ep-1" },
+			{
+				waitForReadiness: true,
+				wait: { pollIntervalMs: 1, timeoutMs: 20 },
+			},
+		);
+		expect(error).toBeInstanceOf(NeonWaitTimeoutError);
+		expect(error?.message).toBe(
+			"Timed out after 20ms waiting for 2 operation(s) on project p, branch br-1, compute ep-1 to finish: op-1 (apply_config), op-2 (start_compute). " +
+				"Neon accepted the request and these operations are still running, so the change is not complete yet. Wait for them to finish, then check the current state of these resources before retrying.",
 		);
 	});
 

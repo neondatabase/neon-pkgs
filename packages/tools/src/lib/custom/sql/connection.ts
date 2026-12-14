@@ -209,6 +209,10 @@ export const resolveConnection = async (
 export const isSqlTransportFailure = (error: NeonDbError): boolean =>
 	error.sourceError !== undefined;
 
+// The SQL endpoint sends response headers only once the statement finishes.
+const STATEMENT_OUTLASTED_REQUEST =
+	"The statement did not finish before the SQL-over-HTTP request stopped waiting for a response (300 seconds by default in Node's fetch), so the request ended and Neon stopped the statement. A statement that changes data may or may not have taken effect; check with a read query before you run it again. Run a statement that needs longer over a direct Postgres connection, such as psql or a Postgres driver with the branch's connection string.";
+
 // The driver's message stops at `fetch failed`; the reason is on its cause.
 const withTransportReason = (error: unknown, signal?: AbortSignal) => {
 	if (
@@ -219,6 +223,11 @@ const withTransportReason = (error: unknown, signal?: AbortSignal) => {
 		return error;
 	}
 	const reason = describeTransportFailure(error.sourceError);
+	if (reason === "UND_ERR_HEADERS_TIMEOUT") {
+		return new NeonToolCallerError(STATEMENT_OUTLASTED_REQUEST, {
+			cause: error,
+		});
+	}
 	const described = new NeonDbError(
 		`Network error: no response received from the database's SQL endpoint (${reason}). Retrying a read is safe; a statement that changes data may or may not have run, so check its effect with a read query before you retry it.`,
 	);
@@ -228,28 +237,24 @@ const withTransportReason = (error: unknown, signal?: AbortSignal) => {
 };
 
 const TEXT_ARRAY_OID: number = 1009;
+const DATE_ARRAY_OID: number = 1182;
+const TIMESTAMP_ARRAY_OID: number = 1115;
+const TIMESTAMPTZ_ARRAY_OID: number = 1185;
 
-/** Postgres date/time types the driver parses into a Date, each with its array type. */
-const DATE_TIME_ARRAY_OIDS = new Map([
-	[types.builtins.DATE, 1182],
-	[types.builtins.TIMESTAMP, 1115],
-	[types.builtins.TIMESTAMPTZ, 1185],
-]);
+const parseTextArray = (text: string): unknown =>
+	types.getTypeParser(TEXT_ARRAY_OID)(text);
 
 /**
- * Postgres dates reach year 5874897, timestamps 294276, and both accept `infinity`; a
- * JavaScript Date stops at 275760. The driver turns those values into an Invalid Date,
- * which cannot be serialized, or `Infinity`, which JSON turns into null, so they keep the
- * text Postgres sent.
+ * Postgres timestamps reach year 294276 and accept `infinity`; a JavaScript Date stops at
+ * 275760. The driver turns those values into an Invalid Date, which cannot be serialized,
+ * or `Infinity`, which JSON turns into null, so they keep the text Postgres sent.
  */
-const parseDateTime =
-	(oid: number) =>
-	(text: string): unknown => {
-		const value = types.getTypeParser(oid)(text);
-		return value instanceof Date && !Number.isNaN(value.getTime())
-			? value
-			: text;
-	};
+const parseTimestamptz = (text: string): unknown => {
+	const value = types.getTypeParser(types.builtins.TIMESTAMPTZ)(text);
+	return value instanceof Date && !Number.isNaN(value.getTime())
+		? value
+		: text;
+};
 
 const mapArrayElements = (
 	value: unknown,
@@ -261,14 +266,23 @@ const mapArrayElements = (
 	return typeof value === "string" ? parse(value) : value;
 };
 
-const dateTimeParsers = new Map<number, (text: string) => unknown>();
-for (const [oid, arrayOid] of DATE_TIME_ARRAY_OIDS) {
-	const parse = parseDateTime(oid);
-	dateTimeParsers.set(oid, parse);
-	dateTimeParsers.set(arrayOid, (text) =>
-		mapArrayElements(types.getTypeParser(TEXT_ARRAY_OID)(text), parse),
-	);
-}
+const keepText = (text: string): string => text;
+
+/**
+ * A `date` or `timestamp` carries no time zone, and the driver reads one into a Date in
+ * the host's zone, so those keep the text Postgres sent.
+ */
+const dateTimeParsers = new Map<number, (text: string) => unknown>([
+	[types.builtins.DATE, keepText],
+	[DATE_ARRAY_OID, parseTextArray],
+	[types.builtins.TIMESTAMP, keepText],
+	[TIMESTAMP_ARRAY_OID, parseTextArray],
+	[types.builtins.TIMESTAMPTZ, parseTimestamptz],
+	[
+		TIMESTAMPTZ_ARRAY_OID,
+		(text) => mapArrayElements(parseTextArray(text), parseTimestamptz),
+	],
+]);
 
 export const sqlTypes: typeof types = {
 	...types,

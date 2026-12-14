@@ -2,7 +2,7 @@ import { writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import prompts from "prompts";
 import { recordScaffoldedTemplate } from "../analytics.js";
-import { isInteractiveTerminal } from "../env.js";
+import { canPrompt } from "../env.js";
 import { resolveEnvFilePath } from "../env_file.js";
 import { didYouMean, REDACTED_INVALID_VALUE } from "../errors.js";
 import {
@@ -13,11 +13,15 @@ import {
 } from "../functions/registry.js";
 import {
 	collidingFiles,
+	describeEdit,
+	installedConfigVersion,
 	operationsFromFlags,
 	planConfigRegistration,
 	planEnvExample,
 	planScaffold,
 	type ScaffoldFunction,
+	supportsDeclaredEnv,
+	templateConfigEdits,
 	writeScaffold,
 } from "../functions/scaffold.js";
 import {
@@ -242,6 +246,7 @@ export const scaffoldFromTemplate = async (
 
 	const slug = options.slug ?? deriveFunctionSlug(template.id);
 	const plan = planScaffold(loaded, operations, slug);
+	const edits = templateConfigEdits(plan.needs);
 
 	const location = {
 		cwd,
@@ -273,8 +278,18 @@ export const scaffoldFromTemplate = async (
 	}
 
 	const register = options.addToConfig !== false;
+	const configVersion = installedConfigVersion(projectRoot);
+	const envForm = supportsDeclaredEnv(configVersion)
+		? "declaration"
+		: "process-env";
 	const registration = register
-		? planConfigRegistration(configPath, targetDir, plan.functions)
+		? planConfigRegistration(
+				configPath,
+				targetDir,
+				plan.functions,
+				edits,
+				envForm,
+			)
 		: undefined;
 	if (
 		registration &&
@@ -290,6 +305,16 @@ export const scaffoldFromTemplate = async (
 	}
 
 	const envExample = planEnvExample(projectRoot, template.environment);
+	if (
+		registration?.source !== undefined &&
+		envForm === "process-env" &&
+		template.environment.length > 0
+	) {
+		log.warning(
+			"@neon/config %s predates { value, required } Function env declarations, so neon.ts reads each variable as process.env.X!. Upgrade to @neon/config 1.13.0 or later to declare them.",
+			configVersion,
+		);
+	}
 
 	writeScaffold(targetDir, plan.files);
 	if (registration?.source !== undefined) {
@@ -388,6 +413,18 @@ export const scaffoldFromTemplate = async (
 		nextSteps.push(
 			`Routes: ${plan.routes.join(", ")}. Other paths return 404.`,
 		);
+	}
+	if (registration && registration.kept.length > 0) {
+		nextSteps.push(
+			`${displayPath(configPath, cwd)} already declares ${registration.kept.join(", ")}, so it keeps yours. Check them against the template's neon.ts.`,
+		);
+	}
+	if (!registration && edits.length > 0) {
+		const needed = edits.map(describeEdit).join(", ");
+		nextSteps.push(
+			`Declare what the template needs in neon.ts: ${needed}.`,
+		);
+		next.push(`Declare ${needed} in neon.ts`);
 	}
 	if (register) {
 		const flag = options.config ? ` --config ${options.config}` : "";
@@ -532,8 +569,7 @@ const pickTemplate = async (
 };
 
 export const handleNew = async (props: NewFunctionProps): Promise<void> => {
-	const interactive =
-		props.yes !== true && !structured(props) && isInteractiveTerminal();
+	const interactive = props.yes !== true && canPrompt(props);
 	assertSlug(props.slug);
 	const registry = await openRegistry();
 	let template = props.template;

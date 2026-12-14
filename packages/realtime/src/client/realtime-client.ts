@@ -82,6 +82,7 @@ class RealtimeClientImpl implements RealtimeClient {
 		this.events = createClientEventSink(options);
 		this.coordinator = new ConnectionCoordinator({
 			url: options.url,
+			wrapper: options.wrapper,
 			events: this.events,
 			webSocketFactory: options.webSocketFactory,
 		});
@@ -238,6 +239,7 @@ class RealtimeClientImpl implements RealtimeClient {
 				autoRenew(): () => void;
 			} = Object.freeze({
 				getState: subscription.getState,
+				getColumns: subscription.getColumns,
 				onStateChange: subscription.onStateChange,
 				onUpdate: subscription.onDemandUpdate,
 				awaitTxId: subscription.awaitTxId,

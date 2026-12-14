@@ -895,11 +895,158 @@ describe("branches without --project-id", () => {
 			mockDir: "multi_org_one_project_in_default_scope",
 			code: 1,
 			snapshot: false,
-			stderr: "ERROR: Multiple organizations found, please provide a project with the --project-id option, or an organization with the --org-id option",
+			stderr: "ERROR: Multiple organizations found, please provide a project with the --project-id option (or NEON_PROJECT_ID), or an organization with the --org-id option",
 			onRequest: (request) => paths.push(request.path),
 		});
 		expect(paths).not.toContain("/projects");
 		expect(paths).not.toContain("/projects/proj-default-scope/branches");
+	});
+
+	test("uses NEON_PROJECT_ID instead of guessing across organizations", async ({
+		testCliCommand,
+	}) => {
+		const paths: string[] = [];
+		await testCliCommand(["branches", "list"], {
+			mockDir: "multi_org_one_project_in_default_scope",
+			env: { NEON_PROJECT_ID: "proj-other-org" },
+			output: "json",
+			snapshot: false,
+			stdout: expect.stringContaining("br-other-org-main-123456"),
+			onRequest: (request) => paths.push(request.path),
+		});
+		expect(paths).toContain("/projects/proj-other-org/branches");
+		expect(paths).not.toContain("/users/me/organizations");
+		expect(paths).not.toContain("/projects");
+	});
+
+	test("names NEON_PROJECT_ID when the API rejects the project it supplied", async ({
+		testCliCommand,
+	}) => {
+		const { stderr } = await testCliCommand(["branches", "list"], {
+			mockDir: "multi_org_one_project_in_default_scope",
+			env: { NEON_PROJECT_ID: "proj-missing" },
+			code: 1,
+			snapshot: false,
+		});
+		expect(stderr).toContain(
+			"The project ID proj-missing came from NEON_PROJECT_ID. Unset it, or pass --project-id.",
+		);
+	});
+
+	test("does not name NEON_PROJECT_ID when --project-id supplied the rejected project", async ({
+		testCliCommand,
+	}) => {
+		const { stderr } = await testCliCommand(
+			["branches", "list", "--project-id", "proj-missing"],
+			{
+				mockDir: "multi_org_one_project_in_default_scope",
+				env: { NEON_PROJECT_ID: "proj-other-org" },
+				code: 1,
+				snapshot: false,
+			},
+		);
+		expect(stderr).not.toContain("NEON_PROJECT_ID");
+	});
+
+	test("does not name NEON_PROJECT_ID when a resource inside its project is missing", async ({
+		testCliCommand,
+	}) => {
+		const paths: string[] = [];
+		const { stderr } = await testCliCommand(
+			["databases", "delete", "nope", "--branch", "main"],
+			{
+				mockDir: "multi_org_one_project_in_default_scope",
+				env: { NEON_PROJECT_ID: "proj-other-org" },
+				code: 1,
+				snapshot: false,
+				onRequest: (request) => paths.push(request.path),
+			},
+		);
+		expect(paths).toContain("/projects/proj-other-org/branches");
+		expect(paths).toContain(
+			"/projects/proj-other-org/branches/br-other-org-main-123456/databases/nope",
+		);
+		expect(stderr).not.toContain("NEON_PROJECT_ID");
+	});
+
+	test("--org-id auto-detects that organization's project instead of reading NEON_PROJECT_ID", async ({
+		testCliCommand,
+	}) => {
+		const paths: string[] = [];
+		await testCliCommand(
+			["branches", "list", "--org-id", "org-default-scope"],
+			{
+				mockDir: "multi_org_one_project_in_default_scope",
+				env: { NEON_PROJECT_ID: "proj-other-org" },
+				output: "json",
+				snapshot: false,
+				stdout: expect.stringContaining("br-default-scope-main-123456"),
+				onRequest: (request) => paths.push(request.path),
+			},
+		);
+		expect(paths).toContain("/projects/proj-default-scope/branches");
+		expect(paths).not.toContain("/projects/proj-other-org/branches");
+	});
+
+	test("--project-id wins over NEON_PROJECT_ID", async ({
+		testCliCommand,
+	}) => {
+		const paths: string[] = [];
+		await testCliCommand(
+			["branches", "list", "--project-id", "proj-default-scope"],
+			{
+				mockDir: "multi_org_one_project_in_default_scope",
+				env: { NEON_PROJECT_ID: "proj-other-org" },
+				output: "json",
+				snapshot: false,
+				onRequest: (request) => paths.push(request.path),
+			},
+		);
+		expect(paths).toContain("/projects/proj-default-scope/branches");
+		expect(paths).not.toContain("/projects/proj-other-org/branches");
+	});
+
+	describe("NEON_PROJECT_ID and a .neon linked to another project", () => {
+		const linkedContext = () => {
+			const dir = mkdtempSync(join(tmpdir(), "neonctl-env-project-"));
+			const ctx = join(dir, ".neon");
+			writeFileSync(
+				ctx,
+				JSON.stringify({
+					projectId: "proj-default-scope",
+					branch: "dev",
+				}),
+			);
+			return { ctx, cleanup: () => rmSync(dir, { recursive: true }) };
+		};
+
+		test("uses the linked project", async ({ testCliCommand }) => {
+			const { ctx, cleanup } = linkedContext();
+			const paths: string[] = [];
+			await testCliCommand(["branches", "list", "--context-file", ctx], {
+				mockDir: "multi_org_one_project_in_default_scope",
+				env: { NEON_PROJECT_ID: "proj-other-org" },
+				output: "json",
+				snapshot: false,
+				onRequest: (request) => paths.push(request.path),
+			});
+			cleanup();
+			expect(paths).toContain("/projects/proj-default-scope/branches");
+			expect(paths).not.toContain("/projects/proj-other-org/branches");
+		});
+
+		test("the shell-prompt probe prints .neon's pinned branch", async ({
+			testCliCommand,
+		}) => {
+			const { ctx, cleanup } = linkedContext();
+			const { stdout, stderr } = await testCliCommand(
+				["status", "--current-branch", "--context-file", ctx],
+				{ env: { NEON_PROJECT_ID: "proj-other-org" }, snapshot: false },
+			);
+			cleanup();
+			expect(stdout.trim()).toBe("dev");
+			expect(stderr).toBe("");
+		});
 	});
 
 	test("uses the only project of the organization given with --org-id", async ({

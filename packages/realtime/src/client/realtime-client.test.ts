@@ -91,6 +91,30 @@ afterEach(() => {
 });
 
 describe("RealtimeClient", () => {
+	it("identifies a wrapper on the shared connection", () => {
+		useFakeWebSocket();
+		const client = createRealtimeClient({
+			url: "ws://live.test/v1",
+			wrapper: "durable_streams",
+		});
+		try {
+			client.subscribe(query("one"));
+			client.subscribe(query("two"));
+			expect(FakeWebSocket.instances).toHaveLength(1);
+			const socket = defined(FakeWebSocket.instances[0]);
+			socket.open();
+			socket.receive({ type: "ready" });
+			expect(JSON.parse(String(socket.sent[0]?.metadata)).wrapper).toBe(
+				"durable_streams",
+			);
+			expect(
+				socket.sent.filter((message) => message.type === "subscribe"),
+			).toHaveLength(2);
+		} finally {
+			client.close();
+		}
+	});
+
 	it.each([
 		true,
 		false,
@@ -1791,7 +1815,49 @@ describe("RealtimeClient", () => {
 		client.close();
 	});
 
-	it("keeps a refresh error visible until manual renewal succeeds", async () => {
+	it("does not let an older renewal acceptance hide a newer refresh failure", async () => {
+		useFakeWebSocket();
+		vi.useFakeTimers();
+		const client = createRealtimeClient({ url: "ws://live.test/v1" });
+		const seal = vi
+			.fn(async () => query("wrong", "22".repeat(32)))
+			.mockImplementationOnce(async () => ({
+				...query("valid"),
+				expiresAt: Date.now() + 10_001,
+			}));
+		const subscription = client.subscribe(
+			{ ...query("initial"), expiresAt: Date.now() + 10_001 },
+			{ sealer: { seal } },
+		);
+		const socket = connectAndAdmit();
+		answerHeartbeats(socket);
+		baselineSync(socket, "before");
+		subscription.autoRenew();
+		await vi.advanceTimersByTimeAsync(1);
+		expect(socket.sent.at(-1)).toMatchObject({
+			type: "renew",
+			authorization: query("valid").capability,
+		});
+		await vi.advanceTimersByTimeAsync(1_000);
+		const failed = subscription.getState();
+		expect(failed).toMatchObject({
+			status: "error",
+			error: { code: "QUERY_REFRESH_FAILED" },
+		});
+		socket.receive({ type: "renewed", live_id: "41" });
+		await vi.advanceTimersByTimeAsync(0);
+		expect(subscription.getState()).toBe(failed);
+		const recovery = subscription.renew(query("manual recovery"));
+		socket.receive({ type: "renewed", live_id: "41" });
+		await recovery;
+		expect(subscription.getState().status).toBe("live");
+		client.close();
+	});
+
+	it.each([
+		false,
+		true,
+	])("recovers from a refresh error and respects explicit stop: %s", async (stopBeforeRecovery) => {
 		useFakeWebSocket();
 		vi.useFakeTimers();
 		const client = createRealtimeClient({ url: "ws://live.test/v1" });
@@ -1803,13 +1869,17 @@ describe("RealtimeClient", () => {
 		const socket = connectAndAdmit();
 		answerHeartbeats(socket);
 		baselineSync(socket, "before");
-		subscription.autoRenew();
+		const stop = subscription.autoRenew();
 		await vi.advanceTimersByTimeAsync(1);
 		expect(subscription.getSnapshot()).toMatchObject({
 			status: "error",
 			error: { code: "QUERY_REFRESH_FAILED" },
 			data: [{ id: 1, title: "before" }],
 		});
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(seal).toHaveBeenCalledOnce();
+		if (stopBeforeRecovery) stop();
+		seal.mockImplementation(async () => query("automatic recovery"));
 		const pending = subscription.renew(query("correct"));
 		socket.receive({ type: "renewed", live_id: "41" });
 		await pending;
@@ -1818,6 +1888,14 @@ describe("RealtimeClient", () => {
 			error: undefined,
 			data: [{ id: 1, title: "before" }],
 		});
+		await vi.advanceTimersByTimeAsync(50_000);
+		expect(seal).toHaveBeenCalledTimes(stopBeforeRecovery ? 1 : 2);
+		if (!stopBeforeRecovery) {
+			expect(socket.sent.at(-1)).toMatchObject({
+				type: "renew",
+				authorization: query("automatic recovery").capability,
+			});
+		}
 		client.close();
 	});
 
@@ -2489,3 +2567,24 @@ function answerHeartbeats(socket: FakeWebSocket): void {
 			socket.receive({ type: "pong", token: message.token });
 	});
 }
+
+it.each([
+	true,
+	false,
+])("exposes eager result metadata independently of materialization (%s)", (materialize) => {
+	useFakeWebSocket();
+	const client = createRealtimeClient({ url: "ws://live.test" });
+	const subscription = materialize
+		? client.subscribe(query("metadata"))
+		: client.subscribe(query("metadata"), { materialize: false });
+	expect(subscription.getColumns()).toBeUndefined();
+	const socket = connectAndAdmit();
+	const columns = subscription.getColumns();
+	expect(columns?.map((column) => column.name)).toEqual(["id", "title"]);
+	baselineSync(socket, "metadata");
+	reset(socket, "2");
+	expect(subscription.getColumns()).toBe(columns);
+	subscription.unsubscribe();
+	expect(subscription.getColumns()).toBeUndefined();
+	client.close();
+});

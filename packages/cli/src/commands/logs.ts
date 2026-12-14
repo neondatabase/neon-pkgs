@@ -30,6 +30,7 @@ const LOG_SOURCES = Object.keys({
 	storage: true,
 	pg_endpoint: true,
 	neon_auth: true,
+	ai_gateway: true,
 } satisfies Record<
 	ProjectBranchLogSource,
 	true
@@ -145,7 +146,7 @@ const CONTENT_FILTERS = [
 
 const scopeOptions = {
 	"project-id": {
-		describe: "Project ID",
+		describe: "Project ID (default: .neon, else NEON_PROJECT_ID)",
 		type: "string",
 		coerce: single("project-id"),
 	},

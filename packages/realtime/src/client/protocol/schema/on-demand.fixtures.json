@@ -18,12 +18,6 @@
       "subset_id": "1",
       "authorization": "subset-token",
       "epoch": "1"
-    },
-    {
-      "type": "cancel_subset",
-      "live_id": "9",
-      "subset_id": "18446744073709551615",
-      "epoch": "1"
     }
   ],
   "validServer": [
@@ -162,6 +156,12 @@
       "live_id": "9",
       "subset_id": "1",
       "authorization": "subset-token"
+    },
+    {
+      "type": "cancel_subset",
+      "live_id": "9",
+      "subset_id": "18446744073709551615",
+      "epoch": "1"
     }
   ],
   "invalidServer": [

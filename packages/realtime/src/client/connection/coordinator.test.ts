@@ -104,6 +104,22 @@ afterEach(() => {
 });
 
 describe("ConnectionCoordinator", () => {
+	it.each([
+		"durable_streams",
+		"tanstack_db",
+	] as const)("identifies the %s wrapper before admission", (wrapper) => {
+		const coordinator = createCoordinator({ wrapper });
+		coordinator.subscribe({ capability: "token" }, target());
+		const socket = defined(FakeWebSocket.instances[0]);
+		socket.open();
+		socket.receive({ type: "ready" });
+		expect(
+			JSON.parse(String(socket.wireMessages[0]?.metadata)),
+		).toMatchObject({ sdk: "javascript", wrapper });
+		expect(socket.wireMessages[1]?.type).toBe("subscribe");
+		coordinator.close();
+	});
+
 	it("recovers from a handshake error without waiting for a close event", async () => {
 		vi.useFakeTimers();
 		const callbacks = target();

@@ -23,15 +23,24 @@ import {
 	INIT_NEEDS_YES,
 	MCP_SCOPED_NEEDS_PROJECT,
 	NO_AGENT_SETUP_CONFLICT,
+	NO_AGENTS_FALLBACK_STATUS,
 	namedAgentsUnavailable,
 } from "../init/copy.js";
 import type { InitAgentSetup } from "../init/plan.js";
 import type { InitConfigFn } from "../init/run.js";
 import type { AgentType } from "../mcp/agents.js";
+import { SKILLS_MIN_NODE } from "../skills/run.js";
 import { test as cliTest } from "../test_utils/fixtures.js";
 import { npmEnvForIsolatedHome } from "../test_utils/npm_env.js";
+import { startOauthServer } from "../test_utils/oauth_server.js";
 import { builder } from "./init.js";
 import type { PluginsInstallOutcome } from "./plugins.js";
+
+// A sign-in that init starts must not launch the developer's browser.
+vi.mock("open", async () => {
+	const { EventEmitter } = await import("node:events");
+	return { default: vi.fn(async () => new EventEmitter()) };
+});
 
 vi.mock("../analytics.js", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("../analytics.js")>();
@@ -103,6 +112,7 @@ const baseProps = (overrides: Record<string, unknown> = {}) => ({
 	detectInstalledAgents: async () => [],
 	detectAgent: () => null,
 	analytics: false,
+	nodeVersion: `v${SKILLS_MIN_NODE}`,
 	...overrides,
 });
 
@@ -392,7 +402,7 @@ describe("init handler", () => {
 		const out = stdoutText(stdout);
 		expect(out).toContain("Neon setup needs a next step.");
 		expect(out).toContain("https://neon.com/signup");
-		expect(out).toMatch(/neon login/);
+		expect(out).toContain("Set NEON_API_KEY to an API key from");
 		expect(out).toMatch(/neon link/);
 		expect(out).toMatch(/neon claim create/);
 	});
@@ -493,7 +503,7 @@ describe("init handler", () => {
 		const out = stdoutText(stdout);
 		expect(out).toContain("Neon setup needs a next step.");
 		expect(out).toMatch(/Project\s+linked, not verified/);
-		expect(out).toMatch(/neon login/);
+		expect(out).toContain("Set NEON_API_KEY to an API key from");
 		expect(out).toMatch(/neon deploy/);
 		expect(out).not.toMatch(/neon link/);
 		expect(out).not.toMatch(/claim create/);
@@ -585,7 +595,7 @@ describe("init handler", () => {
 				"The Neon plugin was not installed. Retry with:",
 			);
 			expect(out).toContain("neon plugins -y --agent cursor");
-			expect(out).toMatch(/neon login/);
+			expect(out).toContain("Set NEON_API_KEY to an API key from");
 			expect(await initEnd()).toEqual(
 				expect.objectContaining({
 					outcome: "error",
@@ -601,6 +611,318 @@ describe("init handler", () => {
 					error_steps: ["plugins"],
 				}),
 			);
+		});
+
+		test("a coding agent's failed sign-in under -y reports the link step and skips linking", async () => {
+			vi.stubEnv("CI", "");
+			vi.stubEnv("CURSOR_AGENT", "1");
+			// Linux without a display, or an SSH session, would rule the sign-in out.
+			vi.stubEnv("DISPLAY", ":0");
+			vi.stubEnv("SSH_CONNECTION", "");
+			vi.stubEnv("SSH_CLIENT", "");
+			vi.stubEnv("SSH_TTY", "");
+			const cwd = mkdtempSync(join(tmpdir(), "neon-init-agent-signin-"));
+			const linkProject = vi.fn().mockResolvedValue(undefined);
+			vi.spyOn(process.stdout, "write").mockReturnValue(true);
+			const { handler } = await import("./init.js");
+			const { trackEvent } = await import("../analytics.js");
+			vi.mocked(trackEvent).mockClear();
+
+			await expect(
+				handler(
+					baseProps({
+						cwd,
+						yes: true,
+						agentSetup: false,
+						config: false,
+						linkProject,
+						analytics: true,
+						hasLocalCredentials: () => false,
+						configDir: join(cwd, "creds"),
+						contextFile: join(cwd, ".neon"),
+						oauthHost: "http://127.0.0.1:1",
+					}),
+				),
+			).rejects.toThrow();
+
+			expect(linkProject).not.toHaveBeenCalled();
+			expect(await initEnd()).toEqual(
+				expect.objectContaining({
+					outcome: "error",
+					link: "skipped",
+					error_step: "link",
+					error_code: "NETWORK_ERROR",
+					error_steps: ["link"],
+				}),
+			);
+		});
+
+		test("a coding agent's sign-in that nobody approves in time leaves -y signed out, with next steps", async () => {
+			vi.stubEnv("CI", "");
+			vi.stubEnv("CURSOR_AGENT", "1");
+			vi.stubEnv("DISPLAY", ":0");
+			vi.stubEnv("SSH_CONNECTION", "");
+			vi.stubEnv("SSH_CLIENT", "");
+			vi.stubEnv("SSH_TTY", "");
+			const oauth = await startOauthServer();
+			const cwd = mkdtempSync(join(tmpdir(), "neon-init-agent-timeout-"));
+			const linkProject = vi.fn().mockResolvedValue(undefined);
+			const stdout = vi
+				.spyOn(process.stdout, "write")
+				.mockReturnValue(true);
+			const { handler } = await import("./init.js");
+			const { trackEvent } = await import("../analytics.js");
+			vi.mocked(trackEvent).mockClear();
+
+			try {
+				await handler(
+					baseProps({
+						cwd,
+						yes: true,
+						agentSetup: false,
+						config: false,
+						linkProject,
+						analytics: true,
+						hasLocalCredentials: () => false,
+						configDir: join(cwd, "creds"),
+						contextFile: join(cwd, ".neon"),
+						oauthHost: `http://localhost:${oauth.address().port}`,
+						clientId: "test-client",
+						allowUnsafeTls: true,
+						signInTimeoutSeconds: 2,
+					}),
+				);
+			} finally {
+				await oauth.stop();
+			}
+
+			expect(linkProject).not.toHaveBeenCalled();
+			const out = stdoutText(stdout);
+			expect(out).toContain("Neon setup needs a next step.");
+			expect(out).toContain(
+				"The browser sign-in was not approved within 2 seconds.",
+			);
+			expect(await initEnd()).toEqual(
+				expect.objectContaining({
+					outcome: "pending",
+					link: "skipped",
+					error_step: "link",
+					error_code: "AUTH_TIMEOUT",
+				}),
+			);
+		});
+
+		test("a coding agent's sign-in under -y starts before the tooling installs", async () => {
+			vi.stubEnv("CI", "");
+			vi.stubEnv("CURSOR_AGENT", "1");
+			vi.stubEnv("DISPLAY", ":0");
+			vi.stubEnv("SSH_CONNECTION", "");
+			vi.stubEnv("SSH_CLIENT", "");
+			vi.stubEnv("SSH_TTY", "");
+			const oauth = await startOauthServer();
+			const cwd = mkdtempSync(join(tmpdir(), "neon-init-agent-early-"));
+			vi.spyOn(process.stdout, "write").mockReturnValue(true);
+			const { log } = await import("../log.js");
+			const info = vi.spyOn(log, "info");
+			const ops = makeOperations();
+			// Resolves only once the sign-in prompt is out, so a sign-in that waited for the
+			// tooling would never start.
+			const installSkills = vi.fn(
+				async (options: Record<string, unknown>) => {
+					await vi.waitFor(
+						() =>
+							expect(
+								info.mock.calls.some((call) =>
+									String(call[0]).includes("Auth Url:"),
+								),
+							).toBe(true),
+						{ timeout: 5_000 },
+					);
+					return ops.installSkills(options);
+				},
+			);
+			const { handler } = await import("./init.js");
+
+			try {
+				await handler(
+					baseProps({
+						cwd,
+						yes: true,
+						config: false,
+						operations: { ...ops, installSkills },
+						hasLocalCredentials: () => false,
+						configDir: join(cwd, "creds"),
+						contextFile: join(cwd, ".neon"),
+						oauthHost: `http://localhost:${oauth.address().port}`,
+						clientId: "test-client",
+						allowUnsafeTls: true,
+						signInTimeoutSeconds: 2,
+					}),
+				);
+			} finally {
+				await oauth.stop();
+			}
+
+			expect(installSkills).toHaveBeenCalled();
+		});
+
+		describe("without git", () => {
+			/** A PATH whose only command is an `npx` that fails like the skills CLI when it cannot clone. */
+			const pathWithoutGit = (): string => {
+				const bin = mkdtempSync(
+					join(tmpdir(), "neon-init-no-git-bin-"),
+				);
+				writeFileSync(
+					join(bin, "npx"),
+					[
+						"#!/bin/sh",
+						`echo "[SKILLS_GIT_CLONE_FAILED] Failed to clone https://github.com/neondatabase/agent-skills.git: Error: spawn git ENOENT"`,
+						"exit 1",
+						"",
+					].join("\n"),
+				);
+				chmodSync(join(bin, "npx"), 0o755);
+				return bin;
+			};
+
+			test("names Git in each retry and prints an MCP setup that needs no Git", async () => {
+				const cwd = mkdtempSync(join(tmpdir(), "neon-init-no-git-"));
+				writeFileSync(join(cwd, "package.json"), "{}\n");
+				vi.stubEnv("PATH", pathWithoutGit());
+				const ops = makeOperations();
+				const stdout = vi
+					.spyOn(process.stdout, "write")
+					.mockReturnValue(true);
+				const { handler } = await import("./init.js");
+				const { trackEvent } = await import("../analytics.js");
+				vi.mocked(trackEvent).mockClear();
+
+				await expect(
+					handler(
+						baseProps({
+							cwd,
+							operations: { installMcp: ops.installMcp },
+							yes: true,
+							orgId: "org-example",
+							projectId: "prj-example",
+							branch: "br-example",
+							services: ["postgres"],
+							analytics: true,
+							hasLocalCredentials: () => false,
+							detectProjectAgents: () => ["vscode", "opencode"],
+							contextFile: join(cwd, ".neon"),
+						}),
+					),
+				).rejects.toThrow(
+					'Installing the Neon plugin needs Git, and "git" was not found on PATH.',
+				);
+
+				expect(existsSync(join(cwd, ".neon"))).toBe(true);
+				const out = stdoutText(stdout);
+				expect(out).toContain(
+					"The Neon plugin was not installed because Git is missing or does not run. Set up Git, then retry with:\n  neon plugins -y --agent vscode",
+				);
+				expect(out).toContain(
+					"Neon skills were not installed because Git is missing or does not run. Set up Git, then retry with:\n  neon skills -y --global --agent opencode",
+				);
+				expect(out).toContain(
+					"Without Git, configure only the Neon MCP server:\n  neon mcp -y --oauth --agent vscode",
+				);
+				expect(await initEnd()).toEqual(
+					expect.objectContaining({
+						outcome: "error",
+						link: "linked",
+						tooling_installed: ["mcp"],
+						error_step: "plugins",
+						error_code: "GIT_NOT_FOUND",
+						error_steps: ["plugins", "skills"],
+					}),
+				);
+			});
+
+			test("a skills-only setup fails with the Git sentence instead of the skills CLI output", async () => {
+				const cwd = mkdtempSync(
+					join(tmpdir(), "neon-init-no-git-skills-"),
+				);
+				writeFileSync(join(cwd, "package.json"), "{}\n");
+				vi.stubEnv("PATH", pathWithoutGit());
+				const ops = makeOperations();
+				const stdout = vi
+					.spyOn(process.stdout, "write")
+					.mockReturnValue(true);
+				const { handler } = await import("./init.js");
+				const { trackEvent } = await import("../analytics.js");
+				vi.mocked(trackEvent).mockClear();
+
+				const error = await handler(
+					baseProps({
+						cwd,
+						operations: { installMcp: ops.installMcp },
+						yes: true,
+						orgId: "org-example",
+						projectId: "prj-example",
+						branch: "br-example",
+						services: ["postgres"],
+						analytics: true,
+						hasLocalCredentials: () => false,
+						detectProjectAgents: () => ["opencode"],
+						contextFile: join(cwd, ".neon"),
+					}),
+				).catch((thrown: unknown) => thrown);
+
+				expect(error).toBeInstanceOf(Error);
+				const message = error instanceof Error ? error.message : "";
+				expect(message).toMatch(
+					/^Downloading Neon skills needs Git, and "git" was not found on PATH\. .*\nRetry with: neon skills /,
+				);
+				expect(message).not.toMatch(/ENOENT|SKILLS_GIT/);
+				const out = stdoutText(stdout);
+				expect(out).toContain(
+					"Neon skills were not installed because Git is missing or does not run. Set up Git, then retry with:\n  neon skills -y --global --agent opencode",
+				);
+				expect(out).not.toContain("Without Git");
+				expect(await initEnd()).toEqual(
+					expect.objectContaining({
+						outcome: "error",
+						tooling_installed: ["mcp"],
+						error_step: "skills",
+						error_code: "GIT_NOT_FOUND",
+						error_message: message,
+					}),
+				);
+			});
+
+			test("offers no MCP command to a plugin agent that cannot take the remote server", async () => {
+				const cwd = mkdtempSync(
+					join(tmpdir(), "neon-init-no-git-desktop-"),
+				);
+				writeFileSync(join(cwd, "package.json"), "{}\n");
+				vi.stubEnv("PATH", pathWithoutGit());
+				const stdout = vi
+					.spyOn(process.stdout, "write")
+					.mockReturnValue(true);
+				const { handler } = await import("./init.js");
+
+				await expect(
+					handler(
+						baseProps({
+							cwd,
+							operations: {},
+							yes: true,
+							config: false,
+							agent: ["claude-desktop"],
+							contextFile: join(cwd, ".neon"),
+						}),
+					),
+				).rejects.toThrow(/needs Git/);
+
+				const out = stdoutText(stdout);
+				expect(out).toContain(
+					"The Neon plugin was not installed because Git is missing or does not run. Set up Git, then retry with:\n  neon plugins -y --agent claude-desktop",
+				);
+				expect(out).not.toContain("Without Git");
+				expect(out).not.toContain("neon mcp");
+			});
 		});
 
 		test("a failed plugin does not skip skills and MCP for the other agents", async () => {
@@ -785,6 +1107,227 @@ describe("init handler", () => {
 		});
 	});
 
+	describe("on a Node.js older than the skills CLI needs", () => {
+		const oldNode = "v22.15.1";
+		const nodeLine = `Neon skills need Node.js ${SKILLS_MIN_NODE} or newer, and this is Node.js 22.15.1. Upgrade Node.js, then install them:`;
+		const initEnd = async () => {
+			const { trackEvent } = await import("../analytics.js");
+			return vi
+				.mocked(trackEvent)
+				.mock.calls.find((call) => call[0] === "cli_init_end")?.[1];
+		};
+
+		test("-y skips skills, finishes the other steps, and names the upgrade and the skills command", async () => {
+			const cwd = mkdtempSync(join(tmpdir(), "neon-init-old-node-"));
+			writeFileSync(join(cwd, "package.json"), "{}\n");
+			const ops = makeOperations();
+			const initConfig = vi.fn().mockResolvedValue(undefined);
+			const stdout = vi
+				.spyOn(process.stdout, "write")
+				.mockReturnValue(true);
+			const { handler } = await import("./init.js");
+			const { trackEvent } = await import("../analytics.js");
+			vi.mocked(trackEvent).mockClear();
+
+			await handler(
+				baseProps({
+					cwd,
+					operations: ops,
+					yes: true,
+					orgId: "org-example",
+					projectId: "prj-example",
+					branch: "br-example",
+					services: ["postgres"],
+					initConfig,
+					analytics: true,
+					hasLocalCredentials: () => false,
+					detectProjectAgents: () => ["cursor", "opencode"],
+					contextFile: join(cwd, ".neon"),
+					nodeVersion: oldNode,
+				}),
+			);
+
+			expect(stepKinds(ops)).toEqual(["plugins", "mcp"]);
+			expect(initConfig).toHaveBeenCalled();
+			const out = stdoutText(stdout);
+			expect(out).toContain("Neon setup needs a next step.");
+			expect(out).not.toContain("Neon setup failed.");
+			expect(out).toMatch(/Agents\s+Neon plugin: cursor; MCP: opencode/);
+			expect(out).toContain(
+				`${nodeLine}\n  neon skills -y --global --agent opencode`,
+			);
+			expect(out).not.toContain("Neon skills were not installed.");
+			expect(await initEnd()).toEqual(
+				expect.objectContaining({
+					outcome: "pending",
+					agent_setup: "mixed",
+					tooling_installed: ["plugins", "mcp"],
+					error_step: "skills",
+					error_code: "NODE_VERSION_UNSUPPORTED",
+					error_message: expect.stringContaining(
+						"This process is Node.js 22.15.1.",
+					),
+					error_steps: ["skills"],
+				}),
+			);
+		});
+
+		test("-y with no agents detected installs nothing and still exits cleanly", async () => {
+			const cwd = mkdtempSync(
+				join(tmpdir(), "neon-init-old-node-empty-"),
+			);
+			const ops = makeOperations();
+			const linkProject = vi.fn().mockResolvedValue(undefined);
+			const stdout = vi
+				.spyOn(process.stdout, "write")
+				.mockReturnValue(true);
+			const { handler } = await import("./init.js");
+
+			await handler(
+				baseProps({
+					cwd,
+					operations: ops,
+					yes: true,
+					linkProject,
+					contextFile: join(cwd, ".neon"),
+					nodeVersion: "v20.19.0",
+				}),
+			);
+
+			expect(stepKinds(ops)).toEqual([]);
+			expect(linkProject).toHaveBeenCalled();
+			const out = stdoutText(stdout);
+			expect(out).toContain("Neon setup needs a next step.");
+			expect(out).toMatch(/Agents\s+not installed/);
+			expect(out).toContain("and this is Node.js 20.19.0.");
+			expect(out).toContain(
+				"neon skills -y --agent cursor --agent codex",
+			);
+		});
+
+		test("-y --no-link --no-config still ends as a next step", async () => {
+			const cwd = mkdtempSync(
+				join(tmpdir(), "neon-init-old-node-nolink-"),
+			);
+			writeFileSync(join(cwd, "package.json"), "{}\n");
+			const stdout = vi
+				.spyOn(process.stdout, "write")
+				.mockReturnValue(true);
+			const { handler } = await import("./init.js");
+
+			await handler(
+				baseProps({
+					cwd,
+					operations: makeOperations(),
+					yes: true,
+					link: false,
+					config: false,
+					detectProjectAgents: () => ["opencode"],
+					contextFile: join(cwd, ".neon"),
+					nodeVersion: oldNode,
+				}),
+			);
+
+			const out = stdoutText(stdout);
+			expect(out).toContain("Neon setup needs a next step.");
+			expect(out).toContain(nodeLine);
+		});
+
+		test("-y --claimable skips skills like Recommended", async () => {
+			const cwd = mkdtempSync(
+				join(tmpdir(), "neon-init-old-node-claim-"),
+			);
+			writeFileSync(join(cwd, "package.json"), "{}\n");
+			const ops = makeOperations();
+			const createClaimable = vi.fn().mockResolvedValue(undefined);
+			vi.spyOn(process.stdout, "write").mockReturnValue(true);
+			const { handler } = await import("./init.js");
+
+			await handler(
+				baseProps({
+					cwd,
+					operations: ops,
+					yes: true,
+					claimable: true,
+					config: false,
+					hasLocalCredentials: () => false,
+					createClaimable,
+					detectProjectAgents: () => ["opencode"],
+					contextFile: join(cwd, ".neon"),
+					nodeVersion: oldNode,
+				}),
+			);
+
+			expect(stepKinds(ops)).toEqual(["mcp"]);
+			expect(createClaimable).toHaveBeenCalled();
+		});
+
+		test("-y --skill still runs the skills step the user asked for", async () => {
+			const cwd = mkdtempSync(
+				join(tmpdir(), "neon-init-old-node-skill-"),
+			);
+			writeFileSync(join(cwd, "package.json"), "{}\n");
+			const ops = makeOperations();
+			vi.spyOn(process.stdout, "write").mockReturnValue(true);
+			const { handler } = await import("./init.js");
+
+			await handler(
+				baseProps({
+					cwd,
+					operations: ops,
+					yes: true,
+					skill: ["neon"],
+					agent: ["cursor"],
+					link: false,
+					config: false,
+					contextFile: join(cwd, ".neon"),
+					nodeVersion: oldNode,
+				}),
+			);
+
+			expect(stepKinds(ops)).toEqual(["skills"]);
+		});
+
+		test("a later failure is reported, and the skills next step is still named", async () => {
+			const cwd = mkdtempSync(join(tmpdir(), "neon-init-old-node-link-"));
+			writeFileSync(join(cwd, "package.json"), "{}\n");
+			const stdout = vi
+				.spyOn(process.stdout, "write")
+				.mockReturnValue(true);
+			const { handler } = await import("./init.js");
+			const { trackEvent } = await import("../analytics.js");
+			vi.mocked(trackEvent).mockClear();
+
+			await expect(
+				handler(
+					baseProps({
+						cwd,
+						operations: makeOperations(),
+						yes: true,
+						linkProject: vi
+							.fn()
+							.mockRejectedValue(new Error("link failed")),
+						analytics: true,
+						detectProjectAgents: () => ["opencode"],
+						contextFile: join(cwd, ".neon"),
+						nodeVersion: oldNode,
+					}),
+				),
+			).rejects.toThrow("link failed");
+
+			const out = stdoutText(stdout);
+			expect(out).toContain("Neon setup failed.");
+			expect(out).toContain(nodeLine);
+			expect(await initEnd()).toEqual(
+				expect.objectContaining({
+					outcome: "error",
+					error_step: "link",
+					error_steps: ["skills", "link"],
+				}),
+			);
+		});
+	});
+
 	test.each([
 		{ name: "with an existing pin", existing: true },
 		{ name: "in an empty directory", existing: false },
@@ -885,7 +1428,7 @@ describe("init handler", () => {
 		);
 
 		const out = stdoutText(stdout);
-		expect(out).toMatch(/neon login/);
+		expect(out).toContain("Set NEON_API_KEY to an API key from");
 		expect(out).not.toContain(
 			"Then pull the branch's environment variables:",
 		);
@@ -925,7 +1468,7 @@ describe("init handler", () => {
 		).toEqual({ projectId: "prj-old", branch: "main" });
 		const out = stdoutText(stdout);
 		expect(out).toContain(
-			`login --profile work --config-dir ${join(cwd, "creds")}`,
+			`profile create work --api-key - --config-dir ${join(cwd, "creds")}`,
 		);
 		expect(out).toContain(
 			`link --project-id prj-new --context-file .neon-work --profile work --config-dir ${join(cwd, "creds")}`,
@@ -1082,7 +1625,7 @@ describe("init handler", () => {
 		expect(out).toContain(
 			"mcp -y --agent opencode --api-key <personal-api-key>",
 		);
-		expect(out).toMatch(/neon login/);
+		expect(out).toContain("Set NEON_API_KEY to an API key from");
 	});
 
 	test("without -y, API-key MCP runs after link signs in", async () => {
@@ -1269,6 +1812,145 @@ describe("init handler", () => {
 			);
 
 			expect(existsSync(marker)).toBe(false);
+		});
+
+		describe("when the command is not on PATH", () => {
+			const runInit = async (overrides: Record<string, unknown>) => {
+				const cwd = mkdtempSync(
+					join(tmpdir(), "neon-init-no-copilot-"),
+				);
+				writeFileSync(join(cwd, "package.json"), "{}\n");
+				vi.stubEnv(
+					"PATH",
+					mkdtempSync(join(tmpdir(), "neon-init-empty-path-")),
+				);
+				const ops = makeOperations();
+				const stderr = vi
+					.spyOn(process.stderr, "write")
+					.mockReturnValue(true);
+				const stdout = vi
+					.spyOn(process.stdout, "write")
+					.mockReturnValue(true);
+				const { handler } = await import("./init.js");
+				await handler(
+					baseProps({
+						cwd,
+						operations: ops,
+						yes: true,
+						config: false,
+						link: false,
+						contextFile: join(cwd, ".neon"),
+						...overrides,
+					}),
+				);
+				return {
+					ops,
+					stderr: stdoutText(stderr),
+					stdout: stdoutText(stdout),
+				};
+			};
+			const skipped =
+				'Skipping GitHub Copilot CLI: "copilot" was not found on PATH. To set it up anyway, pass --agent github-copilot-cli.';
+
+			test.each([
+				["github-copilot-cli", skipped],
+				[
+					"grok-build",
+					'Skipping Grok Build: "grok" was not found on PATH. To set it up anyway, pass --agent grok-build.',
+				],
+			])("Recommended leaves a detected %s out", async (agent, warning) => {
+				const { ops, stderr } = await runInit({
+					detectInstalledAgents: async () => ["cursor", agent],
+				});
+
+				expect(stepKinds(ops)).toEqual(["plugins"]);
+				expect(ops.calls[0]?.options).toMatchObject({
+					agents: ["cursor"],
+				});
+				expect(stderr).toContain(warning);
+			});
+
+			test("Recommended with only Copilot CLI detected installs the default skills", async () => {
+				const { ops, stdout } = await runInit({
+					detectInstalledAgents: async () => ["github-copilot-cli"],
+				});
+
+				expect(stepKinds(ops)).toEqual(["skills"]);
+				expect(ops.calls[0]?.options).toMatchObject({
+					agents: ["cursor", "codex"],
+				});
+				expect(stdout).toContain(NO_AGENTS_FALLBACK_STATUS);
+			});
+
+			test("Custom -y with MCP flags leaves a detected Copilot CLI out", async () => {
+				const { ops, stderr } = await runInit({
+					mcpAuth: "api-key",
+					detectInstalledAgents: async () => [
+						"opencode",
+						"github-copilot-cli",
+					],
+				});
+
+				expect(stepKinds(ops)).toEqual(["skills", "mcp"]);
+				expect(ops.calls[0]?.options).toMatchObject({
+					agents: ["opencode"],
+				});
+				expect(ops.calls[1]?.options).toMatchObject({
+					agent: ["opencode"],
+				});
+				expect(stderr).toContain(skipped);
+			});
+
+			test("a named Copilot CLI still gets skills and MCP", async () => {
+				const { ops, stderr } = await runInit({
+					agent: ["github-copilot-cli"],
+				});
+
+				expect(stepKinds(ops)).toEqual(["skills", "mcp"]);
+				expect(ops.calls[1]?.options).toMatchObject({
+					agent: ["github-copilot-cli"],
+				});
+				expect(stderr).not.toContain("Skipping GitHub Copilot CLI");
+			});
+
+			test("a named Copilot CLI with --skill still gets skills", async () => {
+				const { ops, stderr } = await runInit({
+					agent: ["github-copilot-cli"],
+					skill: ["neon-postgres"],
+				});
+
+				expect(stepKinds(ops)).toEqual(["skills"]);
+				expect(ops.calls[0]?.options).toMatchObject({
+					agents: ["github-copilot-cli"],
+				});
+				expect(stderr).not.toContain("Skipping GitHub Copilot CLI");
+			});
+
+			test("the skills and MCP pickers list a detected Copilot CLI unchecked", async () => {
+				const picks: { available: string[]; detected: string[] }[] = [];
+				const { stderr } = await runInit({
+					yes: false,
+					detectInstalledAgents: async () => [
+						"opencode",
+						"github-copilot-cli",
+					],
+					pickAgentSetup: async () => "skills-mcp",
+					pickAgents: async (input: {
+						available: string[];
+						detected: string[];
+					}) => {
+						picks.push(input);
+						return input.detected;
+					},
+				});
+
+				expect(picks).toHaveLength(2);
+				for (const pick of picks) {
+					expect(pick.available).toContain("github-copilot-cli");
+					expect(pick.detected).toEqual(["opencode"]);
+				}
+				expect(stderr).not.toContain("Skipping GitHub Copilot CLI");
+			});
 		});
 	});
 

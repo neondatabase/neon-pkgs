@@ -487,6 +487,7 @@ function createRealtimeCollectionOptions<
 							keys,
 							changes,
 							config.getKey,
+							syncMode === "on-demand",
 						);
 						begin();
 						for (const message of batch.writes) write(message);

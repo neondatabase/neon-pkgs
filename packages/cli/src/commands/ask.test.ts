@@ -341,7 +341,82 @@ describe("neon ask", () => {
 		);
 	});
 
-	test("fails without --prompt", async ({ testCliCommand }) => {
+	test("takes the question as a positional", async ({ testCliCommand }) => {
+		const seen: unknown[] = [];
+		await withAskServer(
+			(_req, res, body) => {
+				seen.push(body);
+				res.statusCode = 200;
+				res.setHeader("Content-Type", "application/json");
+				res.end(JSON.stringify({ text: "A Neon branch is a copy." }));
+			},
+			async (url) => {
+				const table = await testCliCommand(
+					["ask", "What is a branch?", "--url", url],
+					{
+						apiKey: false,
+						outputTable: true,
+						snapshot: false,
+						env: ASK_ENV,
+					},
+				);
+				expect(table.stdout).toBe("A Neon branch is a copy.\n");
+				const json = await testCliCommand(
+					["ask", "What is a branch?", "--url", url],
+					{
+						apiKey: false,
+						output: "json",
+						snapshot: false,
+						env: ASK_ENV,
+					},
+				);
+				expect(JSON.parse(json.stdout)).toEqual({
+					text: "A Neon branch is a copy.",
+				});
+			},
+		);
+		expect(seen).toEqual([
+			{ prompt: "What is a branch?" },
+			{ prompt: "What is a branch?" },
+		]);
+	});
+
+	test("rejects a positional and --prompt together before calling the assistant", async ({
+		testCliCommand,
+	}) => {
+		const seen: unknown[] = [];
+		await withAskServer(
+			(_req, res, body) => {
+				seen.push(body);
+				res.statusCode = 200;
+				res.setHeader("Content-Type", "application/json");
+				res.end(JSON.stringify({ text: "unused" }));
+			},
+			async (url) => {
+				for (const args of [
+					["ask", "first", "--prompt", "second"],
+					["ask", "--prompt", "second", "first"],
+				]) {
+					const { stdout, stderr } = await testCliCommand(
+						[...args, "--url", url],
+						{
+							apiKey: false,
+							snapshot: false,
+							code: 1,
+							env: ASK_ENV,
+						},
+					);
+					expect(stdout).toBe("");
+					expect(stderr).toMatch(
+						/Pass either <question> or --prompt, not both/,
+					);
+				}
+			},
+		);
+		expect(seen).toEqual([]);
+	});
+
+	test("fails without a question", async ({ testCliCommand }) => {
 		const { stdout, stderr } = await testCliCommand(["ask"], {
 			apiKey: false,
 			snapshot: false,
@@ -349,20 +424,43 @@ describe("neon ask", () => {
 			env: ASK_ENV,
 		});
 		expect(stdout).toBe("");
-		expect(stderr).toMatch(/prompt/i);
+		expect(stderr).toMatch(/Pass a question: `neon ask "<question>"`/);
 	});
 
-	test("fails on empty --prompt", async ({ testCliCommand }) => {
-		const { stderr } = await testCliCommand(["ask", "--prompt", ""], {
-			apiKey: false,
-			snapshot: false,
-			code: 1,
-			env: ASK_ENV,
-		});
-		expect(stderr).toMatch(/--prompt needs a value/);
+	test("fails on an empty question", async ({ testCliCommand }) => {
+		const cases: Array<[string[], RegExp]> = [
+			[["ask", "--prompt", ""], /ERROR: --prompt needs a value\.\n$/],
+			[
+				["ask", "--no-prompt"],
+				/--no-prompt is not valid\. Pass <question> or --prompt\./,
+			],
+			[["ask", "   "], /<question> needs a value/],
+		];
+		for (const [args, message] of cases) {
+			const { stderr } = await testCliCommand(args, {
+				apiKey: false,
+				snapshot: false,
+				code: 1,
+				env: ASK_ENV,
+			});
+			expect(stderr).toMatch(message);
+		}
 	});
 
-	test("help lists --prompt and not the hosted URL", async ({
+	test("rejects a second positional", async ({ testCliCommand }) => {
+		const { stderr } = await testCliCommand(
+			["ask", "What is", "a branch?"],
+			{
+				apiKey: false,
+				snapshot: false,
+				code: 1,
+				env: ASK_ENV,
+			},
+		);
+		expect(stderr).toMatch(/Unknown command: a branch\?/);
+	});
+
+	test("help shows the positional first, lists --prompt, and hides the hosted URL", async ({
 		testCliCommand,
 	}) => {
 		const { stdout } = await testCliCommand(["ask", "--help"], {
@@ -370,6 +468,8 @@ describe("neon ask", () => {
 			snapshot: false,
 			env: ASK_ENV,
 		});
+		expect(stdout).toMatch(/^neon ask <question>\n/);
+		expect(stdout).toMatch(/neon ask "How do schema-only branches work\?"/);
 		expect(stdout).toMatch(/--prompt/);
 		expect(stdout).not.toMatch(/br-frosty-cell/);
 		expect(stdout).not.toMatch(/--url/);

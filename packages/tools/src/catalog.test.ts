@@ -173,6 +173,34 @@ describe("special mappings", () => {
 		});
 	});
 
+	test.each([
+		"consumption.perProjectV2",
+		"consumption.perBranchV2",
+	] as const)("%s sends group_by", async (id) => {
+		const requests: Request[] = [];
+		const tool = createNeonTool(id, {
+			apiKey: "test-key",
+			fetch: async (input, init) => {
+				requests.push(new Request(input, init));
+				return jsonResponse({ projects: [], branches: [] });
+			},
+		});
+
+		await tool.execute({
+			org_id: "org-id",
+			project_ids: ["project-id"],
+			from: "2026-01-01T00:00:00Z",
+			to: "2026-01-02T00:00:00Z",
+			granularity: "daily",
+			metrics: ["ai_gateway_total_tokens"],
+			group_by: "model",
+		});
+
+		expect(new URL(requests[0].url).searchParams.get("group_by")).toBe(
+			"model",
+		);
+	});
+
 	describe("postgres.dataApi.get", () => {
 		const input = {
 			project_id: "project-id",
@@ -815,6 +843,7 @@ describe("special mappings", () => {
 			"organizations.invitations.create",
 			"organizations.spendingLimit.set",
 			"organizations.spendingLimit.delete",
+			"organizations.spendingLimit.disable",
 			"organizations.apiKeys.create",
 			"organizations.apiKeys.revoke",
 		] as const) {
@@ -846,6 +875,8 @@ describe("special mappings", () => {
 			fetch: async (input, init) => {
 				const request = new Request(input, init);
 				requests.push(request);
+				if (request.url.endsWith("/billing/spending_limit"))
+					return jsonResponse({ spending_limit_cents: 5000 });
 				if (request.url.includes("/members")) {
 					return jsonResponse({
 						members: [

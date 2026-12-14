@@ -45,3 +45,5 @@ export {
 	pgParam,
 	rawSql,
 } from "./server/realtime.js";
+
+export type { RealtimeWrapper } from "./usage-metadata.js";

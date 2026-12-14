@@ -180,6 +180,37 @@ describe("TanStack subset loading lifecycle", () => {
 		expect(sealSubset).toHaveBeenCalledTimes(2);
 	});
 
+	it("cancels a queued demand promptly without letting later reads overtake the active read", async () => {
+		const { loader, readSubset } = fixture();
+		const active = deferred<SubsetReadResult<Row>>();
+		readSubset.mockImplementationOnce(() => active.promise);
+		const first = loader.loadSubset({ limit: 1 });
+		await vi.waitFor(() => expect(readSubset).toHaveBeenCalledOnce());
+		const cancellation = new AbortController();
+		let cancelled = false;
+		const queued = Promise.resolve(
+			loader.loadSubset({
+				limit: 2,
+				signal: cancellation.signal,
+			}),
+		).catch((error: unknown) => {
+			cancelled = true;
+			return error;
+		});
+		// Drain sealing microtasks so this demand is waiting behind the wire read.
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		cancellation.abort();
+		const last = loader.loadSubset({ limit: 3 });
+		await vi.waitFor(() => expect(cancelled).toBe(true));
+		expect(await queued).toHaveProperty("name", "AbortError");
+		expect(readSubset).toHaveBeenCalledOnce();
+		active.resolve(result());
+		await Promise.all([first, last]);
+		expect(readSubset).toHaveBeenCalledTimes(2);
+		await loader.loadSubset({ limit: 2 });
+		expect(readSubset).toHaveBeenCalledTimes(3);
+	});
+
 	it("does not record completion after failures and does not poison the next wire read", async () => {
 		const { loader, readSubset } = fixture();
 		const failure = new Error("subset query failed");

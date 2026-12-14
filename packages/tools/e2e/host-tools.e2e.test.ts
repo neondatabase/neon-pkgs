@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer, type IncomingMessage } from "node:http";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
@@ -157,14 +158,20 @@ describe.sequential("e2e — @neon/tools SQL tools", () => {
 		]);
 	});
 
-	it("SQL tools return dates and timestamps a JavaScript Date cannot hold as Postgres text", async () => {
-		const sql = `SELECT '294276-12-31 23:59:59'::timestamp AS last_timestamp,
+	it("SQL tools return dates and timestamps as Postgres text, and timestamptz as ISO when a JavaScript Date can hold it", async () => {
+		const sql = `SELECT '2026-11-25'::date AS day,
+			'2026-11-25 10:00:00.123456'::timestamp AS local_time,
+			ARRAY['2026-11-25'::date, NULL] AS days,
+			'294276-12-31 23:59:59'::timestamp AS last_timestamp,
 			'5874897-12-31'::date AS last_date,
 			'infinity'::timestamptz AS forever,
 			ARRAY['294276-12-31 23:59:59+00'::timestamptz, NULL] AS stamps,
 			'2026-11-25 10:00:00+00'::timestamptz AS today`;
 		const expected = [
 			{
+				day: "2026-11-25",
+				local_time: "2026-11-25 10:00:00.123456",
+				days: ["2026-11-25", null],
 				last_timestamp: "294276-12-31 23:59:59",
 				last_date: "5874897-12-31",
 				forever: "infinity",
@@ -893,6 +900,42 @@ describe.sequential("e2e — @neon/tools SQL tools", () => {
 		await expect(failure).rejects.toMatchObject({ status: 404 });
 	});
 
+	it("database.inspect keeps the driver's NeonDbError when the role cannot log in", async () => {
+		const role = "e2e_nologin";
+		await run(`CREATE ROLE ${role} LOGIN PASSWORD '${randomUUID()}'`);
+		try {
+			// connection_uri knows only roles the API has picked up from Postgres.
+			await expect
+				.poll(
+					async () =>
+						(
+							await neon.postgres.roles.list({
+								projectId,
+								branchId: mainBranchId,
+							})
+						).map((listed) => listed.name),
+					{ timeout: 60_000, interval: 2_000 },
+				)
+				.toContain(role);
+			await run(`ALTER ROLE ${role} NOLOGIN`);
+			const failure = tools["database.inspect"].execute(
+				{
+					project_id: projectId,
+					check: "table-sizes",
+					database_name: "neondb",
+				},
+				{ postgresRole: role },
+			);
+			await expect(failure).rejects.toBeInstanceOf(NeonDbError);
+			await expect(failure).rejects.toMatchObject({
+				severity: "FATAL",
+				code: expect.stringMatching(/^[0-9A-Z]{5}$/),
+			});
+		} finally {
+			await run(`DROP ROLE ${role}`);
+		}
+	});
+
 	it("migrations.prepare then complete with apply_changes applies to the parent and deletes the temporary branch", async () => {
 		const prepared = await tools["migrations.prepare"].execute({
 			project_id: projectId,
@@ -1025,6 +1068,77 @@ describe.sequential("e2e — @neon/tools SQL tools", () => {
 		expect(described.raw.indexes.map((index) => index.name)).toContain(
 			"items_name_idx",
 		);
+		expect(await branchExists(temporaryBranchId)).toBe(false);
+	});
+
+	const itemsIndexNames = async () => {
+		const { data } = await tools["schema.describeTable"].execute({
+			project_id: projectId,
+			table_name: "items",
+		});
+		return data.raw.indexes.map((index) => index.name);
+	};
+
+	it("queryTuning.complete applies CREATE INDEX CONCURRENTLY, which Postgres refuses inside a transaction", async () => {
+		const { data: prepared } = await tools["queryTuning.prepare"].execute({
+			project_id: projectId,
+			database_name: "neondb",
+			sql: "SELECT name FROM items WHERE id = 2",
+		});
+		const temporaryBranchId = prepared.complete.temporary_branch_id;
+		const statement =
+			"CREATE INDEX CONCURRENTLY items_id_name_idx ON items (id, name)";
+
+		const { data: completed } = await tools["queryTuning.complete"].execute(
+			{
+				...prepared.complete,
+				suggested_sql_statements: [statement],
+				apply_changes: true,
+			},
+		);
+		expect(completed).toMatchObject({
+			appliedChanges: [statement],
+			results: [[]],
+			deletedBranches: [temporaryBranchId],
+		});
+		expect(await itemsIndexNames()).toContain("items_id_name_idx");
+		expect(await branchExists(temporaryBranchId)).toBe(false);
+	});
+
+	it("queryTuning.complete stops at the first failing statement and says which ones were applied", async () => {
+		const { data: prepared } = await tools["queryTuning.prepare"].execute({
+			project_id: projectId,
+			database_name: "neondb",
+			sql: "SELECT count(*) FROM items WHERE lower(name) = 'b'",
+		});
+		const temporaryBranchId = prepared.complete.temporary_branch_id;
+
+		try {
+			const failure = tools["queryTuning.complete"].execute({
+				...prepared.complete,
+				suggested_sql_statements: [
+					"CREATE INDEX items_lower_name_idx ON items (lower(name))",
+					"CREATE INDEX missing_table_idx ON missing_table (id)",
+					"CREATE INDEX items_id_desc_idx ON items (id DESC)",
+				],
+				apply_changes: true,
+			});
+			await expect(failure).rejects.toBeInstanceOf(NeonDbError);
+			await expect(failure).rejects.toMatchObject({
+				code: "42P01",
+				message:
+					'Applied 1 of 3 statements; statement 2 failed: relation "missing_table" does not exist',
+			});
+			const indexes = await itemsIndexNames();
+			expect(indexes).toContain("items_lower_name_idx");
+			expect(indexes).not.toContain("items_id_desc_idx");
+		} finally {
+			await tools["queryTuning.complete"].execute({
+				...prepared.complete,
+				suggested_sql_statements: [],
+				apply_changes: false,
+			});
+		}
 		expect(await branchExists(temporaryBranchId)).toBe(false);
 	});
 

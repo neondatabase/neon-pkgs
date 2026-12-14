@@ -1,5 +1,59 @@
 # @neondatabase/config
 
+## 1.14.20
+
+### Patch Changes
+
+- 7f673d2: Wait for the `create_branch` operation to finish before returning a newly created branch in `neon checkout --create`, interactive `neon link` branch creation, and `@neon/config`'s `createBranch`. Previously, reading the new branch's Object Storage buckets immediately after creation could race with branch cloning and return an empty list, causing `neon checkout --create` to strip existing `AWS_*` variables from `.env.local`.
+- Updated dependencies [7596337]
+  - @neon/sdk@7.23.1
+
+## 1.14.19
+
+### Patch Changes
+
+- Updated dependencies [e05a45a]
+- Updated dependencies [a494710]
+- Updated dependencies [4b3e668]
+- Updated dependencies [9149ca9]
+- Updated dependencies [c3f03ac]
+  - @neon/sdk@7.23.0
+
+## 1.14.18
+
+### Patch Changes
+
+- Updated dependencies [e3645e3]
+- Updated dependencies [553e34e]
+  - @neon/sdk@7.22.0
+
+## 1.14.17
+
+### Patch Changes
+
+- Updated dependencies [3d6015a]
+  - @neon/sdk@7.21.0
+
+## 1.14.16
+
+### Patch Changes
+
+- 43d9513: `neon deploy`, `neon config apply`, and `pushConfig` no longer report a Realtime conflict on every run when `neon.ts` sets `allowedOrigins: ["*"]`. Neon stores `["*"]` as an empty list, and both allow every origin, so the two now count as the same setting.
+
+## 1.14.15
+
+### Patch Changes
+
+- Updated dependencies [6cc611d]
+  - @neon/sdk@7.20.0
+
+## 1.14.14
+
+### Patch Changes
+
+- Updated dependencies [de832d2]
+  - @neon/sdk@7.19.1
+
 ## 1.14.13
 
 ### Patch Changes

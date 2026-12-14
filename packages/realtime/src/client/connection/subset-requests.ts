@@ -25,13 +25,12 @@ interface SubsetRequestOwner {
 }
 
 interface Request {
-	readonly id: string;
+	id?: string;
 	readonly subset: ConnectionSealedSubset;
 	readonly resolve: (id: string) => void;
 	readonly reject: (error: unknown) => void;
 	cleanup?: () => void;
 	registration?: Registration;
-	liveId?: string;
 	settled: boolean;
 }
 
@@ -50,7 +49,6 @@ export class SubsetRequests {
 		if (signal?.aborted) return Promise.reject(signal.reason);
 		return new Promise<string>((resolve, reject) => {
 			const request: Request = {
-				id: this.owner.nextId(),
 				subset,
 				resolve,
 				reject,
@@ -58,28 +56,13 @@ export class SubsetRequests {
 			};
 			const abort = () => {
 				if (request.settled) return;
-				if (this.current === request && request.registration) {
+				if (
+					this.current === request &&
+					request.registration &&
+					request.id !== undefined
+				) {
 					try {
 						request.registration.cancel(signal?.reason);
-						if (
-							this.current === request &&
-							request.liveId &&
-							this.owner.liveId() === request.liveId
-						) {
-							if (
-								!this.owner.send({
-									type: "cancel_subset",
-									live_id: request.liveId,
-									epoch: request.registration.epoch,
-									subset_id: request.id,
-								})
-							)
-								this.owner.transportFailed(
-									new Error(
-										"Subset cancellation transport closed",
-									),
-								);
-						}
 					} catch (error) {
 						this.owner.transportFailed(error);
 					}
@@ -120,22 +103,20 @@ export class SubsetRequests {
 					);
 					continue;
 				}
+				// Queues are independent per parent; allocate only in wire order.
+				const id = this.owner.nextId();
+				request.id = id;
 				this.current = request;
-				request.liveId = liveId;
 				try {
-					request.registration = this.owner.register(
-						liveId,
-						request.id,
-						{
-							completed: () => {
-								if (request.settled) return;
-								request.settled = true;
-								request.cleanup?.();
-								request.resolve(request.id);
-							},
-							failed: (error) => this.fail(request, error),
+					request.registration = this.owner.register(liveId, id, {
+						completed: () => {
+							if (request.settled) return;
+							request.settled = true;
+							request.cleanup?.();
+							request.resolve(id);
 						},
-					);
+						failed: (error) => this.fail(request, error),
+					});
 				} catch (error) {
 					this.current = undefined;
 					this.fail(request, error);
@@ -147,7 +128,7 @@ export class SubsetRequests {
 							type: "read_subset",
 							live_id: liveId,
 							epoch: request.registration.epoch,
-							subset_id: request.id,
+							subset_id: id,
 							authorization: request.subset.capability,
 						})
 					)

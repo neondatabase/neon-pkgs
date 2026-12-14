@@ -1,4 +1,7 @@
-import type { LanguageModelV3CallOptions } from "@ai-sdk/provider";
+import type {
+	LanguageModelV3CallOptions,
+	LanguageModelV3Prompt,
+} from "@ai-sdk/provider";
 import { describe, expect, it } from "vitest";
 import { applyNeonCapabilities } from "./neon-capabilities.js";
 
@@ -178,5 +181,133 @@ describe("applyNeonCapabilities warnings", () => {
 				"topP was dropped and temperature kept",
 			),
 		});
+	});
+});
+
+describe("applyNeonCapabilities system messages", () => {
+	const system = (
+		content: string,
+		providerOptions?: LanguageModelV3CallOptions["providerOptions"],
+	): LanguageModelV3Prompt[number] => ({
+		role: "system",
+		content,
+		...(providerOptions ? { providerOptions } : {}),
+	});
+	const user = (text: string): LanguageModelV3Prompt[number] => ({
+		role: "user",
+		content: [{ type: "text", text }],
+	});
+	const assistant = (text: string): LanguageModelV3Prompt[number] => ({
+		role: "assistant",
+		content: [{ type: "text", text }],
+	});
+
+	it("joins consecutive system messages into one for Gemini", () => {
+		const { options, warnings } = applyNeonCapabilities(
+			"gemini-3-flash",
+			call({
+				prompt: [
+					system("Be terse."),
+					system("Answer in French."),
+					user("hi"),
+				],
+			}),
+		);
+
+		expect(options.prompt).toEqual([
+			system("Be terse.\n\nAnswer in French."),
+			user("hi"),
+		]);
+		expect(warnings).toEqual([]);
+	});
+
+	it("moves a later system message into the first one and keeps the turn order", () => {
+		const { options } = applyNeonCapabilities(
+			"gemini-3-flash",
+			call({
+				prompt: [
+					user("q1"),
+					system("Be terse."),
+					assistant("a1"),
+					system("Answer in French."),
+					user("q2"),
+				],
+			}),
+		);
+
+		expect(options.prompt).toEqual([
+			user("q1"),
+			system("Be terse.\n\nAnswer in French."),
+			assistant("a1"),
+			user("q2"),
+		]);
+	});
+
+	it("keeps the provider options of every merged system message", () => {
+		const { options } = applyNeonCapabilities(
+			"gemini-3-flash",
+			call({
+				prompt: [
+					system("a", { openaiCompatible: { name: "first" } }),
+					system("b", {
+						openaiCompatible: { extra: 1 },
+						other: { x: true },
+					}),
+					user("hi"),
+				],
+			}),
+		);
+
+		expect(options.prompt[0]).toEqual(
+			system("a\n\nb", {
+				openaiCompatible: { name: "first", extra: 1 },
+				other: { x: true },
+			}),
+		);
+	});
+
+	it("applies to Gemini ids behind the databricks- prefix", () => {
+		const { options } = applyNeonCapabilities(
+			"databricks-gemini-3-1-pro",
+			call({ prompt: [system("a"), system("b"), user("hi")] }),
+		);
+
+		expect(options.prompt).toEqual([system("a\n\nb"), user("hi")]);
+	});
+
+	it("leaves a single Gemini system message where it is", () => {
+		for (const prompt of [
+			[system("a"), user("hi")],
+			[user("q1"), assistant("a1"), system("a"), user("q2")],
+		]) {
+			const options = call({ prompt });
+			expect(
+				applyNeonCapabilities("gemini-3-flash", options).options,
+			).toBe(options);
+		}
+	});
+
+	it("sends every system message unchanged to models that accept several", () => {
+		const prompt = [
+			system("a"),
+			user("q1"),
+			assistant("a1"),
+			system("b"),
+			user("q2"),
+		];
+		for (const id of [
+			"llama-4-maverick",
+			"qwen3-next-80b-a3b-instruct",
+			"glm-5-2",
+			"gpt-oss-120b",
+			"kimi-k3",
+			"claude-opus-4-6",
+		]) {
+			const options = call({ prompt });
+			expect({
+				id,
+				prompt: applyNeonCapabilities(id, options).options.prompt,
+			}).toEqual({ id, prompt });
+		}
 	});
 });

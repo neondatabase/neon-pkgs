@@ -107,7 +107,66 @@ describe("link request scheduling", () => {
 		branches.reject(new NeonApiError("branches failed", { status: 500 }));
 		await flush();
 		project.reject(new NeonApiError("not found", { status: 404 }));
-		await expect(linked).rejects.toThrow("Project 'proj-1' not found");
+		await expect(linked).rejects.toThrow("Project 'proj-1' was not found");
+	});
+
+	test("a 403 on the project check gets the same message as a 404", async () => {
+		const { apiClient, project, branches } = gatedClient();
+		const contextFile = join(tempDir(), ".neon");
+		const linked = runLink(linkProps(apiClient, contextFile));
+		linked.catch(() => undefined);
+		await flush();
+		branches.resolve(BRANCHES);
+		project.reject(new NeonApiError("forbidden", { status: 403 }));
+		await expect(linked).rejects.toThrow(
+			"Project 'proj-1' was not found, or the current Neon credential cannot access it.",
+		);
+	});
+
+	const ssoErrors = [
+		"SSO_AUTHORIZATION_REQUIRED",
+		"SSO_ORG_CREDS_ONLY",
+	].flatMap((code) =>
+		[403, 404].map(
+			(status) => new NeonApiError("SSO", { status, data: { code } }),
+		),
+	);
+
+	test.each(
+		ssoErrors,
+	)("an SSO error on the project check reaches the global handler unchanged ($status $data.code)", async (sso) => {
+		const { apiClient, project, branches } = gatedClient();
+		const contextFile = join(tempDir(), ".neon");
+		const linked = runLink(linkProps(apiClient, contextFile));
+		linked.catch(() => undefined);
+		await flush();
+		branches.resolve(BRANCHES);
+		project.reject(sso);
+		await expect(linked).rejects.toBe(sso);
+		expect(existsSync(contextFile)).toBe(false);
+	});
+
+	test.each(
+		ssoErrors,
+	)("an SSO error on the org check for a new project reaches the global handler unchanged ($status $data.code)", async (sso) => {
+		const apiClient = {
+			listProjects: () => Promise.reject(sso),
+		};
+		const contextFile = join(tempDir(), ".neon");
+		const {
+			projectId: _project,
+			branch: _branch,
+			...props
+		} = linkProps(apiClient, contextFile);
+		await expect(
+			runLink({
+				...props,
+				orgId: "org-1",
+				projectName: "my-app",
+				regionId: "aws-us-east-2",
+			}),
+		).rejects.toBe(sso);
+		expect(existsSync(contextFile)).toBe(false);
 	});
 
 	test("on Claimable Neon, lists branches only after the project check", async () => {

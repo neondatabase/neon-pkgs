@@ -1,5 +1,7 @@
+import type { RealtimeWrapper } from "../usage-metadata.js";
 import type { NoInferCompat } from "./no-infer.js";
 import type { PostgreSQLParsers } from "./postgres/parsers.js";
+import type { WireColumn } from "./protocol/messages.js";
 import type { SealedLiveQuery } from "./sealed-query.js";
 import type { SealedSubset } from "./sealed-subset.js";
 import type { NonEmptyArray } from "./sealing.js";
@@ -472,7 +474,17 @@ export type AutoRenewingSubscription<Subscription> = Subscription & {
  *
  * @typeParam Row - Row produced by the subscribed query.
  */
+/** Metadata for one exposed result field; this is not a database schema. */
+export type LiveQueryColumn = Readonly<WireColumn>;
+
 export interface RawLiveQuerySubscription<Row> {
+	/**
+	 * Result columns for the current admission, including aliases/computed outputs.
+	 * Undefined before admission, during reconnect/expired-query re-admission,
+	 * and after closure/failure. A reset within the same admission retains them.
+	 * No rows or extra schema request are needed. Available by the live transition.
+	 */
+	getColumns(): readonly LiveQueryColumn[] | undefined;
 	/** Return the complete current lifecycle state. */
 	getState(): LiveQueryState;
 	/**
@@ -560,6 +572,8 @@ export interface MaterializedLiveQuerySubscription<Row>
 
 /** Configuration for a reusable Realtime browser client. */
 export interface RealtimeClientOptions {
+	/** Optional integration identity for usage telemetry. Unsupported values are ignored. */
+	readonly wrapper?: RealtimeWrapper;
 	/**
 	 * Realtime proxy WebSocket URL, using `wss:` outside local development.
 	 */

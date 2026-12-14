@@ -1,5 +1,29 @@
 # @neon/ai-sdk-provider
 
+## 1.9.1
+
+### Patch Changes
+
+- 0a4d9ac: Gemini models no longer fail with `Gemini models only support one system prompt.` when a call passes the `system` option together with system messages, or several system messages: the provider joins them into one for Gemini ids.
+
+## 1.9.0
+
+### Minor Changes
+
+- 0c002ce: Add `gemini-4-hydrogen` and `gemini-4-neon` to the known model ids, and drop the `temperature`, `topP`, `frequencyPenalty`, and `presencePenalty` call options both reject, each with a warning. Remove `deepseek-v4-1-flash`, which the gateway catalog no longer lists, from `NeonKnownModelId`; code that names it in a position typed as `NeonKnownModelId` no longer compiles, while `neon("deepseek-v4-1-flash")` still type-checks through the `string` fallback.
+
+## 1.8.0
+
+### Minor Changes
+
+- 9225d75: Accept an asynchronous getToken callback for short-lived AI Gateway bearer tokens across all model routes. Token acquisition respects request cancellation and is limited to thirty seconds, independently of inference duration. Existing static API key configuration continues to work.
+
+## 1.7.0
+
+### Minor Changes
+
+- Add `gemini-nano-banana-2-1` to the known model ids. The provider drops the `temperature`, `topP`, `frequencyPenalty`, and `presencePenalty` call options this model rejects and reports each in `result.warnings`.
+
 ## 1.6.0
 
 ### Minor Changes

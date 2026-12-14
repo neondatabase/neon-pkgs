@@ -73,6 +73,7 @@ describe("generated operation coverage", () => {
 			"auth.emailProvider.sendTest",
 			"organizations.invitations.create",
 			"organizations.spendingLimit.set",
+			"organizations.spendingLimit.disable",
 			"auth.webhooks.update",
 			"auth.emailProvider.update",
 			"postgres.dataApi.create",
@@ -253,8 +254,12 @@ describe("generated operation coverage", () => {
 			"The opaque credential id (e.g. nak_live_<32hex>).",
 		);
 		expect(description("functions.deploy", "zip")).toBe(
-			"Base64-encoded ZIP of the function source. Omit to reuse the latest bundle; required for the first deployment.",
+			"Base64 ZIP of the function source; required for the first deployment.",
 		);
+		expect(description("functions.deploy", "environment")).toBe(
+			"JSON map of environment variables; an empty value deletes one.",
+		);
+		expect(description("functions.deploy", "config")).toBeUndefined();
 		expect(
 			description("postgres.dataApi.create", "add_default_grants"),
 		).toBe(

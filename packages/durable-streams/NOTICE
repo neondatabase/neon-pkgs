@@ -1,0 +1,7 @@
+Durable Streams server library for Neon
+Copyright 2026 Databricks, Inc.
+
+Licensed under the Apache License, Version 2.0. See LICENSE.
+
+Protocol reference: https://github.com/durable-streams/durable-streams
+The upstream reference implementations are licensed under Apache-2.0.

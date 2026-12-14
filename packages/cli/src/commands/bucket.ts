@@ -35,7 +35,7 @@ const MAX_OBJECT_BYTES = 100 * 1024 * 1024; // 100 MB
 // object key/prefix) is always a positional, never a flag.
 const scopeOptions = {
 	"project-id": {
-		describe: "Project ID",
+		describe: "Project ID (default: .neon, else NEON_PROJECT_ID)",
 		type: "string",
 	},
 	branch: {
@@ -70,7 +70,7 @@ export const builder = (argv: yargs.Argv) =>
 		.usage("$0 bucket <sub-command> [options]")
 		.options({
 			"project-id": {
-				describe: "Project ID",
+				describe: "Project ID (default: .neon, else NEON_PROJECT_ID)",
 				type: "string",
 			},
 		})
@@ -381,11 +381,13 @@ const listObjects = async (
 			{ fields: ["name"], title: "folders" },
 		);
 	}
-	w.write(data.objects, {
-		fields: OBJECT_FIELDS,
-		title: "objects",
-		emptyMessage: "No objects found.",
-	});
+	if (data.objects.length > 0 || data.folders.length === 0) {
+		w.write(data.objects, {
+			fields: OBJECT_FIELDS,
+			title: "objects",
+			emptyMessage: "No objects found.",
+		});
+	}
 	w.end();
 
 	if (data.is_truncated && data.next_cursor) {

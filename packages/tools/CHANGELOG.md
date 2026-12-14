@@ -1,5 +1,82 @@
 # @neon/tools
 
+## 3.0.0
+
+### Major Changes
+
+- c64f85c: `functions.deploy` omits `config` from its input and output schemas until Functions config variables reach GA, and describes `environment` as all environment variables. Projects with config variables enabled can still pass `config` through `@neon/sdk`'s `neon.functions.deploy`.
+
+## 2.23.1
+
+### Patch Changes
+
+- 3864db3: `queryTuning.complete` now applies `suggested_sql_statements` one at a time, in order, outside a transaction, so `CREATE INDEX CONCURRENTLY` works. When one of several statements fails, the rest are skipped and the error says how many were already applied.
+- Updated dependencies [7596337]
+  - @neon/sdk@7.23.1
+  - @neon/effect@0.5.18
+
+## 2.23.0
+
+### Minor Changes
+
+- c3f03ac: The `consumption.perProjectV2` and `consumption.perBranchV2` tools take a `group_by` input (`model`) that splits AI Gateway metrics per model, and their results carry each value's `model`. `functions.deploy` accepts the `python314` runtime, and project settings add `postgres_telemetry_enabled`. `registerNeonTools` from `@neon/tools/mcp` no longer publishes the ±`Number.MAX_SAFE_INTEGER` bounds Zod adds to integer inputs; the tools still validate them.
+
+### Patch Changes
+
+- Updated dependencies [e05a45a]
+- Updated dependencies [a494710]
+- Updated dependencies [4b3e668]
+- Updated dependencies [9149ca9]
+- Updated dependencies [c3f03ac]
+  - @neon/sdk@7.23.0
+  - @neon/effect@0.5.17
+
+## 2.22.1
+
+### Patch Changes
+
+- e3645e3: Regenerate schemas from the refreshed Neon OpenAPI spec; no tool input or output changed.
+- e7f48be: A SQL statement still running when the SQL-over-HTTP request stops waiting for a response (300 seconds by default in Node) now throws `NeonClientError` saying Neon stopped it and to run longer statements over a direct Postgres connection, instead of a network error.
+- 553e34e: When a mutation's wait for its operations times out, the error now names the project, branch, and compute, lists the operations still running, and says to wait for them to finish and check the current state before retrying.
+- Updated dependencies [e3645e3]
+- Updated dependencies [553e34e]
+  - @neon/sdk@7.22.0
+  - @neon/effect@0.5.16
+
+## 2.22.0
+
+### Minor Changes
+
+- 3d6015a: `functions.deploy` takes a `config` input for config variables whose values the API returns, and `environment` now sets only write-only secret variables. Its output adds `secrets` and `config`. The `source` input of `logs.query` and `logs.fieldValues` accepts `ai_gateway`.
+
+### Patch Changes
+
+- b993df1: `resources.search` searches at most 20 projects at a time. It used to request every project of an organization at once, up to 1,200 open connections, which failed with `EMFILE` or `ECONNRESET` for accounts with many projects and broke other requests in the same process.
+- Updated dependencies [3d6015a]
+  - @neon/sdk@7.21.0
+  - @neon/effect@0.5.15
+
+## 2.21.5
+
+### Patch Changes
+
+- b53e694: `docs.get` (`get_doc`) rejects a slug that contains a NUL character with "Invalid doc slug: NUL characters are not allowed", reported as the caller's mistake. It used to send the request, get a 400 from neon.com, and fail as a server error.
+- 6cc611d: Regenerate schemas from the refreshed Neon OpenAPI spec. `zUpdateNeonAuthWebhookConfigBody` in `@neon/tools/schemas` gains a description; no tool input or output changed.
+- Updated dependencies [6cc611d]
+  - @neon/sdk@7.20.0
+  - @neon/effect@0.5.14
+
+## 2.21.4
+
+### Patch Changes
+
+- 4aedb06: The `auth.users.create` tool description now says the created user has no password.
+- 4fa7372: `database.inspect` rethrows the driver's `NeonDbError` when the connecting role cannot log in, instead of reporting it as an `InspectDiagnosticError`.
+- f9fdf56: SQL tools return `date` and `timestamp` (without time zone) values, and arrays of them, as the text Postgres sends, such as `"2026-11-25"` and `"2026-11-25 10:00:00.123456"`. Before, they were ISO strings built in the host's time zone: `"2026-11-25T00:00:00.000Z"` on a UTC host and `"2026-11-25T08:00:00.000Z"` in America/Los_Angeles. `timestamptz` values are unchanged.
+- Updated dependencies [de832d2]
+  - @neon/sdk@7.19.1
+  - @neon/effect@0.5.13
+
 ## 2.21.3
 
 ### Patch Changes

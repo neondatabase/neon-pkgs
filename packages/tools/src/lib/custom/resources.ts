@@ -10,6 +10,11 @@ import { matchesNameOrId } from "./organizations.js";
 
 export const DEFAULT_API_BASE_URL = "https://console.neon.tech/api/v2";
 const PROJECTS_PER_ORGANIZATION = 400;
+// Each project searched takes three requests, each on its own socket. All 400
+// at once open 1,200 sockets, past the 1,024 file descriptors of a Vercel
+// function, and every other request on that instance then fails with EMFILE.
+// 20 is where search latency stopped improving: 40 was no faster than 20.
+const PROJECTS_IN_FLIGHT = 20;
 
 export const searchResourcesInputSchema = z.strictObject({
 	query: z
@@ -36,6 +41,32 @@ export const consoleBaseUrl = (apiBaseUrl: string) =>
 export const isAccessRefusal = (error: unknown): boolean =>
 	error instanceof NeonApiError &&
 	(error.status === 403 || error.status === 404);
+
+/** Results keep input order; after the first failure no further item starts. */
+export const mapWithLimit = async <T, R>(
+	items: readonly T[],
+	limit: number,
+	run: (item: T) => Promise<R>,
+): Promise<R[]> => {
+	const results: R[] = [];
+	const queue = items.entries();
+	let failed = false;
+	const worker = async () => {
+		for (const [index, item] of queue) {
+			if (failed) return;
+			try {
+				results[index] = await run(item);
+			} catch (error) {
+				failed = true;
+				throw error;
+			}
+		}
+	};
+	await Promise.all(
+		Array.from({ length: Math.min(limit, items.length) }, worker),
+	);
+	return results;
+};
 
 /** A resource the API refuses to list is left out of the results; anything else fails the search. */
 const skipIfRefused = async <T>(read: () => Promise<T[]>): Promise<T[]> => {
@@ -116,8 +147,10 @@ const searchResources = async (
 				title: project.name,
 				url: link(projectPath(project.id)),
 			}));
-		const children = await Promise.all(
-			projects.map((project) => searchProject(project.id)),
+		const children = await mapWithLimit(
+			projects,
+			PROJECTS_IN_FLIGHT,
+			(project) => searchProject(project.id),
 		);
 		return [...matchingProjects, ...children.flat()];
 	};

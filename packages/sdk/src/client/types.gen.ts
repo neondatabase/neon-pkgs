@@ -4,6 +4,14 @@ export type ClientOptions = {
     baseUrl: 'https://console.neon.tech/api/v2' | (string & {});
 };
 
+export type VercelResourceTokenIdentity = {
+    project_id: string;
+    installation_id: string;
+    branch_id: string;
+    account_id: string;
+    expires_at: string;
+};
+
 export type ComputeUnit = number;
 
 export type Provisioner = string;
@@ -363,7 +371,7 @@ export type OperationsResponse = {
 /**
  * The action performed by the operation
  */
-export type OperationAction = 'create_compute' | 'create_timeline' | 'start_compute' | 'suspend_compute' | 'apply_config' | 'check_availability' | 'delete_timeline' | 'create_branch' | 'import_data' | 'tenant_ignore' | 'tenant_attach' | 'tenant_detach' | 'tenant_detach_safekeepers' | 'tenant_attach_safekeepers' | 'tenant_reattach' | 'replace_safekeeper' | 'disable_maintenance' | 'apply_storage_config' | 'prepare_secondary_pageserver' | 'switch_pageserver' | 'detach_parent_branch' | 'timeline_archive' | 'timeline_unarchive' | 'start_reserved_compute' | 'sync_dbs_and_roles_from_compute' | 'apply_schema_from_branch' | 'timeline_mark_invisible' | 'timeline_update_protected_config' | 'prewarm_replica' | 'promote_replica' | 'set_storage_non_dirty' | 'swap_binding_id' | 'finalize_migration' | 'mark_migration_prepared' | 'update_catalog' | 'epc_sync';
+export type OperationAction = 'create_compute' | 'create_timeline' | 'start_compute' | 'suspend_compute' | 'apply_config' | 'check_availability' | 'delete_timeline' | 'create_branch' | 'import_data' | 'tenant_ignore' | 'tenant_attach' | 'tenant_detach' | 'tenant_detach_safekeepers' | 'tenant_attach_safekeepers' | 'tenant_reattach' | 'replace_safekeeper' | 'disable_maintenance' | 'apply_storage_config' | 'prepare_secondary_pageserver' | 'switch_pageserver' | 'detach_parent_branch' | 'timeline_archive' | 'timeline_unarchive' | 'start_reserved_compute' | 'sync_dbs_and_roles_from_compute' | 'apply_schema_from_branch' | 'timeline_mark_invisible' | 'timeline_update_protected_config' | 'prewarm_replica' | 'promote_replica' | 'set_storage_non_dirty' | 'swap_binding_id' | 'finalize_migration' | 'mark_migration_prepared' | 'update_catalog' | 'epc_sync' | 'epc_endpoint_intent';
 
 /**
  * Lifecycle state of the operation. `scheduling`: queued, not yet started. `running`: actively executing. `finished`: completed successfully. `failed`: ended with a failure. `error`: ended with a terminal error. `cancelling`: cancellation requested but not yet complete. `cancelled`: stopped before completion. `skipped`: bypassed without executing.
@@ -789,6 +797,10 @@ export type AcceptProjectTransferRequestSatisfiesPlanError = {
 };
 
 export type ProjectSettingsData = {
+    /**
+     * Postgres telemetry preference for the project. Saving this preference in a project update restarts active computes, even when the value is unchanged.
+     */
+    postgres_telemetry_enabled?: boolean;
     quota?: ProjectQuota;
     allowed_ips?: AllowedIps;
     /**
@@ -980,7 +992,18 @@ export type ConsumptionHistoryPerProjectV2Response = {
      * Per-project consumption history entries for the requested time range.
      */
     projects: Array<ConsumptionHistoryPerProjectV2>;
+    degraded_sources?: ConsumptionHistoryDegradedSources;
 };
+
+/**
+ * Sources whose data is missing from this response because their read failed or their
+ * feature flag could not be evaluated. Only `ai_gateway` is reported today; failures of
+ * other sources are not listed here. When a source is listed, the absence of its metrics
+ * means the read failed, not that there was no usage, so retry the request before treating
+ * the usage as zero.
+ *
+ */
+export type ConsumptionHistoryDegradedSources = Array<'ai_gateway'>;
 
 export type ConsumptionHistoryPerProject = {
     /**
@@ -1009,6 +1032,7 @@ export type ConsumptionHistoryPerBranchV2Response = {
      * Per-branch consumption history records returned for the requested time range.
      */
     branches: Array<ConsumptionHistoryPerBranchV2>;
+    degraded_sources?: ConsumptionHistoryDegradedSources;
 };
 
 export type ConsumptionHistoryPerBranchV2 = {
@@ -1156,9 +1180,23 @@ export type ConsumptionMetricValue = {
      * Measured quantity for the metric named by `metric_name`.
      */
     value: number;
+    /**
+     * AI Gateway model the value belongs to, as the model's short id listed by
+     * `/v1/models` (for example `claude-opus-4-8`). Present only when the request sets
+     * `group_by=model`. Usage that has no model name is reported as `unknown`.
+     *
+     */
+    model?: string;
 };
 
 export type ConsumptionHistoryGranularity = 'hourly' | 'daily' | 'monthly';
+
+/**
+ * Dimension to split AI Gateway metrics by. `model` returns one value per model.
+ * Only available to organizations that have it enabled.
+ *
+ */
+export type ConsumptionHistoryGroupBy = 'model';
 
 export type ConsumptionHistoryQueryMetrics = Array<string>;
 
@@ -3614,17 +3652,38 @@ export type NeonAuthPluginConfigs = {
     logs_export?: NeonAuthLogsExportConfig;
 };
 
+/**
+ * Webhook configuration for Neon Auth. Each delivery is an HTTPS POST carrying the headers
+ * `Neon-Better-Auth-Signature`, `Neon-Better-Auth-Signature-Kid`, `Neon-Better-Auth-Timestamp`,
+ * `Neon-Better-Auth-Event-Type`, `Neon-Better-Auth-Event-Id` and `Neon-Better-Auth-Delivery-Attempt`.
+ * The `X-Neon-*` headers (`X-Neon-Signature`, `X-Neon-Signature-Kid`, and so on) carry identical values and are deprecated.
+ * The signature is an Ed25519 (`EdDSA`) detached JWS (`<header>..<signature>`) over `<timestamp>.<base64url(body)>`,
+ * where `<timestamp>` is the `Neon-Better-Auth-Timestamp` value (Unix milliseconds) and `body` is the raw request body.
+ * Verify it with the key whose `kid` matches `Neon-Better-Auth-Signature-Kid` from `<auth base URL>/.well-known/jwks.json`.
+ *
+ */
 export type NeonAuthWebhookConfig = {
     /**
      * Whether the webhook is active.
      */
     enabled: boolean;
     /**
-     * Destination URL that receives webhook event payloads.
+     * Destination URL that receives webhook event payloads. Must use `https://` and a public hostname:
+     * `localhost`, IP-address literals, hostnames that resolve to private or link-local addresses,
+     * URLs with embedded credentials, and Neon-hosted domains are rejected.
+     * The one exception under the Neon domains is a Neon Functions invocation URL
+     * (`https://br-<branch_id>-<slug>.compute.c-<N>.<region>.aws.neon.tech/...`), which is accepted.
+     *
      */
     webhook_url?: string;
     /**
      * Event types that trigger this webhook. Covers user lifecycle, email/OTP delivery, organization invitations, and phone verification events; see the enum for exact values.
+     *
+     * `send.otp` fires whenever an email OTP is sent and, when the phone number plugin is enabled, whenever a phone OTP is sent (`delivery_preference: "sms"`).
+     * It also fires for a first-time email OTP sign-in where no user exists yet: the payload's `user` then contains only `email` (lowercased)
+     * and `event_data.user_exists` is `false`. For an existing user, `user` carries the full user object and `user_exists` is `true`.
+     * A failed `send.otp` delivery for an email OTP is logged and the sign-in request still returns 200, so the response does not reveal whether an account exists.
+     *
      */
     enabled_events?: Array<'user.before_create' | 'user.created' | 'send.otp' | 'send.magic_link' | 'organization.invitation.created' | 'organization.invitation.accepted' | 'phone_number.verified'>;
     /**
@@ -3875,7 +3934,10 @@ export type NeonAuthEmailAndPasswordConfig = {
      */
     send_verification_email_on_sign_in: boolean;
     /**
-     * Whether to disable new user sign ups
+     * Whether to disable new user sign ups. When true, email and password sign-up is rejected, and an email OTP sign-in
+     * for an email with no account returns the same response as for a known account but sends no OTP, so the
+     * subsequent verification fails with `INVALID_OTP`. Existing users are unaffected.
+     *
      */
     disable_sign_up: boolean;
     /**
@@ -3907,7 +3969,10 @@ export type NeonAuthEmailAndPasswordConfigUpdate = {
      */
     send_verification_email_on_sign_in?: boolean;
     /**
-     * Whether to disable new user sign ups. When omitted, the current setting is not changed.
+     * Whether to disable new user sign ups. When true, email and password sign-up is rejected, and an email OTP sign-in
+     * for an email with no account returns the same response as for a known account but sends no OTP, so the
+     * subsequent verification fails with `INVALID_OTP`. Existing users are unaffected. When omitted, the current setting is not changed.
+     *
      */
     disable_sign_up?: boolean;
     /**
@@ -4373,7 +4438,7 @@ export type BranchStorageNotEnabled = {
 /**
  * The Neon service that emitted the log record.
  */
-export type ProjectBranchLogSource = 'function' | 'storage' | 'pg_endpoint' | 'neon_auth';
+export type ProjectBranchLogSource = 'function' | 'storage' | 'pg_endpoint' | 'neon_auth' | 'ai_gateway';
 
 /**
  * An OpenTelemetry severity level. A minimum severity includes every
@@ -4408,7 +4473,9 @@ export type ProjectBranchLogsInvalidQuery = {
     code: string;
     message: string;
     /**
-     * Machine-readable reason why the request was rejected:
+     * Machine-readable reason shared by the query and field-values endpoints.
+     * `invalid_cursor`, `invalid_logql`, `conflicting_filters`, and
+     * `response_too_large` apply only to the query endpoint.
      * - `time_range_too_large`: the requested window spans more than seven days.
      * - `invalid_time_range`: `end_time` is not after `start_time`.
      * - `conflicting_time_range`: both `since` and `start_time` were supplied.
@@ -4416,15 +4483,27 @@ export type ProjectBranchLogsInvalidQuery = {
      * different query.
      * - `unknown_field`: the requested `field_name` is not one of the fields the log fields
      * endpoint reports for this branch.
-     * - `invalid_logql`: the supplied `logql` expression does not parse, or uses a
-     * construct this endpoint does not accept.
+     * - `invalid_logql`: the effective log query is malformed, uses an unsupported
+     * construct, or exceeds 16,384 bytes after structured filters are compiled,
+     * values are quoted, and source exclusions are applied. The size limit applies
+     * to both raw `logql` and structured requests, including `body_contains`.
      * - `conflicting_filters`: `logql` was supplied alongside one or more structured
      * filters. Use one or the other.
+     * - `response_too_large`: the first read used to construct the requested page
+     * exceeds a read budget. This applies to every page request, including a
+     * request with `cursor`. See the query response limits below.
      *
      */
-    reason: 'time_range_too_large' | 'invalid_time_range' | 'conflicting_time_range' | 'invalid_cursor' | 'unknown_field' | 'invalid_logql' | 'conflicting_filters';
+    reason: 'time_range_too_large' | 'invalid_time_range' | 'conflicting_time_range' | 'invalid_cursor' | 'unknown_field' | 'invalid_logql' | 'conflicting_filters' | 'response_too_large';
 };
 
+/**
+ * The effective LogQL expression must fit within 16,384 bytes after
+ * structured filters are compiled, values are quoted, and source exclusions
+ * are applied. This applies to raw `logql` and all structured filters,
+ * including `body_contains`; larger queries return `invalid_logql`.
+ *
+ */
 export type ProjectBranchLogsQueryRequest = {
     /**
      * Length of the query window, ending at `end_time` or at the current
@@ -4446,7 +4525,10 @@ export type ProjectBranchLogsQueryRequest = {
      */
     end_time?: string;
     /**
-     * Maximum number of log records to return per page.
+     * Requested maximum number of log records per page. A complete
+     * timestamp group can cause a response to exceed this value, up to
+     * a maximum of 2,000 records.
+     *
      */
     limit?: number;
     /**
@@ -4500,15 +4582,19 @@ export type ProjectBranchLogsQueryRequest = {
      * Escape hatch for selections the structured filters cannot express: a
      * raw LogQL expression, evaluated against this branch's log stream.
      *
-     * Only stream selectors and line filters are accepted — no
-     * aggregations and no parser stages. Supplying this alongside any
-     * structured filter is rejected with `conflicting_filters` rather than
-     * silently ignoring one of them. `limit`, `sort_order`, and the time
-     * window still apply.
+     * Supported forms include one stream selector with `=`, `!=`, `=~`,
+     * and `!~` matchers, followed by optional line filters using `|=`,
+     * `!=`, `|~`, and `!~`. Matcher and filter values must be quoted strings.
+     * For example, `{service_name="postgres"} |= "ERROR"` selects matching
+     * log lines containing `ERROR`. Parser stages such as `| json` and
+     * `| logfmt`, aggregations, formatting stages such as `label_format`,
+     * `unwrap`, binary expressions, and multiple stream selectors are not
+     * supported. Unsupported expressions return `invalid_logql`.
      *
-     * This field passes the underlying query language through to the
-     * caller, so unlike the rest of this contract it may change as that
-     * backend changes. Prefer the structured filters where they suffice.
+     * Supplying this alongside any structured filter is rejected with
+     * `conflicting_filters`. `limit`, `sort_order`, and the time window
+     * still apply. The supported query-language subset may evolve;
+     * prefer structured filters where they suffice.
      *
      */
     logql?: string;
@@ -4543,7 +4629,7 @@ export type ProjectBranchLogRecord = {
      */
     scope_name?: string;
     /**
-     * The numeric OpenTelemetry severity.
+     * The numeric OpenTelemetry severity, when valid and available from the backend.
      */
     severity_number?: number;
     /**
@@ -4559,23 +4645,55 @@ export type ProjectBranchLogRecord = {
      */
     span_id?: string;
     /**
-     * Customer-defined OpenTelemetry log and resource attributes.
+     * Original OpenTelemetry log and resource attributes when available
+     * from the backend, preserving their keys and JSON types. Empty when
+     * no attributes are available.
+     *
      */
     attributes: {
         [key: string]: unknown;
     };
 };
 
+/**
+ * A response contains at most 2,000 records. Each read used to construct
+ * a page has a 10 MiB encoded-response limit and a 1 MiB aggregate limit
+ * on serialized original attributes, including records fetched to determine
+ * the page boundary and cursor.
+ *
+ * Every page request, including a request with `cursor`, starts by reading
+ * records for that page. If this first read exceeds a budget, the request
+ * returns HTTP 400 with `response_too_large`. If that read fits but a later
+ * read to complete its timestamp group exceeds a budget, the request
+ * returns HTTP 200 with the fitting records, `is_truncated=true`, and no
+ * `next_cursor`. A group with more than 2,000 records, or one cut short by
+ * a scan limit, can also produce this terminal truncated response. Without
+ * a cursor, the same sequence cannot resume the remaining group or later
+ * records in the requested window.
+ *
+ * A record whose original attributes exceed 1 MiB cannot be returned. Such
+ * a record is not skipped, and valid attributes are not omitted or trimmed
+ * to make it fit. Smaller page limits can reduce aggregate overflow, but
+ * cannot make one oversized record or a whole over-budget timestamp group
+ * fit. Smaller time windows cannot split identical timestamps. More
+ * selective filters can help only when records have distinguishing fields.
+ *
+ */
 export type ProjectBranchLogsQueryResponse = {
     logs: Array<ProjectBranchLogRecord>;
     /**
-     * Pagination cursor to pass as `cursor` on the next request. Empty
-     * when the response is not truncated.
+     * Pagination cursor to pass as `cursor` on the next request when safe
+     * continuation is possible. It can be absent even when `is_truncated`
+     * is true, including when a timestamp group exceeds a read budget.
+     * Without a cursor, that query cannot resume the remaining group.
      *
      */
     next_cursor?: string;
     /**
-     * True when more records matched than were returned.
+     * True when more records may remain; a continuation request can be
+     * empty. This does not guarantee resumability: `next_cursor` can be
+     * absent when a timestamp group cannot fit within a read budget.
+     *
      */
     is_truncated: boolean;
 };
@@ -4988,13 +5106,33 @@ export type NeonFunctionDeployment = {
     runtime: string;
     created_at: string;
     /**
-     * The NAMES of the deployment's environment variables, sorted.
-     * Values are encrypted at rest and are never returned — they are
-     * write-only. To change a value, deploy the variable with the new
-     * value; to remove a variable, deploy it with an empty value.
+     * The NAMES of ALL the deployment's environment variables, secrets
+     * and config alike, sorted. Omitted when there are none. `secrets`
+     * and `config` split the same names by class.
      *
      */
     environment?: Array<string>;
+    /**
+     * The NAMES of the deployment's secret variables, sorted. Omitted
+     * when there are none. Secret values are encrypted at rest and are
+     * never returned — they are write-only. To change a value, deploy
+     * the variable with the new value in `environment`; to remove it,
+     * deploy it with an empty value in `environment`. A secret can never
+     * become config.
+     *
+     */
+    secrets?: Array<string>;
+    /**
+     * The deployment's config variables, name to value. Omitted when
+     * there are none. Config values are encrypted at rest but are
+     * returned here. To change one, deploy it in `config`; to remove it,
+     * deploy it with an empty value in `config`; to make it a secret,
+     * deploy it with a value in `environment`.
+     *
+     */
+    config?: {
+        [key: string]: string;
+    };
     /**
      * Human-readable reason the deployment build failed. Present only
      * when `status` is `failed`.
@@ -5357,8 +5495,8 @@ export type NeonFunctionDeploymentResponse = {
 export type FunctionDeployRequest = {
     /**
      * Optional ZIP archive of the function source code. Omit to reuse the
-     * latest version's bundle (a config-only change). Required for the
-     * first deployment of a function.
+     * latest successful deployment's bundle (a config-only change).
+     * Required for the first deployment of a function.
      *
      * Place `index.mjs` or `index.js` at the archive root, without a
      * containing directory. If both exist, `index.mjs` is loaded. Export a
@@ -5372,12 +5510,25 @@ export type FunctionDeployRequest = {
      * relative paths preserved (including `node_modules` for external
      * packages). Node.js built-in modules do not need to be bundled.
      * The API does not transpile, bundle, or install dependencies.
-     * The ZIP is limited to 32 MiB compressed and 128 MiB extracted, with
-     * at most 32,768 entries and 64 MiB per file. Bundle large dependency
-     * trees to keep the archive small. ZIPs larger than 32 MiB are rejected
-     * with HTTP 413 before creating a deployment. The extracted-size,
-     * entry-count, and per-file limits are enforced during the asynchronous
-     * build; an accepted upload that exceeds them fails the build.
+     * The ZIP is limited to 256 MiB compressed and 1 GiB extracted, with
+     * at most 262,144 entries and 262,144 directories (counting those its
+     * file paths imply). A single file may be as large as the whole
+     * 1 GiB. Archives with more than 65,535 entries need ZIP64, which
+     * standard zip tools write automatically. Bundle large dependency
+     * trees to keep the archive small. ZIPs larger than 256 MiB are
+     * rejected with HTTP 413 before creating a deployment. The
+     * extracted-size, entry and directory limits are enforced during the
+     * asynchronous build; an accepted upload that exceeds them fails the
+     * build.
+     *
+     * The build also repackages the files into a compressed image that
+     * must fit in the build's 256 MiB of scratch space, so a little under
+     * 256 MiB in practice. The image is usually no larger than the
+     * ZIP, but large, highly compressible files (such as big source maps
+     * or generated JavaScript) can make it a few percent larger, so a ZIP
+     * close to 256 MiB made mostly of such files can fail the build with
+     * an `image_too_large` error. Remove files the function does not
+     * need, or split the code across several functions.
      *
      * For example, a self-contained ESM bundle needs only `index.mjs`
      * at the ZIP root. The Neon CLI bundles source into this layout by
@@ -5386,19 +5537,46 @@ export type FunctionDeployRequest = {
      *
      */
     zip?: Blob | File;
-    runtime?: 'nodejs24';
     /**
-     * Optional JSON object (a string-to-string map) of environment
-     * variables for the deployment, e.g. {"KEY":"VALUE"}. Carried as a
-     * JSON-encoded string because multipart form data does not support
-     * typed object parts.
+     * The function's runtime. Without it, a new function runs on
+     * `nodejs24` and an existing one keeps its runtime; a function's
+     * runtime never changes, so naming a different one is refused.
+     * `python314` runs a Python ASGI app from a bundle the Neon CLI
+     * builds. It is available only to accounts it is enabled for;
+     * others get HTTP 403.
      *
-     * Values are write-only: they are encrypted at rest, and responses
-     * carry only the variable names (the `environment` array), never the
-     * values.
+     */
+    runtime?: 'nodejs24' | 'python314';
+    /**
+     * Optional JSON object (a string-to-string map) patching the
+     * deployment's SECRET variables, e.g. {"KEY":"VALUE"}: a non-empty
+     * value upserts, an empty string deletes, and names absent from the
+     * patch are inherited from the latest successful deployment. Carried
+     * as a JSON-encoded string because multipart form data does not
+     * support typed object parts.
+     *
+     * Secret values are write-only: they are encrypted at rest, and
+     * responses carry only their names (the `secrets` array and the
+     * `environment` union), never the values. Setting a value here for a
+     * name that is currently config moves it to the secret set. A name
+     * given in both `environment` and `config` is rejected (400).
      *
      */
     environment?: string;
+    /**
+     * Optional JSON object (a string-to-string map) patching the
+     * deployment's CONFIG variables, with the same patch semantics as
+     * `environment`. Config values are encrypted at rest but ARE returned
+     * by the API (the `config` map), so use it only for values that may
+     * be read back. Setting a value for a name that is currently a secret
+     * is rejected (409, `secret_reclassified`): a secret never becomes
+     * readable. Delete the secret first, then set the config variable in a
+     * later deployment. While config variables are not yet available for
+     * the project, a deployment that supplies `config` is rejected (400,
+     * `function_config_variables_unavailable`).
+     *
+     */
+    config?: string;
 };
 
 /**
@@ -6001,7 +6179,12 @@ export type UpdateProjectResponses = {
     /**
      * Updated the specified project
      */
-    200: ProjectResponse & OperationsResponse;
+    200: ProjectResponse & OperationsResponse & {
+        /**
+         * IDs of compute endpoints whose restarts could not be scheduled.
+         */
+        failed_restart_endpoint_ids?: Array<string>;
+    };
 };
 
 export type UpdateProjectResponse = UpdateProjectResponses[keyof UpdateProjectResponses];
@@ -11923,6 +12106,18 @@ export type GetConsumptionHistoryPerProjectV2Data = {
          *
          */
         metrics: ConsumptionHistoryQueryMetrics;
+        /**
+         * Optional. `model` returns each AI Gateway metric once per model, with the model name in
+         * each metric value's `model` field. Every requested metric must be an `ai_gateway_*`
+         * metric, and summing a metric over its models gives the ungrouped value. Omit it for
+         * the default response, which has no `model` field. Only available to organizations
+         * that have it enabled. An account without an organization, or an organization
+         * without it, gets a 400 with the message "group_by is not available" when the
+         * request would read AI Gateway metrics; a request with nothing to read returns an
+         * empty 200.
+         *
+         */
+        group_by?: ConsumptionHistoryGroupBy;
     };
     url: '/consumption_history/v2/projects';
 };
@@ -12080,6 +12275,18 @@ export type GetConsumptionHistoryPerBranchV2Data = {
          *
          */
         metrics: ConsumptionHistoryQueryMetrics;
+        /**
+         * Optional. `model` returns each AI Gateway metric once per model, with the model name in
+         * each metric value's `model` field. Every requested metric must be an `ai_gateway_*`
+         * metric, and summing a metric over its models gives the ungrouped value. Omit it for
+         * the default response, which has no `model` field. Only available to organizations
+         * that have it enabled. An account without an organization, or an organization
+         * without it, gets a 400 with the message "group_by is not available" when the
+         * request would read AI Gateway metrics; a request with nothing to read returns an
+         * empty 200.
+         *
+         */
+        group_by?: ConsumptionHistoryGroupBy;
     };
     url: '/consumption_history/v2/branches';
 };
@@ -14000,6 +14207,12 @@ export type QueryProjectBranchLogsErrors = {
      */
     404: ProjectBranchLogsNotAvailable;
     /**
+     * Log read capacity is exhausted. Retrying this read request is safe.
+     * Wait for the delay in Retry-After before retrying.
+     *
+     */
+    429: GeneralError;
+    /**
      * General Error.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
@@ -14054,6 +14267,12 @@ export type ListProjectBranchLogFieldsErrors = {
      *
      */
     404: ProjectBranchLogsNotAvailable;
+    /**
+     * Log read capacity is exhausted. Retrying this read request is safe.
+     * Wait for the delay in Retry-After before retrying.
+     *
+     */
+    429: GeneralError;
     /**
      * General Error.
      *
@@ -14124,7 +14343,8 @@ export type ListProjectBranchLogFieldValuesData = {
         /**
          * Only consider records emitted by this Neon service. `neon_auth` returns
          * a 404 `telemetry_not_enabled` response when Neon Auth logs are not enabled
-         * for this project.
+         * for this project. `ai_gateway` returns a 404 `telemetry_not_enabled`
+         * response when AI Gateway logs are not enabled for this project.
          *
          */
         source?: ProjectBranchLogSource;
@@ -14153,6 +14373,12 @@ export type ListProjectBranchLogFieldValuesErrors = {
      *
      */
     404: ProjectBranchLogsNotAvailable;
+    /**
+     * Log read capacity is exhausted. Retrying this read request is safe.
+     * Wait for the delay in Retry-After before retrying.
+     *
+     */
+    429: GeneralError;
     /**
      * General Error.
      *
@@ -14706,6 +14932,12 @@ export type RevealCredentialData = {
 };
 
 export type RevealCredentialErrors = {
+    /**
+     * The credential's AI Gateway policy is managed by Neon, so it can't
+     * be revealed (code `AIGW_CREDENTIAL_NEON_MANAGED`).
+     *
+     */
+    403: GeneralError;
     /**
      * Credential not found
      */

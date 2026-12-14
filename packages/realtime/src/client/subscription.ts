@@ -150,7 +150,6 @@ export class Subscription<Row>
 						error: this.refreshError,
 					}),
 				);
-				this.stopAutoRenew?.();
 			},
 			subscription: this,
 		});
@@ -179,9 +178,14 @@ export class Subscription<Row>
 
 	admit(columns: readonly WireColumn[]): void {
 		validateColumns(columns);
-		this.columns = columns;
+		this.columns = Object.freeze(
+			columns.map((column) => Object.freeze({ ...column })),
+		);
 		if (this.mode === "on-demand") this.onDemandContinuity = true;
 	}
+
+	getColumns = (): readonly Readonly<WireColumn>[] | undefined =>
+		this.state.status === "error" || this.closed ? undefined : this.columns;
 
 	getState = (): LiveQueryState => this.state;
 
@@ -271,10 +275,15 @@ export class Subscription<Row>
 				: undefined;
 		if (precedingState && !this.refreshError)
 			this.setLifecycle(connectingState);
+		const refreshError = this.refreshError;
 		return this.owner
 			.renew(this, query)
 			.then(() => {
-				if (this.refreshError && !this.closed) {
+				if (
+					refreshError &&
+					this.refreshError === refreshError &&
+					!this.closed
+				) {
 					this.refreshError = undefined;
 					const state =
 						this.stateBeforeRefreshError ?? connectingState;
@@ -479,6 +488,7 @@ export class Subscription<Row>
 	}
 
 	fail(error: ConnectionCoordinatorError): void {
+		this.columns = undefined;
 		this.stopAutoRenew?.();
 		this.queryRefresh.stop();
 		this.refreshError = undefined;
@@ -501,6 +511,7 @@ export class Subscription<Row>
 	markClosed(): void {
 		if (this.closed) return;
 		this.closed = true;
+		this.columns = undefined;
 		this.stopAutoRenew?.();
 		this.queryRefresh.stop();
 		this.transactions.close();

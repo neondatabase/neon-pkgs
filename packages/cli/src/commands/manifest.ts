@@ -203,7 +203,7 @@ export const commandManifest: CommandEntry[] = [
 		load: () => import("./skills.js"),
 	},
 	{
-		command: "ask",
+		command: "ask [question]",
 		describe: "Ask a question about Neon",
 		load: () => import("./ask.js"),
 	},
@@ -213,7 +213,7 @@ export const commandManifest: CommandEntry[] = [
 		load: () => import("./feedback.js"),
 	},
 	{
-		command: "docs [query]",
+		command: "docs [terms]",
 		describe: "Search neon.com docs, guides, and more",
 		load: () => import("./docs.js"),
 	},

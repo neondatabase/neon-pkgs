@@ -46,7 +46,7 @@ import {
 } from "./env_output.js";
 
 export type EnvPullProps = BranchScopeProps & {
-	/** Target dotenv file, relative to cwd. Defaults to the project directory's `.env`, else `.env.local`. */
+	/** Target dotenv file, relative to cwd. Defaults to {@link resolveEnvFilePath}'s choice in the project directory. */
 	file?: string;
 	/** Working directory to resolve neon.ts / write the .env file in. Defaults to cwd (tests). */
 	cwd?: string;
@@ -98,7 +98,10 @@ export const builder = (argv: yargs.Argv) =>
 	argv
 		.usage("$0 env <sub-command> [options]")
 		.options({
-			"project-id": { describe: "Project ID", type: "string" },
+			"project-id": {
+				describe: "Project ID (default: .neon, else NEON_PROJECT_ID)",
+				type: "string",
+			},
 			branch: { describe: "Branch ID or name", type: "string" },
 		})
 		.middleware(fillSingleProject as any)
@@ -112,9 +115,10 @@ export const builder = (argv: yargs.Argv) =>
 						file: {
 							describe:
 								"Target .env file to write, relative to cwd. Defaults to an existing " +
-								".env, otherwise .env.local, in the project directory (next to " +
-								".neon, or cwd without one). Only Neon variables are updated; " +
-								"other lines are preserved.",
+								".env, else an existing .env.local, in the project directory (next to " +
+								".neon, or cwd without one); with neither, .env in a Nuxt app and " +
+								".env.local otherwise. Only Neon variables are updated; other lines " +
+								"are preserved.",
 							type: "string",
 						},
 						service: servicesOption({
@@ -157,12 +161,12 @@ export const builder = (argv: yargs.Argv) =>
 							"     which pulls the default AI Gateway credential.",
 							"",
 							"On an unclaimed Claimable Neon project, neon.ts is still the source",
-							"of truth when it only declares Postgres, Auth, and the Data API.",
-							"A neon.ts that declares Realtime, AI Gateway, Functions, or Object Storage",
-							"fails: those cannot be used until the project is claimed. Without",
-							"a neon.ts, a bare pull writes provisioned Postgres, Auth, and Data",
-							"API. Naming unsupported services with --service / --env warns",
-							"and writes nothing for them.",
+							"of truth when it only declares Postgres, Auth, the Data API, and",
+							"Realtime. A neon.ts that declares AI Gateway, Functions, or Object",
+							"Storage fails: those cannot be used until the project is claimed.",
+							"Without a neon.ts, a bare pull writes provisioned Postgres, Auth,",
+							"Data API, and Realtime. Naming unsupported services with --service /",
+							"--env warns and writes nothing for them.",
 							"",
 							"When neon.ts declares a service the branch does not have yet, the",
 							"pull writes the rest and names what `deploy` still has to provision.",
@@ -175,7 +179,7 @@ export const builder = (argv: yargs.Argv) =>
 					)
 					.example(
 						"$0 env pull",
-						"Write the linked branch's Neon vars into .env.local (or .env if present)",
+						"Write the linked branch's Neon vars into the project's .env or .env.local",
 					)
 					.example(
 						"$0 env pull --branch preview --file .env.preview",

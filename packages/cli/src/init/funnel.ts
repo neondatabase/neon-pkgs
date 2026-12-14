@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { stripVTControlCharacters } from "node:util";
-import { redactCredentialTokenIds, trackEvent } from "../analytics.js";
+import { redactErrorText, trackEvent } from "../analytics.js";
 import { codeFromBody, isNeonApiError } from "../api.js";
 import { AuthRefreshError } from "../auth.js";
 import {
@@ -72,7 +72,10 @@ export type InitFunnelEnd = {
 	config: InitFunnelConfig | null;
 	services: NeonService[] | null;
 	outcome: InitFunnelOutcome;
-	/** The failure `neon init` exited with, which `CLI Error` reports too; else the first recorded. */
+	/**
+	 * The failure `neon init` exited with, which `CLI Error` reports too; else the first recorded.
+	 * A `pending` run can carry `skills`: default agent setup skipped skills on a Node.js too old for the skills CLI.
+	 */
 	error_step: InitFunnelErrorStep | null;
 	error_code: ErrorCode | null;
 	error_message: string | null;
@@ -203,7 +206,7 @@ export const initErrorCode = (error: unknown): ErrorCode => {
 
 export const initErrorMessage = (error: unknown): string => {
 	const raw = error instanceof Error ? error.message : String(error);
-	return redactCredentialTokenIds(stripVTControlCharacters(raw)).slice(
+	return redactErrorText(stripVTControlCharacters(raw)).slice(
 		0,
 		ERROR_MESSAGE_LIMIT,
 	);

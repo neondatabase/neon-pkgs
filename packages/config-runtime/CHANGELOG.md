@@ -1,5 +1,50 @@
 # @neondatabase/config-runtime
 
+## 1.14.11
+
+### Patch Changes
+
+- Updated dependencies [7f673d2]
+  - @neon/config@1.14.20
+
+## 1.14.10
+
+### Patch Changes
+
+- @neon/config@1.14.19
+
+## 1.14.9
+
+### Patch Changes
+
+- @neon/config@1.14.18
+
+## 1.14.8
+
+### Patch Changes
+
+- @neon/config@1.14.17
+
+## 1.14.7
+
+### Patch Changes
+
+- 43d9513: `neon deploy`, `neon config apply`, and `pushConfig` no longer report a Realtime conflict on every run when `neon.ts` sets `allowedOrigins: ["*"]`. Neon stores `["*"]` as an empty list, and both allow every origin, so the two now count as the same setting.
+- Updated dependencies [43d9513]
+  - @neon/config@1.14.16
+
+## 1.14.6
+
+### Patch Changes
+
+- @neon/config@1.14.15
+
+## 1.14.5
+
+### Patch Changes
+
+- @neon/config@1.14.14
+
 ## 1.14.4
 
 ### Patch Changes

@@ -10,6 +10,39 @@ const TELEMETRY_BLOCKERS = ["DISABLE_TELEMETRY", "DO_NOT_TRACK"] as const;
  * it refuse positional arguments.
  */
 const PARENT_NPM_EXEC = ["NPM_CONFIG_PACKAGE", "NPM_CONFIG_CALL"];
+/**
+ * The skills CLI's git wrapper refuses to run when the environment configures any key containing
+ * `core.fsmonitor`, and GitHub Copilot CLI exports `core.fsmonitor=false` to every command. Only
+ * that key is dropped: other git config in the environment, such as `core.autocrlf`, applies to
+ * the skills CLI's clones.
+ */
+const REFUSED_GIT_CONFIG_KEY = "core.fsmonitor";
+
+const dropRefusedGitConfig = (env: NodeJS.ProcessEnv): void => {
+	const count = Number(env.GIT_CONFIG_COUNT);
+	if (!Number.isInteger(count) || count <= 0) {
+		return;
+	}
+	const kept: [string | undefined, string | undefined][] = [];
+	for (let i = 0; i < count; i += 1) {
+		const key = env[`GIT_CONFIG_KEY_${i}`];
+		if (!key?.trim().toLowerCase().includes(REFUSED_GIT_CONFIG_KEY)) {
+			kept.push([key, env[`GIT_CONFIG_VALUE_${i}`]]);
+		}
+	}
+	if (kept.length === count) {
+		return;
+	}
+	for (let i = 0; i < count; i += 1) {
+		delete env[`GIT_CONFIG_KEY_${i}`];
+		delete env[`GIT_CONFIG_VALUE_${i}`];
+	}
+	kept.forEach(([key, value], i) => {
+		env[`GIT_CONFIG_KEY_${i}`] = key;
+		env[`GIT_CONFIG_VALUE_${i}`] = value;
+	});
+	env.GIT_CONFIG_COUNT = String(kept.length);
+};
 
 export type SkillsMetadataCommand = "skills";
 
@@ -35,6 +68,7 @@ export const skillsChildEnv = (
 			delete env[key];
 		}
 	}
+	dropRefusedGitConfig(env);
 	return env;
 };
 
@@ -68,13 +102,20 @@ export const nodeMeetsMinimum = (current: string, minimum: string): boolean => {
 	return true;
 };
 
+export const skillsNodeError = (
+	version = process.version,
+): Error | undefined =>
+	nodeMeetsMinimum(version, SKILLS_MIN_NODE)
+		? undefined
+		: new Error(
+				`neon skills needs Node.js ${SKILLS_MIN_NODE} or newer to run the skills CLI. This process is Node.js ${version.replace(/^v/, "")}. Upgrade Node.js, then retry.`,
+			);
+
 export const assertSkillsNode = (version = process.version): void => {
-	if (nodeMeetsMinimum(version, SKILLS_MIN_NODE)) {
-		return;
+	const error = skillsNodeError(version);
+	if (error) {
+		throw error;
 	}
-	throw new Error(
-		`neon skills needs Node.js ${SKILLS_MIN_NODE} or newer to run the skills CLI. This process is Node.js ${version.replace(/^v/, "")}. Upgrade Node.js, then retry.`,
-	);
 };
 
 /** A bare `skills` makes npx run any copy already installed globally or cached, however old. */
@@ -172,6 +213,14 @@ export const skillsUpdateArgs = (options: { global: boolean }): string[] => [
 	"-y",
 ];
 
+/**
+ * The skills CLI clones `neondatabase/*` sources with Git, but it already downloads some GitHub
+ * owners' skills without Git, so a missing git is reported from its failure instead of checked
+ * before it runs.
+ */
+const SKILLS_GIT_MISSING =
+	'Downloading Neon skills needs Git, and "git" was not found on PATH. Install Git (https://git-scm.com/downloads) or add it to PATH, then retry.';
+
 export type SkillsRunResult = {
 	stdout: string;
 	stderr: string;
@@ -200,6 +249,9 @@ export const runSkillsCli = async (options: {
 			const childOut = [error.stderr, error.stdout]
 				.filter((part) => typeof part === "string" && part.length > 0)
 				.join("\n");
+			if (childOut.includes("spawn git ENOENT")) {
+				throw new Error(SKILLS_GIT_MISSING);
+			}
 			const detail = childOut.length > 0 ? childOut : error.shortMessage;
 			throw new Error(
 				detail.length > 0

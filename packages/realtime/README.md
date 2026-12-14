@@ -105,7 +105,9 @@ Each call issues fresh credentials for the captured definition.
 A subset selects the parent's full output from the reserved `__parent` relation,
 with optional filtering, ordering, limit and offset. Its placeholders start at
 `$1` independently of the parent's. A grant is bound to that exact parent;
-the service validates the subset's structure when it is read. Put row access
+the service validates the subset's structure when it is read. Sealing does not
+parse or authorize the subset SQL: the backend independently rejects reads
+outside `__parent`, even if the application server sealed them. Put row access
 restrictions in the parent because an on-demand subscription receives its
 complete change stream, including changes to unloaded rows. Subset grants
 cannot subscribe to or renew a parent query.
@@ -591,7 +593,7 @@ row types consistent with the selected parser preset and overrides.
 
 ### Automatic renewal
 
-With `@neon/realtime` 0.3.0 or later, supply an application function that
+With `@neon/realtime` 0.2.4 or later, supply an application function that
 obtains another sealed query, then opt in to automatic renewal:
 
 ```ts
@@ -748,6 +750,34 @@ const { subsetId, snapshot } = await subscription.readSubset(sealedSubset, {
 });
 // snapshot: { rowCount, lastRow }
 ```
+
+Aborting rejects the local read and discards its result; it does not cancel the
+backend query. The SDK consumes that read's terminal response before sending the
+next read for the same subscription. Subsets use the existing worker lifecycle
+and PostgreSQL `statement_timeout`, which may be disabled; there is no separate
+subset deadline. Live changes buffered during an active subset read have no
+separate count or byte cap, as with baseline and partial-refresh buffering.
+Cancellation immediately flushes that live backlog; waiting for the read's wire
+terminal does not continue buffering on its behalf. A shared backlog-budget
+policy is separate work. Parent reset, unsubscribe and disconnect retain their cleanup
+behavior.
+
+Local abort does not free the backend read slot. Later SDK reads for that
+subscription stay queued until the original read ends. In particular, with
+`statement_timeout` disabled, stalled SQL can keep them waiting indefinitely;
+there is no end-to-end deadline for queueing or delivery either.
+
+To recover a stalled read, unsubscribe and create a replacement subscription:
+
+```ts
+subscription.unsubscribe();
+const replacement = client.subscribe(sealedQuery, { mode: "on-demand" });
+```
+
+Reattach update listeners and automatic renewal as needed, clear the old
+subscription's cached rows and loaded-subset coverage, and load the required
+subsets again. The replacement starts a new subscription; it does not resume
+the abandoned read.
 
 `sealedSubset` comes from the server's `query.sealSubset(...)`, optionally
 through a shared sealing endpoint. Sealing and loading remain separate:
@@ -906,3 +936,9 @@ the protocol v2 snapshot keeps the bytes that export always had. The versioned
 protocol v4 and capability v2 exports alias the active contracts.
 See the [schema maintenance notes](schema/README.md) for generation, legacy
 removal and downstream synchronization.
+
+### Result-column metadata
+
+Every subscription, including `mode: "on-demand"`, exposes `subscription.getColumns()`. It returns an immutable array of result fields (`name`, `type_oid`, `typmod`, `codec`) from the existing admission message, including aliases and computed output names. This describes result columns, not the database schema; it requires no row download or extra request.
+
+The result is `undefined` before admission, during reconnect or expired-query re-admission, and after failure/closure. It is available by the `live` state transition. A reset that retains the same admission retains the metadata; a new admission supplies a fresh snapshot.

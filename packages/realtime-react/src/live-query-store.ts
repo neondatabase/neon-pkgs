@@ -50,6 +50,7 @@ export class ReactLiveQueryStore<Row> {
 		this.hookSnapshot = this.initialSnapshot;
 		this.utils = Object.freeze({
 			getState: this.getState,
+			getColumns: () => this.subscription?.getColumns(),
 			getSnapshot: this.getSnapshot,
 			awaitRows: this.awaitRows,
 			onUpdate: this.onUpdate,
@@ -64,7 +65,11 @@ export class ReactLiveQueryStore<Row> {
 		refreshQuery: (() => Promise<SealedLiveQuery<Row>>) | undefined,
 	): void {
 		if (this.refreshQuery === refreshQuery) return;
+		const wasEnabled = this.refreshQuery !== undefined;
 		this.refreshQuery = refreshQuery;
+		// The stable sealer reads the current callback; identity changes must not
+		// discard a successful request that is already in flight.
+		if (wasEnabled && refreshQuery) return;
 		this.stopRenewing?.();
 		this.stopRenewing = refreshQuery
 			? this.subscription?.autoRenew()

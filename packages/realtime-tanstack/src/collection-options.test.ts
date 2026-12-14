@@ -472,6 +472,22 @@ describe("Realtime TanStack DB collection", () => {
 		expect(client.latest().unsubscribed).toBe(true);
 	});
 
+	it("still rejects unknown removals for an eager collection", async () => {
+		const client = new TestClient<MessageRow>();
+		const collection = createTestCollection(client);
+		const preload = collection.preload();
+		client.latest().reset([{ rowId: "a", row: { id: 1, title: "one" } }]);
+		await preload;
+
+		client.latest().batch([{ type: "remove", rowId: "unseen" }], ["42"]);
+
+		expect(collection.health.error?.message).toBe(
+			"Realtime deleted an unknown row ID: unseen",
+		);
+		expect(collection.get(1)?.title).toBe("one");
+		expect(client.latest().unsubscribed).toBe(true);
+	});
+
 	it("reloads a failed collection from a fresh authoritative snapshot", async () => {
 		const client = new TestClient<MessageRow>();
 		const collection = createTestCollection(client);
@@ -1048,6 +1064,7 @@ class TestClient<Row extends object> implements RealtimeClient {
 }
 
 class TestRawSubscription<Row> implements RawLiveQuerySubscription<Row> {
+	getColumns = () => undefined;
 	private readonly appliedTxids = new Set<string>();
 	private readonly txWaiters = new Map<
 		string,

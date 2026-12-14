@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { defineParsers } from "./postgres/parsers.js";
 import { createRealtimeClient } from "./realtime-client.js";
 import type { SealedLiveQuery } from "./sealed-query.js";
 import type { SealedSubset } from "./sealed-subset.js";
@@ -379,7 +380,119 @@ describe("raw on-demand client", () => {
 		await last;
 	});
 
-	it("cancels a started read, releases held changes and keeps the parent live", async () => {
+	it("allocates increasing wire IDs across independent subscription queues", async () => {
+		const { client, subscription: firstParent, socket } = setup();
+		admit(socket);
+		const secondParent = client.subscribe(query(), { mode: "on-demand" });
+		const subscribe = socket.sent
+			.filter((message) => message.type === "subscribe")
+			.at(-1);
+		if (!subscribe) throw new Error("missing second subscribe");
+		socket.receive({
+			type: "subscribed",
+			request_id: subscribe.request_id,
+			live_id: "10",
+			epoch: "1",
+			first_sequence: "1",
+			columns,
+		});
+
+		const first = firstParent.readSubset(subset("first"));
+		const queued = firstParent.readSubset(subset("queued"));
+		const other = secondParent.readSubset(subset("other"));
+		const firstCommand = readCommand(socket, 0);
+		const otherCommand = readCommand(socket, 1);
+		start(socket, firstCommand);
+		end(socket, 0, firstCommand);
+		await first;
+		const queuedCommand = readCommand(socket, 2);
+		start(socket, otherCommand);
+		end(socket, 0, otherCommand);
+		start(socket, queuedCommand);
+		end(socket, 0, queuedCommand);
+		await Promise.all([other, queued]);
+		const commands = [firstCommand, otherCommand, queuedCommand];
+		expect(commands.map((command) => command.live_id)).toEqual([
+			"9",
+			"10",
+			"9",
+		]);
+		expect(BigInt(String(otherCommand.subset_id))).toBeGreaterThan(
+			BigInt(String(firstCommand.subset_id)),
+		);
+		expect(BigInt(String(queuedCommand.subset_id))).toBeGreaterThan(
+			BigInt(String(otherCommand.subset_id)),
+		);
+	});
+
+	it("rejects dispatched reads before subset_start when a parent parser fails on a shared socket", async () => {
+		vi.useFakeTimers();
+		const socket = new Socket();
+		const original = new Error("application parser failed");
+		const client = createRealtimeClient({
+			url: "ws://live.test",
+			webSocketFactory: () => socket,
+			parsers: defineParsers({
+				25: (value) => {
+					if (value === "bad") throw original;
+					return value;
+				},
+			}),
+		});
+		clients.push(client);
+		const failed = client.subscribe(query(), { mode: "on-demand" });
+		admit(socket);
+		const surviving = client.subscribe(query(), { mode: "on-demand" });
+		const subscribe = socket.sent
+			.filter((message) => message.type === "subscribe")
+			.at(-1);
+		if (!subscribe) throw new Error("missing second subscribe");
+		socket.receive({
+			type: "subscribed",
+			request_id: subscribe.request_id,
+			live_id: "10",
+			epoch: "1",
+			first_sequence: "1",
+			columns,
+		});
+		const dispatchedFailure = vi.fn();
+		const queuedFailure = vi.fn();
+		const dispatched = failed.readSubset(subset()).catch(dispatchedFailure);
+		const queued = failed.readSubset(subset("queued")).catch(queuedFailure);
+		const command = readCommand(socket);
+		write(socket, [{ op: "upsert", row_key: a, values: ["1", "bad"] }]);
+		await vi.advanceTimersByTimeAsync(0);
+
+		expect(failed.getState()).toMatchObject({
+			status: "error",
+			error: { code: "parser_error", cause: original },
+		});
+		expect(dispatchedFailure).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ code: "invalidated" }),
+		);
+		expect(queuedFailure).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ code: "invalidated" }),
+		);
+		await Promise.all([dispatched, queued]);
+		expect(socket.readyState).toBe(1);
+		expect(surviving.getState().status).toBe("live");
+
+		// No unsubscribe acknowledgement is needed to settle the failed parent's reads.
+		start(socket, command);
+		end(socket, 0, command);
+		expect(dispatchedFailure).toHaveBeenCalledOnce();
+		const other = surviving.readSubset(subset("surviving"));
+		start(socket);
+		rows(socket, [{ row_key: b, values: ["2", "still live"] }]);
+		end(socket);
+		await expect(other).resolves.toMatchObject({
+			snapshot: { rowCount: 1, lastRow: { id: 2, title: "still live" } },
+		});
+		expect(socket.readyState).toBe(1);
+		expect(surviving.getState().status).toBe("live");
+	});
+
+	it("locally aborts a started read without sending a backend command", async () => {
 		const { subscription, socket } = setup();
 		admit(socket);
 		const updates: OnDemandLiveQueryUpdate<Row>[] = [];
@@ -402,10 +515,10 @@ describe("raw on-demand client", () => {
 				batch: { source: "stream", txids: ["7"] },
 			},
 		]);
-		expect(socket.sent.at(-1)).toMatchObject({
-			type: "cancel_subset",
-			epoch: "1",
-		});
+		expect(socket.sent.at(-1)).toMatchObject({ type: "read_subset" });
+		expect(
+			socket.sent.filter((message) => message.type === "read_subset"),
+		).toHaveLength(1);
 		end(socket);
 		expect(subscription.getState().status).toBe("live");
 	});
@@ -416,10 +529,20 @@ describe("raw on-demand client", () => {
 		const updates: OnDemandLiveQueryUpdate<Row>[] = [];
 		subscription.onUpdate((update) => updates.push(update));
 		const old = subscription.readSubset(subset()).catch((error) => error);
+		const queued = subscription
+			.readSubset(subset("queued"))
+			.catch((error) => error);
 		const oldCommand = readCommand(socket);
 		start(socket);
 		reset(socket);
-		expect(await old).toMatchObject({ code: "invalidated" });
+		expect(await old).toMatchObject({
+			code: "invalidated",
+			retryable: true,
+		});
+		expect(await queued).toMatchObject({
+			code: "invalidated",
+			retryable: true,
+		});
 		expect(updates).toEqual([{ type: "reset" }]);
 		end(socket, 0, oldCommand);
 		const next = subscription.readSubset(subset());
@@ -478,7 +601,10 @@ describe("raw on-demand client", () => {
 		const next = subscription.readSubset(subset("next"));
 		controller.abort("cancel before start");
 		await expect(cancelled).resolves.toBe("cancel before start");
-		expect(socket.sent.at(-1)).toMatchObject({ type: "cancel_subset" });
+		expect(socket.sent.at(-1)).toMatchObject({ type: "read_subset" });
+		expect(
+			socket.sent.filter((message) => message.type === "read_subset"),
+		).toHaveLength(1);
 		start(socket);
 		rows(socket, [{ row_key: a, values: ["1", "discarded"] }]);
 		end(socket);
@@ -572,6 +698,71 @@ describe("raw on-demand client", () => {
 		expect(subscription.getState().status).toBe("live");
 	});
 
+	it("reports the subset capability size limit without failing the parent", async () => {
+		const { subscription, socket } = setup();
+		admit(socket);
+		await expect(
+			subscription.readSubset(subset("x".repeat(262_144))),
+		).rejects.toThrow(
+			"Invalid sealed subset: capability exceeds the 262144-byte UTF-8 limit",
+		);
+		expect(
+			socket.sent.some((message) => message.type === "read_subset"),
+		).toBe(false);
+		expect(subscription.getState().status).toBe("live");
+		const loaded = subscription.readSubset(subset());
+		start(socket);
+		end(socket, 0);
+		await expect(loaded).resolves.toMatchObject({
+			snapshot: { rowCount: 0, lastRow: null },
+		});
+	});
+
+	it("retains the validation cause for malformed subset capabilities", async () => {
+		const { subscription, socket } = setup();
+		admit(socket);
+		await expect(
+			subscription.readSubset({ ...subset(), capability: "not-a-token" }),
+		).rejects.toMatchObject({
+			message:
+				"Invalid sealed subset: capability has an unsupported format",
+			cause: { message: "Invalid sealed live query" },
+		});
+		expect(
+			socket.sent.some((message) => message.type === "read_subset"),
+		).toBe(false);
+		expect(subscription.getState().status).toBe("live");
+	});
+
+	it.each([
+		{
+			field: "expiresAt",
+			value: -1,
+			reason: "expiresAt must be a positive safe integer",
+		},
+		{
+			field: "parentQueryFingerprint",
+			value: "private-invalid-value",
+			reason: "parentQueryFingerprint must be 64 lowercase hexadecimal characters",
+		},
+	])("explains invalid $field without echoing its value", async ({
+		field,
+		value,
+		reason,
+	}) => {
+		const { subscription, socket } = setup();
+		admit(socket);
+		await expect(
+			subscription.readSubset({ ...subset(), [field]: value }),
+		).rejects.toMatchObject({
+			message: `Invalid sealed subset: ${reason}`,
+			cause: { message: "Invalid sealed live query" },
+		});
+		expect(
+			socket.sent.some((message) => message.type === "read_subset"),
+		).toBe(false);
+	});
+
 	it("refuses unsupported materialization and wrong-parent grants before sending", async () => {
 		const { client, subscription, socket } = setup();
 		// Exercise JavaScript callers as well as the compile-time exclusions.
@@ -601,4 +792,29 @@ describe("raw on-demand client", () => {
 			socket.sent.filter((message) => message.type === "read_subset"),
 		).toEqual([]);
 	});
+});
+
+it("exposes immutable current-admission columns before loading any on-demand rows", async () => {
+	vi.useFakeTimers();
+	const { subscription, socket, sockets } = setup();
+	expect(subscription.getColumns()).toBeUndefined();
+	admit(socket);
+	const metadata = subscription.getColumns();
+	expect(metadata).toEqual(columns);
+	expect(Object.isFrozen(metadata)).toBe(true);
+	expect(Object.isFrozen(metadata?.[0])).toBe(true);
+	expect(subscription.getState().status).toBe("live");
+	expect(socket.sent.some((message) => message.type === "read_subset")).toBe(
+		false,
+	);
+	socket.close();
+	expect(subscription.getColumns()).toBeUndefined();
+	await vi.advanceTimersByTimeAsync(1000);
+	const next = sockets[1];
+	if (!next) throw new Error("missing reconnect");
+	admit(next);
+	expect(subscription.getColumns()).toEqual(columns);
+	expect(subscription.getColumns()).not.toBe(metadata);
+	subscription.unsubscribe();
+	expect(subscription.getColumns()).toBeUndefined();
 });

@@ -186,10 +186,6 @@ special values need an application-specific comparison contract.
 
 ## Restarts and expired queries
 
-With `@neon/realtime` 0.3.0 or later, the adapter delegates automatic renewal
-to the raw subscription. Its public `refreshQuery` option is unchanged; the
-collection starts renewal with each sync run and stops it during cleanup.
-
 TanStack DB cleans up a collection that nothing has observed for its `gcTime`
 and starts it again when something observes it, and `collection.reload()`
 starts a new sync run. Each new run subscribes with the newest sealed query the
@@ -303,6 +299,11 @@ uses its native column types and collations. No database helper functions or
 additional source-database objects are required. Custom comparison functions
 cannot be transported; locale options are retained in demand for application
 validation but do not select a PostgreSQL collation automatically.
+
+Automatic `length` supports text operands, with null mapped to zero. `concat`
+supports scalar operands with compatible PostgreSQL and TanStack text
+representations. Use application-specific subset sealing for array length or
+array and object concatenation.
 
 Use this package's `createRealtimeClient` to preserve bigint precision and
 temporal text. Decimal strings sort lexically in TanStack, while

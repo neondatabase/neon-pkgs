@@ -1,6 +1,8 @@
 import { isNeonError, NeonAuthError, NeonError } from "@neon/sdk";
 import { describe, expect, test } from "vitest";
+import * as z from "zod";
 import { createNeonTools } from "./index.js";
+import { zCreateProjectBranchFunctionDeploymentBody } from "./schemas.js";
 
 const requestFrom = (input: RequestInfo | URL, init?: RequestInit) =>
 	new Request(input, init);
@@ -25,8 +27,11 @@ describe("JSON-safe transport", () => {
 			branch_id: "branch-id",
 			slug: "demo",
 			zip: "UEsDBA==",
+			environment: '{"GREETING":"hello"}',
 		});
 
+		expect(uploaded?.get("environment")).toBe('{"GREETING":"hello"}');
+		expect(uploaded?.get("config")).toBeNull();
 		const zip = uploaded?.get("zip");
 		expect(zip).toBeInstanceOf(Blob);
 		if (!(zip instanceof Blob)) {
@@ -35,6 +40,32 @@ describe("JSON-safe transport", () => {
 		expect(new Uint8Array(await zip.arrayBuffer())).toEqual(
 			new Uint8Array([80, 75, 3, 4]),
 		);
+	});
+
+	test("omits config from functions.deploy while keeping it on raw schemas", () => {
+		const tools = createNeonTools({
+			apiKey: "test-key",
+			tools: ["functions.deploy"],
+		});
+		const deploy = tools["functions.deploy"];
+		const schema = z.toJSONSchema(deploy.inputSchema, { io: "input" });
+		expect(schema.properties).not.toHaveProperty("config");
+		expect(schema.properties).toHaveProperty("environment");
+		expect(
+			deploy.inputSchema.safeParse({
+				project_id: "project-id",
+				branch_id: "branch-id",
+				slug: "demo",
+				zip: "UEsDBA==",
+				environment: '{"GREETING":"hello"}',
+				config: '{"LOG_LEVEL":"debug"}',
+			}).success,
+		).toBe(false);
+		expect(
+			zCreateProjectBranchFunctionDeploymentBody.safeParse({
+				config: '{"LOG_LEVEL":"debug"}',
+			}).success,
+		).toBe(true);
 	});
 
 	test("normalizes empty responses to JSON null", async () => {

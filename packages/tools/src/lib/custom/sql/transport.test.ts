@@ -8,8 +8,10 @@ import type { AddressInfo } from "node:net";
 import { text } from "node:stream/consumers";
 import { NeonDbError, neonConfig } from "@neondatabase/serverless";
 import { Effect } from "effect";
+import { Agent, type RequestInit, fetch as undiciFetch } from "undici";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { createNeonTools } from "../../../index.js";
+import { NeonToolCallerError } from "../../caller-error.js";
 import { toEffectTools } from "../../effect/tools.js";
 import { InspectDiagnosticError } from "./inspect/inspect.js";
 
@@ -177,6 +179,82 @@ describe("a SQL endpoint that drops the connection", () => {
 
 		expect(error._tag).toBe("NeonSqlConnectionError");
 		expect(error.message).toMatch(TRANSPORT_MESSAGE);
+	});
+});
+
+const STATEMENT_OUTLASTED_REQUEST =
+	"The statement did not finish before the SQL-over-HTTP request stopped waiting for a response (300 seconds by default in Node's fetch), so the request ended and Neon stopped the statement. A statement that changes data may or may not have taken effect; check with a read query before you run it again. Run a statement that needs longer over a direct Postgres connection, such as psql or a Postgres driver with the branch's connection string.";
+
+const expectStatementOutlastedRequest = (error: unknown) => {
+	expect(error).toBeInstanceOf(NeonToolCallerError);
+	expect(error).not.toBeInstanceOf(NeonDbError);
+	if (!(error instanceof NeonToolCallerError)) return;
+	expect(error.message).toBe(STATEMENT_OUTLASTED_REQUEST);
+	expect(error.cause).toMatchObject({
+		sourceError: { cause: { code: "UND_ERR_HEADERS_TIMEOUT" } },
+	});
+	expect(error.cause).toBeInstanceOf(NeonDbError);
+};
+
+describe("a SQL endpoint that sends no response headers in time", () => {
+	// Node's fetch is undici's and waits 300 s for headers; a shorter wait fails the same way.
+	const dispatcher = new Agent({ headersTimeout: 200 });
+	const defaultFetchFunction = neonConfig.fetchFunction;
+
+	beforeAll(() => {
+		neonConfig.fetchFunction = (input: string, init: RequestInit) =>
+			undiciFetch(input, { ...init, dispatcher });
+	});
+
+	afterAll(async () => {
+		neonConfig.fetchFunction = defaultFetchFunction;
+		await dispatcher.close();
+	});
+
+	const neverAnswer: SqlAnswer = () => {};
+
+	test("sql.run reports the statement outlasting the request as the caller's", async () => {
+		answerSql = neverAnswer;
+
+		const error = await rejection(
+			sqlTools()["sql.run"].execute({
+				project_id: PROJECT,
+				sql: "select pg_sleep(600)",
+			}),
+		);
+
+		expectStatementOutlastedRequest(error);
+	});
+
+	test("sql.runTransaction reports it the same way", async () => {
+		answerSql = neverAnswer;
+
+		const error = await rejection(
+			sqlTools()["sql.runTransaction"].execute({
+				project_id: PROJECT,
+				sql_statements: ["select 1", "select pg_sleep(600)"],
+			}),
+		);
+
+		expectStatementOutlastedRequest(error);
+	});
+
+	test("the Effect adapter fails with NeonClientError, a caller's error", async () => {
+		answerSql = neverAnswer;
+		const tools = toEffectTools(sqlTools());
+
+		const error = await Effect.runPromise(
+			Effect.flip(
+				tools["sql.run"].execute({
+					project_id: PROJECT,
+					sql: "select pg_sleep(600)",
+				}),
+			),
+		);
+
+		expect(error._tag).toBe("NeonClientError");
+		expect(error.message).toBe(STATEMENT_OUTLASTED_REQUEST);
+		expect(error.cause).toBeInstanceOf(NeonToolCallerError);
 	});
 });
 
