@@ -32,7 +32,7 @@ const pooledField = z
 const branchCreateFields = zod.zBranchCreateRequest.shape.branch.unwrap().shape;
 
 const parentIdField = branchCreateFields.parent_id.describe(
-	"Parent branch id (br-...). Omit for the project's default branch.",
+	"Parent id (br-...). Omit for the default branch.",
 );
 const projectCreateFields = zod.zCreateProjectBody.shape.project.shape;
 
@@ -42,9 +42,7 @@ const computeSettingsSchema = z
 		max_cu: zod.zComputeUnit.optional(),
 		suspend_timeout_seconds: zod.zSuspendTimeoutSeconds.optional(),
 	})
-	.describe(
-		"Autoscaling limits and suspend timeout for the read-write endpoint.",
-	)
+	.describe("Read-write compute size and suspend timeout.")
 	.optional();
 
 const mapCompute = (
@@ -74,15 +72,34 @@ export const createBranchInputSchema = z
 		),
 		name: branchCreateFields.name,
 		parent_id: parentIdField,
+		parent_lsn: branchCreateFields.parent_lsn
+			.unwrap()
+			.regex(/^[\da-fA-F]{1,8}\/[\da-fA-F]{1,8}$/)
+			.optional()
+			.describe("Parent WAL position, e.g. 0/19FEBF0."),
+		parent_timestamp: z.iso
+			.datetime({ offset: true })
+			.optional()
+			.describe("RFC 3339 time on the parent."),
 		compute: computeSettingsSchema,
 		no_compute: z
 			.boolean()
 			.describe(
-				"Skip the read-write endpoint. Default false. Cannot be combined with compute.",
+				"Skip the read-write endpoint. Incompatible with compute.",
 			)
 			.optional(),
 	})
 	.superRefine((value, ctx) => {
+		if (
+			value.parent_lsn !== undefined &&
+			value.parent_timestamp !== undefined
+		) {
+			ctx.addIssue({
+				code: "custom",
+				message: "Pass parent_lsn or parent_timestamp, not both.",
+				path: ["parent_timestamp"],
+			});
+		}
 		if (value.no_compute === true && value.compute !== undefined) {
 			ctx.addIssue({
 				code: "custom",
@@ -367,7 +384,7 @@ export const createBranchTool = (options: ToolClientOptions) =>
 			id: publishedId("branches.create"),
 			title: "Create branch",
 			description:
-				"Creates a branch from its parent's current data, with a read-write compute unless no_compute, and waits until it is ready. Returns no connection string; use {{postgres.connectionString}}.",
+				"Creates a branch from the parent's latest data and waits for readiness. To recover earlier data, pass either parent_lsn or parent_timestamp within retained history. Includes a read-write compute unless no_compute. For a URI use {{postgres.connectionString}}.",
 			inputSchema: createBranchInputSchema,
 			outputSchema: output.Branch,
 			annotations: writeAnnotations,
@@ -381,28 +398,17 @@ export const createBranchTool = (options: ToolClientOptions) =>
 				tags: ["Branch"],
 			},
 		},
-		(neon, input, signal) => {
-			if (input.no_compute === true) {
-				return neon.branches.create(
-					{
-						projectId: input.project_id,
-						name: input.name,
-						parent_id: input.parent_id,
-						noCompute: true,
-					},
-					{ signal },
-				);
-			}
-			return neon.branches.create(
+		(neon, { project_id, compute, no_compute, ...branch }, signal) =>
+			neon.branches.create(
 				{
-					projectId: input.project_id,
-					name: input.name,
-					parent_id: input.parent_id,
-					compute: mapCompute(input.compute),
+					projectId: project_id,
+					...branch,
+					...(no_compute
+						? { noCompute: true }
+						: { compute: mapCompute(compute) }),
 				},
 				{ signal },
-			);
-		},
+			),
 	);
 
 const branchConnectionOutputSchema = z.looseObject({

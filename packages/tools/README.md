@@ -98,8 +98,15 @@ Each tool includes its Zod 4 `inputSchema` and `outputSchema`, published `id`, t
 
 Paginated lists call `.all()` and return the item array. Do not pass a cursor; those fields are omitted from the input schema.
 
+`branches.create` forks the latest data by default. To recover deleted rows, pass either a Postgres `parent_lsn` or an RFC 3339 `parent_timestamp` from before the deletion, within the parent's restore window.
+
 ```ts
-const createBranch = createNeonTool("branches.createAndConnect", { apiKey });
+const createBranch = createNeonTool("branches.create", { apiKey });
+const { data: branch } = await createBranch.execute({
+	project_id: projectId,
+	parent_id: branchId,
+	parent_lsn: "0/19FEBF0",
+});
 ```
 
 `incidents.list` (`list_incidents`) is the exception to the credential rule. It reads neonstatus.com, needs no credential, and never sends one, so it works for anonymous agents:
