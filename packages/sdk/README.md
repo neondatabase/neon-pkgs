@@ -778,6 +778,19 @@ enable Realtime on the new branch.
 Branch-scoped logs from the services running on a branch — Neon Functions, object
 storage, Postgres computes, Neon Auth, and the AI Gateway (private beta).
 
+#### Choosing a query or discovery method
+
+The two query methods both read branch logs but differ in filters, result shapes, and pagination:
+
+| Need | Use | What it returns |
+| --- | --- | --- |
+| Normalized records with SDK filters and cursor pagination | `neon.logs.query(...)` | `ProjectBranchLogRecord` items; use `.all()` or `for await`. Its `logql` input is available when you need LogQL filtering. |
+| LogQL stream selectors and line filters in Loki's response format | `neon.logs.loki.queryRange(...)` | The native Loki response is returned unchanged. There is no continuation cursor, so a capped result may be incomplete. |
+| Discover branch log field names and values | `neon.logs.fields(...)` and `neon.logs.fieldValues(...)` | Field metadata; check `is_truncated` on field values. |
+| Discover Loki stream labels and their values | `neon.logs.loki.labels(...)` and `neon.logs.loki.labelValues(...)` | Loki label metadata for scoping Loki queries. |
+
+The API details and examples follow below.
+
 Being private beta shows. On a given branch the three calls answer the same way, except that
 `fields` takes no `source`:
 
