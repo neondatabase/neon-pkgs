@@ -789,11 +789,11 @@ describe("MCP catalog size", () => {
 				(sum, value) => sum + JSON.stringify(value).length,
 				0,
 			) / 4;
-		// About 43,000 tokens with a description on every input, including the custom tools.
+		// Default-false readOnlyHint is omitted only from published annotations.
 		expect(
 			tokens(listed.map(({ outputSchema: _output, ...tool }) => tool)),
 		).toBeLessThan(43_800);
-		// About 21,800 tokens: every tool's top-level result fields, typed.
+		// Simple nullable arrays share their items schema.
 		expect(tokens(listed.map((tool) => tool.outputSchema))).toBeLessThan(
 			22_000,
 		);
@@ -803,5 +803,69 @@ describe("MCP catalog size", () => {
 		expect(
 			JSON.stringify(listed.map((tool) => tool.outputSchema)),
 		).not.toContain("{{");
+	});
+
+	test("omits config from functions.deploy MCP schemas while still accepting it in responses", async () => {
+		const deployment = {
+			id: 1,
+			status: "pending",
+			memory_mib: 2048,
+			runtime: "nodejs24",
+			created_at: "2026-01-01T00:00:00Z",
+			environment: ["API_KEY"],
+			secrets: ["API_KEY"],
+			config: { LOG_LEVEL: "info" },
+		};
+		const server = new McpServerV2({
+			name: "test-server",
+			version: "1.0.0",
+		});
+		registerNeonToolsV2(
+			server,
+			createNeonTools({
+				apiKey: "test-key",
+				tools: ["functions.deploy"],
+				fetch: async () =>
+					new Response(JSON.stringify({ deployment }), {
+						status: 201,
+						headers: { "content-type": "application/json" },
+					}),
+			}),
+		);
+		const client = new ClientV2({ name: "test-client", version: "1.0.0" });
+		const [clientTransport, serverTransport] =
+			InMemoryTransportV2.createLinkedPair();
+		await Promise.all([
+			server.connect(serverTransport),
+			client.connect(clientTransport),
+		]);
+		closeables.push(client, server);
+
+		const listed = await client.listTools();
+		const deploy = listed.tools.find(
+			(tool) => tool.name === publishedId("functions.deploy"),
+		);
+		expect(deploy).toBeDefined();
+		expect(JSON.stringify(deploy)).not.toContain("config");
+		expect(deploy?.inputSchema.properties).not.toHaveProperty("config");
+		expect(deploy?.inputSchema.properties).toHaveProperty("environment");
+		expect(deploy?.outputSchema).not.toHaveProperty(
+			"properties.data.properties.config",
+		);
+		expect(deploy?.outputSchema).toHaveProperty(
+			"properties.data.properties.secrets",
+		);
+
+		const called = await client.callTool({
+			name: publishedId("functions.deploy"),
+			arguments: {
+				project_id: "proj-1",
+				branch_id: "br-1",
+				slug: "hello",
+				environment: JSON.stringify({ API_KEY: "secret" }),
+			},
+		});
+		expect(called.isError).toBeUndefined();
+		expect(called.structuredContent).toEqual({ data: deployment });
 	});
 });
