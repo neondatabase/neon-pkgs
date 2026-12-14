@@ -305,10 +305,18 @@ describe("path parameter descriptions", () => {
 });
 
 describe("mcp-tool-names.json", () => {
+	test("publishes organization spending limit names with the existing selectors", () => {
+		for (const action of ["get", "set", "disable", "delete"]) {
+			expect(mcpToolNames[`${action}_organization_spending_limit`]).toBe(
+				`organizations.spendingLimit.${action}`,
+			);
+		}
+	});
+
 	const selectors = Object.values(mcpToolNames);
 
-	test("maps each intended MCP tool name to a distinct published selector", () => {
-		expect(Object.keys(mcpToolNames)).toHaveLength(142);
+	test("maps each canonical MCP tool name to a distinct published selector", () => {
+		expect(Object.keys(mcpToolNames)).toHaveLength(146);
 		expect(new Set(selectors).size).toBe(selectors.length);
 		expect(selectors.filter((selector) => !isNeonToolId(selector))).toEqual(
 			[],

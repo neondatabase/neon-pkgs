@@ -1,5 +1,11 @@
 # @neon/tools
 
+## 3.0.0
+
+### Major Changes
+
+- c64f85c: `functions.deploy` omits `config` from its input and output schemas until Functions config variables reach GA, and describes `environment` as all environment variables. Projects with config variables enabled can still pass `config` through `@neon/sdk`'s `neon.functions.deploy`.
+
 ## 2.23.1
 
 ### Patch Changes

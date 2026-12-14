@@ -13,6 +13,11 @@ import { sendFeedbackTool } from "../custom/feedback.js";
 import { fetchResourceTool } from "../custom/fetch.js";
 import { userOrganizationsTool } from "../custom/organizations.js";
 import { searchResourcesTool } from "../custom/resources.js";
+import {
+	disableSpendingLimitTool,
+	getSpendingLimitTool,
+	setSpendingLimitTool,
+} from "../custom/spending-limit.js";
 import { describeBranchTool } from "../custom/sql/describe-branch.js";
 import { inspectDatabaseTool } from "../custom/sql/inspect/inspect.js";
 import {
@@ -1051,7 +1056,9 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "functions.deploy",
 			generated: "createProjectBranchFunctionDeployment",
-			output: output.NeonFunctionDeployment,
+			// Functions config variables are gated behind a per-project flag (400 function_config_variables_unavailable).
+			omit: ["config"],
+			output: output.NeonFunctionDeployment.omit({ config: true }),
 			run: (neon, input, signal) =>
 				neon.functions.deploy(
 					{
@@ -1064,7 +1071,6 @@ export const toolFactories = {
 								: decodeBase64(input.zip),
 						runtime: input.runtime,
 						environment: input.environment,
-						config: input.config,
 					},
 					{ signal },
 				),
@@ -2248,31 +2254,9 @@ export const toolFactories = {
 					{ signal },
 				),
 		}),
-	"organizations.spendingLimit.get": (options) =>
-		fromGenerated(options, {
-			id: "organizations.spendingLimit.get",
-			generated: "getOrganizationSpendingLimit",
-			output: output.SpendingLimitResponse,
-			run: (neon, input, signal) =>
-				neon.organizations.spendingLimit.get(
-					{ orgId: input.org_id },
-					{ signal },
-				),
-		}),
-	"organizations.spendingLimit.set": (options) =>
-		fromGenerated(options, {
-			id: "organizations.spendingLimit.set",
-			generated: "setOrganizationSpendingLimit",
-			output: output.SpendingLimitResponse,
-			run: (neon, input, signal) =>
-				neon.organizations.spendingLimit.set(
-					{
-						orgId: input.org_id,
-						spendingLimitCents: input.spending_limit_cents,
-					},
-					{ signal },
-				),
-		}),
+	"organizations.spendingLimit.get": getSpendingLimitTool,
+	"organizations.spendingLimit.set": setSpendingLimitTool,
+	"organizations.spendingLimit.disable": disableSpendingLimitTool,
 	"organizations.spendingLimit.delete": (options) =>
 		fromGenerated(options, {
 			id: "organizations.spendingLimit.delete",

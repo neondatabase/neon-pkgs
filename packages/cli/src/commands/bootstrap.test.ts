@@ -1003,7 +1003,7 @@ describe("bootstrap", () => {
 			]);
 			expect(code).toBe(1);
 			expect(stderr).toContain(
-				"--deploy outside an interactive terminal needs --default (-y).",
+				"No interactive terminal. --deploy needs --default (-y).",
 			);
 		});
 
