@@ -124,7 +124,7 @@ the parent and subsets. Authenticate the request and construct the authorized
 parent before dispatching its body:
 
 ```ts
-import { createQueryHandler } from "@neon/realtime/server";
+import { createQueryHandler, rawSql } from "@neon/realtime/server";
 
 export async function POST(request: Request) {
   const user = await requireUser(request);
@@ -132,16 +132,19 @@ export async function POST(request: Request) {
   const handle = createQueryHandler(query, {
     async sealSubset(input: PageDemand) {
       const { afterId, limit } = parsePageDemand(input);
-      return [await query.sealSubset(rawSql(
-        "SELECT * FROM __parent WHERE id > $1 ORDER BY id LIMIT $2",
-        [afterId, limit],
-      ))];
+      const subsetQuery = afterId === null
+        ? rawSql("SELECT * FROM __parent ORDER BY id LIMIT $1", [limit])
+        : rawSql(
+            "SELECT * FROM __parent WHERE id > $1 ORDER BY id LIMIT $2",
+            [afterId, limit],
+          );
+      return [await query.sealSubset(subsetQuery)];
     },
   });
   return Response.json(await handle(await request.json()));
 }
 
-interface PageDemand { afterId: number; limit: number }
+interface PageDemand { afterId: number | null; limit: number }
 ```
 
 `requireUser`, `messagesFor` and `parsePageDemand` are application functions.
@@ -149,6 +152,8 @@ Treat demand as untrusted: `parsePageDemand` must validate it and enforce any
 application limits. The callback's type annotation describes the RPC input;
 it does not validate network data. Integration-specific subset sealers can
 provide this validation and query construction instead.
+`afterId: null` requests the first page without a continuation predicate;
+a numeric `afterId` requests rows after that ID.
 
 The handler validates the outer envelope and returns sealed data:
 
@@ -830,7 +835,7 @@ const paginated = client.subscribePaginated({
       limit,
     }),
   },
-  sealer, // The typed page sealer from the transport example above.
+  sealer, // The shared-endpoint sealer above accepts afterId: number | null.
 });
 
 const stopObserving = paginated.onChange((snapshot) => {
