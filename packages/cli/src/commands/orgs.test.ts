@@ -229,7 +229,30 @@ describe("orgs", () => {
 			["orgs", "spending-limit", "set", "1250.5", "--org-id", "org-7"],
 			{ onRequest: seen.onRequest, output: "table" },
 		);
+		expect(seen.calls()).toEqual([
+			"PUT /organizations/org-7/billing/spending_limit",
+		]);
 		expect(seen.bodies()).toEqual([{ spending_limit_cents: 125050 }]);
+	});
+
+	test.for([
+		["--no-suspend", false],
+		["--suspend", true],
+	] as const)("spending-limit set %s sends the setting in the initial PUT", async ([
+		flag,
+		enabled,
+	], { testCliCommand }) => {
+		const seen = recorder();
+		await testCliCommand(
+			["orgs", "spending-limit", "set", "500", flag, "--org-id", "org-7"],
+			{ onRequest: seen.onRequest, snapshot: false },
+		);
+		expect(seen.calls()).toEqual([
+			"PUT /organizations/org-7/billing/spending_limit",
+		]);
+		expect(seen.bodies()).toEqual([
+			{ spending_limit_cents: 50000, spending_limit_enabled: enabled },
+		]);
 	});
 
 	test("spending-limit set refuses zero before any request", async ({

@@ -1647,6 +1647,7 @@ neon orgs invitations list
 neon orgs invitations create --email dev@example.com --email ops@example.com --role member
 neon orgs spending-limit get
 neon orgs spending-limit set 500                      # US dollars per month
+neon orgs spending-limit set 500 --no-suspend         # email notifications only
 neon orgs spending-limit delete
 ```
 
@@ -1654,7 +1655,7 @@ Every subcommand except `list` takes `--org-id`. Without it, the CLI uses the or
 
 `members update` and `invitations create` take `--role`: `admin`, `member`, `editor`, `viewer`, or `collaborator`. The API decides which of them an organization accepts. Every invitee is emailed, and anyone who already has a Neon account joins immediately.
 
-`spending-limit set` takes dollars with up to two decimals and sends cents. Neon emails organization admins at 80% and 100%. New limits suspend eligible services by default where available. Changing the amount preserves the current setting. For [notifications only](https://neon.com/docs/introduction/spending-notifications), set `spending_limit_enabled` to `false` through the API.
+`spending-limit set` takes dollars with up to two decimals and sends cents. Neon emails organization admins at 80% and 100%. New limits suspend eligible services by default where available. Use `--no-suspend` for [notifications only](https://neon.com/docs/introduction/spending-notifications) or `--suspend` to enable suspension. Changing only the amount preserves the current setting.
 
 `get` and `set` show the limit status, suspension setting, enforcement status, and any warning the API returns. JSON and YAML keep the API's `spending_limit_cents`, and `members list` keeps the API's `{ member, user }` items. Role changes, member removal, and spending limit changes need an organization admin.
 

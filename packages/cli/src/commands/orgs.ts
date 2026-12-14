@@ -205,14 +205,20 @@ export const builder = (argv: yargs.Argv) => {
 					)
 					.command(
 						"set <usd>",
-						"Set the monthly spending limit. New limits suspend eligible services by default where available. Changing the amount keeps the current setting. Admin only",
+						"Set the monthly spending limit. New limits suspend eligible services by default where available. Changing only the amount keeps the current setting. Admin only",
 						(yargs) =>
 							guarded(
-								yargs.positional("usd", {
-									describe:
-										"Monthly threshold in US dollars, e.g. 500 or 250.50",
-									type: "string",
-								}),
+								yargs
+									.positional("usd", {
+										describe:
+											"Monthly threshold in US dollars, e.g. 500 or 250.50",
+										type: "string",
+									})
+									.option("suspend", {
+										describe:
+											"Suspend eligible services at the limit. Use --no-suspend for email notifications only",
+										type: "boolean",
+									}),
 							),
 						async (args) =>
 							await setSpendingLimit(
@@ -239,7 +245,7 @@ type GetProps = OrgProps & { id?: string };
 type MemberProps = OrgProps & { memberId: string };
 type UpdateMemberProps = MemberProps & { role: MemberRole };
 type CreateInvitationsProps = OrgProps & { email: string[]; role: MemberRole };
-type SetSpendingLimitProps = OrgProps & { usd: string };
+type SetSpendingLimitProps = OrgProps & { usd: string; suspend?: boolean };
 
 const list = async (props: CommonProps) => {
 	const out = writer(props);
@@ -414,7 +420,13 @@ const setSpendingLimit = async (props: SetSpendingLimitProps) => {
 	const spendingLimitCents = parseUsdCents(props.usd);
 	const { neon, fail, orgId } = await sdk(props);
 	const limit = await neon.organizations.spendingLimit
-		.set({ orgId, spendingLimitCents })
+		.set({
+			orgId,
+			spendingLimitCents,
+			...(props.suspend !== undefined && {
+				spendingLimitEnabled: props.suspend,
+			}),
+		})
 		.catch((error: unknown) => {
 			throw fail(error);
 		});
