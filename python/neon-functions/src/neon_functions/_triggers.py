@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Literal, TypeAlias, Union
+from typing import Any, Literal, TypeAlias, Union
 
 TriggerType: TypeAlias = Literal["schedule", "storage_object_created"]
 TriggerDeliveryErrorReason: TypeAlias = Literal[
@@ -109,10 +109,13 @@ def parse_trigger_delivery(
     Fields the platform adds later are ignored.
 
     Args:
-        headers: the request headers, as any mapping of names to values (Starlette's and
-            FastAPI's ``request.headers``, Django's ``request.headers``, a ``dict``) or as
+        headers: the request headers, as any mapping or object whose ``items()`` gives names
+            and values (Starlette's and FastAPI's ``request.headers``, a ``dict``), or as
             ``(name, value)`` pairs of ``str`` or ``bytes`` (the ASGI scope's ``headers``).
-            Names are matched case-insensitively.
+            Names are matched case-insensitively. Don't pass headers from a framework that
+            merges ``_`` and ``-`` in names, as older Django releases do (``request.headers``):
+            a client's ``x_neon_trigger_invocation_id`` would pass for the platform's header
+            there. With Django, pass ``request.scope["headers"]``.
         body: the request body, either raw (``bytes``, ``bytearray``, ``memoryview`` or
             ``str``, decoded as JSON) or already decoded from JSON.
 
@@ -123,7 +126,7 @@ def parse_trigger_delivery(
     Raises:
         TriggerDeliveryError: the request isn't a valid delivery. The header is checked first,
             so a request without it fails with ``missing_header`` whatever its body.
-        TypeError: ``headers`` isn't a mapping or an iterable of pairs of ``str`` or ``bytes``.
+        TypeError: ``headers`` doesn't give ``(name, value)`` pairs of ``str`` or ``bytes``.
     """
     header_value = _invocation_id_header(headers)
     if not header_value:
@@ -139,20 +142,27 @@ def parse_trigger_delivery(
 def _invocation_id_header(
     headers: Mapping[str, str] | Iterable[tuple[str | bytes, str | bytes]],
 ) -> str:
-    if isinstance(headers, (str, bytes, bytearray)):
+    if isinstance(headers, (str, bytes, bytearray, memoryview)):
         raise TypeError(
             "headers must be a mapping or an iterable of (name, value) pairs, not "
             f"{type(headers).__name__}"
         )
-    pairs = headers.items() if isinstance(headers, Mapping) else headers
-    values = [
-        _header_text(value).strip()
-        for name, value in pairs
-        if _header_text(name).lower() == _INVOCATION_ID_HEADER
-    ]
+    # Duck-typed rather than checked against Mapping, so header objects that have items() but
+    # aren't registered Mappings (email.message.Message, wsgiref's Headers) are read by pair.
+    items = getattr(headers, "items", None)
+    pairs: Iterable[Any] = items() if callable(items) else headers
+    values = []
+    for pair in pairs:
+        # ASGI allows a pair to be a two-item list as well as a tuple.
+        is_pair = isinstance(pair, Sequence) and not isinstance(pair, (str, bytes, bytearray))
+        if not is_pair or len(pair) != 2:
+            raise TypeError(f"headers must give (name, value) pairs, not {type(pair).__name__}")
+        name, value = pair
+        if _header_text(name).lower() == _INVOCATION_ID_HEADER:
+            values.append(_header_text(value).strip())
     # A repeated header reads as its values joined with ", ", as the WHATWG Headers.get() the
     # Node package uses gives it, so it can't match a single invocation id.
-    return ", ".join(values).strip()
+    return ", ".join(values)
 
 
 def _header_text(value: object) -> str:
