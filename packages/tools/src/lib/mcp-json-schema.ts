@@ -53,6 +53,17 @@ const compactUnion = (members: unknown[]): Record<string, unknown> => {
 				(other) => JSON.stringify(other) === JSON.stringify(member),
 			) === index,
 	);
+	// JSON Schema applies `items` only to arrays, so null needs no separate branch.
+	const [array, nullable] = unique;
+	if (
+		unique.length === 2 &&
+		isPlainObject(array) &&
+		array.type === "array" &&
+		isPlainObject(nullable) &&
+		nullable.type === "null"
+	) {
+		return { ...array, type: ["array", "null"] };
+	}
 	const types = unique.map((member) =>
 		isPlainObject(member) ? jsonType(member) : undefined,
 	);

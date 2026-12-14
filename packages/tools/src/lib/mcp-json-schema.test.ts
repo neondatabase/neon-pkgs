@@ -281,6 +281,21 @@ describe("toMcpOutputJsonSchema", () => {
 });
 
 describe("toMcpOutputSchema", () => {
+	test("nullable arrays keep their item type in the compact schema", async () => {
+		const schema = toMcpOutputSchema(z.array(z.string()).nullable())[
+			"~standard"
+		];
+		expect(schema.jsonSchema.output().properties).toEqual({
+			data: { type: ["array", "null"], items: { type: "string" } },
+		});
+		for (const data of [null, ["value"]]) {
+			expect(await schema.validate({ data })).toEqual({
+				value: { data },
+			});
+		}
+		expect(await schema.validate({ data: [1] })).toHaveProperty("issues");
+	});
+
 	const mcpSchema = toMcpOutputSchema(
 		z.looseObject({
 			id: z.string(),

@@ -842,6 +842,7 @@ describe("special mappings", () => {
 			"organizations.members.remove",
 			"organizations.invitations.create",
 			"organizations.spendingLimit.set",
+			"organizations.spendingLimit.disable",
 			"organizations.spendingLimit.delete",
 			"organizations.apiKeys.create",
 			"organizations.apiKeys.revoke",
@@ -868,6 +869,7 @@ describe("special mappings", () => {
 			apiKey: "test-key",
 			tools: [
 				"organizations.spendingLimit.set",
+				"organizations.spendingLimit.disable",
 				"organizations.apiKeys.create",
 				"organizations.members.list",
 			] as const,
@@ -913,6 +915,24 @@ describe("special mappings", () => {
 		});
 		expect(requests).toHaveLength(3);
 		expect(members.data).toEqual([{ member: { id: "m-1" } }]);
+
+		await tools["organizations.spendingLimit.set"].execute({
+			org_id: "org-1",
+			spending_limit_cents: 5000,
+			spending_limit_enabled: false,
+		});
+		expect(await requests[3].json()).toEqual({
+			spending_limit_cents: 5000,
+			spending_limit_enabled: false,
+		});
+		await tools["organizations.spendingLimit.disable"].execute({
+			org_id: "org-1",
+		});
+		expect(requests[4].method).toBe("POST");
+		expect(new URL(requests[4].url).pathname).toBe(
+			"/api/v2/organizations/org-1/billing/spending_limit/disable",
+		);
+		expect(requests[4].body).toBeNull();
 	});
 
 	test("keeps the database selector distinct from its new name", async () => {
@@ -1411,9 +1431,10 @@ describe("special mappings", () => {
 		}
 	});
 
-	test("postgres.roles.create without access sends the same body as before", async () => {
+	test("role creation and authentication changes send distinct role bodies", async () => {
 		const requests: Request[] = [];
-		const tool = createNeonTool("postgres.roles.create", {
+		const tools = createNeonTools({
+			tools: ["postgres.roles.create", "postgres.roles.update"],
 			apiKey: "test-key",
 			fetch: async (input, init) => {
 				requests.push(new Request(input, init));
@@ -1423,9 +1444,31 @@ describe("special mappings", () => {
 				);
 			},
 		});
-		await tool.execute({ project_id: "p", branch_id: "br", name: "app" });
+		await tools["postgres.roles.create"].execute({
+			project_id: "p",
+			branch_id: "br",
+			name: "app",
+		});
 		expect(requests).toHaveLength(1);
 		expect(await requests[0].json()).toEqual({ role: { name: "app" } });
+
+		const update = tools["postgres.roles.update"];
+		expect(update.requiresApproval).toBe(true);
+		const key = crypto.randomUUID();
+		const { data } = await update.execute({
+			project_id: "p",
+			branch_id: "br",
+			role_name: "app",
+			type: "oidc",
+			"X-Neon-Idempotency-Key": key,
+		});
+		expect(data).toEqual({ name: "app" });
+		expect(requests[1].method).toBe("PATCH");
+		expect(new URL(requests[1].url).pathname).toBe(
+			"/api/v2/projects/p/branches/br/roles/app",
+		);
+		expect(requests[1].headers.get("X-Neon-Idempotency-Key")).toBe(key);
+		expect(await requests[1].json()).toEqual({ role: { type: "oidc" } });
 	});
 
 	test("branches.delete has no hard_delete input", () => {

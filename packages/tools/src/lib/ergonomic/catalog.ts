@@ -641,6 +641,25 @@ export const toolFactories = {
 				),
 		}),
 	"postgres.roles.create": createRoleTool,
+	"postgres.roles.update": (options) =>
+		fromGenerated(options, {
+			id: "postgres.roles.update",
+			generated: "updateProjectBranchRole",
+			output: output.Role,
+			secretOutputFields: [{ path: "$.password", kind: "setup" }],
+			returnsOnlySecrets: true,
+			run: (neon, input, signal) =>
+				neon.postgres.roles.update(
+					{
+						projectId: input.project_id,
+						branchId: input.branch_id,
+						roleName: input.role_name,
+						type: input.type,
+						idempotencyKey: input["X-Neon-Idempotency-Key"],
+					},
+					{ signal },
+				),
+		}),
 	"postgres.roles.delete": (options) =>
 		fromGenerated(options, {
 			id: "postgres.roles.delete",
@@ -2339,7 +2358,19 @@ export const toolFactories = {
 					{
 						orgId: input.org_id,
 						spendingLimitCents: input.spending_limit_cents,
+						spendingLimitEnabled: input.spending_limit_enabled,
 					},
+					{ signal },
+				),
+		}),
+	"organizations.spendingLimit.disable": (options) =>
+		fromGenerated(options, {
+			id: "organizations.spendingLimit.disable",
+			generated: "disableOrganizationSpendingLimit",
+			output: output.SpendingLimitResponse,
+			run: (neon, input, signal) =>
+				neon.organizations.spendingLimit.disable(
+					{ orgId: input.org_id },
 					{ signal },
 				),
 		}),

@@ -26,7 +26,13 @@ const ORG_DETAIL_FIELDS = [
 const MEMBER_TABLE_FIELDS = ["id", "email", "role", "joined_at"] as const;
 const MEMBER_FIELDS = ["id", "user_id", "role", "joined_at"] as const;
 const INVITATION_FIELDS = ["id", "email", "role", "invited_at"] as const;
-const SPENDING_LIMIT_TABLE_FIELDS = ["monthly_threshold"] as const;
+const SPENDING_LIMIT_TABLE_FIELDS = [
+	"monthly_threshold",
+	"status",
+	"suspension_enabled",
+	"enforcement_status",
+	"warning",
+] as const;
 
 const MEMBER_ROLES = [
 	"admin",
@@ -185,21 +191,21 @@ export const builder = (argv: yargs.Argv) => {
 		)
 		.command(
 			"spending-limit",
-			"Manage the organization's monthly spending notification threshold (Launch and Scale plans)",
+			"Manage the organization's monthly spending limit",
 			(yargs) =>
 				yargs
 					.usage("$0 orgs spending-limit <sub-command> [options]")
 					.options(orgIdOption)
 					.command(
 						"get",
-						"Show the monthly spending notification threshold",
+						"Show the monthly spending limit and suspension setting",
 						guarded,
 						async (args) =>
 							await getSpendingLimit(args as unknown as OrgProps),
 					)
 					.command(
 						"set <usd>",
-						"Set the monthly spending notification threshold. Neon emails organization admins at 80% and 100% and keeps computes running. Admin only",
+						"Set the monthly spending limit. New limits suspend eligible services by default where available. Changing the amount keeps the current setting. Admin only",
 						(yargs) =>
 							guarded(
 								yargs.positional("usd", {
@@ -215,7 +221,7 @@ export const builder = (argv: yargs.Argv) => {
 					)
 					.command(
 						"delete",
-						"Remove the spending notification threshold, which stops the emails. Admin only",
+						"Remove the spending limit and stop notification emails. Admin only",
 						guarded,
 						async (args) =>
 							await deleteSpendingLimit(
@@ -435,15 +441,22 @@ const writeSpendingLimit = (
 		writer(props).end(limit, { fields: [] });
 		return;
 	}
-	const cents = limit.spending_limit_cents;
-	writer(props).end(
-		{ monthly_threshold: cents === null ? "Not set" : formatUsd(cents) },
-		{
-			fields: SPENDING_LIMIT_TABLE_FIELDS,
-			title: `Spending notification threshold for ${orgId}`,
-		},
-	);
+	writer(props).end(spendingLimitTable(limit), {
+		fields: SPENDING_LIMIT_TABLE_FIELDS,
+		title: `Spending notification threshold for ${orgId}`,
+	});
 };
+
+export const spendingLimitTable = (limit: SpendingLimitResponse) => ({
+	monthly_threshold:
+		limit.spending_limit_cents === null
+			? "Not set"
+			: formatUsd(limit.spending_limit_cents),
+	status: limit.status,
+	suspension_enabled: limit.spending_limit_enabled,
+	enforcement_status: limit.enforcement_status,
+	warning: limit.warning,
+});
 
 const USD = new Intl.NumberFormat("en-US", {
 	style: "currency",

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect } from "vitest";
 
 import { type RecordedRequest, test } from "../test_utils/fixtures";
-import { parseUsdCents, planName } from "./orgs";
+import { parseUsdCents, planName, spendingLimitTable } from "./orgs";
 
 const recorder = () => {
 	const requests: RecordedRequest[] = [];
@@ -190,6 +190,35 @@ describe("orgs", () => {
 			["orgs", "spending-limit", "get", "--org-id", "org-7"],
 			{ output: "table" },
 		);
+	});
+
+	test("spending-limit distinguishes the saved setting from enforcement", () => {
+		for (const enabled of [true, false]) {
+			expect(
+				spendingLimitTable({
+					spending_limit_cents: 5000,
+					spending_limit_enabled: enabled,
+					enforcement_status: "pending",
+				}),
+			).toEqual({
+				monthly_threshold: "$50.00",
+				suspension_enabled: enabled,
+				enforcement_status: "pending",
+			});
+		}
+	});
+
+	test("spending-limit shows a reached limit and the API warning", () => {
+		const warning = "Current usage already exceeds this limit.";
+		expect(
+			spendingLimitTable({
+				spending_limit_cents: 5000,
+				spending_limit_enabled: true,
+				status: "reached",
+				enforcement_status: "applied",
+				warning,
+			}),
+		).toMatchObject({ status: "reached", warning });
 	});
 
 	test("spending-limit set sends cents and shows dollars", async ({

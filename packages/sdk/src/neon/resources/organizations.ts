@@ -2,6 +2,7 @@ import {
 	createOrgApiKey,
 	createOrganizationInvitations,
 	deleteOrganizationSpendingLimit,
+	disableOrganizationSpendingLimit,
 	getOrganization,
 	getOrganizationInvitations,
 	getOrganizationMember,
@@ -59,9 +60,12 @@ export interface OrganizationInvitationCreateParams extends OrganizationParams {
 }
 export type OrganizationSpendingLimitGetParams = OrganizationParams;
 export interface OrganizationSpendingLimitSetParams extends OrganizationParams {
-	/** Monthly spending notification threshold in cents. Must be positive; use `delete` to clear it. */
+	/** Monthly limit in cents. Must be positive; use `delete` to clear it. */
 	spendingLimitCents: number;
+	/** Set false for notifications only. Omit to keep an existing setting or enable suspension where available for a new limit. */
+	spendingLimitEnabled?: boolean;
 }
+export type OrganizationSpendingLimitDisableParams = OrganizationParams;
 export type OrganizationSpendingLimitDeleteParams = OrganizationParams;
 export type OrganizationApiKeyListParams = OrganizationParams;
 export interface OrganizationApiKeyCreateParams extends OrganizationParams {
@@ -375,8 +379,7 @@ export class OrganizationInvitations<DThrow extends boolean> {
 }
 
 /**
- * The organization's monthly spending notification threshold (Launch and Scale plans).
- * It only sends email notifications at 80% and 100%; computes keep running past it.
+ * The organization's monthly spending limit, notifications and service suspension.
  */
 export class OrganizationSpendingLimit<DThrow extends boolean> {
 	readonly #ctx: RequestContext;
@@ -426,7 +429,7 @@ export class OrganizationSpendingLimit<DThrow extends boolean> {
 	}
 
 	/**
-	 * Set the monthly spending notification threshold. Admin only.
+	 * Set the monthly spending limit. Admin only.
 	 *
 	 * @apiCall PUT /organizations/{org_id}/billing/spending_limit
 	 */
@@ -459,7 +462,49 @@ export class OrganizationSpendingLimit<DThrow extends boolean> {
 				setOrganizationSpendingLimit({
 					client,
 					path: { org_id: orgId },
-					body: { spending_limit_cents: params.spendingLimitCents },
+					body: {
+						spending_limit_cents: params.spendingLimitCents,
+						spending_limit_enabled: params.spendingLimitEnabled,
+					},
+					throwOnError: false,
+					signal,
+				}),
+			(data) => data,
+		);
+	}
+
+	/**
+	 * Disable suspension while keeping the threshold and emails. Recovery is asynchronous.
+	 *
+	 * @apiCall POST /organizations/{org_id}/billing/spending_limit/disable
+	 */
+	disable(
+		params?: OrganizationSpendingLimitDisableParams,
+	): Promise<Outcome<SpendingLimitResponse, DThrow>>;
+	disable<Throw extends boolean = DThrow>(
+		params: OrganizationSpendingLimitDisableParams | undefined,
+		opts: CallOptions<Throw>,
+	): Promise<Outcome<SpendingLimitResponse, Throw>>;
+	disable(
+		params: OrganizationSpendingLimitDisableParams = {},
+		opts?: CallOptions,
+	): Promise<SpendingLimitResponse | NeonResult<SpendingLimitResponse>> {
+		const resolved = resolveOrg(
+			this.#ctx,
+			params,
+			"organizations.spendingLimit.disable",
+		);
+		if (resolved.error)
+			return invalidParamsResult<SpendingLimitResponse>(
+				resolved.error,
+				this.#ctx.shouldThrow(opts),
+			);
+		return this.#ctx.run(
+			opts,
+			(client, signal) =>
+				disableOrganizationSpendingLimit({
+					client,
+					path: { org_id: resolved.orgId },
 					throwOnError: false,
 					signal,
 				}),
