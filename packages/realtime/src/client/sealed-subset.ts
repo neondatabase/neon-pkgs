@@ -27,7 +27,24 @@ export function validateSealedSubset<Row>(subset: SealedSubset<Row>): void {
 			expiresAt: subset.expiresAt,
 		});
 	} catch (cause) {
-		throw new Error("Invalid sealed subset", { cause });
+		let reason: string;
+		if (!subset || typeof subset !== "object")
+			reason = "expected an object";
+		else if (typeof subset.capability !== "string")
+			reason = "capability must be a string";
+		else if (
+			typeof subset.parentQueryFingerprint !== "string" ||
+			!/^[0-9a-f]{64}$/.test(subset.parentQueryFingerprint)
+		)
+			reason =
+				"parentQueryFingerprint must be 64 lowercase hexadecimal characters";
+		else if (
+			!Number.isSafeInteger(subset.expiresAt) ||
+			subset.expiresAt <= 0
+		)
+			reason = "expiresAt must be a positive safe integer";
+		else reason = "capability has an unsupported format";
+		throw new Error(`Invalid sealed subset: ${reason}`, { cause });
 	}
 	if (new TextEncoder().encode(subset.capability).byteLength > 262_144)
 		throw new Error(

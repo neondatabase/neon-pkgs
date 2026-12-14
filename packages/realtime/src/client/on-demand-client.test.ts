@@ -529,10 +529,20 @@ describe("raw on-demand client", () => {
 		const updates: OnDemandLiveQueryUpdate<Row>[] = [];
 		subscription.onUpdate((update) => updates.push(update));
 		const old = subscription.readSubset(subset()).catch((error) => error);
+		const queued = subscription
+			.readSubset(subset("queued"))
+			.catch((error) => error);
 		const oldCommand = readCommand(socket);
 		start(socket);
 		reset(socket);
-		expect(await old).toMatchObject({ code: "invalidated" });
+		expect(await old).toMatchObject({
+			code: "invalidated",
+			retryable: true,
+		});
+		expect(await queued).toMatchObject({
+			code: "invalidated",
+			retryable: true,
+		});
 		expect(updates).toEqual([{ type: "reset" }]);
 		end(socket, 0, oldCommand);
 		const next = subscription.readSubset(subset());
@@ -714,13 +724,43 @@ describe("raw on-demand client", () => {
 		await expect(
 			subscription.readSubset({ ...subset(), capability: "not-a-token" }),
 		).rejects.toMatchObject({
-			message: "Invalid sealed subset",
+			message:
+				"Invalid sealed subset: capability has an unsupported format",
 			cause: { message: "Invalid sealed live query" },
 		});
 		expect(
 			socket.sent.some((message) => message.type === "read_subset"),
 		).toBe(false);
 		expect(subscription.getState().status).toBe("live");
+	});
+
+	it.each([
+		{
+			field: "expiresAt",
+			value: -1,
+			reason: "expiresAt must be a positive safe integer",
+		},
+		{
+			field: "parentQueryFingerprint",
+			value: "private-invalid-value",
+			reason: "parentQueryFingerprint must be 64 lowercase hexadecimal characters",
+		},
+	])("explains invalid $field without echoing its value", async ({
+		field,
+		value,
+		reason,
+	}) => {
+		const { subscription, socket } = setup();
+		admit(socket);
+		await expect(
+			subscription.readSubset({ ...subset(), [field]: value }),
+		).rejects.toMatchObject({
+			message: `Invalid sealed subset: ${reason}`,
+			cause: { message: "Invalid sealed live query" },
+		});
+		expect(
+			socket.sent.some((message) => message.type === "read_subset"),
+		).toBe(false);
 	});
 
 	it("refuses unsupported materialization and wrong-parent grants before sending", async () => {

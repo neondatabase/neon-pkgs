@@ -229,9 +229,12 @@ export class BaselineSyncPublicationReconciler {
 				const proof = read.takeProgress();
 				const observer = read.detach();
 				if (!observer) return;
-				if (state.subset === read)
-					this.flushSubsetBacklog(state, proof);
-				observer.failed(reason);
+				try {
+					if (state.subset === read)
+						this.flushSubsetBacklog(state, proof);
+				} finally {
+					observer.failed(reason);
+				}
 			},
 		};
 	}
@@ -346,8 +349,11 @@ export class BaselineSyncPublicationReconciler {
 			this.subsets.delete(read.subsetId);
 			this.releaseBacklog(state);
 			this.invalidateSubsets(state);
-			state.target.decodeFailed(error);
-			observer?.failed(error);
+			try {
+				state.target.decodeFailed(error);
+			} finally {
+				observer?.failed(error);
+			}
 			return;
 		}
 		const proof = read.takeProgress();
@@ -372,22 +378,25 @@ export class BaselineSyncPublicationReconciler {
 		const proof = read.takeProgress();
 		const observer = read.detach();
 		this.subsets.delete(read.subsetId);
-		if (state.subset === read) {
-			state.subset = undefined;
-			this.flushSubsetBacklog(state, proof);
+		try {
+			if (state.subset === read) {
+				state.subset = undefined;
+				this.flushSubsetBacklog(state, proof);
+			}
+		} finally {
+			observer?.failed(
+				new PublicLiveQueryError(
+					message.code,
+					[
+						"backend_unavailable",
+						"backend_overloaded",
+						"resource_exhausted",
+					].includes(message.code),
+					message.message,
+					{ sqlState: message.sqlstate },
+				),
+			);
 		}
-		observer?.failed(
-			new PublicLiveQueryError(
-				message.code,
-				[
-					"backend_unavailable",
-					"backend_overloaded",
-					"resource_exhausted",
-				].includes(message.code),
-				message.message,
-				{ sqlState: message.sqlstate },
-			),
-		);
 	}
 
 	private flushSubsetBacklog(
@@ -415,7 +424,7 @@ export class BaselineSyncPublicationReconciler {
 		if (proof) state.target.applyProgress(proof);
 	}
 
-	private invalidateSubsets(state: TargetState): void {
+	private invalidateSubsets(state: TargetState, retryable = false): void {
 		state.subset = undefined;
 		for (const [id, read] of this.subsets) {
 			if (this.targets.get(read.liveId) !== state) continue;
@@ -423,7 +432,7 @@ export class BaselineSyncPublicationReconciler {
 			read.detach()?.failed(
 				new PublicLiveQueryError(
 					"invalidated",
-					false,
+					retryable,
 					"Subset read invalidated",
 				),
 			);
@@ -934,7 +943,7 @@ export class BaselineSyncPublicationReconciler {
 			state.nextSequence = reset.firstSequence;
 			state.latestBaselineSync = undefined;
 			state.baselineSync = undefined;
-			this.invalidateSubsets(state);
+			this.invalidateSubsets(state, true);
 			this.releaseBacklog(state);
 			state.live = state.onDemand;
 			resetStates.push(state);

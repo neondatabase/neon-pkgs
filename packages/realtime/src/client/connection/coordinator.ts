@@ -12,6 +12,7 @@ import {
 	REALTIME_SUBPROTOCOL,
 } from "../protocol/index.js";
 import type { ServerMessage, WireColumn } from "../protocol/messages.js";
+import { PublicLiveQueryError } from "../query-error.js";
 import {
 	BaselineSyncPublicationReconciler,
 	type ReconciliationEventSink,
@@ -604,7 +605,13 @@ export class ConnectionCoordinator {
 					? {
 							ready: () => subscription.recovery.ready(),
 							interrupted: () => {
-								subscription.subsets?.invalidate();
+								subscription.subsets?.invalidate(
+									new PublicLiveQueryError(
+										"invalidated",
+										true,
+										"Subset read invalidated by reset",
+									),
+								);
 								subscription.recovery.interrupted();
 							},
 						}

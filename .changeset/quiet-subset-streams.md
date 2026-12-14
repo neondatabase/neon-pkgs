@@ -13,3 +13,8 @@ Multiplexed on-demand subscriptions allocate finite-read IDs in dispatch order, 
 Outstanding subset reads reject immediately when parent row parsing fails, without waiting for the server to acknowledge unsubscription or closing other subscriptions on the shared connection.
 
 React and TanStack integrations require core `^0.3.0` at this protocol compatibility boundary. Their minor releases keep existing 0.2-core installations on compatible adapter versions.
+
+Reject detached subset reads even when malformed-frame error handling throws.
+Epoch resets mark invalidated reads retryable so callers can issue a fresh read;
+closure invalidations remain non-retryable and reads are not retried automatically.
+Sealed-subset validation errors name the invalid field without echoing credentials.
