@@ -84,8 +84,15 @@ describe("branches.create", () => {
 		]);
 	});
 
-	test("accepts one retained point and rejects malformed points", () => {
+	test("accepts a Postgres LSN or RFC 3339 timestamp and rejects malformed points", () => {
 		const { inputSchema } = createNeonTool("branches.create", {});
+		expect(
+			z.toJSONSchema(inputSchema).properties?.parent_timestamp,
+		).toEqual({
+			type: "string",
+			format: "date-time",
+			description: expect.any(String),
+		});
 		const project_id = "project-id";
 		for (const point of [
 			{ parent_lsn: "0/19FEBF0" },

@@ -32,7 +32,7 @@ const pooledField = z
 const branchCreateFields = zod.zBranchCreateRequest.shape.branch.unwrap().shape;
 
 const parentIdField = branchCreateFields.parent_id.describe(
-	"Parent id (br-...). Omit for the default branch.",
+	"Parent branch id (br-...). Omit for the project's default branch.",
 );
 const projectCreateFields = zod.zCreateProjectBody.shape.project.shape;
 
@@ -42,7 +42,9 @@ const computeSettingsSchema = z
 		max_cu: zod.zComputeUnit.optional(),
 		suspend_timeout_seconds: zod.zSuspendTimeoutSeconds.optional(),
 	})
-	.describe("Read-write compute size and suspend timeout.")
+	.describe(
+		"Autoscaling limits and suspend timeout for the read-write endpoint.",
+	)
 	.optional();
 
 const mapCompute = (
@@ -79,13 +81,17 @@ export const createBranchInputSchema = z
 			.describe("Parent WAL position, e.g. 0/19FEBF0."),
 		parent_timestamp: z.iso
 			.datetime({ offset: true })
+			// JSON Schema's date-time already covers offsets. Omit Zod's duplicate regex from tools/list.
+			.meta({ pattern: undefined })
 			.optional()
-			.describe("RFC 3339 time on the parent."),
+			.describe(
+				"RFC 3339 time on the parent, e.g. 2026-01-02T03:04:05Z.",
+			),
 		compute: computeSettingsSchema,
 		no_compute: z
 			.boolean()
 			.describe(
-				"Skip the read-write endpoint. Incompatible with compute.",
+				"Skip the read-write endpoint. Default false. Cannot be combined with compute.",
 			)
 			.optional(),
 	})
@@ -384,7 +390,7 @@ export const createBranchTool = (options: ToolClientOptions) =>
 			id: publishedId("branches.create"),
 			title: "Create branch",
 			description:
-				"Creates a branch from the parent's latest data and waits for readiness. To recover earlier data, pass either parent_lsn or parent_timestamp within retained history. Includes a read-write compute unless no_compute. For a URI use {{postgres.connectionString}}.",
+				"Creates a branch from the parent's latest data by default. For recovery, pass either parent_lsn or parent_timestamp within the parent's restore window. Adds a read-write compute unless no_compute and waits for readiness. Returns no connection string; use {{postgres.connectionString}}.",
 			inputSchema: createBranchInputSchema,
 			outputSchema: output.Branch,
 			annotations: writeAnnotations,
