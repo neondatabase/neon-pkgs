@@ -1435,11 +1435,26 @@ describe("special mappings", () => {
 
 	test("role creation and authentication changes send distinct role bodies", async () => {
 		const requests: Request[] = [];
+		const updatedRole = {
+			branch_id: "br",
+			name: "app",
+			protected: false,
+			created_at: "2026-01-01T00:00:00Z",
+			updated_at: "2026-01-02T00:00:00Z",
+			authentication_method: "oidc",
+		};
 		const tools = createNeonTools({
 			tools: ["postgres.roles.create", "postgres.roles.update"],
 			apiKey: "test-key",
 			fetch: async (input, init) => {
-				requests.push(new Request(input, init));
+				const req = new Request(input, init);
+				requests.push(req);
+				if (req.method === "PATCH") {
+					return jsonResponse(
+						{ role: updatedRole, operations: [] },
+						200,
+					);
+				}
 				return jsonResponse(
 					{ role: { name: "app" }, operations: [] },
 					201,
@@ -1464,7 +1479,7 @@ describe("special mappings", () => {
 			type: "oidc",
 			idempotency_key: key,
 		});
-		expect(data).toEqual({ name: "app" });
+		expect(data).toEqual(updatedRole);
 		expect(requests[1].method).toBe("PATCH");
 		expect(new URL(requests[1].url).pathname).toBe(
 			"/api/v2/projects/p/branches/br/roles/app",

@@ -408,7 +408,7 @@ These public client methods are not tools: `operations.waitFor`, `postgres.roles
 
 ## Roles
 
-`postgres.roles.update` switches a role to `type: "oidc"` or `type: "password"`. OIDC removes the password. Switching back returns a new one, so `secrets: "none"` blocks this tool before either switch.
+`postgres.roles.update` switches a role to `type: "oidc"` or `type: "password"`. OIDC requires an active Vercel Marketplace installation, removes the password, and authenticates with a short-lived Vercel Marketplace OIDC token (see [`@neon/sdk`'s `neon.postgres.roles`](../sdk/README.md#neonpostgresroles)). Switching back returns a new password, so `secrets: "none"` blocks this tool before either switch. The API returns `404` when switching is not enabled for the project, and rejects same-mode switches and OAuth or no-login roles.
 
 `postgres.roles.create` (`create_postgres_roles`) defaults to `access: "admin"`, which joins `neon_superuser`. Pass `read_only` or `read_write` for a least-privilege credential. Scoped roles are created with SQL as the database owner; see [`@neon/sdk`'s `neon.postgres.roles`](../sdk/README.md#neonpostgresroles) for the grants and limits.
 

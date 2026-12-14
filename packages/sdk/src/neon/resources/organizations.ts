@@ -379,7 +379,7 @@ export class OrganizationInvitations<DThrow extends boolean> {
 }
 
 /**
- * The organization's monthly spending limit, notifications and service suspension.
+ * Manage an organization's monthly spending limit, notifications, and service suspension.
  */
 export class OrganizationSpendingLimit<DThrow extends boolean> {
 	readonly #ctx: RequestContext;

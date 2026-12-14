@@ -469,7 +469,7 @@ const { data: role } = await neon.postgres.roles.resetPassword(roleParams);
 // role.password holds the new secret
 ```
 
-Switching to OIDC requires an active Vercel Marketplace installation and removes the role's password. Switching back issues a new password. Update your application's credentials, including Vercel environment variables, before reconnecting. The SDK waits for the switch by default. Reuse `idempotencyKey` only for retries of the same switch.
+Switching to OIDC requires an active Vercel Marketplace installation and removes the role's password, so existing password-based `DATABASE_URL` credentials stop working. Authenticate with a short-lived Vercel Marketplace OIDC token (for example via `@vercel/integrations`; see the [Vercel Marketplace OIDC integration example](https://github.com/vercel/example-marketplace-integration#marketplace-resource-tokens-oidc)). Switching back to `"password"` issues a new password; update your application's credentials and Vercel environment variables before reconnecting. The endpoint returns `404` when switching is not enabled for the project, and rejects same-mode switches and OAuth or no-login roles. The SDK waits for the switch by default. Reuse `idempotencyKey` only for retries of the same switch.
 
 ```ts
 await neon.postgres.roles.update({ projectId, branchId, roleName, type: "oidc" });
@@ -1058,8 +1058,8 @@ spending limit changes, and creating or revoking keys need an organization admin
 | `invitations.list({ orgId? })` | `Invitation[]` | |
 | `invitations.create({ orgId?, invitations })` | `Invitation[]` | `invitations`: `[{ email, role }]`; each invitee is emailed |
 | `spendingLimit.get({ orgId? })` | `SpendingLimitResponse` | `spending_limit_cents` is `null` when unset |
-| `spendingLimit.set({ orgId?, spendingLimitCents, spendingLimitEnabled? })` | `SpendingLimitResponse` | New limits suspend eligible services by default where available. Changing only the amount preserves the current setting. |
-| `spendingLimit.disable({ orgId? })` | `SpendingLimitResponse` | Turns off suspension and keeps the threshold and emails. Services recover asynchronously. |
+| `spendingLimit.set({ orgId?, spendingLimitCents, spendingLimitEnabled? })` | `SpendingLimitResponse` | Paid plans (422 on Free or when unavailable). New limits suspend eligible services by default where available. Changing only the amount preserves the current setting. |
+| `spendingLimit.disable({ orgId? })` | `SpendingLimitResponse` | Paid plans (422 on Free or when unavailable). Turns off suspension and keeps the threshold and emails. Services recover asynchronously. |
 | `spendingLimit.delete({ orgId? })` | **→void** | idempotent |
 | `apiKeys.list({ orgId? })` | `OrgApiKeysListResponseItem[]` | `project_id` is set on project-scoped keys |
 | `apiKeys.create({ orgId?, keyName, projectId? })` | `OrgApiKeyCreateResponse` | the `key` token is shown **once**; needs a personal API key |

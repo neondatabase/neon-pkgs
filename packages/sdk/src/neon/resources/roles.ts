@@ -450,7 +450,11 @@ export class Roles<DThrow extends boolean> {
 	}
 
 	/**
-	 * Switching to OIDC removes the password. Switching back issues a new one.
+	 * Switch a role between password and OIDC authentication without changing
+	 * ownership or grants. OIDC requires an active Vercel Marketplace installation
+	 * and removes the password; switching back issues a new one. Returns 404 when
+	 * switching is not enabled for the project, and rejects same-mode switches and
+	 * OAuth or no-login roles.
 	 *
 	 * @apiCall PATCH /projects/{project_id}/branches/{branch_id}/roles/{role_name}
 	 */
