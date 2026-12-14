@@ -432,11 +432,10 @@ export class BaselineSyncPublicationReconciler {
 
 	/**
 	 * Stop local delivery while retaining protocol state until unsubscribe is
-	 * acknowledged.
+	 * acknowledged. Decoding may already have marked the target inactive.
 	 */
 	deactivate(liveId: string): void {
 		const state = this.target(liveId);
-		if (!state.active) return;
 		state.active = false;
 		this.invalidateSubsets(state);
 		state.baselineSync = undefined;
