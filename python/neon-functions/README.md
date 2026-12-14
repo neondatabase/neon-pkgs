@@ -3,6 +3,8 @@
 Runtime helpers for Python [Neon Functions](https://neon.com).
 
 - **`wait_until`**: keep detached background work running after the response has been sent.
+- **`parse_trigger_delivery`**: check that a request is a Function Trigger delivery and read
+  what it carries.
 
 The same code runs on Neon and anywhere else (`uvicorn`, your tests), with no Neon-specific
 branching.
@@ -48,6 +50,72 @@ What happens next depends on where the code runs:
 
 Passing something that isn't awaitable raises `TypeError`. An exception raised by the work
 isn't passed back to the caller.
+
+## `parse_trigger_delivery`
+
+A [Function Trigger](https://neon.com/docs/cli/triggers) POSTs JSON to your function, on a
+schedule or when an object is created in a bucket. `parse_trigger_delivery(headers, body)`
+checks that a request is one of those deliveries and returns what it carries:
+
+```python
+from fastapi import FastAPI, HTTPException, Request
+from neon_functions import (
+    ScheduleTriggerInvocation,
+    StorageObjectCreatedTriggerInvocation,
+    TriggerDeliveryError,
+    parse_trigger_delivery,
+)
+
+app = FastAPI()
+
+
+@app.post("/on-trigger")
+async def on_trigger(request: Request):
+    try:
+        delivery = parse_trigger_delivery(request.headers, await request.body())
+    except TriggerDeliveryError as error:
+        raise HTTPException(error.status_code, str(error)) from None
+
+    match delivery:
+        case ScheduleTriggerInvocation():
+            return {"scheduled_at": delivery.data.scheduled_at}
+        case StorageObjectCreatedTriggerInvocation():
+            return {"bucket": delivery.data.bucket_name, "key": delivery.data.object_key}
+```
+
+A request is a valid delivery when its `x-neon-trigger-invocation-id` header matches the
+body's `invocation_id` and the body has the shape of a delivery this package knows. Neon's
+router removes `x-neon-*` headers that clients send, so on Neon the header can only have come
+from a trigger. Off Neon anyone can send it, so there the check proves nothing.
+
+| Argument | Accepts |
+| --- | --- |
+| `headers` | Any mapping of header names to values (`request.headers` in FastAPI, Starlette or Django, a `dict`), or `(name, value)` pairs of `str` or `bytes`, such as the ASGI scope's `headers`. Names are case-insensitive. |
+| `body` | The raw body (`bytes`, `bytearray`, `memoryview` or `str`), which is decoded as JSON, or a body you have already decoded. |
+
+It returns a frozen dataclass:
+
+| Delivery | `delivery.data` |
+| --- | --- |
+| `ScheduleTriggerInvocation` (`type == "schedule"`) | `scheduled_at`: when the schedule fired, as the platform sent it, such as `"2026-09-11T08:34:00Z"` |
+| `StorageObjectCreatedTriggerInvocation` (`type == "storage_object_created"`) | `bucket_name` and `object_key` |
+
+Both also have `invocation_id`, `trigger.id`, `trigger.name`, `trigger.type` and `version`
+(always `1`). The same delivery can arrive more than once with the same `invocation_id`, so use
+it to drop duplicates. Tell the two apart with `match` or `isinstance`, which also narrows
+`delivery.data` for type checkers. Fields the platform adds later, such as the retry history
+in `previous_attempts`, are ignored.
+
+A request that isn't a valid delivery raises `TriggerDeliveryError`, a `ValueError`:
+
+| `error.reason` | When | `error.status_code` | `str(error)` |
+| --- | --- | --- | --- |
+| `missing_header` | The header is missing or blank. It is checked before the body is read. | 401 | `Missing x-neon-trigger-invocation-id header` |
+| `invocation_id_mismatch` | The header doesn't match the body's `invocation_id`. | 401 | `Invocation id mismatch` |
+| `invalid_body` | The body isn't JSON, lacks a required field, or comes from a trigger type this package doesn't know yet. | 400 | `Invalid trigger payload` |
+
+The checks, the reasons and the messages are the same as `parseTriggerDelivery` and the Hono
+`parseTrigger` in the `@neon/functions` npm package.
 
 ## How it finds the platform
 
