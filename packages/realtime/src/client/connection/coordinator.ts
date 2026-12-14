@@ -171,6 +171,12 @@ export class ConnectionCoordinator {
 	private stabilityTimer?: ReconnectTimer;
 	private reconnectGeneration = 0;
 	private reconnectEpisodeGeneration = 0;
+	/**
+	 * A server-reported `protocol_error` already used its one reconnect in this
+	 * episode. Cleared when the connection stays up for the stability window or
+	 * the episode ends.
+	 */
+	private serverProtocolRetryUsed = false;
 	private readonly reportedClientWarnings = new Set<string>();
 	private requestId = 0n;
 	private ready = false;
@@ -702,15 +708,29 @@ export class ConnectionCoordinator {
 	}
 
 	private connectionError(code: string, message: string): void {
-		const retryable = [
-			"resource_exhausted",
-			"slow_consumer",
-			"heartbeat_timeout",
-			"backend_session_lost",
-			"fence_failed",
-			"internal_error",
-		].includes(code);
+		// Among other violations, Realtime reports `protocol_error` when a
+		// `renew` or `unsubscribe` names a live ID it has already ended, so a
+		// frame that arrived after its capability expired ends the connection. The checks before sending
+		// make that rare but can't rule it out. Reconnect once for it and
+		// resubscribe with the newest capabilities. A second one before the new
+		// connection is stable is more likely a real protocol fault: fail then.
+		const retryServerProtocolError =
+			code === "protocol_error" &&
+			this.reconnect !== undefined &&
+			!this.serverProtocolRetryUsed;
+		const retryable =
+			retryServerProtocolError ||
+			[
+				"resource_exhausted",
+				"slow_consumer",
+				"heartbeat_timeout",
+				"backend_session_lost",
+				"fence_failed",
+				"internal_error",
+			].includes(code);
 		if (retryable) {
+			if (retryServerProtocolError && this.activeSubscriptions.size > 0)
+				this.serverProtocolRetryUsed = true;
 			this.pendingConnectionError = new ConnectionCoordinatorError(
 				code,
 				true,
@@ -925,6 +945,7 @@ export class ConnectionCoordinator {
 				return;
 			this.stabilityTimer = undefined;
 			this.reconnect?.reset();
+			this.serverProtocolRetryUsed = false;
 			this.cancelReconnectDeadline();
 			this.events.connection.stable();
 		}, this.reconnect.stabilityMs);
@@ -1145,6 +1166,7 @@ export class ConnectionCoordinator {
 		this.cancelStabilityTimer();
 		this.cancelReconnectDeadline();
 		this.reconnect?.reset();
+		this.serverProtocolRetryUsed = false;
 		this.pendingConnectionError = undefined;
 		this.events.connection.episodeEnded();
 	}

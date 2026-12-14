@@ -728,7 +728,7 @@ describe("ConnectionCoordinator", () => {
 		socket.receive({ type: "ready" });
 		socket.receive({
 			type: "connection_error",
-			code: "protocol_error",
+			code: "invalid_payload",
 			message: "connection cannot recover",
 		});
 		expect(first.failed).toHaveBeenCalledOnce();
@@ -738,12 +738,110 @@ describe("ConnectionCoordinator", () => {
 
 		expect(second.failed).toHaveBeenCalledWith(
 			expect.objectContaining({
-				code: "protocol_error",
+				code: "invalid_payload",
 				message: "connection cannot recover",
 				retryable: false,
 			}),
 		);
 		expect(FakeWebSocket.instances).toHaveLength(1);
+	});
+
+	describe("server-reported protocol_error", () => {
+		const protocolError = {
+			type: "connection_error",
+			code: "protocol_error",
+			message: "unknown live ID",
+		} as const;
+
+		it("reconnects once and resubscribes every active subscription", async () => {
+			vi.useFakeTimers();
+			const coordinator = createCoordinator();
+			const callbacks = [target(), target()] as const;
+			try {
+				coordinator.subscribe({ capability: "one" }, callbacks[0]);
+				coordinator.subscribe({ capability: "two" }, callbacks[1]);
+				admit().receive(protocolError);
+				await vi.advanceTimersByTimeAsync(1);
+
+				expect(FakeWebSocket.instances).toHaveLength(2);
+				const second = defined(FakeWebSocket.instances[1]);
+				second.open();
+				second.receive({ type: "ready" });
+				expect(
+					second.sent.filter(
+						(message) => message.type === "subscribe",
+					),
+				).toEqual([
+					expect.objectContaining({ authorization: "one" }),
+					expect.objectContaining({ authorization: "two" }),
+				]);
+				for (const callback of callbacks) {
+					expect(callback.connecting).toHaveBeenCalledOnce();
+					expect(callback.failed).not.toHaveBeenCalled();
+				}
+			} finally {
+				coordinator.close();
+			}
+		});
+
+		it("fails the connection on a second one before the new connection is stable", async () => {
+			vi.useFakeTimers();
+			const coordinator = createCoordinator();
+			const callbacks = target();
+			try {
+				coordinator.subscribe({ capability: "token" }, callbacks);
+				admit().receive(protocolError);
+				await vi.advanceTimersByTimeAsync(1);
+				admit().receive(protocolError);
+				await vi.advanceTimersByTimeAsync(30);
+
+				expect(FakeWebSocket.instances).toHaveLength(2);
+				expect(callbacks.failed).toHaveBeenCalledWith(
+					expect.objectContaining({
+						code: "protocol_error",
+						retryable: false,
+					}),
+				);
+			} finally {
+				coordinator.close();
+			}
+		});
+
+		it("allows another reconnect once the new connection has been stable", async () => {
+			vi.useFakeTimers();
+			const coordinator = createCoordinator();
+			const callbacks = target();
+			try {
+				coordinator.subscribe({ capability: "token" }, callbacks);
+				admit().receive(protocolError);
+				await vi.advanceTimersByTimeAsync(1);
+				const second = admit();
+				await vi.advanceTimersByTimeAsync(30);
+				second.receive(protocolError);
+				await vi.advanceTimersByTimeAsync(1);
+
+				expect(FakeWebSocket.instances).toHaveLength(3);
+				expect(callbacks.failed).not.toHaveBeenCalled();
+			} finally {
+				coordinator.close();
+			}
+		});
+
+		it("stays terminal when reconnect is disabled", () => {
+			const coordinator = createCoordinator({ reconnect: false });
+			const callbacks = target();
+			try {
+				coordinator.subscribe({ capability: "token" }, callbacks);
+				admit().receive(protocolError);
+
+				expect(FakeWebSocket.instances).toHaveLength(1);
+				expect(callbacks.failed).toHaveBeenCalledWith(
+					expect.objectContaining({ code: "protocol_error" }),
+				);
+			} finally {
+				coordinator.close();
+			}
+		});
 	});
 
 	it("probes an idle ready connection and times it out without inbound activity", async () => {
@@ -1704,6 +1802,51 @@ describe("ConnectionCoordinator capability expiry", () => {
 			expect(callbacks.queryUnavailable).not.toHaveBeenCalled();
 			expect(callbacks.failed).not.toHaveBeenCalled();
 			expect(socket.readyState).toBe(FakeWebSocket.OPEN);
+		} finally {
+			coordinator.close();
+		}
+	});
+
+	it("recovers from a renewal that passed the check but reached Realtime after expiry", async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(0);
+		const callbacks = target();
+		const coordinator = createCoordinator();
+		try {
+			const handle = coordinator.subscribe(issued("initial"), callbacks);
+			const socket = admit();
+			await vi.advanceTimersByTimeAsync(40_000);
+
+			const renewal = handle.renew(issued("replacement"));
+			expect(socket.sent.at(-1)).toEqual({
+				type: "renew",
+				live_id: "41",
+				authorization: "replacement",
+			});
+			// The renew was delayed in transit past the old capability's expiry,
+			// so Realtime no longer knows live ID 41.
+			socket.receive({
+				type: "connection_error",
+				code: "protocol_error",
+				message: "unknown live ID",
+			});
+			await vi.advanceTimersByTimeAsync(1);
+
+			const second = defined(FakeWebSocket.instances[1]);
+			second.open();
+			second.receive({ type: "ready" });
+			expect(second.sent.at(-1)).toMatchObject({
+				type: "subscribe",
+				authorization: "replacement",
+			});
+			admitRequest(
+				second,
+				defined(second.sent.at(-1)).request_id as string,
+				"43",
+			);
+			await expect(renewal).resolves.toBeUndefined();
+			expect(callbacks.failed).not.toHaveBeenCalled();
+			expect(second.readyState).toBe(FakeWebSocket.OPEN);
 		} finally {
 			coordinator.close();
 		}

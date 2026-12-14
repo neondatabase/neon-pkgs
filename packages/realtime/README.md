@@ -432,6 +432,14 @@ the server's with a capability that was already old, and the issuing server's
 clock differing from Realtime's. An unsubscribe can also cross Realtime ending
 the subscription for another reason.
 
+When Realtime still closes the connection with `protocol_error`, the client
+reconnects once and resubscribes every active subscription with its newest
+capability, including a replacement whose `renew` arrived late; that renewal
+settles when the new subscription is admitted. Until then the subscriptions show
+`connecting`. A second `protocol_error` before the new connection has stayed up
+for the reconnect stability window is treated as a real protocol fault and ends
+the connection. With `reconnect: false`, every `protocol_error` ends it.
+
 After a mutation returns its PostgreSQL transaction ID, use `awaitTxId()` to
 wait until that transaction has been applied to this subscription:
 
