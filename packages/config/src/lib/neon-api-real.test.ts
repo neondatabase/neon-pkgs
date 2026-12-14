@@ -810,3 +810,202 @@ describe("updateBranchFunction", () => {
 		}
 	});
 });
+
+describe("createBranch", () => {
+	const makeOperation = (
+		id: string,
+		action: string,
+		status: string,
+		error?: string,
+	) => ({
+		id,
+		project_id: "proj-one",
+		branch_id: "br-child",
+		action,
+		status,
+		failures_count: 0,
+		total_duration_ms: 0,
+		created_at: "2026-12-10T00:00:00Z",
+		updated_at: "2026-12-10T00:00:00Z",
+		...(error ? { error } : {}),
+	});
+
+	const makeBranchResponse = (operations?: unknown[]) => ({
+		branch: {
+			id: "br-child",
+			project_id: "proj-one",
+			name: "dev",
+			current_state: "ready",
+			default: false,
+			protected: false,
+			created_at: "2026-12-10T00:00:00Z",
+			updated_at: "2026-12-10T00:00:00Z",
+		},
+		endpoints: [],
+		...(operations ? { operations } : {}),
+	});
+
+	test("waits for create_branch operations to finish and skips other actions", async () => {
+		const requests: string[] = [];
+		let polls = 0;
+		const server = createServer((req, res) => {
+			requests.push(`${req.method} ${req.url}`);
+			res.setHeader("content-type", "application/json");
+			if (
+				req.method === "POST" &&
+				req.url === "/projects/proj-one/branches"
+			) {
+				res.end(
+					JSON.stringify(
+						makeBranchResponse([
+							makeOperation(
+								"op-create",
+								"create_branch",
+								"running",
+							),
+							makeOperation(
+								"op-compute",
+								"start_compute",
+								"scheduling",
+							),
+						]),
+					),
+				);
+				return;
+			}
+			if (
+				req.method === "GET" &&
+				req.url === "/projects/proj-one/operations/op-create"
+			) {
+				polls += 1;
+				res.end(
+					JSON.stringify({
+						operation: makeOperation(
+							"op-create",
+							"create_branch",
+							polls >= 2 ? "finished" : "running",
+						),
+					}),
+				);
+				return;
+			}
+			res.statusCode = 404;
+			res.end("{}");
+		});
+		try {
+			await new Promise<void>((resolve) => server.listen(0, resolve));
+			const address = server.address();
+			if (address === null || typeof address === "string") {
+				throw new Error("test server has no port");
+			}
+			const api = createRealNeonApi({
+				apiKey: "test-key",
+				baseUrl: `http://localhost:${address.port}`,
+			});
+
+			const created = await api.createBranch("proj-one", {
+				name: "dev",
+				parentId: "br-main",
+			});
+
+			expect(created.branch.id).toBe("br-child");
+			expect(requests).toEqual([
+				"POST /projects/proj-one/branches",
+				"GET /projects/proj-one/operations/op-create",
+				"GET /projects/proj-one/operations/op-create",
+			]);
+		} finally {
+			server.closeAllConnections();
+			await new Promise((resolve) => server.close(resolve));
+		}
+	});
+
+	test("throws when the create_branch operation fails", async () => {
+		const server = createServer((req, res) => {
+			res.setHeader("content-type", "application/json");
+			if (
+				req.method === "POST" &&
+				req.url === "/projects/proj-one/branches"
+			) {
+				res.end(
+					JSON.stringify(
+						makeBranchResponse([
+							makeOperation(
+								"op-create",
+								"create_branch",
+								"running",
+							),
+						]),
+					),
+				);
+				return;
+			}
+			if (
+				req.method === "GET" &&
+				req.url === "/projects/proj-one/operations/op-create"
+			) {
+				res.end(
+					JSON.stringify({
+						operation: makeOperation(
+							"op-create",
+							"create_branch",
+							"failed",
+							"storage clone failed",
+						),
+					}),
+				);
+				return;
+			}
+			res.statusCode = 404;
+			res.end("{}");
+		});
+		try {
+			await new Promise<void>((resolve) => server.listen(0, resolve));
+			const address = server.address();
+			if (address === null || typeof address === "string") {
+				throw new Error("test server has no port");
+			}
+			const api = createRealNeonApi({
+				apiKey: "test-key",
+				baseUrl: `http://localhost:${address.port}`,
+			});
+
+			await expect(
+				api.createBranch("proj-one", {
+					name: "dev",
+					parentId: "br-main",
+				}),
+			).rejects.toThrow(/op-create.*failed.*storage clone failed/);
+		} finally {
+			server.closeAllConnections();
+			await new Promise((resolve) => server.close(resolve));
+		}
+	});
+
+	test("returns without polling when operations are absent", async () => {
+		const requests: string[] = [];
+		const server = createServer((req, res) => {
+			requests.push(`${req.method} ${req.url}`);
+			res.setHeader("content-type", "application/json");
+			res.end(JSON.stringify(makeBranchResponse()));
+		});
+		try {
+			await new Promise<void>((resolve) => server.listen(0, resolve));
+			const address = server.address();
+			if (address === null || typeof address === "string") {
+				throw new Error("test server has no port");
+			}
+			const api = createRealNeonApi({
+				apiKey: "test-key",
+				baseUrl: `http://localhost:${address.port}`,
+			});
+
+			const created = await api.createBranch("proj-one", { name: "dev" });
+			expect(created.branch.id).toBe("br-child");
+			expect(requests).toEqual(["POST /projects/proj-one/branches"]);
+		} finally {
+			server.closeAllConnections();
+			await new Promise((resolve) => server.close(resolve));
+		}
+	});
+});

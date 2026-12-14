@@ -64,7 +64,7 @@ import {
 	neonConfigFilename,
 	readContextFile,
 } from "../context.js";
-import { isCi, isInteractiveTerminal } from "../env.js";
+import { canPrompt, isCi, isInteractiveTerminal } from "../env.js";
 import { loadEnvFileIntoProcess } from "../env_file.js";
 import { DetailedError } from "../errors.js";
 import { log } from "../log.js";
@@ -281,6 +281,18 @@ const DEPENDENCY_FIELDS = [
 	"optionalDependencies",
 ] as const;
 
+// npm's make-fetch-happen retries network errors while waiting for response
+// headers, but pacote does not retry a socket drop mid-tarball stream (e.g.
+// read ECONNRESET). Retry once on these transient codes before failing.
+const TRANSIENT_INSTALL_NETWORK_ERRORS = new Set([
+	"ECONNRESET",
+	"ETIMEDOUT",
+	"EAI_AGAIN",
+	"ERR_SOCKET_TIMEOUT",
+]);
+
+const TRANSIENT_INSTALL_RETRY_DELAY_MS = 1_000;
+
 // npm re-checks the whole tree on every add, so retrying without --force fails again.
 const isNpmPeerConflict = (pm: PackageManager, detail: string): boolean =>
 	pm === "npm" && detail === "ERESOLVE";
@@ -464,7 +476,7 @@ const resolveServices = async (
 	if (props.pickServices) {
 		return props.pickServices();
 	}
-	if (isCi() || !process.stdout.isTTY) {
+	if (!isInteractiveTerminal()) {
 		return [];
 	}
 	return pickServicesInteractively();
@@ -659,7 +671,20 @@ export const ensureConfigPackages = async (
 	if (!props.silent) {
 		log.info("Installing %s with %s…", missing.join(", "), pm);
 	}
-	const result = await run(pm, args, cwd);
+	let result = await run(pm, args, cwd);
+	if (!result.ok && TRANSIENT_INSTALL_NETWORK_ERRORS.has(result.detail)) {
+		if (!props.silent) {
+			log.warning(
+				"Install with %s hit a transient network error (%s); retrying once…",
+				pm,
+				result.detail,
+			);
+		}
+		await new Promise((resolve) =>
+			setTimeout(resolve, TRANSIENT_INSTALL_RETRY_DELAY_MS),
+		);
+		result = await run(pm, args, cwd);
+	}
 	if (!result.ok) {
 		const peerConflict = isNpmPeerConflict(pm, result.detail);
 		const retry = installCommandFrom(cwd, pm, missing, {
@@ -1660,7 +1685,7 @@ export const applyCmd = async (props: ConfigProps): Promise<void> => {
 				if (context.overrides.length > 0) {
 					reportConflicts(props, context.overrides);
 				}
-				if (!canPromptForApply(props)) return false;
+				if (!canPrompt(props)) return false;
 				const proceed = await askToApply(context);
 				declined = !proceed;
 				return proceed;
@@ -1848,12 +1873,6 @@ const reportPushResult = (
 	}
 	out.text(`\nUtilized services: ${services.join(", ")}\n`);
 };
-
-/** A prompt needs both ends of a terminal, and would corrupt `-o json|yaml` on stdout. */
-const canPromptForApply = (props: ConfigProps): boolean =>
-	isInteractiveTerminal() &&
-	props.output !== "json" &&
-	props.output !== "yaml";
 
 const askToApply = async (context: PushConfirmContext): Promise<boolean> => {
 	const branch = JSON.stringify(context.branchName);

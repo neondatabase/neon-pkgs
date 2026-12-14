@@ -134,6 +134,29 @@ describe("neon skills install", () => {
 			expect(readFileSync(skillMd, "utf8")).toBe(original);
 		});
 	}
+
+	it("installs from a GitHub Copilot CLI shell, which exports core.fsmonitor to git", async () => {
+		const { app, neon } = machine({
+			GIT_CONFIG_COUNT: "4",
+			GIT_CONFIG_KEY_0: "core.quotePath",
+			GIT_CONFIG_VALUE_0: "false",
+			GIT_CONFIG_KEY_1: "safe.bareRepository",
+			GIT_CONFIG_VALUE_1: "explicit",
+			GIT_CONFIG_KEY_2: "credential.interactive",
+			GIT_CONFIG_VALUE_2: "false",
+			GIT_CONFIG_KEY_3: "core.fsmonitor",
+			GIT_CONFIG_VALUE_3: "false",
+		});
+		const install = await neon(
+			["skills", "-y", "-s", "neon", "--agent", "cursor"],
+			false,
+		);
+		expect(install.code, install.stderr).toBe(0);
+		const lock = JSON.parse(
+			readFileSync(join(app, "skills-lock.json"), "utf8"),
+		);
+		expect(Object.keys(lock.skills)).toEqual(["neon"]);
+	});
 });
 
 describe("neon skills status", () => {
