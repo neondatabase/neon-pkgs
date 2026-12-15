@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { assertFunctionEnv } from "@neon/config";
+import { assertFunctionEnv, resolveConfig } from "@neon/config";
 import { loadConfigFromFile, PINNED_UV_VERSION } from "@neon/config-runtime";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { takeCommandSuccessExtras } from "../analytics";
@@ -641,10 +641,23 @@ describe("functions new", () => {
 				const { config } = await loadConfigFromFile({
 					path: join(project, "neon.ts"),
 				});
+				// main:app is what neon.ts defaults to, so it isn't written, and the
+				// function still resolves to it.
 				expect(config.functions?.pyhello).toMatchObject({
 					runtime: "python314",
-					entrypoint: "main:app",
 					source: "./functions/pyhello",
+				});
+				expect(config.functions?.pyhello).not.toHaveProperty(
+					"entrypoint",
+				);
+				expect(
+					resolveConfig(config, {
+						name: "main",
+						exists: true,
+					}).preview?.functions?.find((fn) => fn.slug === "pyhello"),
+				).toMatchObject({
+					runtime: "python314",
+					entrypoint: "main:app",
 				});
 			} finally {
 				rmSync(project, { recursive: true, force: true });
