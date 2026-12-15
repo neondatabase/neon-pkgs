@@ -1,14 +1,15 @@
+import { expect } from "vitest";
+import type { NeonKnownModelId } from "../src/index.js";
+
 /**
  * Representative models from the published catalog — one per gateway route
  * family. See `NEON_MODELS_DEV_IDS` in neon-chat-options.ts.
  */
-import { expect } from "vitest";
-
 export const MATRIX_MODELS = {
 	/** Native Anthropic Messages API */
 	anthropic: "claude-haiku-4-5",
 	/** Native OpenAI Responses API */
-	openai: "gpt-5-mini",
+	openai: "gpt-5-4-mini",
 	/** Native OpenAI Responses API (Codex) */
 	codex: "gpt-5-3-codex",
 	/** Unified MLflow endpoint (Gemini) */
@@ -19,7 +20,7 @@ export const MATRIX_MODELS = {
 	alibaba: "qwen3-next-80b-a3b-instruct",
 	/** Unified MLflow endpoint (Zhipu) — no prefix rule matches, so it must route by default */
 	zhipu: "glm-5-2",
-} as const;
+} as const satisfies Record<string, NeonKnownModelId>;
 
 export type MatrixFamily = keyof typeof MATRIX_MODELS;
 
