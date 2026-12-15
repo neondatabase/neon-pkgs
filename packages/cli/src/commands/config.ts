@@ -141,7 +141,7 @@ import { autoPullEnvAfterPin } from "./env.js";
 
 /**
  * The CLI's function bundler. `configPath` is the loaded neon.ts: a Python function's
- * relative `source` is relative to it, as `functions add` writes it and `functions deploy`
+ * relative `source` is relative to it, as `functions add` writes it and `neon deploy`
  * reads it. neon.ts itself, the effective `--context-file` and the `--env` file aren't part
  * of the function, so a Python function's copy leaves them out even when they sit in its
  * directory under names the fixed exclusions don't know.

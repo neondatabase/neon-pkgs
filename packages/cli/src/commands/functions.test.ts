@@ -902,8 +902,8 @@ describe("functions", () => {
 				join(project, "pyproject.toml"),
 				'[project]\nname = "api"\n',
 			);
-			// Neither --entrypoint nor neon.ts names the app, so it is main:app, and the deploy
-			// goes on to the API's runtime check: nodeapi is deployed as nodejs24.
+			// Without --entrypoint the app is main:app, and the deploy goes on to the API's
+			// runtime check: nodeapi is deployed as nodejs24.
 			await testCliCommand(
 				[
 					"functions",
@@ -976,23 +976,104 @@ describe("functions", () => {
 		}
 	});
 
-	test("a bare deploy takes python314 and the rest from neon.ts", async ({
+	// `neon functions deploy` is the direct API command: it never evaluates neon.ts, which
+	// `neon deploy` is for. Each runtime is deployed next to a neon.ts that throws if run.
+	const THROWING_NEON_TS =
+		'throw new Error("neon functions deploy evaluated neon.ts");\n';
+
+	test("deploy of a Node function never evaluates neon.ts", async ({
 		testCliCommand,
 	}) => {
-		const dir = mkdtempSync(join(tmpdir(), "neonctl-python-"));
+		const dir = mkdtempSync(join(tmpdir(), "neonctl-neon-ts-"));
 		try {
+			writeFileSync(join(dir, "neon.ts"), THROWING_NEON_TS);
+			await testCliCommand(
+				[
+					"functions",
+					"deploy",
+					"nowaitfunc",
+					"--src",
+					fnDir,
+					"--no-wait",
+					"--project-id",
+					"test-project-123456",
+					"--branch",
+					"main",
+				],
+				{
+					mockDir: "single_org",
+					cwd: dir,
+					snapshot: false,
+					env: {
+						NEON_FUNCTIONS_POLL_INTERVAL_MS: "1",
+						NEON_ESBUILD_PATH: esbuildBin,
+					},
+					stderr:
+						"Function deployment triggered for function nowaitfunc. " +
+						"Check status with: neon function get nowaitfunc " +
+						"--project-id test-project-123456 --branch br-main-branch-123456",
+				},
+			);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("deploy --runtime python314 never evaluates neon.ts, even without --build", async ({
+		testCliCommand,
+	}) => {
+		const dir = mkdtempSync(join(tmpdir(), "neonctl-neon-ts-"));
+		try {
+			writeFileSync(join(dir, "neon.ts"), THROWING_NEON_TS);
 			mkdirSync(join(dir, "api"));
 			writeFileSync(
 				join(dir, "api", "pyproject.toml"),
 				'[project]\nname = "api"\n',
 			);
+			// nodeapi is deployed as nodejs24, so the API's runtime check stops the deploy
+			// before anything is packaged. Getting there means neon.ts was never run.
+			await testCliCommand(
+				[
+					"functions",
+					"deploy",
+					"nodeapi",
+					"--runtime",
+					"python314",
+					"--src",
+					join(dir, "api"),
+					"--entrypoint",
+					"main:app",
+					"--project-id",
+					"test-project-123456",
+					"--branch",
+					"main",
+				],
+				{
+					mockDir: "single_org",
+					cwd: dir,
+					snapshot: false,
+					code: 1,
+					stderr:
+						"ERROR: Function \"nodeapi\" is deployed as nodejs24, and a function's runtime can't change, so it can't be deployed as python314. " +
+						"To deploy it again, pass --runtime nodejs24. For python314 code, deploy a new function with another slug.",
+				},
+			);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("a bare deploy asks for an option, even for a function neon.ts declares", async ({
+		testCliCommand,
+	}) => {
+		const dir = mkdtempSync(join(tmpdir(), "neonctl-neon-ts-"));
+		try {
+			mkdirSync(join(dir, "api"));
 			writeFileSync(
 				join(dir, "neon.ts"),
 				'import { defineConfig } from "@neon/config/v1";\n' +
-					'export default defineConfig({ functions: { nodeapi: { name: "api", source: "./api", runtime: "python314", entrypoint: "main:app" } } });\n',
+					'export default defineConfig({ functions: { nodeapi: { name: "api", source: "./api", runtime: "python314" } } });\n',
 			);
-			// nodeapi is deployed as nodejs24, so the Python path's runtime check stops it
-			// before anything is packaged.
 			await testCliCommand(
 				[
 					"functions",
@@ -1006,114 +1087,13 @@ describe("functions", () => {
 				{
 					mockDir: "single_org",
 					cwd: dir,
+					snapshot: false,
 					code: 1,
 					stderr:
-						"ERROR: Function \"nodeapi\" is deployed as nodejs24, and a function's runtime can't change, so it can't be deployed as python314. " +
-						"To deploy it again, pass --runtime nodejs24. For python314 code, deploy a new function with another slug.",
+						"ERROR: Provide at least one option to deploy, e.g. --src, --env, or --no-bundle. " +
+						"See: neon function deploy --help.",
 				},
 			);
-		} finally {
-			rmSync(dir, { recursive: true, force: true });
-		}
-	});
-
-	test("deploy without --runtime stays Node, with a warning, when neon.ts can't be read", async ({
-		testCliCommand,
-	}) => {
-		const dir = mkdtempSync(join(tmpdir(), "neonctl-python-"));
-		try {
-			writeFileSync(join(dir, "neon.ts"), "export default {\n");
-			const { stderr } = await testCliCommand(
-				[
-					"functions",
-					"deploy",
-					"myfunc",
-					"--env",
-					"K=V",
-					"--project-id",
-					"test-project-123456",
-					"--branch",
-					"main",
-				],
-				{ mockDir: "single_org", cwd: dir, code: 1 },
-			);
-			expect(stderr).toContain(
-				'WARNING: Couldn\'t read neon.ts, so function "myfunc" deploys as nodejs24:',
-			);
-			expect(stderr).toContain(
-				"If it's a Python function, pass --runtime python314.",
-			);
-			// The Node path then runs as before neon.ts was read.
-			expect(stderr).toContain(
-				"ERROR: No entry file found in .. Expected one of: index.ts, index.js, index.mjs.",
-			);
-		} finally {
-			rmSync(dir, { recursive: true, force: true });
-		}
-	});
-
-	test("deploy without --runtime refuses a Python project when neon.ts can't be read", async ({
-		testCliCommand,
-	}) => {
-		const dir = mkdtempSync(join(tmpdir(), "neonctl-python-"));
-		try {
-			writeFileSync(join(dir, "neon.ts"), "export default {\n");
-			writeFileSync(
-				join(dir, "pyproject.toml"),
-				'[project]\nname = "api"\n',
-			);
-			writeFileSync(
-				join(dir, "index.mjs"),
-				"export default { fetch: () => new Response('ok') };\n",
-			);
-			const { stderr } = await testCliCommand(
-				[
-					"functions",
-					"deploy",
-					"myfunc",
-					"--env",
-					"K=V",
-					"--project-id",
-					"test-project-123456",
-					"--branch",
-					"main",
-				],
-				{ mockDir: "single_org", cwd: dir, code: 1 },
-			);
-			expect(stderr).toContain(
-				"ERROR: Couldn't read neon.ts for function \"myfunc\"'s runtime, and . has a pyproject.toml:",
-			);
-			expect(stderr).toContain(
-				"Pass --runtime python314, or --runtime nodejs24 if it's a Node function.",
-			);
-			expect(stderr).not.toContain("WARNING");
-		} finally {
-			rmSync(dir, { recursive: true, force: true });
-		}
-	});
-
-	test("a bare deploy with an unreadable neon.ts asks for an option, without a warning", async ({
-		testCliCommand,
-	}) => {
-		const dir = mkdtempSync(join(tmpdir(), "neonctl-python-"));
-		try {
-			writeFileSync(join(dir, "neon.ts"), "export default {\n");
-			const { stderr } = await testCliCommand(
-				[
-					"functions",
-					"deploy",
-					"myfunc",
-					"--project-id",
-					"test-project-123456",
-					"--branch",
-					"main",
-				],
-				{ mockDir: "single_org", cwd: dir, code: 1 },
-			);
-			expect(stderr).toContain(
-				"ERROR: Provide at least one option to deploy",
-			);
-			expect(stderr).not.toContain("WARNING");
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
