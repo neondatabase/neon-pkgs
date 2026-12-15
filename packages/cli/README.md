@@ -920,6 +920,17 @@ neon deploy --branch my-feature --update-existing
 
 Function deploys declared under `functions` are bundled with esbuild by default. A directory `source` is discovered as `index.ts`, then `index.js`, then `index.mjs`. Set `bundler: "none"` to ship a prebuilt directory as-is. `neon function deploy --no-bundle` is the same switch without a `neon.ts`.
 
+There are two ways to deploy a function. `neon deploy` deploys the functions `neon.ts` declares, as it declares them. `neon function deploy <slug>` is the direct API call: it deploys one function from its flags alone and never reads `neon.ts`, so it does the same with or without one. Its runtime is `nodejs24` unless you pass `--runtime python314`. A Python function then takes `--src` (its uv project directory, by default the current one), `--entrypoint` (by default `main:app`), `--build` and `--env`.
+
+```bash
+# Everything neon.ts declares
+neon deploy
+
+# One function, from flags only
+neon function deploy web --src ./web
+neon function deploy api --runtime python314 --src ./api --entrypoint main:app
+```
+
 Point a domain you already own at a function with `neon function domains` (alias `domain`):
 
 ```bash
