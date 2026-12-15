@@ -261,7 +261,7 @@ export const builder = (argv: yargs.Argv) =>
 						},
 						logql: {
 							describe:
-								"Raw LogQL expression (stream selectors and line filters only). Replaces the structured filters; the window, --limit, --sort-order and --cursor still apply.",
+								"Raw LogQL expression. Replaces the structured filters; the window, --limit, --sort-order and --cursor still apply.",
 							type: "string",
 							coerce: single("logql"),
 						},
