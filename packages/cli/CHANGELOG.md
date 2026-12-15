@@ -1,5 +1,36 @@
 # neon
 
+## 9.16.2
+
+### Patch Changes
+
+- 46d09a3: `neon deploy`, `neon config apply`, and `pushConfig` no longer fail intermittently with `Neon Auth already exists for this branch` when `neon.ts` enables both `auth` and `dataApi`.
+- Updated dependencies [46d09a3]
+  - @neon/config@1.14.22
+  - @neon/config-runtime@1.14.13
+
+## 9.16.1
+
+### Patch Changes
+
+- Updated dependencies [e9e973b]
+- Updated dependencies [77b736a]
+- Updated dependencies [77b736a]
+  - @neon/config-runtime@1.14.12
+  - @neon/config@1.14.21
+  - @neon/sdk@7.24.0
+
+## 9.16.0
+
+### Minor Changes
+
+- 8982c10: `neon claim create --service realtime` and `preview.realtime` in `neon.ts` now provision Neon Realtime on an unclaimed project, including `allowedOrigins`, and `neon env pull` and `neon deploy` handle Realtime there. `env pull` writes `NEON_REALTIME_URL` and `NEON_REALTIME_SECRET`. Realtime is available in aws-us-east-2, aws-us-east-1, aws-eu-central-1, and aws-ap-southeast-1.
+- 52fcea3: Extend `org(s) spending-limit` with `set --amount`, `--suspend-on-limit[=false]`, and `disable`, preserving `get`, `set <usd>`, and `delete`, with support for table, JSON, and YAML status output. New limits default to service suspension when available; amount-only updates to existing limits preserve their saved setting. Use `--suspend-on-limit=false` for notifications only. Disabling uses the atomic bodyless POST endpoint to retain the current notification amount, including concurrent changes or deletion, and requires server support, with standard safe-response retries and authentication recovery but no legacy fallback. Report asynchronous acknowledgements, current-invoice usage, warnings, and monitoring delay, and show actionable Organization Billing guidance for spending-limit denials across existing commands. Both amount forms validate and print the same state. Reject suspension flag literals other than true or false, retain raw API responses in JSON/YAML, and explain notification-only saves when suspension is unavailable for the organization. Limits save successfully before current-invoice usage is observed, retaining the amount and enabled setting. Enabled limits awaiting an evaluable current-invoice usage observation have null usage and observation time with pending limit and enforcement status until evaluation; new notification-only limits have limit status off. Existing unexpired blocks stay reached while usage is unavailable. Increases and disables need no fresh observation and retain existing recovery behavior, including safe increases using the last observation to stay active or await recovery acknowledgement. Remove the obsolete usage-specific 503 refusal hint while keeping transient retries.
+
+### Patch Changes
+
+- 730199c: Require both stdin and stdout to be interactive terminals (and non-structured output where `-o json`/`-o yaml` applies) before opening interactive prompts across `projects`, `claim`, `profile`, `bootstrap`, `checkout`, `config`, and `git`. Non-interactive refusals exit non-zero (including `neon git cleanup --prune-neon-branches`) with `No interactive terminal.` errors.
+
 ## 9.15.5
 
 ### Patch Changes

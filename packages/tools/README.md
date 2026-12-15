@@ -98,8 +98,15 @@ Each tool includes its Zod 4 `inputSchema` and `outputSchema`, published `id`, t
 
 Paginated lists call `.all()` and return the item array. Do not pass a cursor; those fields are omitted from the input schema.
 
+`branches.create` forks the latest data by default. To recover deleted rows, pass either a Postgres `parent_lsn` or an RFC 3339 `parent_timestamp` from before the deletion, within the parent's restore window.
+
 ```ts
-const createBranch = createNeonTool("branches.createAndConnect", { apiKey });
+const createBranch = createNeonTool("branches.create", { apiKey });
+const { data: branch } = await createBranch.execute({
+	project_id: projectId,
+	parent_id: branchId,
+	parent_lsn: "0/19FEBF0",
+});
 ```
 
 `incidents.list` (`list_incidents`) is the exception to the credential rule. It reads neonstatus.com, needs no credential, and never sends one, so it works for anonymous agents:
@@ -371,7 +378,7 @@ await tools["realtime.secret"].execute(
 | `projects.createAndConnect`, `branches.createAndConnect` | `$.connectionString` | `setup` | no |
 | `postgres.roles.list` | `$[*].password` | `setup` | no |
 | `postgres.roles.get`, `postgres.roles.create` | `$.password` | `setup` | no |
-| `postgres.roles.resetPassword` | `$.password` | `setup` | yes |
+| `postgres.roles.update`, `postgres.roles.resetPassword` | `$.password` | `setup` | yes |
 | `credentials.create` | `$.api_token`, `$.s3_secret_access_key` | `setup` | no |
 | `credentials.rotate` | `$.api_token`, `$.s3_secret_access_key` | `setup` | yes |
 | `realtime.secret` | `$.secret` | `setup` | yes |
@@ -404,9 +411,24 @@ An abort `signal` on `execute` or a wait timeout stops the poll, not the create:
 
 `metadata.method` and `metadata.path` name the first request; extra readiness GETs are not listed there.
 
-These public client methods are not tools: `operations.waitFor`, `postgres.roles.password`, `storage.objects.get`, `credentials.reveal`, `logs.loki.labels`, and `logs.loki.labelValues`. Waiting is what the write tools already do. Loki labels are the log fields, so `logs.fields` and `logs.fieldValues` are the discovery tools for both `logs.query` and `logs.loki.queryRange`; the latter returns Loki's response, with lines grouped by stream labels, and nanosecond timestamp strings. `realtime.secret` is a GET that requires approval: it returns the branch's Realtime secret, which an application backend seals queries with. After `realtime.rotateSecret`, it returns the new value once `pending` is `false`. `projects.create` and `branches.create` return the created resource without a connection string; `createAndConnect` returns a URI. `postgres.dataApi.get` returns `{ enabled: false }` for a database without a Data API, where the SDK method throws `NeonNotFoundError`, and adds `enabled: true` to a configured one; a missing branch or database still throws. `triggers.create` and `triggers.update` take the OpenAPI discriminator as a nested `body` field. `credentials.rotate` requires approval and is not idempotent: a lost success already replaced the secret; create a replacement and revoke the rotated credential.
+These public client methods are not tools: `operations.waitFor`, `postgres.roles.password`, `storage.objects.get`, `credentials.reveal`, `logs.loki.labels`, and `logs.loki.labelValues`. Waiting is what the write tools already do.
+
+`realtime.secret` is a GET that requires approval: it returns the branch's Realtime secret, which an application backend seals queries with. After `realtime.rotateSecret`, it returns the new value once `pending` is `false`. `projects.create` and `branches.create` return the created resource without a connection string; `createAndConnect` returns a URI. `postgres.dataApi.get` returns `{ enabled: false }` for a database without a Data API, where the SDK method throws `NeonNotFoundError`, and adds `enabled: true` to a configured one; a missing branch or database still throws. `triggers.create` and `triggers.update` take the OpenAPI discriminator as a nested `body` field. `credentials.rotate` requires approval and is not idempotent: a lost success already replaced the secret; create a replacement and revoke the rotated credential.
+
+## Log query and discovery
+
+| Surface | Use it for | Result and limits |
+| --- | --- | --- |
+| `logs.query` | Structured API v2 filters or supported raw LogQL (one selector with line or string-metadata filters; no parser stages or metric aggregations). Structured filters combine with AND. | Normalized API v2 records; `limit` caps total tool output across pages and is also sent as each page's API limit. |
+| `logs.fields` / `logs.fieldValues` | API v2 discovery. `fields` lists advertised low-cardinality stream-label names, the same names exposed by Loki `labels`, not every stored attribute. | `fieldValues` returns API v2 values for an advertised name. Unadvertised names return `unknown_field`; advertised names with no matches return an empty values list. Check `is_truncated`; no continuation cursor. Narrowing time or `source` can reduce results but does not guarantee completeness. |
+| `logs.loki.queryRange` | A log-stream query when the caller needs Loki's native response. | Native Loki `status`/`data` streams for log queries. The tool's declared Zod output schema models streams. No continuation cursor; check `warnings` for row-cap truncation, but no warning does not prove completeness. Narrowing time or selector can reduce results without guaranteeing completeness. |
+| SDK-only `logs.loki.labels` / `logs.loki.labelValues` | Native Loki label discovery. | `labels` returns advertised names regardless of query/time inputs; `labelValues` applies them. Its native `status`/`data` response has no continuation cursor; for capped values, check `warnings` but do not treat their absence as proof of completeness. Narrowing time or selector can reduce results without guaranteeing completeness. |
+
+The SDK and CLI native Loki range methods also accept a restricted `sum by (...) (count_over_time(...[range]))` volume expression, which returns a `matrix`. The SDK response type and `@neon/tools` declared Zod output schema model streams only.
 
 ## Roles
+
+`postgres.roles.update` switches a role to `type: "oidc"` or `type: "password"`. OIDC requires an active Vercel Marketplace installation, removes the password, and authenticates with a short-lived Vercel Marketplace OIDC token (see [`@neon/sdk`'s `neon.postgres.roles`](../sdk/README.md#neonpostgresroles)). Switching back returns a new password, so `secrets: "none"` blocks this tool before either switch. The API returns `404` when switching is not enabled for the project, and rejects same-mode switches and OAuth or no-login roles.
 
 `postgres.roles.create` (`create_postgres_roles`) defaults to `access: "admin"`, which joins `neon_superuser`. Pass `read_only` or `read_write` for a least-privilege credential. Scoped roles are created with SQL as the database owner; see [`@neon/sdk`'s `neon.postgres.roles`](../sdk/README.md#neonpostgresroles) for the grants and limits.
 

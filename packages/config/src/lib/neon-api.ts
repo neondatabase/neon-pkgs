@@ -112,6 +112,8 @@ export interface NeonAuthSnapshot {
 	jwksUrl: string;
 	/** Optional base URL of the Neon Auth deployment. */
 	baseUrl?: string;
+	/** The provider (`auth_provider`): `better_auth`, or the legacy `stack`. */
+	authProvider?: string;
 }
 
 /**

@@ -108,9 +108,9 @@ export type DevEnvContext = {
 	/**
 	 * This request is talking to Claimable Neon. Skip credential minting.
 	 * neon.ts is still the source of truth when it only declares Postgres, Auth,
-	 * and the Data API; a policy that names AI Gateway, Functions, or Object
-	 * Storage fails because those cannot be used until the project is claimed.
-	 * Without a neon.ts, resolve provisioned Postgres / Auth / Data API.
+	 * the Data API, and Realtime; a policy that names AI Gateway, Functions, or
+	 * Object Storage fails because those cannot be used until the project is claimed.
+	 * Without a neon.ts, resolve provisioned Postgres / Auth / Data API / Realtime.
 	 */
 	claimable?: boolean;
 	/**
@@ -173,10 +173,14 @@ const CLAIMABLE_UNSUPPORTED_SERVICES: ReadonlySet<NeonService> = new Set([
 	"ai-gateway",
 	"functions",
 	"object-storage",
-	"realtime",
 ]);
 
-const CLAIMABLE_RESOLVE_ORDER = ["postgres", "auth", "data-api"] as const;
+const CLAIMABLE_RESOLVE_ORDER = [
+	"postgres",
+	"auth",
+	"data-api",
+	"realtime",
+] as const;
 
 const emptyClaimableCredential = (): CredentialOutcome => ({
 	issued: false,
@@ -222,7 +226,7 @@ const warnClaimableSkipped = (skipped: readonly NeonService[]): void => {
 	if (skipped.length === 0) return;
 	log.warning(
 		"Skipped %s: not available on an unclaimed Claimable Neon project. " +
-			"Postgres, Auth, and the Data API can be pulled when they are provisioned.",
+			"Postgres, Auth, the Data API, and Realtime can be pulled when they are provisioned.",
 		skipped.join(", "),
 	);
 };
@@ -284,9 +288,14 @@ const resolveClaimableLiveEnv = async (
 	const api = apiFor(ctx);
 	const auth = await api.getNeonAuth(projectId, branchId);
 	const dataApiEnabled = await readDataApiEnabled(api, projectId, branchId);
+	const realtime = await absentWhenUnavailable(
+		() => readRealtime(api, projectId, branchId),
+		{ enabled: false, pending: false },
+	);
 	const services: NeonService[] = ["postgres"];
 	if (auth !== null) services.push("auth");
 	if (dataApiEnabled !== false) services.push("data-api");
+	if (realtime.enabled || realtime.pending) services.push("realtime");
 	return await resolveClaimableServicesSequentially(ctx, services, []);
 };
 
@@ -336,6 +345,10 @@ const resolveClaimablePolicyEnv = async (
 			branchId,
 		);
 		if (dataApiEnabled === false) missing.push("data-api");
+	}
+	if (declared.includes("realtime")) {
+		const realtime = await readRealtime(api, projectId, branchId);
+		if (!realtime.enabled && !realtime.pending) missing.push("realtime");
 	}
 	if (missing.length > 0) {
 		throwPolicyMissingOnBranch(missing.join(", "), branchId);

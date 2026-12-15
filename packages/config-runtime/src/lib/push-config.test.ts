@@ -152,6 +152,92 @@ describe("pushConfig", () => {
 		).toBe(true);
 	});
 
+	test("auth with a Neon-Auth Data API creates the Data API first, then reads back its Neon Auth", async () => {
+		const { api, projectId } = seededFake();
+
+		const result = await pushConfig(
+			defineConfig({ auth: true, dataApi: true }),
+			{ api, projectId, branchId: "br-main" },
+		);
+
+		const mutations = api.history
+			.map((h) => h.method)
+			.filter(
+				(method) =>
+					method === "enableNeonAuth" ||
+					method === "enableProjectBranchDataApi",
+			);
+		expect(mutations).toEqual([
+			"enableProjectBranchDataApi",
+			"enableNeonAuth",
+		]);
+		expect(
+			result.applied
+				.filter((change) => change.kind === "service")
+				.map((change) => change.identifier),
+		).toEqual(["dataApi", "auth"]);
+		expect(await api.getNeonAuth(projectId, "br-main")).toMatchObject({
+			projectId: "auth-br-main",
+		});
+	});
+
+	test("a Neon-Auth Data API create provisions Neon Auth only when the project has none", async () => {
+		const { api, projectId } = seededFake({
+			branches: [
+				{ id: "br-main", name: "main", isDefault: true },
+				{ id: "br-dev", name: "dev", isDefault: false },
+			],
+		});
+
+		await api.enableProjectBranchDataApi(projectId, "br-main", "neondb", {
+			authProvider: "neon",
+		});
+		await api.enableProjectBranchDataApi(projectId, "br-dev", "neondb", {
+			authProvider: "neon",
+		});
+
+		expect(await api.getNeonAuth(projectId, "br-main")).not.toBeNull();
+		expect(await api.getNeonAuth(projectId, "br-dev")).toBeNull();
+	});
+
+	test("fails when the Data API sets up Neon Auth with a provider other than better_auth", async () => {
+		const { api, projectId } = seededFake();
+		api.dataApiNeonAuthProvider = "stack";
+
+		await expect(
+			pushConfig(defineConfig({ auth: true, dataApi: true }), {
+				api,
+				projectId,
+				branchId: "br-main",
+			}),
+		).rejects.toThrow(
+			'Neon Auth on branch main was set up with the "stack" provider, and `auth` in neon.ts expects "better_auth". Running the push again applies the remaining changes, and Neon Auth keeps the "stack" provider.',
+		);
+	});
+
+	test("auth with a Neon-Auth Data API still creates the branch's Neon Auth when another branch has it", async () => {
+		const { api, projectId } = seededFake({
+			branches: [
+				{ id: "br-main", name: "main", isDefault: true },
+				{ id: "br-dev", name: "dev", isDefault: false },
+			],
+		});
+		api.seedNeonAuth(projectId, "br-main", {
+			projectId: "auth-br-main",
+			jwksUrl: "https://api.fake.neon.tech/auth/jwks.json",
+		});
+
+		await pushConfig(defineConfig({ auth: true, dataApi: true }), {
+			api,
+			projectId,
+			branchId: "br-dev",
+		});
+
+		expect(await api.getNeonAuth(projectId, "br-dev")).toMatchObject({
+			projectId: "auth-br-dev",
+		});
+	});
+
 	test("enabling the Data API forwards the create-time auth wiring + settings", async () => {
 		const { api, projectId } = seededFake();
 		const config = defineConfig({

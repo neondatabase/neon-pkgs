@@ -48,13 +48,16 @@
 		"delimiter": "Groups keys up to this delimiter, usually /, into folders."
 	},
 	"listProjectBranchLogFieldValues": {
-		"field_name": "A field name from {{logs.fields}}.",
+		"field_name": "An advertised low-cardinality stream-label name from {{logs.fields}}.",
 		"source": "Only this service's records; neon_auth and ai_gateway 404 telemetry_not_enabled when their logs are off."
 	},
 	"listProjects": {
 		"org_id": "Organization id from {{user.organizations}}; required with a personal API key."
 	},
 	"queryProjectBranchLogs": {
+		"limit": "Caps total records returned across fetched pages and is also sent as the API limit for each page.",
+		"since": "Lookback ending at end_time or now; defaults to 1h, max 7d. Mutually exclusive with start_time.",
+		"start_time": "Inclusive start; end_time defaults to now. The range can be at most 7d; mutually exclusive with since.",
 		"source": "Only this service's records; neon_auth and ai_gateway 404 telemetry_not_enabled when their logs are off."
 	},
 	"registerProjectBranchCustomDomain": {
@@ -68,7 +71,8 @@
 		"permission_id": "The permission id from {{projects.permissions.list}}."
 	},
 	"setOrganizationSpendingLimit": {
-		"spending_limit_cents": "Monthly threshold in cents."
+		"spending_limit_cents": "Monthly threshold in cents.",
+		"spending_limit_enabled": "Set false for notifications only. With suspension enabled, usage detection can lag by 1-2 hours and storage charges continue."
 	},
 	"setProjectMemberRole": {
 		"member_id": "The organization member ID",

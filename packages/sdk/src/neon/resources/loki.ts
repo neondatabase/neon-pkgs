@@ -3,8 +3,10 @@ import { invalidParamsResult, validateParams } from "../params.js";
 import type { NeonResult, Outcome } from "../result.js";
 
 /**
- * Time bounds shared by every Loki read. `start` and `end` take RFC 3339 or Unix
- * nanoseconds and stay strings, because a nanosecond timestamp does not fit in a
+ * Time bounds for `queryRange` and `labelValues`. The `labels` endpoint returns its
+ * advertised names regardless of these bounds. The default lookback is one hour for
+ * `queryRange` and six hours for `labelValues`. `start` and `end` take RFC 3339 or
+ * Unix nanoseconds and stay strings, because a nanosecond timestamp does not fit in a
  * JavaScript number.
  */
 export interface LokiWindow {
@@ -18,7 +20,7 @@ export interface LokiWindow {
 export type LokiQueryRangeParams = {
 	projectId: string;
 	branchId: string;
-	/** LogQL: stream selectors and line filters only. */
+	/** A supported log query or `sum by (...) (count_over_time(...[range]))` volume query. */
 	query: string;
 	/** Maximum log lines. The server enforces its own cap. */
 	limit?: number;
@@ -29,7 +31,7 @@ export type LokiQueryRangeParams = {
 export type LokiLabelsParams = {
 	projectId: string;
 	branchId: string;
-	/** A stream selector without line filters, scoping which streams are read. */
+	/** A stream selector applied by `labelValues`; `labels` ignores it and returns advertised names. */
 	query?: string;
 } & LokiWindow;
 
@@ -42,10 +44,11 @@ export interface LokiStream {
 }
 
 /**
- * The `query_range` body as Loki defines it. There is no continuation cursor. A result
- * holding `limit` lines, or the server's cap (10,000 observed, reached without a
- * `warnings` entry), may be incomplete; only a narrower window or selector returns the
- * rest.
+ * SDK type for the native Loki stream-query response. The route also returns a matrix
+ * for supported `sum by (...) (count_over_time(...[range]))` volume queries, which this
+ * type does not model. There is no continuation cursor; a capped result may be
+ * incomplete. Loki includes `warnings` for row-cap truncation, but their absence does
+ * not prove the response is complete.
  */
 export interface LokiQueryRangeResponse {
 	status: "success";
@@ -53,7 +56,7 @@ export interface LokiQueryRangeResponse {
 	warnings?: string[];
 }
 
-/** The `labels` and `label/{name}/values` body as Loki defines it. */
+/** Native `labels` and `label/{name}/values` response body; no SDK continuation cursor is added. */
 export interface LokiLabelsResponse {
 	status: "success";
 	data: string[];
@@ -64,9 +67,17 @@ const SECURITY = [{ scheme: "bearer", type: "http" }] as const;
 
 /**
  * The branch's Loki-compatible read API, `/telemetry/v1/.../loki/api/v1`, on the same
- * origin as the client's `baseUrl`. It reads the same records as {@link Logs.query} and
- * returns Loki's response bodies unchanged: streams grouped by label set, nanosecond
- * timestamps, and any server `warnings`.
+ * origin as the client's `baseUrl`. It returns native Loki response bodies unchanged,
+ * without SDK normalization. Use `Logs.query` for normalized API v2 records and
+ * SDK-managed cursor pagination; it accepts structured filters or raw `logql`. Use
+ * `Logs.fields` and `Logs.fieldValues` for API v2 field discovery. Range queries return
+ * native `streams` for log queries or a `matrix` for supported volume expressions.
+ *
+ * `queryRange` and `labelValues` have no continuation cursor. Capped log and label-value
+ * results may be incomplete; narrowing the time window or selector can reduce results
+ * without guaranteeing completeness. Check `warnings` for row-cap truncation; no
+ * warning does not prove completeness. A volume query over its sample limit returns an
+ * error.
  *
  * Not part of the Neon OpenAPI spec, so these methods are hand-written over the raw
  * client. Region-gated like the rest of `neon.logs`: outside a telemetry region the
@@ -80,7 +91,16 @@ export class Loki<DThrow extends boolean> {
 	}
 
 	/**
-	 * Run a LogQL range query.
+	 * Run a supported log query or `sum by (...) (count_over_time(...[range]))` volume
+	 * query and return Loki's native response unchanged, without SDK normalization or a
+	 * continuation cursor. Log queries return `streams`; volume queries return `matrix`.
+	 * For log queries, a capped result may be incomplete; Loki reports row-cap truncation
+	 * in `warnings`, but no warning does not prove completeness. A volume query that
+	 * exceeds its sample limit returns an error.
+	 * A narrower query or time window can reduce result size without guaranteeing
+	 * completeness.
+	 * Use `Logs.query` for normalized records and SDK-managed cursor pagination; it also
+	 * accepts raw `logql`.
 	 *
 	 * @apiCall GET /telemetry/v1/projects/{project_id}/branches/{branch_id}/loki/api/v1/query_range
 	 */
@@ -116,7 +136,9 @@ export class Loki<DThrow extends boolean> {
 	}
 
 	/**
-	 * List the stream labels present on the branch.
+	 * List the advertised Loki label names in the native `status`/`data` response.
+	 * The route returns this list regardless of time bounds and `query`; use
+	 * `labelValues` to scope values, or `Logs.fields` for API v2 discovery.
 	 *
 	 * @apiCall GET /telemetry/v1/projects/{project_id}/branches/{branch_id}/loki/api/v1/labels
 	 */
@@ -151,7 +173,13 @@ export class Loki<DThrow extends boolean> {
 	}
 
 	/**
-	 * List the values one stream label carries.
+	 * List values for an advertised Loki label within the requested time bounds and
+	 * optional stream selector. An unadvertised label returns an empty `data` array.
+	 * The native response has no continuation cursor; capped results may be incomplete.
+	 * Narrowing the window or selector can reduce results but does not guarantee
+	 * completeness. Check `warnings` for row-cap truncation; no warning does not prove
+	 * completeness. For API v2 values and `is_truncated` metadata, use
+	 * `Logs.fieldValues`.
 	 *
 	 * @apiCall GET /telemetry/v1/projects/{project_id}/branches/{branch_id}/loki/api/v1/label/{name}/values
 	 */
