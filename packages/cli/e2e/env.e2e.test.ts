@@ -200,7 +200,7 @@ describe.sequential("e2e — neon env pull against the real API", () => {
 			).toBe(true);
 		});
 
-		it("checkout and deploy hooks use the rotated secret for the pulled ID", async () => {
+		it("pull, checkout and deploy write the rotated secret and pass it to both hooks", async () => {
 			const dir = scratch();
 			const options = inDir(dir);
 			const linked = await runCli(
@@ -220,16 +220,13 @@ describe.sequential("e2e — neon env pull against the real API", () => {
 				options,
 			);
 			expect(pulled.code, pulled.stderr).toBe(0);
-			const local = readEnvFile(join(dir, ".env.local"));
+			const file = join(dir, ".env.local");
+			const local = readEnvFile(file);
 			const path = `/projects/${projectId}/branches/${branchId}/credentials`;
-			const rotated = await apiRequest<{
-				token_id: string;
-				s3_secret_access_key: string;
-			}>(`${path}/${local.AWS_ACCESS_KEY_ID}/rotate`, { method: "POST" });
-			expect(rotated.token_id === local.AWS_ACCESS_KEY_ID).toBe(true);
-			expect(
-				rotated.s3_secret_access_key !== local.AWS_SECRET_ACCESS_KEY,
-			).toBe(true);
+			const keyCount = async () =>
+				(await apiRequest<{ credentials: unknown[] }>(path)).credentials
+					.length;
+			const initialCount = await keyCount();
 			writeFileSync(
 				join(dir, "neon.ts"),
 				`
@@ -247,9 +244,22 @@ describe.sequential("e2e — neon env pull against the real API", () => {
 			`,
 			);
 			for (const args of [
+				["env", "pull", "-s", "object-storage"],
 				["checkout", branchId],
 				["deploy", "--branch", branchId],
 			]) {
+				const previous = readEnvFile(file);
+				const rotated = await apiRequest<{
+					token_id: string;
+					s3_secret_access_key: string;
+				}>(`${path}/${local.AWS_ACCESS_KEY_ID}/rotate`, {
+					method: "POST",
+				});
+				expect(rotated.token_id === local.AWS_ACCESS_KEY_ID).toBe(true);
+				expect(
+					rotated.s3_secret_access_key !==
+						previous.AWS_SECRET_ACCESS_KEY,
+				).toBe(true);
 				const result = await runCli(args, {
 					...options,
 					env: {
@@ -258,6 +268,16 @@ describe.sequential("e2e — neon env pull against the real API", () => {
 					},
 				});
 				expect(result.code, result.stderr).toBe(0);
+				const current = readEnvFile(file);
+				expect(current.AWS_ACCESS_KEY_ID === rotated.token_id).toBe(
+					true,
+				);
+				expect(
+					current.AWS_SECRET_ACCESS_KEY ===
+						rotated.s3_secret_access_key,
+				).toBe(true);
+				expect(await keyCount()).toBe(initialCount);
+				if (args[0] === "env") continue;
 				expect(
 					existsSync(join(dir, `neon-${args[0]}`)),
 					result.stderr,
@@ -274,6 +294,12 @@ describe.sequential("e2e — neon env pull against the real API", () => {
 			expect(linked.code, linked.stderr).toBe(0);
 			const pulled = await runCli(["env", "pull"], inDir(dir));
 			expect(pulled.code, pulled.stderr).toBe(0);
+			const parent = readEnvFile(join(dir, ".env.local"));
+			expect(
+				Boolean(
+					parent.AWS_ACCESS_KEY_ID && parent.AWS_SECRET_ACCESS_KEY,
+				),
+			).toBe(true);
 
 			const checkedOut = await runCli(
 				["checkout", "e2e-bundled", "--create"],
@@ -287,6 +313,15 @@ describe.sequential("e2e — neon env pull against the real API", () => {
 			const newBranch = env.NEON_BRANCH_ID;
 			expect(newBranch, stderr).toMatch(/^br-/);
 			expect(newBranch, stderr).not.toBe(branchId);
+			expect(
+				Boolean(env.AWS_ACCESS_KEY_ID && env.AWS_SECRET_ACCESS_KEY),
+			).toBe(true);
+			expect(env.AWS_ACCESS_KEY_ID !== parent.AWS_ACCESS_KEY_ID).toBe(
+				true,
+			);
+			expect(
+				env.AWS_SECRET_ACCESS_KEY !== parent.AWS_SECRET_ACCESS_KEY,
+			).toBe(true);
 			expect(env.AWS_ENDPOINT_URL_S3, stderr).toMatch(
 				new RegExp(`^https://${newBranch}\\.`),
 			);

@@ -267,14 +267,14 @@ export const handler = async (props: CheckoutProps) => {
 
 	// Bundle `env pull` so the branch-first loop is just link + checkout: the branch you
 	// checked out is immediately usable for local dev. `--no-env-pull` opts out.
-	const storageKeyId = await pullEnvBeforeHooks(
+	const storageKey = await pullEnvBeforeHooks(
 		{
 			...props,
 			projectId,
 			branch: branchId,
 			envPull: props.envPull,
 		},
-		{ branchId, branchName, usedDefault: false },
+		{ branchId, branchName, usedDefault: false, created },
 	);
 
 	// `checkout.after` / `create.after` hooks (Preview): run once the branch is pinned and env
@@ -293,7 +293,7 @@ export const handler = async (props: CheckoutProps) => {
 				...(props.apiKey ? { apiKey: props.apiKey } : {}),
 				...(props.apiHost ? { apiHost: props.apiHost } : {}),
 			},
-			storageKeyId,
+			storageKey,
 		);
 		if (env) {
 			const branch = await buildHookBranch({

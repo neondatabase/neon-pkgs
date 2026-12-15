@@ -866,7 +866,7 @@ export async function fetchEnvKeys(
 
 export type StorageKeyPolicy = {
 	create: "always" | "if-missing" | "never";
-	preferredId?: string;
+	refreshDefault?: boolean;
 	onCreated?: () => void;
 	/** A required selection can fail here before a separate gateway credential is issued. */
 	onMissing: (branchId: string) => void;
@@ -1398,34 +1398,48 @@ export const canReuseStorageKey = (
 	credentialScopesSatisfied(meta.scopes, ["storage:read", "storage:write"]);
 
 /** Without a local ID, only the branch default or an unambiguous CLI key is safe to select. */
-function reusableStorageKey(
+function reusableStorageKeys(
 	listed: NeonCredentialMeta[],
 	branchId: string,
 	branchName: string,
 	now: number,
-	preferredId?: string,
-): NeonCredentialMeta | null {
+): NeonCredentialMeta[] {
 	const eligible = listed.filter(
 		(meta) =>
 			isLiveCredential(meta, now) && canReuseStorageKey(meta, branchId),
 	);
-	if (preferredId) {
-		return eligible.find((meta) => meta.tokenId === preferredId) ?? null;
-	}
 	const standard = defaultStorageCredential(eligible, now);
-	if (standard) return standard;
 	const ours = eligible.filter(
 		(meta) =>
 			meta.name === PULLED_STORAGE_KEY_NAME ||
 			meta.name === credentialName(branchName),
 	);
-	return ours.length === 1 ? (ours[0] ?? null) : null;
+	return [
+		...(standard ? [standard] : []),
+		...(ours.length === 1 ? ours : []),
+	];
+}
+
+export async function revealStorageKey(
+	api: NeonApi,
+	projectId: string,
+	branchId: string,
+	tokenId: string,
+) {
+	try {
+		return await api.revealCredential(projectId, branchId, tokenId);
+	} catch (error) {
+		// Keys issued before secret recovery return 409 even when still usable.
+		if (error instanceof PlatformError && error.code === ErrorCode.Conflict)
+			return null;
+		throw error;
+	}
 }
 
 /**
  * Resolve secrets for object storage / the AI Gateway.
  *
- * Direct pulls can mint a missing storage key. Bundled pulls and hooks only reuse keys.
+ * Direct pulls and checkout of a newly created branch can mint a missing storage key.
  *
  * A caller that already holds secrets for those defaults should leave the secret keys out
  * of `keys` (see {@link fetchEnvReusingSecrets}) instead of revealing them again.
@@ -1445,15 +1459,6 @@ async function resolveBranchCredentialSecrets(args: {
 	const live = await args.api.listCredentials(args.projectId, args.branchId);
 	const now = Date.now();
 	const policy = args.storageKeyPolicy;
-	const storageCredential = policy
-		? reusableStorageKey(
-				live,
-				args.branchId,
-				args.branchName,
-				now,
-				policy.preferredId,
-			)
-		: defaultStorageCredential(live, now);
 	const gatewayDefault = defaultAiGatewayCredential(live, now);
 
 	const secrets: BranchCredentialSecrets = {
@@ -1464,16 +1469,6 @@ async function resolveBranchCredentialSecrets(args: {
 
 	// The two reveals are independent, so they run together; storage is awaited first so its
 	// error is still the one reported when both fail.
-	const storageReveal =
-		needsStorage && policy?.create !== "always" && storageCredential
-			? started(() =>
-					args.api.revealCredential(
-						args.projectId,
-						args.branchId,
-						storageCredential.tokenId,
-					),
-				)
-			: null;
 	const gatewayReveal =
 		needsGateway && gatewayDefault
 			? started(() =>
@@ -1485,20 +1480,30 @@ async function resolveBranchCredentialSecrets(args: {
 				)
 			: null;
 	let storageKey: StorageKeyAction = "missing";
-	if (storageReveal) {
-		try {
-			const revealed = await storageReveal;
+	if (needsStorage && policy?.create !== "always") {
+		const candidates = policy
+			? reusableStorageKeys(live, args.branchId, args.branchName, now)
+			: [defaultStorageCredential(live, now)];
+		for (const candidate of candidates) {
+			if (!candidate) continue;
+			const { api, projectId, branchId } = args;
+			const revealed = policy
+				? await revealStorageKey(
+						api,
+						projectId,
+						branchId,
+						candidate.tokenId,
+					)
+				: await api.revealCredential(
+						projectId,
+						branchId,
+						candidate.tokenId,
+					);
+			if (!revealed) continue;
 			secrets.accessKeyId = revealed.tokenId;
 			secrets.secretAccessKey = revealed.s3SecretAccessKey;
 			storageKey = "revealed";
-		} catch (error) {
-			// /reveal returns 409 for keys issued before secret recovery was supported.
-			if (
-				!policy ||
-				!(error instanceof PlatformError) ||
-				error.code !== ErrorCode.Conflict
-			)
-				throw error;
+			break;
 		}
 	}
 	const missingStorage = needsStorage && storageKey === "missing";

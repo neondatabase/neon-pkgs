@@ -5,7 +5,10 @@ import {
 	type NeonApi,
 	resolveEnvFiles,
 } from "@neon/config";
-import { NEON_ENV_VAR_KEYS } from "@neon-internals/env-core/env";
+import {
+	NEON_ENV_VAR_KEYS,
+	type NeonStorageEnv,
+} from "@neon-internals/env-core/env";
 import type { CredentialOutcome } from "@neon-internals/env-core/reuse-secrets";
 import chalk from "chalk";
 import type yargs from "yargs";
@@ -57,9 +60,14 @@ import {
 	staleStorageWarning,
 } from "./env_output.js";
 
+export type StorageKeyPair = Pick<
+	NeonStorageEnv,
+	"accessKeyId" | "secretAccessKey"
+>;
+
 export type EnvPullProps = BranchScopeProps & {
 	createStorageKey?: boolean;
-	onStorageKey?: (id: string) => void;
+	onStorageKey?: (pair: StorageKeyPair) => void;
 	/** Target dotenv file, relative to cwd. Defaults to {@link resolveEnvFilePath}'s choice in the project directory. */
 	file?: string;
 	/** Working directory to resolve neon.ts / write the .env file in. Defaults to cwd (tests). */
@@ -365,7 +373,7 @@ const STALE_STORAGE_KEYS: readonly string[] = [
 export const pull = async (
 	props: EnvPullProps,
 	opts: {
-		/** Only an explicit env pull provisions missing storage credentials. */
+		/** Explicit pulls and checkout of a newly created branch can provision storage. */
 		createStorageIfMissing?: boolean;
 		/** Names the branch in the summary; for callers that don't report it themselves. */
 		announce?: boolean;
@@ -458,6 +466,9 @@ export const pull = async (
 			branchId,
 			env,
 			storageKeyPolicy: {
+				refreshDefault: Boolean(
+					props.onStorageKey || opts.createStorageIfMissing,
+				),
 				create: props.createStorageKey
 					? "always"
 					: opts.createStorageIfMissing
@@ -509,8 +520,11 @@ export const pull = async (
 		});
 
 	const neonVars = pickSelectedVars(pickNeonVars(vars), selectedKeys);
-	if (neonVars.AWS_ACCESS_KEY_ID) {
-		props.onStorageKey?.(neonVars.AWS_ACCESS_KEY_ID);
+	if (neonVars.AWS_ACCESS_KEY_ID && neonVars.AWS_SECRET_ACCESS_KEY) {
+		props.onStorageKey?.({
+			accessKeyId: neonVars.AWS_ACCESS_KEY_ID,
+			secretAccessKey: neonVars.AWS_SECRET_ACCESS_KEY,
+		});
 	}
 	if (Object.keys(neonVars).length === 0) {
 		const skippedUnsupportedOnly =
@@ -831,22 +845,22 @@ export type AutoPullResult =
 	| { status: "skipped" }
 	| { status: "failed"; message: string };
 
-/** Rotation preserves the ID. Hooks must retrieve its current secret. */
+/** Keep the resolved pair out of the report printed by the CLI. */
 export async function pullEnvBeforeHooks(
 	props: EnvPullProps & { envPull: boolean },
-	branch: ResolvedBranchRef,
-): Promise<string | undefined> {
-	let storageKeyId: string | undefined;
+	branch: ResolvedBranchRef & { created?: boolean },
+): Promise<StorageKeyPair | undefined> {
+	let storageKey: StorageKeyPair | undefined;
 	await autoPullEnvAfterPin(
 		{
 			...props,
-			onStorageKey: (id) => {
-				storageKeyId = id;
+			onStorageKey: (pair) => {
+				storageKey = pair;
 			},
 		},
 		branch,
 	);
-	return storageKeyId;
+	return storageKey;
 }
 
 /**
@@ -860,7 +874,7 @@ export async function pullEnvBeforeHooks(
  */
 export const autoPullEnvAfterPin = async (
 	props: EnvPullProps & { envPull: boolean },
-	branch?: ResolvedBranchRef,
+	branch?: ResolvedBranchRef & { created?: boolean },
 ): Promise<AutoPullResult> => {
 	if (!props.envPull) {
 		log.info(chalk.dim(ENV_PULL_SKIPPED_HINT));
@@ -869,6 +883,7 @@ export const autoPullEnvAfterPin = async (
 	try {
 		return await pull(props, {
 			bundled: true,
+			createStorageIfMissing: branch?.created === true,
 			...(branch ? { branch } : {}),
 		});
 	} catch (err) {

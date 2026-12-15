@@ -20,6 +20,7 @@ import {
 	NEON_ENV_VAR_KEYS,
 	policyEnvKeys,
 	resolveBranchPolicy,
+	revealStorageKey,
 	type StorageKeyAction,
 	type StorageKeyPolicy,
 	toEntries,
@@ -239,6 +240,21 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 			]);
 	const keepStorage =
 		!storageCredentialSelected || (storageComplete && reusableStorage);
+	// Rotation preserves the ID. Only a legacy key without reveal support needs
+	// the saved secret as its fallback.
+	const refreshed =
+		storageCredentialSelected &&
+		keepStorage &&
+		storagePolicy &&
+		(storagePolicy.refreshDefault ||
+			persisted.accessKeyId !== storageDefault?.tokenId)
+			? await revealStorageKey(
+					api,
+					options.projectId,
+					branch.id,
+					persisted.accessKeyId,
+				)
+			: null;
 	const keepGateway =
 		!gatewayCredentialSelected ||
 		(gatewayComplete &&
@@ -277,6 +293,10 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 		const value = source[key];
 		if (value !== undefined) vars[key] = value;
 	}
+	if (refreshed) {
+		vars[K.storage.accessKeyId] = refreshed.tokenId;
+		vars[K.storage.secretAccessKey] = refreshed.s3SecretAccessKey;
+	}
 
 	const storageKey =
 		storagePolicy && storageCredentialSelected
@@ -287,6 +307,12 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 	const fresh = secretKeys.filter(
 		(key) => !keptSecretKeys.includes(key) && vars[key] !== undefined,
 	);
+	if (
+		refreshed &&
+		refreshed.s3SecretAccessKey !== persisted.secretAccessKey
+	) {
+		fresh.push(K.storage.secretAccessKey);
+	}
 	if (fresh.length === 0) {
 		return {
 			vars,

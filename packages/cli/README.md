@@ -660,11 +660,11 @@ Every services flag in the CLI takes those three spellings, the same value synta
 
 **A scoped pull also never revokes a credential.** An unscoped pull can revoke an old CLI-issued AI Gateway credential it replaces if that credential has no storage scopes.
 
-`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` must be selected together. `env pull`, including the pull in `link`, `init`, `checkout` and `deploy`, keeps a complete local pair whose ID is live on the branch with read and write access. Otherwise it retrieves the branch default or, without a default, the branch's only eligible CLI key (`neon env pull` or `neon-env <branch>`). The summary says which happened. Neither operation rotates or revokes storage keys.
+`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` must be selected together. `env pull` reuses a complete local pair if the key is live on the branch with read and write access. It refreshes the secret after rotation and keeps the saved secret for older keys that Neon cannot reveal. Without a usable local pair, it tries the branch default, then the branch's only eligible CLI key (`neon env pull` or `neon-env <branch>`).
 
 When a branch has a bucket but no matching key, `neon env pull -s object-storage` creates a key and writes the storage variables. `neon env pull` does the same alongside the other selected services. To create a separate key even when one exists, run `neon env pull --service object-storage --create-storage-key`. Each use creates a key and leaves existing storage keys active.
 
-The pulls bundled into `link`, `init`, `checkout` and `deploy` warn when a key is missing and write the other services' variables. Checkout and deploy hooks retrieve the current secret for the selected key, including after rotation. `neon dev` and `neon-env` leave storage keys active when switching to a branch default because other checkouts can still use them.
+When `checkout` creates a branch with a bucket, its bundled pull creates a key if the new branch has none it can reuse. On an existing branch, `checkout` warns when a key is missing and writes the other services' variables, as do `link`, `init` and `deploy`. Checkout and deploy hooks receive the same storage pair as the file. `neon dev` and `neon-env` leave storage keys active when switching to a branch default because other checkouts can still use them.
 
 Naming a service the branch does not have is an error, not an empty pull:
 
