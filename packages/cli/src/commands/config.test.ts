@@ -1726,7 +1726,7 @@ describe("config commands", () => {
 		expect(readFileSync(envPath, "utf8")).toContain("DATABASE_URL=");
 	});
 
-	it("pulls Realtime env after provisioning it", async () => {
+	it("pulls Realtime after provisioning it and keeps it on a later partial apply", async () => {
 		const api = new FakeNeonApi();
 		const { stream } = captureOut();
 		const config = writeConfig(
@@ -1747,6 +1747,22 @@ describe("config commands", () => {
 		);
 		expect(env).toContain(
 			"NEON_REALTIME_SECRET=nrt_live_1_cli-config-test",
+		);
+		writeFileSync(
+			join(cwd, ".env.local"),
+			env.replace(/^DATABASE_URL=.*/m, "DATABASE_URL="),
+		);
+
+		await applyCmd({
+			...baseProps(api, stream),
+			output: "table",
+			config: writeConfig("export default {};\n"),
+			cwd,
+			envPull: true,
+		});
+
+		expect(readFileSync(join(cwd, ".env.local"), "utf8") === env).toBe(
+			true,
 		);
 	});
 

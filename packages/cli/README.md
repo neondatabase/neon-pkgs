@@ -582,8 +582,8 @@ The human-readable summary line goes to stderr and the diff body to stdout, so `
 **What gets pulled**, in precedence order:
 
 1. **`--service` and/or `--env`**, when you pass either — their union is the complete selection, ignoring `neon.ts` and unselected branch variables. `--service` adds a service's complete variable bundle; `--env` adds only the individual variables you name.
-2. **`neon.ts`**, when the working directory has one — the policy is the source of truth, same as `neon dev` and `neon deploy`. Declared function URLs are derived from the branch connection host; the function does not have to be deployed.
-3. **Everything the branch has** otherwise — Postgres, Neon Auth, the Data API, object storage, and function invocation URLs read back from the branch, plus the AI Gateway. The gateway has no branch-level state to read back, so a bare `env pull` asks for it rather than detecting it and may mint a branch credential. To leave it out, name only what you do want with `--service` and/or `--env`.
+2. **`--config ./neon.ts`** limits the pull to the core variables and the services declared in that file.
+3. **By default**, `neon env pull` writes the core variables and every enabled branch service, including Neon Auth, the Data API, Realtime and Object Storage, even when `neon.ts` omits them. It also requests the AI Gateway, which has no branch-level enabled flag and may require a new branch credential. The CLI skips services you explicitly disable in `neon.ts`, for example `aiGateway: false`.
 
 On an unclaimed Claimable Neon project, `neon.ts` is still the source of truth when it only declares Postgres, Auth, and the Data API. A `neon.ts` that declares AI Gateway, Functions, or Object Storage fails: those cannot be used until the project is claimed. Without a `neon.ts`, a bare pull writes provisioned Postgres, Auth, and Data API. Naming AI Gateway, Functions, or Object Storage with `--service` / `--env` warns and writes nothing for them. `--config` selects the policy file, the same flag as `claim create` and `config plan`.
 
@@ -665,10 +665,10 @@ When a pull writes no Object Storage variables (the branch lists no buckets, or 
 WARNING: Removed AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_ENDPOINT_URL_S3 from .env.local: they are Object Storage credentials for branch br-old-12345, and the bucket list for br-snowy-frost-12345 came back empty. Run `neon env pull --project-id patient-art-12345 --branch br-snowy-frost-12345` if br-snowy-frost-12345 should have buckets.
 ```
 
-`link`, `checkout`, and `config apply` invoke `env pull` automatically (see above). Those bundled pulls follow rules 2 and 3 above, with two differences:
+`link`, `checkout`, `deploy` and `config apply` refresh the variables for the services declared in `neon.ts` and those already in the file. For example, deploying a function keeps your Realtime variables if Realtime is still enabled on the branch. Run `neon env pull` to restore missing variables. Without a policy, bundled pulls include every enabled branch service.
 
-- **The AI Gateway only when the file already has `NEON_AI_GATEWAY_*`.** Minting a credential for a service you never named isn't something a side effect of another command should do; once you run `neon env pull`, later bundled pulls keep the gateway current, so `checkout` moves it to the new branch.
-- **No Object Storage when the file holds a value for `AWS_ACCESS_KEY_ID` or `AWS_SECRET_ACCESS_KEY` without a Neon `AWS_ENDPOINT_URL_S3`.** Those keys are your own (AWS, R2, MinIO), and writing would overwrite them. The summary says so:
+- Bundled pulls include the AI Gateway only when the policy declares it or the file already has `NEON_AI_GATEWAY_*` variables.
+- When `neon.ts` omits Object Storage, both plain and bundled pulls keep existing `AWS_ACCESS_KEY_ID` or `AWS_SECRET_ACCESS_KEY` values without a Neon `AWS_ENDPOINT_URL_S3`. The summary explains how to replace them:
 
 ```text
   Not pulled      Object Storage, to keep the AWS_* keys already in .env. Use `neon env pull -s object-storage` to replace them.
@@ -676,7 +676,7 @@ WARNING: Removed AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_ENDPOINT_URL_S3 f
 
 If you'd rather not keep env vars on disk, inject them at runtime instead with `neon-env run -- <your dev command>` (from `@neon/env`) or `neon dev`, and pass `--no-env-pull` to `link` / `checkout`.
 
-**`neon dev` resolves the same set, by the same rules** — including the AI Gateway on a branch with no `neon.ts`. A function running locally gets the same Postgres / Auth / Data API / storage / AI Gateway vars a deploy would inject. `dev` also sets `NEON_DEV_FUNCTION_PORTS`, a JSON map of the slugs this process is serving to their ports (every neon.ts function, or the matching slug when `--source` names one), so `functionBaseUrl("<slug>")` returns `http://localhost:<port>` for those and the deployed URL on the linked branch for any other slug.
+`neon dev` resolves the services declared in `neon.ts`. Without a policy it resolves all enabled branch services and the AI Gateway. `dev` also sets `NEON_DEV_FUNCTION_PORTS`, a JSON map of the slugs this process is serving to their ports (every neon.ts function, or the matching slug when `--source` names one), so `functionBaseUrl("<slug>")` returns `http://localhost:<port>` for those and the deployed URL on the linked branch for any other slug.
 
 Before `neon.ts` is evaluated, `dev` loads the project directory's `.env`, then `.env.local`, which overrides it, into the environment, so Function env values resolve the same way they do for `neon deploy --env`. A variable declared `required: true` must be set, or `dev` fails before any Function starts; `--source` checks only the Function it serves. `required: "default-branch"` and `required: false` may be unset ([Function env](../config/README.md#function-env)). A variable already set in the shell wins over both. Local Functions inherit every loaded variable, including keys `neon.ts` doesn't declare; the deployed runtime gets only declared and Neon-injected env. `--env <file>` loads only that file, resolved from the current directory, matching `neon deploy --env`:
 

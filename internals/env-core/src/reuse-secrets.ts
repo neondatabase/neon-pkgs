@@ -184,7 +184,7 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 			{ branch, desired },
 		);
 		return {
-			vars: preferPersisted(toEntries(fetched.env), source),
+			vars: preferPersisted(toEntries(fetched.env), source, branch.id),
 			credential: {
 				issued: false,
 				keys: [],
@@ -258,7 +258,7 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 		{ branch, desired },
 	);
 
-	const vars = preferPersisted(toEntries(fetched.env), source);
+	const vars = preferPersisted(toEntries(fetched.env), source, branch.id);
 	for (const key of keptSecretKeys) {
 		const value = source[key];
 		if (value !== undefined) vars[key] = value;
@@ -299,6 +299,14 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 			ours.add(meta.tokenId);
 		}
 	}
+	// A fallback credential can back both services. Replacing one secret
+	// does not supersede the credential if the other secret is still in use.
+	if (storageCredentialSelected && keepStorage && named.storage) {
+		ours.delete(named.storage.tokenId);
+	}
+	if (gatewayCredentialSelected && keepGateway && named.gateway) {
+		ours.delete(named.gateway.tokenId);
+	}
 	if (revokeSuperseded) {
 		for (const tokenId of ours) {
 			await api.revokeCredential(options.projectId, branch.id, tokenId);
@@ -332,15 +340,18 @@ function readPersistedSecrets(source: NodeJS.ProcessEnv): PersistedSecrets {
  * Keep a persisted value rather than overwriting it with an empty fetched one.
  *
  * Neon Auth's `base_url` is the case that needs this: integrations created before the API
- * returned it answer with an empty string, and the persisted copy is the only one left. An
- * empty fetched value never carries more information than a non-empty persisted one, so
- * preferring the latter is safe for every var — and it keeps a pull from blanking a working
- * line in someone's `.env`.
+ * returned it answer with an empty string. A scoped pull can update the branch ID
+ * without updating Auth, so a different JWKS URL also rules out reuse.
  */
 function preferPersisted(
 	vars: Record<string, string>,
 	source: NodeJS.ProcessEnv,
+	branchId: string,
 ): Record<string, string> {
+	const previous = source[NEON_ENV_VAR_KEYS.branch.id];
+	if (previous && previous !== branchId) return vars;
+	const jwks = NEON_ENV_VAR_KEYS.auth.jwksUrl;
+	if (source[jwks] && vars[jwks] && source[jwks] !== vars[jwks]) return vars;
 	const out = { ...vars };
 	for (const [key, value] of Object.entries(out)) {
 		if (value !== "") continue;

@@ -21,6 +21,7 @@ import {
 	isLegacyFunctionBaseUrlKey,
 	ownedEnvServiceKeys,
 	parseEnvPullKeys,
+	servicesForEnvKeys,
 } from "../env_services.js";
 import { log } from "../log.js";
 import {
@@ -140,7 +141,7 @@ export const builder = (argv: yargs.Argv) =>
 						},
 						config: {
 							describe:
-								"Path to a neon.ts policy (defaults to the neon.ts next to .neon, or in cwd without one)",
+								"Limit the pull to a neon.ts policy, for example --config ./neon.ts",
 							type: "string",
 						},
 						"role-name": {
@@ -153,12 +154,10 @@ export const builder = (argv: yargs.Argv) =>
 					.epilogue(
 						[
 							"",
-							"What gets pulled, in precedence order:",
-							"  1. --service / --env, when given — their union, ignoring neon.ts.",
-							"  2. neon.ts, when the project directory (next to .neon, or cwd",
-							"     without one) has one.",
-							"  3. Otherwise everything the branch has, plus the AI Gateway —",
-							"     which pulls the default AI Gateway credential.",
+							"By default, pull every enabled branch service and the AI Gateway,",
+							"including services omitted from neon.ts. Use --config to pull only",
+							"what a policy declares. --service and --env override the policy",
+							"and combine as a union.",
 							"",
 							"On an unclaimed Claimable Neon project, neon.ts is still the source",
 							"of truth when it only declares Postgres, Auth, the Data API, and",
@@ -171,10 +170,10 @@ export const builder = (argv: yargs.Argv) =>
 							"When neon.ts declares a service the branch does not have yet, the",
 							"pull writes the rest and names what `deploy` still has to provision.",
 							"",
-							"The pull bundled into link / checkout / config apply follows 2 and 3,",
-							"with the AI Gateway only when the file already has its variables. It",
-							"leaves Object Storage out when the file holds AWS_* keys that are not",
-							"Neon's, so it never overwrites them.",
+							"link, checkout and deploy refresh services declared in neon.ts and",
+							"those already in the file. Without neon.ts they pull all enabled",
+							"services, adding the AI Gateway only if already in the file.",
+							"Use --service object-storage to replace your own AWS_* keys.",
 						].join("\n"),
 					)
 					.example(
@@ -230,11 +229,6 @@ export const builder = (argv: yargs.Argv) =>
 				// Explicit `env pull` names the branch it read from in its summary, so "pulled env
 				// from the wrong branch" is visible. The bundled auto-pull (link / checkout / apply)
 				// doesn't — those already report the branch they pinned/applied to.
-				//
-				// It also implies the AI Gateway when there is no neon.ts, so a bare `env pull`
-				// really does write everything the branch can give you. The bundled auto-pull does
-				// not: minting a credential for a service the user never named is not something a
-				// side effect of `link` / `checkout` / `apply` should do.
 				await pull(
 					{
 						...(args as any),
@@ -243,7 +237,8 @@ export const builder = (argv: yargs.Argv) =>
 					},
 					{
 						announce: true,
-						implyAiGateway:
+						allServices:
+							args.config === undefined &&
 							rawServices === undefined &&
 							rawEnvKeys === undefined,
 					},
@@ -330,8 +325,9 @@ export const pull = async (
 	opts: {
 		/** Names the branch in the summary; for callers that don't report it themselves. */
 		announce?: boolean;
-		implyAiGateway?: boolean;
-		/** Bundled into `link` / `checkout`; see {@link bundledSecretServices}. */
+		/** Plain `env pull` includes services outside the local policy and implies the AI Gateway. */
+		allServices?: boolean;
+		/** Bundled into `link` / `checkout` / `deploy`. */
 		bundled?: boolean;
 		/** Skips the branch lookup when the caller resolved this same branch already. */
 		branch?: ResolvedBranchRef;
@@ -371,6 +367,11 @@ export const pull = async (
 	const targetPath = resolveEnvFilePath(location, props.file);
 	const fileExisted = existsSync(targetPath);
 	const existingEnv = fileExisted ? readEnvFile(targetPath) : {};
+	const refreshServices = opts.bundled
+		? servicesInFile(existingEnv)
+		: opts.allServices
+			? "all"
+			: undefined;
 
 	// Reuse `neon dev`'s tiered resolver (neon.ts policy -> plan gate -> fetchEnv, else
 	// pullConfig -> fetchEnv). Unlike dev, an unresolved context or failure is surfaced —
@@ -387,11 +388,14 @@ export const pull = async (
 			...(props.optionalServices !== undefined
 				? { optionalServices: props.optionalServices }
 				: {}),
-			...(opts.bundled
-				? { secretServices: bundledSecretServices(existingEnv) }
+			...(refreshServices
+				? {
+						refreshServices,
+						secretServices: implicitSecretServices(existingEnv),
+					}
 				: {}),
 			...(props.envKeys !== undefined ? { envKeys: props.envKeys } : {}),
-			...(opts.implyAiGateway ? { implyAiGateway: true } : {}),
+			...(opts.allServices ? { implyAiGateway: true } : {}),
 			skipUndeployed: true,
 			omitUnsetFunctionEnv: true,
 			...(claimable ? { claimable: true } : {}),
@@ -503,14 +507,25 @@ export const pull = async (
 	return outcome;
 };
 
+const servicesInFile = (env: Record<string, string>): NeonService[] => {
+	const services = servicesForEnvKeys(
+		NEON_OWNED_ENV_KEYS.filter((key) => env[key]),
+	);
+	// AWS_* alone can belong to a different provider.
+	if (isNeonStorageEndpoint(env[NEON_ENV_VAR_KEYS.storage.endpoint] ?? "")) {
+		services.push("object-storage");
+	}
+	return services;
+};
+
 /**
- * The credential-backed services a bundled pull may resolve for this file. Object storage
+ * The credential-backed services a pull may infer from this file. Object storage
  * is left out when the file holds `AWS_*` keys not paired with a Neon branch storage
  * endpoint: those are the user's own (AWS, R2, MinIO), and writing would overwrite them.
  * The AI Gateway is included only when the file already has its variables, since nobody
  * named it.
  */
-const bundledSecretServices = (env: Record<string, string>): NeonService[] => {
+const implicitSecretServices = (env: Record<string, string>): NeonService[] => {
 	// An empty placeholder (`AWS_ACCESS_KEY_ID=` in Laravel's default .env) holds nothing.
 	const has = (key: string): boolean => (env[key] ?? "") !== "";
 	const endpoint = env[NEON_ENV_VAR_KEYS.storage.endpoint];
