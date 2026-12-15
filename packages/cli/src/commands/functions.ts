@@ -291,7 +291,7 @@ export const builder = (argv: yargs.Argv) =>
 							hidden: true,
 							requiresArg: true,
 							describe:
-								"Config variable as KEY=VALUE (repeatable). Its value is readable in the API and console. A name that is already a secret cannot become config (409). Passing a config name to --env moves it to secrets",
+								"Config variable as KEY=VALUE (repeatable). The value is readable through the API. To turn a secret into config, remove it with --env NAME= first, then set it with --config in a later deploy. Passing a config name to --env moves it to secrets",
 							type: "string",
 							array: true,
 						},
@@ -502,7 +502,7 @@ const deploy = async (props: DeployProps) => {
 	const secretNames = new Set(Object.keys(secrets ?? {}));
 	if (Object.keys(config ?? {}).some((name) => secretNames.has(name))) {
 		throw new Error(
-			"A variable name is given to both --env and --config. A variable is either a secret (--env) or config (--config), not both.",
+			"A variable name is given to both --env and --config. Pass each name to one flag only.",
 		);
 	}
 	const srcStat = statSync(src, { throwIfNoEntry: false });

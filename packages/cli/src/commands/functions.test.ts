@@ -648,7 +648,7 @@ describe("functions", () => {
 				code: 1,
 				stderr:
 					"ERROR: A variable name is given to both --env and --config. " +
-					"A variable is either a secret (--env) or config (--config), not both.",
+					"Pass each name to one flag only.",
 			},
 		);
 	});
