@@ -1,5 +1,11 @@
 # neon
 
+## 9.18.0
+
+### Minor Changes
+
+- 4f763b7: `neon functions get --list-env-variables` now lists each variable with its class (`secret` or `config`) and, for config variables, its value.
+
 ## 9.17.0
 
 ### Minor Changes
