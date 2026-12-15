@@ -4,7 +4,7 @@ Community [Vercel AI SDK](https://ai-sdk.dev) provider for the [Neon](https://ne
 
 The Neon AI Gateway is **branch-scoped**: each Neon project branch gets its own gateway host, and a platform token authorizes requests for that branch. Use the same `neon(modelId)` API across the branch's text models; the provider selects Anthropic Messages, OpenAI Responses, or Chat Completions for each model. Embedding models use `neon.embeddingModel(modelId)`.
 
-Use canonical model ids such as `gpt-5-4-mini`, `llama-4-maverick`, and `gemini-3-flash`, matching [neon.com/models](https://neon.com/models). The typed catalog includes the known model ids, and arbitrary strings are accepted so newly available models work before the types update.
+`neon()` suggests canonical model ids from [neon.com/models](https://neon.com/models), such as `gpt-5-4-mini`, `llama-4-maverick`, and `gemini-3-flash`. `NeonKnownModelId` also includes retired ids so you can use them as keys when migrating stored model preferences.
 
 ## Install
 

@@ -89,12 +89,18 @@ export const NEON_MODELS_DEV_IDS = [
 	"kimi-k3-1-pro",
 ] as const;
 
-/** A known Neon AI Gateway model id. */
-export type NeonKnownModelId = (typeof NEON_MODELS_DEV_IDS)[number];
+export type NeonCatalogModelId = (typeof NEON_MODELS_DEV_IDS)[number];
+
+/** Includes retired ids so existing code can still look up stored models. */
+export type NeonKnownModelId =
+	| NeonCatalogModelId
+	| "gpt-5"
+	| "gpt-5-mini"
+	| "gpt-5-nano";
 
 /**
- * A Neon AI Gateway model id. Known ids are listed for autocomplete; any other
+ * A Neon AI Gateway model id. Catalog ids are listed for autocomplete; any other
  * id (e.g. a brand-new model, or the legacy `databricks-` prefixed form) is
  * accepted via the `(string & {})` fallback.
  */
-export type NeonChatModelId = NeonKnownModelId | (string & {});
+export type NeonChatModelId = NeonCatalogModelId | (string & {});
