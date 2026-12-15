@@ -222,7 +222,8 @@ const makeBuilder = (): yargs.Argv => {
 				describe: "Referral source for attribution",
 				type: "string",
 				hidden: true,
-				nargs: 1,
+				coerce: (value: unknown) =>
+					Array.isArray(value) ? value.at(-1) : value,
 			},
 		})
 		// Before `resolveApiKeyFromEnv`, which replaces a repeated `--api-key` with NEON_API_KEY.

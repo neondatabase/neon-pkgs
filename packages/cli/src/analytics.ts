@@ -128,8 +128,31 @@ export const telemetryCredential = (
 let client: Analytics | undefined;
 let clientInitialized = false;
 let errorEventContext: ErrorEventContext | undefined;
+let currentReferrer: string | undefined;
+let activeAttemptArgs:
+	| {
+			configDir: string;
+			apiHost?: string;
+			_: (string | number)[];
+	  }
+	| undefined;
+let refreshedAttempt: Attribution | undefined;
 /** Set with the client, so it exists only when analytics is on. */
 let anonymousId: string | undefined;
+
+const resolveReferrer = (flagValue: unknown): string | undefined => {
+	const resolved = getCliReferrer(flagValue, process.env);
+	if (
+		resolved === undefined &&
+		((typeof flagValue === "string" && flagValue.trim() !== "") ||
+			Boolean(process.env.NEON_REFERRER?.trim()))
+	) {
+		log.debug(
+			"Ignoring invalid CLI referrer; expected a lowercase slug matching [a-z0-9][a-z0-9._-]{0,63}",
+		);
+	}
+	return resolved;
+};
 
 type AnalyticsEventArgs = {
 	_: (string | number)[];
@@ -189,6 +212,9 @@ export const initAnalyticsClientMiddleware = (
 		name?: unknown;
 	},
 ) => {
+	// Reset before `ensureAuth` runs on a 401 retry so the retry's auth step
+	// cannot trigger an in-handler refresh against the previous attempt.
+	activeAttemptArgs = undefined;
 	recordProfileArgument(args);
 	if (!args.analytics || clientInitialized) {
 		return;
@@ -201,6 +227,7 @@ export const initAnalyticsClientMiddleware = (
 		return;
 	}
 	clientInitialized = true;
+	currentReferrer = resolveReferrer(args.referrer);
 	errorEventContext = getErrorAnalyticsEventContext(args);
 	client = new Analytics({
 		writeKey: WRITE_KEY,
@@ -218,6 +245,8 @@ type Attribution = {
 	accountId?: string;
 	authMethod?: string;
 	authData?: string;
+	/** True when `analyticsMiddleware` fell back to the local DEFAULT credentials guess (no auth context yet). */
+	guessed?: boolean;
 };
 
 /**
@@ -232,6 +261,7 @@ let attribution: Attribution = { userId: "" };
  */
 let queue: Promise<void> = Promise.resolve();
 const lookups = new Set<AbortController>();
+let lookupsAborted = false;
 
 const enqueue = (
 	send: (analytics: Analytics, attempt: Attribution) => void,
@@ -251,70 +281,76 @@ const enqueue = (
 	});
 };
 
-/**
- * Phase 2: Run after auth. Starts resolving the user id from credentials and returns; the
- * command does not wait for it. Identify and CLI Started go out once it settles.
- */
-export const analyticsMiddleware = (args: {
-	analytics: boolean;
-	apiKey?: string;
-	apiHost?: string;
-	configDir: string;
-	_: (string | number)[];
-	[key: string]: unknown;
-}) => {
-	if (!client || !args.analytics) {
-		return;
-	}
-	if (isCurrentBranchProbe(args)) {
-		return;
-	}
-
-	const attempt: Attribution = { userId: attribution.userId };
-	attribution = attempt;
-
-	const { apiKey: keyToQuery, credentialsPath: fileToRead } =
-		telemetryCredential(
-			getAuthContext(),
-			args.apiKey,
-			credentialsPath(args.configDir),
-		);
-
+const readStoredUserId = (
+	configDir: string,
+	authContext: AuthContext | null,
+	fileToRead: string | undefined,
+): string | undefined => {
 	if (fileToRead !== undefined) {
 		// Telemetry must never turn a damaged or unreadable credentials file into a failed command.
 		try {
-			const listing = storeFor(args.configDir).inspect({
-				profile: getAuthContext()?.profile ?? "DEFAULT",
+			const listing = storeFor(configDir).inspect({
+				profile: authContext?.profile ?? "DEFAULT",
 				storage: "file",
 				path: fileToRead,
 			});
 			if (typeof listing.credentials?.user_id === "string") {
-				attempt.userId = listing.credentials.user_id;
-			} else {
-				log.debug("No usable credentials at %s", fileToRead);
+				return listing.credentials.user_id;
 			}
+			log.debug("No usable credentials at %s", fileToRead);
 		} catch (err) {
 			log.debug("Could not read %s: %s", fileToRead, err);
 		}
-	} else if (getAuthContext()?.storage === "keyring") {
+		return undefined;
+	}
+	if (authContext?.storage === "keyring") {
 		try {
-			const listing = storeFor(args.configDir).inspect({
-				profile: getAuthContext()?.profile ?? "DEFAULT",
+			const listing = storeFor(configDir).inspect({
+				profile: authContext.profile ?? "DEFAULT",
 				storage: "keyring",
 			});
 			if (typeof listing.credentials?.user_id === "string") {
-				attempt.userId = listing.credentials.user_id;
+				return listing.credentials.user_id;
 			}
 		} catch (err) {
 			log.debug("Could not read the OS keyring item: %s", err);
 		}
 	}
+	return undefined;
+};
 
-	const startedProperties = getAnalyticsEventProperties(args);
-	const controller = new AbortController();
+const runAttemptLookup = (
+	attempt: Attribution,
+	args: {
+		apiKey?: string;
+		apiHost?: string;
+		configDir: string;
+	},
+	authContext: AuthContext | null,
+	controller: AbortController = new AbortController(),
+): Promise<void> => {
+	const { apiKey: keyToQuery, credentialsPath: fileToRead } =
+		telemetryCredential(
+			authContext,
+			args.apiKey,
+			credentialsPath(args.configDir),
+		);
+
+	const storedUserId = readStoredUserId(
+		args.configDir,
+		authContext,
+		fileToRead,
+	);
+	if (storedUserId !== undefined) {
+		attempt.userId = storedUserId;
+	}
+
 	lookups.add(controller);
-	const lookup = (async () => {
+	return (async () => {
 		try {
+			if (controller.signal.aborted) {
+				return;
+			}
 			if (keyToQuery) {
 				const apiClient = getApiClient({
 					apiKey: keyToQuery,
@@ -348,8 +384,111 @@ export const analyticsMiddleware = (args: {
 			lookups.delete(controller);
 		}
 	})();
+};
 
+/**
+ * Re-resolves attribution when a command that skipped global auth (such as
+ * `neon init` or `neon login`) signs in inside its handler. No-op when
+ * analytics is off, before `analyticsMiddleware` runs, on `profile` or
+ * claimable sessions, or once this attempt already identified a user from a
+ * selected credential.
+ */
+export const refreshAnalyticsAttribution = (opts?: {
+	apiKey?: string;
+	apiHost?: string;
+	configDir?: string;
+}): void => {
+	if (!client || !activeAttemptArgs || closing) {
+		return;
+	}
+	if (
+		isProfileCommand(activeAttemptArgs) ||
+		getAuthContext()?.source === "claimable"
+	) {
+		return;
+	}
+	const attempt = attribution;
+	if ((attempt.userId && !attempt.guessed) || refreshedAttempt === attempt) {
+		return;
+	}
+	refreshedAttempt = attempt;
+	const refreshArgs = {
+		configDir: opts?.configDir ?? activeAttemptArgs.configDir,
+		apiHost: opts?.apiHost ?? activeAttemptArgs.apiHost,
+		apiKey: opts?.apiKey,
+	};
+	const authContext = getAuthContext();
+	// Register the controller now so closeAnalytics() can abort this queued
+	// refresh even if an earlier lookup times out first.
+	const controller = new AbortController();
+	lookups.add(controller);
+	let previousUserId = "";
+	// Chain after already-queued pre-sign-in events (e.g. CLI Started,
+	// cli_init_start) so mutating `attempt` never races with them.
+	queue = queue.then(async () => {
+		if (lookupsAborted || controller.signal.aborted) {
+			lookups.delete(controller);
+			return;
+		}
+		if (attempt.userId && !attempt.guessed) {
+			lookups.delete(controller);
+			return;
+		}
+		previousUserId = attempt.userId;
+		attempt.guessed = false;
+		attempt.userId = "";
+		attempt.accountId = undefined;
+		attempt.authMethod = undefined;
+		attempt.authData = undefined;
+		await runAttemptLookup(attempt, refreshArgs, authContext, controller);
+		if (!attempt.userId) {
+			refreshedAttempt = undefined;
+		}
+	});
+	enqueue((analytics, current) => {
+		if (current.userId && current.userId !== previousUserId) {
+			analytics.identify(analyticsIdentity(current.userId, anonymousId));
+		}
+	});
+};
+
+/**
+ * Phase 2: Run after auth. Starts resolving the user id from credentials and returns; the
+ * command does not wait for it. Identify and CLI Started go out once it settles.
+ */
+export const analyticsMiddleware = (args: {
+	analytics: boolean;
+	apiKey?: string;
+	apiHost?: string;
+	configDir: string;
+	_: (string | number)[];
+	[key: string]: unknown;
+}) => {
+	if (!client || !args.analytics) {
+		return;
+	}
+	if (isCurrentBranchProbe(args)) {
+		return;
+	}
+
+	currentReferrer = resolveReferrer(args.referrer);
+	activeAttemptArgs = {
+		configDir: args.configDir,
+		apiHost: args.apiHost,
+		_: args._,
+	};
+
+	const authContext = getAuthContext();
+	const attempt: Attribution = {
+		userId: attribution.userId,
+		guessed: authContext === null,
+	};
+	attribution = attempt;
+
+	const startedProperties = getAnalyticsEventProperties(args);
+	const lookup = runAttemptLookup(attempt, args, authContext);
 	queue = queue.then(() => lookup);
+
 	enqueue((analytics, { userId }) => {
 		analytics.identify(analyticsIdentity(userId, anonymousId));
 		analytics.track({
@@ -399,6 +538,7 @@ export const closeAnalytics = (opts?: { timeout?: number }): Promise<void> => {
 			]);
 			clearTimeout(timer);
 			if (timedOut) {
+				lookupsAborted = true;
 				log.debug(
 					"Account lookup unfinished; sending events without it",
 				);
@@ -637,11 +777,16 @@ export const trackEvent = (
 	if (!client) {
 		return;
 	}
+	const payload =
+		currentReferrer &&
+		(properties === undefined || !("referrer" in properties))
+			? { ...properties, referrer: currentReferrer }
+			: properties;
 	enqueue((analytics, { userId }) => {
 		analytics.track({
 			event,
 			...analyticsIdentity(userId, anonymousId),
-			properties,
+			properties: payload,
 		});
 	});
 	log.debug("Sent CLI event: %s", event);

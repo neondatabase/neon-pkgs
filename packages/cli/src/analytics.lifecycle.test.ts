@@ -376,3 +376,331 @@ describe("CLI Error payload", () => {
 		expect(JSON.stringify(events)).not.toMatch(/acme-prod|\bbob\b/);
 	});
 });
+
+describe("referrer attribution lifecycle", () => {
+	it("attaches referrer to CLI Started, cli_init_start, cli_init_end, and cli_command_success", async () => {
+		const api = await listen((req, res) => {
+			if (req.url?.startsWith("/auth")) {
+				json(res, {
+					account_id: "acct-1",
+					auth_method: "api_key_user",
+					auth_data: "key-1",
+				});
+			} else if (req.url?.startsWith("/users/me")) {
+				json(res, { id: "user-1" });
+			}
+		});
+		try {
+			const { analytics, args } = await setup(api.url);
+			const initArgs = { ...args, _: ["init"], referrer: "pglite" };
+
+			analytics.analyticsMiddleware(initArgs);
+			analytics.trackEvent("cli_init_start", {
+				init_run_id: "run-1",
+			});
+			analytics.trackEvent("cli_init_end", {
+				init_run_id: "run-1",
+				outcome: "success",
+			});
+			analytics.trackCommandSuccess(initArgs);
+			await analytics.closeAnalytics();
+
+			const tracked = events.filter((e) => e.type === "track");
+			expect(tracked.map((e) => e.event)).toEqual([
+				"CLI Started",
+				"cli_init_start",
+				"cli_init_end",
+				"cli_command_success",
+			]);
+			for (const event of tracked) {
+				expect(event.properties?.referrer).toBe("pglite");
+			}
+		} finally {
+			await api.close();
+		}
+	});
+
+	it("resolves userId and accountId after an in-handler sign-in during init", async () => {
+		const api = await listen((req, res) => {
+			if (req.url?.startsWith("/auth")) {
+				json(res, {
+					account_id: "acct-new",
+					auth_method: "oauth",
+					auth_data: "tok-1",
+				});
+			} else if (req.url?.startsWith("/users/me")) {
+				json(res, { id: "user-new" });
+			}
+		});
+		try {
+			const analytics = await import("./analytics.js");
+			const { getOrCreateAnonymousId } = await import(
+				"./anonymous_id.js"
+			);
+			const { clearAuthContext, setAuthContext } = await import(
+				"./auth_context.js"
+			);
+			clearAuthContext();
+			const configDir = mkdtempSync(
+				join(tmpdir(), "neon-analytics-init-"),
+			);
+			const anonymousId = getOrCreateAnonymousId(configDir);
+			analytics.useAnalyticsClientForTests(
+				new Analytics({ writeKey: "test", host: collector.url }),
+				anonymousId,
+			);
+
+			const initArgs = {
+				analytics: true,
+				apiHost: api.url,
+				configDir,
+				_: ["init"],
+				output: "table",
+				referrer: "pglite",
+			};
+
+			analytics.analyticsMiddleware(initArgs);
+			analytics.trackEvent("cli_init_start", {
+				init_run_id: "run-new",
+			});
+
+			// Simulate OAuth sign-in completing inside the `init` handler.
+			const credPath = join(configDir, "credentials.json");
+			writeFileSync(
+				credPath,
+				JSON.stringify({
+					access_token: "oauth-token",
+					refresh_token: "refresh-token",
+					user_id: "user-new",
+				}),
+			);
+			setAuthContext({
+				source: "stored-credentials",
+				configDir,
+				profile: "DEFAULT",
+				storage: "file",
+				credentialsPath: credPath,
+				accessToken: "oauth-token",
+				refreshed: true,
+			});
+			analytics.refreshAnalyticsAttribution({
+				apiKey: "oauth-token",
+				apiHost: api.url,
+				configDir,
+			});
+
+			analytics.trackEvent("cli_init_end", {
+				init_run_id: "run-new",
+				outcome: "success",
+			});
+			analytics.trackCommandSuccess(initArgs);
+			await analytics.closeAnalytics();
+
+			const started = events.find((e) => e.event === "CLI Started");
+			const initStart = events.find((e) => e.event === "cli_init_start");
+			const initEnd = events.find((e) => e.event === "cli_init_end");
+			const success = events.find(
+				(e) => e.event === "cli_command_success",
+			);
+			const identified = events.filter(
+				(e) => e.type === "identify" && e.userId === "user-new",
+			);
+
+			expect(started?.userId).toBe("anonymous");
+			expect(started?.properties?.referrer).toBe("pglite");
+			expect(initStart?.properties?.referrer).toBe("pglite");
+			expect(identified).toHaveLength(1);
+			expect(identified[0]?.anonymousId).toBe(anonymousId);
+			expect(initEnd?.userId).toBe("user-new");
+			expect(initEnd?.properties?.referrer).toBe("pglite");
+			expect(success?.userId).toBe("user-new");
+			expect(success?.anonymousId).toBe(anonymousId);
+			expect(success?.properties).toMatchObject({
+				referrer: "pglite",
+				accountId: "acct-new",
+				authMethod: "oauth",
+			});
+		} finally {
+			await api.close();
+		}
+	});
+
+	it("does not re-attribute profile commands on refreshAnalyticsAttribution", async () => {
+		let authCalls = 0;
+		const api = await listen((req, res) => {
+			authCalls += 1;
+			if (req.url?.startsWith("/auth")) {
+				json(res, {
+					account_id: "acct-other",
+					auth_method: "api_key_user",
+				});
+			}
+		});
+		try {
+			const analytics = await import("./analytics.js");
+			const { clearAuthContext, setAuthContext } = await import(
+				"./auth_context.js"
+			);
+			clearAuthContext();
+			const configDir = mkdtempSync(
+				join(tmpdir(), "neon-analytics-profile-"),
+			);
+			analytics.useAnalyticsClientForTests(
+				new Analytics({ writeKey: "test", host: collector.url }),
+				"anon-profile",
+			);
+
+			const profileArgs = {
+				analytics: true,
+				apiHost: api.url,
+				configDir,
+				_: ["profile", "create"],
+			};
+			analytics.analyticsMiddleware(profileArgs);
+			setAuthContext({
+				source: "profile-api-key",
+				configDir,
+				profile: "work",
+			});
+			analytics.refreshAnalyticsAttribution({
+				apiKey: "work-key",
+				apiHost: api.url,
+				configDir,
+			});
+			analytics.trackCommandSuccess(profileArgs);
+			await analytics.closeAnalytics();
+
+			expect(authCalls).toBe(0);
+			expect(events.at(-1)?.userId).toBe("anonymous");
+		} finally {
+			await api.close();
+		}
+	});
+
+	it("overrides the DEFAULT-file guess when login signs in to another profile", async () => {
+		const api = await listen((req, res) => {
+			if (req.url?.startsWith("/auth")) {
+				json(res, {
+					account_id: "acct-work",
+					auth_method: "oauth",
+					auth_data: "work-tok",
+				});
+			}
+		});
+		try {
+			const analytics = await import("./analytics.js");
+			const { clearAuthContext, setAuthContext } = await import(
+				"./auth_context.js"
+			);
+			clearAuthContext();
+			const configDir = mkdtempSync(
+				join(tmpdir(), "neon-analytics-login-"),
+			);
+			writeFileSync(
+				join(configDir, "credentials.json"),
+				JSON.stringify({
+					access_token: "default-tok",
+					refresh_token: "default-refresh",
+					user_id: "user-default",
+				}),
+			);
+			analytics.useAnalyticsClientForTests(
+				new Analytics({ writeKey: "test", host: collector.url }),
+				"anon-login",
+			);
+
+			const loginArgs = {
+				analytics: true,
+				apiHost: api.url,
+				configDir,
+				_: ["login"],
+				referrer: "pglite",
+			};
+			analytics.analyticsMiddleware(loginArgs);
+
+			const workPath = join(configDir, "credentials.work.json");
+			writeFileSync(
+				workPath,
+				JSON.stringify({
+					access_token: "work-tok",
+					refresh_token: "work-refresh",
+					user_id: "user-work",
+				}),
+			);
+			setAuthContext({
+				source: "stored-credentials",
+				configDir,
+				profile: "work",
+				storage: "file",
+				credentialsPath: workPath,
+				accessToken: "work-tok",
+				refreshed: true,
+			});
+			analytics.refreshAnalyticsAttribution({
+				apiKey: "work-tok",
+				apiHost: api.url,
+				configDir,
+			});
+			analytics.trackCommandSuccess(loginArgs);
+			await analytics.closeAnalytics();
+
+			const success = events.find(
+				(e) => e.event === "cli_command_success",
+			);
+			expect(success?.userId).toBe("user-work");
+			expect(success?.properties).toMatchObject({
+				referrer: "pglite",
+				accountId: "acct-work",
+				authMethod: "oauth",
+			});
+		} finally {
+			await api.close();
+		}
+	});
+
+	it("aborts a queued refresh lookup when closeAnalytics times out", async () => {
+		const api = await listen(() => {});
+		try {
+			const analytics = await import("./analytics.js");
+			const { clearAuthContext, setAuthContext } = await import(
+				"./auth_context.js"
+			);
+			clearAuthContext();
+			const configDir = mkdtempSync(
+				join(tmpdir(), "neon-analytics-abort-"),
+			);
+			analytics.useAnalyticsClientForTests(
+				new Analytics({ writeKey: "test", host: collector.url }),
+				"anon-abort",
+			);
+
+			const initArgs = {
+				analytics: true,
+				apiHost: api.url,
+				configDir,
+				_: ["init"],
+				referrer: "pglite",
+			};
+			analytics.analyticsMiddleware(initArgs);
+			setAuthContext({
+				source: "api-key",
+				apiKeyFrom: "flag",
+				configDir,
+			});
+			analytics.refreshAnalyticsAttribution({
+				apiKey: "hung-key",
+				apiHost: api.url,
+				configDir,
+			});
+			analytics.trackCommandSuccess(initArgs);
+
+			const started = Date.now();
+			await analytics.closeAnalytics();
+			expect(Date.now() - started).toBeLessThan(3000);
+			expect(events.at(-1)?.event).toBe("cli_command_success");
+			expect(events.at(-1)?.properties?.referrer).toBe("pglite");
+		} finally {
+			await api.close();
+		}
+	});
+});

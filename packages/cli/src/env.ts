@@ -38,8 +38,7 @@ type KnownCliAgent =
 	| "openclaw"
 	| "amp";
 
-const AI_AGENT_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
-const REFERRER_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const SLUG_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const SECRET_VALUE_PREFIX = /^(?:napi_|nak_live_|npg_)/;
 
 const isNonEmpty = (value: string | undefined): boolean =>
@@ -54,12 +53,13 @@ export const getCliReferrer = (
 	flagValue: unknown,
 	env: NodeJS.Dict<string> = process.env,
 ): string | undefined => {
-	const raw = typeof flagValue === "string" ? flagValue : env.NEON_REFERRER;
+	const hasFlag = typeof flagValue === "string" && flagValue.trim() !== "";
+	const raw = hasFlag ? flagValue : env.NEON_REFERRER;
 	const normalized = raw?.trim().toLowerCase();
 	if (!normalized || SECRET_VALUE_PREFIX.test(normalized)) {
 		return undefined;
 	}
-	return REFERRER_NAME.test(normalized) ? normalized : undefined;
+	return SLUG_NAME.test(normalized) ? normalized : undefined;
 };
 
 export const getCliAgent = (env: NodeJS.Dict<string>): string | undefined => {
@@ -98,7 +98,7 @@ export const getCliAgent = (env: NodeJS.Dict<string>): string | undefined => {
 	// AI_AGENT is the cross-agent convention (Hermes, Crush, v0); its value is
 	// free-form, so anything that is not a short slug is dropped.
 	const declared = env.AI_AGENT?.trim().toLowerCase();
-	return declared && AI_AGENT_NAME.test(declared) ? declared : undefined;
+	return declared && SLUG_NAME.test(declared) ? declared : undefined;
 };
 
 /**

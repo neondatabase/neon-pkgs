@@ -16,8 +16,12 @@ describe("getCliReferrer", () => {
 		expect(getCliReferrer("  pglite-docs  ", {})).toBe("pglite-docs");
 	});
 
-	it("falls back to NEON_REFERRER when no flag is provided", () => {
+	it("falls back to NEON_REFERRER when the flag is omitted or empty", () => {
 		expect(getCliReferrer(undefined, { NEON_REFERRER: "pglite" })).toBe(
+			"pglite",
+		);
+		expect(getCliReferrer("", { NEON_REFERRER: "pglite" })).toBe("pglite");
+		expect(getCliReferrer("   ", { NEON_REFERRER: "pglite" })).toBe(
 			"pglite",
 		);
 	});
@@ -26,6 +30,9 @@ describe("getCliReferrer", () => {
 		expect(getCliReferrer("pglite", { NEON_REFERRER: "other" })).toBe(
 			"pglite",
 		);
+		expect(
+			getCliReferrer("invalid value", { NEON_REFERRER: "pglite" }),
+		).toBeUndefined();
 	});
 
 	it("drops invalid values, URLs, and credential-shaped strings", () => {
