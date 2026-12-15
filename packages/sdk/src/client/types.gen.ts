@@ -2262,6 +2262,15 @@ export type RoleCreateRequest = {
     };
 };
 
+export type RoleUpdateRequest = {
+    role: {
+        /**
+         * Use oidc for token authentication or password for a new password.
+         */
+        type: 'password' | 'oidc';
+    };
+};
+
 export type RoleResponse = {
     role: Role;
 };
@@ -2389,10 +2398,9 @@ export type BillingAccount = {
     tax_id_type?: string;
     plan_details?: PlanDetails;
     /**
-     * Monthly spending notification threshold in cents, on Launch and
-     * Scale plans. When set, Neon sends email notifications at 80% and
-     * 100% of this threshold; computes are not suspended. `null` means no
-     * threshold is configured.
+     * Monthly spending limit in cents for non-free plans. When set,
+     * notifications are sent at 80% and 100% of this limit. `null`
+     * means no limit is configured. Service suspension follows the saved spending limit setting.
      *
      */
     spending_limit_cents?: number | null;
@@ -2400,17 +2408,37 @@ export type BillingAccount = {
 
 export type SpendingLimitUpdateRequest = {
     /**
-     * Monthly spending notification threshold in cents. Must be positive.
-     * To remove a previously configured threshold, send a DELETE request
-     * to the spending_limit endpoint — `0` and `null` are rejected here.
-     * The threshold is alert-only: notifications are sent at 80% and 100%,
-     * but computes are not suspended. Setting a threshold below the
-     * period's already-accrued spend is permitted and triggers the
-     * over-limit notification on the next worker run.
+     * Monthly spending limit in cents. Must be positive. To remove a
+     * previously configured limit, send a DELETE request to the
+     * spending_limit endpoint — `0` and `null` are rejected here.
+     * Notifications fire at 80% and 100%. New limits default to suspension
+     * when service suspension is available for the organization. Amount-only
+     * updates to existing limits preserve the current enforcement setting.
      *
      */
     spending_limit_cents: number;
+    /**
+     * Suspend eligible services when observed current-invoice usage reaches
+     * this amount. Omission defaults to true for new limits when service suspension
+     * is available, and preserves the saved setting for existing limits.
+     * False disables suspension while retaining spending notifications.
+     * Monitoring can lag usage by 1-2 hours and storage charges continue.
+     *
+     */
+    spending_limit_enabled?: boolean;
 };
+
+/**
+ * off means suspension is disabled; pending awaits usable current-invoice usage. active means usage is below 80% of the limit, or a previous block can safely be released without fresh usage. approaching means usage is at least 80% and below the limit. reached means the observed limit was reached or an unexpired block is retained. Unavailable is a UI condition for failed or incomplete status reads, not a wire value. See the spending-limit runbook for recovery and state transitions.
+ *
+ */
+export type SpendingLimitStatus = 'off' | 'pending' | 'active' | 'approaching' | 'reached';
+
+/**
+ * off means suspension is disabled and no recovery acknowledgement is pending; pending means evaluation or target acknowledgement is outstanding, including recovery; applied means every known target acknowledged the current enabled decision. It does not confirm that every workload finished stopping.
+ *
+ */
+export type SpendingLimitEnforcementStatus = 'off' | 'pending' | 'applied';
 
 export type SpendingLimitResponse = {
     /**
@@ -2419,6 +2447,36 @@ export type SpendingLimitResponse = {
      *
      */
     spending_limit_cents: number | null;
+    /**
+     * Whether service suspension is enabled for the organization's spending limit.
+     */
+    spending_limit_enabled?: boolean;
+    /**
+     * Latest observed cost of the current open invoice; null when unavailable.
+     */
+    current_usage_cents?: number | null;
+    /**
+     * When the current invoice cost was last successfully observed.
+     */
+    usage_observed_at?: string | null;
+    /**
+     * The current invoice's consumption-period identifier.
+     */
+    invoice_period_id?: string;
+    status?: SpendingLimitStatus;
+    enforcement_status?: SpendingLimitEnforcementStatus;
+    /**
+     * Next UTC calendar-month boundary, when Console evaluates and explicitly clears or replaces the restriction.
+     */
+    period_ends_at?: string;
+    /**
+     * Expected usage detection delay, currently 1-2 hours.
+     */
+    monitoring_delay?: string;
+    /**
+     * Explains when observed usage already reaches the proposed enforced limit.
+     */
+    warning?: string;
 };
 
 /**
@@ -3016,7 +3074,7 @@ export type DataApiSettings = {
      */
     db_schemas?: Array<string>;
     /**
-     * JWT claim key to use for role extraction
+     * JSON path to the JWT claim that holds the database role: `$` followed by `.name`, `["key"]` or `[n]` segments, such as `$.role` or `$.user.role`.
      */
     jwt_role_claim_key?: string;
     /**
@@ -5636,6 +5694,11 @@ export type GetProjectAdvisorSecurityIssuesErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -5677,6 +5740,11 @@ export type ListApiKeysErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -5715,6 +5783,11 @@ export type CreateApiKeyData = {
 export type CreateApiKeyErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -5759,6 +5832,11 @@ export type RevokeApiKeyData = {
 export type RevokeApiKeyErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -5807,6 +5885,11 @@ export type GetProjectOperationData = {
 export type GetProjectOperationErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -5877,6 +5960,11 @@ export type ListProjectsErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -5915,6 +6003,11 @@ export type CreateProjectData = {
 export type CreateProjectErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -5963,6 +6056,11 @@ export type CountProjectsData = {
 export type CountProjectsErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -6024,6 +6122,11 @@ export type ListSharedProjectsErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -6067,6 +6170,11 @@ export type DeleteProjectData = {
 export type DeleteProjectErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -6112,6 +6220,11 @@ export type GetProjectErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -6155,6 +6268,11 @@ export type UpdateProjectData = {
 export type UpdateProjectErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -6204,6 +6322,11 @@ export type RecoverProjectData = {
 export type RecoverProjectErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -6258,6 +6381,11 @@ export type ListProjectOperationsErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -6300,6 +6428,11 @@ export type ListProjectPermissionsErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -6340,6 +6473,11 @@ export type GrantPermissionToProjectData = {
 export type GrantPermissionToProjectErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -6391,6 +6529,11 @@ export type ListProjectMembersErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -6434,6 +6577,11 @@ export type RemoveProjectMemberRoleData = {
 export type RemoveProjectMemberRoleErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -6479,6 +6627,11 @@ export type SetProjectMemberRoleErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -6521,6 +6674,11 @@ export type RevokePermissionFromProjectErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -6561,6 +6719,11 @@ export type GetAvailablePreloadLibrariesData = {
 export type GetAvailablePreloadLibrariesErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -6611,6 +6774,11 @@ export type CreateProjectTransferRequestData = {
 export type CreateProjectTransferRequestErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -6671,6 +6839,11 @@ export type AcceptProjectTransferRequestErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -6715,6 +6888,11 @@ export type GetProjectJwksErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -6758,6 +6936,11 @@ export type AddProjectJwksData = {
 export type AddProjectJwksErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -6806,6 +6989,11 @@ export type DeleteProjectJwksData = {
 export type DeleteProjectJwksErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -6859,6 +7047,11 @@ export type DeleteProjectBranchDataApiErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -6910,6 +7103,11 @@ export type GetProjectBranchDataApiData = {
 export type GetProjectBranchDataApiErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -6963,6 +7161,11 @@ export type UpdateProjectBranchDataApiErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -7015,6 +7218,11 @@ export type CreateProjectBranchDataApiErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -7053,6 +7261,11 @@ export type CreateNeonAuthIntegrationData = {
 export type CreateNeonAuthIntegrationErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -7107,6 +7320,11 @@ export type DisableNeonAuthErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -7152,6 +7370,11 @@ export type GetNeonAuthData = {
 export type GetNeonAuthErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -7201,6 +7424,11 @@ export type CreateNeonAuthErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -7245,6 +7473,11 @@ export type DeleteNeonAuthDomainFromRedirectUriWhitelistErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -7286,6 +7519,11 @@ export type ListNeonAuthRedirectUriWhitelistDomainsData = {
 export type ListNeonAuthRedirectUriWhitelistDomainsErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -7330,6 +7568,11 @@ export type AddNeonAuthDomainToRedirectUriWhitelistData = {
 export type AddNeonAuthDomainToRedirectUriWhitelistErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -7377,6 +7620,11 @@ export type DeleteBranchNeonAuthTrustedDomainErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -7422,6 +7670,11 @@ export type ListBranchNeonAuthTrustedDomainsData = {
 export type ListBranchNeonAuthTrustedDomainsErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -7471,6 +7724,11 @@ export type AddBranchNeonAuthTrustedDomainErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -7507,6 +7765,11 @@ export type CreateNeonAuthProviderSdkKeysData = {
 export type CreateNeonAuthProviderSdkKeysErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -7546,6 +7809,11 @@ export type CreateNeonAuthNewUserData = {
 export type CreateNeonAuthNewUserErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -7594,6 +7862,11 @@ export type CreateBranchNeonAuthNewUserData = {
 export type CreateBranchNeonAuthNewUserErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -7647,6 +7920,11 @@ export type DeleteBranchNeonAuthUserErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -7699,6 +7977,11 @@ export type UpdateNeonAuthUserRoleErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -7747,6 +8030,11 @@ export type DeleteNeonAuthUserErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -7785,6 +8073,11 @@ export type TransferNeonAuthProviderProjectData = {
 export type TransferNeonAuthProviderProjectErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -7830,6 +8123,11 @@ export type ListNeonAuthIntegrationsErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -7874,6 +8172,11 @@ export type ListNeonAuthOauthProvidersErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -7917,6 +8220,11 @@ export type AddNeonAuthOauthProviderData = {
 export type AddNeonAuthOauthProviderErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -7966,6 +8274,11 @@ export type ListBranchNeonAuthOauthProvidersErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -8013,6 +8326,11 @@ export type AddBranchNeonAuthOauthProviderData = {
 export type AddBranchNeonAuthOauthProviderErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -8062,6 +8380,11 @@ export type DeleteNeonAuthOauthProviderErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -8107,6 +8430,11 @@ export type UpdateNeonAuthOauthProviderData = {
 export type UpdateNeonAuthOauthProviderErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -8160,6 +8488,11 @@ export type DeleteBranchNeonAuthOauthProviderErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -8210,6 +8543,11 @@ export type UpdateBranchNeonAuthOauthProviderErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -8254,6 +8592,11 @@ export type GetNeonAuthEmailServerErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -8297,6 +8640,11 @@ export type UpdateNeonAuthEmailServerData = {
 export type UpdateNeonAuthEmailServerErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -8346,6 +8694,11 @@ export type SendNeonAuthTestEmailErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -8393,6 +8746,11 @@ export type SendNeonAuthEmailProviderTestData = {
 export type SendNeonAuthEmailProviderTestErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -8442,6 +8800,11 @@ export type GetNeonAuthEmailAndPasswordConfigErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -8489,6 +8852,11 @@ export type UpdateNeonAuthEmailAndPasswordConfigData = {
 export type UpdateNeonAuthEmailAndPasswordConfigErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -8538,6 +8906,11 @@ export type GetNeonAuthEmailProviderErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -8585,6 +8958,11 @@ export type UpdateNeonAuthEmailProviderData = {
 export type UpdateNeonAuthEmailProviderErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -8638,6 +9016,11 @@ export type DeleteNeonAuthIntegrationData = {
 export type DeleteNeonAuthIntegrationErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -8702,6 +9085,11 @@ export type GetConnectionUriErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -8749,6 +9137,11 @@ export type GetNeonAuthAllowLocalhostData = {
 export type GetNeonAuthAllowLocalhostErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -8798,6 +9191,11 @@ export type UpdateNeonAuthAllowLocalhostErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -8845,6 +9243,11 @@ export type UpdateNeonAuthLogsExportData = {
 export type UpdateNeonAuthLogsExportErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -8894,6 +9297,11 @@ export type GetNeonAuthPluginConfigsErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -8941,6 +9349,11 @@ export type UpdateNeonAuthOrganizationPluginData = {
 export type UpdateNeonAuthOrganizationPluginErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -8990,6 +9403,11 @@ export type UpdateNeonAuthConfigErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -9037,6 +9455,11 @@ export type UpdateNeonAuthMagicLinkPluginData = {
 export type UpdateNeonAuthMagicLinkPluginErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -9086,6 +9509,11 @@ export type GetNeonAuthPhoneNumberPluginErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -9133,6 +9561,11 @@ export type UpdateNeonAuthPhoneNumberPluginData = {
 export type UpdateNeonAuthPhoneNumberPluginErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -9182,6 +9615,11 @@ export type GetNeonAuthOAuthProviderPluginErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -9229,6 +9667,11 @@ export type UpdateNeonAuthOAuthProviderPluginData = {
 export type UpdateNeonAuthOAuthProviderPluginErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -9278,6 +9721,11 @@ export type ListNeonAuthOAuthClientsErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -9325,6 +9773,11 @@ export type CreateNeonAuthOAuthClientData = {
 export type CreateNeonAuthOAuthClientErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -9378,6 +9831,11 @@ export type DeleteNeonAuthOAuthClientErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -9429,6 +9887,11 @@ export type GetNeonAuthOAuthClientData = {
 export type GetNeonAuthOAuthClientErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -9482,6 +9945,11 @@ export type UpdateNeonAuthOAuthClientErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -9534,6 +10002,11 @@ export type RotateNeonAuthOAuthClientSecretErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -9582,6 +10055,11 @@ export type GetNeonAuthWebhookConfigErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -9629,6 +10107,11 @@ export type UpdateNeonAuthWebhookConfigData = {
 export type UpdateNeonAuthWebhookConfigErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -9703,6 +10186,11 @@ export type ListProjectBranchesErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -9747,6 +10235,11 @@ export type CreateProjectBranchErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -9790,6 +10283,11 @@ export type CreateProjectBranchAnonymizedData = {
 export type CreateProjectBranchAnonymizedErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -9840,6 +10338,11 @@ export type CountProjectBranchesErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -9887,6 +10390,11 @@ export type DeleteProjectBranchData = {
 export type DeleteProjectBranchErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -9940,6 +10448,11 @@ export type GetProjectBranchErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -9988,6 +10501,11 @@ export type UpdateProjectBranchErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -10035,6 +10553,11 @@ export type RestoreProjectBranchData = {
 export type RestoreProjectBranchErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -10105,6 +10628,11 @@ export type GetProjectBranchSchemaData = {
 export type GetProjectBranchSchemaErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -10183,6 +10711,11 @@ export type GetProjectBranchSchemaComparisonErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -10230,6 +10763,11 @@ export type GetMaskingRulesData = {
 export type GetMaskingRulesErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -10279,6 +10817,11 @@ export type UpdateMaskingRulesErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -10326,6 +10869,11 @@ export type GetAnonymizedBranchStatusData = {
 export type GetAnonymizedBranchStatusErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -10375,6 +10923,11 @@ export type StartAnonymizationErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -10422,6 +10975,11 @@ export type SetDefaultProjectBranchData = {
 export type SetDefaultProjectBranchErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -10476,6 +11034,11 @@ export type FinalizeRestoreBranchErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -10523,6 +11086,11 @@ export type ListProjectBranchEndpointsData = {
 export type ListProjectBranchEndpointsErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -10572,6 +11140,11 @@ export type ListProjectBranchDatabasesErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -10619,6 +11192,11 @@ export type CreateProjectBranchDatabaseData = {
 export type CreateProjectBranchDatabaseErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -10671,6 +11249,11 @@ export type DeleteProjectBranchDatabaseData = {
 export type DeleteProjectBranchDatabaseErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -10728,6 +11311,11 @@ export type GetProjectBranchDatabaseErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -10780,6 +11368,11 @@ export type UpdateProjectBranchDatabaseErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -10828,6 +11421,11 @@ export type ListProjectBranchRolesErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -10875,6 +11473,11 @@ export type CreateProjectBranchRoleData = {
 export type CreateProjectBranchRoleErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -10927,6 +11530,11 @@ export type DeleteProjectBranchRoleData = {
 export type DeleteProjectBranchRoleErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -10984,6 +11592,11 @@ export type GetProjectBranchRoleErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -11011,6 +11624,71 @@ export type GetProjectBranchRoleResponses = {
 };
 
 export type GetProjectBranchRoleResponse = GetProjectBranchRoleResponses[keyof GetProjectBranchRoleResponses];
+
+export type UpdateProjectBranchRoleData = {
+    body: RoleUpdateRequest;
+    headers?: {
+        /**
+         * Reuse this key when retrying the same authentication switch.
+         */
+        'X-Neon-Idempotency-Key'?: string;
+    };
+    path: {
+        /**
+         * The Neon project ID
+         */
+        project_id: string;
+        /**
+         * The branch ID
+         */
+        branch_id: string;
+        /**
+         * The role name
+         */
+        role_name: string;
+    };
+    query?: never;
+    url: '/projects/{project_id}/branches/{branch_id}/roles/{role_name}';
+};
+
+export type UpdateProjectBranchRoleErrors = {
+    /**
+     * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
+     * The request may or may not be safe to retry, depending on the HTTP method, response status code,
+     * and whether a response was received.
+     *
+     * - If no response is returned from the API, a network error or timeout likely occurred.
+     * - In some cases, the request may have reached the server and been successfully processed, but the response failed to reach the client. As a result, retrying non-idempotent requests can lead to unintended results.
+     *
+     * The following HTTP methods are considered non-idempotent: `POST`, `PATCH`, `DELETE`, and `PUT`. Retrying these methods is generally **not safe**.
+     * The following methods are considered idempotent: `GET`, `HEAD`, and `OPTIONS`. Retrying these methods is **safe** in the event of a network error or timeout.
+     *
+     * Any request that returns a `503 Service Unavailable` response is always safe to retry.
+     *
+     * Any request that returns a `423 Locked` response is safe to retry. `423 Locked` indicates that the resource is temporarily locked, for example, due to another operation in progress.
+     *
+     */
+    '4XX': GeneralError;
+};
+
+export type UpdateProjectBranchRoleError = UpdateProjectBranchRoleErrors[keyof UpdateProjectBranchRoleErrors];
+
+export type UpdateProjectBranchRoleResponses = {
+    /**
+     * Updated role and operations applying the change. When switching to password
+     * authentication, the role includes a newly generated password.
+     *
+     */
+    200: RoleOperations;
+};
+
+export type UpdateProjectBranchRoleResponse = UpdateProjectBranchRoleResponses[keyof UpdateProjectBranchRoleResponses];
 
 export type GetProjectBranchRolePasswordData = {
     body?: never;
@@ -11043,6 +11721,11 @@ export type GetProjectBranchRolePasswordErrors = {
     412: GeneralError;
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -11092,6 +11775,11 @@ export type DisableProjectBranchRealtimeErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -11137,6 +11825,11 @@ export type GetProjectBranchRealtimeData = {
 export type GetProjectBranchRealtimeErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -11186,6 +11879,11 @@ export type EnableProjectBranchRealtimeErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -11231,6 +11929,11 @@ export type GetProjectBranchRealtimeSecretData = {
 export type GetProjectBranchRealtimeSecretErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -11279,6 +11982,11 @@ export type RotateProjectBranchRealtimeSecretData = {
 export type RotateProjectBranchRealtimeSecretErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -11330,6 +12038,11 @@ export type ResetProjectBranchRolePasswordErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -11373,6 +12086,11 @@ export type ListProjectVpcEndpointsData = {
 export type ListProjectVpcEndpointsErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -11422,6 +12140,11 @@ export type DeleteProjectVpcEndpointErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -11468,6 +12191,11 @@ export type AssignProjectVpcEndpointErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -11509,6 +12237,11 @@ export type ListProjectEndpointsData = {
 export type ListProjectEndpointsErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -11553,6 +12286,11 @@ export type CreateProjectEndpointData = {
 export type CreateProjectEndpointErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -11601,6 +12339,11 @@ export type DeleteProjectEndpointData = {
 export type DeleteProjectEndpointErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -11654,6 +12397,11 @@ export type GetProjectEndpointErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -11701,6 +12449,11 @@ export type UpdateProjectEndpointData = {
 export type UpdateProjectEndpointErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -11750,6 +12503,11 @@ export type StartProjectEndpointErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -11798,6 +12556,11 @@ export type SuspendProjectEndpointErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -11845,6 +12608,11 @@ export type RestartProjectEndpointData = {
 export type RestartProjectEndpointErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -11985,6 +12753,11 @@ export type GetConsumptionHistoryPerProjectErrors = {
     429: GeneralError;
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -12145,6 +12918,11 @@ export type GetConsumptionHistoryPerProjectV2Errors = {
     429: GeneralError;
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -12315,6 +13093,11 @@ export type GetConsumptionHistoryPerBranchV2Errors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -12358,6 +13141,11 @@ export type GetOrganizationData = {
 export type GetOrganizationErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -12403,6 +13191,11 @@ export type ListOrgApiKeysErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -12446,6 +13239,11 @@ export type CreateOrgApiKeyData = {
 export type CreateOrgApiKeyErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -12495,6 +13293,11 @@ export type RevokeOrgApiKeyErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -12538,6 +13341,11 @@ export type DeleteOrganizationSpendingLimitData = {
 export type DeleteOrganizationSpendingLimitErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -12583,6 +13391,11 @@ export type GetOrganizationSpendingLimitErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -12627,6 +13440,11 @@ export type SetOrganizationSpendingLimitErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -12654,6 +13472,55 @@ export type SetOrganizationSpendingLimitResponses = {
 };
 
 export type SetOrganizationSpendingLimitResponse = SetOrganizationSpendingLimitResponses[keyof SetOrganizationSpendingLimitResponses];
+
+export type DisableOrganizationSpendingLimitData = {
+    body?: never;
+    path: {
+        /**
+         * The Neon organization ID
+         */
+        org_id: string;
+    };
+    query?: never;
+    url: '/organizations/{org_id}/billing/spending_limit/disable';
+};
+
+export type DisableOrganizationSpendingLimitErrors = {
+    /**
+     * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
+     * The request may or may not be safe to retry, depending on the HTTP method, response status code,
+     * and whether a response was received.
+     *
+     * - If no response is returned from the API, a network error or timeout likely occurred.
+     * - In some cases, the request may have reached the server and been successfully processed, but the response failed to reach the client. As a result, retrying non-idempotent requests can lead to unintended results.
+     *
+     * The following HTTP methods are considered non-idempotent: `POST`, `PATCH`, `DELETE`, and `PUT`. Retrying these methods is generally **not safe**.
+     * The following methods are considered idempotent: `GET`, `HEAD`, and `OPTIONS`. Retrying these methods is **safe** in the event of a network error or timeout.
+     *
+     * Any request that returns a `503 Service Unavailable` response is always safe to retry.
+     *
+     * Any request that returns a `423 Locked` response is safe to retry. `423 Locked` indicates that the resource is temporarily locked, for example, due to another operation in progress.
+     *
+     */
+    '4XX': GeneralError;
+};
+
+export type DisableOrganizationSpendingLimitError = DisableOrganizationSpendingLimitErrors[keyof DisableOrganizationSpendingLimitErrors];
+
+export type DisableOrganizationSpendingLimitResponses = {
+    /**
+     * The preserved spending notification threshold and updated spending limit status.
+     */
+    200: SpendingLimitResponse;
+};
+
+export type DisableOrganizationSpendingLimitResponse = DisableOrganizationSpendingLimitResponses[keyof DisableOrganizationSpendingLimitResponses];
 
 export type GetOrganizationMembersData = {
     body?: never;
@@ -12687,6 +13554,11 @@ export type GetOrganizationMembersData = {
 export type GetOrganizationMembersErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -12736,6 +13608,11 @@ export type RemoveOrganizationMemberErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -12783,6 +13660,11 @@ export type GetOrganizationMemberData = {
 export type GetOrganizationMemberErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -12832,6 +13714,11 @@ export type UpdateOrganizationMemberErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -12876,6 +13763,11 @@ export type GetOrganizationInvitationsErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -12919,6 +13811,11 @@ export type CreateOrganizationInvitationsData = {
 export type CreateOrganizationInvitationsErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -12972,6 +13869,11 @@ export type TransferProjectsFromOrgToOrgErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -13015,6 +13917,11 @@ export type ListOrganizationVpcEndpointsAllRegionsData = {
 export type ListOrganizationVpcEndpointsAllRegionsErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -13063,6 +13970,11 @@ export type ListOrganizationVpcEndpointsData = {
 export type ListOrganizationVpcEndpointsErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -13118,6 +14030,11 @@ export type DeleteOrganizationVpcEndpointErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -13169,6 +14086,11 @@ export type GetOrganizationVpcEndpointDetailsData = {
 export type GetOrganizationVpcEndpointDetailsErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -13224,6 +14146,11 @@ export type AssignOrganizationVpcEndpointErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -13273,6 +14200,11 @@ export type GetRegionVpcEndpointServicesErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -13319,6 +14251,11 @@ export type GetActiveRegionsErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -13357,6 +14294,11 @@ export type GetCurrentUserInfoData = {
 export type GetCurrentUserInfoErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -13397,6 +14339,11 @@ export type GetCurrentUserOrganizationsData = {
 export type GetCurrentUserOrganizationsErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -13446,6 +14393,11 @@ export type TransferProjectsFromUserToOrgErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -13484,6 +14436,11 @@ export type GetAuthDetailsData = {
 export type GetAuthDetailsErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -13555,6 +14512,11 @@ export type CreateSnapshotErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -13601,6 +14563,11 @@ export type ListSnapshotsData = {
 export type ListSnapshotsErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -13652,6 +14619,11 @@ export type DeleteSnapshotErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -13699,6 +14671,11 @@ export type UpdateSnapshotData = {
 export type UpdateSnapshotErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -13778,6 +14755,11 @@ export type RestoreSnapshotErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -13825,6 +14807,11 @@ export type GetSnapshotScheduleData = {
 export type GetSnapshotScheduleErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -13874,6 +14861,11 @@ export type SetSnapshotScheduleErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -13921,6 +14913,11 @@ export type ListProjectBranchBucketsData = {
 export type ListProjectBranchBucketsErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -13982,6 +14979,11 @@ export type CreateProjectBranchBucketErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -14038,6 +15040,11 @@ export type DeleteProjectBranchBucketErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -14093,6 +15100,11 @@ export type GetProjectBranchStorageErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -14147,6 +15159,11 @@ export type GetProjectBranchAiGatewayErrors = {
     404: BranchAiGatewayNotEnabled;
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -14215,6 +15232,11 @@ export type QueryProjectBranchLogsErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -14275,6 +15297,11 @@ export type ListProjectBranchLogFieldsErrors = {
     429: GeneralError;
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -14382,6 +15409,11 @@ export type ListProjectBranchLogFieldValuesErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -14455,6 +15487,11 @@ export type ListProjectBranchBucketObjectsErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -14516,6 +15553,11 @@ export type DeleteProjectBranchBucketObjectErrors = {
     404: GeneralError;
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -14588,6 +15630,11 @@ export type GetProjectBranchBucketObjectErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -14655,6 +15702,11 @@ export type DeleteProjectBranchBucketObjectsByPrefixErrors = {
     404: GeneralError;
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -14729,6 +15781,11 @@ export type PresignProjectBranchBucketObjectErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -14779,6 +15836,11 @@ export type ListCredentialsErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -14826,6 +15888,11 @@ export type CreateCredentialData = {
 export type CreateCredentialErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -14882,6 +15949,11 @@ export type RevokeCredentialErrors = {
     404: GeneralError;
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -14952,6 +16024,11 @@ export type RevealCredentialErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -15003,6 +16080,11 @@ export type RotateCredentialData = {
 export type RotateCredentialErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -15061,6 +16143,11 @@ export type ListProjectBranchFunctionsErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -15112,6 +16199,11 @@ export type DeleteProjectBranchFunctionData = {
 export type DeleteProjectBranchFunctionErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -15165,6 +16257,11 @@ export type GetProjectBranchFunctionErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -15216,6 +16313,11 @@ export type UpdateProjectBranchFunctionData = {
 export type UpdateProjectBranchFunctionErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -15269,6 +16371,11 @@ export type CreateProjectBranchFunctionDeploymentErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -15317,6 +16424,11 @@ export type ListProjectBranchTriggersErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -15364,6 +16476,11 @@ export type CreateProjectBranchTriggerData = {
 export type CreateProjectBranchTriggerErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -15417,6 +16534,11 @@ export type DeleteProjectBranchTriggerErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -15469,6 +16591,11 @@ export type GetProjectBranchTriggerErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -15520,6 +16647,11 @@ export type UpdateProjectBranchTriggerData = {
 export type UpdateProjectBranchTriggerErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -15578,6 +16710,11 @@ export type ListProjectBranchCustomDomainsErrors = {
     /**
      * General Error.
      *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
+     *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
      *
@@ -15625,6 +16762,11 @@ export type RegisterProjectBranchCustomDomainData = {
 export type RegisterProjectBranchCustomDomainErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.
@@ -15677,6 +16819,11 @@ export type DeleteProjectBranchCustomDomainData = {
 export type DeleteProjectBranchCustomDomainErrors = {
     /**
      * General Error.
+     *
+     * HTTP `403` uses this shared envelope. Spending-limit denials return
+     * `code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.
+     * Non-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.
+     * Billing settings and recovery operations remain available during suspension.
      *
      * The request may or may not be safe to retry, depending on the HTTP method, response status code,
      * and whether a response was received.

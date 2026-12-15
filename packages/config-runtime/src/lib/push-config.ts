@@ -849,11 +849,26 @@ async function applyStep(
 			};
 		}
 		case "enable-auth": {
-			await ctx.api.enableNeonAuth(ctx.remoteProjectId, step.branchId, {
-				...(step.databaseName
-					? { databaseName: step.databaseName }
-					: {}),
-			});
+			const auth = await ctx.api.enableNeonAuth(
+				ctx.remoteProjectId,
+				step.branchId,
+				{
+					...(step.databaseName
+						? { databaseName: step.databaseName }
+						: {}),
+				},
+			);
+			// A Data API create provisions Neon Auth with a provider picked by a Neon
+			// feature flag, which can be the legacy `stack` one.
+			if (
+				auth.authProvider !== undefined &&
+				auth.authProvider !== "better_auth"
+			) {
+				throw new PlatformError(
+					ErrorCode.Conflict,
+					`Neon Auth on branch ${step.branchName} was set up with the "${auth.authProvider}" provider, and \`auth\` in neon.ts expects "better_auth". Running the push again applies the remaining changes, and Neon Auth keeps the "${auth.authProvider}" provider.`,
+				);
+			}
 			return {
 				kind: "service",
 				action: "create",

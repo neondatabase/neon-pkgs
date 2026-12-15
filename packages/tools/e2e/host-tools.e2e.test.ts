@@ -23,6 +23,7 @@ import { registerNeonTools } from "../src/mcp.js";
 import { holdingOutputContract } from "./output-contract.js";
 
 const sqlToolIds = [
+	"branches.create",
 	"postgres.connectionString",
 	"sql.run",
 	"sql.runTransaction",
@@ -1237,6 +1238,31 @@ describe.sequential("e2e — @neon/tools SQL tools", () => {
 			name: "e2e-delete-branch",
 		});
 		expect((await remove()).data).toBeNull();
+	});
+
+	it("branches.create recovers a deleted row by LSN or timestamp", async () => {
+		await run("CREATE TABLE recovery AS SELECT 1 AS id");
+		const { data } = await run(
+			"SELECT pg_current_wal_flush_lsn()::text AS lsn, clock_timestamp() AS ts",
+		);
+		const { lsn, ts } = data.rows[0];
+		if (typeof lsn !== "string" || typeof ts !== "string") {
+			throw new Error("Expected an LSN and timestamp from the parent");
+		}
+		await run("DELETE FROM recovery");
+		for (const point of [{ parent_lsn: lsn }, { parent_timestamp: ts }]) {
+			const { data: branch } = await tools["branches.create"].execute({
+				project_id: projectId,
+				...point,
+			});
+			const recovered = await tools["sql.run"].execute({
+				project_id: projectId,
+				branch_id: branch.id,
+				sql: "SELECT id FROM recovery",
+			});
+			expect(recovered.data.rows).toEqual([{ id: 1 }]);
+		}
+		expect((await run("SELECT id FROM recovery")).data.rows).toEqual([]);
 	});
 });
 

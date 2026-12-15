@@ -319,6 +319,52 @@ describe("toMcpOutputJsonSchema", () => {
 			});
 		}
 	});
+
+	test("compacts nullable objects, nested nullable arrays, and const types", async () => {
+		const nullableObject = toMcpOutputSchema(
+			z.looseObject({ id: z.string() }).nullable(),
+		)["~standard"];
+		expect(nullableObject.jsonSchema.output().properties).toEqual({
+			data: {
+				type: ["object", "null"],
+				properties: { id: { type: "string" } },
+				required: ["id"],
+			},
+		});
+		expect(await nullableObject.validate({ data: null })).toEqual({
+			value: { data: null },
+		});
+		expect(await nullableObject.validate({ data: { id: "br-1" } })).toEqual(
+			{ value: { data: { id: "br-1" } } },
+		);
+		expect(
+			await nullableObject.validate({ data: { id: 1 } }),
+		).toHaveProperty("issues");
+
+		const nestedNullableArray = toMcpOutputJsonSchema(
+			z.union([z.array(z.string()).nullable(), z.null()]),
+		);
+		expect(nestedNullableArray.properties).toEqual({
+			data: { type: ["array", "null"], items: { type: "string" } },
+		});
+
+		const constField = toMcpOutputSchema(
+			z.looseObject({ enabled: z.literal(true) }),
+		)["~standard"];
+		expect(constField.jsonSchema.output().properties).toEqual({
+			data: {
+				type: "object",
+				properties: { enabled: { const: true } },
+				required: ["enabled"],
+			},
+		});
+		expect(await constField.validate({ data: { enabled: true } })).toEqual({
+			value: { data: { enabled: true } },
+		});
+		expect(
+			await constField.validate({ data: { enabled: false } }),
+		).toHaveProperty("issues");
+	});
 });
 
 describe("toMcpOutputSchema", () => {

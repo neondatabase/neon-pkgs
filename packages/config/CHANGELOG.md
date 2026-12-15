@@ -1,5 +1,19 @@
 # @neondatabase/config
 
+## 1.14.22
+
+### Patch Changes
+
+- 46d09a3: `neon deploy`, `neon config apply`, and `pushConfig` no longer fail intermittently with `Neon Auth already exists for this branch` when `neon.ts` enables both `auth` and `dataApi`.
+
+## 1.14.21
+
+### Patch Changes
+
+- 77b736a: Correct the documented default for the Data API's `jwtRoleClaimKey` to `$.role`.
+- Updated dependencies [77b736a]
+  - @neon/sdk@7.24.0
+
 ## 1.14.20
 
 ### Patch Changes

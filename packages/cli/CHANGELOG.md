@@ -1,5 +1,25 @@
 # neon
 
+## 9.16.2
+
+### Patch Changes
+
+- 46d09a3: `neon deploy`, `neon config apply`, and `pushConfig` no longer fail intermittently with `Neon Auth already exists for this branch` when `neon.ts` enables both `auth` and `dataApi`.
+- Updated dependencies [46d09a3]
+  - @neon/config@1.14.22
+  - @neon/config-runtime@1.14.13
+
+## 9.16.1
+
+### Patch Changes
+
+- Updated dependencies [e9e973b]
+- Updated dependencies [77b736a]
+- Updated dependencies [77b736a]
+  - @neon/config-runtime@1.14.12
+  - @neon/config@1.14.21
+  - @neon/sdk@7.24.0
+
 ## 9.16.0
 
 ### Minor Changes

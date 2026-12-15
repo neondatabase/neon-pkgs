@@ -62,6 +62,7 @@ import {
 	resetFromParentTool,
 	restoreSnapshotTool,
 	setScheduleTool,
+	updateRoleTool,
 } from "./composed.js";
 import type { NeonToolId } from "./ids.js";
 
@@ -646,6 +647,7 @@ export const toolFactories = {
 				),
 		}),
 	"postgres.roles.create": createRoleTool,
+	"postgres.roles.update": updateRoleTool,
 	"postgres.roles.delete": (options) =>
 		fromGenerated(options, {
 			id: "postgres.roles.delete",

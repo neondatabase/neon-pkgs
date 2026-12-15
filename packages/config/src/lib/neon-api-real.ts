@@ -115,6 +115,7 @@ function unwrap<T>(result: {
 }
 
 const neonAuthResponseSchema = z.object({
+	auth_provider: z.string().optional(),
 	auth_provider_project_id: z.string(),
 	pub_client_key: z.string().optional(),
 	secret_server_key: z.string().optional(),
@@ -2210,6 +2211,8 @@ function neonAuthResponseToSnapshot(
 		snapshot.secretServerKey = data.secret_server_key;
 	}
 	if (data.base_url) snapshot.baseUrl = data.base_url;
+	if (data.auth_provider !== undefined)
+		snapshot.authProvider = data.auth_provider;
 	return snapshot;
 }
 
