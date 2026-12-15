@@ -227,7 +227,7 @@ const hiddenToolHint: Record<HiddenToolId, string> = {
 	"logs.loki.labels":
 		"Use logs.fields to list the advertised low-cardinality stream-label names.",
 	"logs.loki.labelValues":
-		"logs.fieldValues returns API v2 values; the SDK's logs.loki.labelValues returns Loki's native response.",
+		"Use logs.fieldValues for API v2 values; the SDK's logs.loki.labelValues returns Loki's native response.",
 };
 
 export const unpublishedToolError = (id: string): TypeError => {

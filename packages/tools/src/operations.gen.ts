@@ -4287,7 +4287,7 @@ export const operationFactories = {
 				operationId: "listProjectBranchLogFields",
 				id: "list_project_branch_log_fields",
 				title: "List branch log fields",
-				description: "The `fields` array currently lists Loki's advertised low-cardinality labels: `service_name`, `severity_text`, `scope_name`, and `entity_type`.",
+				description: "Lists Loki's advertised low-cardinality labels (`service_name`, `severity_text`, `scope_name`, and `entity_type`) in `fields`.",
 				inputSchema: z.strictObject({
 	"project_id": zod.zListProjectBranchLogFieldsPath.shape["project_id"].describe("Project id."),
 	"branch_id": zod.zListProjectBranchLogFieldsPath.shape["branch_id"].describe("A br-... id, not a name."),
@@ -4713,7 +4713,7 @@ export const operationFactories = {
 	"severity_text": zod.zQueryProjectBranchLogsBody.shape["severity_text"],
 	"body_contains": zod.zQueryProjectBranchLogsBody.shape["body_contains"],
 	"trace_id": zod.zQueryProjectBranchLogsBody.shape["trace_id"],
-	"logql": zod.zQueryProjectBranchLogsBody.shape["logql"],
+	"logql": zod.zQueryProjectBranchLogsBody.shape["logql"].describe("Raw LogQL expression; exclusive with structured filters."),
 }),
 				annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
 				requiresApproval: true,

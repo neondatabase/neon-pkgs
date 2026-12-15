@@ -782,56 +782,37 @@ enable Realtime on the new branch.
 
 ### `neon.logs`
 
-Branch-scoped logs from services running on a branch — Neon Functions, object storage,
+Branch-scoped logs from services running on a branch: Neon Functions, object storage,
 Postgres computes, Neon Auth, and the AI Gateway (private beta).
 
-#### Choose by result shape
-
-| Need | Use | Input and result |
+| Method | Returns | Notes |
 | --- | --- | --- |
-| Normalized API v2 records | `neon.logs.query(...)` | Structured filters or supported raw `logql` (one stream selector with line or string-metadata filters; not both). Structured filters combine with `AND`. Returns normalized `ProjectBranchLogRecord` items with SDK-managed cursor pagination. |
-| Loki's native range-query response | `neon.logs.loki.queryRange(...)` | A supported log query or `sum by (...) (count_over_time(...[range]))` volume query. Returns Loki's native `status`/`data` envelope: `streams` for log queries or `matrix` for volume queries. The SDK response type models streams only. No continuation cursor. |
-| API v2 field discovery | `neon.logs.fields(...)`, then `neon.logs.fieldValues(...)` | `fields` returns advertised label names; `fieldValues` returns API v2 `values` and `is_truncated`. Neither has cursor pagination. |
-| Loki label discovery | `neon.logs.loki.labels(...)` and `neon.logs.loki.labelValues(...)` | Native `status`/`data`. `labels` returns advertised names regardless of `query` or time bounds; `labelValues` applies them. No continuation cursor. |
+| `query({ projectId, branchId, …input })` | **[P]** `ProjectBranchLogRecord` | `input`: `{ since?, start_time?, end_time?, limit?, sort_order?, source?, service_name?, scope_name?, minimum_severity?, severity_text?, body_contains?, trace_id?, logql? }`. Filters combine with `AND`; `logql` is exclusive with structured filters. `minimum_severity` is rejected by the API; use `severity_text`. `limit` applies per page. |
+| `fields({ projectId, branchId })` | `string[]` | Advertised low-cardinality stream labels (`service_name`, `severity_text`, `scope_name`, `entity_type`), not all stored attributes. |
+| `fieldValues({ projectId, branchId, fieldName, …query })` | `ProjectBranchLogFieldValuesResponse` | `query`: `{ since?, start_time?, end_time?, source?, limit? }`. Unadvertised names return `unknown_field`. Check `is_truncated`; no cursor. |
 
-#### Methods and inputs
+`query` defaults to the last hour and `fieldValues` to the last six hours (max seven days;
+pass `since` or `start_time`, not both). Iterating or calling `.all()` on `query` follows
+`next_cursor` and replays filters unchanged; if a truncated page has no `next_cursor`,
+iteration fails with `NeonClientError`.
 
-- `query({ projectId, branchId, ...input })` returns a `Paginated` handle for `ProjectBranchLogRecord` items. The request type exposes `{ since?, start_time?, end_time?, limit?, sort_order?, source?, service_name?, scope_name?, minimum_severity?, severity_text?, body_contains?, trace_id?, logql? }`; `minimum_severity` remains in the type for compatibility, but the API currently rejects it. `limit` is sent as the API limit for each page, so `.all()` or iteration can return more records across pages.
-- `fields({ projectId, branchId })` returns the currently advertised label names as `string[]`.
-- `fieldValues({ projectId, branchId, fieldName, ...query })` returns `ProjectBranchLogFieldValuesResponse`; `query` accepts `{ since?, start_time?, end_time?, source?, limit? }`.
-- `loki.queryRange({ projectId, branchId, query, ...params })` accepts a supported log query or volume query and returns Loki's native response; the SDK type models stream results only. `params` accepts `{ since?, start?, end?, limit?, direction? }`; `limit` caps log lines, while volume queries have a separate sample limit.
-- `loki.labels({ projectId, branchId, ...params })` and `loki.labelValues({ projectId, branchId, name, ...params })` return the native Loki label response; `params` accepts `{ since?, start?, end?, query? }`. `labels` ignores these bounds and selector; `labelValues` applies them.
-
-`fields` lists the currently advertised low-cardinality labels, including
-`service_name`, `severity_text`, `scope_name`, and `entity_type`; it does not enumerate
-all stored log attributes. These are the same names returned by Loki `labels`. API v2
-`fieldValues` returns `unknown_field` for an unadvertised name and an empty `values`
-list when an advertised label has no matches. Native Loki `labelValues` returns an
-empty `data` list for an unadvertised label.
-
-`query` and Loki `queryRange` default to the last hour; API v2 `fieldValues` and Loki
-`labelValues` default to the last six hours. The maximum time range is seven days.
-Call `.all()` or iterate the `Paginated` result to continue when a page is marked
-truncated and returns `next_cursor`; a truncated page without a cursor reports
-`NeonClientError` instead of presenting a partial result as complete. API v2 `fieldValues` uses `is_truncated`;
-narrowing time or `source` can reduce values but does not ensure a complete list. Loki
-`queryRange` and `labelValues` have no cursor. For log and label-value results, check
-`warnings` for row-cap truncation; their absence does not prove completeness. A volume
-query that exceeds its sample limit returns an error. Narrowing the time window or
-selector can reduce results without guaranteeing a complete response.
-
-In API v2 `query`, supported filters combine with `AND`; raw `logql` replaces the
-structured content filters. Raw LogQL supports one stream selector with line or
-string-metadata filters; parser stages such as `| json` and aggregations are rejected. The API currently rejects
-`minimum_severity`; use `severity_text` for an exact match. Private beta telemetry is
-region-gated. A `404` is a `NeonNotFoundError`; its `body` preserves the API error object
-as `unknown`, whose `reason` distinguishes `branch_not_found` (the project or branch is
-missing or inaccessible) from `telemetry_not_enabled` (telemetry is unavailable in the
-region, or the requested `neon_auth` or `ai_gateway` source is not enabled).
+Telemetry is region-gated. A `404` arrives as `NeonNotFoundError` with `body` typed as
+`unknown`; read `body.reason` to distinguish `branch_not_found` from
+`telemetry_not_enabled` (region lacks telemetry, or `source: "neon_auth"` / `"ai_gateway"`
+is disabled for the project). `503` and `429` (with `Retry-After` <= 10s within the
+deadline) retry automatically.
 
 ```ts
-// Query normalized API v2 records, then discover values for an advertised label.
-const { data: errors } = await neon.logs
+import { NeonNotFoundError } from "@neon/sdk";
+
+function logsUnavailableReason(error: unknown): string | undefined {
+  if (!(error instanceof NeonNotFoundError)) return undefined;
+  const body = error.body;
+  if (typeof body !== "object" || body === null || !("reason" in body)) return undefined;
+  return typeof body.reason === "string" ? body.reason : undefined;
+}
+
+const { data: errors, error } = await neon.logs
   .query({
     projectId,
     branchId,
@@ -840,6 +821,7 @@ const { data: errors } = await neon.logs
     severity_text: "ERROR",
   })
   .all();
+if (error && logsUnavailableReason(error) !== "telemetry_not_enabled") throw error;
 
 const { data: fields } = await neon.logs.fields({ projectId, branchId });
 const { data: services } = await neon.logs.fieldValues({
@@ -849,15 +831,23 @@ const { data: services } = await neon.logs.fieldValues({
   since: "24h",
 });
 if (services?.is_truncated) {
-  // Narrow the time window or source to reduce results; completeness is not guaranteed.
+  // Narrow the time window or source to reduce results.
 }
 ```
 
-The log-stream example below works with either query method; their result shape and
-pagination differ. Loki `queryRange` also accepts a supported
-`sum by (...) (count_over_time(...[range]))` volume expression. Use
-`logs.query` for normalized records and SDK-managed cursor pagination, or
-`logs.loki.queryRange` for Loki's native response:
+#### `neon.logs.loki`
+
+The branch's Loki-compatible read API (`/telemetry/v1/projects/{project_id}/branches/{branch_id}/loki/api/v1`), returning Loki's native `status`/`data` envelope with no continuation cursor.
+
+| Method | Returns | Notes |
+| --- | --- | --- |
+| `queryRange({ projectId, branchId, query, …params })` | `LokiQueryRangeResponse` | `params`: `{ since?, start?, end?, limit?, direction? }` (default `1h`). Accepts one stream selector with line or string-metadata filters, or a `sum by (...) (count_over_time(...[range]))` volume query (SDK type models streams only). |
+| `labels({ projectId, branchId, …params })` | `LokiLabelsResponse` | `params`: `{ since?, start?, end?, query? }` (ignored by the server; returns the same advertised names as `neon.logs.fields`). |
+| `labelValues({ projectId, branchId, name, …params })` | `LokiLabelsResponse` | `params`: `{ since?, start?, end?, query? }` (default `6h`; applied by the server). Unadvertised names return an empty `data` list. |
+
+Check `warnings` for row-cap truncation (a result hitting `limit` or the server cap may be
+incomplete even without warnings; narrow the window or selector to reduce results). A
+volume query exceeding its sample limit returns an error.
 
 ```ts
 const logql = '{entity_type="function"} |= "error"';
@@ -884,7 +874,7 @@ for (const { stream, values } of result.data.result) {
   }
 }
 if (lines === 100 || result.warnings?.length) {
-  // Possibly incomplete: narrow time or selector to reduce results, not guarantee completeness.
+  // Possibly incomplete: narrow the time window or selector.
 }
 ```
 

@@ -58,6 +58,7 @@
 	},
 	"queryProjectBranchLogs": {
 		"limit": "Caps total records across pages; also sets each page's API limit.",
+		"logql": "Raw LogQL expression; exclusive with structured filters.",
 		"minimum_severity": "Unsupported by the API; use severity_text instead.",
 		"since": "Lookback ending at end_time or now; default 1h, max 7d; exclusive with start_time.",
 		"start_time": "Inclusive start; end_time defaults to now; max 7d; exclusive with since.",

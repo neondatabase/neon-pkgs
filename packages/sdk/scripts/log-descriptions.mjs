@@ -22,7 +22,7 @@ const descriptions = [
 		expectedUpstreamHash:
 			"3f265a9fb24f0c39d244efc266c33cbfc9b01e10e493dfb9be3e4762660af2ef",
 		description:
-			"The `fields` array currently lists Loki's advertised low-cardinality labels: `service_name`, `severity_text`, `scope_name`, and `entity_type`.\n\nThese names are available for value lookup; the array does not list every stored log attribute. For Loki's `status`/`data` response shape, use the telemetry route\n`GET /telemetry/v1/projects/{project_id}/branches/{branch_id}/loki/api/v1/label/{name}/values`.\nThe API v2 field-values route returns `values` and `is_truncated`; Loki\nreturns `data` and may include `warnings` when results are capped. Neither\nroute has cursor pagination. API v2 returns `unknown_field` for an\nunadvertised name; Loki returns an empty `data` list for an unsupported\nlabel name.\n\n**Note**: This endpoint is currently in Private Beta.\n",
+			"Lists Loki's advertised low-cardinality labels (`service_name`, `severity_text`, `scope_name`, and `entity_type`) in `fields`.\n\nThese names are available for value lookup; the array does not list every stored log attribute. For Loki's `status`/`data` response shape, use the telemetry route\n`GET /telemetry/v1/projects/{project_id}/branches/{branch_id}/loki/api/v1/label/{name}/values`.\nThe API v2 field-values route returns `values` and `is_truncated`; Loki\nreturns `data` and may include `warnings` when results are capped. Neither\nroute has cursor pagination. API v2 returns `unknown_field` for an\nunadvertised name; Loki returns an empty `data` list for an unsupported\nlabel name.\n\n**Note**: This endpoint is currently in Private Beta.\n",
 	},
 	{
 		path: [

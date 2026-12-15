@@ -3531,7 +3531,7 @@ export const queryProjectBranchLogs = <ThrowOnError extends boolean = false>(opt
 /**
  * List branch log fields
  *
- * The `fields` array currently lists Loki's advertised low-cardinality labels: `service_name`, `severity_text`, `scope_name`, and `entity_type`.
+ * Lists Loki's advertised low-cardinality labels (`service_name`, `severity_text`, `scope_name`, and `entity_type`) in `fields`.
  *
  * These names are available for value lookup; the array does not list every stored log attribute. For Loki's `status`/`data` response shape, use the telemetry route
  * `GET /telemetry/v1/projects/{project_id}/branches/{branch_id}/loki/api/v1/label/{name}/values`.

@@ -185,7 +185,7 @@ export const lokiQueryRangeInputSchema = z.strictObject({
 		.string()
 		.min(1)
 		.describe(
-			'One log-stream selector with line or string-metadata filters; use entity_type, not source, e.g. {entity_type="function"} |= "error".',
+			'One log-stream selector with line or string-metadata filters; no metric or volume queries (e.g. count_over_time). Use entity_type, not source, e.g. {entity_type="function"} |= "error".',
 		),
 	since: z
 		.string()
@@ -233,7 +233,7 @@ const lokiQueryRangeOutputSchema = z.looseObject({
 	warnings: z
 		.array(z.string())
 		.nullish()
-		.describe("Loki warnings, including row-cap truncation."),
+		.describe("Loki warnings, including row caps."),
 });
 
 export const lokiQueryRangeTool = (options: ToolClientOptions) =>
@@ -244,7 +244,7 @@ export const lokiQueryRangeTool = (options: ToolClientOptions) =>
 			id: publishedId("logs.loki.queryRange"),
 			title: "Query branch logs (Loki)",
 			description:
-				"Runs a native LogQL range query against a branch's Loki endpoint and returns raw stream entries (no cursor). Use {{logs.query}} for structured records and standard filtering; {{logs.fields}} and {{logs.fieldValues}} for labels.",
+				"Runs a native LogQL range query against a branch's Loki endpoint and returns raw stream entries. No cursor: a result with limit lines or warnings may be incomplete; narrow the window. Use {{logs.query}} for structured records; {{logs.fields}} and {{logs.fieldValues}} for labels.",
 			inputSchema: lokiQueryRangeInputSchema,
 			outputSchema: lokiQueryRangeOutputSchema,
 			annotations: {
