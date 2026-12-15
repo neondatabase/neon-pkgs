@@ -4,6 +4,8 @@ import {
 	mkdtempSync,
 	readFileSync,
 	rmSync,
+	statSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -40,6 +42,7 @@ import { clearAuthContext, setAuthContext } from "../auth_context.js";
 import { writeClaimableCredentials } from "../claimable/state.js";
 import { readEnvFile } from "../env_file.js";
 import { matchErrorCode } from "../errors.js";
+import { withTestUserinfo } from "../test_utils/connection_uri.js";
 import {
 	type AutoPullResult,
 	autoPullEnvAfterPin,
@@ -52,6 +55,10 @@ import {
 const PROJECT_ID = "patient-art-12345";
 const BRANCH_ID = "br-snowy-frost-12345";
 const BRANCH_NAME = "main";
+const POOLED_DATABASE_URL = withTestUserinfo(
+	`postgresql://${BRANCH_ID}-pooler.fake.neon.tech/neondb?sslmode=require`,
+	"neondb_owner",
+);
 
 type FakeOverrides = {
 	otherBranch?: NeonBranchSnapshot;
@@ -154,7 +161,10 @@ class FakeNeonApi implements NeonApi {
 			? `${BRANCH_ID}-pooler.fake.neon.tech`
 			: `${BRANCH_ID}.fake.neon.tech`;
 		return {
-			uri: `postgresql://${input.roleName}:pw@${host}/${input.databaseName}?sslmode=require`,
+			uri: withTestUserinfo(
+				`postgresql://${host}/${input.databaseName}?sslmode=require`,
+				input.roleName,
+			),
 		};
 	}
 	async getNeonAuth(
@@ -1040,8 +1050,7 @@ describe("env pull --env", () => {
 		});
 
 		expect(readEnvFile(join(cwd, ".env.local"))).toEqual({
-			DATABASE_URL:
-				"postgresql://neondb_owner:pw@br-snowy-frost-12345-pooler.fake.neon.tech/neondb?sslmode=require",
+			DATABASE_URL: POOLED_DATABASE_URL,
 		});
 	});
 
@@ -1061,8 +1070,7 @@ describe("env pull --env", () => {
 		});
 
 		expect(readEnvFile(join(cwd, ".env.local"))).toEqual({
-			DATABASE_URL:
-				"postgresql://neondb_owner:pw@br-snowy-frost-12345-pooler.fake.neon.tech/neondb?sslmode=require",
+			DATABASE_URL: POOLED_DATABASE_URL,
 			NEON_BRANCH: "main",
 			NEON_BRANCH_ID: BRANCH_ID,
 			NEON_AUTH_BASE_URL: "https://auth.fake.neon.tech",
@@ -1087,8 +1095,7 @@ describe("env pull --env", () => {
 		});
 
 		expect(readEnvFile(join(cwd, ".env.local"))).toEqual({
-			DATABASE_URL:
-				"postgresql://neondb_owner:pw@br-snowy-frost-12345-pooler.fake.neon.tech/neondb?sslmode=require",
+			DATABASE_URL: POOLED_DATABASE_URL,
 		});
 	});
 
@@ -1396,6 +1403,80 @@ describe("env pull with the AI Gateway implied", () => {
 		expect(api.credentialCreateCalls).toBe(0);
 	});
 
+	it.each([
+		"discovery",
+		"secret",
+	])("bounds pending Realtime %s without changing the file", async (phase) => {
+		writeFileSync(join(cwd, "neon.ts"), functionsOnly);
+		const path = join(cwd, ".env.local");
+		const saved = `NEON_REALTIME_URL=wss://example.com\nNEON_REALTIME_SECRET=${crypto.randomUUID()}\n`;
+		writeFileSync(path, saved);
+		let reads = 0;
+		const api = new FakeNeonApi({
+			getProjectBranchRealtime: async () => {
+				if (++reads > 2) throw new Error("Exceeded the polling budget");
+				if (reads === 1) vi.setSystemTime(Date.now() + 40_000);
+				else if (phase === "discovery")
+					vi.setSystemTime(Date.now() + 21_000);
+				return {
+					enabled: true,
+					pending: phase === "discovery" || reads === 1,
+					invocationUrl: "https://realtime.example.com",
+				};
+			},
+			getProjectBranchRealtimeSecret: async () => {
+				vi.setSystemTime(Date.now() + 21_000);
+				return { pending: true, secret: crypto.randomUUID() };
+			},
+		});
+		vi.useFakeTimers({ toFake: ["Date"] });
+		try {
+			await expect(
+				pull(baseProps(api, cwd), { allServices: true }),
+			).rejects.toThrow(/Timed out waiting for Realtime.*retry/i);
+			expect(reads).toBe(2);
+			expect(readFileSync(path, "utf8") === saved).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it.each([
+		{ mode: "plain", shared: false, revoke: true },
+		{ mode: "plain", shared: true, revoke: false },
+		{ mode: "scoped", shared: false, revoke: false },
+	])("replaces a fallback on a $mode storage pull (shared: $shared)", async ({
+		mode,
+		shared,
+		revoke,
+	}) => {
+		const original = new StorageNeonApi();
+		await pull({
+			...baseProps(original, cwd),
+			services: shared
+				? ["object-storage", "ai-gateway"]
+				: ["object-storage"],
+		});
+		const path = join(cwd, ".env.local");
+		if (shared) {
+			dropEnvLine(path, "NEON_AI_GATEWAY_TOKEN");
+			dropEnvLine(path, "NEON_AI_GATEWAY_BASE_URL");
+		}
+		writeFileSync(join(cwd, "neon.ts"), functionsOnly);
+		const api = new DefaultCredsNeonApi();
+		api.credentials.push(...original.credentials);
+		await builder(yargs().exitProcess(false)).parseAsync(
+			mode === "plain"
+				? ["pull"]
+				: ["pull", "--service", "object-storage"],
+			baseProps(api, cwd),
+		);
+		expect(readEnvFile(path).AWS_ACCESS_KEY_ID).toBe(
+			STORAGE_DEFAULT_TOKEN_ID,
+		);
+		expect(Boolean(original.credentials[0]?.revokedAt)).toBe(revoke);
+	});
+
 	it("restores enabled services omitted from the local policy without expanding storage scopes", async () => {
 		const api = realtimeStorageApi();
 		writeFileSync(join(cwd, "neon.ts"), functionsOnly);
@@ -1529,6 +1610,25 @@ describe("env pull with the AI Gateway implied", () => {
 		expect(env.AWS_ACCESS_KEY_ID).toBe(localId);
 		expect(env.AWS_ENDPOINT_URL_S3).toBeUndefined();
 		expect(env.NEON_REALTIME_URL).toBeDefined();
+	});
+
+	it.each([
+		{ buckets: false, bundled: true },
+		{ buckets: true, bundled: true },
+		{ buckets: false, bundled: false },
+		{ buckets: true, bundled: false },
+	])("keeps a third-party br-*.storage endpoint (buckets: $buckets, bundled: $bundled)", async ({
+		buckets,
+		bundled,
+	}) => {
+		writeFileSync(join(cwd, "neon.ts"), functionsOnly);
+		const path = join(cwd, ".env.local");
+		const aws = `AWS_ENDPOINT_URL_S3=https://br-assets.storage.example.com\nAWS_ACCESS_KEY_ID=${crypto.randomUUID()}\nAWS_SECRET_ACCESS_KEY=${crypto.randomUUID()}\nAWS_REGION=us-west-1\n`;
+		writeFileSync(path, aws);
+		const api = buckets ? new StorageNeonApi() : new FakeNeonApi();
+		await pull(baseProps(api, cwd), { bundled, allServices: !bundled });
+		expect(readFileSync(path, "utf8").includes(aws)).toBe(true);
+		expect(api.reads.credentials).toBe(0);
 	});
 
 	it("keeps an external S3 endpoint without inline keys until storage is explicitly selected", async () => {
@@ -2355,6 +2455,31 @@ describe("autoPullEnvAfterPin (bundled into link / checkout)", () => {
 	const jwksUrl = `${baseUrl}/.well-known/jwks.json`;
 
 	it.each([
+		["https://auth.example.com:443/db/auth", jwksUrl, true],
+		["https://AUTH.Example.com/db/auth/", `${baseUrl}/jwks.json`, true],
+		["https://auth.example.com:8443/db/auth", jwksUrl, false],
+		["https://auth.example.com/DB/auth", jwksUrl, false],
+		["https://other.example.com/db/auth", jwksUrl, false],
+	] as const)("checks the saved Auth base %s against %s on a base-only pull", async (saved, live, matches) => {
+		const api = new FakeNeonApi({
+			getNeonAuth: async () => ({
+				projectId: "auth-main",
+				jwksUrl: live,
+			}),
+		});
+		const path = join(cwd, ".env.local");
+		writeFileSync(
+			path,
+			`NEON_BRANCH_ID=${BRANCH_ID}\nNEON_AUTH_BASE_URL=${saved}\n`,
+		);
+		await pull({ ...baseProps(api, cwd), envKeys: ["NEON_AUTH_BASE_URL"] });
+		expect(readEnvFile(path)).toEqual({
+			NEON_BRANCH_ID: BRANCH_ID,
+			NEON_AUTH_BASE_URL: matches ? saved : "",
+		});
+	});
+
+	it.each([
 		{ transition: "disable", initiallyEnabled: true, enabled: false },
 		{ transition: "enable", initiallyEnabled: false, enabled: true },
 		{ transition: "rotate", initiallyEnabled: true, enabled: true },
@@ -2693,7 +2818,7 @@ describe("autoPullEnvAfterPin (bundled into link / checkout)", () => {
 			"  buckets: { 'pipeline-data': {} },\n" +
 			"};\n";
 		const PREVIOUS_BRANCH_ENV =
-			"DATABASE_URL=postgresql://neondb_owner:pw@br-previous-pooler.fake.neon.tech/neondb\n" +
+			`DATABASE_URL=${withTestUserinfo("postgresql://br-previous-pooler.fake.neon.tech/neondb", "neondb_owner")}\n` +
 			"NEON_BRANCH=dev\n" +
 			"NEON_BRANCH_ID=br-previous\n" +
 			"NEON_AUTH_BASE_URL=https://auth-previous.fake.neon.tech\n" +
@@ -2776,7 +2901,9 @@ describe("autoPullEnvAfterPin (bundled into link / checkout)", () => {
 				status: "written",
 				undeployed: ["bucket:pipeline-data"],
 			});
-			expect(result).not.toHaveProperty("staleStorage");
+			expect(result).toMatchObject({ files: [{ removed: [] }] });
+			if (result.status === "written")
+				expect(result.files[0]).not.toHaveProperty("staleStorage");
 			const env = readEnvFile(path);
 			expect(env.AWS_ENDPOINT_URL_S3).toBe(
 				`https://${BRANCH_ID}.storage.fake.neon.tech`,
@@ -2949,17 +3076,21 @@ describe("autoPullEnvAfterPin (bundled into link / checkout)", () => {
 
 			expect(result).toMatchObject({
 				status: "written",
-				staleStorage: {
-					branchId: "br-parent",
-					noBuckets: {
-						failed: {
-							status: 503,
-							neonMessage:
-								"object storage not available for this project",
-							requestId: "req-buckets-1",
+				files: [
+					{
+						staleStorage: {
+							branchId: "br-parent",
+							noBuckets: {
+								failed: {
+									status: 503,
+									neonMessage:
+										"object storage not available for this project",
+									requestId: "req-buckets-1",
+								},
+							},
 						},
 					},
-				},
+				],
 			});
 			const env = readEnvFile(join(cwd, ".env.local"));
 			expect(env.AWS_ACCESS_KEY_ID).toBeUndefined();
@@ -2991,6 +3122,687 @@ describe("autoPullEnvAfterPin (bundled into link / checkout)", () => {
 				"Object Storage credentials for branch",
 			);
 		});
+	});
+});
+
+describe("env pull with envFiles in neon.ts", () => {
+	const ENV_FILES = [
+		"apps/web/.env.local",
+		"apps/api/.env.local",
+		"packages/database/.env",
+	];
+	let cwd: string;
+	let outside: string;
+	const writePolicy = (fields: string): void => {
+		writeFileSync(join(cwd, "neon.ts"), `export default { ${fields} };\n`);
+	};
+	beforeEach(() => {
+		cwd = mkdtempSync(join(tmpdir(), "neonctl-env-files-"));
+		outside = mkdtempSync(join(tmpdir(), "neonctl-env-files-outside-"));
+		for (const dir of ["apps/web", "apps/api", "packages/database"]) {
+			mkdirSync(join(cwd, dir), { recursive: true });
+		}
+		writePolicy(`envFiles: ${JSON.stringify(ENV_FILES)}`);
+	});
+	afterEach(() => {
+		rmSync(cwd, { recursive: true, force: true });
+		rmSync(outside, { recursive: true, force: true });
+	});
+
+	it("writes the same Neon variables to every entry, keeping each file's other lines", async () => {
+		writeFileSync(
+			join(cwd, "apps/web/.env.local"),
+			"APP_NAME=web\nDATABASE_URL=postgresql://127.0.0.1:1/stale\n",
+		);
+
+		const logged = stripAnsi(
+			await captureLog(async () => {
+				await pull(baseProps(new FakeNeonApi(), cwd));
+			}),
+		);
+
+		const [web, api, database] = ENV_FILES.map((file) =>
+			readEnvFile(join(cwd, file)),
+		);
+		expect(api?.DATABASE_URL).toContain(`${BRANCH_ID}-pooler`);
+		expect(database).toEqual(api);
+		expect(web).toEqual({ APP_NAME: "web", ...api });
+		expect(existsSync(join(cwd, ".env.local"))).toBe(false);
+		expect(logged).toContain(
+			[
+				"Pulled 5 Neon variables into 3 files",
+				"  Files           apps/web/.env.local",
+				"                  apps/api/.env.local",
+				"                  packages/database/.env",
+			].join("\n"),
+		);
+	});
+
+	it("prunes stale Neon variables in each file on its own", async () => {
+		writeFileSync(
+			join(cwd, "apps/api/.env.local"),
+			"NEON_AUTH_BASE_URL=https://auth-previous.fake.neon.tech\nAPI_PORT=4000\n",
+		);
+
+		const logged = stripAnsi(
+			await captureLog(async () => {
+				await pull(baseProps(new FakeNeonApi(), cwd));
+			}),
+		);
+
+		const api = readEnvFile(join(cwd, "apps/api/.env.local"));
+		expect(api).not.toHaveProperty("NEON_AUTH_BASE_URL");
+		expect(api.API_PORT).toBe("4000");
+		expect(logged).toContain(
+			"Removed         NEON_AUTH_BASE_URL from apps/api/.env.local (not produced by this pull)",
+		);
+	});
+
+	it("writes only the --file target", async () => {
+		const logged = stripAnsi(
+			await captureLog(async () => {
+				await pull({
+					...baseProps(new FakeNeonApi(), cwd),
+					file: ".env.only",
+				});
+			}),
+		);
+
+		expect(readEnvFile(join(cwd, ".env.only")).DATABASE_URL).toBeDefined();
+		for (const file of ENV_FILES) {
+			expect(existsSync(join(cwd, file))).toBe(false);
+		}
+		expect(logged).toContain("Pulled 5 Neon variables into .env.only");
+	});
+
+	it.each([
+		["--service", { services: ["postgres" as const] }],
+		["--env", { envKeys: ["DATABASE_URL" as const] }],
+	])("writes only the default file for %s, which ignores neon.ts", async (_, selection) => {
+		await captureLog(async () => {
+			await pull({ ...baseProps(new FakeNeonApi(), cwd), ...selection });
+		});
+
+		expect(readEnvFile(join(cwd, ".env.local")).DATABASE_URL).toBeDefined();
+		for (const file of ENV_FILES) {
+			expect(existsSync(join(cwd, file))).toBe(false);
+		}
+	});
+
+	it("resolves entries against the --config file's directory", async () => {
+		mkdirSync(join(cwd, "infra"));
+		writeFileSync(
+			join(cwd, "infra/neon.ts"),
+			'export default { envFiles: [".env.local"] };\n',
+		);
+
+		await captureLog(async () => {
+			await pull({
+				...baseProps(new FakeNeonApi(), cwd),
+				config: join(cwd, "infra/neon.ts"),
+			});
+		});
+
+		expect(
+			readEnvFile(join(cwd, "infra/.env.local")).DATABASE_URL,
+		).toBeDefined();
+		expect(existsSync(join(cwd, ".env.local"))).toBe(false);
+	});
+
+	it.each([
+		[
+			"a directory that does not exist",
+			() =>
+				writePolicy(
+					'envFiles: ["apps/web/.env.local", "apps/docs/.env"]',
+				),
+			/Cannot write envFiles entry "apps\/docs\/\.env" in .*neon\.ts: directory .*apps\/docs does not exist\. Fix it, or remove the entry from envFiles\./,
+		],
+		[
+			"a symlink that leads outside the neon.ts directory",
+			() => {
+				symlinkSync(outside, join(cwd, "apps/linked"));
+				writePolicy(
+					'envFiles: ["apps/web/.env.local", "apps/linked/.env"]',
+				);
+			},
+			/Cannot write envFiles entry "apps\/linked\/\.env" in .*neon\.ts: .*apps\/linked resolves to .*, outside /,
+		],
+		[
+			"a symlink to a missing file outside it",
+			() => {
+				symlinkSync(
+					join(outside, ".env"),
+					join(cwd, "apps/api/.env.local"),
+				);
+				writePolicy(
+					'envFiles: ["apps/web/.env.local", "apps/api/.env.local"]',
+				);
+			},
+			/Cannot write envFiles entry "apps\/api\/\.env\.local" in .*neon\.ts: .*apps\/api\/\.env\.local is a symlink to a missing file/,
+		],
+		[
+			"an entry under a regular file",
+			() => {
+				writeFileSync(join(cwd, "apps/README"), "");
+				writePolicy(
+					'envFiles: ["apps/web/.env.local", "apps/README/.env"]',
+				);
+			},
+			/Cannot write envFiles entry "apps\/README\/\.env" in .*neon\.ts: .*apps\/README is not a directory/,
+		],
+		[
+			"an entry that is a directory",
+			() => {
+				mkdirSync(join(cwd, "apps/api/.env.local"));
+				writePolicy(
+					'envFiles: ["apps/web/.env.local", "apps/api/.env.local"]',
+				);
+			},
+			/Cannot write envFiles entry "apps\/api\/\.env\.local" in .*neon\.ts: .*apps\/api\/\.env\.local is a directory/,
+		],
+		[
+			"a directory it cannot write to",
+			() => {
+				mkdirSync(join(cwd, "apps/locked"), { mode: 0o555 });
+				writePolicy(
+					'envFiles: ["apps/web/.env.local", "apps/locked/.env"]',
+				);
+			},
+			/Cannot write envFiles entry "apps\/locked\/\.env" in .*neon\.ts: .*apps\/locked is not writable/,
+		],
+		[
+			"the neon.ts itself",
+			() => writePolicy('envFiles: ["apps/web/.env.local", "neon.ts"]'),
+			/Cannot write envFiles entry "neon\.ts" in .*neon\.ts: .*neon\.ts is not a dotenv file/,
+		],
+		[
+			"the .neon context file",
+			() => writePolicy('envFiles: ["apps/web/.env.local", ".neon"]'),
+			/Cannot write envFiles entry "\.neon" in .*neon\.ts: .*\.neon is not a dotenv file/,
+		],
+		[
+			"a .gitignore",
+			() =>
+				writePolicy(
+					'envFiles: ["apps/web/.env.local", "apps/api/.gitignore"]',
+				),
+			/Cannot write envFiles entry "apps\/api\/\.gitignore" in .*neon\.ts: .*\.gitignore is not a dotenv file/,
+		],
+		[
+			"a path that escapes it",
+			() => writePolicy('envFiles: ["../.env"]'),
+			/envFiles\[0\]: "\.\.\/\.env" leaves the directory that holds neon\.ts; list paths inside it/,
+		],
+		[
+			"a function that returns a path that escapes it",
+			() =>
+				writePolicy('envFiles: (branch) => ["../.env." + branch.name]'),
+			/envFiles\[0\] for branch "main": "\.\.\/\.env\.main" leaves the directory that holds neon\.ts; list paths inside it/,
+		],
+	])("fails on %s before minting a credential or writing any file", async (_, setup, message) => {
+		setup();
+		writeFileSync(
+			join(cwd, "neon.ts"),
+			readFileSync(join(cwd, "neon.ts"), "utf8").replace(
+				"export default { ",
+				"export default { buckets: { assets: {} }, ",
+			),
+		);
+		const api = new StorageNeonApi();
+
+		await expect(pull(baseProps(api, cwd))).rejects.toThrow(message);
+
+		expect(api.createCalls).toBe(0);
+		for (const file of [
+			join(cwd, "apps/web/.env.local"),
+			join(cwd, "apps/api/.env.local"),
+			join(outside, ".env"),
+		]) {
+			expect(existsSync(file) && statSync(file).isFile()).toBe(false);
+		}
+	});
+
+	it.each([
+		true,
+		false,
+	])("refreshes only Neon storage when the external file comes first: %s", async (externalFirst) => {
+		const web = "apps/web/.env.local";
+		const api = "apps/api/.env.local";
+		const files = externalFirst
+			? ([web, api] as const)
+			: ([api, web] as const);
+		writePolicy(
+			`functions: { hello: { name: 'Hello', source: './hello.ts' } }, envFiles: ${JSON.stringify(files)}`,
+		);
+		const aws = `AWS_ENDPOINT_URL_S3=https://br-assets.storage.example.com\nAWS_ACCESS_KEY_ID=${crypto.randomUUID()}\nAWS_SECRET_ACCESS_KEY=${crypto.randomUUID()}\nAWS_REGION=us-west-1\n`;
+		writeFileSync(join(cwd, web), aws);
+		writeFileSync(
+			join(cwd, api),
+			"AWS_ENDPOINT_URL_S3=https://br-old.storage.fake.neon.tech\n",
+		);
+		const second = join(cwd, files[1]);
+		writeFileSync(second, "NEON_REALTIME_URL=wss://old.example.com\n", {
+			flag: "a",
+		});
+		const runtime = realtimeStorageApi();
+		const logged = await captureLog(async () => {
+			await pull(baseProps(runtime, cwd), { bundled: true });
+		});
+		expect(readFileSync(join(cwd, web), "utf8").includes(aws)).toBe(true);
+		expect(readEnvFile(join(cwd, api)).AWS_ENDPOINT_URL_S3).toBe(
+			`https://${BRANCH_ID}.storage.fake.neon.tech`,
+		);
+		for (const file of files) {
+			const env = readEnvFile(join(cwd, file));
+			expect(env.NEON_REALTIME_URL).toBe(
+				"wss://realtime.fake.neon.tech/v1",
+			);
+			expect(env.NEON_REALTIME_SECRET).toBeTruthy();
+		}
+		expect(runtime.createCalls).toBe(1);
+		expect(logged).toContain(`--file ${web}`);
+	});
+
+	it("reuses one branch credential across the files instead of minting per file", async () => {
+		writePolicy(
+			`buckets: { assets: {} }, envFiles: ${JSON.stringify(ENV_FILES)}`,
+		);
+		const api = new StorageNeonApi();
+
+		await captureLog(async () => {
+			await pull(baseProps(api, cwd));
+		});
+		writeFileSync(join(cwd, "apps/web/.env.local"), "APP_NAME=web\n");
+		await captureLog(async () => {
+			await pull(baseProps(api, cwd));
+		});
+
+		expect(api.createCalls).toBe(1);
+		const keyIds = ENV_FILES.map(
+			(file) => readEnvFile(join(cwd, file)).AWS_ACCESS_KEY_ID,
+		);
+		expect(keyIds).toEqual(Array(3).fill("cred-fake-0001"));
+	});
+
+	it("leaves the other apps' storage credential live on a --file override", async () => {
+		writePolicy(
+			`buckets: { assets: {} }, envFiles: ${JSON.stringify(ENV_FILES)}`,
+		);
+		const original = new StorageNeonApi();
+		await pull(baseProps(original, cwd));
+		const api = new DefaultCredsNeonApi();
+		api.credentials.push(...original.credentials);
+		await pull(
+			{ ...baseProps(api, cwd), file: "apps/web/.env.local" },
+			{ allServices: true },
+		);
+		expect(
+			readEnvFile(join(cwd, "apps/web/.env.local")).AWS_ACCESS_KEY_ID,
+		).toBe(STORAGE_DEFAULT_TOKEN_ID);
+		expect(
+			readEnvFile(join(cwd, "apps/api/.env.local")).AWS_ACCESS_KEY_ID,
+		).toBe(original.credentials[0]?.tokenId);
+		expect(original.credentials[0]?.revokedAt).toBeUndefined();
+	});
+
+	it("never pairs one file's storage key id with another file's secret", async () => {
+		writePolicy(
+			'buckets: { assets: {} }, envFiles: ["apps/web/.env.local", "apps/api/.env.local"]',
+		);
+		const api = new StorageNeonApi();
+		await captureLog(async () => {
+			await pull(baseProps(api, cwd));
+		});
+		writeFileSync(
+			join(cwd, "apps/web/.env.local"),
+			"AWS_ACCESS_KEY_ID=cred-fake-0001\n",
+		);
+		writeFileSync(
+			join(cwd, "apps/api/.env.local"),
+			"AWS_ACCESS_KEY_ID=cred-previous\nAWS_SECRET_ACCESS_KEY=previous-value\n",
+		);
+
+		await captureLog(async () => {
+			await pull(baseProps(api, cwd));
+		});
+
+		const web = readEnvFile(join(cwd, "apps/web/.env.local"));
+		const live = api.credentials.find(
+			(cred) => cred.tokenId === web.AWS_ACCESS_KEY_ID,
+		);
+		expect(live?.revokedAt).toBeUndefined();
+		expect(web.AWS_SECRET_ACCESS_KEY).not.toBe("previous-value");
+		expect(readEnvFile(join(cwd, "apps/api/.env.local"))).toMatchObject({
+			AWS_ACCESS_KEY_ID: web.AWS_ACCESS_KEY_ID,
+			AWS_SECRET_ACCESS_KEY: web.AWS_SECRET_ACCESS_KEY,
+		});
+	});
+
+	it("removes another branch's storage credentials only from the file that holds them", async () => {
+		writePolicy(
+			'buckets: { assets: {} }, envFiles: ["apps/web/.env.local", "apps/api/.env.local"]',
+		);
+		writeFileSync(
+			join(cwd, "apps/web/.env.local"),
+			"AWS_ACCESS_KEY_ID=cred-br-parent\n" +
+				"AWS_SECRET_ACCESS_KEY=value-br-parent\n" +
+				"AWS_ENDPOINT_URL_S3=https://br-parent.storage.c-1.us-east-2.aws.neon.tech\n",
+		);
+		const ownKeys =
+			"AWS_ACCESS_KEY_ID=own-key-id\n" +
+			"AWS_SECRET_ACCESS_KEY=own-value\n" +
+			"AWS_ENDPOINT_URL_S3=https://s3.us-east-1.amazonaws.com\n";
+		writeFileSync(join(cwd, "apps/api/.env.local"), ownKeys);
+
+		let result: Awaited<ReturnType<typeof pull>> = { status: "empty" };
+		const logged = stripAnsi(
+			await captureLog(async () => {
+				result = await pull(baseProps(new FakeNeonApi(), cwd));
+			}),
+		);
+
+		expect(result).toMatchObject({
+			status: "written",
+			files: [
+				{
+					file: join(cwd, "apps/web/.env.local"),
+					removed: [],
+					staleStorage: {
+						branchId: "br-parent",
+						removed: [
+							"AWS_ACCESS_KEY_ID",
+							"AWS_SECRET_ACCESS_KEY",
+							"AWS_ENDPOINT_URL_S3",
+						],
+					},
+				},
+				expect.anything(),
+			],
+		});
+		expect(result).toEqual(
+			expect.objectContaining({
+				files: [
+					expect.anything(),
+					{ file: join(cwd, "apps/api/.env.local"), removed: [] },
+				],
+			}),
+		);
+		const web = readEnvFile(join(cwd, "apps/web/.env.local"));
+		expect(web.AWS_ACCESS_KEY_ID).toBeUndefined();
+		expect(web.AWS_SECRET_ACCESS_KEY).toBeUndefined();
+		expect(web.AWS_ENDPOINT_URL_S3).toBeUndefined();
+		expect(readEnvFile(join(cwd, "apps/api/.env.local"))).toMatchObject({
+			AWS_ACCESS_KEY_ID: "own-key-id",
+			AWS_SECRET_ACCESS_KEY: "own-value",
+			AWS_ENDPOINT_URL_S3: "https://s3.us-east-1.amazonaws.com",
+		});
+		const warnings = logged.match(/^WARNING: Removed .*$/gm) ?? [];
+		expect(warnings).toEqual([
+			"WARNING: Removed AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_ENDPOINT_URL_S3 " +
+				"from apps/web/.env.local: they are Object Storage credentials for branch br-parent, " +
+				`and this pull wrote none for ${BRANCH_ID}.`,
+		]);
+	});
+
+	it("is the pull bundled into link and checkout", async () => {
+		const result = await autoPullEnvAfterPin({
+			...baseProps(new FakeNeonApi(), cwd),
+			envPull: true,
+		});
+
+		expect(result).toMatchObject({
+			status: "written",
+			files: ENV_FILES.map((file) => ({ file: join(cwd, file) })),
+		});
+		for (const file of ENV_FILES) {
+			expect(readEnvFile(join(cwd, file)).DATABASE_URL).toBeDefined();
+		}
+	});
+
+	describe("with a function of the branch", () => {
+		const BY_PROTECTION =
+			'envFiles: (branch) => branch.isProtected ? ["apps/web/.env.local"] : ["apps/web/.env.local", "packages/database/.env"]';
+		/** Counts branch listings, so a test can tell whether the pull looked the branch up. */
+		const listingClient = (branch: {
+			name: string;
+			default: boolean;
+			protected: boolean;
+		}) => {
+			const client = {
+				listings: 0,
+				listProjectBranches: async () => {
+					client.listings += 1;
+					return {
+						data: { branches: [{ id: BRANCH_ID, ...branch }] },
+					};
+				},
+			};
+			return client;
+		};
+		const protectedMain = {
+			name: BRANCH_NAME,
+			default: true,
+			protected: true,
+		};
+		const preview = {
+			name: "preview/pr-7",
+			default: false,
+			protected: false,
+		};
+
+		it("writes the files it returns for a protected branch", async () => {
+			writePolicy(BY_PROTECTION);
+			const client = listingClient(protectedMain);
+
+			const logged = stripAnsi(
+				await captureLog(async () => {
+					await pull({
+						...baseProps(new FakeNeonApi(), cwd),
+						apiClient: client as never,
+					});
+				}),
+			);
+
+			expect(
+				readEnvFile(join(cwd, "apps/web/.env.local")).DATABASE_URL,
+			).toBeDefined();
+			expect(existsSync(join(cwd, "packages/database/.env"))).toBe(false);
+			expect(logged).toContain(
+				"Pulled 5 Neon variables into apps/web/.env.local",
+			);
+			expect(client.listings).toBe(1);
+		});
+
+		it("writes the files it returns for an unprotected branch", async () => {
+			writePolicy(BY_PROTECTION);
+			const client = listingClient(preview);
+
+			await captureLog(async () => {
+				await pull({
+					...baseProps(new FakeNeonApi(), cwd),
+					apiClient: client as never,
+					branch: preview.name,
+				});
+			});
+
+			for (const file of [
+				"apps/web/.env.local",
+				"packages/database/.env",
+			]) {
+				expect(readEnvFile(join(cwd, file)).DATABASE_URL).toBeDefined();
+			}
+			expect(client.listings).toBe(1);
+		});
+
+		it("receives the branch the pull targets, frozen", async () => {
+			writePolicy(
+				'envFiles: (branch) => { if (!Object.isFrozen(branch)) throw new Error("not frozen"); return ["apps/web/.env." + [branch.name, branch.id, branch.exists, branch.isDefault, branch.isProtected].join("-")]; }',
+			);
+
+			await captureLog(async () => {
+				await pull({
+					...baseProps(new FakeNeonApi(), cwd),
+					apiClient: listingClient(protectedMain) as never,
+				});
+			});
+
+			expect(
+				existsSync(
+					join(
+						cwd,
+						`apps/web/.env.${BRANCH_NAME}-${BRANCH_ID}-true-true-true`,
+					),
+				),
+			).toBe(true);
+		});
+
+		it("looks the branch up once when link or checkout pass only its id and name", async () => {
+			writePolicy(BY_PROTECTION);
+			const client = listingClient(preview);
+
+			const result = await autoPullEnvAfterPin(
+				{
+					...baseProps(new FakeNeonApi(), cwd),
+					apiClient: client as never,
+					envPull: true,
+				},
+				{
+					branchId: BRANCH_ID,
+					branchName: preview.name,
+					usedDefault: false,
+				},
+			);
+
+			expect(result).toMatchObject({
+				status: "written",
+				files: [
+					{ file: join(cwd, "apps/web/.env.local") },
+					{ file: join(cwd, "packages/database/.env") },
+				],
+			});
+			expect(client.listings).toBe(1);
+		});
+
+		it("does not look the branch up when the caller passes its listing facts", async () => {
+			writePolicy(BY_PROTECTION);
+			const client = listingClient(preview);
+
+			await autoPullEnvAfterPin(
+				{
+					...baseProps(new FakeNeonApi(), cwd),
+					apiClient: client as never,
+					envPull: true,
+				},
+				{
+					branchId: BRANCH_ID,
+					branchName: preview.name,
+					usedDefault: false,
+					isDefault: false,
+					isProtected: false,
+				},
+			);
+
+			expect(
+				readEnvFile(join(cwd, "packages/database/.env")).DATABASE_URL,
+			).toBeDefined();
+			expect(client.listings).toBe(0);
+		});
+
+		it("does not look the branch up for a static list", async () => {
+			const client = listingClient(preview);
+
+			await autoPullEnvAfterPin(
+				{
+					...baseProps(new FakeNeonApi(), cwd),
+					apiClient: client as never,
+					envPull: true,
+				},
+				{
+					branchId: BRANCH_ID,
+					branchName: preview.name,
+					usedDefault: false,
+				},
+			);
+
+			expect(client.listings).toBe(0);
+		});
+
+		it("names the branch when the function throws", async () => {
+			writePolicy(
+				'envFiles: (branch) => { throw new Error("no files for " + branch.name); }',
+			);
+
+			await expect(
+				pull({
+					...baseProps(new FakeNeonApi(), cwd),
+					apiClient: listingClient(preview) as never,
+					branch: preview.name,
+				}),
+			).rejects.toThrow(
+				/envFiles threw while evaluating branch "preview\/pr-7"\.\n {2}- no files for preview\/pr-7/,
+			);
+		});
+
+		it("is not called when --file names the target", async () => {
+			writePolicy(
+				'envFiles: () => { throw new Error("envFiles should not run"); }',
+			);
+
+			await captureLog(async () => {
+				await pull({
+					...baseProps(new FakeNeonApi(), cwd),
+					file: ".env.only",
+				});
+			});
+
+			expect(
+				readEnvFile(join(cwd, ".env.only")).DATABASE_URL,
+			).toBeDefined();
+		});
+	});
+
+	it("leaves every file unwritten when the bundled pull hits a bad entry", async () => {
+		writePolicy('envFiles: ["apps/web/.env.local", "apps/docs/.env"]');
+
+		const result = await autoPullEnvAfterPin({
+			...baseProps(new FakeNeonApi(), cwd),
+			envPull: true,
+		});
+
+		expect(result.status).toBe("failed");
+		expect(existsSync(join(cwd, "apps/web/.env.local"))).toBe(false);
+	});
+
+	it("gitignores each new file unless a .gitignore up to neon.ts already covers it", async () => {
+		writeFileSync(join(cwd, ".gitignore"), ".env*.local\n");
+
+		await captureLog(async () => {
+			await pull(baseProps(new FakeNeonApi(), cwd));
+		});
+
+		expect(readFileSync(join(cwd, ".gitignore"), "utf8")).toBe(
+			".env*.local\n",
+		);
+		expect(existsSync(join(cwd, "apps/web/.gitignore"))).toBe(false);
+		expect(
+			readFileSync(join(cwd, "packages/database/.gitignore"), "utf8"),
+		).toBe(".env\n");
+	});
+
+	it.each([
+		"/.env.local",
+		".env.local/",
+	])("does not count a root %s line as covering an app's file", async (line) => {
+		writeFileSync(join(cwd, ".gitignore"), `${line}\n`);
+
+		await captureLog(async () => {
+			await pull(baseProps(new FakeNeonApi(), cwd));
+		});
+
+		expect(readFileSync(join(cwd, "apps/web/.gitignore"), "utf8")).toBe(
+			".env.local\n",
+		);
 	});
 });
 

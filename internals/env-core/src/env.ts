@@ -724,16 +724,40 @@ function requiredValue<T>(value: T | null, description: string): T {
 	return value;
 }
 
-const REALTIME_POLL_INTERVAL_MS = 1_000;
+export type RealtimePoll = { deadline: number; intervalMs: number };
+
+export function realtimePoll(
+	timeoutMs = 60_000,
+	intervalMs = 1_000,
+): RealtimePoll {
+	return { deadline: Date.now() + timeoutMs, intervalMs };
+}
+
+async function waitForRealtime({
+	deadline,
+	intervalMs,
+}: RealtimePoll): Promise<void> {
+	const remaining = deadline - Date.now();
+	if (remaining > 0) {
+		await new Promise((resolve) =>
+			setTimeout(resolve, Math.min(intervalMs, remaining)),
+		);
+	}
+	if (Date.now() >= deadline) {
+		throw new PlatformError(
+			ErrorCode.ServerError,
+			"Timed out waiting for Realtime provisioning or secret rotation. Check the branch's Realtime status and retry the env pull.",
+		);
+	}
+}
 
 export async function settledRealtime(
 	read: () => Promise<NeonRealtimeSnapshot>,
+	poll = realtimePoll(),
 ): Promise<NeonRealtimeSnapshot> {
 	let snapshot = await read();
 	while (snapshot.pending) {
-		await new Promise((resolve) =>
-			setTimeout(resolve, REALTIME_POLL_INTERVAL_MS),
-		);
+		await waitForRealtime(poll);
 		snapshot = await read();
 	}
 	return snapshot;
@@ -750,6 +774,7 @@ async function resolveRealtimeEnv(args: {
 	branch: NeonBranchSnapshot;
 	wantsUrl: boolean;
 	wantsSecret: boolean;
+	poll: RealtimePoll;
 }): Promise<Partial<NeonRealtimeEnv>> {
 	const getRealtime = args.api.getProjectBranchRealtime;
 	if (!getRealtime) {
@@ -761,8 +786,9 @@ async function resolveRealtimeEnv(args: {
 	const getSecret = args.api.getProjectBranchRealtimeSecret;
 
 	while (true) {
-		const snapshot = await settledRealtime(() =>
-			getRealtime.call(args.api, args.projectId, args.branch.id),
+		const snapshot = await settledRealtime(
+			() => getRealtime.call(args.api, args.projectId, args.branch.id),
+			args.poll,
 		);
 		if (!snapshot.enabled) {
 			throw new PlatformError(
@@ -809,9 +835,7 @@ async function resolveRealtimeEnv(args: {
 				...(secret ? { secret: secret.secret } : {}),
 			};
 		}
-		await new Promise((resolve) =>
-			setTimeout(resolve, REALTIME_POLL_INTERVAL_MS),
-		);
+		await waitForRealtime(args.poll);
 	}
 }
 
@@ -884,6 +908,8 @@ export type FetchEnvKeysOptions = FetchEnvOptions & {
 	omitKeys?: readonly string[];
 	/** Credentials already listed for this branch while verifying saved values. */
 	credentials?: NeonCredentialMeta[];
+	/** Discovery and secret rotation share one deadline. */
+	realtimePoll?: RealtimePoll;
 };
 
 /**
@@ -1087,6 +1113,7 @@ export async function fetchEnvKeysState(
 			api,
 			projectId,
 			branch,
+			poll: options.realtimePoll ?? realtimePoll(),
 			wantsUrl: wants(K.realtime.url),
 			wantsSecret: wants(K.realtime.secret),
 		});

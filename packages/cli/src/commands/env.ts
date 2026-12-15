@@ -1,5 +1,10 @@
 import { existsSync } from "node:fs";
-import type { NeonApi } from "@neon/config";
+import {
+	type BranchTarget,
+	type LoadedConfig,
+	type NeonApi,
+	resolveEnvFiles,
+} from "@neon/config";
 import { NEON_ENV_VAR_KEYS } from "@neon-internals/env-core/env";
 import type { CredentialOutcome } from "@neon-internals/env-core/reuse-secrets";
 import chalk from "chalk";
@@ -8,10 +13,15 @@ import { isClaimableEnvTarget } from "../claimable/state.js";
 import { ensureGitignored } from "../context.js";
 import {
 	dropClaimableUnsupported,
+	loadNeonConfig,
 	type ResolvedNeonEnvVars,
 	resolveNeonEnvVars,
 } from "../dev/env.js";
-import { mergeEnvFile, readEnvFile, resolveEnvFilePath } from "../env_file.js";
+import {
+	mergeEnvFile,
+	readEnvFile,
+	resolveEnvFileTargets,
+} from "../env_file.js";
 import {
 	ENV_PULL_KEY_HELP,
 	ENV_PULL_SERVICES,
@@ -115,11 +125,11 @@ export const builder = (argv: yargs.Argv) =>
 					.options({
 						file: {
 							describe:
-								"Target .env file to write, relative to cwd. Defaults to an existing " +
-								".env, else an existing .env.local, in the project directory (next to " +
-								".neon, or cwd without one); with neither, .env in a Nuxt app and " +
-								".env.local otherwise. Only Neon variables are updated; other lines " +
-								"are preserved.",
+								"Target .env file to write, relative to cwd. Defaults to every " +
+								"envFiles entry in neon.ts, else an existing .env, else an existing " +
+								".env.local, in the project directory (next to .neon, or cwd without " +
+								"one); with neither, .env in a Nuxt app and .env.local otherwise. " +
+								"Only Neon variables are updated; other lines are preserved.",
 							type: "string",
 						},
 						service: servicesOption({
@@ -172,10 +182,21 @@ export const builder = (argv: yargs.Argv) =>
 							"When neon.ts declares a service the branch does not have yet, the",
 							"pull writes the rest and names what `deploy` still has to provision.",
 							"",
+							"envFiles in neon.ts lists the files to write, relative to neon.ts,",
+							'for example `envFiles: ["apps/web/.env.local", "apps/api/.env.local"]`,',
+							"or a function of the branch that returns the list, such as",
+							'`envFiles: (branch) => branch.isProtected ? ["apps/web/.env.local"]',
+							'  : ["apps/web/.env.local", "packages/database/.env"]`.',
+							"env pull without --file, --service, or --env, and the pull in link /",
+							"checkout / deploy, write to every listed file. A file",
+							"the list leaves out keeps what an earlier pull wrote: when the app's",
+							"framework loads it after a listed file (Next.js loads .env.local over",
+							".env), its old values win, so delete it or list it.",
+							"",
 							"link, checkout and deploy refresh services declared in neon.ts and",
-							"those already in the file. Without neon.ts they pull all enabled",
+							"those already in any target file. Without neon.ts they pull enabled",
 							"services, adding the AI Gateway only if already in the file.",
-							"Use --service object-storage to replace your own AWS_* keys.",
+							"Use --service object-storage --file <path> to replace your own AWS_* keys.",
 						].join("\n"),
 					)
 					.example(
@@ -279,13 +300,26 @@ const NEON_OWNED_ENV_KEYS: readonly EnvPullKey[] = [
 	...Object.values(NEON_ENV_VAR_KEYS.aiGateway),
 ];
 
+/** One dotenv file a pull wrote. */
+export type EnvFileWrite = {
+	file: string;
+	/** Another target received Object Storage, but this one has its own AWS settings. */
+	keptAws?: boolean;
+	/** Neon-owned keys removed from the file because the branch no longer has them. */
+	removed: string[];
+	/**
+	 * The file held another branch's Neon Object Storage credentials and this pull
+	 * resolved none, so they were removed. `noBuckets` is the bucket read behind it.
+	 */
+	staleStorage?: StaleStorage;
+};
+
 export type PullOutcome =
 	| {
 			status: "written";
+			/** Keys written across the target files. */
 			written: string[];
-			/** Neon-owned keys removed from the file because the branch no longer has them. */
-			removed: string[];
-			file: string;
+			files: EnvFileWrite[];
 			/**
 			 * What happened to the branch credential, when the branch has object storage or the
 			 * AI Gateway. Absent otherwise — nothing else is credential-backed.
@@ -297,11 +331,6 @@ export type PullOutcome =
 			withheld?: readonly NeonService[];
 			/** neon.ts resources the branch lacks, whose env vars were not pulled. */
 			undeployed?: readonly string[];
-			/**
-			 * The file held another branch's Neon Object Storage credentials and this pull
-			 * resolved none, so they were removed. `noBuckets` is the bucket read behind it.
-			 */
-			staleStorage?: StaleStorage;
 	  }
 	| { status: "empty" };
 
@@ -361,17 +390,42 @@ export const pull = async (
 	const namedBranch = opts.announce ? branch : undefined;
 	const branchId = branch.branchId;
 
-	// Resolve the target file first and layer its current contents under the resolver's env
-	// source. This lets `fetchEnv` reuse secrets that are already on disk — Neon Auth
-	// keys and the platform default (or minted fallback) credential secrets — instead of
-	// revealing or minting on every pull.
+	// Resolve and check every target file before anything is minted. `--service` / `--env`
+	// ignore neon.ts, `envFiles` included, and `--file` names the only file to write.
 	const location = { cwd, contextFile: props.contextFile };
-	const targetPath = resolveEnvFilePath(location, props.file);
-	const fileExisted = existsSync(targetPath);
-	const existingEnv = fileExisted ? readEnvFile(targetPath) : {};
-	const env = { ...process.env, ...existingEnv };
+	const policy =
+		selectedKeys === undefined
+			? await loadNeonConfig({
+					...location,
+					...(props.config ? { config: props.config } : {}),
+					omitUnsetFunctionEnv: true,
+				})
+			: undefined;
+	const { files: targetFiles, root: listedFrom } = resolveEnvFileTargets(
+		location,
+		props.file,
+		props.file === undefined && policy
+			? await listedEnvFiles(
+					props,
+					policy,
+					branch,
+					opts.branch !== undefined,
+				)
+			: undefined,
+	);
+	const targets = targetFiles.map((file) => {
+		const existed = existsSync(file);
+		const env = existed ? readEnvFile(file) : {};
+		return {
+			file,
+			existed,
+			env,
+			secretServices: implicitSecretServices(env),
+		};
+	});
+	const existingEnv = layerTargetEnvs(targets, branchId);
 	const refreshServices = opts.bundled
-		? servicesInFile(existingEnv)
+		? [...new Set(targets.flatMap(({ env }) => servicesInFile(env)))]
 		: opts.allServices
 			? "all"
 			: undefined;
@@ -379,36 +433,46 @@ export const pull = async (
 	// Reuse `neon dev`'s tiered resolver (neon.ts policy -> plan gate -> fetchEnv, else
 	// pullConfig -> fetchEnv). Unlike dev, an unresolved context or failure is surfaced —
 	// `env pull` is an explicit action, so it should error rather than write nothing.
-	const { vars, credential, skipped, withheld, undeployed, noBuckets } =
-		await resolveNeonEnvVars({
-			...location,
-			projectId: props.projectId,
-			branchId,
-			env,
-			requireAuthMatch: true,
-			...(props.services !== undefined
-				? { services: props.services }
-				: {}),
-			...(props.optionalServices !== undefined
-				? { optionalServices: props.optionalServices }
-				: {}),
-			...(refreshServices
-				? {
-						refreshServices,
-						secretServices: implicitSecretServices(existingEnv),
-					}
-				: {}),
-			...(props.envKeys !== undefined ? { envKeys: props.envKeys } : {}),
-			...(opts.allServices ? { implyAiGateway: true } : {}),
-			skipUndeployed: true,
-			omitUnsetFunctionEnv: true,
-			...(claimable ? { claimable: true } : {}),
-			...(props.config ? { config: props.config } : {}),
-			...(props.roleName ? { roleName: props.roleName } : {}),
-			...(props.apiKey ? { apiKey: props.apiKey } : {}),
-			...(props.apiHost ? { apiHost: props.apiHost } : {}),
-			...(props.runtimeApi ? { api: props.runtimeApi } : {}),
-		});
+	const {
+		vars,
+		credential,
+		skipped,
+		withheld,
+		undeployed,
+		noBuckets,
+		implicitStorage,
+	} = await resolveNeonEnvVars({
+		...location,
+		projectId: props.projectId,
+		branchId,
+		requireAuthMatch: true,
+		partialTargets:
+			props.file !== undefined && policy?.config.envFiles !== undefined,
+		env: { ...process.env, ...existingEnv },
+		...(policy !== undefined ? { policy: policy?.config ?? null } : {}),
+		...(props.services !== undefined ? { services: props.services } : {}),
+		...(props.optionalServices !== undefined
+			? { optionalServices: props.optionalServices }
+			: {}),
+		...(refreshServices
+			? {
+					refreshServices,
+					secretServices: targets.flatMap(
+						(target) => target.secretServices,
+					),
+				}
+			: {}),
+		...(props.envKeys !== undefined ? { envKeys: props.envKeys } : {}),
+		...(opts.allServices ? { implyAiGateway: true } : {}),
+		skipUndeployed: true,
+		omitUnsetFunctionEnv: true,
+		...(claimable ? { claimable: true } : {}),
+		...(props.config ? { config: props.config } : {}),
+		...(props.roleName ? { roleName: props.roleName } : {}),
+		...(props.apiKey ? { apiKey: props.apiKey } : {}),
+		...(props.apiHost ? { apiHost: props.apiHost } : {}),
+		...(props.runtimeApi ? { api: props.runtimeApi } : {}),
+	});
 
 	const neonVars = pickSelectedVars(pickNeonVars(vars), selectedKeys);
 	if (Object.keys(neonVars).length === 0) {
@@ -426,72 +490,93 @@ export const pull = async (
 		return { status: "empty" };
 	}
 
-	// Another branch's storage credentials would send the app's writes to that branch's
-	// buckets, so they go when this pull resolves no storage of its own.
-	const staleStorageBranch =
+	const storageUnresolved =
 		noBuckets !== undefined ||
-		(undeployed ?? []).some((id) => id.startsWith("bucket:"))
-			? otherBranchStorage(existingEnv, neonVars, branchId)
-			: undefined;
+		(undeployed ?? []).some((id) => id.startsWith("bucket:"));
 
 	// Reconcile rather than blindly merge: write the branch's current Neon vars and prune any
 	// Neon-owned vars the branch no longer has (e.g. NEON_AUTH_* / NEON_DATA_API_* carried over
 	// from a previous project/branch). Non-Neon lines are always preserved.
-	const { written, removed } = mergeEnvFile(targetPath, neonVars, {
-		managedKeys: [
-			...managedKeysFor(
-				selectedKeys,
-				unreachedButCurrent(skipped, existingEnv, branchId),
-				existingEnv,
-				props.services !== undefined ? selectionServices : undefined,
-			),
-			...(staleStorageBranch ? STALE_STORAGE_KEYS : []),
-		],
+	const files = targets.map((target): EnvFileWrite => {
+		const keptAws =
+			implicitStorage &&
+			!target.secretServices.includes("object-storage");
+		const fileVars = keptAws ? { ...neonVars } : neonVars;
+		if (keptAws) {
+			for (const key of Object.values(NEON_ENV_VAR_KEYS.storage))
+				delete fileVars[key];
+		}
+		// Another branch's storage credentials would send the app's writes to that branch's
+		// buckets, so they go when this pull resolves no storage of its own.
+		const staleStorageBranch = storageUnresolved
+			? otherBranchStorage(target.env, fileVars, branchId)
+			: undefined;
+		const { removed } = mergeEnvFile(target.file, fileVars, {
+			managedKeys: [
+				...managedKeysFor(
+					selectedKeys,
+					unreachedButCurrent(skipped, target.env, branchId),
+					target.env,
+					props.services !== undefined
+						? selectionServices
+						: undefined,
+				),
+				...(staleStorageBranch ? STALE_STORAGE_KEYS : []),
+			],
+		});
+		// A dotenv file *we* create holds live branch credentials (DATABASE_URL, Auth keys,
+		// service tokens), so ignore it the same way the `.neon` context file is — otherwise a
+		// fresh repo is one `git add -A` away from committing them. Only on creation: re-adding
+		// the entry on every pull would fight a user who deliberately un-ignored a file they
+		// want to commit.
+		if (!target.existed) ensureGitignored(target.file, listedFrom);
+		const isStaleKey = (key: string): boolean =>
+			staleStorageBranch !== undefined &&
+			STALE_STORAGE_KEYS.includes(key);
+		return {
+			file: target.file,
+			...(keptAws ? { keptAws: true } : {}),
+			removed: removed.filter((key) => !isStaleKey(key)),
+			...(staleStorageBranch
+				? {
+						staleStorage: {
+							branchId: staleStorageBranch,
+							removed: removed.filter(isStaleKey),
+							...(noBuckets ? { noBuckets } : {}),
+						},
+					}
+				: {}),
+		};
 	});
-	const isStaleKey = (key: string): boolean =>
-		staleStorageBranch !== undefined && STALE_STORAGE_KEYS.includes(key);
-	const staleStorage: StaleStorage | undefined = staleStorageBranch
-		? {
-				branchId: staleStorageBranch,
-				removed: removed.filter(isStaleKey),
-				...(noBuckets ? { noBuckets } : {}),
-			}
-		: undefined;
 	const outcome: Extract<PullOutcome, { status: "written" }> = {
 		status: "written",
-		written,
-		removed: removed.filter((key) => !isStaleKey(key)),
-		file: targetPath,
+		written: Object.keys(neonVars),
+		files,
 		...(credential && credential.keys.length > 0 ? { credential } : {}),
 		...(skipped && skipped.length > 0 ? { skipped } : {}),
 		...(withheld && withheld.length > 0 ? { withheld } : {}),
 		...(undeployed && undeployed.length > 0 ? { undeployed } : {}),
-		...(staleStorage ? { staleStorage } : {}),
 	};
 	// stderr, like the log lines it replaces: commands that bundle a pull (`config apply -o json`,
 	// `claim create -o yaml`) print machine-readable output on stdout.
-	process.stderr.write(formatPulledEnv(outcome, cwd, namedBranch));
-	if (staleStorage) {
-		const retry = [
-			`${getCliName()} env pull --project-id ${props.projectId} --branch ${branchId}`,
-			...(props.file !== undefined ? [`--file ${props.file}`] : []),
-		].join(" ");
+	const displayBase = listedFrom ?? cwd;
+	process.stderr.write(
+		formatPulledEnv(outcome, displayBase, namedBranch, cwd),
+	);
+	const retry = [
+		`${getCliName()} env pull --project-id ${props.projectId} --branch ${branchId}`,
+		...(props.file !== undefined ? [`--file ${props.file}`] : []),
+	].join(" ");
+	for (const { file, staleStorage } of files) {
+		if (staleStorage === undefined) continue;
 		log.warning(
 			"%s",
 			staleStorageWarning(staleStorage, {
 				branchId,
-				file: displayPath(targetPath, cwd),
+				file: displayPath(file, displayBase),
 				retry,
 			}),
 		);
-	}
-
-	// A dotenv file *we* create holds live branch credentials (DATABASE_URL, Auth keys, service
-	// tokens), so ignore it the same way the `.neon` context file is — otherwise a fresh repo is
-	// one `git add -A` away from committing them. Only on creation: re-adding the entry on every
-	// pull would fight a user who deliberately un-ignored a file they want to commit.
-	if (!fileExisted) {
-		ensureGitignored(targetPath);
 	}
 
 	// When the branch has the AI Gateway enabled, the pulled credentials always work, but
@@ -523,6 +608,88 @@ const servicesInFile = (env: Record<string, string>): NeonService[] => {
 };
 
 /**
+ * The neon.ts `envFiles` entries for the pulled branch, or `undefined` when it has none.
+ * The function form reads the branch's listing facts (`isDefault`, …), which the id-only
+ * ref `link` and `checkout` pass does not carry, so only then is the branch looked up.
+ */
+const listedEnvFiles = async (
+	props: EnvPullProps,
+	policy: LoadedConfig,
+	branch: ResolvedBranchRef,
+	passedRef: boolean,
+): Promise<{ entries: readonly string[]; neonTs: string } | undefined> => {
+	const ref =
+		passedRef &&
+		typeof policy.config.envFiles === "function" &&
+		branch.isDefault === undefined
+			? await resolveBranchRef({
+					apiClient: props.apiClient,
+					projectId: props.projectId,
+					branch: branch.branchId,
+				})
+			: branch;
+	const target: BranchTarget = {
+		name: ref.branchName,
+		id: ref.branchId,
+		exists: true,
+		...(ref.isDefault !== undefined ? { isDefault: ref.isDefault } : {}),
+		...(ref.isProtected !== undefined
+			? { isProtected: ref.isProtected }
+			: {}),
+		...(ref.parentId ? { parentId: ref.parentId } : {}),
+		...(ref.expiresAt ? { expiresAt: ref.expiresAt } : {}),
+	};
+	const entries = resolveEnvFiles(policy.config, target);
+	return entries && { entries, neonTs: policy.resolvedPath };
+};
+
+/**
+ * The target files' current contents, layered so the first listed file wins. It sits on
+ * top of `process.env` as the resolver's env source, which lets `fetchEnv` reuse secrets
+ * already on disk (Neon Auth keys and the platform default, or minted fallback, credential
+ * secrets) instead of revealing or minting on every pull. The storage key pair comes from
+ * one file: reuse checks only the key id, so a key id from one file and a secret from
+ * another would be written out as a working credential. A pair addressing `branchId`'s
+ * storage wins, so a file holding another branch's pair does not hide it from reuse.
+ */
+const layerTargetEnvs = (
+	targets: readonly {
+		env: Record<string, string>;
+		secretServices: NeonService[];
+	}[],
+	branchId: string,
+): Record<string, string> => {
+	const envs = targets.map(({ env }) => env);
+	const layered: Record<string, string> = Object.assign(
+		{},
+		...[...envs].reverse(),
+	);
+	const { accessKeyId, secretAccessKey, endpoint } =
+		NEON_ENV_VAR_KEYS.storage;
+	const storageTargets = targets
+		.filter(({ secretServices }) =>
+			secretServices.includes("object-storage"),
+		)
+		.map(({ env }) => env);
+	const holding = (storageTargets.length ? storageTargets : envs).filter(
+		(env) => (env[accessKeyId] ?? "") !== "",
+	);
+	const pairFrom =
+		holding.find(
+			(env) => neonStorageBranch(env[endpoint] ?? "") === branchId,
+		) ??
+		holding.find((env) => isNeonStorageEndpoint(env[endpoint] ?? "")) ??
+		holding[0];
+	// Keep a missing half empty even when the shell has a value for it.
+	if (!pairFrom && !layered[accessKeyId] && !layered[secretAccessKey])
+		return layered;
+	for (const key of [accessKeyId, secretAccessKey]) {
+		layered[key] = pairFrom?.[key] ?? "";
+	}
+	return layered;
+};
+
+/**
  * The credential-backed services a pull may infer from this file. Object storage
  * is left out when the file holds an S3 endpoint or keys not paired with a Neon branch storage
  * endpoint: those are the user's own (AWS, R2, MinIO), and writing would overwrite them.
@@ -551,10 +718,11 @@ const implicitSecretServices = (env: Record<string, string>): NeonService[] => {
  */
 const neonStorageBranch = (endpoint: string): string | undefined => {
 	if (!URL.canParse(endpoint)) return undefined;
-	const [branch, service] = new URL(endpoint).hostname.split(".");
-	return branch?.startsWith("br-") === true && service === "storage"
-		? branch
-		: undefined;
+	const url = new URL(endpoint);
+	if (url.protocol !== "https:") return undefined;
+	return /^(br-[a-z0-9-]+)\.storage\.(?:[a-z0-9-]+\.)*neon\.(?:tech|build)$/.exec(
+		url.hostname,
+	)?.[1];
 };
 
 const isNeonStorageEndpoint = (endpoint: string): boolean =>

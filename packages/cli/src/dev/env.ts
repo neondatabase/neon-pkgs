@@ -6,6 +6,7 @@ import {
 	createNeonApiFromOptions,
 	ErrorCode,
 	isPlatformError,
+	type LoadedConfig,
 	type NeonApi,
 	type NeonBranchSnapshot,
 	type NeonBucketSnapshot,
@@ -21,6 +22,8 @@ import {
 } from "@neon/config-runtime";
 import {
 	NEON_ENV_VAR_KEYS,
+	type RealtimePoll,
+	realtimePoll,
 	settledRealtime,
 } from "@neon-internals/env-core/env";
 import {
@@ -68,6 +71,9 @@ export type DevEnvContext = {
 	env?: NodeJS.ProcessEnv;
 	/** File pulls may have changed the saved Auth URL and JWKS independently. */
 	requireAuthMatch?: boolean;
+	/** A --file override leaves other envFiles targets using the old credential. */
+	partialTargets?: boolean;
+	realtimePoll?: RealtimePoll;
 	/**
 	 * Resolve env for exactly these services, ignoring any `neon.ts`. This is
 	 * `env pull --service`: an explicit selection is the user overriding the policy, so the
@@ -112,6 +118,11 @@ export type DevEnvContext = {
 	 * uses the same file for registration and the bundled env pull.
 	 */
 	config?: string;
+	/**
+	 * The neon.ts the caller already loaded with {@link loadNeonConfig}, or `null` for none.
+	 * Used instead of loading it again.
+	 */
+	policy?: Config | null;
 	/** Role for the Postgres URLs (`env pull --role-name`). Omit to let `fetchEnv` auto-pick. */
 	roleName?: string;
 	/**
@@ -169,6 +180,8 @@ export type ResolvedNeonEnvVars = ReusedBranchEnv & {
 	skipped?: readonly NeonService[];
 	/** Services the branch has that {@link DevEnvContext.secretServices} left out. */
 	withheld?: readonly NeonService[];
+	/** Discovered storage is written only to targets without third-party AWS settings. */
+	implicitStorage?: boolean;
 	/** Plan identifiers neon.ts declares that the branch lacks; see {@link DevEnvContext.skipUndeployed}. */
 	undeployed?: readonly string[];
 	/**
@@ -398,7 +411,7 @@ const resolveClaimableNeonEnvVars = async (
 			...(skipped.length > 0 ? { skipped } : {}),
 		};
 	}
-	const config = await loadNeonConfig(ctx);
+	const config = await policyFor(ctx);
 	if (config) {
 		return await resolveClaimablePolicyEnv(ctx, config);
 	}
@@ -443,9 +456,17 @@ const resolveClaimableNeonEnvVars = async (
 export const resolveNeonEnvVars = async (
 	input: DevEnvContext,
 ): Promise<ResolvedNeonEnvVars> => {
+	const poll = realtimePoll(
+		Number(process.env.NEON_REALTIME_POLL_TIMEOUT_MS) || undefined,
+		Number(process.env.NEON_REALTIME_POLL_INTERVAL_MS) || undefined,
+	);
 	const ctx =
 		input.projectId && input.branchId && (input.api || input.apiKey)
-			? { ...input, api: envPullApi(apiFor(input)) }
+			? {
+					...input,
+					api: envPullApi(apiFor(input), poll),
+					realtimePoll: poll,
+				}
 			: input;
 	if (ctx.claimable) {
 		return await resolveClaimableNeonEnvVars(ctx);
@@ -458,7 +479,7 @@ export const resolveNeonEnvVars = async (
 		);
 	}
 
-	const config = await loadNeonConfig(ctx);
+	const config = await policyFor(ctx);
 
 	if (config) {
 		if (!ctx.projectId || !ctx.branchId) {
@@ -701,7 +722,7 @@ function shareRead<Args extends string[], T>(
 }
 
 /** Discovery, policy checks and env resolution share reads for this pull only. */
-function envPullApi(api: NeonApi): NeonApi {
+function envPullApi(api: NeonApi, poll: RealtimePoll): NeonApi {
 	const reads: Partial<NeonApi> = {
 		listBranchDatabases: shareRead((...args) =>
 			api.listBranchDatabases(...args),
@@ -714,7 +735,7 @@ function envPullApi(api: NeonApi): NeonApi {
 	const secret = api.getProjectBranchRealtimeSecret?.bind(api);
 	if (state) {
 		let readState = shareRead((project: string, branch: string) =>
-			settledRealtime(() => state(project, branch)),
+			settledRealtime(() => state(project, branch), poll),
 		);
 		reads.getProjectBranchRealtime = (...args) => readState(...args);
 		if (secret) {
@@ -809,19 +830,15 @@ const resolvePolicyWithExtras = async (
 	// Declared functions add invocation scope when a fallback credential is needed.
 	const functions = authoredFunctions(policy);
 	if (functions) config.functions = functions;
-	const revokeSuperseded =
-		config.buckets !== undefined && services.includes("ai-gateway");
 	const resolved = extra.includes("ai-gateway")
 		? await resolveWithImpliedGateway(config, ctx, {
 				projectId,
 				branchId,
-				revokeSuperseded: config.buckets !== undefined,
 			})
-		: await fetchAndProject(config, ctx, {
-				revokeSuperseded,
-			});
+		: await fetchAndProject(config, ctx);
 	return {
 		...resolved,
+		...(!deployedBucket && config.buckets ? { implicitStorage: true } : {}),
 		...(undeployed.length ? { undeployed } : {}),
 		...(withholdStorage ? { withheld: ["object-storage"] } : {}),
 		...(extra.includes("object-storage") && buckets.length === 0
@@ -1321,9 +1338,12 @@ const fetchAndProject = async (
 		...apiOptions(ctx),
 		...(ctx.env ? { env: ctx.env } : {}),
 		...(ctx.requireAuthMatch ? { requireAuthMatch: true } : {}),
+		...(ctx.realtimePoll ? { realtimePoll: ctx.realtimePoll } : {}),
 		...(ctx.roleName ? { roleName: ctx.roleName } : {}),
 		...(opts.keys ? { keys: opts.keys } : {}),
-		...(opts.revokeSuperseded === false ? { revokeSuperseded: false } : {}),
+		...(ctx.partialTargets || opts.revokeSuperseded === false
+			? { revokeSuperseded: false }
+			: {}),
 		...(opts.resolvedBranch ? { resolvedBranch: opts.resolvedBranch } : {}),
 		// Deployed functions get NEON_FUNCTION_HOST_SUFFIX whether or not neon.ts declares
 		// any, so local env carries it too.
@@ -1332,11 +1352,6 @@ const fetchAndProject = async (
 	return { vars: result.vars, credential: result.credential };
 };
 
-/**
- * Load a `neon.ts` policy if one exists on the path from `cwd` up to the repo
- * root. Returns `null` when there is none (the common "no config" case), and
- * surfaces real load errors (e.g. a syntax error in an existing file).
- */
 /**
  * Substrings that mark a module-resolution failure while loading `neon.ts` —
  * almost always because the project's dependencies aren't installed yet (the
@@ -1369,9 +1384,19 @@ const looksLikeMissingDependency = (err: unknown): boolean => {
 	return MISSING_DEPENDENCY_HINTS.some((hint) => text.includes(hint));
 };
 
-const loadNeonConfig = async (ctx: DevEnvContext): Promise<Config | null> => {
+/**
+ * Load the project's `neon.ts` policy (or `ctx.config`). Returns `null` when there is
+ * none (the common "no config" case), and surfaces real load errors (e.g. a syntax error
+ * in an existing file).
+ */
+export const loadNeonConfig = async (
+	ctx: Pick<
+		DevEnvContext,
+		"cwd" | "contextFile" | "config" | "omitUnsetFunctionEnv"
+	>,
+): Promise<LoadedConfig | null> => {
 	try {
-		const { config } = await loadProjectConfig({
+		return await loadProjectConfig({
 			cwd: ctx.cwd,
 			...(ctx.contextFile ? { contextFile: ctx.contextFile } : {}),
 			...(ctx.config ? { path: ctx.config } : {}),
@@ -1379,7 +1404,6 @@ const loadNeonConfig = async (ctx: DevEnvContext): Promise<Config | null> => {
 				? { unsetFunctionEnv: "omit" as const }
 				: {}),
 		});
-		return config;
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err);
 		if (/Could not find a Neon config file/i.test(message)) {
@@ -1397,3 +1421,8 @@ const loadNeonConfig = async (ctx: DevEnvContext): Promise<Config | null> => {
 		throw err;
 	}
 };
+
+const policyFor = async (ctx: DevEnvContext): Promise<Config | null> =>
+	ctx.policy !== undefined
+		? ctx.policy
+		: ((await loadNeonConfig(ctx))?.config ?? null);

@@ -19,6 +19,7 @@ import {
 	isLiveCredential,
 	NEON_ENV_VAR_KEYS,
 	policyEnvKeys,
+	type RealtimePoll,
 	resolveBranchPolicy,
 	toEntries,
 } from "./env.js";
@@ -47,10 +48,8 @@ export interface CredentialOutcome {
 	 */
 	revoked: string[];
 	/**
-	 * `tokenId`s this call superseded but left live, because `revokeSuperseded` was `false`.
-	 * The counterpart to {@link CredentialOutcome.revoked}: exactly the ids that would be
-	 * there instead. Lets a caller name what it orphaned rather than saying that it might
-	 * have orphaned something — always empty on the default path.
+	 * Replaced credentials left live because the pull was scoped or a service
+	 * outside the pull may still use them.
 	 */
 	superseded: string[];
 }
@@ -112,6 +111,7 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 		env?: NodeJS.ProcessEnv;
 		/** File pulls can mix keys from different branches through independent selections. */
 		requireAuthMatch?: boolean;
+		realtimePoll?: RealtimePoll;
 		/**
 		 * Resolve only these OS-level env vars. Omit for every key the policy enables.
 		 * Credential verification and minting are scoped to this same selection.
@@ -292,7 +292,7 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 	// another checkout, or a deployed function.
 	//
 	// Revoked *after* the fetch, so a failed fetch leaves the caller's existing secrets working.
-	const ours = new Set<string>();
+	const ours = new Map<string, NeonCredentialMeta>();
 	for (const meta of [
 		storageCredentialManaged && !keepStorage ? named.storage : null,
 		gatewayCredentialManaged && !keepGateway ? named.gateway : null,
@@ -302,7 +302,7 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 			meta.principalType === "user" &&
 			meta.name === credentialName(branch.name)
 		) {
-			ours.add(meta.tokenId);
+			ours.set(meta.tokenId, meta);
 		}
 	}
 	// A fallback credential can back both services. Replacing one secret
@@ -313,10 +313,21 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 	if (gatewayCredentialSelected && keepGateway && named.gateway) {
 		ours.delete(named.gateway.tokenId);
 	}
-	if (revokeSuperseded) {
-		for (const tokenId of ours) {
-			await api.revokeCredential(options.projectId, branch.id, tokenId);
+	const revoked: string[] = [];
+	const superseded: string[] = [];
+	for (const [tokenId, { scopes }] of ours) {
+		if (
+			!revokeSuperseded ||
+			(!gatewayCredentialSelected &&
+				scopes.includes("ai_gateway:invoke")) ||
+			(!storageCredentialSelected &&
+				scopes.some((scope) => scope.startsWith("storage:")))
+		) {
+			superseded.push(tokenId);
+			continue;
 		}
+		await api.revokeCredential(options.projectId, branch.id, tokenId);
+		revoked.push(tokenId);
 	}
 
 	return {
@@ -325,8 +336,8 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 			issued: true,
 			keys: secretKeys,
 			fresh: secretKeys.filter((key) => !keptSecretKeys.includes(key)),
-			revoked: revokeSuperseded ? [...ours] : [],
-			superseded: revokeSuperseded ? [] : [...ours],
+			revoked,
+			superseded,
 		},
 	};
 }
@@ -366,11 +377,25 @@ function preferPersisted(
 			key === baseUrl &&
 			(requireAuthMatch || previous || source[jwksUrl])
 		) {
-			const base = persisted.replace(/\/$/, "");
 			const liveJwks = fetched.authSnapshot?.jwksUrl;
 			if (
-				liveJwks !== `${base}/.well-known/jwks.json` &&
-				liveJwks !== `${base}/jwks.json`
+				!liveJwks ||
+				!URL.canParse(persisted) ||
+				!URL.canParse(liveJwks)
+			)
+				continue;
+			const base = new URL(persisted);
+			const live = new URL(liveJwks);
+			if (
+				base.search ||
+				base.hash ||
+				!["http:", "https:"].includes(base.protocol)
+			)
+				continue;
+			const prefix = base.href.replace(/\/$/, "");
+			if (
+				live.href !== `${prefix}/.well-known/jwks.json` &&
+				live.href !== `${prefix}/jwks.json`
 			)
 				continue;
 		} else if (previous && previous !== branchId) {
