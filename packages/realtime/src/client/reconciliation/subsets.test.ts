@@ -324,10 +324,30 @@ describe("finite subset reconciliation", () => {
 		{ name: "a future epoch", messages: [start("1", "2")] },
 		{ name: "an unknown read", messages: [start("2")] },
 	])("refuses $name without certifying completion", ({ messages }) => {
-		const { reconciler, observer } = setup();
+		const { reconciler, observer, sink } = setup();
 		expect(() => {
 			for (const message of messages) reconciler.accept(message);
 		}).toThrow(ProtocolError);
 		expect(observer.completed).not.toHaveBeenCalled();
+		expect(sink.prepare).not.toHaveBeenCalled();
+		expect(sink.applyBatch).not.toHaveBeenCalled();
+		expect(sink.publishBatch).not.toHaveBeenCalled();
+	});
+
+	it("rejects a cut behind the installed stream without installing subset rows", () => {
+		const { reconciler, sink, observer } = setup();
+		keyedPublication(reconciler, "before-subset", "1", "1", [
+			upsert(ROW_A, "live"),
+		]);
+		sink.prepare.mockClear();
+		sink.applyBatch.mockClear();
+		sink.publishBatch.mockClear();
+		expect(() => reconciler.accept(start("1", "1", "1"))).toThrow(
+			ProtocolError,
+		);
+		expect(observer.completed).not.toHaveBeenCalled();
+		expect(sink.prepare).not.toHaveBeenCalled();
+		expect(sink.applyBatch).not.toHaveBeenCalled();
+		expect(sink.publishBatch).not.toHaveBeenCalled();
 	});
 });
