@@ -45,7 +45,7 @@ import { resolveNeonEnvVars } from "../dev/env.js";
 import { readEnvFile } from "../env_file.js";
 import { matchErrorCode } from "../errors.js";
 import { withTestUserinfo } from "../test_utils/connection_uri.js";
-import { resolveHookEnv, runCheckoutAfterHook } from "../utils/hooks.js";
+import { resolveHookEnv, runCreateAfterHook } from "../utils/hooks.js";
 import { applyCmd } from "./config.js";
 import {
 	type AutoPullResult,
@@ -742,35 +742,45 @@ describe("env pull", () => {
 		expect(readFileSync(join(cwd, ".env.local"), "utf8")).toBe(afterFirst);
 	});
 
-	it("pulls the other variables without creating a missing storage key", async () => {
+	it("provisions storage on an existing branch switch and reuses it at init", async () => {
 		const api = new StorageNeonApi();
 		const props = baseProps(api, cwd);
+		const file = join(cwd, ".env.local");
+		writeFileSync(
+			file,
+			"AWS_ENDPOINT_URL_S3=https://br-parent.storage.fake.neon.tech\n",
+		);
 		const logged = await captureLog(async () => {
-			await autoPullEnvAfterPin({ ...props, envPull: true });
+			await pullEnvBeforeHooks(
+				{ ...props, envPull: true },
+				{
+					branchId: BRANCH_ID,
+					branchName: BRANCH_NAME,
+					usedDefault: false,
+				},
+			);
+			expect(readEnvFile(file).AWS_ACCESS_KEY_ID).toBeDefined();
 			await pull({
 				...props,
 				services: ["postgres", "object-storage"],
 				optionalServices: ["object-storage"],
 			});
 		});
-		expect(api.createCalls).toBe(0);
-		expect(logged.match(/--create-storage-key/g)).toHaveLength(2);
-		const env = readEnvFile(join(cwd, ".env.local"));
+		expect(api.createCalls).toBe(1);
+		expect(logged.match(/Created a new Object Storage key/g)).toHaveLength(
+			1,
+		);
+		const env = readEnvFile(file);
 		expect(env.DATABASE_URL).toBeDefined();
-		expect(env.AWS_ENDPOINT_URL_S3).toBeUndefined();
-		expect(env.AWS_ACCESS_KEY_ID).toBeUndefined();
+		expect(env.AWS_ENDPOINT_URL_S3).toContain(BRANCH_ID);
+		expect(env.AWS_ACCESS_KEY_ID).toBe(api.credentials[0]?.tokenId);
+	});
+
+	it("rejects forced storage creation without storage selected", async () => {
+		const api = new StorageNeonApi();
 		await expect(
 			pull({
-				...props,
-				envKeys: ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"],
-			}),
-		).rejects.toThrow("--create-storage-key");
-		await expect(
-			pull({ ...props, services: ["object-storage", "ai-gateway"] }),
-		).rejects.toThrow("--create-storage-key");
-		await expect(
-			pull({
-				...props,
+				...baseProps(api, cwd),
 				services: ["ai-gateway"],
 				createStorageKey: true,
 			}),
@@ -778,19 +788,28 @@ describe("env pull", () => {
 		expect(api.createCalls).toBe(0);
 	});
 
-	it("keeps the deploy hook's Postgres env when there is no storage key", async () => {
+	it("runs a storage-dependent creation hook once without writing an env file", async () => {
 		const api = new StorageNeonApi();
+		const key = await pullEnvBeforeHooks(
+			{ ...baseProps(api, cwd), envPull: false },
+			{
+				branchId: BRANCH_ID,
+				branchName: BRANCH_NAME,
+				usedDefault: false,
+			},
+		);
 		const env = await resolveHookEnv(
 			{ buckets: { assets: {} } },
 			{ projectId: PROJECT_ID, branch: BRANCH_ID, api },
+			key,
 		);
 		expect(env?.postgres.databaseUrl).toBe(POOLED_DATABASE_URL);
-		expect(env?.storage).toBeUndefined();
-		expect(api.createCalls).toBe(0);
+		expect(env?.storage?.secretAccessKey).toBeTruthy();
+		expect(api.createCalls).toBe(1);
 		if (!env) throw new Error("Expected hook env");
 		vi.stubEnv("AWS_ENDPOINT_URL_S3", "https://previous.example.org");
 		try {
-			await runCheckoutAfterHook({
+			await runCreateAfterHook({
 				cwd,
 				env,
 				git: { available: false, isDirty: false, isDetached: false },
@@ -799,20 +818,73 @@ describe("env pull", () => {
 					projectId: PROJECT_ID,
 					id: BRANCH_ID,
 					name: BRANCH_NAME,
-					created: false,
+					created: true,
 					isDefault: true,
 					isProtected: false,
 				},
 				hooks: {
-					checkout: {
-						after: `node -e "if (process.env.DATABASE_URL && !process.env.AWS_ENDPOINT_URL_S3) require('fs').writeFileSync('hook-ran','ok')"`,
+					create: {
+						after: `node -e "const e = process.env; if (e.DATABASE_URL && e.AWS_ENDPOINT_URL_S3.includes('${BRANCH_ID}') && e.AWS_ACCESS_KEY_ID && e.AWS_SECRET_ACCESS_KEY) require('fs').appendFileSync('hook-ran','ok')"`,
 					},
 				},
 			});
 		} finally {
 			vi.unstubAllEnvs();
 		}
-		expect(existsSync(join(cwd, "hook-ran"))).toBe(true);
+		expect(readFileSync(join(cwd, "hook-ran"), "utf8")).toBe("ok");
+		expect(existsSync(join(cwd, ".env.local"))).toBe(false);
+		expect(existsSync(join(cwd, ".env"))).toBe(false);
+	});
+
+	it("passes a combined credential to the hook without a second issuance", async () => {
+		const api = new StorageNeonApi();
+		const config = { buckets: { assets: {} }, aiGateway: true };
+		writeFileSync(
+			join(cwd, "neon.ts"),
+			`export default ${JSON.stringify(config)};`,
+		);
+		const pulled = await pullEnvBeforeHooks(
+			{ ...baseProps(api, cwd), envPull: true },
+			{
+				branchId: BRANCH_ID,
+				branchName: BRANCH_NAME,
+				usedDefault: false,
+			},
+		);
+		const env = await resolveHookEnv(
+			config,
+			{ projectId: PROJECT_ID, branch: BRANCH_ID, api },
+			pulled,
+		);
+		const file = readEnvFile(join(cwd, ".env.local"));
+		expect(file.NEON_AI_GATEWAY_TOKEN).toBeTruthy();
+		expect(env?.aiGateway?.apiKey === file.NEON_AI_GATEWAY_TOKEN).toBe(
+			true,
+		);
+		expect(
+			env?.storage?.secretAccessKey === file.AWS_SECRET_ACCESS_KEY,
+		).toBe(true);
+		expect(api.createCalls).toBe(1);
+	});
+
+	it("does not issue a key for a hook after a failed destination check", async () => {
+		const api = new StorageNeonApi();
+		const pulled = await pullEnvBeforeHooks(
+			{ ...baseProps(api, cwd), envPull: true, file: "missing-dir/.env" },
+			{
+				branchId: BRANCH_ID,
+				branchName: BRANCH_NAME,
+				usedDefault: false,
+			},
+		);
+		expect(pulled).toBe("failed");
+		const env = await resolveHookEnv(
+			{ buckets: { assets: {} } },
+			{ projectId: PROJECT_ID, branch: BRANCH_ID, api },
+			pulled,
+		);
+		expect(env).toBeUndefined();
+		expect(api.createCalls).toBe(0);
 	});
 
 	it("refreshes the locally selected key after rotation even with another default", async () => {
@@ -928,12 +1000,10 @@ describe("env pull", () => {
 				envPull: false,
 			});
 		});
-		expect(logged).toContain(
-			`env pull --project-id ${PROJECT_ID} --branch ${BRANCH_ID} --context-file '${contextFile}' --config '${config}' --create-storage-key`,
-		);
-		expect(logged).toContain("without --no-env-pull");
+		expect(logged).toContain("Created a new Object Storage key");
+		expect(api.credentials[0]?.branchId).toBe(BRANCH_ID);
 		expect(existsSync(join(cwd, ".env.app"))).toBe(false);
-		expect(api.createCalls).toBe(0);
+		expect(api.createCalls).toBe(1);
 	});
 
 	it("reports issuance even when gateway cleanup fails before writing the file", async () => {
@@ -977,23 +1047,24 @@ describe("env pull", () => {
 		const result = await pull(props);
 		expect(result).toMatchObject({
 			status: "written",
-			credential: { storageKey: "missing" },
+			credential: { storageKey: "created" },
 		});
 		expect(readEnvFile(join(cwd, ".env.local")).DATABASE_URL).toBeDefined();
-		await expect(
-			pull({ ...props, services: ["object-storage"] }),
-		).rejects.toThrow("--create-storage-key");
-		expect(api.createCalls).toBe(0);
+		const again = await pull({ ...props, services: ["object-storage"] });
+		expect(again).toMatchObject({ credential: { storageKey: "kept" } });
+		expect(api.createCalls).toBe(1);
 	});
 
-	it("includes the selected file in the storage recovery command", async () => {
-		await expect(
-			pull({
-				...baseProps(new StorageNeonApi(), cwd),
-				file: ".env custom",
-				services: ["object-storage"],
-			}),
-		).rejects.toThrow("--file '.env custom'");
+	it("writes a new storage pair to the selected file", async () => {
+		await pull({
+			...baseProps(new StorageNeonApi(), cwd),
+			file: ".env custom",
+			envKeys: ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"],
+		});
+		expect(Object.keys(readEnvFile(join(cwd, ".env custom")))).toEqual([
+			"AWS_ACCESS_KEY_ID",
+			"AWS_SECRET_ACCESS_KEY",
+		]);
 	});
 
 	it("checks the output directory before creating a storage key", async () => {
@@ -1064,8 +1135,102 @@ describe("env pull", () => {
 		expect(logged).toContain("Kept the local Object Storage key");
 
 		expect(api.createCalls).toBe(0);
-		expect(api.revealCalls).toBe(1);
+		expect(api.revealCalls).toBe(2);
 		expect(readFileSync(join(cwd, ".env.local"), "utf8")).toBe(afterFirst);
+	});
+
+	it.each([
+		"link",
+		"init",
+	])("refreshes a rotated default during %s", async (command) => {
+		const api = new DefaultCredsNeonApi();
+		const props = baseProps(api, cwd);
+		await pull(props);
+		const file = join(cwd, ".env.local");
+		const previous = readEnvFile(file);
+		const rotated = crypto.randomUUID();
+		const reveal = api.revealCredential.bind(api);
+		api.revealCredential = async (...args) => ({
+			...(await reveal(...args)),
+			s3SecretAccessKey: rotated,
+		});
+		if (command === "link")
+			await autoPullEnvAfterPin({ ...props, envPull: true });
+		else await pull(props, { announce: true });
+		const current = readEnvFile(file);
+		expect(current.AWS_ACCESS_KEY_ID).toBe(previous.AWS_ACCESS_KEY_ID);
+		expect(current.AWS_SECRET_ACCESS_KEY === rotated).toBe(true);
+		expect(api.createCalls).toBe(0);
+	});
+
+	it.each([
+		"combined",
+		"storage only",
+		"independent",
+	])("refreshes only selected halves after rotation: %s", async (mode) => {
+		const api = new StorageNeonApi();
+		const props = baseProps(api, cwd);
+		if (mode === "independent")
+			await pull({ ...props, services: ["ai-gateway"] });
+		await pull(props, { implyAiGateway: true });
+		const file = join(cwd, ".env.local");
+		const previous = readEnvFile(file);
+		const issued = api.issued.get(previous.AWS_ACCESS_KEY_ID);
+		if (!issued) throw new Error("Expected a storage key");
+		issued.s3SecretAccessKey = crypto.randomUUID();
+		issued.apiToken = crypto.randomUUID();
+		const count = api.createCalls;
+		const outcome =
+			mode === "storage only"
+				? await pull({ ...props, services: ["object-storage"] })
+				: await pull(props, { implyAiGateway: true });
+		const current = readEnvFile(file);
+		expect(current.AWS_SECRET_ACCESS_KEY === issued.s3SecretAccessKey).toBe(
+			true,
+		);
+		expect(
+			current.NEON_AI_GATEWAY_TOKEN ===
+				(mode === "combined"
+					? issued.apiToken
+					: previous.NEON_AI_GATEWAY_TOKEN),
+		).toBe(true);
+		expect(
+			outcome.status === "written" &&
+				outcome.credential?.fresh.includes("NEON_AI_GATEWAY_TOKEN"),
+		).toBe(mode === "combined");
+		expect(api.createCalls).toBe(count);
+	});
+
+	it("overlaps storage refresh with independent reads and fails before gateway issuance", async () => {
+		const api = new StorageNeonApi();
+		const props = baseProps(api, cwd);
+		await pull(props);
+		const reads = new Set<string>();
+		const storage = api.getProjectBranchStorage.bind(api);
+		const roles = api.listBranchRoles.bind(api);
+		const databases = api.listBranchDatabases.bind(api);
+		api.getProjectBranchStorage = (...args) => {
+			reads.add("storage");
+			return storage(...args);
+		};
+		api.listBranchRoles = (...args) => {
+			reads.add("roles");
+			return roles(...args);
+		};
+		api.listBranchDatabases = (...args) => {
+			reads.add("databases");
+			return databases(...args);
+		};
+		api.revealCredential = async () => {
+			reads.clear();
+			await new Promise<void>((resolve) => setImmediate(resolve));
+			expect(reads).toEqual(new Set(["storage", "roles", "databases"]));
+			throw new PlatformError(ErrorCode.ServerError, "Refresh failed");
+		};
+		await expect(pull(props, { implyAiGateway: true })).rejects.toThrow(
+			"Refresh failed",
+		);
+		expect(api.createCalls).toBe(1);
 	});
 
 	it("keeps a shared storage key when the gateway switches to its default", async () => {
@@ -3043,15 +3208,12 @@ describe("env pull with envFiles in neon.ts", () => {
 		);
 		const api = new StorageNeonApi();
 
-		const warning = await captureLog(async () => {
+		const logged = await captureLog(async () => {
 			await pull({ ...baseProps(api, cwd), roleName: "neondb_owner" });
 		});
-		expect(warning).toContain("--create-storage-key");
-		expect(warning).toContain("--role-name neondb_owner");
-		expect(warning).not.toContain("--service object-storage");
-		await captureLog(async () => {
-			await pull({ ...baseProps(api, cwd), createStorageKey: true });
-		});
+		expect(logged.match(/Created a new Object Storage key/g)).toHaveLength(
+			1,
+		);
 		writeFileSync(join(cwd, "apps/web/.env.local"), "APP_NAME=web\n");
 		await captureLog(async () => {
 			await pull(baseProps(api, cwd));
@@ -3501,6 +3663,41 @@ describe("env pull flags", () => {
 		expect(api.createCalls).toBe(1);
 		expect(second.AWS_ACCESS_KEY_ID).toBe(env.AWS_ACCESS_KEY_ID);
 		expect(second.AWS_SECRET_ACCESS_KEY).toBe(env.AWS_SECRET_ACCESS_KEY);
+	});
+
+	it("reuses the only recoverable CLI key across fresh files after a legacy 409", async () => {
+		const api = new DefaultCredsNeonApi();
+		api.credentials[0].name = `neon-env ${BRANCH_NAME}`;
+		api.unrecoverable.add(STORAGE_DEFAULT_TOKEN_ID);
+		for (const file of [".env.first", ".env.second"]) {
+			await runPull(["-s", "object-storage", "--file", file], api);
+			const env = readEnvFile(join(cwd, file));
+			expect(env.AWS_ACCESS_KEY_ID).toBe(api.credentials.at(-1)?.tokenId);
+			expect(env.AWS_SECRET_ACCESS_KEY).toBeTruthy();
+		}
+		expect(api.createCalls).toBe(1);
+	});
+
+	it("does not choose between two recoverable CLI keys in a fresh file", async () => {
+		const api = new StorageNeonApi();
+		const args = ["-s", "object-storage"];
+		await runPull(args, api);
+		await runPull([...args, "--create-storage-key"], api);
+		await runPull([...args, "--file", ".env.fresh"], api);
+		expect(api.createCalls).toBe(3);
+		expect(readEnvFile(join(cwd, ".env.fresh")).AWS_ACCESS_KEY_ID).toBe(
+			api.credentials[2]?.tokenId,
+		);
+	});
+
+	it("creates the target of a dangling --file symlink for a database-only pull", async () => {
+		const api = new StorageNeonApi();
+		symlinkSync(".env.target", join(cwd, ".env.link"));
+		await runPull(["-e", "DATABASE_URL", "--file", ".env.link"], api);
+		expect(readEnvFile(join(cwd, ".env.target")).DATABASE_URL).toBe(
+			POOLED_DATABASE_URL,
+		);
+		expect(api.createCalls).toBe(0);
 	});
 
 	it("checks the target before creating a fallback key", async () => {

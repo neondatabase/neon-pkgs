@@ -11,18 +11,16 @@ import type {
 import { runHook } from "@neon/config-runtime";
 import {
 	type FetchEnvKeysOptions,
-	fetchEnvKeysState,
+	fetchEnvKeys,
 	NEON_ENV_VAR_KEYS,
 	type ResolvedNeonEnv,
 } from "@neon-internals/env-core/env";
 
 import type { NeonApiClient } from "../api.js";
-import type { StorageKeyPair } from "../commands/env.js";
-import { createStorageKeyCommand } from "../commands/env_output.js";
+import type { PulledCredentials } from "../commands/env.js";
+import { reportStorageKeyCreated } from "../commands/env_output.js";
 import { log } from "../log.js";
 import { loadProjectConfig } from "../project.js";
-
-type AfterHookEnv = HookEnv & { storageMissing?: boolean };
 
 /**
  * Load the nearest `neon.ts` for hook discovery, or `undefined` when there is none — or when
@@ -234,34 +232,42 @@ const runAfter = async (
  */
 export const resolveHookEnv = async (
 	config: Config,
-	options: FetchEnvKeysOptions & { contextFile?: string; config?: string },
-	pulledKey?: StorageKeyPair,
-): Promise<AfterHookEnv | undefined> => {
+	options: FetchEnvKeysOptions,
+	pulled?: PulledCredentials | "failed",
+): Promise<HookEnv | undefined> => {
 	try {
 		const { accessKeyId, secretAccessKey } = NEON_ENV_VAR_KEYS.storage;
-		const { env, storageKey } = await fetchEnvKeysState(
+		const credentials = pulled === "failed" ? undefined : pulled;
+		const env = await fetchEnvKeys(
 			config,
 			{
 				...options,
-				...(pulledKey && { omitKeys: [accessKeyId, secretAccessKey] }),
+				omitKeys: [
+					...(credentials?.storage
+						? [accessKeyId, secretAccessKey]
+						: []),
+					...(credentials?.gateway
+						? [NEON_ENV_VAR_KEYS.aiGateway.apiKey]
+						: []),
+				],
 				storageKeyPolicy: {
-					create: "never",
-					onMissing(branchId) {
-						log.warning(
-							"No reusable Object Storage key for the after hook. Run `%s`, then rerun the command without --no-env-pull.",
-							createStorageKeyCommand(options, branchId, true),
-						);
+					create: "if-missing",
+					beforeCreate() {
+						if (pulled === "failed")
+							throw new Error(
+								"Cannot create a credential after the env pull failed.",
+							);
 					},
+					onCreated: reportStorageKeyCreated,
 				},
 			},
 			null,
 		);
-		if (pulledKey && env.storage)
-			env.storage = { ...env.storage, ...pulledKey };
-		const resolved = shapeHookEnv(env);
-		return storageKey === "missing"
-			? { ...resolved, storageMissing: true }
-			: resolved;
+		if (credentials?.storage && env.storage)
+			env.storage = { ...env.storage, ...credentials.storage };
+		if (credentials?.gateway && env.aiGateway)
+			env.aiGateway.apiKey = credentials.gateway;
+		return shapeHookEnv(env);
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err);
 		log.warning("Could not resolve env for the after hook: %s", message);
@@ -332,7 +338,7 @@ export const shapeHookEnv = (resolved: ResolvedNeonEnv): HookEnv => ({
 });
 
 /** Re-derive the OS-level env vars from a {@link HookEnv} for shell-hook injection. */
-const hookEnvToProcessEnv = (env: AfterHookEnv): Record<string, string> => {
+const hookEnvToProcessEnv = (env: HookEnv): Record<string, string> => {
 	const out: Record<string, string> = {
 		DATABASE_URL: env.postgres.databaseUrl,
 		DATABASE_URL_UNPOOLED: env.postgres.databaseUrlUnpooled,
@@ -352,11 +358,6 @@ const hookEnvToProcessEnv = (env: AfterHookEnv): Record<string, string> => {
 		out.AWS_SECRET_ACCESS_KEY = env.storage.secretAccessKey;
 		out.AWS_ENDPOINT_URL_S3 = env.storage.endpoint;
 		out.AWS_REGION = env.storage.region;
-	} else if (env.storageMissing) {
-		// Shell hooks inherit the parent environment, which may still target another branch.
-		out.AWS_ACCESS_KEY_ID = "";
-		out.AWS_SECRET_ACCESS_KEY = "";
-		out.AWS_ENDPOINT_URL_S3 = "";
 	}
 	if (env.aiGateway) {
 		out.NEON_AI_GATEWAY_TOKEN = env.aiGateway.apiKey;

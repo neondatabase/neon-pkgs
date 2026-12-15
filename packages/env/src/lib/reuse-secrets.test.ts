@@ -448,12 +448,10 @@ describe("fetchEnvReusingSecrets", () => {
 			projectId,
 			branch: "main",
 			env: {},
-			storageKeyPolicy: {
-				create: "never",
-				onMissing: () => expect.fail("Missing legacy key"),
-			},
+			storageKeyPolicy: { create: "if-missing" },
 		});
 		expect(callsTo(api, "createCredential")).toBe(1);
+		expect(second.credential.storageKey).toBe("revealed");
 		expect(second.vars.AWS_ACCESS_KEY_ID).toBe(
 			minted.vars.AWS_ACCESS_KEY_ID,
 		);

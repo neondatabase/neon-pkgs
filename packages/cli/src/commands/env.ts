@@ -53,21 +53,21 @@ import {
 	resolveBranchRef,
 } from "../utils/enrichers.js";
 import {
-	createStorageKeyCommand,
 	displayPath,
 	formatPulledEnv,
 	pulledBranch,
+	reportStorageKeyCreated,
 	staleStorageWarning,
 } from "./env_output.js";
 
-export type StorageKeyPair = Pick<
-	NeonStorageEnv,
-	"accessKeyId" | "secretAccessKey"
->;
+export type PulledCredentials = {
+	storage?: Pick<NeonStorageEnv, "accessKeyId" | "secretAccessKey">;
+	gateway?: string;
+};
 
 export type EnvPullProps = BranchScopeProps & {
 	createStorageKey?: boolean;
-	onStorageKey?: (pair: StorageKeyPair) => void;
+	onCredentials?: (credentials: PulledCredentials) => void;
 	/** Target dotenv file, relative to cwd. Defaults to {@link resolveEnvFilePath}'s choice in the project directory. */
 	file?: string;
 	/** Working directory to resolve neon.ts / write the .env file in. Defaults to cwd (tests). */
@@ -281,7 +281,6 @@ export const builder = (argv: yargs.Argv) =>
 					},
 					{
 						announce: true,
-						createStorageIfMissing: true,
 						implyAiGateway:
 							rawServices === undefined &&
 							rawEnvKeys === undefined,
@@ -373,8 +372,6 @@ const STALE_STORAGE_KEYS: readonly string[] = [
 export const pull = async (
 	props: EnvPullProps,
 	opts: {
-		/** Explicit pulls and checkout of a newly created branch can provision storage. */
-		createStorageIfMissing?: boolean;
 		/** Names the branch in the summary; for callers that don't report it themselves. */
 		announce?: boolean;
 		implyAiGateway?: boolean;
@@ -434,13 +431,6 @@ export const pull = async (
 			: undefined,
 	);
 	const targets = targetFiles.map((file) => {
-		if (
-			(props.createStorageKey || opts.createStorageIfMissing) &&
-			listedFrom === undefined
-		) {
-			const problem = envFileProblem(file);
-			if (problem) throw new Error(`Cannot write ${file}: ${problem}.`);
-		}
 		const existed = existsSync(file);
 		return { file, existed, env: existed ? readEnvFile(file) : {} };
 	});
@@ -466,36 +456,18 @@ export const pull = async (
 			branchId,
 			env,
 			storageKeyPolicy: {
-				refreshDefault: Boolean(
-					props.onStorageKey || opts.createStorageIfMissing,
-				),
-				create: props.createStorageKey
-					? "always"
-					: opts.createStorageIfMissing
-						? "if-missing"
-						: "never",
-				onCreated() {
-					process.stderr.write(
-						"Created a new Object Storage key. Existing keys stay active.\n",
-					);
-				},
-				onMissing() {
-					const command = createStorageKeyCommand(
-						props,
-						branchId,
-						Boolean(policy),
-					);
-					const message =
-						`No reusable Object Storage key on branch ${branchId}. ` +
-						`To create one, run \`${command}\`.`;
-					if (
-						selectedKeys &&
-						!props.optionalServices?.includes("object-storage")
-					) {
-						throw new Error(message);
+				create: props.createStorageKey ? "always" : "if-missing",
+				beforeCreate() {
+					if (listedFrom !== undefined) return;
+					for (const file of targetFiles) {
+						const problem = envFileProblem(file);
+						if (problem)
+							throw new Error(
+								`Cannot write ${file}: ${problem}.`,
+							);
 					}
-					log.warning("Skipped Object Storage. %s", message);
 				},
+				onCreated: reportStorageKeyCreated,
 			},
 			...(policy !== undefined ? { policy: policy?.config ?? null } : {}),
 			...(props.services !== undefined
@@ -520,12 +492,18 @@ export const pull = async (
 		});
 
 	const neonVars = pickSelectedVars(pickNeonVars(vars), selectedKeys);
-	if (neonVars.AWS_ACCESS_KEY_ID && neonVars.AWS_SECRET_ACCESS_KEY) {
-		props.onStorageKey?.({
-			accessKeyId: neonVars.AWS_ACCESS_KEY_ID,
-			secretAccessKey: neonVars.AWS_SECRET_ACCESS_KEY,
-		});
-	}
+	props.onCredentials?.({
+		...(neonVars.AWS_ACCESS_KEY_ID &&
+			neonVars.AWS_SECRET_ACCESS_KEY && {
+				storage: {
+					accessKeyId: neonVars.AWS_ACCESS_KEY_ID,
+					secretAccessKey: neonVars.AWS_SECRET_ACCESS_KEY,
+				},
+			}),
+		...(neonVars.NEON_AI_GATEWAY_TOKEN && {
+			gateway: neonVars.NEON_AI_GATEWAY_TOKEN,
+		}),
+	});
 	if (Object.keys(neonVars).length === 0) {
 		const skippedUnsupportedOnly =
 			dropped !== null &&
@@ -542,7 +520,6 @@ export const pull = async (
 	}
 
 	const storageUnresolved =
-		credential.storageKey === "missing" ||
 		noBuckets !== undefined ||
 		(undeployed ?? []).some((id) => id.startsWith("bucket:"));
 
@@ -845,22 +822,22 @@ export type AutoPullResult =
 	| { status: "skipped" }
 	| { status: "failed"; message: string };
 
-/** Keep the resolved pair out of the report printed by the CLI. */
+/** Keep hook secrets out of the report printed by the CLI. */
 export async function pullEnvBeforeHooks(
 	props: EnvPullProps & { envPull: boolean },
-	branch: ResolvedBranchRef & { created?: boolean },
-): Promise<StorageKeyPair | undefined> {
-	let storageKey: StorageKeyPair | undefined;
-	await autoPullEnvAfterPin(
+	branch: ResolvedBranchRef,
+): Promise<PulledCredentials | "failed" | undefined> {
+	let credentials: PulledCredentials | undefined;
+	const result = await autoPullEnvAfterPin(
 		{
 			...props,
-			onStorageKey: (pair) => {
-				storageKey = pair;
+			onCredentials: (resolved) => {
+				credentials = resolved;
 			},
 		},
 		branch,
 	);
-	return storageKey;
+	return result.status === "failed" ? "failed" : credentials;
 }
 
 /**
@@ -874,7 +851,7 @@ export async function pullEnvBeforeHooks(
  */
 export const autoPullEnvAfterPin = async (
 	props: EnvPullProps & { envPull: boolean },
-	branch?: ResolvedBranchRef & { created?: boolean },
+	branch?: ResolvedBranchRef,
 ): Promise<AutoPullResult> => {
 	if (!props.envPull) {
 		log.info(chalk.dim(ENV_PULL_SKIPPED_HINT));
@@ -883,7 +860,6 @@ export const autoPullEnvAfterPin = async (
 	try {
 		return await pull(props, {
 			bundled: true,
-			createStorageIfMissing: branch?.created === true,
 			...(branch ? { branch } : {}),
 		});
 	} catch (err) {

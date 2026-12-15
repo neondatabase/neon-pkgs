@@ -21,6 +21,7 @@ import {
 	type NeonBranchSnapshot,
 	type NeonBranchStorageSnapshot,
 	type NeonCredentialMeta,
+	type NeonCredentialReveal,
 	type NeonDatabaseSnapshot,
 	type NeonEndpointSnapshot,
 	type NeonRealtimeSecret,
@@ -865,23 +866,24 @@ export async function fetchEnvKeys(
 }
 
 export type StorageKeyPolicy = {
-	create: "always" | "if-missing" | "never";
-	refreshDefault?: boolean;
+	create: "always" | "if-missing";
+	/** Validate the destination before issuing a storage or gateway credential. */
+	beforeCreate?: () => void;
 	onCreated?: () => void;
-	/** A required selection can fail here before a separate gateway credential is issued. */
-	onMissing: (branchId: string) => void;
 };
 
-export type StorageKeyAction = "revealed" | "created" | "missing";
+export type StorageKeyAction = "revealed" | "created";
 
 export type FetchEnvKeysState = {
 	env: ResolvedNeonEnv;
 	storageKey?: StorageKeyAction;
+	refreshed?: NeonCredentialReveal;
 };
 
 export type FetchEnvKeysOptions = FetchEnvOptions & {
 	/** CLI pulls and hooks can also reuse keys issued by an earlier pull. */
 	storageKeyPolicy?: StorageKeyPolicy;
+	refreshStorageId?: string;
 	/** Defaults to `declared`. See {@link FunctionHostSuffixMode}. */
 	functionHostSuffix?: FunctionHostSuffixMode;
 	/**
@@ -942,6 +944,10 @@ export async function fetchEnvKeysState(
 	// used, so an error from an earlier read is still the one reported. The function host
 	// suffix reuses a connection URI's host when one is fetched anyway; otherwise it reads the
 	// branch's compute endpoint, so a functions-only pull needs no role or database.
+	const refreshId = options.refreshStorageId;
+	const refreshRead = refreshId
+		? started(() => revealStorageKey(api, projectId, branch.id, refreshId))
+		: null;
 	const storageRead = wantsStorage
 		? started(() => api.getProjectBranchStorage(projectId, branch.id))
 		: null;
@@ -1128,6 +1134,8 @@ export async function fetchEnvKeysState(
 	const wantsGatewayCredential = gatewayEnabled && wants(K.aiGateway.apiKey);
 	const wantsCredential = wantsStorageCredential || wantsGatewayCredential;
 	let storageKey: StorageKeyAction | undefined;
+	// A refresh failure must stop issuance even when only the gateway still needs a key.
+	const refreshed = await refreshRead;
 
 	if (wantsStorage || wantsGateway) {
 		// Read the branch's storage settings *before* minting: a policy that declares buckets
@@ -1163,7 +1171,7 @@ export async function fetchEnvKeysState(
 			: null;
 
 		storageKey = secrets?.storageKey;
-		if (storage && storageKey !== "missing") {
+		if (storage) {
 			const storageEnv: Partial<NeonStorageEnv> = {};
 			if (secrets && wants(K.storage.accessKeyId)) {
 				storageEnv.accessKeyId = secrets.accessKeyId;
@@ -1198,7 +1206,11 @@ export async function fetchEnvKeysState(
 		}
 	}
 
-	return { env: result, ...(storageKey && { storageKey }) };
+	return {
+		env: result,
+		...(storageKey && { storageKey }),
+		...(refreshed && { refreshed }),
+	};
 }
 
 export type BranchPolicy = {
@@ -1397,30 +1409,50 @@ export const canReuseStorageKey = (
 	meta.principalType === "user" &&
 	credentialScopesSatisfied(meta.scopes, ["storage:read", "storage:write"]);
 
-/** Without a local ID, only the branch default or an unambiguous CLI key is safe to select. */
-function reusableStorageKeys(
+/** A legacy key can still be live yet unusable in a checkout without its saved secret. */
+async function reusableStorageKey(
+	api: NeonApi,
+	projectId: string,
 	listed: NeonCredentialMeta[],
 	branchId: string,
 	branchName: string,
 	now: number,
-): NeonCredentialMeta[] {
+): Promise<NeonCredentialReveal | null> {
 	const eligible = listed.filter(
 		(meta) =>
 			isLiveCredential(meta, now) && canReuseStorageKey(meta, branchId),
 	);
 	const standard = defaultStorageCredential(eligible, now);
-	const ours = eligible.filter(
-		(meta) =>
-			meta.name === PULLED_STORAGE_KEY_NAME ||
-			meta.name === credentialName(branchName),
-	);
-	return [
-		...(standard ? [standard] : []),
-		...(ours.length === 1 ? ours : []),
-	];
+	if (standard) {
+		const key = await revealStorageKey(
+			api,
+			projectId,
+			branchId,
+			standard.tokenId,
+		);
+		if (key) return key;
+	}
+	let candidate: NeonCredentialReveal | null = null;
+	for (const meta of eligible) {
+		if (
+			meta.name !== PULLED_STORAGE_KEY_NAME &&
+			meta.name !== credentialName(branchName)
+		)
+			continue;
+		const key = await revealStorageKey(
+			api,
+			projectId,
+			branchId,
+			meta.tokenId,
+		);
+		if (!key) continue;
+		if (candidate) return null;
+		candidate = key;
+	}
+	return candidate;
 }
 
-export async function revealStorageKey(
+async function revealStorageKey(
 	api: NeonApi,
 	projectId: string,
 	branchId: string,
@@ -1438,8 +1470,6 @@ export async function revealStorageKey(
 
 /**
  * Resolve secrets for object storage / the AI Gateway.
- *
- * Direct pulls and checkout of a newly created branch can mint a missing storage key.
  *
  * A caller that already holds secrets for those defaults should leave the secret keys out
  * of `keys` (see {@link fetchEnvReusingSecrets}) instead of revealing them again.
@@ -1479,45 +1509,40 @@ async function resolveBranchCredentialSecrets(args: {
 					),
 				)
 			: null;
-	let storageKey: StorageKeyAction = "missing";
+	let storageKey: StorageKeyAction | undefined;
 	if (needsStorage && policy?.create !== "always") {
-		const candidates = policy
-			? reusableStorageKeys(live, args.branchId, args.branchName, now)
-			: [defaultStorageCredential(live, now)];
-		for (const candidate of candidates) {
-			if (!candidate) continue;
-			const { api, projectId, branchId } = args;
-			const revealed = policy
-				? await revealStorageKey(
-						api,
-						projectId,
-						branchId,
-						candidate.tokenId,
-					)
-				: await api.revealCredential(
-						projectId,
-						branchId,
-						candidate.tokenId,
-					);
-			if (!revealed) continue;
+		const { api, projectId, branchId, branchName } = args;
+		const standard = defaultStorageCredential(live, now);
+		const revealed = policy
+			? await reusableStorageKey(
+					api,
+					projectId,
+					live,
+					branchId,
+					branchName,
+					now,
+				)
+			: standard &&
+				(await api.revealCredential(
+					projectId,
+					branchId,
+					standard.tokenId,
+				));
+		if (revealed) {
 			secrets.accessKeyId = revealed.tokenId;
 			secrets.secretAccessKey = revealed.s3SecretAccessKey;
 			storageKey = "revealed";
-			break;
 		}
-	}
-	const missingStorage = needsStorage && storageKey === "missing";
-	if (missingStorage && policy?.create === "never") {
-		policy.onMissing(args.branchId);
 	}
 	if (gatewayReveal) {
 		const revealed = await gatewayReveal;
 		secrets.apiToken = revealed.apiToken;
 	}
 
-	const createStorage = missingStorage && policy?.create !== "never";
+	const createStorage = needsStorage && !storageKey;
 	const missingGateway = needsGateway && gatewayDefault === null;
 	if (createStorage || missingGateway) {
+		policy?.beforeCreate?.();
 		const minted = await mintBranchCredential({
 			...args,
 			name:
@@ -1541,7 +1566,7 @@ async function resolveBranchCredentialSecrets(args: {
 		}
 	}
 
-	return needsStorage ? { ...secrets, storageKey } : secrets;
+	return storageKey ? { ...secrets, storageKey } : secrets;
 }
 
 async function mintBranchCredential(args: {

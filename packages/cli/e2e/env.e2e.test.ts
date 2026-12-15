@@ -200,6 +200,106 @@ describe.sequential("e2e — neon env pull against the real API", () => {
 			).toBe(true);
 		});
 
+		it("link and init refresh the storage default after rotation", async () => {
+			const dir = scratch();
+			const options = inDir(dir);
+			writeFileSync(
+				join(dir, "neon.ts"),
+				"export default { buckets: { uploads: {} } };",
+			);
+			const target = [
+				"--project-id",
+				projectId,
+				"--branch",
+				branchId,
+				"-y",
+			];
+			const linked = await runCli(["link", ...target], options);
+			expect(linked.code, linked.stderr).toBe(0);
+			const file = join(dir, ".env.local");
+			const path = `/projects/${projectId}/branches/${branchId}/credentials`;
+			const count = async () =>
+				(await apiRequest<{ credentials: unknown[] }>(path)).credentials
+					.length;
+			const initial = await count();
+			for (const command of [["link"], ["init", "--no-agent-setup"]]) {
+				const previous = readEnvFile(file);
+				const rotated = await apiRequest<{
+					token_id: string;
+					s3_secret_access_key: string;
+				}>(`${path}/${previous.AWS_ACCESS_KEY_ID}/rotate`, {
+					method: "POST",
+				});
+				const result = await runCli([...command, ...target], options);
+				expect(result.code, result.stderr).toBe(0);
+				const current = readEnvFile(file);
+				expect(
+					current.AWS_ACCESS_KEY_ID === previous.AWS_ACCESS_KEY_ID,
+				).toBe(true);
+				expect(current.AWS_ACCESS_KEY_ID === rotated.token_id).toBe(
+					true,
+				);
+				expect(
+					current.AWS_SECRET_ACCESS_KEY !==
+						previous.AWS_SECRET_ACCESS_KEY,
+				).toBe(true);
+				expect(
+					current.AWS_SECRET_ACCESS_KEY ===
+						rotated.s3_secret_access_key,
+				).toBe(true);
+				expect(await count()).toBe(initial);
+			}
+		});
+
+		it("runs create.after once with storage when checkout skips the env file", async () => {
+			const dir = scratch();
+			const options = inDir(dir);
+			const linked = await runCli(
+				[
+					"link",
+					"--project-id",
+					projectId,
+					"--branch",
+					branchId,
+					"--no-env-pull",
+				],
+				options,
+			);
+			expect(linked.code, linked.stderr).toBe(0);
+			writeFileSync(
+				join(dir, "neon.ts"),
+				`
+				import { appendFileSync } from "node:fs";
+				export default {
+					buckets: { uploads: {} },
+					experimental: { hooks: { create: { after({ env }) {
+						if (env.storage?.accessKeyId && env.storage.secretAccessKey &&
+							env.storage.endpoint && env.storage.region)
+							appendFileSync("hook-status", "ready");
+					} } } }
+				};
+			`,
+			);
+			const checkout = await runCli(
+				["checkout", "e2e-hook", "--create", "--no-env-pull"],
+				options,
+			);
+			expect(checkout.code, checkout.stderr).toBe(0);
+			expect(existsSync(join(dir, ".env.local"))).toBe(false);
+			expect(existsSync(join(dir, ".env"))).toBe(false);
+			expect(readFileSync(join(dir, "hook-status"), "utf8")).toBe(
+				"ready",
+			);
+			const again = await runCli(["checkout", "e2e-hook"], options);
+			expect(again.code, again.stderr).toBe(0);
+			expect(again.stderr).toContain(
+				"Reused an existing Object Storage key",
+			);
+			expect(readFileSync(join(dir, "hook-status"), "utf8")).toBe(
+				"ready",
+			);
+		});
+
 		it("pull, checkout and deploy write the rotated secret and pass it to both hooks", async () => {
 			const dir = scratch();
 			const options = inDir(dir);
