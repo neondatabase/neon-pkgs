@@ -211,7 +211,7 @@ describe("pushConfig", () => {
 				branchId: "br-main",
 			}),
 		).rejects.toThrow(
-			'Neon Auth on branch br-main was set up with the "stack" provider, and neon.ts enables "better_auth". Neon Auth stays enabled with that provider, and running the push again keeps it.',
+			'Neon Auth on branch main was set up with the "stack" provider, and `auth` in neon.ts expects "better_auth". Running the push again applies the remaining changes, and Neon Auth keeps the "stack" provider.',
 		);
 	});
 

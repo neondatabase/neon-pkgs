@@ -866,7 +866,7 @@ async function applyStep(
 			) {
 				throw new PlatformError(
 					ErrorCode.Conflict,
-					`Neon Auth on branch ${step.branchId} was set up with the "${auth.authProvider}" provider, and neon.ts enables "better_auth". Neon Auth stays enabled with that provider, and running the push again keeps it.`,
+					`Neon Auth on branch ${step.branchName} was set up with the "${auth.authProvider}" provider, and \`auth\` in neon.ts expects "better_auth". Running the push again applies the remaining changes, and Neon Auth keeps the "${auth.authProvider}" provider.`,
 				);
 			}
 			return {
