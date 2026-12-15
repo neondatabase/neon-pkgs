@@ -583,11 +583,13 @@ The human-readable summary line goes to stderr and the diff body to stdout, so `
 
 1. **`--service` and/or `--env`**, when you pass either — their union is the complete selection, ignoring `neon.ts` and unselected branch variables. `--service` adds a service's complete variable bundle; `--env` adds only the individual variables you name.
 2. **`--config ./neon.ts`** limits the pull to the core variables and the services declared in that file.
-3. **By default**, `neon env pull` writes the core variables and every enabled branch service, including Neon Auth, the Data API, Realtime and Object Storage, even when `neon.ts` omits them. It also requests the AI Gateway, which has no branch-level enabled flag and may require a new branch credential. The CLI skips services you explicitly disable in `neon.ts`, for example `aiGateway: false`.
+3. **By default**, `neon env pull` writes the core variables and every enabled branch service, including Neon Auth, the Data API, Realtime and Object Storage, even when `neon.ts` omits them. The CLI skips services you explicitly disable in `neon.ts`, for example `aiGateway: false`.
+
+The AI Gateway has no branch-level enabled flag. With `neon.ts`, a plain pull includes it only when declared or when the file already has `NEON_AI_GATEWAY_*` values. Without `neon.ts`, a plain pull includes it by default. To add the gateway explicitly, run `neon env pull --service ai-gateway`. This can reveal or mint a branch credential.
 
 On an unclaimed Claimable Neon project, `neon.ts` is still the source of truth when it only declares Postgres, Auth, and the Data API. A `neon.ts` that declares AI Gateway, Functions, or Object Storage fails: those cannot be used until the project is claimed. Without a `neon.ts`, a bare pull writes provisioned Postgres, Auth, and Data API. Naming AI Gateway, Functions, or Object Storage with `--service` / `--env` warns and writes nothing for them. `--config` selects the policy file, the same flag as `claim create` and `config plan`.
 
-If the gateway can't be resolved, it is dropped with a warning and the rest of the pull still lands. Gateway variables already in your file for *this* branch are left alone — a pull that couldn't reach the gateway is no evidence the branch has stopped having one — while ones left over from a different branch are pruned like any other stale value.
+If the CLI infers the gateway and cannot list credentials, it warns and skips the gateway. It keeps gateway variables for the current branch and removes those from a different branch.
 
 ```bash
 # Refresh the linked branch's vars in place

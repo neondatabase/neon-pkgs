@@ -154,10 +154,12 @@ export const builder = (argv: yargs.Argv) =>
 					.epilogue(
 						[
 							"",
-							"By default, pull every enabled branch service and the AI Gateway,",
-							"including services omitted from neon.ts. Use --config to pull only",
-							"what a policy declares. --service and --env override the policy",
-							"and combine as a union.",
+							"By default, pull enabled branch services, even those omitted from",
+							"neon.ts. With neon.ts, include the AI Gateway only when declared",
+							"or already in the env file. aiGateway: false disables that refresh.",
+							"Without neon.ts, a plain pull includes the AI Gateway.",
+							"Use --config to pull only what a policy declares. --service and",
+							"--env override the policy and combine as a union.",
 							"",
 							"On an unclaimed Claimable Neon project, neon.ts is still the source",
 							"of truth when it only declares Postgres, Auth, the Data API, and",
@@ -325,7 +327,7 @@ export const pull = async (
 	opts: {
 		/** Names the branch in the summary; for callers that don't report it themselves. */
 		announce?: boolean;
-		/** Plain `env pull` includes services outside the local policy and implies the AI Gateway. */
+		/** Plain `env pull` discovers enabled services and implies the gateway without a policy. */
 		allServices?: boolean;
 		/** Bundled into `link` / `checkout` / `deploy`. */
 		bundled?: boolean;
@@ -368,12 +370,6 @@ export const pull = async (
 	const fileExisted = existsSync(targetPath);
 	const existingEnv = fileExisted ? readEnvFile(targetPath) : {};
 	const env = { ...process.env, ...existingEnv };
-	// A JWKS inherited from the shell cannot identify a URL saved in the file.
-	const { baseUrl, jwksUrl } = NEON_ENV_VAR_KEYS.auth;
-	if (baseUrl in existingEnv || jwksUrl in existingEnv) {
-		env[baseUrl] = existingEnv[baseUrl];
-		env[jwksUrl] = existingEnv[jwksUrl];
-	}
 	const refreshServices = opts.bundled
 		? servicesInFile(existingEnv)
 		: opts.allServices
@@ -389,6 +385,7 @@ export const pull = async (
 			projectId: props.projectId,
 			branchId,
 			env,
+			requireAuthMatch: true,
 			...(props.services !== undefined
 				? { services: props.services }
 				: {}),

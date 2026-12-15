@@ -19,7 +19,10 @@ import {
 	plan,
 	pullConfig,
 } from "@neon/config-runtime";
-import { NEON_ENV_VAR_KEYS } from "@neon-internals/env-core/env";
+import {
+	NEON_ENV_VAR_KEYS,
+	settledRealtime,
+} from "@neon-internals/env-core/env";
 import {
 	type CredentialOutcome,
 	fetchEnvReusingSecrets,
@@ -63,6 +66,8 @@ export type DevEnvContext = {
 	 * keeping them.
 	 */
 	env?: NodeJS.ProcessEnv;
+	/** File pulls may have changed the saved Auth URL and JWKS independently. */
+	requireAuthMatch?: boolean;
 	/**
 	 * Resolve env for exactly these services, ignoring any `neon.ts`. This is
 	 * `env pull --service`: an explicit selection is the user overriding the policy, so the
@@ -436,8 +441,12 @@ const resolveClaimableNeonEnvVars = async (
  * handle them.
  */
 export const resolveNeonEnvVars = async (
-	ctx: DevEnvContext,
+	input: DevEnvContext,
 ): Promise<ResolvedNeonEnvVars> => {
+	const ctx =
+		input.projectId && input.branchId && (input.api || input.apiKey)
+			? { ...input, api: envPullApi(apiFor(input)) }
+			: input;
 	if (ctx.claimable) {
 		return await resolveClaimableNeonEnvVars(ctx);
 	}
@@ -474,7 +483,10 @@ export const resolveNeonEnvVars = async (
 				case "realtime":
 					return config.preview?.realtime === undefined;
 				case "ai-gateway":
-					return authoredAiGateway(config) === undefined;
+					return (
+						authoredAiGateway(config) === undefined &&
+						ctx.secretServices?.includes("ai-gateway") === true
+					);
 				case "object-storage":
 					return !declared.includes(service);
 				default:
@@ -532,7 +544,6 @@ export const resolveNeonEnvVars = async (
 			pulled.config,
 			keep,
 		);
-		const requireAuthMatch = ctx.refreshServices !== undefined;
 		// The AI Gateway is resolved separately because it has no read-back state.
 		const resolved =
 			ctx.implyAiGateway ||
@@ -541,7 +552,6 @@ export const resolveNeonEnvVars = async (
 						projectId: ctx.projectId,
 						branchId: ctx.branchId,
 						resolvedBranch,
-						requireAuthMatch,
 						// Storage keys this pull leaves unrefreshed may name the credential a
 						// refreshed gateway token replaces.
 						revokeSuperseded:
@@ -550,7 +560,6 @@ export const resolveNeonEnvVars = async (
 					})
 				: await fetchAndProject(config, ctx, {
 						resolvedBranch,
-						requireAuthMatch,
 					});
 		return {
 			...resolved,
@@ -624,7 +633,6 @@ const resolveWithImpliedGateway = async (
 		branchId: string;
 		resolvedBranch?: NeonBranchSnapshot;
 		revokeSuperseded?: boolean;
-		requireAuthMatch: boolean;
 	},
 ): Promise<ResolvedNeonEnvVars> => {
 	const unreachable = await credentialsUnreachable(ctx, branch);
@@ -679,6 +687,54 @@ const apiFor = (ctx: DevEnvContext): NeonApi =>
 		...(ctx.apiKey ? { apiKey: ctx.apiKey } : {}),
 		...(ctx.apiHost ? { apiHost: ctx.apiHost } : {}),
 	});
+
+function shareRead<Args extends string[], T>(
+	read: (...args: Args) => Promise<T>,
+) {
+	let saved: { args: Args; result: Promise<T> } | undefined;
+	return (...args: Args) => {
+		if (!saved || args.some((arg, index) => arg !== saved?.args[index])) {
+			saved = { args, result: read(...args) };
+		}
+		return saved.result;
+	};
+}
+
+/** Discovery, policy checks and env resolution share reads for this pull only. */
+function envPullApi(api: NeonApi): NeonApi {
+	const reads: Partial<NeonApi> = {
+		listBranchDatabases: shareRead((...args) =>
+			api.listBranchDatabases(...args),
+		),
+		getNeonAuth: shareRead((...args) => api.getNeonAuth(...args)),
+		getNeonDataApi: shareRead((...args) => api.getNeonDataApi(...args)),
+		listCredentials: shareRead((...args) => api.listCredentials(...args)),
+	};
+	const state = api.getProjectBranchRealtime?.bind(api);
+	const secret = api.getProjectBranchRealtimeSecret?.bind(api);
+	if (state) {
+		let readState = shareRead((project: string, branch: string) =>
+			settledRealtime(() => state(project, branch)),
+		);
+		reads.getProjectBranchRealtime = (...args) => readState(...args);
+		if (secret) {
+			reads.getProjectBranchRealtimeSecret = async (project, branch) => {
+				const value = await secret(project, branch);
+				// A rotation started after discovery. Poll the live state again.
+				if (value.pending) readState = state;
+				return value;
+			};
+		}
+	}
+	return new Proxy(api, {
+		get(target, key) {
+			const read = Reflect.get(reads, key);
+			if (read) return read;
+			const method = Reflect.get(target, key);
+			return typeof method === "function" ? method.bind(target) : method;
+		},
+	});
+}
 
 /**
  * Tier-0: resolve exactly what `--service` / `--env` selected, with `neon.ts` ignored.
@@ -753,19 +809,16 @@ const resolvePolicyWithExtras = async (
 	// Declared functions add invocation scope when a fallback credential is needed.
 	const functions = authoredFunctions(policy);
 	if (functions) config.functions = functions;
-	const requireAuthMatch = extra.includes("auth");
 	const revokeSuperseded =
 		config.buckets !== undefined && services.includes("ai-gateway");
 	const resolved = extra.includes("ai-gateway")
 		? await resolveWithImpliedGateway(config, ctx, {
 				projectId,
 				branchId,
-				requireAuthMatch,
 				revokeSuperseded: config.buckets !== undefined,
 			})
 		: await fetchAndProject(config, ctx, {
 				revokeSuperseded,
-				requireAuthMatch,
 			});
 	return {
 		...resolved,
@@ -875,10 +928,7 @@ const readServiceConfig = async (
 		{
 			authEnabled: auth !== null,
 			dataApiEnabled,
-			realtimeEnabled:
-				realtime === null
-					? false
-					: realtime.enabled || realtime.pending,
+			realtimeEnabled: realtime?.enabled ?? false,
 			buckets: buckets ?? [],
 			// A token selection validates availability while minting. The read-only check is
 			// needed only when the base URL was selected on its own.
@@ -1263,7 +1313,6 @@ const fetchAndProject = async (
 		keys?: readonly string[];
 		revokeSuperseded?: boolean;
 		resolvedBranch?: NeonBranchSnapshot;
-		requireAuthMatch?: boolean;
 	} = {},
 ): Promise<ResolvedNeonEnvVars> => {
 	const result = await fetchEnvReusingSecrets(config, {
@@ -1271,7 +1320,7 @@ const fetchAndProject = async (
 		branch: ctx.branchId as string,
 		...apiOptions(ctx),
 		...(ctx.env ? { env: ctx.env } : {}),
-		...(opts.requireAuthMatch ? { requireAuthMatch: true } : {}),
+		...(ctx.requireAuthMatch ? { requireAuthMatch: true } : {}),
 		...(ctx.roleName ? { roleName: ctx.roleName } : {}),
 		...(opts.keys ? { keys: opts.keys } : {}),
 		...(opts.revokeSuperseded === false ? { revokeSuperseded: false } : {}),
