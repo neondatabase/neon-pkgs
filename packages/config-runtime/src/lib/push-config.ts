@@ -859,8 +859,7 @@ async function applyStep(
 				},
 			);
 			// A Data API create provisions Neon Auth with a provider picked by a Neon
-			// feature flag, which can be the legacy `stack` one. `enable-auth` only runs
-			// for a branch that had no Neon Auth, so any other provider came from this push.
+			// feature flag, which can be the legacy `stack` one.
 			if (
 				auth.authProvider !== undefined &&
 				auth.authProvider !== "better_auth"
