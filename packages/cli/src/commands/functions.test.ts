@@ -991,7 +991,7 @@ describe("functions", () => {
 				[
 					"functions",
 					"deploy",
-					"nowaitfunc",
+					"neontsfunc",
 					"--src",
 					fnDir,
 					"--no-wait",
@@ -1009,8 +1009,8 @@ describe("functions", () => {
 						NEON_ESBUILD_PATH: esbuildBin,
 					},
 					stderr:
-						"Function deployment triggered for function nowaitfunc. " +
-						"Check status with: neon function get nowaitfunc " +
+						"Function deployment triggered for function neontsfunc. " +
+						"Check status with: neon function get neontsfunc " +
 						"--project-id test-project-123456 --branch br-main-branch-123456",
 				},
 			);
