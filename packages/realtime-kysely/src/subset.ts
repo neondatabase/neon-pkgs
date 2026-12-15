@@ -8,6 +8,16 @@ import {
 	sql,
 } from "kysely";
 
+// Kysely documents DummyDriver for SQL construction without a connection.
+const db = new Kysely<object>({
+	dialect: {
+		createAdapter: () => new PostgresAdapter(),
+		createDriver: () => new DummyDriver(),
+		createIntrospector: (db) => new PostgresIntrospector(db),
+		createQueryCompiler: () => new PostgresQueryCompiler(),
+	},
+});
+
 type ContextFor<Parent> = Parent extends {
 	readonly expressionType: infer Row | undefined;
 }
@@ -27,15 +37,7 @@ export function createKyselySubsetContext<Parent>(
 
 function createContext<Row>() {
 	const source = sql<Row>`${sql.table("__parent")}`.as("__parent");
-	// Kysely documents DummyDriver for SQL construction without a connection.
-	const db = new Kysely<{ __parent: Row }>({
-		dialect: {
-			createAdapter: () => new PostgresAdapter(),
-			createDriver: () => new DummyDriver(),
-			createIntrospector: (db) => new PostgresIntrospector(db),
-			createQueryCompiler: () => new PostgresQueryCompiler(),
-		},
-	});
+
 	return {
 		source,
 		fields: undefined,
