@@ -187,7 +187,6 @@ function withDeployFunctionEnv(
 	};
 }
 
-/** Split a function's env into the deploy's secrets and config variables by declared `type`. */
 function functionEnvParts(fn: ResolvedFunctionConfig): {
 	environment: Record<string, string>;
 	config: Record<string, string>;
@@ -984,7 +983,11 @@ async function applyStep(
 					},
 				);
 			} catch (err) {
-				throw rewriteFunctionEnvError(err, step, Object.keys(config));
+				throw rewriteFunctionEnvError(err, {
+					slug: step.fn.slug,
+					branchName: step.branchName,
+					configKeys: Object.keys(config),
+				});
 			}
 			ctx.deploymentIdBySlug.set(step.fn.slug, deployment.id);
 			const named = await applyFunctionName(step, ctx);
@@ -1519,20 +1522,19 @@ function rewriteCustomDomainConflict(err: unknown, domain: string): unknown {
 	);
 }
 
-function rewriteFunctionEnvError(
+export function rewriteFunctionEnvError(
 	err: unknown,
-	step: DeployFunctionStep,
-	configKeys: readonly string[],
+	deploy: { slug: string; branchName: string; configKeys: readonly string[] },
 ): unknown {
 	if (!(err instanceof PlatformError)) return err;
-	const slug = JSON.stringify(step.fn.slug);
+	const slug = JSON.stringify(deploy.slug);
 	let fix: string;
 	switch (err.details.neonCode) {
 		case "secret_reclassified":
-			fix = `Function ${slug} declares a variable with type: "config" in neon.ts that is a secret on branch ${step.branchName}. A secret becomes config over two deploys: deploy once with that variable declared as { value: undefined, required: false } without type, which removes the secret, then restore type: "config" and deploy again.`;
+			fix = `Function ${slug} declares a variable with type: "config" in neon.ts that is a secret on branch ${deploy.branchName}. A secret becomes config over two deploys: deploy once with that variable declared as { value: undefined, required: false } without type, which removes the secret, then restore its original declaration with type: "config" and deploy again.`;
 			break;
 		case "function_config_variables_unavailable":
-			fix = `Config variables aren't available for this project yet. Function ${slug} declares ${configKeys.join(", ")} with type: "config" in neon.ts; remove type: "config" to deploy them as secrets.`;
+			fix = `Config variables aren't available for this project yet. Function ${slug} declares ${deploy.configKeys.join(", ")} with type: "config" in neon.ts; remove type: "config" to deploy them as secrets.`;
 			break;
 		default:
 			return err;

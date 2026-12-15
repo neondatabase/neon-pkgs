@@ -11,7 +11,7 @@ import {
 } from "@neon/config";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { FakeNeonApi } from "./fake-neon-api.js";
-import { pushConfig } from "./push-config.js";
+import { pushConfig, rewriteFunctionEnvError } from "./push-config.js";
 
 // A real on-disk function source so `buildFunctionBundle` (real esbuild) has something to
 // bundle. We avoid mocks per the project's no-mocks rule: the deploy path runs esbuild for
@@ -1231,17 +1231,17 @@ describe("pushConfig", () => {
 			});
 			expect(JSON.stringify(result)).not.toContain("secret-token");
 		});
+	});
 
-		const rejectingDeploy = (error: PlatformError) => {
-			const { api, projectId } = seededFake();
-			api.deployBranchFunction = async () => {
-				throw error;
-			};
-			return { api, projectId };
+	describe("rewriteFunctionEnvError", () => {
+		const deploy = {
+			slug: "fn1",
+			branchName: "main",
+			configKeys: ["REGION", "FLAG"],
 		};
 
-		test("a secret declared as config fails with the two-deploy fix", async () => {
-			const { api, projectId } = rejectingDeploy(
+		test("a secret declared as config gets the two-deploy fix", () => {
+			const err = rewriteFunctionEnvError(
 				new PlatformError(ErrorCode.Conflict, "generic 409", {
 					details: {
 						status: 409,
@@ -1251,60 +1251,39 @@ describe("pushConfig", () => {
 						requestId: "req-409",
 					},
 				}),
+				deploy,
 			);
-			await expect(
-				pushConfig(typedConfig(), {
-					api,
-					projectId,
-					branchId: "br-main",
-					bundleFunction: noBundle,
-				}),
-			).rejects.toSatisfy((err: unknown) => {
-				expect(err).toBeInstanceOf(PlatformError);
-				if (!(err instanceof PlatformError)) return false;
-				expect(err.code).toBe(ErrorCode.Conflict);
-				expect(err.message).toBe(
-					'Function "fn1" declares a variable with type: "config" in neon.ts that is a secret on branch main. A secret becomes config over two deploys: deploy once with that variable declared as { value: undefined, required: false } without type, which removes the secret, then restore type: "config" and deploy again. (HTTP 409; Neon API said: "secret cannot be reclassified as config: "REGION""; request id req-409)',
-				);
-				expect(err.details.neonCode).toBe("secret_reclassified");
-				return true;
-			});
+			expect(err).toBeInstanceOf(PlatformError);
+			if (!(err instanceof PlatformError)) return;
+			expect(err.code).toBe(ErrorCode.Conflict);
+			expect(err.message).toBe(
+				'Function "fn1" declares a variable with type: "config" in neon.ts that is a secret on branch main. A secret becomes config over two deploys: deploy once with that variable declared as { value: undefined, required: false } without type, which removes the secret, then restore its original declaration with type: "config" and deploy again. (HTTP 409; Neon API said: "secret cannot be reclassified as config: "REGION""; request id req-409)',
+			);
+			expect(err.details.neonCode).toBe("secret_reclassified");
 		});
 
-		test("a project without config variables names the config keys to change", async () => {
-			const { api, projectId } = rejectingDeploy(
+		test("a project without config variables names the config keys to change", () => {
+			const err = rewriteFunctionEnvError(
 				new PlatformError(ErrorCode.ServerError, "generic 400", {
 					details: {
 						status: 400,
 						neonCode: "function_config_variables_unavailable",
 					},
 				}),
+				deploy,
 			);
-			await expect(
-				pushConfig(typedConfig(), {
-					api,
-					projectId,
-					branchId: "br-main",
-					bundleFunction: noBundle,
-				}),
-			).rejects.toThrow(
+			expect(err).toBeInstanceOf(PlatformError);
+			if (!(err instanceof PlatformError)) return;
+			expect(err.message).toBe(
 				'Config variables aren\'t available for this project yet. Function "fn1" declares REGION, FLAG with type: "config" in neon.ts; remove type: "config" to deploy them as secrets. (HTTP 400)',
 			);
 		});
 
-		test("other deploy errors pass through unchanged", async () => {
+		test("other errors pass through unchanged", () => {
 			const original = new PlatformError(ErrorCode.ServerError, "boom", {
 				details: { status: 400, neonCode: "invalid_runtime" },
 			});
-			const { api, projectId } = rejectingDeploy(original);
-			await expect(
-				pushConfig(typedConfig(), {
-					api,
-					projectId,
-					branchId: "br-main",
-					bundleFunction: noBundle,
-				}),
-			).rejects.toBe(original);
+			expect(rewriteFunctionEnvError(original, deploy)).toBe(original);
 		});
 	});
 
