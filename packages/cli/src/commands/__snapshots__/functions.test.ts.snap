@@ -433,7 +433,7 @@ active_deployment:
 "
 `;
 
-exports[`functions > get --list-env-variables lists each variable with its class and config value 1`] = `
+exports[`functions > get --list-env-variables lists each variable with its type and config value 1`] = `
 "Function
 Slug        envnames
 Name        Envnames
@@ -448,7 +448,7 @@ Memory         256 MiB
 Created At     2026-06-03T00:00:00Z
 
 Environment
-Name          Class   Value
+Name          Type    Value
 DATABASE_URL  secret
 LOG_LEVEL     config  info
 "

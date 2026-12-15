@@ -216,7 +216,7 @@ describe("functions", () => {
 		);
 	});
 
-	test("get --list-env-variables lists each variable with its class and config value", async ({
+	test("get --list-env-variables lists each variable with its type and config value", async ({
 		testCliCommand,
 	}) => {
 		await testCliCommand(

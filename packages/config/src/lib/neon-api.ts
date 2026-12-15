@@ -246,7 +246,10 @@ export interface NeonFunctionSnapshot {
 export interface DeployFunctionInput {
 	bundle: Uint8Array;
 	runtime: FunctionRuntime;
+	/** Write-only secrets to set; `""` removes one. Names left out keep their deployed value. */
 	environment: Record<string, string>;
+	/** Readable config variables, patched the same way as {@link environment}. */
+	config?: Record<string, string>;
 }
 
 /**

@@ -2255,8 +2255,9 @@ export function createNeonAuthRestInput(input: {
  *
  * - `zip` — the bundle as a binary part (named `bundle.zip`).
  * - `runtime` — the function runtime.
- * - `environment` — a single JSON-encoded string→string map (multipart can't carry a typed
- *   object part), omitted entirely when there are no env vars.
+ * - `environment` — the secrets as a single JSON-encoded string→string map (multipart can't
+ *   carry a typed object part), omitted entirely when there are none.
+ * - `config` — the config variables, encoded and omitted the same way.
  *
  * Pure (no I/O) so it can be unit-tested against the spec without stubbing `fetch`.
  */
@@ -2270,6 +2271,9 @@ export function buildFunctionDeployForm(input: DeployFunctionInput): FormData {
 	form.set("runtime", input.runtime);
 	if (Object.keys(input.environment).length > 0) {
 		form.set("environment", JSON.stringify(input.environment));
+	}
+	if (input.config && Object.keys(input.config).length > 0) {
+		form.set("config", JSON.stringify(input.config));
 	}
 	return form;
 }
