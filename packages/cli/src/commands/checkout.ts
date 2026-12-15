@@ -37,7 +37,7 @@ import {
 	createBranchFromPolicyOnCheckout,
 	envFlag,
 } from "./config.js";
-import { autoPullEnvAfterPin } from "./env.js";
+import { pullEnvBeforeHooks } from "./env.js";
 import { runLink as linkContextFile } from "./link.js";
 
 type CheckoutProps = CommonProps & {
@@ -267,7 +267,7 @@ export const handler = async (props: CheckoutProps) => {
 
 	// Bundle `env pull` so the branch-first loop is just link + checkout: the branch you
 	// checked out is immediately usable for local dev. `--no-env-pull` opts out.
-	await autoPullEnvAfterPin(
+	const pulledStorage = await pullEnvBeforeHooks(
 		{
 			...props,
 			projectId,
@@ -284,12 +284,16 @@ export const handler = async (props: CheckoutProps) => {
 	// itself already succeeded.
 	const needsCreateAfter = created && hooks?.create?.after;
 	if (config && (hooks?.checkout?.after || needsCreateAfter)) {
-		const env = await resolveHookEnv(config, {
-			projectId,
-			branch: branchId,
-			...(props.apiKey ? { apiKey: props.apiKey } : {}),
-			...(props.apiHost ? { apiHost: props.apiHost } : {}),
-		});
+		const env = await resolveHookEnv(
+			config,
+			{
+				projectId,
+				branch: branchId,
+				...(props.apiKey ? { apiKey: props.apiKey } : {}),
+				...(props.apiHost ? { apiHost: props.apiHost } : {}),
+			},
+			pulledStorage,
+		);
 		if (env) {
 			const branch = await buildHookBranch({
 				apiClient: props.apiClient,

@@ -11,13 +11,16 @@ import type {
 import { runHook } from "@neon/config-runtime";
 import {
 	type FetchEnvKeysOptions,
-	fetchEnvKeys,
+	fetchEnvKeysState,
+	NEON_ENV_VAR_KEYS,
 	type ResolvedNeonEnv,
 } from "@neon-internals/env-core/env";
 
 import type { NeonApiClient } from "../api.js";
 import { log } from "../log.js";
 import { loadProjectConfig } from "../project.js";
+
+type AfterHookEnv = HookEnv & { storageMissing?: boolean };
 
 /**
  * Load the nearest `neon.ts` for hook discovery, or `undefined` when there is none — or when
@@ -230,10 +233,32 @@ const runAfter = async (
 export const resolveHookEnv = async (
 	config: Config,
 	options: FetchEnvKeysOptions,
-): Promise<HookEnv | undefined> => {
+	pulledStorage?: HookEnv["storage"],
+): Promise<AfterHookEnv | undefined> => {
 	try {
-		const resolved = await fetchEnvKeys(config, options, null);
-		return shapeHookEnv(resolved);
+		const { env, storageKey } = await fetchEnvKeysState(
+			config,
+			{
+				...options,
+				...(pulledStorage && {
+					omitKeys: Object.values(NEON_ENV_VAR_KEYS.storage),
+				}),
+				storageKeyPolicy: {
+					create: false,
+					onMissing() {
+						log.warning(
+							"No reusable Object Storage key for the after hook. Run `neon env pull --create-storage-key` on the target branch and enable env pull when running the hook.",
+						);
+					},
+				},
+			},
+			null,
+		);
+		const resolved = shapeHookEnv(env);
+		if (pulledStorage) resolved.storage = pulledStorage;
+		return storageKey === "missing"
+			? { ...resolved, storageMissing: true }
+			: resolved;
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err);
 		log.warning("Could not resolve env for the after hook: %s", message);
@@ -304,7 +329,7 @@ export const shapeHookEnv = (resolved: ResolvedNeonEnv): HookEnv => ({
 });
 
 /** Re-derive the OS-level env vars from a {@link HookEnv} for shell-hook injection. */
-const hookEnvToProcessEnv = (env: HookEnv): Record<string, string> => {
+const hookEnvToProcessEnv = (env: AfterHookEnv): Record<string, string> => {
 	const out: Record<string, string> = {
 		DATABASE_URL: env.postgres.databaseUrl,
 		DATABASE_URL_UNPOOLED: env.postgres.databaseUrlUnpooled,
@@ -324,6 +349,11 @@ const hookEnvToProcessEnv = (env: HookEnv): Record<string, string> => {
 		out.AWS_SECRET_ACCESS_KEY = env.storage.secretAccessKey;
 		out.AWS_ENDPOINT_URL_S3 = env.storage.endpoint;
 		out.AWS_REGION = env.storage.region;
+	} else if (env.storageMissing) {
+		// Shell hooks inherit the parent environment, which may still target another branch.
+		out.AWS_ACCESS_KEY_ID = "";
+		out.AWS_SECRET_ACCESS_KEY = "";
+		out.AWS_ENDPOINT_URL_S3 = "";
 	}
 	if (env.aiGateway) {
 		out.NEON_AI_GATEWAY_TOKEN = env.aiGateway.apiKey;

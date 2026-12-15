@@ -174,11 +174,30 @@ describe.sequential("e2e — neon env pull against the real API", () => {
 
 			expect(linked.code, linked.stderr).toBe(0);
 			expect(linked.stderr).not.toMatch(/Not pulled/);
+			expect(linked.stderr).toContain(
+				"Reused an existing Object Storage key",
+			);
+			expect(linked.stderr).toContain(
+				"No storage keys were rotated or revoked",
+			);
 			const env = readEnvFile(join(dir, ".env.local"));
 			expect(new URL(env.AWS_ENDPOINT_URL_S3 ?? "").hostname).toMatch(
 				new RegExp(`^${branchId}\\.`),
 			);
 			expect(env.AWS_ACCESS_KEY_ID).toBeDefined();
+			const again = await runCli(
+				["env", "pull", "-s", "object-storage"],
+				inDir(dir),
+			);
+			expect(again.code, again.stderr).toBe(0);
+			expect(again.stderr).toContain("Kept the local Object Storage key");
+			const after = readEnvFile(join(dir, ".env.local"));
+			expect(after.AWS_ACCESS_KEY_ID === env.AWS_ACCESS_KEY_ID).toBe(
+				true,
+			);
+			expect(
+				after.AWS_SECRET_ACCESS_KEY === env.AWS_SECRET_ACCESS_KEY,
+			).toBe(true);
 		});
 
 		it("checkout moves the Object Storage and AI Gateway variables the file has to the new branch", async () => {

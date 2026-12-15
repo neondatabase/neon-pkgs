@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import {
 	type BranchTarget,
+	type HookEnv,
 	type LoadedConfig,
 	type NeonApi,
 	resolveEnvFiles,
@@ -18,6 +19,7 @@ import {
 	resolveNeonEnvVars,
 } from "../dev/env.js";
 import {
+	envFileProblem,
 	mergeEnvFile,
 	readEnvFile,
 	resolveEnvFileTargets,
@@ -56,6 +58,8 @@ import {
 } from "./env_output.js";
 
 export type EnvPullProps = BranchScopeProps & {
+	createStorageKey?: boolean;
+	onStorage?: (storage: NonNullable<HookEnv["storage"]>) => void;
 	/** Target dotenv file, relative to cwd. Defaults to {@link resolveEnvFilePath}'s choice in the project directory. */
 	file?: string;
 	/** Working directory to resolve neon.ts / write the .env file in. Defaults to cwd (tests). */
@@ -122,6 +126,11 @@ export const builder = (argv: yargs.Argv) =>
 				yargs
 					.usage("$0 env pull [options]")
 					.options({
+						"create-storage-key": {
+							type: "boolean",
+							describe:
+								"Create a new Object Storage key instead of reusing an existing one. Existing keys stay active.",
+						},
 						file: {
 							describe:
 								"Target .env file to write, relative to cwd. Defaults to every " +
@@ -352,6 +361,32 @@ const STALE_STORAGE_KEYS: readonly string[] = [
 	NEON_ENV_VAR_KEYS.storage.endpoint,
 ];
 
+const shellQuote = (value: string): string =>
+	/^[\w@%+=:,./-]+$/.test(value)
+		? value
+		: `'${value.replace(/'/g, "'\\''")}'`;
+
+function createStorageKeyCommand(
+	props: EnvPullProps,
+	branchId: string,
+	usePolicy: boolean,
+): string {
+	const args = [
+		`${getCliName()} env pull --project-id ${props.projectId} --branch ${branchId}`,
+	];
+	if (props.contextFile)
+		args.push("--context-file", shellQuote(props.contextFile));
+	if (props.file) args.push("--file", shellQuote(props.file));
+	// A scoped pull ignores the policy's envFiles.
+	if (!usePolicy || props.file) args.push("--service object-storage");
+	else {
+		if (props.config) args.push("--config", shellQuote(props.config));
+		if (props.roleName)
+			args.push("--role-name", shellQuote(props.roleName));
+	}
+	return [...args, "--create-storage-key"].join(" ");
+}
+
 export const pull = async (
 	props: EnvPullProps,
 	opts: {
@@ -414,6 +449,10 @@ export const pull = async (
 			: undefined,
 	);
 	const targets = targetFiles.map((file) => {
+		if (props.createStorageKey && listedFrom === undefined) {
+			const problem = envFileProblem(file);
+			if (problem) throw new Error(`Cannot write ${file}: ${problem}.`);
+		}
 		const existed = existsSync(file);
 		return { file, existed, env: existed ? readEnvFile(file) : {} };
 	});
@@ -421,6 +460,13 @@ export const pull = async (
 		targets.map((target) => target.env),
 		branchId,
 	);
+	const env = { ...process.env, ...existingEnv };
+	const { accessKeyId, secretAccessKey } = NEON_ENV_VAR_KEYS.storage;
+	// A partial pair on disk must not borrow the other half from the shell.
+	if (accessKeyId in existingEnv || secretAccessKey in existingEnv) {
+		env[accessKeyId] = existingEnv[accessKeyId];
+		env[secretAccessKey] = existingEnv[secretAccessKey];
+	}
 
 	// Reuse `neon dev`'s tiered resolver (neon.ts policy -> plan gate -> fetchEnv, else
 	// pullConfig -> fetchEnv). Unlike dev, an unresolved context or failure is surfaced —
@@ -430,7 +476,27 @@ export const pull = async (
 			...location,
 			projectId: props.projectId,
 			branchId,
-			env: { ...process.env, ...existingEnv },
+			env,
+			storageKeyPolicy: {
+				create: props.createStorageKey === true,
+				onMissing() {
+					const command = createStorageKeyCommand(
+						props,
+						branchId,
+						Boolean(policy),
+					);
+					const message =
+						`No reusable Object Storage key on branch ${branchId}. ` +
+						`To create one, run \`${command}\`.`;
+					if (
+						selectedKeys &&
+						!props.optionalServices?.includes("object-storage")
+					) {
+						throw new Error(message);
+					}
+					log.warning("Skipped Object Storage. %s", message);
+				},
+			},
 			...(policy !== undefined ? { policy: policy?.config ?? null } : {}),
 			...(props.services !== undefined
 				? { services: props.services }
@@ -453,7 +519,27 @@ export const pull = async (
 			...(props.runtimeApi ? { api: props.runtimeApi } : {}),
 		});
 
+	// The key already exists remotely even if a subsequent file write fails.
+	if (credential.storageKey === "created") {
+		process.stderr.write(
+			"Created a new Object Storage key. Existing keys stay active.\n",
+		);
+	}
 	const neonVars = pickSelectedVars(pickNeonVars(vars), selectedKeys);
+	if (
+		props.onStorage &&
+		neonVars.AWS_ACCESS_KEY_ID &&
+		neonVars.AWS_SECRET_ACCESS_KEY &&
+		neonVars.AWS_ENDPOINT_URL_S3 &&
+		neonVars.AWS_REGION
+	) {
+		props.onStorage({
+			accessKeyId: neonVars.AWS_ACCESS_KEY_ID,
+			secretAccessKey: neonVars.AWS_SECRET_ACCESS_KEY,
+			endpoint: neonVars.AWS_ENDPOINT_URL_S3,
+			region: neonVars.AWS_REGION,
+		});
+	}
 	if (Object.keys(neonVars).length === 0) {
 		const skippedUnsupportedOnly =
 			dropped !== null &&
@@ -470,6 +556,7 @@ export const pull = async (
 	}
 
 	const storageUnresolved =
+		credential.storageKey === "missing" ||
 		noBuckets !== undefined ||
 		(undeployed ?? []).some((id) => id.startsWith("bucket:"));
 
@@ -771,6 +858,24 @@ export type AutoPullResult =
 	| PullOutcome
 	| { status: "skipped" }
 	| { status: "failed"; message: string };
+
+/** Hand the verified pair to after hooks without putting secrets in the pull summary. */
+export async function pullEnvBeforeHooks(
+	props: EnvPullProps & { envPull: boolean },
+	branch: ResolvedBranchRef,
+): Promise<HookEnv["storage"]> {
+	let storage: HookEnv["storage"];
+	await autoPullEnvAfterPin(
+		{
+			...props,
+			onStorage: (value) => {
+				storage = value;
+			},
+		},
+		branch,
+	);
+	return storage;
+}
 
 /**
  * Pull a freshly-pinned branch's Neon env vars into a local `.env`, bundled into `link` and

@@ -658,9 +658,11 @@ Every services flag in the CLI takes those three spellings, the same value synta
 
 **A scoped pull is scoped in both directions.** An unscoped `env pull` owns the Neon-named variables: pointing a directory at a branch without Neon Auth prunes the stale `NEON_AUTH_*` lines. `--service` narrows that to the services you named, while `--env` narrows it to the exact keys you named, so `env pull -e DATABASE_URL` never touches `DATABASE_URL_UNPOOLED`. (`AWS_*` names collide with credentials you may set yourself, so a pull removes them only when they are another branch's Neon Object Storage credentials; see below.)
 
-**A scoped pull also never revokes a credential.** Where an unscoped pull revokes the credential it replaces, a scoped one leaves the old one live — it can't tell which other variables still use it. It says so when it happens; revoke it in the Neon Console if nothing does.
+**A scoped pull also never revokes a credential.** An unscoped pull can revoke an old CLI-issued AI Gateway credential it replaces if that credential has no storage scopes.
 
-`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` must be selected together. Neon issues them as one object-storage credential; pulling only one would pair a fresh half with whatever old half remains in the file.
+`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` must be selected together. `env pull`, including the pull in `link`, `init`, `checkout` and `deploy`, keeps a complete local pair whose ID is live on the branch with read and write access. Otherwise it retrieves the branch default or, without a default, the branch's only eligible CLI key (`neon env pull` or `neon-env <branch>`). The summary says which happened. Neither operation rotates or revokes storage keys.
+
+If there's no reusable key, the pull warns and writes the other services' variables. Explicitly selecting the missing pair fails. To create a separate key and write it locally, run `neon env pull --service object-storage --create-storage-key`. Each use creates a key and leaves existing keys active.
 
 Naming a service the branch does not have is an error, not an empty pull:
 

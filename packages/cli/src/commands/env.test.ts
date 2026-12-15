@@ -34,15 +34,18 @@ import type {
 } from "@neon/config";
 import { ErrorCode, PlatformError } from "@neon/config";
 import { functionBaseUrl } from "@neon/env";
+import { fetchEnvReusingSecrets } from "@neon-internals/env-core/reuse-secrets";
 import stripAnsi from "strip-ansi";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import yargs from "yargs/yargs";
 
 import { clearAuthContext, setAuthContext } from "../auth_context.js";
 import { writeClaimableCredentials } from "../claimable/state.js";
+import { resolveNeonEnvVars } from "../dev/env.js";
 import { readEnvFile } from "../env_file.js";
 import { matchErrorCode } from "../errors.js";
 import { withTestUserinfo } from "../test_utils/connection_uri.js";
+import { resolveHookEnv, runCheckoutAfterHook } from "../utils/hooks.js";
 import {
 	type AutoPullResult,
 	autoPullEnvAfterPin,
@@ -50,6 +53,7 @@ import {
 	type EnvPullProps,
 	type PullOutcome,
 	pull,
+	pullEnvBeforeHooks,
 } from "./env.js";
 
 const PROJECT_ID = "patient-art-12345";
@@ -720,7 +724,7 @@ describe("env pull", () => {
 		);
 
 		const logged = await captureLog(async () => {
-			await pull(baseProps(api, cwd));
+			await pull({ ...baseProps(api, cwd), createStorageKey: true });
 		});
 
 		const content = readFileSync(join(cwd, ".env"), "utf8");
@@ -729,9 +733,10 @@ describe("env pull", () => {
 		expect(content).not.toContain("your-secret-here");
 		// The placeholder named no credential, so there was nothing of ours to revoke.
 		expect(api.credentials.filter((c) => c.revokedAt).length).toBe(0);
-		// And the user is told which values are new, so they can update anything holding the old ones.
-		expect(logged).toContain("* new credential value");
-		expect(logged).toContain("AWS_ACCESS_KEY_ID*");
+		expect(logged).toContain(
+			"Created a new Object Storage key. Existing keys stay active.",
+		);
+		expect(logged).not.toContain("AWS_ACCESS_KEY_ID*");
 	});
 
 	it("does not mint a second credential when the pulled one still verifies", async () => {
@@ -740,7 +745,7 @@ describe("env pull", () => {
 		// credential per invocation and change the user's keys under them each time.
 		const api = new StorageNeonApi();
 
-		await pull(baseProps(api, cwd));
+		await pull({ ...baseProps(api, cwd), createStorageKey: true });
 		const afterFirst = readFileSync(join(cwd, ".env.local"), "utf8");
 		await pull(baseProps(api, cwd));
 
@@ -748,10 +753,176 @@ describe("env pull", () => {
 		expect(readFileSync(join(cwd, ".env.local"), "utf8")).toBe(afterFirst);
 	});
 
+	it("pulls the other variables without creating a missing storage key", async () => {
+		const api = new StorageNeonApi();
+		const props = baseProps(api, cwd);
+		const logged = await captureLog(async () => {
+			await autoPullEnvAfterPin({ ...props, envPull: true });
+			await pull({
+				...props,
+				services: ["postgres", "object-storage"],
+				optionalServices: ["object-storage"],
+			});
+		});
+		expect(api.createCalls).toBe(0);
+		expect(logged.match(/--create-storage-key/g)).toHaveLength(2);
+		const env = readEnvFile(join(cwd, ".env.local"));
+		expect(env.DATABASE_URL).toBeDefined();
+		expect(env.AWS_ENDPOINT_URL_S3).toBeUndefined();
+		expect(env.AWS_ACCESS_KEY_ID).toBeUndefined();
+		await expect(
+			pull({
+				...props,
+				envKeys: ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"],
+			}),
+		).rejects.toThrow("--create-storage-key");
+		await expect(
+			pull({ ...props, services: ["object-storage", "ai-gateway"] }),
+		).rejects.toThrow("--create-storage-key");
+		await expect(
+			pull({
+				...props,
+				services: ["ai-gateway"],
+				createStorageKey: true,
+			}),
+		).rejects.toThrow("--service object-storage");
+		expect(api.createCalls).toBe(0);
+	});
+
+	it("keeps the deploy hook's Postgres env when there is no storage key", async () => {
+		const api = new StorageNeonApi();
+		const env = await resolveHookEnv(
+			{ buckets: { assets: {} } },
+			{ projectId: PROJECT_ID, branch: BRANCH_ID, api },
+		);
+		expect(env?.postgres.databaseUrl).toBe(POOLED_DATABASE_URL);
+		expect(env?.storage).toBeUndefined();
+		expect(api.createCalls).toBe(0);
+		if (!env) throw new Error("Expected hook env");
+		vi.stubEnv("AWS_ENDPOINT_URL_S3", "https://previous.example.org");
+		try {
+			await runCheckoutAfterHook({
+				cwd,
+				env,
+				git: { available: false, isDirty: false, isDetached: false },
+				event: { type: "neon-checkout" },
+				branch: {
+					projectId: PROJECT_ID,
+					id: BRANCH_ID,
+					name: BRANCH_NAME,
+					created: false,
+					isDefault: true,
+					isProtected: false,
+				},
+				hooks: {
+					checkout: {
+						after: `node -e "if (process.env.DATABASE_URL && !process.env.AWS_ENDPOINT_URL_S3) require('fs').writeFileSync('hook-ran','ok')"`,
+					},
+				},
+			});
+		} finally {
+			vi.unstubAllEnvs();
+		}
+		expect(existsSync(join(cwd, "hook-ran"))).toBe(true);
+	});
+
+	it("passes the locally selected key to after hooks when multiple keys exist", async () => {
+		const api = new StorageNeonApi();
+		const props = baseProps(api, cwd);
+		await pull({ ...props, createStorageKey: true });
+		await pull({ ...props, createStorageKey: true });
+		const storage = await pullEnvBeforeHooks(
+			{ ...props, envPull: true },
+			{
+				branchId: BRANCH_ID,
+				branchName: BRANCH_NAME,
+				usedDefault: false,
+			},
+		);
+		const env = await resolveHookEnv(
+			{ buckets: { assets: {} } },
+			{ projectId: PROJECT_ID, branch: BRANCH_ID, api },
+			storage,
+		);
+		expect(env?.storage?.accessKeyId).toBe(api.credentials[1]?.tokenId);
+		expect(api.createCalls).toBe(2);
+	});
+
+	it("keeps other services available for a key issued before reveal support", async () => {
+		const api = new (class extends DefaultCredsNeonApi {
+			override async revealCredential(): Promise<NeonCredentialReveal> {
+				throw new PlatformError(
+					ErrorCode.Conflict,
+					"Secret unavailable",
+				);
+			}
+		})();
+		const props = baseProps(api, cwd);
+		const result = await pull(props);
+		expect(result).toMatchObject({
+			status: "written",
+			credential: { storageKey: "missing" },
+		});
+		expect(readEnvFile(join(cwd, ".env.local")).DATABASE_URL).toBeDefined();
+		await expect(
+			pull({ ...props, services: ["object-storage"] }),
+		).rejects.toThrow("--create-storage-key");
+		expect(api.createCalls).toBe(0);
+	});
+
+	it("includes the selected file in the storage recovery command", async () => {
+		await expect(
+			pull({
+				...baseProps(new StorageNeonApi(), cwd),
+				file: ".env custom",
+				services: ["object-storage"],
+			}),
+		).rejects.toThrow("--file '.env custom'");
+	});
+
+	it("checks the output directory before creating a storage key", async () => {
+		const api = new StorageNeonApi();
+		await expect(
+			pull({
+				...baseProps(api, cwd),
+				file: "missing-dir/.env",
+				services: ["object-storage"],
+				createStorageKey: true,
+			}),
+		).rejects.toThrow("missing-dir");
+		expect(api.createCalls).toBe(0);
+	});
+
+	it("preserves explicitly created keys when dev and neon-env see a default", async () => {
+		const original = new StorageNeonApi();
+		await pull({ ...baseProps(original, cwd), createStorageKey: true });
+		const env = readEnvFile(join(cwd, ".env.local"));
+		const api = new DefaultCredsNeonApi();
+		api.credentials.push(...original.credentials);
+		const projectId = PROJECT_ID;
+		await resolveNeonEnvVars({
+			cwd,
+			api,
+			env,
+			projectId,
+			branchId: BRANCH_ID,
+		});
+		await fetchEnvReusingSecrets(
+			{ buckets: { assets: {} } },
+			{ api, env, projectId, branch: BRANCH_ID },
+		);
+		expect(api.revealCalls).toBe(2);
+		expect(api.credentials.filter((c) => c.revokedAt)).toEqual([]);
+	});
+
 	it("reveals the platform storage default instead of minting", async () => {
 		const api = new DefaultCredsNeonApi();
 
-		await pull(baseProps(api, cwd));
+		const logged = await captureLog(async () => {
+			await pull(baseProps(api, cwd));
+		});
+		expect(logged).toContain("Reused an existing Object Storage key");
+		expect(logged).not.toContain("new credential value");
 
 		const env = readEnvFile(join(cwd, ".env.local"));
 		expect(env.AWS_ACCESS_KEY_ID).toBe(STORAGE_DEFAULT_TOKEN_ID);
@@ -768,55 +939,75 @@ describe("env pull", () => {
 
 		await pull(baseProps(api, cwd));
 		const afterFirst = readFileSync(join(cwd, ".env.local"), "utf8");
-		await pull(baseProps(api, cwd));
+		const logged = await captureLog(async () => {
+			await autoPullEnvAfterPin({
+				...baseProps(api, cwd),
+				envPull: true,
+			});
+		});
+		expect(logged).toContain("Kept the local Object Storage key");
 
 		expect(api.createCalls).toBe(0);
 		expect(api.revealCalls).toBe(1);
 		expect(readFileSync(join(cwd, ".env.local"), "utf8")).toBe(afterFirst);
 	});
 
-	it("replaces a leftover neon-env mint with the storage default and revokes the mint", async () => {
-		const api = new DefaultCredsNeonApi();
-		api.credentials.push({
-			tokenId: "cred-fake-0001",
-			tokenIdShort: "credfake0001",
-			name: "neon-env main",
-			scopes: ["storage:read", "storage:write"],
-			principalType: "user",
-			branchId: BRANCH_ID,
-			createdAt: "2026-01-01T00:00:00Z",
-		});
-		writeFileSync(
-			join(cwd, ".env"),
-			[
-				"AWS_ACCESS_KEY_ID=cred-fake-0001",
-				`AWS_SECRET_ACCESS_KEY=${"s3secret1".padEnd(64, "0")}`,
-				"",
-			].join("\n"),
+	it("keeps a shared storage key when the gateway switches to its default", async () => {
+		const original = new StorageNeonApi();
+		await pull(
+			{ ...baseProps(original, cwd), createStorageKey: true },
+			{ implyAiGateway: true },
 		);
+		const file = join(cwd, ".env.local");
+		const before = readEnvFile(file);
+		const api = new DefaultCredsNeonApi();
+		for (const key of original.credentials) {
+			api.credentials.push({ ...key, name: `neon-env ${BRANCH_NAME}` });
+		}
 
 		const logged = await captureLog(async () => {
-			await pull(baseProps(api, cwd));
+			await pull(baseProps(api, cwd), { implyAiGateway: true });
 		});
 
-		const env = readEnvFile(join(cwd, ".env"));
-		expect(env.AWS_ACCESS_KEY_ID).toBe(STORAGE_DEFAULT_TOKEN_ID);
-		expect(
-			api.credentials.find((c) => c.tokenId === "cred-fake-0001")
-				?.revokedAt,
-		).toBeDefined();
-		expect(
-			api.credentials.find((c) => c.tokenId === STORAGE_DEFAULT_TOKEN_ID)
-				?.revokedAt,
-		).toBeUndefined();
-		expect(logged).toContain("* new credential value");
-		expect(logged).toContain("Revoked the credential it replaced");
+		const env = readEnvFile(file);
+		expect(env.AWS_ACCESS_KEY_ID).toBe(before.AWS_ACCESS_KEY_ID);
+		expect(env.AWS_SECRET_ACCESS_KEY).toBe(before.AWS_SECRET_ACCESS_KEY);
+		expect(env.NEON_AI_GATEWAY_TOKEN).not.toBe(
+			before.NEON_AI_GATEWAY_TOKEN,
+		);
+		expect(api.credentials.filter((c) => c.revokedAt)).toEqual([]);
+		expect(api.revealCalls).toBe(1);
+		expect(api.createCalls).toBe(0);
+		expect(logged).toContain("Kept the local Object Storage key");
+	});
+
+	it("recovers the branch's CLI key in a fresh directory without a default", async () => {
+		const api = new DefaultCredsNeonApi();
+		const storage = api.credentials.find(
+			(c) => c.tokenId === STORAGE_DEFAULT_TOKEN_ID,
+		);
+		if (!storage) throw new Error("Missing storage fixture");
+		storage.name = `neon-env ${BRANCH_NAME}`;
+		const result = await pull(baseProps(api, cwd));
+		expect(result).toMatchObject({
+			credential: { storageKey: "revealed" },
+		});
+		expect(api.revealCalls).toBe(1);
+		expect(api.createCalls).toBe(0);
+		expect(readEnvFile(join(cwd, ".env.local")).AWS_ACCESS_KEY_ID).toBe(
+			storage.tokenId,
+		);
 	});
 
 	it("reveals both platform defaults when the AI Gateway is implied", async () => {
 		const api = new DefaultCredsNeonApi();
 
-		await pull(baseProps(api, cwd), { implyAiGateway: true });
+		const logged = await captureLog(async () => {
+			await pull(baseProps(api, cwd), { implyAiGateway: true });
+		});
+		expect(logged).toContain("Reused an existing Object Storage key");
+		expect(logged).not.toContain("AWS_ACCESS_KEY_ID*");
+		expect(logged).toContain("NEON_AI_GATEWAY_TOKEN*");
 
 		const env = readEnvFile(join(cwd, ".env.local"));
 		expect(env.AWS_ACCESS_KEY_ID).toBe(STORAGE_DEFAULT_TOKEN_ID);
@@ -947,28 +1138,35 @@ describe("env pull --service", () => {
 			await pull({
 				...baseProps(new StorageNeonApi(), cwd),
 				services: ["object-storage"],
+				createStorageKey: true,
 			});
 		});
 
-		expect(logged).toContain("* new credential value");
+		expect(logged).toContain("Created a new Object Storage key");
 		expect(logged).not.toContain("Left the credential it replaced live");
 	});
 
-	it("names the credential a scoped pull replaced but left live", async () => {
+	it("reports that an explicitly replaced storage key stays active", async () => {
 		const api = new StorageNeonApi();
-		await pull(baseProps(api, cwd), { implyAiGateway: true });
+		await pull(
+			{ ...baseProps(api, cwd), createStorageKey: true },
+			{ implyAiGateway: true },
+		);
 		dropEnvLine(join(cwd, ".env.local"), "AWS_SECRET_ACCESS_KEY");
 
 		const logged = await captureLog(async () => {
 			await pull({
 				...baseProps(api, cwd),
 				services: ["object-storage"],
+				createStorageKey: true,
 			});
 		});
 
 		expect(logged).toContain(
-			"Left the credential it replaced live (cred-fake-0001)",
+			"Created a new Object Storage key. Existing keys stay active.",
 		);
+		expect(api.credentials).toHaveLength(2);
+		expect(api.credentials.filter((c) => c.revokedAt)).toEqual([]);
 	});
 
 	it("does not revoke a shared credential when replacing only the half it was scoped to", async () => {
@@ -978,17 +1176,22 @@ describe("env pull --service", () => {
 		// also backs a service it isn't rewriting — revoking would kill the gateway while its
 		// still-present, now dead token stays on disk.
 		const api = new StorageNeonApi();
-		await pull(baseProps(api, cwd), { implyAiGateway: true });
+		await pull(
+			{ ...baseProps(api, cwd), createStorageKey: true },
+			{ implyAiGateway: true },
+		);
 		const shared = readEnvFile(join(cwd, ".env.local"));
 		expect(shared.AWS_ACCESS_KEY_ID).toBe("cred-fake-0001");
 		expect(shared.NEON_AI_GATEWAY_TOKEN).toBe(
 			"nt_live_credfake0001_secret",
 		);
 
-		// Half the storage secret goes missing — a truncated copy/paste, a partially edited
-		// file — so the storage half can no longer be reused and has to be re-minted.
 		dropEnvLine(join(cwd, ".env.local"), "AWS_SECRET_ACCESS_KEY");
-		await pull({ ...baseProps(api, cwd), services: ["object-storage"] });
+		await pull({
+			...baseProps(api, cwd),
+			services: ["object-storage"],
+			createStorageKey: true,
+		});
 
 		const after = readEnvFile(join(cwd, ".env.local"));
 		expect(after.AWS_ACCESS_KEY_ID).toBe("cred-fake-0002");
@@ -2121,7 +2324,7 @@ describe("autoPullEnvAfterPin (bundled into link / checkout)", () => {
 		let result: AutoPullResult | undefined;
 		const logged = await captureLog(async () => {
 			result = await autoPullEnvAfterPin({
-				...baseProps(realtimeStorageApi(), cwd),
+				...baseProps(new DefaultCredsNeonApi(), cwd),
 				envPull: true,
 			});
 		});
@@ -2138,7 +2341,7 @@ describe("autoPullEnvAfterPin (bundled into link / checkout)", () => {
 	it("keeps object storage and Realtime an explicit pull wrote", async () => {
 		const api = realtimeStorageApi();
 		await captureLog(async () => {
-			await pull(baseProps(api, cwd));
+			await pull({ ...baseProps(api, cwd), createStorageKey: true });
 		});
 		const pulled = readEnvFile(join(cwd, ".env.local"));
 		expect(pulled.AWS_ACCESS_KEY_ID).toBeDefined();
@@ -2322,7 +2525,7 @@ describe("autoPullEnvAfterPin (bundled into link / checkout)", () => {
 			const logged = stripAnsi(
 				await captureLog(async () => {
 					result = await autoPullEnvAfterPin({
-						...baseProps(new StorageNeonApi(), cwd),
+						...baseProps(new DefaultCredsNeonApi(), cwd),
 						envPull: true,
 					});
 				}),
@@ -2333,7 +2536,7 @@ describe("autoPullEnvAfterPin (bundled into link / checkout)", () => {
 				undeployed: ["bucket:uploads"],
 			});
 			const env = readEnvFile(join(cwd, ".env.local"));
-			expect(env.AWS_ACCESS_KEY_ID).toBe("cred-fake-0001");
+			expect(env.AWS_ACCESS_KEY_ID).toBe(STORAGE_DEFAULT_TOKEN_ID);
 			expect(env.AWS_SECRET_ACCESS_KEY).toBeDefined();
 			expect(logged).toContain("Not deployed    bucket uploads");
 			expect(logged).not.toContain(
@@ -2723,8 +2926,14 @@ describe("env pull with envFiles in neon.ts", () => {
 		);
 		const api = new StorageNeonApi();
 
+		const warning = await captureLog(async () => {
+			await pull({ ...baseProps(api, cwd), roleName: "neondb_owner" });
+		});
+		expect(warning).toContain("--create-storage-key");
+		expect(warning).toContain("--role-name neondb_owner");
+		expect(warning).not.toContain("--service object-storage");
 		await captureLog(async () => {
-			await pull(baseProps(api, cwd));
+			await pull({ ...baseProps(api, cwd), createStorageKey: true });
 		});
 		writeFileSync(join(cwd, "apps/web/.env.local"), "APP_NAME=web\n");
 		await captureLog(async () => {
@@ -2742,13 +2951,13 @@ describe("env pull with envFiles in neon.ts", () => {
 		writePolicy(
 			'buckets: { assets: {} }, envFiles: ["apps/web/.env.local", "apps/api/.env.local"]',
 		);
-		const api = new StorageNeonApi();
+		const api = new DefaultCredsNeonApi();
 		await captureLog(async () => {
 			await pull(baseProps(api, cwd));
 		});
 		writeFileSync(
 			join(cwd, "apps/web/.env.local"),
-			"AWS_ACCESS_KEY_ID=cred-fake-0001\n",
+			`AWS_ACCESS_KEY_ID=${STORAGE_DEFAULT_TOKEN_ID}\n`,
 		);
 		writeFileSync(
 			join(cwd, "apps/api/.env.local"),
@@ -3119,7 +3328,7 @@ class TwoRoleNeonApi extends FakeNeonApi {
 	}
 }
 
-describe("env pull --role-name", () => {
+describe("env pull flags", () => {
 	let cwd: string;
 	beforeEach(() => {
 		cwd = mkdtempSync(join(tmpdir(), "neonctl-env-role-"));
@@ -3136,6 +3345,22 @@ describe("env pull --role-name", () => {
 					throw error ?? new Error(message);
 				}),
 		).parseAsync(["pull", ...argv], baseProps(api, cwd));
+
+	it("issues one storage key only on --create-storage-key", async () => {
+		const api = new StorageNeonApi();
+		const argv = ["--service", "object-storage"];
+		await expect(runPull(argv, api)).rejects.toThrow(
+			"--create-storage-key",
+		);
+		expect(api.createCalls).toBe(0);
+		await runPull([...argv, "--create-storage-key"], api);
+		await runPull(argv, api);
+		expect(api.createCalls).toBe(1);
+		expect(api.credentials[0]?.scopes).toEqual([
+			"storage:read",
+			"storage:write",
+		]);
+	});
 
 	it("names the flag when the branch's role cannot be auto-picked", async () => {
 		const error = await runPull([], new TwoRoleNeonApi()).then(

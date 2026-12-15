@@ -7,6 +7,7 @@ import {
 } from "@neon/config/v1";
 
 import {
+	canReuseStorageKey,
 	createApiFromOptions,
 	credentialEnvKeys,
 	credentialName,
@@ -19,6 +20,8 @@ import {
 	NEON_ENV_VAR_KEYS,
 	policyEnvKeys,
 	resolveBranchPolicy,
+	type StorageKeyAction,
+	type StorageKeyPolicy,
 	toEntries,
 } from "./env.js";
 
@@ -26,6 +29,7 @@ import {
  * What happened to the branch credential during a {@link fetchEnvReusingSecrets} call.
  */
 export interface CredentialOutcome {
+	storageKey?: "kept" | StorageKeyAction;
 	/**
 	 * `true` when secrets were revealed or minted this call — because none were persisted, or
 	 * because the persisted secrets could not be verified as the platform defaults (or, with
@@ -104,6 +108,7 @@ interface PersistedSecrets {
 export async function fetchEnvReusingSecrets<const C extends Config>(
 	config: C,
 	options: FetchEnvOptions & {
+		storageKeyPolicy?: StorageKeyPolicy;
 		/**
 		 * Env source holding secrets a previous call persisted — `process.env` layered with a
 		 * `.env` file, typically. Defaults to `process.env`.
@@ -169,6 +174,12 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 	const gatewayCredentialSelected =
 		(desired.preview?.aiGatewayEnabled ?? false) &&
 		selected.has(K.aiGateway.apiKey);
+	const storagePolicy = options.storageKeyPolicy;
+	if (storagePolicy?.create && !storageCredentialSelected) {
+		throw new Error(
+			"--create-storage-key requires a branch with a bucket and both storage keys selected. Use --service object-storage.",
+		);
+	}
 	const secretKeys = credentialEnvKeys({
 		storage: storageCredentialSelected,
 		aiGateway: gatewayCredentialSelected,
@@ -218,13 +229,16 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 	const storageDefault = defaultStorageCredential(listed, now);
 	const gatewayDefault = defaultAiGatewayCredential(listed, now);
 
-	const keepStorage =
-		!storageCredentialSelected ||
-		(storageComplete &&
-			halfReusable(named.storage, storageDefault, [
+	const reusableStorage = storagePolicy
+		? !storagePolicy.create &&
+			named.storage !== null &&
+			canReuseStorageKey(named.storage, branch.id)
+		: halfReusable(named.storage, storageDefault, [
 				"storage:read",
 				"storage:write",
-			]));
+			]);
+	const keepStorage =
+		!storageCredentialSelected || (storageComplete && reusableStorage);
 	const keepGateway =
 		!gatewayCredentialSelected ||
 		(gatewayComplete &&
@@ -264,13 +278,20 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 		if (value !== undefined) vars[key] = value;
 	}
 
-	const issued =
-		(storageCredentialSelected && !keepStorage) ||
-		(gatewayCredentialSelected && !keepGateway);
-	if (!issued) {
+	const storageKey =
+		storagePolicy && storageCredentialSelected
+			? keepStorage
+				? "kept"
+				: fetched.storageKey
+			: undefined;
+	const fresh = secretKeys.filter(
+		(key) => !keptSecretKeys.includes(key) && vars[key] !== undefined,
+	);
+	if (fresh.length === 0) {
 		return {
 			vars,
 			credential: {
+				...(storageKey && { storageKey }),
 				issued: false,
 				keys: secretKeys,
 				fresh: [],
@@ -288,11 +309,18 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 	// Revoked *after* the fetch, so a failed fetch leaves the caller's existing secrets working.
 	const ours = new Set<string>();
 	for (const meta of [
-		storageCredentialManaged && !keepStorage ? named.storage : null,
+		storageCredentialManaged && !keepStorage && !storagePolicy
+			? named.storage
+			: null,
 		gatewayCredentialManaged && !keepGateway ? named.gateway : null,
 	]) {
 		if (
 			meta !== null &&
+			// A gateway refresh can name the same credential as a still-used S3 pair.
+			!(
+				storagePolicy &&
+				meta.scopes.some((scope) => scope.startsWith("storage:"))
+			) &&
 			meta.principalType === "user" &&
 			meta.name === credentialName(branch.name)
 		) {
@@ -308,9 +336,10 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 	return {
 		vars,
 		credential: {
+			...(storageKey && { storageKey }),
 			issued: true,
 			keys: secretKeys,
-			fresh: secretKeys.filter((key) => !keptSecretKeys.includes(key)),
+			fresh,
 			revoked: revokeSuperseded ? [...ours] : [],
 			superseded: revokeSuperseded ? [] : [...ours],
 		},

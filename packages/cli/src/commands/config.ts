@@ -114,7 +114,7 @@ import { pickServicesInteractively } from "../utils/service_picker.js";
 import { zipBundle } from "../utils/zip.js";
 import { writer } from "../writer.js";
 import { existingApiClient } from "./auth.js";
-import { autoPullEnvAfterPin } from "./env.js";
+import { pullEnvBeforeHooks } from "./env.js";
 
 // A static esbuild import would make pkg snapshot its native binary.
 const neonctlBundler: FunctionBundler = async (fn) => {
@@ -1728,7 +1728,7 @@ export const applyCmd = async (props: ConfigProps): Promise<void> => {
 	// the same bundled convenience as `link` / `checkout`, so the branch is immediately
 	// usable for local dev. `--no-env-pull` opts out; a pull failure degrades to a warning
 	// (the apply already succeeded). See autoPullEnvAfterPin.
-	await autoPullEnvAfterPin(
+	const pulledStorage = await pullEnvBeforeHooks(
 		{ ...props, envPull: props.envPull !== false },
 		branch,
 	);
@@ -1737,13 +1737,17 @@ export const applyCmd = async (props: ConfigProps): Promise<void> => {
 	// here regardless of `--no-env-pull`, so a migration hook always has a connection string.
 	// A hook failure degrades to a warning — the apply already succeeded.
 	if (hooks?.deploy?.after) {
-		const env = await resolveHookEnv(config, {
-			projectId: props.projectId,
-			branch: branchId,
-			...(props.apiKey ? { apiKey: props.apiKey } : {}),
-			...(props.apiHost ? { apiHost: props.apiHost } : {}),
-			...(props.runtimeApi ? { api: props.runtimeApi } : {}),
-		});
+		const env = await resolveHookEnv(
+			config,
+			{
+				projectId: props.projectId,
+				branch: branchId,
+				...(props.apiKey ? { apiKey: props.apiKey } : {}),
+				...(props.apiHost ? { apiHost: props.apiHost } : {}),
+				...(props.runtimeApi ? { api: props.runtimeApi } : {}),
+			},
+			pulledStorage,
+		);
 		if (env) {
 			await runDeployAfterHook({
 				hooks,
