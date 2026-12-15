@@ -1,5 +1,20 @@
 # neon
 
+## 9.19.0
+
+### Minor Changes
+
+- 70f7df6: A Function env declaration in `neon.ts` takes `type: "secret" | "config"`. `"secret"` stays the default. `neon deploy` and `neon config apply` deploy `type: "config"` variables as readable config variables, and `neon config plan` lists them on `config set` and `config unset` lines. `neon functions get --list-env-variables` names its column `Type`.
+
+### Patch Changes
+
+- d03c907: When you are signed out, `neon init -y --project-name <name> --region-id <region>` now also suggests `neon claim create` with that name and region. `neon link --project-name <name> --region-id <region>` run without a terminal suggests the same, instead of a bare `neon claim create` that created the project in the default region.
+- Updated dependencies [70f7df6]
+- Updated dependencies [bee0bd2]
+  - @neon/config@1.16.0
+  - @neon/config-runtime@1.15.0
+  - @neon/sdk@7.24.1
+
 ## 9.18.0
 
 ### Minor Changes
