@@ -551,18 +551,21 @@ export interface NodeFunctionDef extends FunctionDefCommon {
 /**
  * A Python function: a uv project (a `pyproject.toml` and a `uv.lock`) whose ASGI app is
  * deployed with its dependencies installed for the runtime. Deploys use exactly what is
- * declared here; `neon functions add` looks at the project once and writes it in.
+ * declared here, and never search the project for the app; `neon functions add` looks at
+ * the project once and writes it in.
  */
 export interface PythonFunctionDef extends FunctionDefCommon {
 	/** The function's runtime. It can't change once the function is deployed. */
 	runtime: "python314";
 	/**
 	 * The ASGI app to run, as `module:attr`: a module importable from `source` (or from the
-	 * project's installed packages) and a name it defines.
-	 * @example "main:app"
+	 * project's installed packages) and a name it defines. Defaults to `"main:app"`, the
+	 * `app` in `main.py` (`DEFAULT_PYTHON_ENTRYPOINT`), like a Node function's
+	 * `index.ts`.
+	 * @default "main:app"
 	 * @example "mysite.asgi:application"
 	 */
-	entrypoint: string;
+	entrypoint?: string;
 	/**
 	 * A shell command run before deploying, in a copy of the function's directory, through
 	 * `uv run` in the project's environment. Everything it writes into that copy ships with
@@ -1181,7 +1184,10 @@ export interface ResolvedFunctionConfig {
 	 */
 	externalPackages?: ResolvedExternalPackage[];
 	runtime: FunctionRuntime;
-	/** {@link PythonFunctionDef.entrypoint}, when set. */
+	/**
+	 * {@link PythonFunctionDef.entrypoint}. Always set for a python314 function:
+	 * `DEFAULT_PYTHON_ENTRYPOINT` (`"main:app"`) when neon.ts leaves it out. Absent for Node.
+	 */
 	entrypoint?: string;
 	/** {@link PythonFunctionDef.build}, when set. */
 	build?: string;

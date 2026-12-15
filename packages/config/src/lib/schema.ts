@@ -533,16 +533,7 @@ export const functionDefSchema = z
 					message: `${key} only applies to Node functions, which esbuild bundles. Remove it from this python314 function`,
 				});
 			}
-			// Deploys never search the project for the app, so it has to be named.
-			if (ctx.value.entrypoint === undefined) {
-				ctx.issues.push({
-					code: "custom",
-					input: ctx.value,
-					path: ["entrypoint"],
-					message:
-						'a python314 function needs an entrypoint: its ASGI app as module:attr, for example "main:app"',
-				});
-			}
+			// Without an entrypoint the function runs DEFAULT_PYTHON_ENTRYPOINT (main:app).
 			return;
 		}
 		// Without a runtime a function is Node, so Python's options need it said explicitly.

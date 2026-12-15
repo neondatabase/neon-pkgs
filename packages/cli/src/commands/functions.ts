@@ -1,6 +1,9 @@
 import { existsSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { FUNCTION_SOURCE_ENTRIES } from "@neon/config";
+import {
+	DEFAULT_PYTHON_ENTRYPOINT,
+	FUNCTION_SOURCE_ENTRIES,
+} from "@neon/config";
 import {
 	bundleAsIs,
 	describeNativeFinding,
@@ -297,7 +300,7 @@ export const builder = (argv: yargs.Argv) =>
 						},
 						entrypoint: {
 							describe:
-								"python314: the ASGI app as module:attr, such as main:app. Defaults to the function's entrypoint in neon.ts",
+								"python314: the ASGI app as module:attr, such as mysite.asgi:application. Defaults to the function's entrypoint in neon.ts, else main:app",
 							type: "string",
 						},
 						build: {
@@ -462,8 +465,8 @@ const parseKeyValues = (
 /**
  * What a python314 function is packaged from: `--src`, `--entrypoint` and `--build`, each
  * defaulting to the function's declaration in neon.ts. The app is never searched for:
- * without an entrypoint from either, the deploy stops and names the flag. Only checks and
- * reads neon.ts, so it runs before anything reaches the network.
+ * without an entrypoint from either, it is `main:app`, as in neon.ts. Only checks and reads
+ * neon.ts, so it runs before anything reaches the network.
  */
 const pythonDeployOptions = async (
 	props: DeployProps,
@@ -495,13 +498,8 @@ const pythonDeployOptions = async (
 		const problem = entrypointProblem(props.entrypoint);
 		if (problem) throw new Error(`--entrypoint ${problem}`);
 	}
-	const entrypoint = props.entrypoint ?? declared?.entrypoint;
-	if (!entrypoint) {
-		throw new Error(
-			`Function "${props.slug}" needs its ASGI app: pass --entrypoint module:attr, such as --entrypoint main:app, ` +
-				`or declare the function in neon.ts with runtime "python314" and an entrypoint.`,
-		);
-	}
+	const entrypoint =
+		props.entrypoint ?? declared?.entrypoint ?? DEFAULT_PYTHON_ENTRYPOINT;
 	const source = props.src ?? declared?.source ?? ".";
 	if (statSync(source, { throwIfNoEntry: false })?.isDirectory() !== true) {
 		throw new Error(

@@ -89,11 +89,11 @@ invocation_url: https://nowaitfunc.functions.neon.tech
 
 exports[`functions > deploy --runtime python314 checks --entrypoint is module:attr before packaging 1`] = `""`;
 
-exports[`functions > deploy --runtime python314 names --entrypoint when neither it nor neon.ts gives the app 1`] = `""`;
-
 exports[`functions > deploy --runtime python314 refuses --no-bundle 1`] = `""`;
 
 exports[`functions > deploy --runtime python314 refuses a function deployed as Node, before packaging 1`] = `""`;
+
+exports[`functions > deploy --runtime python314 without --entrypoint goes on with main:app 1`] = `""`;
 
 exports[`functions > deploy --src pointing at a file uses it as the entry 1`] = `
 "id: 1

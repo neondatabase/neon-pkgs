@@ -663,7 +663,9 @@ describe("config add function with a source directory", () => {
 		});
 
 		expect(calls).toEqual([]);
-		expect(read("neon.ts")).toContain('entrypoint: "main:app",');
+		expect(read("neon.ts")).toContain('runtime: "python314",');
+		// main:app is what neon.ts defaults to, so it isn't written.
+		expect(read("neon.ts")).not.toContain("entrypoint");
 	});
 
 	test("asks which runtime, proposing what the directory looks like", async () => {

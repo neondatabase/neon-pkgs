@@ -124,16 +124,20 @@ describe("zipStagedBundle with what a build leaves behind", () => {
 });
 
 describe("pythonBundleOptionsFor", () => {
-	test("needs the function's entrypoint", () => {
-		expect(() =>
+	test("takes the function's entrypoint, else main:app", () => {
+		expect(
 			pythonBundleOptionsFor({
 				slug: "api",
 				source: "./api",
 				env: {},
 			}),
-		).toThrow(
-			'Function "api" is a python314 function without an entrypoint.',
-		);
+		).toEqual({
+			slug: "api",
+			source: "./api",
+			entrypoint: "main:app",
+			build: undefined,
+			env: {},
+		});
 		expect(
 			pythonBundleOptionsFor({
 				slug: "api",

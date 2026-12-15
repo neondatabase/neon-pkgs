@@ -1,4 +1,7 @@
-import type { FunctionTriggerDef } from "@neon/config/v1";
+import {
+	DEFAULT_PYTHON_ENTRYPOINT,
+	type FunctionTriggerDef,
+} from "@neon/config/v1";
 import {
 	classify,
 	entryObject,
@@ -59,7 +62,10 @@ export type ConfigEdit =
 			 */
 			envForm?: "declaration" | "process-env";
 			typescript?: boolean;
-			/** A Python function: written one property per line, with its app and build. */
+			/**
+			 * A Python function: written one property per line, with its app and build. An app
+			 * of `main:app` is left out, since neon.ts defaults to it.
+			 */
 			python?: { entrypoint: string; build?: string };
 	  }
 	| { kind: "bucket"; name: string; access?: "private" | "public_read" }
@@ -612,7 +618,12 @@ const apply = (source: string, edit: ConfigEdit): ConfigEditResult => {
 									`name: ${JSON.stringify(edit.name)},`,
 									`source: ${JSON.stringify(edit.source)},`,
 									'runtime: "python314",',
-									`entrypoint: ${JSON.stringify(python.entrypoint)},`,
+									...(python.entrypoint !==
+									DEFAULT_PYTHON_ENTRYPOINT
+										? [
+												`entrypoint: ${JSON.stringify(python.entrypoint)},`,
+											]
+										: []),
 									...(python.build !== undefined
 										? [
 												`build: ${JSON.stringify(python.build)},`,

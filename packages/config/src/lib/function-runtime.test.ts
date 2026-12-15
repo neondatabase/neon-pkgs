@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { defineConfig, resolveConfig } from "./define-config.js";
+import { DEFAULT_PYTHON_ENTRYPOINT } from "./function-entries.js";
 import { configInputSchema, formatZodIssues } from "./schema.js";
 import type { Config, FunctionDef } from "./types.js";
 
@@ -15,6 +16,10 @@ describe("a function's runtime, entrypoint and build", () => {
 	test.each([
 		["no runtime", {}],
 		["nodejs24", { runtime: "nodejs24" }],
+		[
+			"python314 without an entrypoint (main:app)",
+			{ runtime: "python314" },
+		],
 		[
 			"python314 with an entrypoint",
 			{ runtime: "python314", entrypoint: "main:app" },
@@ -59,12 +64,6 @@ describe("a function's runtime, entrypoint and build", () => {
 			}),
 		).toEqual([
 			`functions.api.${key}: ${key} only applies to Node functions, which esbuild bundles. Remove it from this python314 function`,
-		]);
-	});
-
-	test("rejects a python314 function without an entrypoint: deploys don't search for it", () => {
-		expect(issuesFor({ ...base, runtime: "python314" })).toEqual([
-			'functions.api.entrypoint: a python314 function needs an entrypoint: its ASGI app as module:attr, for example "main:app"',
 		]);
 	});
 
@@ -144,6 +143,16 @@ describe("resolving a function's runtime", () => {
 			entrypoint: "main:app",
 			build: "make",
 		});
+	});
+
+	test("a python314 function without an entrypoint runs main:app, and never a search", () => {
+		const fn = resolve({ ...base, runtime: "python314" });
+		expect(fn).toMatchObject({
+			runtime: "python314",
+			entrypoint: "main:app",
+		});
+		expect(fn?.entrypoint).toBe(DEFAULT_PYTHON_ENTRYPOINT);
+		expect(fn).not.toHaveProperty("build");
 	});
 
 	test("defaults to nodejs24 and leaves entrypoint and build out", () => {

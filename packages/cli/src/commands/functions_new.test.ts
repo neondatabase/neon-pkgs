@@ -514,10 +514,11 @@ describe("functions new", () => {
 					'      name: "Python hello",',
 					'      source: "./functions/pyhello",',
 					'      runtime: "python314",',
-					'      entrypoint: "main:app",',
 					"    },",
 				].join("\n"),
 			);
+			// main:app is what neon.ts defaults to, so it isn't written.
+			expect(read("neon.ts")).not.toContain("entrypoint");
 			// Creating neon.ts for a Python function installs no npm packages.
 			expect(calls).toEqual([]);
 			expect(result).toMatchObject({
