@@ -185,7 +185,7 @@ export const lokiQueryRangeInputSchema = z.strictObject({
 		.string()
 		.min(1)
 		.describe(
-			'LogQL stream selector with optional line filters, e.g. {entity_type="function"} |= "error". The source label is entity_type. No parsers, formatting stages, or metric queries.',
+			"LogQL selectors and line filters, or sum by (<labels>) (count_over_time(<log query>[<duration>])). Use entity_type for source. No general metrics or parsers.",
 		),
 	since: z
 		.string()
@@ -203,11 +203,19 @@ export const lokiQueryRangeInputSchema = z.strictObject({
 			"Window end as RFC 3339 or Unix nanoseconds. Defaults to now.",
 		)
 		.optional(),
+	step: z
+		.union([z.string(), z.number()])
+		.describe(
+			"Histogram evaluation spacing as seconds or a Prometheus duration, e.g. 60 or 1m.",
+		)
+		.optional(),
 	limit: z
 		.number()
 		.int()
 		.positive()
-		.describe("Maximum log lines. The server enforces its own cap.")
+		.describe(
+			"Maximum raw log lines, not histogram precision. The server enforces its cap.",
+		)
 		.optional(),
 	direction: z
 		.enum(["forward", "backward"])
@@ -218,17 +226,32 @@ export const lokiQueryRangeInputSchema = z.strictObject({
 const lokiQueryRangeOutputSchema = z.looseObject({
 	status: z.string().describe("Loki's response status, `success`."),
 	data: z
-		.looseObject({
-			resultType: z.string(),
-			result: z.array(
-				z.looseObject({
-					stream: z.record(z.string(), z.string()),
-					values: z.array(z.array(z.string())),
-				}),
-			),
-		})
+		.discriminatedUnion("resultType", [
+			z.looseObject({
+				resultType: z.literal("streams"),
+				result: z.array(
+					z.looseObject({
+						stream: z.record(z.string(), z.string()),
+						values: z.array(z.array(z.string())),
+					}),
+				),
+			}),
+			z.looseObject({
+				resultType: z.literal("matrix"),
+				result: z.array(
+					z.looseObject({
+						metric: z.record(z.string(), z.string()),
+						values: z.array(
+							z
+								.array(z.union([z.number(), z.string()]))
+								.length(2),
+						),
+					}),
+				),
+			}),
+		])
 		.describe(
-			"Log streams: each has its labels and `[timestamp_ns, line]` pairs.",
+			"Log streams use [timestamp_ns, line]; histogram matrices use [Unix seconds, count string].",
 		),
 	warnings: z.array(z.string()).nullish().describe("Loki query warnings."),
 });
@@ -241,7 +264,7 @@ export const lokiQueryRangeTool = (options: ToolClientOptions) =>
 			id: publishedId("logs.loki.queryRange"),
 			title: "Query branch logs (Loki)",
 			description:
-				"Runs a LogQL range query on a branch's logs and returns Loki's response: data.result groups lines by stream label as [nanosecond timestamp, line]. {{logs.query}} has structured filters; {{logs.fields}} and {{logs.fieldValues}} list labels. No cursor: limit lines, or the silent 10,000 cap, may mean more exist; narrow the window.",
+				"Queries logs as Loki streams or a sum by (...) (count_over_time(...)) histogram matrix. {{logs.query}} has structured filters; {{logs.fields}} and {{logs.fieldValues}} list labels. No cursor: limit lines or the silent 10,000 cap may hide more logs; narrow the window.",
 			inputSchema: lokiQueryRangeInputSchema,
 			outputSchema: lokiQueryRangeOutputSchema,
 			annotations: {
@@ -269,6 +292,7 @@ export const lokiQueryRangeTool = (options: ToolClientOptions) =>
 					since: input.since,
 					start: input.start,
 					end: input.end,
+					step: input.step,
 					limit: input.limit,
 					direction: input.direction,
 				},

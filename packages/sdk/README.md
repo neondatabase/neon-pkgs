@@ -899,19 +899,25 @@ the values can be trusted and unwrapping would hide it.
 The same records through the branch's Loki-compatible read API
 (`/telemetry/v1/projects/{project_id}/branches/{branch_id}/loki/api/v1`, on the origin of
 `baseUrl`). Each method resolves to Loki's response body unchanged: `query_range` groups
-lines by stream labels and keeps timestamps as nanosecond strings, where `logs.query`
-returns one normalized record per line with second-precision timestamps.
+lines by stream labels with nanosecond timestamp strings, or returns a histogram matrix
+with numeric Unix-second timestamps and count strings. `logs.query` returns one normalized
+record per line with second-precision timestamps.
 
 | Method | Returns | Notes |
 | --- | --- | --- |
-| `queryRange({ projectId, branchId, query, …params })` | `LokiQueryRangeResponse` | `params`: `{ since?, start?, end?, limit?, direction? }`. LogQL stream selectors and line filters only |
+| `queryRange({ projectId, branchId, query, …params })` | `LokiQueryRangeResponse` | `params`: `{ since?, start?, end?, step?, limit?, direction? }`. LogQL log queries or the histogram form below |
 | `labels({ projectId, branchId, …params })` | `LokiLabelsResponse` | `params`: `{ since?, start?, end?, query? }` |
 | `labelValues({ projectId, branchId, name, …params })` | `LokiLabelsResponse` | `params`: `{ since?, start?, end?, query? }`; `query` is a stream selector without line filters |
 
 `start` and `end` take RFC 3339 or Unix nanoseconds as strings. There is no cursor. A
-result holding `limit` lines, or the server's cap (10,000 lines observed, reached without a
+log result holding `limit` lines, or the server's cap (10,000 lines observed, reached without a
 `warnings` entry), may be incomplete; only a narrower window or selector returns the rest.
 A rejected query is a `NeonApiError` carrying Loki's `error` text.
+
+`LokiQueryRangeResponse.data` is a discriminated union. Existing stream consumers must
+check `data.resultType === "streams"` before reading `stream` labels; histogram consumers
+check `"matrix"` before reading `metric` labels. `LokiStream` remains exported, and
+`LokiMetricSeries` describes histogram series.
 
 ```ts
 const result = await neon.logs.loki.queryRange(
@@ -924,17 +930,50 @@ const result = await neon.logs.loki.queryRange(
   },
   { throwOnError: true },
 );
-let lines = 0;
-for (const { stream, values } of result.data.result) {
-  for (const [timestamp, line] of values) {
-    console.log(timestamp, stream.service_name, line);
-    lines++;
+if (result.data.resultType === "streams") {
+  let lines = 0;
+  for (const { stream, values } of result.data.result) {
+    for (const [timestamp, line] of values) {
+      console.log(timestamp, stream.service_name, line);
+      lines++;
+    }
+  }
+  if (lines === 100 || result.warnings?.length) {
+    // possibly incomplete: narrow `since` or the selector
   }
 }
-if (lines === 100 || result.warnings?.length) {
-  // possibly incomplete: narrow `since` or the selector
+```
+
+Histograms support the narrow form `sum by (<labels>) (count_over_time(<log query>[<duration>]))`,
+where the log query uses supported stream selectors and line filters. Grouping labels are
+`service_name`, `severity_text`, `scope_name`, `entity_type`, `level`, and `detected_level`;
+an empty grouping list is also accepted. This is not a general PromQL engine: other metric
+expressions and parser/format stages are unsupported.
+
+```ts
+const histogram = await neon.logs.loki.queryRange(
+  {
+    projectId,
+    branchId,
+    query: 'sum by (severity_text) (count_over_time({entity_type="function"}[1m]))',
+    since: "30m",
+    step: "1m",
+  },
+  { throwOnError: true },
+);
+if (histogram.data.resultType === "matrix") {
+  for (const { metric, values } of histogram.data.result) {
+    // Each sample is [numeric Unix seconds, count string].
+    console.log(metric.severity_text, values);
+  }
 }
 ```
+
+`step` sets histogram evaluation spacing, as numeric seconds (`60`, `0.5`) or a
+Prometheus duration string (`"1m"`). It is forwarded unchanged, and the server validates
+its bounds. The range inside `count_over_time` uses Prometheus duration syntax too.
+`limit` caps raw log lines; it does not control histogram precision. The SDK preserves
+matrix samples as returned and does not fill missing samples.
 
 ### `neon.snapshots`
 

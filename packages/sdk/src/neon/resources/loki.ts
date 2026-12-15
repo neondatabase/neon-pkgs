@@ -18,8 +18,10 @@ export interface LokiWindow {
 export type LokiQueryRangeParams = {
 	projectId: string;
 	branchId: string;
-	/** LogQL: stream selectors and line filters only. */
+	/** LogQL log query or supported sum by (...) (count_over_time(...)) histogram. */
 	query: string;
+	/** Histogram evaluation interval as seconds or a Prometheus duration (`60`, `1m`). */
+	step?: string | number;
 	/** Maximum log lines. The server enforces its own cap. */
 	limit?: number;
 	/** `backward` is newest first. */
@@ -41,15 +43,23 @@ export interface LokiStream {
 	values: [timestamp: string, line: string][];
 }
 
+/** One histogram series: its grouping labels and `[Unix seconds, count]` samples. */
+export interface LokiMetricSeries {
+	metric: Record<string, string>;
+	values: [timestamp: number, value: string][];
+}
+
 /**
- * The `query_range` body as Loki defines it. There is no continuation cursor. A result
+ * The `query_range` body as Loki defines it. There is no continuation cursor. A log result
  * holding `limit` lines, or the server's cap (10,000 observed, reached without a
  * `warnings` entry), may be incomplete; only a narrower window or selector returns the
  * rest.
  */
 export interface LokiQueryRangeResponse {
 	status: "success";
-	data: { resultType: "streams"; result: LokiStream[] };
+	data:
+		| { resultType: "streams"; result: LokiStream[] }
+		| { resultType: "matrix"; result: LokiMetricSeries[] };
 	warnings?: string[];
 }
 
@@ -65,8 +75,8 @@ const SECURITY = [{ scheme: "bearer", type: "http" }] as const;
 /**
  * The branch's Loki-compatible read API, `/telemetry/v1/.../loki/api/v1`, on the same
  * origin as the client's `baseUrl`. It reads the same records as {@link Logs.query} and
- * returns Loki's response bodies unchanged: streams grouped by label set, nanosecond
- * timestamps, and any server `warnings`.
+ * returns Loki's response bodies unchanged: log streams with nanosecond timestamps,
+ * histogram matrices with Unix-second timestamps and count strings, and any `warnings`.
  *
  * Not part of the Neon OpenAPI spec, so these methods are hand-written over the raw
  * client. Region-gated like the rest of `neon.logs`: outside a telemetry region the
