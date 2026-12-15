@@ -4,6 +4,7 @@ import { join } from "node:path";
 import {
 	defineConfig,
 	ErrorCode,
+	type FunctionBundler,
 	type NeonFunctionDeploymentSnapshot,
 	PlatformError,
 	PushConflictError,
@@ -1454,16 +1455,197 @@ describe("pushConfig", () => {
 			);
 		});
 
-		test("only cache-driven function discovery can fail without blocking compute changes", async () => {
+		test("restores a deleted function and a same-version replacement after the hook", async () => {
+			const { options, policy } = setup();
+			const { api, projectId, branchId } = options;
+			await apply(policy(), options);
+			const result = await apply(policy(), {
+				...options,
+				beforeMutations: async () => {
+					const ping = await api.getBranchFunction(
+						projectId,
+						branchId,
+						"ping",
+					);
+					await api.deleteBranchFunction(
+						projectId,
+						branchId,
+						"report",
+					);
+					await api.deleteBranchFunction(projectId, branchId, "ping");
+					api.seedFunction(projectId, branchId, {
+						...ping,
+						id: "replacement",
+					});
+				},
+			});
+			expect(result.applied.slice(1)).toMatchObject([
+				{ identifier: "function:report", action: "create" },
+				{ identifier: "function:ping", action: "update" },
+			]);
+			expect(
+				await api.getBranchFunction(projectId, branchId, "report"),
+			).toMatchObject({ name: "Report" });
+			expect(
+				await api.getBranchFunction(projectId, branchId, "ping"),
+			).toMatchObject({ id: "replacement", activeDeploymentId: 2 });
+			expect(
+				(await plan(policy(), options)).applied.every(
+					(c) => c.action === "noop",
+				),
+			).toBe(true);
+		});
+
+		test("rechecks names and build status after confirmation", async () => {
+			const { options, policy } = setup();
+			const { api, projectId, branchId } = options;
+			await apply(policy(), options);
+			await api.updateBranch(projectId, branchId, { protected: true });
+			const result = await apply(policy(), {
+				...options,
+				confirm: async () => {
+					await api.updateBranchFunction(
+						projectId,
+						branchId,
+						"report",
+						{ name: "Other" },
+					);
+					const ping = await api.getBranchFunction(
+						projectId,
+						branchId,
+						"ping",
+					);
+					await api.deleteBranchFunction(projectId, branchId, "ping");
+					api.seedFunction(projectId, branchId, {
+						...ping,
+						currentDeployment: { id: 2, status: "pending" },
+					});
+					return true;
+				},
+			});
+			expect(result.applied.slice(1)).toMatchObject([
+				{
+					identifier: "function:report",
+					action: "update",
+					details: {
+						changes: [{ current: "Other", desired: "Report" }],
+					},
+				},
+				{ identifier: "function:ping", action: "update" },
+			]);
+			expect(
+				(await api.getBranchFunction(projectId, branchId, "report"))
+					.name,
+			).toBe("Report");
+		});
+
+		test.each([
+			"empty directory",
+			"unresolved import",
+		])("keeps the plan when a cached bundle fails: %s", async (failure) => {
+			const { options } = setup();
+			const source = mkdtempSync(join(fnTmpDir, "dist-"));
+			const entry = join(source, "index.mjs");
+			writeFileSync(entry, "export default () => new Response()");
+			const functions = {
+				app: {
+					name: "App",
+					source,
+					bundler:
+						failure === "empty directory"
+							? ("none" as const)
+							: ("esbuild" as const),
+				},
+			};
+			await apply(defineConfig({ functions }), options);
+			if (failure === "empty directory") rmSync(entry);
+			else writeFileSync(entry, 'import "./missing.js";');
+			const config = defineConfig({
+				functions: {
+					...functions,
+					ping: { name: "Ping", source: fnSource },
+				},
+			});
+			const result = await plan(config, options);
+			const cause =
+				failure === "empty directory"
+					? /no entry module/
+					: /Could not resolve.*missing/;
+			expect(result.warnings).toEqual([expect.stringMatching(cause)]);
+			expect(result.applied.slice(1)).toMatchObject([
+				{ identifier: "function:app", action: "update" },
+				{ identifier: "function:ping", action: "create" },
+			]);
+			await expect(apply(config, options)).rejects.toThrow(cause);
+		});
+
+		test("bounds parallel comparisons, orders warnings and changes, and applies serially", async () => {
+			const { options } = setup();
+			const slugs = ["one", "two", "three", "four", "five", "six"];
+			const config = defineConfig({
+				functions: Object.fromEntries(
+					slugs.map((slug) => [
+						slug,
+						{ name: slug, source: fnSource },
+					]),
+				),
+			});
+			let active = 0;
+			let peak = 0;
+			let comparing = false;
+			const bundleFunction: FunctionBundler = async ({ slug }) => {
+				peak = Math.max(peak, ++active);
+				try {
+					await new Promise((resolve) =>
+						setTimeout(resolve, slug === "one" ? 40 : 10),
+					);
+					if (comparing && slug !== "three")
+						throw new Error(`failed: ${slug}`);
+					return { "index.mjs": Buffer.from("export default {}") };
+				} finally {
+					active--;
+				}
+			};
+			const opts = { ...options, bundleFunction };
+			await apply(config, opts);
+			expect(peak).toBe(1);
+			comparing = true;
+			const result = await plan(config, opts);
+			expect(peak).toBeGreaterThan(1);
+			expect(peak).toBeLessThanOrEqual(4);
+			expect(result.applied.slice(1)).toMatchObject(
+				slugs.map((slug) => ({
+					identifier: `function:${slug}`,
+					action: slug === "three" ? "noop" : "update",
+				})),
+			);
+			expect(result.warnings).toEqual(
+				slugs
+					.filter((slug) => slug !== "three")
+					.map((slug) => expect.stringContaining(`failed: ${slug}`)),
+			);
+		});
+
+		test.each([
+			"cache",
+			"functions",
+			"preview",
+		])("allows compute changes when optional %s discovery fails", async (discovery) => {
 			const { options } = setup();
 			const { api, projectId, branchId } = options;
 			const functions = { ping: { name: "Ping", source: fnSource } };
-			await apply(defineConfig({ functions }), options);
-			await api.deleteBranchFunction(projectId, branchId, "ping");
+			if (discovery === "cache") {
+				await apply(defineConfig({ functions }), options);
+				await api.deleteBranchFunction(projectId, branchId, "ping");
+			}
 			const unavailable = new FakeNeonApi();
 			api.listBranchFunctions =
 				unavailable.listBranchFunctions.bind(unavailable);
 			const compute = defineConfig({
+				...(discovery === "functions" ? { functions: {} } : {}),
+				...(discovery === "preview"
+					? { preview: { functions: {} } }
+					: {}),
 				branch: () => ({
 					postgres: { computeSettings: { autoscalingLimitMaxCu: 4 } },
 				}),
@@ -1486,8 +1668,7 @@ describe("pushConfig", () => {
 				);
 				for (const config of [
 					defineConfig({ functions }),
-					defineConfig({ functions: {} }),
-					defineConfig({ preview: { functions: {} } }),
+					defineConfig({ preview: { functions } }),
 				]) {
 					await expect(run(config, options)).rejects.toThrow(
 						/not found/,
@@ -1499,15 +1680,21 @@ describe("pushConfig", () => {
 		test("lists undeclared functions without deleting them, including the last one", async () => {
 			const { options, policy } = setup();
 			await apply(policy(), options);
-			for (const config of [
-				defineConfig({
-					functions: { ping: { name: "Ping", source: fnSource } },
-				}),
-				defineConfig({ functions: {} }),
-				defineConfig({}),
-			]) {
+			const { api, projectId, branchId } = options;
+			const uncached = { api, projectId, branchId };
+			for (const [config, opts] of [
+				[
+					defineConfig({
+						functions: { ping: { name: "Ping", source: fnSource } },
+					}),
+					options,
+				],
+				[defineConfig({ functions: {} }), uncached],
+				[defineConfig({ preview: { functions: {} } }), uncached],
+				[defineConfig({}), options],
+			] as const) {
 				for (const run of [plan, apply]) {
-					const result = await run(config, options);
+					const result = await run(config, opts);
 					expect(result.warnings.join("\n")).toContain(
 						`neon functions delete report --project-id ${options.projectId} --branch ${options.branchId}`,
 					);

@@ -297,11 +297,8 @@ export async function pushConfig(
 		: undefined;
 	// Removing the last declaration can remove the entire functions block.
 	const checkFunctions =
-		authoredFunctions(config) !== undefined
-			? "declared"
-			: cacheDir && existsSync(cacheDir)
-				? "cache"
-				: undefined;
+		authoredFunctions(config) !== undefined ||
+		(cacheDir !== undefined && existsSync(cacheDir));
 	const desiredPreview = resolved.preview;
 	const previewRead =
 		desiredPreview || checkFunctions
@@ -336,18 +333,6 @@ export async function pushConfig(
 	if (previewRead) {
 		remote.preview = await previewRead;
 	}
-	const functions = new Map(
-		remote.preview?.functions.map((fn) => [fn.slug, fn]),
-	);
-	const declared = new Set(desiredPreview?.functions.map((fn) => fn.slug));
-	for (const slug of functions.keys()) {
-		if (!declared.has(slug)) {
-			warnings.push(
-				`Function "${slug}" is on this branch but missing from neon.ts. To delete it, run: neon functions delete ${slug} --project-id ${remote.projectId} --branch ${branch.id}`,
-			);
-		}
-	}
-
 	// Always compute the plan with `updateExisting: true` so we can see what *would* be
 	// overridden. The decision of whether to apply / prompt / fail is gated below using
 	// the recorded steps.
@@ -360,7 +345,9 @@ export async function pushConfig(
 		throw new PushConflictError(diff.conflicts);
 	}
 
-	if (!dryRun && (needsOverrideConfirm || needsProtectedConfirm)) {
+	const needsConfirm =
+		!dryRun && (needsOverrideConfirm || needsProtectedConfirm);
+	if (needsConfirm) {
 		if (options.confirm) {
 			const ok = await options.confirm({
 				branchName: branch.name,
@@ -394,6 +381,46 @@ export async function pushConfig(
 
 	if (!dryRun) await options.beforeMutations?.();
 
+	// A confirmation or build hook can outlive the deployment we first listed.
+	// Refresh only function steps so the approved branch changes stay fixed.
+	if (
+		!dryRun &&
+		cacheDir &&
+		remote.preview &&
+		((needsConfirm && options.confirm) || options.beforeMutations) &&
+		diff.plan.some(
+			(step) => step.kind === "deploy-function" && step.functionExists,
+		)
+	) {
+		remote.preview.functions = await api.listBranchFunctions(
+			remote.projectId,
+			branch.id,
+		);
+		const refreshed = new Map<string, DeployFunctionStep>();
+		for (const step of diffConfig(resolved, remote, {
+			updateExisting: true,
+		}).plan) {
+			if (step.kind === "deploy-function")
+				refreshed.set(step.fn.slug, step);
+		}
+		diff.plan = diff.plan.map((step) =>
+			step.kind === "deploy-function"
+				? (refreshed.get(step.fn.slug) ?? step)
+				: step,
+		);
+	}
+	const functions = new Map(
+		remote.preview?.functions.map((fn) => [fn.slug, fn]),
+	);
+	const declared = new Set(desiredPreview?.functions.map((fn) => fn.slug));
+	for (const slug of functions.keys()) {
+		if (!declared.has(slug)) {
+			warnings.push(
+				`Function "${slug}" is on this branch but missing from neon.ts. To delete it, run: neon functions delete ${slug} --project-id ${remote.projectId} --branch ${branch.id}`,
+			);
+		}
+	}
+
 	const applied: AppliedChange[] = [
 		{ kind: "branch", action: "noop", identifier: branch.name },
 	];
@@ -405,11 +432,7 @@ export async function pushConfig(
 		remoteProjectId: remoteProject.id,
 		branchById,
 		branchByName,
-		bundleFunction:
-			options.bundleFunction ??
-			makeDefaultBundleFunction((message) => {
-				warnings.push(message);
-			}),
+		bundleFunction: options.bundleFunction,
 		deploymentIdBySlug: new Map(),
 		warnings,
 	};
@@ -419,29 +442,46 @@ export async function pushConfig(
 			step.kind === "retarget-custom-domain" ? [step.functionSlug] : [],
 		),
 	);
-	for (const step of diff.plan) {
-		if (step.kind === "deploy-function") {
-			// Only the hook can tell us what will be in the build directory.
-			if (dryRun && config.experimental?.hooks?.deploy?.before) {
-				applied.push(synthesizeAppliedChange(step));
-				continue;
-			}
-			applied.push(
-				await reconcileFunction(
-					step,
-					ctx,
-					functions.get(step.fn.slug),
-					cacheDir,
-					dryRun,
-					retargets.has(step.fn.slug),
-				),
-			);
-			continue;
+	const runStep = async (step: PlanStep, context: ApplyContext) => {
+		if (step.kind !== "deploy-function") {
+			return dryRun
+				? synthesizeAppliedChange(step)
+				: applyStep(step, context);
 		}
-		const change = dryRun
-			? synthesizeAppliedChange(step)
-			: await applyStep(step, ctx);
-		applied.push(change);
+		// Only the hook can tell us what will be in the build directory.
+		if (dryRun && config.experimental?.hooks?.deploy?.before) {
+			return synthesizeAppliedChange(step);
+		}
+		return reconcileFunction(
+			step,
+			context,
+			functions.get(step.fn.slug),
+			cacheDir,
+			dryRun,
+			retargets.has(step.fn.slug),
+		);
+	};
+	if (dryRun) {
+		const concurrency = 4;
+		for (let i = 0; i < diff.plan.length; i += concurrency) {
+			const batch = diff.plan.slice(i, i + concurrency);
+			const results = await Promise.all(
+				batch.map(async (step) => {
+					const stepWarnings: string[] = [];
+					const change = await runStep(step, {
+						...ctx,
+						warnings: stepWarnings,
+					});
+					return { change, stepWarnings };
+				}),
+			);
+			for (const { change, stepWarnings } of results) {
+				applied.push(change);
+				warnings.push(...stepWarnings);
+			}
+		}
+	} else {
+		for (const step of diff.plan) applied.push(await runStep(step, ctx));
 	}
 	if (!dryRun && options.waitForFunctionBuilds !== false) {
 		await waitForFunctionBuilds(
@@ -686,12 +726,25 @@ async function reconcileFunction(
 		cacheDir && comparable && remote && !step.rename && !retarget
 			? await readDeployment(cacheDir, remote, ctx.warnings)
 			: undefined;
-	if (dryRun && (!previous || !existsSync(fn.source))) {
+	if (dryRun && !previous) {
 		return synthesizeAppliedChange(step);
 	}
 
-	const output = await ctx.bundleFunction(fn);
-	const hash = cacheDir ? bundleDigest(output) : undefined;
+	const bundleFunction =
+		ctx.bundleFunction ??
+		makeDefaultBundleFunction((message) => ctx.warnings.push(message));
+	let output: Awaited<ReturnType<typeof bundleFunction>>;
+	let hash: string | undefined;
+	try {
+		output = await bundleFunction(fn);
+		hash = cacheDir ? bundleDigest(output) : undefined;
+	} catch (error) {
+		if (!dryRun) throw error;
+		ctx.warnings.push(
+			`Could not compare function "${fn.slug}". Planning an upload: ${error}`,
+		);
+		return synthesizeAppliedChange(step);
+	}
 	if (
 		previous &&
 		hash &&
@@ -848,7 +901,7 @@ async function resolvePreviewState(args: {
 	projectId: string;
 	branchId: string;
 	desired: ResolvedPreviewConfig;
-	checkFunctions: "declared" | "cache" | undefined;
+	checkFunctions: boolean;
 	warnings: string[];
 	wantsTriggers: boolean;
 }): Promise<RemotePreviewState> {
@@ -861,7 +914,7 @@ async function resolvePreviewState(args: {
 		: undefined;
 	const listFunctions = () => {
 		if (!args.checkFunctions) return [];
-		if (args.checkFunctions === "declared") {
+		if (desired.functions.length > 0) {
 			return handled(api.listBranchFunctions(projectId, branchId));
 		}
 		return started(() =>
@@ -918,7 +971,7 @@ interface ApplyContext {
 	remoteProjectId: string;
 	branchById: Map<string, NeonBranchSnapshot>;
 	branchByName: Map<string, NeonBranchSnapshot>;
-	bundleFunction: FunctionBundler | FileBundler;
+	bundleFunction: PushConfigOptions["bundleFunction"];
 	deploymentIdBySlug: Map<string, number>;
 	warnings: string[];
 }

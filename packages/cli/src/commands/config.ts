@@ -4,11 +4,11 @@ import {
 	type BranchTarget,
 	type DeployEvent,
 	defineConfig,
-	type FunctionBundler,
 	type HookBranch,
 	type LoadedConfig,
 	packagesToStage,
 	previewGaWarningForConfig,
+	type ResolvedFunctionConfig,
 	resolveConfig,
 } from "@neon/config";
 import {
@@ -113,7 +113,10 @@ import { existingApiClient } from "./auth.js";
 import { autoPullEnvAfterPin } from "./env.js";
 
 // A static esbuild import would make pkg snapshot its native binary.
-const neonctlBundler: FunctionBundler = async (fn) => {
+const neonctlBundler = async (
+	fn: ResolvedFunctionConfig,
+	warn = (message: string) => log.warning(message),
+) => {
 	if (typeof fn.bundler === "function") return fn.bundler(fn);
 	if (fn.bundler === "none") return bundleAsIs(fn);
 
@@ -122,7 +125,7 @@ const neonctlBundler: FunctionBundler = async (fn) => {
 	const { files, metafile, warnings } = await bundleEntry(entry, {
 		externalPackages: externalPackages.map((pkg) => pkg.name),
 	});
-	for (const warning of warnings) log.warning(warning);
+	for (const warning of warnings) warn(warning);
 
 	// Advisory only — the evidence cannot prove the code path is reached, so a package with a
 	// working JavaScript fallback must not have its deploy blocked. See native-detect.
@@ -131,7 +134,7 @@ const neonctlBundler: FunctionBundler = async (fn) => {
 		declared: externalPackages.map((pkg) => pkg.name),
 		projectDir: dirname(entry),
 	})) {
-		log.warning(describeNativeFinding(fn.slug, finding));
+		warn(describeNativeFinding(fn.slug, finding));
 	}
 
 	const staged = packagesToStage(externalPackages);
@@ -145,7 +148,7 @@ const neonctlBundler: FunctionBundler = async (fn) => {
 		packages: staged,
 		projectDir: dirname(entry),
 	});
-	for (const warning of traced.warnings) log.warning(warning);
+	for (const warning of traced.warnings) warn(warning);
 	return { ...files, ...traced.entries };
 };
 
@@ -1500,8 +1503,7 @@ const writeStatusTables = (
 	out.end();
 };
 
-const functionOptions = ({ configDir }: ConfigProps) => ({
-	bundleFunction: neonctlBundler,
+const functionCache = ({ configDir }: ConfigProps) => ({
 	...(configDir
 		? { functionCacheDir: join(configDir, "function-deployments") }
 		: {}),
@@ -1512,14 +1514,24 @@ export const planCmd = async (props: ConfigProps): Promise<void> => {
 	const branch = await resolveBranchRef(props);
 	announceTargetBranch(props, branch, "Planning against branch");
 	const branchId = branch.branchId;
+	const bundleWarnings = new Map<string, string[]>();
 	const result = await plan(config, {
 		projectId: props.projectId,
 		branchId,
-		...functionOptions(props),
+		...functionCache(props),
+		bundleFunction: (fn: ResolvedFunctionConfig) => {
+			const messages: string[] = [];
+			bundleWarnings.set(`function:${fn.slug}`, messages);
+			return neonctlBundler(fn, (message) => messages.push(message));
+		},
 		...(props.apiKey ? { apiKey: props.apiKey } : {}),
 		...(props.apiHost ? { apiHost: props.apiHost } : {}),
 		...(props.runtimeApi ? { api: props.runtimeApi } : {}),
 	});
+	for (const change of result.applied) {
+		for (const message of bundleWarnings.get(change.identifier) ?? [])
+			log.warning(message);
+	}
 	const services = utilizedServices(config);
 	reportPushResult(props, result, "plan", services);
 	if (
@@ -1683,15 +1695,20 @@ export const applyCmd = async (props: ConfigProps): Promise<void> => {
 				return proceed;
 			},
 			// After the confirmation, so a declined deploy does not run the hook either.
-			beforeMutations: () =>
-				runDeployBeforeHook({
-					hooks,
-					branch: hookBranch,
-					git,
-					event,
-					cwd,
-				}),
-			...functionOptions(props),
+			...(hooks?.deploy?.before
+				? {
+						beforeMutations: () =>
+							runDeployBeforeHook({
+								hooks,
+								branch: hookBranch,
+								git,
+								event,
+								cwd,
+							}),
+					}
+				: {}),
+			...functionCache(props),
+			bundleFunction: neonctlBundler,
 			...(props.wait === false ? { waitForFunctionBuilds: false } : {}),
 			onWaitForFunctionBuilds: logWaitForFunctionBuilds,
 		});
