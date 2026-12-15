@@ -703,6 +703,7 @@ describe("enableNeonAuth", () => {
 			{
 				status: 200,
 				body: {
+					auth_provider: "better_auth",
 					auth_provider_project_id: "auth-1",
 					jwks_url: "https://auth.example/jwks",
 					base_url: "https://auth.example",
@@ -720,6 +721,28 @@ describe("enableNeonAuth", () => {
 					`POST ${AUTH_PATH}`,
 					`GET ${AUTH_PATH}`,
 				]);
+			},
+		);
+	});
+
+	test("refuses an existing integration that does not use better_auth", async () => {
+		await withAuthServer(
+			{
+				status: 200,
+				body: {
+					auth_provider: "stack",
+					auth_provider_project_id: "auth-1",
+					jwks_url: "https://auth.example/jwks",
+				},
+			},
+			async (api) => {
+				const failure = api.enableNeonAuth("proj-1", "br-1");
+				await expect(failure).rejects.toMatchObject({
+					code: ErrorCode.Conflict,
+				});
+				await expect(failure).rejects.toThrow(
+					'enableNeonAuth(proj-1/br-1) failed: Neon Auth on this branch uses the "stack" provider, and neon.ts enables "better_auth".',
+				);
 			},
 		);
 	});
