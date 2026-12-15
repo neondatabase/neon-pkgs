@@ -33,10 +33,7 @@ import {
 	upsertProfile,
 } from "@neon-internals/cli-core/profiles";
 import type yargs from "yargs";
-import {
-	recordCommandSuccessExtras,
-	refreshAnalyticsAttribution,
-} from "../analytics.js";
+import { recordCommandSuccessExtras } from "../analytics.js";
 import type { NeonApiClient } from "../api.js";
 import { getApiClient, isNeonApiError } from "../api.js";
 import {
@@ -220,28 +217,10 @@ export const builder = (yargs: yargs.Argv) =>
 export const handler = async (args: AuthProps) => {
 	// `--profile` here names where to write, which credential selection may not have picked.
 	const target = selectProfileName(args.profile);
-	const profileHosts = hostsForProfile(args.configDir, target);
-	const apiKey = await authFlow({
+	await authFlow({
 		...args,
-		...profileHosts,
+		...hostsForProfile(args.configDir, target),
 		hosts: hostUpdateFor(target),
-	});
-	const at = locationForAuth(args.configDir, target, args.keyring);
-	setAuthContext({
-		source: "stored-credentials",
-		configDir: args.configDir,
-		profile: target,
-		storage: at.storage,
-		accessToken: apiKey,
-		refreshed: true,
-		oauthHost: profileHosts.oauthHost,
-		clientId: args.clientId,
-		...(at.storage === "file" ? { credentialsPath: at.path } : {}),
-	});
-	refreshAnalyticsAttribution({
-		apiKey,
-		apiHost: profileHosts.apiHost,
-		configDir: args.configDir,
 	});
 };
 
@@ -1037,11 +1016,6 @@ export const ensureAuth = async (
 				selection.source === "explicit-api-key" ? "flag" : "env",
 			configDir: props.configDir,
 		});
-		refreshAnalyticsAttribution({
-			apiKey: props.apiKey,
-			apiHost: props.apiHost,
-			configDir: props.configDir,
-		});
 		props.apiClient = getApiClient({
 			apiKey: props.apiKey,
 			apiHost: props.apiHost,
@@ -1079,11 +1053,6 @@ export const ensureAuth = async (
 				profile: selection.profile,
 				storage: at.storage,
 				...(at.storage === "file" ? { credentialsPath: at.path } : {}),
-			});
-			refreshAnalyticsAttribution({
-				apiKey: props.apiKey,
-				apiHost: props.apiHost,
-				configDir: props.configDir,
 			});
 			props.apiClient = getApiClient({
 				apiKey: credential.apiKey,
@@ -1124,11 +1093,6 @@ export const ensureAuth = async (
 					...(at.storage === "file"
 						? { credentialsPath: at.path }
 						: {}),
-				});
-				refreshAnalyticsAttribution({
-					apiKey: result.apiKey,
-					apiHost: props.apiHost,
-					configDir: props.configDir,
 				});
 				return;
 			}
@@ -1247,11 +1211,6 @@ export const ensureAuth = async (
 		oauthHost: props.oauthHost,
 		clientId: props.clientId,
 		...(at.storage === "file" ? { credentialsPath: at.path } : {}),
-	});
-	refreshAnalyticsAttribution({
-		apiKey,
-		apiHost: props.apiHost,
-		configDir: props.configDir,
 	});
 };
 
