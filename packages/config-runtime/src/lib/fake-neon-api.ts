@@ -101,6 +101,8 @@ export class FakeNeonApi implements NeonApi {
 		>
 	>();
 	readonly history: Array<{ method: string; args: unknown[] }> = [];
+	/** The provider a Neon-Auth Data API create picks; Neon reads it from a feature flag. */
+	dataApiNeonAuthProvider = "better_auth";
 
 	/**
 	 * Seed the fake with a fully-formed project (and optionally extra branches), bypassing
@@ -563,6 +565,7 @@ export class FakeNeonApi implements NeonApi {
 			secretServerKey: `secret-${branchId}`,
 			jwksUrl: `https://api.fake.neon.tech/auth/${projectId}/${branchId}/.well-known/jwks.json`,
 			baseUrl: `https://api.fake.neon.tech/auth/${projectId}/${branchId}`,
+			authProvider: "better_auth",
 		};
 		this.neonAuth.set(key, snapshot);
 		return clone(snapshot);
@@ -628,6 +631,7 @@ export class FakeNeonApi implements NeonApi {
 				projectId: `auth-${branchId}`,
 				jwksUrl: `https://api.fake.neon.tech/auth/${projectId}/${branchId}/.well-known/jwks.json`,
 				baseUrl: `https://api.fake.neon.tech/auth/${projectId}/${branchId}`,
+				authProvider: this.dataApiNeonAuthProvider,
 			});
 		}
 		this.neonDataApi.set(key, snapshot);
@@ -1460,5 +1464,7 @@ function publicNeonAuthSnapshot(snapshot: NeonAuthSnapshot): NeonAuthSnapshot {
 		jwksUrl: snapshot.jwksUrl,
 	};
 	if (snapshot.baseUrl) publicSnapshot.baseUrl = snapshot.baseUrl;
+	if (snapshot.authProvider)
+		publicSnapshot.authProvider = snapshot.authProvider;
 	return publicSnapshot;
 }

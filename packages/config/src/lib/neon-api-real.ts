@@ -914,31 +914,25 @@ class RealNeonApi implements NeonApi {
 		projectId: string,
 		branchId: string,
 	): Promise<NeonAuthSnapshot | null> {
-		const data = await this.fetchNeonAuth(projectId, branchId);
-		return data ? neonAuthResponseToSnapshot(data) : null;
-	}
-
-	private async fetchNeonAuth(
-		projectId: string,
-		branchId: string,
-	): Promise<z.infer<typeof neonAuthResponseSchema> | null> {
 		// `GET /projects/:pid/branches/:bid/auth` returns 404 when no integration exists.
 		// Surface that as `null` so callers can branch cleanly instead of try/catch.
 		try {
 			return await this.call(
 				`getNeonAuth(${projectId}/${branchId})`,
-				async () =>
-					neonAuthResponseSchema.parse(
-						unwrap(
-							await rawGetNeonAuth({
-								client: this.client,
-								path: {
-									project_id: projectId,
-									branch_id: branchId,
-								},
-							}),
-						),
-					),
+				async () => {
+					const data = unwrap(
+						await rawGetNeonAuth({
+							client: this.client,
+							path: {
+								project_id: projectId,
+								branch_id: branchId,
+							},
+						}),
+					);
+					return neonAuthResponseToSnapshot(
+						neonAuthResponseSchema.parse(data),
+					);
+				},
 				{ projectId },
 			);
 		} catch (err) {
@@ -977,23 +971,9 @@ class RealNeonApi implements NeonApi {
 				err instanceof PlatformError &&
 				err.code === ErrorCode.Conflict
 			) {
-				const existing = await this.fetchNeonAuth(projectId, branchId);
-				if (!existing)
-					throw neonAuthProvisioningConflict(
-						err,
-						projectId,
-						branchId,
-					);
-				// A Data API create provisions Neon Auth with a provider picked by a Neon
-				// feature flag, which can be the legacy `stack` one.
-				if (existing.auth_provider !== "better_auth") {
-					throw new PlatformError(
-						ErrorCode.Conflict,
-						`enableNeonAuth(${projectId}/${branchId}) failed: Neon Auth on this branch uses the "${existing.auth_provider ?? "unknown"}" provider, and neon.ts enables "better_auth".`,
-						{ cause: err, details: err.details },
-					);
-				}
-				return neonAuthResponseToSnapshot(existing);
+				const existing = await this.getNeonAuth(projectId, branchId);
+				if (existing) return existing;
+				throw neonAuthProvisioningConflict(err, projectId, branchId);
 			}
 			throw err;
 		}
@@ -2231,6 +2211,8 @@ function neonAuthResponseToSnapshot(
 		snapshot.secretServerKey = data.secret_server_key;
 	}
 	if (data.base_url) snapshot.baseUrl = data.base_url;
+	if (data.auth_provider !== undefined)
+		snapshot.authProvider = data.auth_provider;
 	return snapshot;
 }
 

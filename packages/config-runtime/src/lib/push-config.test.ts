@@ -200,6 +200,21 @@ describe("pushConfig", () => {
 		expect(await api.getNeonAuth(projectId, "br-dev")).toBeNull();
 	});
 
+	test("fails when the Data API sets up Neon Auth with a provider other than better_auth", async () => {
+		const { api, projectId } = seededFake();
+		api.dataApiNeonAuthProvider = "stack";
+
+		await expect(
+			pushConfig(defineConfig({ auth: true, dataApi: true }), {
+				api,
+				projectId,
+				branchId: "br-main",
+			}),
+		).rejects.toThrow(
+			'Neon Auth on branch br-main was set up with the "stack" provider, and neon.ts enables "better_auth". Neon Auth stays enabled with that provider, and running the push again keeps it.',
+		);
+	});
+
 	test("auth with a Neon-Auth Data API still creates the branch's Neon Auth when another branch has it", async () => {
 		const { api, projectId } = seededFake({
 			branches: [
