@@ -71,14 +71,14 @@ const validate = (props: LokiProps) => {
 
 export const command = "loki [query]";
 export const describe =
-	"Call the branch's Loki read API and return its JSON response";
+	"Use Loki label discovery or LogQL and return Loki's response envelope";
 
 export const builder = (argv: yargs.Argv) =>
 	argv
 		.usage("$0 logs loki [query] [options]")
 		.positional("query", {
 			describe:
-				"LogQL expression. With a label endpoint, an optional stream selector that scopes the labels.",
+				"LogQL expression for query_range; with label/<name>/values, an optional stream selector. Ignored by labels.",
 			type: "string",
 			coerce: single("query"),
 		})
@@ -96,19 +96,19 @@ export const builder = (argv: yargs.Argv) =>
 			},
 			since: {
 				describe:
-					"Lookback window as a positive Go duration, e.g. 30m or 24h. Defaults to 1h for queries and 6h for label values. Explicit --start takes precedence.",
+					"Lookback as a positive Go duration, e.g. 30m or 24h. Defaults to 1h for query_range and 6h for label values; ignored by labels. Explicit --start takes precedence.",
 				type: "string",
 				coerce: single("since"),
 			},
 			start: {
 				describe:
-					"Window start as RFC 3339 or Unix nanoseconds (kept as a string)",
+					"Window start for query_range or label values, as RFC 3339 or Unix nanoseconds; ignored by labels",
 				type: "string",
 				coerce: single("start"),
 			},
 			end: {
 				describe:
-					"Window end as RFC 3339 or Unix nanoseconds (kept as a string). Defaults to now.",
+					"Window end for query_range or label values, as RFC 3339 or Unix nanoseconds; defaults to now and is ignored by labels",
 				type: "string",
 				coerce: single("end"),
 			},
@@ -146,27 +146,17 @@ export const builder = (argv: yargs.Argv) =>
 		.strict()
 		.example(
 			'$0 logs loki \'{entity_type="function"} |= "error"\' --since 30m --limit 100',
-			"Query function logs with a bounded time window and line count",
-		)
-		.example("$0 logs loki --endpoint labels", "Discover stream labels")
-		.example(
-			"$0 logs loki --endpoint label/service_name/values --since 6h",
-			"Discover service names before choosing a selector",
+			"Query function logs with Loki's native response",
 		)
 		.example(
-			"$0 logs loki '{entity_type=\"function\"}' --endpoint label/severity_text/values",
-			"List the severities function logs carry",
-		)
-		.example(
-			"$0 logs loki '{entity_type=\"function\"}' --project-id <id> --branch <id|name> --start 2026-11-01T00:00:00Z --end 2026-11-01T01:00:00Z",
-			"Query an explicit branch and absolute time window",
+			"$0 logs loki --endpoint labels",
+			"Discover current label names",
 		)
 		.epilogue(
 			[
-				"query_range requires a LogQL query and accepts --since, --start, --end, --limit and --direction. labels and label/<name>/values accept the time bounds and an optional stream selector without line filters. Use entity_type, not source, in Loki selectors.",
-				"Output: --output json (default) or --output yaml. data.result groups lines by stream labels; each values entry is [timestamp, line], with timestamps kept as nanosecond strings. There is no continuation cursor: a result with --limit lines, or the server's cap of 10,000, may be incomplete, and the cap adds no warnings entry. Narrow the time window or selector to retrieve complete results.",
-				"Neon supports stream selectors and line filters; metric queries, parser stages and live tailing are unsupported. Instant queries are unsupported.",
-				"For structured filters, human-readable tables and cursor pagination, use neon logs query --help.",
+				"query_range requires a LogQL query. labels lists the advertised names and ignores the positional query and time bounds; label/<name>/values accepts time bounds and an optional stream selector without line filters. Use entity_type, not source, in Loki selectors.",
+				"Output: --output json (default) or --output yaml. Loki returns its native status/data envelope; query_range puts [timestamp, line] pairs with nanosecond timestamps under data.result. There is no continuation cursor. The server row cap is 10,000 by default and reports truncation in warnings. A query_range result limited by --limit need not warn, so no warning does not prove completeness. Narrow the time window or selector to reduce result size.",
+				"Both neon logs query and this command accept LogQL. Use neon logs query for structured filters and Neon records; use this command for Loki's envelope and label endpoints. Only stream selectors and line filters are supported; metric queries, parser stages and live tailing are unsupported. Instant queries are unsupported.",
 				"Uses /telemetry/v1 on the origin selected by --api-host or NEON_API_HOST. Availability depends on the project's region and telemetry rollout. See https://neon.com/docs/cli/logs#loki-read-api",
 			].join("\n\n"),
 		);

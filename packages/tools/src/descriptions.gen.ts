@@ -36,6 +36,7 @@ export const toolDescriptions: Readonly<Partial<Record<NeonToolId, string>>> = {
 	"postgres.endpoints.restart": "Restarts a compute endpoint by suspending and starting it, dropping its connections.",
 	"postgres.roles.list": "Lists a branch's Postgres roles.",
 	"postgres.roles.get": "Gets a Postgres role on a branch.",
+	"postgres.roles.update": "Switches a role between password and OIDC authentication, preserving grants. OIDC requires an active Vercel Marketplace installation, removes the password, and authenticates with a Vercel OIDC token; switching back returns a new password. Returns 404 when switching is not enabled; rejects same-mode, OAuth, and no-login roles. Update application credentials yourself.",
 	"postgres.roles.delete": "Deletes a Postgres role from a branch.",
 	"postgres.roles.resetPassword": "Sets a new random password for a Postgres role and returns it. Drops the compute's connections.",
 	"postgres.databases.list": "Lists a branch's databases and their owners.",

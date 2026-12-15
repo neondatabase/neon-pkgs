@@ -107,14 +107,14 @@ describe("logs", () => {
 		});
 	});
 
-	test("query help states the minimum-severity backend limitation", async ({
+	test("query help states the current minimum-severity rejection", async ({
 		testCliCommand,
 	}) => {
 		await testCliCommand(["logs", "query", "--help"], {
 			mockDir: "single_org",
 			snapshot: false,
 			stdout: expect.stringContaining(
-				"If Neon reports that this filter is unsupported",
+				"Compatibility option rejected by the current API.",
 			),
 		});
 	});

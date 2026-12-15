@@ -127,6 +127,22 @@ describe("claim create with ambient credentials", () => {
 	});
 });
 
+describe("claim create --service", () => {
+	test("accepts realtime and contacts Claimable Neon", async () => {
+		const { code, stderr } = await runCli([
+			"claim",
+			"create",
+			"--service",
+			"realtime",
+			"--no-env-pull",
+		]);
+
+		expect(code).toBe(1);
+		expect(stderr).not.toContain("Invalid values");
+		expect(reachedClaimableService(stderr)).toBe(true);
+	});
+});
+
 describe("claim create with explicit credential flags", () => {
 	test.each([
 		["--api-key", "napi_flag"],
