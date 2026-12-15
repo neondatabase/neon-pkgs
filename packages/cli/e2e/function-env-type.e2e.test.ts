@@ -1,5 +1,3 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { apiRequest } from "@neon/e2e-harness";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -25,15 +23,9 @@ type Deployment = {
 describe.sequential("e2e — Function env type", () => {
 	let projectId: string;
 	let branchId: string;
-	let tmp: string;
 
-	const deploy = (tokenDeclaration: "secret" | "removed" | "config") => {
-		const envFile = join(tmp, `${tokenDeclaration}.env`);
-		writeFileSync(
-			envFile,
-			`REGION=eu\nTOKEN=t-1\nTOKEN_DECLARATION=${tokenDeclaration}\n`,
-		);
-		return runCli(
+	const deploy = (tokenDeclaration: "secret" | "removed" | "config") =>
+		runCli(
 			[
 				"deploy",
 				"-y",
@@ -43,13 +35,17 @@ describe.sequential("e2e — Function env type", () => {
 				branchId,
 				"--config",
 				POLICY,
-				"--env",
-				envFile,
 				"--no-env-pull",
 			],
-			{ cwd: FIXTURE },
+			{
+				cwd: FIXTURE,
+				env: {
+					REGION: "eu",
+					TOKEN: "t-1",
+					TOKEN_DECLARATION: tokenDeclaration,
+				},
+			},
 		);
-	};
 
 	const activeDeployment = async (): Promise<Deployment> => {
 		const result = await runCli(
@@ -72,7 +68,6 @@ describe.sequential("e2e — Function env type", () => {
 	};
 
 	beforeAll(async () => {
-		tmp = mkdtempSync(join(tmpdir(), "neon-function-env-type-e2e-"));
 		projectId = await createProject({
 			name: uniqueProjectName("cli-function-env-type"),
 		});
@@ -86,7 +81,6 @@ describe.sequential("e2e — Function env type", () => {
 
 	afterAll(async () => {
 		if (projectId) await deleteProject(projectId);
-		if (tmp) rmSync(tmp, { recursive: true, force: true });
 	});
 
 	it('deploys a type: "config" variable as config and the rest as secrets', async () => {
