@@ -12,7 +12,13 @@ import { type AuthContext, getAuthContext } from "./auth_context.js";
 import { credentialsPath } from "./config.js";
 import { isCurrentBranchProbe, isProfileCommand } from "./context.js";
 import { storeFor } from "./credential_io.js";
-import { getCliAgent, getGithubEnvVars, getTty, isCi } from "./env.js";
+import {
+	getCliAgent,
+	getCliReferrer,
+	getGithubEnvVars,
+	getTty,
+	isCi,
+} from "./env.js";
 import { type ErrorCode, isUnexpectedError } from "./errors.js";
 import { log } from "./log.js";
 import pkg from "./pkg.js";
@@ -135,6 +141,7 @@ type AnalyticsEventArgs = {
 	terms?: string;
 	query?: string;
 	url?: string;
+	referrer?: unknown;
 };
 
 type InputForm = "positional" | "flag";
@@ -146,6 +153,7 @@ type AnalyticsEventProperties = {
 		output: string | undefined;
 	};
 	input_form?: InputForm;
+	referrer?: string;
 	ci: boolean;
 	agent: ReturnType<typeof getCliAgent>;
 	tty: ReturnType<typeof getTty>;
@@ -154,6 +162,7 @@ type AnalyticsEventProperties = {
 
 type ErrorEventContext = {
 	version: string;
+	referrer?: string;
 	ci: boolean;
 	agent: ReturnType<typeof getCliAgent>;
 	tty: ReturnType<typeof getTty>;
@@ -444,13 +453,17 @@ const settleErrorReports = async (deadline: number | undefined) => {
 };
 
 const getErrorAnalyticsEventContext = (
-	_args: AnalyticsEventArgs,
-): ErrorEventContext => ({
-	version: pkg.version,
-	ci: isCi(),
-	agent: getCliAgent(process.env),
-	tty: getTty(),
-});
+	args: AnalyticsEventArgs,
+): ErrorEventContext => {
+	const referrer = getCliReferrer(args.referrer, process.env);
+	return {
+		version: pkg.version,
+		...(referrer ? { referrer } : {}),
+		ci: isCi(),
+		agent: getCliAgent(process.env),
+		tty: getTty(),
+	};
+};
 
 // `nak_live_…` is the credential token id (also AWS_ACCESS_KEY_ID). CLI Started
 // joins argv, so `credentials reveal <tokenId>` would otherwise ship the key id.
@@ -746,6 +759,7 @@ export const getAnalyticsEventProperties = (
 	args: AnalyticsEventArgs,
 ): AnalyticsEventProperties => {
 	const form = inputForm(args);
+	const referrer = getCliReferrer(args.referrer, process.env);
 	return {
 		version: pkg.version,
 		command: analyticsCommand(args),
@@ -753,6 +767,7 @@ export const getAnalyticsEventProperties = (
 			output: args.output,
 		},
 		...(form ? { input_form: form } : {}),
+		...(referrer ? { referrer } : {}),
 		ci: isCi(),
 		agent: getCliAgent(process.env),
 		tty: getTty(),

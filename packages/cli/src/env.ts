@@ -39,9 +39,28 @@ type KnownCliAgent =
 	| "amp";
 
 const AI_AGENT_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const REFERRER_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const SECRET_VALUE_PREFIX = /^(?:napi_|nak_live_|npg_)/;
 
 const isNonEmpty = (value: string | undefined): boolean =>
 	Boolean(value?.trim());
+
+/**
+ * Referral source for CLI attribution (e.g. `neon init --referrer pglite` or
+ * `NEON_REFERRER=pglite`). Drops anything that is not a short lowercase slug
+ * or looks like a Neon credential so pasted secrets never reach telemetry.
+ */
+export const getCliReferrer = (
+	flagValue: unknown,
+	env: NodeJS.Dict<string> = process.env,
+): string | undefined => {
+	const raw = typeof flagValue === "string" ? flagValue : env.NEON_REFERRER;
+	const normalized = raw?.trim().toLowerCase();
+	if (!normalized || SECRET_VALUE_PREFIX.test(normalized)) {
+		return undefined;
+	}
+	return REFERRER_NAME.test(normalized) ? normalized : undefined;
+};
 
 export const getCliAgent = (env: NodeJS.Dict<string>): string | undefined => {
 	const markers: ReadonlyArray<readonly [KnownCliAgent, boolean]> = [
