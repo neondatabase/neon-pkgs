@@ -2,11 +2,12 @@ import type { ClientMessage } from "../protocol/messages.js";
 import { PublicLiveQueryError } from "../query-error.js";
 import type { BaselineSyncPublicationReconciler } from "../reconciliation/reconciler.js";
 import type { SubsetReadCallbacks } from "../reconciliation/subset-read.js";
+import type { SealedSubset } from "../sealed-subset.js";
 
-export interface ConnectionSealedSubset {
-	readonly capability: string;
-	readonly expiresAt: number;
-}
+export type ConnectionSealedSubset = Pick<
+	SealedSubset<unknown>,
+	"capability" | "expiresAt"
+>;
 
 type Registration = ReturnType<
 	BaselineSyncPublicationReconciler["registerSubset"]
