@@ -4709,7 +4709,7 @@ export const operationFactories = {
 	"source": zod.zQueryProjectBranchLogsBody.shape["source"].describe("Service records only; neon_auth/ai_gateway 404 telemetry_not_enabled if disabled."),
 	"service_name": zod.zQueryProjectBranchLogsBody.shape["service_name"],
 	"scope_name": zod.zQueryProjectBranchLogsBody.shape["scope_name"],
-	"minimum_severity": zod.zQueryProjectBranchLogsBody.shape["minimum_severity"],
+	"minimum_severity": zod.zQueryProjectBranchLogsBody.shape["minimum_severity"].describe("Unsupported by the API; use severity_text instead."),
 	"severity_text": zod.zQueryProjectBranchLogsBody.shape["severity_text"],
 	"body_contains": zod.zQueryProjectBranchLogsBody.shape["body_contains"],
 	"trace_id": zod.zQueryProjectBranchLogsBody.shape["trace_id"],
