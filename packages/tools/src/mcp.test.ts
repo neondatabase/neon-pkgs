@@ -795,7 +795,7 @@ describe("MCP catalog size", () => {
 		).toBeLessThan(43_800);
 		// Simple nullable arrays and objects share their inner schema, and const implies type.
 		expect(tokens(listed.map((tool) => tool.outputSchema))).toBeLessThan(
-			22_100,
+			22_000,
 		);
 		expect(
 			listed.filter((tool) => tool.outputSchema === undefined),

@@ -492,7 +492,7 @@ export const createProjectTool = (options: ToolClientOptions) =>
 	);
 
 const projectConnectionOutputSchema = z.looseObject({
-	project: output.Project.describe("Created project."),
+	project: output.Project,
 	connectionString: z
 		.string()
 		.describe("Default branch database connection string."),
