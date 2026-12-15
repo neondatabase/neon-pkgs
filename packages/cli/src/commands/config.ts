@@ -1728,7 +1728,7 @@ export const applyCmd = async (props: ConfigProps): Promise<void> => {
 	// the same bundled convenience as `link` / `checkout`, so the branch is immediately
 	// usable for local dev. `--no-env-pull` opts out; a pull failure degrades to a warning
 	// (the apply already succeeded). See autoPullEnvAfterPin.
-	const pulledStorage = await pullEnvBeforeHooks(
+	const storageKeyId = await pullEnvBeforeHooks(
 		{ ...props, envPull: props.envPull !== false },
 		branch,
 	);
@@ -1742,11 +1742,13 @@ export const applyCmd = async (props: ConfigProps): Promise<void> => {
 			{
 				projectId: props.projectId,
 				branch: branchId,
+				contextFile: props.contextFile,
+				...(props.config ? { config: props.config } : {}),
 				...(props.apiKey ? { apiKey: props.apiKey } : {}),
 				...(props.apiHost ? { apiHost: props.apiHost } : {}),
 				...(props.runtimeApi ? { api: props.runtimeApi } : {}),
 			},
-			pulledStorage,
+			storageKeyId,
 		);
 		if (env) {
 			await runDeployAfterHook({

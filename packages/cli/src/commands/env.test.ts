@@ -46,6 +46,7 @@ import { readEnvFile } from "../env_file.js";
 import { matchErrorCode } from "../errors.js";
 import { withTestUserinfo } from "../test_utils/connection_uri.js";
 import { resolveHookEnv, runCheckoutAfterHook } from "../utils/hooks.js";
+import { applyCmd } from "./config.js";
 import {
 	type AutoPullResult,
 	autoPullEnvAfterPin,
@@ -826,11 +827,21 @@ describe("env pull", () => {
 		expect(existsSync(join(cwd, "hook-ran"))).toBe(true);
 	});
 
-	it("passes the locally selected key to after hooks when multiple keys exist", async () => {
-		const api = new StorageNeonApi();
+	it("refreshes the locally selected key after rotation even with another default", async () => {
+		const api = new DefaultCredsNeonApi();
 		const props = baseProps(api, cwd);
-		await pull({ ...props, createStorageKey: true });
-		await pull({ ...props, createStorageKey: true });
+		await pull(props);
+		const original = readEnvFile(join(cwd, ".env.local"));
+		const selected = api.credentials[0];
+		if (!selected) throw new Error("Missing storage fixture");
+		api.credentials.push({ ...selected, tokenId: crypto.randomUUID() });
+		selected.name = "local";
+		const rotated = crypto.randomUUID();
+		const reveal = api.revealCredential.bind(api);
+		api.revealCredential = async (...args) => ({
+			...(await reveal(...args)),
+			s3SecretAccessKey: rotated,
+		});
 		const storage = await pullEnvBeforeHooks(
 			{ ...props, envPull: true },
 			{
@@ -844,8 +855,95 @@ describe("env pull", () => {
 			{ projectId: PROJECT_ID, branch: BRANCH_ID, api },
 			storage,
 		);
-		expect(env?.storage?.accessKeyId).toBe(api.credentials[1]?.tokenId);
-		expect(api.createCalls).toBe(2);
+		expect(env?.storage?.accessKeyId).toBe(original.AWS_ACCESS_KEY_ID);
+		expect(env?.storage?.secretAccessKey).toBe(rotated);
+		expect(env?.storage?.secretAccessKey).not.toBe(
+			original.AWS_SECRET_ACCESS_KEY,
+		);
+		const config = join(cwd, "neon.ts");
+		writeFileSync(
+			config,
+			`
+			import { writeFileSync } from "node:fs";
+			export default {
+				buckets: { assets: {} },
+				experimental: { hooks: { deploy: { after({ env }) {
+					if (env.storage?.accessKeyId === process.env.EXPECTED_ID &&
+						env.storage.secretAccessKey === process.env.EXPECTED_SECRET)
+						writeFileSync(${JSON.stringify(join(cwd, "deploy-ok"))}, "ok");
+				} } } }
+			};
+		`,
+		);
+		vi.stubEnv("EXPECTED_ID", original.AWS_ACCESS_KEY_ID);
+		vi.stubEnv("EXPECTED_SECRET", rotated);
+		try {
+			await applyCmd({ ...props, config, envPull: true });
+		} finally {
+			vi.unstubAllEnvs();
+		}
+		expect(existsSync(join(cwd, "deploy-ok"))).toBe(true);
+		expect(api.createCalls).toBe(0);
+	});
+
+	it("targets the resolved branch and policy when env pull was disabled", async () => {
+		const contextFile = join(cwd, "pinned context");
+		const config = join(cwd, "custom policy.ts");
+		writeFileSync(
+			contextFile,
+			JSON.stringify({ projectId: PROJECT_ID, branch: "other" }),
+		);
+		writeFileSync(
+			config,
+			`export default {
+				buckets: { assets: {} },
+				envFiles: [".env.app"],
+				experimental: { hooks: { deploy: { after() {} } } }
+			};`,
+		);
+		const api = new StorageNeonApi();
+		const logged = await captureLog(async () => {
+			await applyCmd({
+				...baseProps(api, cwd),
+				contextFile,
+				config,
+				envPull: false,
+			});
+		});
+		expect(logged).toContain(
+			`env pull --project-id ${PROJECT_ID} --branch ${BRANCH_ID} --context-file '${contextFile}' --config '${config}' --create-storage-key`,
+		);
+		expect(logged).toContain("without --no-env-pull");
+		expect(existsSync(join(cwd, ".env.app"))).toBe(false);
+		expect(api.createCalls).toBe(0);
+	});
+
+	it("reports issuance even when gateway cleanup fails before writing the file", async () => {
+		const original = new StorageNeonApi();
+		await pull({ ...baseProps(original, cwd), services: ["ai-gateway"] });
+		const gateway = original.credentials[0];
+		if (!gateway) throw new Error("Missing gateway fixture");
+		const api = new DefaultCredsNeonApi();
+		api.credentials.push(gateway);
+		api.revokeCredential = async (_, __, id) => {
+			expect(id).toBe(gateway.tokenId);
+			throw new Error("Gateway cleanup failed");
+		};
+		const logged = await captureLog(async () => {
+			await expect(
+				pull(
+					{ ...baseProps(api, cwd), createStorageKey: true },
+					{ implyAiGateway: true },
+				),
+			).rejects.toThrow("Gateway cleanup failed");
+		});
+		expect(logged.match(/Created a new Object Storage key/g)).toHaveLength(
+			1,
+		);
+		expect(api.createCalls).toBe(1);
+		expect(
+			readEnvFile(join(cwd, ".env.local")).AWS_ACCESS_KEY_ID,
+		).toBeUndefined();
 	});
 
 	it("keeps other services available for a key issued before reveal support", async () => {
@@ -3346,16 +3444,69 @@ describe("env pull flags", () => {
 				}),
 		).parseAsync(["pull", ...argv], baseProps(api, cwd));
 
-	it("issues one storage key only on --create-storage-key", async () => {
+	it.each([
+		{ argv: [] },
+		{ argv: ["-s", "object-storage"] },
+	])("writes storage on a first pull with $argv and reuses it on the next", async ({
+		argv,
+	}) => {
+		const api = new StorageNeonApi();
+		const logged = await captureLog(async () => {
+			await runPull(argv, api);
+			await runPull(argv, api);
+		});
+		const env = readEnvFile(join(cwd, ".env.local"));
+		expect(env.AWS_ACCESS_KEY_ID).toBe(api.credentials[0]?.tokenId);
+		expect(env.AWS_SECRET_ACCESS_KEY).toBeTruthy();
+		expect(env.AWS_ENDPOINT_URL_S3).toBeTruthy();
+		expect(env.AWS_REGION).toBeTruthy();
+		expect(Boolean(env.DATABASE_URL)).toBe(argv.length === 0);
+		expect(Boolean(env.NEON_AI_GATEWAY_TOKEN)).toBe(argv.length === 0);
+		expect(api.createCalls).toBe(1);
+		expect(logged.match(/Created a new Object Storage key/g)).toHaveLength(
+			1,
+		);
+		expect(logged).toContain("Kept the local Object Storage key");
+	});
+
+	it("creates a usable key when an old storage credential cannot be revealed", async () => {
+		const api = new DefaultCredsNeonApi();
+		const reveal = api.revealCredential.bind(api);
+		api.revealCredential = async (...args) => {
+			if (args[2] === STORAGE_DEFAULT_TOKEN_ID) {
+				throw new PlatformError(
+					ErrorCode.Conflict,
+					"Secret unavailable",
+				);
+			}
+			return reveal(...args);
+		};
+		await runPull([], api);
+		const env = readEnvFile(join(cwd, ".env.local"));
+		expect(env.AWS_SECRET_ACCESS_KEY).toBeTruthy();
+		expect(env.NEON_AI_GATEWAY_TOKEN).toBeTruthy();
+		expect(api.createCalls).toBe(1);
+	});
+
+	it("checks the target before creating a fallback key", async () => {
+		const api = new StorageNeonApi();
+		await expect(
+			runPull(
+				["-s", "object-storage", "--file", "missing-dir/.env"],
+				api,
+			),
+		).rejects.toThrow("missing-dir");
+		expect(api.createCalls).toBe(0);
+	});
+
+	it("creates a separate storage key on --create-storage-key", async () => {
 		const api = new StorageNeonApi();
 		const argv = ["--service", "object-storage"];
-		await expect(runPull(argv, api)).rejects.toThrow(
-			"--create-storage-key",
-		);
-		expect(api.createCalls).toBe(0);
+		await runPull(argv, api);
 		await runPull([...argv, "--create-storage-key"], api);
 		await runPull(argv, api);
-		expect(api.createCalls).toBe(1);
+		expect(api.createCalls).toBe(2);
+		expect(api.credentials.filter((key) => key.revokedAt)).toEqual([]);
 		expect(api.credentials[0]?.scopes).toEqual([
 			"storage:read",
 			"storage:write",

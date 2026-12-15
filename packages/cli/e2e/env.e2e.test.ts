@@ -200,6 +200,71 @@ describe.sequential("e2e — neon env pull against the real API", () => {
 			).toBe(true);
 		});
 
+		it("checkout and deploy hooks use the rotated secret for the pulled ID", async () => {
+			const dir = scratch();
+			const options = inDir(dir);
+			const linked = await runCli(
+				[
+					"link",
+					"--project-id",
+					projectId,
+					"--branch",
+					branchId,
+					"--no-env-pull",
+				],
+				options,
+			);
+			expect(linked.code, linked.stderr).toBe(0);
+			const pulled = await runCli(
+				["env", "pull", "-s", "object-storage", "--create-storage-key"],
+				options,
+			);
+			expect(pulled.code, pulled.stderr).toBe(0);
+			const local = readEnvFile(join(dir, ".env.local"));
+			const path = `/projects/${projectId}/branches/${branchId}/credentials`;
+			const rotated = await apiRequest<{
+				token_id: string;
+				s3_secret_access_key: string;
+			}>(`${path}/${local.AWS_ACCESS_KEY_ID}/rotate`, { method: "POST" });
+			expect(rotated.token_id === local.AWS_ACCESS_KEY_ID).toBe(true);
+			expect(
+				rotated.s3_secret_access_key !== local.AWS_SECRET_ACCESS_KEY,
+			).toBe(true);
+			writeFileSync(
+				join(dir, "neon.ts"),
+				`
+				import { writeFileSync } from "node:fs";
+				function after({ env, event }) {
+					if (env.storage?.accessKeyId === process.env.EXPECTED_ID &&
+						env.storage.secretAccessKey === process.env.EXPECTED_SECRET) {
+						writeFileSync(event.type, "ok");
+					}
+				}
+				export default {
+					buckets: { uploads: {} },
+					experimental: { hooks: { checkout: { after }, deploy: { after } } },
+				};
+			`,
+			);
+			for (const args of [
+				["checkout", branchId],
+				["deploy", "--branch", branchId],
+			]) {
+				const result = await runCli(args, {
+					...options,
+					env: {
+						EXPECTED_ID: rotated.token_id,
+						EXPECTED_SECRET: rotated.s3_secret_access_key,
+					},
+				});
+				expect(result.code, result.stderr).toBe(0);
+				expect(
+					existsSync(join(dir, `neon-${args[0]}`)),
+					result.stderr,
+				).toBe(true);
+			}
+		});
+
 		it("checkout moves the Object Storage and AI Gateway variables the file has to the new branch", async () => {
 			const dir = scratch();
 			const linked = await runCli(

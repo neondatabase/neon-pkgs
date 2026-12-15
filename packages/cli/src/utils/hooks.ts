@@ -12,11 +12,11 @@ import { runHook } from "@neon/config-runtime";
 import {
 	type FetchEnvKeysOptions,
 	fetchEnvKeysState,
-	NEON_ENV_VAR_KEYS,
 	type ResolvedNeonEnv,
 } from "@neon-internals/env-core/env";
 
 import type { NeonApiClient } from "../api.js";
+import { createStorageKeyCommand } from "../commands/env_output.js";
 import { log } from "../log.js";
 import { loadProjectConfig } from "../project.js";
 
@@ -232,22 +232,21 @@ const runAfter = async (
  */
 export const resolveHookEnv = async (
 	config: Config,
-	options: FetchEnvKeysOptions,
-	pulledStorage?: HookEnv["storage"],
+	options: FetchEnvKeysOptions & { contextFile?: string; config?: string },
+	storageKeyId?: string,
 ): Promise<AfterHookEnv | undefined> => {
 	try {
 		const { env, storageKey } = await fetchEnvKeysState(
 			config,
 			{
 				...options,
-				...(pulledStorage && {
-					omitKeys: Object.values(NEON_ENV_VAR_KEYS.storage),
-				}),
 				storageKeyPolicy: {
-					create: false,
-					onMissing() {
+					create: "never",
+					...(storageKeyId && { preferredId: storageKeyId }),
+					onMissing(branchId) {
 						log.warning(
-							"No reusable Object Storage key for the after hook. Run `neon env pull --create-storage-key` on the target branch and enable env pull when running the hook.",
+							"No reusable Object Storage key for the after hook. Run `%s`, then rerun the command without --no-env-pull.",
+							createStorageKeyCommand(options, branchId, true),
 						);
 					},
 				},
@@ -255,7 +254,6 @@ export const resolveHookEnv = async (
 			null,
 		);
 		const resolved = shapeHookEnv(env);
-		if (pulledStorage) resolved.storage = pulledStorage;
 		return storageKey === "missing"
 			? { ...resolved, storageMissing: true }
 			: resolved;

@@ -662,7 +662,9 @@ Every services flag in the CLI takes those three spellings, the same value synta
 
 `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` must be selected together. `env pull`, including the pull in `link`, `init`, `checkout` and `deploy`, keeps a complete local pair whose ID is live on the branch with read and write access. Otherwise it retrieves the branch default or, without a default, the branch's only eligible CLI key (`neon env pull` or `neon-env <branch>`). The summary says which happened. Neither operation rotates or revokes storage keys.
 
-If there's no reusable key, the pull warns and writes the other services' variables. Explicitly selecting the missing pair fails. To create a separate key and write it locally, run `neon env pull --service object-storage --create-storage-key`. Each use creates a key and leaves existing keys active.
+When a branch has a bucket but no matching key, `neon env pull -s object-storage` creates a key and writes the storage variables. `neon env pull` does the same alongside the other selected services. To create a separate key even when one exists, run `neon env pull --service object-storage --create-storage-key`. Each use creates a key and leaves existing storage keys active.
+
+The pulls bundled into `link`, `init`, `checkout` and `deploy` warn when a key is missing and write the other services' variables. Checkout and deploy hooks retrieve the current secret for the selected key, including after rotation. `neon dev` and `neon-env` leave storage keys active when switching to a branch default because other checkouts can still use them.
 
 Naming a service the branch does not have is an error, not an empty pull:
 

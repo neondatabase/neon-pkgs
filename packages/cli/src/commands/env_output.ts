@@ -16,6 +16,38 @@ import { getCliName } from "../utils/cli_name.js";
 import type { ResolvedBranchRef } from "../utils/enrichers.js";
 import type { EnvFileWrite, PullOutcome, StaleStorage } from "./env.js";
 
+const shellQuote = (value: string): string =>
+	/^[\w@%+=:,./-]+$/.test(value)
+		? value
+		: `'${value.replace(/'/g, "'\\''")}'`;
+
+export function createStorageKeyCommand(
+	props: {
+		projectId: string;
+		contextFile?: string;
+		file?: string;
+		config?: string;
+		roleName?: string;
+	},
+	branchId: string,
+	usePolicy: boolean,
+): string {
+	const args = [
+		`${getCliName()} env pull --project-id ${shellQuote(props.projectId)} --branch ${shellQuote(branchId)}`,
+	];
+	if (props.contextFile)
+		args.push("--context-file", shellQuote(props.contextFile));
+	if (props.file) args.push("--file", shellQuote(props.file));
+	// A scoped pull ignores the policy's envFiles.
+	if (!usePolicy || props.file) args.push("--service object-storage");
+	else {
+		if (props.config) args.push("--config", shellQuote(props.config));
+		if (props.roleName)
+			args.push("--role-name", shellQuote(props.roleName));
+	}
+	return [...args, "--create-storage-key"].join(" ");
+}
+
 /** Wide enough for the longest label ("Object Storage") plus a gutter, so blocks align. */
 const LABEL_WIDTH = 16;
 
