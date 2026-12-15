@@ -1,5 +1,12 @@
 # @neon-internals/env-core
 
+## 0.0.73
+
+### Patch Changes
+
+- Updated dependencies [46d09a3]
+  - @neon/config@1.14.22
+
 ## 0.0.72
 
 ### Patch Changes
