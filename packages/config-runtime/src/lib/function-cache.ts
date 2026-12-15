@@ -1,0 +1,78 @@
+import { createHash } from "node:crypto";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import type {
+	NeonFunctionSnapshot,
+	ResolvedFunctionConfig,
+} from "@neon/config";
+
+export function branchCacheDir(
+	root: string,
+	host: string | undefined,
+	projectId: string,
+	branchId: string,
+): string {
+	const key = createHash("sha256")
+		.update(JSON.stringify([host, projectId, branchId]))
+		.digest("hex");
+	return join(root, key);
+}
+
+// Neon returns deployment versions, but neither bundle hashes nor secret values.
+// A recreated slug can reuse a version number, so the function ID matters too.
+export function deploymentDigest(
+	fn: ResolvedFunctionConfig,
+	bundle: Uint8Array,
+	functionId: string,
+	version: number,
+): string {
+	const env = Object.keys(fn.env)
+		.sort()
+		.map((key) => [key, fn.env[key]]);
+	return createHash("sha256")
+		.update(JSON.stringify([functionId, version, fn.runtime, env]))
+		.update(bundle)
+		.digest("hex");
+}
+
+export async function readDeployment(
+	dir: string,
+	remote: NeonFunctionSnapshot,
+	warnings: string[],
+) {
+	const current = remote.currentDeployment;
+	if (
+		current?.status !== "completed" ||
+		current.id !== remote.activeDeploymentId
+	)
+		return;
+	try {
+		return await readFile(join(dir, `fn-${remote.slug}`), "utf8");
+	} catch (error) {
+		if (
+			error instanceof Error &&
+			"code" in error &&
+			error.code === "ENOENT"
+		)
+			return;
+		warnings.push(
+			`Could not read the deployment cache for ${remote.slug}: ${error}`,
+		);
+	}
+}
+
+export async function recordDeployment(
+	dir: string,
+	slug: string,
+	digest: string,
+	warnings: string[],
+) {
+	try {
+		await mkdir(dir, { recursive: true, mode: 0o700 });
+		await writeFile(join(dir, `fn-${slug}`), digest, { mode: 0o600 });
+	} catch (error) {
+		warnings.push(
+			`Could not cache the deployment of ${slug}. The next deploy may upload it again: ${error}`,
+		);
+	}
+}

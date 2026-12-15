@@ -48,6 +48,8 @@ export interface ConfigOperationOptions {
  * Options accepted by {@link apply} on top of {@link ConfigOperationOptions}.
  */
 export interface ApplyOptions extends ConfigOperationOptions {
+	/** See {@link PushConfigOptions.functionCacheDir}. */
+	functionCacheDir?: string;
 	/**
 	 * Auto-confirm overriding existing remote settings (TTL, `protected`, compute
 	 * settings) on the selected branch. Without it, drift is reported as a conflict.
@@ -96,17 +98,14 @@ export async function inspect(
  */
 export async function plan(
 	config: Config,
-	options: ConfigOperationOptions,
+	options: ConfigOperationOptions &
+		Pick<ApplyOptions, "functionCacheDir" | "bundleFunction">,
 ): Promise<PushResult> {
 	return pushConfig(config, {
-		projectId: options.projectId,
-		branchId: options.branchId,
+		...options,
 		dryRun: true,
 		// Surface the full would-apply list as plan steps without mutating anything.
 		updateExisting: true,
-		...(options.api ? { api: options.api } : {}),
-		...(options.apiKey ? { apiKey: options.apiKey } : {}),
-		...(options.apiHost ? { apiHost: options.apiHost } : {}),
 	});
 }
 
@@ -136,6 +135,9 @@ export async function apply(
 		...(options.confirm ? { confirm: options.confirm } : {}),
 		...(options.beforeMutations
 			? { beforeMutations: options.beforeMutations }
+			: {}),
+		...(options.functionCacheDir
+			? { functionCacheDir: options.functionCacheDir }
 			: {}),
 		...(options.bundleFunction
 			? { bundleFunction: options.bundleFunction }

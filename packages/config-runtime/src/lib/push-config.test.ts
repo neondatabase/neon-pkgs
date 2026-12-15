@@ -10,6 +10,7 @@ import {
 } from "@neon/config";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { FakeNeonApi } from "./fake-neon-api.js";
+import { apply, plan } from "./operations.js";
 import { pushConfig } from "./push-config.js";
 
 // A real on-disk function source so `buildFunctionBundle` (real esbuild) has something to
@@ -1184,6 +1185,198 @@ describe("pushConfig", () => {
 			(c) => c.identifier === "function:fn1",
 		);
 		expect(change?.details).not.toHaveProperty("changes");
+	});
+
+	describe("function reconciliation", () => {
+		function setup() {
+			const dir = mkdtempSync(join(fnTmpDir, "deploy-"));
+			const source = join(dir, "entry.ts");
+			const dependency = join(dir, "message.ts");
+			writeFileSync(
+				source,
+				`import message from "./message"; export default () => new Response(message);`,
+			);
+			writeFileSync(dependency, `export default "one";`);
+			const options = {
+				...seededFake(),
+				branchId: "br-main",
+				functionCacheDir: join(dir, "cache"),
+			};
+			const policy = (name = "Report", mode = "compact") =>
+				defineConfig({
+					functions: {
+						report: { name, source, env: { MODE: mode } },
+						ping: { name: "Ping", source: fnSource },
+					},
+				});
+			return { options, policy, dependency };
+		}
+
+		test("only deploys changed imports, env or names and converges after each apply", async () => {
+			const { options, policy, dependency } = setup();
+			const { api, projectId, branchId } = options;
+			const versions = async () =>
+				(await api.listBranchFunctions(projectId, branchId)).map(
+					(fn) => fn.activeDeploymentId,
+				);
+			await apply(policy(), options);
+			expect(await versions()).toEqual([1, 1]);
+			expect(
+				(await plan(policy(), options)).applied.filter(
+					(c) => c.action !== "noop",
+				),
+			).toEqual([]);
+			await apply(policy(), options);
+			expect(await versions()).toEqual([1, 1]);
+
+			writeFileSync(dependency, `export default "two";`);
+			let version = 1;
+			for (const config of [
+				policy(),
+				policy("Summary"),
+				policy("Summary", "full"),
+			]) {
+				const changes = (await plan(config, options)).applied.filter(
+					(c) => c.action !== "noop",
+				);
+				expect(changes.map((c) => c.identifier)).toEqual([
+					"function:report",
+				]);
+				expect(await versions()).toEqual([version, 1]);
+				await apply(config, options);
+				version++;
+				expect(await versions()).toEqual([version, 1]);
+				expect(
+					(await plan(config, options)).applied.filter(
+						(c) => c.action !== "noop",
+					),
+				).toEqual([]);
+			}
+			await apply(policy("Summary", "full"), {
+				api,
+				projectId,
+				branchId,
+			});
+			expect(
+				(await plan(policy("Summary", "full"), options)).applied.filter(
+					(c) => c.action === "update",
+				),
+			).toHaveLength(2);
+		});
+
+		test("keeps an update when a newer build is pending or failed", async () => {
+			const { options, policy } = setup();
+			const { projectId, branchId } = options;
+			await apply(policy(), options);
+			const functions = await options.api.listBranchFunctions(
+				projectId,
+				branchId,
+			);
+			const { api } = seededFake();
+			for (const fn of functions) {
+				api.seedFunction(projectId, branchId, {
+					...fn,
+					currentDeployment: {
+						id: 2,
+						status: fn.slug === "report" ? "pending" : "failed",
+					},
+				});
+			}
+			const result = await plan(policy(), { ...options, api });
+			expect(
+				result.applied.filter((c) => c.action === "update"),
+			).toHaveLength(2);
+		});
+
+		test("remembers the branch after an inline build without running it in a plan", async () => {
+			const { options } = setup();
+			let builds = 0;
+			const config = defineConfig({
+				functions: {
+					app: {
+						name: "App",
+						source: fnSource,
+						bundler: async () => {
+							builds++;
+							return {
+								"index.mjs": new TextEncoder().encode(
+									"export default () => new Response()",
+								),
+							};
+						},
+					},
+				},
+			});
+			await apply(config, options);
+			await plan(config, options);
+			expect(builds).toBe(1);
+			expect(
+				(await plan(defineConfig({}), options)).warnings.join("\n"),
+			).toContain("neon functions delete app ");
+		});
+
+		test("plans a missing prebuilt directory before the deploy hook regenerates it", async () => {
+			const { options } = setup();
+			const source = join(options.functionCacheDir, "output");
+			const build = () => {
+				mkdirSync(source, { recursive: true });
+				writeFileSync(
+					join(source, "index.mjs"),
+					"export default () => new Response()",
+				);
+			};
+			const config = defineConfig({
+				functions: { app: { name: "App", source, bundler: "none" } },
+				experimental: { hooks: { deploy: { before: build } } },
+			});
+			await apply(config, { ...options, beforeMutations: build });
+			rmSync(source, { recursive: true });
+			const result = await plan(config, options);
+			expect(result.applied).toContainEqual(
+				expect.objectContaining({
+					identifier: "function:app",
+					action: "update",
+				}),
+			);
+			await expect(apply(config, options)).rejects.toThrow(
+				/does not exist/,
+			);
+			const applied = await apply(config, {
+				...options,
+				beforeMutations: build,
+			});
+			expect(applied.applied.every((c) => c.action === "noop")).toBe(
+				true,
+			);
+		});
+
+		test("lists undeclared functions without deleting them, including the last one", async () => {
+			const { options, policy } = setup();
+			await apply(policy(), options);
+			for (const config of [
+				defineConfig({
+					functions: { ping: { name: "Ping", source: fnSource } },
+				}),
+				defineConfig({ functions: {} }),
+				defineConfig({}),
+			]) {
+				for (const run of [plan, apply]) {
+					const result = await run(config, options);
+					expect(result.warnings.join("\n")).toContain(
+						`neon functions delete report --project-id ${options.projectId} --branch ${options.branchId}`,
+					);
+					expect(
+						result.applied.filter((c) => c.action !== "noop"),
+					).toEqual([]);
+				}
+			}
+			expect(
+				await options.api.listBranchFunctions(
+					options.projectId,
+					options.branchId,
+				),
+			).toHaveLength(2);
+		});
 	});
 
 	describe("function display name", () => {

@@ -122,7 +122,7 @@ const neonctlBundler: FunctionBundler = async (fn) => {
 		return zipFunctionBundle(fn.slug, await fn.bundler(fn));
 	}
 	if (fn.bundler === "none") {
-		return zipFunctionBundle(fn.slug, await bundleAsIs(fn));
+		return zipFunctionBundle(fn.slug, await bundleAsIs(fn), true);
 	}
 
 	const entry = await resolveEsbuildEntry(fn.source);
@@ -143,9 +143,7 @@ const neonctlBundler: FunctionBundler = async (fn) => {
 	}
 
 	const staged = packagesToStage(externalPackages);
-	// Nothing to stage is the pre-existing path: zip the esbuild output and nothing else,
-	// producing the archive it always did.
-	if (staged.length === 0) return zipBundle(files);
+	if (staged.length === 0) return zipBundle(files, true);
 
 	// Staged packages are installed for the runtime target, traced, and merged in under their
 	// `node_modules/...` paths. The tree layout is load-bearing — a `.node` addon finds its
@@ -173,6 +171,7 @@ const reasonAllowsUpdateExisting = (reason: string): boolean =>
 const INSPECT_FIELDS = ["project", "branch", "config"] as const;
 
 export type ConfigProps = BranchScopeProps & {
+	configDir?: string;
 	/** Explicit path to a neon.ts policy. When omitted, the project's neon.ts (see `projectDir`). */
 	config?: string;
 	/**
@@ -1515,16 +1514,22 @@ const writeStatusTables = (
 	out.end();
 };
 
+const functionOptions = ({ configDir }: ConfigProps) => ({
+	bundleFunction: neonctlBundler,
+	...(configDir
+		? { functionCacheDir: join(configDir, "function-deployments") }
+		: {}),
+});
+
 export const planCmd = async (props: ConfigProps): Promise<void> => {
 	const { config } = await loadConfig(props);
 	const branch = await resolveBranchRef(props);
 	announceTargetBranch(props, branch, "Planning against branch");
 	const branchId = branch.branchId;
-	// `plan` is a dry run that never bundles, so its options don't accept (or need)
-	// an injected bundler — only `apply` does (it uses neonctlBundler).
 	const result = await plan(config, {
 		projectId: props.projectId,
 		branchId,
+		...functionOptions(props),
 		...(props.apiKey ? { apiKey: props.apiKey } : {}),
 		...(props.apiHost ? { apiHost: props.apiHost } : {}),
 		...(props.runtimeApi ? { api: props.runtimeApi } : {}),
@@ -1700,7 +1705,7 @@ export const applyCmd = async (props: ConfigProps): Promise<void> => {
 					event,
 					cwd,
 				}),
-			bundleFunction: neonctlBundler,
+			...functionOptions(props),
 			...(props.wait === false ? { waitForFunctionBuilds: false } : {}),
 			onWaitForFunctionBuilds: logWaitForFunctionBuilds,
 		});
@@ -1819,7 +1824,7 @@ const reportPushResult = (
 	// we can list where to call each function without digging through the raw details blob.
 	// Keyed by slug so a function never shows twice.
 	const functionUrlBySlug = new Map<string, string>();
-	for (const change of appliedChanges) {
+	for (const change of result.applied) {
 		const slug = change.details?.slug;
 		const invocationUrl = change.details?.invocationUrl;
 		if (typeof slug === "string" && typeof invocationUrl === "string") {
@@ -1869,7 +1874,9 @@ const reportPushResult = (
 
 	if (noChanges) {
 		log.info(
-			`No changes — branch ${result.branchName} already matches the policy.`,
+			result.warnings.length > 0
+				? "No changes to declared resources."
+				: `No changes — branch ${result.branchName} already matches the policy.`,
 		);
 	}
 	out.text(`\nUtilized services: ${services.join(", ")}\n`);

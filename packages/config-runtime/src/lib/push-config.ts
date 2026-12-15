@@ -1,6 +1,8 @@
+import { existsSync } from "node:fs";
 import {
 	type AppliedChange,
 	assertFunctionEnv,
+	authoredFunctions,
 	type BranchTarget,
 	type Config,
 	type ConflictReport,
@@ -20,6 +22,7 @@ import {
 	PushAbortedError,
 	PushConflictError,
 	type PushResult,
+	packagesToStage,
 	type RemotePreviewState,
 	type RemoteServiceState,
 	type RemoteState,
@@ -32,13 +35,22 @@ import {
 	type UpdateTriggerInput,
 } from "@neon/config";
 import type { FunctionBundler } from "./function-bundle.js";
+import {
+	branchCacheDir,
+	deploymentDigest,
+	readDeployment,
+	recordDeployment,
+} from "./function-cache.js";
 
 // Eager loading would evaluate esbuild for callers that provide their own bundler.
 const makeDefaultBundleFunction =
-	(onWarning: (message: string) => void): FunctionBundler =>
+	(
+		reproducible: boolean,
+		onWarning: (message: string) => void,
+	): FunctionBundler =>
 	async (fn: ResolvedFunctionConfig): Promise<Uint8Array> => {
 		const { buildFunctionBundle } = await import("./function-bundle.js");
-		return buildFunctionBundle(fn, { onWarning });
+		return buildFunctionBundle(fn, { reproducible, onWarning });
 	};
 
 export interface PushConfigOptions {
@@ -116,6 +128,9 @@ export interface PushConfigOptions {
 	beforeMutations?: () => void | Promise<void>;
 	/** Inject to deploy without this package loading esbuild. */
 	bundleFunction?: FunctionBundler;
+	/** Private directory for comparing local bundles with active deployments. When set,
+	 * dry runs can invoke bundleFunction to check a previous upload. */
+	functionCacheDir?: string;
 	/**
 	 * Wait for every function deployment this push submits to finish building, and throw
 	 * when one fails or does not complete in time. Defaults to `true`. With `false`, the
@@ -218,8 +233,6 @@ export async function pushConfig(
 	const api = options.api ?? createApiFromOptions(options);
 	const projectId = options.projectId;
 
-	// Collected from the built-in bundler and returned on the result. A caller that injects
-	// its own `bundleFunction` reports for itself, so this stays empty for them.
 	const warnings: string[] = [];
 
 	const dryRun = options.dryRun === true;
@@ -274,22 +287,36 @@ export async function pushConfig(
 				resolved.dataApiPolicy === "disabled",
 		}),
 	);
-	// Only fetch Preview state when the policy actually uses it — and within that, only the
-	// specific features the policy declares. So a policy that uses functions never probes
-	// the AI Gateway, and `apply`/`plan` only fail on a Preview feature being unavailable
-	// (404/503) when the policy actually asks for it.
-	const desiredPreview = resolved.preview;
-	const previewRead = desiredPreview
-		? started(() =>
-				resolvePreviewState({
-					api,
-					projectId: remoteProject.id,
-					branchId: branch.id,
-					desired: desiredPreview,
-					wantsTriggers: (resolved.triggers?.length ?? 0) > 0,
-				}),
+	const cacheDir = options.functionCacheDir
+		? branchCacheDir(
+				options.functionCacheDir,
+				options.apiHost,
+				remoteProject.id,
+				branch.id,
 			)
 		: undefined;
+	// Removing the last declaration can remove the entire functions block.
+	const checkFunctions =
+		authoredFunctions(config) !== undefined ||
+		(cacheDir !== undefined && existsSync(cacheDir));
+	const desiredPreview = resolved.preview;
+	const previewRead =
+		desiredPreview || checkFunctions
+			? started(() =>
+					resolvePreviewState({
+						api,
+						projectId: remoteProject.id,
+						branchId: branch.id,
+						desired: desiredPreview ?? {
+							functions: [],
+							buckets: [],
+							aiGatewayEnabled: false,
+						},
+						checkFunctions,
+						wantsTriggers: (resolved.triggers?.length ?? 0) > 0,
+					}),
+				)
+			: undefined;
 	const services = await servicesRead;
 	const remote: RemoteState = {
 		projectId: remoteProject.id,
@@ -304,6 +331,17 @@ export async function pushConfig(
 	}
 	if (previewRead) {
 		remote.preview = await previewRead;
+	}
+	const functions = new Map(
+		remote.preview?.functions.map((fn) => [fn.slug, fn]),
+	);
+	const declared = new Set(desiredPreview?.functions.map((fn) => fn.slug));
+	for (const slug of functions.keys()) {
+		if (!declared.has(slug)) {
+			warnings.push(
+				`Function "${slug}" is on this branch but missing from neon.ts. To delete it, run: neon functions delete ${slug} --project-id ${remote.projectId} --branch ${branch.id}`,
+			);
+		}
 	}
 
 	// Always compute the plan with `updateExisting: true` so we can see what *would* be
@@ -365,14 +403,32 @@ export async function pushConfig(
 		branchByName,
 		bundleFunction:
 			options.bundleFunction ??
-			makeDefaultBundleFunction((message) => {
+			makeDefaultBundleFunction(cacheDir !== undefined, (message) => {
 				warnings.push(message);
 			}),
 		deploymentIdBySlug: new Map(),
 		warnings,
 	};
 
+	const retargets = new Set(
+		diff.plan.flatMap((step) =>
+			step.kind === "retarget-custom-domain" ? [step.functionSlug] : [],
+		),
+	);
 	for (const step of diff.plan) {
+		if (step.kind === "deploy-function") {
+			applied.push(
+				await reconcileFunction(
+					step,
+					ctx,
+					functions.get(step.fn.slug),
+					cacheDir,
+					dryRun,
+					retargets.has(step.fn.slug),
+				),
+			);
+			continue;
+		}
 		const change = dryRun
 			? synthesizeAppliedChange(step)
 			: await applyStep(step, ctx);
@@ -582,27 +638,95 @@ function renameChanges(step: DeployFunctionStep): {
  * Sets the declared display name after every deploy, not only when the plan saw a
  * different one: the first deployment on a branch of a function inherited from its
  * parent creates the branch's own copy named after the slug, and the function listing
- * does not say which functions are inherited. Returns whether the name was sent.
+ * does not say which functions are inherited.
  */
 async function applyFunctionName(
 	step: DeployFunctionStep,
 	ctx: ApplyContext,
-): Promise<boolean> {
+): Promise<NeonFunctionSnapshot | undefined> {
 	if (!ctx.api.updateBranchFunction) {
 		if (step.rename) {
 			ctx.warnings.push(
 				`Function ${JSON.stringify(step.fn.slug)} keeps the name ${JSON.stringify(step.rename.current)}: this NeonApi adapter does not implement updateBranchFunction, so the name ${JSON.stringify(step.rename.desired)} from neon.ts was not applied.`,
 			);
 		}
-		return false;
+		return undefined;
 	}
-	await ctx.api.updateBranchFunction(
+	return ctx.api.updateBranchFunction(
 		ctx.remoteProjectId,
 		step.branchId,
 		step.fn.slug,
 		{ name: step.fn.name },
 	);
-	return true;
+}
+
+async function reconcileFunction(
+	step: DeployFunctionStep,
+	ctx: ApplyContext,
+	remote: NeonFunctionSnapshot | undefined,
+	cacheDir: string | undefined,
+	dryRun: boolean,
+	retarget: boolean,
+): Promise<AppliedChange> {
+	const { fn, branchId } = step;
+	// A dry run can't run a custom build, install packages, or generate
+	// missing source with deploy.before. Keep the upload in those plans.
+	const comparable =
+		typeof fn.bundler !== "function" &&
+		packagesToStage(fn.externalPackages ?? []).length === 0;
+	const previous =
+		cacheDir && comparable && remote && !step.rename && !retarget
+			? await readDeployment(cacheDir, remote, ctx.warnings)
+			: undefined;
+	if (dryRun && (!previous || !existsSync(fn.source))) {
+		return synthesizeAppliedChange(step);
+	}
+
+	const bundle = await ctx.bundleFunction(fn);
+	if (
+		previous &&
+		remote?.activeDeploymentId !== undefined &&
+		previous ===
+			deploymentDigest(fn, bundle, remote.id, remote.activeDeploymentId)
+	) {
+		return {
+			kind: "service",
+			action: "noop",
+			identifier: `function:${fn.slug}`,
+			details: { slug: fn.slug },
+		};
+	}
+	if (dryRun) return synthesizeAppliedChange(step);
+
+	const deployment = await ctx.api.deployBranchFunction(
+		ctx.remoteProjectId,
+		branchId,
+		fn.slug,
+		{ bundle, runtime: fn.runtime, environment: fn.env },
+	);
+	ctx.deploymentIdBySlug.set(fn.slug, deployment.id);
+	const named = await applyFunctionName(step, ctx);
+	if (cacheDir && named) {
+		await recordDeployment(
+			cacheDir,
+			fn.slug,
+			deploymentDigest(fn, bundle, named.id, deployment.id),
+			ctx.warnings,
+		);
+	}
+	return {
+		kind: "service",
+		action: step.functionExists ? "update" : "create",
+		identifier: `function:${fn.slug}`,
+		details: {
+			slug: fn.slug,
+			source: fn.source,
+			runtime: fn.runtime,
+			deploymentId: deployment.id,
+			...(named ? renameChanges(step) : {}),
+			...functionEnvDetails(fn.env),
+		},
+	};
 }
 
 function createApiFromOptions(options: PushConfigOptions): NeonApi {
@@ -700,8 +824,7 @@ async function resolveServiceState(args: {
 }
 
 /**
- * Pre-fetch the current state of branch-scoped Preview features (buckets, functions) so the
- * diff can be computed additively. Only called when the policy has a `preview` block.
+ * Fetch the branch state for declared features and previously deployed functions.
  *
  * The AI Gateway is not probed: it is always available (credential-gated, not per-branch
  * provisioned), so `preview.aiGateway` produces no plan step — it only drives the branch
@@ -712,14 +835,10 @@ async function resolvePreviewState(args: {
 	projectId: string;
 	branchId: string;
 	desired: ResolvedPreviewConfig;
+	checkFunctions: boolean;
 	wantsTriggers: boolean;
 }): Promise<RemotePreviewState> {
 	const { api, projectId, branchId, desired, wantsTriggers } = args;
-	// Read only the Preview features the policy declares: undeclared features can never
-	// produce a plan step (see diffConfig), so probing them is pure waste — and would make
-	// `plan`/`apply` fail on a feature the user didn't ask for if it's unavailable in the
-	// project/region. A declared-but-unavailable feature still throws (failing the push),
-	// which is the intended signal to enable it first.
 	const wantsCustomDomains = desired.functions.some(
 		(fn) => (fn.customDomains?.length ?? 0) > 0,
 	);
@@ -730,7 +849,7 @@ async function resolvePreviewState(args: {
 		desired.buckets.length > 0
 			? handled(api.listBranchBuckets(projectId, branchId))
 			: Promise.resolve([]),
-		desired.functions.length > 0
+		args.checkFunctions
 			? handled(api.listBranchFunctions(projectId, branchId))
 			: Promise.resolve([]),
 		wantsTriggers
@@ -779,7 +898,7 @@ interface ApplyContext {
 }
 
 async function applyStep(
-	step: PlanStep,
+	step: Exclude<PlanStep, DeployFunctionStep>,
 	ctx: ApplyContext,
 ): Promise<AppliedChange> {
 	switch (step.kind) {
@@ -927,36 +1046,6 @@ async function applyStep(
 				details: {
 					bucketName: step.bucketName,
 					accessLevel: step.accessLevel,
-				},
-			};
-		}
-		case "deploy-function": {
-			const bundle = await ctx.bundleFunction(step.fn);
-			// Neon creates the function on its first deployment — there is no separate
-			// create call — so a single deploy both creates (when absent) and ships code.
-			const deployment = await ctx.api.deployBranchFunction(
-				ctx.remoteProjectId,
-				step.branchId,
-				step.fn.slug,
-				{
-					bundle,
-					runtime: step.fn.runtime,
-					environment: step.fn.env,
-				},
-			);
-			ctx.deploymentIdBySlug.set(step.fn.slug, deployment.id);
-			const named = await applyFunctionName(step, ctx);
-			return {
-				kind: "service",
-				action: step.functionExists ? "update" : "create",
-				identifier: `function:${step.fn.slug}`,
-				details: {
-					slug: step.fn.slug,
-					source: step.fn.source,
-					runtime: step.fn.runtime,
-					deploymentId: deployment.id,
-					...(named ? renameChanges(step) : {}),
-					...functionEnvDetails(step.fn.env),
 				},
 			};
 		}

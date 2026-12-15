@@ -33,6 +33,7 @@ export const ESM_CJS_INTEROP_BANNER =
 
 type FunctionBundleOptions = {
 	nativeDeps?: Partial<NativeTraceDeps>;
+	reproducible?: boolean;
 	/** Callers own advisory output because this library has no output sink. */
 	onWarning?: (message: string) => void;
 };
@@ -51,7 +52,7 @@ export async function buildFunctionBundle(
 	}
 	const bundle =
 		bundler === "none" ? await bundleAsIs(fn) : await bundler(fn);
-	return zipFunctionBundle(fn.slug, bundle);
+	return zipFunctionBundle(fn.slug, bundle, options.reproducible);
 }
 
 /**
@@ -131,7 +132,7 @@ const bundleWithEsbuild = async (
 	// The pre-existing path, byte for byte: no install, no trace, no size check, and an
 	// archive of exactly the esbuild output. A policy that declares nothing to stage — or
 	// sets `includeFiles: false` on everything — deploys the archive it always did.
-	if (staged.length === 0) return zipEntries(entries);
+	if (staged.length === 0) return zipEntries(entries, options.reproducible);
 
 	const traced = await traceNativePackages({
 		slug: fn.slug,
@@ -148,7 +149,7 @@ const bundleWithEsbuild = async (
 
 	// Re-checked against the final archive: the staged files were measured without the
 	// bundle, so the entry count and uncompressed total are only complete now.
-	return zipFunctionBundle(fn.slug, entries);
+	return zipFunctionBundle(fn.slug, entries, options.reproducible);
 };
 
 type EsbuildModule = {

@@ -307,6 +307,7 @@ const neonFunctionSchema = z.object({
 });
 const functionsListResponseSchema = z.object({
 	functions: z.array(neonFunctionSchema),
+	pagination: z.object({ next: z.string().optional() }).optional(),
 });
 const functionGetResponseSchema = z.object({
 	function: neonFunctionSchema,
@@ -1379,13 +1380,20 @@ class RealNeonApi implements NeonApi {
 		try {
 			return await this.call(
 				`listBranchFunctions(${projectId}/${branchId})`,
-				async () => {
-					const data = await this.getJson(
-						branchPreviewPath(projectId, branchId, "functions"),
-					);
-					const parsed = functionsListResponseSchema.parse(data);
-					return parsed.functions.map(functionToSnapshot);
-				},
+				async () =>
+					collectCursorPages(async (cursor) => {
+						const data = await this.getJson(
+							branchPreviewPath(projectId, branchId, "functions"),
+							{ limit: 100, cursor },
+						);
+						const parsed = functionsListResponseSchema.parse(data);
+						return {
+							items: parsed.functions.map(functionToSnapshot),
+							...(parsed.pagination?.next
+								? { next: parsed.pagination.next }
+								: {}),
+						};
+					}),
 				{ projectId },
 			);
 		} catch (err) {

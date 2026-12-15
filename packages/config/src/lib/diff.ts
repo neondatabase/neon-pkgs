@@ -107,11 +107,8 @@ export type PlanStep =
 	  }
 	| {
 			/**
-			 * Deploy code to a function. Planned for every desired function — deployments are
-			 * versioned and the newest becomes active, so a push ships the current source each
-			 * time. Neon has no separate "create function" endpoint: the first deployment to a
-			 * slug creates the function. `functionExists` therefore only drives whether this
-			 * surfaces as a `create` (first deploy) or an `update` (re-deploy).
+			 * The first deployment creates the function. Only the runtime can check
+			 * whether a local bundle matches an existing deployment.
 			 */
 			kind: "deploy-function";
 			projectId: string;
@@ -329,11 +326,8 @@ function canonicalOrigins(origins: readonly string[]): string[] {
  * step — it only drives the branch credential's `ai_gateway:invoke` scope and the gateway
  * env vars (`@neon/env`). There is nothing to create, and nothing to probe.
  *
- * Functions are always (re-)deployed: deployments are versioned and the newest becomes
- * active, so each push ships the current source. There is no separate create step — Neon
- * creates the function on its first deployment — so a single `deploy-function` step is
- * emitted per desired function, carrying `functionExists` so the apply can report it as a
- * create (first deploy) or an update (re-deploy).
+ * Emit a candidate for every declared function. The API doesn't expose bundle
+ * hashes, so the pure diff can't rule out a source change.
  */
 function diffPreview(args: {
 	config: ResolvedBranchConfig;
