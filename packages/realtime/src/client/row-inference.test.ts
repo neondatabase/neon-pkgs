@@ -5,6 +5,7 @@ import { QueryRefreshController } from "./query-refresh.js";
 import type { SealedLiveQuery } from "./sealed-query.js";
 import type {
 	MaterializedLiveQuerySubscription,
+	RawLiveQueryOptions,
 	RawLiveQuerySubscription,
 	RealtimeClient,
 } from "./types.js";
@@ -38,8 +39,8 @@ it("infers subscription rows from the query, not initial data", () => {
 		client.subscribe(query, { initialData: unknownRows });
 		// @ts-expect-error Date|string cannot widen the query's Date column.
 		client.subscribe(query, { initialData: broadRows });
-		// @ts-expect-error Initial data must contain decoded Date values.
 		client.subscribe(query, {
+			// @ts-expect-error Initial data must contain decoded Date values.
 			initialData: [{ id: 1, created_at: "2026-10-15" }],
 		});
 	}
@@ -88,6 +89,31 @@ it("does not infer weaker query types from refresh callbacks", () => {
 			renewSubscription: async () => undefined,
 			onRefreshExhausted: () => undefined,
 		});
+	}
+	expectTypeOf(check).toBeFunction();
+});
+
+it("only exposes automatic renewal with a correctly typed sealing callback", () => {
+	function check(
+		client: RealtimeClient,
+		query: SealedLiveQuery<TimestampRow>,
+		weakerQuery: SealedLiveQuery<{ id: number }>,
+	) {
+		client
+			.subscribe(query, { sealer: { seal: async () => query } })
+			.autoRenew();
+		client
+			.subscribe(query, {
+				materialize: false,
+				sealer: { seal: async () => query },
+			})
+			.autoRenew();
+		const rawOptions: RawLiveQueryOptions = { materialize: false };
+		client.subscribe(query, rawOptions);
+		// @ts-expect-error Automatic renewal requires a sealing callback.
+		client.subscribe(query).autoRenew();
+		// @ts-expect-error A sealing callback cannot remove a projected field.
+		client.subscribe(query, { sealer: { seal: async () => weakerQuery } });
 	}
 	expectTypeOf(check).toBeFunction();
 });
