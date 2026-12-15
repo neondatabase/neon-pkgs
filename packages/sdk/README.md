@@ -796,7 +796,7 @@ Postgres computes, Neon Auth, and the AI Gateway (private beta).
 
 #### Methods and inputs
 
-- `query({ projectId, branchId, ...input })` returns a `Paginated` handle for `ProjectBranchLogRecord` items. `input` accepts `{ since?, start_time?, end_time?, limit?, sort_order?, source?, service_name?, scope_name?, minimum_severity?, severity_text?, body_contains?, trace_id?, logql? }`; `limit` is sent as the API limit for each page, so `.all()` or iteration can return more records across pages.
+- `query({ projectId, branchId, ...input })` returns a `Paginated` handle for `ProjectBranchLogRecord` items. The request type exposes `{ since?, start_time?, end_time?, limit?, sort_order?, source?, service_name?, scope_name?, minimum_severity?, severity_text?, body_contains?, trace_id?, logql? }`; `minimum_severity` remains in the type for compatibility, but the API currently rejects it. `limit` is sent as the API limit for each page, so `.all()` or iteration can return more records across pages.
 - `fields({ projectId, branchId })` returns the currently advertised label names as `string[]`.
 - `fieldValues({ projectId, branchId, fieldName, ...query })` returns `ProjectBranchLogFieldValuesResponse`; `query` accepts `{ since?, start_time?, end_time?, source?, limit? }`.
 - `loki.queryRange({ projectId, branchId, query, ...params })` accepts a supported log query or volume query and returns Loki's native response; the SDK type models stream results only. `params` accepts `{ since?, start?, end?, limit?, direction? }`; `limit` caps log lines, while volume queries have a separate sample limit.

@@ -107,6 +107,8 @@ const descriptions = [
 	},
 ];
 
+// Apply once to freshly parsed upstream input. Rejecting already-patched text
+// also requires review when upstream adopts an override verbatim.
 export const patchLogDescriptions = (spec) => {
 	for (const { path, expectedUpstreamHash, description } of descriptions) {
 		let target = spec;
