@@ -185,7 +185,7 @@ export const lokiQueryRangeInputSchema = z.strictObject({
 		.string()
 		.min(1)
 		.describe(
-			'A supported log-stream query with one selector and line or string-metadata filters, e.g. {entity_type="function"} |= "error".',
+			'One log-stream selector with line or string-metadata filters; use entity_type, not source, e.g. {entity_type="function"} |= "error".',
 		),
 	since: z
 		.string()
@@ -244,7 +244,7 @@ export const lokiQueryRangeTool = (options: ToolClientOptions) =>
 			id: publishedId("logs.loki.queryRange"),
 			title: "Query branch logs (Loki)",
 			description:
-				"Native Loki log-stream response; tool schema models streams only. Use {{logs.query}} for normalized records; {{logs.fields}} / {{logs.fieldValues}} for discovery. No cursor; capped results may be partial. Check warnings; absence doesn't prove completeness. Narrow time or selector to reduce results.",
+				"Queries branch logs as native Loki streams (stream-only schema). Use {{logs.query}} for normalized records; {{logs.fields}} / {{logs.fieldValues}} for discovery. No cursor; capped results may be partial. Check warnings; absence doesn't prove completeness. Narrow time or selector to reduce results.",
 			inputSchema: lokiQueryRangeInputSchema,
 			outputSchema: lokiQueryRangeOutputSchema,
 			annotations: {

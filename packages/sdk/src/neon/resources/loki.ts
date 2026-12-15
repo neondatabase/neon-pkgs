@@ -20,7 +20,10 @@ export interface LokiWindow {
 export type LokiQueryRangeParams = {
 	projectId: string;
 	branchId: string;
-	/** A supported log query or `sum by (...) (count_over_time(...[range]))` volume query. */
+	/**
+	 * A supported log query or `sum by (...) (count_over_time(...[range]))` volume query.
+	 * Volume queries return a native matrix, which the SDK response type does not model.
+	 */
 	query: string;
 	/** Maximum log lines. The server enforces its own cap. */
 	limit?: number;
@@ -93,7 +96,8 @@ export class Loki<DThrow extends boolean> {
 	/**
 	 * Run a supported log query or `sum by (...) (count_over_time(...[range]))` volume
 	 * query and return Loki's native response unchanged, without SDK normalization or a
-	 * continuation cursor. Log queries return `streams`; volume queries return `matrix`.
+	 * continuation cursor. Log queries return `streams`; volume queries return `matrix`,
+	 * which is not modeled by `LokiQueryRangeResponse` (its type models streams only).
 	 * For log queries, a capped result may be incomplete; Loki reports row-cap truncation
 	 * in `warnings`, but no warning does not prove completeness. A volume query that
 	 * exceeds its sample limit returns an error.

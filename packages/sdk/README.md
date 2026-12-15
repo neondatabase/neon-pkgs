@@ -824,9 +824,10 @@ In API v2 `query`, supported filters combine with `AND`; raw `logql` replaces th
 structured content filters. Raw LogQL supports one stream selector with line or
 string-metadata filters; parser stages such as `| json` and aggregations are rejected. The API currently rejects
 `minimum_severity`; use `severity_text` for an exact match. Private beta telemetry is
-region-gated, and
-`source: "neon_auth"` or `"ai_gateway"` can also return `404` with
-`reason: "telemetry_not_enabled"` when that source is not enabled.
+region-gated. A `404` is a `NeonNotFoundError`; its `body` preserves the API error object
+as `unknown`, whose `reason` distinguishes `branch_not_found` (the project or branch is
+missing or inaccessible) from `telemetry_not_enabled` (telemetry is unavailable in the
+region, or the requested `neon_auth` or `ai_gateway` source is not enabled).
 
 ```ts
 // Query normalized API v2 records, then discover values for an advertised label.
