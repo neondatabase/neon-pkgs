@@ -54,7 +54,7 @@ export type FindAppOptions = {
 /**
  * Find a Python function's ASGI app without running anything of the project's, to propose
  * as its `entrypoint` when the function is added to neon.ts. Deploys never search: they use
- * the `entrypoint` neon.ts names (see {@link assertEntrypointModule}).
+ * the `entrypoint` neon.ts names, else `main:app` (see {@link assertEntrypointModule}).
  *
  * In order: an entrypoint the developer gave; `[tool.fastapi] entrypoint` in `root`'s
  * pyproject.toml; a Django project's `asgi.py`, next to the settings module `manage.py`

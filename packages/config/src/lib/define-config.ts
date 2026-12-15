@@ -6,6 +6,7 @@ import { normalizeCustomDomain } from "./custom-domain.js";
 import { parseBranchTtl } from "./duration.js";
 import { ConfigValidationError } from "./errors.js";
 import { normalizeExternalPackage } from "./external-packages.js";
+import { DEFAULT_PYTHON_ENTRYPOINT } from "./function-entries.js";
 import { splitFunctionEnv } from "./function-env.js";
 import {
 	branchTuningSchema,
@@ -464,13 +465,16 @@ function resolveFunctionConfig(
 	branch: BranchTarget,
 ): ResolvedFunctionConfig {
 	const customDomains = resolveFunctionCustomDomains(def, tuning, branch);
+	const runtime = resolveFunctionRuntime(slug, def, tuning, branch);
 	return {
 		slug,
 		name: def.name,
 		source: def.source,
 		...splitFunctionEnv(def.env),
-		runtime: resolveFunctionRuntime(slug, def, tuning, branch),
-		...(def.entrypoint !== undefined ? { entrypoint: def.entrypoint } : {}),
+		runtime,
+		...(runtime === "python314"
+			? { entrypoint: def.entrypoint ?? DEFAULT_PYTHON_ENTRYPOINT }
+			: {}),
 		...(def.build !== undefined ? { build: def.build } : {}),
 		bundler: def.bundler ?? DEFAULT_FUNCTION_BUNDLER,
 		// Normalized only when declared, so a policy without it resolves unchanged and takes

@@ -105,10 +105,9 @@ describe("function runtimes (types)", () => {
 		});
 	});
 
-	test("a python314 function names its entrypoint", () => {
+	test("a python314 function may leave out its entrypoint, which is main:app", () => {
 		defineConfig({
 			functions: {
-				// @ts-expect-error entrypoint is required
 				api: { name: "API", source: "./api", runtime: "python314" },
 			},
 		});

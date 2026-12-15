@@ -2,6 +2,7 @@ import { lstat, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, posix, relative, resolve, sep } from "node:path";
 import {
+	DEFAULT_PYTHON_ENTRYPOINT,
 	ErrorCode,
 	PlatformError,
 	type ResolvedFunctionConfig,
@@ -84,7 +85,10 @@ export type PythonBundle = {
 	uncompressedBytes: number;
 };
 
-/** The parts of a python314 function's neon.ts declaration its bundle is built from. */
+/**
+ * The parts of a python314 function's neon.ts declaration its bundle is built from. Without
+ * an entrypoint it runs {@link DEFAULT_PYTHON_ENTRYPOINT}, as `@neon/config` resolves it.
+ */
 export function pythonBundleOptionsFor(
 	fn: Pick<
 		ResolvedFunctionConfig,
@@ -94,16 +98,10 @@ export function pythonBundleOptionsFor(
 	PythonBundleOptions,
 	"slug" | "source" | "entrypoint" | "build" | "env"
 > {
-	if (!fn.entrypoint) {
-		throw new PlatformError(
-			ErrorCode.InvalidConfig,
-			`Function "${fn.slug}" is a python314 function without an entrypoint. Set its entrypoint in neon.ts to the ASGI app as module:attr, such as "main:app".`,
-		);
-	}
 	return {
 		slug: fn.slug,
 		source: fn.source,
-		entrypoint: fn.entrypoint,
+		entrypoint: fn.entrypoint || DEFAULT_PYTHON_ENTRYPOINT,
 		build: fn.build,
 		env: fn.env,
 	};
