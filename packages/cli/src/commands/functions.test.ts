@@ -595,6 +595,34 @@ describe("functions", () => {
 		);
 	});
 
+	test("deploy rejects --config without a value", async ({
+		testCliCommand,
+	}) => {
+		await testCliCommand(
+			[
+				"functions",
+				"deploy",
+				"myfunc",
+				"--src",
+				fnDir,
+				"--no-wait",
+				"--config",
+				"A=B",
+				"--config",
+				"--project-id",
+				"test-project-123456",
+			],
+			{
+				mockDir: "single_org",
+				code: 1,
+				snapshot: false,
+				stderr: expect.stringContaining(
+					"ERROR: Not enough arguments following: config",
+				),
+			},
+		);
+	});
+
 	test("deploy rejects a key given to both --env and --config", async ({
 		testCliCommand,
 	}) => {

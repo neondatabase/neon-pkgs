@@ -98,8 +98,8 @@ const FUNCTION_TABLE_FIELDS = ["slug", "name", "URL", "created_at"] as const;
 
 const ENV_VARIABLE_FIELDS = ["name", "class", "value"] as const;
 
-// One row per env variable of a deployment, sorted by name. Config names are class
-// `config` with their readable value; every other name is a `secret` with no value.
+// Deployments made before `secrets` and `config` existed return only `environment`;
+// every name outside `config` is a write-only secret.
 const envVariableRows = (dep: NeonFunctionDeployment | undefined) => {
 	const config = dep?.config ?? {};
 	const configNames = new Set(Object.keys(config));
@@ -289,6 +289,7 @@ export const builder = (argv: yargs.Argv) =>
 						// a deploy with `config` with HTTP 400 function_config_variables_unavailable.
 						config: {
 							hidden: true,
+							requiresArg: true,
 							describe:
 								"Config variable as KEY=VALUE (repeatable). Its value is readable in the API and console. A name that is already a secret cannot become config (409). Passing a config name to --env moves it to secrets",
 							type: "string",
@@ -410,7 +411,6 @@ type DeployProps = BranchScopeProps & {
 	bundle: boolean;
 };
 
-// Parses a repeatable KEY=VALUE flag (--env, --config). Undefined when the flag is absent.
 const parseKeyValues = (
 	flag: string,
 	entries: string[] | undefined,
