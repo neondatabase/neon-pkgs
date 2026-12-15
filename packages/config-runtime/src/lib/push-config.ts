@@ -10,6 +10,7 @@ import {
 	createNeonApiFromOptions,
 	diffConfig,
 	ErrorCode,
+	type FunctionBundler as FileBundler,
 	type FunctionEnvTarget,
 	isPlatformError,
 	type NeonApi,
@@ -37,20 +38,19 @@ import {
 import type { FunctionBundler } from "./function-bundle.js";
 import {
 	branchCacheDir,
+	bundleDigest,
 	deploymentDigest,
 	readDeployment,
 	recordDeployment,
 } from "./function-cache.js";
+import { zipFunctionFiles } from "./function-zip.js";
 
 // Eager loading would evaluate esbuild for callers that provide their own bundler.
 const makeDefaultBundleFunction =
-	(
-		reproducible: boolean,
-		onWarning: (message: string) => void,
-	): FunctionBundler =>
-	async (fn: ResolvedFunctionConfig): Promise<Uint8Array> => {
-		const { buildFunctionBundle } = await import("./function-bundle.js");
-		return buildFunctionBundle(fn, { reproducible, onWarning });
+	(onWarning: (message: string) => void): FileBundler =>
+	async (fn) => {
+		const { buildFunctionFiles } = await import("./function-bundle.js");
+		return buildFunctionFiles(fn, { onWarning });
 	};
 
 export interface PushConfigOptions {
@@ -126,8 +126,8 @@ export interface PushConfigOptions {
 	 * Never invoked on `dryRun`.
 	 */
 	beforeMutations?: () => void | Promise<void>;
-	/** Inject to deploy without this package loading esbuild. */
-	bundleFunction?: FunctionBundler;
+	/** Return a ZIP to upload as-is, or a file map to compress only on upload. */
+	bundleFunction?: FunctionBundler | FileBundler;
 	/** Private directory for comparing local bundles with active deployments. When set,
 	 * dry runs can invoke bundleFunction to check a previous upload. */
 	functionCacheDir?: string;
@@ -297,8 +297,11 @@ export async function pushConfig(
 		: undefined;
 	// Removing the last declaration can remove the entire functions block.
 	const checkFunctions =
-		authoredFunctions(config) !== undefined ||
-		(cacheDir !== undefined && existsSync(cacheDir));
+		authoredFunctions(config) !== undefined
+			? "declared"
+			: cacheDir && existsSync(cacheDir)
+				? "cache"
+				: undefined;
 	const desiredPreview = resolved.preview;
 	const previewRead =
 		desiredPreview || checkFunctions
@@ -313,6 +316,7 @@ export async function pushConfig(
 							aiGatewayEnabled: false,
 						},
 						checkFunctions,
+						warnings,
 						wantsTriggers: (resolved.triggers?.length ?? 0) > 0,
 					}),
 				)
@@ -403,7 +407,7 @@ export async function pushConfig(
 		branchByName,
 		bundleFunction:
 			options.bundleFunction ??
-			makeDefaultBundleFunction(cacheDir !== undefined, (message) => {
+			makeDefaultBundleFunction((message) => {
 				warnings.push(message);
 			}),
 		deploymentIdBySlug: new Map(),
@@ -417,6 +421,11 @@ export async function pushConfig(
 	);
 	for (const step of diff.plan) {
 		if (step.kind === "deploy-function") {
+			// Only the hook can tell us what will be in the build directory.
+			if (dryRun && config.experimental?.hooks?.deploy?.before) {
+				applied.push(synthesizeAppliedChange(step));
+				continue;
+			}
 			applied.push(
 				await reconcileFunction(
 					step,
@@ -669,8 +678,7 @@ async function reconcileFunction(
 	retarget: boolean,
 ): Promise<AppliedChange> {
 	const { fn, branchId } = step;
-	// A dry run can't run a custom build, install packages, or generate
-	// missing source with deploy.before. Keep the upload in those plans.
+	// A dry run can't run a custom build or install packages.
 	const comparable =
 		typeof fn.bundler !== "function" &&
 		packagesToStage(fn.externalPackages ?? []).length === 0;
@@ -682,12 +690,14 @@ async function reconcileFunction(
 		return synthesizeAppliedChange(step);
 	}
 
-	const bundle = await ctx.bundleFunction(fn);
+	const output = await ctx.bundleFunction(fn);
+	const hash = cacheDir ? bundleDigest(output) : undefined;
 	if (
 		previous &&
+		hash &&
 		remote?.activeDeploymentId !== undefined &&
 		previous ===
-			deploymentDigest(fn, bundle, remote.id, remote.activeDeploymentId)
+			deploymentDigest(fn, hash, remote.id, remote.activeDeploymentId)
 	) {
 		return {
 			kind: "service",
@@ -698,6 +708,9 @@ async function reconcileFunction(
 	}
 	if (dryRun) return synthesizeAppliedChange(step);
 
+	const bundle = ArrayBuffer.isView(output)
+		? output
+		: await zipFunctionFiles(fn, output);
 	const deployment = await ctx.api.deployBranchFunction(
 		ctx.remoteProjectId,
 		branchId,
@@ -706,11 +719,11 @@ async function reconcileFunction(
 	);
 	ctx.deploymentIdBySlug.set(fn.slug, deployment.id);
 	const named = await applyFunctionName(step, ctx);
-	if (cacheDir && named) {
+	if (cacheDir && hash && named) {
 		await recordDeployment(
 			cacheDir,
 			fn.slug,
-			deploymentDigest(fn, bundle, named.id, deployment.id),
+			deploymentDigest(fn, hash, named.id, deployment.id),
 			ctx.warnings,
 		);
 	}
@@ -835,7 +848,8 @@ async function resolvePreviewState(args: {
 	projectId: string;
 	branchId: string;
 	desired: ResolvedPreviewConfig;
-	checkFunctions: boolean;
+	checkFunctions: "declared" | "cache" | undefined;
+	warnings: string[];
 	wantsTriggers: boolean;
 }): Promise<RemotePreviewState> {
 	const { api, projectId, branchId, desired, wantsTriggers } = args;
@@ -845,13 +859,25 @@ async function resolvePreviewState(args: {
 	const customDomainApi = wantsCustomDomains
 		? requireCustomDomainApi(api)
 		: undefined;
+	const listFunctions = () => {
+		if (!args.checkFunctions) return [];
+		if (args.checkFunctions === "declared") {
+			return handled(api.listBranchFunctions(projectId, branchId));
+		}
+		return started(() =>
+			api.listBranchFunctions(projectId, branchId),
+		).catch((error) => {
+			args.warnings.push(
+				`Could not check for undeclared functions: ${error}`,
+			);
+			return [];
+		});
+	};
 	const [buckets, functions, triggers, customDomains] = await Promise.all([
 		desired.buckets.length > 0
 			? handled(api.listBranchBuckets(projectId, branchId))
 			: Promise.resolve([]),
-		args.checkFunctions
-			? handled(api.listBranchFunctions(projectId, branchId))
-			: Promise.resolve([]),
+		listFunctions(),
 		wantsTriggers
 			? handled(api.listBranchTriggers(projectId, branchId))
 			: Promise.resolve([]),
@@ -892,7 +918,7 @@ interface ApplyContext {
 	remoteProjectId: string;
 	branchById: Map<string, NeonBranchSnapshot>;
 	branchByName: Map<string, NeonBranchSnapshot>;
-	bundleFunction: FunctionBundler;
+	bundleFunction: FunctionBundler | FileBundler;
 	deploymentIdBySlug: Map<string, number>;
 	warnings: string[];
 }

@@ -907,7 +907,9 @@ Function deploys declared under `functions` are bundled with esbuild by default.
 
 `neon config plan` and `neon deploy` compare the bundle (including imports), runtime, and environment patch with the last upload recorded in the CLI config directory. If that deployment is still active and the display name matches, the CLI skips the upload. A fresh checkout on another machine, an out-of-band deployment, or retargeting a custom domain can require another upload. Functions with inline bundlers or packages to stage deploy each time so planning doesn't run callbacks or install packages.
 
-Removing a slug from `neon.ts` leaves the function running. Plan and deploy show a `neon functions delete` command for each undeclared function they find. Use `functions: {}` to check the branch even without a local record of previous uploads.
+If you set `experimental.hooks.deploy.before`, plan shows an upload because the hook can rebuild the function. Deploy runs the hook first and skips the upload if the output still matches.
+
+Removing a slug from `neon.ts` leaves the function running. Plan and deploy show a `neon functions delete` command for each undeclared function they find. If the CLI checks only because it has a local record of previous uploads, a failed check warns and other changes can proceed. Set `functions: {}` to require the check even when you have no local record.
 
 Point a domain you already own at a function with `neon function domains` (alias `domain`):
 

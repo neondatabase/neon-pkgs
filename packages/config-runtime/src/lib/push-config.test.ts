@@ -8,6 +8,7 @@ import {
 	PlatformError,
 	PushConflictError,
 } from "@neon/config";
+import { zipSync } from "fflate";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { FakeNeonApi } from "./fake-neon-api.js";
 import { apply, plan } from "./operations.js";
@@ -1264,6 +1265,62 @@ describe("pushConfig", () => {
 			).toHaveLength(2);
 		});
 
+		test("compares file maps independent of order but respects path and content boundaries", async () => {
+			const { options } = setup();
+			const config = defineConfig({
+				functions: { ping: { name: "Ping", source: fnSource } },
+			});
+			const entry = Buffer.from("export default {}");
+			const first = { "index.mjs": entry, a: Buffer.from("bc") };
+			const reordered = { a: Buffer.from("bc"), "index.mjs": entry };
+			const changed = { ab: Buffer.from("c"), "index.mjs": entry };
+			const bundleFunction = async () => files;
+			let files: Record<string, Uint8Array> = first;
+			const opts = { ...options, bundleFunction };
+			await apply(config, opts);
+			files = reordered;
+			for (const run of [plan, apply]) {
+				expect(
+					(await run(config, opts)).applied.every(
+						(c) => c.action === "noop",
+					),
+				).toBe(true);
+			}
+			files = changed;
+			for (const run of [plan, apply]) {
+				expect((await run(config, opts)).applied).toContainEqual(
+					expect.objectContaining({
+						identifier: "function:ping",
+						action: "update",
+					}),
+				);
+			}
+		});
+
+		test("compares injected ZIPs by their bytes and uploads them unchanged", async () => {
+			const { options } = setup();
+			const config = defineConfig({
+				functions: { ping: { name: "Ping", source: fnSource } },
+			});
+			const zip = zipSync({
+				"index.mjs": Buffer.from("export default {}"),
+			});
+			const opts = { ...options, bundleFunction: async () => zip };
+			await apply(config, opts);
+			for (const run of [plan, apply]) {
+				expect(
+					(await run(config, opts)).applied.every(
+						(c) => c.action === "noop",
+					),
+				).toBe(true);
+			}
+			const uploads = options.api.history.filter(
+				(event) => event.method === "deployBranchFunction",
+			);
+			expect(uploads).toHaveLength(1);
+			expect(uploads[0].args[3]).toMatchObject({ bundle: zip });
+		});
+
 		test("keeps an update when a newer build is pending or failed", async () => {
 			const { options, policy } = setup();
 			const { projectId, branchId } = options;
@@ -1315,6 +1372,53 @@ describe("pushConfig", () => {
 			).toContain("neon functions delete app ");
 		});
 
+		test.each([
+			"stale",
+			"empty",
+		])("plans an upload with %s output until deploy.before rebuilds it", async (state) => {
+			const { options } = setup();
+			const source = join(options.functionCacheDir, "dist");
+			const entry = join(source, "index.mjs");
+			let input = "one";
+			let builds = 0;
+			const build = () => {
+				builds++;
+				mkdirSync(source, { recursive: true });
+				writeFileSync(
+					entry,
+					`export default () => new Response("${input}")`,
+				);
+			};
+			const config = defineConfig({
+				functions: { app: { name: "App", source, bundler: "none" } },
+				experimental: { hooks: { deploy: { before: build } } },
+			});
+			const deploy = () =>
+				apply(config, { ...options, beforeMutations: build });
+			await deploy();
+			input = "two";
+			if (state === "empty") rmSync(entry);
+			expect((await plan(config, options)).applied).toContainEqual(
+				expect.objectContaining({
+					identifier: "function:app",
+					action: "update",
+				}),
+			);
+			expect(builds).toBe(1);
+			expect((await deploy()).applied).toContainEqual(
+				expect.objectContaining({
+					identifier: "function:app",
+					action: "update",
+				}),
+			);
+			expect(
+				(await deploy()).applied.every(
+					(change) => change.action === "noop",
+				),
+			).toBe(true);
+			expect(builds).toBe(3);
+		});
+
 		test("plans a missing prebuilt directory before the deploy hook regenerates it", async () => {
 			const { options } = setup();
 			const source = join(options.functionCacheDir, "output");
@@ -1348,6 +1452,48 @@ describe("pushConfig", () => {
 			expect(applied.applied.every((c) => c.action === "noop")).toBe(
 				true,
 			);
+		});
+
+		test("only cache-driven function discovery can fail without blocking compute changes", async () => {
+			const { options } = setup();
+			const { api, projectId, branchId } = options;
+			const functions = { ping: { name: "Ping", source: fnSource } };
+			await apply(defineConfig({ functions }), options);
+			await api.deleteBranchFunction(projectId, branchId, "ping");
+			const unavailable = new FakeNeonApi();
+			api.listBranchFunctions =
+				unavailable.listBranchFunctions.bind(unavailable);
+			const compute = defineConfig({
+				branch: () => ({
+					postgres: { computeSettings: { autoscalingLimitMaxCu: 4 } },
+				}),
+			});
+			for (const run of [plan, apply]) {
+				const result = await run(compute, {
+					...options,
+					updateExisting: true,
+				});
+				expect(result.warnings).toEqual([
+					expect.stringMatching(/undeclared functions.*not found/),
+				]);
+				expect(result.applied).toContainEqual(
+					expect.objectContaining({
+						action: "update",
+						details: expect.objectContaining({
+							field: "computeSettings",
+						}),
+					}),
+				);
+				for (const config of [
+					defineConfig({ functions }),
+					defineConfig({ functions: {} }),
+					defineConfig({ preview: { functions: {} } }),
+				]) {
+					await expect(run(config, options)).rejects.toThrow(
+						/not found/,
+					);
+				}
+			}
 		});
 
 		test("lists undeclared functions without deleting them, including the last one", async () => {

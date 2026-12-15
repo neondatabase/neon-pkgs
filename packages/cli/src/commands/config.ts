@@ -4,6 +4,7 @@ import {
 	type BranchTarget,
 	type DeployEvent,
 	defineConfig,
+	type FunctionBundler,
 	type HookBranch,
 	type LoadedConfig,
 	packagesToStage,
@@ -12,14 +13,11 @@ import {
 } from "@neon/config";
 import {
 	apply,
-	assertZipWithinLimits,
 	bundleAsIs,
 	type Config,
 	type ConflictReport,
 	createBranch as createBranchFromPolicy,
 	describeNativeFinding,
-	enforceLimits,
-	type FunctionBundler,
 	findUndeclaredNativePackages,
 	inspect,
 	isPartialBranchCreateError,
@@ -31,7 +29,6 @@ import {
 	plan,
 	resolveEsbuildEntry,
 	traceNativePackages,
-	zipFunctionBundle,
 } from "@neon/config-runtime";
 import chalk from "chalk";
 import type yargs from "yargs";
@@ -111,19 +108,14 @@ import {
 	runCommandWithDetail,
 } from "../utils/package_manager.js";
 import { pickServicesInteractively } from "../utils/service_picker.js";
-import { zipBundle } from "../utils/zip.js";
 import { writer } from "../writer.js";
 import { existingApiClient } from "./auth.js";
 import { autoPullEnvAfterPin } from "./env.js";
 
 // A static esbuild import would make pkg snapshot its native binary.
 const neonctlBundler: FunctionBundler = async (fn) => {
-	if (typeof fn.bundler === "function") {
-		return zipFunctionBundle(fn.slug, await fn.bundler(fn));
-	}
-	if (fn.bundler === "none") {
-		return zipFunctionBundle(fn.slug, await bundleAsIs(fn), true);
-	}
+	if (typeof fn.bundler === "function") return fn.bundler(fn);
+	if (fn.bundler === "none") return bundleAsIs(fn);
 
 	const entry = await resolveEsbuildEntry(fn.source);
 	const externalPackages = fn.externalPackages ?? [];
@@ -143,7 +135,7 @@ const neonctlBundler: FunctionBundler = async (fn) => {
 	}
 
 	const staged = packagesToStage(externalPackages);
-	if (staged.length === 0) return zipBundle(files, true);
+	if (staged.length === 0) return files;
 
 	// Staged packages are installed for the runtime target, traced, and merged in under their
 	// `node_modules/...` paths. The tree layout is load-bearing — a `.node` addon finds its
@@ -154,13 +146,7 @@ const neonctlBundler: FunctionBundler = async (fn) => {
 		projectDir: dirname(entry),
 	});
 	for (const warning of traced.warnings) log.warning(warning);
-	const entries = { ...files, ...traced.entries };
-	// Re-checked against the final archive: the staged files were measured without the
-	// bundle, so the entry count and uncompressed total are only complete now.
-	enforceLimits(fn.slug, entries);
-	const zip = zipBundle(entries);
-	assertZipWithinLimits(fn.slug, zip, entries);
-	return zip;
+	return { ...files, ...traced.entries };
 };
 
 // Hostnames are user-controlled; matching /updateExisting/i classified

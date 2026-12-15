@@ -1,12 +1,13 @@
 import { basename, dirname } from "node:path";
 import {
 	ErrorCode,
+	type FunctionBundle,
 	PlatformError,
 	packagesToStage,
 	type ResolvedFunctionConfig,
 } from "@neon/config";
 import { bundleAsIs, resolveEsbuildEntry } from "./function-source.js";
-import { zipEntries, zipFunctionBundle } from "./function-zip.js";
+import { zipFunctionFiles } from "./function-zip.js";
 import {
 	describeNativeFinding,
 	findUndeclaredNativePackages,
@@ -33,7 +34,6 @@ export const ESM_CJS_INTEROP_BANNER =
 
 type FunctionBundleOptions = {
 	nativeDeps?: Partial<NativeTraceDeps>;
-	reproducible?: boolean;
 	/** Callers own advisory output because this library has no output sink. */
 	onWarning?: (message: string) => void;
 };
@@ -46,13 +46,18 @@ export async function buildFunctionBundle(
 	fn: ResolvedFunctionConfig,
 	options: FunctionBundleOptions = {},
 ): Promise<Uint8Array> {
+	return zipFunctionFiles(fn, await buildFunctionFiles(fn, options));
+}
+
+export async function buildFunctionFiles(
+	fn: ResolvedFunctionConfig,
+	options: FunctionBundleOptions = {},
+): Promise<FunctionBundle> {
 	const { bundler } = fn;
 	if (bundler === undefined || bundler === "esbuild") {
 		return bundleWithEsbuild(fn, options);
 	}
-	const bundle =
-		bundler === "none" ? await bundleAsIs(fn) : await bundler(fn);
-	return zipFunctionBundle(fn.slug, bundle, options.reproducible);
+	return bundler === "none" ? bundleAsIs(fn) : bundler(fn);
 }
 
 /**
@@ -62,7 +67,7 @@ export async function buildFunctionBundle(
 const bundleWithEsbuild = async (
 	fn: ResolvedFunctionConfig,
 	options: FunctionBundleOptions = {},
-): Promise<Uint8Array> => {
+): Promise<FunctionBundle> => {
 	const entry = await resolveEsbuildEntry(fn.source);
 	const esbuild = await loadEsbuild();
 	const externalPackages = fn.externalPackages ?? [];
@@ -129,10 +134,7 @@ const bundleWithEsbuild = async (
 		onWarning(describeNativeFinding(fn.slug, finding));
 	}
 
-	// The pre-existing path, byte for byte: no install, no trace, no size check, and an
-	// archive of exactly the esbuild output. A policy that declares nothing to stage — or
-	// sets `includeFiles: false` on everything — deploys the archive it always did.
-	if (staged.length === 0) return zipEntries(entries, options.reproducible);
+	if (staged.length === 0) return entries;
 
 	const traced = await traceNativePackages({
 		slug: fn.slug,
@@ -145,11 +147,7 @@ const bundleWithEsbuild = async (
 	for (const warning of traced.warnings) onWarning(warning);
 	// Keys carry their `node_modules/...` path, so the archive reproduces the tree layout a
 	// `.node` addon needs to find its sibling libraries. Do not flatten these.
-	Object.assign(entries, traced.entries);
-
-	// Re-checked against the final archive: the staged files were measured without the
-	// bundle, so the entry count and uncompressed total are only complete now.
-	return zipFunctionBundle(fn.slug, entries, options.reproducible);
+	return Object.assign(entries, traced.entries);
 };
 
 type EsbuildModule = {

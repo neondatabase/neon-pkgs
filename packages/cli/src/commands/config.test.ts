@@ -40,7 +40,7 @@ import type {
 	NeonTriggerSnapshot,
 } from "@neon/config";
 import { resolveConfig } from "@neon/config";
-import { loadConfigFromFile, type NeonApi } from "@neon/config-runtime";
+import { loadConfigFromFile, type NeonApi, plan } from "@neon/config-runtime";
 import { recordCredentialInputs } from "@neon-internals/cli-core/auth_selection";
 import { unzipSync } from "fflate";
 import stripAnsi from "strip-ansi";
@@ -1004,9 +1004,6 @@ describe("config commands", () => {
 		const api = new FakeNeonApi();
 		const { stream } = captureOut();
 
-		// A real handler module on disk: applyCmd's injected bundler (bundleEntry +
-		// zipBundle) actually runs esbuild against this source and zips the output, so
-		// it must be valid TypeScript that esbuild can bundle.
 		const source = join(cwd, "hello.ts");
 		writeFileSync(
 			source,
@@ -1031,15 +1028,49 @@ describe("config commands", () => {
 			(await api.getBranchFunction(PROJECT_ID, BRANCH_ID, "hello")).name,
 		).toBe("Hello");
 
-		// The bundle must be the real ZIP produced by neonctl's bundleEntry + zipBundle
-		// (NOT config-runtime's own esbuild default bundler). A non-empty Uint8Array
-		// whose first two bytes are the ZIP local-file-header magic ("PK") proves a real
-		// archive was built by neonctl's injected FunctionBundler.
 		const { bundle } = call.input;
 		expect(bundle).toBeInstanceOf(Uint8Array);
 		expect(bundle.byteLength).toBeGreaterThan(0);
 		expect(bundle[0]).toBe(0x50); // 'P'
 		expect(bundle[1]).toBe(0x4b); // 'K'
+	});
+
+	it.each([
+		"none",
+		"esbuild",
+	])("shares cached %s output with the runtime and uploads edits", async (bundler) => {
+		const api = new FakeNeonApi();
+		const source = join(cwd, "index.mjs");
+		writeFileSync(source, "export default () => new Response('one');");
+		const config = writeConfig(
+			`export default { functions: { app: ${JSON.stringify({ name: "App", source, bundler })} } };`,
+		);
+		const props = () => ({
+			...baseProps(api, captureOut().stream),
+			config,
+			configDir: cwd,
+		});
+		const first = props();
+		await applyCmd(first);
+		const loaded = await loadConfigFromFile({ path: config });
+		const result = await plan(loaded.config, {
+			api,
+			...(first.apiHost ? { apiHost: first.apiHost } : {}),
+			projectId: PROJECT_ID,
+			branchId: BRANCH_ID,
+			functionCacheDir: join(cwd, "function-deployments"),
+		});
+		expect(result.applied.every((c) => c.action === "noop")).toBe(true);
+		await applyCmd(props());
+		expect(api.deployBranchFunctionCalls).toHaveLength(1);
+
+		writeFileSync(source, "export default () => new Response('two');");
+		await applyCmd(props());
+		expect(api.deployBranchFunctionCalls).toHaveLength(2);
+		const { bundle } = api.deployBranchFunctionCalls[1].input;
+		expect(
+			new TextDecoder().decode(unzipSync(bundle)["index.mjs"]),
+		).toContain("two");
 	});
 
 	it("apply warns for preview tuning gated on parentId", async () => {

@@ -12,7 +12,6 @@ import {
 	type PushResult,
 	resolveConfig,
 } from "@neon/config";
-import type { FunctionBundler } from "./function-bundle.js";
 import {
 	type PullConfigOptions,
 	type PulledBranchConfig,
@@ -61,8 +60,8 @@ export interface ApplyOptions extends ConfigOperationOptions {
 	confirm?: PushConfigOptions["confirm"];
 	/** Runs after confirmation, before any change. See {@link PushConfigOptions.beforeMutations}. */
 	beforeMutations?: PushConfigOptions["beforeMutations"];
-	/** Inject to deploy without this package loading esbuild. */
-	bundleFunction?: FunctionBundler;
+	/** See {@link PushConfigOptions.bundleFunction}. */
+	bundleFunction?: PushConfigOptions["bundleFunction"];
 	/** Defaults to `true`. See {@link PushConfigOptions.waitForFunctionBuilds}. */
 	waitForFunctionBuilds?: PushConfigOptions["waitForFunctionBuilds"];
 	/** See {@link PushConfigOptions.onWaitForFunctionBuilds}. */
@@ -164,8 +163,8 @@ export interface CreateBranchOptions {
 	apiKey?: string;
 	/** Inject a custom NeonApi adapter (primarily for tests). */
 	api?: NeonApi;
-	/** Inject to deploy without this package loading esbuild. */
-	bundleFunction?: FunctionBundler;
+	/** See {@link PushConfigOptions.bundleFunction}. */
+	bundleFunction?: PushConfigOptions["bundleFunction"];
 	/** See {@link PushConfigOptions.onWaitForFunctionBuilds}. */
 	onWaitForFunctionBuilds?: PushConfigOptions["onWaitForFunctionBuilds"];
 }

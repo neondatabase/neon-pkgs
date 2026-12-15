@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type {
+	FunctionBundle,
 	NeonFunctionSnapshot,
 	ResolvedFunctionConfig,
 } from "@neon/config";
@@ -18,11 +19,25 @@ export function branchCacheDir(
 	return join(root, key);
 }
 
+export function bundleDigest(bundle: FunctionBundle | Uint8Array): string {
+	const hash = createHash("sha256");
+	if (ArrayBuffer.isView(bundle)) {
+		return hash.update("zip:").update(bundle).digest("hex");
+	}
+	hash.update("files:");
+	for (const path of Object.keys(bundle).sort()) {
+		const contents = bundle[path];
+		hash.update(`${Buffer.byteLength(path)}:`).update(path);
+		hash.update(`${contents.byteLength}:`).update(contents);
+	}
+	return hash.digest("hex");
+}
+
 // Neon returns deployment versions, but neither bundle hashes nor secret values.
 // A recreated slug can reuse a version number, so the function ID matters too.
 export function deploymentDigest(
 	fn: ResolvedFunctionConfig,
-	bundle: Uint8Array,
+	bundleHash: string,
 	functionId: string,
 	version: number,
 ): string {
@@ -30,8 +45,9 @@ export function deploymentDigest(
 		.sort()
 		.map((key) => [key, fn.env[key]]);
 	return createHash("sha256")
-		.update(JSON.stringify([functionId, version, fn.runtime, env]))
-		.update(bundle)
+		.update(
+			JSON.stringify([functionId, version, fn.runtime, env, bundleHash]),
+		)
 		.digest("hex");
 }
 
