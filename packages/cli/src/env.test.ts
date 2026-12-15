@@ -34,15 +34,9 @@ describe("getCliReferrer", () => {
 		expect(
 			getCliReferrer("https://example.com/?utm=pglite", {}),
 		).toBeUndefined();
-		expect(
-			getCliReferrer("napi_0123456789abcdef", {}),
-		).toBeUndefined();
-		expect(
-			getCliReferrer("nak_live_0123456789abcdef", {}),
-		).toBeUndefined();
-		expect(
-			getCliReferrer(`${"npg_"}example123`, {}),
-		).toBeUndefined();
+		expect(getCliReferrer("napi_0123456789abcdef", {})).toBeUndefined();
+		expect(getCliReferrer("nak_live_0123456789abcdef", {})).toBeUndefined();
+		expect(getCliReferrer(`${"npg_"}example123`, {})).toBeUndefined();
 	});
 });
 
