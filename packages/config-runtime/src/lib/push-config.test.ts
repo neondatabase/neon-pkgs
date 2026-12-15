@@ -1264,6 +1264,20 @@ describe("pushConfig", () => {
 			expect(err.details.neonCode).toBe("secret_reclassified");
 		});
 
+		test("the two-deploy fix names the variable when only one is declared as config", () => {
+			const err = rewriteFunctionEnvError(
+				new PlatformError(ErrorCode.Conflict, "generic 409", {
+					details: { status: 409, neonCode: "secret_reclassified" },
+				}),
+				{ ...deploy, configKeys: ["TOKEN"] },
+			);
+			expect(err).toBeInstanceOf(PlatformError);
+			if (!(err instanceof PlatformError)) return;
+			expect(err.message).toBe(
+				'Function "fn1" declares TOKEN with type: "config" in neon.ts that is a secret on branch main. A secret becomes config over two deploys: deploy once with TOKEN declared as { value: undefined, required: false } without type, which removes the secret, then restore its original declaration with type: "config" and deploy again. (HTTP 409)',
+			);
+		});
+
 		test("a project without config variables names the config keys to change", () => {
 			const err = rewriteFunctionEnvError(
 				new PlatformError(ErrorCode.ServerError, "generic 400", {

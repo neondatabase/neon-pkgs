@@ -1530,9 +1530,13 @@ export function rewriteFunctionEnvError(
 	const slug = JSON.stringify(deploy.slug);
 	let fix: string;
 	switch (err.details.neonCode) {
-		case "secret_reclassified":
-			fix = `Function ${slug} declares a variable with type: "config" in neon.ts that is a secret on branch ${deploy.branchName}. A secret becomes config over two deploys: deploy once with that variable declared as { value: undefined, required: false } without type, which removes the secret, then restore its original declaration with type: "config" and deploy again.`;
+		case "secret_reclassified": {
+			const [only, ...rest] = deploy.configKeys;
+			const variable =
+				only !== undefined && rest.length === 0 ? only : undefined;
+			fix = `Function ${slug} declares ${variable ?? "a variable"} with type: "config" in neon.ts that is a secret on branch ${deploy.branchName}. A secret becomes config over two deploys: deploy once with ${variable ?? "that variable"} declared as { value: undefined, required: false } without type, which removes the secret, then restore its original declaration with type: "config" and deploy again.`;
 			break;
+		}
 		case "function_config_variables_unavailable":
 			fix = `Config variables aren't available for this project yet. Function ${slug} declares ${deploy.configKeys.join(", ")} with type: "config" in neon.ts; remove type: "config" to deploy them as secrets.`;
 			break;
