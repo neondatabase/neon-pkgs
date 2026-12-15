@@ -1,5 +1,11 @@
 # @neon/tools
 
+## 3.2.1
+
+### Patch Changes
+
+- bee0bd2: Clarify current log query and discovery choices in tool descriptions, input descriptions, and README.
+
 ## 3.2.0
 
 ### Minor Changes

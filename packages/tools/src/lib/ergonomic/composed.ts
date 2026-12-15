@@ -185,7 +185,7 @@ export const lokiQueryRangeInputSchema = z.strictObject({
 		.string()
 		.min(1)
 		.describe(
-			"LogQL selectors and line filters, or sum by (<labels>) (count_over_time(<log query>[<duration>])). Use entity_type for source. No general metrics or parsers.",
+			"One log-stream selector with line or string-metadata filters, or sum by (<labels>) (count_over_time(<log query>[<duration>])). Use entity_type for source. No general metrics or parsers.",
 		),
 	since: z
 		.string()
@@ -251,9 +251,12 @@ const lokiQueryRangeOutputSchema = z.looseObject({
 			}),
 		])
 		.describe(
-			"Log streams use [timestamp_ns, line]; histogram matrices use [Unix seconds, count string].",
+			"Streams: [timestamp_ns, line]; matrices: [Unix seconds, count string].",
 		),
-	warnings: z.array(z.string()).nullish().describe("Loki query warnings."),
+	warnings: z
+		.array(z.string())
+		.nullish()
+		.describe("Loki warnings, including row caps."),
 });
 
 export const lokiQueryRangeTool = (options: ToolClientOptions) =>
@@ -264,7 +267,7 @@ export const lokiQueryRangeTool = (options: ToolClientOptions) =>
 			id: publishedId("logs.loki.queryRange"),
 			title: "Query branch logs (Loki)",
 			description:
-				"Queries logs as Loki streams or a sum by (...) (count_over_time(...)) histogram matrix. {{logs.query}} has structured filters; {{logs.fields}} and {{logs.fieldValues}} list labels. No cursor: limit lines or the silent 10,000 cap may hide more logs; narrow the window.",
+				"Queries logs as Loki streams or a sum by (...) (count_over_time(...)) histogram matrix. No cursor: log results hitting limit or carrying warnings may be incomplete. {{logs.query}} has structured records; {{logs.fields}} and {{logs.fieldValues}} list labels.",
 			inputSchema: lokiQueryRangeInputSchema,
 			outputSchema: lokiQueryRangeOutputSchema,
 			annotations: {

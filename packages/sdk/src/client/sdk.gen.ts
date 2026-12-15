@@ -3465,10 +3465,9 @@ export const getProjectBranchAiGateway = <ThrowOnError extends boolean = false>(
  * Returns logs emitted by services running on the specified branch,
  * ordered by timestamp according to `sort_order`.
  *
- * All supplied filters are combined with `AND`: a record is returned only
- * when it matches every filter. `minimum_severity` and `severity_text` are
- * independent filters, so setting both requires a record to clear the
- * severity floor *and* match the exact severity text.
+ * All supported filters are combined with `AND`: a record is returned only
+ * when it matches every supported filter. This endpoint currently rejects
+ * `minimum_severity`; use `severity_text` to match the exact severity text.
  *
  * Supply `logql` instead of the structured filters to run a raw LogQL
  * expression. Combining it with any structured filter is rejected rather
@@ -3498,6 +3497,20 @@ export const getProjectBranchAiGateway = <ThrowOnError extends boolean = false>(
  * If no time range is supplied, the query covers the previous hour. The
  * maximum supported time range is seven days. `end_time` is exclusive.
  *
+ * Use this operation when you want API v2's JSON `logs` records: it accepts
+ * structured filters or a `logql` expression and provides `next_cursor`
+ * when page continuation is safe. For example, a structured request body
+ * can be `{"since":"15m","service_name":"postgres","limit":100}`.
+ *
+ * If your client expects Loki's `streams` envelope, use the Console
+ * telemetry route
+ * `GET /telemetry/v1/projects/{project_id}/branches/{branch_id}/loki/api/v1/query_range`
+ * with a supported LogQL `query`, for example
+ * `{service_name="postgres"} |= "ERROR"`, and a time window such as
+ * `since=15m`. A row-capped result can include a `warnings` entry. This
+ * route has no cursor field; the two surfaces have different request and
+ * response contracts.
+ *
  * **Note**: This endpoint is currently in Private Beta.
  *
  */
@@ -3518,12 +3531,15 @@ export const queryProjectBranchLogs = <ThrowOnError extends boolean = false>(opt
 /**
  * List branch log fields
  *
- * Lists the low-cardinality log fields observed on this branch whose
- * distinct values can be discovered with the log field-values endpoint.
+ * Lists Loki's advertised low-cardinality labels (`service_name`, `severity_text`, `scope_name`, and `entity_type`) in `fields`.
  *
- * The set is computed per branch and grows as new fields are observed, so
- * treat it as data rather than a fixed list: discover a field here, then
- * pass it as `field_name` to the field-values endpoint.
+ * These names are available for value lookup; the array does not list every stored log attribute. For Loki's `status`/`data` response shape, use the telemetry route
+ * `GET /telemetry/v1/projects/{project_id}/branches/{branch_id}/loki/api/v1/label/{name}/values`.
+ * The API v2 field-values route returns `values` and `is_truncated`; Loki
+ * returns `data` and may include `warnings` when results are capped. Neither
+ * route has cursor pagination. API v2 returns `unknown_field` for an
+ * unadvertised name; Loki returns an empty `data` list for an unsupported
+ * label name.
  *
  * **Note**: This endpoint is currently in Private Beta.
  *
@@ -3541,10 +3557,11 @@ export const listProjectBranchLogFields = <ThrowOnError extends boolean = false>
 /**
  * List branch log field values
  *
- * Lists the distinct values observed for a low-cardinality log field in
- * the requested time range. Call the log fields endpoint first to learn
- * which `field_name` values this branch supports; a field that branch has
- * never emitted is rejected with `unknown_field`.
+ * Lists the distinct values observed for a low-cardinality stream label
+ * in the requested time range. Read the `fields` array from the log fields
+ * endpoint to discover names available for lookup. An unadvertised name is
+ * rejected with `unknown_field`; an advertised label with no values in the
+ * requested window returns an empty list.
  *
  * Give the window either as `since` or as an explicit `start_time`;
  * supplying both is rejected. If neither is given, the previous six hours
