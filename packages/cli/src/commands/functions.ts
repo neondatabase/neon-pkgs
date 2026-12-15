@@ -500,12 +500,9 @@ const deploy = async (props: DeployProps) => {
 	const secrets = parseKeyValues("--env", props.env);
 	const config = parseKeyValues("--config", props.config);
 	const secretNames = new Set(Object.keys(secrets ?? {}));
-	const both = Object.keys(config ?? {}).find((name) =>
-		secretNames.has(name),
-	);
-	if (both !== undefined) {
+	if (Object.keys(config ?? {}).some((name) => secretNames.has(name))) {
 		throw new Error(
-			`"${both}" is given to both --env and --config. A variable is either a secret (--env) or config (--config), not both.`,
+			"A variable name is given to both --env and --config. A variable is either a secret (--env) or config (--config), not both.",
 		);
 	}
 	const srcStat = statSync(src, { throwIfNoEntry: false });

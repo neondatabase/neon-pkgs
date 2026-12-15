@@ -647,7 +647,7 @@ describe("functions", () => {
 				mockDir: "single_org",
 				code: 1,
 				stderr:
-					'ERROR: "LOG_LEVEL" is given to both --env and --config. ' +
+					"ERROR: A variable name is given to both --env and --config. " +
 					"A variable is either a secret (--env) or config (--config), not both.",
 			},
 		);
