@@ -129,6 +129,14 @@ An undefined or empty value (`KEY=` in a `.env` file) counts as unset. For a fal
 
 Use `"skip"` for a value set outside `neon.ts`, for example with `neon functions deploy <slug> --env KEY=VALUE`. A branch created from another starts with its parent's deployed Function env, so `"unset"` also removes a value the new branch inherited. Keys `neon.ts` does not declare are left as they are.
 
+`type` sets how the deployed variable can be read. `"secret"`, the default and the type of every literal string, is write-only: the Neon API returns only its name. `"config"` is readable: the API returns its value, and `neon functions get <slug> --list-env-variables` prints it.
+
+```ts
+LOG_LEVEL: { value: process.env.LOG_LEVEL ?? "info", required: true, type: "config" },
+```
+
+Removing `type: "config"` makes the variable a secret on the next deploy. A deployed secret becomes config over two deploys: declare it `{ value: undefined, required: false }` and deploy, which removes it, then declare it with `type: "config"` and deploy again. A project without config variables rejects a deploy that declares one. `type` needs `@neon/config` 1.16.0 and the `neon` CLI 9.19.0 or later.
+
 `parseEnv(config, slug)` reads each declared key from the Function's own environment, not `value`: inside a deployed Function, `value` refers to the environment the deploy read.
 
 A literal string is uploaded as is. `process.env.X!` still works, but it is validated wherever `neon.ts` is imported: app code, `drizzle.config.ts`, and each deployed Function that calls `parseEnv(config, …)`. Each of those then needs every Function's secrets, so a deployed Function fails to load when another Function's secret is missing from its runtime. `{ value: process.env.X, required: true }` avoids that.

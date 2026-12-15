@@ -404,14 +404,27 @@ export type FunctionBundlerInput = "esbuild" | "none" | FunctionBundler;
  * `parseEnv` reads the deployed key, not `value`: inside a Function, `value` refers to an
  * environment the deploy has already read.
  *
+ * `type` sets how the deployed variable can be read. `"secret"` (the default) is write-only:
+ * the Neon API returns only its name. `"config"` is readable: the API returns its value, and
+ * `neon functions get <slug> --list-env-variables` prints it. A project without config
+ * variables rejects a deploy that declares one. A deployed secret becomes config over two
+ * deploys: remove it first, then deploy it with `type: "config"`. A literal string is a secret.
+ *
  * @example { value: process.env.STRIPE_SECRET_KEY, required: true }
+ * @example { value: process.env.LOG_LEVEL ?? "info", required: true, type: "config" }
  */
 export type FunctionEnvVar =
-	| { value: string | undefined; required: boolean; onUndefined?: never }
+	| {
+			value: string | undefined;
+			required: boolean;
+			onUndefined?: never;
+			type?: "secret" | "config";
+	  }
 	| {
 			value: string | undefined;
 			required: false | "default-branch";
 			onUndefined?: "unset" | "skip";
+			type?: "secret" | "config";
 	  };
 
 /** One entry of {@link FunctionDef.env}: a literal string or a {@link FunctionEnvVar}. */

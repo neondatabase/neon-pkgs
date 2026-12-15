@@ -220,6 +220,34 @@ describe("buildFunctionDeployForm", () => {
 		expect(form.has("environment")).toBe(false);
 		expect([...form.keys()].sort()).toEqual(["runtime", "zip"]);
 	});
+
+	test("encodes config variables as their own JSON part next to environment", () => {
+		const form = buildFunctionDeployForm({
+			bundle,
+			runtime: "nodejs24",
+			environment: { TOKEN: "t" },
+			config: { LOG_LEVEL: "info", REGION: "" },
+		});
+		expect(JSON.parse(form.get("environment") as string)).toEqual({
+			TOKEN: "t",
+		});
+		expect(JSON.parse(form.get("config") as string)).toEqual({
+			LOG_LEVEL: "info",
+			REGION: "",
+		});
+	});
+
+	test("omits the config field when there are no config variables", () => {
+		for (const config of [undefined, {}]) {
+			const form = buildFunctionDeployForm({
+				bundle,
+				runtime: "nodejs24",
+				environment: {},
+				...(config ? { config } : {}),
+			});
+			expect(form.has("config")).toBe(false);
+		}
+	});
 });
 
 describe("createNeonAuthRestInput", () => {
@@ -1005,6 +1033,63 @@ describe("createBranch", () => {
 			const created = await api.createBranch("proj-one", { name: "dev" });
 			expect(created.branch.id).toBe("br-child");
 			expect(requests).toEqual(["POST /projects/proj-one/branches"]);
+		} finally {
+			server.closeAllConnections();
+			await new Promise((resolve) => server.close(resolve));
+		}
+	});
+});
+
+describe("deployBranchFunction", () => {
+	test("sends config as its own part and keeps the API error code on a rejection", async () => {
+		let body = "";
+		const server = createServer((req, res) => {
+			req.on("data", (chunk: Buffer) => {
+				body += chunk.toString();
+			});
+			req.on("end", () => {
+				res.statusCode = 409;
+				res.setHeader("content-type", "application/json");
+				res.end(
+					JSON.stringify({
+						code: "secret_reclassified",
+						message:
+							'secret cannot be reclassified as config: "LOG_LEVEL"',
+						request_id: "req-409",
+					}),
+				);
+			});
+		});
+		try {
+			await new Promise<void>((resolve) => server.listen(0, resolve));
+			const address = server.address();
+			if (address === null || typeof address === "string") {
+				throw new Error("test server has no port");
+			}
+			const api = createRealNeonApi({
+				apiKey: "test-key",
+				baseUrl: `http://localhost:${address.port}`,
+			});
+			await expect(
+				api.deployBranchFunction("proj-one", "br-main", "hello", {
+					bundle: new Uint8Array([0x50, 0x4b, 0x03, 0x04]),
+					runtime: "nodejs24",
+					environment: { TOKEN: "t" },
+					config: { LOG_LEVEL: "info" },
+				}),
+			).rejects.toSatisfy((err: unknown) => {
+				expect(err).toBeInstanceOf(PlatformError);
+				if (!(err instanceof PlatformError)) return false;
+				expect(err.details).toMatchObject({
+					status: 409,
+					neonCode: "secret_reclassified",
+					requestId: "req-409",
+				});
+				return true;
+			});
+			expect(body).toContain('name="config"');
+			expect(body).toContain('{"LOG_LEVEL":"info"}');
+			expect(body).toContain('{"TOKEN":"t"}');
 		} finally {
 			server.closeAllConnections();
 			await new Promise((resolve) => server.close(resolve));

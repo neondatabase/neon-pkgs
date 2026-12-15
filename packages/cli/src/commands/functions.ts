@@ -96,7 +96,7 @@ const deploymentTableView = (dep: NeonFunctionDeployment) => ({
 
 const FUNCTION_TABLE_FIELDS = ["slug", "name", "URL", "created_at"] as const;
 
-const ENV_VARIABLE_FIELDS = ["name", "class", "value"] as const;
+const ENV_VARIABLE_FIELDS = ["name", "type", "value"] as const;
 
 // Deployments made before `secrets` and `config` existed return only `environment`;
 // every name outside `config` is a write-only secret.
@@ -112,8 +112,8 @@ const envVariableRows = (dep: NeonFunctionDeployment | undefined) => {
 		.sort()
 		.map((name) =>
 			configNames.has(name)
-				? { name, class: "config", value: config[name] }
-				: { name, class: "secret", value: "" },
+				? { name, type: "config", value: config[name] }
+				: { name, type: "secret", value: "" },
 		);
 };
 
@@ -331,7 +331,7 @@ export const builder = (argv: yargs.Argv) =>
 					.options({
 						"list-env-variables": {
 							describe:
-								"List the environment variables of the active deployment with their class (secret or config) and, for config, their value",
+								"List the environment variables of the active deployment with their type (secret or config) and, for config, their value",
 							type: "boolean",
 							alias: "E",
 							default: false,

@@ -229,6 +229,51 @@ describe("declared function env", () => {
 			},
 		});
 	});
+
+	test('type is "secret" or "config"', () => {
+		defineConfig({
+			functions: {
+				hello: {
+					name: "Hello",
+					source: "./hello.ts",
+					env: {
+						TOKEN: {
+							value: process.env.TOKEN,
+							required: true,
+							type: "secret",
+						},
+						LOG_LEVEL: {
+							value: "info",
+							required: true,
+							type: "config",
+						},
+						REGION: {
+							value: process.env.REGION,
+							required: false,
+							onUndefined: "skip",
+							type: "config",
+						},
+					},
+				},
+			},
+		});
+		defineConfig({
+			functions: {
+				hello: {
+					name: "Hello",
+					source: "./hello.ts",
+					env: {
+						LOG_LEVEL: {
+							value: "info",
+							required: true,
+							// @ts-expect-error "plain" is not a type.
+							type: "plain",
+						},
+					},
+				},
+			},
+		});
+	});
 });
 
 describe("envFiles (types)", () => {

@@ -187,18 +187,53 @@ function withDeployFunctionEnv(
 	};
 }
 
-/**
- * The env key names a function deployment sends, split by whether the deploy API sets them or
- * removes them (`""`). Values stay out: `details` reaches `-o json` output and hooks.
- */
-function functionEnvDetails(env: Record<string, string>): {
-	envSet: string[];
-	envUnset: string[];
+/** Split a function's env into the deploy's secrets and config variables by declared `type`. */
+function functionEnvParts(fn: ResolvedFunctionConfig): {
+	environment: Record<string, string>;
+	config: Record<string, string>;
+} {
+	const environment: Record<string, string> = {};
+	const config: Record<string, string> = {};
+	for (const [key, value] of Object.entries(fn.env)) {
+		if (fn.envVars?.[key]?.type === "config") config[key] = value;
+		else environment[key] = value;
+	}
+	return { environment, config };
+}
+
+function setAndUnsetKeys(env: Record<string, string>): {
+	set: string[];
+	unset: string[];
 } {
 	const keys = Object.keys(env).sort();
 	return {
-		envSet: keys.filter((key) => env[key] !== ""),
-		envUnset: keys.filter((key) => env[key] === ""),
+		set: keys.filter((key) => env[key] !== ""),
+		unset: keys.filter((key) => env[key] === ""),
+	};
+}
+
+/**
+ * The env key names a function deployment sends, split by whether the deploy API sets them or
+ * removes them (`""`), with config variables apart from secrets. Values stay out: `details`
+ * reaches `-o json` output and hooks.
+ */
+function functionEnvDetails(fn: ResolvedFunctionConfig): {
+	envSet: string[];
+	envUnset: string[];
+	configSet?: string[];
+	configUnset?: string[];
+} {
+	const { environment, config } = functionEnvParts(fn);
+	const secrets = setAndUnsetKeys(environment);
+	if (Object.keys(config).length === 0) {
+		return { envSet: secrets.set, envUnset: secrets.unset };
+	}
+	const configKeys = setAndUnsetKeys(config);
+	return {
+		envSet: secrets.set,
+		envUnset: secrets.unset,
+		configSet: configKeys.set,
+		configUnset: configKeys.unset,
 	};
 }
 
@@ -526,7 +561,7 @@ function synthesizeAppliedChange(step: PlanStep): AppliedChange {
 					source: step.fn.source,
 					runtime: step.fn.runtime,
 					...renameChanges(step),
-					...functionEnvDetails(step.fn.env),
+					...functionEnvDetails(step.fn),
 				},
 			};
 		case "create-trigger":
@@ -932,18 +967,25 @@ async function applyStep(
 		}
 		case "deploy-function": {
 			const bundle = await ctx.bundleFunction(step.fn);
+			const { environment, config } = functionEnvParts(step.fn);
 			// Neon creates the function on its first deployment — there is no separate
 			// create call — so a single deploy both creates (when absent) and ships code.
-			const deployment = await ctx.api.deployBranchFunction(
-				ctx.remoteProjectId,
-				step.branchId,
-				step.fn.slug,
-				{
-					bundle,
-					runtime: step.fn.runtime,
-					environment: step.fn.env,
-				},
-			);
+			let deployment: NeonFunctionDeploymentSnapshot;
+			try {
+				deployment = await ctx.api.deployBranchFunction(
+					ctx.remoteProjectId,
+					step.branchId,
+					step.fn.slug,
+					{
+						bundle,
+						runtime: step.fn.runtime,
+						environment,
+						...(Object.keys(config).length > 0 ? { config } : {}),
+					},
+				);
+			} catch (err) {
+				throw rewriteFunctionEnvError(err, step, Object.keys(config));
+			}
 			ctx.deploymentIdBySlug.set(step.fn.slug, deployment.id);
 			const named = await applyFunctionName(step, ctx);
 			return {
@@ -956,7 +998,7 @@ async function applyStep(
 					runtime: step.fn.runtime,
 					deploymentId: deployment.id,
 					...(named ? renameChanges(step) : {}),
-					...functionEnvDetails(step.fn.env),
+					...functionEnvDetails(step.fn),
 				},
 			};
 		}
@@ -1473,6 +1515,39 @@ function rewriteCustomDomainConflict(err: unknown, domain: string): unknown {
 		]
 			.filter((part): part is string => part !== undefined)
 			.join(" "),
+		{ cause: err, details: { ...err.details } },
+	);
+}
+
+function rewriteFunctionEnvError(
+	err: unknown,
+	step: DeployFunctionStep,
+	configKeys: readonly string[],
+): unknown {
+	if (!(err instanceof PlatformError)) return err;
+	const slug = JSON.stringify(step.fn.slug);
+	let fix: string;
+	switch (err.details.neonCode) {
+		case "secret_reclassified":
+			fix = `Function ${slug} declares a variable with type: "config" in neon.ts that is a secret on branch ${step.branchName}. A secret becomes config over two deploys: deploy once with that variable declared as { value: undefined, required: false } without type, which removes the secret, then restore type: "config" and deploy again.`;
+			break;
+		case "function_config_variables_unavailable":
+			fix = `Config variables aren't available for this project yet. Function ${slug} declares ${configKeys.join(", ")} with type: "config" in neon.ts; remove type: "config" to deploy them as secrets.`;
+			break;
+		default:
+			return err;
+	}
+	const { status, neonMessage, requestId } = err.details;
+	const apiParts = [
+		typeof status === "number" ? `HTTP ${status}` : undefined,
+		typeof neonMessage === "string"
+			? `Neon API said: "${neonMessage}"`
+			: undefined,
+		typeof requestId === "string" ? `request id ${requestId}` : undefined,
+	].filter((part): part is string => part !== undefined);
+	return new PlatformError(
+		err.code,
+		apiParts.length > 0 ? `${fix} (${apiParts.join("; ")})` : fix,
 		{ cause: err, details: { ...err.details } },
 	);
 }

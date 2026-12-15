@@ -237,6 +237,7 @@ const functionEnvVarSchema = z
 			.union([z.boolean(), z.literal("default-branch")])
 			.optional(),
 		onUndefined: z.enum(["unset", "skip"]).optional(),
+		type: z.enum(["secret", "config"]).optional(),
 	})
 	// superRefine, unlike .check, keeps its issues when the entry union reports them.
 	.superRefine((value, ctx) => {
@@ -269,7 +270,7 @@ const functionEnvEntrySchema = z.union(
 	{
 		error: (issue) =>
 			undefinedFunctionEnvMessage(issue) ??
-			'Expected a string or { value, required: true | false | "default-branch", onUndefined?: "unset" | "skip" }.',
+			'Expected a string or { value, required: true | false | "default-branch", onUndefined?: "unset" | "skip", type?: "secret" | "config" }.',
 	},
 );
 
