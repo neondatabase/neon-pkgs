@@ -185,7 +185,7 @@ export const lokiQueryRangeInputSchema = z.strictObject({
 		.string()
 		.min(1)
 		.describe(
-			'LogQL stream selector with optional line filters, e.g. {entity_type="function"} |= "error". The source label is entity_type. No parsers, formatting stages, or metric queries.',
+			'One log-stream selector with line or string-metadata filters; no metric or volume queries (e.g. count_over_time). Use entity_type, not source, e.g. {entity_type="function"} |= "error".',
 		),
 	since: z
 		.string()
@@ -228,9 +228,12 @@ const lokiQueryRangeOutputSchema = z.looseObject({
 			),
 		})
 		.describe(
-			"Log streams: each has its labels and `[timestamp_ns, line]` pairs.",
+			"Log-query streams have labels and `[timestamp_ns, line]` pairs.",
 		),
-	warnings: z.array(z.string()).nullish().describe("Loki query warnings."),
+	warnings: z
+		.array(z.string())
+		.nullish()
+		.describe("Loki warnings, including row caps."),
 });
 
 export const lokiQueryRangeTool = (options: ToolClientOptions) =>
@@ -241,7 +244,7 @@ export const lokiQueryRangeTool = (options: ToolClientOptions) =>
 			id: publishedId("logs.loki.queryRange"),
 			title: "Query branch logs (Loki)",
 			description:
-				"Runs a LogQL range query on a branch's logs and returns Loki's response: data.result groups lines by stream label as [nanosecond timestamp, line]. {{logs.query}} has structured filters; {{logs.fields}} and {{logs.fieldValues}} list labels. No cursor: limit lines, or the silent 10,000 cap, may mean more exist; narrow the window.",
+				"Runs a native LogQL range query against a branch's Loki endpoint and returns raw stream entries. No cursor: a result with limit lines or warnings may be incomplete; narrow the window. Use {{logs.query}} for structured records; {{logs.fields}} and {{logs.fieldValues}} for labels.",
 			inputSchema: lokiQueryRangeInputSchema,
 			outputSchema: lokiQueryRangeOutputSchema,
 			annotations: {
