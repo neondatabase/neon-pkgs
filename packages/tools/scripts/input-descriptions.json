@@ -48,17 +48,17 @@
 		"delimiter": "Groups keys up to this delimiter, usually /, into folders."
 	},
 	"listProjectBranchLogFieldValues": {
-		"field_name": "An advertised low-cardinality stream-label name from {{logs.fields}}.",
-		"source": "Only this service's records; neon_auth and ai_gateway 404 telemetry_not_enabled when their logs are off."
+		"field_name": "A low-cardinality label from {{logs.fields}}.",
+		"source": "Service records only; neon_auth/ai_gateway 404 telemetry_not_enabled if disabled."
 	},
 	"listProjects": {
 		"org_id": "Organization id from {{user.organizations}}; required with a personal API key."
 	},
 	"queryProjectBranchLogs": {
-		"limit": "Caps total records returned across fetched pages and is also sent as the API limit for each page.",
-		"since": "Lookback ending at end_time or now; defaults to 1h, max 7d. Mutually exclusive with start_time.",
-		"start_time": "Inclusive start; end_time defaults to now. The range can be at most 7d; mutually exclusive with since.",
-		"source": "Only this service's records; neon_auth and ai_gateway 404 telemetry_not_enabled when their logs are off."
+		"limit": "Caps total records across pages; also sets each page's API limit.",
+		"since": "Lookback ending at end_time or now; default 1h, max 7d; exclusive with start_time.",
+		"start_time": "Inclusive start; end_time defaults to now; max 7d; exclusive with since.",
+		"source": "Service records only; neon_auth/ai_gateway 404 telemetry_not_enabled if disabled."
 	},
 	"registerProjectBranchCustomDomain": {
 		"entity_id": "The function slug from {{functions.list}}."

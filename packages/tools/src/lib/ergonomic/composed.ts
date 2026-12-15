@@ -244,7 +244,7 @@ export const lokiQueryRangeTool = (options: ToolClientOptions) =>
 			id: publishedId("logs.loki.queryRange"),
 			title: "Query branch logs (Loki)",
 			description:
-				"Returns Loki's native stream response for log queries. The published tool schema models streams only. {{logs.query}} returns normalized records; use {{logs.fields}} and {{logs.fieldValues}} for discovery. No cursor. Capped log results may be partial; check warnings, whose absence does not prove completeness. Narrow time or selector.",
+				"Native Loki log-stream response; tool schema models streams only. Use {{logs.query}} for normalized records; {{logs.fields}} / {{logs.fieldValues}} for discovery. No cursor; capped results may be partial. Check warnings; absence doesn't prove completeness. Narrow time or selector to reduce results.",
 			inputSchema: lokiQueryRangeInputSchema,
 			outputSchema: lokiQueryRangeOutputSchema,
 			annotations: {
