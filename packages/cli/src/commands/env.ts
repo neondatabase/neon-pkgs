@@ -367,6 +367,13 @@ export const pull = async (
 	const targetPath = resolveEnvFilePath(location, props.file);
 	const fileExisted = existsSync(targetPath);
 	const existingEnv = fileExisted ? readEnvFile(targetPath) : {};
+	const env = { ...process.env, ...existingEnv };
+	// A JWKS inherited from the shell cannot identify a URL saved in the file.
+	const { baseUrl, jwksUrl } = NEON_ENV_VAR_KEYS.auth;
+	if (baseUrl in existingEnv || jwksUrl in existingEnv) {
+		env[baseUrl] = existingEnv[baseUrl];
+		env[jwksUrl] = existingEnv[jwksUrl];
+	}
 	const refreshServices = opts.bundled
 		? servicesInFile(existingEnv)
 		: opts.allServices
@@ -381,7 +388,7 @@ export const pull = async (
 			...location,
 			projectId: props.projectId,
 			branchId,
-			env: { ...process.env, ...existingEnv },
+			env,
 			...(props.services !== undefined
 				? { services: props.services }
 				: {}),
@@ -520,7 +527,7 @@ const servicesInFile = (env: Record<string, string>): NeonService[] => {
 
 /**
  * The credential-backed services a pull may infer from this file. Object storage
- * is left out when the file holds `AWS_*` keys not paired with a Neon branch storage
+ * is left out when the file holds an S3 endpoint or keys not paired with a Neon branch storage
  * endpoint: those are the user's own (AWS, R2, MinIO), and writing would overwrite them.
  * The AI Gateway is included only when the file already has its variables, since nobody
  * named it.
@@ -528,11 +535,11 @@ const servicesInFile = (env: Record<string, string>): NeonService[] => {
 const implicitSecretServices = (env: Record<string, string>): NeonService[] => {
 	// An empty placeholder (`AWS_ACCESS_KEY_ID=` in Laravel's default .env) holds nothing.
 	const has = (key: string): boolean => (env[key] ?? "") !== "";
-	const endpoint = env[NEON_ENV_VAR_KEYS.storage.endpoint];
+	const storage = NEON_ENV_VAR_KEYS.storage;
 	const ownStorageKeys =
-		(has(NEON_ENV_VAR_KEYS.storage.accessKeyId) ||
-			has(NEON_ENV_VAR_KEYS.storage.secretAccessKey)) &&
-		!(endpoint !== undefined && isNeonStorageEndpoint(endpoint));
+		[storage.endpoint, storage.accessKeyId, storage.secretAccessKey].some(
+			has,
+		) && !isNeonStorageEndpoint(env[storage.endpoint] ?? "");
 	return [
 		...(ownStorageKeys ? [] : (["object-storage"] as const)),
 		...(Object.values(NEON_ENV_VAR_KEYS.aiGateway).some(has)

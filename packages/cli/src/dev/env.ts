@@ -481,7 +481,8 @@ export const resolveNeonEnvVars = async (
 					return false;
 			}
 		});
-		if (extra.length > 0) {
+		// Storage credentials cover the branch even if none of its buckets match the policy.
+		if (extra.length > 0 || refresh.includes("object-storage")) {
 			return await resolvePolicyWithExtras(ctx, config, declared, extra);
 		}
 		const undeployed = await undeployedResources(
@@ -531,6 +532,7 @@ export const resolveNeonEnvVars = async (
 			pulled.config,
 			keep,
 		);
+		const requireAuthMatch = ctx.refreshServices !== undefined;
 		// The AI Gateway is resolved separately because it has no read-back state.
 		const resolved =
 			ctx.implyAiGateway ||
@@ -539,13 +541,17 @@ export const resolveNeonEnvVars = async (
 						projectId: ctx.projectId,
 						branchId: ctx.branchId,
 						resolvedBranch,
+						requireAuthMatch,
 						// Storage keys this pull leaves unrefreshed may name the credential a
 						// refreshed gateway token replaces.
 						revokeSuperseded:
 							keep === undefined ||
 							config.preview?.buckets !== undefined,
 					})
-				: await fetchAndProject(config, ctx, { resolvedBranch });
+				: await fetchAndProject(config, ctx, {
+						resolvedBranch,
+						requireAuthMatch,
+					});
 		return {
 			...resolved,
 			...(withheld.length > 0 ? { withheld } : {}),
@@ -618,6 +624,7 @@ const resolveWithImpliedGateway = async (
 		branchId: string;
 		resolvedBranch?: NeonBranchSnapshot;
 		revokeSuperseded?: boolean;
+		requireAuthMatch: boolean;
 	},
 ): Promise<ResolvedNeonEnvVars> => {
 	const unreachable = await credentialsUnreachable(ctx, branch);
@@ -742,18 +749,24 @@ const resolvePolicyWithExtras = async (
 	) {
 		delete config.buckets;
 	}
+	if (policy.branch) config.branch = policy.branch;
 	// Declared functions add invocation scope when a fallback credential is needed.
 	const functions = authoredFunctions(policy);
 	if (functions) config.functions = functions;
+	const requireAuthMatch = extra.includes("auth");
 	const revokeSuperseded =
 		config.buckets !== undefined && services.includes("ai-gateway");
 	const resolved = extra.includes("ai-gateway")
 		? await resolveWithImpliedGateway(config, ctx, {
 				projectId,
 				branchId,
+				requireAuthMatch,
 				revokeSuperseded: config.buckets !== undefined,
 			})
-		: await fetchAndProject(config, ctx, { revokeSuperseded });
+		: await fetchAndProject(config, ctx, {
+				revokeSuperseded,
+				requireAuthMatch,
+			});
 	return {
 		...resolved,
 		...(undeployed.length ? { undeployed } : {}),
@@ -1250,6 +1263,7 @@ const fetchAndProject = async (
 		keys?: readonly string[];
 		revokeSuperseded?: boolean;
 		resolvedBranch?: NeonBranchSnapshot;
+		requireAuthMatch?: boolean;
 	} = {},
 ): Promise<ResolvedNeonEnvVars> => {
 	const result = await fetchEnvReusingSecrets(config, {
@@ -1257,6 +1271,7 @@ const fetchAndProject = async (
 		branch: ctx.branchId as string,
 		...apiOptions(ctx),
 		...(ctx.env ? { env: ctx.env } : {}),
+		...(opts.requireAuthMatch ? { requireAuthMatch: true } : {}),
 		...(ctx.roleName ? { roleName: ctx.roleName } : {}),
 		...(opts.keys ? { keys: opts.keys } : {}),
 		...(opts.revokeSuperseded === false ? { revokeSuperseded: false } : {}),

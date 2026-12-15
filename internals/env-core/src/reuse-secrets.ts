@@ -109,6 +109,8 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 		 * `.env` file, typically. Defaults to `process.env`.
 		 */
 		env?: NodeJS.ProcessEnv;
+		/** Inferred Auth refreshes must identify the integration before reusing a legacy URL. */
+		requireAuthMatch?: boolean;
 		/**
 		 * Resolve only these OS-level env vars. Omit for every key the policy enables.
 		 * Credential verification and minting are scoped to this same selection.
@@ -134,6 +136,7 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 ): Promise<ReusedBranchEnv> {
 	const {
 		env: source = process.env,
+		requireAuthMatch = false,
 		keys: requestedKeys,
 		revokeSuperseded = true,
 		resolvedBranch,
@@ -184,7 +187,12 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 			{ branch, desired },
 		);
 		return {
-			vars: preferPersisted(toEntries(fetched.env), source, branch.id),
+			vars: preferPersisted(
+				toEntries(fetched.env),
+				source,
+				branch.id,
+				requireAuthMatch,
+			),
 			credential: {
 				issued: false,
 				keys: [],
@@ -258,7 +266,12 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 		{ branch, desired },
 	);
 
-	const vars = preferPersisted(toEntries(fetched.env), source, branch.id);
+	const vars = preferPersisted(
+		toEntries(fetched.env),
+		source,
+		branch.id,
+		requireAuthMatch,
+	);
 	for (const key of keptSecretKeys) {
 		const value = source[key];
 		if (value !== undefined) vars[key] = value;
@@ -340,25 +353,46 @@ function readPersistedSecrets(source: NodeJS.ProcessEnv): PersistedSecrets {
  * Keep a persisted value rather than overwriting it with an empty fetched one.
  *
  * Neon Auth's `base_url` is the case that needs this: integrations created before the API
- * returned it answer with an empty string. A scoped pull can update the branch ID
- * without updating Auth, so a different JWKS URL also rules out reuse.
+ * returned it answer with an empty string. A Postgres-only pull changes the file's
+ * branch ID without touching Auth, so the integration's JWKS takes precedence.
  */
 function preferPersisted(
 	vars: Record<string, string>,
 	source: NodeJS.ProcessEnv,
 	branchId: string,
+	requireAuthMatch: boolean,
 ): Record<string, string> {
 	const previous = source[NEON_ENV_VAR_KEYS.branch.id];
-	if (previous && previous !== branchId) return vars;
-	const jwks = NEON_ENV_VAR_KEYS.auth.jwksUrl;
-	if (source[jwks] && vars[jwks] && source[jwks] !== vars[jwks]) return vars;
-	const out = { ...vars };
-	for (const [key, value] of Object.entries(out)) {
+	const { baseUrl, jwksUrl } = NEON_ENV_VAR_KEYS.auth;
+	const liveJwks = vars[jwksUrl];
+	const savedJwks = source[jwksUrl];
+	for (const [key, value] of Object.entries(vars)) {
 		if (value !== "") continue;
 		const persisted = source[key];
-		if (persisted !== undefined && persisted !== "") out[key] = persisted;
+		if (!persisted) continue;
+		// A JWKS-only pull can leave the base URL behind. Neon's well-known
+		// JWKS URL identifies the base directly, even without a saved JWKS.
+		if (
+			key === baseUrl &&
+			requireAuthMatch &&
+			liveJwks?.endsWith("/.well-known/jwks.json")
+		) {
+			if (
+				liveJwks !==
+				`${persisted.replace(/\/$/, "")}/.well-known/jwks.json`
+			)
+				continue;
+		} else if (key === baseUrl && savedJwks && liveJwks) {
+			if (savedJwks !== liveJwks) continue;
+		} else if (
+			(key === baseUrl && requireAuthMatch) ||
+			(previous && previous !== branchId)
+		) {
+			continue;
+		}
+		vars[key] = persisted;
 	}
-	return out;
+	return vars;
 }
 
 /**

@@ -668,7 +668,7 @@ WARNING: Removed AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_ENDPOINT_URL_S3 f
 `link`, `checkout`, `deploy` and `config apply` refresh the variables for the services declared in `neon.ts` and those already in the file. For example, deploying a function keeps your Realtime variables if Realtime is still enabled on the branch. Run `neon env pull` to restore missing variables. Without a policy, bundled pulls include every enabled branch service.
 
 - Bundled pulls include the AI Gateway only when the policy declares it or the file already has `NEON_AI_GATEWAY_*` variables.
-- When `neon.ts` omits Object Storage, both plain and bundled pulls keep existing `AWS_ACCESS_KEY_ID` or `AWS_SECRET_ACCESS_KEY` values without a Neon `AWS_ENDPOINT_URL_S3`. The summary explains how to replace them:
+- When `neon.ts` omits Object Storage, plain and bundled pulls preserve a third-party `AWS_ENDPOINT_URL_S3` even if your credentials come from outside the file. They also keep `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` values unless the endpoint points to Neon. To replace them, run `neon env pull --service object-storage`:
 
 ```text
   Not pulled      Object Storage, to keep the AWS_* keys already in .env. Use `neon env pull -s object-storage` to replace them.

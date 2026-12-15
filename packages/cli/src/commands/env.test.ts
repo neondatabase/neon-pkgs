@@ -54,6 +54,7 @@ const BRANCH_ID = "br-snowy-frost-12345";
 const BRANCH_NAME = "main";
 
 type FakeOverrides = {
+	otherBranch?: NeonBranchSnapshot;
 	getNeonAuth?: NeonApi["getNeonAuth"];
 	getNeonDataApi?: NeonApi["getNeonDataApi"];
 	getProjectBranchRealtime?: NeonApi["getProjectBranchRealtime"];
@@ -98,6 +99,7 @@ class FakeNeonApi implements NeonApi {
 				isDefault: true,
 				protected: false,
 			},
+			...(this.overrides.otherBranch ? [this.overrides.otherBranch] : []),
 		];
 	}
 	async createBranch(): Promise<{
@@ -1454,6 +1456,51 @@ describe("env pull with the AI Gateway implied", () => {
 		expect(env.NEON_REALTIME_URL).toBeDefined();
 	});
 
+	it("keeps an external S3 endpoint without inline keys until storage is explicitly selected", async () => {
+		writeFileSync(
+			join(cwd, "neon.ts"),
+			"export default { functions: { hello: { name: 'Hello', source: './hello.ts' } } };\n",
+		);
+		const path = join(cwd, ".env.local");
+		const endpoint = "https://s3.example.com";
+		writeFileSync(path, `AWS_ENDPOINT_URL_S3=${endpoint}\n`);
+		const props = baseProps(new StorageNeonApi(), cwd);
+		const result = await pull(props, { allServices: true });
+		expect(result).toMatchObject({ withheld: ["object-storage"] });
+		const env = readEnvFile(path);
+		expect(env.AWS_ENDPOINT_URL_S3).toBe(endpoint);
+		expect(env.AWS_ACCESS_KEY_ID).toBeUndefined();
+		expect(env.AWS_SECRET_ACCESS_KEY).toBeUndefined();
+
+		await builder(yargs().exitProcess(false)).parseAsync(
+			["pull", "--service", "object-storage"],
+			props,
+		);
+		const replaced = readEnvFile(path);
+		expect(replaced.AWS_ENDPOINT_URL_S3).toBe(
+			`https://${BRANCH_ID}.storage.fake.neon.tech`,
+		);
+		expect(replaced.AWS_ACCESS_KEY_ID).toBeTruthy();
+		expect(replaced.AWS_SECRET_ACCESS_KEY).toBeTruthy();
+	});
+
+	it.each([
+		"",
+		"NEON_REALTIME_URL=wss://example.com\n",
+	])("rejects a throwing branch policy before writing with extra variables %j", async (extra) => {
+		writeFileSync(
+			join(cwd, "neon.ts"),
+			"export default { branch() { throw new Error('invalid branch policy'); } };\n",
+		);
+		const path = join(cwd, ".env.local");
+		const before = `APP_MODE=development\n${extra}`;
+		writeFileSync(path, before);
+		await expect(
+			pull(baseProps(realtimeStorageApi(), cwd), { bundled: true }),
+		).rejects.toThrow("invalid branch policy");
+		expect(readFileSync(path, "utf8")).toBe(before);
+	});
+
 	it("leaves the policy in charge with an explicit --config", async () => {
 		writeFileSync(join(cwd, "neon.ts"), "export default {};\n");
 
@@ -2218,6 +2265,105 @@ describe("autoPullEnvAfterPin (bundled into link / checkout)", () => {
 		expect(stripAnsi(logged)).not.toContain("Not pulled");
 	});
 
+	const otherBranch = {
+		id: "br-other",
+		name: "other",
+		isDefault: false,
+		protected: false,
+	};
+	const other = {
+		branchId: otherBranch.id,
+		branchName: otherBranch.name,
+		usedDefault: false,
+	};
+	const baseUrl = "https://auth.example.com/db/auth";
+	const jwksUrl = `${baseUrl}/.well-known/jwks.json`;
+
+	it("keeps a legacy Auth URL with matching JWKS after a Postgres-only pull from another branch", async () => {
+		const api = new FakeNeonApi({
+			otherBranch,
+			getNeonAuth: async () => ({ projectId: "auth-main", jwksUrl }),
+		});
+		const props = baseProps(api, cwd);
+		const path = join(cwd, ".env.local");
+		writeFileSync(
+			path,
+			`NEON_AUTH_BASE_URL=${baseUrl}\nNEON_AUTH_JWKS_URL=${jwksUrl}\n`,
+		);
+		await pull({ ...props, services: ["postgres"] }, { branch: other });
+		expect(readEnvFile(path).NEON_BRANCH_ID).toBe(otherBranch.id);
+		await pull({ ...props, services: ["auth"] });
+		expect(readEnvFile(path).NEON_AUTH_BASE_URL).toBe(baseUrl);
+	});
+
+	it("does not pair a base-URL-only pull with another integration's JWKS on checkout", async () => {
+		const api = new FakeNeonApi({
+			otherBranch,
+			getNeonAuth: async (_, branchId) =>
+				branchId === otherBranch.id
+					? {
+							projectId: "auth-other",
+							baseUrl: "https://other.example.com",
+							jwksUrl:
+								"https://other.example.com/.well-known/jwks.json",
+						}
+					: { projectId: "auth-main", jwksUrl },
+		});
+		writeFileSync(
+			join(cwd, "neon.ts"),
+			"export default { functions: { hello: { name: 'Hello', source: './hello.ts' } } };\n",
+		);
+		const props = baseProps(api, cwd);
+		const path = join(cwd, ".env.local");
+		await pull(
+			{ ...props, envKeys: ["NEON_AUTH_BASE_URL"] },
+			{ branch: other },
+		);
+		expect(readEnvFile(path)).toEqual({
+			NEON_AUTH_BASE_URL: "https://other.example.com",
+		});
+		const result = await autoPullEnvAfterPin({ ...props, envPull: true });
+		expect(result.status).toBe("written");
+		const env = readEnvFile(path);
+		expect(env.NEON_AUTH_JWKS_URL).toBe(jwksUrl);
+		expect(env.NEON_AUTH_BASE_URL).toBeFalsy();
+	});
+
+	it("checks the saved base URL even if a separate pull already updated JWKS", async () => {
+		const api = new FakeNeonApi({
+			getNeonAuth: async () => ({ projectId: "auth-main", jwksUrl }),
+		});
+		writeFileSync(join(cwd, "neon.ts"), "export default {};\n");
+		const path = join(cwd, ".env.local");
+		writeFileSync(path, "NEON_AUTH_BASE_URL=https://other.example.com\n");
+		const props = baseProps(api, cwd);
+		await pull({ ...props, envKeys: ["NEON_AUTH_JWKS_URL"] });
+		expect(readEnvFile(path).NEON_AUTH_JWKS_URL).toBe(jwksUrl);
+		await pull(props, { bundled: true });
+		expect(readEnvFile(path).NEON_AUTH_BASE_URL).toBeFalsy();
+	});
+
+	it.each([
+		[baseUrl, baseUrl],
+		["https://other.example.com/db/auth", ""],
+	])("checks the file's Auth URL %s independently of the shell's JWKS", async (url, expected) => {
+		const api = new FakeNeonApi({
+			getNeonAuth: async () => ({ projectId: "auth-main", jwksUrl }),
+		});
+		writeFileSync(join(cwd, "neon.ts"), "export default {};\n");
+		const path = join(cwd, ".env.local");
+		writeFileSync(path, `NEON_AUTH_BASE_URL=${url}\n`);
+		vi.stubEnv("NEON_AUTH_JWKS_URL", jwksUrl);
+		try {
+			await pull(baseProps(api, cwd), { allServices: true });
+			const env = readEnvFile(path);
+			expect(env.NEON_AUTH_JWKS_URL).toBe(jwksUrl);
+			expect(env.NEON_AUTH_BASE_URL).toBe(expected);
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	});
+
 	it("does not reuse a previous branch's Auth URL when the target only reports JWKS", async () => {
 		const api = new FakeNeonApi({
 			getNeonAuth: async () => ({
@@ -2425,6 +2571,33 @@ describe("autoPullEnvAfterPin (bundled into link / checkout)", () => {
 			const env = readEnvFile(join(cwd, ".env.local"));
 			expect(env.DATABASE_URL).toBeDefined();
 			expect(env.NEON_FUNCTION_HOST_SUFFIX).toBeDefined();
+		});
+
+		it.each([
+			"",
+			"NEON_REALTIME_URL=wss://example.com\n",
+		])("refreshes Neon storage despite a missing declared bucket with extra variables %j", async (extra) => {
+			writeFileSync(join(cwd, "neon.ts"), PIPELINE_POLICY);
+			const path = join(cwd, ".env.local");
+			writeFileSync(
+				path,
+				`AWS_ENDPOINT_URL_S3=https://br-previous.storage.fake.neon.tech\n${extra}`,
+			);
+			const result = await autoPullEnvAfterPin({
+				...baseProps(realtimeStorageApi(), cwd),
+				envPull: true,
+			});
+			expect(result).toMatchObject({
+				status: "written",
+				undeployed: ["bucket:pipeline-data"],
+			});
+			expect(result).not.toHaveProperty("staleStorage");
+			const env = readEnvFile(path);
+			expect(env.AWS_ENDPOINT_URL_S3).toBe(
+				`https://${BRANCH_ID}.storage.fake.neon.tech`,
+			);
+			expect(env.AWS_ACCESS_KEY_ID).toBeTruthy();
+			expect(env.AWS_SECRET_ACCESS_KEY).toBeTruthy();
 		});
 
 		it("keeps third-party AWS credentials when only an unrelated bucket exists", async () => {
