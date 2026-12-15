@@ -619,6 +619,17 @@ export class FakeNeonApi implements NeonApi {
 				snapshot.jwtAudience = input.jwtAudience;
 		}
 		if (input?.settings) snapshot.settings = { ...input.settings };
+		// Neon provisions Neon Auth on the branch when the project has none on any branch.
+		const projectHasAuth = [...this.neonAuth.keys()].some((authKey) =>
+			authKey.startsWith(`${projectId}:`),
+		);
+		if (input?.authProvider === "neon" && !projectHasAuth) {
+			this.neonAuth.set(`${projectId}:${branchId}`, {
+				projectId: `auth-${branchId}`,
+				jwksUrl: `https://api.fake.neon.tech/auth/${projectId}/${branchId}/.well-known/jwks.json`,
+				baseUrl: `https://api.fake.neon.tech/auth/${projectId}/${branchId}`,
+			});
+		}
 		this.neonDataApi.set(key, snapshot);
 		return clone(snapshot);
 	}
