@@ -4642,7 +4642,7 @@ export type ProjectBranchLogsQueryRequest = {
      * Supported forms include one stream selector with `=`, `!=`, `=~`,
      * and `!~` matchers, followed by optional line filters using `|=`,
      * `!=`, `|~`, and `!~`, and string metadata filters in the form
-     * `| label op "value"` using the same operators. Matcher and filter values
+     * `| label op "value"` using `=`, `!=`, `=~`, and `!~`. Matcher and filter values
      * must be quoted strings. Repeated filter stages are AND-ed. For example,
      * `{service_name="postgres"} |= "ERROR"` selects matching log lines
      * containing `ERROR`. Parser stages such as `| json` and `| logfmt`,

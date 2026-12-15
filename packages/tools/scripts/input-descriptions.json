@@ -49,6 +49,8 @@
 	},
 	"listProjectBranchLogFieldValues": {
 		"field_name": "A low-cardinality label from {{logs.fields}}.",
+		"since": "Lookback ending at end_time or now; default 6h, max 7d; exclusive with start_time.",
+		"start_time": "Inclusive start; end_time defaults to now; max 7d; exclusive with since.",
 		"source": "Service records only; neon_auth/ai_gateway 404 telemetry_not_enabled if disabled."
 	},
 	"listProjects": {
