@@ -181,6 +181,25 @@ describe("pushConfig", () => {
 		});
 	});
 
+	test("a Neon-Auth Data API create provisions Neon Auth only when the project has none", async () => {
+		const { api, projectId } = seededFake({
+			branches: [
+				{ id: "br-main", name: "main", isDefault: true },
+				{ id: "br-dev", name: "dev", isDefault: false },
+			],
+		});
+
+		await api.enableProjectBranchDataApi(projectId, "br-main", "neondb", {
+			authProvider: "neon",
+		});
+		await api.enableProjectBranchDataApi(projectId, "br-dev", "neondb", {
+			authProvider: "neon",
+		});
+
+		expect(await api.getNeonAuth(projectId, "br-main")).not.toBeNull();
+		expect(await api.getNeonAuth(projectId, "br-dev")).toBeNull();
+	});
+
 	test("auth with a Neon-Auth Data API still creates the branch's Neon Auth when another branch has it", async () => {
 		const { api, projectId } = seededFake({
 			branches: [
