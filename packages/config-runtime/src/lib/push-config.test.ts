@@ -1155,7 +1155,7 @@ describe("pushConfig", () => {
 							TOKEN: { value: "secret-token", required: true },
 							DSN: { value: "d", required: true, type: "secret" },
 							REGION: {
-								value: "eu",
+								value: "config-region",
 								required: true,
 								type: "config",
 							},
@@ -1192,7 +1192,7 @@ describe("pushConfig", () => {
 				TOKEN: "secret-token",
 				DSN: "d",
 			});
-			expect(input.config).toEqual({ REGION: "eu", FLAG: "" });
+			expect(input.config).toEqual({ REGION: "config-region", FLAG: "" });
 		});
 
 		test("a neon.ts without type sends no config", async () => {
@@ -1229,7 +1229,9 @@ describe("pushConfig", () => {
 				configSet: ["REGION"],
 				configUnset: ["FLAG"],
 			});
-			expect(JSON.stringify(result)).not.toContain("secret-token");
+			const serialized = JSON.stringify(result);
+			expect(serialized).not.toContain("secret-token");
+			expect(serialized).not.toContain("config-region");
 		});
 	});
 
