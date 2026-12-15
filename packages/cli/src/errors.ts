@@ -68,7 +68,7 @@ const ERROR_MATCHERS = [
 		"GIT_NOT_FOUND",
 	],
 	[
-		/^(Failed to install Neon agent skills|skills CLI failed)/,
+		/^(Failed to install Neon agent skills|skills CLI failed|Could not read npm's release settings)/,
 		"SKILLS_CLI_FAILED",
 	],
 	[/^Cannot install the Neon plugin for /, "AGENT_COMMAND_UNAVAILABLE"],
