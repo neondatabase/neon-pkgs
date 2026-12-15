@@ -845,11 +845,23 @@ describe("init handler", () => {
 		});
 
 		describe("without git", () => {
-			/** A PATH whose only command is an `npx` that fails like the skills CLI when it cannot clone. */
+			/**
+			 * A PATH whose only commands are an `npm` that answers the release-age lookup and an
+			 * `npx` that fails like the skills CLI when it cannot clone.
+			 */
 			const pathWithoutGit = (): string => {
 				const bin = mkdtempSync(
 					join(tmpdir(), "neon-init-no-git-bin-"),
 				);
+				writeFileSync(
+					join(bin, "npm"),
+					[
+						"#!/bin/sh",
+						"printf 'npm-version=10.9.4\\noffline=false\\nbefore=null\\nmin-release-age=null\\n'",
+						"",
+					].join("\n"),
+				);
+				chmodSync(join(bin, "npm"), 0o755);
 				writeFileSync(
 					join(bin, "npx"),
 					[
