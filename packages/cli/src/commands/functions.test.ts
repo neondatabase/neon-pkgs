@@ -1236,6 +1236,16 @@ describe("functions", () => {
 		});
 	});
 
+	test("deploy --help leaves out --config until config variables are GA", async ({
+		testCliCommand,
+	}) => {
+		await testCliCommand(["functions", "deploy", "--help"], {
+			mockDir: "single_org",
+			snapshot: false,
+			stdout: expect.not.stringContaining("--config"),
+		});
+	});
+
 	test("deploy errors when the --src path does not exist", async ({
 		testCliCommand,
 	}) => {

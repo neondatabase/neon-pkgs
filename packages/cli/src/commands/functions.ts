@@ -285,7 +285,10 @@ export const builder = (argv: yargs.Argv) =>
 							type: "string",
 							array: true,
 						},
+						// Hidden until config variables are GA: projects without them answer
+						// a deploy with `config` with HTTP 400 function_config_variables_unavailable.
 						config: {
+							hidden: true,
 							describe:
 								"Config variable as KEY=VALUE (repeatable). Its value is readable in the API and console. A name that is already a secret cannot become config (409). Passing a config name to --env moves it to secrets",
 							type: "string",
