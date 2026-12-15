@@ -114,13 +114,13 @@ export const builder = (argv: yargs.Argv) =>
 			},
 			limit: {
 				describe:
-					"Maximum number of log lines (query_range only); the server enforces its cap",
+					"Maximum number of log-stream lines (query_range only); the server enforces its cap",
 				type: "number",
 				coerce: limit,
 			},
 			direction: {
 				describe:
-					"Timestamp order (query_range only): forward (oldest first) or backward (newest first)",
+					"Timestamp order for log-stream query_range results: forward (oldest first) or backward (newest first)",
 				type: "string",
 				choices: ["forward", "backward"],
 				coerce: single("direction"),
@@ -155,8 +155,8 @@ export const builder = (argv: yargs.Argv) =>
 		.epilogue(
 			[
 				"query_range requires a LogQL query. labels lists the advertised names and ignores the positional query and time bounds; label/<name>/values accepts time bounds and an optional stream selector without line filters. Use entity_type, not source, in Loki selectors.",
-				"Output: --output json (default) or --output yaml. Loki returns its native status/data envelope; query_range puts [timestamp, line] pairs with nanosecond timestamps under data.result. There is no continuation cursor. The server row cap is 10,000 by default and reports truncation in warnings. A query_range result limited by --limit need not warn, so no warning does not prove completeness. Narrow the time window or selector to reduce result size.",
-				"Both neon logs query and this command accept LogQL. Use neon logs query for structured filters and Neon records; use this command for Loki's envelope and label endpoints. Only stream selectors and line filters are supported; metric queries, parser stages and live tailing are unsupported. Instant queries are unsupported.",
+				"Output: --output json (default) or --output yaml. Loki returns its native status/data envelope; log-stream query_range results put [timestamp, line] pairs with nanosecond timestamps under data.result. There is no continuation cursor. The server row cap is 10,000 by default and reports log-stream and label-value truncation in warnings. A log-stream query_range result limited by --limit need not warn, so no warning does not prove completeness. Narrow the time window or selector to reduce result size.",
+				"Both neon logs query and this command accept LogQL. Use neon logs query for structured filters and Neon records; use this command for Loki's envelope and label endpoints. Log-stream queries support selectors with line and string metadata filters. Loki also supports the log-volume form `sum by (...) (count_over_time(...[range]))`, which returns a native matrix. Other metric queries, parser/format stages, live tailing, and instant queries are unsupported. --limit and --direction apply to log-stream queries; volume queries use the backend's default step and sample budget and can return 422 if the budget is exceeded. The CLI has no --step option.",
 				"Uses /telemetry/v1 on the origin selected by --api-host or NEON_API_HOST. Availability depends on the project's region and telemetry rollout. See https://neon.com/docs/cli/logs#loki-read-api",
 			].join("\n\n"),
 		);

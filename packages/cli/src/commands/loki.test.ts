@@ -350,7 +350,10 @@ describe("logs loki through dist/cli.js", () => {
 		expect(stdout).toContain("warnings");
 		expect(stdout).toContain("no continuation cursor");
 		expect(stdout).toContain(
-			"metric queries, parser stages and live tailing are unsupported",
+			"log-volume form `sum by (...) (count_over_time(...[range]))`, which returns a native matrix",
+		);
+		expect(stdout).toContain(
+			"Other metric queries, parser/format stages, live tailing, and instant queries are unsupported.",
 		);
 		expect(stderr).toBe("");
 		expect(requests).toEqual([]);

@@ -262,7 +262,7 @@ export const builder = (argv: yargs.Argv) =>
 						},
 						logql: {
 							describe:
-								"Raw LogQL expression (stream selectors and line filters only); returns Neon log records, not the Loki envelope. Replaces structured filters; the window, --limit, --sort-order and --cursor still apply.",
+								"Raw LogQL expression (stream selectors, line filters and string metadata filters); returns Neon log records, not the Loki envelope. Replaces structured filters; the window, --limit, --sort-order and --cursor still apply.",
 							type: "string",
 							coerce: single("logql"),
 						},

@@ -1280,7 +1280,7 @@ accepts LogQL and offers Loki label endpoints, returning Loki's native response 
 | --- | --- | --- |
 | Filter records by source, trace ID, or message text with structured filters; use LogQL and keep the Neon record response | `neon logs query` | Table by default, or JSON/YAML. Continue with `--cursor` only when `next_cursor` is returned; if a truncated response has no cursor, the CLI errors without printing records. |
 | Discover low-cardinality field/label names and observed values | `neon logs fields`; `neon logs field-values <field>` | `fields` and Loki `labels` expose the same names. `field-values` defaults to six hours; `--limit` accepts 1–1000. Table by default; JSON/YAML return `fields` for discovery and `values` plus `is_truncated` for value lookups. No cursor. |
-| Discover Loki labels or run a LogQL query that should return Loki's native response | `neon logs loki [query]` with `--endpoint labels` or `--endpoint label/<name>/values` | JSON by default, or YAML. No continuation cursor. `warnings` report server row-cap truncation; `--limit` may restrict `query_range` without a warning. |
+| Discover Loki labels or run LogQL, including a supported log-volume query, and inspect Loki's native response | `neon logs loki [query]` with `--endpoint labels` or `--endpoint label/<name>/values` | JSON by default, or YAML. No continuation cursor. `warnings` report server row-cap truncation; `--limit` may restrict log-stream `query_range` results without a warning. |
 
 `neon logs fields` lists the same low-cardinality names as
 `neon logs loki --endpoint labels`; neither is an inventory of every stored log
@@ -1348,23 +1348,28 @@ returns the advertised names and ignores the positional query and time bounds:
 | `--since <duration>` | Positive Go duration such as `30m` or `24h`. Defaults to 1h for range queries and 6h for label values; ignored by `labels`. |
 | `--start <timestamp>` | RFC 3339 or Unix nanoseconds, kept as a string. Takes precedence over `since`; ignored by `labels`. |
 | `--end <timestamp>` | RFC 3339 or Unix nanoseconds, kept as a string. Defaults to now; ignored by `labels`. |
-| `--limit <count>` | `query_range` only. Positive integer limiting the number of log lines; the server enforces its cap. |
-| `--direction <order>` | `query_range` only. `forward` (oldest first) or `backward` (newest first). |
+| `--limit <count>` | Log-stream `query_range` queries only. Positive integer limiting the number of log lines; the server enforces its cap. |
+| `--direction <order>` | Log-stream `query_range` queries only. `forward` (oldest first) or `backward` (newest first). |
 
 The CLI does not parse LogQL or convert nanosecond timestamps to numbers.
 
-Range responses have `data.resultType: "streams"` and a `data.result` array. Each entry
-contains `stream` labels and `values` pairs of `[timestamp, line]`; timestamps are nanosecond
-strings. There is no continuation cursor. The server row cap (10,000 by default) can
-truncate range results and label-value lookups; `warnings` report that cap. A range
-result limited by `--limit` need not include a warning, so no warning does not prove
-completeness. Narrow the time window or selector to reduce result size. The maximum
-window is 168 hours.
+Log-stream `query_range` responses have `data.resultType: "streams"` and a `data.result`
+array. Each entry contains `stream` labels and `values` pairs of `[timestamp, line]`;
+timestamps are nanosecond strings. There is no continuation cursor. The server row cap
+(10,000 by default) can truncate log-stream results and label-value lookups; `warnings`
+report that cap. A log-stream result limited by `--limit` need not include a warning, so
+no warning does not prove completeness. Narrow the time window or selector to reduce
+result size. The maximum window is 168 hours.
 
-Neon's supported LogQL subset is stream selectors (`=`, `!=`, `=~`, `!~`) and line filters
-(`|=`, `!=`, `|~`, `!~`). Metric queries, parser/format stages and live tailing are unsupported.
-Instant queries are unsupported. Use `labels` to discover the currently advertised names.
-Label-value queries accept a stream selector without line filters.
+The Loki route also supports the log-volume form
+`sum by (...) (count_over_time(...[range]))`; it returns `data.resultType: "matrix"`.
+Other metric queries are unsupported. Volume queries use the backend's default step and
+sample budget; exceeding that budget can return HTTP 422. The CLI has no `--step` flag.
+
+Log-stream queries support stream selectors (`=`, `!=`, `=~`, `!~`), line filters
+(`|=`, `!=`, `|~`, `!~`) and string metadata filters. Parser/format stages, live tailing
+and instant queries are unsupported. Use `labels` to discover the currently advertised
+names. Label-value queries accept a stream selector without line filters.
 
 Requests go to
 `/telemetry/v1/projects/<project>/branches/<branch>/loki/api/v1/<endpoint>` on the same
