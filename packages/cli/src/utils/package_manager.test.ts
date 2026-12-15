@@ -435,6 +435,18 @@ describe("detectProjectPackageManager outside a repository", () => {
 		expect(detectProjectPackageManager(target)).toBe("bun");
 	});
 
+	it("only uses a local packageManager pin outside git", () => {
+		const app = join(outside, "app");
+		mkdirSync(app);
+		writeFileSync(
+			join(outside, "package.json"),
+			'{"packageManager":"yarn@4.1.0"}',
+		);
+
+		expect(detectProjectPackageManager(outside)).toBe("yarn");
+		expect(detectProjectPackageManager(app)).toBeUndefined();
+	});
+
 	it("ignores an ancestor's lockfile when no repository contains it", () => {
 		// The bug this guards: a scaffold under a directory that merely happens to
 		// have a lockfile above it would install with that manager, on the strength
@@ -518,6 +530,58 @@ describe("resolvePackageManager", () => {
 		writeFileSync(join(project, "pnpm-lock.yaml"), "");
 
 		expect(resolvePackageManager(project)).toBe("pnpm");
+	});
+
+	it("uses pnpm before the first workspace install even when invoked by npx", () => {
+		process.env.npm_config_user_agent = "npm/11.11.0";
+		writeFileSync(
+			join(project, "pnpm-workspace.yaml"),
+			"packages:\n  - apps/*\n",
+		);
+		const app = join(project, "apps", "web");
+		mkdirSync(app, { recursive: true });
+		writeFileSync(
+			join(app, "package.json"),
+			'{"dependencies":{"lib":"workspace:*"}}',
+		);
+
+		expect(resolvePackageManager(project)).toBe("pnpm");
+		expect(resolvePackageManager(app)).toBe("pnpm");
+	});
+
+	it("prefers the nearest pin until a lockfile identifies the project", () => {
+		process.env.npm_config_user_agent = "pnpm/10.30.3";
+		const app = join(project, "app");
+		mkdirSync(app);
+		writeFileSync(
+			join(project, "package.json"),
+			'{"packageManager":"npm@11.0.0"}',
+		);
+		expect(inferPackageManager(app)).toBe("npm");
+
+		writeFileSync(
+			join(app, "package.json"),
+			'{"packageManager":"bun@1.2.0"}',
+		);
+		expect(inferPackageManager(app)).toBe("bun");
+
+		writeFileSync(join(project, "yarn.lock"), "");
+		expect(inferPackageManager(app)).toBe("yarn");
+	});
+
+	it("recognizes a pnpm install without a lockfile", () => {
+		process.env.npm_config_user_agent = "npm/11.11.0";
+		mkdirSync(join(project, "node_modules", ".pnpm"), { recursive: true });
+		expect(resolvePackageManager(project)).toBe("pnpm");
+	});
+
+	it("falls back to the invoking package manager for an unknown pin", () => {
+		writeFileSync(
+			join(project, "package.json"),
+			'{"packageManager":"other@1.0.0"}',
+		);
+		process.env.npm_config_user_agent = "npm/11.11.0";
+		expect(resolvePackageManager(project)).toBe("npm");
 	});
 
 	it("falls back to the invoking package manager when the project has no lockfile", () => {

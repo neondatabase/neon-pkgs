@@ -7,13 +7,12 @@
  * **`detect*` may return undefined, `resolve*` never does**, and `inferPackageManager` is the
  * composed detector for callers that can prompt rather than guess.
  *
- * - {@link detectProjectPackageManager} — lockfile walk from `cwd` up to the repo root; the
- *   project's pin or pnpm layout, then PATH, breaks the tie when one directory has lockfiles
- *   from several managers
+ * - {@link detectProjectPackageManager} — nearest lockfile up to the repo root, then
+ *   the nearest packageManager pin or pnpm layout if there is no lockfile
  * - {@link detectInvokingPackageManager} — the tool that launched us (`npx`, `pnpm dlx`, …)
  * - {@link inferPackageManager} — project, then invocation, or nothing (when there is
  *   something to ask the user, an unanswerable guess is worse than a prompt)
- * - {@link resolvePackageManager} — project lockfile, then invocation, then PATH, then npm
+ * - {@link resolvePackageManager} — project, then invocation, then PATH, then npm
  *   (installing into an existing project directory)
  * - {@link resolveInvokingPackageManager} — invocation, then PATH, then npm (global installs,
  *   or when the target directory has no lockfile yet, e.g. a fresh scaffold)
@@ -146,7 +145,8 @@ const physicalPath = (dir: string): string => {
 };
 
 /**
- * The package manager the project at `cwd` uses, from its lockfile.
+ * A lockfile at the workspace root still governs a member with its own pin.
+ * Before the first install, the nearest pin or pnpm layout identifies the manager.
  *
  * The repository is the search boundary, and it is located *first*. Inside one,
  * the walk climbs from `cwd` to the repo root, because in a monorepo the
@@ -163,14 +163,15 @@ export const detectProjectPackageManager = (
 	cwd: string,
 ): PackageManager | undefined => {
 	const start = physicalPath(cwd);
-	const root = repoRoot(start);
-	if (root === undefined) return lockfileIn(start);
+	const root = repoRoot(start) ?? start;
 
+	let bound: PackageManager | undefined;
 	let dir = start;
 	for (;;) {
 		const found = lockfileIn(dir);
 		if (found) return found;
-		if (dir === root) return undefined;
+		bound ??= boundPackageManager(dir);
+		if (dir === root) return bound;
 		dir = dirname(dir);
 	}
 };
@@ -197,8 +198,8 @@ export const installedPackageManagers = (): PackageManager[] =>
 	PACKAGE_MANAGERS.filter((pm) => which.sync(pm, { nothrow: true }) !== null);
 
 /**
- * What can actually be inferred about the project at `cwd`: its lockfile, else
- * the tool the CLI was invoked through, else nothing.
+ * What can actually be inferred at `cwd`: the project's manager, else the
+ * tool the CLI was invoked through, else nothing.
  *
  * Returns undefined rather than guessing, so an interactive caller can prompt.
  * {@link resolvePackageManager} is the same chain with the unaskable fallbacks

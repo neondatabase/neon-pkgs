@@ -411,10 +411,7 @@ export type ConfigInitProps = {
 	install?: boolean;
 	/** Injected command runner (tests). Defaults to the real spawn-based runner. */
 	run?: typeof runCommandWithDetail;
-	/**
-	 * Package manager to install with. When omitted, {@link resolvePackageManager}
-	 * chooses from the project lockfile, invocation, PATH, then npm.
-	 */
+	/** Override the project's package manager selected by {@link resolvePackageManager}. */
 	packageManager?: PackageManager;
 	/**
 	 * Fail instead of warning when dependency installation fails. `neon init`
