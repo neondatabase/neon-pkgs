@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { dirname } from "node:path";
 import {
 	type AppliedChange,
 	assertFunctionEnv,
@@ -39,6 +40,7 @@ import type { FunctionBundler } from "./function-bundle.js";
 import {
 	branchCacheDir,
 	bundleDigest,
+	completedDeployment,
 	deploymentDigest,
 	readDeployment,
 	recordDeployment,
@@ -47,10 +49,16 @@ import { zipFunctionFiles } from "./function-zip.js";
 
 // Eager loading would evaluate esbuild for callers that provide their own bundler.
 const makeDefaultBundleFunction =
-	(onWarning: (message: string) => void): FileBundler =>
+	(
+		onWarning: (message: string) => void,
+		cacheDir: string | undefined,
+	): FileBundler =>
 	async (fn) => {
 		const { buildFunctionFiles } = await import("./function-bundle.js");
-		return buildFunctionFiles(fn, { onWarning });
+		return buildFunctionFiles(fn, {
+			onWarning,
+			...(cacheDir ? { functionCacheDir: dirname(cacheDir) } : {}),
+		});
 	};
 
 export interface PushConfigOptions {
@@ -491,15 +499,12 @@ export async function pushConfig(
 		);
 	}
 
-	// Surface each deployed function's invocation URL on its applied change so callers
-	// (e.g. neonctl) can show users where to call it right after a push.
-	await enrichFunctionInvocationUrls({
+	await finalizeFunctions({
 		api,
 		projectId: remoteProject.id,
 		branchId: branch.id,
-		plan: diff.plan,
 		applied,
-		preview: remote.preview,
+		functions,
 		dryRun,
 	});
 
@@ -732,7 +737,10 @@ async function reconcileFunction(
 
 	const bundleFunction =
 		ctx.bundleFunction ??
-		makeDefaultBundleFunction((message) => ctx.warnings.push(message));
+		makeDefaultBundleFunction(
+			(message) => ctx.warnings.push(message),
+			cacheDir,
+		);
 	let output: Awaited<ReturnType<typeof bundleFunction>>;
 	let hash: string | undefined;
 	try {
@@ -1298,58 +1306,55 @@ function requireRealtimeApi(api: NeonApi): {
 	};
 }
 
-/**
- * Add each deployed function's invocation URL to its applied-change `details` so callers
- * (e.g. neonctl) can show users where to call the function right after a push.
- *
- * The URL is read from the preview snapshot already fetched for the diff, which lists every
- * existing function with its `invocationUrl`. A function created by its *first* deployment in
- * this push is not in that snapshot, so when one is present we re-list the branch's functions
- * once to learn its freshly-minted URL. Skipped on dry-run (nothing was created) and
- * best-effort otherwise: a failed re-list omits the URL rather than failing a push that has
- * already applied.
- */
-async function enrichFunctionInvocationUrls(args: {
+async function finalizeFunctions(args: {
 	api: NeonApi;
 	projectId: string;
 	branchId: string;
-	plan: PlanStep[];
 	applied: AppliedChange[];
-	preview: RemotePreviewState | undefined;
+	functions: Map<string, NeonFunctionSnapshot>;
 	dryRun: boolean;
 }): Promise<void> {
-	const { api, projectId, branchId, plan, applied, preview, dryRun } = args;
-	const deployedSlugs = plan.flatMap((step) =>
-		step.kind === "deploy-function" ? [step.fn.slug] : [],
-	);
-	if (deployedSlugs.length === 0) return;
-
-	const urlBySlug = new Map<string, string>(
-		(preview?.functions ?? []).map(
-			(fn) => [fn.slug, fn.invocationUrl] as const,
-		),
-	);
-
-	// A first-time deploy creates the function, so its URL isn't in the pre-fetch; re-list
-	// once when any deployed slug is still missing a URL.
-	const hasMissingUrl = deployedSlugs.some((slug) => !urlBySlug.has(slug));
-	if (hasMissingUrl && !dryRun) {
+	const { api, projectId, branchId, applied, functions, dryRun } = args;
+	const changes = applied.flatMap((change) => {
+		if (change.kind !== "service") return [];
+		const slug = functionSlugFromIdentifier(change.identifier);
+		return slug === undefined ? [] : [{ slug, change }];
+	});
+	const skipped = changes.filter(({ change }) => change.action === "noop");
+	let latest = functions;
+	// Builds can outlive the snapshot used for cache hits. Share the final
+	// read with new functions that need their invocation URLs.
+	if (
+		!dryRun &&
+		(skipped.length || changes.some(({ slug }) => !functions.has(slug)))
+	) {
 		try {
-			for (const fn of await api.listBranchFunctions(
-				projectId,
-				branchId,
-			)) {
-				urlBySlug.set(fn.slug, fn.invocationUrl);
+			const listed = await api.listBranchFunctions(projectId, branchId);
+			latest = new Map(listed.map((fn) => [fn.slug, fn]));
+		} catch (error) {
+			// Only URL discovery is best-effort.
+			if (skipped.length) throw error;
+		}
+		for (const { slug } of skipped) {
+			const previous = functions.get(slug);
+			const current = latest.get(slug);
+			if (
+				!current ||
+				!previous ||
+				current.id !== previous.id ||
+				current.name !== previous.name ||
+				completedDeployment(current) !== previous.activeDeploymentId
+			) {
+				throw new PlatformError(
+					ErrorCode.Conflict,
+					`Function "${slug}" ${current ? "changed" : "was deleted"} during apply. Review the plan before applying again.`,
+				);
 			}
-		} catch {
-			// Push already succeeded; surface what we can rather than failing here.
 		}
 	}
 
-	for (const change of applied) {
-		const slug = functionSlugFromIdentifier(change.identifier);
-		if (slug === undefined) continue;
-		const invocationUrl = urlBySlug.get(slug);
+	for (const { slug, change } of changes) {
+		const invocationUrl = latest.get(slug)?.invocationUrl;
 		if (invocationUrl === undefined) continue;
 		change.details = { ...change.details, invocationUrl };
 	}

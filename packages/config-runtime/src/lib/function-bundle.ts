@@ -34,6 +34,7 @@ export const ESM_CJS_INTEROP_BANNER =
 
 type FunctionBundleOptions = {
 	nativeDeps?: Partial<NativeTraceDeps>;
+	functionCacheDir?: string;
 	/** Callers own advisory output because this library has no output sink. */
 	onWarning?: (message: string) => void;
 };
@@ -57,7 +58,7 @@ export async function buildFunctionFiles(
 	if (bundler === undefined || bundler === "esbuild") {
 		return bundleWithEsbuild(fn, options);
 	}
-	return bundler === "none" ? bundleAsIs(fn) : bundler(fn);
+	return bundler === "none" ? bundleAsIs(fn, options) : bundler(fn);
 }
 
 /**

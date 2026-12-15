@@ -1073,6 +1073,60 @@ describe("config commands", () => {
 		).toContain("two");
 	});
 
+	it("keeps a nested deployment cache out of prebuilt plans and uploads", async () => {
+		const api = new FakeNeonApi();
+		const source = join(cwd, "dist");
+		const configDir = join(source, ".state");
+		const entry = join(source, "index.mjs");
+		mkdirSync(join(source, "function-deployments"), { recursive: true });
+		writeFileSync(
+			join(source, "function-deployments", "asset.txt"),
+			"asset",
+		);
+		writeFileSync(entry, "export default () => new Response('one');");
+		const config = writeConfig(
+			`export default { functions: { app: { name: "App", source: ${JSON.stringify(source)}, bundler: "none" } } };`,
+		);
+		const run = async (cmd: typeof applyCmd | typeof planCmd) => {
+			const { stream, read } = captureOut();
+			await cmd({ ...baseProps(api, stream), config, configDir });
+			return JSON.parse(read()).applied;
+		};
+		const props = baseProps(api, captureOut().stream);
+		await applyCmd({ ...props, config, configDir });
+		const loaded = await loadConfigFromFile({ path: config });
+		const result = await plan(loaded.config, {
+			api,
+			projectId: PROJECT_ID,
+			branchId: BRANCH_ID,
+			functionCacheDir: join(configDir, "function-deployments"),
+			...(props.apiHost ? { apiHost: props.apiHost } : {}),
+		});
+		const unchanged = expect.objectContaining({
+			identifier: "function:app",
+			action: "noop",
+		});
+		expect(result.applied).toContainEqual(unchanged);
+		for (const cmd of [planCmd, applyCmd]) {
+			expect(await run(cmd)).toContainEqual(unchanged);
+		}
+		expect(api.deployBranchFunctionCalls).toHaveLength(1);
+		writeFileSync(entry, "export default () => new Response('two');");
+		expect(await run(applyCmd)).toContainEqual(
+			expect.objectContaining({
+				identifier: "function:app",
+				action: "update",
+			}),
+		);
+		expect(api.deployBranchFunctionCalls).toHaveLength(2);
+		const files = unzipSync(api.deployBranchFunctionCalls[1].input.bundle);
+		expect(Object.keys(files).sort()).toEqual([
+			"function-deployments/asset.txt",
+			"index.mjs",
+		]);
+		expect(new TextDecoder().decode(files["index.mjs"])).toContain("two");
+	});
+
 	it("apply warns for preview tuning gated on parentId", async () => {
 		const api = new ChildBranchNeonApi();
 		const { stream } = captureOut();

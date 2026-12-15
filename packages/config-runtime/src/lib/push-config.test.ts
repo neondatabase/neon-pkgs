@@ -1496,6 +1496,107 @@ describe("pushConfig", () => {
 			).toBe(true);
 		});
 
+		test.each([
+			"deletion",
+			"redeploy",
+			"rename",
+			"replacement",
+			"pending build",
+		])("rejects a stale cache hit after %s during an earlier build", async (change) => {
+			const { options } = setup();
+			const { api, projectId, branchId } = options;
+			const app = { name: "App", source: fnSource };
+			await apply(defineConfig({ functions: { app } }), options);
+			const first = {
+				name: "First",
+				source: fnSource,
+				bundler: async () => {
+					const fn = await api.getBranchFunction(
+						projectId,
+						branchId,
+						"app",
+					);
+					if (change === "redeploy") {
+						await api.deployBranchFunction(
+							projectId,
+							branchId,
+							"app",
+							{
+								bundle: zipSync({
+									"index.mjs":
+										Buffer.from("export default {}"),
+								}),
+								runtime: "nodejs24",
+								environment: {},
+							},
+						);
+					} else if (change === "rename") {
+						await api.updateBranchFunction(
+							projectId,
+							branchId,
+							"app",
+							{ name: "Other" },
+						);
+					} else {
+						await api.deleteBranchFunction(
+							projectId,
+							branchId,
+							"app",
+						);
+						if (change === "replacement")
+							api.seedFunction(projectId, branchId, {
+								...fn,
+								id: "replacement",
+							});
+						if (change === "pending build")
+							api.seedFunction(projectId, branchId, {
+								...fn,
+								currentDeployment: { id: 2, status: "pending" },
+							});
+					}
+					return { "index.mjs": Buffer.from("export default {}") };
+				},
+			};
+			await expect(
+				apply(defineConfig({ functions: { first, app } }), options),
+			).rejects.toMatchObject({
+				code: ErrorCode.Conflict,
+				message: expect.stringContaining('"app"'),
+			});
+		});
+
+		test("checks all skipped functions and gets new URLs in one final listing", async () => {
+			const { options, policy } = setup();
+			const { api } = options;
+			const config = policy();
+			await apply(config, options);
+			const start = api.history.length;
+			const result = await apply(
+				defineConfig({
+					functions: {
+						...config.functions,
+						third: { name: "Third", source: fnSource },
+					},
+				}),
+				{ ...options, waitForFunctionBuilds: false },
+			);
+			expect(result.applied.slice(1)).toMatchObject([
+				{ action: "noop" },
+				{ action: "noop" },
+				{
+					action: "create",
+					details: {
+						invocationUrl: expect.stringContaining("/third"),
+					},
+				},
+			]);
+			expect(
+				api.history
+					.slice(start)
+					.filter((event) => event.method === "listBranchFunctions"),
+			).toHaveLength(2);
+		});
+
 		test("rechecks names and build status after confirmation", async () => {
 			const { options, policy } = setup();
 			const { api, projectId, branchId } = options;

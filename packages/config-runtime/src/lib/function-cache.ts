@@ -51,17 +51,20 @@ export function deploymentDigest(
 		.digest("hex");
 }
 
+export function completedDeployment(fn: NeonFunctionSnapshot) {
+	const current = fn.currentDeployment;
+	return current?.status === "completed" &&
+		current.id === fn.activeDeploymentId
+		? current.id
+		: undefined;
+}
+
 export async function readDeployment(
 	dir: string,
 	remote: NeonFunctionSnapshot,
 	warnings: string[],
 ) {
-	const current = remote.currentDeployment;
-	if (
-		current?.status !== "completed" ||
-		current.id !== remote.activeDeploymentId
-	)
-		return;
+	if (completedDeployment(remote) === undefined) return;
 	try {
 		return await readFile(join(dir, `fn-${remote.slug}`), "utf8");
 	} catch (error) {

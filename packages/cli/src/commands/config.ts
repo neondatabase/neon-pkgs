@@ -115,10 +115,11 @@ import { autoPullEnvAfterPin } from "./env.js";
 // A static esbuild import would make pkg snapshot its native binary.
 const neonctlBundler = async (
 	fn: ResolvedFunctionConfig,
+	options: { functionCacheDir?: string } = {},
 	warn = (message: string) => log.warning(message),
 ) => {
 	if (typeof fn.bundler === "function") return fn.bundler(fn);
-	if (fn.bundler === "none") return bundleAsIs(fn);
+	if (fn.bundler === "none") return bundleAsIs(fn, options);
 
 	const entry = await resolveEsbuildEntry(fn.source);
 	const externalPackages = fn.externalPackages ?? [];
@@ -1515,14 +1516,17 @@ export const planCmd = async (props: ConfigProps): Promise<void> => {
 	announceTargetBranch(props, branch, "Planning against branch");
 	const branchId = branch.branchId;
 	const bundleWarnings = new Map<string, string[]>();
+	const cache = functionCache(props);
 	const result = await plan(config, {
 		projectId: props.projectId,
 		branchId,
-		...functionCache(props),
+		...cache,
 		bundleFunction: (fn: ResolvedFunctionConfig) => {
 			const messages: string[] = [];
 			bundleWarnings.set(`function:${fn.slug}`, messages);
-			return neonctlBundler(fn, (message) => messages.push(message));
+			return neonctlBundler(fn, cache, (message) =>
+				messages.push(message),
+			);
 		},
 		...(props.apiKey ? { apiKey: props.apiKey } : {}),
 		...(props.apiHost ? { apiHost: props.apiHost } : {}),
@@ -1672,6 +1676,7 @@ export const applyCmd = async (props: ConfigProps): Promise<void> => {
 	};
 	let result: PushResult;
 	let declined = false;
+	const cache = functionCache(props);
 	try {
 		result = await apply(config, {
 			projectId: props.projectId,
@@ -1707,8 +1712,9 @@ export const applyCmd = async (props: ConfigProps): Promise<void> => {
 							}),
 					}
 				: {}),
-			...functionCache(props),
-			bundleFunction: neonctlBundler,
+			...cache,
+			bundleFunction: (fn: ResolvedFunctionConfig) =>
+				neonctlBundler(fn, cache),
 			...(props.wait === false ? { waitForFunctionBuilds: false } : {}),
 			onWaitForFunctionBuilds: logWaitForFunctionBuilds,
 		});
