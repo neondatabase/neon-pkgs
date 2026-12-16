@@ -965,6 +965,11 @@ parameterized subset SQL, including explicit casts and C collation. In particula
 UUIDs compare as their canonical text on both sides. The Realtime engine has no
 pagination-specific interpretation; generic subset authorization and validation
 still apply. The optional `validate` hook can further restrict ordering or limits.
+The type tags are caller-supplied mappings, not a schema attestation. The helper
+checks the supported mappings and boundary values without fetching the parent's
+schema. Altered tags may cause cast errors or different ordering within the
+authorized parent, but cannot widen that parent. Forward the wrapper's
+metadata-derived demand unchanged to retain its comparison contract.
 Other types, locale rules and custom result parsers use custom `compare` and
 `createDemand` callbacks with matching subset SQL. Custom callbacks own those
 semantics. Normal Realtime row encoding and decoding are unchanged.
