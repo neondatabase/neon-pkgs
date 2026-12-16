@@ -743,6 +743,23 @@ Branch-scoped AI Gateway endpoint metadata (beta).
 | --- | --- | --- |
 | `get({ projectId, branchId })` | `BranchAiGateway` | 404 when AI Gateway is not enabled on the branch |
 
+`enabled` describes the branch endpoint. Check `GET /v1/models` on that endpoint for model access. The catalog can omit models based on the organization's billing country.
+
+For direct requests to the gateway, `aiGatewayErrorMessage(status, body)` accepts the HTTP status and parsed JSON. It returns guidance for billing-country denials and unknown models, or `undefined` for other errors.
+
+```ts
+import { aiGatewayErrorMessage } from "@neon/sdk/ai-gateway";
+
+if (!response.ok) {
+  if (!response.headers.get("content-type")?.includes("application/json")) {
+    throw new Error(await response.text() || response.statusText);
+  }
+  const body = await response.json();
+  const guidance = aiGatewayErrorMessage(response.status, body);
+  throw new Error(guidance ?? body?.error?.message ?? body?.message ?? response.statusText);
+}
+```
+
 ### `neon.realtime`
 
 Branch-scoped Realtime (beta). `enable`, `disable`, and `rotateSecret` are asynchronous

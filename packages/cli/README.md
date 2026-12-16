@@ -608,6 +608,8 @@ On an unclaimed Claimable Neon project, `neon.ts` is still the source of truth w
 
 If the gateway can't be resolved, it is dropped with a warning and the rest of the pull still lands. Gateway variables already in your file for *this* branch are left alone — a pull that couldn't reach the gateway is no evidence the branch has stopped having one — while ones left over from a different branch are pruned like any other stale value.
 
+After pulling AI Gateway credentials, `neon env pull` checks the branch's `GET /v1/models` catalog. When no flagship model is enabled, the CLI shows the reported reason or, if none is given, flags the organization's billing country as a possible reason for missing models. Even without a warning, check that the model you want is listed and `enabled`. A catalog warning leaves the pulled credentials in place.
+
 ```bash
 # Refresh the linked branch's vars in place
 neon env pull

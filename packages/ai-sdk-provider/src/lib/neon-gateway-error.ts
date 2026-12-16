@@ -1,4 +1,5 @@
 import type { FetchFunction } from "@ai-sdk/provider-utils";
+import { aiGatewayErrorMessage } from "@neon/sdk/ai-gateway";
 
 /**
  * Give every route of this provider the error envelope its model knows how to
@@ -28,12 +29,7 @@ import type { FetchFunction } from "@ai-sdk/provider-utils";
  * this reads any of the above into one reason and re-emits it in the dialect
  * that route's model expects. Cross-dialect conversion is covered too, since
  * nothing guarantees a given layer answers in the dialect of the route it was
- * reached through. A body already valid for the target dialect is left alone,
- * as is any successful response and anything unrecognised.
- *
- * The Anthropic direction is unverified against a live gateway: that endpoint
- * currently answers every request with a plain-text 404, so no JSON envelope
- * can be observed on it at all.
+ * reached through. Valid envelopes need rewriting only for model access guidance.
  *
  * None of the models expose an error hook (`OpenAIConfig` has none, and the
  * Anthropic one takes a fixed handler), so this rides on `fetch` — the same
@@ -162,7 +158,22 @@ function emit(
 export function normalizeGatewayErrorBody(
 	body: unknown,
 	dialect: GatewayErrorDialect,
+	status?: number,
 ): unknown | null {
+	if (status !== undefined && isRecord(body) && isRecord(body.error)) {
+		const message = aiGatewayErrorMessage(status, body);
+		if (message) {
+			const type =
+				typeof body.error.type === "string"
+					? body.error.type
+					: undefined;
+			return emit(
+				body,
+				{ message, type, openaiFields: body.error },
+				dialect,
+			);
+		}
+	}
 	const alreadyValid =
 		dialect === "anthropic"
 			? asAnthropicEnvelope(body) !== null
@@ -200,7 +211,11 @@ export function wrapFetchWithGatewayErrorNormalization(
 			return response;
 		}
 
-		const normalized = normalizeGatewayErrorBody(parsed, dialect);
+		const normalized = normalizeGatewayErrorBody(
+			parsed,
+			dialect,
+			response.status,
+		);
 		if (normalized === null) {
 			return response;
 		}

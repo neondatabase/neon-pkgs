@@ -276,6 +276,8 @@ try {
 
 The provider normalizes JSON error responses so the gateway's reason lands on `error.message`. Errors delivered inside an open stream and non-JSON responses keep the HTTP status line; inspect `error.responseBody` for their payload.
 
+On a `403`, `billing_country_required` means the organization needs a billing address. `region_restricted` means the model is unavailable in the organization's billing country. The error includes the billing steps for each plan. If the address is correct, choose an enabled open-weight model from the branch's `GET /v1/models` response. The catalog omits country-restricted models, so check the model ID there before retrying an unknown-model error.
+
 Requests that cannot work are refused before they leave, with `UnsupportedFunctionalityError`:
 
 | `providerOptions.openai` | Why |

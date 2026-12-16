@@ -134,21 +134,87 @@ describe("normalizeGatewayErrorBody — unrecognised input", () => {
 });
 
 describe("error surfacing over a real socket", () => {
-	async function messageFor(modelId: string, body: unknown, status = 400) {
+	async function messageFor(
+		modelId: string,
+		body: unknown,
+		status = 400,
+		stream = false,
+	) {
 		const gateway = await startTestGateway({ body, status });
 		try {
 			const neon = createNeon({
 				baseURL: gateway.baseURL,
 				apiKey: "test-token",
 			});
-			await generateText({ model: neon(modelId), prompt: "hi" });
+			if (stream) {
+				await neon(modelId).doStream({ prompt: [] });
+			} else {
+				await generateText({ model: neon(modelId), prompt: "hi" });
+			}
 		} catch (error) {
-			return (error as { message: string }).message;
+			if (!(error instanceof Error)) throw error;
+			return error.message;
 		} finally {
 			await gateway.close();
 		}
 		throw new Error("expected the call to reject");
 	}
+
+	describe.each([
+		"gpt-5-5",
+		"claude-haiku-4-5",
+		"gemini-3-flash",
+	])("%s", (model) => {
+		it.each([
+			"billing_country_required",
+			"region_restricted",
+		])("explains %s before generation or streaming", async (reason) => {
+			const body = {
+				error: { message: "Unavailable", unavailable_reason: reason },
+			};
+			for (const stream of [false, true]) {
+				const message = await messageFor(model, body, 403, stream);
+				expect(message).toContain(reason);
+				expect(message).toContain(
+					"Billing > AI Gateway credits > Add a card",
+				);
+				expect(message).toContain(
+					"Billing > Payment info > Billing Info > Edit",
+				);
+				expect(message).toContain("Marketplace");
+				expect(message).toContain("support");
+				expect(message).toMatch(/open-weight/i);
+			}
+		});
+	});
+
+	it("keeps unrelated denials and non-403 responses unchanged", async () => {
+		const error = {
+			message: "Unavailable",
+			unavailable_reason: "paid_plan_required",
+		};
+		expect(await messageFor("gpt-5-5", { error }, 403)).toBe(error.message);
+		expect(
+			await messageFor(
+				"gpt-5-5",
+				{
+					error: {
+						...error,
+						unavailable_reason: "region_restricted",
+					},
+				},
+				400,
+			),
+		).toBe(error.message);
+	});
+
+	it("keeps the unknown id and suggests checking the branch catalog without diagnosing a restriction", async () => {
+		const message = await messageFor("nope-not-a-model", OPENAI_SHAPED);
+		expect(message).toContain(OPENAI_SHAPED.error.message);
+		expect(message).toContain("/v1/models");
+		expect(message).toContain("billing country");
+		expect(message).not.toContain("region_restricted");
+	});
 
 	it.each<[string, string]>([
 		["responses", "gpt-5-2"],
