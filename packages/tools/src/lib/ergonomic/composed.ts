@@ -185,7 +185,7 @@ export const lokiQueryRangeInputSchema = z.strictObject({
 		.string()
 		.min(1)
 		.describe(
-			"One log-stream selector with line or string-metadata filters, or sum by (<labels>) (count_over_time(<log query>[<duration>])). Use entity_type for source. No general metrics or parsers.",
+			"One selector with line or string-metadata filters, or sum by (...) (count_over_time(...[range])). Source label: entity_type. No parsers or other metrics.",
 		),
 	since: z
 		.string()
@@ -206,7 +206,7 @@ export const lokiQueryRangeInputSchema = z.strictObject({
 	step: z
 		.union([z.string(), z.number()])
 		.describe(
-			"Histogram evaluation spacing as seconds or a Prometheus duration, e.g. 60 or 1m.",
+			"Histogram spacing: seconds or Prometheus duration, e.g. 60 or 1m.",
 		)
 		.optional(),
 	limit: z
@@ -214,7 +214,7 @@ export const lokiQueryRangeInputSchema = z.strictObject({
 		.int()
 		.positive()
 		.describe(
-			"Maximum raw log lines, not histogram precision. The server enforces its cap.",
+			"Raw log line cap, not histogram precision; server cap applies.",
 		)
 		.optional(),
 	direction: z
@@ -267,7 +267,7 @@ export const lokiQueryRangeTool = (options: ToolClientOptions) =>
 			id: publishedId("logs.loki.queryRange"),
 			title: "Query branch logs (Loki)",
 			description:
-				"Queries logs as Loki streams or a sum by (...) (count_over_time(...)) histogram matrix. No cursor: log results hitting limit or carrying warnings may be incomplete. {{logs.query}} has structured records; {{logs.fields}} and {{logs.fieldValues}} list labels.",
+				"Returns Loki streams or histogram matrices. Capped logs may be incomplete; no cursor. Use {{logs.query}} for records or {{logs.fields}}/{{logs.fieldValues}} for labels.",
 			inputSchema: lokiQueryRangeInputSchema,
 			outputSchema: lokiQueryRangeOutputSchema,
 			annotations: {
