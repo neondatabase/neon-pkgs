@@ -74,7 +74,7 @@ export const listSlowQueriesTool = (options: ToolClientOptions) =>
 			id: publishedId("queries.listSlow"),
 			title: "List Slow Queries",
 			description:
-				"Lists this database's queries from pg_stat_statements, slowest mean execution time first, leaving out Neon's own setup and session-reset statements. For sizes, indexes, locks, cache, bloat, or replication, use {{database.inspect}}.",
+				"Lists one database's queries from pg_stat_statements, slowest mean execution time first, leaving out Neon's own setup and session-reset statements. For sizes, indexes, locks, cache, bloat, or replication, use {{database.inspect}}.",
 			inputSchema: listSlowQueriesInputSchema,
 			outputSchema: listSlowQueriesOutputSchema,
 			annotations: {
