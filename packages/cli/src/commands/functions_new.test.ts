@@ -1,4 +1,5 @@
 import {
+	cpSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
@@ -15,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { takeCommandSuccessExtras } from "../analytics";
 import { renderNeonConfig } from "../config_template";
 import { openRegistry, type Registry } from "../functions/source";
+import { log } from "../log";
 import { FIXTURE_REGISTRY_DIR } from "../test_utils/registry";
 import {
 	formatNewFunctionDone,
@@ -39,6 +41,7 @@ describe("functions new", () => {
 	});
 
 	afterEach(() => {
+		vi.restoreAllMocks();
 		rmSync(workspace, { recursive: true, force: true });
 	});
 
@@ -343,6 +346,60 @@ describe("functions new", () => {
 			'"my-hello" is not a valid function slug: use 1-20 lowercase letters and digits, no hyphens. Try "myhello".',
 		);
 		expect(load).not.toHaveBeenCalled();
+	});
+
+	it("warns when the slug derived from a long template id is shortened", async () => {
+		const id = "handle-form-submissions";
+		const dir = join(workspace, "registry");
+		cpSync(join(FIXTURE_REGISTRY_DIR, "hello"), join(dir, id), {
+			recursive: true,
+		});
+		writeFileSync(
+			join(dir, id, "template.json"),
+			JSON.stringify({
+				id,
+				title: "Form",
+				description: "Long id.",
+				layout: "router",
+			}),
+		);
+		writeFileSync(
+			join(dir, "registry.json"),
+			JSON.stringify({
+				templates: [
+					{
+						id,
+						title: "Form",
+						description: "Long id.",
+						path: `${id}/template.json`,
+						categories: ["first-party"],
+					},
+				],
+			}),
+		);
+		const warning = vi.spyOn(log, "warning").mockImplementation(() => {});
+
+		const result = await run({
+			template: id,
+			registry: await openRegistry({ kind: "dir", dir }),
+		});
+
+		expect(result).toMatchObject({
+			functions: [{ slug: "handleformsubmission" }],
+		});
+		expect(warning).toHaveBeenCalledWith(
+			expect.stringContaining("Pass --slug"),
+			id,
+			"handleformsubmission",
+		);
+	});
+
+	it("does not warn when the template id fits the slug limit", async () => {
+		const warning = vi.spyOn(log, "warning").mockImplementation(() => {});
+
+		await run({ template: "hello" });
+
+		expect(warning).not.toHaveBeenCalled();
 	});
 
 	it("summarises a scaffold in the bootstrap layout", async () => {
