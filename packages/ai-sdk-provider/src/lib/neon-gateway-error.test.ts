@@ -1,5 +1,6 @@
+import { APICallError } from "@ai-sdk/provider";
 import { generateText } from "ai";
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "vitest";
 import {
 	CHAT_OK,
 	RESPONSES_OK,
@@ -134,7 +135,7 @@ describe("normalizeGatewayErrorBody — unrecognised input", () => {
 });
 
 describe("error surfacing over a real socket", () => {
-	async function messageFor(
+	async function errorFor(
 		modelId: string,
 		body: unknown,
 		status = 400,
@@ -152,12 +153,16 @@ describe("error surfacing over a real socket", () => {
 				await generateText({ model: neon(modelId), prompt: "hi" });
 			}
 		} catch (error) {
-			if (!(error instanceof Error)) throw error;
-			return error.message;
+			if (!APICallError.isInstance(error)) throw error;
+			return error;
 		} finally {
 			await gateway.close();
 		}
 		throw new Error("expected the call to reject");
+	}
+
+	async function messageFor(model: string, body: unknown, status = 400) {
+		return (await errorFor(model, body, status)).message;
 	}
 
 	describe.each([
@@ -169,12 +174,25 @@ describe("error surfacing over a real socket", () => {
 			"billing_country_required",
 			"region_restricted",
 		])("explains %s before generation or streaming", async (reason) => {
-			const body = {
-				error: { message: "Unavailable", unavailable_reason: reason },
+			const error = {
+				message: `Model "${model}" is unavailable.`,
+				type: "invalid_request_error",
+				code: null,
+				param: "model",
+				unavailable_reason: reason,
 			};
 			for (const stream of [false, true]) {
-				const message = await messageFor(model, body, 403, stream);
-				expect(message).toContain(reason);
+				const { message, responseBody } = await errorFor(
+					model,
+					{ error },
+					403,
+					stream,
+				);
+				assert(responseBody);
+				expect(JSON.parse(responseBody)).toMatchObject({
+					error: { ...error, message },
+				});
+				expect(message).toContain(`${error.message}\n${reason}:`);
 				expect(message).toContain(
 					"Billing > AI Gateway credits > Add a card",
 				);
@@ -186,6 +204,16 @@ describe("error surfacing over a real socket", () => {
 				expect(message).toMatch(/open-weight/i);
 			}
 		});
+	});
+
+	it("starts with the reason when the gateway message is blank", async () => {
+		const error = {
+			message: "  ",
+			unavailable_reason: "region_restricted",
+		};
+		expect(await messageFor("gpt-5-5", { error }, 403)).toMatch(
+			/^region_restricted:/,
+		);
 	});
 
 	it("keeps unrelated denials and non-403 responses unchanged", async () => {
