@@ -46,6 +46,7 @@ import { unzipSync } from "fflate";
 import stripAnsi from "strip-ansi";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { withTestUserinfo } from "../test_utils/connection_uri.js";
 import type { ConfigProps } from "./config.js";
 import {
 	applyCmd,
@@ -190,7 +191,10 @@ class FakeNeonApi implements NeonApi {
 	): Promise<{ uri: string }> {
 		void projectId;
 		return {
-			uri: `postgresql://${input.roleName}:pw@${BRANCH_ID}.fake.neon.tech/${input.databaseName}?sslmode=require`,
+			uri: withTestUserinfo(
+				`postgresql://${BRANCH_ID}.fake.neon.tech/${input.databaseName}?sslmode=require`,
+				input.roleName,
+			),
 		};
 	}
 
@@ -1786,6 +1790,66 @@ describe("config commands", () => {
 		expect(cliBranchListings).toBe(1);
 		// The apply, the env pull's policy check, and its env fetch.
 		expect(runtimeBranchListings).toBe(3);
+	});
+
+	it("pulls into every envFiles entry the function returns, reusing the apply's branch lookup", async () => {
+		const { stream } = captureOut();
+		for (const dir of ["apps/web", "packages/database"]) {
+			mkdirSync(join(cwd, dir), { recursive: true });
+		}
+		const config = writeConfig(
+			"export default { envFiles: (branch) => branch.isProtected " +
+				'? ["apps/web/.env.local"] ' +
+				': ["apps/web/.env.local", "packages/database/.env"] };\n',
+		);
+		let cliBranchListings = 0;
+		const apiClient = {
+			listProjectBranches: async () => {
+				cliBranchListings += 1;
+				return fakeApiClient.listProjectBranches();
+			},
+		};
+
+		await applyCmd({
+			...baseProps(new FakeNeonApi(), stream),
+			apiClient: apiClient as never,
+			output: "table",
+			config,
+			cwd,
+			envPull: true,
+		});
+
+		for (const file of ["apps/web/.env.local", "packages/database/.env"]) {
+			expect(readFileSync(join(cwd, file), "utf8")).toContain(
+				"DATABASE_URL=",
+			);
+		}
+		expect(existsSync(join(cwd, ".env.local"))).toBe(false);
+		expect(cliBranchListings).toBe(1);
+	});
+
+	it("warns and writes nothing when an envFiles entry cannot be written, keeping the apply", async () => {
+		const { stream } = captureOut();
+		mkdirSync(join(cwd, "apps/web"), { recursive: true });
+		const config = writeConfig(
+			'export default { envFiles: ["apps/web/.env.local", "apps/docs/.env"] };\n',
+		);
+
+		const stderr = await captureStderr(async () => {
+			await applyCmd({
+				...baseProps(new FakeNeonApi(), stream),
+				output: "table",
+				config,
+				cwd,
+				envPull: true,
+			});
+		});
+
+		expect(stderr).toContain(
+			'Branch pinned, but pulling its Neon env vars failed: Cannot write envFiles entry "apps/docs/.env"',
+		);
+		expect(existsSync(join(cwd, "apps/web/.env.local"))).toBe(false);
+		expect(process.exitCode ?? 0).toBe(0);
 	});
 
 	it("skips the env pull after apply when --no-env-pull is set", async () => {

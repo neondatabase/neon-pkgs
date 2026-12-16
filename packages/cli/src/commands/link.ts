@@ -41,7 +41,7 @@ import {
 	createBranch,
 	pickBranchInteractively,
 } from "../utils/branch_picker.js";
-import { getCliName } from "../utils/cli_name.js";
+import { getCliName, quoteFlagValue } from "../utils/cli_name.js";
 import {
 	listAllProjectBranches,
 	type ResolvedBranchRef,
@@ -165,9 +165,10 @@ export const builder = (argv: yargs.Argv) =>
 			},
 			"env-pull": {
 				describe:
-					"Pull the linked branch's Neon env vars (DATABASE_URL, …) into a local .env after " +
-					"linking. On by default; use --no-env-pull to skip (e.g. when injecting env at " +
-					"runtime with `neon-env run` / `neon dev`). Only runs when a branch is pinned.",
+					"Pull the linked branch's Neon env vars (DATABASE_URL, …) into a local .env (or " +
+					"each envFiles entry in neon.ts) after linking. On by default; use --no-env-pull " +
+					"to skip (e.g. when injecting env at runtime with `neon-env run` / `neon dev`). " +
+					"Only runs when a branch is pinned.",
 				type: "boolean",
 				default: true,
 			},
@@ -387,13 +388,6 @@ const orgNeedsProjectError = (
 			}${session}`,
 		].join("\n"),
 	);
-};
-
-export const quoteFlagValue = (value: string): string => {
-	if (/^[A-Za-z0-9_./:@-]+$/.test(value)) {
-		return value;
-	}
-	return `'${value.replace(/'/g, `'\\''`)}'`;
 };
 
 const sessionRetryFlags = (props: LinkProps): string => {

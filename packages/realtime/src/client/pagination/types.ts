@@ -20,8 +20,10 @@ export interface PaginatedLiveQueryOptions<Row, Demand> {
 	readonly pageSize: number;
 	readonly ordering: PaginationOrdering<Row, Demand>;
 	/**
-	 * Seal one logical page of at most pageSize original rows. Multiple grants
-	 * must describe disjoint parts of that page in the same total order.
+	 * Seal one logical page in nondecreasing ordering.compare order. Return
+	 * exactly pageSize original rows unless no later rows remain: a short page
+	 * signals the end. Multiple grants must describe disjoint parts of that
+	 * same ordered page.
 	 */
 	readonly sealer: QuerySealer<Row, Demand> & {
 		readonly sealSubset: NonNullable<

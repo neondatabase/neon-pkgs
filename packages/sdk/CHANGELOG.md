@@ -1,5 +1,17 @@
 # @neon/sdk
 
+## 7.24.1
+
+### Patch Changes
+
+- bee0bd2: Clarify current log query and discovery choices in the SDK documentation and generated API comments.
+
+## 7.24.0
+
+### Minor Changes
+
+- 77b736a: Switch a Postgres role between password and OIDC authentication with `postgres.roles.update`. Use `organizations.spendingLimit.set` with `spendingLimitEnabled: false` for notifications only, or `organizations.spendingLimit.disable()` to turn off suspension without changing the threshold; `spendingLimit.get()` now types `status`, `enforcement_status`, and `current_usage_cents`.
+
 ## 7.23.1
 
 ### Patch Changes

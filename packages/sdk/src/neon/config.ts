@@ -24,10 +24,10 @@ export interface NeonConfig<Throw extends boolean = false> {
 	throwOnError?: Throw;
 	/**
 	 * Omit to use per-method defaults: `projects.create`, `projects.createAndConnect`,
-	 * `branches.create`, and `branches.createAndConnect` poll until provisioning
-	 * operations finish, and `realtime.enable` polls until the Realtime state is no
-	 * longer pending; other mutations do not. Set `false` to disable polling on those
-	 * five. Set `true` to poll on every mutation that returns operations and on the
+	 * `branches.create`, `branches.createAndConnect`, and `postgres.roles.update`
+	 * poll until operations finish. `realtime.enable` polls until the Realtime state
+	 * is no longer pending. Set `false` to disable polling on those methods.
+	 * Set `true` to poll on every mutation that returns operations and on the
 	 * `realtime` mutations. Overridable per call.
 	 */
 	waitForReadiness?: boolean;

@@ -137,15 +137,31 @@ describe("organizations", () => {
 		});
 	});
 
-	it("spendingLimit.set maps spendingLimitCents onto the body", async () => {
+	it("spendingLimit.set maps spendingLimitCents and optional spendingLimitEnabled onto the body", async () => {
 		const { neon, calls } = neonQueued([
 			{ spending_limit_cents: 5000 },
+			{ spending_limit_cents: 5000, spending_limit_enabled: false },
+			{ spending_limit_cents: 5000, spending_limit_enabled: true },
+			{ spending_limit_cents: 5000, spending_limit_enabled: false },
 			{},
 		]);
 
 		const { data } = await neon.organizations.spendingLimit.set({
 			orgId: "org-1",
 			spendingLimitCents: 5000,
+		});
+		await neon.organizations.spendingLimit.set({
+			orgId: "org-1",
+			spendingLimitCents: 5000,
+			spendingLimitEnabled: false,
+		});
+		await neon.organizations.spendingLimit.set({
+			orgId: "org-1",
+			spendingLimitCents: 5000,
+			spendingLimitEnabled: true,
+		});
+		const disabled = await neon.organizations.spendingLimit.disable({
+			orgId: "org-1",
 		});
 		await neon.organizations.spendingLimit.delete({ orgId: "org-1" });
 
@@ -154,8 +170,33 @@ describe("organizations", () => {
 			method: "PUT",
 			body: { spending_limit_cents: 5000 },
 		});
-		expect(calls[1]?.method).toBe("DELETE");
-		expect(calls[1]?.url.pathname).toBe(
+		expect(
+			Object.hasOwn(
+				calls[0]?.body as Record<string, unknown>,
+				"spending_limit_enabled",
+			),
+		).toBe(false);
+		expect(calls[1]).toMatchObject({
+			method: "PUT",
+			body: { spending_limit_cents: 5000, spending_limit_enabled: false },
+		});
+		expect(calls[2]).toMatchObject({
+			method: "PUT",
+			body: { spending_limit_cents: 5000, spending_limit_enabled: true },
+		});
+		expect(disabled.data).toEqual({
+			spending_limit_cents: 5000,
+			spending_limit_enabled: false,
+		});
+		expect(calls[3]).toMatchObject({
+			method: "POST",
+			body: undefined,
+		});
+		expect(calls[3]?.url.pathname).toBe(
+			"/api/v2/organizations/org-1/billing/spending_limit/disable",
+		);
+		expect(calls[4]?.method).toBe("DELETE");
+		expect(calls[4]?.url.pathname).toBe(
 			"/api/v2/organizations/org-1/billing/spending_limit",
 		);
 	});

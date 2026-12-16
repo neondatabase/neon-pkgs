@@ -220,6 +220,34 @@ describe("buildFunctionDeployForm", () => {
 		expect(form.has("environment")).toBe(false);
 		expect([...form.keys()].sort()).toEqual(["runtime", "zip"]);
 	});
+
+	test("encodes config variables as their own JSON part next to environment", () => {
+		const form = buildFunctionDeployForm({
+			bundle,
+			runtime: "nodejs24",
+			environment: { TOKEN: "t" },
+			config: { LOG_LEVEL: "info", REGION: "" },
+		});
+		expect(JSON.parse(form.get("environment") as string)).toEqual({
+			TOKEN: "t",
+		});
+		expect(JSON.parse(form.get("config") as string)).toEqual({
+			LOG_LEVEL: "info",
+			REGION: "",
+		});
+	});
+
+	test("omits the config field when there are no config variables", () => {
+		for (const config of [undefined, {}]) {
+			const form = buildFunctionDeployForm({
+				bundle,
+				runtime: "nodejs24",
+				environment: {},
+				...(config ? { config } : {}),
+			});
+			expect(form.has("config")).toBe(false);
+		}
+	});
 });
 
 describe("createNeonAuthRestInput", () => {
@@ -703,6 +731,7 @@ describe("enableNeonAuth", () => {
 			{
 				status: 200,
 				body: {
+					auth_provider: "better_auth",
 					auth_provider_project_id: "auth-1",
 					jwks_url: "https://auth.example/jwks",
 					base_url: "https://auth.example",
@@ -715,6 +744,7 @@ describe("enableNeonAuth", () => {
 					projectId: "auth-1",
 					jwksUrl: "https://auth.example/jwks",
 					baseUrl: "https://auth.example",
+					authProvider: "better_auth",
 				});
 				expect(requests).toEqual([
 					`POST ${AUTH_PATH}`,
