@@ -428,6 +428,10 @@ The Loki tool's `step` input accepts seconds or a Prometheus duration and contro
 evaluation spacing. The raw log line `limit` does not control histogram precision.
 Matrix samples and gaps are preserved without filling missing samples.
 
+After `const result = await tool.execute(input)`, narrow
+`result.data.data.resultType` to `"streams"` or `"matrix"` before reading the
+corresponding `stream` or `metric` labels.
+
 ## Roles
 
 `postgres.roles.update` switches a role to `type: "oidc"` or `type: "password"`. OIDC requires an active Vercel Marketplace installation, removes the password, and authenticates with a short-lived Vercel Marketplace OIDC token (see [`@neon/sdk`'s `neon.postgres.roles`](../sdk/README.md#neonpostgresroles)). Switching back returns a new password, so `secrets: "none"` blocks this tool before either switch. The API returns `404` when switching is not enabled for the project, and rejects same-mode switches and OAuth or no-login roles.
