@@ -11,6 +11,7 @@ import {
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { expect, test, vi } from "vitest";
 
 const cli = join(process.cwd(), "dist/cli.js");
@@ -210,7 +211,8 @@ test.each([
 	"slow flush",
 ])("neon dev cleanup deadline: %s", async (scenario) => {
 	const cwd = mkdtempSync(join(tmpdir(), "neon-dev-deadline-"));
-	const source = join(cwd, "index.mjs");
+	mkdirSync(join(cwd, "src"));
+	const source = join(cwd, "src", "index.mjs");
 	writeFileSync(
 		source,
 		`import { writeFileSync } from "node:fs";
@@ -221,10 +223,12 @@ test.each([
 		join(cwd, "neon.ts"),
 		`import { readFileSync, writeFileSync } from "node:fs";
 		export default { functions: { app: {
-			name: "App", source: "./index.mjs",
+			name: "App", source: "./src/index.mjs",
 			async bundler() {
-				const entry = readFileSync("index.mjs");
-				if (entry.includes("reload")) {
+				const entry = readFileSync("src/index.mjs");
+				const reload = entry.includes("reload");
+				process.send(reload ? "reload" : "initial");
+				if (reload) {
 					process.emit("SIGINT");
 					if (${scenario === "hung reload"}) {
 						await new Promise(() => setInterval(() => {}, 1000));
@@ -236,17 +240,21 @@ test.each([
 			},
 		} } };`,
 	);
-	const { dev, closed, output, cleanup } = startDev(cwd);
+	const { dev, closed, messages, output, cleanup } = startDev(cwd);
 	try {
 		await waitFor(() =>
 			expect(output()).toContain("Neon Functions dev server"),
 		);
+		// An immediate edit could mask a pid-triggered reload inside the 150 ms debounce.
+		await delay(300);
+		expect(messages).toEqual(["initial"]);
 		const started = performance.now();
 		writeFileSync(source, "// reload");
 		await vi.waitFor(() => expect(dev.exitCode).not.toBeNull(), {
 			timeout: 6000,
 		});
 		await closed;
+		expect(messages).toEqual(["initial", "reload"]);
 		expect(performance.now() - started).toBeGreaterThanOrEqual(3000);
 		if (scenario === "hung reload") {
 			expect(dev.exitCode).toBe(1);
