@@ -46,7 +46,7 @@ const db = new Kysely<Database>({
 
 const realtime = createRealtime({
   secret: process.env.NEON_REALTIME_SECRET!,
-  db: "app",
+  db: "neondb", // must match the database in your DATABASE_URL; the SDK does not read it
   adapter: kyselyAdapter(),
 });
 

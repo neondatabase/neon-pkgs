@@ -26,7 +26,7 @@ import { createRealtimeClient } from "@neon/realtime/client";
 import { RealtimeProvider } from "@neon/realtime-react";
 
 const client = createRealtimeClient({
-  url: "wss://live.neon.tech/...",
+  url: realtimeUrl, // NEON_REALTIME_URL; see "Install" in @neon/realtime
 });
 
 export function Root({ children }: { children: React.ReactNode }) {
