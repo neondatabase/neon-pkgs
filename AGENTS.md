@@ -484,6 +484,14 @@ so "reach into an internal" is not a thing it can do.
 - `-y` / `--yes` / `--default` is the non-interactive path. If it cannot decide, the error names the flag (and values) to pass. `neon link` with no project: pass `--project-id <id>`. `neon skills -y` with no agent: pass `--agent <name>`, run from a supported agent, or omit `-y` in a terminal to pick.
 - Every command exposes flags for every interactive question so it can run with no TTY (`--agent`, `--project-id`, `--skill`, `--global`, `--oauth`, `--project`, `--no-agent-setup`, …). Coding-agent targeting is `--agent <name>` on `skills`, `plugins`, `mcp`, `init`, and `bootstrap`; init Recommended detection is global config, project folders, and the host CLI. `init` may install the plugin and skills/MCP in one run; `bootstrap` still refuses that mix. `link` has no `--agent`.
 
+#### Which commands read `neon.ts`
+
+Only the dev workflow commands read or write `neon.ts`: `init`, `link`, `checkout`, `git sync`, `dev`, `deploy`, `config`, `env pull`, and `functions new`. Every other command is an API client in the style of the REST API: it acts on the resource its flags name, and the only project file it reads is `.neon` (`src/context.ts`), for the default org, project, and branch.
+
+- An API client command behaves the same with or without a `neon.ts` in the directory. Don't fill a missing flag from `neon.ts`, evaluate its `branch` callback, or warn when it can't be loaded.
+- When the user wants what `neon.ts` declares, point to the dev workflow command in help and errors. `neon functions deploy api --src ./api` deploys from its flags; `neon deploy` deploys every function `neon.ts` declares.
+- Tests for an API client command run it next to a `neon.ts` that throws when evaluated.
+
 #### Staging-only features
 
 A CLI feature can ship before its API reaches production. Until then it is **staging-only**: it is exposed only when the host requests go to (`--api-host` or `--apiHost`, else the selected named profile's recorded `apiHost`, else `NEON_API_HOST`) has the staging hostname `console-stage.neon.build` (`https://console-stage.neon.build/api/v2`). With production or no host set, it is left out of `--help`, anything that asks for it fails with a "coming soon" error, and reads the CLI makes on its own (such as `neon env pull` without a `neon.ts`) skip it. No feature is gated today. Neon Realtime was gated until its API reached production.
