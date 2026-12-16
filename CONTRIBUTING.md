@@ -96,7 +96,7 @@ Only the [dev workflow commands](./AGENTS.md#which-commands-read-neonts) load or
 
 ```bash
 neon functions deploy api --src ./api   # deploys from its flags
-neon deploy                             # deploys every function neon.ts declares
+neon deploy                             # applies all of neon.ts, including every function it declares
 ```
 
 ## Staging-only features
