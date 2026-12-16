@@ -61,6 +61,84 @@ const get = async (port: number) => {
 	return res.text();
 };
 
+test.each([
+	"success",
+	"failure",
+	"replacement first",
+	"interrupt",
+])("neon dev waits for the current initial build: %s", async (scenario) => {
+	const cwd = mkdtempSync(join(tmpdir(), "neon-dev-initial-"));
+	mkdirSync(join(cwd, "src"));
+	const source = join(cwd, "src/version");
+	writeFileSync(source, "first");
+	writeFileSync(
+		join(cwd, "neon.ts"),
+		`import { readFileSync } from "node:fs";
+			export default { functions: { app: {
+				name: "App", source: "./src",
+				async bundler() {
+					const version = readFileSync("src/version", "utf8");
+					process.send(version);
+					await new Promise(resolve => process.on("message", function release(msg) {
+						if (msg === "interrupt") process.emit("SIGINT");
+						if (msg !== version && msg !== "interrupt") return;
+						process.off("message", release);
+						resolve();
+					}));
+					setImmediate(() => process.send("finished " + version));
+					if (version === "second") {
+						if (${scenario === "failure"}) throw Error("invalid entry");
+						if (${scenario !== "interrupt"}) process.once("message", () => process.emit("SIGINT"));
+					}
+					return { "index.mjs": Buffer.from(\`
+						import { writeFileSync } from "node:fs";
+						writeFileSync("pid", String(process.pid));
+						writeFileSync("port", process.env.NEON_DEV_PORT);
+						export default () => new Response("\${version}");
+					\`) };
+				},
+			} } };`,
+	);
+	const { dev, closed, messages, output, cleanup } = startDev(cwd);
+	const banner = "Neon Functions dev server";
+	try {
+		await waitFor(() => expect(messages).toContain("first"));
+		writeFileSync(source, "second");
+		await waitFor(() => expect(messages).toContain("second"));
+		if (scenario !== "replacement first") {
+			dev.send("first");
+			await waitFor(() => expect(messages).toContain("finished first"));
+			expect(output()).not.toContain(banner);
+		}
+		dev.send(scenario === "interrupt" ? "interrupt" : "second");
+		if (scenario === "success" || scenario === "replacement first") {
+			await waitFor(() =>
+				expect(output()).toMatch(/app\s+http:\/\/localhost:/),
+			);
+			expect(output()).toContain(banner);
+			const port = Number(readFileSync(join(cwd, "port"), "utf8"));
+			expect(output()).toMatch(
+				new RegExp(`app\\s+http://localhost:${port}`),
+			);
+			expect(await get(port)).toBe("second");
+			dev.send("first");
+		}
+		await waitFor(() => expect(dev.exitCode).not.toBeNull());
+		expect(await closed).toEqual([scenario === "failure" ? 1 : 0, null]);
+		if (scenario === "failure" || scenario === "interrupt")
+			expect(output()).not.toContain(banner);
+		if (scenario === "failure") {
+			expect(output()).toContain("bundle failed: invalid entry");
+			expect(output()).toContain("No function started");
+		}
+	} finally {
+		const path = join(cwd, "pid");
+		await cleanup(
+			existsSync(path) ? [Number(readFileSync(path, "utf8"))] : [],
+		);
+	}
+}, 30000);
+
 test("only the latest live reload can publish assets and announce readiness", async () => {
 	const cwd = mkdtempSync(join(tmpdir(), "neon-dev-reload-"));
 	mkdirSync(join(cwd, "src"));
@@ -216,6 +294,65 @@ const killIfRunning = (pid: number) => {
 		expect(error).toMatchObject({ code: "ESRCH" });
 	}
 };
+
+if (process.platform !== "win32") {
+	test("a spawn error stops serving siblings even with a pending build", async () => {
+		const cwd = mkdtempSync(join(tmpdir(), "neon-dev-spawn-"));
+		mkdirSync(join(cwd, "src"));
+		const info = join(cwd, "server");
+		writeFileSync(
+			join(cwd, "src/app.ts"),
+			`import { writeFileSync } from "node:fs";
+			writeFileSync("server", process.pid + ":" + process.env.NEON_DEV_PORT);
+			export default () => new Response("ok");`,
+		);
+		writeFileSync(
+			join(cwd, "neon.ts"),
+			`export default { functions: {
+				app: { name: "App", source: "./src/app.ts" },
+				pending: {
+					name: "Pending", source: "./src",
+					async bundler() {
+						process.send("pending");
+						await new Promise(() => setInterval(() => {}, 1000));
+					},
+				},
+				large: {
+					name: "Large", source: "./src",
+					env: { PADDING: "x".repeat(3 * 1024 * 1024) },
+					async bundler() {
+						process.send("waiting");
+						await new Promise(resolve => process.once("message", resolve));
+						return { "index.mjs": Buffer.from("export default () => new Response()") };
+					},
+				},
+			} };`,
+		);
+		const { dev, closed, messages, output, cleanup } = startDev(cwd);
+		const server = () => readFileSync(info, "utf8").split(":").map(Number);
+		try {
+			await waitFor(async () => {
+				expect(messages).toContain("pending");
+				expect(messages).toContain("waiting");
+				expect(await get(server()[1])).toBe("ok");
+			});
+			const [pid, port] = server();
+			dev.send("spawn");
+			await waitFor(() => expectGone(pid));
+			dev.kill("SIGTERM");
+			await vi.waitFor(() => expect(dev.exitCode).toBe(1), {
+				timeout: 5000,
+			});
+			await closed;
+			expect(output().match(/spawn E2BIG/g)).toHaveLength(1);
+			const rebound = createServer().listen(port);
+			await once(rebound, "listening");
+			rebound.close();
+		} finally {
+			await cleanup(existsSync(info) ? [server()[0]] : []);
+		}
+	}, 20000);
+}
 
 test.each(cases)("neon dev releases Function ports on $stop ($state)", async ({
 	stop,

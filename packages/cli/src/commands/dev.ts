@@ -759,6 +759,26 @@ const runSupervisor = async (
 		return done;
 	};
 
+	// Startup follows the current build of each unit. Cleanup also waits for
+	// superseded custom builds, which can still hold the event loop open.
+	const builds = new Set<Promise<void>>();
+	let resolveStartup: (() => void) | undefined;
+	const started = new Promise<void>((resolve) => {
+		resolveStartup = resolve;
+	});
+	const trackBuild = async (work: Promise<void>) => {
+		builds.add(work);
+		try {
+			await work;
+			if (resolveStartup && running.every((r) => r.status !== "starting"))
+				resolveStartup();
+		} catch (err) {
+			fail(err);
+		} finally {
+			builds.delete(work);
+		}
+	};
+
 	const bundleAndStart = async (r: RunningUnit): Promise<void> => {
 		const { unit, watcher, restartTimer } = r;
 		if (!watcher) return;
@@ -829,25 +849,22 @@ const runSupervisor = async (
 		r.boundPort = port;
 		r.everReady = true;
 		r.status = "ready";
-		if (restartTimer)
+		if (restartTimer && !resolveStartup)
 			logUnit(unit, chalk.green("ready") + ` ${urlFor(port)}`);
 	};
 
-	// A superseded custom build can still keep the process alive after its watcher closes.
-	const reloads = new Set<Promise<void>>();
 	const restart = (r: RunningUnit): void => {
 		if (signal.aborted || !r.watcher) return;
 		if (r.restartTimer) clearTimeout(r.restartTimer);
+		r.status = "starting";
 		const timer = setTimeout(() => {
-			const work = (async () => {
-				r.status = "starting";
+			const rebuild = async () => {
 				logUnit(r.unit, chalk.dim("change detected, restarting…"));
 				if (r.child) await stopChild(r.child);
 				if (signal.aborted || r.restartTimer !== timer) return;
 				await bundleAndStart(r);
-			})();
-			reloads.add(work);
-			void work.finally(() => reloads.delete(work));
+			};
+			void trackBuild(rebuild());
 		}, 150);
 		r.restartTimer = timer;
 	};
@@ -898,18 +915,29 @@ const runSupervisor = async (
 					pending = false;
 					await reconcileOnce(running, reload.replan, ops);
 				} while (pending && !signal.aborted);
-			})().finally(() => {
-				inFlight = null;
-			});
+			})()
+				.catch(fail)
+				.finally(() => {
+					inFlight = null;
+				});
 		};
 		return startConfigWatcher(reload.configPath, drive);
 	};
 
 	let deadline: NodeJS.Timeout | undefined;
+	let failure: Error | undefined;
 	const shutdown = () => {
 		if (signal.aborted) return;
-		deadline = setTimeout(() => process.exit(1), 3000);
+		deadline = setTimeout(() => {
+			// Forced exit bypasses the CLI's normal error handler.
+			if (failure) log.error(failure.message);
+			process.exit(1);
+		}, 3000);
 		controller.abort();
+	};
+	const fail = (err: unknown) => {
+		failure ??= err instanceof Error ? err : new Error(String(err));
+		shutdown();
 	};
 	const forceStop = () => {
 		for (const { child } of running) {
@@ -925,12 +953,12 @@ const runSupervisor = async (
 	const stopped = once(signal, "abort");
 	for (const name of signals) process.on(name, shutdown);
 	process.once("exit", forceStop);
-	const starting = running.map(startUnit);
 	let configWatcher: Watcher | undefined;
 	let cleanup: PromiseSettledResult<unknown>[];
 	try {
-		// A Function can wait indefinitely in its module initializer.
-		await Promise.race([Promise.all(starting), stopped]);
+		for (const r of running) void trackBuild(startUnit(r));
+		await Promise.race([started, stopped]);
+		resolveStartup = undefined;
 		if (!signal.aborted) {
 			if (running.every((r) => r.status === "error")) {
 				throw new Error(
@@ -941,15 +969,16 @@ const runSupervisor = async (
 			configWatcher = await watchConfig();
 			await stopped;
 		}
+	} catch (err) {
+		fail(err);
 	} finally {
-		controller.abort();
+		shutdown();
 		try {
 			cleanup = await Promise.allSettled([
 				...running.map(stopUnit),
 				...stopping.values(),
 				configWatcher?.close(),
-				...starting,
-				...reloads,
+				...builds,
 				inFlight,
 			]);
 		} finally {
@@ -958,6 +987,7 @@ const runSupervisor = async (
 			for (const name of signals) process.off(name, shutdown);
 		}
 	}
+	if (failure) throw failure;
 	for (const result of cleanup) {
 		if (result.status === "rejected") throw result.reason;
 	}
@@ -1290,7 +1320,7 @@ const printBanner = (
 	}
 	for (const r of running) {
 		const name = r.unit.label ?? "function";
-		const url = urlFor(r.boundPort);
+		const url = urlFor(r.status === "ready" ? r.boundPort : null);
 		log.info(`  ${chalk.dim(name.padEnd(20))} ${url}`);
 		const env = formatEnvSummary(r.unit.envSummary);
 		if (env) log.info(`  ${" ".repeat(20)} ${chalk.dim(env)}`);
