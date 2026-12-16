@@ -282,7 +282,9 @@ describe("fetchGatewayCatalog", () => {
 				(message) => warnings.push(message),
 			);
 			expect(result).toBeNull();
-			expect(warnings).toEqual([expect.stringContaining(reason)]);
+			expect(warnings).toEqual([
+				expect.stringMatching(new RegExp(`^Unavailable\n${reason}:`)),
+			]);
 		} finally {
 			await server.close();
 		}

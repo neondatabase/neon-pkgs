@@ -144,9 +144,9 @@ function emit(
 	return {
 		...original,
 		error: {
-			code: reason.type ?? null,
 			...reason.openaiFields,
 			message: reason.message,
+			code: reason.openaiFields?.code ?? reason.type ?? null,
 		},
 	};
 }
@@ -161,15 +161,11 @@ export function normalizeGatewayErrorBody(
 	status?: number,
 ): unknown | null {
 	if (status !== undefined && isRecord(body) && isRecord(body.error)) {
-		const guidance = aiGatewayErrorMessage(status, body);
-		if (guidance) {
-			const original = body.error.message;
-			const message =
-				status === 403 &&
-				typeof original === "string" &&
-				original.trim()
-					? `${original}\n${guidance}`
-					: guidance;
+		const message = aiGatewayErrorMessage(status, body);
+		if (message) {
+			if (dialect === "openai") {
+				return { ...body, error: { ...body.error, message } };
+			}
 			const type =
 				typeof body.error.type === "string"
 					? body.error.type

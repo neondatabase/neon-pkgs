@@ -165,6 +165,35 @@ describe("error surfacing over a real socket", () => {
 		return (await errorFor(model, body, status)).message;
 	}
 
+	describe.each(["gpt-5-2", "llama-4-maverick"])("%s", (model) => {
+		it.each([
+			["invalid_request_error", "invalid_request_error"],
+			[undefined, "BAD_REQUEST"],
+		])("falls back from a null code on a wrapped 400 with type %s", async (type, code) => {
+			const { data } = await errorFor(model, {
+				error_code: "BAD_REQUEST",
+				message: JSON.stringify({
+					error: { message: "Invalid input.", type, code: null },
+				}),
+			});
+			expect(data).toMatchObject({ error: { code } });
+		});
+	});
+
+	it("only changes the message on an unknown-model 404", async () => {
+		const error = { message: "Model not found", code: "model_not_found" };
+		const { message, responseBody } = await errorFor(
+			"gpt-5-5",
+			{ error },
+			404,
+		);
+		expect(message).toContain("/v1/models");
+		assert(responseBody);
+		expect(JSON.parse(responseBody)).toEqual({
+			error: { ...error, message },
+		});
+	});
+
 	describe.each([
 		"gpt-5-5",
 		"claude-haiku-4-5",
@@ -192,7 +221,10 @@ describe("error surfacing over a real socket", () => {
 				expect(JSON.parse(responseBody)).toMatchObject({
 					error: { ...error, message },
 				});
-				expect(message).toContain(`${error.message}\n${reason}:`);
+				expect(message.startsWith(`${error.message}\n${reason}:`)).toBe(
+					true,
+				);
+				expect(message.split(model)).toHaveLength(2);
 				expect(message).toContain(
 					"Billing > AI Gateway credits > Add a card",
 				);
@@ -206,14 +238,21 @@ describe("error surfacing over a real socket", () => {
 		});
 	});
 
-	it("starts with the reason when the gateway message is blank", async () => {
-		const error = {
-			message: "  ",
-			unavailable_reason: "region_restricted",
-		};
-		expect(await messageFor("gpt-5-5", { error }, 403)).toMatch(
-			/^region_restricted:/,
+	it.each([
+		"billing_country_required",
+		"region_restricted",
+	])("starts with %s when the gateway message is blank", async (reason) => {
+		const error = { message: "  ", unavailable_reason: reason };
+		const { message, responseBody } = await errorFor(
+			"gpt-5-5",
+			{ error },
+			403,
 		);
+		expect(message.startsWith(`${reason}:`)).toBe(true);
+		assert(responseBody);
+		expect(JSON.parse(responseBody)).toEqual({
+			error: { ...error, message },
+		});
 	});
 
 	it("keeps unrelated denials and non-403 responses unchanged", async () => {

@@ -745,7 +745,7 @@ Branch-scoped AI Gateway endpoint metadata (beta).
 
 `enabled` describes the branch endpoint. Check `GET /v1/models` on that endpoint for model access. The catalog can omit models based on the organization's billing country.
 
-For direct requests to the gateway, `aiGatewayErrorMessage(status, body)` accepts the HTTP status and parsed JSON. It returns guidance for billing-country denials and unknown models, or `undefined` for other errors.
+For direct requests to the gateway, pass the HTTP status and parsed JSON to `aiGatewayErrorMessage(status, body)`. For billing-country denials and unknown models, it returns a complete error message: the gateway's message followed by next steps. If a billing denial has a blank or missing message, the result starts with `billing_country_required` or `region_restricted`. Other errors return `undefined`.
 
 ```ts
 import { aiGatewayErrorMessage } from "@neon/sdk/ai-gateway";
@@ -755,8 +755,8 @@ if (!response.ok) {
     throw new Error(await response.text() || response.statusText);
   }
   const body = await response.json();
-  const guidance = aiGatewayErrorMessage(response.status, body);
-  throw new Error(guidance ?? body?.error?.message ?? body?.message ?? response.statusText);
+  const message = aiGatewayErrorMessage(response.status, body);
+  throw new Error(message ?? body?.error?.message ?? body?.message ?? response.statusText);
 }
 ```
 
