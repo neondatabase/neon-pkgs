@@ -174,11 +174,215 @@ describe.sequential("e2e — neon env pull against the real API", () => {
 
 			expect(linked.code, linked.stderr).toBe(0);
 			expect(linked.stderr).not.toMatch(/Not pulled/);
+			expect(linked.stderr).toContain(
+				"Reused an existing Object Storage key",
+			);
+			expect(linked.stderr).toContain(
+				"No storage keys were rotated or revoked",
+			);
 			const env = readEnvFile(join(dir, ".env.local"));
 			expect(new URL(env.AWS_ENDPOINT_URL_S3 ?? "").hostname).toMatch(
 				new RegExp(`^${branchId}\\.`),
 			);
 			expect(env.AWS_ACCESS_KEY_ID).toBeDefined();
+			const again = await runCli(
+				["env", "pull", "-s", "object-storage"],
+				inDir(dir),
+			);
+			expect(again.code, again.stderr).toBe(0);
+			expect(again.stderr).toContain("Kept the local Object Storage key");
+			const after = readEnvFile(join(dir, ".env.local"));
+			expect(after.AWS_ACCESS_KEY_ID === env.AWS_ACCESS_KEY_ID).toBe(
+				true,
+			);
+			expect(
+				after.AWS_SECRET_ACCESS_KEY === env.AWS_SECRET_ACCESS_KEY,
+			).toBe(true);
+		});
+
+		it("link and init refresh the storage default after rotation", async () => {
+			const dir = scratch();
+			const options = inDir(dir);
+			writeFileSync(
+				join(dir, "neon.ts"),
+				"export default { buckets: { uploads: {} } };",
+			);
+			const target = [
+				"--project-id",
+				projectId,
+				"--branch",
+				branchId,
+				"-y",
+			];
+			const linked = await runCli(["link", ...target], options);
+			expect(linked.code, linked.stderr).toBe(0);
+			const file = join(dir, ".env.local");
+			const path = `/projects/${projectId}/branches/${branchId}/credentials`;
+			const count = async () =>
+				(await apiRequest<{ credentials: unknown[] }>(path)).credentials
+					.length;
+			const initial = await count();
+			for (const command of [["link"], ["init", "--no-agent-setup"]]) {
+				const previous = readEnvFile(file);
+				const rotated = await apiRequest<{
+					token_id: string;
+					s3_secret_access_key: string;
+				}>(`${path}/${previous.AWS_ACCESS_KEY_ID}/rotate`, {
+					method: "POST",
+				});
+				const result = await runCli([...command, ...target], options);
+				expect(result.code, result.stderr).toBe(0);
+				const current = readEnvFile(file);
+				expect(
+					current.AWS_ACCESS_KEY_ID === previous.AWS_ACCESS_KEY_ID,
+				).toBe(true);
+				expect(current.AWS_ACCESS_KEY_ID === rotated.token_id).toBe(
+					true,
+				);
+				expect(
+					current.AWS_SECRET_ACCESS_KEY !==
+						previous.AWS_SECRET_ACCESS_KEY,
+				).toBe(true);
+				expect(
+					current.AWS_SECRET_ACCESS_KEY ===
+						rotated.s3_secret_access_key,
+				).toBe(true);
+				expect(await count()).toBe(initial);
+			}
+		});
+
+		it("runs create.after once with storage when checkout skips the env file", async () => {
+			const dir = scratch();
+			const options = inDir(dir);
+			const linked = await runCli(
+				[
+					"link",
+					"--project-id",
+					projectId,
+					"--branch",
+					branchId,
+					"--no-env-pull",
+				],
+				options,
+			);
+			expect(linked.code, linked.stderr).toBe(0);
+			writeFileSync(
+				join(dir, "neon.ts"),
+				`
+				import { appendFileSync } from "node:fs";
+				export default {
+					buckets: { uploads: {} },
+					experimental: { hooks: { create: { after({ env }) {
+						if (env.storage?.accessKeyId && env.storage.secretAccessKey &&
+							env.storage.endpoint && env.storage.region)
+							appendFileSync("hook-status", "ready");
+					} } } }
+				};
+			`,
+			);
+			const checkout = await runCli(
+				["checkout", "e2e-hook", "--create", "--no-env-pull"],
+				options,
+			);
+			expect(checkout.code, checkout.stderr).toBe(0);
+			expect(existsSync(join(dir, ".env.local"))).toBe(false);
+			expect(existsSync(join(dir, ".env"))).toBe(false);
+			expect(readFileSync(join(dir, "hook-status"), "utf8")).toBe(
+				"ready",
+			);
+			const again = await runCli(["checkout", "e2e-hook"], options);
+			expect(again.code, again.stderr).toBe(0);
+			expect(again.stderr).toContain(
+				"Reused an existing Object Storage key",
+			);
+			expect(readFileSync(join(dir, "hook-status"), "utf8")).toBe(
+				"ready",
+			);
+		});
+
+		it("pull, checkout and deploy write the rotated secret and pass it to both hooks", async () => {
+			const dir = scratch();
+			const options = inDir(dir);
+			const linked = await runCli(
+				[
+					"link",
+					"--project-id",
+					projectId,
+					"--branch",
+					branchId,
+					"--no-env-pull",
+				],
+				options,
+			);
+			expect(linked.code, linked.stderr).toBe(0);
+			const pulled = await runCli(
+				["env", "pull", "-s", "object-storage", "--create-storage-key"],
+				options,
+			);
+			expect(pulled.code, pulled.stderr).toBe(0);
+			const file = join(dir, ".env.local");
+			const local = readEnvFile(file);
+			const path = `/projects/${projectId}/branches/${branchId}/credentials`;
+			const keyCount = async () =>
+				(await apiRequest<{ credentials: unknown[] }>(path)).credentials
+					.length;
+			const initialCount = await keyCount();
+			writeFileSync(
+				join(dir, "neon.ts"),
+				`
+				import { writeFileSync } from "node:fs";
+				function after({ env, event }) {
+					if (env.storage?.accessKeyId === process.env.EXPECTED_ID &&
+						env.storage.secretAccessKey === process.env.EXPECTED_SECRET) {
+						writeFileSync(event.type, "ok");
+					}
+				}
+				export default {
+					buckets: { uploads: {} },
+					experimental: { hooks: { checkout: { after }, deploy: { after } } },
+				};
+			`,
+			);
+			for (const args of [
+				["env", "pull", "-s", "object-storage"],
+				["checkout", branchId],
+				["deploy", "--branch", branchId],
+			]) {
+				const previous = readEnvFile(file);
+				const rotated = await apiRequest<{
+					token_id: string;
+					s3_secret_access_key: string;
+				}>(`${path}/${local.AWS_ACCESS_KEY_ID}/rotate`, {
+					method: "POST",
+				});
+				expect(rotated.token_id === local.AWS_ACCESS_KEY_ID).toBe(true);
+				expect(
+					rotated.s3_secret_access_key !==
+						previous.AWS_SECRET_ACCESS_KEY,
+				).toBe(true);
+				const result = await runCli(args, {
+					...options,
+					env: {
+						EXPECTED_ID: rotated.token_id,
+						EXPECTED_SECRET: rotated.s3_secret_access_key,
+					},
+				});
+				expect(result.code, result.stderr).toBe(0);
+				const current = readEnvFile(file);
+				expect(current.AWS_ACCESS_KEY_ID === rotated.token_id).toBe(
+					true,
+				);
+				expect(
+					current.AWS_SECRET_ACCESS_KEY ===
+						rotated.s3_secret_access_key,
+				).toBe(true);
+				expect(await keyCount()).toBe(initialCount);
+				if (args[0] === "env") continue;
+				expect(
+					existsSync(join(dir, `neon-${args[0]}`)),
+					result.stderr,
+				).toBe(true);
+			}
 		});
 
 		it("checkout moves the Object Storage and AI Gateway variables the file has to the new branch", async () => {
@@ -190,6 +394,12 @@ describe.sequential("e2e — neon env pull against the real API", () => {
 			expect(linked.code, linked.stderr).toBe(0);
 			const pulled = await runCli(["env", "pull"], inDir(dir));
 			expect(pulled.code, pulled.stderr).toBe(0);
+			const parent = readEnvFile(join(dir, ".env.local"));
+			expect(
+				Boolean(
+					parent.AWS_ACCESS_KEY_ID && parent.AWS_SECRET_ACCESS_KEY,
+				),
+			).toBe(true);
 
 			const checkedOut = await runCli(
 				["checkout", "e2e-bundled", "--create"],
@@ -203,6 +413,15 @@ describe.sequential("e2e — neon env pull against the real API", () => {
 			const newBranch = env.NEON_BRANCH_ID;
 			expect(newBranch, stderr).toMatch(/^br-/);
 			expect(newBranch, stderr).not.toBe(branchId);
+			expect(
+				Boolean(env.AWS_ACCESS_KEY_ID && env.AWS_SECRET_ACCESS_KEY),
+			).toBe(true);
+			expect(env.AWS_ACCESS_KEY_ID !== parent.AWS_ACCESS_KEY_ID).toBe(
+				true,
+			);
+			expect(
+				env.AWS_SECRET_ACCESS_KEY !== parent.AWS_SECRET_ACCESS_KEY,
+			).toBe(true);
 			expect(env.AWS_ENDPOINT_URL_S3, stderr).toMatch(
 				new RegExp(`^https://${newBranch}\\.`),
 			);

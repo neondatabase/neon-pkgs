@@ -5,7 +5,10 @@ import {
 	type NeonApi,
 	resolveEnvFiles,
 } from "@neon/config";
-import { NEON_ENV_VAR_KEYS } from "@neon-internals/env-core/env";
+import {
+	NEON_ENV_VAR_KEYS,
+	type NeonStorageEnv,
+} from "@neon-internals/env-core/env";
 import type { CredentialOutcome } from "@neon-internals/env-core/reuse-secrets";
 import chalk from "chalk";
 import type yargs from "yargs";
@@ -18,6 +21,7 @@ import {
 	resolveNeonEnvVars,
 } from "../dev/env.js";
 import {
+	envFileProblem,
 	mergeEnvFile,
 	readEnvFile,
 	resolveEnvFileTargets,
@@ -52,10 +56,18 @@ import {
 	displayPath,
 	formatPulledEnv,
 	pulledBranch,
+	reportStorageKeyCreated,
 	staleStorageWarning,
 } from "./env_output.js";
 
+export type PulledCredentials = {
+	storage?: Pick<NeonStorageEnv, "accessKeyId" | "secretAccessKey">;
+	gateway?: string;
+};
+
 export type EnvPullProps = BranchScopeProps & {
+	createStorageKey?: boolean;
+	onCredentials?: (credentials: PulledCredentials) => void;
 	/** Target dotenv file, relative to cwd. Defaults to {@link resolveEnvFilePath}'s choice in the project directory. */
 	file?: string;
 	/** Working directory to resolve neon.ts / write the .env file in. Defaults to cwd (tests). */
@@ -122,6 +134,11 @@ export const builder = (argv: yargs.Argv) =>
 				yargs
 					.usage("$0 env pull [options]")
 					.options({
+						"create-storage-key": {
+							type: "boolean",
+							describe:
+								"Create a separate Object Storage key even when a reusable key exists. By default, env pull creates one only when needed.",
+						},
 						file: {
 							describe:
 								"Target .env file to write, relative to cwd. Defaults to every " +
@@ -421,6 +438,13 @@ export const pull = async (
 		targets.map((target) => target.env),
 		branchId,
 	);
+	const env = { ...process.env, ...existingEnv };
+	const { accessKeyId, secretAccessKey } = NEON_ENV_VAR_KEYS.storage;
+	// A partial pair on disk must not borrow the other half from the shell.
+	if (accessKeyId in existingEnv || secretAccessKey in existingEnv) {
+		env[accessKeyId] = existingEnv[accessKeyId];
+		env[secretAccessKey] = existingEnv[secretAccessKey];
+	}
 
 	// Reuse `neon dev`'s tiered resolver (neon.ts policy -> plan gate -> fetchEnv, else
 	// pullConfig -> fetchEnv). Unlike dev, an unresolved context or failure is surfaced —
@@ -430,7 +454,21 @@ export const pull = async (
 			...location,
 			projectId: props.projectId,
 			branchId,
-			env: { ...process.env, ...existingEnv },
+			env,
+			storageKeyPolicy: {
+				create: props.createStorageKey ? "always" : "if-missing",
+				beforeCreate() {
+					if (listedFrom !== undefined) return;
+					for (const file of targetFiles) {
+						const problem = envFileProblem(file);
+						if (problem)
+							throw new Error(
+								`Cannot write ${file}: ${problem}.`,
+							);
+					}
+				},
+				onCreated: reportStorageKeyCreated,
+			},
 			...(policy !== undefined ? { policy: policy?.config ?? null } : {}),
 			...(props.services !== undefined
 				? { services: props.services }
@@ -454,6 +492,18 @@ export const pull = async (
 		});
 
 	const neonVars = pickSelectedVars(pickNeonVars(vars), selectedKeys);
+	props.onCredentials?.({
+		...(neonVars.AWS_ACCESS_KEY_ID &&
+			neonVars.AWS_SECRET_ACCESS_KEY && {
+				storage: {
+					accessKeyId: neonVars.AWS_ACCESS_KEY_ID,
+					secretAccessKey: neonVars.AWS_SECRET_ACCESS_KEY,
+				},
+			}),
+		...(neonVars.NEON_AI_GATEWAY_TOKEN && {
+			gateway: neonVars.NEON_AI_GATEWAY_TOKEN,
+		}),
+	});
 	if (Object.keys(neonVars).length === 0) {
 		const skippedUnsupportedOnly =
 			dropped !== null &&
@@ -771,6 +821,24 @@ export type AutoPullResult =
 	| PullOutcome
 	| { status: "skipped" }
 	| { status: "failed"; message: string };
+
+/** Keep hook secrets out of the report printed by the CLI. */
+export async function pullEnvBeforeHooks(
+	props: EnvPullProps & { envPull: boolean },
+	branch: ResolvedBranchRef,
+): Promise<PulledCredentials | "failed" | undefined> {
+	let credentials: PulledCredentials | undefined;
+	const result = await autoPullEnvAfterPin(
+		{
+			...props,
+			onCredentials: (resolved) => {
+				credentials = resolved;
+			},
+		},
+		branch,
+	);
+	return result.status === "failed" ? "failed" : credentials;
+}
 
 /**
  * Pull a freshly-pinned branch's Neon env vars into a local `.env`, bundled into `link` and

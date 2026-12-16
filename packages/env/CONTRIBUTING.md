@@ -90,10 +90,9 @@ sidecar file. Don't add one.
   that still exists on the branch, is not revoked or expired, and carries every scope the policy
   needs. A presence check is not enough: it cannot tell a real secret from a `.env.example`
   placeholder.
-- **Revocation is deliberately narrow.** Only credentials the persisted secrets named, and only
-  those minted under this package's own `neon-env <branch>` name. Anything else may belong to a
-  teammate, another checkout, or a deployed function, and nothing observable distinguishes those
-  from an orphan of our own. Widening this needs a very good argument.
+- **Revocation is deliberately narrow.** Only the superseded gateway credential named by the
+  persisted token and issued as `neon-env <branch>` is eligible. Any storage scope excludes it
+  because another checkout can reuse the same key.
 
 The call signature, since it is no longer documented anywhere a consumer can read:
 
@@ -111,11 +110,8 @@ const { vars, credential } = await fetchEnvReusingSecrets(config, {
 // credential.superseded — ids it replaced but left live (`revokeSuperseded: false`)
 ```
 
-`revokeSuperseded: false` is for a caller resolving a **subset** of a branch: object storage and
-the AI Gateway share one credential, so revoking the one your persisted secrets name can break a
-service the call is not rewriting. The cost is an orphaned credential, which is the safer of the
-two failures, and `credential.superseded` names it so the caller can report it rather than leave
-it invisible. `neon env pull --service` is why it exists.
+`neon env pull --service` passes `revokeSuperseded: false` because a scoped pull can leave
+other variables untouched. `credential.superseded` identifies the gateway credential left live.
 
 ## Testing this package
 

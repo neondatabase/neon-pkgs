@@ -18,7 +18,10 @@ import {
 	plan,
 	pullConfig,
 } from "@neon/config-runtime";
-import { NEON_ENV_VAR_KEYS } from "@neon-internals/env-core/env";
+import {
+	NEON_ENV_VAR_KEYS,
+	type StorageKeyPolicy,
+} from "@neon-internals/env-core/env";
 import {
 	type CredentialOutcome,
 	fetchEnvReusingSecrets,
@@ -44,6 +47,7 @@ import { StagingOnlyError } from "../utils/staging.js";
 
 export type DevEnvContext = {
 	cwd: string;
+	storageKeyPolicy?: StorageKeyPolicy;
 	/** The effective `--context-file`; its directory is the project directory. */
 	contextFile?: string;
 	projectId?: string;
@@ -1123,6 +1127,7 @@ const fetchAndProject = async (
 		projectId: ctx.projectId as string,
 		branch: ctx.branchId as string,
 		...apiOptions(ctx),
+		...(ctx.storageKeyPolicy && { storageKeyPolicy: ctx.storageKeyPolicy }),
 		...(ctx.env ? { env: ctx.env } : {}),
 		...(ctx.roleName ? { roleName: ctx.roleName } : {}),
 		...(opts.keys ? { keys: opts.keys } : {}),

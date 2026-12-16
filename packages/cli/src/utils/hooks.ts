@@ -12,10 +12,13 @@ import { runHook } from "@neon/config-runtime";
 import {
 	type FetchEnvKeysOptions,
 	fetchEnvKeys,
+	NEON_ENV_VAR_KEYS,
 	type ResolvedNeonEnv,
 } from "@neon-internals/env-core/env";
 
 import type { NeonApiClient } from "../api.js";
+import type { PulledCredentials } from "../commands/env.js";
+import { reportStorageKeyCreated } from "../commands/env_output.js";
 import { log } from "../log.js";
 import { loadProjectConfig } from "../project.js";
 
@@ -230,10 +233,41 @@ const runAfter = async (
 export const resolveHookEnv = async (
 	config: Config,
 	options: FetchEnvKeysOptions,
+	pulled?: PulledCredentials | "failed",
 ): Promise<HookEnv | undefined> => {
 	try {
-		const resolved = await fetchEnvKeys(config, options, null);
-		return shapeHookEnv(resolved);
+		const { accessKeyId, secretAccessKey } = NEON_ENV_VAR_KEYS.storage;
+		const credentials = pulled === "failed" ? undefined : pulled;
+		const env = await fetchEnvKeys(
+			config,
+			{
+				...options,
+				omitKeys: [
+					...(credentials?.storage
+						? [accessKeyId, secretAccessKey]
+						: []),
+					...(credentials?.gateway
+						? [NEON_ENV_VAR_KEYS.aiGateway.apiKey]
+						: []),
+				],
+				storageKeyPolicy: {
+					create: "if-missing",
+					beforeCreate() {
+						if (pulled === "failed")
+							throw new Error(
+								"Cannot create a credential after the env pull failed.",
+							);
+					},
+					onCreated: reportStorageKeyCreated,
+				},
+			},
+			null,
+		);
+		if (credentials?.storage && env.storage)
+			env.storage = { ...env.storage, ...credentials.storage };
+		if (credentials?.gateway && env.aiGateway)
+			env.aiGateway.apiKey = credentials.gateway;
+		return shapeHookEnv(env);
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err);
 		log.warning("Could not resolve env for the after hook: %s", message);

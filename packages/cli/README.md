@@ -658,9 +658,13 @@ Every services flag in the CLI takes those three spellings, the same value synta
 
 **A scoped pull is scoped in both directions.** An unscoped `env pull` owns the Neon-named variables: pointing a directory at a branch without Neon Auth prunes the stale `NEON_AUTH_*` lines. `--service` narrows that to the services you named, while `--env` narrows it to the exact keys you named, so `env pull -e DATABASE_URL` never touches `DATABASE_URL_UNPOOLED`. (`AWS_*` names collide with credentials you may set yourself, so a pull removes them only when they are another branch's Neon Object Storage credentials; see below.)
 
-**A scoped pull also never revokes a credential.** Where an unscoped pull revokes the credential it replaces, a scoped one leaves the old one live — it can't tell which other variables still use it. It says so when it happens; revoke it in the Neon Console if nothing does.
+**A scoped pull also never revokes a credential.** An unscoped pull can revoke an old CLI-issued AI Gateway credential it replaces if that credential has no storage scopes.
 
-`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` must be selected together. Neon issues them as one object-storage credential; pulling only one would pair a fresh half with whatever old half remains in the file.
+`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` must be selected together. `env pull` reuses a complete local pair if the key is live on the branch with read and write access. It refreshes the secret after rotation and keeps the saved secret for older keys that Neon cannot reveal. If the selected AI Gateway token uses the same credential, it refreshes both secrets. Without a usable local pair, it tries the branch default, then reuses a CLI key (`neon env pull` or `neon-env <branch>`) if exactly one is recoverable.
+
+When a branch has a bucket but no matching key, `neon env pull -s object-storage` creates a key and writes the storage variables. `neon env pull` does the same alongside the other selected services. To create a separate key even when one exists, run `neon env pull --service object-storage --create-storage-key`. Each use creates a key and leaves existing storage keys active.
+
+The pulls bundled with `link`, `init`, `checkout` (new or existing branch) and `deploy` follow the same rule when they select Object Storage. Checkout and deploy hooks receive the same credentials as the file. With `--no-env-pull`, after hooks resolve credentials in memory and create a key if needed. `neon dev` and `neon-env` leave storage keys active when switching to a branch default because other checkouts can still use them.
 
 Naming a service the branch does not have is an error, not an empty pull:
 

@@ -16,6 +16,12 @@ import { getCliName } from "../utils/cli_name.js";
 import type { ResolvedBranchRef } from "../utils/enrichers.js";
 import type { EnvFileWrite, PullOutcome, StaleStorage } from "./env.js";
 
+export function reportStorageKeyCreated(): void {
+	process.stderr.write(
+		"Created a new Object Storage key. Existing keys stay active.\n",
+	);
+}
+
 /** Wide enough for the longest label ("Object Storage") plus a gutter, so blocks align. */
 const LABEL_WIDTH = 16;
 
@@ -94,7 +100,12 @@ export const formatPulledEnv = (
 	relativeTo: string,
 	branch?: ResolvedBranchRef,
 ): string => {
-	const fresh = new Set(outcome.credential?.fresh ?? []);
+	const credential = outcome.credential;
+	const fresh = new Set(
+		credential?.fresh.filter(
+			(key) => groupOf(key) !== NEON_SERVICE_LABELS["object-storage"],
+		),
+	);
 	const count = outcome.written.length;
 	const source = branch ? ` from ${pulledBranch(branch)}` : "";
 	const files = outcome.files;
@@ -156,9 +167,20 @@ export const formatPulledEnv = (
 		);
 	}
 	if (fresh.size > 0) {
-		lines.push("  * new credential value");
+		lines.push("  * AI Gateway credential fetched");
 	}
-	const credential = outcome.credential;
+	switch (credential?.storageKey) {
+		case "kept":
+			lines.push(
+				"Kept the local Object Storage key. No storage keys were rotated or revoked.",
+			);
+			break;
+		case "revealed":
+			lines.push(
+				"Reused an existing Object Storage key. No storage keys were rotated or revoked.",
+			);
+			break;
+	}
 	if (credential?.issued && credential.revoked.length > 0) {
 		lines.push(
 			`Revoked the credential it replaced (${credential.revoked.join(", ")}).`,

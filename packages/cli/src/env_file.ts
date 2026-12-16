@@ -93,7 +93,10 @@ export const resolveEnvFileTargets = (
 	return { files, root };
 };
 
-const envFileProblem = (target: string, root: string): string | undefined => {
+export const envFileProblem = (
+	target: string,
+	root?: string,
+): string | undefined => {
 	const dir = dirname(target);
 	const dirStat = statSync(dir, { throwIfNoEntry: false });
 	if (dirStat === undefined) return `directory ${dir} does not exist`;
@@ -102,16 +105,18 @@ const envFileProblem = (target: string, root: string): string | undefined => {
 	if (!existing && lstatSync(target, { throwIfNoEntry: false })) {
 		return `${target} is a symlink to a missing file`;
 	}
-	// The schema checks the path as written; a symlink can still lead outside.
-	const realRoot = realpathSync(root);
-	const real = realpathSync(existing ? target : dir);
-	const fromRoot = relative(realRoot, real);
-	if (
-		fromRoot === ".." ||
-		fromRoot.startsWith(`..${sep}`) ||
-		isAbsolute(fromRoot)
-	) {
-		return `${existing ? target : dir} resolves to ${real}, outside ${realRoot}`;
+	// envFiles entries must stay inside the policy root, even through symlinks.
+	if (root !== undefined) {
+		const realRoot = realpathSync(root);
+		const real = realpathSync(existing ? target : dir);
+		const fromRoot = relative(realRoot, real);
+		if (
+			fromRoot === ".." ||
+			fromRoot.startsWith(`..${sep}`) ||
+			isAbsolute(fromRoot)
+		) {
+			return `${existing ? target : dir} resolves to ${real}, outside ${realRoot}`;
+		}
 	}
 	if (existing && statSync(target).isDirectory()) {
 		return `${target} is a directory`;
