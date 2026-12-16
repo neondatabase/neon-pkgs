@@ -1,5 +1,11 @@
 # @neon/tools
 
+## 3.3.0
+
+### Minor Changes
+
+- 4eaacbb: Restore `config` on `functions.deploy` input and output schemas now that Functions config variables are enabled across Neon projects, and describe `environment` as write-only secret variables.
+
 ## 3.2.2
 
 ### Patch Changes
