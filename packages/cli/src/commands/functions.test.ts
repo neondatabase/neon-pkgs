@@ -697,6 +697,97 @@ describe("functions", () => {
 		);
 	});
 
+	// --runtime defaults to nodejs24 and is never switched to Python by itself, so a Python
+	// project deployed without it fails the Node entry lookup. The error says what to pass.
+	test("deploy of a Python project without --runtime says to pass --runtime python314", async ({
+		testCliCommand,
+	}) => {
+		const dir = mkdtempSync(join(tmpdir(), "neonctl-python-"));
+		try {
+			writeFileSync(
+				join(dir, "pyproject.toml"),
+				'[project]\nname = "api"\n',
+			);
+			writeFileSync(join(dir, "main.py"), "app = 1\n");
+			const hint =
+				"This looks like a Python project. Pass --runtime python314 " +
+				"(and --entrypoint if the app isn't main:app).";
+			await testCliCommand(
+				[
+					"functions",
+					"deploy",
+					"pyfunc",
+					"--src",
+					dir,
+					"--no-wait",
+					"--project-id",
+					"test-project-123456",
+					"--branch",
+					"main",
+				],
+				{
+					mockDir: "single_org",
+					snapshot: false,
+					code: 1,
+					stderr: `ERROR: No entry file found in ${dir}. Expected one of: index.ts, index.js, index.mjs. ${hint}`,
+				},
+			);
+			await testCliCommand(
+				[
+					"functions",
+					"deploy",
+					"pyfunc",
+					"--src",
+					dir,
+					"--no-bundle",
+					"--no-wait",
+					"--project-id",
+					"test-project-123456",
+					"--branch",
+					"main",
+				],
+				{
+					mockDir: "single_org",
+					snapshot: false,
+					code: 1,
+					stderr: expect.stringContaining(hint),
+				},
+			);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("deploy of a directory with no entry file and no Python project gives no Python hint", async ({
+		testCliCommand,
+	}) => {
+		const dir = mkdtempSync(join(tmpdir(), "neonctl-empty-"));
+		try {
+			await testCliCommand(
+				[
+					"functions",
+					"deploy",
+					"emptyfunc",
+					"--src",
+					dir,
+					"--no-wait",
+					"--project-id",
+					"test-project-123456",
+					"--branch",
+					"main",
+				],
+				{
+					mockDir: "single_org",
+					snapshot: false,
+					code: 1,
+					stderr: `ERROR: No entry file found in ${dir}. Expected one of: index.ts, index.js, index.mjs.`,
+				},
+			);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
 	test("delete", async ({ testCliCommand }) => {
 		await testCliCommand(
 			[
