@@ -67,7 +67,7 @@ interface Message {
 
 const realtime = createRealtime({
   secret: process.env.NEON_REALTIME_SECRET!,
-  db: "neondb", // the database name from DATABASE_URL (neondb by default)
+  db: "neondb", // must match the database in your DATABASE_URL; the SDK does not read it
 });
 
 app.post("/api/messages/live", async (request, response) => {
@@ -150,7 +150,7 @@ pass a concrete query directly to `subscribe()`:
 ```ts
 const realtime = createRealtime({
   secret: process.env.NEON_REALTIME_SECRET!,
-  db: "neondb", // the database name from DATABASE_URL (neondb by default)
+  db: "neondb", // must match the database in your DATABASE_URL; the SDK does not read it
   url: process.env.NEON_REALTIME_URL!,
   logLevel: "warn",
 });
