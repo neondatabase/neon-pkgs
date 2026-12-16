@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import * as z from "zod";
+import { zBranchCreateRequest } from "./generated/zod.gen.js";
 import {
 	createNeonTool,
 	createNeonTools,
@@ -68,6 +69,63 @@ const createBranchTools = (options: NeonToolsClientOptions = {}) => {
 };
 
 describe("branches.create", () => {
+	test("accounts for every branch field in the generated request", () => {
+		const { inputSchema } = createNeonTool("branches.create", {});
+		const fields = zBranchCreateRequest.shape.branch.unwrap().shape;
+		const omitted = Object.keys(fields).filter(
+			(key) => !(key in inputSchema.shape),
+		);
+		expect(omitted.sort()).toEqual([
+			"archived",
+			"expires_at",
+			"init_source",
+			"protected",
+			"realtime",
+		]);
+	});
+
+	test("accepts a Postgres LSN or RFC 3339 timestamp and rejects malformed points", () => {
+		const { inputSchema } = createNeonTool("branches.create", {});
+		expect(
+			z.toJSONSchema(inputSchema).properties?.parent_timestamp,
+		).toEqual({
+			type: "string",
+			format: "date-time",
+			description: expect.any(String),
+		});
+		const project_id = "project-id";
+		for (const point of [
+			{ parent_lsn: "0/19FEBF0" },
+			{ parent_timestamp: "2026-01-02T03:04:05.123Z" },
+			{ parent_timestamp: "2026-01-02T03:04:05-08:00" },
+		]) {
+			expect(inputSchema.parse({ project_id, ...point })).toEqual({
+				project_id,
+				...point,
+			});
+		}
+		for (const point of [
+			{ parent_lsn: "0/G" },
+			{ parent_timestamp: "yesterday" },
+		]) {
+			expect(
+				inputSchema.safeParse({ project_id, ...point }).success,
+			).toBe(false);
+		}
+	});
+
+	test("rejects both recovery points after project injection", async () => {
+		const tool = createNeonTool("branches.create", {
+			inject: { projectId: "project-id", omitFromSchema: true },
+		});
+		await expect(
+			tool.execute({
+				parent_lsn: "0/19FEBF0",
+				parent_timestamp: "2026-01-02T03:04:05Z",
+			}),
+		).rejects.toThrow("Pass parent_lsn or parent_timestamp, not both.");
+	});
+
 	test("posts a read-write endpoint and returns the branch without a connection string", async () => {
 		const { requests, tools } = createBranchOnlyTools();
 

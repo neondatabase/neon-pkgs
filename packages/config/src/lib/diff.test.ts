@@ -42,6 +42,74 @@ describe("diffConfig", () => {
 		]);
 	});
 
+	test("creates a Neon-Auth Data API before Neon Auth so the Data API never races POST /auth", () => {
+		const diff = diffConfig(
+			{
+				authEnabled: true,
+				dataApiEnabled: true,
+				dataApi: { authProvider: "neon" },
+			},
+			remote,
+			{ updateExisting: false },
+		);
+		expect(diff.plan).toEqual([
+			{
+				kind: "enable-data-api",
+				projectId: "proj",
+				branchId: "br-main",
+				branchName: "main",
+				databaseName: "neondb",
+				input: { authProvider: "neon" },
+			},
+			{
+				kind: "enable-auth",
+				projectId: "proj",
+				branchId: "br-main",
+				branchName: "main",
+				databaseName: "neondb",
+			},
+		]);
+	});
+
+	test("keeps Neon Auth first when the Data API does not use it or already exists", () => {
+		const external = diffConfig(
+			{
+				authEnabled: true,
+				dataApiEnabled: true,
+				dataApi: {
+					authProvider: "external",
+					jwksUrl: "https://idp.example.com/jwks.json",
+				},
+			},
+			remote,
+			{ updateExisting: false },
+		);
+		expect(external.plan.map((p) => p.kind)).toEqual([
+			"enable-auth",
+			"enable-data-api",
+		]);
+
+		const existingDataApi = diffConfig(
+			{
+				authEnabled: true,
+				dataApiEnabled: true,
+				dataApi: { authProvider: "neon" },
+			},
+			{
+				...remote,
+				services: {
+					databaseName: "neondb",
+					authEnabled: false,
+					dataApiEnabled: true,
+				},
+			},
+			{ updateExisting: false },
+		);
+		expect(existingDataApi.plan.map((p) => p.kind)).toEqual([
+			"enable-auth",
+		]);
+	});
+
 	test("enable-data-api carries the resolved create input (auth wiring + settings)", () => {
 		const diff = diffConfig(
 			{

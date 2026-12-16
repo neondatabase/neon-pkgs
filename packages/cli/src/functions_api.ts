@@ -9,10 +9,15 @@ export type NeonFunctionDeployment = {
 	memory_mib: number;
 	runtime: string;
 	created_at: string;
-	// Env variable NAMES, secrets and config alike, sorted by the server.
-	// Secret values are write-only; config values are returned in the
-	// response's `config` map.
+	// Names of ALL env variables, secrets and config alike, sorted by the
+	// server. `secrets` and `config` split the same names by class. Omitted
+	// when empty.
 	environment?: string[];
+	// Names of the write-only secrets, sorted by the server. Values are never
+	// returned by the API. Omitted when empty.
+	secrets?: string[];
+	// Config variables: name to value. Values are readable. Omitted when empty.
+	config?: Record<string, string>;
 	// Build failure reason; present only when status is 'failed'.
 	error?: string;
 };
@@ -96,7 +101,8 @@ export const deleteFunction = async (
 export type DeployParams = {
 	zip: Uint8Array;
 	runtime: string;
-	environment?: string; // JSON-encoded string-to-string map
+	environment?: string; // JSON-encoded string-to-string map: patch of the secret set
+	config?: string; // JSON-encoded string-to-string map: patch of the config set
 };
 
 export const createDeployment = async (
@@ -114,6 +120,7 @@ export const createDeployment = async (
 	form.append("zip", new Blob([params.zip as BlobPart]), "bundle.zip");
 	form.append("runtime", params.runtime);
 	if (params.environment) form.append("environment", params.environment);
+	if (params.config) form.append("config", params.config);
 
 	// The deploy POST returns an operation the CLI cannot poll; the body is
 	// ignored. We only need the request to succeed.

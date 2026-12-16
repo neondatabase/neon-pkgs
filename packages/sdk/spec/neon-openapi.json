@@ -5811,6 +5811,70 @@
                     }
                 }
             },
+            "patch": {
+                "x-stability-level": "beta",
+                "summary": "Switch role authentication",
+                "description": "Switches an existing role between password and OIDC authentication without\nchanging its ownership or grants. Requires project write access.\nAuthentication switching must be enabled for the owning organization and\nproject cell; otherwise, this endpoint returns 404.\nSwitching to OIDC removes the password. Switching to password returns a new\npassword, not the old one. Wait for the returned operations to complete before reconnecting.\nOnly password-to-OIDC and OIDC-to-password transitions are supported; same-mode\nrequests, OAuth/no-login roles, and updates to existing OIDC configuration are rejected.\nOIDC is available only for projects linked to an active Vercel Marketplace\ninstallation. Console derives the issuer, signing-key endpoint, and audience;\ncallers cannot supply OIDC trust configuration.\nSwitching to an issuer already used by another OIDC role on the branch with\na different provider or audience is also rejected.\nVercel environment variables are not updated automatically. When switching\nback to password authentication, securely store the new password and update\nyour application's credentials before reconnecting.\n",
+                "tags": [
+                    "Branch"
+                ],
+                "operationId": "updateProjectBranchRole",
+                "parameters": [
+                    {
+                        "name": "X-Neon-Idempotency-Key",
+                        "in": "header",
+                        "description": "Reuse this key when retrying the same authentication switch.",
+                        "schema": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 100
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/RoleUpdateRequest"
+                            },
+                            "examples": {
+                                "oidc": {
+                                    "summary": "Switch to OIDC authentication",
+                                    "value": {
+                                        "role": {
+                                            "type": "oidc"
+                                        }
+                                    }
+                                },
+                                "password": {
+                                    "summary": "Switch back to password authentication",
+                                    "value": {
+                                        "role": {
+                                            "type": "password"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Updated role and operations applying the change. When switching to password\nauthentication, the role includes a newly generated password.\n",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/RoleOperations"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "$ref": "#/components/responses/GeneralError"
+                    }
+                }
+            },
             "delete": {
                 "summary": "Delete role",
                 "description": "Deletes the specified Postgres role from the branch.\nFor related information, see [Manage roles](https://neon.com/docs/manage/roles/).\n",
@@ -7797,7 +7861,7 @@
             ],
             "get": {
                 "summary": "Retrieve organization spending notification threshold",
-                "description": "Returns the organization's monthly spending notification threshold, in cents.\nNeon emails organization admins when monthly charges reach 80% and 100% of the threshold.\nThe threshold is an alert only: it doesn't cap spending or suspend computes.\n`spending_limit_cents: null` indicates that no threshold is set.\nAvailable to organization members with read access on Launch and Scale plans only. Other plans return `422`.\nSee [Spending notifications](https://neon.com/docs/introduction/spending-notifications).\n",
+                "description": "Returns the organization's monthly spending notification threshold, in cents, and spending limit status.\nNeon emails organization admins when monthly charges reach 80% and 100% of the threshold.\nService suspension follows the saved `spending_limit_enabled` setting.\n`spending_limit_cents: null` indicates that no limit is currently set.\nAvailable to organization members with read access on Launch V3 and Scale V3.\nOther paid plans require the organization spending-limit rollout. Free plans and\npaid plans outside their required rollout return `422`.\n",
                 "tags": [
                     "Organizations"
                 ],
@@ -7821,7 +7885,7 @@
             },
             "put": {
                 "summary": "Set organization spending notification threshold",
-                "description": "Sets a monthly spending notification threshold for the organization, in cents.\nNeon emails organization admins when monthly charges reach 80% and 100% of the threshold.\nThe threshold is an alert only: computes keep running when it's reached.\nTo remove the threshold, send a DELETE request to this endpoint.\nAvailable to organization admins on Launch and Scale plans only. Other plans return `422`.\nSee [Spending notifications](https://neon.com/docs/introduction/spending-notifications).\n",
+                "description": "Sets the monthly spending limit for the specified organization.\nTo remove a previously configured limit, send a DELETE request to this endpoint.\nWhen a limit is configured, email notifications are sent at 80% and 100% of the limit.\nNew limits default to suspension when service suspension is available for the organization.\nSet `spending_limit_enabled` to false to create a notification-only limit.\nWhen `spending_limit_enabled` is true, reaching the observed current-invoice limit suspends eligible services.\nAmount-only updates to existing limits preserve the current enforcement setting.\nConfiguration is saved even before current-invoice usage is available. An enabled limit\nawaiting evaluation returns null usage and observation time, with status and enforcement_status\npending. An existing unexpired restriction continues to report reached until a valid decision\nclears it or it expires; increases and disables can recover without a fresh observation.\nAvailable to organization admins on Launch V3 and Scale V3. Other paid plans require\nthe organization spending-limit rollout. Free plans and paid plans outside their\nrequired rollout return `422`.\nSee [Spending notifications](https://neon.com/docs/introduction/spending-notifications).\n",
                 "tags": [
                     "Organizations"
                 ],
@@ -7855,7 +7919,7 @@
             },
             "delete": {
                 "summary": "Remove organization spending notification threshold",
-                "description": "Removes the organization's monthly spending notification threshold, which stops the spending notification emails.\nIdempotent: removing an already-unset threshold still succeeds.\nAvailable to organization admins on Launch and Scale plans only. Other plans return `422`.\n",
+                "description": "Removes the configured monthly spending limit for the specified organization.\nIdempotent \u2014 removing an already-unset limit still succeeds.\nAvailable to organization admins on non-free plans, including during rollout rollback.\nFree plans return `422`.\n",
                 "tags": [
                     "Organizations"
                 ],
@@ -7868,6 +7932,44 @@
                             "application/json": {
                                 "schema": {
                                     "$ref": "#/components/schemas/EmptyResponse"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "$ref": "#/components/responses/GeneralError"
+                    }
+                }
+            }
+        },
+        "/organizations/{org_id}/billing/spending_limit/disable": {
+            "parameters": [
+                {
+                    "name": "org_id",
+                    "in": "path",
+                    "description": "The Neon organization ID",
+                    "required": true,
+                    "schema": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9-]{1,60}$"
+                    }
+                }
+            ],
+            "post": {
+                "summary": "Disable organization spending limit enforcement",
+                "description": "Disables service suspension without changing the spending notification threshold or emails.\nThis operation takes no request body and changes only `spending_limit_enabled` to false.\nIt preserves concurrent changes to the amount and does not recreate an unset or deleted limit.\nIdempotent: disabling an already-disabled or unset limit succeeds.\nNo current-invoice observation is required, and recovery remains available when the\norganization's enforcement feature is disabled. Spending notifications must be available.\nA successful response acknowledges the configuration update; service recovery is asynchronous.\nAvailable to organization admins on non-free plans. Other plans return `422`.\n",
+                "tags": [
+                    "Organizations"
+                ],
+                "x-stability-level": "beta",
+                "operationId": "disableOrganizationSpendingLimit",
+                "responses": {
+                    "200": {
+                        "description": "The preserved spending notification threshold and updated spending limit status.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/SpendingLimitResponse"
                                 }
                             }
                         }
@@ -11090,7 +11192,7 @@
                 }
             },
             "GeneralError": {
-                "description": "General Error.\n\nThe request may or may not be safe to retry, depending on the HTTP method, response status code,\nand whether a response was received.\n\n- If no response is returned from the API, a network error or timeout likely occurred.\n- In some cases, the request may have reached the server and been successfully processed, but the response failed to reach the client. As a result, retrying non-idempotent requests can lead to unintended results.\n\nThe following HTTP methods are considered non-idempotent: `POST`, `PATCH`, `DELETE`, and `PUT`. Retrying these methods is generally **not safe**.\nThe following methods are considered idempotent: `GET`, `HEAD`, and `OPTIONS`. Retrying these methods is **safe** in the event of a network error or timeout.\n\nAny request that returns a `503 Service Unavailable` response is always safe to retry.\n\nAny request that returns a `423 Locked` response is safe to retry. `423 Locked` indicates that the resource is temporarily locked, for example, due to another operation in progress.\n",
+                "description": "General Error.\n\nHTTP `403` uses this shared envelope. Spending-limit denials return\n`code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.\nNon-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.\nBilling settings and recovery operations remain available during suspension.\n\nThe request may or may not be safe to retry, depending on the HTTP method, response status code,\nand whether a response was received.\n\n- If no response is returned from the API, a network error or timeout likely occurred.\n- In some cases, the request may have reached the server and been successfully processed, but the response failed to reach the client. As a result, retrying non-idempotent requests can lead to unintended results.\n\nThe following HTTP methods are considered non-idempotent: `POST`, `PATCH`, `DELETE`, and `PUT`. Retrying these methods is generally **not safe**.\nThe following methods are considered idempotent: `GET`, `HEAD`, and `OPTIONS`. Retrying these methods is **safe** in the event of a network error or timeout.\n\nAny request that returns a `503 Service Unavailable` response is always safe to retry.\n\nAny request that returns a `423 Locked` response is safe to retry. `423 Locked` indicates that the resource is temporarily locked, for example, due to another operation in progress.\n",
                 "content": {
                     "application/json": {
                         "schema": {
@@ -14668,6 +14770,32 @@
                     }
                 }
             },
+            "RoleUpdateRequest": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                    "role"
+                ],
+                "properties": {
+                    "role": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                            "type"
+                        ],
+                        "properties": {
+                            "type": {
+                                "type": "string",
+                                "description": "Use oidc for token authentication or password for a new password.",
+                                "enum": [
+                                    "password",
+                                    "oidc"
+                                ]
+                            }
+                        }
+                    }
+                }
+            },
             "RoleResponse": {
                 "type": "object",
                 "required": [
@@ -14882,7 +15010,7 @@
                         "description": "Details of the subscription plan associated with the billing account."
                     },
                     "spending_limit_cents": {
-                        "description": "Monthly spending notification threshold in cents, on Launch and\nScale plans. When set, Neon sends email notifications at 80% and\n100% of this threshold; computes are not suspended. `null` means no\nthreshold is configured.\n",
+                        "description": "Monthly spending limit in cents for non-free plans. When set,\nnotifications are sent at 80% and 100% of this limit. `null`\nmeans no limit is configured. Service suspension follows the saved spending limit setting.\n",
                         "type": "integer",
                         "format": "int64",
                         "nullable": true
@@ -14896,12 +15024,36 @@
                 ],
                 "properties": {
                     "spending_limit_cents": {
-                        "description": "Monthly spending notification threshold in cents. Must be positive.\nTo remove a previously configured threshold, send a DELETE request\nto the spending_limit endpoint \u2014 `0` and `null` are rejected here.\nThe threshold is alert-only: notifications are sent at 80% and 100%,\nbut computes are not suspended. Setting a threshold below the\nperiod's already-accrued spend is permitted and triggers the\nover-limit notification on the next worker run.\n",
+                        "description": "Monthly spending limit in cents. Must be positive. To remove a\npreviously configured limit, send a DELETE request to the\nspending_limit endpoint \u2014 `0` and `null` are rejected here.\nNotifications fire at 80% and 100%. New limits default to suspension\nwhen service suspension is available for the organization. Amount-only\nupdates to existing limits preserve the current enforcement setting.\n",
                         "type": "integer",
                         "format": "int64",
                         "minimum": 1
+                    },
+                    "spending_limit_enabled": {
+                        "description": "Suspend eligible services when observed current-invoice usage reaches\nthis amount. Omission defaults to true for new limits when service suspension\nis available, and preserves the saved setting for existing limits.\nFalse disables suspension while retaining spending notifications.\nMonitoring can lag usage by 1-2 hours and storage charges continue.\n",
+                        "type": "boolean"
                     }
                 }
+            },
+            "SpendingLimitStatus": {
+                "type": "string",
+                "enum": [
+                    "off",
+                    "pending",
+                    "active",
+                    "approaching",
+                    "reached"
+                ],
+                "description": "off means suspension is disabled; pending awaits usable current-invoice usage. active means usage is below 80% of the limit, or a previous block can safely be released without fresh usage. approaching means usage is at least 80% and below the limit. reached means the observed limit was reached or an unexpired block is retained. Unavailable is a UI condition for failed or incomplete status reads, not a wire value. See the spending-limit runbook for recovery and state transitions.\n"
+            },
+            "SpendingLimitEnforcementStatus": {
+                "type": "string",
+                "enum": [
+                    "off",
+                    "pending",
+                    "applied"
+                ],
+                "description": "off means suspension is disabled and no recovery acknowledgement is pending; pending means evaluation or target acknowledgement is outstanding, including recovery; applied means every known target acknowledged the current enabled decision. It does not confirm that every workload finished stopping.\n"
             },
             "SpendingLimitResponse": {
                 "type": "object",
@@ -14914,6 +15066,45 @@
                         "type": "integer",
                         "format": "int64",
                         "nullable": true
+                    },
+                    "spending_limit_enabled": {
+                        "type": "boolean",
+                        "description": "Whether service suspension is enabled for the organization's spending limit."
+                    },
+                    "current_usage_cents": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true,
+                        "description": "Latest observed cost of the current open invoice; null when unavailable."
+                    },
+                    "usage_observed_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true,
+                        "description": "When the current invoice cost was last successfully observed."
+                    },
+                    "invoice_period_id": {
+                        "type": "string",
+                        "description": "The current invoice's consumption-period identifier."
+                    },
+                    "status": {
+                        "$ref": "#/components/schemas/SpendingLimitStatus"
+                    },
+                    "enforcement_status": {
+                        "$ref": "#/components/schemas/SpendingLimitEnforcementStatus"
+                    },
+                    "period_ends_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "description": "Next UTC calendar-month boundary, when Console evaluates and explicitly clears or replaces the restriction."
+                    },
+                    "monitoring_delay": {
+                        "type": "string",
+                        "description": "Expected usage detection delay, currently 1-2 hours."
+                    },
+                    "warning": {
+                        "type": "string",
+                        "description": "Explains when observed usage already reaches the proposed enforced limit."
                     }
                 }
             },
@@ -15916,8 +16107,8 @@
                     },
                     "jwt_role_claim_key": {
                         "type": "string",
-                        "description": "JWT claim key to use for role extraction",
-                        "default": ".role"
+                        "description": "JSON path to the JWT claim that holds the database role: `$` followed by `.name`, `[\"key\"]` or `[n]` segments, such as `$.role` or `$.user.role`.",
+                        "default": "$.role"
                     },
                     "jwt_cache_max_lifetime": {
                         "type": "integer",

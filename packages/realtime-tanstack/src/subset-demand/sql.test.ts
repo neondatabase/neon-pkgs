@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { IR } from "@tanstack/db";
 import { describe, expect, it } from "vitest";
 
@@ -13,6 +14,32 @@ const compile = (demand: SubsetDemand) =>
 	compileSubsetRead(decodeSubsetDemand(encodeSubsetDemand(demand)));
 
 describe("TanStack subset SQL boundary", () => {
+	const fixture = JSON.parse(
+		readFileSync(
+			new URL("../../fixtures/demand-conformance.json", import.meta.url),
+			"utf8",
+		),
+	) as {
+		cases: {
+			label: string;
+			payload: unknown;
+			sql: string;
+			parameters: unknown[];
+		}[];
+	};
+
+	it.each(fixture.cases)("matches the pinned evaluator fixture: $label", ({
+		payload,
+		sql,
+		parameters,
+	}) => {
+		const compiled = compileSubsetRead(decodeSubsetDemand(payload));
+		expect({ sql: compiled.sql, parameters: compiled.parameters }).toEqual({
+			sql,
+			parameters,
+		});
+	});
+
 	it.each([
 		"\0",
 		"\ud800",

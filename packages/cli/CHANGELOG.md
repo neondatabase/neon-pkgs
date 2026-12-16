@@ -1,5 +1,70 @@
 # neon
 
+## 9.19.2
+
+### Patch Changes
+
+- CLI telemetry records the referring docs page or skill from `--referrer=<slug>` or `NEON_REFERRER`, for example `neon init --referrer=pglite`. The flag is hidden from `--help`.
+
+## 9.19.1
+
+### Patch Changes
+
+- 975e2a3: `neon skills`, `neon skills update`, `neon init`, and `neon bootstrap` run the skills CLI and its dependencies from releases at least 7 days old, so installs succeed behind registries and proxies that enforce a release cooldown. Stricter npm `before` or `min-release-age` settings still apply, and npm's `offline` setting skips the flag.
+
+## 9.19.0
+
+### Minor Changes
+
+- 70f7df6: A Function env declaration in `neon.ts` takes `type: "secret" | "config"`. `"secret"` stays the default. `neon deploy` and `neon config apply` deploy `type: "config"` variables as readable config variables, and `neon config plan` lists them on `config set` and `config unset` lines. `neon functions get --list-env-variables` names its column `Type`.
+
+### Patch Changes
+
+- d03c907: When you are signed out, `neon init -y --project-name <name> --region-id <region>` now also suggests `neon claim create` with that name and region. `neon link --project-name <name> --region-id <region>` run without a terminal suggests the same, instead of a bare `neon claim create` that created the project in the default region.
+- Updated dependencies [70f7df6]
+- Updated dependencies [bee0bd2]
+  - @neon/config@1.16.0
+  - @neon/config-runtime@1.15.0
+  - @neon/sdk@7.24.1
+
+## 9.18.0
+
+### Minor Changes
+
+- 4f763b7: `neon functions get --list-env-variables` now lists each variable with its class (`secret` or `config`) and, for config variables, its value.
+
+## 9.17.0
+
+### Minor Changes
+
+- c1ad15b: `envFiles` in `neon.ts` lists the env files, relative to `neon.ts`, that `neon env pull` and the pull in `neon link`, `neon checkout`, and `neon deploy` write, as an array or as a function of the pulled branch such as `(branch) => branch.isProtected ? ["apps/web/.env.local"] : ["apps/web/.env.local", "packages/database/.env"]`. A file the list leaves out keeps what an earlier pull wrote, so avoid lists where a framework loads that file over a listed one.
+
+### Patch Changes
+
+- Updated dependencies [c1ad15b]
+  - @neon/config@1.15.0
+  - @neon/config-runtime@1.14.14
+
+## 9.16.2
+
+### Patch Changes
+
+- 46d09a3: `neon deploy`, `neon config apply`, and `pushConfig` no longer fail intermittently with `Neon Auth already exists for this branch` when `neon.ts` enables both `auth` and `dataApi`.
+- Updated dependencies [46d09a3]
+  - @neon/config@1.14.22
+  - @neon/config-runtime@1.14.13
+
+## 9.16.1
+
+### Patch Changes
+
+- Updated dependencies [e9e973b]
+- Updated dependencies [77b736a]
+- Updated dependencies [77b736a]
+  - @neon/config-runtime@1.14.12
+  - @neon/config@1.14.21
+  - @neon/sdk@7.24.0
+
 ## 9.16.0
 
 ### Minor Changes

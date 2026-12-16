@@ -69,4 +69,40 @@ describe("e2e — branch policy lifecycle", () => {
 			expect(endpoint?.autoscalingLimitMaxCu).toBe(3);
 		},
 	);
+
+	e2eTest(
+		"enables Neon Auth and a Neon-Auth Data API in one push",
+		async ({ track }) => {
+			const scope = await detectApiKeyScope();
+			if (scope.kind !== "org-or-user") return;
+			const api = makeRealApi();
+			const projectId = await bootstrapProject(api, {
+				name: uniqueProjectName("auth-data-api"),
+				region: DEFAULT_REGION,
+			});
+			track(projectId);
+			const main = (await api.listBranches(projectId)).find(
+				(b) => b.isDefault,
+			);
+			if (!main) throw new Error("missing default branch");
+
+			const result = await pushConfig(
+				defineConfig({ auth: true, dataApi: true }),
+				{ api, projectId, branchId: main.id },
+			);
+
+			expect(
+				result.applied
+					.filter((change) => change.kind === "service")
+					.map((change) => change.identifier),
+			).toEqual(["dataApi", "auth"]);
+			expect(await api.getNeonAuth(projectId, main.id)).not.toBeNull();
+			const databases = await api.listBranchDatabases(projectId, main.id);
+			const databaseName = databases[0]?.name;
+			if (!databaseName) throw new Error("missing default database");
+			expect(
+				await api.getNeonDataApi(projectId, main.id, databaseName),
+			).toMatchObject({ authProvider: "neon_auth" });
+		},
+	);
 });
