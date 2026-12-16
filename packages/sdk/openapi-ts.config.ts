@@ -1,4 +1,5 @@
 import { defineConfig } from "@hey-api/openapi-ts";
+import { patchLogDescriptions } from "./scripts/log-descriptions.mjs";
 
 export default defineConfig({
 	input: "./spec/neon-openapi.json",
@@ -14,6 +15,7 @@ export default defineConfig({
 			// the `auth` callback once per scheme. Drop the cookie schemes so the key goes
 			// only in the `Authorization` header.
 			input: (spec) => {
+				patchLogDescriptions(spec);
 				if (!("components" in spec)) {
 					throw new Error("Expected an OpenAPI 3 spec");
 				}

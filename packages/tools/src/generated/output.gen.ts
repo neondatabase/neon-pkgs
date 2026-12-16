@@ -258,6 +258,8 @@ export const Role = z.looseObject({ branch_id: z.string(), name: z.string(), pas
 
 export const RoleCreateRequest = z.looseObject({ role: z.looseObject({ name: z.string(), no_login: z.boolean().nullish() }) });
 
+export const RoleUpdateRequest = z.looseObject({ role: z.looseObject({ type: z.string() }) });
+
 export const RoleResponse = z.looseObject({ role: Role });
 
 export const JWKSResponse = z.looseObject({ jwks: JWKS });
@@ -276,9 +278,13 @@ export const BillingPaymentMethod = z.string();
 
 export const BillingAccount = z.looseObject({ state: BillingAccountState, payment_source: PaymentSource, subscription_type: BillingSubscriptionType, payment_method: BillingPaymentMethod, quota_reset_at_last: z.string(), name: z.string(), email: z.string(), address_city: z.string(), address_country: z.string(), address_country_name: z.string().nullish(), address_line1: z.string(), address_line2: z.string(), address_postal_code: z.string(), address_state: z.string(), orb_portal_url: z.string().nullish(), tax_id: z.string().nullish(), tax_id_type: z.string().nullish(), plan_details: PlanDetails.nullish(), spending_limit_cents: z.number().nullable().nullish() });
 
-export const SpendingLimitUpdateRequest = z.looseObject({ spending_limit_cents: z.number() });
+export const SpendingLimitUpdateRequest = z.looseObject({ spending_limit_cents: z.number(), spending_limit_enabled: z.boolean().nullish() });
 
-export const SpendingLimitResponse = z.looseObject({ spending_limit_cents: z.number().nullable() });
+export const SpendingLimitStatus = z.string();
+
+export const SpendingLimitEnforcementStatus = z.string();
+
+export const SpendingLimitResponse = z.looseObject({ spending_limit_cents: z.number().nullable(), spending_limit_enabled: z.boolean().nullish(), current_usage_cents: z.number().nullable().nullish(), usage_observed_at: z.string().nullable().nullish(), invoice_period_id: z.string().nullish(), status: SpendingLimitStatus.nullish(), enforcement_status: SpendingLimitEnforcementStatus.nullish(), period_ends_at: z.string().nullish(), monitoring_delay: z.string().nullish(), warning: z.string().nullish() });
 
 export const Database = z.looseObject({ id: z.number(), branch_id: z.string(), name: z.string(), owner_name: z.string(), created_at: z.string(), updated_at: z.string() });
 

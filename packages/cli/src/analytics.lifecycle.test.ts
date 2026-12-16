@@ -376,3 +376,47 @@ describe("CLI Error payload", () => {
 		expect(JSON.stringify(events)).not.toMatch(/acme-prod|\bbob\b/);
 	});
 });
+
+describe("referrer attribution lifecycle", () => {
+	it("attaches referrer to CLI Started, cli_init_start, cli_init_end, and cli_command_success", async () => {
+		const api = await listen((req, res) => {
+			if (req.url?.startsWith("/auth")) {
+				json(res, {
+					account_id: "acct-1",
+					auth_method: "api_key_user",
+					auth_data: "key-1",
+				});
+			} else if (req.url?.startsWith("/users/me")) {
+				json(res, { id: "user-1" });
+			}
+		});
+		try {
+			const { analytics, args } = await setup(api.url);
+			const initArgs = { ...args, _: ["init"], referrer: "pglite" };
+
+			analytics.analyticsMiddleware(initArgs);
+			analytics.trackEvent("cli_init_start", {
+				init_run_id: "run-1",
+			});
+			analytics.trackEvent("cli_init_end", {
+				init_run_id: "run-1",
+				outcome: "success",
+			});
+			analytics.trackCommandSuccess(initArgs);
+			await analytics.closeAnalytics();
+
+			const tracked = events.filter((e) => e.type === "track");
+			expect(tracked.map((e) => e.event)).toEqual([
+				"CLI Started",
+				"cli_init_start",
+				"cli_init_end",
+				"cli_command_success",
+			]);
+			for (const event of tracked) {
+				expect(event.properties?.referrer).toBe("pglite");
+			}
+		} finally {
+			await api.close();
+		}
+	});
+});
