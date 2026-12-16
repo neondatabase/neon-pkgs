@@ -23,6 +23,7 @@ import type {
 	ProjectPermission,
 	Realtime,
 	RealtimeSecret,
+	RoleUpdateRequest,
 	RotateCredentialResponse,
 	ScheduleTrigger,
 	Snapshot,
@@ -34,7 +35,17 @@ import type { Page, Paginated } from "./paginate.js";
 import type { BranchConnection } from "./resources/branches.js";
 import type { NeonIncidentsReport } from "./resources/incidents.js";
 import type { ProjectConnection } from "./resources/projects.js";
+import type { RolesUpdateParams } from "./resources/roles.js";
 import type { NeonResult } from "./result.js";
+
+it("requires an authentication type for raw and ergonomic role updates", () => {
+	expectTypeOf<RoleUpdateRequest["role"]["type"]>().toEqualTypeOf<
+		"password" | "oidc"
+	>();
+	expectTypeOf<RolesUpdateParams["type"]>().toEqualTypeOf<
+		"password" | "oidc"
+	>();
+});
 
 it("default client returns the { data, error } envelope", () => {
 	const neon = createNeonClient({ apiKey: "x" });

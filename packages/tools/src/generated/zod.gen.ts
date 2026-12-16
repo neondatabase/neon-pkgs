@@ -830,6 +830,14 @@ export const zRole = z.strictObject({
     updated_at: z.iso.datetime().describe("A timestamp indicating when the role was last updated")
 });
 
+export const zRoleAttributes = z.strictObject({
+    createdb: z.boolean().optional(),
+    createrole: z.boolean().optional(),
+    bypassrls: z.boolean().optional()
+});
+
+export const zRoleMembershipRequest = z.array(z.enum(['neon_superuser'])).max(1);
+
 export const zRoleCreateRequest = z.strictObject({
     role: z.strictObject({
         name: z.string().describe("The role name."),
@@ -840,7 +848,7 @@ export const zRoleCreateRequest = z.strictObject({
 export const zRoleUpdateRequest = z.strictObject({
     role: z.strictObject({
         type: z.enum(['password', 'oidc']).describe("Use oidc for token authentication or password for a new password.")
-    })
+    }).describe("Properties of the role to update.")
 });
 
 export const zRoleResponse = z.strictObject({
@@ -2842,6 +2850,7 @@ export const zNeonFunctionDeployment = z.strictObject({
         'failed'
     ]).describe("Build lifecycle status of the deployment."),
     memory_mib: z.int().min(-2147483648, { error: 'Invalid value: Expected int32 to be >= -2147483648' }).max(2147483647, { error: 'Invalid value: Expected int32 to be <= 2147483647' }),
+    concurrency: z.int().min(-2147483648, { error: 'Invalid value: Expected int32 to be >= -2147483648' }).max(2147483647, { error: 'Invalid value: Expected int32 to be <= 2147483647' }).describe("The ceiling set for this deployment, the most WebSocket connections one instance holds at once.").optional(),
     runtime: z.string(),
     created_at: z.string(),
     environment: z.array(z.string()).describe("The NAMES of ALL the deployment's environment variables, secrets and config alike, sorted.").optional(),
@@ -3032,7 +3041,8 @@ export const zFunctionDeployRequest = z.strictObject({
     zip: z.string().describe("Optional ZIP archive of the function source code.").optional(),
     runtime: z.enum(['nodejs24', 'python314']).describe("The function's runtime.").optional(),
     environment: z.string().describe("Optional JSON object (a string-to-string map) patching the deployment's SECRET variables, e.g. {\"KEY\":\"VALUE\"}: a non-empty value upserts, an empty string deletes, and names absent from the patch are inherited from the latest successful deployment.").optional(),
-    config: z.string().describe("Optional JSON object (a string-to-string map) patching the deployment's CONFIG variables, with the same patch semantics as `environment`.").optional()
+    config: z.string().describe("Optional JSON object (a string-to-string map) patching the deployment's CONFIG variables, with the same patch semantics as `environment`.").optional(),
+    concurrency: z.int().gte(1).lte(1000).describe("Maximum number of WebSocket connections one instance of the function holds at the same time.").optional()
 });
 
 /**

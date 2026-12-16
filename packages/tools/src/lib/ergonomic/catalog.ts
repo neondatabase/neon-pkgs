@@ -1077,6 +1077,7 @@ export const toolFactories = {
 						runtime: input.runtime,
 						environment: input.environment,
 						config: input.config,
+						concurrency: input.concurrency,
 					},
 					{ signal },
 				),

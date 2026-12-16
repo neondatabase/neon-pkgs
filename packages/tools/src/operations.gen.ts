@@ -1094,6 +1094,7 @@ export const operationFactories = {
 	"runtime": zod.zCreateProjectBranchFunctionDeploymentBody.shape["runtime"],
 	"environment": zod.zCreateProjectBranchFunctionDeploymentBody.shape["environment"].describe("JSON map of write-only secret variables; an empty value deletes one."),
 	"config": zod.zCreateProjectBranchFunctionDeploymentBody.shape["config"].describe("JSON map of readable config variables (never secrets); an empty value deletes one. A current secret's name 409s: delete it first, then set in a later deploy."),
+	"concurrency": zod.zCreateProjectBranchFunctionDeploymentBody.shape["concurrency"].describe("Max WebSocket connections per instance."),
 }),
 				annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
 				requiresApproval: true,
@@ -1107,7 +1108,7 @@ export const operationFactories = {
 				invoke: (client, input, signal) =>
 					raw.createProjectBranchFunctionDeployment({
 			path: optionalGroup({ "project_id": input["project_id"], "branch_id": input["branch_id"], "slug": input["slug"] }, true),
-			body: decodeBinaryFields(optionalGroup({ "zip": input["zip"], "runtime": input["runtime"], "environment": input["environment"], "config": input["config"] }, true), ["zip"], decodeBase64),
+			body: decodeBinaryFields(optionalGroup({ "zip": input["zip"], "runtime": input["runtime"], "environment": input["environment"], "config": input["config"], "concurrency": input["concurrency"] }, true), ["zip"], decodeBase64),
 			client,
 			signal,
 			throwOnError: true,
@@ -4259,7 +4260,7 @@ export const operationFactories = {
 	"project_id": zod.zListProjectBranchFunctionsPath.shape["project_id"].describe("Project id."),
 	"branch_id": zod.zListProjectBranchFunctionsPath.shape["branch_id"].describe("A br-... id, not a name."),
 	"cursor": zod.zListProjectBranchFunctionsQuery.shape["cursor"].optional(),
-	"limit": zod.zListProjectBranchFunctionsQuery.shape["limit"].optional(),
+	"limit": zod.zListProjectBranchFunctionsQuery.shape["limit"].describe("Max functions returned.").optional(),
 }),
 				annotations: { readOnlyHint: true, openWorldHint: false },
 				requiresApproval: false,

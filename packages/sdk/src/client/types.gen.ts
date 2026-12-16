@@ -2244,6 +2244,14 @@ export type Role = {
     updated_at: string;
 };
 
+export type RoleAttributes = {
+    createdb?: boolean;
+    createrole?: boolean;
+    bypassrls?: boolean;
+};
+
+export type RoleMembershipRequest = Array<'neon_superuser'>;
+
 export type RoleCreateRequest = {
     /**
      * Properties of the role to create.
@@ -2263,6 +2271,9 @@ export type RoleCreateRequest = {
 };
 
 export type RoleUpdateRequest = {
+    /**
+     * Properties of the role to update.
+     */
     role: {
         /**
          * Use oidc for token authentication or password for a new password.
@@ -5162,6 +5173,10 @@ export type NeonFunctionDeployment = {
      */
     status: 'pending' | 'building' | 'completed' | 'failed';
     memory_mib: number;
+    /**
+     * The ceiling set for this deployment, the most WebSocket connections one instance holds at once. Absent means Neon's default applies.
+     */
+    concurrency?: number;
     runtime: string;
     created_at: string;
     /**
@@ -5602,7 +5617,7 @@ export type FunctionDeployRequest = {
      * runtime never changes, so naming a different one is refused.
      * `python314` runs a Python ASGI app from a bundle the Neon CLI
      * builds. It is available only to accounts it is enabled for;
-     * others get HTTP 403.
+     * others get HTTP 403 with code `function_runtime_unavailable`.
      *
      */
     runtime?: 'nodejs24' | 'python314';
@@ -5636,6 +5651,20 @@ export type FunctionDeployRequest = {
      *
      */
     config?: string;
+    /**
+     * Maximum number of WebSocket connections one instance of the
+     * function holds at the same time. A WebSocket stays on the
+     * instance that accepted it until it closes, so this bounds how
+     * many sessions share one instance's CPU, memory and failures.
+     * HTTP requests do not count toward it; Neon sets HTTP
+     * concurrency per instance. If you omit it, Neon keeps the value
+     * you last set on a successful deployment, or applies its
+     * default. Supplying it is rejected with 400 where it is not
+     * available for your project, and so are values above the limit
+     * currently allowed for your project.
+     *
+     */
+    concurrency?: number;
 };
 
 /**

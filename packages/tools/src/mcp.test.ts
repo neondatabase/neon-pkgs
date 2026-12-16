@@ -805,7 +805,7 @@ describe("MCP catalog size", () => {
 		).not.toContain("{{");
 	});
 
-	test("exposes config on functions.deploy MCP input and output schemas", async () => {
+	test("forwards config and concurrency through functions.deploy over MCP", async () => {
 		const deployment = {
 			id: 1,
 			status: "pending",
@@ -828,10 +828,21 @@ describe("MCP catalog size", () => {
 				tools: ["functions.deploy"],
 				fetch: async (input, init) => {
 					uploaded = await new Request(input, init).formData();
-					return new Response(JSON.stringify({ deployment }), {
-						status: 201,
-						headers: { "content-type": "application/json" },
-					});
+					const concurrency = uploaded.get("concurrency");
+					const result =
+						concurrency === null
+							? deployment
+							: {
+									...deployment,
+									concurrency: Number(concurrency),
+								};
+					return new Response(
+						JSON.stringify({ deployment: result }),
+						{
+							status: 201,
+							headers: { "content-type": "application/json" },
+						},
+					);
 				},
 			}),
 		);
@@ -852,6 +863,14 @@ describe("MCP catalog size", () => {
 		expect(deploy?.description).toContain("config");
 		expect(deploy?.inputSchema.properties).toHaveProperty("config");
 		expect(deploy?.inputSchema.properties).toHaveProperty("environment");
+		expect(deploy?.inputSchema.properties?.concurrency).toMatchObject({
+			type: "integer",
+			minimum: 1,
+			maximum: 1000,
+		});
+		expect(deploy?.outputSchema).toHaveProperty(
+			"properties.data.properties.concurrency",
+		);
 		expect(deploy?.outputSchema).toHaveProperty(
 			"properties.data.properties.config",
 		);
@@ -871,6 +890,24 @@ describe("MCP catalog size", () => {
 		});
 		expect(called.isError).toBeUndefined();
 		expect(uploaded?.get("config")).toBe('{"LOG_LEVEL":"info"}');
+		expect(uploaded?.has("concurrency")).toBe(false);
 		expect(called.structuredContent).toEqual({ data: deployment });
+
+		const redeployed = await client.callTool({
+			name: publishedId("functions.deploy"),
+			arguments: {
+				project_id: "proj-1",
+				branch_id: "br-1",
+				slug: "hello",
+				concurrency: 25,
+			},
+		});
+		expect(redeployed.isError).toBeUndefined();
+		expect(Array.from(uploaded?.entries() ?? [])).toEqual([
+			["concurrency", "25"],
+		]);
+		expect(redeployed.structuredContent).toEqual({
+			data: { ...deployment, concurrency: 25 },
+		});
 	});
 });

@@ -3959,11 +3959,13 @@ export const updateProjectBranchFunction = <ThrowOnError extends boolean = false
  * Deploy code to a function
  *
  * Creates a deployment for the function. Supply any subset of zip,
- * environment, config, and runtime; omitted fields inherit the
- * function's latest successful deployment. A deployment whose build
+ * environment, config, runtime, and concurrency; omitted fields inherit
+ * the function's latest successful deployment. A deployment whose build
  * failed is never inherited from, so resend its changes with the next
  * deployment. At least one field must be supplied. The first deployment
  * of a function must include zip. The newest deployment becomes active.
+ * A deployment that changes only concurrency reuses the latest successful
+ * deployment's bundle.
  *
  * Environment variables are classified per name as either a **secret**
  * (write-only; set through `environment`) or **config** (readable; set

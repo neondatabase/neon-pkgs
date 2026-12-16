@@ -657,6 +657,17 @@ describe("describeEndpoint against the vendored Neon spec", () => {
 		).toMatchObject({ in: "body", type: "string" });
 	});
 
+	it("requires the sole allowed property of a nonempty role update", () => {
+		const result = describeEndpoint(
+			neonSpec,
+			"/projects/p/branches/b/roles/app",
+			"PATCH",
+		);
+		expect(
+			result.fields.find((field) => field.name === "role.type"),
+		).toMatchObject({ in: "body", required: true });
+	});
+
 	it("resolves query enum $refs", () => {
 		const result = describeEndpoint(
 			neonSpec,

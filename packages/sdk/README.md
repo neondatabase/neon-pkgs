@@ -587,7 +587,7 @@ Branch-scoped Neon Functions (beta).
 | `get({ projectId, branchId, slug })` | `NeonFunction` | |
 | `update({ projectId, branchId, slug, …input })` | `NeonFunction` | `input`: `{ name? }` |
 | `delete({ projectId, branchId, slug })` | **→void** | |
-| `deploy({ projectId, branchId, slug, …input })` | `NeonFunctionDeployment` | multipart — `input`: `{ zip?: Blob \| File, runtime?: "nodejs24" \| "python314", environment?: string, config?: string }` (`environment` patches write-only secret variables and `config` patches config variables the API returns; each is a JSON-encoded `Record<string, string>`) |
+| `deploy({ projectId, branchId, slug, …input })` | `NeonFunctionDeployment` | Multipart `input`: `{ zip?: Blob \| File, runtime?: "nodejs24" \| "python314", environment?: string, config?: string, concurrency?: number }` (`environment` patches write-only secret variables and `config` patches config variables the API returns; each is a JSON-encoded `Record<string, string>`) |
 
 ```ts
 // Deploy a bundled index.mjs inside a zip (first deploy must include zip)
@@ -601,6 +601,8 @@ const { data: deployment } = await neon.functions.deploy({
 });
 // Poll neon.functions.get until current_deployment.status is "completed"
 ```
+
+`concurrency` limits simultaneous WebSocket connections per instance (1 to 1,000). HTTP requests don't count toward the limit. Omit it to keep the last successful deployment's limit or Neon's default. The API returns `400` if your project doesn't support this setting or the value exceeds your project's limit.
 
 #### `neon.functions.customDomains`
 

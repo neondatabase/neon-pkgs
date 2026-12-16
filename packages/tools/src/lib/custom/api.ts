@@ -136,15 +136,11 @@ const searchApiOutputSchema = z.looseObject({
 				content_type: z
 					.string()
 					.nullish()
-					.describe(
-						"The body's media type; absent when there is no body.",
-					),
+					.describe("Body media type, if any."),
 				fields: z.array(fieldSchema),
 			}),
 		)
-		.describe(
-			"Matching endpoints, best first. Body field names are dotted paths into the JSON body.",
-		),
+		.describe("Best matches first. JSON body fields use dotted paths."),
 });
 
 export const searchApiTool = (options: ToolClientOptions) => {

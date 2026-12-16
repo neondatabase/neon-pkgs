@@ -541,10 +541,14 @@ function flattenBody(
 		return [fieldFromSchema("body", prefix, false, resolved)];
 	}
 	const requiredSet = new Set(asStringArray(resolved.required));
+	const entries = Object.entries(properties);
+	const allRequired =
+		resolved.additionalProperties === false &&
+		resolved.minProperties === entries.length;
 	const fields: DescribedField[] = [];
-	for (const [key, prop] of Object.entries(properties)) {
+	for (const [key, prop] of entries) {
 		const name = prefix ? `${prefix}.${key}` : key;
-		const required = requiredSet.has(key);
+		const required = allRequired || requiredSet.has(key);
 		const resolvedProp = resolveSchema(spec, prop, nextStack);
 		const type = schemaType(resolvedProp);
 		if (type === "object" && isRecord(resolvedProp.properties)) {

@@ -39,11 +39,11 @@ describe("log description overrides", () => {
 
 	it("rejects changed upstream schema documentation instead of hiding it", () => {
 		const spec = readSpec();
-		spec.components.schemas.ProjectBranchLogFieldsResponse.properties.fields.description +=
-			" Includes a new label.";
+		spec.components.schemas.ProjectBranchLogsQueryRequest.properties.logql.description +=
+			" Supports a new operator.";
 
 		expect(() => patchLogDescriptions(spec)).toThrow(
-			"Upstream OpenAPI log description changed: components/schemas/ProjectBranchLogFieldsResponse/properties/fields",
+			"Upstream OpenAPI log description changed: components/schemas/ProjectBranchLogsQueryRequest/properties/logql",
 		);
 	});
 });
