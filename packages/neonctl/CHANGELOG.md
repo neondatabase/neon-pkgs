@@ -1,5 +1,12 @@
 # neonctl
 
+## 9.19.2
+
+### Patch Changes
+
+- Updated dependencies
+  - neon@9.19.2
+
 ## 9.19.1
 
 ### Patch Changes

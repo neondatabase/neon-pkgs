@@ -1,5 +1,11 @@
 # neon
 
+## 9.19.2
+
+### Patch Changes
+
+- CLI telemetry records the referring docs page or skill from `--referrer=<slug>` or `NEON_REFERRER`, for example `neon init --referrer=pglite`. The flag is hidden from `--help`.
+
 ## 9.19.1
 
 ### Patch Changes
