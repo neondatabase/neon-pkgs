@@ -15,12 +15,13 @@ import * as loki from "./loki.js";
 
 const REGION_NOTE =
 	"Logs are currently available only for projects in aws-us-east-2, aws-us-east-1, aws-eu-central-1, and aws-ap-southeast-1.";
-const LOGS_EPILOG = `
-${REGION_NOTE}
-
-Use neon logs query for structured filters, human-readable tables and cursor pagination. Use neon logs loki for the Loki read API and its complete JSON response envelope.
-
-For more information, visit https://neon.com/docs/cli/logs`;
+const LOGS_EPILOG = [
+	REGION_NOTE,
+	"Choose by result shape, not syntax: neon logs query accepts structured filters or LogQL and returns Neon records (table by default); neon logs loki also accepts LogQL and returns Loki's native envelope.",
+	"For logs query, JSON/YAML expose is_truncated and may include next_cursor. If truncated without a cursor, the CLI errors without records; use --cursor only when next_cursor is returned.",
+	"logs fields returns a fields array; Loki labels returns status/data. They expose the same low-cardinality names, not every log attribute. field-values returns values/is_truncated and accepts --source; Loki label-values returns status/data and accepts time bounds plus an optional selector.",
+	"For more information, visit https://neon.com/docs/cli/logs",
+].join("\n\n");
 
 // `satisfies` fails the build if a value here leaves the SDK's union, so the CLI
 // can never offer a source or severity the API rejects. Sources are keyed by the
@@ -180,7 +181,7 @@ const windowOptions = (defaultWindow: "1h" | "6h") =>
 
 export const command = "logs";
 export const describe =
-	"Query branch logs with structured filters, LogQL, or the Loki API";
+	"Query branch logs as records or use the Loki API for labels and native responses";
 
 export const builder = (argv: yargs.Argv) =>
 	argv
@@ -189,7 +190,7 @@ export const builder = (argv: yargs.Argv) =>
 		.middleware(fillSingleProject as any)
 		.command(
 			"query",
-			"Query log records with structured filters or LogQL",
+			"Return Neon log records using structured filters or LogQL",
 			(yargs) =>
 				yargs
 					.epilogue(LOGS_EPILOG)
@@ -197,7 +198,7 @@ export const builder = (argv: yargs.Argv) =>
 						...windowOptions("1h"),
 						limit: {
 							describe:
-								"Maximum number of records to return per page (1-1000)",
+								"Requested records per page (1-1000); a timestamp group can raise the response to 2,000",
 							type: "number",
 							default: 100,
 							coerce: logLimit,
@@ -235,7 +236,7 @@ export const builder = (argv: yargs.Argv) =>
 						},
 						"minimum-severity": {
 							describe:
-								"Only records at or above this severity. Combines with --severity-text. If Neon reports that this filter is unsupported, use --severity-text instead.",
+								"Compatibility option rejected by the current API. Use --severity-text; discover values with `neon logs field-values severity_text`.",
 							type: "string",
 							choices: LOG_SEVERITIES,
 							coerce: single("minimum-severity"),
@@ -261,7 +262,7 @@ export const builder = (argv: yargs.Argv) =>
 						},
 						logql: {
 							describe:
-								"Raw LogQL expression (stream selectors and line filters only). Replaces the structured filters; the window, --limit, --sort-order and --cursor still apply.",
+								"Raw LogQL expression (stream selectors, line filters and string metadata filters); returns Neon log records, not the Loki envelope. Replaces structured filters; the window, --limit, --sort-order and --cursor still apply.",
 							type: "string",
 							coerce: single("logql"),
 						},
@@ -274,12 +275,12 @@ export const builder = (argv: yargs.Argv) =>
 							"The last 30 minutes of logs on the default branch",
 						],
 						[
-							"$0 logs query --branch main --source pg_endpoint --minimum-severity error",
-							"Postgres compute errors on main",
+							'$0 logs query --branch main --source pg_endpoint --body-contains "connection refused"',
+							"Postgres compute messages containing this text on main",
 						],
 						[
 							'$0 logs query --since 1h --logql \'{entity_type="function"} |= "timeout"\'',
-							"A raw LogQL selection instead of the structured filters",
+							"Run LogQL and keep the Neon log-record response",
 						],
 					])
 					.strict()
@@ -288,7 +289,7 @@ export const builder = (argv: yargs.Argv) =>
 		)
 		.command(
 			"fields",
-			"List the log fields whose values can be discovered on a branch",
+			"List discoverable low-cardinality log field names",
 			(yargs) =>
 				yargs
 					.epilogue(LOGS_EPILOG)
@@ -298,13 +299,13 @@ export const builder = (argv: yargs.Argv) =>
 		)
 		.command(
 			"field-values <field>",
-			"List the distinct values observed for a log field",
+			"List observed values for a discoverable log field",
 			(yargs) =>
 				yargs
 					.epilogue(LOGS_EPILOG)
 					.positional("field", {
 						describe:
-							"The log field to list values for. Must be one of the names `logs fields` reports.",
+							"Field name returned by `neon logs fields` for this branch; not every record attribute is available for discovery.",
 						type: "string",
 						demandOption: true,
 					})
@@ -319,7 +320,7 @@ export const builder = (argv: yargs.Argv) =>
 						},
 						limit: {
 							describe:
-								"Maximum number of distinct values to return (1-1000)",
+								"Maximum distinct values to return (1-1000); the response may be truncated",
 							type: "number",
 							coerce: logLimit,
 						},

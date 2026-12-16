@@ -1291,33 +1291,35 @@ neon inspect db stalled-queries --output json
 
 Every sub-command resolves the project through the standard chain (`--project-id`, then the `.neon` context file, then `NEON_PROJECT_ID`, then a single-project auto-detect), and takes `--branch <id|name>`, defaulting to the project's default branch. `logs query` searches the previous hour by default; `logs field-values` searches the previous six hours. The maximum time window is seven days.
 
-Use `neon logs query` for structured filters or LogQL with formatted records and cursor
-pagination. Use [`neon logs loki`](#loki-api-logs-loki) for the Loki read API, label
-discovery, and the complete Loki JSON response. Both appear in `neon logs --help`.
+Choose by result shape, not LogQL syntax: `neon logs query` accepts structured filters
+or LogQL and returns Neon log records. [`neon logs loki`](#loki-api-logs-loki) also
+accepts LogQL and offers Loki label endpoints, returning Loki's native response envelope.
+
+| Need | Command | Output and paging |
+| --- | --- | --- |
+| Filter records by source, trace ID, or message text with structured filters; use LogQL and keep the Neon record response | `neon logs query` | Table by default, or JSON/YAML. Continue with `--cursor` only when `next_cursor` is returned; if a truncated response has no cursor, the CLI errors without printing records. |
+| Discover low-cardinality field/label names and observed values | `neon logs fields`; `neon logs field-values <field>` | `fields` and Loki `labels` expose the same names. `field-values` defaults to six hours; `--limit` accepts 1–1000. Table by default; JSON/YAML return `fields` for discovery and `values` plus `is_truncated` for value lookups. No cursor. |
+| Discover Loki labels or run LogQL, including a supported log-volume query, and inspect Loki's native response | `neon logs loki [query]` with `--endpoint labels` or `--endpoint label/<name>/values` | JSON by default, or YAML. No continuation cursor. `warnings` report server row-cap truncation; `--limit` may restrict log-stream `query_range` results without a warning. |
+
+`neon logs fields` lists the same low-cardinality names as
+`neon logs loki --endpoint labels`; neither is an inventory of every stored log
+attribute. Their response shapes differ: `fields` returns a `fields` array, while Loki
+returns its native `status`/`data` envelope. `field-values` returns `values` and
+`is_truncated` in JSON/YAML, with no cursor; it accepts `--source`. Loki's
+`label/<name>/values` endpoint returns `status`/`data` and may include `warnings`; it
+accepts an optional stream selector. If field-values is truncated, narrow the time
+window or `--source`; a higher `--limit` can help when the requested limit caused
+truncation.
 
 ```bash
-# The last 30 minutes on the default branch
-neon logs query --since 30m
+# Same LogQL selection and time window; continue only if next_cursor is returned
+neon logs query --since 30m --limit 100 --logql '{entity_type="function"} |= "timeout"'
 
-# Postgres compute errors on main, oldest first
-neon logs query --branch main --source pg_endpoint --minimum-severity error --sort-order asc
-
-# An explicit window (--start-time replaces --since; --end-time works with either)
-neon logs query --start-time 2025-01-01T00:00:00Z --end-time 2025-01-01T01:00:00Z
-
-# One request trace, across every service that took part in it
-neon logs query --trace-id 4bf92f3577b34da6a3ce929d0e0e4736
-
-# What the structured filters cannot express: a raw LogQL selection. It replaces
-# them, but the window, --limit, --sort-order and --cursor still apply.
-neon logs query --since 1h --logql '{entity_type="function"} |= "timeout"'
-
-# Which fields this branch supports, and the values it has actually seen
-neon logs fields
-neon logs field-values service_name --since 6h --source function
+# Loki returns its native response, without a continuation cursor
+neon logs loki '{entity_type="function"} |= "timeout"' --since 30m --limit 100
 ```
 
-A response holds at most `--limit` records (1–1000; default 100). When more matched, table output prints the `--cursor` to repeat the same query with; `--output json|yaml` returns `is_truncated` and `next_cursor` on the envelope instead, so nothing but the payload lands on stdout. Table output shows the common fields; use structured output for the complete records:
+`--limit` requests 1–1000 records per page (100 by default). A response may exceed that limit to keep a timestamp group together, up to 2,000 records. For a truncated response with a continuation cursor, table output prints the `--cursor` value for the next request; `--output json|yaml` returns `is_truncated` and `next_cursor` on the envelope. If a response is truncated without a cursor, the CLI errors without printing records. Table output shows the common fields; use structured output for the complete records:
 
 ```console
 $ neon logs query --since 24h --output json
@@ -1338,7 +1340,7 @@ $ neon logs query --since 24h --output json
 }
 ```
 
-Two combinations are rejected before the request: `--since` with `--start-time`, and `--logql` with any of `--source`, `--service-name`, `--scope-name`, `--minimum-severity`, `--severity-text`, `--body-contains` (or its `--search` alias) or `--trace-id`. `--minimum-severity` and `--severity-text` are independent filters and combine with AND. If Neon reports that `--minimum-severity` is unsupported, use `--severity-text` instead; `neon logs field-values severity_text` lists the exact values present on a branch. `--source` accepts `functions` as an alias for the API value `function`.
+Two combinations are rejected before the request: `--since` with `--start-time`, and `--logql` with any of `--source`, `--service-name`, `--scope-name`, `--minimum-severity`, `--severity-text`, `--body-contains` (or its `--search` alias) or `--trace-id`. The retained `--minimum-severity` compatibility option is rejected by the current API; use `--severity-text` for an exact match. `neon logs field-values severity_text` lists values present on a branch. `--source` accepts `functions` as an alias for the API value `function`.
 
 `--body-contains` (alias `--search`) compares a case-sensitive substring against the rendered message. Structured bodies, including object storage records, are rendered as compact JSON, so match the JSON form (for example, `"http_status":200`).
 
@@ -1349,51 +1351,51 @@ normal authentication, project selection and branch resolution, through
 `neon.logs.loki` in `@neon/sdk`. JSON is the command's default output; `--output json` and `--output yaml` are supported. It preserves the full
 Loki response envelope. Help and shell completion work without authentication.
 
-Discover labels and service names, then choose a selector and bound the query:
+Discover labels and query with Loki's native response:
 
 ```bash
 neon logs loki --endpoint labels
-neon logs loki --endpoint label/service_name/values --since 6h
 neon logs loki '{entity_type="function"} |= "error"' --since 30m --limit 100
-neon logs loki '{entity_type="function"}' --limit 200 --direction forward
-neon logs loki '{entity_type="function"}' --project-id <id> --branch main \
-  --start 2026-11-01T00:00:00Z --end 2026-11-01T01:00:00Z
-neon logs loki '{entity_type="function"}' --endpoint label/severity_text/values
-neon logs loki '{entity_type="function"}' --since 30m --limit 100 \
-  | jq '{warnings: (.warnings // []), streams: .data.result}'
 ```
 
-The default endpoint is `query_range`. Each Loki parameter has a named flag, and with a
-label endpoint the positional query is an optional stream selector:
+The default endpoint is `query_range`. Each Loki parameter has a named flag. For
+`label/<name>/values`, the positional query is an optional stream selector; `labels`
+returns the advertised names and ignores the positional query and time bounds:
 
 | Flag | Meaning |
 | --- | --- |
-| `--since <duration>` | Positive Go duration such as `30m` or `24h`. Defaults to 1h for range queries and 6h for label values. |
-| `--start <timestamp>` | RFC 3339 or Unix nanoseconds, kept as a string. Takes precedence over `since`. |
-| `--end <timestamp>` | RFC 3339 or Unix nanoseconds, kept as a string. Defaults to now. |
-| `--limit <count>` | `query_range` only. Positive integer limiting the number of log lines; the server enforces its cap. |
-| `--direction <order>` | `query_range` only. `forward` (oldest first) or `backward` (newest first). |
+| `--since <duration>` | Positive Go duration such as `30m` or `24h`. Defaults to 1h for range queries and 6h for label values; ignored by `labels`. |
+| `--start <timestamp>` | RFC 3339 or Unix nanoseconds, kept as a string. Takes precedence over `since`; ignored by `labels`. |
+| `--end <timestamp>` | RFC 3339 or Unix nanoseconds, kept as a string. Defaults to now; ignored by `labels`. |
+| `--limit <count>` | Log-stream `query_range` queries only. Positive integer limiting the number of log lines; the server enforces its cap. |
+| `--direction <order>` | Log-stream `query_range` queries only. `forward` (oldest first) or `backward` (newest first). |
 
 The CLI does not parse LogQL or convert nanosecond timestamps to numbers.
 
-Range responses have `data.resultType: "streams"` and a `data.result` array. Each entry
-contains `stream` labels and `values` pairs of `[timestamp, line]`; timestamps are nanosecond
-strings. There is no continuation cursor. A result with `--limit` lines, or with the
-server's cap of 10,000 lines, may be incomplete, and reaching the cap adds no `warnings`
-entry. Narrow the time window or selector for complete results. The maximum window is
-168 hours.
+Log-stream `query_range` responses have `data.resultType: "streams"` and a `data.result`
+array. Each entry contains `stream` labels and `values` pairs of `[timestamp, line]`;
+timestamps are nanosecond strings. There is no continuation cursor. The server row cap
+(10,000 by default) can truncate log-stream results and label-value lookups; `warnings`
+report that cap. A log-stream result limited by `--limit` need not include a warning, so
+no warning does not prove completeness. Narrow the time window or selector to reduce
+result size. The maximum window is 168 hours.
 
-Neon's supported LogQL subset is stream selectors (`=`, `!=`, `=~`, `!~`) and line filters
-(`|=`, `!=`, `|~`, `!~`). Metric queries, parser/format stages and live tailing are unsupported.
-Instant queries are unsupported. The advertised labels are `service_name`,
-`severity_text`, `scope_name`, and `entity_type`; use `labels` to discover them. Label-value
-queries accept a stream selector without line filters.
+The Loki route also supports the log-volume form
+`sum by (...) (count_over_time(...[range]))`; it returns `data.resultType: "matrix"`.
+Other metric queries are unsupported. Volume queries use the backend's default step and
+sample budget; exceeding that budget can return HTTP 422. The CLI has no `--step` flag.
+
+Log-stream queries support stream selectors (`=`, `!=`, `=~`, `!~`), line filters
+(`|=`, `!=`, `|~`, `!~`) and string metadata filters. Parser/format stages, live tailing
+and instant queries are unsupported. Use `labels` to discover the currently advertised
+names. Label-value queries accept a stream selector without line filters.
 
 Requests go to
 `/telemetry/v1/projects/<project>/branches/<branch>/loki/api/v1/<endpoint>` on the same
-origin as `--api-host` / `NEON_API_HOST` (default `https://console.neon.tech`). This is a
-separate API from the Management API used by `neon logs query --logql`. Access requires
-project read permission and telemetry enabled for the project's organization and region.
+origin as `--api-host` / `NEON_API_HOST` (default `https://console.neon.tech`). The Loki
+route returns Loki's envelope; `neon logs query --logql` uses the Management API and
+returns Neon log records. Access requires project read permission and telemetry enabled
+for the project's organization and region.
 The CLI reports the server's error when access or a query is rejected.
 
 ## Profiles
