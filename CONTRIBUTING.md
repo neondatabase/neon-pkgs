@@ -92,7 +92,7 @@ Decide the layer before writing the change, and name it in the PR with the reaso
 
 ## Which CLI commands read `neon.ts`
 
-Only the [dev workflow commands](./AGENTS.md#which-commands-read-neonts) load or edit `neon.ts`. The API client commands work like the REST API: they act on the resource their arguments name, take the default org, project, and branch from `.neon`, and behave the same with or without a `neon.ts` in the directory.
+Only the [dev workflow commands](./AGENTS.md#which-commands-read-neonts) load or edit `neon.ts`. The API client commands work like the REST API: they act on the resource their arguments name, take the default org, project, and branch from `.neon`, and never evaluate `neon.ts`.
 
 ```bash
 neon functions deploy api --src ./api   # deploys from its flags
