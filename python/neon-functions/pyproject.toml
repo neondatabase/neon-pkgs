@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Runtime helpers for Python Neon Functions: wait_until for background work that outlives the response, and parse_trigger_delivery for Function Trigger deliveries."
 readme = "README.md"
 license = "Apache-2.0"
+license-files = ["LICENSE"]
 authors = [{ name = "Neon" }]
 # Neon runs Python 3.14 only, but a project that also runs on older Pythons elsewhere (CI, other
 # hosts) must still be able to lock this package, so the floor is the oldest supported CPython.
