@@ -1,8 +1,10 @@
 import { statSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import {
 	DEFAULT_PYTHON_ENTRYPOINT,
 	FUNCTION_SOURCE_ENTRIES,
+	isPlatformError,
+	PlatformError,
 } from "@neon/config";
 import {
 	bundleAsIs,
@@ -547,6 +549,36 @@ const isTransient = (err: unknown): boolean =>
 	isNeonApiError(err) &&
 	(err.status === undefined || err.status === 404 || err.status >= 500);
 
+const isFile = (path: string): boolean =>
+	statSync(path, { throwIfNoEntry: false })?.isFile() === true;
+
+// A directory with no Node entry file, but a pyproject.toml or main.py.
+const looksLikePythonProject = (src: string): boolean =>
+	statSync(src, { throwIfNoEntry: false })?.isDirectory() === true &&
+	!FUNCTION_SOURCE_ENTRIES.some((name) => isFile(join(src, name))) &&
+	["pyproject.toml", "main.py"].some((name) => isFile(join(src, name)));
+
+// --runtime defaults to nodejs24, and nothing switches to Python by itself. So when the Node
+// entry lookup fails on what looks like a Python project, its error says how to deploy one.
+const withPythonProjectHint = async <T>(
+	src: string,
+	lookup: () => Promise<T>,
+): Promise<T> => {
+	try {
+		return await lookup();
+	} catch (err) {
+		if (isPlatformError(err) && looksLikePythonProject(src)) {
+			throw new PlatformError(
+				err.code,
+				`${err.message} This looks like a Python project. Pass --runtime python314 ` +
+					`(and --entrypoint if the app isn't ${DEFAULT_PYTHON_ENTRYPOINT}).`,
+				{ cause: err, details: { ...err.details } },
+			);
+		}
+		throw err;
+	}
+};
+
 const deploy = async (props: DeployProps) => {
 	if (props.path !== undefined || props.entry !== undefined) {
 		throw new Error(
@@ -655,20 +687,24 @@ const deploy = async (props: DeployProps) => {
 	} else if (!props.bundle) {
 		zip = await zipFunctionBundle(
 			props.slug,
-			await bundleAsIs(
-				{
-					slug: props.slug,
-					name: props.slug,
-					source: src,
-					env: {},
-					runtime: "nodejs24",
-					bundler: "none",
-				},
-				{ via: "no-bundle" },
+			await withPythonProjectHint(src, () =>
+				bundleAsIs(
+					{
+						slug: props.slug,
+						name: props.slug,
+						source: src,
+						env: {},
+						runtime: "nodejs24",
+						bundler: "none",
+					},
+					{ via: "no-bundle" },
+				),
 			),
 		);
 	} else {
-		const source = await resolveEsbuildEntry(src);
+		const source = await withPythonProjectHint(src, () =>
+			resolveEsbuildEntry(src),
+		);
 		const bundled = await bundleEntry(source);
 		for (const warning of bundled.warnings) log.warning(warning);
 		// `--src` bypasses `neon.ts`, so native packages cannot be declared here.
