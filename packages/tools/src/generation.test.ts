@@ -260,7 +260,7 @@ describe("generated operation coverage", () => {
 			"JSON map of write-only secret variables; an empty value deletes one.",
 		);
 		expect(description("functions.deploy", "config")).toBe(
-			"JSON map of config variables, readable through the API, so never secrets. A current secret's name 409s.",
+			"JSON map of readable config variables (never secrets); an empty value deletes one. A current secret's name 409s: delete it first, then set in a later deploy.",
 		);
 		expect(
 			description("postgres.dataApi.create", "add_default_grants"),

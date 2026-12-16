@@ -1093,7 +1093,7 @@ export const operationFactories = {
 	"zip": z.base64().describe("Base64 ZIP of the function source; required for the first deployment.").optional(),
 	"runtime": zod.zCreateProjectBranchFunctionDeploymentBody.shape["runtime"],
 	"environment": zod.zCreateProjectBranchFunctionDeploymentBody.shape["environment"].describe("JSON map of write-only secret variables; an empty value deletes one."),
-	"config": zod.zCreateProjectBranchFunctionDeploymentBody.shape["config"].describe("JSON map of config variables, readable through the API, so never secrets. A current secret's name 409s."),
+	"config": zod.zCreateProjectBranchFunctionDeploymentBody.shape["config"].describe("JSON map of readable config variables (never secrets); an empty value deletes one. A current secret's name 409s: delete it first, then set in a later deploy."),
 }),
 				annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
 				requiresApproval: true,
