@@ -570,20 +570,30 @@ function diffServices(args: {
 }): void {
 	const { config, remote, options, plan, conflicts } = args;
 	const state = remote.services;
+	const dataApiPolicy =
+		config.dataApiPolicy ?? (config.dataApiEnabled ? "enabled" : "omitted");
+	let authStep: PlanStep | undefined;
 	if (config.authEnabled && !state.authEnabled) {
-		const step: PlanStep = {
+		authStep = {
 			kind: "enable-auth",
 			projectId: remote.projectId,
 			branchId: remote.branch.id,
 			branchName: remote.branch.name,
 		};
-		if (state.databaseName) step.databaseName = state.databaseName;
-		plan.push(step);
+		if (state.databaseName) authStep.databaseName = state.databaseName;
 	}
-	const dataApiPolicy =
-		config.dataApiPolicy ?? (config.dataApiEnabled ? "enabled" : "omitted");
+	// A Neon-Auth Data API create checks for Neon Auth on a read replica and creates it when
+	// it sees none, so right after `POST /auth` it can miss the new row and answer 409 "Neon Auth
+	// already exists for this branch". Creating the Data API first leaves that check nothing to
+	// miss; `enableNeonAuth` then reads the primary and returns or creates the branch's Auth.
+	const dataApiCreatesAuth =
+		dataApiPolicy === "enabled" &&
+		!state.dataApiEnabled &&
+		config.dataApi?.authProvider === "neon";
+	if (authStep && !dataApiCreatesAuth) plan.push(authStep);
 	if (dataApiPolicy === "enabled") {
 		diffDataApi({ config, remote, options, plan, conflicts });
+		if (authStep && dataApiCreatesAuth) plan.push(authStep);
 	} else if (dataApiPolicy === "disabled" && state.dataApiEnabled) {
 		if (options.updateExisting) {
 			plan.push({

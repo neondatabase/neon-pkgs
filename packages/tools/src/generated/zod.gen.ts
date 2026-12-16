@@ -837,6 +837,12 @@ export const zRoleCreateRequest = z.strictObject({
     }).describe("Properties of the role to create.")
 });
 
+export const zRoleUpdateRequest = z.strictObject({
+    role: z.strictObject({
+        type: z.enum(['password', 'oidc']).describe("Use oidc for token authentication or password for a new password.")
+    })
+});
+
 export const zRoleResponse = z.strictObject({
     role: z.strictObject({
         branch_id: z.string().regex(/^[a-z0-9-]{1,60}$/).describe("The ID of the branch this role belongs to."),
@@ -907,11 +913,43 @@ export const zPaymentSource = z.strictObject({
 });
 
 export const zSpendingLimitUpdateRequest = z.strictObject({
-    spending_limit_cents: z.int().gte(1).describe("Monthly spending notification threshold in cents.")
+    spending_limit_cents: z.int().gte(1).describe("Monthly spending limit in cents."),
+    spending_limit_enabled: z.boolean().describe("Suspend eligible services when observed current-invoice usage reaches this amount.").optional()
 });
 
+/**
+ * off means suspension is disabled; pending awaits usable current-invoice usage. active means usage is below 80% of the limit, or a previous block can safely be released without fresh usage. approaching means usage is at least 80% and below the limit. reached means the observed limit was reached or an unexpired block is retained. Unavailable is a UI condition for failed or incomplete status reads, not a wire value. See the spending-limit runbook for recovery and state transitions.
+ *
+ */
+export const zSpendingLimitStatus = z.enum([
+    'off',
+    'pending',
+    'active',
+    'approaching',
+    'reached'
+]).describe("off means suspension is disabled; pending awaits usable current-invoice usage.");
+
+/**
+ * off means suspension is disabled and no recovery acknowledgement is pending; pending means evaluation or target acknowledgement is outstanding, including recovery; applied means every known target acknowledged the current enabled decision. It does not confirm that every workload finished stopping.
+ *
+ */
+export const zSpendingLimitEnforcementStatus = z.enum([
+    'off',
+    'pending',
+    'applied'
+]).describe("off means suspension is disabled and no recovery acknowledgement is pending; pending means evaluation or target acknowledgement is outstanding, including recovery; applied means every known target acknowledged the current enabled decision.");
+
 export const zSpendingLimitResponse = z.strictObject({
-    spending_limit_cents: z.int().nullable()
+    spending_limit_cents: z.int().nullable(),
+    spending_limit_enabled: z.boolean().describe("Whether service suspension is enabled for the organization's spending limit.").optional(),
+    current_usage_cents: z.int().nullish(),
+    usage_observed_at: z.iso.datetime().nullish(),
+    invoice_period_id: z.string().describe("The current invoice's consumption-period identifier.").optional(),
+    status: zSpendingLimitStatus.optional(),
+    enforcement_status: zSpendingLimitEnforcementStatus.optional(),
+    period_ends_at: z.iso.datetime().describe("Next UTC calendar-month boundary, when Console evaluates and explicitly clears or replaces the restriction.").optional(),
+    monitoring_delay: z.string().describe("Expected usage detection delay, currently 1-2 hours.").optional(),
+    warning: z.string().describe("Explains when observed usage already reaches the proposed enforced limit.").optional()
 });
 
 /**
@@ -1733,7 +1771,7 @@ export const zDataApiSettings = z.strictObject({
     db_extra_search_path: z.string().describe("Extra schemas to add to the search path").optional(),
     db_max_rows: z.int().describe("Hard limit on the number of rows returned in a single Data API response.").optional(),
     db_schemas: z.array(z.string()).describe("List of schemas to expose via the API.").optional(),
-    jwt_role_claim_key: z.string().describe("JWT claim key to use for role extraction").optional(),
+    jwt_role_claim_key: z.string().describe("JSON path to the JWT claim that holds the database role: `$` followed by `.name`, `[\"key\"]` or `[n]` segments, such as `$.role` or `$.user.role`.").optional(),
     jwt_cache_max_lifetime: z.int().describe("Maximum lifetime of the Data API's JWT cache, in seconds.").optional(),
     openapi_mode: z.string().describe("OpenAPI specification mode (ignore-privileges, disabled)").optional(),
     server_cors_allowed_origins: z.string().describe("CORS allowed origins").optional(),
@@ -1756,7 +1794,7 @@ export const zDataApiCreateRequest = z.strictObject({
         db_extra_search_path: z.string().describe("Extra schemas to add to the search path").optional(),
         db_max_rows: z.int().describe("Hard limit on the number of rows returned in a single Data API response.").optional(),
         db_schemas: z.array(z.string()).describe("List of schemas to expose via the API.").optional(),
-        jwt_role_claim_key: z.string().describe("JWT claim key to use for role extraction").optional(),
+        jwt_role_claim_key: z.string().describe("JSON path to the JWT claim that holds the database role: `$` followed by `.name`, `[\"key\"]` or `[n]` segments, such as `$.role` or `$.user.role`.").optional(),
         jwt_cache_max_lifetime: z.int().describe("Maximum lifetime of the Data API's JWT cache, in seconds.").optional(),
         openapi_mode: z.string().describe("OpenAPI specification mode (ignore-privileges, disabled)").optional(),
         server_cors_allowed_origins: z.string().describe("CORS allowed origins").optional(),
@@ -1796,7 +1834,7 @@ export const zDataApiUpdateRequest = z.strictObject({
         db_extra_search_path: z.string().describe("Extra schemas to add to the search path").optional(),
         db_max_rows: z.int().describe("Hard limit on the number of rows returned in a single Data API response.").optional(),
         db_schemas: z.array(z.string()).describe("List of schemas to expose via the API.").optional(),
-        jwt_role_claim_key: z.string().describe("JWT claim key to use for role extraction").optional(),
+        jwt_role_claim_key: z.string().describe("JSON path to the JWT claim that holds the database role: `$` followed by `.name`, `[\"key\"]` or `[n]` segments, such as `$.role` or `$.user.role`.").optional(),
         jwt_cache_max_lifetime: z.int().describe("Maximum lifetime of the Data API's JWT cache, in seconds.").optional(),
         openapi_mode: z.string().describe("OpenAPI specification mode (ignore-privileges, disabled)").optional(),
         server_cors_allowed_origins: z.string().describe("CORS allowed origins").optional(),
@@ -2508,9 +2546,8 @@ export const zProjectBranchLogSource = z.enum([
 ]).describe("The Neon service that emitted the log record.");
 
 /**
- * An OpenTelemetry severity level. A minimum severity includes every
- * higher level in this order: `trace`, `debug`, `info`, `warn`, `error`,
- * `fatal`.
+ * The API currently rejects the `minimum_severity` filter. Use
+ * `severity_text` to match exact severity text.
  *
  */
 export const zProjectBranchLogSeverity = z.enum([
@@ -2520,7 +2557,7 @@ export const zProjectBranchLogSeverity = z.enum([
     'warn',
     'error',
     'fatal'
-]).describe("An OpenTelemetry severity level.");
+]).describe("The API currently rejects the `minimum_severity` filter.");
 
 /**
  * A length of time as a count and a unit, for example `30m`, `6h`, or
@@ -2619,7 +2656,7 @@ export const zProjectBranchLogsQueryResponse = z.strictObject({
 }).describe("A response contains at most 2,000 records.");
 
 export const zProjectBranchLogFieldsResponse = z.strictObject({
-    fields: z.array(z.string()).describe("Log field names observed on this branch, each usable as `field_name` on the log field-values endpoint.")
+    fields: z.array(z.string()).describe("The low-cardinality stream-label names currently returned for value discovery include `service_name`, `severity_text`, `scope_name`, and `entity_type`.")
 });
 
 export const zProjectBranchLogFieldValuesResponse = z.strictObject({
@@ -3751,6 +3788,18 @@ export const zGetProjectBranchRolePath = z.strictObject({
     role_name: z.string().describe("The role name")
 });
 
+export const zUpdateProjectBranchRoleBody = zRoleUpdateRequest;
+
+export const zUpdateProjectBranchRoleHeaders = z.strictObject({
+    'X-Neon-Idempotency-Key': z.string().min(1).max(100).describe("Reuse this key when retrying the same authentication switch.").optional()
+});
+
+export const zUpdateProjectBranchRolePath = z.strictObject({
+    project_id: z.string().regex(/^[a-z0-9-]{1,60}$/).describe("The Neon project ID"),
+    branch_id: z.string().regex(/^[a-z0-9-]{1,60}$/).describe("The branch ID"),
+    role_name: z.string().describe("The role name")
+});
+
 export const zGetProjectBranchRolePasswordPath = z.strictObject({
     project_id: z.string().regex(/^[a-z0-9-]{1,60}$/).describe("The Neon project ID"),
     branch_id: z.string().regex(/^[a-z0-9-]{1,60}$/).describe("The branch ID"),
@@ -3927,6 +3976,10 @@ export const zGetOrganizationSpendingLimitPath = z.strictObject({
 export const zSetOrganizationSpendingLimitBody = zSpendingLimitUpdateRequest;
 
 export const zSetOrganizationSpendingLimitPath = z.strictObject({
+    org_id: z.string().regex(/^[a-z0-9-]{1,60}$/).describe("The Neon organization ID")
+});
+
+export const zDisableOrganizationSpendingLimitPath = z.strictObject({
     org_id: z.string().regex(/^[a-z0-9-]{1,60}$/).describe("The Neon organization ID")
 });
 

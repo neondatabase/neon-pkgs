@@ -43,6 +43,10 @@ export interface NeonClient<DThrow extends boolean = false> {
 	readonly credentials: Credentials<DThrow>;
 	readonly aiGateway: AiGateway<DThrow>;
 	readonly realtime: Realtime<DThrow>;
+	/**
+	 * Branch log queries and discovery; `query` accepts filters or raw LogQL, and
+	 * `loki` returns native Loki responses.
+	 */
 	readonly logs: Logs<DThrow>;
 	readonly snapshots: Snapshots<DThrow>;
 	readonly operations: Operations<DThrow>;
