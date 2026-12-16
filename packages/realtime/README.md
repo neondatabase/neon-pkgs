@@ -112,6 +112,15 @@ restrictions in the parent because an on-demand subscription receives its
 complete change stream, including changes to unloaded rows. Subset grants
 cannot subscribe to or renew a parent query.
 
+Subset reads use PostgreSQL's native security-barrier semantics. Application
+code must make the authorized parent's own functions, casts and computed outputs
+safe under downstream filtering. A leakproof subset predicate over a computed
+output can cause PostgreSQL to evaluate that computation before the parent's
+access filter. Parent computations must not disclose unauthorized values through
+errors or side effects under such plans. The barrier restricts leaky expressions
+introduced by the subset; it adds no stronger containment for parent computations
+and does not prevent all timing or query-plan inference.
+
 The official [Drizzle](../realtime-drizzle#subset-queries) and
 [Kysely](../realtime-kysely#subset-queries) adapters also support native subset
 callbacks and a typed `query.source` relation. Their fields are inferred from
