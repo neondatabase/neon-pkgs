@@ -205,14 +205,17 @@ const apiKeyAlternative = (input: GuidanceInput): string => {
 
 /**
  * The ways to authenticate when the CLI has no usable credential, one per line. Claimable
- * Neon makes a separate, temporary project, so it is offered only when nothing was ever
- * stored (an expired session means the user has an account) and the directory isn't linked
- * to a project.
+ * Neon makes a separate, temporary project, so callers pass `claimCreate` only when nothing
+ * was ever stored (an expired session means the user has an account) and the directory isn't
+ * linked to a project.
  */
 export const signInGuidance = (
-	input: GuidanceInput & { offerClaimable: boolean },
+	input: GuidanceInput & {
+		/** The `claim create` command to offer; omitted leaves Claimable Neon out. */
+		claimCreate?: string;
+	},
 ): string => {
-	const { cli, audience } = input;
+	const { audience } = input;
 	const lines = ((): string[] => {
 		switch (audience.kind) {
 			case "ci":
@@ -236,9 +239,9 @@ export const signInGuidance = (
 	})();
 	return [
 		...lines,
-		...(input.offerClaimable
+		...(input.claimCreate !== undefined
 			? [
-					`Or create a temporary project without an account: \`${cli} claim create\` (it expires in 72 hours unless claimed)`,
+					`Or create a temporary project without an account: \`${input.claimCreate}\` (it expires in 72 hours unless claimed)`,
 				]
 			: []),
 	].join("\n");
@@ -315,7 +318,6 @@ export const authFailureMessage = (
 				cli: "neon",
 				profile,
 				explicitProfile: true,
-				offerClaimable: false,
 				audience,
 			},
 		)}`;

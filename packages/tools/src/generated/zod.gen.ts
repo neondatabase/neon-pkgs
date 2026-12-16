@@ -2546,9 +2546,8 @@ export const zProjectBranchLogSource = z.enum([
 ]).describe("The Neon service that emitted the log record.");
 
 /**
- * An OpenTelemetry severity level. A minimum severity includes every
- * higher level in this order: `trace`, `debug`, `info`, `warn`, `error`,
- * `fatal`.
+ * The API currently rejects the `minimum_severity` filter. Use
+ * `severity_text` to match exact severity text.
  *
  */
 export const zProjectBranchLogSeverity = z.enum([
@@ -2558,7 +2557,7 @@ export const zProjectBranchLogSeverity = z.enum([
     'warn',
     'error',
     'fatal'
-]).describe("An OpenTelemetry severity level.");
+]).describe("The API currently rejects the `minimum_severity` filter.");
 
 /**
  * A length of time as a count and a unit, for example `30m`, `6h`, or
@@ -2657,7 +2656,7 @@ export const zProjectBranchLogsQueryResponse = z.strictObject({
 }).describe("A response contains at most 2,000 records.");
 
 export const zProjectBranchLogFieldsResponse = z.strictObject({
-    fields: z.array(z.string()).describe("Log field names observed on this branch, each usable as `field_name` on the log field-values endpoint.")
+    fields: z.array(z.string()).describe("The low-cardinality stream-label names currently returned for value discovery include `service_name`, `severity_text`, `scope_name`, and `entity_type`.")
 });
 
 export const zProjectBranchLogFieldValuesResponse = z.strictObject({

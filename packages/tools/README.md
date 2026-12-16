@@ -411,7 +411,18 @@ An abort `signal` on `execute` or a wait timeout stops the poll, not the create:
 
 `metadata.method` and `metadata.path` name the first request; extra readiness GETs are not listed there.
 
-These public client methods are not tools: `operations.waitFor`, `postgres.roles.password`, `storage.objects.get`, `credentials.reveal`, `logs.loki.labels`, and `logs.loki.labelValues`. Waiting is what the write tools already do. Loki labels are the log fields, so `logs.fields` and `logs.fieldValues` are the discovery tools for both `logs.query` and `logs.loki.queryRange`; the latter returns Loki's response, with lines grouped by stream labels, and nanosecond timestamp strings. `realtime.secret` is a GET that requires approval: it returns the branch's Realtime secret, which an application backend seals queries with. After `realtime.rotateSecret`, it returns the new value once `pending` is `false`. `projects.create` and `branches.create` return the created resource without a connection string; `createAndConnect` returns a URI. `postgres.dataApi.get` returns `{ enabled: false }` for a database without a Data API, where the SDK method throws `NeonNotFoundError`, and adds `enabled: true` to a configured one; a missing branch or database still throws. `triggers.create` and `triggers.update` take the OpenAPI discriminator as a nested `body` field. `credentials.rotate` requires approval and is not idempotent: a lost success already replaced the secret; create a replacement and revoke the rotated credential.
+These public client methods are not tools: `operations.waitFor`, `postgres.roles.password`, `storage.objects.get`, `credentials.reveal`, `logs.loki.labels`, and `logs.loki.labelValues`. Waiting is what the write tools already do.
+
+`realtime.secret` is a GET that requires approval: it returns the branch's Realtime secret, which an application backend seals queries with. After `realtime.rotateSecret`, it returns the new value once `pending` is `false`. `projects.create` and `branches.create` return the created resource without a connection string; `createAndConnect` returns a URI. `postgres.dataApi.get` returns `{ enabled: false }` for a database without a Data API, where the SDK method throws `NeonNotFoundError`, and adds `enabled: true` to a configured one; a missing branch or database still throws. `triggers.create` and `triggers.update` take the OpenAPI discriminator as a nested `body` field. `credentials.rotate` requires approval and is not idempotent: a lost success already replaced the secret; create a replacement and revoke the rotated credential.
+
+## Log query and discovery
+
+| Surface | Use it for | Result and limits |
+| --- | --- | --- |
+| `logs.query` | Structured API v2 filters (AND) or raw LogQL (exclusive; one selector, no parsers or aggregations). | Normalized API v2 records; `limit` caps total tool output across pages and is also sent as each page's API limit. |
+| `logs.fields` / `logs.fieldValues` | Advertised low-cardinality stream labels (not every stored attribute) and their values. | Unadvertised names return `unknown_field`; no matches return an empty list. Check `is_truncated`; no cursor. |
+| `logs.loki.queryRange` | Log-stream queries when the caller needs Loki's native `status`/`data` response (stream-only output schema; no metric/volume queries). | No cursor; a result hitting `limit` or carrying `warnings` may be incomplete. Narrow the window or selector to reduce results. |
+| SDK-only `logs.loki.labels` / `logs.loki.labelValues` | Native Loki label discovery. | `labels` ignores query/time inputs; `labelValues` applies them. No cursor; check `warnings` for capped results. |
 
 ## Roles
 

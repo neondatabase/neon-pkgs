@@ -404,14 +404,27 @@ export type FunctionBundlerInput = "esbuild" | "none" | FunctionBundler;
  * `parseEnv` reads the deployed key, not `value`: inside a Function, `value` refers to an
  * environment the deploy has already read.
  *
+ * `type` sets how the deployed variable can be read. `"secret"` (the default) is write-only:
+ * the Neon API returns only its name. `"config"` is readable: the API returns its value, and
+ * `neon functions get <slug> --list-env-variables` prints it. A project without config
+ * variables rejects a deploy that declares one. A deployed secret becomes config over two
+ * deploys: remove it first, then deploy it with `type: "config"`. A literal string is a secret.
+ *
  * @example { value: process.env.STRIPE_SECRET_KEY, required: true }
+ * @example { value: process.env.LOG_LEVEL ?? "info", required: true, type: "config" }
  */
 export type FunctionEnvVar =
-	| { value: string | undefined; required: boolean; onUndefined?: never }
+	| {
+			value: string | undefined;
+			required: boolean;
+			onUndefined?: never;
+			type?: "secret" | "config";
+	  }
 	| {
 			value: string | undefined;
 			required: false | "default-branch";
 			onUndefined?: "unset" | "skip";
+			type?: "secret" | "config";
 	  };
 
 /** One entry of {@link FunctionDef.env}: a literal string or a {@link FunctionEnvVar}. */
@@ -751,6 +764,9 @@ export type BranchTuningFn<
 	Functions extends Record<string, FunctionDef> | undefined = undefined,
 > = (branch: BranchTarget) => BranchTuning<FunctionSlugsOf<Preview, Functions>>;
 
+/** Signature of the function form of {@link Config.envFiles}. */
+export type EnvFilesFn = (branch: BranchTarget) => readonly string[];
+
 /**
  * A validated Neon branch policy — the value `defineConfig({ … })` returns and `neon.ts`
  * default-exports.
@@ -812,6 +828,17 @@ export interface Config<
 	preview?: Preview;
 	/** Per-branch tuning closure. Cannot change the static existential set. */
 	branch?: BranchTuningFn<Preview, Functions>;
+	/**
+	 * Dotenv files that `neon env pull` without `--file`, `--service`, or `--env`, and the
+	 * pull bundled into `link` / `checkout` / `deploy`, write the branch's Neon variables to,
+	 * instead of the single default `.env` / `.env.local`. Paths are relative to the
+	 * directory holding `neon.ts` and must stay inside it; each file's parent directory must
+	 * exist. Local tooling only: nothing on the branch changes.
+	 *
+	 * A function receives the same {@link BranchTarget} as `branch` for the branch being
+	 * pulled and returns the list for it. Resolve it with `resolveEnvFiles`.
+	 */
+	envFiles?: readonly string[] | EnvFilesFn;
 	/**
 	 * Experimental (unstable) features, isolated in their own namespace so they can change
 	 * shape or disappear without touching the rest of the policy. See {@link ExperimentalInput}.
