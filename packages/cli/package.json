@@ -1,6 +1,6 @@
 {
 	"name": "neon",
-	"version": "9.16.2",
+	"version": "9.19.2",
 	"description": "CLI tool for Neon, the cloud backend primitives built around Lakebase Postgres",
 	"keywords": [
 		"neon",

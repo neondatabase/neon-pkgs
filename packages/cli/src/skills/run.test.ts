@@ -1,4 +1,7 @@
-import { describe, expect, test } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, test, vi } from "vitest";
 
 import pkg from "../pkg.js";
 import {
@@ -7,9 +10,11 @@ import {
 	nodeMeetsMinimum,
 	npxCommand,
 	SKILLS_MIN_NODE,
+	SkillsLookupError,
 	skillsAddArgs,
 	skillsChildEnv,
 	skillsMetadata,
+	skillsReleaseAgeFlag,
 	skillsUpdateArgs,
 	skillsUpdateDetail,
 	skillsUpdateHadNothing,
@@ -164,8 +169,6 @@ describe("skillsAddArgs", () => {
 			metadata: '{"origin":"neon-cli"}',
 		});
 		expect(args).toEqual([
-			"-y",
-			"skills@latest",
 			"add",
 			"neondatabase/agent-skills",
 			"--skill",
@@ -276,8 +279,6 @@ describe("skillsUpdateDetail", () => {
 describe("skillsUpdateArgs", () => {
 	test("defaults to project scope", () => {
 		expect(skillsUpdateArgs({ global: false })).toEqual([
-			"-y",
-			"skills@latest",
 			"update",
 			"-p",
 			"-y",
@@ -286,11 +287,26 @@ describe("skillsUpdateArgs", () => {
 
 	test("uses -g for user-level updates", () => {
 		expect(skillsUpdateArgs({ global: true })).toEqual([
-			"-y",
-			"skills@latest",
 			"update",
 			"-g",
 			"-y",
 		]);
+	});
+});
+
+describe("skillsReleaseAgeFlag", () => {
+	test("names the missing npx when npm is not on PATH", async () => {
+		const empty = mkdtempSync(join(tmpdir(), "neon-skills-no-npm-"));
+		vi.stubEnv("PATH", empty);
+		try {
+			const lookup = skillsReleaseAgeFlag(empty);
+			await expect(lookup).rejects.not.toBeInstanceOf(SkillsLookupError);
+			await expect(lookup).rejects.toThrow(
+				/neon skills needs npx \(Node\.js\) to run the skills CLI/,
+			);
+		} finally {
+			vi.unstubAllEnvs();
+			rmSync(empty, { recursive: true, force: true });
+		}
 	});
 });

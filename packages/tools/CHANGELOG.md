@@ -1,5 +1,25 @@
 # @neon/tools
 
+## 3.3.0
+
+### Minor Changes
+
+- 4eaacbb: Restore `config` on `functions.deploy` input and output schemas now that Functions config variables are enabled across Neon projects, and describe `environment` as write-only secret variables.
+
+## 3.2.2
+
+### Patch Changes
+
+- Updated dependencies [bee0bd2]
+  - @neon/sdk@7.24.1
+  - @neon/effect@0.5.20
+
+## 3.2.1
+
+### Patch Changes
+
+- bee0bd2: Clarify current log query and discovery choices in tool descriptions, input descriptions, and README.
+
 ## 3.2.0
 
 ### Minor Changes

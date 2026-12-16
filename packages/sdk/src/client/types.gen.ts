@@ -4499,9 +4499,8 @@ export type BranchStorageNotEnabled = {
 export type ProjectBranchLogSource = 'function' | 'storage' | 'pg_endpoint' | 'neon_auth' | 'ai_gateway';
 
 /**
- * An OpenTelemetry severity level. A minimum severity includes every
- * higher level in this order: `trace`, `debug`, `info`, `warn`, `error`,
- * `fatal`.
+ * The API currently rejects the `minimum_severity` filter. Use
+ * `severity_text` to match exact severity text.
  *
  */
 export type ProjectBranchLogSeverity = 'trace' | 'debug' | 'info' | 'warn' | 'error' | 'fatal';
@@ -4539,8 +4538,8 @@ export type ProjectBranchLogsInvalidQuery = {
      * - `conflicting_time_range`: both `since` and `start_time` were supplied.
      * - `invalid_cursor`: the supplied `cursor` is malformed, expired, or was issued for a
      * different query.
-     * - `unknown_field`: the requested `field_name` is not one of the fields the log fields
-     * endpoint reports for this branch.
+     * - `unknown_field`: the requested `field_name` is not one of the names the log fields
+     * endpoint returns.
      * - `invalid_logql`: the effective log query is malformed, uses an unsupported
      * construct, or exceeds 16,384 bytes after structured filters are compiled,
      * values are quoted, and source exclusions are applied. The size limit applies
@@ -4642,12 +4641,14 @@ export type ProjectBranchLogsQueryRequest = {
      *
      * Supported forms include one stream selector with `=`, `!=`, `=~`,
      * and `!~` matchers, followed by optional line filters using `|=`,
-     * `!=`, `|~`, and `!~`. Matcher and filter values must be quoted strings.
-     * For example, `{service_name="postgres"} |= "ERROR"` selects matching
-     * log lines containing `ERROR`. Parser stages such as `| json` and
-     * `| logfmt`, aggregations, formatting stages such as `label_format`,
-     * `unwrap`, binary expressions, and multiple stream selectors are not
-     * supported. Unsupported expressions return `invalid_logql`.
+     * `!=`, `|~`, and `!~`, and string metadata filters in the form
+     * `| label op "value"` using `=`, `!=`, `=~`, and `!~`. Matcher and filter values
+     * must be quoted strings. Repeated filter stages are AND-ed. For example,
+     * `{service_name="postgres"} |= "ERROR"` selects matching log lines
+     * containing `ERROR`. Parser stages such as `| json` and `| logfmt`,
+     * aggregations, formatting stages such as `label_format`, `unwrap`, binary
+     * expressions, and multiple stream selectors are not supported. Unsupported
+     * expressions return `invalid_logql`.
      *
      * Supplying this alongside any structured filter is rejected with
      * `conflicting_filters`. `limit`, `sort_order`, and the time window
@@ -4758,10 +4759,10 @@ export type ProjectBranchLogsQueryResponse = {
 
 export type ProjectBranchLogFieldsResponse = {
     /**
-     * Log field names observed on this branch, each usable as `field_name`
-     * on the log field-values endpoint. Computed per branch rather than
-     * fixed by this specification, so clients should not assume a
-     * particular set.
+     * The low-cardinality stream-label names currently returned for value
+     * discovery include `service_name`, `severity_text`, `scope_name`, and
+     * `entity_type`. Read this array to discover names available for value
+     * lookup; it does not enumerate every stored log attribute.
      *
      */
     fields: Array<string>;
@@ -15324,7 +15325,7 @@ export type ListProjectBranchLogFieldsError = ListProjectBranchLogFieldsErrors[k
 
 export type ListProjectBranchLogFieldsResponses = {
     /**
-     * Log fields available for value discovery on this branch
+     * Log field names available for value discovery
      */
     200: ProjectBranchLogFieldsResponse;
 };
@@ -15344,7 +15345,7 @@ export type ListProjectBranchLogFieldValuesData = {
         branch_id: string;
         /**
          * The log field whose distinct values should be returned. Must be one of
-         * the names returned by the log fields endpoint for this branch.
+         * the names returned by the log fields endpoint.
          *
          */
         field_name: string;

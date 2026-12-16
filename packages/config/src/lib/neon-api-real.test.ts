@@ -220,6 +220,34 @@ describe("buildFunctionDeployForm", () => {
 		expect(form.has("environment")).toBe(false);
 		expect([...form.keys()].sort()).toEqual(["runtime", "zip"]);
 	});
+
+	test("encodes config variables as their own JSON part next to environment", () => {
+		const form = buildFunctionDeployForm({
+			bundle,
+			runtime: "nodejs24",
+			environment: { TOKEN: "t" },
+			config: { LOG_LEVEL: "info", REGION: "" },
+		});
+		expect(JSON.parse(form.get("environment") as string)).toEqual({
+			TOKEN: "t",
+		});
+		expect(JSON.parse(form.get("config") as string)).toEqual({
+			LOG_LEVEL: "info",
+			REGION: "",
+		});
+	});
+
+	test("omits the config field when there are no config variables", () => {
+		for (const config of [undefined, {}]) {
+			const form = buildFunctionDeployForm({
+				bundle,
+				runtime: "nodejs24",
+				environment: {},
+				...(config ? { config } : {}),
+			});
+			expect(form.has("config")).toBe(false);
+		}
+	});
 });
 
 describe("createNeonAuthRestInput", () => {

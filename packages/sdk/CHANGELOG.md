@@ -1,5 +1,11 @@
 # @neon/sdk
 
+## 7.24.1
+
+### Patch Changes
+
+- bee0bd2: Clarify current log query and discovery choices in the SDK documentation and generated API comments.
+
 ## 7.24.0
 
 ### Minor Changes
