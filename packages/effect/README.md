@@ -92,6 +92,8 @@ These paginated methods return `Stream<Item, NeonEffectError>`:
 
 Every other method returns `Effect<T, NeonEffectError>`, including array results such as `regions.list` and `postgres.roles.list`. Successful Effects yield the SDK resource directly.
 
+`logs.loki.queryRange` yields the native Loki response, which can contain log streams or a histogram matrix. This is a breaking TypeScript return-type change in `0.6.0`: after `const response = yield* neon.logs.loki.queryRange(params)`, narrow `response.data.resultType` to `"streams"` before accessing `response.data.result` entries' `stream` labels, or to `"matrix"` before accessing `metric` labels. See the [SDK histogram example](../sdk/README.md#neonlogsloki).
+
 Retries for `423`, `429` and `503` (including `Retry-After` handling), readiness polling, `createAndConnect` and connection-string resolution run through the SDK unchanged.
 
 ## Errors
