@@ -264,8 +264,8 @@ import { createQueryHandler } from "@neon/realtime/server";
 const query = realtime.query(customerQuery);
 const sealSubset = createSubsetSealer(query, {
   validate(demand) {
-    if (demand.limit !== undefined && demand.limit > 100) {
-      throw new Error("Requested limit exceeds 100");
+    if (demand.limit === undefined || demand.limit > 100 || demand.cursor) {
+      throw new Error("This endpoint requires a non-cursor read with a limit of at most 100");
     }
   },
 });
@@ -275,6 +275,12 @@ const sealSubset = createSubsetSealer(query, {
 const handle = createQueryHandler(query, { sealSubset });
 const response = await handle(await request.json());
 ```
+
+This example's application policy requires an explicit limit and rejects cursor
+demands. A cursor can expand into an unlimited boundary-tie read plus a limited
+continuation, so capping only `demand.limit` does not bound the combined result.
+Applications accepting cursor demand must validate the boundary-tie policy too;
+the optional validation hook does not impose a universal row cap.
 
 Authentication, transport and the HTTP response belong to the application.
 The optional Hono adapter in `@neon/realtime/hono` can expose `handle` as a
@@ -316,7 +322,11 @@ all JavaScript operations equivalent to PostgreSQL.
 
 The qualified cases in `fixtures/demand-conformance.json` are generated using
 the pinned native TanStack evaluator and verified by the backend's finite-read
-oracle. They cover compatible operands, not universal expression equivalence.
+oracle: Hadron's `subset_tanstack_matches_native_evaluator_oracle` PostgreSQL
+test in `pgxn/neon_realtime/src/pg/query/subset_tests.rs`. The SDK's
+`src/subset-demand/sql.test.ts` also checks that each fixture payload still
+compiles to its recorded SQL and parameters. These cases cover compatible
+operands, not universal expression equivalence.
 Regenerate after building with
 `node packages/realtime-tanstack/scripts/generate-demand-conformance.mjs`.
 The adapted cursor expansion's upstream license is in `THIRD_PARTY_NOTICES.md`.
