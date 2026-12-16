@@ -15,8 +15,8 @@
 		"add_default_grants": "Grants the authenticated role read and write access to public-schema tables, including tables the database owner creates later. Without it, the Data API can read no table until you GRANT access. Never grants anonymous."
 	},
 	"createProjectBranchFunctionDeployment": {
-		"config": "JSON map of config variables, readable through the API, so never secrets. Returns 400 function_config_variables_unavailable when not enabled for the project.",
-		"environment": "JSON map of environment variables; an empty value deletes one.",
+		"config": "JSON map of readable config variables (never secrets); an empty value deletes one. A current secret's name 409s: delete it first, then set in a later deploy.",
+		"environment": "JSON map of write-only secret variables; an empty value deletes one.",
 		"zip": "Base64 ZIP of the function source; required for the first deployment."
 	},
 	"deleteProjectBranchBucketObjectsByPrefix": {
