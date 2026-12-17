@@ -122,8 +122,11 @@ export class Subscription<Row>
 		this.queryRefresh = new QueryRefreshController({
 			query,
 			refreshQuery: sealer?.seal,
-			renewSubscription: (replacement, receivedAt) =>
-				this.applyRenewal(replacement, receivedAt),
+			renewSubscription: (replacement) =>
+				this.applyRenewal(
+					replacement,
+					this.queryRefresh.requestStartOf(replacement),
+				),
 			onRefreshExhausted: (cause) => {
 				this.stateBeforeRefreshError = this.state;
 				this.refreshError = new PublicLiveQueryError(

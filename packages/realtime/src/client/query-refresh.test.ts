@@ -126,11 +126,11 @@ describe("QueryRefreshController", () => {
 		expect(refreshQuery).not.toHaveBeenCalled();
 		await vi.advanceTimersByTimeAsync(1);
 
-		// The renewal is timed from when the refresh callback started.
-		expect(renewSubscription).toHaveBeenCalledWith(
-			replacement,
-			expect.objectContaining({ wall: 10_000 }),
-		);
+		expect(renewSubscription).toHaveBeenCalledWith(replacement);
+		// The SDK times the renewal from when the refresh callback started.
+		expect(controller.requestStartOf(replacement)).toMatchObject({
+			wall: 10_000,
+		});
 		expect(onSubscriptionRenewed).toHaveBeenCalledOnce();
 		expect(controller.currentQuery()).toBe(replacement);
 		controller.stop();

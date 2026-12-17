@@ -22,14 +22,9 @@ interface QueryRefreshControllerOptions<Row> {
 	readonly refreshQuery?: (options?: {
 		readonly signal?: AbortSignal;
 	}) => Promise<SealedLiveQuery<NoInferCompat<Row>>>;
-	/**
-	 * Renew the underlying subscription with a replacement query. For a
-	 * scheduled refresh, `receivedAt` is when the `refreshQuery` call that
-	 * returned it started; pass it on so the renewal is timed from then.
-	 */
+	/** Renew the underlying subscription with a replacement query. */
 	readonly renewSubscription: (
 		query: SealedLiveQuery<NoInferCompat<Row>>,
-		receivedAt?: ClockReading,
 	) => Promise<void>;
 	/** Called after the underlying subscription has been renewed successfully. */
 	readonly onSubscriptionRenewed?: () => void;
@@ -70,6 +65,11 @@ export class QueryRefreshController<Row> {
 		readonly signal?: AbortSignal;
 	}) => Promise<SealedLiveQuery<Row>>;
 	private refreshAbort?: AbortController;
+	/** The latest refreshed query and when the call that returned it started. */
+	private refreshed?: {
+		readonly query: SealedLiveQuery<Row>;
+		readonly requestedAt: ClockReading;
+	};
 	private refreshTimer?: ReturnType<typeof setTimeout>;
 	private refreshInFlight = false;
 	private refreshStopped = false;
@@ -104,6 +104,16 @@ export class QueryRefreshController<Row> {
 		return subscriptionControllers.get(subscription) as
 			| QueryRefreshController<Row>
 			| undefined;
+	}
+
+	/**
+	 * @internal When the refresh that returned `query` started, if this
+	 * controller obtained it. The SDK times the renewal from then.
+	 */
+	requestStartOf(query: SealedLiveQuery<Row>): ClockReading | undefined {
+		return this.refreshed?.query === query
+			? this.refreshed.requestedAt
+			: undefined;
 	}
 
 	/** Return the capability currently managed by this controller. */
@@ -243,16 +253,13 @@ export class QueryRefreshController<Row> {
 			this.appliedReplacementId = ++this.nextReplacementId;
 			this.query = query;
 			this.deadline = CapabilityDeadline.of(query, requestedAt);
+			this.refreshed = { query, requestedAt };
 			// A short remaining lifetime or clock skew can keep every replacement
 			// inside the early-refresh window. Pace successful refreshes too.
 			this.scheduleRefresh(
 				Math.max(REFRESH_RETRY_MS, this.deadline.refreshDueInMs()),
 			);
-			void this.renewSubscriptionRecoverably(
-				query,
-				generation,
-				requestedAt,
-			);
+			void this.renewSubscriptionRecoverably(query, generation);
 		} catch (error) {
 			if (!this.isCurrent(generation)) return;
 			this.refreshEvents.callbackFailed(error);
@@ -272,10 +279,9 @@ export class QueryRefreshController<Row> {
 	private async renewSubscriptionRecoverably(
 		query: SealedLiveQuery<Row>,
 		generation: number,
-		requestedAt: ClockReading,
 	): Promise<void> {
 		try {
-			await this.options.renewSubscription(query, requestedAt);
+			await this.options.renewSubscription(query);
 			if (this.isCurrent(generation) && this.query === query)
 				this.options.onSubscriptionRenewed?.();
 		} catch {

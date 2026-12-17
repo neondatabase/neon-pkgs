@@ -109,7 +109,10 @@ export class CapabilityDeadline {
 	remainingMs(): number {
 		if (this.expiresAt === undefined) return Number.POSITIVE_INFINITY;
 		const now = readClock();
-		const sinceReceipt = now.monotonic - this.receivedAt.monotonic;
+		const sinceReceipt = Math.max(
+			0,
+			now.monotonic - this.receivedAt.monotonic,
+		);
 		return Math.min(
 			this.expiresAt - now.wall,
 			this.expiresAt - this.receivedAt.wall - sinceReceipt,
@@ -128,5 +131,26 @@ export class CapabilityDeadline {
 	 */
 	addressable(): boolean {
 		return this.remainingMs() >= CONTROL_FRAME_MARGIN_MS;
+	}
+
+	/**
+	 * Whether the capability's lifetime still covers the margin, judged only by
+	 * the time since receipt (the larger of the monotonic and wall-clock
+	 * elapsed times), not by the wall clock's reading. Unlike `addressable()`,
+	 * a device clock that runs ahead doesn't make this false. Without
+	 * `issuedAt` the lifetime is unknown, so this is true until expiry.
+	 */
+	withinLifetime(): boolean {
+		if (this.expiresAt === undefined) return true;
+		const now = readClock();
+		const sinceReceipt = Math.max(
+			0,
+			now.monotonic - this.receivedAt.monotonic,
+			now.wall - this.receivedAt.wall,
+		);
+		return (
+			(this.lifetimeMs ?? Number.POSITIVE_INFINITY) - sinceReceipt >=
+			CONTROL_FRAME_MARGIN_MS
+		);
 	}
 }

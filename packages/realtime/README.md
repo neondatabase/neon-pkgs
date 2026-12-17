@@ -467,10 +467,15 @@ make that rare, the SDK addresses a subscription with `renew` or unsubscribe
 only while it estimates that the capability Realtime holds has at least
 5 seconds left. Closer to expiry, for example after a sleeping device or a
 hidden tab delayed the refresh, or a refresh callback took many seconds to
-resolve, `renew()` opens a new subscription with the replacement instead. The subscription shows `connecting` until the new
-subscription's first result, which raw listeners receive as a new `rows`
-update. Unsubscribing that close to expiry leaves Realtime to end the old
-subscription when its capability expires.
+resolve, `renew()` opens a new subscription with the replacement instead. The
+subscription shows `connecting` until the new subscription's first result,
+which raw listeners receive as a new `rows` update. Unsubscribing that close to
+expiry leaves Realtime to end the old subscription when its capability expires.
+A device clock that runs ahead of Realtime's by most of a capability's lifetime
+makes every capability, the replacement too, look close to expiry. While the
+held capability's own lifetime since it arrived still leaves time, the SDK then
+sends `renew` as usual instead of opening a new subscription on every
+refresh.
 
 The estimate uses the device's clocks and takes the smallest of three:
 `expiresAt` against the wall clock now; `expiresAt` against the wall clock when
@@ -502,11 +507,14 @@ When Realtime still closes the connection with `protocol_error` while a
 late frame: it reconnects once and resubscribes every active subscription with
 its newest capability, including a replacement whose `renew` arrived late; that
 renewal settles when the new subscription is admitted. Until then the
-subscriptions show `connecting`. That retry is used up until Realtime answers a
-`renew` or unsubscribe again. A `protocol_error` with no such frame in flight,
-or a second one before Realtime has answered one, is treated as a real protocol
-fault and ends the connection. With `reconnect: false`, every `protocol_error`
-ends it.
+subscriptions show `connecting`. That retry is used up until Realtime accepts
+a `renew` or unsubscribe again (`renewed` or `unsubscribed`). A
+`protocol_error` with no such frame in flight, or a second one before Realtime
+has accepted one, is treated as a real protocol fault and ends the connection.
+Realtime can also answer a `renew` by ending the subscription with
+`authorization_expired`. The client can't tell that from an expiry that crossed
+the `renew`, so it keeps counting the `renew` as unanswered. One later protocol
+fault on that connection then costs a reconnect before the next one ends it.
 
 After a mutation returns its PostgreSQL transaction ID, use `awaitTxId()` to
 wait until that transaction has been applied to this subscription:

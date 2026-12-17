@@ -2333,6 +2333,117 @@ describe("RealtimeClient capability expiry", () => {
 		}
 	});
 
+	it("keeps renewing in place, not resubscribing, when the device clock runs ahead", async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(100_000);
+		// The issuer and Realtime are 56 s behind this device: every fresh
+		// capability looks like it has 4 s left.
+		const seal = vi.fn(async () =>
+			issued(`replacement ${seal.mock.calls.length}`, -56_000),
+		);
+		useFakeWebSocket();
+		const client = createRealtimeClient({ url: "ws://live.test/v1" });
+		const subscription = client.subscribe(issued("initial", -56_000), {
+			sealer: { seal },
+		});
+		const socket = connectAndAdmit();
+		answerPings(socket);
+		const send = socket.send.bind(socket);
+		socket.send = (data) => {
+			send(data);
+			const message = JSON.parse(data);
+			if (message.type === "renew")
+				socket.receive({ type: "renewed", live_id: "41" });
+		};
+		baselineSync(socket, "cached");
+		subscription.autoRenew();
+		try {
+			await vi.advanceTimersByTimeAsync(10_000);
+			expect(seal.mock.calls.length).toBeGreaterThan(1);
+			expect(renewals(socket).length).toBe(seal.mock.calls.length);
+			expect(
+				socket.sent.filter((message) => message.type === "subscribe"),
+			).toHaveLength(1);
+			expect(subscription.getState().status).toBe("live");
+		} finally {
+			client.close();
+		}
+	});
+
+	it("waits for a delivery to finish before resubscribing for a renew from a rows listener", async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(0);
+		useFakeWebSocket();
+		const client = createRealtimeClient({ url: "ws://live.test/v1" });
+		const subscription = client.subscribe(issued("initial"));
+		const socket = connectAndAdmit();
+		answerPings(socket);
+		await vi.advanceTimersByTimeAsync(56_000);
+		let renewal: Promise<void> | undefined;
+		subscription.onUpdate(() => {
+			renewal ??= subscription.renew(issued("fresh"));
+		});
+		// A change committed while the baseline is open is replayed after it,
+		// in the same delivery as the baseline's rows.
+		socket.receive({
+			type: "baseline_sync_start",
+			scope: { kind: "all" },
+			live_id: "41",
+			epoch: "1",
+			baseline_sync_attempt: "1",
+			mvcc: { xmin: "1", xmax: "2", xip: [] },
+		});
+		socket.receive({ type: "open", publication_id: "during" });
+		socket.receive({
+			type: "keyed_results",
+			publication_id: "during",
+			index: 0,
+			txids: ["42"],
+			targets: [{ live_id: "41", epoch: "1", sequence: "1" }],
+			changes: [
+				{ op: "upsert", row_key: ROW_KEY_B, values: ["2", "late"] },
+			],
+		});
+		socket.receive({
+			type: "commit",
+			publication_id: "during",
+			body_count: 1,
+			frontier: { lsn: "0/10" },
+		});
+		socket.receive({
+			type: "baseline_sync_batch",
+			live_id: "41",
+			epoch: "1",
+			baseline_sync_attempt: "1",
+			index: 0,
+			rows: [{ row_key: ROW_KEY, values: ["1", "baseline"] }],
+		});
+		socket.receive({
+			type: "baseline_sync_end",
+			live_id: "41",
+			epoch: "1",
+			baseline_sync_attempt: "1",
+			batch_count: 1,
+		});
+		try {
+			await vi.advanceTimersByTimeAsync(0);
+			expect(renewal).toBeDefined();
+			expect(subscription.getState().status).not.toBe("error");
+			expect(socket.readyState).toBe(1);
+			expect(renewals(socket)).toEqual([]);
+			expect(socket.sent.at(-1)).toMatchObject({
+				type: "subscribe",
+				authorization: issued("fresh").capability,
+			});
+			// The old live ID's results no longer count: the subscription waits
+			// for the new one.
+			expect(subscription.getState().status).toBe("connecting");
+		} finally {
+			void renewal?.catch(() => undefined);
+			client.close();
+		}
+	});
+
 	it("times a renewal from when its slow refresh started", async () => {
 		vi.useFakeTimers();
 		vi.setSystemTime(0);

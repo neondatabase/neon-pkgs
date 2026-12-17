@@ -129,6 +129,8 @@ class ManagedSubscription {
 	liveId?: string;
 	renewing?: Renewal;
 	queuedRenewals: Renewal[] = [];
+	/** An early resubscribe waits for the current delivery to finish. */
+	resubscribeDeferred = false;
 
 	constructor(
 		public query: ConnectionSealedQuery,
@@ -177,6 +179,9 @@ export class ConnectionCoordinator {
 	// not answered yet, per live ID. Only these can explain a server-reported
 	// `protocol_error` as a late frame; see `connectionError()`.
 	private readonly unansweredControlFrames = new Map<string, number>();
+	// Above zero while the reconciler delivers results to subscriptions, whose
+	// listeners may call `renew()`.
+	private delivering = 0;
 	private readonly reconciler: BaselineSyncPublicationReconciler;
 	private readonly webSocketFactory: WebSocketFactory;
 	private readonly metadata: string;
@@ -517,7 +522,12 @@ export class ConnectionCoordinator {
 			case "reset_required":
 			case "commit":
 			case "progress":
-				this.reconciler.accept(message, mvcc);
+				this.delivering += 1;
+				try {
+					this.reconciler.accept(message, mvcc);
+				} finally {
+					this.delivering -= 1;
+				}
 				return;
 		}
 	}
@@ -665,10 +675,7 @@ export class ConnectionCoordinator {
 
 	private unsubscribed(liveId: string): void {
 		this.controlFrameAnswered(liveId);
-		if (
-			this.detachingLiveIds.delete(liveId) ||
-			this.expiringLiveIds.delete(liveId)
-		) {
+		if (this.detachingLiveIds.delete(liveId)) {
 			this.reconciler.remove(liveId);
 			return;
 		}
@@ -783,7 +790,9 @@ export class ConnectionCoordinator {
 				true,
 				message,
 			);
-			this.closeSocket(APPLICATION_CLOSE, message);
+			// Not the server's message: a browser refuses a close reason over
+			// 123 bytes. The error above keeps it.
+			this.closeSocket(APPLICATION_CLOSE, "server connection error");
 		} else {
 			this.failConnection(
 				new ConnectionCoordinatorError(code, false, message),
@@ -826,23 +835,30 @@ export class ConnectionCoordinator {
 			!this.ready
 		)
 			return;
-		if (subscription.queuedRenewals.length === 0) return;
-		if (!subscription.acceptedDeadline?.addressable()) {
-			this.resubscribeBeforeExpiry(subscription, subscription.liveId);
+		const next = subscription.queuedRenewals[0];
+		if (!next) return;
+		const held = subscription.acceptedDeadline;
+		// A device clock running ahead makes every capability look close to
+		// expiry, the replacement too. Resubscribing would then repeat on every
+		// refresh, so renew as usual while the held capability's own lifetime
+		// still covers the margin.
+		const clockAhead =
+			held !== undefined &&
+			!next.deadline.addressable() &&
+			held.withinLifetime();
+		if (!held?.addressable() && !clockAhead) {
+			this.resubscribeBeforeExpiry(subscription);
 			return;
 		}
-		const renewal = subscription.queuedRenewals.shift();
-		if (!renewal) return;
-		subscription.renewing = renewal;
+		const liveId = subscription.liveId;
+		subscription.queuedRenewals.shift();
+		subscription.renewing = next;
 		subscription.events.renewalStarted();
-		if (
-			this.send({
-				type: "renew",
-				live_id: subscription.liveId,
-				authorization: renewal.query.capability,
-			})
-		)
-			this.controlFrameSent(subscription.liveId);
+		this.sendControlFrame(liveId, {
+			type: "renew",
+			live_id: liveId,
+			authorization: next.query.capability,
+		});
 	}
 
 	/**
@@ -852,10 +868,21 @@ export class ConnectionCoordinator {
 	 * renewals settle when the new subscription is admitted. The subscription
 	 * shows `connecting` until the new subscription's first result.
 	 */
-	private resubscribeBeforeExpiry(
-		subscription: ManagedSubscription,
-		liveId: string,
-	): void {
+	private resubscribeBeforeExpiry(subscription: ManagedSubscription): void {
+		// A listener renewed during a delivery. Leaving the live ID now would
+		// reset the subscription under results still being delivered to it, so
+		// decide again once the delivery has finished.
+		if (this.delivering > 0) {
+			if (subscription.resubscribeDeferred) return;
+			subscription.resubscribeDeferred = true;
+			queueMicrotask(() => {
+				subscription.resubscribeDeferred = false;
+				this.sendNextRenewal(subscription);
+			});
+			return;
+		}
+		const liveId = subscription.liveId;
+		if (!liveId) return;
 		this.leaveToExpire(liveId);
 		subscription.resetWire();
 		subscription.events.resubscribedBeforeExpiry();
@@ -875,7 +902,12 @@ export class ConnectionCoordinator {
 		deadline: CapabilityDeadline | undefined,
 		inFlightRenewal?: CapabilityDeadline,
 	): void {
-		if (!deadline?.addressable()) {
+		// Realtime may already hold the in-flight renewal's capability, which
+		// can expire sooner than the one it replaces.
+		if (
+			!deadline?.addressable() ||
+			inFlightRenewal?.addressable() === false
+		) {
 			this.leaveToExpire(liveId, inFlightRenewal);
 			return;
 		}
@@ -886,8 +918,20 @@ export class ConnectionCoordinator {
 
 	private sendUnsubscribe(liveId: string): void {
 		this.detachingLiveIds.add(liveId);
-		if (this.send({ type: "unsubscribe", live_id: liveId }))
-			this.controlFrameSent(liveId);
+		this.sendControlFrame(liveId, { type: "unsubscribe", live_id: liveId });
+	}
+
+	/**
+	 * Send a `renew` or `unsubscribe`, counting it as unanswered first: a
+	 * transport may deliver the reply, or close, before `send()` returns.
+	 */
+	private sendControlFrame(
+		liveId: string,
+		message: Parameters<typeof encodeClientMessage>[0],
+	): void {
+		if (!this.socket || this.socket.readyState !== SOCKET_OPEN) return;
+		this.controlFrameSent(liveId);
+		this.send(message);
 	}
 
 	private leaveToExpire(
@@ -913,7 +957,8 @@ export class ConnectionCoordinator {
 	 */
 	private controlFrameAnswered(liveId: string, accepted = true): void {
 		const count = this.unansweredControlFrames.get(liveId) ?? 0;
-		if (count <= 1) this.unansweredControlFrames.delete(liveId);
+		if (count === 0) return;
+		if (count === 1) this.unansweredControlFrames.delete(liveId);
 		else this.unansweredControlFrames.set(liveId, count - 1);
 		if (accepted) this.serverProtocolRetryUsed = false;
 	}

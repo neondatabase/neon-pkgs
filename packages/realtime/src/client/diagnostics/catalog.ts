@@ -112,7 +112,7 @@ export const EVENT_CATALOG = {
 	subscription_resubscribed_before_expiry: {
 		level: "debug",
 		message:
-			"Realtime subscription resubscribed with its replacement capability, because the current one expires before a renewal can arrive",
+			"Realtime subscription resubscribed with its replacement capability, because the current one may expire before a renewal arrives",
 	},
 	subscription_retry_scheduled: {
 		level: "debug",
