@@ -21,6 +21,8 @@ PyPI, as a placeholder.
 1. **Create the `pypi-neon-functions` environment** in
    `databricks/secure-public-registry-releases-eng` (*Settings → Environments*), with required
    reviewers and deployments allowed only from `main`. This needs an admin of that repository.
+   Do it before step 2: a dispatch creates a missing environment with no reviewers, and once the
+   trusted publisher exists, PyPI would accept that environment's uploads.
 2. **Add a trusted publisher to the PyPI project.** This needs an owner of `neon-functions` on
    PyPI. Signed in to PyPI, open the project's *Manage → Publishing* page
    (<https://pypi.org/manage/project/neon-functions/settings/publishing/>), and under *Add a new
@@ -53,8 +55,10 @@ PyPI, as a placeholder.
    ```
 
    Check that the build and scan jobs pass, then approve the publish job's environment when it
-   asks. A dry run goes through the approval and the token exchange with PyPI, and skips only
-   the upload.
+   asks, and wait for the publish job to pass too. A dry run goes through the approval and the
+   token exchange with PyPI, and skips only the upload, so a failure there means step 3 would
+   fail the same way. Don't dispatch step 3 until this run has finished: the two runs share a
+   concurrency group, so the real run would wait behind it.
 3. Dispatch it again with the dry run turned off, and approve the publish job's environment
    when it asks. It uploads the wheel and the source distribution.
 
@@ -63,7 +67,8 @@ PyPI, as a placeholder.
      -f ref=main -f dry-run=false
    ```
 
-   `ref` can also be a tag or a commit SHA, as long as it is on this repository's `main`.
+   `ref` can also be a tag or a full 40-character commit SHA (a shorter one is looked up as a
+   branch or tag name), as long as it is on this repository's `main`.
 4. Check that the new version is listed on <https://pypi.org/project/neon-functions/> and
    installs:
 
@@ -77,7 +82,9 @@ PyPI, as a placeholder.
    `databricks.registryProxy.pypi.allowlistJson`. Until then, the install above fails there
    for a new version; check it from outside, or read pypi.org.
 
-PyPI never lets a version be uploaded twice, even after it is deleted, so a broken release is
-fixed with a new version. If the upload stops after the first file, re-run the failed publish
-job: it uploads the same files from that run's artifact. If PyPI then refuses a file it already
-has, yank the version and release the next one.
+PyPI never accepts a file name twice, even after the file is deleted, and a version's file names
+are fixed, so a broken release is fixed with a new version. If the upload stops after the first
+file, re-run only the failed publish job (*Re-run failed jobs*): it uploads the same files from
+that run's artifact, and PyPI accepts a file identical to one it already has. Don't dispatch
+again or use *Re-run all jobs*: both build new files, and PyPI refuses any that differ from the
+ones it has. If that happens, yank the version and release the next one.

@@ -710,7 +710,8 @@ not from a workflow in this repo. It uploads with PyPI trusted publishing behind
 `pypi-neon-functions` environment. They have no changesets: a release is a PR that bumps `version`
 in the package's `pyproject.toml` and runs `uv lock`, then the dispatch.
 [`python/neon-functions/RELEASING.md`](python/neon-functions/RELEASING.md) has the steps. PyPI
-never accepts the same version twice.
+never accepts the same file name twice, even after it is deleted, so a broken release needs a new
+version.
 
 ### Publish order
 
