@@ -239,7 +239,7 @@ const lokiQueryRangeOutputSchema = z.looseObject({
 			}),
 		])
 		.describe(
-			"`streams` of `[ns, line]` or a matrix of overlapping `[seconds, count]` windows.",
+			"`streams` of `[ns, line]` or a matrix of `[seconds, count]`; don't sum points.",
 		),
 	warnings: z
 		.array(z.string())
