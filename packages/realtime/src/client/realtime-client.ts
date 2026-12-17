@@ -1,3 +1,4 @@
+import type { ClockReading } from "./capability-lifetime.js";
 import {
 	ConnectionCoordinator,
 	ConnectionCoordinatorError,
@@ -138,12 +139,13 @@ class RealtimeClientImpl implements RealtimeClient {
 	async renew<Row>(
 		subscription: Subscription<Row>,
 		query: SealedLiveQuery<Row>,
+		receivedAt?: ClockReading,
 	): Promise<void> {
 		validateSealedQuery(query);
 		const handle = this.handles.get(subscription as Subscription<unknown>);
 		if (!handle) throw new Error("Live-query subscription is closed");
 		try {
-			await handle.renew(query);
+			await handle.renew(query, receivedAt);
 			subscription.replaceSealedQuery(query);
 		} catch (error) {
 			const state = subscription.getState();

@@ -322,7 +322,7 @@ Each entry has a stable `event` name:
 | `error` | `connection_failed`, `connection_reconnect_exhausted`, `subscription_failed`, `subscription_row_decoding_failed`, `query_refresh_stopped` |
 | `warn` | `connection_lost`, `query_expired`, `query_refresh_callback_failed`, `subscription_renewal_failed`, `subscription_listener_failed` |
 | `info` | `connection_ready`, `connection_recovered`, `subscription_live`, `subscription_renewed`, `client_closed` |
-| `debug` | `connection_attempt_started`, `connection_reconnect_scheduled`, `connection_stable`, `connection_heartbeat_ping_sent`, `connection_heartbeat_pong_received`, `connection_heartbeat_timeout`, `connection_publication_committed`, `subscription_started`, `subscription_admitted`, `subscription_renewal_started`, `subscription_unsubscribed`, `subscription_state_changed`, `subscription_baseline_sync_started`, `subscription_baseline_sync_completed`, `subscription_reset_required`, `subscription_retry_scheduled`, `query_refresh_scheduled`, `query_refresh_callback_started`, `query_refresh_callback_succeeded` |
+| `debug` | `connection_attempt_started`, `connection_reconnect_scheduled`, `connection_stable`, `connection_heartbeat_ping_sent`, `connection_heartbeat_pong_received`, `connection_heartbeat_timeout`, `connection_publication_committed`, `subscription_started`, `subscription_admitted`, `subscription_renewal_started`, `subscription_resubscribed_before_expiry`, `subscription_unsubscribed`, `subscription_state_changed`, `subscription_baseline_sync_started`, `subscription_baseline_sync_completed`, `subscription_reset_required`, `subscription_retry_scheduled`, `query_refresh_scheduled`, `query_refresh_callback_started`, `query_refresh_callback_succeeded` |
 
 `subscription_retry_scheduled` includes the server `code`, the one-based
 `attempt` within the recovery episode, and the next `delayMs`, so repeated
@@ -440,8 +440,10 @@ const stopRenewing = subscription.autoRenew();
 ```
 
 Your callback owns authentication, transport, and error handling. The SDK calls
-it 10 seconds before expiry and retries temporary failures every second,
-including through expiry and transport outages. Raw subscriptions support the
+it when a third of the capability's estimated lifetime or 10 seconds remain,
+whichever comes first, and retries temporary failures every second,
+including through expiry and transport outages. Keep the callback to a few
+seconds; see below for what a slow one costs. Raw subscriptions support the
 same options. Supplying the callback alone does not start renewal.
 
 `autoRenew()` returns a function that stops automatic renewal without closing
@@ -458,6 +460,62 @@ subscription stays `stale` until you renew it. Renewing an expired subscription
 moves it to `connecting` and opens a new wire subscription behind the same
 object; its next complete result replaces the retained rows and returns it to
 `live`.
+
+Realtime ends a subscription exactly when its capability expires, and closes
+the whole connection if a `renew` or unsubscribe for it arrives afterwards. To
+make that rare, the SDK addresses a subscription with `renew` or unsubscribe
+only while it estimates that the capability Realtime holds has at least
+5 seconds left. Closer to expiry, for example after a sleeping device or a
+hidden tab delayed the refresh, or a refresh callback took many seconds to
+resolve, `renew()` opens a new subscription with the replacement instead. The
+subscription shows `connecting` until the new subscription's first result,
+which raw listeners receive as a new `rows` update. Unsubscribing that close to
+expiry leaves Realtime to end the old subscription when its capability expires.
+A device clock that runs ahead of Realtime's by most of a capability's lifetime
+makes every capability, the replacement too, look close to expiry. If the
+held capability carries `issuedAt` and its lifetime since it arrived still
+leaves time, the SDK then sends `renew` as usual instead of opening a new
+subscription on every refresh. Without `issuedAt` it can't tell a clock running
+ahead from a capability that is really about to expire, so it resubscribes.
+
+The estimate uses the device's clocks and takes the smallest of three:
+`expiresAt` against the wall clock now; `expiresAt` against the wall clock when
+the client received the capability, less the monotonic time since, so setting
+the clock back does not extend it; and the lifetime `expiresAt - issuedAt`, less
+the monotonic time since receipt. Return the sealed query to the browser as a
+whole object, so that `issuedAt` arrives with it. It keeps a freshly issued
+capability on a device whose clock is behind the server's from making the SDK
+act late; it cannot help a capability that was already old when received.
+
+"When the client received the capability" depends on how it arrives. For
+automatic renewal (`autoRenew()`, or `refreshQuery` in the React and TanStack DB
+integrations), it is when the SDK started the refresh call, so a slow callback
+is counted. A manual `subscription.renew(replacement)` is timed from the
+`renew()` call, because the SDK can't know when your app obtained the
+replacement. If your app spends several seconds fetching it, use automatic
+renewal instead, or a late renew can cost one reconnect.
+
+The 5 seconds are one shared headroom for both the estimate's error and the
+time a frame takes to reach Realtime, so a late frame is still possible when
+the two together exceed it, for example the server's clock 4 seconds ahead
+plus 3 seconds of delivery. That includes slow delivery, a device clock behind
+the server's with a capability that was already old, and the issuing server's
+clock differing from Realtime's. An unsubscribe can also cross Realtime ending
+the subscription for another reason.
+
+When Realtime still closes the connection with `protocol_error` while a
+`renew` or unsubscribe the client sent is unanswered, the client treats it as a
+late frame: it reconnects once and resubscribes every active subscription with
+its newest capability, including a replacement whose `renew` arrived late; that
+renewal settles when the new subscription is admitted. Until then the
+subscriptions show `connecting`. That retry is used up until Realtime accepts
+a `renew` or unsubscribe again (`renewed` or `unsubscribed`). A
+`protocol_error` with no such frame in flight, or a second one before Realtime
+has accepted one, is treated as a real protocol fault and ends the connection.
+Realtime can also answer a `renew` by ending the subscription with
+`authorization_expired`. The client can't tell that from an expiry that crossed
+the `renew`, so it keeps counting the `renew` as unanswered. One later protocol
+fault on that connection then costs a reconnect before the next one ends it.
 
 After a mutation returns its PostgreSQL transaction ID, use `awaitTxId()` to
 wait until that transaction has been applied to this subscription:

@@ -65,6 +65,7 @@ describe("Realtime v2 capability issuer", () => {
 		});
 		expect(claims).not.toHaveProperty("branch");
 		expect(sealedQuery.expiresAt).toBe(1_700_000_060_000);
+		expect(sealedQuery.issuedAt).toBe(1_700_000_000_000);
 	});
 
 	it("defaults to safe error details", async () => {
