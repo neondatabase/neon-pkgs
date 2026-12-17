@@ -10,6 +10,13 @@ export const FUNCTION_SOURCE_ENTRIES = [
 
 export type FunctionSourceEntry = (typeof FUNCTION_SOURCE_ENTRIES)[number];
 
+/**
+ * The ASGI app a python314 function runs when neon.ts leaves out its `entrypoint`: `app`
+ * in `main.py`, as `module:attr`. It is a fixed name, never a search, so a deploy always
+ * knows what it runs.
+ */
+export const DEFAULT_PYTHON_ENTRYPOINT = "main:app";
+
 /** Filenames the Functions runtime imports from the archive root. */
 export const FUNCTION_ARCHIVE_ENTRIES = ["index.mjs", "index.js"] as const;
 

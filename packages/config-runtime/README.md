@@ -23,6 +23,7 @@ npm install @neon/config-runtime
 - `traceNativePackages` — install the packages a function stages for the runtime target (`RUNTIME_TARGET`: linux-arm64, glibc) into a throwaway directory, trace the files they reach, and return them keyed by archive path with the `node_modules` layout preserved. Called by `buildFunctionBundle`; exported for a CLI that supplies its own bundler.
 - `findUndeclaredNativePackages` / `describeNativeFinding` — advisory detection of a native package that was bundled in without being declared, and the report text for it. Evidence only: it cannot prove the code path is reached, so it must never fail a deploy.
 - `assertZipWithinLimits` — check a finished archive against the build service's size limits (`DEFAULT_ARCHIVE_LIMITS`), with an error naming the largest files.
+- `zipFunctionBundle` — check a file map against `DEFAULT_ARCHIVE_LIMITS`, zip it, and check the archive. Use it rather than your own ZIP writer: an archive of 65,535 files or more must be ZIP64, which it writes and fflate's `zipSync` does not, and the limit checks cannot tell.
 
 ```ts
 import { inspect, plan, apply } from "@neon/config-runtime/v1";
