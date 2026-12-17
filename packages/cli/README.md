@@ -1384,12 +1384,14 @@ entry. Narrow the time window or selector for complete results. The maximum wind
 168 hours.
 
 Neon's supported LogQL subset is stream selectors (`=`, `!=`, `=~`, `!~`), line filters
-(`|=`, `!=`, `|~`, `!~`), and string metadata filters such as `| log_source="postgres"`.
-The one metric form is `sum by (<labels>) (count_over_time(<log query>[<interval>]))`, which
-returns `data.resultType: "matrix"` with `[unix_seconds, "count"]` pairs. Other metric queries,
-parser/format stages, live tailing and instant queries are unsupported. The advertised labels are `service_name`,
-`severity_text`, `scope_name`, and `entity_type`; use `labels` to discover them. Label-value
-queries accept a stream selector without line filters.
+(`|=`, `!=`, `|~`, `!~`), and string metadata filters such as `{entity_type="pg_endpoint"} |
+log_source="postgres"`. The one metric form is `sum by (<stream labels>)
+(count_over_time(<log query>[<interval>]))`, which returns `data.resultType: "matrix"` with
+`[unix_seconds, "count"]` pairs. Each point counts the `<interval>` before it, so points
+overlap: read the trend rather than adding them up. Other metric queries, parser/format
+stages, live tailing and instant queries are unsupported. The advertised labels are
+`service_name`, `severity_text`, `scope_name`, and `entity_type`; use `labels` to discover
+them. Label-value queries accept a stream selector without line filters.
 
 Requests go to
 `/telemetry/v1/projects/<project>/branches/<branch>/loki/api/v1/<endpoint>` on the same

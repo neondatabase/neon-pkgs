@@ -185,7 +185,7 @@ export const lokiQueryRangeInputSchema = z.strictObject({
 		.string()
 		.min(1)
 		.describe(
-			'One log-stream selector with line or string-metadata filters, e.g. {entity_type="function"}, or sum by (labels) (count_over_time(selector[interval])). Use entity_type, not source.',
+			'Stream selector with line or string-metadata filters, e.g. {entity_type="function"} |= "error", or sum by (stream labels) (count_over_time(query[1m])). Use entity_type, not source.',
 		),
 	since: z
 		.string()
@@ -239,7 +239,7 @@ const lokiQueryRangeOutputSchema = z.looseObject({
 			}),
 		])
 		.describe(
-			"`streams` of `[timestamp_ns, line]`, or a count `matrix` of `[seconds, count]`.",
+			"`streams` of `[ns, line]` or a matrix of overlapping `[seconds, count]` windows.",
 		),
 	warnings: z
 		.array(z.string())
@@ -255,7 +255,7 @@ export const lokiQueryRangeTool = (options: ToolClientOptions) =>
 			id: publishedId("logs.loki.queryRange"),
 			title: "Query branch logs (Loki)",
 			description:
-				"Runs a native LogQL range query against a branch's Loki endpoint and returns streams, or a matrix for counts. No cursor: a result with limit lines or warnings may be incomplete; narrow the window. Use {{logs.query}} for structured records; {{logs.fields}} and {{logs.fieldValues}} for labels.",
+				"Runs a native LogQL range query against a branch's Loki endpoint and returns streams or a count matrix. No cursor: a result with limit lines or warnings may be incomplete; narrow the window. Use {{logs.query}} for structured records; {{logs.fields}} and {{logs.fieldValues}} for labels.",
 			inputSchema: lokiQueryRangeInputSchema,
 			outputSchema: lokiQueryRangeOutputSchema,
 			annotations: {

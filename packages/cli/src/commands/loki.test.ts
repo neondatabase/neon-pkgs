@@ -350,7 +350,7 @@ describe("logs loki through dist/cli.js", () => {
 		expect(stdout).toContain("warnings");
 		expect(stdout).toContain("no continuation cursor");
 		expect(stdout.replace(/\s+/g, " ")).toContain(
-			"sum by (<labels>) (count_over_time(<log query>[<interval>]))",
+			"sum by (<stream labels>) (count_over_time(<log query>[<interval>]))",
 		);
 		expect(stdout.replace(/\s+/g, " ")).toContain(
 			"Other metric queries, parser stages, live tailing and instant queries are unsupported",

@@ -261,7 +261,7 @@ export const builder = (argv: yargs.Argv) =>
 						},
 						logql: {
 							describe:
-								'Raw LogQL expression: a stream selector with line filters and string metadata filters such as | log_source="postgres". Replaces the structured filters; the window, --limit, --sort-order and --cursor still apply.',
+								'Raw LogQL expression: a stream selector with line filters and string metadata filters, e.g. {entity_type="pg_endpoint"} | log_source="postgres". Replaces the structured filters; the window, --limit, --sort-order and --cursor still apply.',
 							type: "string",
 							coerce: single("logql"),
 						},
