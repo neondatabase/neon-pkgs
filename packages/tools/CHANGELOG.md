@@ -1,5 +1,16 @@
 # @neon/tools
 
+## 3.4.0
+
+### Minor Changes
+
+- aabbf16: `functions.deploy` accepts and returns `concurrency`, the per-instance WebSocket connection limit. On supported projects, you can change it without uploading a new bundle.
+
+### Patch Changes
+
+- Updated dependencies [aabbf16]
+  - @neon/sdk@7.25.0
+
 ## 3.3.2
 
 ### Patch Changes
