@@ -366,6 +366,38 @@ describe("special mappings", () => {
 		);
 	});
 
+	test("types Loki count matrices in the output schema", async () => {
+		const body = {
+			status: "success",
+			data: {
+				resultType: "matrix",
+				result: [
+					{
+						metric: { severity_text: "INFO" },
+						values: [[1797461410.3326488, "3"]],
+					},
+				],
+			},
+		};
+		const tools = createNeonTools({
+			apiKey: "test-key",
+			tools: ["logs.loki.queryRange"] as const,
+			fetch: async () => jsonResponse(body),
+		});
+		const tool = tools["logs.loki.queryRange"];
+		const result = await tool.execute({
+			project_id: "p-1",
+			branch_id: "br-1",
+			query: 'sum by (severity_text) (count_over_time({entity_type="function"}[1m]))',
+		});
+
+		expect(result).toEqual({ data: body });
+		expect(tool.outputSchema.safeParse(result.data).success).toBe(true);
+		const reversed = structuredClone(body);
+		reversed.data.result[0].values = [["3", 1797461410.3326488]];
+		expect(tool.outputSchema.safeParse(reversed).success).toBe(false);
+	});
+
 	test("maps snapshot restore finalize rather than finalize_restore", async () => {
 		const requests: Request[] = [];
 		const tools = createNeonTools({

@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+	type DeployFunctionInput,
 	defineConfig,
 	ErrorCode,
 	type NeonFunctionDeploymentSnapshot,
@@ -10,7 +11,7 @@ import {
 } from "@neon/config";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { FakeNeonApi } from "./fake-neon-api.js";
-import { pushConfig } from "./push-config.js";
+import { pushConfig, rewriteFunctionEnvError } from "./push-config.js";
 
 // A real on-disk function source so `buildFunctionBundle` (real esbuild) has something to
 // bundle. We avoid mocks per the project's no-mocks rule: the deploy path runs esbuild for
@@ -1006,6 +1007,73 @@ describe("pushConfig", () => {
 		expect(Array.from(input)).toEqual([1, 2, 3, 4]);
 	});
 
+	test("deploys a python314 function's bundle with its runtime", async () => {
+		const { api, projectId } = seededFake();
+		const config = defineConfig({
+			functions: {
+				api: {
+					name: "API",
+					source: "./api",
+					runtime: "python314",
+					entrypoint: "main:app",
+				},
+			},
+		});
+		const bundled: {
+			slug: string;
+			runtime: string;
+			entrypoint?: string;
+		}[] = [];
+		await pushConfig(config, {
+			api,
+			projectId,
+			branchId: "br-main",
+			waitForFunctionBuilds: false,
+			bundleFunction: async (fn) => {
+				bundled.push({
+					slug: fn.slug,
+					runtime: fn.runtime,
+					...(fn.entrypoint ? { entrypoint: fn.entrypoint } : {}),
+				});
+				return new Uint8Array([5, 6]);
+			},
+		});
+		expect(bundled).toEqual([
+			{ slug: "api", runtime: "python314", entrypoint: "main:app" },
+		]);
+		const deploys = api.history.filter(
+			(h) => h.method === "deployBranchFunction",
+		);
+		expect(deploys).toHaveLength(1);
+		const input = deploys[0].args[3] as {
+			bundle: Uint8Array;
+			runtime: string;
+		};
+		expect(input.runtime).toBe("python314");
+		expect(Array.from(input.bundle)).toEqual([5, 6]);
+	});
+
+	test("still plans a python314 function on a dry run", async () => {
+		const { api, projectId } = seededFake();
+		const config = defineConfig({
+			functions: {
+				api: {
+					name: "API",
+					source: "./api",
+					runtime: "python314",
+					entrypoint: "main:app",
+				},
+			},
+		});
+		const result = await pushConfig(config, {
+			api,
+			projectId,
+			branchId: "br-main",
+			dryRun: true,
+		});
+		expect(JSON.stringify(result)).toContain("python314");
+	});
+
 	describe("declared function env", () => {
 		const declaredConfig = (values: Record<string, string | undefined>) =>
 			defineConfig({
@@ -1141,6 +1209,164 @@ describe("pushConfig", () => {
 				result.applied.find((c) => c.identifier === "function:fn1")
 					?.details,
 			).toMatchObject({ envSet: [], envUnset: ["CLEARED"] });
+		});
+
+		const typedConfig = () =>
+			defineConfig({
+				functions: {
+					fn1: {
+						name: "Hello World",
+						source: fnSource,
+						env: {
+							LOG_LEVEL: "info",
+							TOKEN: { value: "secret-token", required: true },
+							DSN: { value: "d", required: true, type: "secret" },
+							REGION: {
+								value: "config-region",
+								required: true,
+								type: "config",
+							},
+							FLAG: {
+								value: undefined,
+								required: false,
+								type: "config",
+							},
+							KEPT: {
+								value: undefined,
+								required: false,
+								onUndefined: "skip",
+								type: "config",
+							},
+						},
+					},
+				},
+			});
+		const deployInput = (api: FakeNeonApi) =>
+			api.history.find((h) => h.method === "deployBranchFunction")
+				?.args[3] as DeployFunctionInput;
+
+		test('sends type: "config" variables as config and every other variable as a secret', async () => {
+			const { api, projectId } = seededFake();
+			await pushConfig(typedConfig(), {
+				api,
+				projectId,
+				branchId: "br-main",
+				bundleFunction: noBundle,
+			});
+			const input = deployInput(api);
+			expect(input.environment).toEqual({
+				LOG_LEVEL: "info",
+				TOKEN: "secret-token",
+				DSN: "d",
+			});
+			expect(input.config).toEqual({ REGION: "config-region", FLAG: "" });
+		});
+
+		test("a neon.ts without type sends no config", async () => {
+			const { api, projectId } = seededFake();
+			await pushConfig(declaredConfig({ TOKEN: "t", DSN: "d" }), {
+				api,
+				projectId,
+				branchId: "br-main",
+				bundleFunction: noBundle,
+			});
+			expect(deployInput(api)).not.toHaveProperty("config");
+		});
+
+		test.each([
+			{ dryRun: true },
+			{ dryRun: false },
+		])("the function change names config keys apart from secrets, without values (dryRun: $dryRun)", async ({
+			dryRun,
+		}) => {
+			const { api, projectId } = seededFake();
+			const result = await pushConfig(typedConfig(), {
+				api,
+				projectId,
+				branchId: "br-main",
+				bundleFunction: noBundle,
+				dryRun,
+			});
+			expect(
+				result.applied.find((c) => c.identifier === "function:fn1")
+					?.details,
+			).toMatchObject({
+				envSet: ["DSN", "LOG_LEVEL", "TOKEN"],
+				envUnset: [],
+				configSet: ["REGION"],
+				configUnset: ["FLAG"],
+			});
+			const serialized = JSON.stringify(result);
+			expect(serialized).not.toContain("secret-token");
+			expect(serialized).not.toContain("config-region");
+		});
+	});
+
+	describe("rewriteFunctionEnvError", () => {
+		const deploy = {
+			slug: "fn1",
+			branchName: "main",
+			configKeys: ["REGION", "FLAG"],
+		};
+
+		test("a secret declared as config gets the two-deploy fix", () => {
+			const err = rewriteFunctionEnvError(
+				new PlatformError(ErrorCode.Conflict, "generic 409", {
+					details: {
+						status: 409,
+						neonCode: "secret_reclassified",
+						neonMessage:
+							'secret cannot be reclassified as config: "REGION"',
+						requestId: "req-409",
+					},
+				}),
+				deploy,
+			);
+			expect(err).toBeInstanceOf(PlatformError);
+			if (!(err instanceof PlatformError)) return;
+			expect(err.code).toBe(ErrorCode.Conflict);
+			expect(err.message).toBe(
+				'Function "fn1" declares a variable with type: "config" in neon.ts that is a secret on branch main. A secret becomes config over two deploys: deploy once with that variable declared as { value: undefined, required: false } without type, which removes the secret, then restore its original declaration with type: "config" and deploy again. (HTTP 409; Neon API said: "secret cannot be reclassified as config: "REGION""; request id req-409)',
+			);
+			expect(err.details.neonCode).toBe("secret_reclassified");
+		});
+
+		test("the two-deploy fix names the variable when only one is declared as config", () => {
+			const err = rewriteFunctionEnvError(
+				new PlatformError(ErrorCode.Conflict, "generic 409", {
+					details: { status: 409, neonCode: "secret_reclassified" },
+				}),
+				{ ...deploy, configKeys: ["TOKEN"] },
+			);
+			expect(err).toBeInstanceOf(PlatformError);
+			if (!(err instanceof PlatformError)) return;
+			expect(err.message).toBe(
+				'Function "fn1" declares TOKEN with type: "config" in neon.ts that is a secret on branch main. A secret becomes config over two deploys: deploy once with TOKEN declared as { value: undefined, required: false } without type, which removes the secret, then restore its original declaration with type: "config" and deploy again. (HTTP 409)',
+			);
+		});
+
+		test("a project without config variables names the config keys to change", () => {
+			const err = rewriteFunctionEnvError(
+				new PlatformError(ErrorCode.ServerError, "generic 400", {
+					details: {
+						status: 400,
+						neonCode: "function_config_variables_unavailable",
+					},
+				}),
+				deploy,
+			);
+			expect(err).toBeInstanceOf(PlatformError);
+			if (!(err instanceof PlatformError)) return;
+			expect(err.message).toBe(
+				'Config variables aren\'t available for this project yet. Function "fn1" declares REGION, FLAG with type: "config" in neon.ts; remove type: "config" to deploy them as secrets. (HTTP 400)',
+			);
+		});
+
+		test("other errors pass through unchanged", () => {
+			const original = new PlatformError(ErrorCode.ServerError, "boom", {
+				details: { status: 400, neonCode: "invalid_runtime" },
+			});
+			expect(rewriteFunctionEnvError(original, deploy)).toBe(original);
 		});
 	});
 

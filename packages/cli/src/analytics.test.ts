@@ -338,6 +338,42 @@ describe("getAnalyticsEventProperties", () => {
 			}).agent,
 		).toBe("claude-code");
 	});
+
+	it("records referrer from the --referrer flag or NEON_REFERRER", () => {
+		vi.stubEnv("NEON_REFERRER", undefined);
+		expect(
+			getAnalyticsEventProperties({
+				_: ["init"],
+				referrer: "pglite",
+			}).referrer,
+		).toBe("pglite");
+		expect(
+			commandSuccessProperties({
+				_: ["init"],
+				referrer: "pglite",
+			}).referrer,
+		).toBe("pglite");
+
+		vi.stubEnv("NEON_REFERRER", "pglite");
+		expect(
+			getAnalyticsEventProperties({
+				_: ["init"],
+			}).referrer,
+		).toBe("pglite");
+
+		vi.stubEnv("NEON_REFERRER", undefined);
+		expect(
+			getAnalyticsEventProperties({
+				_: ["init"],
+			}),
+		).not.toHaveProperty("referrer");
+		expect(
+			getAnalyticsEventProperties({
+				_: ["init"],
+				referrer: "napi_0123456789abcdef",
+			}),
+		).not.toHaveProperty("referrer");
+	});
 });
 
 describe("command success extras", () => {

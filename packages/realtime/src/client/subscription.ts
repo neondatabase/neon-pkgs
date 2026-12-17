@@ -1,3 +1,4 @@
+import type { ClockReading } from "./capability-lifetime.js";
 import { ConnectionCoordinatorError } from "./connection/coordinator.js";
 import type { SubscriptionEventSink } from "./diagnostics.js";
 import type { ParsedMvccSnapshot } from "./mvcc.js";
@@ -34,9 +35,11 @@ import type {
 } from "./types.js";
 
 export interface SubscriptionOwner {
+	/** `receivedAt`: see `ConnectionHandle.renew`. */
 	renew<Row>(
 		subscription: Subscription<Row>,
 		query: SealedLiveQuery<Row>,
+		receivedAt?: ClockReading,
 	): Promise<void>;
 	unsubscribe<Row>(subscription: Subscription<Row>): void;
 	parserFailed<Row>(subscription: Subscription<Row>, cause: Error): void;
@@ -119,7 +122,11 @@ export class Subscription<Row>
 		this.queryRefresh = new QueryRefreshController({
 			query,
 			refreshQuery: sealer?.seal,
-			renewSubscription: (replacement) => this.applyRenewal(replacement),
+			renewSubscription: (replacement) =>
+				this.applyRenewal(
+					replacement,
+					this.queryRefresh.requestStartOf(replacement),
+				),
 			onRefreshExhausted: (cause) => {
 				this.stateBeforeRefreshError = this.state;
 				this.refreshError = new PublicLiveQueryError(
@@ -213,7 +220,10 @@ export class Subscription<Row>
 		return stop;
 	};
 
-	private applyRenewal = (query: SealedLiveQuery<Row>): Promise<void> => {
+	private applyRenewal = (
+		query: SealedLiveQuery<Row>,
+		receivedAt?: ClockReading,
+	): Promise<void> => {
 		if (this.closed) {
 			return Promise.reject(
 				new Error("Live-query subscription is closed"),
@@ -232,7 +242,7 @@ export class Subscription<Row>
 			this.setLifecycle(connectingState);
 		const refreshError = this.refreshError;
 		return this.owner
-			.renew(this, query)
+			.renew(this, query, receivedAt)
 			.then(() => {
 				if (
 					refreshError &&

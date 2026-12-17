@@ -800,6 +800,7 @@ neon config add data-api                    # dataApi: true, and auth: true (the
 neon config add ai-gateway                  # aiGateway: true
 neon config add function sendemail          # functions.sendemail + functions/sendemail.ts
 neon config add function sendemail --name "Send email" --source ./src/send.ts
+neon functions add api --source ./api       # the same command: a Node or Python project directory
 neon config add bucket uploads              # buckets.uploads = { access: 'private' }
 neon config add bucket assets --access public_read
 ```
@@ -814,6 +815,20 @@ Next: `neon dev` to run it locally, `neon config apply` to deploy.
 ```
 
 - **Functions** take a slug of 1-20 lowercase letters and digits, the same rule `plan` enforces. The handler file is written first and an existing file is never overwritten, so pointing `--source` at code you already have works. A `.js` `neon.ts` gets a `.js` handler.
+- **A source directory** (`--source ./api`) is a Node project, with an `index.ts`, `index.js` or `index.mjs`, or a Python one, with a `pyproject.toml`. `neon functions add` is the same command. A terminal asks which runtime, proposing what the directory looks like; `--runtime` answers it.
+- **A Python project** is read once, here, without running any of it: the CLI finds its ASGI app (`[tool.fastapi] entrypoint`, a Django project's `asgi.py`, or FastAPI's `main.py`/`app.py`/`api.py` convention) and the framework that creates it, then asks you to confirm the framework, the `entrypoint` and a `build` command (Django proposes `python manage.py collectstatic --noinput`; choose None to have no build, or Something else to type one). What you confirm is written to `neon.ts`, and deploys use exactly that, never looking at the project again. An app of `main:app` (the `app` in `main.py`) isn't written, because `neon.ts` defaults to it. `neon dev` can't run Python functions yet, so the next step it prints is the deploy. `--entrypoint`, `--framework` and `--build` (or `--no-build`) answer the questions, and `-y` takes what was found. A Flask app gets told how to wrap it with a2wsgi. Reading the project uses the CLI's own uv and Python 3.14, downloaded into its cache the first time; `NEON_UV` points it at a uv you provide. When the project has its own `@neon/config` from before Python functions, which can't load one, the command refuses and says to upgrade it.
+
+```
+$ neon functions add site --source ./site
+✔ Runtime › Python 3.14 (python314)
+✔ Framework › Django
+✔ App entrypoint (module:attr) … mysite.asgi:application
+✔ Build command, run before each deploy › python manage.py collectstatic --noinput
+Updated neon.ts: added functions.site.
+collectstatic needs STATIC_ROOT in the project's settings, for example STATIC_ROOT = BASE_DIR / "staticfiles".
+Next: `neon config apply` to deploy.
+```
+
 - Enabling a service that `neon.ts` already enables changes nothing and exits 0. Adding a function slug or bucket name that already exists is an error.
 - `--config <path>` edits a specific file; otherwise the closest `neon.ts` above the current directory is used, and the suggested `plan` / `apply` commands repeat the flag.
 - `--no-install` applies when the command had to create `neon.ts`; editing an existing file never installs anything.
@@ -862,7 +877,7 @@ neon deploy --env .env.prod --allow-protected   # production main is protected, 
 neon deploy -y                                   # protected branch and drift, no questions
 ```
 
-**Output**: `status` prints the project, branch, and reverse-engineered config. `plan` / `apply` render a **`git diff`-style report** (matching [`neon diff`](#diff)): service changes (Neon Auth, Data API, buckets, functions) list as green `+` additions, while **branch setting changes** (TTL, `protected`, compute) show grouped under a `~ <branch>` header, one sorted `field → value` line each. Under each function, `env set` names the env keys the deploy sends with a value and `env unset` names the keys it sends empty, which removes them from the function; an optional declared variable that `neon.ts` read as unset shows up under `env unset`. When `apply` would override settings already present remotely, it prints them as a sorted **before→after** diff (`current → desired`, old in red / new in green) before asking or, without a terminal, before exiting non-zero. Pass `--output json` (or `--output yaml`) to emit the full machine-readable result (`PushResult`) instead, for piping into other tools or CI.
+**Output**: `status` prints the project, branch, and reverse-engineered config. `plan` / `apply` render a **`git diff`-style report** (matching [`neon diff`](#diff)): service changes (Neon Auth, Data API, buckets, functions) list as green `+` additions, while **branch setting changes** (TTL, `protected`, compute) show grouped under a `~ <branch>` header, one sorted `field → value` line each. Under each function, `env set` names the env keys the deploy sends with a value and `env unset` names the keys it sends empty, which removes them from the function; an optional declared variable that `neon.ts` read as unset shows up under `env unset`. Variables declared `type: "config"` show up under `config set` and `config unset` instead. When `apply` would override settings already present remotely, it prints them as a sorted **before→after** diff (`current → desired`, old in red / new in green) before asking or, without a terminal, before exiting non-zero. Pass `--output json` (or `--output yaml`) to emit the full machine-readable result (`PushResult`) instead, for piping into other tools or CI.
 
 **`config status --current-branch`** (alias `neon status --current-branch`) prints _only_ the branch pinned in the local `.neon` file — no network, no auth, no analytics — and exits non-zero when none is pinned. This behavior lets it safely drive a shell prompt. Example [starship](https://starship.rs) segment:
 
@@ -904,6 +919,17 @@ neon deploy --branch my-feature --update-existing
 `apply`, `deploy`, and `checkout` wait for every Function build they start to finish, up to 10 minutes, and print the function URLs only after that. A failed or unfinished build exits 1 with the platform's reason, after the other changes are applied. `--no-wait` on `apply` and `deploy` returns once each deployment is accepted; a new function's URL answers 404 until its build finishes.
 
 Function deploys declared under `functions` are bundled with esbuild by default. A directory `source` is discovered as `index.ts`, then `index.js`, then `index.mjs`. Set `bundler: "none"` to ship a prebuilt directory as-is. `neon function deploy --no-bundle` is the same switch without a `neon.ts`.
+
+There are two ways to deploy a function. `neon deploy` deploys the functions `neon.ts` declares, as it declares them. `neon function deploy <slug>` is the direct API call: it deploys one function from its flags alone and never reads `neon.ts`, so it does the same with or without one. Its runtime is `nodejs24` unless you pass `--runtime python314`. A Python function then takes `--src` (its uv project directory, by default the current one), `--entrypoint` (by default `main:app`), `--build` and `--env`.
+
+```bash
+# Everything neon.ts declares
+neon deploy
+
+# One function, from flags only
+neon function deploy web --src ./web
+neon function deploy api --runtime python314 --src ./api --entrypoint main:app
+```
 
 Point a domain you already own at a function with `neon function domains` (alias `domain`):
 
@@ -1029,7 +1055,7 @@ The default mints an account-wide API key (or reuses the Bearer already configur
 
 ## Install Neon agent skills (`skills`)
 
-`neon skills` installs Neon agent skills by running `npx skills@latest add`, so it always uses the latest skills CLI, even when an older one is installed globally. It does not call the Neon API. This command needs Node.js 22.20 or newer. The rest of the CLI supports Node.js 20.19 or newer.
+`neon skills` installs Neon agent skills with `npx -y skills@latest add`, even when an older skills CLI is installed globally. It holds the skills CLI and its dependencies to releases at least 7 days old (`--min-release-age=7` on npm 11.10+, or `--before=<date>` on older npm) so installs work behind registries and proxies that enforce a release cooldown. Stricter npm `before` or `min-release-age` settings still apply, and npm's `offline` setting skips the flag. `neon skills update` runs the skills CLI the same way. It does not call the Neon API. This command needs Node.js 22.20 or newer. The rest of the CLI supports Node.js 20.19 or newer.
 
 ```bash
 # Interactive: this directory, then agents, then skills.
@@ -1195,6 +1221,8 @@ neon functions new <template> --operation <id> --operation <id> --install
 Without a template, a terminal asks which one to use; anything else exits with the available IDs. Like `bootstrap`, it asks once whether to install the template's dependencies (plus `@neon/config` and `@neon/env` when it creates `neon.ts`): `--yes` installs, `--no-install` skips, and a run without a terminal leaves the install command under `Next:`.
 
 A template's `layout` decides what you get. `router` writes one module per operation plus a generated `index.ts` that dispatches on the URL path, and declares one function. `separate` declares each operation as its own function under the slug the template gives it. Without `--operation` or `--all-operations`, a TTY asks which operations to include and anything else uses the template's recommended ones.
+
+A Python template sets `"runtime": "python314"`, its app as `"entrypoint"` (`module:attr`), and the `"files"` of its uv project under `functions/`, which must include `pyproject.toml`. Those files are copied as they are into `functions/<slug>/`, and the function is declared with `runtime: "python314"` and the template's `entrypoint` (left out when it is `main:app`, the default), so deploys need nothing more. Its dependencies are in its `pyproject.toml`, so its install step locks them with the CLI's own uv (`uv lock`, asked once like an npm install; `--yes` locks, `--no-install` leaves `uv lock --directory functions/<slug>` under `Next:`). Creating `neon.ts` for it installs no npm packages. With `--no-add-to-config`, `Next:` shows the `neon functions add` command that declares it. A Python template ships no `neon.ts` of its own: only a `.ts` module can.
 
 Variables a template needs are declared on each function in `neon.ts` (`env: { API_KEY: { value: process.env.API_KEY, required: true } }`, with `required` taken from the template) and added, without values, to `.env.example` next to it. A project whose installed `@neon/config` is older than 1.13.0 gets `API_KEY: process.env.API_KEY!` instead, with a warning to upgrade. Values are never written to `.env` or `.env.local` for you: a blank placeholder there would deploy as an empty string and delete the live value. Put the real value in the file `env pull` uses and deploy with `neon config apply --env <that file>`. `neon dev` loads it automatically.
 
@@ -1379,7 +1407,7 @@ label endpoint the positional query is an optional stream selector:
 
 The CLI does not parse LogQL or convert nanosecond timestamps to numbers.
 
-Log range responses have `data.resultType: "streams"` and a `data.result` array. Each entry
+Log query responses have `data.resultType: "streams"` and a `data.result` array. Each entry
 contains `stream` labels and `values` pairs of `[timestamp, line]`; timestamps are nanosecond
 strings. There is no continuation cursor. A result with `--limit` lines, or with the
 server's cap of 10,000 lines, may be incomplete even without `warnings`. Check `warnings`
@@ -1387,13 +1415,16 @@ for row-cap truncation. Narrowing the time window or selector can reduce results
 guaranteeing completeness. The maximum window is 168 hours.
 
 Neon's supported LogQL subset is stream selectors (`=`, `!=`, `=~`, `!~`) and line filters
-(`|=`, `!=`, `|~`, `!~`), as well as string-metadata filters. Histograms support only
+(`|=`, `!=`, `|~`, `!~`), as well as string-metadata filters such as
+`{entity_type="pg_endpoint"} | log_source="postgres"`. Histograms support only
 `sum by (<labels>) (count_over_time(<log query>[<duration>]))`, where the inner log query
 uses that subset and the range uses Prometheus duration syntax. Grouping labels are
 `service_name`, `severity_text`, `scope_name`, `entity_type`, `level`, and `detected_level`;
 an empty grouping list is also accepted. Histogram responses have `data.resultType: "matrix"`;
 each result has `metric` labels and `values` pairs of `[numeric Unix seconds, count string]`.
-`--step` controls evaluation spacing; `--limit` does not control histogram precision.
+Each point counts the preceding `<duration>`: size that duration to about 1/60 of the
+query window for a trend view, rather than adding points up. `--step` controls evaluation
+spacing; `--limit` does not control histogram precision.
 The CLI preserves returned samples without filling gaps.
 
 Other metric expressions, parser/format stages, live tailing and instant queries are

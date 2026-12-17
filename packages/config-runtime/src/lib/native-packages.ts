@@ -203,9 +203,10 @@ function packageOfArchivePath(
 const INSTALL_TIMEOUT_MS = 120_000;
 
 /**
- * Size ceilings the deploy must respect. The build service rejects an archive over these,
- * with an error that surfaces long after the CLI has exited, so they are checked here where
- * the message can name the files responsible.
+ * Size ceilings the deploy must respect. The service refuses a ZIP over `maxZipBytes` at
+ * upload, and fails the build of an archive over the other two with an error that surfaces
+ * long after the CLI has exited, so they are checked here where the message can name the
+ * files responsible.
  *
  * These mirror the service's limits rather than defining them. Passing them in lets a caller
  * track a change on the service side without editing this module.
@@ -219,10 +220,18 @@ export type ArchiveLimits = {
 	maxEntries: number;
 };
 
+/**
+ * The service's limits, as the public API spec states them for a function deploy's `zip`:
+ * 256 MiB compressed, 1 GiB extracted, 262,144 entries. The service also allows at most
+ * 262,144 directories, counting those the file paths imply; that one is not checked here.
+ *
+ * An archive of 65,535 entries or more must be written as ZIP64, which `zipFunctionBundle`
+ * does and fflate's `zipSync` does not. These checks pass either way.
+ */
 export const DEFAULT_ARCHIVE_LIMITS: ArchiveLimits = {
-	maxZipBytes: 10 * 1024 * 1024,
-	maxTotalBytes: 64 * 1024 * 1024,
-	maxEntries: 4096,
+	maxZipBytes: 256 * 1024 * 1024,
+	maxTotalBytes: 1024 * 1024 * 1024,
+	maxEntries: 262_144,
 };
 
 /** Injectable side effects, so the tracing logic is testable without a registry or npm. */

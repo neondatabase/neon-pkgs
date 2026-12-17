@@ -12,7 +12,13 @@ import { type AuthContext, getAuthContext } from "./auth_context.js";
 import { credentialsPath } from "./config.js";
 import { isCurrentBranchProbe, isProfileCommand } from "./context.js";
 import { storeFor } from "./credential_io.js";
-import { getCliAgent, getGithubEnvVars, getTty, isCi } from "./env.js";
+import {
+	getCliAgent,
+	getCliReferrer,
+	getGithubEnvVars,
+	getTty,
+	isCi,
+} from "./env.js";
 import { type ErrorCode, isUnexpectedError } from "./errors.js";
 import { log } from "./log.js";
 import pkg from "./pkg.js";
@@ -122,8 +128,29 @@ export const telemetryCredential = (
 let client: Analytics | undefined;
 let clientInitialized = false;
 let errorEventContext: ErrorEventContext | undefined;
+let currentReferrer: string | undefined;
+let referrerResolved = false;
 /** Set with the client, so it exists only when analytics is on. */
 let anonymousId: string | undefined;
+
+const resolveReferrerOnce = (flagValue: unknown): string | undefined => {
+	if (referrerResolved) {
+		return currentReferrer;
+	}
+	referrerResolved = true;
+	const resolved = getCliReferrer(flagValue, process.env);
+	if (
+		resolved === undefined &&
+		((typeof flagValue === "string" && flagValue.trim() !== "") ||
+			Boolean(process.env.NEON_REFERRER?.trim()))
+	) {
+		log.debug(
+			"Ignoring invalid CLI referrer; expected a lowercase slug matching [a-z0-9][a-z0-9._-]{0,63}",
+		);
+	}
+	currentReferrer = resolved;
+	return currentReferrer;
+};
 
 type AnalyticsEventArgs = {
 	_: (string | number)[];
@@ -135,6 +162,7 @@ type AnalyticsEventArgs = {
 	terms?: string;
 	query?: string;
 	url?: string;
+	referrer?: unknown;
 };
 
 type InputForm = "positional" | "flag";
@@ -146,6 +174,7 @@ type AnalyticsEventProperties = {
 		output: string | undefined;
 	};
 	input_form?: InputForm;
+	referrer?: string;
 	ci: boolean;
 	agent: ReturnType<typeof getCliAgent>;
 	tty: ReturnType<typeof getTty>;
@@ -154,6 +183,7 @@ type AnalyticsEventProperties = {
 
 type ErrorEventContext = {
 	version: string;
+	referrer?: string;
 	ci: boolean;
 	agent: ReturnType<typeof getCliAgent>;
 	tty: ReturnType<typeof getTty>;
@@ -192,7 +222,8 @@ export const initAnalyticsClientMiddleware = (
 		return;
 	}
 	clientInitialized = true;
-	errorEventContext = getErrorAnalyticsEventContext(args);
+	const referrer = resolveReferrerOnce(args.referrer);
+	errorEventContext = getErrorAnalyticsEventContext(referrer);
 	client = new Analytics({
 		writeKey: WRITE_KEY,
 		host: "https://track.neon.tech",
@@ -301,6 +332,7 @@ export const analyticsMiddleware = (args: {
 		}
 	}
 
+	resolveReferrerOnce(args.referrer);
 	const startedProperties = getAnalyticsEventProperties(args);
 	const controller = new AbortController();
 	lookups.add(controller);
@@ -444,9 +476,10 @@ const settleErrorReports = async (deadline: number | undefined) => {
 };
 
 const getErrorAnalyticsEventContext = (
-	_args: AnalyticsEventArgs,
+	referrer?: string,
 ): ErrorEventContext => ({
 	version: pkg.version,
+	...(referrer ? { referrer } : {}),
 	ci: isCi(),
 	agent: getCliAgent(process.env),
 	tty: getTty(),
@@ -624,11 +657,14 @@ export const trackEvent = (
 	if (!client) {
 		return;
 	}
+	const payload = currentReferrer
+		? { ...properties, referrer: currentReferrer }
+		: properties;
 	enqueue((analytics, { userId }) => {
 		analytics.track({
 			event,
 			...analyticsIdentity(userId, anonymousId),
-			properties,
+			properties: payload,
 		});
 	});
 	log.debug("Sent CLI event: %s", event);
@@ -746,6 +782,9 @@ export const getAnalyticsEventProperties = (
 	args: AnalyticsEventArgs,
 ): AnalyticsEventProperties => {
 	const form = inputForm(args);
+	const referrer = referrerResolved
+		? currentReferrer
+		: getCliReferrer(args.referrer, process.env);
 	return {
 		version: pkg.version,
 		command: analyticsCommand(args),
@@ -753,6 +792,7 @@ export const getAnalyticsEventProperties = (
 			output: args.output,
 		},
 		...(form ? { input_form: form } : {}),
+		...(referrer ? { referrer } : {}),
 		ci: isCi(),
 		agent: getCliAgent(process.env),
 		tty: getTty(),

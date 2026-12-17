@@ -423,6 +423,9 @@ describe("logs loki through dist/cli.js", () => {
 		expect(stdout).toContain(
 			"sum by (<labels>) (count_over_time(<log query>[<duration>]))",
 		);
+		expect(stdout.replace(/\s+/g, " ")).toContain(
+			"Other metric expressions, parser/format stages, live tailing and instant queries are unsupported",
+		);
 		expect(stderr).toBe("");
 		expect(requests).toEqual([]);
 	});

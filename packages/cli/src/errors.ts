@@ -68,7 +68,7 @@ const ERROR_MATCHERS = [
 		"GIT_NOT_FOUND",
 	],
 	[
-		/^(Failed to install Neon agent skills|skills CLI failed)/,
+		/^(Failed to install Neon agent skills|skills CLI failed|Could not read npm's release settings)/,
 		"SKILLS_CLI_FAILED",
 	],
 	[/^Cannot install the Neon plugin for /, "AGENT_COMMAND_UNAVAILABLE"],
@@ -195,7 +195,12 @@ export const isNetworkError = (err: unknown): boolean => {
 		if (code !== undefined && NETWORK_ERROR_CODES.has(code)) {
 			return true;
 		}
+		// A PlatformError says what went wrong itself, and may quote another tool: uv's
+		// "Failed to fetch: <index url>" is about a package index, not the Neon API. Its
+		// cause, if any, is still checked.
+		const platformError = code?.startsWith("PLATFORM_") === true;
 		if (
+			!platformError &&
 			current instanceof Error &&
 			NETWORK_ERROR_MESSAGE_PATTERN.test(current.message)
 		) {

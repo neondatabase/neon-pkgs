@@ -236,6 +236,13 @@ export interface NeonFunctionSnapshot {
 	activeDeploymentId?: number;
 	/** Most recent deployment, including in-progress and failed builds. */
 	currentDeployment?: NeonFunctionDeploymentSnapshot;
+	/**
+	 * The runtime family the function's deployments use, such as `nodejs24`, as the API
+	 * reports it for the active deployment (else the most recent one). A function's runtime
+	 * never changes, so this is what a new deployment must match. Absent before the first
+	 * deployment.
+	 */
+	runtime?: string;
 }
 
 /**
@@ -246,7 +253,10 @@ export interface NeonFunctionSnapshot {
 export interface DeployFunctionInput {
 	bundle: Uint8Array;
 	runtime: FunctionRuntime;
+	/** Write-only secrets to set; `""` removes one. Names left out keep their deployed value. */
 	environment: Record<string, string>;
+	/** Readable config variables, patched the same way as {@link environment}. */
+	config?: Record<string, string>;
 }
 
 /**

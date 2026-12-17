@@ -241,17 +241,13 @@ const lokiQueryRangeOutputSchema = z.looseObject({
 				result: z.array(
 					z.looseObject({
 						metric: z.record(z.string(), z.string()),
-						values: z.array(
-							z
-								.array(z.union([z.number(), z.string()]))
-								.length(2),
-						),
+						values: z.array(z.tuple([z.number(), z.string()])),
 					}),
 				),
 			}),
 		])
 		.describe(
-			"Streams: [timestamp_ns, line]; matrices: [Unix seconds, count string].",
+			"Streams: [ns, line]; matrix: [Unix seconds, count string]; don't sum.",
 		),
 	warnings: z
 		.array(z.string())
@@ -516,7 +512,7 @@ export const createProjectTool = (options: ToolClientOptions) =>
 	);
 
 const projectConnectionOutputSchema = z.looseObject({
-	project: output.Project.describe("Created project."),
+	project: output.Project,
 	connectionString: z
 		.string()
 		.describe("Default branch database connection string."),
