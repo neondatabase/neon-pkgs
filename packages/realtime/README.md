@@ -472,10 +472,11 @@ subscription shows `connecting` until the new subscription's first result,
 which raw listeners receive as a new `rows` update. Unsubscribing that close to
 expiry leaves Realtime to end the old subscription when its capability expires.
 A device clock that runs ahead of Realtime's by most of a capability's lifetime
-makes every capability, the replacement too, look close to expiry. While the
-held capability's own lifetime since it arrived still leaves time, the SDK then
-sends `renew` as usual instead of opening a new subscription on every
-refresh.
+makes every capability, the replacement too, look close to expiry. If the
+held capability carries `issuedAt` and its lifetime since it arrived still
+leaves time, the SDK then sends `renew` as usual instead of opening a new
+subscription on every refresh. Without `issuedAt` it can't tell a clock running
+ahead from a capability that is really about to expire, so it resubscribes.
 
 The estimate uses the device's clocks and takes the smallest of three:
 `expiresAt` against the wall clock now; `expiresAt` against the wall clock when

@@ -2171,6 +2171,34 @@ describe("ConnectionCoordinator capability expiry", () => {
 		}
 	});
 
+	it("still resubscribes near expiry when the capabilities carry no issuedAt", async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(0);
+		const coordinator = createCoordinator();
+		try {
+			const handle = coordinator.subscribe(
+				{ capability: "initial", expiresAt: 60_000 },
+				target(),
+			);
+			const socket = admit();
+			// A slow refresh returns a replacement with as little time left.
+			await vi.advanceTimersByTimeAsync(56_000);
+			void handle
+				.renew({ capability: "replacement", expiresAt: 60_000 })
+				.catch(() => undefined);
+
+			expect(
+				socket.sent.filter((message) => message.type === "renew"),
+			).toEqual([]);
+			expect(socket.sent.at(-1)).toMatchObject({
+				type: "subscribe",
+				authorization: "replacement",
+			});
+		} finally {
+			coordinator.close();
+		}
+	});
+
 	it("still resubscribes after a sleep, even with a cached replacement", async () => {
 		vi.useFakeTimers();
 		vi.setSystemTime(0);

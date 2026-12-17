@@ -138,19 +138,19 @@ export class CapabilityDeadline {
 	 * the time since receipt (the larger of the monotonic and wall-clock
 	 * elapsed times), not by the wall clock's reading. Unlike `addressable()`,
 	 * a device clock that runs ahead doesn't make this false. Without
-	 * `issuedAt` the lifetime is unknown, so this is true until expiry.
+	 * `issuedAt` the lifetime is unknown, so this is false: nothing then
+	 * separates a clock running ahead from a capability that is really
+	 * about to expire.
 	 */
 	withinLifetime(): boolean {
 		if (this.expiresAt === undefined) return true;
+		if (this.lifetimeMs === undefined) return false;
 		const now = readClock();
 		const sinceReceipt = Math.max(
 			0,
 			now.monotonic - this.receivedAt.monotonic,
 			now.wall - this.receivedAt.wall,
 		);
-		return (
-			(this.lifetimeMs ?? Number.POSITIVE_INFINITY) - sinceReceipt >=
-			CONTROL_FRAME_MARGIN_MS
-		);
+		return this.lifetimeMs - sinceReceipt >= CONTROL_FRAME_MARGIN_MS;
 	}
 }
