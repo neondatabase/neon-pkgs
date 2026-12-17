@@ -180,6 +180,10 @@ export interface RealtimeLogEventDefinition {
 		readonly level: "debug";
 		readonly metadata: SubscriptionLogMetadata;
 	};
+	readonly subscription_resubscribed_before_expiry: {
+		readonly level: "debug";
+		readonly metadata: SubscriptionLogMetadata;
+	};
 	readonly subscription_retry_scheduled: {
 		readonly level: "debug";
 		readonly metadata: SubscriptionLogMetadata & {

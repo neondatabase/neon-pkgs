@@ -2333,6 +2333,57 @@ describe("RealtimeClient capability expiry", () => {
 		}
 	});
 
+	it("times a renewal from when its slow refresh started", async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(0);
+		// The issuer's and Realtime's clock is 6 s ahead of this device, and
+		// the app's seal callback is slow: 10 s, then 17 s. The capability it
+		// returns was issued when the call started.
+		const aheadMs = 6_000;
+		const durations = [10_000, 17_000];
+		const seal = vi.fn(async () => {
+			const replacement = issued(
+				`replacement ${seal.mock.calls.length}`,
+				aheadMs,
+			);
+			const delay = durations[seal.mock.calls.length - 1] ?? 0;
+			await new Promise((resolve) => setTimeout(resolve, delay));
+			return replacement;
+		});
+		useFakeWebSocket();
+		const client = createRealtimeClient({ url: "ws://live.test/v1" });
+		const subscription = client.subscribe(issued("initial", aheadMs), {
+			sealer: { seal },
+		});
+		const socket = connectAndAdmit();
+		answerPings(socket);
+		baselineSync(socket, "cached");
+		subscription.autoRenew();
+		try {
+			// The first refresh starts at 40 s and resolves at 50 s, with 10 s
+			// left on the initial capability: an ordinary renew.
+			await vi.advanceTimersByTimeAsync(50_000);
+			expect(renewals(socket)).toHaveLength(1);
+			socket.receive({ type: "renewed", live_id: "41" });
+			// The second starts at 80 s and resolves at 97 s. On Realtime's
+			// clock the held capability then has 3 s left, inside the 5 s margin.
+			// Timed from the renew() call at 50 s, it would look like 9 s.
+			await vi.advanceTimersByTimeAsync(47_000);
+			expect(seal).toHaveBeenCalledTimes(2);
+			expect(renewals(socket)).toHaveLength(1);
+			expect(
+				socket.sent
+					.filter((message) => message.type === "subscribe")
+					.at(-1),
+			).toMatchObject({
+				type: "subscribe",
+				authorization: query("replacement 2").capability,
+			});
+		} finally {
+			client.close();
+		}
+	});
+
 	it("does not treat a cached refresh result as freshly issued", async () => {
 		vi.useFakeTimers();
 		vi.setSystemTime(100_000);

@@ -1,4 +1,7 @@
-import { CapabilityDeadline } from "./capability-lifetime.js";
+import {
+	CapabilityDeadline,
+	type ClockReading,
+} from "./capability-lifetime.js";
 import type { QueryRefreshEventSink } from "./diagnostics.js";
 import { subscriptionEventsFor } from "./diagnostics.js";
 import type { NoInferCompat } from "./no-infer.js";
@@ -19,9 +22,14 @@ interface QueryRefreshControllerOptions<Row> {
 	readonly refreshQuery?: (options?: {
 		readonly signal?: AbortSignal;
 	}) => Promise<SealedLiveQuery<NoInferCompat<Row>>>;
-	/** Renew the underlying subscription with a replacement query. */
+	/**
+	 * Renew the underlying subscription with a replacement query. For a
+	 * scheduled refresh, `receivedAt` is when the `refreshQuery` call that
+	 * returned it started; pass it on so the renewal is timed from then.
+	 */
 	readonly renewSubscription: (
 		query: SealedLiveQuery<NoInferCompat<Row>>,
+		receivedAt?: ClockReading,
 	) => Promise<void>;
 	/** Called after the underlying subscription has been renewed successfully. */
 	readonly onSubscriptionRenewed?: () => void;
@@ -240,7 +248,11 @@ export class QueryRefreshController<Row> {
 			this.scheduleRefresh(
 				Math.max(REFRESH_RETRY_MS, this.deadline.refreshDueInMs()),
 			);
-			void this.renewSubscriptionRecoverably(query, generation);
+			void this.renewSubscriptionRecoverably(
+				query,
+				generation,
+				requestedAt,
+			);
 		} catch (error) {
 			if (!this.isCurrent(generation)) return;
 			this.refreshEvents.callbackFailed(error);
@@ -260,9 +272,10 @@ export class QueryRefreshController<Row> {
 	private async renewSubscriptionRecoverably(
 		query: SealedLiveQuery<Row>,
 		generation: number,
+		requestedAt: ClockReading,
 	): Promise<void> {
 		try {
-			await this.options.renewSubscription(query);
+			await this.options.renewSubscription(query, requestedAt);
 			if (this.isCurrent(generation) && this.query === query)
 				this.options.onSubscriptionRenewed?.();
 		} catch {

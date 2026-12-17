@@ -322,7 +322,7 @@ Each entry has a stable `event` name:
 | `error` | `connection_failed`, `connection_reconnect_exhausted`, `subscription_failed`, `subscription_row_decoding_failed`, `query_refresh_stopped` |
 | `warn` | `connection_lost`, `query_expired`, `query_refresh_callback_failed`, `subscription_renewal_failed`, `subscription_listener_failed` |
 | `info` | `connection_ready`, `connection_recovered`, `subscription_live`, `subscription_renewed`, `client_closed` |
-| `debug` | `connection_attempt_started`, `connection_reconnect_scheduled`, `connection_stable`, `connection_heartbeat_ping_sent`, `connection_heartbeat_pong_received`, `connection_heartbeat_timeout`, `connection_publication_committed`, `subscription_started`, `subscription_admitted`, `subscription_renewal_started`, `subscription_unsubscribed`, `subscription_state_changed`, `subscription_baseline_sync_started`, `subscription_baseline_sync_completed`, `subscription_reset_required`, `subscription_retry_scheduled`, `query_refresh_scheduled`, `query_refresh_callback_started`, `query_refresh_callback_succeeded` |
+| `debug` | `connection_attempt_started`, `connection_reconnect_scheduled`, `connection_stable`, `connection_heartbeat_ping_sent`, `connection_heartbeat_pong_received`, `connection_heartbeat_timeout`, `connection_publication_committed`, `subscription_started`, `subscription_admitted`, `subscription_renewal_started`, `subscription_resubscribed_before_expiry`, `subscription_unsubscribed`, `subscription_state_changed`, `subscription_baseline_sync_started`, `subscription_baseline_sync_completed`, `subscription_reset_required`, `subscription_retry_scheduled`, `query_refresh_scheduled`, `query_refresh_callback_started`, `query_refresh_callback_succeeded` |
 
 `subscription_retry_scheduled` includes the server `code`, the one-based
 `attempt` within the recovery episode, and the next `delayMs`, so repeated
@@ -440,8 +440,10 @@ const stopRenewing = subscription.autoRenew();
 ```
 
 Your callback owns authentication, transport, and error handling. The SDK calls
-it 10 seconds before expiry and retries temporary failures every second,
-including through expiry and transport outages. Raw subscriptions support the
+it when a third of the capability's estimated lifetime or 10 seconds remain,
+whichever comes first, and retries temporary failures every second,
+including through expiry and transport outages. Keep the callback to a few
+seconds; see below for what a slow one costs. Raw subscriptions support the
 same options. Supplying the callback alone does not start renewal.
 
 `autoRenew()` returns a function that stops automatic renewal without closing
@@ -464,8 +466,8 @@ the whole connection if a `renew` or unsubscribe for it arrives afterwards. To
 make that rare, the SDK addresses a subscription with `renew` or unsubscribe
 only while it estimates that the capability Realtime holds has at least
 5 seconds left. Closer to expiry, for example after a sleeping device or a
-hidden tab delayed the refresh, `renew()` opens a new subscription with the
-replacement instead. The subscription shows `connecting` until the new
+hidden tab delayed the refresh, or a refresh callback took many seconds to
+resolve, `renew()` opens a new subscription with the replacement instead. The subscription shows `connecting` until the new
 subscription's first result, which raw listeners receive as a new `rows`
 update. Unsubscribing that close to expiry leaves Realtime to end the old
 subscription when its capability expires.
@@ -487,13 +489,16 @@ the server's with a capability that was already old, and the issuing server's
 clock differing from Realtime's. An unsubscribe can also cross Realtime ending
 the subscription for another reason.
 
-When Realtime still closes the connection with `protocol_error`, the client
-reconnects once and resubscribes every active subscription with its newest
-capability, including a replacement whose `renew` arrived late; that renewal
-settles when the new subscription is admitted. Until then the subscriptions show
-`connecting`. A second `protocol_error` before the new connection has stayed up
-for the reconnect stability window is treated as a real protocol fault and ends
-the connection. With `reconnect: false`, every `protocol_error` ends it.
+When Realtime still closes the connection with `protocol_error` while a
+`renew` or unsubscribe the client sent is unanswered, the client treats it as a
+late frame: it reconnects once and resubscribes every active subscription with
+its newest capability, including a replacement whose `renew` arrived late; that
+renewal settles when the new subscription is admitted. Until then the
+subscriptions show `connecting`. That retry is used up until Realtime answers a
+`renew` or unsubscribe again. A `protocol_error` with no such frame in flight,
+or a second one before Realtime has answered one, is treated as a real protocol
+fault and ends the connection. With `reconnect: false`, every `protocol_error`
+ends it.
 
 After a mutation returns its PostgreSQL transaction ID, use `awaitTxId()` to
 wait until that transaction has been applied to this subscription:

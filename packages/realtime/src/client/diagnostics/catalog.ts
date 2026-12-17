@@ -109,6 +109,11 @@ export const EVENT_CATALOG = {
 		level: "debug",
 		message: "Realtime subscription requires a new baseline sync",
 	},
+	subscription_resubscribed_before_expiry: {
+		level: "debug",
+		message:
+			"Realtime subscription resubscribed with its replacement capability, because the current one expires before a renewal can arrive",
+	},
 	subscription_retry_scheduled: {
 		level: "debug",
 		message: "Realtime subscription retry scheduled",

@@ -17,8 +17,8 @@ import { monotonicNow } from "./connection/timer.js";
 export const CONTROL_FRAME_MARGIN_MS = 5_000;
 
 /**
- * Policy values: refresh when a third of the capability's lifetime remains,
- * and at least 10 s before expiry. For the SDK's 60 s capabilities this is
+ * Policy values: refresh when a third of the capability's lifetime or 10 s
+ * remain, whichever comes first. For the SDK's 60 s capabilities this is
  * 20 s, which leaves the app's `refreshQuery` about 15 s before the margin
  * above starts. That assumes the callback normally resolves within a few
  * seconds; a slower callback ends in a resubscribe rather than a renew.
