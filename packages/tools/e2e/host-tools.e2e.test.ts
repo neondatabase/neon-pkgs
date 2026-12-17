@@ -869,6 +869,52 @@ describe.sequential("e2e — @neon/tools SQL tools", () => {
 		expect(queries).toContain("SELECT count(*) FROM items");
 	});
 
+	it("queries.listSlow leaves out statements from other databases on the compute", async () => {
+		const marker = "SELECT pg_sleep($1) AS reports_database_marker";
+		await neon.postgres.databases.create(
+			{
+				projectId,
+				branchId: mainBranchId,
+				name: "reports",
+				owner_name: "neondb_owner",
+			},
+			{ waitForReadiness: true },
+		);
+		// A second database would change what later tests inspect, so it is dropped here.
+		try {
+			await tools["sql.run"].execute({
+				project_id: projectId,
+				branch_id: mainBranchId,
+				database_name: "reports",
+				sql: "SELECT pg_sleep(0.5) AS reports_database_marker",
+			});
+			// pg_stat_statements is shared by every database on the compute, so
+			// without this row the check below passes on unfiltered output too.
+			const { data: everywhere } = await run(
+				"SELECT query FROM pg_stat_statements WHERE query LIKE '%reports_database_marker%'",
+			);
+			expect(everywhere.rows).toContainEqual({ query: marker });
+
+			const { data } = await tools["queries.listSlow"].execute({
+				project_id: projectId,
+				database_name: "neondb",
+				limit: 1000,
+			});
+			const queries = data.slow_queries.map((row) => String(row.query));
+			expect(queries).not.toContain(marker);
+			expect(queries).toContain("SELECT count(*) FROM items");
+		} finally {
+			await neon.postgres.databases.delete(
+				{
+					projectId,
+					branchId: mainBranchId,
+					databaseName: "reports",
+				},
+				{ waitForReadiness: true },
+			);
+		}
+	});
+
 	it("database.inspect runs table-sizes across every database", async () => {
 		const { data } = await tools["database.inspect"].execute({
 			project_id: projectId,

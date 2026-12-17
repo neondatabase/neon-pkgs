@@ -54,6 +54,7 @@ pnpm --filter @neon/env test:ci
 | Directory | Holds |
 | --- | --- |
 | `packages/` | Everything published to npm, one directory per package |
+| `python/` | Packages published to PyPI. Each is a uv project with its own CI workflow, outside the pnpm workspace and Changesets. They're released through the same external release repository as the npm packages; each package's `RELEASING.md` has the steps |
 | `internals/` | `@neon-internals/*` — private, never published, bundled into the packages that use them. Currently the credential and env-resolution code shared by the `neon` CLI and `@neon/env`; each has its own README |
 | `tests/` | Test-only workspace packages, currently the live e2e harness |
 
@@ -89,6 +90,15 @@ Decide the layer before writing the change, and name it in the PR with the reaso
 ## CLI for agents
 
 `--help` lists every value an enum flag accepts. If `-y` cannot decide, the error names the flag (and values) to pass. Every command exposes flags for every interactive question so it can run with no TTY (`--agent`, `--project-id`, `--skill`, `--global`, `--oauth`, `--project`, `--template`, …). Coding-agent targeting is `--agent <name>` on `skills`, `plugins`, `mcp`, `init`, and `bootstrap`; detection on `-y`; or omit `-y` in a terminal to pick. `init` and `bootstrap` pass `--agent` to plugins, or to skills and mcp, not both. `link` has no `--agent`. Details: [`AGENTS.md`](./AGENTS.md) (CLI package) and [`packages/cli/AGENTS.md`](./packages/cli/AGENTS.md). Table output: [`packages/cli/CONTRIBUTING.md`](./packages/cli/CONTRIBUTING.md).
+
+## Which CLI commands read `neon.ts`
+
+Only the [dev workflow commands](./AGENTS.md#which-commands-read-neonts) load or edit `neon.ts`. The API client commands work like the REST API: they act on the resource their arguments name, take the default org, project, and branch from `.neon`, and never evaluate `neon.ts`.
+
+```bash
+neon functions deploy api --src ./api   # deploys from its flags
+neon deploy                             # applies all of neon.ts, including every function it declares
+```
 
 ## Staging-only features
 
