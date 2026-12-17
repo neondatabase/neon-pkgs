@@ -421,7 +421,7 @@ These public client methods are not tools: `operations.waitFor`, `postgres.roles
 | --- | --- | --- |
 | `logs.query` | Structured API v2 filters (AND) or raw LogQL (exclusive; one selector, no parsers or aggregations). | Normalized API v2 records; `limit` caps total tool output across pages and is also sent as each page's API limit. |
 | `logs.fields` / `logs.fieldValues` | Advertised low-cardinality stream labels (not every stored attribute) and their values. | Unadvertised names return `unknown_field`; no matches return an empty list. Check `is_truncated`; no cursor. |
-| `logs.loki.queryRange` | Log-stream queries when the caller needs Loki's native `status`/`data` response (stream-only output schema; no metric/volume queries). | No cursor; a result hitting `limit` or carrying `warnings` may be incomplete. Narrow the window or selector to reduce results. |
+| `logs.loki.queryRange` | Log-stream queries, or `sum by (...) (count_over_time(...))` counts, when the caller needs Loki's native `status`/`data` response (`streams` or `matrix`). | No cursor; a result hitting `limit` or carrying `warnings` may be incomplete. Narrow the window or selector to reduce results. |
 | SDK-only `logs.loki.labels` / `logs.loki.labelValues` | Native Loki label discovery. | `labels` ignores query/time inputs; `labelValues` applies them. No cursor; check `warnings` for capped results. |
 
 ## Roles

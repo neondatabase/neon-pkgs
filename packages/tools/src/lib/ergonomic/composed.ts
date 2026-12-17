@@ -185,7 +185,7 @@ export const lokiQueryRangeInputSchema = z.strictObject({
 		.string()
 		.min(1)
 		.describe(
-			'One log-stream selector with line or string-metadata filters; no metric or volume queries (e.g. count_over_time). Use entity_type, not source, e.g. {entity_type="function"} |= "error".',
+			'One log-stream selector with line or string-metadata filters, e.g. {entity_type="function"}, or sum by (labels) (count_over_time(selector[interval])). Use entity_type, not source.',
 		),
 	since: z
 		.string()
@@ -218,17 +218,30 @@ export const lokiQueryRangeInputSchema = z.strictObject({
 const lokiQueryRangeOutputSchema = z.looseObject({
 	status: z.string().describe("Loki's response status, `success`."),
 	data: z
-		.looseObject({
-			resultType: z.string(),
-			result: z.array(
-				z.looseObject({
-					stream: z.record(z.string(), z.string()),
-					values: z.array(z.array(z.string())),
-				}),
-			),
-		})
+		.discriminatedUnion("resultType", [
+			z.looseObject({
+				resultType: z.literal("streams"),
+				result: z.array(
+					z.looseObject({
+						stream: z.record(z.string(), z.string()),
+						values: z.array(z.array(z.string())),
+					}),
+				),
+			}),
+			z.looseObject({
+				resultType: z.literal("matrix"),
+				result: z.array(
+					z.looseObject({
+						metric: z.record(z.string(), z.string()),
+						values: z.array(
+							z.array(z.union([z.number(), z.string()])),
+						),
+					}),
+				),
+			}),
+		])
 		.describe(
-			"Log-query streams have labels and `[timestamp_ns, line]` pairs.",
+			"`streams` of `[timestamp_ns, line]`, or a count `matrix` of `[seconds, count]`.",
 		),
 	warnings: z
 		.array(z.string())
@@ -244,7 +257,7 @@ export const lokiQueryRangeTool = (options: ToolClientOptions) =>
 			id: publishedId("logs.loki.queryRange"),
 			title: "Query branch logs (Loki)",
 			description:
-				"Runs a native LogQL range query against a branch's Loki endpoint and returns raw stream entries. No cursor: a result with limit lines or warnings may be incomplete; narrow the window. Use {{logs.query}} for structured records; {{logs.fields}} and {{logs.fieldValues}} for labels.",
+				"Runs a native LogQL range query against a branch's Loki endpoint and returns streams, or a matrix for counts. No cursor: a result with limit lines or warnings may be incomplete; narrow the window. Use {{logs.query}} for structured records; {{logs.fields}} and {{logs.fieldValues}} for labels.",
 			inputSchema: lokiQueryRangeInputSchema,
 			outputSchema: lokiQueryRangeOutputSchema,
 			annotations: {

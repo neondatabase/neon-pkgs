@@ -165,7 +165,7 @@ export const builder = (argv: yargs.Argv) =>
 			[
 				"query_range requires a LogQL query and accepts --since, --start, --end, --limit and --direction. labels and label/<name>/values accept the time bounds and an optional stream selector without line filters. Use entity_type, not source, in Loki selectors.",
 				"Output: --output json (default) or --output yaml. data.result groups lines by stream labels; each values entry is [timestamp, line], with timestamps kept as nanosecond strings. There is no continuation cursor: a result with --limit lines, or the server's cap of 10,000, may be incomplete, and the cap adds no warnings entry. Narrow the time window or selector to retrieve complete results.",
-				"Neon supports stream selectors and line filters; metric queries, parser stages and live tailing are unsupported. Instant queries are unsupported.",
+				'Neon supports stream selectors, line filters and string metadata filters such as | log_source="postgres". The one metric form is sum by (<labels>) (count_over_time(<log query>[<interval>])), which returns data.resultType "matrix" with [unix_seconds, count] pairs. Other metric queries, parser stages, live tailing and instant queries are unsupported.',
 				"For structured filters, human-readable tables and cursor pagination, use neon logs query --help.",
 				"Uses /telemetry/v1 on the origin selected by --api-host or NEON_API_HOST. Availability depends on the project's region and telemetry rollout. See https://neon.com/docs/cli/logs#loki-read-api",
 			].join("\n\n"),
