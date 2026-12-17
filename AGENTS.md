@@ -703,12 +703,14 @@ including a git-vs-npm check that flags packages which changed but lack a change
 
 ### Python packages
 
-The packages under `python/` (currently `neon-functions`) publish to PyPI through the same
-external workflow (`databricks/secure-public-registry-releases-eng` → `neon-pkgs.yml`,
-`-f package=neon-functions`), not from a workflow in this repo. They have no changesets: a
-release is a PR that bumps `version` in the package's `pyproject.toml` and runs `uv lock`, then
-the dispatch. [`python/neon-functions/RELEASING.md`](python/neon-functions/RELEASING.md) has the
-steps. PyPI never accepts the same version twice.
+The packages under `python/` (currently `neon-functions`) publish to PyPI from the same external
+repository, but through a workflow of their own (`databricks/secure-public-registry-releases-eng` →
+`neon-functions.yml`, `-f ref=main`, a dry run unless `-f dry-run=false`), not `neon-pkgs.yml` and
+not from a workflow in this repo. It uploads with PyPI trusted publishing behind the
+`pypi-neon-functions` environment. They have no changesets: a release is a PR that bumps `version`
+in the package's `pyproject.toml` and runs `uv lock`, then the dispatch.
+[`python/neon-functions/RELEASING.md`](python/neon-functions/RELEASING.md) has the steps. PyPI
+never accepts the same version twice.
 
 ### Publish order
 
