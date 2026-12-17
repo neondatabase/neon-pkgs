@@ -481,6 +481,14 @@ whole object, so that `issuedAt` arrives with it. It keeps a freshly issued
 capability on a device whose clock is behind the server's from making the SDK
 act late; it cannot help a capability that was already old when received.
 
+"When the client received the capability" depends on how it arrives. For
+automatic renewal (`autoRenew()`, or `refreshQuery` in the React and TanStack DB
+integrations), it is when the SDK started the refresh call, so a slow callback
+is counted. A manual `subscription.renew(replacement)` is timed from the
+`renew()` call, because the SDK can't know when your app obtained the
+replacement. If your app spends several seconds fetching it, use automatic
+renewal instead, or a late renew can cost one reconnect.
+
 The 5 seconds are one shared headroom for both the estimate's error and the
 time a frame takes to reach Realtime, so a late frame is still possible when
 the two together exceed it, for example the server's clock 4 seconds ahead
