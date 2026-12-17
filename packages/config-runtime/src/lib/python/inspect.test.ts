@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -9,7 +9,7 @@ const python = findTestPython();
 
 let root: string;
 beforeEach(() => {
-	root = mkdtempSync(join(tmpdir(), "neon-inspect-"));
+	root = mkdtempSync(join(realpathSync(tmpdir()), "neon-inspect-"));
 });
 afterEach(() => {
 	rmSync(root, { recursive: true, force: true });

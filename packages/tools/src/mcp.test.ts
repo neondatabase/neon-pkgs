@@ -805,11 +805,12 @@ describe("MCP catalog size", () => {
 		).not.toContain("{{");
 	});
 
-	test("exposes config on functions.deploy MCP input and output schemas", async () => {
+	test("exposes config and concurrency on functions.deploy MCP input and output schemas", async () => {
 		const deployment = {
 			id: 1,
 			status: "pending",
 			memory_mib: 2048,
+			concurrency: 25,
 			runtime: "nodejs24",
 			created_at: "2026-01-01T00:00:00Z",
 			environment: ["API_KEY", "LOG_LEVEL"],
@@ -852,6 +853,14 @@ describe("MCP catalog size", () => {
 		expect(deploy?.description).toContain("config");
 		expect(deploy?.inputSchema.properties).toHaveProperty("config");
 		expect(deploy?.inputSchema.properties).toHaveProperty("environment");
+		expect(deploy?.inputSchema.properties?.concurrency).toMatchObject({
+			type: "integer",
+			minimum: 1,
+			maximum: 1000,
+		});
+		expect(deploy?.outputSchema).toHaveProperty(
+			"properties.data.properties.concurrency",
+		);
 		expect(deploy?.outputSchema).toHaveProperty(
 			"properties.data.properties.config",
 		);
@@ -871,6 +880,20 @@ describe("MCP catalog size", () => {
 		});
 		expect(called.isError).toBeUndefined();
 		expect(uploaded?.get("config")).toBe('{"LOG_LEVEL":"info"}');
+		expect(uploaded?.has("concurrency")).toBe(false);
 		expect(called.structuredContent).toEqual({ data: deployment });
+
+		const scaled = await client.callTool({
+			name: publishedId("functions.deploy"),
+			arguments: {
+				project_id: "proj-1",
+				branch_id: "br-1",
+				slug: "hello",
+				concurrency: 25,
+			},
+		});
+		expect(scaled.isError).toBeUndefined();
+		expect(uploaded?.get("concurrency")).toBe("25");
+		expect(scaled.structuredContent).toEqual({ data: deployment });
 	});
 });
