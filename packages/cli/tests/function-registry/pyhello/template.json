@@ -1,0 +1,1 @@
+{ "id": "pyhello", "title": "Python hello", "description": "A Python project.", "layout": "router", "runtime": "python314", "entrypoint": "main:app", "files": ["pyproject.toml", "main.py", "app/__init__.py"] }

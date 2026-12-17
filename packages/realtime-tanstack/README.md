@@ -28,7 +28,7 @@ import { createRealtimeClient, realtimeCollectionOptions } from "@neon/realtime-
 import { createCollection } from "@tanstack/db";
 
 const client = createRealtimeClient({
-  url: "wss://live.neon.tech/...",
+  url: realtimeUrl, // NEON_REALTIME_URL; see "Install" in @neon/realtime
 });
 const query = await sealTodos();
 

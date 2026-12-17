@@ -523,6 +523,80 @@ describe("raw on-demand client", () => {
 		expect(subscription.getState().status).toBe("live");
 	});
 
+	it.each([
+		"error",
+		"abort",
+	] as const)("finishes buffered delivery before a listener renews during subset %s", async (terminal) => {
+		vi.useFakeTimers();
+		const { subscription, socket } = setup();
+		admit(socket);
+		socket.onSend = (message) => {
+			if (message.type === "ping")
+				socket.receive({ type: "pong", token: message.token });
+		};
+		const controller = new AbortController();
+		const loaded = subscription
+			.readSubset(subset(), { signal: controller.signal })
+			.catch((error) => error);
+		start(socket);
+		write(
+			socket,
+			[{ op: "upsert", row_key: a, values: ["1", "first"] }],
+			"1",
+			"1",
+			["11"],
+		);
+		write(
+			socket,
+			[{ op: "upsert", row_key: b, values: ["2", "second"] }],
+			"2",
+			"1",
+			["12"],
+		);
+		await vi.advanceTimersByTimeAsync(56_000);
+		const delivered: string[] = [];
+		const renewal = vi.fn(() =>
+			subscription.renew(query()).catch((error) => error),
+		);
+		subscription.onUpdate((update) => {
+			if (update.type !== "changes") return;
+			for (const change of update.changes)
+				if (change.type === "upsert") delivered.push(change.row.title);
+			if (renewal.mock.calls.length === 0) void renewal();
+		});
+		if (terminal === "error") {
+			const command = readCommand(socket);
+			socket.receive({
+				type: "subset_error",
+				live_id: command.live_id,
+				epoch: command.epoch,
+				subset_id: command.subset_id,
+				code: "subset_failed",
+				message: "Read failed",
+			});
+		} else controller.abort("stop read");
+		expect(delivered).toEqual(["first", "second"]);
+		expect(socket.readyState).toBe(1);
+		await loaded;
+		await vi.advanceTimersByTimeAsync(0);
+		const replacement = socket.sent
+			.filter((message) => message.type === "subscribe")
+			.at(-1);
+		if (!replacement) throw new Error("missing replacement subscription");
+		expect(replacement.request_id).not.toBe("1");
+		socket.receive({
+			type: "subscribed",
+			request_id: replacement.request_id,
+			live_id: "10",
+			epoch: "1",
+			first_sequence: "1",
+			columns,
+		});
+		await expect(renewal.mock.results[0]?.value).resolves.toBeUndefined();
+		expect(subscription.getState().status).toBe("live");
+		expect(socket.readyState).toBe(1);
+	});
+
 	it("rejects old reads at reset and immediately allows reads in the new epoch", async () => {
 		const { subscription, socket } = setup();
 		admit(socket);
@@ -713,9 +787,11 @@ describe("raw on-demand client", () => {
 		// The setup helper's broad option type deliberately doesn't promise
 		// autoRenew at compile time; the runtime facade still delegates it.
 		const stop = Reflect.get(subscription, "autoRenew")();
-		await vi.advanceTimersByTimeAsync(50_000);
+		await vi.advanceTimersByTimeAsync(40_000);
 		expect(seal).toHaveBeenCalledOnce();
-		expect(socket.sent.at(-1)).toMatchObject({
+		expect(
+			socket.sent.filter((message) => message.type === "renew").at(-1),
+		).toMatchObject({
 			type: "renew",
 			authorization: replacement.capability,
 		});

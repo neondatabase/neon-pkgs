@@ -22,6 +22,8 @@ export interface IssuedSealedLiveQuery {
 	readonly queryFingerprint: string;
 	/** Capability expiry as Unix milliseconds. */
 	readonly expiresAt: number;
+	/** Capability issue time as Unix milliseconds. */
+	readonly issuedAt: number;
 }
 
 type ProtectedHeader = RealtimeQueryCapabilityV2["protected"];
@@ -86,6 +88,7 @@ export function createCapabilityIssuer(
 			capability,
 			queryFingerprint: queryFingerprintValue,
 			expiresAt: expiresAt * 1_000,
+			issuedAt: issuedAt * 1_000,
 		});
 	};
 }
