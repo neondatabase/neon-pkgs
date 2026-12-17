@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import {
 	assertZipWithinLimits,
+	DEFAULT_ARCHIVE_LIMITS,
 	type NativeTraceDeps,
 	RUNTIME_TARGET,
 	RUNTIME_TARGET_LABEL,
@@ -90,6 +91,18 @@ describe("runtime target", () => {
 			libc: "glibc",
 		});
 		expect(RUNTIME_TARGET_LABEL).toBe("linux-arm64 (glibc)");
+	});
+});
+
+describe("DEFAULT_ARCHIVE_LIMITS", () => {
+	test("are the service's: 256 MiB compressed, 1 GiB extracted, 262,144 entries", () => {
+		// From the public API spec's `FunctionDeployRequest.zip`. A lower value refuses
+		// archives the service accepts; a higher one lets through archives it refuses.
+		expect(DEFAULT_ARCHIVE_LIMITS).toEqual({
+			maxZipBytes: 268_435_456,
+			maxTotalBytes: 1_073_741_824,
+			maxEntries: 262_144,
+		});
 	});
 });
 
@@ -1038,11 +1051,6 @@ describe("traceNativePackages", () => {
 				slug: "resize",
 				packages: ["sharp"],
 				projectDir: dir,
-				limits: {
-					maxZipBytes: 64 * 1024 * 1024,
-					maxTotalBytes: 256 * 1024 * 1024,
-					maxEntries: 16384,
-				},
 			});
 			const names = Object.keys(entries);
 
