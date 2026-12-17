@@ -233,9 +233,7 @@ const lokiQueryRangeOutputSchema = z.looseObject({
 				result: z.array(
 					z.looseObject({
 						metric: z.record(z.string(), z.string()),
-						values: z.array(
-							z.array(z.union([z.number(), z.string()])),
-						),
+						values: z.array(z.tuple([z.number(), z.string()])),
 					}),
 				),
 			}),

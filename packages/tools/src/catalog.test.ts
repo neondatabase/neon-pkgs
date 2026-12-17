@@ -349,6 +349,9 @@ describe("special mappings", () => {
 
 		expect(result).toEqual({ data: body });
 		expect(tool.outputSchema.safeParse(result.data).success).toBe(true);
+		const reversed = structuredClone(body);
+		reversed.data.result[0].values = [["3", 1797461410.3326488]];
+		expect(tool.outputSchema.safeParse(reversed).success).toBe(false);
 	});
 
 	test("maps snapshot restore finalize rather than finalize_restore", async () => {
