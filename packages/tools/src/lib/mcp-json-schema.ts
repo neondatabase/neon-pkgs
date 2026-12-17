@@ -53,6 +53,47 @@ const compactUnion = (members: unknown[]): Record<string, unknown> => {
 				(other) => JSON.stringify(other) === JSON.stringify(member),
 			) === index,
 	);
+	if (unique.length === 2) {
+		const hasNull = unique.some(
+			(member) =>
+				isPlainObject(member) &&
+				member.type === "null" &&
+				jsonType(member) !== undefined,
+		);
+		if (hasNull) {
+			const array = unique.find(
+				(member) =>
+					isPlainObject(member) &&
+					(member.type === "array" ||
+						(Array.isArray(member.type) &&
+							member.type.length === 2 &&
+							member.type.includes("array") &&
+							member.type.includes("null"))) &&
+					member.items !== undefined &&
+					Object.keys(member).every(
+						(key) => key === "type" || key === "items",
+					),
+			);
+			if (isPlainObject(array)) {
+				return { type: ["array", "null"], items: array.items };
+			}
+			const object = unique.find(
+				(member) =>
+					isPlainObject(member) &&
+					member.type === "object" &&
+					member.properties !== undefined &&
+					Object.keys(member).every(
+						(key) =>
+							key === "type" ||
+							key === "properties" ||
+							key === "required",
+					),
+			);
+			if (isPlainObject(object)) {
+				return { ...object, type: ["object", "null"] };
+			}
+		}
+	}
 	const types = unique.map((member) =>
 		isPlainObject(member) ? jsonType(member) : undefined,
 	);
@@ -87,7 +128,7 @@ const compactOutputNode = (
 	) {
 		out.description = node.description;
 	}
-	if (node.type !== undefined) {
+	if (node.type !== undefined && node.const === undefined) {
 		out.type = node.type;
 	}
 	if (Array.isArray(node.enum)) {

@@ -278,6 +278,93 @@ describe("toMcpOutputJsonSchema", () => {
 			data: { type: "null" },
 		});
 	});
+
+	test("shares nullable array items and preserves descriptions and item constraints", () => {
+		const schema = z.looseObject({
+			codes: z
+				.array(z.enum(["a", "b"]))
+				.nullable()
+				.describe("Codes."),
+		});
+		expect(toMcpOutputJsonSchema(schema).properties).toEqual({
+			data: {
+				type: "object",
+				properties: {
+					codes: {
+						description: "Codes.",
+						type: ["array", "null"],
+						items: { type: "string", enum: ["a", "b"] },
+					},
+				},
+				required: ["codes"],
+			},
+		});
+		expect(
+			toMcpOutputJsonSchema(z.union([z.null(), z.array(z.string())]))
+				.properties,
+		).toEqual({
+			data: { type: ["array", "null"], items: { type: "string" } },
+		});
+	});
+
+	test("keeps competing array items, additional alternatives, and constrained null unions", () => {
+		for (const schema of [
+			z.union([z.array(z.string()), z.array(z.number()), z.null()]),
+			z.union([z.array(z.string()), z.string(), z.null()]),
+			z.union([z.array(z.string()), z.literal(null)]),
+		]) {
+			const json = toMcpOutputJsonSchema(schema);
+			expect(json.properties).toMatchObject({
+				data: { anyOf: expect.any(Array) },
+			});
+		}
+	});
+
+	test("compacts nullable objects, nested nullable arrays, and const types", async () => {
+		const nullableObject = toMcpOutputSchema(
+			z.looseObject({ id: z.string() }).nullable(),
+		)["~standard"];
+		expect(nullableObject.jsonSchema.output().properties).toEqual({
+			data: {
+				type: ["object", "null"],
+				properties: { id: { type: "string" } },
+				required: ["id"],
+			},
+		});
+		expect(await nullableObject.validate({ data: null })).toEqual({
+			value: { data: null },
+		});
+		expect(await nullableObject.validate({ data: { id: "br-1" } })).toEqual(
+			{ value: { data: { id: "br-1" } } },
+		);
+		expect(
+			await nullableObject.validate({ data: { id: 1 } }),
+		).toHaveProperty("issues");
+
+		const nestedNullableArray = toMcpOutputJsonSchema(
+			z.union([z.array(z.string()).nullable(), z.null()]),
+		);
+		expect(nestedNullableArray.properties).toEqual({
+			data: { type: ["array", "null"], items: { type: "string" } },
+		});
+
+		const constField = toMcpOutputSchema(
+			z.looseObject({ enabled: z.literal(true) }),
+		)["~standard"];
+		expect(constField.jsonSchema.output().properties).toEqual({
+			data: {
+				type: "object",
+				properties: { enabled: { const: true } },
+				required: ["enabled"],
+			},
+		});
+		expect(await constField.validate({ data: { enabled: true } })).toEqual({
+			value: { data: { enabled: true } },
+		});
+		expect(
+			await constField.validate({ data: { enabled: false } }),
+		).toHaveProperty("issues");
+	});
 });
 
 describe("toMcpOutputSchema", () => {
@@ -310,5 +397,54 @@ describe("toMcpOutputSchema", () => {
 				data: { id: 1, settings: {} },
 			}),
 		).toMatchObject({ issues: expect.any(Array) });
+	});
+
+	test.each([
+		{ data: null, valid: true },
+		{ data: [], valid: true },
+		{ data: [null, [], ["a", "b"]], valid: true },
+		{ data: "array", valid: false },
+		{ data: [1], valid: false },
+		{ data: [["c"]], valid: false },
+		{ data: [["a", null]], valid: false },
+	])("validates nullable nested arrays: $data", async ({ data, valid }) => {
+		const schema = toMcpOutputSchema(
+			z.array(z.array(z.enum(["a", "b"])).nullable()).nullable(),
+		);
+		const original = z.fromJSONSchema({
+			type: "object",
+			properties: {
+				data: {
+					anyOf: [
+						{
+							type: "array",
+							items: {
+								anyOf: [
+									{
+										type: "array",
+										items: {
+											type: "string",
+											enum: ["a", "b"],
+										},
+									},
+									{ type: "null" },
+								],
+							},
+						},
+						{ type: "null" },
+					],
+				},
+			},
+			required: ["data"],
+		});
+		const content = { data };
+		expect(original.safeParse(content).success).toBe(valid);
+		const result = await schema["~standard"].validate(content);
+		if (valid) {
+			expect(result).toEqual({ value: content });
+			expect((result as { value: unknown }).value).toBe(content);
+		} else {
+			expect(result).toMatchObject({ issues: expect.any(Array) });
+		}
 	});
 });

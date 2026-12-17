@@ -169,23 +169,31 @@ export const PROGRESS = {
 
 /**
  * `guidance` is `signInGuidance` for this environment without Claimable Neon, which init
- * offers in its own block. `deferred` is true when init was given account flags, so `link`
+ * offers in its own block. `deferred` is true when init was given link flags, so `link`
  * carries them.
  */
 export const unattendedUnauthedNext = (input: {
 	guidance: string;
 	link: string;
 	deferred: boolean;
-	/** `claim create` refuses a directory that pins a project or an organization. */
-	claimable: boolean;
+	/** The `claim create` command to offer; omitted leaves Claimable Neon out. */
+	claimCreate?: string;
 }): string[] => {
-	const cli = getCliName();
 	const signIn = input.guidance.split("\n");
+	const claimable =
+		input.claimCreate !== undefined
+			? [
+					"",
+					"Or create a claimable project without an account. It expires in 72 hours unless claimed.",
+					input.claimCreate,
+				]
+			: [];
 	if (input.deferred) {
 		return [
 			"Authenticate the CLI, then link the project.",
 			...signIn,
 			input.link,
+			...claimable,
 		];
 	}
 	return [
@@ -194,13 +202,7 @@ export const unattendedUnauthedNext = (input: {
 		...signIn,
 		"Then link a project:",
 		input.link,
-		...(input.claimable
-			? [
-					"",
-					"Or create a claimable project without an account. It expires in 72 hours unless claimed.",
-					`${cli} claim create`,
-				]
-			: []),
+		...claimable,
 	];
 };
 
@@ -333,17 +335,46 @@ const TOOLING_FAILED: Record<"plugins" | "skills" | "mcp", string> = {
 	mcp: "The Neon MCP server was not configured. Retry with:",
 };
 
+// GIT_NOT_FOUND also covers a git on PATH that fails to run, such as the macOS Command Line Tools shim.
+const TOOLING_FAILED_GIT: Record<"plugins" | "skills", string> = {
+	plugins:
+		"The Neon plugin was not installed because Git is missing or does not run. Set up Git, then retry with:",
+	skills: "Neon skills were not installed because Git is missing or does not run. Set up Git, then retry with:",
+};
+
+/** `mcpWithoutGit` is a `neon mcp` command for the agents whose plugin needed Git. */
 export const toolingFailedNext = (
 	failures: readonly {
 		kind: "plugins" | "skills" | "mcp";
 		command: string;
+		needsGit: boolean;
 	}[],
-): string[] =>
-	failures.flatMap((failure, index) => [
+	mcpWithoutGit?: string,
+): string[] => [
+	...failures.flatMap((failure, index) => [
 		...(index > 0 ? [""] : []),
-		TOOLING_FAILED[failure.kind],
+		failure.needsGit && failure.kind !== "mcp"
+			? TOOLING_FAILED_GIT[failure.kind]
+			: TOOLING_FAILED[failure.kind],
 		failure.command,
-	]);
+	]),
+	...(mcpWithoutGit === undefined
+		? []
+		: [
+				"",
+				"Without Git, configure only the Neon MCP server:",
+				mcpWithoutGit,
+			]),
+];
+
+export const skillsNeedNodeNext = (input: {
+	required: string;
+	found: string;
+	command: string;
+}): string[] => [
+	`Neon skills need Node.js ${input.required} or newer, and this is Node.js ${input.found.replace(/^v/, "")}. Upgrade Node.js, then install them:`,
+	input.command,
+];
 
 export const mcpAfterLinkNext = (mcp: string): string[] => [
 	"Then configure the Neon MCP server for that project:",

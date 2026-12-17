@@ -36,6 +36,14 @@ describe("claimable service requests", () => {
 		]);
 	});
 
+	it("requests Realtime before claim", () => {
+		expect(claimableCapabilities(["realtime", "auth"])).toEqual([
+			"postgres",
+			"auth",
+			"realtime",
+		]);
+	});
+
 	it("does not suppress services that require claiming", () => {
 		expect(
 			claimableCapabilities([

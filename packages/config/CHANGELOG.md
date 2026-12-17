@@ -1,5 +1,55 @@
 # @neondatabase/config
 
+## 1.16.0
+
+### Minor Changes
+
+- 70f7df6: A Function env declaration in `neon.ts` takes `type: "secret" | "config"`. `"secret"` stays the default. `neon deploy` and `neon config apply` deploy `type: "config"` variables as readable config variables, and `neon config plan` lists them on `config set` and `config unset` lines. `neon functions get --list-env-variables` names its column `Type`.
+
+### Patch Changes
+
+- Updated dependencies [bee0bd2]
+  - @neon/sdk@7.24.1
+
+## 1.15.0
+
+### Minor Changes
+
+- c1ad15b: `envFiles` in `neon.ts` lists the env files, relative to `neon.ts`, that `neon env pull` and the pull in `neon link`, `neon checkout`, and `neon deploy` write, as an array or as a function of the pulled branch such as `(branch) => branch.isProtected ? ["apps/web/.env.local"] : ["apps/web/.env.local", "packages/database/.env"]`. A file the list leaves out keeps what an earlier pull wrote, so avoid lists where a framework loads that file over a listed one.
+
+## 1.14.22
+
+### Patch Changes
+
+- 46d09a3: `neon deploy`, `neon config apply`, and `pushConfig` no longer fail intermittently with `Neon Auth already exists for this branch` when `neon.ts` enables both `auth` and `dataApi`.
+
+## 1.14.21
+
+### Patch Changes
+
+- 77b736a: Correct the documented default for the Data API's `jwtRoleClaimKey` to `$.role`.
+- Updated dependencies [77b736a]
+  - @neon/sdk@7.24.0
+
+## 1.14.20
+
+### Patch Changes
+
+- 7f673d2: Wait for the `create_branch` operation to finish before returning a newly created branch in `neon checkout --create`, interactive `neon link` branch creation, and `@neon/config`'s `createBranch`. Previously, reading the new branch's Object Storage buckets immediately after creation could race with branch cloning and return an empty list, causing `neon checkout --create` to strip existing `AWS_*` variables from `.env.local`.
+- Updated dependencies [7596337]
+  - @neon/sdk@7.23.1
+
+## 1.14.19
+
+### Patch Changes
+
+- Updated dependencies [e05a45a]
+- Updated dependencies [a494710]
+- Updated dependencies [4b3e668]
+- Updated dependencies [9149ca9]
+- Updated dependencies [c3f03ac]
+  - @neon/sdk@7.23.0
+
 ## 1.14.18
 
 ### Patch Changes

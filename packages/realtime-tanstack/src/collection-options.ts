@@ -1,4 +1,5 @@
 import {
+	type AutoRenewingSubscription,
 	type LiveQueryChange,
 	type LiveQueryState,
 	QueryRefreshController,
@@ -256,10 +257,21 @@ function createRealtimeCollectionOptions<
 					| undefined;
 				let rowIds = new Map<string, Key>();
 				let keys = new Map<Key, string>();
-				let subscription: RawLiveQuerySubscription<Row>;
+				let subscription: AutoRenewingSubscription<
+					RawLiveQuerySubscription<Row>
+				>;
 				try {
 					subscription = client.subscribe(latestQuery, {
 						materialize: false,
+						sealer: {
+							seal: () => {
+								if (!refreshQuery)
+									throw new Error(
+										"No query refresh callback",
+									);
+								return refreshQuery();
+							},
+						},
 					});
 				} catch (error) {
 					const failure = { error };
@@ -276,13 +288,14 @@ function createRealtimeCollectionOptions<
 				inactiveSubscriptionFailure = undefined;
 				let unsubscribeUpdate: () => void = () => undefined;
 				let unsubscribeState: () => void = () => undefined;
-				let queryRefresh: QueryRefreshController<Row> | undefined;
 
 				const detach = () => {
 					if (detached) return;
 					detached = true;
-					latestQuery = queryRefresh?.currentQuery() ?? latestQuery;
-					queryRefresh?.stop();
+					latestQuery =
+						QueryRefreshController.forSubscription(
+							subscription,
+						)?.currentQuery() ?? latestQuery;
 					unsubscribeUpdate();
 					unsubscribeState();
 					subscription.unsubscribe();
@@ -306,14 +319,6 @@ function createRealtimeCollectionOptions<
 					keys.clear();
 					fail(error);
 				};
-				queryRefresh = new QueryRefreshController({
-					query: latestQuery,
-					refreshQuery,
-					renewSubscription: (replacement) =>
-						subscription.renew(replacement),
-					onRefreshExhausted: stop,
-					subscription,
-				});
 				const observeReceipt = (
 					receipt: SyncAppliedReceipt,
 					onApplied?: () => void,
@@ -439,7 +444,7 @@ function createRealtimeCollectionOptions<
 				if (state.status === "error" || state.status === "closed") {
 					stateChanged(state);
 				}
-				if (!stopped) queryRefresh.start();
+				if (!stopped && refreshQuery) subscription.autoRenew();
 				const start: SyncStart<Row> = terminalSubscriptionFailures.get(
 					subscription,
 				) ?? { subscription };

@@ -322,6 +322,38 @@ describe("special mappings", () => {
 		});
 	});
 
+	test("types Loki count matrices in the output schema", async () => {
+		const body = {
+			status: "success",
+			data: {
+				resultType: "matrix",
+				result: [
+					{
+						metric: { severity_text: "INFO" },
+						values: [[1797461410.3326488, "3"]],
+					},
+				],
+			},
+		};
+		const tools = createNeonTools({
+			apiKey: "test-key",
+			tools: ["logs.loki.queryRange"] as const,
+			fetch: async () => jsonResponse(body),
+		});
+		const tool = tools["logs.loki.queryRange"];
+		const result = await tool.execute({
+			project_id: "p-1",
+			branch_id: "br-1",
+			query: 'sum by (severity_text) (count_over_time({entity_type="function"}[1m]))',
+		});
+
+		expect(result).toEqual({ data: body });
+		expect(tool.outputSchema.safeParse(result.data).success).toBe(true);
+		const reversed = structuredClone(body);
+		reversed.data.result[0].values = [["3", 1797461410.3326488]];
+		expect(tool.outputSchema.safeParse(reversed).success).toBe(false);
+	});
+
 	test("maps snapshot restore finalize rather than finalize_restore", async () => {
 		const requests: Request[] = [];
 		const tools = createNeonTools({
@@ -843,6 +875,7 @@ describe("special mappings", () => {
 			"organizations.invitations.create",
 			"organizations.spendingLimit.set",
 			"organizations.spendingLimit.delete",
+			"organizations.spendingLimit.disable",
 			"organizations.apiKeys.create",
 			"organizations.apiKeys.revoke",
 		] as const) {
@@ -868,12 +901,15 @@ describe("special mappings", () => {
 			apiKey: "test-key",
 			tools: [
 				"organizations.spendingLimit.set",
+				"organizations.spendingLimit.disable",
 				"organizations.apiKeys.create",
 				"organizations.members.list",
 			] as const,
 			fetch: async (input, init) => {
 				const request = new Request(input, init);
 				requests.push(request);
+				if (request.url.includes("/billing/spending_limit"))
+					return jsonResponse({ spending_limit_cents: 5000 });
 				if (request.url.includes("/members")) {
 					return jsonResponse({
 						members: [
@@ -913,6 +949,24 @@ describe("special mappings", () => {
 		});
 		expect(requests).toHaveLength(3);
 		expect(members.data).toEqual([{ member: { id: "m-1" } }]);
+
+		await tools["organizations.spendingLimit.set"].execute({
+			org_id: "org-1",
+			spending_limit_cents: 5000,
+			spending_limit_enabled: false,
+		});
+		expect(await requests[3].json()).toEqual({
+			spending_limit_cents: 5000,
+			spending_limit_enabled: false,
+		});
+		await tools["organizations.spendingLimit.disable"].execute({
+			org_id: "org-1",
+		});
+		expect(requests[4].method).toBe("POST");
+		expect(new URL(requests[4].url).pathname).toBe(
+			"/api/v2/organizations/org-1/billing/spending_limit/disable",
+		);
+		expect(requests[4].body).toBeNull();
 	});
 
 	test("keeps the database selector distinct from its new name", async () => {
@@ -1411,21 +1465,59 @@ describe("special mappings", () => {
 		}
 	});
 
-	test("postgres.roles.create without access sends the same body as before", async () => {
+	test("role creation and authentication changes send distinct role bodies", async () => {
 		const requests: Request[] = [];
-		const tool = createNeonTool("postgres.roles.create", {
+		const updatedRole = {
+			branch_id: "br",
+			name: "app",
+			protected: false,
+			created_at: "2026-01-01T00:00:00Z",
+			updated_at: "2026-01-02T00:00:00Z",
+			authentication_method: "oidc",
+		};
+		const tools = createNeonTools({
+			tools: ["postgres.roles.create", "postgres.roles.update"],
 			apiKey: "test-key",
 			fetch: async (input, init) => {
-				requests.push(new Request(input, init));
+				const req = new Request(input, init);
+				requests.push(req);
+				if (req.method === "PATCH") {
+					return jsonResponse(
+						{ role: updatedRole, operations: [] },
+						200,
+					);
+				}
 				return jsonResponse(
 					{ role: { name: "app" }, operations: [] },
 					201,
 				);
 			},
 		});
-		await tool.execute({ project_id: "p", branch_id: "br", name: "app" });
+		await tools["postgres.roles.create"].execute({
+			project_id: "p",
+			branch_id: "br",
+			name: "app",
+		});
 		expect(requests).toHaveLength(1);
 		expect(await requests[0].json()).toEqual({ role: { name: "app" } });
+
+		const update = tools["postgres.roles.update"];
+		expect(update.requiresApproval).toBe(true);
+		const key = crypto.randomUUID();
+		const { data } = await update.execute({
+			project_id: "p",
+			branch_id: "br",
+			role_name: "app",
+			type: "oidc",
+			idempotency_key: key,
+		});
+		expect(data).toEqual(updatedRole);
+		expect(requests[1].method).toBe("PATCH");
+		expect(new URL(requests[1].url).pathname).toBe(
+			"/api/v2/projects/p/branches/br/roles/app",
+		);
+		expect(requests[1].headers.get("X-Neon-Idempotency-Key")).toBe(key);
+		expect(await requests[1].json()).toEqual({ role: { type: "oidc" } });
 	});
 
 	test("branches.delete has no hard_delete input", () => {

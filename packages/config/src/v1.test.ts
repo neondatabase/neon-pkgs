@@ -81,6 +81,7 @@ describe("@neon/config public value surface", () => {
 			  "previewGaWarningForConfig",
 			  "previewGaWarningMessage",
 			  "resolveConfig",
+			  "resolveEnvFiles",
 			  "resolveFunctionEnv",
 			  "schemas",
 			  "splitFunctionEnv",

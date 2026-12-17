@@ -23,6 +23,7 @@ import { registerNeonTools } from "../src/mcp.js";
 import { holdingOutputContract } from "./output-contract.js";
 
 const sqlToolIds = [
+	"branches.create",
 	"postgres.connectionString",
 	"sql.run",
 	"sql.runTransaction",
@@ -868,6 +869,52 @@ describe.sequential("e2e — @neon/tools SQL tools", () => {
 		expect(queries).toContain("SELECT count(*) FROM items");
 	});
 
+	it("queries.listSlow leaves out statements from other databases on the compute", async () => {
+		const marker = "SELECT pg_sleep($1) AS reports_database_marker";
+		await neon.postgres.databases.create(
+			{
+				projectId,
+				branchId: mainBranchId,
+				name: "reports",
+				owner_name: "neondb_owner",
+			},
+			{ waitForReadiness: true },
+		);
+		// A second database would change what later tests inspect, so it is dropped here.
+		try {
+			await tools["sql.run"].execute({
+				project_id: projectId,
+				branch_id: mainBranchId,
+				database_name: "reports",
+				sql: "SELECT pg_sleep(0.5) AS reports_database_marker",
+			});
+			// pg_stat_statements is shared by every database on the compute, so
+			// without this row the check below passes on unfiltered output too.
+			const { data: everywhere } = await run(
+				"SELECT query FROM pg_stat_statements WHERE query LIKE '%reports_database_marker%'",
+			);
+			expect(everywhere.rows).toContainEqual({ query: marker });
+
+			const { data } = await tools["queries.listSlow"].execute({
+				project_id: projectId,
+				database_name: "neondb",
+				limit: 1000,
+			});
+			const queries = data.slow_queries.map((row) => String(row.query));
+			expect(queries).not.toContain(marker);
+			expect(queries).toContain("SELECT count(*) FROM items");
+		} finally {
+			await neon.postgres.databases.delete(
+				{
+					projectId,
+					branchId: mainBranchId,
+					databaseName: "reports",
+				},
+				{ waitForReadiness: true },
+			);
+		}
+	});
+
 	it("database.inspect runs table-sizes across every database", async () => {
 		const { data } = await tools["database.inspect"].execute({
 			project_id: projectId,
@@ -1071,6 +1118,77 @@ describe.sequential("e2e — @neon/tools SQL tools", () => {
 		expect(await branchExists(temporaryBranchId)).toBe(false);
 	});
 
+	const itemsIndexNames = async () => {
+		const { data } = await tools["schema.describeTable"].execute({
+			project_id: projectId,
+			table_name: "items",
+		});
+		return data.raw.indexes.map((index) => index.name);
+	};
+
+	it("queryTuning.complete applies CREATE INDEX CONCURRENTLY, which Postgres refuses inside a transaction", async () => {
+		const { data: prepared } = await tools["queryTuning.prepare"].execute({
+			project_id: projectId,
+			database_name: "neondb",
+			sql: "SELECT name FROM items WHERE id = 2",
+		});
+		const temporaryBranchId = prepared.complete.temporary_branch_id;
+		const statement =
+			"CREATE INDEX CONCURRENTLY items_id_name_idx ON items (id, name)";
+
+		const { data: completed } = await tools["queryTuning.complete"].execute(
+			{
+				...prepared.complete,
+				suggested_sql_statements: [statement],
+				apply_changes: true,
+			},
+		);
+		expect(completed).toMatchObject({
+			appliedChanges: [statement],
+			results: [[]],
+			deletedBranches: [temporaryBranchId],
+		});
+		expect(await itemsIndexNames()).toContain("items_id_name_idx");
+		expect(await branchExists(temporaryBranchId)).toBe(false);
+	});
+
+	it("queryTuning.complete stops at the first failing statement and says which ones were applied", async () => {
+		const { data: prepared } = await tools["queryTuning.prepare"].execute({
+			project_id: projectId,
+			database_name: "neondb",
+			sql: "SELECT count(*) FROM items WHERE lower(name) = 'b'",
+		});
+		const temporaryBranchId = prepared.complete.temporary_branch_id;
+
+		try {
+			const failure = tools["queryTuning.complete"].execute({
+				...prepared.complete,
+				suggested_sql_statements: [
+					"CREATE INDEX items_lower_name_idx ON items (lower(name))",
+					"CREATE INDEX missing_table_idx ON missing_table (id)",
+					"CREATE INDEX items_id_desc_idx ON items (id DESC)",
+				],
+				apply_changes: true,
+			});
+			await expect(failure).rejects.toBeInstanceOf(NeonDbError);
+			await expect(failure).rejects.toMatchObject({
+				code: "42P01",
+				message:
+					'Applied 1 of 3 statements; statement 2 failed: relation "missing_table" does not exist',
+			});
+			const indexes = await itemsIndexNames();
+			expect(indexes).toContain("items_lower_name_idx");
+			expect(indexes).not.toContain("items_id_desc_idx");
+		} finally {
+			await tools["queryTuning.complete"].execute({
+				...prepared.complete,
+				suggested_sql_statements: [],
+				apply_changes: false,
+			});
+		}
+		expect(await branchExists(temporaryBranchId)).toBe(false);
+	});
+
 	it("a readiness timeout in the prepare tools deletes the temporary branch", async () => {
 		const impatient = holdingOutputContract(
 			createNeonTools({
@@ -1166,6 +1284,31 @@ describe.sequential("e2e — @neon/tools SQL tools", () => {
 			name: "e2e-delete-branch",
 		});
 		expect((await remove()).data).toBeNull();
+	});
+
+	it("branches.create recovers a deleted row by LSN or timestamp", async () => {
+		await run("CREATE TABLE recovery AS SELECT 1 AS id");
+		const { data } = await run(
+			"SELECT pg_current_wal_flush_lsn()::text AS lsn, clock_timestamp() AS ts",
+		);
+		const { lsn, ts } = data.rows[0];
+		if (typeof lsn !== "string" || typeof ts !== "string") {
+			throw new Error("Expected an LSN and timestamp from the parent");
+		}
+		await run("DELETE FROM recovery");
+		for (const point of [{ parent_lsn: lsn }, { parent_timestamp: ts }]) {
+			const { data: branch } = await tools["branches.create"].execute({
+				project_id: projectId,
+				...point,
+			});
+			const recovered = await tools["sql.run"].execute({
+				project_id: projectId,
+				branch_id: branch.id,
+				sql: "SELECT id FROM recovery",
+			});
+			expect(recovered.data.rows).toEqual([{ id: 1 }]);
+		}
+		expect((await run("SELECT id FROM recovery")).data.rows).toEqual([]);
 	});
 });
 

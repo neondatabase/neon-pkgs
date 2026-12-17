@@ -1,5 +1,22 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import {
+	accessSync,
+	constants,
+	existsSync,
+	lstatSync,
+	readFileSync,
+	realpathSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
+import {
+	basename,
+	dirname,
+	isAbsolute,
+	join,
+	relative,
+	resolve,
+	sep,
+} from "node:path";
 import { type ProjectLocation, projectDir } from "./project.js";
 
 /** Nuxt's CLI loads only `.env` unless `--dotenv` names another file. */
@@ -34,6 +51,77 @@ export const resolveEnvFilePath = (
 		existsSync(join(dir, name)),
 	);
 	return isNuxt ? dotenv : local;
+};
+
+/**
+ * The files `env pull` writes: `--file`, else every `envFiles` entry resolved for the
+ * branch (relative to `neonTs`, already checked to stay inside its directory), else
+ * {@link resolveEnvFilePath}'s default. `root` is the neon.ts directory when the files
+ * come from `envFiles`. Fails before anything is resolved or minted when an entry cannot
+ * be written, since a pull may revoke the credential the files held.
+ */
+export const resolveEnvFileTargets = (
+	location: ProjectLocation & { cwd: string },
+	file: string | undefined,
+	listed: { entries: readonly string[]; neonTs: string } | undefined,
+): { files: string[]; root?: string } => {
+	if (file !== undefined || listed === undefined) {
+		return { files: [resolveEnvFilePath(location, file)] };
+	}
+	const root = dirname(listed.neonTs);
+	const ownFiles = [
+		resolve(listed.neonTs),
+		...(location.contextFile
+			? [resolve(location.cwd, location.contextFile)]
+			: []),
+	];
+	const files = listed.entries.map((entry) => {
+		const target = resolve(root, entry);
+		const problem =
+			ownFiles.includes(target) ||
+			[".gitignore", ".neon"].includes(basename(target))
+				? `${target} is not a dotenv file`
+				: envFileProblem(target, root);
+		if (problem !== undefined) {
+			throw new Error(
+				`Cannot write envFiles entry "${entry}" in ${listed.neonTs}: ${problem}. ` +
+					"Fix it, or remove the entry from envFiles.",
+			);
+		}
+		return target;
+	});
+	return { files, root };
+};
+
+const envFileProblem = (target: string, root: string): string | undefined => {
+	const dir = dirname(target);
+	const dirStat = statSync(dir, { throwIfNoEntry: false });
+	if (dirStat === undefined) return `directory ${dir} does not exist`;
+	if (!dirStat.isDirectory()) return `${dir} is not a directory`;
+	const existing = existsSync(target);
+	if (!existing && lstatSync(target, { throwIfNoEntry: false })) {
+		return `${target} is a symlink to a missing file`;
+	}
+	// The schema checks the path as written; a symlink can still lead outside.
+	const realRoot = realpathSync(root);
+	const real = realpathSync(existing ? target : dir);
+	const fromRoot = relative(realRoot, real);
+	if (
+		fromRoot === ".." ||
+		fromRoot.startsWith(`..${sep}`) ||
+		isAbsolute(fromRoot)
+	) {
+		return `${existing ? target : dir} resolves to ${real}, outside ${realRoot}`;
+	}
+	if (existing && statSync(target).isDirectory()) {
+		return `${target} is a directory`;
+	}
+	try {
+		accessSync(existing ? target : dir, constants.W_OK);
+	} catch {
+		return `${existing ? target : dir} is not writable`;
+	}
+	return undefined;
 };
 
 /**

@@ -7,11 +7,18 @@ import type { LiveQueryState, RawLiveQuerySubscription } from "./types.js";
 
 const REFRESH_RETRY_MS = 1_000;
 
+const subscriptionControllers = new WeakMap<
+	object,
+	QueryRefreshController<unknown>
+>();
+
 interface QueryRefreshControllerOptions<Row> {
 	/** Capability from which expiry and query identity are initially read. */
 	readonly query: SealedLiveQuery<Row>;
 	/** Callback that obtains a replacement capability for the same query. */
-	readonly refreshQuery?: () => Promise<SealedLiveQuery<NoInferCompat<Row>>>;
+	readonly refreshQuery?: (options?: {
+		readonly signal?: AbortSignal;
+	}) => Promise<SealedLiveQuery<NoInferCompat<Row>>>;
 	/** Renew the underlying subscription with a replacement query. */
 	readonly renewSubscription: (
 		query: SealedLiveQuery<NoInferCompat<Row>>,
@@ -34,15 +41,16 @@ interface StatefulSubscription {
 }
 
 /**
- * Schedules capability refreshes for framework integrations.
+ * Schedules capability refreshes for subscriptions and framework integrations.
  *
- * Most applications should supply `refreshQuery` to their React or
- * TanStack DB integration instead of constructing this class. Integration
- * authors can use it to refresh before expiry, when a third of the
- * capability's lifetime remains, and keep retrying across capability expiry
- * or an arbitrarily long transport outage. Refreshes stop
- * once the associated subscription is in error or closed, because neither
- * state can accept a replacement capability.
+ * Most applications should use subscription `autoRenew()` or supply
+ * `refreshQuery` to their React or TanStack DB integration. This class remains
+ * available for existing integrations. It refreshes before expiry, when a
+ * third of the capability's lifetime or 10 seconds remain, whichever comes
+ * first, and retries across capability expiry or an arbitrarily long transport
+ * outage. Refreshes stop once the associated subscription is in error or
+ * closed. A successful manual renewal can recover `QUERY_REFRESH_FAILED` and
+ * resume scheduling.
  *
  * @typeParam Row - Row produced by the sealed query.
  */
@@ -50,12 +58,16 @@ export class QueryRefreshController<Row> {
 	private query: SealedLiveQuery<Row>;
 	/** When `query` should be refreshed; see `CapabilityDeadline`. */
 	private deadline: CapabilityDeadline;
-	private refreshQuery?: () => Promise<SealedLiveQuery<Row>>;
+	private refreshQuery?: (options?: {
+		readonly signal?: AbortSignal;
+	}) => Promise<SealedLiveQuery<Row>>;
+	private refreshAbort?: AbortController;
 	private refreshTimer?: ReturnType<typeof setTimeout>;
 	private refreshInFlight = false;
 	private refreshStopped = false;
 	private active = false;
 	private generation = 0;
+	private lifecycleGeneration = 0;
 	private nextReplacementId = 0;
 	private appliedReplacementId = 0;
 	private refreshEvents: QueryRefreshEventSink;
@@ -69,6 +81,21 @@ export class QueryRefreshController<Row> {
 		this.refreshEvents = subscriptionEventsFor(
 			options.subscription,
 		).refresh;
+		if (options.subscription) {
+			subscriptionControllers.set(
+				options.subscription,
+				this as QueryRefreshController<unknown>,
+			);
+		}
+	}
+
+	/** @internal Framework owners retain credentials across subscription recreation. */
+	static forSubscription<Row>(
+		subscription: RawLiveQuerySubscription<Row>,
+	): QueryRefreshController<Row> | undefined {
+		return subscriptionControllers.get(subscription) as
+			| QueryRefreshController<Row>
+			| undefined;
 	}
 
 	/** Return the capability currently managed by this controller. */
@@ -112,11 +139,11 @@ export class QueryRefreshController<Row> {
 	async replaceSealedQuery(query: SealedLiveQuery<Row>): Promise<void> {
 		this.assertSameQuery(query);
 		const deadline = CapabilityDeadline.of(query);
-		const generation = this.generation;
+		const generation = this.lifecycleGeneration;
 		const replacementId = ++this.nextReplacementId;
 		await this.options.renewSubscription(query);
 		if (
-			generation !== this.generation ||
+			generation !== this.lifecycleGeneration ||
 			replacementId < this.appliedReplacementId
 		)
 			return;
@@ -138,9 +165,17 @@ export class QueryRefreshController<Row> {
 
 	/** Stop scheduling refreshes and ignore any refresh already in flight. */
 	stop(): void {
+		this.lifecycleGeneration += 1;
+		this.pause();
+	}
+
+	/** @internal Pause automatic work without retiring pending manual renewals. */
+	pause(): void {
 		this.active = false;
 		this.generation += 1;
 		this.clearTimer();
+		this.refreshAbort?.abort();
+		this.refreshAbort = undefined;
 		this.refreshInFlight = false;
 		this.refreshStopped = false;
 	}
@@ -172,10 +207,12 @@ export class QueryRefreshController<Row> {
 		}
 		this.refreshInFlight = true;
 		const generation = this.generation;
+		const abort = new AbortController();
+		this.refreshAbort = abort;
 		this.refreshEvents.callbackStarted();
 		const requestedAt = CapabilityDeadline.requestStarted();
 		try {
-			const query = await refreshQuery();
+			const query = await refreshQuery({ signal: abort.signal });
 			if (!this.isCurrent(generation)) return;
 			if (this.subscriptionEnded()) {
 				this.refreshStopped = true;
@@ -213,7 +250,10 @@ export class QueryRefreshController<Row> {
 			}
 			this.scheduleRefresh(REFRESH_RETRY_MS);
 		} finally {
-			if (generation === this.generation) this.refreshInFlight = false;
+			if (generation === this.generation) {
+				this.refreshInFlight = false;
+				this.refreshAbort = undefined;
+			}
 		}
 	}
 

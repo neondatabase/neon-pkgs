@@ -15,7 +15,7 @@
 		"add_default_grants": "Grants the authenticated role read and write access to public-schema tables, including tables the database owner creates later. Without it, the Data API can read no table until you GRANT access. Never grants anonymous."
 	},
 	"createProjectBranchFunctionDeployment": {
-		"config": "JSON map of config variables, readable through the API, so never secrets. A current secret's name 409s.",
+		"config": "JSON map of readable config variables (never secrets); an empty value deletes one. A current secret's name 409s: delete it first, then set in a later deploy.",
 		"environment": "JSON map of write-only secret variables; an empty value deletes one.",
 		"zip": "Base64 ZIP of the function source; required for the first deployment."
 	},
@@ -48,14 +48,21 @@
 		"delimiter": "Groups keys up to this delimiter, usually /, into folders."
 	},
 	"listProjectBranchLogFieldValues": {
-		"field_name": "A field name from {{logs.fields}}.",
-		"source": "Only this service's records; neon_auth and ai_gateway 404 telemetry_not_enabled when their logs are off."
+		"field_name": "A low-cardinality label from {{logs.fields}}.",
+		"since": "Lookback ending at end_time or now; default 6h, max 7d; exclusive with start_time.",
+		"start_time": "Inclusive start; end_time defaults to now; max 7d; exclusive with since.",
+		"source": "Service records only; neon_auth/ai_gateway 404 telemetry_not_enabled if disabled."
 	},
 	"listProjects": {
 		"org_id": "Organization id from {{user.organizations}}; required with a personal API key."
 	},
 	"queryProjectBranchLogs": {
-		"source": "Only this service's records; neon_auth and ai_gateway 404 telemetry_not_enabled when their logs are off."
+		"limit": "Caps total records across pages; also sets each page's API limit.",
+		"logql": "Raw LogQL expression; exclusive with structured filters.",
+		"minimum_severity": "Unsupported by the API; use severity_text instead.",
+		"since": "Lookback ending at end_time or now; default 1h, max 7d; exclusive with start_time.",
+		"start_time": "Inclusive start; end_time defaults to now; max 7d; exclusive with since.",
+		"source": "Service records only; neon_auth/ai_gateway 404 telemetry_not_enabled if disabled."
 	},
 	"registerProjectBranchCustomDomain": {
 		"entity_id": "The function slug from {{functions.list}}."
@@ -68,7 +75,8 @@
 		"permission_id": "The permission id from {{projects.permissions.list}}."
 	},
 	"setOrganizationSpendingLimit": {
-		"spending_limit_cents": "Monthly threshold in cents."
+		"spending_limit_cents": "Monthly threshold in cents.",
+		"spending_limit_enabled": "Set false for notifications only. With suspension enabled, usage detection can lag by 1-2 hours and storage charges continue."
 	},
 	"setProjectMemberRole": {
 		"member_id": "The organization member ID",

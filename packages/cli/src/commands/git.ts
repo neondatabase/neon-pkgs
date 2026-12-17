@@ -15,10 +15,11 @@ import {
 	setGitBranchMapping,
 	setGitFollow,
 } from "../context.js";
-import { isCi } from "../env.js";
+import { isInteractiveTerminal } from "../env.js";
 import { log } from "../log.js";
 import type { CommonProps } from "../types.js";
 import { neonSafeBranchName } from "../utils/branch_name.js";
+import { quoteFlagValue } from "../utils/cli_name.js";
 import {
 	currentGitBranch,
 	GIT_HOOK_ENV_FLAG,
@@ -35,7 +36,6 @@ import {
 } from "../utils/git.js";
 import { writer } from "../writer.js";
 import { handler as checkoutHandler } from "./checkout.js";
-import { quoteFlagValue } from "./link.js";
 
 type GitProps = CommonProps & {
 	projectId?: string;
@@ -85,7 +85,8 @@ export const builder = (argv: yargs.Argv) =>
 				yargs.options({
 					"env-pull": {
 						describe:
-							"Pull the branch's Neon env vars into a local .env after sync. On by default.",
+							"Pull the branch's Neon env vars into a local .env (or each envFiles entry in " +
+							"neon.ts) after sync. On by default.",
 						type: "boolean",
 						default: true,
 					},
@@ -365,7 +366,7 @@ const resolveShouldPull = async (
 	if (props.pull === false) return false;
 	if (!hasUpstream(cwd)) return false;
 	const triggeredByGitHook = process.env[GIT_HOOK_ENV_FLAG] === "1";
-	if (triggeredByGitHook || isCi() || !process.stdout.isTTY) return false;
+	if (triggeredByGitHook || !isInteractiveTerminal()) return false;
 	const { pull } = await prompts({
 		type: "confirm",
 		name: "pull",
@@ -683,20 +684,18 @@ export const cleanup = async (props: GitProps): Promise<void> => {
 
 /**
  * Confirm deleting the orphaned Neon branches. Deletion is destructive, so an explicit
- * `--yes` wins; otherwise prompt in an interactive terminal, and refuse (with a warning) in
- * CI / non-interactive contexts rather than deleting without consent.
+ * `--yes` wins; otherwise prompt in an interactive terminal, and fail closed without
+ * deleting when non-interactive.
  */
 const confirmPrune = async (
 	props: GitProps,
 	toDelete: PrunableBranch[],
 ): Promise<boolean> => {
 	if (props.yes) return true;
-	if (isCi() || !process.stdout.isTTY) {
-		log.warning(
-			"Refusing to delete %d Neon branch(es) non-interactively. Re-run with --yes to confirm.",
-			toDelete.length,
+	if (!isInteractiveTerminal()) {
+		throw new Error(
+			`No interactive terminal. Refusing to delete ${toDelete.length} Neon branch(es) without confirmation; re-run interactively or pass --yes.`,
 		);
-		return false;
 	}
 	const { ok } = await prompts({
 		type: "confirm",

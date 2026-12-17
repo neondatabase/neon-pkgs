@@ -1,4 +1,11 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { apiRequest } from "@neon/e2e-harness";
@@ -255,6 +262,128 @@ describe.sequential("e2e — neon env pull against the real API", () => {
 				new RegExp(
 					`WARNING: Removed AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_ENDPOINT_URL_S3 from \\S+: they are Object Storage credentials for branch ${branchId}, and the bucket list for br-\\S+ came back empty\\. Run \`\\S+ env pull --project-id ${projectId} --branch br-\\S+\` if br-\\S+ should have buckets\\.`,
 				),
+			);
+		});
+	});
+
+	describe.sequential("envFiles in a monorepo's neon.ts", () => {
+		const monorepo = (envFiles: string): string => {
+			const dir = mkdtempSync(join(cwd, "monorepo-"));
+			for (const app of ["apps/web", "apps/api", "packages/database"]) {
+				mkdirSync(join(dir, app), { recursive: true });
+			}
+			writeFileSync(
+				join(dir, "neon.ts"),
+				`export default { envFiles: ${envFiles} };\n`,
+			);
+			return dir;
+		};
+		const at = (root: string, dir = root) => ({
+			cwd: dir,
+			contextFile: join(root, ".neon"),
+			json: false,
+		});
+
+		it("link, env pull from an app directory, and --file", async () => {
+			const root = monorepo(
+				'["apps/web/.env.local", "apps/api/.env.local"]',
+			);
+			writeFileSync(join(root, "apps/web/.env.local"), "APP_NAME=web\n");
+
+			const linked = await runCli(
+				["link", "--project-id", projectId, "--branch", branchId],
+				at(root),
+			);
+
+			expect(linked.code, linked.stderr).toBe(0);
+			expect(linked.stderr).toMatch(
+				/Pulled \d+ Neon variables into 2 files\n\s+Files\s+apps\/web\/\.env\.local\n\s+apps\/api\/\.env\.local/,
+			);
+			const web = readEnvFile(join(root, "apps/web/.env.local"));
+			const api = readEnvFile(join(root, "apps/api/.env.local"));
+			expect(web).toEqual({ APP_NAME: "web", ...api });
+			expect(api.NEON_BRANCH_ID).toBe(branchId);
+			expect(existsSync(join(root, ".env.local"))).toBe(false);
+
+			const pulled = await runCli(
+				["env", "pull"],
+				at(root, join(root, "apps/web")),
+			);
+			expect(pulled.code, pulled.stderr).toBe(0);
+			expect(pulled.stderr).toMatch(/into 2 files/);
+			expect(existsSync(join(root, "apps/web/apps"))).toBe(false);
+			expect(readEnvFile(join(root, "apps/api/.env.local"))).toEqual(api);
+
+			const single = await runCli(
+				["env", "pull", "--file", ".env.only"],
+				at(root),
+			);
+			expect(single.code, single.stderr).toBe(0);
+			expect(single.stderr).toMatch(/into \.env\.only/);
+			expect(readEnvFile(join(root, ".env.only")).DATABASE_URL).toBe(
+				api.DATABASE_URL,
+			);
+		});
+
+		it("checkout writes the files the function returns for each branch", async () => {
+			const root = monorepo(
+				'(branch) => branch.isDefault ? ["apps/web/.env.local"] : ["apps/web/.env.local", "packages/database/.env"]',
+			);
+			const linked = await runCli(
+				["link", "--project-id", projectId, "--branch", branchId],
+				at(root),
+			);
+			expect(linked.code, linked.stderr).toBe(0);
+			expect(existsSync(join(root, "packages/database/.env"))).toBe(
+				false,
+			);
+
+			const created = await runCli(
+				["checkout", "e2e-env-files", "--create"],
+				at(root),
+			);
+
+			expect(created.code, created.stderr).toBe(0);
+			const web = readEnvFile(join(root, "apps/web/.env.local"));
+			const preview = web.NEON_BRANCH_ID;
+			expect(preview, created.stderr).toMatch(/^br-/);
+			expect(preview).not.toBe(branchId);
+			expect(readEnvFile(join(root, "packages/database/.env"))).toEqual(
+				web,
+			);
+
+			const back = await runCli(["checkout", branchId], at(root));
+
+			expect(back.code, back.stderr).toBe(0);
+			expect(back.stderr).toMatch(/into apps\/web\/\.env\.local/);
+			expect(
+				readEnvFile(join(root, "apps/web/.env.local")).NEON_BRANCH_ID,
+			).toBe(branchId);
+			// Left out of the default branch's list, so it keeps the preview pull.
+			expect(
+				readEnvFile(join(root, "packages/database/.env"))
+					.NEON_BRANCH_ID,
+			).toBe(preview);
+		});
+
+		it("link warns and writes nothing when an entry's directory is missing", async () => {
+			const root = monorepo('["apps/web/.env.local", "apps/docs/.env"]');
+
+			const linked = await runCli(
+				["link", "--project-id", projectId, "--branch", branchId],
+				at(root),
+			);
+
+			expect(linked.code, linked.stderr).toBe(0);
+			expect(linked.stderr).toMatch(
+				/Branch pinned, but pulling its Neon env vars failed: Cannot write envFiles entry "apps\/docs\/\.env" in \S*neon\.ts: directory \S*apps\/docs does not exist/,
+			);
+			expect(existsSync(join(root, "apps/web/.env.local"))).toBe(false);
+
+			const pulled = await runCli(["env", "pull"], at(root));
+			expect(pulled.code).not.toBe(0);
+			expect(pulled.stderr).toMatch(
+				/Cannot write envFiles entry "apps\/docs\/\.env"/,
 			);
 		});
 	});

@@ -13,7 +13,7 @@ React integration for [`@neon/realtime`](../realtime). It provides one shared
 npm install @neon/realtime @neon/realtime-react react
 ```
 
-> **Requirements:** Node.js >= 20.19, `@neon/realtime` 0.2, and React 18 or 19.
+> **Requirements:** Node.js >= 20.19, `@neon/realtime` 0.2.4, and React 18 or 19.
 > The core SDK and React are peer dependencies, so applications control their
 > installed versions.
 
@@ -26,7 +26,7 @@ import { createRealtimeClient } from "@neon/realtime/client";
 import { RealtimeProvider } from "@neon/realtime-react";
 
 const client = createRealtimeClient({
-  url: "wss://live.neon.tech/...",
+  url: realtimeUrl, // NEON_REALTIME_URL; see "Install" in @neon/realtime
 });
 
 export function Root({ children }: { children: React.ReactNode }) {

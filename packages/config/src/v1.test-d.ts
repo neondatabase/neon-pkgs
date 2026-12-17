@@ -40,6 +40,7 @@ import type {
 	DurationString,
 	DurationUnit,
 	EnableDataApiInput,
+	EnvFilesFn,
 	ExperimentalInput,
 	FunctionArchiveEntry,
 	FunctionBundle,
@@ -126,6 +127,7 @@ describe("config type-export surface", () => {
 		expectTypeOf<DataApiSettings>().not.toBeAny();
 		expectTypeOf<DurationString>().not.toBeAny();
 		expectTypeOf<DurationUnit>().not.toBeAny();
+		expectTypeOf<EnvFilesFn>().not.toBeAny();
 		expectTypeOf<FunctionDef>().not.toBeAny();
 		expectTypeOf<FunctionArchiveEntry>().not.toBeAny();
 		expectTypeOf<FunctionBundle>().not.toBeAny();

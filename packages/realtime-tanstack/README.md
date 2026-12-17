@@ -14,7 +14,7 @@ npm install @neon/realtime @neon/realtime-tanstack \
   @tanstack/db @standard-schema/spec
 ```
 
-> **Requirements:** Node.js >= 20.19, `@neon/realtime` 0.2, and TanStack DB
+> **Requirements:** Node.js >= 20.19, `@neon/realtime` 0.2.4, and TanStack DB
 > 1.x starting with 1.0.0-rc.1. All three supporting libraries are peer
 > dependencies.
 
@@ -29,7 +29,7 @@ import { realtimeCollectionOptions } from "@neon/realtime-tanstack";
 import { createCollection } from "@tanstack/db";
 
 const client = createRealtimeClient({
-  url: "wss://live.neon.tech/...",
+  url: realtimeUrl, // NEON_REALTIME_URL; see "Install" in @neon/realtime
 });
 const query = await sealTodos();
 

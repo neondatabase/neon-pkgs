@@ -363,6 +363,8 @@ export type RawLiveQueryUpdate<Row> =
 
 /** Options for the default materialized subscription. */
 export interface MaterializedLiveQueryOptions<Row> {
+	/** Application callback used when automatic renewal is enabled. */
+	readonly sealer?: QuerySealer<Row>;
 	/** Select materialization; omitted and `true` are equivalent. */
 	readonly materialize?: true;
 	/**
@@ -374,10 +376,36 @@ export interface MaterializedLiveQueryOptions<Row> {
 }
 
 /** Options for a raw, non-materializing subscription. */
-export interface RawLiveQueryOptions {
+export interface RawLiveQueryOptions<Row = never> {
+	/** Application callback used when automatic renewal is enabled. */
+	readonly sealer?: QuerySealer<Row>;
 	/** Disable SDK materialization and consume raw result updates directly. */
 	readonly materialize: false;
 }
+
+/** Application-owned transport for obtaining a replacement sealed query. */
+export interface QuerySealer<Row> {
+	/** Obtain authorization for the same exact query; the SDK schedules retries. */
+	readonly seal?: (options?: {
+		readonly signal?: AbortSignal;
+	}) => Promise<SealedLiveQuery<Row>>;
+}
+
+/** Subscription options that enable automatic renewal. */
+export interface AutoRenewOptions<Row> {
+	readonly sealer: QuerySealer<Row> & {
+		readonly seal: NonNullable<QuerySealer<Row>["seal"]>;
+	};
+}
+
+/** A subscription configured with a parent-sealing callback. */
+export type AutoRenewingSubscription<Subscription> = Subscription & {
+	/**
+	 * Start automatic renewal shortly before expiry. Repeated calls share one
+	 * scheduler. The returned function stops that run; unsubscribe stops it too.
+	 */
+	autoRenew(): () => void;
+};
 
 /**
  * A live-query subscription that exposes ordered raw result updates.
@@ -475,7 +503,9 @@ export interface RealtimeClientOptions {
 	/** Optional integration identity for usage telemetry. Unsupported values are ignored. */
 	readonly wrapper?: RealtimeWrapper;
 	/**
-	 * Realtime proxy WebSocket URL, using `wss:` outside local development.
+	 * Realtime endpoint URL. Use `wss:` outside local development; an `https:`
+	 * URL is also accepted where the WebSocket implementation supports it
+	 * (Node.js 22 and later, `ws` 8, current browsers).
 	 */
 	readonly url: string;
 	/**
@@ -510,6 +540,12 @@ export interface RealtimeClientOptions {
 
 /** A client that multiplexes independently disposable subscriptions. */
 export interface RealtimeClient {
+	/** Start a materialized subscription with optional automatic renewal. */
+	subscribe<Row>(
+		query: SealedLiveQuery<Row>,
+		options: MaterializedLiveQueryOptions<NoInferCompat<Row>> &
+			AutoRenewOptions<NoInferCompat<Row>>,
+	): AutoRenewingSubscription<MaterializedLiveQuerySubscription<Row>>;
 	/**
 	 * Start a materialized subscription, optionally with preloaded rows.
 	 *
@@ -524,6 +560,12 @@ export interface RealtimeClient {
 		query: SealedLiveQuery<Row>,
 		options?: MaterializedLiveQueryOptions<NoInferCompat<Row>>,
 	): MaterializedLiveQuerySubscription<Row>;
+	/** Start a raw subscription with optional automatic renewal. */
+	subscribe<Row>(
+		query: SealedLiveQuery<Row>,
+		options: RawLiveQueryOptions<NoInferCompat<Row>> &
+			AutoRenewOptions<NoInferCompat<Row>>,
+	): AutoRenewingSubscription<RawLiveQuerySubscription<Row>>;
 	/**
 	 * Start a raw subscription without retaining query rows in the SDK.
 	 *
@@ -536,7 +578,7 @@ export interface RealtimeClient {
 	 */
 	subscribe<Row>(
 		query: SealedLiveQuery<Row>,
-		options: RawLiveQueryOptions,
+		options: RawLiveQueryOptions<NoInferCompat<Row>>,
 	): RawLiveQuerySubscription<Row>;
 	/** Permanently close all subscriptions and the underlying WebSocket. */
 	close(): void;

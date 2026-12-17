@@ -1,5 +1,52 @@
 # @neondatabase/config-runtime
 
+## 1.15.0
+
+### Minor Changes
+
+- 70f7df6: A Function env declaration in `neon.ts` takes `type: "secret" | "config"`. `"secret"` stays the default. `neon deploy` and `neon config apply` deploy `type: "config"` variables as readable config variables, and `neon config plan` lists them on `config set` and `config unset` lines. `neon functions get --list-env-variables` names its column `Type`.
+
+### Patch Changes
+
+- Updated dependencies [70f7df6]
+  - @neon/config@1.16.0
+
+## 1.14.14
+
+### Patch Changes
+
+- Updated dependencies [c1ad15b]
+  - @neon/config@1.15.0
+
+## 1.14.13
+
+### Patch Changes
+
+- 46d09a3: `neon deploy`, `neon config apply`, and `pushConfig` no longer fail intermittently with `Neon Auth already exists for this branch` when `neon.ts` enables both `auth` and `dataApi`.
+- Updated dependencies [46d09a3]
+  - @neon/config@1.14.22
+
+## 1.14.12
+
+### Patch Changes
+
+- e9e973b: Exclude `*.test-d.*` type-test files from the published build so the package tarball no longer ships `run-hook.test-d` or bundled Vitest dependencies (`vitest`, `@vitest/*`, `chai`, `expect-type`, `loupe`, `tinyrainbow`).
+- Updated dependencies [77b736a]
+  - @neon/config@1.14.21
+
+## 1.14.11
+
+### Patch Changes
+
+- Updated dependencies [7f673d2]
+  - @neon/config@1.14.20
+
+## 1.14.10
+
+### Patch Changes
+
+- @neon/config@1.14.19
+
 ## 1.14.9
 
 ### Patch Changes

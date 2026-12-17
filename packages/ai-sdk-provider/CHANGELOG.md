@@ -1,5 +1,17 @@
 # @neon/ai-sdk-provider
 
+## 1.9.2
+
+### Patch Changes
+
+- 8171637: `neon()` no longer suggests the retired `gpt-5`, `gpt-5-mini`, and `gpt-5-nano` IDs. `NeonKnownModelId` still includes them so existing migration tables compile.
+
+## 1.9.1
+
+### Patch Changes
+
+- 0a4d9ac: Gemini models no longer fail with `Gemini models only support one system prompt.` when a call passes the `system` option together with system messages, or several system messages: the provider joins them into one for Gemini ids.
+
 ## 1.9.0
 
 ### Minor Changes
