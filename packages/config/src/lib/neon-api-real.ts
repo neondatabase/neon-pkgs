@@ -295,6 +295,7 @@ const branchStorageSchema = z.object({
 const functionDeploymentSchema = z.object({
 	id: z.number(),
 	status: z.string(),
+	runtime: z.string().optional(),
 	error: z.string().optional(),
 });
 const neonFunctionSchema = z.object({
@@ -1961,6 +1962,9 @@ function functionToSnapshot(
 			fn.current_deployment,
 		);
 	}
+	const runtime =
+		fn.active_deployment?.runtime ?? fn.current_deployment?.runtime;
+	if (runtime !== undefined) snapshot.runtime = runtime;
 	return snapshot;
 }
 
