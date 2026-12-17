@@ -178,8 +178,9 @@ export class PushConflictError extends PlatformError {
 	}
 }
 
-function isImmutableConflict(_c: ConflictReport): boolean {
-	return false;
+function isImmutableConflict(c: ConflictReport): boolean {
+	// A function keeps the runtime it was first deployed with; no flag changes it.
+	return c.field === "runtime";
 }
 
 // Hostnames are user-controlled; matching /updateExisting/i classified
@@ -194,6 +195,9 @@ function suggestFix(c: ConflictReport): string {
 	}
 	if (c.field === "trigger") {
 		return "delete the remote trigger with `neon triggers delete`, or rename one of the two.";
+	}
+	if (c.field === "runtime") {
+		return "a function's runtime can't change: add it under a new key in `neon.ts`, deploy that, and remove the old one once nothing calls it.";
 	}
 	if (isImmutableConflict(c)) {
 		return "immutable on Neon — recreate the project, or change your `neon.ts` to match the remote.";

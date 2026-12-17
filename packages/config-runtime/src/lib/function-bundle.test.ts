@@ -133,6 +133,17 @@ const pkgJson = (
 	);
 
 describe("buildFunctionBundle", () => {
+	test("packages a python314 function as Python, never as Node", async () => {
+		// A directory without a uv.lock fails the Python path's first check, before anything
+		// runs. The Node path would have bundled the directory as JavaScript.
+		await expect(
+			buildFunctionBundle({
+				...fn(join(dir, "api")),
+				runtime: "python314",
+			}),
+		).rejects.toThrow('Function "fn1": no uv.lock in');
+	});
+
 	test("bundles a handler with esbuild and returns a ZIP containing index.mjs (no sourcemap)", async () => {
 		const helper = join(dir, "shared.ts");
 		writeFileSync(helper, "export const greeting = 'hello from neon';\n");

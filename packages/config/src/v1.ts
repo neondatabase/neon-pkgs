@@ -164,6 +164,7 @@ export type {
 	FunctionSourceEntry,
 } from "./lib/function-entries.js";
 export {
+	DEFAULT_PYTHON_ENTRYPOINT,
 	FUNCTION_ARCHIVE_ENTRIES,
 	FUNCTION_SOURCE_ENTRIES,
 	isFunctionArchiveEntry,
@@ -272,10 +273,12 @@ export type {
 	HookBranch,
 	HookEnv,
 	Hooks,
+	NodeFunctionDef,
 	PostgresConfig,
 	PreviewInput,
 	PreviewTuning,
 	PushResult,
+	PythonFunctionDef,
 	RealtimeConfig,
 	RealtimeInput,
 	ResolvedBranchConfig,

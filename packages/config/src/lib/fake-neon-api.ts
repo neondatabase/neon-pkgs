@@ -900,6 +900,7 @@ export class FakeNeonApi implements NeonApi {
 		const id = (this.functionDeployments.get(deployKey) ?? 0) + 1;
 		this.functionDeployments.set(deployKey, id);
 		fn.activeDeploymentId = id;
+		fn.runtime = input.runtime;
 		return { id, status: "completed" };
 	}
 
