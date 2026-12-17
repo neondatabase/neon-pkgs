@@ -1,3 +1,4 @@
+import type { ClockReading } from "./capability-lifetime.js";
 import {
 	ConnectionCoordinator,
 	ConnectionCoordinatorError,
@@ -371,6 +372,7 @@ class RealtimeClientImpl implements RealtimeClient {
 	async renew<Row>(
 		subscription: Subscription<Row>,
 		query: SealedLiveQuery<Row>,
+		receivedAt?: ClockReading,
 	): Promise<void> {
 		validateSealedQuery(query);
 		const handle = this.handles.get(
@@ -378,7 +380,7 @@ class RealtimeClientImpl implements RealtimeClient {
 		)?.handle;
 		if (!handle) throw new Error("Live-query subscription is closed");
 		try {
-			await handle.renew(query);
+			await handle.renew(query, receivedAt);
 			subscription.replaceSealedQuery(query);
 		} catch (error) {
 			const state = subscription.getState();
@@ -464,8 +466,8 @@ function withAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
  * and recoverable disconnects retry with capped jittered backoff until the
  * connection recovers or the client is closed.
  *
- * @param options - Browser client configuration, including the proxy WebSocket
- * URL.
+ * @param options - Browser client configuration, including the Realtime
+ * endpoint URL.
  * @returns A client that opens its connection when the first query subscribes.
  */
 export function createRealtimeClient(

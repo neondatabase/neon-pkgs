@@ -1,10 +1,13 @@
+import {
+	CapabilityDeadline,
+	type ClockReading,
+} from "./capability-lifetime.js";
 import type { QueryRefreshEventSink } from "./diagnostics.js";
 import { subscriptionEventsFor } from "./diagnostics.js";
 import type { NoInferCompat } from "./no-infer.js";
 import { type SealedLiveQuery, validateSealedQuery } from "./sealed-query.js";
 import type { LiveQueryState, RawLiveQuerySubscription } from "./types.js";
 
-const REFRESH_EARLY_MS = 10_000;
 const REFRESH_RETRY_MS = 1_000;
 
 type RefreshSubscription<Row> = Pick<
@@ -50,19 +53,28 @@ interface StatefulSubscription {
  *
  * Most applications should use subscription `autoRenew()` or supply
  * `refreshQuery` to their React or TanStack DB integration. This class remains
- * available for existing integrations. It refreshes before expiry and retries across
- * capability expiry or an arbitrarily long transport outage. Refreshes stop
- * once the associated subscription is in error or closed. A successful manual
- * renewal can recover `QUERY_REFRESH_FAILED` and resume scheduling.
+ * available for existing integrations. It refreshes before expiry, when a
+ * third of the capability's lifetime or 10 seconds remain, whichever comes
+ * first, and retries across capability expiry or an arbitrarily long transport
+ * outage. Refreshes stop once the associated subscription is in error or
+ * closed. A successful manual renewal can recover `QUERY_REFRESH_FAILED` and
+ * resume scheduling.
  *
  * @typeParam Row - Row produced by the sealed query.
  */
 export class QueryRefreshController<Row> {
 	private query?: SealedLiveQuery<Row>;
+	/** When `query` should be refreshed; absent until initial sealing completes. */
+	private deadline?: CapabilityDeadline;
 	private refreshQuery?: (options?: {
 		readonly signal?: AbortSignal;
 	}) => Promise<SealedLiveQuery<Row>>;
 	private refreshAbort?: AbortController;
+	/** The latest refreshed query and when the call that returned it started. */
+	private refreshed?: {
+		readonly query: SealedLiveQuery<Row>;
+		readonly requestedAt: ClockReading;
+	};
 	private refreshTimer?: ReturnType<typeof setTimeout>;
 	private refreshInFlight = false;
 	private refreshStopped = false;
@@ -76,6 +88,9 @@ export class QueryRefreshController<Row> {
 
 	constructor(private readonly options: QueryRefreshControllerOptions<Row>) {
 		this.query = options.query;
+		this.deadline = options.query
+			? CapabilityDeadline.of(options.query)
+			: undefined;
 		this.refreshQuery = options.refreshQuery;
 		this.subscription = options.subscription;
 		this.refreshEvents = subscriptionEventsFor(
@@ -98,6 +113,16 @@ export class QueryRefreshController<Row> {
 			| undefined;
 	}
 
+	/**
+	 * @internal When the refresh that returned `query` started, if this
+	 * controller obtained it. The SDK times the renewal from then.
+	 */
+	requestStartOf(query: SealedLiveQuery<Row>): ClockReading | undefined {
+		return this.refreshed?.query === query
+			? this.refreshed.requestedAt
+			: undefined;
+	}
+
 	/** Return the capability currently managed by this controller. */
 	currentQuery(): SealedLiveQuery<Row> {
 		if (!this.query) throw new Error("Live query has not been sealed yet");
@@ -108,6 +133,7 @@ export class QueryRefreshController<Row> {
 	initializeQuery(query: SealedLiveQuery<Row>): void {
 		if (this.query) throw new Error("Live query is already initialized");
 		this.query = query;
+		this.deadline = CapabilityDeadline.of(query);
 		this.scheduleRefresh();
 	}
 
@@ -149,6 +175,7 @@ export class QueryRefreshController<Row> {
 	 */
 	async replaceSealedQuery(query: SealedLiveQuery<Row>): Promise<void> {
 		this.assertSameQuery(query);
+		const deadline = CapabilityDeadline.of(query);
 		const generation = this.lifecycleGeneration;
 		const replacementId = ++this.nextReplacementId;
 		await this.options.renewSubscription(query);
@@ -159,6 +186,7 @@ export class QueryRefreshController<Row> {
 			return;
 		this.appliedReplacementId = replacementId;
 		this.query = query;
+		this.deadline = deadline;
 		this.refreshStopped = false;
 		this.options.onSubscriptionRenewed?.();
 		this.scheduleRefresh();
@@ -192,11 +220,16 @@ export class QueryRefreshController<Row> {
 	private scheduleRefresh(delay?: number): void {
 		this.clearTimer();
 		const query = this.query;
-		if (!this.active || !query || !this.refreshQuery || this.refreshStopped)
+		const deadline = this.deadline;
+		if (
+			!this.active ||
+			!query ||
+			!deadline ||
+			!this.refreshQuery ||
+			this.refreshStopped
+		)
 			return;
-		const refreshDelay =
-			delay ??
-			Math.max(0, query.expiresAt - Date.now() - REFRESH_EARLY_MS);
+		const refreshDelay = delay ?? Math.max(0, deadline.refreshDueInMs());
 		this.refreshEvents.scheduled(refreshDelay, query.expiresAt);
 		this.refreshTimer = setTimeout(() => {
 			this.refreshTimer = undefined;
@@ -222,6 +255,7 @@ export class QueryRefreshController<Row> {
 		const abort = new AbortController();
 		this.refreshAbort = abort;
 		this.refreshEvents.callbackStarted();
+		const requestedAt = CapabilityDeadline.requestStarted();
 		try {
 			const query = await refreshQuery({ signal: abort.signal });
 			if (!this.isCurrent(generation)) return;
@@ -245,13 +279,12 @@ export class QueryRefreshController<Row> {
 			// the one still waiting for acceptance.
 			this.appliedReplacementId = ++this.nextReplacementId;
 			this.query = query;
+			this.deadline = CapabilityDeadline.of(query, requestedAt);
+			this.refreshed = { query, requestedAt };
 			// A short remaining lifetime or clock skew can keep every replacement
 			// inside the early-refresh window. Pace successful refreshes too.
 			this.scheduleRefresh(
-				Math.max(
-					REFRESH_RETRY_MS,
-					query.expiresAt - Date.now() - REFRESH_EARLY_MS,
-				),
+				Math.max(REFRESH_RETRY_MS, this.deadline.refreshDueInMs()),
 			);
 			void this.renewSubscriptionRecoverably(query, generation);
 		} catch (error) {

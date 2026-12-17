@@ -4,6 +4,7 @@ import type { TemplateFile } from "../init/bootstrap.js";
 import { log } from "../log.js";
 import {
 	allowGithubTemplateSources,
+	allowPythonTemplates,
 	type FunctionTemplate,
 	type GithubTemplateSource,
 	isContainedRelativePath,
@@ -355,6 +356,7 @@ export type Registry = {
 };
 
 export const templateSourcePaths = (template: FunctionTemplate): string[] =>
+	template.python?.files.map((file) => `functions/${file}`) ??
 	template.operations?.map((operation) => operation.source) ?? [
 		"functions/index.ts",
 	];
@@ -390,7 +392,7 @@ const compileSchemas = async (
 		registry: wrap<RegistryIndexDocument>(
 			allowGithubTemplateSources(registrySchema),
 		),
-		template: wrap<TemplateDocument>(templateSchema),
+		template: wrap<TemplateDocument>(allowPythonTemplates(templateSchema)),
 	};
 };
 

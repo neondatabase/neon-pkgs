@@ -50,6 +50,7 @@ describe("@neon/config public value surface", () => {
 			  "ConfigLoadError",
 			  "ConfigValidationError",
 			  "DATA_API_AUTH_PROVIDERS",
+			  "DEFAULT_PYTHON_ENTRYPOINT",
 			  "ErrorCode",
 			  "FUNCTION_ARCHIVE_ENTRIES",
 			  "FUNCTION_SOURCE_ENTRIES",
