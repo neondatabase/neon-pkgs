@@ -1210,6 +1210,33 @@ describe("config commands", () => {
 		expect(new TextDecoder().decode(files["index.mjs"])).toContain("two");
 	});
 
+	it("removing the deployment cache makes the next deploy upload unchanged code", async () => {
+		const api = new FakeNeonApi();
+		const source = join(cwd, "index.mjs");
+		const configDir = join(cwd, "cli-config");
+		writeFileSync(source, "export default () => new Response('one');");
+		const config = writeConfig(
+			`export default { functions: { app: ${JSON.stringify({ name: "App", source, bundler: "none" })} } };`,
+		);
+		const deploy = () =>
+			applyCmd({
+				...baseProps(api, captureOut().stream),
+				config,
+				configDir,
+			});
+		await deploy();
+		await deploy();
+		expect(api.deployBranchFunctionCalls).toHaveLength(1);
+
+		// The documented way to force an upload (packages/cli/README.md).
+		rmSync(join(configDir, "function-deployments"), {
+			recursive: true,
+			force: true,
+		});
+		await deploy();
+		expect(api.deployBranchFunctionCalls).toHaveLength(2);
+	});
+
 	it("apply warns for preview tuning gated on parentId", async () => {
 		const api = new ChildBranchNeonApi();
 		const { stream } = captureOut();
