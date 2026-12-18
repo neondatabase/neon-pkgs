@@ -143,7 +143,7 @@ const validateDocSlug = (slug: string) => {
 	}
 	if (!DOC_SLUG.test(slug)) {
 		throw new NeonToolCallerError(
-			'Invalid doc slug: use the slug of a docs search hit, which starts with a letter or digit and contains only letters, digits, "/", "-", "_" and "."',
+			'Invalid doc slug: pass the slug of a docs search hit, such as "docs/guides/prisma". A slug starts with a letter or digit and contains only letters, digits, "/", "-", "_" and "."',
 		);
 	}
 };
