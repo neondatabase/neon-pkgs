@@ -1,5 +1,16 @@
 # @neondatabase/config-runtime
 
+## 1.17.0
+
+### Minor Changes
+
+- 651ee04: Add `search: true` to `neon.ts` to install Lakebase Search (the `lakebase_vector` and `lakebase_text` extensions, Postgres 16 or later) with `neon config apply`; `search: false` drops them with `--update-existing`. `neon config add search` and `neon init --services search` write the key, and `neon config status --search` and `config init --from-branch` read it from the branch.
+
+### Patch Changes
+
+- Updated dependencies [651ee04]
+  - @neon/config@1.18.0
+
 ## 1.16.0
 
 ### Minor Changes
