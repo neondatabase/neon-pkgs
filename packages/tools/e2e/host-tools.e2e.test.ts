@@ -531,6 +531,49 @@ describe.sequential("e2e — @neon/tools SQL tools", () => {
 		}
 	});
 
+	it("schema.describeTable lists the indexes of a partitioned table, each partition, and a materialized view", async () => {
+		await run(
+			"CREATE TABLE events (id int PRIMARY KEY, kind text) PARTITION BY RANGE (id)",
+		);
+		try {
+			await run(
+				"CREATE TABLE events_1 PARTITION OF events FOR VALUES FROM (0) TO (1000)",
+			);
+			await run("CREATE INDEX events_kind_idx ON events (kind)");
+			await run("CREATE INDEX events_1_only_idx ON events_1 (kind, id)");
+			const indexNames = async (tableName: string) => {
+				const { data } = await tools["schema.describeTable"].execute({
+					project_id: projectId,
+					table_name: tableName,
+				});
+				return data.raw.indexes.map((index) => index.name).sort();
+			};
+
+			expect(await indexNames("events")).toEqual([
+				"events_kind_idx",
+				"events_pkey",
+			]);
+			expect(await indexNames("events_1")).toEqual([
+				"events_1_kind_idx",
+				"events_1_only_idx",
+				"events_1_pkey",
+			]);
+
+			await run(
+				"CREATE MATERIALIZED VIEW event_kinds AS SELECT DISTINCT kind FROM events",
+			);
+			await run(
+				"CREATE INDEX event_kinds_kind_idx ON event_kinds (kind)",
+			);
+			expect(await indexNames("event_kinds")).toEqual([
+				"event_kinds_kind_idx",
+			]);
+		} finally {
+			await run("DROP MATERIALIZED VIEW IF EXISTS event_kinds");
+			await run("DROP TABLE events");
+		}
+	});
+
 	it("schema.describeTable resolves mixed-case names as schema.listTables returns them, and refuses a name two tables match", async () => {
 		await run('CREATE TABLE "User" (id int PRIMARY KEY, email text)');
 		await run('CREATE SCHEMA "Auth"');
