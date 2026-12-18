@@ -293,16 +293,6 @@ export const builder = (argv: yargs.Argv) =>
 							type: "string",
 							hidden: true,
 						},
-						// The hidden --config KEY=VALUE of 9.18.0, renamed --config-var. Also
-						// catches `--config ./neon.ts`, which this command never reads.
-						config: {
-							type: "string",
-							hidden: true,
-							// Repeatable like the old flag, so a repeat reaches deploy()'s rename error
-							// instead of collapseRepeatedFlags' "at most once" (a command's coerce runs
-							// after that global middleware).
-							array: true,
-						},
 						runtime: {
 							describe:
 								"Function runtime. Defaults to nodejs24; pass python314 for a Python function",
@@ -455,8 +445,6 @@ type DeployProps = BranchScopeProps & {
 	/** `false` from --no-build, which is the same as leaving --build out. */
 	build?: string | false;
 	env?: string[];
-	/** The removed spelling of --config-var; refused. */
-	config?: Array<string | boolean>;
 	configVar?: string[];
 	wait: boolean;
 	bundle: boolean;
@@ -602,13 +590,6 @@ const deploy = async (props: DeployProps) => {
 				`is discovered as ${FUNCTION_SOURCE_ENTRIES.join(", ")} in that directory.`,
 		);
 	}
-	if (props.config !== undefined) {
-		throw new Error(
-			"--config was renamed to --config-var: set a config variable with --config-var KEY=VALUE. " +
-				`${getCliName()} functions deploy never reads neon.ts; to deploy what neon.ts declares, run ${getCliName()} deploy.`,
-		);
-	}
-
 	// Defaults do not count as deploy options; explicit `--no-bundle` does. Nothing comes
 	// from neon.ts: `neon deploy` is the command that deploys what it declares.
 	const hasOption =

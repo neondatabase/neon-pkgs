@@ -659,6 +659,10 @@ Every public tool and every top-level input must have a description within budge
 -   Vitest for testing with `--passWithNoTests`
 -   TypeScript compilation with `tsc --noEmit` before bundling
 
+## Hidden and unreleased features need no migration path
+
+A flag or command with `hidden: true`, a staging-only feature, or anything not in a published release yet has no users. Rename, reshape, or remove it in place: no deprecation alias, no error naming the old spelling, no hidden placeholder option, no changeset line about the old form. Reviews don't ask for one. Details: [`CONTRIBUTING.md`](./CONTRIBUTING.md#changing-hidden-or-unreleased-features).
+
 ## Release Management
 
 This project uses [Changesets](https://github.com/changesets/changesets) for version management. (Publishing to npm happens externally — see "Cutting a Release" below.)
