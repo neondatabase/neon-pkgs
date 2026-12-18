@@ -2096,6 +2096,16 @@ describe("config init --services data-api", () => {
 		}
 	}
 
+	class ExternalDataApiWithoutSqlNeonApi extends ExternalDataApiNeonApi {
+		override async listDatabaseExtensions(): Promise<
+			NeonExtensionSnapshot[]
+		> {
+			throw new Error(
+				"extension read must not run for --services data-api",
+			);
+		}
+	}
+
 	class UnreadableDataApiNeonApi extends LoadedBranchNeonApi {
 		override async getNeonDataApi(): Promise<NeonDataApiSnapshot> {
 			throw new Error("data api read failed");
@@ -2109,6 +2119,14 @@ describe("config init --services data-api", () => {
 		apiClient: fakeApiClient as never,
 		projectId: PROJECT_ID,
 		runtimeApi: api,
+	});
+
+	it("reads the Data API without running SQL for Lakebase Search", async () => {
+		await initCmd(linkedProps(new ExternalDataApiWithoutSqlNeonApi()));
+
+		expect(readFileSync(join(cwd, "neon.ts"), "utf8")).toContain(
+			'authProvider: "external",',
+		);
 	});
 
 	it("declares an external Data API the way the branch has it, without Neon Auth", async () => {
@@ -2281,6 +2299,28 @@ describe("config init --from-branch", () => {
 
 		const source = readFileSync(join(cwd, "neon.ts"), "utf8");
 		expect(source).toContain("  search: true,\n");
+	});
+
+	it("refuses to seed search into a project whose @neon/config predates it", async () => {
+		const api = new FakeNeonApi();
+		api.installedExtensions.add("lakebase_vector");
+		api.installedExtensions.add("lakebase_text");
+		mkdirSync(join(cwd, "node_modules/@neon/config/dist"), {
+			recursive: true,
+		});
+		writeFileSync(
+			join(cwd, "node_modules/@neon/config/package.json"),
+			JSON.stringify({ version: "1.16.0" }),
+		);
+		writeFileSync(
+			join(cwd, "node_modules/@neon/config/dist/index.js"),
+			"export const keys = [];\n",
+		);
+
+		await expect(initCmd(seedProps(api))).rejects.toThrow(
+			"The project's @neon/config predates `search`",
+		);
+		expect(existsSync(join(cwd, "neon.ts"))).toBe(false);
 	});
 
 	it("lists deployed functions as a comment, since source cannot round-trip", async () => {

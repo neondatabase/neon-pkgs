@@ -244,12 +244,13 @@ export default defineConfig({
 
 	it("seeds search: true after the Data API", () => {
 		const { source, seeded } = renderNeonConfigFromView(
-			{ auth: true, search: true },
+			{ auth: true, dataApi: true, search: true },
 			"main",
 		);
 		expect(seeded).toBe(true);
 		expect(source).toContain(`export default defineConfig({
   auth: true,
+  dataApi: true,
   search: true,
 });
 `);

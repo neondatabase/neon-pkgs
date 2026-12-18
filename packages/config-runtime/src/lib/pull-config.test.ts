@@ -887,7 +887,10 @@ describe("pullConfig", () => {
 	});
 
 	describe("search", () => {
-		function seeded(databases?: { name: string; ownerName: string }[]) {
+		function seeded(
+			databases?: { name: string; ownerName: string }[],
+			endpoint?: { type: "read_only" },
+		) {
 			const api = new FakeNeonApi();
 			api.seedProject({
 				project: {
@@ -904,6 +907,7 @@ describe("pullConfig", () => {
 							name: "main",
 							isDefault: true,
 						},
+						...(endpoint ? { endpoint } : {}),
 						...(databases
 							? { roles: [{ name: "app_owner" }], databases }
 							: {}),
@@ -973,6 +977,14 @@ describe("pullConfig", () => {
 				{ name: "jobs", ownerName: "app_owner" },
 			]);
 			expect((await pull(api, true)).config.search).toBeUndefined();
+			expect(extensionReads(api)).toEqual([]);
+		});
+
+		test("reads nothing on a branch without a read-write compute", async () => {
+			const api = seeded(undefined, { type: "read_only" });
+			const pulled = await pull(api, true);
+			expect(pulled.config.search).toBeUndefined();
+			expect(pulled.branch.name).toBe("main");
 			expect(extensionReads(api)).toEqual([]);
 		});
 

@@ -576,7 +576,12 @@ const scaffoldFunction = (cwd: string): void => {
  */
 const seedFromBranch = async (
 	props: ConfigInitProps,
-): Promise<{ source: string; seeded: boolean; branchName: string }> => {
+): Promise<{
+	source: string;
+	seeded: boolean;
+	branchName: string;
+	declaresSearch: boolean;
+}> => {
 	const { apiClient, projectId } = props;
 	if (!apiClient || !projectId) {
 		throw new Error(
@@ -599,12 +604,17 @@ const seedFromBranch = async (
 	const { live, view } = await liveConfigView({
 		projectId,
 		branchId: ref.branchId,
+		search: true,
 		...(props.apiKey ? { apiKey: props.apiKey } : {}),
 		...(props.apiHost ? { apiHost: props.apiHost } : {}),
 		...(props.runtimeApi ? { runtimeApi: props.runtimeApi } : {}),
 	});
 	const rendered = renderNeonConfigFromView(view, live.branch.name);
-	return { ...rendered, branchName: live.branch.name };
+	return {
+		...rendered,
+		branchName: live.branch.name,
+		declaresSearch: view.search === true,
+	};
 };
 
 /**
@@ -655,6 +665,7 @@ const resolveInitDataApiChoice = async (
 		const { view } = await liveConfigView({
 			projectId,
 			branchId: ref.branchId,
+			search: false,
 			...(access.apiKey ? { apiKey: access.apiKey } : {}),
 			...(props.apiHost ? { apiHost: props.apiHost } : {}),
 			...(props.runtimeApi ? { runtimeApi: props.runtimeApi } : {}),
@@ -669,6 +680,11 @@ const resolveInitDataApiChoice = async (
 		);
 		return { kind: "neon" };
 	}
+};
+
+const assertProjectConfigHasSearch = (projectRoot: string): void => {
+	const problem = searchConfigProblem(projectRoot);
+	if (problem) throw new Error(problem);
 };
 
 /** The install command to print, prefixed with a `cd` when the project is not the cwd. */
@@ -793,7 +809,9 @@ export const initCmd = async (props: ConfigInitProps): Promise<void> => {
 			}
 		}
 	} else if (props.fromBranch) {
-		const { source, seeded, branchName } = await seedFromBranch(props);
+		const { source, seeded, branchName, declaresSearch } =
+			await seedFromBranch(props);
+		if (declaresSearch) assertProjectConfigHasSearch(cwd);
 		writeFileSync(join(cwd, "neon.ts"), source);
 		if (!props.silent) {
 			if (seeded) {
@@ -810,6 +828,7 @@ export const initCmd = async (props: ConfigInitProps): Promise<void> => {
 		}
 	} else {
 		const services = await resolveServices(props);
+		if (services.includes("search")) assertProjectConfigHasSearch(cwd);
 		const dataApi = services.includes("data-api")
 			? await resolveInitDataApiChoice(props)
 			: undefined;
@@ -1237,8 +1256,7 @@ export const addCmd = async (props: ConfigAddProps): Promise<void> => {
 		props.target.service === "search" &&
 		callsDefineConfig(source)
 	) {
-		const problem = searchConfigProblem(dirname(configPath));
-		if (problem) throw new Error(problem);
+		assertProjectConfigHasSearch(dirname(configPath));
 	}
 
 	// The handler goes first: a neon.ts pointing at a file that was never written fails at
@@ -1532,6 +1550,8 @@ export const handler = (args: yargs.Argv) => {
 const liveConfigView = async (opts: {
 	projectId: string;
 	branchId: string;
+	/** Read Lakebase Search, which runs SQL on the branch's compute. */
+	search: boolean;
 	apiKey?: string;
 	apiHost?: string;
 	runtimeApi?: NeonApi;
@@ -1545,7 +1565,7 @@ const liveConfigView = async (opts: {
 		...(opts.apiKey ? { apiKey: opts.apiKey } : {}),
 		...(opts.apiHost ? { apiHost: opts.apiHost } : {}),
 		...(opts.runtimeApi ? { api: opts.runtimeApi } : {}),
-		search: true,
+		search: opts.search,
 	});
 	const resolved = resolveConfig(live.config, {
 		name: live.branch.name,
@@ -1606,6 +1626,7 @@ export const status = async (props: ConfigProps): Promise<void> => {
 	const { live, view: configView } = await liveConfigView({
 		projectId: props.projectId,
 		branchId: branch.branchId,
+		search: true,
 		...(props.apiKey ? { apiKey: props.apiKey } : {}),
 		...(props.apiHost ? { apiHost: props.apiHost } : {}),
 		...(props.runtimeApi ? { runtimeApi: props.runtimeApi } : {}),

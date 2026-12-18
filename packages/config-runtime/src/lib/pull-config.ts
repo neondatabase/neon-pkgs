@@ -188,25 +188,35 @@ export async function pullConfig(
 
 	// Only a database search would install into is read, so a branch where `search` cannot
 	// pick one reports it as not installed, matching what a pushed `search: true` would refuse.
+	// The SQL runs on the branch's read-write compute, so a branch without one is not read.
 	const searchRead = listExtensions
 		? started(() =>
-				databasesRead.then(async (databases) => {
-					const databaseName = searchDatabaseName(databases);
-					if (databaseName === undefined) return false;
-					const extensions = await listExtensions(
-						projectId,
-						branchId,
-						databaseName,
-						LAKEBASE_SEARCH_EXTENSIONS,
-					);
-					return LAKEBASE_SEARCH_EXTENSIONS.every((name) =>
-						extensions.some(
-							(ext) =>
-								ext.name === name &&
-								ext.installedVersion !== undefined,
-						),
-					);
-				}),
+				Promise.all([listsRead, databasesRead]).then(
+					async ([[, endpoints], databases]) => {
+						const hasCompute = endpoints.some(
+							(ep) =>
+								ep.type === "read_write" &&
+								ep.branchId === branchId,
+						);
+						const databaseName = hasCompute
+							? searchDatabaseName(databases)
+							: undefined;
+						if (databaseName === undefined) return false;
+						const extensions = await listExtensions(
+							projectId,
+							branchId,
+							databaseName,
+							LAKEBASE_SEARCH_EXTENSIONS,
+						);
+						return LAKEBASE_SEARCH_EXTENSIONS.every((name) =>
+							extensions.some(
+								(ext) =>
+									ext.name === name &&
+									ext.installedVersion !== undefined,
+							),
+						);
+					},
+				),
 			)
 		: undefined;
 
