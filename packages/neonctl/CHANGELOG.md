@@ -1,5 +1,11 @@
 # neonctl
 
+## 9.21.1
+
+### Patch Changes
+
+- neon@9.21.1
+
 ## 9.21.0
 
 ### Patch Changes
