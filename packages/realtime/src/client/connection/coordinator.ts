@@ -17,6 +17,7 @@ import {
 	REALTIME_SUBPROTOCOL,
 } from "../protocol/index.js";
 import type { ServerMessage, WireColumn } from "../protocol/messages.js";
+import { PublicLiveQueryError } from "../query-error.js";
 import {
 	BaselineSyncPublicationReconciler,
 	type ReconciliationEventSink,
@@ -31,6 +32,10 @@ import {
 	type ReconnectTimer,
 } from "./reconnect.js";
 import { SubscriptionRecovery } from "./subscription-recovery.js";
+import {
+	type ConnectionSealedSubset,
+	SubsetRequests,
+} from "./subset-requests.js";
 import { setDeadlineTimer } from "./timer.js";
 
 const SOCKET_CONNECTING = 0;
@@ -64,6 +69,10 @@ export interface ConnectionCoordinatorOptions {
 }
 
 export interface ConnectionHandle {
+	readSubset(
+		subset: ConnectionSealedSubset,
+		signal?: AbortSignal,
+	): Promise<string>;
 	/**
 	 * `receivedAt` is when the request that obtained `query` started, if the
 	 * caller knows it. It keeps a slow refresh from making the capability look
@@ -129,6 +138,7 @@ class ManagedSubscription {
 	liveId?: string;
 	renewing?: Renewal;
 	queuedRenewals: Renewal[] = [];
+	subsets?: SubsetRequests;
 	/** An early resubscribe waits for the current delivery to finish. */
 	resubscribeDeferred = false;
 
@@ -138,10 +148,12 @@ class ManagedSubscription {
 		readonly callbacks: ConnectionCallbacks,
 		readonly events: SubscriptionEventSink,
 		readonly recovery: SubscriptionRecovery,
+		readonly mode: "eager" | "on-demand",
 	) {}
 
 	/** Forget a detached wire attempt, preserving renewals for re-admission. */
 	resetWire(): void {
+		this.subsets?.invalidate();
 		this.recovery.interrupted();
 		this.requestId = undefined;
 		this.requestedCapability = undefined;
@@ -202,6 +214,7 @@ export class ConnectionCoordinator {
 	private serverProtocolRetryUsed = false;
 	private readonly reportedClientWarnings = new Set<string>();
 	private requestId = 0n;
+	private subsetId = 0n;
 	private ready = false;
 	private disposed = false;
 	/** True while disconnected() notifies subscriptions; connect() waits. */
@@ -255,6 +268,7 @@ export class ConnectionCoordinator {
 	subscribe(
 		query: ConnectionSealedQuery,
 		callbacks: ConnectionCallbacks,
+		mode: "eager" | "on-demand" = "eager",
 	): ConnectionHandle {
 		if (this.disposed) throw new Error("Realtime client is closed");
 		validateSealedQuery(query);
@@ -271,7 +285,44 @@ export class ConnectionCoordinator {
 				scheduled: (code, attempt, delayMs) =>
 					events.retryScheduled(code, attempt, delayMs),
 			}),
+			mode,
 		);
+		if (mode === "on-demand")
+			managed.subsets = new SubsetRequests({
+				nextId: () => (++this.subsetId).toString(),
+				liveId: () =>
+					this.ready &&
+					this.socket?.readyState === SOCKET_OPEN &&
+					managed.state === "active"
+						? managed.liveId
+						: undefined,
+				register: (liveId, subsetId, observer) => {
+					const registration = this.reconciler.registerSubset(
+						liveId,
+						subsetId,
+						observer,
+					);
+					return {
+						...registration,
+						cancel: (reason?: unknown) =>
+							this.deliver(() => registration.cancel(reason)),
+					};
+				},
+				send: (message) => this.send(message),
+				transportFailed: (cause) => {
+					this.pendingConnectionError =
+						new ConnectionCoordinatorError(
+							"connection_lost",
+							true,
+							"Realtime subset transport failed",
+							{ cause },
+						);
+					this.closeSocket(
+						APPLICATION_CLOSE,
+						"subset transport failed",
+					);
+				},
+			});
 		this.managedSubscriptions.add(managed);
 		this.activeSubscriptions.add(managed);
 		managed.events.started();
@@ -282,6 +333,18 @@ export class ConnectionCoordinator {
 			if (this.ready) this.sendSubscribe(managed);
 		}
 		return Object.freeze({
+			readSubset: (
+				subset: ConnectionSealedSubset,
+				signal?: AbortSignal,
+			) => {
+				if (managed.state !== "active" || !managed.subsets)
+					return Promise.reject(
+						new Error(
+							"Subset reads require an active on-demand subscription",
+						),
+					);
+				return managed.subsets.read(subset, signal);
+			},
 			renew: (
 				replacement: ConnectionSealedQuery,
 				receivedAt?: ClockReading,
@@ -298,6 +361,7 @@ export class ConnectionCoordinator {
 		this.cancelReconnectEpisode();
 		const error = new Error("Realtime client is closed");
 		for (const subscription of this.managedSubscriptions) {
+			subscription.subsets?.invalidate(error);
 			subscription.recovery.cancel();
 			this.rejectRenewals(subscription, error);
 		}
@@ -367,6 +431,9 @@ export class ConnectionCoordinator {
 		if (subscription.state === "closed") return;
 		subscription.recovery.cancel();
 		subscription.state = "closed";
+		subscription.subsets?.invalidate(
+			new Error("Live-query subscription is closed"),
+		);
 		this.managedSubscriptions.delete(subscription);
 		this.activeSubscriptions.delete(subscription);
 		subscription.events.unsubscribed();
@@ -507,6 +574,27 @@ export class ConnectionCoordinator {
 			case "client_warning":
 				this.clientWarning(message);
 				return;
+			case "subset_start":
+			case "subset_batch":
+			case "subset_end":
+			case "subset_error": {
+				const subscription = this.liveSubscriptions.get(
+					message.live_id,
+				);
+				// A read already sent when its parent terminates can receive a
+				// read-scoped error after the parent's terminal message.
+				if (message.type === "subset_error" && !subscription) return;
+				this.deliver(() => this.reconciler.accept(message, mvcc));
+				if (
+					message.type === "subset_end" ||
+					message.type === "subset_error"
+				)
+					subscription?.subsets?.terminal(
+						message.subset_id,
+						message.epoch,
+					);
+				return;
+			}
 			case "ping":
 				this.send({ type: "pong", token: message.token });
 				return;
@@ -522,13 +610,18 @@ export class ConnectionCoordinator {
 			case "reset_required":
 			case "commit":
 			case "progress":
-				this.delivering += 1;
-				try {
-					this.reconciler.accept(message, mvcc);
-				} finally {
-					this.delivering -= 1;
-				}
+				this.deliver(() => this.reconciler.accept(message, mvcc));
 				return;
+		}
+	}
+
+	/** Keep early resubscription outside synchronous wire or cancellation delivery. */
+	private deliver<T>(operation: () => T): T {
+		this.delivering += 1;
+		try {
+			return operation();
+		} finally {
+			this.delivering -= 1;
 		}
 	}
 
@@ -568,6 +661,7 @@ export class ConnectionCoordinator {
 				firstSequence: message.first_sequence,
 				columnCount: message.columns.length,
 				target: subscription.callbacks.reconciliation,
+				mode: subscription.mode,
 			});
 			this.detach(message.live_id, request.deadline);
 			return;
@@ -592,7 +686,23 @@ export class ConnectionCoordinator {
 			firstSequence: message.first_sequence,
 			columnCount: message.columns.length,
 			target: subscription.callbacks.reconciliation,
-			lifecycle: subscription.recovery,
+			mode: subscription.mode,
+			lifecycle:
+				subscription.mode === "on-demand"
+					? {
+							ready: () => subscription.recovery.ready(),
+							interrupted: () => {
+								subscription.subsets?.invalidate(
+									new PublicLiveQueryError(
+										"invalidated",
+										true,
+										"Subset read invalidated by reset",
+									),
+								);
+								subscription.recovery.interrupted();
+							},
+						}
+					: subscription.recovery,
 		});
 		// Report the admission before the renewal below, which may already
 		// leave this live ID to expire and subscribe again.
@@ -603,6 +713,15 @@ export class ConnectionCoordinator {
 			this.resolveRenewals(subscription);
 		} else if (subscription.queuedRenewals.length > 0) {
 			this.sendNextRenewal(subscription);
+		}
+		if (
+			subscription.mode === "on-demand" &&
+			subscription.state === "active" &&
+			subscription.liveId === message.live_id
+		) {
+			subscription.recovery.ready();
+			subscription.callbacks.reconciliation.caughtUp();
+			subscription.subsets?.dispatch();
 		}
 	}
 
@@ -824,6 +943,9 @@ export class ConnectionCoordinator {
 			type: "subscribe",
 			request_id: requestId,
 			authorization: subscription.query.capability,
+			...(subscription.mode === "on-demand"
+				? { mode: subscription.mode }
+				: {}),
 		});
 	}
 

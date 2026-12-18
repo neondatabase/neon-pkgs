@@ -11,18 +11,33 @@ export {
 	pgTypeOids,
 	postgresJsParsers,
 } from "./postgres/index.js";
+export { createQuerySealer } from "./query-sealer.js";
 export { createRealtimeClient } from "./realtime-client.js";
 export type { SealedLiveQuery } from "./sealed-query.js";
+export type { SealedSubset } from "./sealed-subset.js";
+export type {
+	NonEmptyArray,
+	QuerySealingOptions,
+	QuerySealingRequest,
+	QuerySealingResponse,
+	QuerySealingTransport,
+} from "./sealing.js";
 export type {
 	AutoRenewingSubscription,
 	AutoRenewOptions,
 	LiveQueryBatchInfo,
 	LiveQueryChange,
+	LiveQueryColumn,
 	LiveQueryError,
 	LiveQuerySnapshot,
 	LiveQueryState,
 	MaterializedLiveQueryOptions,
 	MaterializedLiveQuerySubscription,
+	OnDemandBatchInfo,
+	OnDemandLiveQueryChange,
+	OnDemandLiveQueryOptions,
+	OnDemandLiveQuerySubscription,
+	OnDemandLiveQueryUpdate,
 	QuerySealer,
 	RawLiveQueryOptions,
 	RawLiveQueryRow,
@@ -34,6 +49,7 @@ export type {
 	RealtimeLogEvent,
 	RealtimeLogger,
 	RealtimeLogLevel,
+	SubsetReadResult,
 	WebSocketFactory,
 	WebSocketLike,
 } from "./types.js";

@@ -6,6 +6,11 @@ import { compile } from "json-schema-to-typescript";
 
 const targets = [
   {
+    schema: "../schema/realtime-subset-capability.schema.json",
+    output: "../src/server/capability/schema/realtime-subset-capability-v1.gen.ts",
+    typeName: "RealtimeSubsetCapabilityV1",
+  },
+  {
     schema: "../schema/realtime-query-capability.schema.json",
     output:
       "../src/server/capability/schema/realtime-query-capability-v2.gen.ts",

@@ -10,6 +10,11 @@ import type { LiveQueryState, RawLiveQuerySubscription } from "./types.js";
 
 const REFRESH_RETRY_MS = 1_000;
 
+type RefreshSubscription<Row> = Pick<
+	RawLiveQuerySubscription<Row>,
+	"getState" | "renew"
+>;
+
 const subscriptionControllers = new WeakMap<
 	object,
 	QueryRefreshController<unknown>
@@ -17,7 +22,7 @@ const subscriptionControllers = new WeakMap<
 
 interface QueryRefreshControllerOptions<Row> {
 	/** Capability from which expiry and query identity are initially read. */
-	readonly query: SealedLiveQuery<Row>;
+	readonly query?: SealedLiveQuery<Row>;
 	/** Callback that obtains a replacement capability for the same query. */
 	readonly refreshQuery?: (options?: {
 		readonly signal?: AbortSignal;
@@ -36,7 +41,7 @@ interface QueryRefreshControllerOptions<Row> {
 	 * supports integrations that construct the controller before subscribing.
 	 * Refreshes stop once this subscription is in error or closed.
 	 */
-	readonly subscription?: RawLiveQuerySubscription<NoInferCompat<Row>>;
+	readonly subscription?: RefreshSubscription<NoInferCompat<Row>>;
 }
 
 interface StatefulSubscription {
@@ -58,9 +63,9 @@ interface StatefulSubscription {
  * @typeParam Row - Row produced by the sealed query.
  */
 export class QueryRefreshController<Row> {
-	private query: SealedLiveQuery<Row>;
-	/** When `query` should be refreshed; see `CapabilityDeadline`. */
-	private deadline: CapabilityDeadline;
+	private query?: SealedLiveQuery<Row>;
+	/** When `query` should be refreshed; absent until initial sealing completes. */
+	private deadline?: CapabilityDeadline;
 	private refreshQuery?: (options?: {
 		readonly signal?: AbortSignal;
 	}) => Promise<SealedLiveQuery<Row>>;
@@ -83,7 +88,9 @@ export class QueryRefreshController<Row> {
 
 	constructor(private readonly options: QueryRefreshControllerOptions<Row>) {
 		this.query = options.query;
-		this.deadline = CapabilityDeadline.of(options.query);
+		this.deadline = options.query
+			? CapabilityDeadline.of(options.query)
+			: undefined;
 		this.refreshQuery = options.refreshQuery;
 		this.subscription = options.subscription;
 		this.refreshEvents = subscriptionEventsFor(
@@ -99,7 +106,7 @@ export class QueryRefreshController<Row> {
 
 	/** @internal Framework owners retain credentials across subscription recreation. */
 	static forSubscription<Row>(
-		subscription: RawLiveQuerySubscription<Row>,
+		subscription: RefreshSubscription<Row>,
 	): QueryRefreshController<Row> | undefined {
 		return subscriptionControllers.get(subscription) as
 			| QueryRefreshController<Row>
@@ -118,7 +125,16 @@ export class QueryRefreshController<Row> {
 
 	/** Return the capability currently managed by this controller. */
 	currentQuery(): SealedLiveQuery<Row> {
+		if (!this.query) throw new Error("Live query has not been sealed yet");
 		return this.query;
+	}
+
+	/** @internal Install the first capability after application-owned sealing. */
+	initializeQuery(query: SealedLiveQuery<Row>): void {
+		if (this.query) throw new Error("Live query is already initialized");
+		this.query = query;
+		this.deadline = CapabilityDeadline.of(query);
+		this.scheduleRefresh();
 	}
 
 	/**
@@ -141,11 +157,14 @@ export class QueryRefreshController<Row> {
 	 * Associate the active subscription managed by this controller. Refreshes
 	 * stop once it is in error or closed.
 	 */
-	setSubscription(
-		subscription: RawLiveQuerySubscription<Row> | undefined,
-	): void {
+	setSubscription(subscription: RefreshSubscription<Row> | undefined): void {
 		this.subscription = subscription;
 		this.refreshEvents = subscriptionEventsFor(subscription).refresh;
+		if (subscription)
+			subscriptionControllers.set(
+				subscription,
+				this as QueryRefreshController<unknown>,
+			);
 	}
 
 	/**
@@ -200,10 +219,18 @@ export class QueryRefreshController<Row> {
 
 	private scheduleRefresh(delay?: number): void {
 		this.clearTimer();
-		if (!this.active || !this.refreshQuery || this.refreshStopped) return;
-		const refreshDelay =
-			delay ?? Math.max(0, this.deadline.refreshDueInMs());
-		this.refreshEvents.scheduled(refreshDelay, this.query.expiresAt);
+		const query = this.query;
+		const deadline = this.deadline;
+		if (
+			!this.active ||
+			!query ||
+			!deadline ||
+			!this.refreshQuery ||
+			this.refreshStopped
+		)
+			return;
+		const refreshDelay = delay ?? Math.max(0, deadline.refreshDueInMs());
+		this.refreshEvents.scheduled(refreshDelay, query.expiresAt);
 		this.refreshTimer = setTimeout(() => {
 			this.refreshTimer = undefined;
 			void this.refresh();
@@ -303,7 +330,7 @@ export class QueryRefreshController<Row> {
 	}
 
 	private assertSameQuery(query: SealedLiveQuery<Row>): void {
-		if (query.queryFingerprint !== this.query.queryFingerprint) {
+		if (query.queryFingerprint !== this.currentQuery().queryFingerprint) {
 			throw new Error("Live-query renewal must be for the same query");
 		}
 	}

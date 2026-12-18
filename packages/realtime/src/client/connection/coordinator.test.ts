@@ -286,7 +286,7 @@ describe("ConnectionCoordinator", () => {
 		const coordinator = createCoordinator();
 		coordinator.subscribe({ capability: "token" }, callbacks);
 		const socket = defined(FakeWebSocket.instances[0]);
-		expect(socket.protocols).toBe("neon.realtime.v3");
+		expect(socket.protocols).toBe("neon.realtime.v4");
 		socket.open();
 		expect(socket.sent).toEqual([]);
 		socket.receive({ type: "ready" });
@@ -2478,7 +2478,10 @@ describe("ConnectionCoordinator capability expiry", () => {
 		}
 	});
 
-	it("reports an early resubscribe after the admission, not as an expiry", async () => {
+	it.each([
+		"eager",
+		"on-demand",
+	] as const)("reports an early %s resubscribe after admission without publishing stale readiness", async (mode) => {
 		vi.useFakeTimers();
 		vi.setSystemTime(0);
 		const entries: Array<{ event: string }> = [];
@@ -2489,7 +2492,12 @@ describe("ConnectionCoordinator capability expiry", () => {
 			}),
 		});
 		try {
-			const handle = coordinator.subscribe(issued("initial"), target());
+			const callbacks = target();
+			const handle = coordinator.subscribe(
+				issued("initial"),
+				callbacks,
+				mode,
+			);
 			const socket = defined(FakeWebSocket.instances[0]);
 			socket.open();
 			socket.receive({ type: "ready" });
@@ -2497,6 +2505,7 @@ describe("ConnectionCoordinator capability expiry", () => {
 			// Queued until the admission, which arrives with 4 s left.
 			const renewal = handle.renew(issued("replacement"));
 			admitRequest(socket, "1", "41");
+			expect(callbacks.reconciliation.caughtUp).not.toHaveBeenCalled();
 
 			expect(
 				socket.sent.filter((message) => message.type === "renew"),
@@ -2505,6 +2514,7 @@ describe("ConnectionCoordinator capability expiry", () => {
 				type: "subscribe",
 				request_id: "2",
 				authorization: "replacement",
+				...(mode === "on-demand" ? { mode } : {}),
 			});
 			// The logger runs after the current task.
 			await vi.advanceTimersByTimeAsync(0);
@@ -2522,6 +2532,9 @@ describe("ConnectionCoordinator capability expiry", () => {
 			]);
 			admitRequest(socket, "2", "42");
 			await expect(renewal).resolves.toBeUndefined();
+			expect(callbacks.reconciliation.caughtUp).toHaveBeenCalledTimes(
+				mode === "on-demand" ? 1 : 0,
+			);
 		} finally {
 			coordinator.close();
 		}

@@ -7,6 +7,10 @@ import {
 	assertResultNamesMatchSelection,
 	type ConcretePgSelectQuery,
 } from "./compat.js";
+import {
+	createDrizzleSubsetContext,
+	type DrizzleSubsetTypes,
+} from "./subset.js";
 /**
  * Prepare concrete Drizzle PostgreSQL selects as live queries.
  *
@@ -16,9 +20,13 @@ import {
  *
  * @returns An adapter to pass to `createRealtime()` on the application backend.
  */
-export function drizzleAdapter(): RealtimeAdapter<ConcretePgSelectQuery> {
+export function drizzleAdapter(): RealtimeAdapter<
+	ConcretePgSelectQuery,
+	DrizzleSubsetTypes
+> {
 	return Object.freeze({
 		querySource: "drizzle",
+		subsets: Object.freeze({ create: createDrizzleSubsetContext }),
 		prepare(query: ConcretePgSelectQuery) {
 			const compiled = query.toSQL();
 			assertResultNamesMatchSelection(query);
