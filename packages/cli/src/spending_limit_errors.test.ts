@@ -17,6 +17,17 @@ describe("spending limit refusal guidance", () => {
 		).toBe(`SPENDING_LIMIT_EXCEEDED: ${message}`);
 	});
 
+	it("adds billing guidance to a short API message", () => {
+		expect(
+			spendingLimitErrorMessage({
+				code: "SPENDING_LIMIT_EXCEEDED",
+				message: "This organization has reached its spending limit.",
+			}),
+		).toBe(
+			"SPENDING_LIMIT_EXCEEDED: This organization has reached its spending limit. Ask an Organization Admin to increase or disable the spending limit in Organization Billing. Other restrictions may still apply.",
+		);
+	});
+
 	it.each([
 		undefined,
 		"",
