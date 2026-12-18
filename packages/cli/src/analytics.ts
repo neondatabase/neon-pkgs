@@ -555,12 +555,12 @@ const recordProfileArgument = (args: {
 			: undefined;
 };
 
-/** What Postgres reported for a failed `@neon/config` SQL statement can name the user's tables and indexes. */
+/** What Postgres or the SQL endpoint reported for a failed `@neon/config` SQL statement can name the user's tables, indexes, and roles. */
 const POSTGRES_DIAGNOSTICS =
-	/Postgres said: .*?(?= Postgres rolled back these statements\.|$)/gs;
+	/(Postgres|The SQL endpoint) said: .*?(?= Postgres rolled back these statements\.|$)/gs;
 
 const redactPostgresDiagnostics = (text: string): string =>
-	text.replace(POSTGRES_DIAGNOSTICS, "Postgres said: <redacted>.");
+	text.replace(POSTGRES_DIAGNOSTICS, "$1 said: <redacted>.");
 
 /**
  * Error text as telemetry may send it: no credential token ids, no profile names, no Postgres

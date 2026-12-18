@@ -191,7 +191,7 @@ describe("getErrorAnalyticsEventProperties", () => {
 
 	it("drops what Postgres reported, which can name the user's tables and indexes", () => {
 		const error = new Error(
-			'dropDatabaseExtensions(proj/br-main/neondb) failed. Postgres said: "cannot drop extension lakebase_vector because other objects depend on it". Detail: index docs_embedding_idx depends on operator class vector_cosine_ops for access method lakebase_ann. Hint: Use DROP ... CASCADE to drop the dependent objects too. Postgres rolled back these statements.',
+			'dropDatabaseExtensions(proj/br-main) failed. Postgres said: "cannot drop extension lakebase_vector because other objects depend on it". Detail: index docs_embedding_idx depends on operator class vector_cosine_ops for access method lakebase_ann. Hint: Use DROP ... CASCADE to drop the dependent objects too. Postgres rolled back these statements.',
 		);
 		const properties = getErrorAnalyticsEventProperties(
 			error,
@@ -199,10 +199,23 @@ describe("getErrorAnalyticsEventProperties", () => {
 		);
 
 		const expected =
-			"dropDatabaseExtensions(proj/br-main/neondb) failed. Postgres said: <redacted>. Postgres rolled back these statements.";
+			"dropDatabaseExtensions(proj/br-main) failed. Postgres said: <redacted>. Postgres rolled back these statements.";
 		expect(properties.message).toBe(expected);
 		expect(properties.stack).toContain(expected);
 		expect(properties.stack).not.toContain("docs_embedding_idx");
+	});
+
+	it("drops what the SQL endpoint reported, which can name the user's roles", () => {
+		const properties = getErrorAnalyticsEventProperties(
+			new Error(
+				"createDatabaseExtensions(proj/br-main) failed: the Neon SQL endpoint returned HTTP 500. The SQL endpoint said: \"password authentication failed for user 'app_owner'\".",
+			),
+			"UNKNOWN_ERROR",
+		);
+
+		expect(properties.message).toBe(
+			"createDatabaseExtensions(proj/br-main) failed: the Neon SQL endpoint returned HTTP 500. The SQL endpoint said: <redacted>.",
+		);
 	});
 
 	it("preserves the existing raw error diagnostics", () => {

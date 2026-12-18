@@ -786,7 +786,7 @@ describe("pushConfig", () => {
 				).rejects.toMatchObject({
 					code: ErrorCode.InvalidConfig,
 					message: expect.stringContaining(
-						'has databases "app", "analytics" and none is named "neondb"',
+						'has 2 databases and none is named "neondb"',
 					),
 				});
 			}

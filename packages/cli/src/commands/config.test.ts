@@ -1515,7 +1515,7 @@ describe("config commands", () => {
 					config,
 				});
 				expect(stripAnsi(read())).toContain(
-					'! search: Database "neondb" cannot install lakebase_vector, lakebase_text. Lakebase Search requires Postgres 16 or later. This project runs Postgres 15.',
+					"! search: The branch's Postgres does not offer lakebase_vector, lakebase_text. Lakebase Search requires Postgres 16 or later. This project runs Postgres 15.",
 				);
 				expect(process.exitCode).toBe(1);
 			} finally {

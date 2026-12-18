@@ -596,7 +596,7 @@ async function runDatabaseSql(
 	}
 	throw new PlatformError(
 		ErrorCode.ServerError,
-		`${op} failed: the Neon SQL endpoint returned HTTP ${res.status}${pg.success ? `: ${pg.data.message}` : ""}.`,
+		`${op} failed: the Neon SQL endpoint returned HTTP ${res.status}.${pg.success ? ` The SQL endpoint said: "${pg.data.message}".` : ""}`,
 		{ details: { op, status: res.status } },
 	);
 }
@@ -1387,7 +1387,7 @@ class RealNeonApi implements NeonApi {
 		databaseName: string,
 		names: readonly string[],
 	): Promise<NeonExtensionSnapshot[]> {
-		const op = `listDatabaseExtensions(${projectId}/${branchId}/${databaseName})`;
+		const op = `listDatabaseExtensions(${projectId}/${branchId})`;
 		const body = await this.call(
 			op,
 			async () =>
@@ -1428,7 +1428,7 @@ class RealNeonApi implements NeonApi {
 		databaseName: string,
 		names: readonly string[],
 	): Promise<void> {
-		const op = `createDatabaseExtensions(${projectId}/${branchId}/${databaseName})`;
+		const op = `createDatabaseExtensions(${projectId}/${branchId})`;
 		await this.runDatabaseTransaction(
 			op,
 			projectId,
@@ -1447,7 +1447,7 @@ class RealNeonApi implements NeonApi {
 		databaseName: string,
 		names: readonly string[],
 	): Promise<void> {
-		const op = `dropDatabaseExtensions(${projectId}/${branchId}/${databaseName})`;
+		const op = `dropDatabaseExtensions(${projectId}/${branchId})`;
 		await this.runDatabaseTransaction(
 			op,
 			projectId,
@@ -1512,7 +1512,7 @@ class RealNeonApi implements NeonApi {
 		if (database === undefined) {
 			throw new PlatformError(
 				ErrorCode.NotFound,
-				`Database ${JSON.stringify(databaseName)} does not exist on branch ${branchId}. Available: ${databases.map((d) => d.name).join(", ") || "(none)"}.`,
+				`The database to run extension statements in does not exist on branch ${branchId}.`,
 				{ details: { projectId, branchId, databaseName } },
 			);
 		}

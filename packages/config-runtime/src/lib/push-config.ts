@@ -854,13 +854,17 @@ async function pickSearchDatabaseName(
 	const databases = await api.listBranchDatabases(projectId, branch.id);
 	if (databases.length === 1) return databases[0].name;
 	if (databases.some((d) => d.name === "neondb")) return "neondb";
-	const names = databases.map((d) => JSON.stringify(d.name)).join(", ");
 	throw new PlatformError(
 		ErrorCode.InvalidConfig,
 		databases.length === 0
 			? `Branch "${branch.name}" has no database to install Lakebase Search in.`
-			: `Branch "${branch.name}" has databases ${names} and none is named "neondb", so search does not know which one to use. Remove search from neon.ts, or keep a single database on the branch.`,
-		{ details: { branch: branch.name } },
+			: `Branch "${branch.name}" has ${databases.length} databases and none is named "neondb", so search does not know which one to use. Remove search from neon.ts, or keep a single database on the branch.`,
+		{
+			details: {
+				branch: branch.name,
+				databases: databases.map((d) => d.name),
+			},
+		},
 	);
 }
 

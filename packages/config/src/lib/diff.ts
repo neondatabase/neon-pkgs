@@ -330,7 +330,7 @@ function diffSearch(args: {
 			field: "search",
 			current: "unavailable",
 			desired: true,
-			reason: `Database "${state.databaseName}" cannot install ${unavailable.join(", ")}. Lakebase Search requires Postgres 16 or later.${version}`,
+			reason: `The branch's Postgres does not offer ${unavailable.join(", ")}. Lakebase Search requires Postgres 16 or later.${version}`,
 		});
 		return;
 	}

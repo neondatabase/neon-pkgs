@@ -95,7 +95,7 @@ describe("PushConflictError", () => {
 				field: "search",
 				current: "unavailable",
 				desired: true,
-				reason: 'Database "neondb" cannot install lakebase_vector, lakebase_text. Lakebase Search requires Postgres 16 or later. This project runs Postgres 15.',
+				reason: "The branch's Postgres does not offer lakebase_vector, lakebase_text. Lakebase Search requires Postgres 16 or later. This project runs Postgres 15.",
 			},
 		]);
 		expect(err.message).toContain("use a project on Postgres 16 or later");
