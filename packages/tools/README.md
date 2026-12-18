@@ -421,8 +421,16 @@ These public client methods are not tools: `operations.waitFor`, `postgres.roles
 | --- | --- | --- |
 | `logs.query` | Structured API v2 filters (AND) or raw LogQL (exclusive; one selector, no parsers or aggregations). | Normalized API v2 records; `limit` caps total tool output across pages and is also sent as each page's API limit. |
 | `logs.fields` / `logs.fieldValues` | Advertised low-cardinality stream labels (not every stored attribute) and their values. | Unadvertised names return `unknown_field`; no matches return an empty list. Check `is_truncated`; no cursor. |
-| `logs.loki.queryRange` | Log-stream queries, or `sum by (...) (count_over_time(...))` counts, when the caller needs Loki's native `status`/`data` response (`streams` or `matrix`). | No cursor; a result hitting `limit` or carrying `warnings` may be incomplete. Narrow the window or selector to reduce results. |
+| `logs.loki.queryRange` | Log streams or `sum by (...) (count_over_time(...[range]))` histograms when the caller needs Loki's native `status`/`data` response. | Streams use nanosecond timestamp strings; matrices use numeric Unix seconds and count strings. Counts cover the preceding range; do not sum overlapping points. No cursor; log results hitting `limit` or carrying `warnings` may be incomplete. |
 | SDK-only `logs.loki.labels` / `logs.loki.labelValues` | Native Loki label discovery. | `labels` ignores query/time inputs; `labelValues` applies them. No cursor; check `warnings` for capped results. |
+
+The Loki tool's `step` input accepts seconds or a Prometheus duration and controls histogram
+evaluation spacing. The raw log line `limit` does not control histogram precision.
+Matrix samples and gaps are preserved without filling missing samples.
+
+After `const result = await tool.execute(input)`, narrow
+`result.data.data.resultType` to `"streams"` or `"matrix"` before reading the
+corresponding `stream` or `metric` labels.
 
 ## Roles
 

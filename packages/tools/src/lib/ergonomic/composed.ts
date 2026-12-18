@@ -185,7 +185,7 @@ export const lokiQueryRangeInputSchema = z.strictObject({
 		.string()
 		.min(1)
 		.describe(
-			'Stream selector with line or string-metadata filters, e.g. {entity_type="function"} |= "error", or sum by (stream labels) (count_over_time(query[1m])). Use entity_type, not source.',
+			"One selector with line or string-metadata filters, or sum by (...) (count_over_time(...[range])). Source label: entity_type. No parsers or other metrics.",
 		),
 	since: z
 		.string()
@@ -203,11 +203,19 @@ export const lokiQueryRangeInputSchema = z.strictObject({
 			"Window end as RFC 3339 or Unix nanoseconds. Defaults to now.",
 		)
 		.optional(),
+	step: z
+		.union([z.string(), z.number()])
+		.describe(
+			"Histogram spacing: seconds or Prometheus duration, e.g. 60 or 1m.",
+		)
+		.optional(),
 	limit: z
 		.number()
 		.int()
 		.positive()
-		.describe("Maximum log lines. The server enforces its own cap.")
+		.describe(
+			"Raw log line cap, not histogram precision; server cap applies.",
+		)
 		.optional(),
 	direction: z
 		.enum(["forward", "backward"])
@@ -252,7 +260,7 @@ export const lokiQueryRangeTool = (options: ToolClientOptions) =>
 			id: publishedId("logs.loki.queryRange"),
 			title: "Query branch logs (Loki)",
 			description:
-				"Runs a native LogQL range query against a branch's Loki endpoint and returns streams or a count matrix. No cursor: a result with limit lines or warnings may be incomplete; narrow the window. Use {{logs.query}} for structured records; {{logs.fields}} and {{logs.fieldValues}} for labels.",
+				"Returns Loki streams or histogram matrices. Capped logs may be incomplete; no cursor. Use {{logs.query}} for records or {{logs.fields}}/{{logs.fieldValues}} for labels.",
 			inputSchema: lokiQueryRangeInputSchema,
 			outputSchema: lokiQueryRangeOutputSchema,
 			annotations: {
@@ -280,6 +288,7 @@ export const lokiQueryRangeTool = (options: ToolClientOptions) =>
 					since: input.since,
 					start: input.start,
 					end: input.end,
+					step: input.step,
 					limit: input.limit,
 					direction: input.direction,
 				},
