@@ -857,8 +857,8 @@ async function pickSearchDatabaseName(
 	throw new PlatformError(
 		ErrorCode.InvalidConfig,
 		databases.length === 0
-			? `Branch "${branch.name}" has no database to install Lakebase Search in.`
-			: `Branch "${branch.name}" has ${databases.length} databases and none is named "neondb", so search does not know which one to use. Remove search from neon.ts, or keep a single database on the branch.`,
+			? `Branch ${branch.id} has no database to install Lakebase Search in.`
+			: `Branch ${branch.id} has ${databases.length} databases and none is named "neondb", so search does not know which one to use. Remove search from neon.ts, or keep a single database on the branch.`,
 		{
 			details: {
 				branch: branch.name,
