@@ -785,6 +785,30 @@ describe("pullConfig", () => {
 			});
 		});
 
+		test("reads Lakebase Search without waiting for the branch list", async () => {
+			const { api, release, flush } = gatedApi();
+			const pulled = pullConfig({
+				api,
+				projectId: "proj-gate",
+				branchId: "br-main",
+				search: true,
+			});
+			await flush();
+			for (const name of READS) {
+				if (name !== "listBranches") release(name);
+			}
+			await flush();
+			await flush();
+			expect(
+				api.history.some((h) => h.method === "listDatabaseExtensions"),
+			).toBe(true);
+
+			for (const name of READS) release(name);
+			await expect(pulled).resolves.toMatchObject({
+				branch: { id: "br-main" },
+			});
+		});
+
 		test("reports the first preview error in the order the reads fail", async () => {
 			const { api, release, failures, flush } = gatedApi();
 			failures.set("getNeonDataApi", new Error("data API failed"));
@@ -890,6 +914,7 @@ describe("pullConfig", () => {
 		function seeded(
 			databases?: { name: string; ownerName: string }[],
 			endpoint?: { type: "read_only" },
+			pgVersion = 17,
 		) {
 			const api = new FakeNeonApi();
 			api.seedProject({
@@ -897,7 +922,7 @@ describe("pullConfig", () => {
 					id: "proj-search",
 					name: "search",
 					regionId: "aws-us-east-1",
-					pgVersion: 17,
+					pgVersion,
 					orgId: "org-search",
 				},
 				branches: [
@@ -985,6 +1010,12 @@ describe("pullConfig", () => {
 			const pulled = await pull(api, true);
 			expect(pulled.config.search).toBeUndefined();
 			expect(pulled.branch.name).toBe("main");
+			expect(extensionReads(api)).toEqual([]);
+		});
+
+		test("reads nothing on Postgres 15, which has no Lakebase Search", async () => {
+			const api = seeded(undefined, undefined, 15);
+			expect((await pull(api, true)).config.search).toBeUndefined();
 			expect(extensionReads(api)).toEqual([]);
 		});
 

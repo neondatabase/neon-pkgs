@@ -125,10 +125,11 @@ export async function pullConfig(
 	// They are awaited in the order they used to run, so the first error reported is the same
 	// one as before (project, then branches/endpoints, then the branch lookup, then databases).
 	const projectRead = started(() => api.getProject(projectId));
+	const endpointsRead = started(() => api.listEndpoints(projectId));
 	const listsRead = started(() =>
 		Promise.all([
 			started(() => api.listBranches(projectId)),
-			started(() => api.listEndpoints(projectId)),
+			endpointsRead,
 		]),
 	);
 	// Data API is enabled per branch + database, so resolve a database to probe.
@@ -188,19 +189,21 @@ export async function pullConfig(
 
 	// Only a database search would install into is read, so a branch where `search` cannot
 	// pick one reports it as not installed, matching what a pushed `search: true` would refuse.
-	// The SQL runs on the branch's read-write compute, so a branch without one is not read.
+	// The SQL runs on the branch's read-write compute and would wake it, so a branch without
+	// one, or on a Postgres older than Lakebase Search supports, is not read.
 	const searchRead = listExtensions
 		? started(() =>
-				Promise.all([listsRead, databasesRead]).then(
-					async ([[, endpoints], databases]) => {
+				Promise.all([projectRead, endpointsRead, databasesRead]).then(
+					async ([project, endpoints, databases]) => {
 						const hasCompute = endpoints.some(
 							(ep) =>
 								ep.type === "read_write" &&
 								ep.branchId === branchId,
 						);
-						const databaseName = hasCompute
-							? searchDatabaseName(databases)
-							: undefined;
+						const databaseName =
+							hasCompute && project.pgVersion >= 16
+								? searchDatabaseName(databases)
+								: undefined;
 						if (databaseName === undefined) return false;
 						const extensions = await listExtensions(
 							projectId,
