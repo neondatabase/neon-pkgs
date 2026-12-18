@@ -852,6 +852,9 @@ neon config status
 # `neon status` is an alias for `neon config status`
 neon status
 
+# Also report Lakebase Search (runs SQL, which wakes a suspended compute)
+neon config status --search
+
 # Dry-run diff: show exactly what `apply` would change
 neon config plan
 
@@ -882,7 +885,7 @@ neon deploy --env .env.prod --allow-protected   # production main is protected, 
 neon deploy -y                                   # protected branch and drift, no questions
 ```
 
-**Output**: `status` prints the project, branch, and reverse-engineered config. It reports `search` as enabled when both Lakebase Search extensions are installed, which runs SQL in the branch's database and wakes a suspended compute. `plan` / `apply` render a **`git diff`-style report** (matching [`neon diff`](#diff)): service changes (Neon Auth, Data API, buckets, functions) list as green `+` additions, while **branch setting changes** (TTL, `protected`, compute) show grouped under a `~ <branch>` header, one sorted `field → value` line each. Under each function, `env set` names the env keys the deploy sends with a value and `env unset` names the keys it sends empty, which removes them from the function; an optional declared variable that `neon.ts` read as unset shows up under `env unset`. Variables declared `type: "config"` show up under `config set` and `config unset` instead. When `apply` would override settings already present remotely, it prints them as a sorted **before→after** diff (`current → desired`, old in red / new in green) before asking or, without a terminal, before exiting non-zero. Pass `--output json` (or `--output yaml`) to emit the full machine-readable result (`PushResult`) instead, for piping into other tools or CI.
+**Output**: `status` prints the project, branch, and reverse-engineered config. With `--search` it also reports Search as enabled when both Lakebase Search extensions are installed. `config init --from-branch` always checks, and leaves `search` out with a warning when the check fails or the project's `@neon/config` predates it. `plan` / `apply` render a **`git diff`-style report** (matching [`neon diff`](#diff)): service changes (Neon Auth, Data API, buckets, functions) list as green `+` additions, while **branch setting changes** (TTL, `protected`, compute) show grouped under a `~ <branch>` header, one sorted `field → value` line each. Under each function, `env set` names the env keys the deploy sends with a value and `env unset` names the keys it sends empty, which removes them from the function; an optional declared variable that `neon.ts` read as unset shows up under `env unset`. Variables declared `type: "config"` show up under `config set` and `config unset` instead. When `apply` would override settings already present remotely, it prints them as a sorted **before→after** diff (`current → desired`, old in red / new in green) before asking or, without a terminal, before exiting non-zero. Pass `--output json` (or `--output yaml`) to emit the full machine-readable result (`PushResult`) instead, for piping into other tools or CI.
 
 **`config status --current-branch`** (alias `neon status --current-branch`) prints _only_ the branch pinned in the local `.neon` file — no network, no auth, no analytics — and exits non-zero when none is pinned. This behavior lets it safely drive a shell prompt. Example [starship](https://starship.rs) segment:
 

@@ -282,7 +282,7 @@ export default defineConfig({
 - With `search` set, `plan` and `apply` query the database, which wakes a suspended compute. Omitting `search` leaves the extensions alone and makes no database connection.
 - Lakebase Search needs Postgres 16 or later. On Postgres 15, `plan` and `apply` report a conflict that no flag resolves.
 - Create your search indexes in a migration that runs after `apply`, such as a `hooks.deploy.after` hook.
-- `pullConfig` and `inspect` report `search: true` when both extensions are installed, only with `search: true` in their options, since reading them wakes the compute. `neon config status` and `config init --from-branch` always read them.
+- `pullConfig` and `inspect` report `search: true` when both extensions are installed, only with `search: true` in their options, since reading them wakes the compute. `neon config status --search` and `config init --from-branch` read them. When that read fails, `--from-branch` leaves `search` out and warns.
 
 ### Env files (`envFiles`)
 

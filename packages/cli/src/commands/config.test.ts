@@ -704,22 +704,45 @@ describe("config commands", () => {
 		expect(text).toMatch(/^Realtime Origins\s+any$/m);
 	});
 
-	it("status reports Lakebase Search once both extensions are installed", async () => {
+	it("status --search reports Lakebase Search once both extensions are installed", async () => {
 		const api = new FakeNeonApi();
 		api.installedExtensions.add("lakebase_text");
 
 		const partial = captureOut();
-		await status({ ...baseProps(api, partial.stream), output: "table" });
+		await status({
+			...baseProps(api, partial.stream),
+			output: "table",
+			search: true,
+		});
 		expect(partial.read()).not.toMatch(/^Search\s/m);
 
 		api.installedExtensions.add("lakebase_vector");
 		const table = captureOut();
-		await status({ ...baseProps(api, table.stream), output: "table" });
+		await status({
+			...baseProps(api, table.stream),
+			output: "table",
+			search: true,
+		});
 		expect(table.read()).toMatch(/^Search\s+enabled$/m);
 
 		const json = captureOut();
-		await status(baseProps(api, json.stream));
+		await status({ ...baseProps(api, json.stream), search: true });
 		expect(JSON.parse(json.read()).config.search).toBe(true);
+	});
+
+	it("status runs no SQL for Lakebase Search without --search", async () => {
+		class NoSqlNeonApi extends FakeNeonApi {
+			override async listDatabaseExtensions(): Promise<
+				NeonExtensionSnapshot[]
+			> {
+				throw new Error(
+					"status must not read extensions without --search",
+				);
+			}
+		}
+		const json = captureOut();
+		await status(baseProps(new NoSqlNeonApi(), json.stream));
+		expect(JSON.parse(json.read()).config.search).toBeUndefined();
 	});
 
 	it("status --config-json prints only the neon.ts-shaped config to stdout", async () => {
@@ -2301,7 +2324,7 @@ describe("config init --from-branch", () => {
 		expect(source).toContain("  search: true,\n");
 	});
 
-	it("refuses to seed search into a project whose @neon/config predates it", async () => {
+	it("leaves search out when the project's @neon/config predates it", async () => {
 		const api = new FakeNeonApi();
 		api.installedExtensions.add("lakebase_vector");
 		api.installedExtensions.add("lakebase_text");
@@ -2317,10 +2340,25 @@ describe("config init --from-branch", () => {
 			"export const keys = [];\n",
 		);
 
-		await expect(initCmd(seedProps(api))).rejects.toThrow(
-			"The project's @neon/config predates `search`",
-		);
-		expect(existsSync(join(cwd, "neon.ts"))).toBe(false);
+		await initCmd(seedProps(api));
+
+		const source = readFileSync(join(cwd, "neon.ts"), "utf8");
+		expect(source).not.toContain("search");
+	});
+
+	it("seeds the rest of the branch when Lakebase Search can't be read", async () => {
+		class SqlRefusedNeonApi extends LoadedBranchNeonApi {
+			override async listDatabaseExtensions(): Promise<
+				NeonExtensionSnapshot[]
+			> {
+				throw new Error("IP address not allowed");
+			}
+		}
+		await initCmd(seedProps(new SqlRefusedNeonApi()));
+
+		const source = readFileSync(join(cwd, "neon.ts"), "utf8");
+		expect(source).toContain("auth: true,");
+		expect(source).not.toContain("search");
 	});
 
 	it("lists deployed functions as a comment, since source cannot round-trip", async () => {

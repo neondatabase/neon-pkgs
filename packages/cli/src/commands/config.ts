@@ -254,6 +254,8 @@ export type ConfigProps = BranchScopeProps & {
 	wait?: boolean;
 	/** `status` only: print just the neon.ts-shaped config JSON to stdout. */
 	configJson?: boolean;
+	/** `status` only: also read Lakebase Search, which runs SQL on the branch's compute. */
+	search?: boolean;
 	/**
 	 * `status` only: print ONLY the linked branch name from the local `.neon` file
 	 * (no network). Prints the branch and exits 0 when one is pinned; exits non-zero
@@ -576,12 +578,8 @@ const scaffoldFunction = (cwd: string): void => {
  */
 const seedFromBranch = async (
 	props: ConfigInitProps,
-): Promise<{
-	source: string;
-	seeded: boolean;
-	branchName: string;
-	declaresSearch: boolean;
-}> => {
+	cwd: string,
+): Promise<{ source: string; seeded: boolean; branchName: string }> => {
 	const { apiClient, projectId } = props;
 	if (!apiClient || !projectId) {
 		throw new Error(
@@ -601,20 +599,41 @@ const seedFromBranch = async (
 		);
 	}
 
-	const { live, view } = await liveConfigView({
-		projectId,
-		branchId: ref.branchId,
-		search: true,
-		...(props.apiKey ? { apiKey: props.apiKey } : {}),
-		...(props.apiHost ? { apiHost: props.apiHost } : {}),
-		...(props.runtimeApi ? { runtimeApi: props.runtimeApi } : {}),
+	const read = (search: boolean) =>
+		liveConfigView({
+			projectId,
+			branchId: ref.branchId,
+			search,
+			...(props.apiKey ? { apiKey: props.apiKey } : {}),
+			...(props.apiHost ? { apiHost: props.apiHost } : {}),
+			...(props.runtimeApi ? { runtimeApi: props.runtimeApi } : {}),
+		});
+	// The Search read is SQL, which IP Allow, a compute quota, or a slow wake can refuse
+	// while the API reads succeed. The rest of the branch still seeds.
+	const { live, view } = await read(true).catch((error: unknown) => {
+		log.warning(
+			"Could not check Lakebase Search on %s (%s), so neon.ts leaves `search` out. Run `%s config add search` if the branch uses it.",
+			ref.branchName,
+			error instanceof Error ? error.message : String(error),
+			getCliName(),
+		);
+		return read(false);
 	});
-	const rendered = renderNeonConfigFromView(view, live.branch.name);
-	return {
-		...rendered,
-		branchName: live.branch.name,
-		declaresSearch: view.search === true,
-	};
+	const problem = view.search ? searchConfigProblem(cwd) : undefined;
+	if (problem) {
+		log.warning(
+			"%s has Lakebase Search, but neon.ts leaves `search` out. %s Then run `%s config add search`.",
+			live.branch.name,
+			problem,
+			getCliName(),
+		);
+	}
+	const { search: _search, ...withoutSearch } = view;
+	const rendered = renderNeonConfigFromView(
+		problem ? withoutSearch : view,
+		live.branch.name,
+	);
+	return { ...rendered, branchName: live.branch.name };
 };
 
 /**
@@ -809,9 +828,7 @@ export const initCmd = async (props: ConfigInitProps): Promise<void> => {
 			}
 		}
 	} else if (props.fromBranch) {
-		const { source, seeded, branchName, declaresSearch } =
-			await seedFromBranch(props);
-		if (declaresSearch) assertProjectConfigHasSearch(cwd);
+		const { source, seeded, branchName } = await seedFromBranch(props, cwd);
 		writeFileSync(join(cwd, "neon.ts"), source);
 		if (!props.silent) {
 			if (seeded) {
@@ -1342,6 +1359,13 @@ export const builder = (argv: yargs.Argv) =>
 						type: "boolean",
 						default: false,
 					},
+					search: {
+						describe:
+							"Also report whether Lakebase Search is installed. Runs SQL on the " +
+							"branch's compute, which wakes it if suspended.",
+						type: "boolean",
+						default: false,
+					},
 				}),
 			(args) => status(args as any),
 		)
@@ -1626,7 +1650,7 @@ export const status = async (props: ConfigProps): Promise<void> => {
 	const { live, view: configView } = await liveConfigView({
 		projectId: props.projectId,
 		branchId: branch.branchId,
-		search: true,
+		search: props.search === true,
 		...(props.apiKey ? { apiKey: props.apiKey } : {}),
 		...(props.apiHost ? { apiHost: props.apiHost } : {}),
 		...(props.runtimeApi ? { runtimeApi: props.runtimeApi } : {}),
