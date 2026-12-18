@@ -293,6 +293,12 @@ export const builder = (argv: yargs.Argv) =>
 							type: "string",
 							hidden: true,
 						},
+						// The hidden --config KEY=VALUE of 9.18.0, renamed --config-var. Also
+						// catches `--config ./neon.ts`, which this command never reads.
+						config: {
+							type: "string",
+							hidden: true,
+						},
 						runtime: {
 							describe:
 								"Function runtime. Defaults to nodejs24; pass python314 for a Python function",
@@ -445,6 +451,8 @@ type DeployProps = BranchScopeProps & {
 	/** `false` from --no-build, which is the same as leaving --build out. */
 	build?: string | false;
 	env?: string[];
+	/** The removed spelling of --config-var; refused. */
+	config?: string;
 	configVar?: string[];
 	wait: boolean;
 	bundle: boolean;
@@ -453,11 +461,17 @@ type DeployProps = BranchScopeProps & {
 
 const parseKeyValues = (
 	flag: string,
-	entries: string[] | undefined,
+	entries: ReadonlyArray<string | boolean> | undefined,
 ): Record<string, string> | undefined => {
 	if (!entries || entries.length === 0) return undefined;
 	const map: Record<string, string> = {};
 	for (const entry of entries) {
+		// yargs turns `--no-env` / `--no-config-var` into `[false]`.
+		if (typeof entry !== "string") {
+			throw new Error(
+				`${flag} takes KEY=VALUE and has no --no- form. To delete a variable, pass ${flag} KEY=.`,
+			);
+		}
 		const eq = entry.indexOf("=");
 		if (eq <= 0) {
 			throw new Error(
@@ -582,6 +596,12 @@ const deploy = async (props: DeployProps) => {
 		throw new Error(
 			"--path and --entry were removed. Use --src <dir>; the entry point " +
 				`is discovered as ${FUNCTION_SOURCE_ENTRIES.join(", ")} in that directory.`,
+		);
+	}
+	if (props.config !== undefined) {
+		throw new Error(
+			"--config was renamed --config-var: set a config variable with --config-var KEY=VALUE. " +
+				`${getCliName()} functions deploy never reads neon.ts; to deploy what neon.ts declares, run ${getCliName()} deploy.`,
 		);
 	}
 
