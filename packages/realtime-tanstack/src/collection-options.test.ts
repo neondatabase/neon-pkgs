@@ -979,6 +979,10 @@ function wireClient() {
 }
 
 class TestClient<Row extends object> implements RealtimeClient {
+	subscribePaginated: RealtimeClient["subscribePaginated"] = () => {
+		throw new Error("Test client does not support paginated subscriptions");
+	};
+
 	readonly subscriptions: TestRawSubscription<Row>[] = [];
 	constructor(
 		private readonly initialState: LiveQueryState = {
