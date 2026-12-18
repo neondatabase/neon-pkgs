@@ -425,8 +425,7 @@ export const searchConfigProblem = (
 	const dir = installedConfigDir(projectRoot);
 	if (dir === undefined || mentions(join(dir, "dist"), "lakebase_vector"))
 		return undefined;
-	const version = installedConfigVersion(projectRoot);
-	return `The project's @neon/config${version ? ` ${version}` : ""} predates \`search\`, so a neon.ts declaring it would stop loading. Upgrade @neon/config in the project first.`;
+	return "The project's @neon/config predates `search`, so a neon.ts declaring it would stop loading. Upgrade @neon/config in the project first.";
 };
 
 /** Whether any of the JavaScript under `dir` contains `text`. */

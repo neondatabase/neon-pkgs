@@ -233,7 +233,7 @@ describe("config add", () => {
 			expect(read("neon.ts")).toContain("search: true,");
 		} else {
 			await expect(add).rejects.toThrow(
-				"The project's @neon/config 1.16.0 predates `search`, so a neon.ts declaring it would stop loading. Upgrade @neon/config in the project first.",
+				"The project's @neon/config predates `search`, so a neon.ts declaring it would stop loading. Upgrade @neon/config in the project first.",
 			);
 			expect(read("neon.ts")).toBe(before);
 		}
