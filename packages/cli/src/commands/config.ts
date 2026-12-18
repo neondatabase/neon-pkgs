@@ -1829,7 +1829,9 @@ const writeStatusTables = (
 
 const functionCache = ({
 	configDir,
-}: ConfigProps): { functionCacheDir?: string } => ({
+}: {
+	configDir?: string;
+}): { functionCacheDir?: string } => ({
 	...(configDir
 		? { functionCacheDir: join(configDir, "function-deployments") }
 		: {}),
@@ -2307,6 +2309,8 @@ export const applyPolicyOnCreate = async (props: {
 	cwd?: string;
 	/** The effective `--context-file`; its directory is the project directory. */
 	contextFile?: string;
+	/** The CLI config directory; its deployment cache is shared with `deploy` and `plan`. */
+	configDir?: string;
 	/** Global `--color` flag; `false` forces the plain-text diff. */
 	color?: boolean;
 	env?: string;
@@ -2342,18 +2346,21 @@ export const applyPolicyOnCreate = async (props: {
 	}
 
 	log.info("Applying neon.ts policy to the new branch…");
+	const cache = functionCache(props);
 	const result = await apply(config, {
 		projectId: props.projectId,
 		branchId: props.branchId,
 		...(props.apiKey ? { apiKey: props.apiKey } : {}),
 		...(props.apiHost ? { apiHost: props.apiHost } : {}),
 		...(props.runtimeApi ? { api: props.runtimeApi } : {}),
+		...cache,
 		updateExisting: true,
 		allowProtectedBranch: true,
 		bundleFunction: neonctlBundler({
 			configPath,
 			contextFile: props.contextFile,
 			envFile: props.env,
+			...cache,
 		}),
 		onWaitForFunctionBuilds: logWaitForFunctionBuilds,
 	});
@@ -2433,6 +2440,8 @@ export const createBranchFromPolicyOnCheckout = async (props: {
 	cwd?: string;
 	/** The effective `--context-file`; its directory is the project directory. */
 	contextFile?: string;
+	/** The CLI config directory; its deployment cache is shared with `deploy` and `plan`. */
+	configDir?: string;
 	/** Global `--color` flag; `false` forces the plain-text diff. */
 	color?: boolean;
 	env?: string;
@@ -2452,6 +2461,7 @@ export const createBranchFromPolicyOnCheckout = async (props: {
 	}
 
 	try {
+		const cache = functionCache(props);
 		const { branchId, branchName, result } = await createBranchFromPolicy(
 			config,
 			{
@@ -2460,10 +2470,12 @@ export const createBranchFromPolicyOnCheckout = async (props: {
 				...(props.apiKey ? { apiKey: props.apiKey } : {}),
 				...(props.apiHost ? { apiHost: props.apiHost } : {}),
 				...(props.runtimeApi ? { api: props.runtimeApi } : {}),
+				...cache,
 				bundleFunction: neonctlBundler({
 					configPath,
 					contextFile: props.contextFile,
 					envFile: props.env,
+					...cache,
 				}),
 				onWaitForFunctionBuilds: logWaitForFunctionBuilds,
 			},

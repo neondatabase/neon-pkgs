@@ -163,10 +163,14 @@ export interface CreateBranchOptions {
 	branchName: string;
 	/** Neon API key. Falls back to `NEON_API_KEY` / neonctl credentials. Ignored when `api` is set. */
 	apiKey?: string;
+	/** Neon API base URL. Falls back to `NEON_API_HOST`, then production. Ignored when `api` is set. Also keys the deployment cache. */
+	apiHost?: string;
 	/** Inject a custom NeonApi adapter (primarily for tests). */
 	api?: NeonApi;
 	/** See {@link PushConfigOptions.bundleFunction}. */
 	bundleFunction?: PushConfigOptions["bundleFunction"];
+	/** See {@link PushConfigOptions.functionCacheDir}. */
+	functionCacheDir?: string;
 	/** See {@link PushConfigOptions.onWaitForFunctionBuilds}. */
 	onWaitForFunctionBuilds?: PushConfigOptions["onWaitForFunctionBuilds"];
 }
@@ -221,10 +225,10 @@ export async function createBranch(
 	});
 	const api =
 		options.api ??
-		createNeonApiFromOptions(
-			"createBranch",
-			options.apiKey ? { apiKey: options.apiKey } : {},
-		);
+		createNeonApiFromOptions("createBranch", {
+			...(options.apiKey ? { apiKey: options.apiKey } : {}),
+			...(options.apiHost ? { apiHost: options.apiHost } : {}),
+		});
 	const { projectId, branchName } = options;
 
 	const branches = await api.listBranches(projectId);
@@ -300,6 +304,10 @@ export async function createBranch(
 			branchExists: false,
 			updateExisting: true,
 			allowProtectedBranch: true,
+			...(options.apiHost ? { apiHost: options.apiHost } : {}),
+			...(options.functionCacheDir
+				? { functionCacheDir: options.functionCacheDir }
+				: {}),
 			...(options.bundleFunction
 				? { bundleFunction: options.bundleFunction }
 				: {}),

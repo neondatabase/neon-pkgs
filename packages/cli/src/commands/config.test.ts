@@ -3148,3 +3148,132 @@ describe("createBranchFromPolicyOnCheckout", () => {
 		}
 	});
 });
+
+describe("policy creation and the function deployment cache", () => {
+	let cwd: string;
+	const configDir = () => join(cwd, "cli-config");
+	const cacheDir = () => join(configDir(), "function-deployments");
+	const APP_SOURCE = () => join(cwd, "index.mjs");
+	const policyWithApp = () =>
+		`export default { functions: { app: ${JSON.stringify({ name: "App", source: APP_SOURCE(), bundler: "none" })} } };\n`;
+
+	beforeEach(() => {
+		cwd = mkdtempSync(join(tmpdir(), "neonctl-create-cache-"));
+		writeFileSync(
+			APP_SOURCE(),
+			"export default () => new Response('one');",
+		);
+	});
+
+	afterEach(() => {
+		rmSync(cwd, { recursive: true, force: true });
+	});
+
+	/** The plan a later `neon config plan` or `neon deploy` run on the same branch makes. */
+	const planAgainst = async (
+		api: NeonApi,
+		branchId: string,
+		apiHost?: string,
+	) => {
+		const loaded = await loadConfigFromFile({
+			path: join(cwd, "neon.ts"),
+		});
+		return plan(loaded.config, {
+			api,
+			projectId: PROJECT_ID,
+			branchId,
+			functionCacheDir: cacheDir(),
+			...(apiHost ? { apiHost } : {}),
+		});
+	};
+
+	it("checkout --create records the function it deploys, so the next plan finds it unchanged", async () => {
+		const api = new CreateBranchNeonApi();
+		writeFileSync(join(cwd, "neon.ts"), policyWithApp());
+
+		const created = await createBranchFromPolicyOnCheckout({
+			projectId: PROJECT_ID,
+			branchName: NEW_BRANCH_NAME,
+			runtimeApi: api,
+			cwd,
+			configDir: configDir(),
+		});
+		expect(created).toEqual({ branchId: NEW_BRANCH_ID });
+		expect(api.deployBranchFunctionCalls).toHaveLength(1);
+
+		const unchanged = await planAgainst(api, NEW_BRANCH_ID);
+		expect(unchanged.applied).toContainEqual(
+			expect.objectContaining({
+				identifier: "function:app",
+				action: "noop",
+			}),
+		);
+	});
+
+	it("checkout --create uses the same host-keyed cache entry as the next plan", async () => {
+		const api = new CreateBranchNeonApi();
+		const apiHost = "https://console.example.test/api/v2";
+		writeFileSync(join(cwd, "neon.ts"), policyWithApp());
+
+		await createBranchFromPolicyOnCheckout({
+			projectId: PROJECT_ID,
+			branchName: NEW_BRANCH_NAME,
+			runtimeApi: api,
+			cwd,
+			configDir: configDir(),
+			apiHost,
+		});
+
+		const unchanged = await planAgainst(api, NEW_BRANCH_ID, apiHost);
+		expect(unchanged.applied).toContainEqual(
+			expect.objectContaining({
+				identifier: "function:app",
+				action: "noop",
+			}),
+		);
+	});
+
+	it("checkout --create keeps the function's cache record when the policy later drops it", async () => {
+		const api = new CreateBranchNeonApi();
+		writeFileSync(join(cwd, "neon.ts"), policyWithApp());
+		await createBranchFromPolicyOnCheckout({
+			projectId: PROJECT_ID,
+			branchName: NEW_BRANCH_NAME,
+			runtimeApi: api,
+			cwd,
+			configDir: configDir(),
+		});
+
+		// The declaration is removed before the next deploy, so the running function must
+		// be reported, not silently left behind.
+		writeFileSync(join(cwd, "neon.ts"), "export default {};\n");
+		const removed = await planAgainst(api, NEW_BRANCH_ID);
+		expect(removed.warnings).toContainEqual(
+			expect.stringContaining(
+				'Function "app" is on this branch but missing from neon.ts',
+			),
+		);
+	});
+
+	it("config apply on a bare branch records the function it deploys", async () => {
+		const api = new FakeNeonApi();
+		writeFileSync(join(cwd, "neon.ts"), policyWithApp());
+
+		await applyPolicyOnCreate({
+			projectId: PROJECT_ID,
+			branchId: BRANCH_ID,
+			runtimeApi: api,
+			cwd,
+			configDir: configDir(),
+		});
+		expect(api.deployBranchFunctionCalls).toHaveLength(1);
+
+		const unchanged = await planAgainst(api, BRANCH_ID);
+		expect(unchanged.applied).toContainEqual(
+			expect.objectContaining({
+				identifier: "function:app",
+				action: "noop",
+			}),
+		);
+	});
+});
