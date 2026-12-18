@@ -1,5 +1,15 @@
 # @neondatabase/config
 
+## 1.17.0
+
+### Minor Changes
+
+- a778316: `NeonFunctionSnapshot` now carries `runtime`: the runtime family the function's deployments use (for example `nodejs24`), as the Functions API reports it for the active deployment, or for the most recent one when nothing is active yet. It is absent before a function's first deployment. A function's runtime never changes, so this is what a new deployment has to match.
+- a778316: Load a `neon.ts` in a repository without `node_modules`. When the config's directory can't resolve an installed `@neon/config`, the `import { defineConfig } from "@neon/config/v1"` at its top (and an import of `@neon/config` itself) now gets the copy that loads the file, which is the one bundled with the CLI. Before, the load failed with "Cannot find module '@neon/config/v1'", so every repository needed `npm install @neon/config` even when it held no JavaScript, such as one with only Python functions. A project that has `@neon/config` installed keeps using its own copy, exactly as before. A `neon.js` or `neon.mjs` without an installed copy is now loaded through jiti too, because Node's own `import()` can't substitute a module.
+- a778316: Declare Python functions in `neon.ts`. A function definition takes a static `runtime` (`"nodejs24"` or `"python314"`; without one a function is Node, as before). A Python function names its ASGI app in `entrypoint`, as `module:attr` such as `"mysite.asgi:application"`. Without one it runs `"main:app"`, the `app` in `main.py` (exported as `DEFAULT_PYTHON_ENTRYPOINT`), the way a Node function's directory runs its `index.ts`. It can also set `build`, a shell command run before deploying. `FunctionDef` is now `NodeFunctionDef | PythonFunctionDef`, so the types and `defineConfig`'s validation agree on what goes together: a `python314` function can't set `bundler` or `externalPackages`, and `entrypoint` and `build` need `runtime: "python314"`. A function's runtime is fixed: the `branch` closure can restate it but not change it, and can't make a function Python. A resolved `python314` function always carries its `entrypoint` (`"main:app"` when left out), and `build` when set.
+
+  `neon dev` can't run Python functions locally yet: it leaves `python314` functions out with a warning and serves the rest, rather than serving them as Node functions.
+
 ## 1.16.0
 
 ### Minor Changes
