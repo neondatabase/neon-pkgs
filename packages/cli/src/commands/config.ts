@@ -571,12 +571,6 @@ const scaffoldFunction = (cwd: string): void => {
 	);
 };
 
-/**
- * Read a branch's live state and render it as a `neon.ts`. The read goes through the same
- * {@link liveConfigView} as `config status`, so a seeded policy declares exactly what
- * `config status --config-json` reports — including what it cannot report (see
- * {@link renderNeonConfigFromView}).
- */
 /** Wraps `api` so a caller can tell a failed Lakebase Search read from the API reads around it. */
 const watchSearchRead = (
 	api: NeonApi,
@@ -605,6 +599,12 @@ const watchSearchRead = (
 	};
 };
 
+/**
+ * Read a branch's live state and render it as a `neon.ts`. The read goes through the same
+ * {@link liveConfigView} as `config status`, so a seeded policy declares exactly what
+ * `config status --config-json` reports — including what it cannot report (see
+ * {@link renderNeonConfigFromView}).
+ */
 const seedFromBranch = async (
 	props: ConfigInitProps,
 	cwd: string,

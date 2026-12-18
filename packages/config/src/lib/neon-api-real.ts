@@ -561,6 +561,7 @@ async function runDatabaseSql(
 	body: SqlQuery | { queries: SqlQuery[] },
 ): Promise<unknown> {
 	const host = new URL(connectionString).hostname.replace(/^[^.]+\./, "api.");
+	const transaction = "queries" in body;
 	let res: Response;
 	try {
 		res = await fetch(`https://${host}/sql`, {
@@ -576,7 +577,7 @@ async function runDatabaseSql(
 	} catch (err) {
 		throw new PlatformError(
 			ErrorCode.NetworkError,
-			`${op} failed: no response from the Neon SQL endpoint at ${host} (${err instanceof Error ? err.message : String(err)}). The statements may or may not have run; plan again to see the current state.`,
+			`${op} failed: no response from the Neon SQL endpoint at ${host} (${err instanceof Error ? err.message : String(err)}).${transaction ? " The statements may or may not have run; plan again to see the current state." : ""}`,
 			{ cause: err, details: { op, host } },
 		);
 	}
@@ -590,7 +591,7 @@ async function runDatabaseSql(
 		].join("");
 		throw new PlatformError(
 			ErrorCode.ServerError,
-			`${op} failed. Postgres said: "${pg.data.message}".${extra} Postgres rolled back the transaction, so nothing changed.`,
+			`${op} failed. Postgres said: "${pg.data.message}".${extra}${transaction ? " Postgres rolled back the transaction, so nothing changed." : ""}`,
 			{ details: { op, status: res.status, sqlState: pg.data.code } },
 		);
 	}
