@@ -488,7 +488,7 @@ export async function pushConfig(
 	for (const slug of functions.keys()) {
 		if (!declared.has(slug)) {
 			warnings.push(
-				`Function "${slug}" is on this branch but missing from neon.ts. To delete it, run: neon functions delete ${slug} --project-id ${remote.projectId} --branch ${branch.id}`,
+				`Function "${slug}" is on this branch but missing from neon.ts. Another app may own it. If you no longer need it, delete it with: neon functions delete ${slug} --project-id ${remote.projectId} --branch ${branch.id}`,
 			);
 		}
 	}

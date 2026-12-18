@@ -2373,7 +2373,7 @@ describe("pushConfig", () => {
 				for (const run of [plan, apply]) {
 					const result = await run(config, opts);
 					expect(result.warnings.join("\n")).toContain(
-						`neon functions delete report --project-id ${options.projectId} --branch ${options.branchId}`,
+						`Another app may own it. If you no longer need it, delete it with: neon functions delete report --project-id ${options.projectId} --branch ${options.branchId}`,
 					);
 					expect(
 						result.applied.filter((c) => c.action !== "noop"),
