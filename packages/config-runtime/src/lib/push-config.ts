@@ -799,10 +799,11 @@ async function reconcileFunction(
 	retarget: boolean,
 ): Promise<AppliedChange> {
 	const { fn, branchId } = step;
-	// A dry run can't run a custom build or install packages.
+	// A dry run can't run a custom build, install packages or run uv to build a Python function.
 	const comparable =
 		typeof fn.bundler !== "function" &&
-		packagesToStage(fn.externalPackages ?? []).length === 0;
+		packagesToStage(fn.externalPackages ?? []).length === 0 &&
+		!(dryRun && fn.runtime === "python314");
 	const previous =
 		cacheDir && comparable && remote && !step.rename && !retarget
 			? await readDeployment(cacheDir, remote, ctx.warnings)

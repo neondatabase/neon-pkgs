@@ -11,7 +11,7 @@ import {
 	PushConflictError,
 } from "@neon/config";
 import { zipSync } from "fflate";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { FakeNeonApi } from "./fake-neon-api.js";
 import { apply, plan } from "./operations.js";
 import { pushConfig, rewriteFunctionEnvError } from "./push-config.js";
@@ -2111,6 +2111,34 @@ describe("pushConfig", () => {
 					action: "update",
 				}),
 			);
+		});
+
+		test("a dry run does not build a Python function to compare it with the cache", async () => {
+			const { api, projectId } = seededFake();
+			const dir = mkdtempSync(join(fnTmpDir, "py-"));
+			const policy = defineConfig({
+				functions: {
+					api: {
+						name: "API",
+						source: dir,
+						runtime: "python314",
+						entrypoint: "main:app",
+					},
+				},
+			});
+			const options = {
+				api,
+				projectId,
+				branchId: "br-main",
+				functionCacheDir: join(dir, "cache"),
+				bundleFunction: vi.fn(async () =>
+					zipSync({ "main.py": Buffer.from("app = None") }),
+				),
+			};
+			await apply(policy, options);
+			expect(options.bundleFunction).toHaveBeenCalledTimes(1);
+			await plan(policy, options);
+			expect(options.bundleFunction).toHaveBeenCalledTimes(1);
 		});
 
 		test("checks all skipped functions and gets new URLs in one final listing", async () => {
