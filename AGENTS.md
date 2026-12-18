@@ -661,7 +661,7 @@ Every public tool and every top-level input must have a description within budge
 
 ## Hidden and unreleased features need no migration path
 
-A flag or command with `hidden: true`, a staging-only feature, or anything not in a published release yet has no users. Rename, reshape, or remove it in place: no deprecation alias, no error naming the old spelling, no hidden placeholder option, no changeset line about the old form. Reviews don't ask for one. Details: [`CONTRIBUTING.md`](./CONTRIBUTING.md#changing-hidden-or-unreleased-features).
+Only something listed in a published release's `--help` against production, documented in a README or the docs, or exported from a published package gets a migration path. Change anything else (a `hidden: true` flag or command, a staging-only feature, an unreleased change) in place, with no alias, rename error, placeholder option, or changeset line, and don't ask for one in review. Details: [`CONTRIBUTING.md`](./CONTRIBUTING.md#changing-hidden-or-unreleased-features).
 
 ## Release Management
 
