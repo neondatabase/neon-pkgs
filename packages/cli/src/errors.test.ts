@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { ErrorCode, PlatformError } from "@neon/config";
 import {
 	type CredentialInputs,
@@ -10,8 +13,29 @@ import { formatCheckoutPolicyFailure } from "./commands/checkout.js";
 import { projectAccessMessage } from "./commands/link.js";
 import { parseEnvPullKeys } from "./env_services.js";
 import { isNetworkError, matchErrorCode } from "./errors.js";
+import { searchConfigProblem } from "./functions/scaffold.js";
 import { pluginsGitError } from "./plugins/plan.js";
 import { missingNpxMessage } from "./utils/package_manager.js";
+
+/** What `config add search` reports for a project whose installed `@neon/config` is `version`. */
+const searchConfigProblemFor = (version: string): string => {
+	const project = mkdtempSync(join(tmpdir(), "neonctl-search-config-"));
+	try {
+		const installed = join(project, "node_modules/@neon/config");
+		mkdirSync(join(installed, "dist"), { recursive: true });
+		writeFileSync(
+			join(installed, "package.json"),
+			JSON.stringify({ version }),
+		);
+		writeFileSync(join(installed, "dist/index.js"), "export {};\n");
+		const problem = searchConfigProblem(project);
+		if (problem === undefined)
+			throw new Error("expected a search config problem");
+		return problem;
+	} finally {
+		rmSync(project, { recursive: true, force: true });
+	}
+};
 
 describe("matchErrorCode", () => {
 	it("counts --env NEON_FUNCTION_<SLUG>_BASE_URL apart from unknown errors", () => {
@@ -157,6 +181,7 @@ describe("matchErrorCode", () => {
 				}),
 				"FUNCTION_BUILD_UNFINISHED",
 			],
+			[searchConfigProblemFor("1.16.0"), "SEARCH_CONFIG_OUTDATED"],
 		];
 		for (const [message, code] of cases) {
 			expect(matchErrorCode(message), message).toBe(code);

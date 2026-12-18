@@ -907,6 +907,26 @@ describe("resolveDevEnv", () => {
 		expect(result.undeployed).toBeUndefined();
 	});
 
+	it.each([
+		"true",
+		"false",
+	])("tier 1: search: %s is not read, since extensions add no env vars", async (value) => {
+		writeFileSync(
+			join(cwd, "neon.ts"),
+			`export default { search: ${value} };\n`,
+		);
+		// This adapter has no extension methods, so reading search state would throw.
+		const result = await resolveNeonEnvVars({
+			cwd,
+			projectId: PROJECT_ID,
+			branchId: BRANCH_ID,
+			api: new FakeNeonApi(),
+		});
+
+		expect(result.vars.DATABASE_URL).toBeDefined();
+		expect(result.undeployed).toBeUndefined();
+	});
+
 	describe("skipUndeployed", () => {
 		const policy =
 			"export default { auth: {}, buckets: { 'pipeline-data': {} } };\n";

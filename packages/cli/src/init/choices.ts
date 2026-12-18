@@ -98,16 +98,18 @@ export const initEnvPullAfterConfig = (input: {
 	if (!input.linkDeferredPull && !input.wroteNewFile) {
 		return { kind: "skip" };
 	}
-	if (input.claimable && input.declared.length > 0) {
+	// Search contributes no env vars, and env resolution ignores it, so a pull never waits on it.
+	const declared = input.declared.filter((service) => service !== "search");
+	if (input.claimable && declared.length > 0) {
 		return { kind: "skip" };
 	}
-	const pending = input.declared.filter(needsDeploy);
+	const pending = declared.filter(needsDeploy);
 	if (pending.length === 0) {
 		return { kind: "policy" };
 	}
 	return {
 		kind: "services",
-		services: ["postgres", ...input.declared],
+		services: ["postgres", ...declared],
 		envKeys: [],
 		optionalServices: pending,
 	};

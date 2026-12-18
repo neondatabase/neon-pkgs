@@ -8,6 +8,7 @@ import {
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
 	type BranchTarget,
+	createNeonApiFromOptions,
 	type DeployEvent,
 	defineConfig,
 	type HookBranch,
@@ -49,7 +50,8 @@ import {
 	TYPESCRIPT_EXTENSION,
 } from "../config_edit.js";
 import { type NeonConfigView, toNeonConfigView } from "../config_format.js";
-import { declaredNeonServices } from "../config_services.js";
+import { declaredNeonServices, declaresSearch } from "../config_services.js";
+import { callsDefineConfig } from "../config_source.js";
 import {
 	type DataApiTemplateChoice,
 	dataApiChoiceFromView,
@@ -81,7 +83,10 @@ import {
 	planPythonFunction,
 	terminalPrompter,
 } from "../functions/add_python.js";
-import { pythonFunctionsConfigProblem } from "../functions/scaffold.js";
+import {
+	pythonFunctionsConfigProblem,
+	searchConfigProblem,
+} from "../functions/scaffold.js";
 import { log } from "../log.js";
 import {
 	deprecatedServiceMessage,
@@ -250,6 +255,8 @@ export type ConfigProps = BranchScopeProps & {
 	wait?: boolean;
 	/** `status` only: print just the neon.ts-shaped config JSON to stdout. */
 	configJson?: boolean;
+	/** `status` only: also read Lakebase Search, which runs SQL on the branch's compute. */
+	search?: boolean;
 	/**
 	 * `status` only: print ONLY the linked branch name from the local `.neon` file
 	 * (no network). Prints the branch and exits 0 when one is pinned; exits non-zero
@@ -564,14 +571,43 @@ const scaffoldFunction = (cwd: string): void => {
 	);
 };
 
+/** Wraps `api` so a caller can tell a failed Lakebase Search read from the API reads around it. */
+const watchSearchRead = (
+	api: NeonApi,
+): { api: NeonApi; failedSearchRead: (error: unknown) => boolean } => {
+	const failures = new WeakSet<object>();
+	const watched = new Proxy(api, {
+		get(target, prop) {
+			const value: unknown = Reflect.get(target, prop, target);
+			if (typeof value !== "function") return value;
+			if (prop !== "listDatabaseExtensions") return value.bind(target);
+			return async (...args: unknown[]) => {
+				try {
+					return await value.apply(target, args);
+				} catch (error) {
+					if (typeof error === "object" && error !== null)
+						failures.add(error);
+					throw error;
+				}
+			};
+		},
+	});
+	return {
+		api: watched,
+		failedSearchRead: (error) =>
+			typeof error === "object" && error !== null && failures.has(error),
+	};
+};
+
 /**
  * Read a branch's live state and render it as a `neon.ts`. The read goes through the same
- * {@link liveConfigView} as `config status`, so a seeded policy declares exactly what
- * `config status --config-json` reports — including what it cannot report (see
+ * {@link liveConfigView} as `config status`, so a seeded policy declares what
+ * `config status --search --config-json` reports — including what it cannot report (see
  * {@link renderNeonConfigFromView}).
  */
 const seedFromBranch = async (
 	props: ConfigInitProps,
+	cwd: string,
 ): Promise<{ source: string; seeded: boolean; branchName: string }> => {
 	const { apiClient, projectId } = props;
 	if (!apiClient || !projectId) {
@@ -592,14 +628,46 @@ const seedFromBranch = async (
 		);
 	}
 
-	const { live, view } = await liveConfigView({
-		projectId,
-		branchId: ref.branchId,
-		...(props.apiKey ? { apiKey: props.apiKey } : {}),
-		...(props.apiHost ? { apiHost: props.apiHost } : {}),
-		...(props.runtimeApi ? { runtimeApi: props.runtimeApi } : {}),
+	const { api, failedSearchRead } = watchSearchRead(
+		props.runtimeApi ??
+			createNeonApiFromOptions("pullConfig", {
+				...(props.apiKey ? { apiKey: props.apiKey } : {}),
+				...(props.apiHost ? { apiHost: props.apiHost } : {}),
+			}),
+	);
+	const read = (search: boolean) =>
+		liveConfigView({
+			projectId,
+			branchId: ref.branchId,
+			search,
+			runtimeApi: api,
+		});
+	// The Search read is SQL, which IP Allow, a compute quota, or a slow wake can refuse
+	// while the API reads succeed. The rest of the branch still seeds.
+	const { live, view } = await read(true).catch((error: unknown) => {
+		if (!failedSearchRead(error)) throw error;
+		log.warning(
+			"Could not check Lakebase Search on %s (%s), so neon.ts leaves `search` out. Run `%s config add search` if the branch uses it.",
+			ref.branchName,
+			error instanceof Error ? error.message : String(error),
+			getCliName(),
+		);
+		return read(false);
 	});
-	const rendered = renderNeonConfigFromView(view, live.branch.name);
+	const problem = view.search ? searchConfigProblem(cwd) : undefined;
+	if (problem) {
+		log.warning(
+			"%s has Lakebase Search, but neon.ts leaves `search` out. %s Then run `%s config add search`.",
+			live.branch.name,
+			problem,
+			getCliName(),
+		);
+	}
+	const { search: _search, ...withoutSearch } = view;
+	const rendered = renderNeonConfigFromView(
+		problem ? withoutSearch : view,
+		live.branch.name,
+	);
 	return { ...rendered, branchName: live.branch.name };
 };
 
@@ -651,6 +719,7 @@ const resolveInitDataApiChoice = async (
 		const { view } = await liveConfigView({
 			projectId,
 			branchId: ref.branchId,
+			search: false,
 			...(access.apiKey ? { apiKey: access.apiKey } : {}),
 			...(props.apiHost ? { apiHost: props.apiHost } : {}),
 			...(props.runtimeApi ? { runtimeApi: props.runtimeApi } : {}),
@@ -665,6 +734,11 @@ const resolveInitDataApiChoice = async (
 		);
 		return { kind: "neon" };
 	}
+};
+
+const assertProjectConfigHasSearch = (projectRoot: string): void => {
+	const problem = searchConfigProblem(projectRoot);
+	if (problem) throw new Error(problem);
 };
 
 /** The install command to print, prefixed with a `cd` when the project is not the cwd. */
@@ -789,7 +863,7 @@ export const initCmd = async (props: ConfigInitProps): Promise<void> => {
 			}
 		}
 	} else if (props.fromBranch) {
-		const { source, seeded, branchName } = await seedFromBranch(props);
+		const { source, seeded, branchName } = await seedFromBranch(props, cwd);
 		writeFileSync(join(cwd, "neon.ts"), source);
 		if (!props.silent) {
 			if (seeded) {
@@ -806,6 +880,7 @@ export const initCmd = async (props: ConfigInitProps): Promise<void> => {
 		}
 	} else {
 		const services = await resolveServices(props);
+		if (services.includes("search")) assertProjectConfigHasSearch(cwd);
 		const dataApi = services.includes("data-api")
 			? await resolveInitDataApiChoice(props)
 			: undefined;
@@ -846,7 +921,10 @@ export const initCmd = async (props: ConfigInitProps): Promise<void> => {
 // ── `config add` ──────────────────────────────────────────────────────────────
 
 export type ConfigAddTarget =
-	| { kind: "service"; service: "auth" | "data-api" | "ai-gateway" }
+	| {
+			kind: "service";
+			service: "auth" | "data-api" | "search" | "ai-gateway";
+	  }
 	| {
 			kind: "realtime";
 			allowedOrigins?: readonly string[];
@@ -1223,6 +1301,16 @@ export const addCmd = async (props: ConfigAddProps): Promise<void> => {
 		);
 	}
 
+	// Only a neon.ts that calls defineConfig runs the project's copy; a bare object export is
+	// validated by the CLI's own.
+	if (
+		props.target.kind === "service" &&
+		props.target.service === "search" &&
+		callsDefineConfig(source)
+	) {
+		assertProjectConfigHasSearch(dirname(configPath));
+	}
+
 	// The handler goes first: a neon.ts pointing at a file that was never written fails at
 	// deploy time, while a handler without a declaration is just a file.
 	if (plan.sourceFile) {
@@ -1306,6 +1394,13 @@ export const builder = (argv: yargs.Argv) =>
 						type: "boolean",
 						default: false,
 					},
+					search: {
+						describe:
+							"Also report whether Lakebase Search is installed. Runs SQL on the " +
+							"branch's compute, which wakes it if suspended.",
+						type: "boolean",
+						default: false,
+					},
 				}),
 			(args) => status(args as any),
 		)
@@ -1365,6 +1460,18 @@ export const builder = (argv: yargs.Argv) =>
 								addProps(args, {
 									kind: "service",
 									service: "data-api",
+								}),
+							),
+					)
+					.command(
+						"search",
+						"Enable Lakebase Search (search: true). `config apply` installs the lakebase_vector and lakebase_text extensions on Postgres 16 or later",
+						addSharedOptions,
+						(args) =>
+							addCmd(
+								addProps(args, {
+									kind: "service",
+									service: "search",
 								}),
 							),
 					)
@@ -1493,8 +1600,8 @@ export const handler = (args: yargs.Argv) => {
 /**
  * A branch's live state, plus that state projected into the `neon.ts`-shaped
  * {@link NeonConfigView}. Shared by `config status` and `config init --from-branch` so both
- * read the branch through one path: what `status --config-json` prints is exactly what
- * `init --from-branch` writes.
+ * read the branch through one path: what `status --search --config-json` prints is what
+ * `init --from-branch` writes. `search` reads Lakebase Search, which runs SQL on the compute.
  *
  * The pulled `config` carries the branch's tuning inside a closure that JSON can't render, so
  * it is resolved against the live branch target first.
@@ -1502,6 +1609,8 @@ export const handler = (args: yargs.Argv) => {
 const liveConfigView = async (opts: {
 	projectId: string;
 	branchId: string;
+	/** Read Lakebase Search, which runs SQL on the branch's compute. */
+	search: boolean;
 	apiKey?: string;
 	apiHost?: string;
 	runtimeApi?: NeonApi;
@@ -1515,6 +1624,7 @@ const liveConfigView = async (opts: {
 		...(opts.apiKey ? { apiKey: opts.apiKey } : {}),
 		...(opts.apiHost ? { apiHost: opts.apiHost } : {}),
 		...(opts.runtimeApi ? { api: opts.runtimeApi } : {}),
+		search: opts.search,
 	});
 	const resolved = resolveConfig(live.config, {
 		name: live.branch.name,
@@ -1575,6 +1685,7 @@ export const status = async (props: ConfigProps): Promise<void> => {
 	const { live, view: configView } = await liveConfigView({
 		projectId: props.projectId,
 		branchId: branch.branchId,
+		search: props.search === true,
 		...(props.apiKey ? { apiKey: props.apiKey } : {}),
 		...(props.apiHost ? { apiHost: props.apiHost } : {}),
 		...(props.runtimeApi ? { runtimeApi: props.runtimeApi } : {}),
@@ -1611,6 +1722,7 @@ const STATUS_FIELDS = [
 	"expires_at",
 	"auth",
 	"data_api",
+	"search",
 	"realtime",
 	"realtime_origins",
 	"compute",
@@ -1655,6 +1767,7 @@ const writeStatusTables = (
 			// Only an enabled toggle is reported; absence is not proof a service is off.
 			auth: view.auth ? "enabled" : undefined,
 			data_api: view.dataApi ? "enabled" : undefined,
+			search: view.search ? "enabled" : undefined,
 			realtime: realtime ? "enabled" : undefined,
 			realtime_origins:
 				realtime === undefined
@@ -1725,8 +1838,10 @@ export const planCmd = async (props: ConfigProps): Promise<void> => {
 	if (
 		result.conflicts.some(
 			(conflict) =>
-				// apply refuses a runtime change whatever the flags.
+				// apply refuses these whatever the flags.
 				conflict.field === "runtime" ||
+				(conflict.field === "search" &&
+					conflict.current === "unavailable") ||
 				(conflict.field === "customDomain" &&
 					!reasonAllowsUpdateExisting(conflict.reason)),
 		)
@@ -1981,6 +2096,7 @@ const utilizedServices = (config: Config): string[] => [
 	...declaredNeonServices(config).map(
 		(service) => NEON_SERVICE_LABELS[service],
 	),
+	...(declaresSearch(config) ? ["Lakebase Search"] : []),
 ];
 
 /**

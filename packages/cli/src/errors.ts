@@ -38,6 +38,7 @@ export type ErrorCode =
 	| "PROJECT_NOT_ACCESSIBLE"
 	| "AMBIGUOUS_BRANCH_ROLE"
 	| "FUNCTION_BUILD_UNFINISHED"
+	| "SEARCH_CONFIG_OUTDATED"
 	| "UNKNOWN_ERROR";
 
 // First match wins: a skills CLI failure caused by a missing git is GIT_NOT_FOUND.
@@ -104,6 +105,10 @@ const ERROR_MATCHERS = [
 	[
 		/function deployments were not confirmed complete/,
 		"FUNCTION_BUILD_UNFINISHED",
+	],
+	[
+		/^The project's @neon\/config predates `search`/,
+		"SEARCH_CONFIG_OUTDATED",
 	],
 ] as const;
 

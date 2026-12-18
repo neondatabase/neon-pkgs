@@ -180,7 +180,12 @@ export class PushConflictError extends PlatformError {
 
 function isImmutableConflict(c: ConflictReport): boolean {
 	// A function keeps the runtime it was first deployed with; no flag changes it.
-	return c.field === "runtime";
+	return c.field === "runtime" || isSearchUnavailable(c);
+}
+
+/** Lakebase Search on Postgres 15: no flag installs an extension the server doesn't ship. */
+function isSearchUnavailable(c: ConflictReport): boolean {
+	return c.field === "search" && c.current === "unavailable";
 }
 
 // Hostnames are user-controlled; matching /updateExisting/i classified
@@ -198,6 +203,9 @@ function suggestFix(c: ConflictReport): string {
 	}
 	if (c.field === "runtime") {
 		return "a function's runtime can't change: add it under a new key in `neon.ts`, deploy that, and remove the old one once nothing calls it.";
+	}
+	if (isSearchUnavailable(c)) {
+		return "use a project on Postgres 16 or later, or remove `search` from `neon.ts`.";
 	}
 	if (isImmutableConflict(c)) {
 		return "immutable on Neon — recreate the project, or change your `neon.ts` to match the remote.";

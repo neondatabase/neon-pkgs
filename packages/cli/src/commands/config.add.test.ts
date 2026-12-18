@@ -185,6 +185,113 @@ describe("config add", () => {
 		expect(read("neon.ts")).toContain("preview: {\n    realtime: true,");
 	});
 
+	test("add search declares search: true without making an API request", async ({
+		testCliCommand,
+	}) => {
+		writeFileSync(join(workspace, "neon.ts"), renderNeonConfig([]));
+
+		const { stderr } = await testCliCommand(["config", "add", "search"], {
+			unreachableHost: true,
+			code: 0,
+			cwd: workspace,
+			snapshot: false,
+		});
+
+		expect(read("neon.ts")).toContain("  auth: false,\n  search: true,\n");
+		expect(stderr).toContain("Updated neon.ts: added search: true.");
+		expect(stderr).toContain("Next: `neon config plan` to preview");
+	});
+
+	test.each([
+		["1.16.0", "export const keys = [];\n", false],
+		[
+			"1.17.0",
+			'export const LAKEBASE_SEARCH_EXTENSIONS = ["lakebase_vector", "lakebase_text"];\n',
+			true,
+		],
+	])("add search with the project's @neon/config %s", async (version, dist, writes) => {
+		writeFileSync(join(workspace, "neon.ts"), renderNeonConfig([]));
+		mkdirSync(join(workspace, "node_modules/@neon/config/dist"), {
+			recursive: true,
+		});
+		writeFileSync(
+			join(workspace, "node_modules/@neon/config/package.json"),
+			JSON.stringify({ version }),
+		);
+		writeFileSync(
+			join(workspace, "node_modules/@neon/config/dist/index.js"),
+			dist,
+		);
+		const before = read("neon.ts");
+		const add = addCmd({
+			cwd: workspace,
+			target: { kind: "service", service: "search" },
+		});
+
+		if (writes) {
+			await add;
+			expect(read("neon.ts")).toContain("search: true,");
+		} else {
+			await expect(add).rejects.toThrow(
+				"The project's @neon/config predates `search`, so a neon.ts declaring it would stop loading. Upgrade @neon/config in the project first.",
+			);
+			expect(read("neon.ts")).toBe(before);
+		}
+	});
+
+	test("add search refuses a defineConfig imported through a local re-export with an older @neon/config", async () => {
+		const original =
+			'import { defineConfig } from "./config.js";\n\nexport default defineConfig({\n  auth: false,\n});\n';
+		writeFileSync(join(workspace, "neon.ts"), original);
+		mkdirSync(join(workspace, "node_modules/@neon/config/dist"), {
+			recursive: true,
+		});
+		writeFileSync(
+			join(workspace, "node_modules/@neon/config/package.json"),
+			JSON.stringify({ version: "1.16.0" }),
+		);
+		writeFileSync(
+			join(workspace, "node_modules/@neon/config/dist/index.js"),
+			"export const keys = [];\n",
+		);
+
+		await expect(
+			addCmd({
+				cwd: workspace,
+				target: { kind: "service", service: "search" },
+			}),
+		).rejects.toThrow(/predates `search`/);
+		expect(read("neon.ts")).toBe(original);
+	});
+
+	test("add search edits a bare object export even with an older @neon/config installed", async () => {
+		writeFileSync(
+			join(workspace, "neon.mjs"),
+			'// import { defineConfig } from "@neon/config/v1";\nexport default {\n  auth: false,\n};\n',
+		);
+		mkdirSync(join(workspace, "node_modules/@neon/config/dist"), {
+			recursive: true,
+		});
+		writeFileSync(
+			join(workspace, "node_modules/@neon/config/package.json"),
+			JSON.stringify({ version: "1.16.0" }),
+		);
+		writeFileSync(
+			join(workspace, "node_modules/@neon/config/dist/index.js"),
+			"export const keys = [];\n",
+		);
+
+		await addCmd({
+			cwd: workspace,
+			config: "neon.mjs",
+			target: { kind: "service", service: "search" },
+		});
+
+		expect(read("neon.mjs")).toBe(
+			'// import { defineConfig } from "@neon/config/v1";\nexport default {\n  auth: false,\n  search: true,\n};\n',
+		);
+	});
+
 	test("add realtime writes repeatable allowed origins", async ({
 		testCliCommand,
 	}) => {
@@ -361,6 +468,7 @@ describe("config add", () => {
 			writeFileSync(join(project, "neon.ts"), renderNeonConfig([]));
 			const adds = [
 				{ kind: "service", service: "data-api" },
+				{ kind: "service", service: "search" },
 				{ kind: "service", service: "ai-gateway" },
 				{ kind: "function", slug: "sendemail" },
 				{ kind: "function", slug: "cron", name: "Cron job" },
@@ -383,6 +491,7 @@ describe("config add", () => {
 			expect({
 				authEnabled: resolved.authEnabled,
 				dataApiEnabled: resolved.dataApiEnabled,
+				searchPolicy: resolved.searchPolicy,
 				aiGateway: resolved.preview?.aiGatewayEnabled ?? false,
 				functions: (resolved.preview?.functions ?? []).map(
 					(fn) => `${fn.slug}:${fn.name}:${fn.source}`,
@@ -393,6 +502,7 @@ describe("config add", () => {
 			}).toEqual({
 				authEnabled: true,
 				dataApiEnabled: true,
+				searchPolicy: "enabled",
 				aiGateway: true,
 				functions: [
 					"sendemail:sendemail:./functions/sendemail.ts",

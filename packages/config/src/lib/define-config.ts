@@ -154,7 +154,7 @@ type BucketsAutocomplete<Buckets> =
  * ```
  *
  * The policy is split into a **static** existential set (`preview.realtime`, top-level `auth` /
- * `dataApi` / `aiGateway` / `functions` / `buckets` / `triggers`, plus the deprecated
+ * `dataApi` / `aiGateway` / `search` / `functions` / `buckets` / `triggers`, plus the deprecated
  * aliases under `preview`) and a
  * **dynamic** per-branch `branch` closure. The static half determines which secrets exist —
  * so `NeonEnv<typeof config>` and `parseEnv` are exact — while the closure can only *tune*
@@ -189,6 +189,7 @@ export function defineConfig<
 	// as the field's expected type instead of collapsing the value to `never`.
 	dataApi?: DataApiField<Auth, DataApi>;
 	aiGateway?: AiGateway & ServiceToggleInput;
+	search?: ServiceToggleInput;
 	functions?: Functions &
 		Record<string, FunctionDef> &
 		FunctionsAutocomplete<Functions>;
@@ -255,6 +256,12 @@ export function resolveConfig(
 			realtimeInput === undefined
 				? "omitted"
 				: isRealtimeEnabled(realtimeInput)
+					? "enabled"
+					: "disabled",
+		searchPolicy:
+			config.search === undefined
+				? "omitted"
+				: isServiceEnabled(config.search)
 					? "enabled"
 					: "disabled",
 		authEnabled: isServiceEnabled(config.auth),

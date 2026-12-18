@@ -43,7 +43,10 @@ export class ConfigEditError extends Error {
 }
 
 export type ConfigEdit =
-	| { kind: "service"; service: "auth" | "data-api" | "ai-gateway" }
+	| {
+			kind: "service";
+			service: "auth" | "data-api" | "search" | "ai-gateway";
+	  }
 	| {
 			kind: "realtime";
 			enabled: true;
@@ -97,6 +100,7 @@ type Step = { source: string; change?: string };
 const KEY_ORDER: readonly string[] = [
 	"auth",
 	"dataApi",
+	"search",
 	"aiGateway",
 	"functions",
 	"buckets",
@@ -354,7 +358,7 @@ const readToggle = (
 
 const setToggle = (
 	parsed: Parsed,
-	key: "auth" | "dataApi" | "aiGateway",
+	key: "auth" | "dataApi" | "search" | "aiGateway",
 ): Step => {
 	const snippet = [`${key}: true,`];
 	if (key === "aiGateway") assertNotUnderPreview(parsed, key, snippet);
@@ -585,6 +589,8 @@ const apply = (source: string, edit: ConfigEdit): ConfigEditResult => {
 				run((parsed) => setToggle(parsed, "auth"));
 			} else if (edit.service === "ai-gateway") {
 				run((parsed) => setToggle(parsed, "aiGateway"));
+			} else if (edit.service === "search") {
+				run((parsed) => setToggle(parsed, "search"));
 			} else {
 				// The default Data API provider verifies Neon Auth tokens, and `defineConfig`
 				// rejects `dataApi` without `auth`.
