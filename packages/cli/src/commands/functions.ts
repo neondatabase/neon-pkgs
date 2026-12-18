@@ -293,6 +293,16 @@ export const builder = (argv: yargs.Argv) =>
 							type: "string",
 							hidden: true,
 						},
+						// The hidden --config KEY=VALUE of 9.18.0, renamed --config-var. Also
+						// catches `--config ./neon.ts`, which this command never reads.
+						config: {
+							type: "string",
+							hidden: true,
+							// Repeatable like the old flag, so a repeat reaches deploy()'s rename error
+							// instead of collapseRepeatedFlags' "at most once" (a command's coerce runs
+							// after that global middleware).
+							array: true,
+						},
 						runtime: {
 							describe:
 								"Function runtime. Defaults to nodejs24; pass python314 for a Python function",
@@ -315,13 +325,11 @@ export const builder = (argv: yargs.Argv) =>
 							type: "string",
 							array: true,
 						},
-						// Hidden until config variables are GA: projects without them answer
-						// a deploy with `config` with HTTP 400 function_config_variables_unavailable.
-						config: {
-							hidden: true,
+						// Not --config: that names a neon.ts path on `neon deploy` and other commands.
+						"config-var": {
 							requiresArg: true,
 							describe:
-								"Config variable as KEY=VALUE (repeatable). The value is readable through the API. To turn a secret into config, remove it with --env NAME= first, then set it with --config in a later deploy. Passing a config name to --env moves it to secrets",
+								"Config variable as KEY=VALUE (repeatable); KEY= deletes it. The value is readable through the API. To turn a secret into config, remove it with --env NAME= first, then set it with --config-var in a later deploy. Passing a config name to --env moves it to secrets",
 							type: "string",
 							array: true,
 						},
@@ -447,7 +455,9 @@ type DeployProps = BranchScopeProps & {
 	/** `false` from --no-build, which is the same as leaving --build out. */
 	build?: string | false;
 	env?: string[];
-	config?: string[];
+	/** The removed spelling of --config-var; refused. */
+	config?: Array<string | boolean>;
+	configVar?: string[];
 	wait: boolean;
 	bundle: boolean;
 	contextFile?: string;
@@ -455,11 +465,17 @@ type DeployProps = BranchScopeProps & {
 
 const parseKeyValues = (
 	flag: string,
-	entries: string[] | undefined,
+	entries: ReadonlyArray<string | boolean> | undefined,
 ): Record<string, string> | undefined => {
 	if (!entries || entries.length === 0) return undefined;
 	const map: Record<string, string> = {};
 	for (const entry of entries) {
+		// yargs turns `--no-env` / `--no-config-var` into `[false]`.
+		if (typeof entry !== "string") {
+			throw new Error(
+				`${flag} takes KEY=VALUE and has no --no- form. To delete a variable, pass ${flag} KEY= with nothing after the =.`,
+			);
+		}
 		const eq = entry.indexOf("=");
 		if (eq <= 0) {
 			throw new Error(
@@ -473,7 +489,7 @@ const parseKeyValues = (
 
 /**
  * What a python314 function is packaged from: `--src`, `--entrypoint`, `--build`, `--env`
- * and `--config`, and nothing else. Like the Node path, `neon functions deploy` never reads
+ * and `--config-var`, and nothing else. Like the Node path, `neon functions deploy` never reads
  * neon.ts; `neon deploy` is the command that deploys what neon.ts declares. The app is
  * never searched for: without `--entrypoint` it is `main:app`, as in neon.ts. Only checks,
  * so it runs before anything reaches the network.
@@ -505,7 +521,7 @@ const pythonDeployOptions = async (props: DeployProps) => {
 		...(build ? { build } : {}),
 		// What the function's environment will hold: its secrets and config variables.
 		env: {
-			...parseKeyValues("--config", props.config),
+			...parseKeyValues("--config-var", props.configVar),
 			...parseKeyValues("--env", props.env),
 		},
 		// A --context-file inside the function's directory isn't part of the function.
@@ -586,13 +602,19 @@ const deploy = async (props: DeployProps) => {
 				`is discovered as ${FUNCTION_SOURCE_ENTRIES.join(", ")} in that directory.`,
 		);
 	}
+	if (props.config !== undefined) {
+		throw new Error(
+			"--config was renamed to --config-var: set a config variable with --config-var KEY=VALUE. " +
+				`${getCliName()} functions deploy never reads neon.ts; to deploy what neon.ts declares, run ${getCliName()} deploy.`,
+		);
+	}
 
 	// Defaults do not count as deploy options; explicit `--no-bundle` does. Nothing comes
 	// from neon.ts: `neon deploy` is the command that deploys what it declares.
 	const hasOption =
 		props.src !== undefined ||
 		props.env !== undefined ||
-		props.config !== undefined ||
+		props.configVar !== undefined ||
 		props.runtime !== undefined ||
 		props.entrypoint !== undefined ||
 		props.build !== undefined ||
@@ -628,11 +650,11 @@ const deploy = async (props: DeployProps) => {
 		);
 	}
 	const secrets = parseKeyValues("--env", props.env);
-	const config = parseKeyValues("--config", props.config);
+	const config = parseKeyValues("--config-var", props.configVar);
 	const secretNames = new Set(Object.keys(secrets ?? {}));
 	if (Object.keys(config ?? {}).some((name) => secretNames.has(name))) {
 		throw new Error(
-			"A variable name is given to both --env and --config. Pass each name to one flag only.",
+			"A variable name is given to both --env and --config-var. Pass each name to one flag only.",
 		);
 	}
 	const src = props.src ?? ".";

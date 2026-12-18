@@ -15,7 +15,7 @@ Created At     2026-06-03T00:00:00Z
 "
 `;
 
-exports[`functions > deploy --config encodes config as JSON 1`] = `
+exports[`functions > deploy --config-var encodes config as JSON 1`] = `
 "id: 1
 status: building
 memory_mib: 256
@@ -197,11 +197,11 @@ invocation_url: https://tsoverjs.functions.neon.tech
 
 exports[`functions > deploy rejects a hyphenated slug 1`] = `""`;
 
-exports[`functions > deploy rejects a key given to both --env and --config 1`] = `""`;
+exports[`functions > deploy rejects a key given to both --env and --config-var 1`] = `""`;
 
 exports[`functions > deploy rejects an invalid slug 1`] = `""`;
 
-exports[`functions > deploy rejects malformed --config 1`] = `""`;
+exports[`functions > deploy rejects malformed --config-var 1`] = `""`;
 
 exports[`functions > deploy rejects malformed --env 1`] = `""`;
 
