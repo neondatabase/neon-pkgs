@@ -3531,15 +3531,14 @@ export const queryProjectBranchLogs = <ThrowOnError extends boolean = false>(opt
 /**
  * List branch log fields
  *
- * Lists Loki's advertised low-cardinality labels (`service_name`, `severity_text`, `scope_name`, and `entity_type`) in `fields`.
- *
- * These names are available for value lookup; the array does not list every stored log attribute. For Loki's `status`/`data` response shape, use the telemetry route
- * `GET /telemetry/v1/projects/{project_id}/branches/{branch_id}/loki/api/v1/label/{name}/values`.
- * The API v2 field-values route returns `values` and `is_truncated`; Loki
- * returns `data` and may include `warnings` when results are capped. Neither
- * route has cursor pagination. API v2 returns `unknown_field` for an
- * unadvertised name; Loki returns an empty `data` list for an unsupported
- * label name.
+ * Read `fields` to discover names accepted for value lookup, such as
+ * `service_name` and `entity_type`; it does not list every stored attribute.
+ * Discover Loki names separately with
+ * `GET /telemetry/v1/projects/{project_id}/branches/{branch_id}/loki/api/v1/labels`.
+ * Its sibling `/label/{name}/values` returns `status`/`data`, with optional
+ * `warnings` when capped; API v2 returns `values`/`is_truncated`. Neither
+ * paginates. API v2 rejects unadvertised names with `unknown_field`;
+ * Loki returns empty `data` for unsupported names.
  *
  * **Note**: This endpoint is currently in Private Beta.
  *
@@ -3557,15 +3556,12 @@ export const listProjectBranchLogFields = <ThrowOnError extends boolean = false>
 /**
  * List branch log field values
  *
- * Lists the distinct values observed for a low-cardinality stream label
- * in the requested time range. Read the `fields` array from the log fields
- * endpoint to discover names available for lookup. An unadvertised name is
- * rejected with `unknown_field`; an advertised label with no values in the
- * requested window returns an empty list.
+ * Lists distinct values of a field advertised by the log fields endpoint
+ * in the requested window. Other names return `unknown_field`; an
+ * advertised field with no values in the window returns an empty list.
  *
- * Give the window either as `since` or as an explicit `start_time`;
- * supplying both is rejected. If neither is given, the previous six hours
- * are used. The maximum supported time range is seven days.
+ * Choose `since` or `start_time`, never both. The default window is the
+ * previous six hours; the maximum is seven days.
  *
  * **Note**: This endpoint is currently in Private Beta.
  *
@@ -3959,11 +3955,13 @@ export const updateProjectBranchFunction = <ThrowOnError extends boolean = false
  * Deploy code to a function
  *
  * Creates a deployment for the function. Supply any subset of zip,
- * environment, config, and runtime; omitted fields inherit the
- * function's latest successful deployment. A deployment whose build
+ * environment, config, runtime, and concurrency; omitted fields inherit
+ * the function's latest successful deployment. A deployment whose build
  * failed is never inherited from, so resend its changes with the next
  * deployment. At least one field must be supplied. The first deployment
  * of a function must include zip. The newest deployment becomes active.
+ * A deployment that changes only concurrency reuses the latest successful
+ * deployment's bundle.
  *
  * Environment variables are classified per name as either a **secret**
  * (write-only; set through `environment`) or **config** (readable; set

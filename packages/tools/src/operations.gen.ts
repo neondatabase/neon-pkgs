@@ -1094,6 +1094,7 @@ export const operationFactories = {
 	"runtime": zod.zCreateProjectBranchFunctionDeploymentBody.shape["runtime"],
 	"environment": zod.zCreateProjectBranchFunctionDeploymentBody.shape["environment"].describe("JSON map of write-only secret variables; an empty value deletes one."),
 	"config": zod.zCreateProjectBranchFunctionDeploymentBody.shape["config"].describe("JSON map of readable config variables (never secrets); an empty value deletes one. A current secret's name 409s: delete it first, then set in a later deploy."),
+	"concurrency": zod.zCreateProjectBranchFunctionDeploymentBody.shape["concurrency"].describe("Max WebSocket connections per instance, subject to project limits."),
 }),
 				annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
 				requiresApproval: true,
@@ -1107,7 +1108,7 @@ export const operationFactories = {
 				invoke: (client, input, signal) =>
 					raw.createProjectBranchFunctionDeployment({
 			path: optionalGroup({ "project_id": input["project_id"], "branch_id": input["branch_id"], "slug": input["slug"] }, true),
-			body: decodeBinaryFields(optionalGroup({ "zip": input["zip"], "runtime": input["runtime"], "environment": input["environment"], "config": input["config"] }, true), ["zip"], decodeBase64),
+			body: decodeBinaryFields(optionalGroup({ "zip": input["zip"], "runtime": input["runtime"], "environment": input["environment"], "config": input["config"], "concurrency": input["concurrency"] }, true), ["zip"], decodeBase64),
 			client,
 			signal,
 			throwOnError: true,
@@ -4287,7 +4288,7 @@ export const operationFactories = {
 				operationId: "listProjectBranchLogFields",
 				id: "list_project_branch_log_fields",
 				title: "List branch log fields",
-				description: "Lists Loki's advertised low-cardinality labels (`service_name`, `severity_text`, `scope_name`, and `entity_type`) in `fields`.",
+				description: "Read `fields` to discover names accepted for value lookup, such as `service_name` and `entity_type`; it does not list every stored attribute.",
 				inputSchema: z.strictObject({
 	"project_id": zod.zListProjectBranchLogFieldsPath.shape["project_id"].describe("Project id."),
 	"branch_id": zod.zListProjectBranchLogFieldsPath.shape["branch_id"].describe("A br-... id, not a name."),
@@ -4317,7 +4318,7 @@ export const operationFactories = {
 				operationId: "listProjectBranchLogFieldValues",
 				id: "list_project_branch_log_field_values",
 				title: "List branch log field values",
-				description: "Lists the distinct values observed for a low-cardinality stream label in the requested time range.",
+				description: "Lists distinct values of a field advertised by the log fields endpoint in the requested window.",
 				inputSchema: z.strictObject({
 	"project_id": zod.zListProjectBranchLogFieldValuesPath.shape["project_id"].describe("Project id."),
 	"branch_id": zod.zListProjectBranchLogFieldValuesPath.shape["branch_id"].describe("A br-... id, not a name."),
