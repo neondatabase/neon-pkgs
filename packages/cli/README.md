@@ -1409,8 +1409,8 @@ label endpoint the positional query is an optional stream selector:
 | `--since <duration>` | Positive Go duration such as `30m` or `24h`. Defaults to 1h for range queries and 6h for label values. |
 | `--start <timestamp>` | RFC 3339 or Unix nanoseconds, kept as a string. Takes precedence over `since`. |
 | `--end <timestamp>` | RFC 3339 or Unix nanoseconds, kept as a string. Defaults to now. |
-| `--limit <count>` | `query_range` only. Positive integer limiting raw log lines, not histogram precision; the server enforces its cap. |
-| `--step <interval>` | `query_range` only. Histogram evaluation spacing as seconds (`60`, `0.5`) or a Prometheus duration (`1m`). Forwarded unchanged; the server validates bounds. |
+| `--limit <count>` | `query_range` only. Maximum log lines for log queries; the server enforces its cap. |
+| `--step <interval>` | `query_range` only. Seconds between histogram points, as a number (`60`) or Prometheus duration (`1m`). Omit for automatic spacing. |
 | `--direction <order>` | `query_range` only. `forward` (oldest first) or `backward` (newest first). |
 
 The CLI does not parse LogQL or convert nanosecond timestamps to numbers.
@@ -1430,10 +1430,9 @@ uses that subset and the range uses Prometheus duration syntax. Grouping labels 
 `service_name`, `severity_text`, `scope_name`, `entity_type`, `level`, and `detected_level`;
 an empty grouping list is also accepted. Histogram responses have `data.resultType: "matrix"`;
 each result has `metric` labels and `values` pairs of `[numeric Unix seconds, count string]`.
-Each point counts the preceding `<duration>`: size that duration to about 1/60 of the
-query window for a trend view, rather than adding points up. `--step` controls evaluation
-spacing; `--limit` does not control histogram precision.
-The CLI preserves returned samples without filling gaps.
+Each point counts the preceding `<duration>`. Set `--step` to the same `<duration>` for
+counts that don't overlap and can be added up; without `--step` the server picks the
+spacing, and points can overlap. A missing point means no matching lines in that range.
 
 Other metric expressions, parser/format stages, live tailing and instant queries are
 unsupported. The advertised stream labels are `service_name`,

@@ -851,10 +851,8 @@ Check `warnings` for row-cap truncation (a result hitting `limit` or the server 
 incomplete even without warnings; narrow the window or selector to reduce results). A
 volume query exceeding its sample limit returns an error.
 
-`LokiQueryRangeResponse.data` is a discriminated union. Existing stream consumers must
-check `data.resultType === "streams"` before reading `stream` labels; histogram consumers
-check `"matrix"` before reading `metric` labels. `LokiStream` remains exported, and
-`LokiMetricSeries` describes histogram series.
+`LokiQueryRangeResponse.data` is a union: check `data.resultType` (`"streams"` or
+`"matrix"`) before reading `stream` or `metric` labels.
 
 ```ts
 const logql = '{entity_type="function"} |= "error"';
@@ -913,11 +911,10 @@ if (histogram.data.resultType === "matrix") {
 }
 ```
 
-`step` sets histogram evaluation spacing, as numeric seconds (`60`, `0.5`) or a
-Prometheus duration string (`"1m"`). It is forwarded unchanged, and the server validates
-its bounds. The range inside `count_over_time` uses Prometheus duration syntax too.
-`limit` caps raw log lines; it does not control histogram precision. The SDK preserves
-matrix samples as returned and does not fill missing samples.
+`step` is the seconds between histogram points, as a number (`60`) or Prometheus duration
+(`"1m"`); omit it for automatic spacing. Set it to the `count_over_time` range for counts
+that don't overlap. `limit` caps log lines for log queries. A missing sample means no
+matching lines in that range.
 
 ### `neon.snapshots`
 
