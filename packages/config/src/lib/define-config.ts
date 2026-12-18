@@ -23,7 +23,7 @@ import type {
 	Config,
 	DataApiInput,
 	DataApiSettings,
-	EnvFilesFn,
+	EnvConfig,
 	ExperimentalInput,
 	FunctionDef,
 	FunctionTriggerDef,
@@ -202,7 +202,7 @@ export function defineConfig<
 	// object (see `PreviewAutocomplete`), which the bare index signature otherwise hides.
 	preview?: Preview & PreviewInput & PreviewAutocomplete<Preview>;
 	branch?: BranchTuningFn<Preview, Functions>;
-	envFiles?: readonly string[] | EnvFilesFn;
+	env?: EnvConfig;
 	// Experimental (unstable) features — currently just lifecycle hooks. Static — carried
 	// through onto the returned Config and read by the runtime at `checkout` / `deploy` time.
 	// Never evaluated here.
@@ -329,21 +329,21 @@ function evaluateBranchTuning(
 }
 
 /**
- * The `envFiles` list for a branch: the static list as written, or what the function form
+ * The `env.files` list for a branch: the static list as written, or what the function form
  * returns for `branch`, validated like a static list. `undefined` when the policy has none.
  */
 export function resolveEnvFiles(
-	config: Pick<Config, "envFiles">,
+	config: Pick<Config, "env">,
 	branch: BranchTarget,
 ): readonly string[] | undefined {
-	const envFiles = config.envFiles;
-	if (typeof envFiles !== "function") return envFiles;
+	const files = config.env?.files;
+	if (typeof files !== "function") return files;
 	let raw: unknown;
 	try {
-		raw = envFiles(Object.freeze({ ...branch }));
+		raw = files(Object.freeze({ ...branch }));
 	} catch (cause) {
 		throw new ConfigValidationError([
-			`envFiles threw while evaluating branch "${branch.name}".`,
+			`env.files threw while evaluating branch "${branch.name}".`,
 			cause instanceof Error ? cause.message : String(cause),
 		]);
 	}
@@ -352,7 +352,7 @@ export function resolveEnvFiles(
 		throw new ConfigValidationError(
 			parsed.error.issues.map(
 				(issue) =>
-					`envFiles${issue.path.map((index) => `[${String(index)}]`).join("")} for branch "${branch.name}": ${issue.code === "too_small" ? "must return at least one file" : issue.message}`,
+					`env.files${issue.path.map((index) => `[${String(index)}]`).join("")} for branch "${branch.name}": ${issue.code === "too_small" ? "must return at least one file" : issue.message}`,
 			),
 		);
 	}

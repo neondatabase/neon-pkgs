@@ -76,10 +76,45 @@ describe("defineConfig", () => {
 	});
 });
 
-describe("defineConfig envFiles", () => {
+describe("defineConfig env", () => {
+	const issuesFor = (env: unknown): string[] => {
+		try {
+			defineConfig({ env: env as never });
+		} catch (error) {
+			if (error instanceof ConfigValidationError)
+				return [...error.issues];
+			throw error;
+		}
+		return [];
+	};
+
+	test("accepts files and pg together", () => {
+		const env = { files: ["apps/web/.env.local"], pg: true };
+		expect(defineConfig({ env }).env).toEqual(env);
+	});
+
+	test("rejects a non-boolean pg and unknown keys", () => {
+		expect(issuesFor({ pg: "yes" })).toEqual([
+			"env.pg: must be true or false",
+		]);
+		expect(issuesFor({ file: [".env"] })).toEqual([
+			'env: unknown key: "file"',
+		]);
+	});
+
+	test("names env.files when a neon.ts still has envFiles", () => {
+		expect(() =>
+			defineConfig({ envFiles: [".env.local"] } as never),
+		).toThrow(
+			"envFiles is now env.files: `env: { files: [...] }`. If neon.ts imports @neon/config, upgrade it to 2.x",
+		);
+	});
+});
+
+describe("defineConfig env.files", () => {
 	const issuesFor = (envFiles: unknown): string[] => {
 		try {
-			defineConfig({ envFiles: envFiles as never });
+			defineConfig({ env: { files: envFiles as never } });
 		} catch (error) {
 			if (error instanceof ConfigValidationError)
 				return [...error.issues];
@@ -95,43 +130,45 @@ describe("defineConfig envFiles", () => {
 			"packages/database/../database-tools/.env",
 			".env",
 		];
-		expect(defineConfig({ envFiles }).envFiles).toEqual(envFiles);
+		expect(defineConfig({ env: { files: envFiles } }).env?.files).toEqual(
+			envFiles,
+		);
 	});
 
 	test.each([
 		[
 			["/srv/app/.env"],
-			'envFiles[0]: "/srv/app/.env" must be relative to neon.ts',
+			'env.files[0]: "/srv/app/.env" must be relative to neon.ts',
 		],
 		[
 			["C:/app/.env"],
-			'envFiles[0]: "C:/app/.env" must be relative to neon.ts',
+			'env.files[0]: "C:/app/.env" must be relative to neon.ts',
 		],
 		[
 			["apps\\api\\.env"],
-			'envFiles[0]: "apps\\\\api\\\\.env" must use forward slashes',
+			'env.files[0]: "apps\\\\api\\\\.env" must use forward slashes',
 		],
 		[
 			["../shared/.env"],
-			'envFiles[0]: "../shared/.env" leaves the directory that holds neon.ts; list paths inside it',
+			'env.files[0]: "../shared/.env" leaves the directory that holds neon.ts; list paths inside it',
 		],
 		[
 			["apps/../../.env"],
-			'envFiles[0]: "apps/../../.env" leaves the directory that holds neon.ts; list paths inside it',
+			'env.files[0]: "apps/../../.env" leaves the directory that holds neon.ts; list paths inside it',
 		],
-		[["apps/"], 'envFiles[0]: "apps/" must name a file, not a directory'],
+		[["apps/"], 'env.files[0]: "apps/" must name a file, not a directory'],
 		[
 			["apps/.."],
-			'envFiles[0]: "apps/.." must name a file, not a directory',
+			'env.files[0]: "apps/.." must name a file, not a directory',
 		],
-		[[" "], "envFiles[0]: must be a file path"],
+		[[" "], "env.files[0]: must be a file path"],
 		[
 			["apps/web/.env", "./apps/web//.env"],
-			'envFiles[1]: "./apps/web//.env" names the same file as envFiles[0]',
+			'env.files[1]: "./apps/web//.env" names the same file as env.files[0]',
 		],
 		[
 			[],
-			"envFiles: must list at least one file; remove envFiles to use the default",
+			"env.files: must list at least one file; remove env.files to use the default",
 		],
 	])("rejects %j", (envFiles, issue) => {
 		expect(issuesFor(envFiles)).toEqual([issue]);
@@ -139,10 +176,10 @@ describe("defineConfig envFiles", () => {
 
 	test("rejects a value that is neither a list of paths nor a function", () => {
 		expect(issuesFor(".env.local")).toEqual([
-			"envFiles: must be an array of file paths, or a function of the branch that returns one",
+			"env.files: must be an array of file paths, or a function of the branch that returns one",
 		]);
 		expect(issuesFor([42])).toEqual([
-			"envFiles[0]: Invalid input: expected string, received number",
+			"env.files[0]: Invalid input: expected string, received number",
 		]);
 	});
 });
@@ -157,22 +194,27 @@ describe("resolveEnvFiles", () => {
 	};
 	const preview = { name: "preview/pr-7", id: "br-pr-7", exists: true };
 
-	test("returns a static list for every branch, and undefined without envFiles", () => {
-		const envFiles = ["apps/web/.env.local", "apps/api/.env"];
-		expect(resolveEnvFiles(defineConfig({ envFiles }), preview)).toEqual(
-			envFiles,
-		);
+	test("returns a static list for every branch, and undefined without env.files", () => {
+		const files = ["apps/web/.env.local", "apps/api/.env"];
+		expect(
+			resolveEnvFiles(defineConfig({ env: { files } }), preview),
+		).toEqual(files);
+		expect(
+			resolveEnvFiles(defineConfig({ env: { pg: true } }), main),
+		).toBeUndefined();
 		expect(resolveEnvFiles(defineConfig({}), main)).toBeUndefined();
 	});
 
 	test("calls the function form with a frozen copy of the branch being pulled", () => {
 		const seen: unknown[] = [];
 		const config = defineConfig({
-			envFiles: (branch) => {
-				seen.push(branch);
-				return branch.isProtected
-					? ["apps/web/.env.local"]
-					: ["apps/web/.env.local", "packages/database/.env"];
+			env: {
+				files: (branch) => {
+					seen.push(branch);
+					return branch.isProtected
+						? ["apps/web/.env.local"]
+						: ["apps/web/.env.local", "packages/database/.env"];
+				},
 			},
 		});
 		expect(resolveEnvFiles(config, main)).toEqual(["apps/web/.env.local"]);
@@ -187,33 +229,35 @@ describe("resolveEnvFiles", () => {
 
 	test("validates the returned list like a static one, naming the branch", () => {
 		const config = defineConfig({
-			envFiles: (branch) => (branch.isDefault ? ["../.env"] : []),
+			env: { files: (branch) => (branch.isDefault ? ["../.env"] : []) },
 		});
 		expect(() => resolveEnvFiles(config, main)).toThrow(
-			'envFiles[0] for branch "main": "../.env" leaves the directory that holds neon.ts; list paths inside it',
+			'env.files[0] for branch "main": "../.env" leaves the directory that holds neon.ts; list paths inside it',
 		);
 		expect(() => resolveEnvFiles(config, preview)).toThrow(
-			'envFiles for branch "preview/pr-7": must return at least one file',
+			'env.files for branch "preview/pr-7": must return at least one file',
 		);
 	});
 
 	test("rejects a returned value that is not a list, naming the branch", () => {
 		const config = defineConfig({
-			envFiles: () => "apps/web/.env.local" as never,
+			env: { files: () => "apps/web/.env.local" as never },
 		});
 		expect(() => resolveEnvFiles(config, main)).toThrow(
-			'envFiles for branch "main": must be an array of file paths',
+			'env.files for branch "main": must be an array of file paths',
 		);
 	});
 
 	test("reports a function that throws with the branch name", () => {
 		const config = defineConfig({
-			envFiles: () => {
-				throw new Error("no file for this branch");
+			env: {
+				files: () => {
+					throw new Error("no file for this branch");
+				},
 			},
 		});
 		expect(() => resolveEnvFiles(config, main)).toThrow(
-			/envFiles threw while evaluating branch "main"\.\n {2}- no file for this branch/,
+			/env\.files threw while evaluating branch "main"\.\n {2}- no file for this branch/,
 		);
 	});
 });

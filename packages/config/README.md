@@ -284,30 +284,43 @@ export default defineConfig({
 - Create your search indexes in a migration that runs after `apply`, such as a `hooks.deploy.after` hook.
 - `pullConfig` and `inspect` report `search: true` when both extensions are installed, only with `search: true` in their options, since reading them wakes the compute. `neon config status --search` and `config init --from-branch` read them. When that read fails, `--from-branch` leaves `search` out and warns.
 
-### Env files (`envFiles`)
+### Env pulls (`env`)
 
-`envFiles` lists the dotenv files the Neon CLI writes the branch's env vars into, for a monorepo with `neon.ts` at the root and an env file per app:
+`env` configures what the Neon CLI's env pulls (`neon env pull`, and the pull in `link`, `checkout`, and `deploy`) write, and where. It configures local tooling only and has no effect on `apply`.
 
 ```ts
 export default defineConfig({
-  envFiles: ["apps/api/.env.local", "apps/web/.env.local"],
+  env: {
+    files: ["apps/api/.env.local", "apps/web/.env.local"],
+    pg: true,
+  },
 });
 ```
+
+`pg: true` also writes the libpq variables Neon Functions injects at runtime: `PGHOST` (the pooled host), `PGHOST_UNPOOLED` (the direct host), `PGUSER`, `PGDATABASE`, and `PGPASSWORD`, taken from the same role and database as `DATABASE_URL`. `psql` and other libpq clients then connect with no arguments. It is off by default because the same names configure every other Postgres on the machine. A pull never removes `PG*` lines, so delete them after turning `pg` off.
+
+`envFiles` from `@neon/config` 1.x is now `env.files`; a `neon.ts` that still has `envFiles` fails to load and says so.
+
+#### Env files (`env.files`)
+
+`env.files` lists the dotenv files to write, for a monorepo with `neon.ts` at the root and an env file per app.
 
 To pick the files per branch, pass a function. It receives the same frozen `BranchTarget` as the `branch` closure (`name`, `id`, `exists`, `parentId`, `isDefault`, `isProtected`, `expiresAt`) for the branch being pulled, and returns the list. With this one, the database package gets connection strings for every branch except protected ones:
 
 ```ts
 export default defineConfig({
-  envFiles: (branch) =>
-    branch.isProtected
-      ? ["apps/web/.env.local"]
-      : ["apps/web/.env.local", "packages/database/.env"],
+  env: {
+    files: (branch) =>
+      branch.isProtected
+        ? ["apps/web/.env.local"]
+        : ["apps/web/.env.local", "packages/database/.env"],
+  },
 });
 ```
 
 A pull writes only the files the list names, so a file left out keeps the variables an earlier pull wrote: after a pull of a protected branch, `packages/database/.env` above still holds the previous branch's. Keep each app on one file across branches, too. If a function returns `apps/web/.env` for one branch and `apps/web/.env.local` for another, Next.js loads `.env.local` over `.env`, so the old `.env.local` values stay in effect.
 
-Paths are relative to the directory that holds `neon.ts` and must stay inside it. Validation rejects an empty list, absolute paths, backslashes, `..` segments that leave the directory, a path ending in `/`, and two entries that name the same file. A function's list is checked the same way each time it runs, and the error names the branch. `resolveEnvFiles(config, branch)` returns the list for a branch. The field configures local tooling only and has no effect on `apply`.
+Paths are relative to the directory that holds `neon.ts` and must stay inside it. Validation rejects an empty list, absolute paths, backslashes, `..` segments that leave the directory, a path ending in `/`, and two entries that name the same file. A function's list is checked the same way each time it runs, and the error names the branch. `resolveEnvFiles(config, branch)` returns the list for a branch.
 
 ## Functions
 

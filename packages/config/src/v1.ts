@@ -254,6 +254,7 @@ export type {
 	DeployHooks,
 	DurationString,
 	DurationUnit,
+	EnvConfig,
 	EnvFilesFn,
 	ExperimentalInput,
 	ExternalPackageDef,

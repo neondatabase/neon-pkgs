@@ -1938,6 +1938,141 @@ class UnreachableNeonApi extends FakeNeonApi {
 	}
 }
 
+describe("env pull PG* variables", () => {
+	let cwd: string;
+	beforeEach(() => {
+		cwd = mkdtempSync(join(tmpdir(), "neonctl-env-pg-"));
+	});
+	afterEach(() => {
+		clearAuthContext();
+		rmSync(cwd, { recursive: true, force: true });
+	});
+
+	const FUNCTIONS_PG_VARS = {
+		PGHOST: `${BRANCH_ID}-pooler.fake.neon.tech`,
+		PGHOST_UNPOOLED: `${BRANCH_ID}.fake.neon.tech`,
+		PGUSER: "neondb_owner",
+		PGDATABASE: "neondb",
+		PGPASSWORD: "pw",
+	};
+	const pgVars = (env: Record<string, string>) =>
+		Object.fromEntries(
+			Object.entries(env).filter(([key]) => key.startsWith("PG")),
+		);
+	const runPull = (argv: string[]) =>
+		builder(
+			yargs()
+				.exitProcess(false)
+				.fail((message, error) => {
+					throw error ?? new Error(message);
+				}),
+		).parseAsync(["pull", ...argv], baseProps(new FakeNeonApi(), cwd));
+
+	it("leaves PG* out of a bare pull and keeps the file's own PG* lines", async () => {
+		writeFileSync(join(cwd, ".env"), "PGHOST=localhost\nPGUSER=me\n");
+
+		await pull(baseProps(new FakeNeonApi(), cwd));
+
+		const env = readEnvFile(join(cwd, ".env"));
+		expect(env.DATABASE_URL).toBe(POOLED_DATABASE_URL);
+		expect(pgVars(env)).toEqual({ PGHOST: "localhost", PGUSER: "me" });
+	});
+
+	it("--pg writes the libpq variables Neon Functions injects", async () => {
+		await runPull(["--pg"]);
+
+		const env = readEnvFile(join(cwd, ".env.local"));
+		expect(pgVars(env)).toEqual(FUNCTIONS_PG_VARS);
+		expect(env.DATABASE_URL).toBe(POOLED_DATABASE_URL);
+	});
+
+	it("env.pg in neon.ts turns them on, and --no-pg overrides it", async () => {
+		writeFileSync(
+			join(cwd, "neon.ts"),
+			"export default { env: { pg: true } };\n",
+		);
+
+		await runPull([]);
+		expect(pgVars(readEnvFile(join(cwd, ".env.local")))).toEqual(
+			FUNCTIONS_PG_VARS,
+		);
+
+		rmSync(join(cwd, ".env.local"));
+		await runPull(["--no-pg"]);
+		expect(pgVars(readEnvFile(join(cwd, ".env.local")))).toEqual({});
+	});
+
+	it("follows env.pg in the pull bundled into link / checkout / apply", async () => {
+		writeFileSync(
+			join(cwd, "neon.ts"),
+			"export default { env: { pg: true } };\n",
+		);
+
+		await autoPullEnvAfterPin({
+			...baseProps(new FakeNeonApi(), cwd),
+			envPull: true,
+		});
+
+		expect(pgVars(readEnvFile(join(cwd, ".env.local")))).toEqual(
+			FUNCTIONS_PG_VARS,
+		);
+	});
+
+	it("--env PGHOST writes only that variable", async () => {
+		await runPull(["--env", "PGHOST"]);
+
+		expect(readEnvFile(join(cwd, ".env.local"))).toEqual({
+			PGHOST: FUNCTIONS_PG_VARS.PGHOST,
+		});
+	});
+
+	it("--service postgres stays the URI bundle; --pg adds PG* to it", async () => {
+		await runPull(["--service", "postgres"]);
+		expect(pgVars(readEnvFile(join(cwd, ".env.local")))).toEqual({});
+
+		await runPull(["--service", "postgres", "--pg"]);
+		const env = readEnvFile(join(cwd, ".env.local"));
+		expect(pgVars(env)).toEqual(FUNCTIONS_PG_VARS);
+		expect(env.DATABASE_URL_UNPOOLED).toContain(
+			`${BRANCH_ID}.fake.neon.tech`,
+		);
+	});
+
+	it("--pg with --service auth also fetches the database URIs it derives from", async () => {
+		const api = new FakeNeonApi({
+			getNeonAuth: async () => ({
+				projectId: "auth-project",
+				jwksUrl: "https://auth.fake.neon.tech/.well-known/jwks.json",
+				baseUrl: "https://auth.fake.neon.tech",
+			}),
+		});
+
+		await builder(
+			yargs()
+				.exitProcess(false)
+				.fail((message, error) => {
+					throw error ?? new Error(message);
+				}),
+		).parseAsync(
+			["pull", "--service", "auth", "--pg"],
+			baseProps(api, cwd),
+		);
+
+		const env = readEnvFile(join(cwd, ".env.local"));
+		expect(pgVars(env)).toEqual(FUNCTIONS_PG_VARS);
+		expect(env.NEON_AUTH_BASE_URL).toBe("https://auth.fake.neon.tech");
+		expect(env.DATABASE_URL).toBeUndefined();
+	});
+
+	it("writes PG* on an unclaimed Claimable Neon project", async () => {
+		await pull({ ...claimableProps(new FakeNeonApi(), cwd), pg: true });
+
+		expect(pgVars(readEnvFile(join(cwd, ".env.local")))).toEqual(
+			FUNCTIONS_PG_VARS,
+		);
+	});
+});
+
 describe("env pull with optional services (init after a new neon.ts)", () => {
 	let cwd: string;
 	beforeEach(() => {
@@ -2479,7 +2614,7 @@ describe("autoPullEnvAfterPin (bundled into link / checkout)", () => {
 	});
 });
 
-describe("env pull with envFiles in neon.ts", () => {
+describe("env pull with env.files in neon.ts", () => {
 	const ENV_FILES = [
 		"apps/web/.env.local",
 		"apps/api/.env.local",
@@ -2496,7 +2631,7 @@ describe("env pull with envFiles in neon.ts", () => {
 		for (const dir of ["apps/web", "apps/api", "packages/database"]) {
 			mkdirSync(join(cwd, dir), { recursive: true });
 		}
-		writePolicy(`envFiles: ${JSON.stringify(ENV_FILES)}`);
+		writePolicy(`env: { files: ${JSON.stringify(ENV_FILES)} }`);
 	});
 	afterEach(() => {
 		rmSync(cwd, { recursive: true, force: true });
@@ -2587,7 +2722,7 @@ describe("env pull with envFiles in neon.ts", () => {
 		mkdirSync(join(cwd, "infra"));
 		writeFileSync(
 			join(cwd, "infra/neon.ts"),
-			'export default { envFiles: [".env.local"] };\n',
+			'export default { env: { files: [".env.local"] } };\n',
 		);
 
 		await captureLog(async () => {
@@ -2608,19 +2743,19 @@ describe("env pull with envFiles in neon.ts", () => {
 			"a directory that does not exist",
 			() =>
 				writePolicy(
-					'envFiles: ["apps/web/.env.local", "apps/docs/.env"]',
+					'env: { files: ["apps/web/.env.local", "apps/docs/.env"] }',
 				),
-			/Cannot write envFiles entry "apps\/docs\/\.env" in .*neon\.ts: directory .*apps\/docs does not exist\. Fix it, or remove the entry from envFiles\./,
+			/Cannot write env.files entry "apps\/docs\/\.env" in .*neon\.ts: directory .*apps\/docs does not exist\. Fix it, or remove the entry from env.files\./,
 		],
 		[
 			"a symlink that leads outside the neon.ts directory",
 			() => {
 				symlinkSync(outside, join(cwd, "apps/linked"));
 				writePolicy(
-					'envFiles: ["apps/web/.env.local", "apps/linked/.env"]',
+					'env: { files: ["apps/web/.env.local", "apps/linked/.env"] }',
 				);
 			},
-			/Cannot write envFiles entry "apps\/linked\/\.env" in .*neon\.ts: .*apps\/linked resolves to .*, outside /,
+			/Cannot write env.files entry "apps\/linked\/\.env" in .*neon\.ts: .*apps\/linked resolves to .*, outside /,
 		],
 		[
 			"a symlink to a missing file outside it",
@@ -2630,69 +2765,75 @@ describe("env pull with envFiles in neon.ts", () => {
 					join(cwd, "apps/api/.env.local"),
 				);
 				writePolicy(
-					'envFiles: ["apps/web/.env.local", "apps/api/.env.local"]',
+					'env: { files: ["apps/web/.env.local", "apps/api/.env.local"] }',
 				);
 			},
-			/Cannot write envFiles entry "apps\/api\/\.env\.local" in .*neon\.ts: .*apps\/api\/\.env\.local is a symlink to a missing file/,
+			/Cannot write env.files entry "apps\/api\/\.env\.local" in .*neon\.ts: .*apps\/api\/\.env\.local is a symlink to a missing file/,
 		],
 		[
 			"an entry under a regular file",
 			() => {
 				writeFileSync(join(cwd, "apps/README"), "");
 				writePolicy(
-					'envFiles: ["apps/web/.env.local", "apps/README/.env"]',
+					'env: { files: ["apps/web/.env.local", "apps/README/.env"] }',
 				);
 			},
-			/Cannot write envFiles entry "apps\/README\/\.env" in .*neon\.ts: .*apps\/README is not a directory/,
+			/Cannot write env.files entry "apps\/README\/\.env" in .*neon\.ts: .*apps\/README is not a directory/,
 		],
 		[
 			"an entry that is a directory",
 			() => {
 				mkdirSync(join(cwd, "apps/api/.env.local"));
 				writePolicy(
-					'envFiles: ["apps/web/.env.local", "apps/api/.env.local"]',
+					'env: { files: ["apps/web/.env.local", "apps/api/.env.local"] }',
 				);
 			},
-			/Cannot write envFiles entry "apps\/api\/\.env\.local" in .*neon\.ts: .*apps\/api\/\.env\.local is a directory/,
+			/Cannot write env.files entry "apps\/api\/\.env\.local" in .*neon\.ts: .*apps\/api\/\.env\.local is a directory/,
 		],
 		[
 			"a directory it cannot write to",
 			() => {
 				mkdirSync(join(cwd, "apps/locked"), { mode: 0o555 });
 				writePolicy(
-					'envFiles: ["apps/web/.env.local", "apps/locked/.env"]',
+					'env: { files: ["apps/web/.env.local", "apps/locked/.env"] }',
 				);
 			},
-			/Cannot write envFiles entry "apps\/locked\/\.env" in .*neon\.ts: .*apps\/locked is not writable/,
+			/Cannot write env.files entry "apps\/locked\/\.env" in .*neon\.ts: .*apps\/locked is not writable/,
 		],
 		[
 			"the neon.ts itself",
-			() => writePolicy('envFiles: ["apps/web/.env.local", "neon.ts"]'),
-			/Cannot write envFiles entry "neon\.ts" in .*neon\.ts: .*neon\.ts is not a dotenv file/,
+			() =>
+				writePolicy(
+					'env: { files: ["apps/web/.env.local", "neon.ts"] }',
+				),
+			/Cannot write env.files entry "neon\.ts" in .*neon\.ts: .*neon\.ts is not a dotenv file/,
 		],
 		[
 			"the .neon context file",
-			() => writePolicy('envFiles: ["apps/web/.env.local", ".neon"]'),
-			/Cannot write envFiles entry "\.neon" in .*neon\.ts: .*\.neon is not a dotenv file/,
+			() =>
+				writePolicy('env: { files: ["apps/web/.env.local", ".neon"] }'),
+			/Cannot write env.files entry "\.neon" in .*neon\.ts: .*\.neon is not a dotenv file/,
 		],
 		[
 			"a .gitignore",
 			() =>
 				writePolicy(
-					'envFiles: ["apps/web/.env.local", "apps/api/.gitignore"]',
+					'env: { files: ["apps/web/.env.local", "apps/api/.gitignore"] }',
 				),
-			/Cannot write envFiles entry "apps\/api\/\.gitignore" in .*neon\.ts: .*\.gitignore is not a dotenv file/,
+			/Cannot write env.files entry "apps\/api\/\.gitignore" in .*neon\.ts: .*\.gitignore is not a dotenv file/,
 		],
 		[
 			"a path that escapes it",
-			() => writePolicy('envFiles: ["../.env"]'),
-			/envFiles\[0\]: "\.\.\/\.env" leaves the directory that holds neon\.ts; list paths inside it/,
+			() => writePolicy('env: { files: ["../.env"] }'),
+			/env\.files\[0\]: "\.\.\/\.env" leaves the directory that holds neon\.ts; list paths inside it/,
 		],
 		[
 			"a function that returns a path that escapes it",
 			() =>
-				writePolicy('envFiles: (branch) => ["../.env." + branch.name]'),
-			/envFiles\[0\] for branch "main": "\.\.\/\.env\.main" leaves the directory that holds neon\.ts; list paths inside it/,
+				writePolicy(
+					'env: { files: (branch) => ["../.env." + branch.name] }',
+				),
+			/env\.files\[0\] for branch "main": "\.\.\/\.env\.main" leaves the directory that holds neon\.ts; list paths inside it/,
 		],
 	])("fails on %s before minting a credential or writing any file", async (_, setup, message) => {
 		setup();
@@ -2719,7 +2860,7 @@ describe("env pull with envFiles in neon.ts", () => {
 
 	it("reuses one branch credential across the files instead of minting per file", async () => {
 		writePolicy(
-			`buckets: { assets: {} }, envFiles: ${JSON.stringify(ENV_FILES)}`,
+			`buckets: { assets: {} }, env: { files: ${JSON.stringify(ENV_FILES)} }`,
 		);
 		const api = new StorageNeonApi();
 
@@ -2740,7 +2881,7 @@ describe("env pull with envFiles in neon.ts", () => {
 
 	it("never pairs one file's storage key id with another file's secret", async () => {
 		writePolicy(
-			'buckets: { assets: {} }, envFiles: ["apps/web/.env.local", "apps/api/.env.local"]',
+			'buckets: { assets: {} }, env: { files: ["apps/web/.env.local", "apps/api/.env.local"] }',
 		);
 		const api = new StorageNeonApi();
 		await captureLog(async () => {
@@ -2773,7 +2914,7 @@ describe("env pull with envFiles in neon.ts", () => {
 
 	it("removes another branch's storage credentials only from the file that holds them", async () => {
 		writePolicy(
-			'buckets: { assets: {} }, envFiles: ["apps/web/.env.local", "apps/api/.env.local"]',
+			'buckets: { assets: {} }, env: { files: ["apps/web/.env.local", "apps/api/.env.local"] }',
 		);
 		writeFileSync(
 			join(cwd, "apps/web/.env.local"),
@@ -2854,7 +2995,7 @@ describe("env pull with envFiles in neon.ts", () => {
 
 	describe("with a function of the branch", () => {
 		const BY_PROTECTION =
-			'envFiles: (branch) => branch.isProtected ? ["apps/web/.env.local"] : ["apps/web/.env.local", "packages/database/.env"]';
+			'env: { files: (branch) => branch.isProtected ? ["apps/web/.env.local"] : ["apps/web/.env.local", "packages/database/.env"] }';
 		/** Counts branch listings, so a test can tell whether the pull looked the branch up. */
 		const listingClient = (branch: {
 			name: string;
@@ -2929,7 +3070,7 @@ describe("env pull with envFiles in neon.ts", () => {
 
 		it("receives the branch the pull targets, frozen", async () => {
 			writePolicy(
-				'envFiles: (branch) => { if (!Object.isFrozen(branch)) throw new Error("not frozen"); return ["apps/web/.env." + [branch.name, branch.id, branch.exists, branch.isDefault, branch.isProtected].join("-")]; }',
+				'env: { files: (branch) => { if (!Object.isFrozen(branch)) throw new Error("not frozen"); return ["apps/web/.env." + [branch.name, branch.id, branch.exists, branch.isDefault, branch.isProtected].join("-")]; } }',
 			);
 
 			await captureLog(async () => {
@@ -3022,7 +3163,7 @@ describe("env pull with envFiles in neon.ts", () => {
 
 		it("names the branch when the function throws", async () => {
 			writePolicy(
-				'envFiles: (branch) => { throw new Error("no files for " + branch.name); }',
+				'env: { files: (branch) => { throw new Error("no files for " + branch.name); } }',
 			);
 
 			await expect(
@@ -3032,13 +3173,13 @@ describe("env pull with envFiles in neon.ts", () => {
 					branch: preview.name,
 				}),
 			).rejects.toThrow(
-				/envFiles threw while evaluating branch "preview\/pr-7"\.\n {2}- no files for preview\/pr-7/,
+				/env\.files threw while evaluating branch "preview\/pr-7"\.\n {2}- no files for preview\/pr-7/,
 			);
 		});
 
 		it("is not called when --file names the target", async () => {
 			writePolicy(
-				'envFiles: () => { throw new Error("envFiles should not run"); }',
+				'env: { files: () => { throw new Error("env.files should not run"); } }',
 			);
 
 			await captureLog(async () => {
@@ -3055,7 +3196,9 @@ describe("env pull with envFiles in neon.ts", () => {
 	});
 
 	it("leaves every file unwritten when the bundled pull hits a bad entry", async () => {
-		writePolicy('envFiles: ["apps/web/.env.local", "apps/docs/.env"]');
+		writePolicy(
+			'env: { files: ["apps/web/.env.local", "apps/docs/.env"] }',
+		);
 
 		const result = await autoPullEnvAfterPin({
 			...baseProps(new FakeNeonApi(), cwd),

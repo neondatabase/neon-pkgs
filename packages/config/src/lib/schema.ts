@@ -749,7 +749,7 @@ export const experimentalInputSchema = z.strictObject({
 });
 
 /**
- * Normalize an `envFiles` entry to segments relative to the directory that holds
+ * Normalize an `env.files` entry to segments relative to the directory that holds
  * `neon.ts`, or describe why it cannot be one. Backslashes are refused rather than read as
  * separators, because POSIX `path.resolve` would treat them as part of a file name.
  */
@@ -787,13 +787,13 @@ function normalizeEnvFilePath(
 }
 
 /**
- * A list of `envFiles` paths: the static form, and what the function form must return.
+ * A list of `env.files` paths: the static form, and what the function form must return.
  * Entries that normalize to the same file are refused, since the second write would
  * only repeat the first.
  */
 export const envFilesSchema = z
 	.array(z.string(), { error: "must be an array of file paths" })
-	.min(1, "must list at least one file; remove envFiles to use the default")
+	.min(1, "must list at least one file; remove env.files to use the default")
 	.check((ctx) => {
 		const seen = new Map<string, number>();
 		ctx.value.forEach((entry, index) => {
@@ -813,7 +813,7 @@ export const envFilesSchema = z
 					code: "custom",
 					input: entry,
 					path: [index],
-					message: `${JSON.stringify(entry)} names the same file as envFiles[${first}]`,
+					message: `${JSON.stringify(entry)} names the same file as env.files[${first}]`,
 				});
 				return;
 			}
@@ -822,7 +822,7 @@ export const envFilesSchema = z
 	});
 
 /**
- * `envFiles` as authored: a list, or a function of the branch whose return value
+ * `env.files` as authored: a list, or a function of the branch whose return value
  * `resolveEnvFiles` validates with {@link envFilesSchema} each time it runs.
  */
 const envFilesInputSchema = z.unknown().check((ctx) => {
@@ -872,7 +872,12 @@ export const configInputSchema = z
 				},
 			)
 			.optional(),
-		envFiles: envFilesInputSchema.optional(),
+		env: z
+			.strictObject({
+				files: envFilesInputSchema.optional(),
+				pg: z.boolean({ error: "must be true or false" }).optional(),
+			})
+			.optional(),
 		experimental: experimentalInputSchema.optional(),
 	})
 	.superRefine((cfg, ctx) => {
@@ -1044,6 +1049,10 @@ export const configInputUnknownKeyHints: ReadonlyMap<string, string> = new Map([
 	[
 		"realtime",
 		"Realtime is in public beta and is configured under preview: `preview: { realtime: true }`",
+	],
+	[
+		"envFiles",
+		"envFiles is now env.files: `env: { files: [...] }`. If neon.ts imports @neon/config, upgrade it to 2.x",
 	],
 ]);
 

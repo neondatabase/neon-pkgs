@@ -54,10 +54,10 @@ export const resolveEnvFilePath = (
 };
 
 /**
- * The files `env pull` writes: `--file`, else every `envFiles` entry resolved for the
+ * The files `env pull` writes: `--file`, else every `env.files` entry resolved for the
  * branch (relative to `neonTs`, already checked to stay inside its directory), else
  * {@link resolveEnvFilePath}'s default. `root` is the neon.ts directory when the files
- * come from `envFiles`. Fails before anything is resolved or minted when an entry cannot
+ * come from `env.files`. Fails before anything is resolved or minted when an entry cannot
  * be written, since a pull may revoke the credential the files held.
  */
 export const resolveEnvFileTargets = (
@@ -84,8 +84,8 @@ export const resolveEnvFileTargets = (
 				: envFileProblem(target, root);
 		if (problem !== undefined) {
 			throw new Error(
-				`Cannot write envFiles entry "${entry}" in ${listed.neonTs}: ${problem}. ` +
-					"Fix it, or remove the entry from envFiles.",
+				`Cannot write env.files entry "${entry}" in ${listed.neonTs}: ${problem}. ` +
+					"Fix it, or remove the entry from env.files.",
 			);
 		}
 		return target;

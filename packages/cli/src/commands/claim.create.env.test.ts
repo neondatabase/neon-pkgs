@@ -558,13 +558,13 @@ describe("claim create env pull", () => {
 		expect(api.credentialCreateCalls).toBe(0);
 	});
 
-	it("writes only the env file it reports, even when neon.ts lists envFiles", async () => {
+	it("writes only the env file it reports, even when neon.ts lists env.files", async () => {
 		const service = await startService();
 		const { cwd, configDir, contextFile } = workspace();
 		mkdirSync(join(cwd, "apps/web"), { recursive: true });
 		writeFileSync(
 			join(cwd, "neon.ts"),
-			'export default { envFiles: ["apps/web/.env.local"] };\n',
+			'export default { env: { files: ["apps/web/.env.local"] } };\n',
 		);
 		const written: string[] = [];
 		const stdout = vi

@@ -90,7 +90,7 @@ const undeployedLabel = (identifier: string): string => {
 
 export const formatPulledEnv = (
 	outcome: Extract<PullOutcome, { status: "written" }>,
-	/** The cwd, or the neon.ts directory when the files come from `envFiles`. */
+	/** The cwd, or the neon.ts directory when the files come from `env.files`. */
 	relativeTo: string,
 	branch?: ResolvedBranchRef,
 ): string => {

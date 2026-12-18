@@ -3,8 +3,10 @@ import { describe, expect, it } from "vitest";
 import {
 	ENV_PULL_KEY_HELP,
 	envKeysForSelection,
+	fetchKeysFor,
 	isLegacyFunctionBaseUrlKey,
 	parseEnvPullKeys,
+	pgEnvVars,
 	servicesForEnvKeys,
 } from "./env_services.js";
 
@@ -137,5 +139,46 @@ describe("env pull key selection", () => {
 		expect(
 			envKeysForSelection(["object-storage"], ["AWS_ACCESS_KEY_ID"]),
 		).toContain("AWS_SECRET_ACCESS_KEY");
+	});
+});
+
+describe("PG* variables", () => {
+	it("derives libpq variables from the pooled and direct URIs, percent-decoded", () => {
+		expect(
+			pgEnvVars({
+				DATABASE_URL:
+					"postgresql://app%40owner:p%2Fss%3Aw@ep-x-pooler.example.neon.tech/my%20db?sslmode=require",
+				DATABASE_URL_UNPOOLED:
+					"postgresql://app%40owner:p%2Fss%3Aw@ep-x.example.neon.tech/my%20db?sslmode=require",
+			}),
+		).toEqual({
+			PGHOST: "ep-x-pooler.example.neon.tech",
+			PGHOST_UNPOOLED: "ep-x.example.neon.tech",
+			PGUSER: "app@owner",
+			PGDATABASE: "my db",
+			PGPASSWORD: "p/ss:w",
+		});
+	});
+
+	it("fetches the URI each selected PG* key comes from", () => {
+		expect(fetchKeysFor(["PGHOST_UNPOOLED"])).toEqual([
+			"PGHOST_UNPOOLED",
+			"DATABASE_URL_UNPOOLED",
+		]);
+		expect(fetchKeysFor(["NEON_BRANCH", "PGUSER"])).toEqual([
+			"NEON_BRANCH",
+			"PGUSER",
+			"DATABASE_URL",
+		]);
+	});
+
+	it("keeps PG* out of the postgres bundle", () => {
+		expect(envKeysForSelection(["postgres"], [])).toEqual([
+			"DATABASE_URL",
+			"DATABASE_URL_UNPOOLED",
+			"NEON_BRANCH",
+			"NEON_BRANCH_ID",
+		]);
+		expect(servicesForEnvKeys(["PGHOST"])).toEqual(["postgres"]);
 	});
 });
