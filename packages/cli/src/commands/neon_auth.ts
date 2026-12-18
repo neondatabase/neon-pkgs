@@ -1235,10 +1235,15 @@ const disable = async (props: AuthBranchProps & { deleteData: boolean }) => {
 
 // --- OAuth provider ---
 
-const SHARED_PROVIDER_DISCLAIMER =
-	"Shared keys are created by the Neon team for development only " +
-	"and should not be used for production apps. It helps you get started, " +
-	"but will show Neon branding (logo and name) on the OAuth consent screen.";
+// Keep in step with the shared-keys copy in the Neon Console OAuth provider dialog.
+const sharedProviderDisclaimer = (providerId: string): string =>
+	"Shared keys use an OAuth app that Neon owns, for development only. " +
+	"Users see Neon's name and logo on the consent screen, you can't change " +
+	"its branding, scopes, or verification status, and Neon can rotate or " +
+	"revoke the keys at any time. Don't use shared keys in production. " +
+	"Before launch, switch to your own credentials:\n" +
+	`  neon neon-auth oauth-provider update --provider-id ${providerId} ` +
+	"--oauth-client-id <client-id> --oauth-client-secret <client-secret>";
 
 const oauthProviderList = async (props: AuthBranchProps) => {
 	const branchId = await resolveBranch(props);
@@ -1253,12 +1258,12 @@ const oauthProviderList = async (props: AuthBranchProps) => {
 	writer(props).end(data.providers, {
 		fields: OAUTH_PROVIDER_LIST_FIELDS,
 	});
-	const hasShared = data.providers.some(
+	const sharedProvider = data.providers.find(
 		(p) => p.type === NeonAuthOauthProviderType.Shared,
 	);
-	if (hasShared && props.output === "table") {
+	if (sharedProvider && props.output === "table") {
 		writeStyled(
-			`\n${chalk.yellow("Caution:")} ${SHARED_PROVIDER_DISCLAIMER}\n\n`,
+			`\n${chalk.yellow("Caution:")} ${sharedProviderDisclaimer(sharedProvider.id)}\n\n`,
 		);
 	}
 };
