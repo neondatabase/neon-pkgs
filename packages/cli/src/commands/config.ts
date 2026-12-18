@@ -50,6 +50,7 @@ import {
 } from "../config_edit.js";
 import { type NeonConfigView, toNeonConfigView } from "../config_format.js";
 import { declaredNeonServices, declaresSearch } from "../config_services.js";
+import { callsDefineConfig } from "../config_source.js";
 import {
 	type DataApiTemplateChoice,
 	dataApiChoiceFromView,
@@ -1229,12 +1230,12 @@ export const addCmd = async (props: ConfigAddProps): Promise<void> => {
 		);
 	}
 
-	// Only a neon.ts that imports @neon/config runs the project's copy; a bare object export is
+	// Only a neon.ts that calls defineConfig runs the project's copy; a bare object export is
 	// validated by the CLI's own.
 	if (
 		props.target.kind === "service" &&
 		props.target.service === "search" &&
-		/["']@neon\/config[/"']/.test(source)
+		callsDefineConfig(source)
 	) {
 		const problem = searchConfigProblem(dirname(configPath));
 		if (problem) throw new Error(problem);

@@ -72,7 +72,7 @@ describe("config add", () => {
 	test("add function follows the config file's language and an explicit --source", async () => {
 		writeFileSync(
 			join(workspace, "neon.mjs"),
-			"export default {\n  auth: false,\n};\n",
+			'// import { defineConfig } from "@neon/config/v1";\nexport default {\n  auth: false,\n};\n',
 		);
 
 		await addCmd({
@@ -239,6 +239,31 @@ describe("config add", () => {
 		}
 	});
 
+	test("add search refuses a defineConfig imported through a local re-export with an older @neon/config", async () => {
+		const original =
+			'import { defineConfig } from "./config.js";\n\nexport default defineConfig({\n  auth: false,\n});\n';
+		writeFileSync(join(workspace, "neon.ts"), original);
+		mkdirSync(join(workspace, "node_modules/@neon/config/dist"), {
+			recursive: true,
+		});
+		writeFileSync(
+			join(workspace, "node_modules/@neon/config/package.json"),
+			JSON.stringify({ version: "1.16.0" }),
+		);
+		writeFileSync(
+			join(workspace, "node_modules/@neon/config/dist/index.js"),
+			"export const keys = [];\n",
+		);
+
+		await expect(
+			addCmd({
+				cwd: workspace,
+				target: { kind: "service", service: "search" },
+			}),
+		).rejects.toThrow(/predates `search`/);
+		expect(read("neon.ts")).toBe(original);
+	});
+
 	test("add search edits a bare object export even with an older @neon/config installed", async () => {
 		writeFileSync(
 			join(workspace, "neon.mjs"),
@@ -263,7 +288,7 @@ describe("config add", () => {
 		});
 
 		expect(read("neon.mjs")).toBe(
-			"export default {\n  auth: false,\n  search: true,\n};\n",
+			'// import { defineConfig } from "@neon/config/v1";\nexport default {\n  auth: false,\n  search: true,\n};\n',
 		);
 	});
 
