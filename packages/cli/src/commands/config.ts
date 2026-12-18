@@ -601,8 +601,8 @@ const watchSearchRead = (
 
 /**
  * Read a branch's live state and render it as a `neon.ts`. The read goes through the same
- * {@link liveConfigView} as `config status`, so a seeded policy declares exactly what
- * `config status --config-json` reports — including what it cannot report (see
+ * {@link liveConfigView} as `config status`, so a seeded policy declares what
+ * `config status --search --config-json` reports — including what it cannot report (see
  * {@link renderNeonConfigFromView}).
  */
 const seedFromBranch = async (
@@ -1600,8 +1600,8 @@ export const handler = (args: yargs.Argv) => {
 /**
  * A branch's live state, plus that state projected into the `neon.ts`-shaped
  * {@link NeonConfigView}. Shared by `config status` and `config init --from-branch` so both
- * read the branch through one path: what `status --config-json` prints is exactly what
- * `init --from-branch` writes.
+ * read the branch through one path: what `status --search --config-json` prints is what
+ * `init --from-branch` writes. `search` reads Lakebase Search, which runs SQL on the compute.
  *
  * The pulled `config` carries the branch's tuning inside a closure that JSON can't render, so
  * it is resolved against the live branch target first.
