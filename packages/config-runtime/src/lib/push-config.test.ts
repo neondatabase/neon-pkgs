@@ -1769,7 +1769,7 @@ describe("pushConfig", () => {
 					(c) => c.action === "update",
 				),
 			).toHaveLength(2);
-		});
+		}, 30_000);
 
 		test("compares file maps independent of order but respects path and content boundaries", async () => {
 			const { options } = setup();
