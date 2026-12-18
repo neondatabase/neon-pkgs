@@ -1,3 +1,4 @@
+import { didYouMean, REDACTED_INVALID_VALUE } from "../errors.js";
 import { tryResolveAddMcpAgentId } from "../init/agents.js";
 import { detectAgent } from "../init/detect_host.js";
 import { collectYesAgents, noDetectedAgentsMessage } from "../init/plan.js";
@@ -87,7 +88,7 @@ export async function resolveSkillsPlan(
 			: {}),
 	});
 	const detected =
-		options.yes && options.agents.length === 0
+		!prompt && options.agents.length === 0
 			? await collectYesAgents({
 					detected: () => scoped,
 					detectAgent: options.detectAgent ?? detectAgent,
@@ -103,7 +104,7 @@ export async function resolveSkillsPlan(
 		nonInteractiveMessage: noDetectedAgentsMessage({
 			scope,
 			supported: available,
-			fix: options.yes ? "run-without-yes" : "pass-yes",
+			fix: options.yes ? "run-without-yes" : "run-in-terminal",
 			nameAgent: true,
 		}),
 		resolveSpecified: (raw) => {
@@ -115,7 +116,7 @@ export async function resolveSkillsPlan(
 			const id = tryResolveAddMcpAgentId(raw);
 			if (!id) {
 				throw new Error(
-					`Unknown agent: "${raw}". Supported agents: ${available.join(", ")}`,
+					`Unknown agent: ${REDACTED_INVALID_VALUE}.${didYouMean([raw], available)} Supported agents: ${available.join(", ")}`,
 				);
 			}
 			return id;

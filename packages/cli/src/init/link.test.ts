@@ -1,4 +1,10 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -11,6 +17,7 @@ import {
 	type RotatingOauthServer,
 	startRotatingOauthServer,
 } from "../test_utils/rotating_oauth_server.js";
+import { initErrorCode } from "./funnel.js";
 import { runAuthenticatedLink } from "./link.js";
 
 type LinkApiServer = {
@@ -177,5 +184,27 @@ describe("runAuthenticatedLink", () => {
 		);
 		expect(oauth.rotations()).toBe(1);
 		expect(api.seenTokens()).toHaveLength(2);
+	});
+
+	test("a project the signed-in account cannot see names the account and the commands that switch it", async () => {
+		seedCredentials();
+		const { projectName: _name, regionId: _region, ...rest } = props();
+
+		const error = await runAuthenticatedLink({
+			...rest,
+			projectId: "other-account-project",
+			branch: "main",
+		}).then(
+			() => undefined,
+			(thrown: unknown) => thrown,
+		);
+
+		expect(error).toBeInstanceOf(Error);
+		const message = error instanceof Error ? error.message : "";
+		expect(message).toBe(
+			`Project 'other-account-project' was not found, or the Neon account signed in to profile "DEFAULT" cannot access it. If the ID is right, \`neon me\` shows that account. Re-run this command with \`--profile <name>\` for a profile that can access the project (\`neon profile list\`), or sign in to the account that owns it with \`neon login\`, which replaces this sign-in.`,
+		);
+		expect(initErrorCode(error)).toBe("PROJECT_NOT_ACCESSIBLE");
+		expect(existsSync(join(root, ".neon"))).toBe(false);
 	});
 });

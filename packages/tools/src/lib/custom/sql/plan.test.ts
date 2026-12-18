@@ -1,5 +1,9 @@
 import { describe, expect, test } from "vitest";
-import { extractExecutionMetrics, extractTableNamesFromPlan } from "./plan.js";
+import {
+	extractExecutionMetrics,
+	extractTablesFromPlan,
+	hasPlanDocument,
+} from "./plan.js";
 
 // Shape of `EXPLAIN (ANALYZE, VERBOSE, BUFFERS, FORMAT JSON)` over the HTTP driver:
 // one row whose `QUERY PLAN` column holds the plan document. As in Postgres, the
@@ -48,16 +52,39 @@ const explainRows = [
 	},
 ];
 
-describe("extractTableNamesFromPlan", () => {
+describe("extractTablesFromPlan", () => {
 	test("finds every scanned relation, schema-qualified and deduplicated", () => {
+		expect(extractTablesFromPlan([...explainRows, ...explainRows])).toEqual(
+			[
+				{ name: "public.orders", quotedName: '"public"."orders"' },
+				{ name: "crm.customers", quotedName: '"crm"."customers"' },
+			],
+		);
+	});
+
+	test("quotes mixed case and escapes double quotes in the SQL name", () => {
 		expect(
-			extractTableNamesFromPlan([...explainRows, ...explainRows]),
-		).toEqual(["public.orders", "crm.customers"]);
+			extractTablesFromPlan([
+				{
+					"QUERY PLAN": [
+						{
+							Plan: {
+								"Node Type": "Seq Scan",
+								"Relation Name": 'Say "hi"',
+								Schema: "Auth",
+							},
+						},
+					],
+				},
+			]),
+		).toEqual([
+			{ name: 'Auth.Say "hi"', quotedName: '"Auth"."Say ""hi"""' },
+		]);
 	});
 
 	test("returns nothing for a plan without relations", () => {
 		expect(
-			extractTableNamesFromPlan([
+			extractTablesFromPlan([
 				{ "QUERY PLAN": [{ Plan: { "Node Type": "Result" } }] },
 			]),
 		).toEqual([]);
@@ -82,5 +109,29 @@ describe("extractExecutionMetrics", () => {
 		expect(() => extractExecutionMetrics([{ n: 1 }])).toThrow(
 			"EXPLAIN returned no JSON plan document",
 		);
+	});
+});
+
+describe("hasPlanDocument", () => {
+	test("accepts the rows EXPLAIN (FORMAT JSON) returns", () => {
+		expect(hasPlanDocument(explainRows)).toBe(true);
+	});
+
+	test("accepts a plan that reads no table", () => {
+		expect(
+			hasPlanDocument([
+				{ "QUERY PLAN": [{ Plan: { "Node Type": "Result" } }] },
+			]),
+		).toBe(true);
+	});
+
+	test("rejects rows without a recognizable plan node", () => {
+		expect(hasPlanDocument([])).toBe(false);
+		expect(hasPlanDocument([{ n: 1 }])).toBe(false);
+		expect(hasPlanDocument([{ "QUERY PLAN": [{}] }])).toBe(false);
+		expect(hasPlanDocument([{ "QUERY PLAN": [{ Plan: {} }] }])).toBe(false);
+		expect(
+			hasPlanDocument([{ "QUERY PLAN": [{ Plan: { "Node Type": 1 } }] }]),
+		).toBe(false);
 	});
 });

@@ -206,6 +206,31 @@ describe("checkout", () => {
 		});
 	});
 
+	test("keeps using the parent folder's .neon from an unlinked app with its own neon.ts, and warns", async ({
+		testCliCommand,
+		readFile,
+		tmpContext,
+	}) => {
+		const ctx = tmpContext("nested_app", { projectId: "test" });
+		const app = join(ctx, "..", "my-app");
+		mkdirSync(app);
+		writeFileSync(join(app, "package.json"), "{}");
+		writeFileSync(join(app, "neon.ts"), "export default {};\n");
+
+		const { stderr } = await testCliCommand(
+			["checkout", "main", "--no-env-pull"],
+			{ cwd: app, snapshot: false },
+		);
+
+		expect(parseContext(readFile(ctx))).toEqual({
+			projectId: "test",
+			branch: "main",
+		});
+		expect(stderr).toContain(
+			"WARNING: Using ../.neon from a parent folder, but this directory has its own package.json and neon.ts. Run `neon link` in this directory to link it on its own.",
+		);
+	});
+
 	test("auto-detects the project when the API key maps to a single project", async ({
 		testCliCommand,
 		readFile,
@@ -238,9 +263,96 @@ describe("checkout", () => {
 		await testCliCommand(["checkout", "main", "--context-file", ctx], {
 			mockDir: "checkout_no_project",
 			code: 1,
-			stderr: "ERROR: Could not determine which Neon project to check out a branch from. Provide one via the --project-id flag or a .neon file (created by `neon link` / `neon set-context`).",
+			stderr: "ERROR: No interactive terminal. Could not determine which Neon project to check out a branch from. Provide one via the --project-id flag, a .neon file (created by `neon link` / `neon set-context`), or the NEON_PROJECT_ID environment variable.",
 		});
 		removeFile(ctx);
+	});
+
+	test("reads NEON_PROJECT_ID when neither --project-id nor .neon names a project", async ({
+		testCliCommand,
+		readFile,
+		tmpContext,
+	}) => {
+		// `main` has several projects, so single-project auto-detection can't pick one.
+		const ctx = tmpContext("env_project_fresh");
+		await testCliCommand(
+			["checkout", "main", "--no-env-pull", "--context-file", ctx],
+			{ env: { NEON_PROJECT_ID: "test" }, snapshot: false },
+		);
+		expect(parseContext(readFile(ctx))).toEqual({
+			projectId: "test",
+			branch: "main",
+		});
+	});
+
+	test("--project-id wins over NEON_PROJECT_ID", async ({
+		testCliCommand,
+		readFile,
+		tmpContext,
+	}) => {
+		const ctx = tmpContext("env_project_flag_wins");
+		const paths: string[] = [];
+		await testCliCommand(
+			[
+				"checkout",
+				"main",
+				"--project-id",
+				"test",
+				"--no-env-pull",
+				"--context-file",
+				ctx,
+			],
+			{
+				env: { NEON_PROJECT_ID: "proj-one-branch" },
+				snapshot: false,
+				onRequest: (request) => paths.push(request.path),
+			},
+		);
+		expect(parseContext(readFile(ctx)).projectId).toBe("test");
+		expect(paths.some((path) => path.includes("proj-one-branch"))).toBe(
+			false,
+		);
+	});
+
+	test("checks out from the linked project when NEON_PROJECT_ID names another", async ({
+		testCliCommand,
+		readFile,
+		tmpContext,
+	}) => {
+		const ctx = tmpContext("env_project_differs_from_file", {
+			projectId: "test",
+		});
+		const paths: string[] = [];
+		await testCliCommand(
+			["checkout", "main", "--no-env-pull", "--context-file", ctx],
+			{
+				env: { NEON_PROJECT_ID: "proj-one-branch" },
+				snapshot: false,
+				onRequest: (request) => paths.push(request.path),
+			},
+		);
+		expect(parseContext(readFile(ctx))).toEqual({
+			projectId: "test",
+			branch: "main",
+		});
+		expect(paths.some((path) => path.includes("proj-one-branch"))).toBe(
+			false,
+		);
+	});
+
+	test("checks out a branch of the project a project-scoped key is limited to", async ({
+		testCliCommand,
+		readFile,
+		tmpContext,
+	}) => {
+		const ctx = tmpContext("project_key");
+		await testCliCommand(
+			["checkout", "main", "--no-env-pull", "--context-file", ctx],
+			{ mockDir: "project-key", snapshot: false },
+		);
+		const pin = parseContext(readFile(ctx));
+		expect(pin.projectId).toBe("test-project-123456");
+		expect(pin.branch).toBe("main");
 	});
 
 	test("fails with a helpful error when the branch is not found", async ({
@@ -303,7 +415,7 @@ describe("checkout", () => {
 			["checkout", "--project-id", "test", "--context-file", ctx],
 			{
 				code: 1,
-				stderr: "ERROR: No branch specified. Pass a branch name or id (e.g. `neon checkout main`), or run interactively to pick one from a list.",
+				stderr: "ERROR: No interactive terminal. Pass a branch name or id (e.g. `neon checkout main`), or run interactively to pick one from a list.",
 			},
 		);
 		removeFile(ctx);
@@ -346,24 +458,32 @@ describe("checkout", () => {
 		removeFile(ctx);
 	});
 
-	test("--create on an existing name pins it and does not create", async ({
+	test("--create on an existing name pins it, does not create, and says so", async ({
 		testCliCommand,
 		readFile,
 		tmpContext,
 	}) => {
 		const ctx = tmpContext("create_existing");
-		await testCliCommand([
-			"checkout",
-			"main",
-			"--create",
-			"--project-id",
-			"test",
-			"--no-env-pull",
-			"--env",
-			"/no/such-neon-checkout.env",
-			"--context-file",
-			ctx,
-		]);
+		await testCliCommand(
+			[
+				"checkout",
+				"main",
+				"--create",
+				"--project-id",
+				"test",
+				"--no-env-pull",
+				"--env",
+				"/no/such-neon-checkout.env",
+				"--context-file",
+				ctx,
+			],
+			{
+				stderr:
+					"WARNING: Branch main (br-main-branch-123456) already exists, so --create did not create a new one; checking out the existing branch unchanged. Pass a new name for a fresh branch. " +
+					`Checked out branch br-main-branch-123456 on project test. Updated ${ctx}. ` +
+					`${ENV_PULL_SKIPPED_HINT}`,
+			},
+		);
 		expect(parseContext(readFile(ctx))).toEqual({
 			projectId: "test",
 			branch: "main",
@@ -395,6 +515,9 @@ describe("checkout --env", () => {
 		);
 		const text = `${stdout}\n${stderr}`;
 		expect(text).toContain("--create");
+		expect(text.replace(/\s+/g, " ")).toContain(
+			"New branches start from the parent set in neon.ts, else the project's default branch.",
+		);
 		expect(text).toContain("checkout dev --create");
 		expect(text).toContain("checkout feat --create --env .env.local");
 	});

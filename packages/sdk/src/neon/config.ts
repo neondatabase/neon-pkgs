@@ -24,17 +24,19 @@ export interface NeonConfig<Throw extends boolean = false> {
 	throwOnError?: Throw;
 	/**
 	 * Omit to use per-method defaults: `projects.create`, `projects.createAndConnect`,
-	 * `branches.create`, and `branches.createAndConnect` poll until provisioning
-	 * operations finish, and `realtime.enable` polls until the Realtime state is no
-	 * longer pending; other mutations do not. Set `false` to disable polling on those
-	 * five. Set `true` to poll on every mutation that returns operations and on the
+	 * `branches.create`, `branches.createAndConnect`, and `postgres.roles.update`
+	 * poll until operations finish. `realtime.enable` polls until the Realtime state
+	 * is no longer pending. Set `false` to disable polling on those methods.
+	 * Set `true` to poll on every mutation that returns operations and on the
 	 * `realtime` mutations. Overridable per call.
 	 */
 	waitForReadiness?: boolean;
 	/** Tuning for the readiness poller (interval / timeout). Not a per-call abort. */
 	wait?: WaitBudget;
 	/**
-	 * Number of automatic retries on always-safe statuses (423/429/503). Default 2.
+	 * Number of automatic retries on always-safe statuses (423/429/503), and on a
+	 * `GET` whose connection dropped before a response. Default 2. Covers each list page
+	 * and each readiness poll; a poll's retries count against `wait.timeoutMs`.
 	 * `0` disables retries. Non-integer, negative, `NaN`, or `Infinity` throws a
 	 * `"client"`-kind error at construction.
 	 */

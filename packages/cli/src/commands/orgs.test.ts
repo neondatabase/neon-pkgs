@@ -183,7 +183,7 @@ describe("orgs", () => {
 		]);
 	});
 
-	test("spending-limit get shows an unset limit", async ({
+	test("spending-limit get shows an unset threshold", async ({
 		testCliCommand,
 	}) => {
 		await testCliCommand(

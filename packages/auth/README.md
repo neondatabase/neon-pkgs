@@ -81,7 +81,7 @@ await auth.signIn.email({
 });
 
 // Get session
-const session = await auth.getSession();
+const { data } = await auth.getSession(); // { session, user }, or null when signed out
 
 // Sign out
 await auth.signOut();
@@ -189,7 +189,19 @@ A consent page reads the client from the URL and answers with `oauth2.consent`:
 ```tsx
 'use client';
 import { useEffect, useState } from 'react';
+import type { AuthHttpError } from '@neon/auth';
 import { auth } from '@/lib/auth/client';
+
+// A failed OAuth request throws an error whose `oauthError` is the RFC 6749 `error` code (for example
+// `invalid_grant`) and `oauthErrorDescription` is the server's `error_description`. The description is meant
+// for developers, so log it and show your own text chosen from the code.
+function messageFor(e: unknown): string {
+  const { oauthError, oauthErrorDescription } = (e ?? {}) as Partial<AuthHttpError>;
+  if (oauthErrorDescription) console.error(oauthError, oauthErrorDescription);
+  return oauthError === 'invalid_grant'
+    ? 'This request has expired. Go back to the app and start again.'
+    : 'This request could not be completed. Go back to the app and try again.';
+}
 
 export default function ConsentPage() {
   const [scope, setScope] = useState<string | null>(null);
@@ -203,13 +215,13 @@ export default function ConsentPage() {
     auth.oauth2
       .publicClient({ query: { client_id: params.get('client_id') ?? '' } })
       .then(({ data }) => setClient(data))
-      .catch(() => setError('This request could not be completed. Go back to the app and try again.'));
+      .catch((e: unknown) => setError(messageFor(e)));
   }, []);
 
   const answer = (accept: boolean) =>
     auth.oauth2
       .consent({ accept })
-      .catch(() => setError('This request could not be completed. Go back to the app and try again.'));
+      .catch((e: unknown) => setError(messageFor(e)));
 
   if (error) return <p role="alert">{error}</p>;
 
@@ -332,7 +344,7 @@ See the [Next.js Setup Guide](./NEXT-JS.md) for comprehensive documentation incl
 - Setting up auth server instance with `createNeonAuth()` for handler, middleware and api methods  
 - Client-side auth with `createAuthClient()` for client components
 - Setting up Better Auth UI 1.7 (`AuthProvider`, `<Auth>`, `<Settings>`) with the shadcn CLI
-- Protecting routes with `auth.middleware({ loginUrl, publicRoutes })`
+- Protecting routes with `auth.middleware({ loginUrl, publicRoutes, basePath })`
 - Using `authClient.useSession()` hook in client components
 
 ## Server toolkit (for framework adapter authors)
@@ -373,7 +385,7 @@ Pre-built sign-in, sign-up, settings, and user menu components come from [Better
 npm i @neon/auth @better-auth-ui/core @better-auth-ui/react @tanstack/react-query
 npx shadcn@latest init
 npx shadcn@latest add @better-auth-ui/auth @better-auth-ui/settings @better-auth-ui/user-button
-npm i better-auth@~1.7.12
+npm i better-auth@~1.7.16
 ```
 
 Run the last command after your final `shadcn add`: the registry items list a bare `better-auth`, which installs the npm `latest` tag (which can be a pre-release) as a second copy. Don't add `overrides` or exact pins, and don't call `betterAuth()`: Neon hosts the auth server.

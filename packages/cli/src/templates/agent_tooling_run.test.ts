@@ -331,9 +331,7 @@ describe("runTemplateTooling skills", () => {
 		});
 		const call = ops.runSkills.mock.calls[0]?.[0];
 		if (call === undefined) throw new Error("skills CLI was not run");
-		expect(call.args.slice(0, 10)).toEqual([
-			"-y",
-			"skills@latest",
+		expect(call.args.slice(0, 8)).toEqual([
 			"add",
 			"vercel/ai",
 			"--skill",

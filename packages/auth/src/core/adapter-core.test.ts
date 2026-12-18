@@ -1,3 +1,4 @@
+import { createAuthClient } from "better-auth/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
 	AuthApiError,
@@ -6,6 +7,7 @@ import {
 import type { BetterAuthInstance } from "../types";
 import { FORCE_FETCH_HEADER, NeonAuthAdapterCore } from "./adapter-core";
 import type { AuthHttpError } from "./better-auth-helpers";
+import { BETTER_AUTH_METHODS_CACHE } from "./better-auth-methods";
 
 /**
  * Test harness that exposes the customFetchImpl from the abstract
@@ -28,6 +30,9 @@ class TestAdapter extends NeonAuthAdapterCore {
 }
 
 const TEST_URL = "https://auth.example.com/api/auth/sign-in/email";
+const OAUTH_TOKEN_URL = "https://auth.example.com/api/auth/oauth2/token";
+const OAUTH_CONTINUE_URL = "https://auth.example.com/api/auth/oauth2/continue";
+const NON_OAUTH_NOT_FOUND_URL = "https://auth.example.com/api/auth/get-thing";
 
 describe("NeonAuthAdapterCore customFetchImpl error normalization", () => {
 	const originalFetch = globalThis.fetch;
@@ -43,6 +48,216 @@ describe("NeonAuthAdapterCore customFetchImpl error normalization", () => {
 	});
 
 	describe("main customFetchImpl branch", () => {
+		test("a non-OAuth route with an error body keeps the generic message and exposes no OAuth fields", async () => {
+			const adapter = new TestAdapter({
+				baseURL: "https://auth.example.com",
+			});
+			const customFetchImpl = adapter.getCustomFetchImpl();
+
+			fetchMock.mockResolvedValueOnce(
+				Response.json(
+					{
+						error: "Not Found",
+						error_description: "upstream detail",
+					},
+					{
+						status: 404,
+						statusText: "Not Found",
+						headers: { "Content-Type": "application/json" },
+					},
+				),
+			);
+
+			let thrown: unknown;
+			try {
+				await customFetchImpl(NON_OAUTH_NOT_FOUND_URL, {
+					method: "POST",
+				});
+			} catch (error) {
+				thrown = error;
+			}
+
+			const err = thrown as AuthHttpError;
+			expect(err.message).toBe("HTTP 404 Not Found");
+			expect(err.status).toBe(404);
+			expect(err.oauthError).toBeUndefined();
+			expect(err.oauthErrorDescription).toBeUndefined();
+			expect(err.error).toEqual({
+				error: "Not Found",
+				error_description: "upstream detail",
+				status: 404,
+			});
+		});
+
+		test("surfaces OAuth error and error_description from an RFC 6749 error body", async () => {
+			const adapter = new TestAdapter({
+				baseURL: "https://auth.example.com",
+			});
+			const customFetchImpl = adapter.getCustomFetchImpl();
+
+			fetchMock.mockResolvedValueOnce(
+				Response.json(
+					{
+						error: "invalid_grant",
+						error_description: "The authorization code has expired",
+					},
+					{
+						status: 400,
+						statusText: "Bad Request",
+						headers: { "Content-Type": "application/json" },
+					},
+				),
+			);
+
+			let thrown: unknown;
+			try {
+				await customFetchImpl(OAUTH_TOKEN_URL, {
+					method: "POST",
+				});
+			} catch (error) {
+				thrown = error;
+			}
+
+			const err = thrown as AuthHttpError;
+			expect(err).toBeInstanceOf(AuthApiError);
+			expect(err.message).toBe("The authorization code has expired");
+			expect(err.status).toBe(400);
+			expect(err.code).toBe("validation_failed");
+			expect(err.oauthError).toBe("invalid_grant");
+			expect(err.oauthErrorDescription).toBe(
+				"The authorization code has expired",
+			);
+			expect(err.error).toEqual({
+				error: "invalid_grant",
+				error_description: "The authorization code has expired",
+				status: 400,
+			});
+		});
+
+		test("falls back to the OAuth error for the message when there is no error_description", async () => {
+			const adapter = new TestAdapter({
+				baseURL: "https://auth.example.com",
+			});
+			const customFetchImpl = adapter.getCustomFetchImpl();
+
+			fetchMock.mockResolvedValueOnce(
+				Response.json(
+					{ error: "invalid_client" },
+					{
+						status: 401,
+						statusText: "Unauthorized",
+						headers: { "Content-Type": "application/json" },
+					},
+				),
+			);
+
+			let thrown: unknown;
+			try {
+				await customFetchImpl(OAUTH_CONTINUE_URL, {
+					method: "POST",
+				});
+			} catch (error) {
+				thrown = error;
+			}
+
+			const err = thrown as AuthHttpError;
+			expect(err.message).toBe("invalid_client");
+			expect(err.code).toBe("invalid_credentials");
+			expect(err.oauthError).toBe("invalid_client");
+			expect(err.oauthErrorDescription).toBeUndefined();
+		});
+
+		test("the code of an OAuth route error comes from the HTTP status, not from the description text", async () => {
+			const adapter = new TestAdapter({
+				baseURL: "https://auth.example.com",
+			});
+			const customFetchImpl = adapter.getCustomFetchImpl();
+			const rejection = async (
+				url: string,
+				status: number,
+				statusText: string,
+				body: Record<string, string>,
+			) => {
+				fetchMock.mockResolvedValueOnce(
+					Response.json(body, {
+						status,
+						statusText,
+						headers: { "Content-Type": "application/json" },
+					}),
+				);
+				try {
+					await customFetchImpl(url, { method: "GET" });
+				} catch (error) {
+					return error as AuthHttpError;
+				}
+				throw new Error("expected the request to reject");
+			};
+
+			const expired = await rejection(
+				"https://auth.example.com/api/auth/oauth2/userinfo",
+				401,
+				"Unauthorized",
+				{
+					error: "invalid_token",
+					error_description: "The access token expired",
+				},
+			);
+			expect(expired.message).toBe("The access token expired");
+			expect(expired.code).toBe("invalid_credentials");
+			expect(expired.oauthError).toBe("invalid_token");
+
+			const callback = await rejection(
+				OAUTH_TOKEN_URL,
+				400,
+				"Bad Request",
+				{
+					error: "invalid_request",
+					error_description: "Invalid callback for this request",
+				},
+			);
+			expect(callback.message).toBe("Invalid callback for this request");
+			expect(callback.code).toBe("validation_failed");
+			expect(callback.oauthError).toBe("invalid_request");
+		});
+
+		test("Better Auth message and code win over error and error_description", async () => {
+			const adapter = new TestAdapter({
+				baseURL: "https://auth.example.com",
+			});
+			const customFetchImpl = adapter.getCustomFetchImpl();
+
+			fetchMock.mockResolvedValueOnce(
+				Response.json(
+					{
+						message: "User not found",
+						code: "USER_NOT_FOUND",
+						error: "invalid_grant",
+						error_description: "ignored for the message",
+					},
+					{
+						status: 400,
+						statusText: "Bad Request",
+						headers: { "Content-Type": "application/json" },
+					},
+				),
+			);
+
+			let thrown: unknown;
+			try {
+				await customFetchImpl(OAUTH_TOKEN_URL, {
+					method: "POST",
+				});
+			} catch (error) {
+				thrown = error;
+			}
+
+			const err = thrown as AuthHttpError;
+			expect(err.code).toBe("user_not_found");
+			expect(err.message).toBe("User not found");
+			expect(err.oauthError).toBe("invalid_grant");
+			expect(err.oauthErrorDescription).toBe("ignored for the message");
+		});
+
 		test("throws AuthApiError with .status and .code when upstream returns JSON with code", async () => {
 			const adapter = new TestAdapter({
 				baseURL: "https://auth.example.com",
@@ -167,6 +382,167 @@ describe("NeonAuthAdapterCore customFetchImpl error normalization", () => {
 	});
 
 	describe("force-fetch branch (X-Force-Fetch header)", () => {
+		test("a non-OAuth route with an error body keeps the generic message and exposes no OAuth fields", async () => {
+			const adapter = new TestAdapter({
+				baseURL: "https://auth.example.com",
+			});
+			const customFetchImpl = adapter.getCustomFetchImpl();
+
+			fetchMock.mockResolvedValueOnce(
+				Response.json(
+					{
+						error: "Not Found",
+						error_description: "upstream detail",
+					},
+					{
+						status: 404,
+						statusText: "Not Found",
+						headers: { "Content-Type": "application/json" },
+					},
+				),
+			);
+
+			let thrown: unknown;
+			try {
+				await customFetchImpl(NON_OAUTH_NOT_FOUND_URL, {
+					method: "POST",
+					headers: { [FORCE_FETCH_HEADER]: "1" },
+				});
+			} catch (error) {
+				thrown = error;
+			}
+
+			const err = thrown as AuthHttpError;
+			expect(err.message).toBe("HTTP 404 Not Found");
+			expect(err.status).toBe(404);
+			expect(err.oauthError).toBeUndefined();
+			expect(err.oauthErrorDescription).toBeUndefined();
+			expect(err.error).toEqual({
+				error: "Not Found",
+				error_description: "upstream detail",
+				status: 404,
+			});
+		});
+
+		test("surfaces OAuth error and error_description from an RFC 6749 error body", async () => {
+			const adapter = new TestAdapter({
+				baseURL: "https://auth.example.com",
+			});
+			const customFetchImpl = adapter.getCustomFetchImpl();
+
+			fetchMock.mockResolvedValueOnce(
+				Response.json(
+					{
+						error: "invalid_grant",
+						error_description: "The authorization code has expired",
+					},
+					{
+						status: 400,
+						statusText: "Bad Request",
+						headers: { "Content-Type": "application/json" },
+					},
+				),
+			);
+
+			let thrown: unknown;
+			try {
+				await customFetchImpl(OAUTH_TOKEN_URL, {
+					method: "POST",
+					headers: { [FORCE_FETCH_HEADER]: "1" },
+				});
+			} catch (error) {
+				thrown = error;
+			}
+
+			const err = thrown as AuthHttpError;
+			expect(err).toBeInstanceOf(AuthApiError);
+			expect(err.message).toBe("The authorization code has expired");
+			expect(err.status).toBe(400);
+			expect(err.code).toBe("validation_failed");
+			expect(err.oauthError).toBe("invalid_grant");
+			expect(err.oauthErrorDescription).toBe(
+				"The authorization code has expired",
+			);
+			expect(err.error).toEqual({
+				error: "invalid_grant",
+				error_description: "The authorization code has expired",
+				status: 400,
+			});
+		});
+
+		test("falls back to the OAuth error for the message when there is no error_description", async () => {
+			const adapter = new TestAdapter({
+				baseURL: "https://auth.example.com",
+			});
+			const customFetchImpl = adapter.getCustomFetchImpl();
+
+			fetchMock.mockResolvedValueOnce(
+				Response.json(
+					{ error: "invalid_client" },
+					{
+						status: 401,
+						statusText: "Unauthorized",
+						headers: { "Content-Type": "application/json" },
+					},
+				),
+			);
+
+			let thrown: unknown;
+			try {
+				await customFetchImpl(OAUTH_CONTINUE_URL, {
+					method: "POST",
+					headers: { [FORCE_FETCH_HEADER]: "1" },
+				});
+			} catch (error) {
+				thrown = error;
+			}
+
+			const err = thrown as AuthHttpError;
+			expect(err.message).toBe("invalid_client");
+			expect(err.code).toBe("invalid_credentials");
+			expect(err.oauthError).toBe("invalid_client");
+			expect(err.oauthErrorDescription).toBeUndefined();
+		});
+
+		test("Better Auth message and code win over error and error_description", async () => {
+			const adapter = new TestAdapter({
+				baseURL: "https://auth.example.com",
+			});
+			const customFetchImpl = adapter.getCustomFetchImpl();
+
+			fetchMock.mockResolvedValueOnce(
+				Response.json(
+					{
+						message: "User not found",
+						code: "USER_NOT_FOUND",
+						error: "invalid_grant",
+						error_description: "ignored for the message",
+					},
+					{
+						status: 400,
+						statusText: "Bad Request",
+						headers: { "Content-Type": "application/json" },
+					},
+				),
+			);
+
+			let thrown: unknown;
+			try {
+				await customFetchImpl(OAUTH_TOKEN_URL, {
+					method: "POST",
+					headers: { [FORCE_FETCH_HEADER]: "1" },
+				});
+			} catch (error) {
+				thrown = error;
+			}
+
+			const err = thrown as AuthHttpError;
+			expect(err.code).toBe("user_not_found");
+			expect(err.message).toBe("User not found");
+			expect(err.oauthError).toBe("invalid_grant");
+			expect(err.oauthErrorDescription).toBe("ignored for the message");
+		});
+
 		test("throws AuthApiError with .status and .code on non-2xx", async () => {
 			const adapter = new TestAdapter({
 				baseURL: "https://auth.example.com",
@@ -287,5 +663,282 @@ describe("NeonAuthAdapterCore customFetchImpl error normalization", () => {
 			const sentHeaders = sentInit.headers as Headers;
 			expect(sentHeaders.has(FORCE_FETCH_HEADER)).toBe(false);
 		});
+	});
+});
+
+describe("NeonAuthAdapterCore get-session verifier cleanup", () => {
+	const GET_SESSION_URL = "https://auth.example.com/api/auth/get-session";
+	const VERIFIER = "neon_auth_session_verifier";
+	let fetchMock: ReturnType<typeof vi.fn>;
+	let replaceState: ReturnType<typeof vi.fn>;
+
+	function stubBrowserAt(href: string) {
+		replaceState = vi.fn();
+		vi.stubGlobal("window", {
+			location: { href, search: new URL(href).search },
+		});
+		vi.stubGlobal("document", {});
+		vi.stubGlobal("history", { state: { k: 1 }, replaceState });
+	}
+
+	beforeEach(() => {
+		fetchMock = vi.fn();
+		vi.stubGlobal("fetch", fetchMock);
+	});
+
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	test.each([
+		[401, "LINK_SESSION_NOT_FOUND"],
+		[403, "LINK_SESSION_MISMATCH"],
+		[400, "VERIFICATION_NOT_FOUND"],
+	])("strips the verifier from the page URL after a %i get-session", async (status, code) => {
+		stubBrowserAt(
+			`https://app.example.com/settings?${VERIFIER}=lk.abc&tab=accounts`,
+		);
+		fetchMock.mockResolvedValueOnce(
+			Response.json({ code, message: "link failed" }, { status }),
+		);
+		const customFetchImpl = new TestAdapter({
+			baseURL: "https://auth.example.com",
+		}).getCustomFetchImpl();
+
+		await expect(
+			customFetchImpl(`${GET_SESSION_URL}?${VERIFIER}=lk.abc`, {
+				method: "GET",
+			}),
+		).rejects.toBeDefined();
+
+		expect(replaceState).toHaveBeenCalledTimes(1);
+		expect(replaceState).toHaveBeenCalledWith(
+			{ k: 1 },
+			"",
+			"https://app.example.com/settings?tab=accounts",
+		);
+	});
+
+	test("strips the verifier after a force-fetched get-session fails", async () => {
+		stubBrowserAt(`https://app.example.com/?${VERIFIER}=lk.abc`);
+		fetchMock.mockResolvedValueOnce(
+			Response.json({ code: "VERIFICATION_NOT_FOUND" }, { status: 400 }),
+		);
+		const customFetchImpl = new TestAdapter({
+			baseURL: "https://auth.example.com",
+		}).getCustomFetchImpl();
+
+		await expect(
+			customFetchImpl(`${GET_SESSION_URL}?${VERIFIER}=lk.abc`, {
+				method: "GET",
+				headers: { [FORCE_FETCH_HEADER]: "true" },
+			}),
+		).rejects.toBeDefined();
+
+		expect(replaceState).toHaveBeenCalledWith(
+			{ k: 1 },
+			"",
+			"https://app.example.com/",
+		);
+	});
+
+	test("strips the verifier after a successful get-session with a trailing slash", async () => {
+		stubBrowserAt(`https://app.example.com/dashboard?${VERIFIER}=v1`);
+		fetchMock.mockResolvedValueOnce(
+			Response.json({ session: null, user: null }, { status: 200 }),
+		);
+		const customFetchImpl = new TestAdapter({
+			baseURL: "https://auth.example.com",
+		}).getCustomFetchImpl();
+
+		await customFetchImpl(`${GET_SESSION_URL}/?${VERIFIER}=v1`, {
+			method: "GET",
+		});
+
+		expect(replaceState).toHaveBeenCalledWith(
+			{ k: 1 },
+			"",
+			"https://app.example.com/dashboard",
+		);
+	});
+
+	test("strips the verifier after a successful get-session", async () => {
+		stubBrowserAt(`https://app.example.com/dashboard?${VERIFIER}=v1`);
+		fetchMock.mockResolvedValueOnce(
+			Response.json({ session: null, user: null }, { status: 200 }),
+		);
+		const customFetchImpl = new TestAdapter({
+			baseURL: "https://auth.example.com",
+		}).getCustomFetchImpl();
+
+		await customFetchImpl(`${GET_SESSION_URL}?${VERIFIER}=v1`, {
+			method: "GET",
+		});
+
+		expect(replaceState).toHaveBeenCalledWith(
+			{ k: 1 },
+			"",
+			"https://app.example.com/dashboard",
+		);
+	});
+
+	test("leaves the page URL alone when the get-session did not carry a verifier", async () => {
+		stubBrowserAt(`https://app.example.com/dashboard?${VERIFIER}=v1`);
+		fetchMock.mockResolvedValueOnce(Response.json({}, { status: 401 }));
+		const customFetchImpl = new TestAdapter({
+			baseURL: "https://auth.example.com",
+		}).getCustomFetchImpl();
+
+		await expect(
+			customFetchImpl(`${GET_SESSION_URL}?disableRefresh=true`, {
+				method: "GET",
+			}),
+		).rejects.toBeDefined();
+
+		expect(replaceState).not.toHaveBeenCalled();
+	});
+
+	test.each([
+		500, 502, 503, 429, 408, 425,
+	])("keeps the verifier after a transient %i get-session", async (status) => {
+		stubBrowserAt(`https://app.example.com/dashboard?${VERIFIER}=v1`);
+		fetchMock.mockResolvedValueOnce(Response.json({}, { status }));
+		const customFetchImpl = new TestAdapter({
+			baseURL: "https://auth.example.com",
+		}).getCustomFetchImpl();
+
+		await expect(
+			customFetchImpl(`${GET_SESSION_URL}?${VERIFIER}=v1&s=${status}`, {
+				method: "GET",
+			}),
+		).rejects.toBeDefined();
+
+		expect(replaceState).not.toHaveBeenCalled();
+	});
+
+	test.each([
+		[
+			"a plain-text 401",
+			() => new Response("Unauthorized", { status: 401 }),
+		],
+		["a 401 without a code", () => Response.json({}, { status: 401 })],
+		[
+			"a 403 with an unrelated code",
+			() => Response.json({ code: "FORBIDDEN" }, { status: 403 }),
+		],
+		[
+			"a 503 carrying a settled code",
+			() =>
+				Response.json(
+					{ code: "VERIFICATION_NOT_FOUND" },
+					{ status: 503 },
+				),
+		],
+		[
+			"a 500 carrying a settled code",
+			() =>
+				Response.json(
+					{ code: "LINK_SESSION_MISMATCH" },
+					{ status: 500 },
+				),
+		],
+	])("keeps the verifier after %s", async (label, make) => {
+		stubBrowserAt(`https://app.example.com/dashboard?${VERIFIER}=v1`);
+		fetchMock.mockResolvedValueOnce(make());
+		const customFetchImpl = new TestAdapter({
+			baseURL: "https://auth.example.com",
+		}).getCustomFetchImpl();
+
+		await expect(
+			customFetchImpl(
+				`${GET_SESSION_URL}?${VERIFIER}=v1&case=${encodeURIComponent(label)}`,
+				{ method: "GET" },
+			),
+		).rejects.toBeDefined();
+
+		expect(replaceState).not.toHaveBeenCalled();
+	});
+});
+
+describe("NeonAuthAdapterCore verifier on /token before get-session", () => {
+	const VERIFIER = "neon_auth_session_verifier";
+	const BASE_URL = "https://auth.example.com/api/auth";
+
+	class ClientAdapter extends NeonAuthAdapterCore {
+		private readonly client = createAuthClient(this.betterAuthOptions);
+
+		getBetterAuthInstance(): BetterAuthInstance {
+			return this.client as unknown as BetterAuthInstance;
+		}
+	}
+
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		BETTER_AUTH_METHODS_CACHE.clearSessionCache();
+	});
+
+	test("the verifier survives /token and is stripped once get-session redeems it", async () => {
+		const pageUrl = `https://app.example.com/settings?${VERIFIER}=lk.abc&tab=accounts`;
+		const replaceState = vi.fn();
+		vi.stubGlobal("window", {
+			location: { href: pageUrl, search: new URL(pageUrl).search },
+			addEventListener: vi.fn(),
+			removeEventListener: vi.fn(),
+		});
+		vi.stubGlobal("document", {});
+		vi.stubGlobal("history", { state: null, replaceState });
+
+		const now = new Date();
+		const later = new Date(now.getTime() + 3_600_000);
+		const fetchMock = vi.fn(async (input: string | URL | Request) => {
+			const url = new URL(input instanceof Request ? input.url : input);
+			if (url.pathname.endsWith("/token")) {
+				return Response.json({ token: "jwt-from-existing-session" });
+			}
+			return Response.json({
+				session: {
+					id: "s1",
+					userId: "u1",
+					token: "session-token",
+					expiresAt: later.toISOString(),
+					createdAt: now.toISOString(),
+					updatedAt: now.toISOString(),
+				},
+				user: {
+					id: "u1",
+					email: "user@example.com",
+					name: "User",
+					emailVerified: true,
+					createdAt: now.toISOString(),
+					updatedAt: now.toISOString(),
+				},
+			});
+		});
+		vi.stubGlobal("fetch", fetchMock);
+
+		const client = new ClientAdapter({
+			baseURL: BASE_URL,
+		}).getBetterAuthInstance() as unknown as ReturnType<
+			typeof createAuthClient
+		> & { token: () => Promise<unknown> };
+
+		await client.token();
+
+		const tokenUrl = new URL(String(fetchMock.mock.calls[0]?.[0]));
+		expect(tokenUrl.pathname).toBe("/api/auth/token");
+		expect(tokenUrl.searchParams.get(VERIFIER)).toBe("lk.abc");
+		expect(replaceState).not.toHaveBeenCalled();
+
+		await client.getSession();
+
+		const sessionUrl = new URL(String(fetchMock.mock.calls[1]?.[0]));
+		expect(sessionUrl.pathname).toBe("/api/auth/get-session");
+		expect(sessionUrl.searchParams.get(VERIFIER)).toBe("lk.abc");
+		expect(replaceState).toHaveBeenCalledTimes(1);
+		expect(replaceState).toHaveBeenCalledWith(
+			null,
+			"",
+			"https://app.example.com/settings?tab=accounts",
+		);
 	});
 });

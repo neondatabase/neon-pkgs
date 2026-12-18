@@ -1,7 +1,14 @@
 /** `testCliCommand` always passes `--api-key`, which `claim` rejects. */
 
 import { fork } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -55,6 +62,7 @@ const runCli = (
 	args: string[],
 	env: NodeJS.ProcessEnv = {},
 	setup?: (workspace: { configDir: string; contextFile: string }) => void,
+	claimableHost: string = unreachableOrigin,
 ): Promise<Run> => {
 	const { configDir, contextFile } = makeWorkspace();
 	setup?.({ configDir, contextFile });
@@ -68,7 +76,7 @@ const runCli = (
 				"--context-file",
 				contextFile,
 				"--claimable-host",
-				unreachableOrigin,
+				claimableHost,
 				...args,
 			],
 			{
@@ -116,6 +124,22 @@ describe("claim create with ambient credentials", () => {
 		expect(stderr).not.toContain("Unset");
 		expect(stderr).not.toContain("NEON_API_KEY or NEON_PROFILE is set");
 		expect(stderr).not.toContain("does not use a Neon account credential");
+	});
+});
+
+describe("claim create --service", () => {
+	test("accepts realtime and contacts Claimable Neon", async () => {
+		const { code, stderr } = await runCli([
+			"claim",
+			"create",
+			"--service",
+			"realtime",
+			"--no-env-pull",
+		]);
+
+		expect(code).toBe(1);
+		expect(stderr).not.toContain("Invalid values");
+		expect(reachedClaimableService(stderr)).toBe(true);
 	});
 });
 
@@ -203,6 +227,67 @@ describe("claim status and delete after the assertion expires", () => {
 		expect(
 			readClaimableCredentials(configDir, expiredCredentials.projectId),
 		).toBeNull();
+	});
+
+	test("delete removes the .neon that links the dropped project", async () => {
+		let contextFile = "";
+		const { code, stdout, stderr } = await runCli(
+			["claim", "delete", "--yes", "--output", "json"],
+			{},
+			(workspace) => {
+				contextFile = workspace.contextFile;
+				writeClaimableCredentials(
+					workspace.configDir,
+					expiredCredentials,
+				);
+				writeFileSync(
+					contextFile,
+					JSON.stringify({
+						projectId: expiredCredentials.projectId,
+						branch: expiredCredentials.branchId,
+					}),
+				);
+			},
+		);
+
+		expect(code).toBe(0);
+		expect(stderr).toBe("");
+		expect(JSON.parse(stdout)).toEqual({
+			project_id: expiredCredentials.projectId,
+			state: "cleared",
+		});
+		expect(existsSync(contextFile)).toBe(false);
+	});
+
+	test("delete of another project keeps the .neon that links this directory", async () => {
+		let contextFile = "";
+		const linked = JSON.stringify({
+			projectId: "patient-art-12345",
+			branch: "main",
+		});
+		const { code, stderr } = await runCli(
+			[
+				"claim",
+				"delete",
+				expiredCredentials.projectId,
+				"--yes",
+				"--output",
+				"json",
+			],
+			{},
+			(workspace) => {
+				contextFile = workspace.contextFile;
+				writeClaimableCredentials(
+					workspace.configDir,
+					expiredCredentials,
+				);
+				writeFileSync(contextFile, linked);
+			},
+		);
+
+		expect(code).toBe(0);
+		expect(stderr).toBe("");
+		expect(readFileSync(contextFile, "utf8")).toBe(linked);
 	});
 
 	test("status with a regular .neon and no assertion is not a missing identity", async () => {
@@ -300,6 +385,176 @@ describe("claim status and delete after the assertion expires", () => {
 		expect(code).toBe(1);
 		expect(stderr).toContain("has expired");
 		expect(reachedClaimableService(stderr)).toBe(false);
+	});
+});
+
+const stubProject = {
+	id: "polished-cloud-06426355",
+	branchId: "br-still-unit-12345678",
+	expiresAt: "2099-01-01T00:00:00.000Z",
+};
+
+/** Answers registration and the token exchange; every other path gets Claimable Neon's real 404. */
+const startClaimableStub = async (): Promise<{
+	origin: string;
+	seen: string[];
+}> => {
+	const seen: string[] = [];
+	const server = createServer((req, res) => {
+		seen.push(`${req.method} ${req.url}`);
+		res.setHeader("content-type", "application/json");
+		if (req.method === "POST" && req.url === "/v1/agent/identity") {
+			res.end(
+				JSON.stringify({
+					registration_id: "reg_test",
+					identity_assertion: "assertion",
+					assertion_expires: Math.floor(Date.now() / 1000) + 3600,
+					scopes: ["postgres.read"],
+					project: {
+						id: stubProject.id,
+						branch_id: stubProject.branchId,
+						region_id: "aws-us-east-2",
+						expires_at: stubProject.expiresAt,
+					},
+					capabilities: [{ capability: "postgres", granted: true }],
+				}),
+			);
+			return;
+		}
+		if (req.method === "POST" && req.url === "/v1/oauth2/token") {
+			res.end(
+				JSON.stringify({
+					access_token: "claimable-access-token",
+					token_type: "Bearer",
+					expires_in: 900,
+					scope: "postgres.read",
+				}),
+			);
+			return;
+		}
+		res.statusCode = 404;
+		res.end(
+			JSON.stringify({
+				error: {
+					code: "not_found",
+					message: "No route exists at this path.",
+					retryable: false,
+				},
+			}),
+		);
+	});
+	await new Promise<void>((res) => server.listen(0, "localhost", res));
+	cleanups.push(() => server.close());
+	const { port } = server.address() as AddressInfo;
+	return { origin: `http://localhost:${port}`, seen };
+};
+
+describe("claim create next step", () => {
+	const claimStep = [
+		"To keep this project before it expires, run this to get the claim URL and sign in to Neon:",
+		`neon claim accept ${stubProject.id}`,
+	].join("\n");
+
+	test("prints the claim command after the table", async () => {
+		const stub = await startClaimableStub();
+		const { code, stdout, stderr } = await runCli(
+			["claim", "create", "--no-env-pull"],
+			{},
+			undefined,
+			stub.origin,
+		);
+
+		expect(code).toBe(0);
+		expect(stdout).toMatch(
+			new RegExp(`^Project ID\\s+${stubProject.id}$`, "m"),
+		);
+		expect(stderr).toBe(`${claimStep}\n`);
+	});
+
+	test("keeps JSON stdout to the result object", async () => {
+		const stub = await startClaimableStub();
+		const { code, stdout, stderr } = await runCli(
+			["claim", "create", "--no-env-pull", "--output", "json"],
+			{},
+			undefined,
+			stub.origin,
+		);
+
+		expect(code).toBe(0);
+		expect(JSON.parse(stdout)).toEqual({
+			project_id: stubProject.id,
+			branch_id: stubProject.branchId,
+			region_id: "aws-us-east-2",
+			state: "unclaimed",
+			project_expires_at: stubProject.expiresAt,
+			granted_capabilities: ["postgres"],
+			denied_capabilities: [],
+		});
+		expect(stderr).toBe(`${claimStep}\n`);
+	});
+});
+
+describe("me in a Claimable Neon project directory", () => {
+	const projectId = "polished-cloud-06426355";
+	const expiresAt = "2099-01-01T00:00:00.000Z";
+	const linkClaimable =
+		(origin: string) =>
+		({
+			configDir,
+			contextFile,
+		}: {
+			configDir: string;
+			contextFile: string;
+		}) => {
+			writeClaimableCredentials(configDir, {
+				version: 1,
+				origin,
+				registrationId: "reg_test",
+				projectId,
+				branchId: "br-still-unit-12345678",
+				identityAssertion: "assertion",
+				expiresAt,
+				assertionExpires: 4_000_000_000,
+			});
+			writeFileSync(
+				contextFile,
+				JSON.stringify({ projectId, branch: "br-still-unit-12345678" }),
+			);
+		};
+
+	test("prints the claimable identity as JSON", async () => {
+		const stub = await startClaimableStub();
+		const { code, stdout, stderr } = await runCli(
+			["me", "--output", "json"],
+			{},
+			linkClaimable(stub.origin),
+		);
+
+		expect(stderr).toBe("");
+		expect(code).toBe(0);
+		expect(JSON.parse(stdout)).toEqual({
+			auth_method: "claimable",
+			project_id: projectId,
+			project_expires_at: expiresAt,
+		});
+		expect(stub.seen).toEqual(["POST /v1/oauth2/token"]);
+	});
+
+	test("names the claimable project in the table", async () => {
+		const stub = await startClaimableStub();
+		const { code, stdout, stderr } = await runCli(
+			["me"],
+			{},
+			linkClaimable(stub.origin),
+		);
+
+		expect(stderr).toBe("");
+		expect(code).toBe(0);
+		expect(stdout).toMatch(new RegExp(`^Project ID\\s+${projectId}$`, "m"));
+		expect(stdout).toMatch(
+			new RegExp(`^Project Expires At\\s+${expiresAt}$`, "m"),
+		);
+		expect(stdout).toMatch(/^Authentication\s+Claimable project$/m);
 	});
 });
 

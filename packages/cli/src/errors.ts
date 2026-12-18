@@ -8,6 +8,9 @@ export class DetailedError extends Error {
 	}
 }
 
+/** No project was given or linked, and the API key cannot list projects to pick one. */
+export class ProjectNotLinkedError extends Error {}
+
 export type ErrorCode =
 	| "REQUEST_TIMEOUT"
 	| "NETWORK_ERROR"
@@ -21,6 +24,9 @@ export type ErrorCode =
 	| "NEON_INIT_FAILED"
 	| "NON_INTERACTIVE"
 	| "AUTH_TIMEOUT"
+	| "AUTH_REJECTED"
+	| "AUTH_EXPIRED"
+	| "NOT_SIGNED_IN"
 	| "NODE_VERSION_UNSUPPORTED"
 	| "GIT_NOT_FOUND"
 	| "SKILLS_CLI_FAILED"
@@ -28,21 +34,41 @@ export type ErrorCode =
 	| "PLUGINS_CLI_FAILED"
 	| "DEPENDENCY_INSTALL_FAILED"
 	| "LEGACY_FUNCTION_ENV_KEY"
+	| "PROJECT_NOT_LINKED"
+	| "PROJECT_NOT_ACCESSIBLE"
+	| "AMBIGUOUS_BRANCH_ROLE"
+	| "FUNCTION_BUILD_UNFINISHED"
 	| "UNKNOWN_ERROR";
 
 // First match wins: a skills CLI failure caused by a missing git is GIT_NOT_FOUND.
 const ERROR_MATCHERS = [
 	[/^Unknown command: (.*)$/, "UNKNOWN_COMMAND"],
 	[/^Missing required argument: (.*)$/, "MISSING_ARGUMENT"],
+	[/^Pass a question: /, "MISSING_ARGUMENT"],
 	[/^Failed to open web browser. (.*)$/, "AUTH_BROWSER_FAILED"],
 	[/^Setup did not finish\.$/, "NEON_INIT_FAILED"],
 	[/^No interactive terminal\./, "NON_INTERACTIVE"],
 	[/^Authentication timed out after /, "AUTH_TIMEOUT"],
+	[/^The Neon authorization server rejected the sign-in: /, "AUTH_REJECTED"],
+	// Before NOT_SIGNED_IN, which would also match the no-terminal wording.
+	[
+		/^(?:Not signed in: p|Cannot run interactive auth in CI\. P)rofile "[^"]*" holds a session that has expired/,
+		"AUTH_EXPIRED",
+	],
+	[
+		/^Not signed in: .*no terminal to start a browser sign-in/,
+		"NOT_SIGNED_IN",
+	],
 	[/^neon skills needs Node\.js /, "NODE_VERSION_UNSUPPORTED"],
 	[/needs npx \(Node\.js\)/, "NPX_NOT_FOUND"],
 	[/spawn git ENOENT/, "GIT_NOT_FOUND"],
+	// Unanchored: a partial skills failure wraps the sentence in its own.
 	[
-		/^(Failed to install Neon agent skills|skills CLI failed)/,
+		/(?:Installing the Neon plugin|Downloading Neon skills) needs Git, /,
+		"GIT_NOT_FOUND",
+	],
+	[
+		/^(Failed to install Neon agent skills|skills CLI failed|Could not read npm's release settings)/,
 		"SKILLS_CLI_FAILED",
 	],
 	[/^Cannot install the Neon plugin for /, "AGENT_COMMAND_UNAVAILABLE"],
@@ -54,8 +80,30 @@ const ERROR_MATCHERS = [
 	[/^Could not reach neonstatus\.com /, "NETWORK_ERROR"],
 	[/^Timed out waiting for neonstatus\.com /, "REQUEST_TIMEOUT"],
 	[
+		/^Could not read .+ from (api\.github\.com|raw\.githubusercontent\.com): the connection failed\./,
+		"NETWORK_ERROR",
+	],
+	[
+		/^Could not read .+ from (api\.github\.com|raw\.githubusercontent\.com): the request did not finish within /,
+		"REQUEST_TIMEOUT",
+	],
+	[
 		/ (is|are) no longer pulled\. Pull NEON_BRANCH_ID /,
 		"LEGACY_FUNCTION_ENV_KEY",
+	],
+	[/^No Neon project is linked here/, "PROJECT_NOT_LINKED"],
+	[
+		/^Project '[^']+' was not found, or .+ cannot access it\./,
+		"PROJECT_NOT_ACCESSIBLE",
+	],
+	[
+		/ roles and none is "neondb_owner"; cannot auto-pick\./,
+		"AMBIGUOUS_BRANCH_ROLE",
+	],
+	// Unanchored: checkout wraps the apply error in its own sentence.
+	[
+		/function deployments were not confirmed complete/,
+		"FUNCTION_BUILD_UNFINISHED",
 	],
 ] as const;
 
@@ -147,7 +195,12 @@ export const isNetworkError = (err: unknown): boolean => {
 		if (code !== undefined && NETWORK_ERROR_CODES.has(code)) {
 			return true;
 		}
+		// A PlatformError says what went wrong itself, and may quote another tool: uv's
+		// "Failed to fetch: <index url>" is about a package index, not the Neon API. Its
+		// cause, if any, is still checked.
+		const platformError = code?.startsWith("PLATFORM_") === true;
 		if (
+			!platformError &&
 			current instanceof Error &&
 			NETWORK_ERROR_MESSAGE_PATTERN.test(current.message)
 		) {
@@ -156,4 +209,61 @@ export const isNetworkError = (err: unknown): boolean => {
 		current = (current as { cause?: unknown }).cause;
 	}
 	return false;
+};
+
+/**
+ * Stands in for a flag value the CLI rejected. Error messages are sent as `CLI Error`
+ * telemetry, and a value typed into the wrong flag is sometimes a pasted secret, so an error
+ * names only values it can vouch for (a valid choice, a key it knows) and replaces the rest.
+ */
+export const REDACTED_INVALID_VALUE = "<redacted invalid value>";
+
+/**
+ * ` Did you mean x?` for rejected values within two edits of a valid choice, else `""`. The
+ * error cannot show what was typed, so a near miss is named by the choice it was close to.
+ */
+export const didYouMean = (
+	rejected: readonly string[],
+	choices: readonly string[],
+): string => {
+	const suggestions = [
+		...new Set(
+			rejected
+				.map((value) => closestChoice(value, choices))
+				.filter((choice): choice is string => choice !== undefined),
+		),
+	];
+	return suggestions.length > 0
+		? ` Did you mean ${suggestions.join(" or ")}?`
+		: "";
+};
+
+const closestChoice = (
+	value: string,
+	choices: readonly string[],
+): string | undefined => {
+	const closest = choices
+		.map((choice) => [choice, editDistance(value, choice)] as const)
+		.sort((a, b) => a[1] - b[1])[0];
+	return closest && closest[1] <= 2 ? closest[0] : undefined;
+};
+
+const editDistance = (left: string, right: string): number => {
+	let previous = Array.from(
+		{ length: right.length + 1 },
+		(_, index) => index,
+	);
+	for (let leftIndex = 1; leftIndex <= left.length; leftIndex += 1) {
+		const current = [leftIndex];
+		for (let rightIndex = 1; rightIndex <= right.length; rightIndex += 1) {
+			current[rightIndex] = Math.min(
+				(previous[rightIndex] ?? 0) + 1,
+				(current[rightIndex - 1] ?? 0) + 1,
+				(previous[rightIndex - 1] ?? 0) +
+					(left[leftIndex - 1] === right[rightIndex - 1] ? 0 : 1),
+			);
+		}
+		previous = current;
+	}
+	return previous[right.length] ?? right.length;
 };

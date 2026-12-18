@@ -15,12 +15,17 @@ import {
 	describe,
 	expect,
 	test,
+	vi,
 } from "vitest";
 import {
 	buildFunctionBundle,
 	ESM_CJS_INTEROP_BANNER,
 } from "./function-bundle.js";
-import type { NativeTraceDeps } from "./native-packages.js";
+import {
+	type ArchiveLimits,
+	DEFAULT_ARCHIVE_LIMITS,
+	type NativeTraceDeps,
+} from "./native-packages.js";
 
 let dir: string;
 beforeAll(() => {
@@ -128,6 +133,17 @@ const pkgJson = (
 	);
 
 describe("buildFunctionBundle", () => {
+	test("packages a python314 function as Python, never as Node", async () => {
+		// A directory without a uv.lock fails the Python path's first check, before anything
+		// runs. The Node path would have bundled the directory as JavaScript.
+		await expect(
+			buildFunctionBundle({
+				...fn(join(dir, "api")),
+				runtime: "python314",
+			}),
+		).rejects.toThrow('Function "fn1": no uv.lock in');
+	});
+
 	test("bundles a handler with esbuild and returns a ZIP containing index.mjs (no sourcemap)", async () => {
 		const helper = join(dir, "shared.ts");
 		writeFileSync(helper, "export const greeting = 'hello from neon';\n");
@@ -264,14 +280,22 @@ describe("buildFunctionBundle staging external package files", () => {
 			banner: { js: ESM_CJS_INTEROP_BANNER },
 			logLevel: "silent",
 		});
-		const expected = zipSync(
-			{ "index.mjs": baseline.outputFiles[0].contents },
-			{ level: 6 },
-		);
+		// fflate stamps every entry with Date.now() at two-second resolution, so both archives
+		// must be zipped under the same clock or a boundary between them changes the bytes.
+		vi.useFakeTimers({ toFake: ["Date"] });
+		vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
+		try {
+			const expected = zipSync(
+				{ "index.mjs": baseline.outputFiles[0].contents },
+				{ level: 6 },
+			);
 
-		const bundle = await buildFunctionBundle(fn(source));
-		expect(Object.keys(unzipSync(bundle))).toEqual(["index.mjs"]);
-		expect(sha256(bundle)).toBe(sha256(expected));
+			const bundle = await buildFunctionBundle(fn(source));
+			expect(Object.keys(unzipSync(bundle))).toEqual(["index.mjs"]);
+			expect(sha256(bundle)).toBe(sha256(expected));
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	test("does not install or trace anything when the list is absent", async () => {
@@ -558,13 +582,20 @@ describe("buildFunctionBundle staging external package files", () => {
 			randomFillSync(big, offset, Math.min(65536, big.length - offset));
 		}
 
-		const message = await buildFunctionBundle(fn(source, ["fake-addon"]), {
-			onWarning: collectWarning,
-			nativeDeps: fakeNativeDeps({
-				"node_modules/fake-addon/package.json": pkgJson("fake-addon"),
-				"node_modules/fake-addon/lib/huge.so.1": big,
-			}),
-		}).then(
+		// The real 256 MiB limit would need a 256 MiB random file. This path has no limits
+		// option, so lower the default it reads instead.
+		const message = await withDefaultLimits(
+			{ maxZipBytes: 10 * 1024 * 1024 },
+			() =>
+				buildFunctionBundle(fn(source, ["fake-addon"]), {
+					onWarning: collectWarning,
+					nativeDeps: fakeNativeDeps({
+						"node_modules/fake-addon/package.json":
+							pkgJson("fake-addon"),
+						"node_modules/fake-addon/lib/huge.so.1": big,
+					}),
+				}),
+		).then(
 			() => "unexpectedly succeeded",
 			(e: unknown) => (e as Error).message,
 		);
@@ -576,6 +607,20 @@ describe("buildFunctionBundle staging external package files", () => {
 
 const unzipEntries = (zip: Uint8Array): Record<string, Uint8Array> =>
 	unzipSync(zip);
+
+/** Run `body` with {@link DEFAULT_ARCHIVE_LIMITS} changed, and restore them afterwards. */
+async function withDefaultLimits<T>(
+	limits: Partial<ArchiveLimits>,
+	body: () => Promise<T>,
+): Promise<T> {
+	const saved = { ...DEFAULT_ARCHIVE_LIMITS };
+	Object.assign(DEFAULT_ARCHIVE_LIMITS, limits);
+	try {
+		return await body();
+	} finally {
+		Object.assign(DEFAULT_ARCHIVE_LIMITS, saved);
+	}
+}
 
 const textOf = (data: Uint8Array): string => new TextDecoder().decode(data);
 
@@ -714,10 +759,11 @@ describe("buildFunctionBundle (inline function bundler)", () => {
 	});
 
 	test("enforces the archive limits on an inline bundler's output", async () => {
-		// Allocating megabytes would slow this check without increasing coverage.
+		// Allocating megabytes would slow this check without increasing coverage. Every
+		// file shares one buffer, and the entry count is checked before anything is zipped.
 		const entry = new TextEncoder().encode("export default {};");
 		const files: FunctionBundle = { "index.mjs": entry };
-		for (let i = 0; i < 4100; i++) {
+		for (let i = 0; i < DEFAULT_ARCHIVE_LIMITS.maxEntries; i++) {
 			files[`chunk-${i}.mjs`] = entry;
 		}
 

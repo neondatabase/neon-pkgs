@@ -1,4 +1,8 @@
 import {
+	DEFAULT_PYTHON_ENTRYPOINT,
+	type FunctionTriggerDef,
+} from "@neon/config/v1";
+import {
 	classify,
 	entryObject,
 	findConfigObject,
@@ -51,10 +55,26 @@ export type ConfigEdit =
 			slug: string;
 			name: string;
 			source: string;
-			env?: readonly string[];
+			env?: readonly FunctionEnvEntry[];
+			/**
+			 * `"process-env"` writes `KEY: process.env.KEY!` for a project whose `@neon/config`
+			 * predates `{ value, required }` declarations (1.13.0).
+			 */
+			envForm?: "declaration" | "process-env";
 			typescript?: boolean;
+			/**
+			 * A Python function: written one property per line, with its app and build. An app
+			 * of `main:app` is left out, since neon.ts defaults to it.
+			 */
+			python?: { entrypoint: string; build?: string };
 	  }
-	| { kind: "bucket"; name: string; access: "private" | "public_read" };
+	| { kind: "bucket"; name: string; access?: "private" | "public_read" }
+	| ({ kind: "trigger"; name: string } & FunctionTriggerDef);
+
+export type FunctionEnvEntry = {
+	name: string;
+	required: boolean | "default-branch";
+};
 
 export type ConfigEditResult = {
 	source: string;
@@ -83,6 +103,7 @@ const KEY_ORDER: readonly string[] = [
 	"triggers",
 	"preview",
 	"branch",
+	"envFiles",
 	"experimental",
 ];
 
@@ -482,10 +503,10 @@ const dataApiIsExternal = (parsed: Parsed): boolean => {
 	]);
 };
 
-/** A named entry (a function or a bucket) inside `functions` / `buckets`. */
+/** A named entry inside `functions`, `buckets`, or `triggers`. An existing one is left as it is. */
 const addNamed = (
 	parsed: Parsed,
-	container: "functions" | "buckets",
+	container: "functions" | "buckets" | "triggers",
 	name: string,
 	entryLines: readonly string[],
 ): Step => {
@@ -519,6 +540,33 @@ const addNamed = (
 	};
 };
 
+const renderTrigger = (
+	trigger: Extract<ConfigEdit, { kind: "trigger" }>,
+): string => {
+	const fields: Record<string, string | boolean | undefined> =
+		trigger.type === "schedule"
+			? {
+					type: trigger.type,
+					function: trigger.function,
+					cron: trigger.cron,
+					functionPath: trigger.functionPath,
+					enabled: trigger.enabled,
+				}
+			: {
+					type: trigger.type,
+					function: trigger.function,
+					bucket: trigger.bucket,
+					prefix: trigger.prefix,
+					functionPath: trigger.functionPath,
+					enabled: trigger.enabled,
+				};
+	return `{ ${Object.entries(fields)
+		.flatMap(([key, value]) =>
+			value === undefined ? [] : [`${key}: ${JSON.stringify(value)}`],
+		)
+		.join(", ")} }`;
+};
+
 const apply = (source: string, edit: ConfigEdit): ConfigEditResult => {
 	const steps: Step[] = [];
 	let current = source;
@@ -549,24 +597,64 @@ const apply = (source: string, edit: ConfigEdit): ConfigEditResult => {
 		case "function": {
 			const assertion = edit.typescript === false ? "" : "!";
 			const env = edit.env?.length
-				? `, env: { ${edit.env
-						.map(
-							(name) =>
-								`${renderKey(name)}: process.env.${name}${assertion}`,
+				? `{ ${edit.env
+						.map(({ name, required }) =>
+							edit.envForm === "process-env"
+								? `${renderKey(name)}: process.env.${name}${assertion}`
+								: `${renderKey(name)}: { value: process.env.${name}, required: ${JSON.stringify(required)} }`,
 						)
 						.join(", ")} }`
+				: undefined;
+			const { python } = edit;
+			run((parsed) =>
+				addNamed(
+					parsed,
+					"functions",
+					edit.slug,
+					python
+						? [
+								`${renderKey(edit.slug)}: {`,
+								...[
+									`name: ${JSON.stringify(edit.name)},`,
+									`source: ${JSON.stringify(edit.source)},`,
+									'runtime: "python314",',
+									...(python.entrypoint !==
+									DEFAULT_PYTHON_ENTRYPOINT
+										? [
+												`entrypoint: ${JSON.stringify(python.entrypoint)},`,
+											]
+										: []),
+									...(python.build !== undefined
+										? [
+												`build: ${JSON.stringify(python.build)},`,
+											]
+										: []),
+									...(env ? [`env: ${env},`] : []),
+								].map((line) => parsed.unit + line),
+								"},",
+							]
+						: [
+								`${renderKey(edit.slug)}: { name: ${JSON.stringify(edit.name)}, source: ${JSON.stringify(edit.source)}${env ? `, env: ${env}` : ""} },`,
+							],
+				),
+			);
+			break;
+		}
+		case "bucket": {
+			const access = edit.access
+				? ` access: ${JSON.stringify(edit.access)} `
 				: "";
 			run((parsed) =>
-				addNamed(parsed, "functions", edit.slug, [
-					`${renderKey(edit.slug)}: { name: ${JSON.stringify(edit.name)}, source: ${JSON.stringify(edit.source)}${env} },`,
+				addNamed(parsed, "buckets", edit.name, [
+					`${renderKey(edit.name)}: {${access}},`,
 				]),
 			);
 			break;
 		}
-		case "bucket":
+		case "trigger":
 			run((parsed) =>
-				addNamed(parsed, "buckets", edit.name, [
-					`${renderKey(edit.name)}: { access: ${JSON.stringify(edit.access)} },`,
+				addNamed(parsed, "triggers", edit.name, [
+					`${renderKey(edit.name)}: ${renderTrigger(edit)},`,
 				]),
 			);
 			break;

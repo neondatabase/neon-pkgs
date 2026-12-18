@@ -84,7 +84,7 @@ export const builder = (argv: yargs.Argv) =>
 		})
 		.options({
 			"project-id": {
-				describe: "Project ID",
+				describe: "Project ID (default: .neon, else NEON_PROJECT_ID)",
 				type: "string",
 				coerce: single("project-id"),
 			},
@@ -164,8 +164,8 @@ export const builder = (argv: yargs.Argv) =>
 		.epilogue(
 			[
 				"query_range requires a LogQL query and accepts --since, --start, --end, --limit and --direction. labels and label/<name>/values accept the time bounds and an optional stream selector without line filters. Use entity_type, not source, in Loki selectors.",
-				"Output: --output json (default) or --output yaml. data.result groups lines by stream labels; each values entry is [timestamp, line], with timestamps kept as nanosecond strings. There is no continuation cursor: a result with --limit lines, or the server's cap of 10,000, may be incomplete, and the cap adds no warnings entry. Narrow the time window or selector to retrieve complete results.",
-				"Neon supports stream selectors and line filters; metric queries, parser stages and live tailing are unsupported. Instant queries are unsupported.",
+				"Output: --output json (default) or --output yaml. For log queries, data.result groups lines by stream labels; each values entry is [timestamp, line], with timestamps kept as nanosecond strings. There is no continuation cursor: a result with --limit lines, or the server's cap of 10,000, may be incomplete, and the cap adds no warnings entry. Narrow the time window or selector to retrieve complete results.",
+				'Neon supports stream selectors, line filters and string metadata filters such as {entity_type="pg_endpoint"} | log_source="postgres". The one metric form is sum by (<stream labels>) (count_over_time(<log query>[<interval>])), which returns data.resultType "matrix" with [unix_seconds, "count"] pairs. Each point counts the <interval> before it: size the interval to about 1/60 of the window and read the trend rather than adding points up. Other metric queries, parser stages, live tailing and instant queries are unsupported.',
 				"For structured filters, human-readable tables and cursor pagination, use neon logs query --help.",
 				"Uses /telemetry/v1 on the origin selected by --api-host or NEON_API_HOST. Availability depends on the project's region and telemetry rollout. See https://neon.com/docs/cli/logs#loki-read-api",
 			].join("\n\n"),

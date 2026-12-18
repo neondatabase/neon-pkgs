@@ -2,6 +2,7 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import type { SetupNeonMcpOptions } from "../commands/mcp.js";
 import type { InstallPluginsOptions } from "../commands/plugins.js";
 import type { InstallSkillsOptions } from "../commands/skills.js";
+import { didYouMean, REDACTED_INVALID_VALUE } from "../errors.js";
 import type { AgentType } from "../mcp/agents.js";
 import { mcpInstallableAgents } from "../mcp/targets.js";
 import {
@@ -186,7 +187,8 @@ export const noDetectedAgentsMessage = (input: {
 	/** `project-then-installed`: project folders, else the host CLI agent, else installed apps. */
 	scope: "project" | "global" | "project-then-installed";
 	supported: readonly string[];
-	fix: "run-without-yes" | "pass-yes";
+	/** `run-in-terminal`: no prompt and no -y, after the same detection as -y. */
+	fix: "run-without-yes" | "pass-yes" | "run-in-terminal";
 	nameAgent?: boolean;
 }): string => {
 	const lead =
@@ -195,7 +197,10 @@ export const noDetectedAgentsMessage = (input: {
 			: "No coding agents detected.";
 	const name = input.nameAgent === true;
 	let hint: string;
-	if (input.fix === "pass-yes") {
+	if (input.fix === "run-in-terminal") {
+		hint =
+			"Pass --agent <name>, run this command from a supported agent, or run it in a terminal to pick one.";
+	} else if (input.fix === "pass-yes") {
 		const detected =
 			input.scope === "project"
 				? "Pass -y to use project folders, else the host CLI agent"
@@ -574,7 +579,7 @@ export const resolveNamedAgents = (raw: readonly string[]): AgentType[] => {
 		const id = tryResolveAddMcpAgentId(item);
 		if (!id) {
 			throw new Error(
-				`Unknown agent: "${item}". Supported agents: ${available.join(", ")}`,
+				`Unknown agent: ${REDACTED_INVALID_VALUE}.${didYouMean([item], available)} Supported agents: ${available.join(", ")}`,
 			);
 		}
 		resolved.push(id);

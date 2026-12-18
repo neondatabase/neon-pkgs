@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { NeonClientError } from "@neon/sdk";
 import * as z from "zod";
 import { pathInputDescriptions } from "../../../descriptions.gen.js";
+import { NeonToolCallerError } from "../../caller-error.js";
 import {
 	bindTool,
 	publishedId,
@@ -9,18 +10,22 @@ import {
 } from "../../ergonomic/bind.js";
 import {
 	projectIdField,
-	refuseInReadOnly,
 	resolveConnection,
-	SQL_METADATA,
+	sqlMetadata,
 } from "./connection.js";
 import { withTemporaryBranch } from "./migrations.js";
-import { extractExecutionMetrics, extractTableNamesFromPlan } from "./plan.js";
+import {
+	extractExecutionMetrics,
+	extractTablesFromPlan,
+	hasPlanDocument,
+} from "./plan.js";
 import {
 	explainStatement,
-	runTransaction,
+	runStatementsInOrder,
+	sqlRowsOutputSchema,
 	sqlWriteAnnotations,
 } from "./run.js";
-import { describeTableAt } from "./schema.js";
+import { describeTableAt, tableSchemaOutputSchema } from "./schema.js";
 
 export const prepareQueryTuningInputSchema = z.strictObject({
 	sql: z.string().describe("The slow SQL statement to analyze."),
@@ -72,6 +77,32 @@ export const completeQueryTuningInputSchema = z.strictObject({
 		),
 });
 
+const prepareQueryTuningOutputSchema = z.looseObject({
+	complete: z
+		.looseObject({
+			tuning_id: z.string(),
+			database_name: z.string(),
+			project_id: z.string(),
+			temporary_branch_id: z.string(),
+			role_name: z.string().nullish(),
+		})
+		.describe("The values that apply or discard the tuning."),
+	execution_plan: sqlRowsOutputSchema.describe("EXPLAIN ANALYZE output."),
+	table_schemas: z
+		.array(
+			z.looseObject({
+				tableName: z.string(),
+				schema: tableSchemaOutputSchema,
+				formatted: z.string(),
+			}),
+		)
+		.describe("Schemas of the tables the query reads."),
+	sql: z.string(),
+	baseline_metrics: z
+		.looseObject({})
+		.describe("Execution and planning time, cost, rows, and buffer usage."),
+});
+
 export const prepareQueryTuningTool = (options: ToolClientOptions) =>
 	bindTool(
 		options,
@@ -82,6 +113,7 @@ export const prepareQueryTuningTool = (options: ToolClientOptions) =>
 			description:
 				"Runs EXPLAIN ANALYZE for a slow query on a new temporary branch; returns the plan, table schemas, and a tuning_id. Try changes there with {{sql.run}} and {{sql.explain}}, then always call {{queryTuning.complete}} with the complete object so the branch is deleted. Not {{migrations.prepare}}.",
 			inputSchema: prepareQueryTuningInputSchema,
+			outputSchema: prepareQueryTuningOutputSchema,
 			annotations: {
 				readOnlyHint: false,
 				destructiveHint: false,
@@ -89,10 +121,9 @@ export const prepareQueryTuningTool = (options: ToolClientOptions) =>
 				openWorldHint: false,
 			},
 			requiresApproval: true,
-			metadata: SQL_METADATA,
+			metadata: sqlMetadata(false),
 		},
 		async (neonClient, input, signal, context) => {
-			refuseInReadOnly(context);
 			const projectId = input.project_id;
 			return withTemporaryBranch(
 				neonClient,
@@ -112,11 +143,15 @@ export const prepareQueryTuningTool = (options: ToolClientOptions) =>
 						context,
 						signal,
 					);
-					const tableNames = extractTableNamesFromPlan(executionPlan);
-					if (tableNames.length === 0) {
-						throw new NeonClientError(
-							"No tables found in execution plan. Cannot proceed with optimization.",
-						);
+					const tables = extractTablesFromPlan(executionPlan);
+					if (tables.length === 0) {
+						const message =
+							"No tables found in execution plan. Cannot proceed with optimization.";
+						// A plan that reads no table is the query's; rows that hold no
+						// plan at all are a malformed EXPLAIN result.
+						throw hasPlanDocument(executionPlan)
+							? new NeonToolCallerError(message)
+							: new NeonClientError(message);
 					}
 					const connection = await resolveConnection(
 						neonClient,
@@ -125,11 +160,11 @@ export const prepareQueryTuningTool = (options: ToolClientOptions) =>
 						signal,
 					);
 					const tableSchemas = await Promise.all(
-						tableNames.map(async (tableName) => {
+						tables.map(async ({ name: tableName, quotedName }) => {
 							try {
 								const schema = await describeTableAt(
 									connection.uri,
-									tableName,
+									quotedName,
 									signal,
 								);
 								return {
@@ -168,6 +203,13 @@ export const prepareQueryTuningTool = (options: ToolClientOptions) =>
 		},
 	);
 
+const completeQueryTuningOutputSchema = z.looseObject({
+	message: z.string().describe("What ran, one step per line."),
+	appliedChanges: z.array(z.string()).nullish(),
+	results: z.array(sqlRowsOutputSchema).nullish(),
+	deletedBranches: z.array(z.string()).nullish(),
+});
+
 export const completeQueryTuningTool = (options: ToolClientOptions) =>
 	bindTool(
 		options,
@@ -178,20 +220,22 @@ export const completeQueryTuningTool = (options: ToolClientOptions) =>
 			description:
 				"Applies or discards query-tuning changes and deletes the temporary branch. NEVER run autonomously. Pass the complete object from {{queryTuning.prepare}} and suggested_sql_statements; apply_changes true applies, omitted discards. Call it even when the user rejects.",
 			inputSchema: completeQueryTuningInputSchema,
+			outputSchema: completeQueryTuningOutputSchema,
 			annotations: sqlWriteAnnotations,
 			requiresApproval: true,
-			metadata: SQL_METADATA,
+			metadata: sqlMetadata(false),
 		},
 		async (neonClient, input, signal, context) => {
-			refuseInReadOnly(context);
 			const operationLog: string[] = [];
-			let results: Awaited<ReturnType<typeof runTransaction>> | undefined;
+			let results:
+				| Awaited<ReturnType<typeof runStatementsInOrder>>
+				| undefined;
 			if (
 				input.apply_changes &&
 				input.suggested_sql_statements.length > 0
 			) {
 				operationLog.push("Applying optimizations to main branch...");
-				results = await runTransaction(
+				results = await runStatementsInOrder(
 					neonClient,
 					{
 						project_id: input.project_id,

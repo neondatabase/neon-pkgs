@@ -86,6 +86,36 @@ afterEach(() => {
 });
 
 describe("trusted direct subscriptions", () => {
+	it("passes its wrapper identity through the hidden client without opening extra connections", async () => {
+		useFakeWebSocket();
+		const realtime = createRealtime({
+			secret: SECRET,
+			db: "app",
+			url: "ws://live.test/v1",
+			wrapper: "durable_streams",
+		});
+		try {
+			await realtime.subscribe(messagesByOwner("alice"));
+			await realtime.subscribe(messagesByOwner("bob"));
+			expect(FakeWebSocket.instances).toHaveLength(1);
+			const socket = defined(FakeWebSocket.instances[0]);
+			socket.open();
+			socket.receive({ type: "ready" });
+			expect(JSON.parse(String(socket.sent[0]?.metadata))).toMatchObject({
+				sdk: "javascript",
+				wrapper: "durable_streams",
+			});
+			expect(
+				socket.sent.filter((message) => message.type === "client_info"),
+			).toHaveLength(1);
+			expect(
+				socket.sent.filter((message) => message.type === "subscribe"),
+			).toHaveLength(2);
+		} finally {
+			realtime.close();
+		}
+	});
+
 	it("forwards diagnostics to the hidden client", async () => {
 		useFakeWebSocket();
 		const events: string[] = [];
@@ -129,7 +159,7 @@ describe("trusted direct subscriptions", () => {
 		const socket = connectAndAdmit();
 		baselineSync(socket, "hello");
 		expect(socket.url).toBe("ws://live.test/v1");
-		expect(socket.protocols).toBe("neon.realtime.v2");
+		expect(socket.protocols).toBe("neon.realtime.v4");
 		expect(subscription.getSnapshot()).toMatchObject({
 			status: "live",
 			data: [{ id: 1, body: "hello" }],
@@ -216,9 +246,15 @@ describe("trusted direct subscriptions", () => {
 		).authorization;
 
 		await vi.advanceTimersByTimeAsync(50_000);
-		await flushWebCrypto();
+		await vi.waitFor(() => {
+			expect(
+				socket.sent.find((message) => message.type === "renew"),
+			).toMatchObject({
+				type: "renew",
+				live_id: "41",
+			});
+		});
 		const renewal = socket.sent.find((message) => message.type === "renew");
-		expect(renewal).toMatchObject({ type: "renew", live_id: "41" });
 		expect(defined(renewal).authorization).not.toBe(initialCapability);
 		socket.receive({ type: "renewed", live_id: "41" });
 		await Promise.resolve();
@@ -342,6 +378,7 @@ function baselineSync(
 ): void {
 	socket.receive({
 		type: "baseline_sync_start",
+		scope: { kind: "all" },
 		live_id: liveId,
 		epoch,
 		baseline_sync_attempt: "1",

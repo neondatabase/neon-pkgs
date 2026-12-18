@@ -83,7 +83,7 @@ export const builder = (argv: yargs.Argv) =>
 		.usage("$0 data-api <sub-command> [options]")
 		.options({
 			"project-id": {
-				describe: "Project ID",
+				describe: "Project ID (default: .neon, else NEON_PROJECT_ID)",
 				type: "string",
 			},
 			branch: {
@@ -123,7 +123,7 @@ export const builder = (argv: yargs.Argv) =>
 					"add-default-grants": {
 						type: "boolean",
 						describe:
-							"Grant all permissions on tables in the public schema to authenticated users",
+							"Grant authenticated users read and write access to public-schema tables, including tables the database owner creates later",
 					},
 					"skip-auth-schema": {
 						type: "boolean",

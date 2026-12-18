@@ -1,11 +1,20 @@
 import { resolve } from "node:path";
+import { selectProfileName } from "../_shared/profiles.js";
 import {
 	type CommandAgentSetup,
 	recordCommandSuccessExtras,
 	takeCommandSuccessExtras,
 } from "../analytics.js";
+import { SignInTimeoutError } from "../auth.js";
+import {
+	authAudience,
+	canSignInUnattended,
+	signInGuidance,
+	UNATTENDED_SIGN_IN_SECONDS,
+} from "../auth_context.js";
 import { DEFAULT_CLAIMABLE_ORIGIN } from "../claimable/api.js";
 import { readLinkedClaimableCredentials } from "../claimable/state.js";
+import { expiredSessionProfile } from "../commands/auth.js";
 import { create as createClaimableProject } from "../commands/claim.js";
 import {
 	type ConfigInitProps,
@@ -13,13 +22,17 @@ import {
 	initCmd,
 } from "../commands/config.js";
 import type { EnvPullProps, PullOutcome } from "../commands/env.js";
-import { quoteFlagValue, runLink } from "../commands/link.js";
+import { runLink } from "../commands/link.js";
 import { defaultDir } from "../config.js";
 import {
 	CONFIG_INIT_SERVICES,
 	parseConfigInitServices,
 } from "../config_template.js";
-import { contextBranch, readContextFile } from "../context.js";
+import {
+	contextBranch,
+	neonConfigFilename,
+	readContextFile,
+} from "../context.js";
 import { log } from "../log.js";
 import { type AgentType, getAgentDisplayName } from "../mcp/agents.js";
 import { CannotMintApiKeyError } from "../mcp/mint.js";
@@ -32,10 +45,16 @@ import {
 	type UnusablePluginsCommand,
 	unusablePluginsCommands,
 } from "../plugins/targets.js";
-import { hasNeonConfigFile, neonConfigFilename } from "../project.js";
+import { hasNeonConfigFile } from "../project.js";
+import { SKILLS_MIN_NODE, skillsNodeError } from "../skills/run.js";
 import { skillsInstallableAgents } from "../skills/targets.js";
 import type { CommonProps } from "../types.js";
-import { getCliName } from "../utils/cli_name.js";
+import {
+	commandLine,
+	type FlagPairs,
+	getCliName,
+	quoteFlagValue,
+} from "../utils/cli_name.js";
 import {
 	inferPackageManager,
 	type PackageManager,
@@ -45,6 +64,7 @@ import {
 	pullInitEnv as defaultPullInitEnv,
 	type InitAuthOptions,
 	resolveInitConfigApi,
+	signInBeforeLink,
 } from "./auth.js";
 import { InitCancelled, raceSigint, restoreCursor } from "./cancelled.js";
 import {
@@ -77,6 +97,7 @@ import {
 	configInitNext,
 	envPullFailedNext,
 	existingConfigNext,
+	expiredSessionWarning,
 	installFailedNext,
 	MCP_API_KEY_NEEDS_AUTH,
 	MCP_SCOPED_NEEDS_PROJECT,
@@ -86,12 +107,14 @@ import {
 	mcpConfigLocationUnavailable,
 	mcpKeyFailedNext,
 	NO_AGENTS_FALLBACK_STATUS,
-	NON_TTY_LINK_NEEDS_AUTH,
 	namedAgentsUnavailable,
 	newConfigNext,
+	nonTtyLinkNeedsAuth,
 	offlinePinNext,
 	PROGRESS,
 	PROJECT_PINNED_OFFLINE,
+	signInStoppedNext,
+	skillsNeedNodeNext,
 	skippedLinkNext,
 	toolingFailedNext,
 	unattendedUnauthedNext,
@@ -104,6 +127,7 @@ import {
 	type InitFunnelAgentSetup,
 	type InitFunnelErrorStep,
 	type InitFunnelOutcome,
+	initErrorCode,
 	initStartProperties,
 	recordInitError,
 	recordInitExit,
@@ -162,11 +186,13 @@ export type InitConfigFn = (input: {
 	packageManager?: PackageManager;
 	install: boolean;
 	/**
-	 * The linked project, passed only when `data-api` is declared and init has credentials
-	 * for it, so the scaffolded `dataApi` follows the branch's live auth provider instead of
-	 * assuming Neon Auth.
+	 * The linked project, passed only when init has credentials for it and reads its branch:
+	 * to seed neon.ts from it (`fromBranch`), or when `data-api` is declared, so the
+	 * scaffolded `dataApi` follows the branch's live auth provider instead of assuming Neon Auth.
 	 */
 	project?: { projectId: string; branch?: string; auth: InitAuthOptions };
+	/** Write neon.ts from `project`'s branch, as `config init --from-branch` does. */
+	fromBranch?: boolean;
 }) => Promise<void>;
 
 export type InitClaimFn = (input: {
@@ -226,6 +252,8 @@ export type InitProps = CommonProps & {
 	pickServices?: () => Promise<NeonService[]>;
 	pickPackageManager?: () => Promise<PackageManager | undefined>;
 	linkProject?: RunLink;
+	/** How long `-y` waits for a sign-in it started for a coding agent (tests). */
+	signInTimeoutSeconds?: number;
 	createClaimable?: InitClaimFn;
 	initConfig?: InitConfigFn;
 	/** Overrides the trailing `env pull` (tests). Production calls the real one in-process. */
@@ -237,6 +265,8 @@ export type InitProps = CommonProps & {
 	detectAgent?: () => AgentType | null;
 	hasLocalCredentials?: (configDir: string) => boolean;
 	hasProjectPlugins?: (cwd: string) => Promise<boolean>;
+	/** The running Node.js version (tests). Defaults to `process.version`. */
+	nodeVersion?: string;
 };
 
 const isLinked = (contextFile: string): boolean => {
@@ -244,20 +274,16 @@ const isLinked = (contextFile: string): boolean => {
 	return typeof projectId === "string" && projectId.length > 0;
 };
 
-type FlagPairs = [string, string | undefined][];
-
-const commandLine = (command: string, pairs: FlagPairs): string =>
-	[
-		`${getCliName()} ${command}`,
-		...pairs.flatMap(([flag, value]) =>
-			value === undefined ? [] : [`${flag} ${quoteFlagValue(value)}`],
-		),
-	].join(" ");
-
 const deferredLinkCommands = (
 	props: InitProps,
 	inputs: InitLinkInputs,
-): { login: string; link: string; envPull: string } => {
+): {
+	login: string;
+	link: string;
+	claimCreate: string;
+	envPull: string;
+	saveKey: string;
+} => {
 	const session: FlagPairs = [
 		["--profile", props.profile],
 		[
@@ -282,9 +308,36 @@ const deferredLinkCommands = (
 			...context,
 			...session,
 		]),
+		// `claim create` refuses --profile.
+		claimCreate: commandLine("claim create", [
+			["--project-name", inputs.projectName],
+			["--region-id", inputs.regionId],
+			...context,
+			session[1],
+		]),
 		envPull: commandLine("env pull", [...context, ...session]),
+		// `--api-key -` refuses a terminal on stdin, so the key is piped in.
+		saveKey: `echo "$KEY" | ${commandLine(
+			`profile create ${quoteFlagValue(selectProfileName(props.profile))}`,
+			[["--api-key", "-"], session[1]],
+		)}`,
 	};
 };
+
+/** The ways to authenticate, with init's `--profile` and `--config-dir` in each command. */
+const initSignInGuidance = (
+	props: InitProps,
+	commands: { login: string; saveKey: string },
+): string =>
+	signInGuidance({
+		cli: getCliName(),
+		profile: selectProfileName(props.profile),
+		explicitProfile: Boolean(
+			props.profile?.trim() || process.env.NEON_PROFILE?.trim(),
+		),
+		audience: authAudience(),
+		commands: { signIn: commands.login, saveKey: commands.saveKey },
+	});
 
 const expandTelemetryServices = (
 	services: readonly NeonService[],
@@ -323,6 +376,19 @@ const warnUnusablePluginCommands = (
 				pluginsCommandProblemText(row),
 			);
 		}
+	}
+};
+
+const warnSkippedAgents = (
+	missing: readonly UnusablePluginsCommand[],
+): void => {
+	for (const row of missing) {
+		log.warning(
+			'Skipping %s: "%s" was not found on PATH. To set it up anyway, pass --agent %s.',
+			getAgentDisplayName(row.agent),
+			row.command.name,
+			row.agent,
+		);
 	}
 };
 
@@ -447,8 +513,8 @@ const pickOrDetectAgents = async (input: {
 };
 
 const defaultInitConfig: InitConfigFn = async (input) => {
-	// A failed credential read must not fail init: `initCmd` without a client writes the
-	// same neon.ts it always has, and says so.
+	// For the Data API read, a failed credential read must not fail init: `initCmd` without a
+	// client writes the same neon.ts it always has, and says so. Seeding has no such fallback.
 	let project: Pick<
 		ConfigInitProps,
 		| "apiClient"
@@ -483,6 +549,9 @@ const defaultInitConfig: InitConfigFn = async (input) => {
 					: {}),
 			};
 		} catch (error) {
+			if (input.fromBranch) {
+				throw error;
+			}
 			log.warning(
 				"Couldn't authenticate to read the Data API on the linked branch (%s); declaring it with Neon Auth.",
 				error instanceof Error ? error.message : String(error),
@@ -494,6 +563,7 @@ const defaultInitConfig: InitConfigFn = async (input) => {
 		install: input.install,
 		silent: true,
 		requireInstall: true,
+		...(input.fromBranch ? { fromBranch: true } : {}),
 		...(input.services !== undefined ? { services: input.services } : {}),
 		...(input.packageManager !== undefined
 			? { packageManager: input.packageManager }
@@ -532,6 +602,7 @@ export const runInit = async (props: InitProps): Promise<void> => {
 	const contextFile = resolve(cwd, props.contextFile);
 	const yes = props.yes === true;
 	const analytics = props.analytics !== false;
+	const nodeVersion = props.nodeVersion ?? process.version;
 	const named = resolveNamedAgents(props.agent ?? []);
 	assertNamedAgentTooling(named, "init", yes ? { yes: true } : undefined);
 	assertAgentSetupFlags({
@@ -608,7 +679,10 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			...(props.detectAgent ? { detectAgent: props.detectAgent } : {}),
 			...(props.hasLocalCredentials
 				? { hasLocalCredentials: props.hasLocalCredentials }
-				: {}),
+				: {
+						expiredSessionProfile: () =>
+							expiredSessionProfile({ ...auth, configDir }),
+					}),
 			interactive: yes ? false : undefined,
 		};
 		const detection = await detectInitEnvironment(detectOpts);
@@ -626,6 +700,9 @@ export const runInit = async (props: InitProps): Promise<void> => {
 
 		if (shouldPrintInitBanner(yes)) {
 			printInitBanner();
+		}
+		if (detection.expiredSession !== null) {
+			log.warning(expiredSessionWarning(detection.expiredSession));
 		}
 
 		const skipAgents = props.agentSetup === false;
@@ -695,6 +772,32 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			}
 		}
 
+		// Without credentials, -y signs in only for a coding agent on this machine, and only when it
+		// would link; anywhere else it leaves linking as a next step. The sign-in starts before the
+		// tooling installs so its wait overlaps them: agent harnesses kill long commands.
+		const signInUnattended =
+			yes &&
+			!detection.authenticated &&
+			props.link !== false &&
+			props.claimable !== true &&
+			!(alreadyLinked && !hasExplicitLinkInputs) &&
+			canSignInUnattended();
+		const signInTimeoutSeconds =
+			props.signInTimeoutSeconds ?? UNATTENDED_SIGN_IN_SECONDS;
+		let signInFailure: unknown;
+		let signInStopped: "timed-out" | "failed" | undefined;
+		let signedInHere = false;
+		let pendingSignIn:
+			| Promise<{ ok: true } | { ok: false; error: unknown }>
+			| undefined;
+		if (signInUnattended) {
+			printInitProgress(PROGRESS.auth);
+			pendingSignIn = signInBeforeLink(auth, signInTimeoutSeconds).then(
+				() => ({ ok: true as const }),
+				(error: unknown) => ({ ok: false as const, error }),
+			);
+		}
+
 		const recommended = mode === "recommended";
 		const targets = named.length > 0 ? named : detection.detectedAgents;
 		// Spawns `<command> --version`, so only the branches that may install a plugin run it.
@@ -710,7 +813,30 @@ export const runInit = async (props: InitProps): Promise<void> => {
 		};
 		const unavailablePluginAgents = (): AgentType[] =>
 			unusablePluginCommands().map((row) => row.agent);
+		// Copilot CLI and Grok Build are detected from config paths (~/.copilot, a project
+		// .mcp.json, .grok) that exist without their CLI installed.
+		const installedDetectedAgents = (): AgentType[] => {
+			const missing = new Set(
+				missingPluginCommands().map((row) => row.agent),
+			);
+			return detection.detectedAgents.filter((id) => !missing.has(id));
+		};
+		let warnedSkipped = false;
+		const unattendedDetectedAgents = (): AgentType[] => {
+			if (named.length > 0) {
+				return detection.detectedAgents;
+			}
+			if (!warnedSkipped) {
+				warnedSkipped = true;
+				warnSkippedAgents(missingPluginCommands());
+			}
+			return installedDetectedAgents();
+		};
 
+		// An unreadable stored credential still links, so the link step reports it, but cannot
+		// mint an MCP key, so MCP defaults to OAuth as it does when signed out.
+		const canMintMcpKey =
+			detection.authenticated && !detection.credentialUnreadable;
 		let tooling: InitToolingPlan = { setup: "skip" };
 		let mcpAuth: InitMcpAuthChoice | undefined = props.mcpAuth;
 		let mcpAuthChosen = props.mcpAuth !== undefined;
@@ -718,6 +844,8 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			props.mcpConfigLocation ?? "global";
 		let selectedSkills: readonly string[] | undefined = props.skill;
 		let delayMcp = false;
+		// Defaults install what this Node.js can run. Skills the user asked for still fail.
+		let defaultAgentSetup = recommended;
 
 		if (recommended) {
 			tooling =
@@ -728,15 +856,15 @@ export const runInit = async (props: InitProps): Promise<void> => {
 							unavailablePluginAgents(),
 						)
 					: recommendedTooling(
-							detection.detectedAgents,
+							unattendedDetectedAgents(),
 							unavailablePluginAgents(),
 						);
-			if (named.length === 0 && detection.detectedAgents.length === 0) {
+			if (named.length === 0 && unattendedDetectedAgents().length === 0) {
 				printInitProgress(NO_AGENTS_FALLBACK_STATUS);
 			}
 			warnUnusablePluginCommands(unusablePluginCommands(), tooling);
 			mcpAuth =
-				!detection.authenticated &&
+				!canMintMcpKey &&
 				(tooling.setup === "skills-mcp" || tooling.setup === "mixed")
 					? "oauth"
 					: mcpAuth;
@@ -753,8 +881,9 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			if (inferred.kind === "skip") {
 				tooling = { setup: "skip" };
 			} else if (inferred.kind === "auto") {
+				defaultAgentSetup = true;
 				const autoAgents =
-					named.length > 0 ? named : detection.detectedAgents;
+					named.length > 0 ? named : unattendedDetectedAgents();
 				tooling = splitInitTooling(
 					autoAgents,
 					mcpConfigLocation,
@@ -782,22 +911,18 @@ export const runInit = async (props: InitProps): Promise<void> => {
 						pickOrDetectAgents({
 							named,
 							available,
-							detected: detection.detectedAgents,
+							// Without a picker this list is installed as is; a picker lets the user
+							// opt in, so it lists the agent unchecked.
+							detected:
+								props.pickAgents === undefined &&
+								!detection.interactive
+									? unattendedDetectedAgents()
+									: detection.detectedAgents,
 							// Detected agents are not run before the user picks; installing a
 							// picked agent probes its command.
+							preselected: installedDetectedAgents(),
 							...(setup === "plugin"
-								? {
-										preselected:
-											detection.detectedAgents.filter(
-												(id) =>
-													!missingPluginCommands().some(
-														(row) =>
-															row.agent === id,
-													),
-											),
-										unusableCommands:
-											missingPluginCommands(),
-									}
+								? { unusableCommands: missingPluginCommands() }
 								: {}),
 							interactive: detection.interactive,
 							setup,
@@ -877,14 +1002,12 @@ export const runInit = async (props: InitProps): Promise<void> => {
 								(yes
 									? undefined
 									: await pickAuth?.({
-											authenticated:
-												detection.authenticated,
+											authenticated: canMintMcpKey,
 										}));
 							mcpAuthChosen = chosenAuth !== undefined;
 							mcpAuth =
 								chosenAuth ??
-								(detection.authenticated &&
-								props.claimable !== true
+								(canMintMcpKey && props.claimable !== true
 									? "api-key"
 									: "oauth");
 						}
@@ -907,7 +1030,7 @@ export const runInit = async (props: InitProps): Promise<void> => {
 		if (
 			mcpAuth === undefined &&
 			usesMcp &&
-			(!detection.authenticated || props.claimable === true)
+			(!canMintMcpKey || props.claimable === true)
 		) {
 			mcpAuth = "oauth";
 		}
@@ -929,14 +1052,18 @@ export const runInit = async (props: InitProps): Promise<void> => {
 		// Reported after project setup, so an agent that cannot install does not leave the
 		// directory without the link and neon.ts it asked for.
 		const toolingFailures: {
-			kind: ToolingStep["kind"];
+			step: ToolingStep;
 			command: string;
 			error: unknown;
 		}[] = [];
+		let skippedSkillsCommand: string | undefined;
 		const reportedTooling = (): InitToolingPlan => {
 			const dropped = new Set(
-				toolingFailures.map((failure) => failure.kind),
+				toolingFailures.map((failure) => failure.step.kind),
 			);
+			if (skippedSkillsCommand !== undefined) {
+				dropped.add("skills");
+			}
 			if (
 				mcpState.error !== undefined ||
 				mcpState.deferredPin !== undefined
@@ -947,20 +1074,50 @@ export const runInit = async (props: InitProps): Promise<void> => {
 		};
 		const agentsRow = (): string => {
 			const reported = reportedTooling();
-			return toolingFailures.length > 0 && reported.setup === "skip"
+			return (toolingFailures.length > 0 ||
+				skippedSkillsCommand !== undefined) &&
+				reported.setup === "skip"
 				? AGENTS_NOT_INSTALLED
 				: agentsRowValue({
 						tooling: reported,
 						installed: funnel.agentsInstalled,
 					});
 		};
-		const toolingFailedNextLines = (): string[] =>
-			toolingFailedNext(
-				toolingFailures.map((failure) => ({
-					kind: failure.kind,
-					command: failure.command,
-				})),
+		const toolingFailedNextLines = (): string[] => {
+			const gitFailures = toolingFailures.filter(
+				(failure) => initErrorCode(failure.error) === "GIT_NOT_FOUND",
 			);
+			const gitPluginAgents = gitFailures.flatMap((failure) =>
+				failure.step.kind === "plugins"
+					? (failure.step.options.agents ?? [])
+					: [],
+			);
+			const mcpAgents = mcpInstallableAgents("global").filter((id) =>
+				gitPluginAgents.includes(id),
+			);
+			return joinNext(
+				toolingFailedNext(
+					toolingFailures.map((failure) => ({
+						kind: failure.step.kind,
+						command: failure.command,
+						needsGit: gitFailures.includes(failure),
+					})),
+					mcpAgents.length === 0
+						? undefined
+						: [
+								`${getCliName()} mcp -y --oauth`,
+								...mcpAgents.map((agent) => `--agent ${agent}`),
+							].join(" "),
+				),
+				skippedSkillsCommand === undefined
+					? []
+					: skillsNeedNodeNext({
+							required: SKILLS_MIN_NODE,
+							found: nodeVersion,
+							command: skippedSkillsCommand,
+						}),
+			);
+		};
 		const mcpCommand = (projectIdArg: string | undefined): string =>
 			[
 				`${getCliName()} mcp -y`,
@@ -1017,7 +1174,7 @@ export const runInit = async (props: InitProps): Promise<void> => {
 						mcpState.reason = "cannot-mint";
 					} else {
 						toolingFailures.push({
-							kind: toolingStep.kind,
+							step: toolingStep,
 							command: `${getCliName()} ${toolingStepCommandText(toolingStep)}`,
 							error,
 						});
@@ -1026,6 +1183,7 @@ export const runInit = async (props: InitProps): Promise<void> => {
 					continue;
 				}
 				if (completed.includes(toolingStep.kind)) {
+					funnel.toolingInstalled.push(toolingStep.kind);
 					funnel.agentsInstalled = uniqueAgents([
 						...funnel.agentsInstalled,
 						...agentsForStep(plan, toolingStep.kind),
@@ -1034,7 +1192,7 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			}
 		};
 
-		const toolingSteps = planInitToolingSteps({
+		let toolingSteps = planInitToolingSteps({
 			tooling: earlyTooling,
 			yes: true,
 			skillsGlobal: recommended,
@@ -1042,6 +1200,19 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			mcpProject: mcpConfigLocation === "project",
 			...(selectedSkills !== undefined ? { skills: selectedSkills } : {}),
 		});
+		const skillsStep = toolingSteps.find(
+			(planned) => planned.kind === "skills",
+		);
+		const skillsNodeFailure = defaultAgentSetup
+			? skillsNodeError(nodeVersion)
+			: undefined;
+		if (skillsStep !== undefined && skillsNodeFailure !== undefined) {
+			skippedSkillsCommand = `${getCliName()} ${toolingStepCommandText(skillsStep)}`;
+			recordInitError(funnel, "skills", skillsNodeFailure);
+			toolingSteps = toolingSteps.filter(
+				(planned) => planned !== skillsStep,
+			);
+		}
 		if (toolingSteps.length > 0) {
 			await runTooling(toolingSteps, earlyTooling);
 		}
@@ -1049,10 +1220,12 @@ export const runInit = async (props: InitProps): Promise<void> => {
 		step = "link";
 		let projectSetup: InitProjectSetupChoice | "skip" | "already" = "skip";
 		let claimExpiresAt: string | undefined;
+		let linkedExisting = false;
 		const noLink = props.link === false;
-		// -y never opens a browser, so without credentials it leaves linking as a next step.
 		const linkByDefault =
-			detection.authenticated || (hasExplicitLinkInputs && !yes);
+			detection.authenticated ||
+			(hasExplicitLinkInputs && !yes) ||
+			signInUnattended;
 
 		if (noLink) {
 			funnel.link = alreadyLinked ? "already_linked" : "skipped";
@@ -1091,7 +1264,14 @@ export const runInit = async (props: InitProps): Promise<void> => {
 				props.pickProjectSetup ?? pickInitProjectSetupInteractively
 			)();
 		} else {
-			throw new Error(NON_TTY_LINK_NEEDS_AUTH);
+			throw new Error(
+				nonTtyLinkNeedsAuth(
+					initSignInGuidance(
+						props,
+						deferredLinkCommands(props, linkInputs),
+					),
+				),
+			);
 		}
 
 		// Pulling before neon.ts exists would miss the services it declares.
@@ -1158,12 +1338,34 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			claimExpiresAt = stored?.expiresAt;
 		} else if (projectSetup === "link") {
 			step = "link";
-			printInitProgress(
-				detection.authenticated ? PROGRESS.link : PROGRESS.auth,
-			);
-			const linkProject = props.linkProject ?? runAuthenticatedLink;
-			await linkProject(linkProps);
-			funnel.link = "linked";
+			if (pendingSignIn !== undefined) {
+				// A timed-out sign-in finishes as unauthenticated -y does; a rejected or broken one
+				// does too, then exits 1.
+				const signIn = await pendingSignIn;
+				if (signIn.ok) {
+					signedInHere = true;
+				} else {
+					recordInitError(funnel, "link", signIn.error);
+					funnel.link = "skipped";
+					if (signIn.error instanceof SignInTimeoutError) {
+						signInStopped = "timed-out";
+					} else {
+						signInStopped = "failed";
+						signInFailure = signIn.error;
+					}
+				}
+			}
+			if (signInStopped === undefined) {
+				printInitProgress(
+					detection.authenticated || signedInHere
+						? PROGRESS.link
+						: PROGRESS.auth,
+				);
+				const linkProject = props.linkProject ?? runAuthenticatedLink;
+				const linkResult = await linkProject(linkProps);
+				linkedExisting = linkResult?.created === false;
+				funnel.link = "linked";
+			}
 		}
 
 		// With org, project, and branch all named, the pin needs no API call. Neon
@@ -1200,7 +1402,8 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			mcpAuth === "api-key" &&
 			// Only -y is still signed out here; without it, link may have signed in.
 			yes &&
-			!detection.authenticated
+			!detection.authenticated &&
+			!signedInHere
 		) {
 			mcpState.error = new Error(MCP_API_KEY_NEEDS_AUTH);
 			mcpState.reason = "signed-out";
@@ -1265,10 +1468,19 @@ export const runInit = async (props: InitProps): Promise<void> => {
 				? await (props.pickConfig ?? pickInitConfigInteractively)()
 				: undefined;
 		let configPlan = configPlanFromResolution(configResolution, accepted);
+		// An existing project's branch may already run services the starter policy would leave
+		// out of the env pull, and that a deploy would switch off, so its neon.ts is read from
+		// the branch instead of picked. `--services` still wins.
+		const seedFromBranch =
+			configPlan.kind === "write" &&
+			!existingConfig &&
+			linkedExisting &&
+			servicesFlag === undefined;
 
 		if (
 			configPlan.kind === "write" &&
 			!existingConfig &&
+			!seedFromBranch &&
 			configPlan.services === undefined &&
 			!recommended &&
 			servicesFlag === undefined &&
@@ -1283,7 +1495,12 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			};
 		}
 
-		if (recommended && configPlan.kind === "write" && !existingConfig) {
+		if (
+			recommended &&
+			configPlan.kind === "write" &&
+			!existingConfig &&
+			!seedFromBranch
+		) {
 			configPlan = {
 				kind: "write",
 				services: servicesFlag ?? ["postgres"],
@@ -1299,10 +1516,13 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			projectSetup === "link" &&
 			funnel.link === "linked";
 		if (configPlan.kind === "write") {
-			const planned = existingConfig
-				? undefined
-				: (configPlan.services ?? ["postgres"]);
-			if (planned !== undefined) {
+			const planned =
+				existingConfig || seedFromBranch
+					? undefined
+					: (configPlan.services ?? ["postgres"]);
+			if (seedFromBranch) {
+				wroteNewFile = true;
+			} else if (planned !== undefined) {
 				declared = parseConfigInitServices(planned);
 				extraServices = declared.length > 0;
 				selectedServices = expandTelemetryServices(declared);
@@ -1340,7 +1560,7 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			const readableProject =
 				funnel.link !== "skipped" &&
 				!pinnedOffline &&
-				declared.includes("data-api")
+				(seedFromBranch || declared.includes("data-api"))
 					? readContextFile(contextFile)
 					: undefined;
 			const readableBranch =
@@ -1353,6 +1573,7 @@ export const runInit = async (props: InitProps): Promise<void> => {
 					install: true,
 					packageManager: pm,
 					...(planned !== undefined ? { services: planned } : {}),
+					...(seedFromBranch ? { fromBranch: true } : {}),
 					...(typeof readableProject?.projectId === "string"
 						? {
 								project: {
@@ -1371,6 +1592,7 @@ export const runInit = async (props: InitProps): Promise<void> => {
 						error.command,
 						linkDeferredPull,
 						error.message,
+						error.hint,
 					);
 					printInitDone(
 						formatInitDone({
@@ -1392,7 +1614,11 @@ export const runInit = async (props: InitProps): Promise<void> => {
 				}
 				throw error;
 			}
-			funnel.config = existingConfig ? "existing" : "created";
+			funnel.config = existingConfig
+				? "existing"
+				: seedFromBranch
+					? "seeded"
+					: "created";
 		} else {
 			funnel.config = "skipped";
 		}
@@ -1439,6 +1665,8 @@ export const runInit = async (props: InitProps): Promise<void> => {
 							? {
 									services: envPullPlan.services,
 									envKeys: envPullPlan.envKeys,
+									optionalServices:
+										envPullPlan.optionalServices,
 								}
 							: {}),
 					}),
@@ -1486,7 +1714,14 @@ export const runInit = async (props: InitProps): Promise<void> => {
 		}
 
 		const pendingUnauthed = funnel.link === "skipped" && !noLink;
-		const pendingServices = extraServices && linked;
+		// The AI Gateway exists on every branch; its only setup is the credential the
+		// env pull mints.
+		const pendingServices =
+			linked &&
+			declared.some(
+				(service) =>
+					service !== "ai-gateway" || envPullPlan.kind === "skip",
+			);
 		const pendingClaimable =
 			funnel.link === "claimable" && claimExpiresAt !== undefined;
 		const pendingExisting =
@@ -1499,23 +1734,36 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			pendingExisting;
 
 		const next: string[] = [];
+		const commands = deferredLinkCommands(props, linkInputs);
+		if (signInStopped !== undefined) {
+			next.push(signInStoppedNext(signInStopped, signInTimeoutSeconds));
+		}
 		if (pinnedOffline) {
-			const commands = deferredLinkCommands(props, linkInputs);
 			next.push(
 				...offlinePinNext({
-					login: commands.login,
+					guidance: initSignInGuidance(props, commands),
 					...(extraServices || existingConfig
 						? {}
 						: { envPull: commands.envPull }),
 				}),
 			);
 		} else if (pendingUnauthed) {
+			const pinned = readContextFile(contextFile);
 			next.push(
-				...unattendedUnauthedNext(
-					hasExplicitLinkInputs
-						? deferredLinkCommands(props, linkInputs)
-						: undefined,
-				),
+				...unattendedUnauthedNext({
+					guidance: initSignInGuidance(props, commands),
+					link: hasExplicitLinkInputs
+						? commands.link
+						: `${getCliName()} link`,
+					deferred: hasExplicitLinkInputs,
+					// `claim create` takes no account flags and refuses a directory that pins a project or an organization.
+					claimCreate:
+						!hasAccountLinkInputs &&
+						pinned.projectId === undefined &&
+						pinned.orgId === undefined
+							? commands.claimCreate
+							: undefined,
+				}),
 			);
 			const deferredMcp = mcpDeferredNext();
 			if (deferredMcp.length > 0) {
@@ -1574,7 +1822,11 @@ export const runInit = async (props: InitProps): Promise<void> => {
 		) {
 			outcome = "success";
 		}
-		const deferredError = toolingFailures[0]?.error ?? mcpState.error;
+		if (skippedSkillsCommand !== undefined) {
+			outcome = "pending";
+		}
+		const deferredError =
+			toolingFailures[0]?.error ?? mcpState.error ?? signInFailure;
 		if (deferredError !== undefined) {
 			outcome = "error";
 		}
@@ -1618,6 +1870,7 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			...(extrasSetup(funnel.agentSetup) !== undefined
 				? { agent_setup: extrasSetup(funnel.agentSetup) }
 				: {}),
+			tooling_installed: funnel.toolingInstalled,
 		});
 	} catch (error) {
 		restoreCursor();

@@ -11,7 +11,7 @@ export default defineConfig({
 			exclude: ["src/**/*.gen.ts", "src/**/*.test.ts"],
 			reporter: ["html", "lcov"],
 		},
-		exclude: ["dist", "node_modules"],
+		exclude: ["dist", "node_modules", "src/server/*.postgres.test.ts"],
 		setupFiles: ["console-fail-test/setup"],
 	},
 });

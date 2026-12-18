@@ -98,6 +98,21 @@ export const runAuthenticatedMcp = async (
 };
 
 /**
+ * The browser sign-in `neon init -y` starts for a coding agent, resolved the way the link step
+ * would resolve it. The link step then finds the stored session.
+ */
+export const signInBeforeLink = async (
+	options: InitAuthOptions,
+	timeoutSeconds: number,
+): Promise<void> => {
+	await ensureAuth({
+		...authContext(options, ["link"]),
+		unattendedSignIn: true,
+		signInTimeoutSeconds: timeoutSeconds,
+	});
+};
+
+/**
  * The client and key `neon config init` may read the linked branch with. Init calls this only
  * after a link is verified, but a pin that was already in place can have no credentials on
  * disk, so this never starts a login: with nothing usable it returns an empty result and the

@@ -7,9 +7,14 @@ import {
 	isLegacyFunctionBaseUrlKey,
 	serviceForEnvKey,
 } from "../env_services.js";
-import { NEON_SERVICE_LABELS, NEON_SERVICES } from "../neon_services.js";
+import {
+	NEON_SERVICE_LABELS,
+	NEON_SERVICES,
+	type NeonService,
+} from "../neon_services.js";
+import { getCliName } from "../utils/cli_name.js";
 import type { ResolvedBranchRef } from "../utils/enrichers.js";
-import type { PullOutcome } from "./env.js";
+import type { EnvFileWrite, PullOutcome, StaleStorage } from "./env.js";
 
 /** Wide enough for the longest label ("Object Storage") plus a gutter, so blocks align. */
 const LABEL_WIDTH = 16;
@@ -67,17 +72,43 @@ export const pulledBranch = (branch: ResolvedBranchRef): string =>
 		`(${branch.branchId}${branch.usedDefault ? ", project default" : ""})`,
 	)}`;
 
+const PLAN_SERVICES: Readonly<Record<string, NeonService>> = {
+	auth: "auth",
+	dataApi: "data-api",
+	realtime: "realtime",
+};
+
+/** `bucket:uploads` reads as "bucket uploads"; a service identifier as its label. */
+const undeployedLabel = (identifier: string): string => {
+	const service = PLAN_SERVICES[identifier];
+	if (service) return NEON_SERVICE_LABELS[service];
+	const separator = identifier.indexOf(":");
+	return separator === -1
+		? identifier
+		: `${identifier.slice(0, separator)} ${identifier.slice(separator + 1)}`;
+};
+
 export const formatPulledEnv = (
 	outcome: Extract<PullOutcome, { status: "written" }>,
-	cwd: string,
+	/** The cwd, or the neon.ts directory when the files come from `envFiles`. */
+	relativeTo: string,
 	branch?: ResolvedBranchRef,
 ): string => {
 	const fresh = new Set(outcome.credential?.fresh ?? []);
 	const count = outcome.written.length;
 	const source = branch ? ` from ${pulledBranch(branch)}` : "";
+	const files = outcome.files;
+	const several = files.length > 1;
+	const pathOf = (write: EnvFileWrite): string =>
+		displayPath(write.file, relativeTo);
 	const lines = [
-		`Pulled ${count} Neon variable${count === 1 ? "" : "s"} into ${displayPath(outcome.file, cwd)}${source}`,
+		`Pulled ${count} Neon variable${count === 1 ? "" : "s"} into ${several ? `${files.length} files` : files.map(pathOf).join(", ")}${source}`,
 	];
+	if (several) {
+		files.forEach((write, index) => {
+			lines.push(row(index === 0 ? "Files" : "", pathOf(write)));
+		});
+	}
 	const groups = groupKeys(outcome.written);
 	for (const group of GROUP_ORDER) {
 		const keys = groups.get(group);
@@ -91,17 +122,37 @@ export const formatPulledEnv = (
 			),
 		);
 	}
-	if (outcome.removed.length > 0) {
+	for (const write of files) {
+		if (write.removed.length === 0) continue;
 		lines.push(
 			row(
 				"Removed",
-				`${outcome.removed.join(", ")} (not produced by this pull)`,
+				`${write.removed.join(", ")}${several ? ` from ${pathOf(write)}` : ""} (not produced by this pull)`,
 			),
 		);
 	}
-	if (outcome.removed.some(isLegacyFunctionBaseUrlKey)) {
+	if (files.some((write) => write.removed.some(isLegacyFunctionBaseUrlKey))) {
 		lines.push(
 			row("", 'Use functionBaseUrl("<slug>") from @neon/env instead.'),
+		);
+	}
+	if (outcome.withheld?.includes("object-storage")) {
+		lines.push(
+			row(
+				"Not pulled",
+				`Object Storage, to keep the AWS_* keys already in ${files.map(pathOf).join(", ")}. ` +
+					`Use \`${getCliName()} env pull -s object-storage\` to replace them.`,
+			),
+		);
+	}
+	if (outcome.undeployed) {
+		const one = outcome.undeployed.length === 1;
+		lines.push(
+			row(
+				"Not deployed",
+				`${outcome.undeployed.map(undeployedLabel).join(", ")}, declared in neon.ts. ` +
+					`Run \`${getCliName()} deploy\` to provision ${one ? "it" : "them"} and pull ${one ? "its" : "their"} variables.`,
+			),
 		);
 	}
 	if (fresh.size > 0) {
@@ -114,8 +165,40 @@ export const formatPulledEnv = (
 		);
 	} else if (credential?.issued && credential.superseded.length > 0) {
 		lines.push(
-			`Left the credential it replaced live (${credential.superseded.join(", ")}): an explicitly scoped pull can't tell which other variables still use it. Revoke it in the Neon Console if nothing does.`,
+			`Left the credential it replaced live (${credential.superseded.join(", ")}): this pull can't tell which other variables still use it. Revoke it in the Neon Console if nothing does.`,
 		);
 	}
 	return `${lines.join("\n")}\n`;
+};
+
+/** Names the bucket read behind the removal, so a report carries the response that caused it. */
+export const staleStorageWarning = (
+	stale: StaleStorage,
+	pulled: {
+		branchId: string;
+		file: string;
+		/** The command that pulls this branch into this file again. */
+		retry: string;
+	},
+): string => {
+	const { branchId } = pulled;
+	const removed =
+		`Removed ${stale.removed.join(", ")} from ${pulled.file}: they are Object Storage ` +
+		`credentials for branch ${stale.branchId}`;
+	if (stale.noBuckets === undefined) {
+		return `${removed}, and this pull wrote none for ${branchId}.`;
+	}
+	const { failed } = stale.noBuckets;
+	if (failed === undefined) {
+		return (
+			`${removed}, and the bucket list for ${branchId} came back empty. ` +
+			`Run \`${pulled.retry}\` if ${branchId} should have buckets.`
+		);
+	}
+	const response = [
+		failed.status !== undefined ? ` with HTTP ${failed.status}` : "",
+		failed.requestId ? ` (request id ${failed.requestId})` : "",
+		failed.neonMessage ? `: "${failed.neonMessage}"` : "",
+	].join("");
+	return `${removed}, and the bucket list for ${branchId} failed${response}.`;
 };

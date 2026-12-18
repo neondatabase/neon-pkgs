@@ -3,7 +3,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import semver from "semver";
 import { describe, expect, it } from "vitest";
-import { SUPPORTED_SPECIFIER } from "./utils/better-auth-version";
 
 type PackageJson = {
 	version?: string;
@@ -82,10 +81,13 @@ describe("@neon/auth dependency shape", () => {
 	});
 
 	it.each([
-		"better-auth",
-		"@better-auth/core",
-		"@better-auth/oauth-provider",
-	])("declares %s as a ~ or bare-version range", (name) => {
-		expect(ownPkg.dependencies?.[name]).toMatch(SUPPORTED_SPECIFIER);
+		["better-auth", "~1.7.16"],
+		["@better-auth/core", "~1.7.16"],
+		["@better-auth/oauth-provider", "~1.7.16"],
+		["better-call", "~1.4.5"],
+		["@better-auth/utils", "^0.5.1"],
+		["@better-fetch/fetch", "1.3.3"],
+	])("declares %s with the compatible range style and floor", (name, range) => {
+		expect(ownPkg.dependencies?.[name]).toBe(range);
 	});
 });

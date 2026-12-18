@@ -1,4 +1,5 @@
 import { parseCookies } from "better-auth/cookies";
+import { NEON_AUTH_SESSION_VERIFIER_PARAM_NAME } from "@/core/constants";
 import { injectClientInfo } from "@/utils/client-info";
 import type { SessionCookieSameSite } from "../config";
 import {
@@ -14,7 +15,11 @@ import {
 import type { SessionData } from "../types";
 import { serializeSetCookie } from "../utils/cookies";
 import { exchangeOAuthToken, needsSessionVerification } from "./oauth";
-import { checkSessionRequired, isSamePathOrSubpath } from "./route-protection";
+import {
+	AUTH_API_ROUTE,
+	checkSessionRequired,
+	isSamePathOrSubpath,
+} from "./route-protection";
 
 /**
  * Result of middleware processing (framework-agnostic decision)
@@ -45,6 +50,8 @@ export type AuthMiddlewareConfig = {
 	sameSite?: SessionCookieSameSite;
 	/** Pre-resolved sink; preferred over resolving from logger/logLevel */
 	log?: ResolvedNeonAuthLogging;
+	/** Mount path of the auth route handler (default: `/api/auth`) */
+	basePath?: string;
 } & NeonAuthLoggingInput;
 
 /**
@@ -98,6 +105,7 @@ export async function processAuthMiddleware(
 		sessionDataTtl,
 		domain,
 		sameSite,
+		basePath = AUTH_API_ROUTE,
 	} = config;
 
 	const effectiveSameSite = sameSite ?? "lax";
@@ -117,9 +125,13 @@ export async function processAuthMiddleware(
 	}
 
 	// For OAuth flow, the callback from Neon Auth will include a session verifier token in the query params
-	// We need to exchange the verifier token and session challenge for the session cookie
-	const verification = needsSessionVerification(request);
-	if (verification) {
+	// We need to exchange the verifier token and session challenge for the session cookie.
+	// A client fetch to the auth API is left to the route handler, which redeems the
+	// verifier once and returns the upstream status and body. A redirect would hide a
+	// rejection behind the 200 of the redirect target, and a second redeem after this
+	// one would only see the verifier already consumed.
+	const isAuthApiRequest = isSamePathOrSubpath(pathname, basePath);
+	if (!isAuthApiRequest && needsSessionVerification(request)) {
 		const exchangeResult = await exchangeOAuthToken(
 			request,
 			baseUrl,
@@ -130,7 +142,7 @@ export async function processAuthMiddleware(
 			log,
 		);
 		if (exchangeResult !== null) {
-			// OAuth exchange successful - redirect with session cookies
+			// Redirect to the verifier-free URL, with session cookies on success
 			return {
 				action: "redirect_oauth",
 				redirectUrl: exchangeResult.redirectUrl,
@@ -160,7 +172,11 @@ export async function processAuthMiddleware(
 		// request may use any method — a Next.js Server Action POSTs to the page
 		// URL — and a non-GET would skip the get-session cache and hit the
 		// GET-only upstream, spuriously logging the user out.
-		const sessionRequest = new Request(request.url, {
+		// The verifier is redeemed only by the exchange above; dropping it here
+		// keeps this lookup on the session cache instead of a redeem attempt.
+		const sessionUrl = new URL(request.url);
+		sessionUrl.searchParams.delete(NEON_AUTH_SESSION_VERIFIER_PARAM_NAME);
+		const sessionRequest = new Request(sessionUrl, {
 			method: "GET",
 			headers: injectClientInfo(stripBodyHeaders(request.headers)),
 		});

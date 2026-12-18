@@ -19,6 +19,7 @@ export const NEON_MODELS_DEV_IDS = [
 	// Anthropic (native Messages API)
 	"claude-fable-5",
 	"claude-fable-5-1",
+	"claude-fable-5-2",
 	"claude-haiku-4-5",
 	"claude-haiku-5-5",
 	"claude-opus-4-1",
@@ -33,7 +34,6 @@ export const NEON_MODELS_DEV_IDS = [
 	"claude-sonnet-5",
 	"claude-sonnet-5-5",
 	// OpenAI (native Responses API)
-	"gpt-5",
 	"gpt-5-1",
 	"gpt-5-2",
 	"gpt-5-3-codex",
@@ -45,9 +45,8 @@ export const NEON_MODELS_DEV_IDS = [
 	"gpt-5-6-luna",
 	"gpt-5-6-sol",
 	"gpt-5-6-terra",
-	"gpt-5-mini",
-	"gpt-5-nano",
 	"gpt-6-1-sol",
+	"gpt-6-1-terra",
 	"gpt-6-astra",
 	"gpt-6-luna",
 	"gpt-6-sol",
@@ -55,6 +54,7 @@ export const NEON_MODELS_DEV_IDS = [
 	"gpt-oss-120b",
 	"gpt-oss-20b",
 	// Google (unified MLflow endpoint)
+	"gemini-3-1-flash-image",
 	"gemini-3-1-flash-lite",
 	"gemini-3-1-pro",
 	"gemini-3-5-flash",
@@ -63,7 +63,12 @@ export const NEON_MODELS_DEV_IDS = [
 	"gemini-3-7-flash",
 	"gemini-3-8-flash",
 	"gemini-3-flash",
+	"gemini-3-pro-image",
 	"gemini-4-argon",
+	"gemini-4-carbon",
+	"gemini-4-hydrogen",
+	"gemini-4-neon",
+	"gemini-nano-banana-2-1",
 	"gemma-3-12b",
 	// Meta (unified MLflow endpoint)
 	"llama-4-maverick",
@@ -82,16 +87,20 @@ export const NEON_MODELS_DEV_IDS = [
 	// Moonshot (unified MLflow endpoint)
 	"kimi-k3",
 	"kimi-k3-1-pro",
-	// DeepSeek (unified MLflow endpoint)
-	"deepseek-v4-1-flash",
 ] as const;
 
-/** A known Neon AI Gateway model id. */
-export type NeonKnownModelId = (typeof NEON_MODELS_DEV_IDS)[number];
+export type NeonCatalogModelId = (typeof NEON_MODELS_DEV_IDS)[number];
+
+/** Includes retired ids so existing code can still look up stored models. */
+export type NeonKnownModelId =
+	| NeonCatalogModelId
+	| "gpt-5"
+	| "gpt-5-mini"
+	| "gpt-5-nano";
 
 /**
- * A Neon AI Gateway model id. Known ids are listed for autocomplete; any other
+ * A Neon AI Gateway model id. Catalog ids are listed for autocomplete; any other
  * id (e.g. a brand-new model, or the legacy `databricks-` prefixed form) is
  * accepted via the `(string & {})` fallback.
  */
-export type NeonChatModelId = NeonKnownModelId | (string & {});
+export type NeonChatModelId = NeonCatalogModelId | (string & {});

@@ -16,7 +16,9 @@ import {
 } from "@neon/sdk";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createNeonTools } from "../src/index.js";
+import type { NeonTool } from "../src/lib/operation.js";
 import { registerNeonTools } from "../src/mcp.js";
+import { holdingOutputContract } from "./output-contract.js";
 
 const OAUTH_SECRET = "e2e-oauth-client-secret-value";
 const SMTP_PASSWORD = "e2e-smtp-password-value";
@@ -32,16 +34,18 @@ describe.sequential("e2e — @neon/tools custom tools", () => {
 		baseUrl: configuredBaseUrl(),
 		throwOnError: true,
 	});
-	const tools = createNeonTools({
-		apiKey: requireApiKey(),
-		baseUrl: configuredBaseUrl(),
-		tools: [
-			"user.organizations",
-			"auth.getConfig",
-			"resources.search",
-			"resources.fetch",
-		],
-	});
+	const tools = holdingOutputContract(
+		createNeonTools({
+			apiKey: requireApiKey(),
+			baseUrl: configuredBaseUrl(),
+			tools: [
+				"user.organizations",
+				"auth.getConfig",
+				"resources.search",
+				"resources.fetch",
+			],
+		}),
+	);
 	const projectName = uniqueProjectName("tools-custom");
 	let projectId: string;
 	let mainBranchId: string;
@@ -81,7 +85,16 @@ describe.sequential("e2e — @neon/tools custom tools", () => {
 		if (projectId) await deleteProject(projectId);
 	});
 
-	it("auth.getConfig reads the default branch and redacts secrets", async () => {
+	it("auth.getConfig reads the default branch and returns the secrets the API returns", async () => {
+		const ids = { projectId, branchId: mainBranchId };
+		const apiProviders = await neon.auth.oauthProviders.list(ids);
+		const apiGoogle = apiProviders.find(
+			(provider) => provider.id === "google",
+		);
+		const apiEmail = await neon.auth.emailProvider.get(ids);
+		const apiPassword =
+			apiEmail.type === "standard" ? (apiEmail.password ?? null) : null;
+
 		const { data } = await tools["auth.getConfig"].execute({
 			project_id: projectId,
 		});
@@ -93,22 +106,106 @@ describe.sequential("e2e — @neon/tools custom tools", () => {
 			id: "google",
 			type: "standard",
 			client_id: "e2e-client-id",
-			client_secret: "***redacted***",
+			client_secret: apiGoogle?.client_secret ?? null,
 		});
 		expect(data.email_provider).toEqual({
 			type: "standard",
 			host: "smtp.example.com",
 			port: 587,
 			username: "e2e-user",
-			password: "***redacted***",
+			password: apiPassword,
 			sender_email: "e2e@example.com",
 			sender_name: "E2E",
 		});
 		expect(data).toHaveProperty("logs_export");
 		expect(data).not.toHaveProperty("_errors");
+	});
+
+	it("auth.getConfig with secrets: setup hides the stored secrets the API returned", async () => {
+		const { data } = await tools["auth.getConfig"].execute(
+			{ project_id: projectId },
+			{ secrets: "setup" },
+		);
+		const google = data.oauth_providers.find(
+			(provider) => provider.id === "google",
+		);
+		expect(google?.client_secret).toBe("***redacted***");
+		expect(data.email_provider?.type).toBe("standard");
 		const serialized = JSON.stringify(data);
 		expect(serialized).not.toContain(OAUTH_SECRET);
 		expect(serialized).not.toContain(SMTP_PASSWORD);
+	});
+
+	it("secrets: setup hides the stored secrets in the Neon Auth settings tools", async () => {
+		const redacting = createNeonTools({
+			apiKey: requireApiKey(),
+			baseUrl: configuredBaseUrl(),
+			tools: ["auth.emailProvider.get", "auth.plugins.get"],
+			secrets: "setup",
+		});
+		const ids = { project_id: projectId, branch_id: mainBranchId };
+
+		const { data: email } =
+			await redacting["auth.emailProvider.get"].execute(ids);
+		const { data: plugins } =
+			await redacting["auth.plugins.get"].execute(ids);
+
+		expect(email.type).toBe("standard");
+		expect(JSON.stringify([email, plugins])).not.toContain(SMTP_PASSWORD);
+		expect(JSON.stringify([email, plugins])).not.toContain(OAUTH_SECRET);
+		expect(
+			plugins.oauth_providers?.find(
+				(provider) => provider.id === "google",
+			)?.client_secret,
+		).toBe("***redacted***");
+	});
+
+	it("credentials.create hides the token with secrets: none and shows it with secrets: setup", async () => {
+		const seen: unknown[] = [];
+		const credentials = createNeonTools({
+			apiKey: requireApiKey(),
+			baseUrl: configuredBaseUrl(),
+			tools: ["credentials.create", "credentials.revoke"],
+			secrets: "none",
+			onExecute: async ({ execute }) => {
+				const result = await execute();
+				seen.push(result.data);
+				return result;
+			},
+		});
+		const input = {
+			project_id: projectId,
+			branch_id: mainBranchId,
+			scopes: ["ai_gateway:invoke" as const],
+			principal_type: "user" as const,
+		};
+		const issued: string[] = [];
+
+		try {
+			const redacted = await credentials["credentials.create"].execute({
+				...input,
+				name: "tools-e2e-redacted",
+			});
+			issued.push(redacted.data.token_id);
+			const shown = await credentials["credentials.create"].execute(
+				{ ...input, name: "tools-e2e-shown" },
+				{ secrets: "setup" },
+			);
+			issued.push(shown.data.token_id);
+
+			expect(redacted.data.api_token).toBe("***redacted***");
+			expect(redacted.data.token_id).toMatch(/\S/u);
+			expect(shown.data.api_token).toMatch(/^nt_live_/u);
+			expect(seen[0]).toMatchObject({ api_token: "***redacted***" });
+		} finally {
+			for (const tokenId of issued) {
+				await credentials["credentials.revoke"].execute({
+					project_id: projectId,
+					branch_id: mainBranchId,
+					token_id: tokenId,
+				});
+			}
+		}
 	});
 
 	it("auth.getConfig throws NeonNotFoundError for a branch without Neon Auth", async () => {
@@ -303,6 +400,136 @@ describe.sequential("e2e — @neon/tools custom tools", () => {
 		expect(none).toEqual([]);
 	});
 
+	const catalogReadIds = [
+		"projects.list",
+		"projects.count",
+		"projects.get",
+		"projects.permissions.list",
+		"branches.list",
+		"branches.get",
+		"branches.getDefault",
+		"branches.compareSchema",
+		"postgres.endpoints.list",
+		"postgres.endpoints.listByBranch",
+		"postgres.roles.list",
+		"postgres.roles.get",
+		"postgres.databases.list",
+		"postgres.databases.get",
+		"snapshots.list",
+		"snapshots.getSchedule",
+		"operations.list",
+		"auth.get",
+		"auth.oauthProviders.list",
+		"auth.trustedDomains.list",
+		"auth.allowLocalhost.get",
+		"auth.emailAndPassword.get",
+		"auth.emailProvider.get",
+		"auth.plugins.get",
+		"auth.webhooks.get",
+		"organizations.get",
+		"organizations.members.list",
+		"incidents.list",
+	] as const;
+
+	const catalogReadInput: Record<
+		(typeof catalogReadIds)[number],
+		() => Record<string, unknown>
+	> = {
+		"projects.list": () => ({ org_id: configuredOrgId(), limit: 5 }),
+		"projects.count": () => ({ org_id: configuredOrgId() }),
+		"projects.get": () => ({ project_id: projectId }),
+		"projects.permissions.list": () => ({ project_id: projectId }),
+		"branches.list": () => ({ project_id: projectId }),
+		"branches.get": () => ({
+			project_id: projectId,
+			branch_id: mainBranchId,
+		}),
+		"branches.getDefault": () => ({ project_id: projectId }),
+		"branches.compareSchema": () => ({
+			project_id: projectId,
+			branch_id: plainBranchId,
+			database_name: "neondb",
+		}),
+		"postgres.endpoints.list": () => ({ project_id: projectId }),
+		"postgres.endpoints.listByBranch": () => ({
+			project_id: projectId,
+			branch_id: mainBranchId,
+		}),
+		"postgres.roles.list": () => ({
+			project_id: projectId,
+			branch_id: mainBranchId,
+		}),
+		"postgres.roles.get": () => ({
+			project_id: projectId,
+			branch_id: mainBranchId,
+			role_name: "neondb_owner",
+		}),
+		"postgres.databases.list": () => ({
+			project_id: projectId,
+			branch_id: mainBranchId,
+		}),
+		"postgres.databases.get": () => ({
+			project_id: projectId,
+			branch_id: mainBranchId,
+			database_name: "neondb",
+		}),
+		"snapshots.list": () => ({ project_id: projectId }),
+		"snapshots.getSchedule": () => ({
+			project_id: projectId,
+			branch_id: mainBranchId,
+		}),
+		"operations.list": () => ({ project_id: projectId }),
+		"auth.get": () => ({ project_id: projectId, branch_id: mainBranchId }),
+		"auth.oauthProviders.list": () => ({
+			project_id: projectId,
+			branch_id: mainBranchId,
+		}),
+		"auth.trustedDomains.list": () => ({
+			project_id: projectId,
+			branch_id: mainBranchId,
+		}),
+		"auth.allowLocalhost.get": () => ({
+			project_id: projectId,
+			branch_id: mainBranchId,
+		}),
+		"auth.emailAndPassword.get": () => ({
+			project_id: projectId,
+			branch_id: mainBranchId,
+		}),
+		"auth.emailProvider.get": () => ({
+			project_id: projectId,
+			branch_id: mainBranchId,
+		}),
+		"auth.plugins.get": () => ({
+			project_id: projectId,
+			branch_id: mainBranchId,
+		}),
+		"auth.webhooks.get": () => ({
+			project_id: projectId,
+			branch_id: mainBranchId,
+		}),
+		"organizations.get": () => ({ org_id: configuredOrgId() }),
+		"organizations.members.list": () => ({ org_id: configuredOrgId() }),
+		"incidents.list": () => ({}),
+	};
+
+	it.each(
+		catalogReadIds,
+	)("%s results hold the published output schema", async (id) => {
+		const catalog: Readonly<Record<string, NeonTool>> =
+			holdingOutputContract(
+				createNeonTools({
+					apiKey: requireApiKey(),
+					baseUrl: configuredBaseUrl(),
+					tools: [id],
+				}),
+			);
+		const tool = catalog[id];
+		if (tool === undefined)
+			throw new Error(`createNeonTools omitted ${id}`);
+		await tool.execute(catalogReadInput[id]());
+	});
+
 	it("the custom tools work over MCP", async () => {
 		const server = new McpServer({ name: "e2e", version: "1.0.0" });
 		registerNeonTools(server, tools);
@@ -326,10 +553,9 @@ describe.sequential("e2e — @neon/tools custom tools", () => {
 				arguments: { project_id: projectId, branch_id: mainBranchId },
 			});
 			expect(called.isError).not.toBe(true);
-			const text = JSON.stringify(called.structuredContent);
-			expect(text).toContain("***redacted***");
-			expect(text).not.toContain(OAUTH_SECRET);
-			expect(text).not.toContain(SMTP_PASSWORD);
+			expect(JSON.stringify(called.structuredContent)).toContain(
+				"e2e-client-id",
+			);
 		} finally {
 			await client.close();
 			await server.close();

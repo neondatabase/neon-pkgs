@@ -1,6 +1,6 @@
 {
 	"name": "@neon/effect",
-	"version": "0.4.1",
+	"version": "0.5.20",
 	"description": "Effect v4 bindings for the Neon SDK: every API call as an Effect, every paginated list as a Stream, with tagged errors and interruption.",
 	"keywords": [
 		"neon",
@@ -60,7 +60,7 @@
 		"@types/node": "catalog:",
 		"@vitest/coverage-v8": "catalog:",
 		"console-fail-test": "catalog:",
-		"effect": "4.0.0-rc.117",
+		"effect": "4.1.2",
 		"tsdown": "catalog:",
 		"typescript": "catalog:",
 		"vitest": "catalog:"

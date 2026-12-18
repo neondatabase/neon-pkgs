@@ -87,7 +87,8 @@ import type {
 } from "./types.js";
 import { wrapNeonError } from "./wrap-neon-error.js";
 
-type ApiClient = ReturnType<typeof createNeonClient>["client"];
+type SdkNeonClient = ReturnType<typeof createNeonClient<false>>;
+type ApiClient = SdkNeonClient["client"];
 const DEFAULT_NEON_API_BASE_URL = "https://console.neon.tech/api/v2";
 
 /**
@@ -114,6 +115,7 @@ function unwrap<T>(result: {
 }
 
 const neonAuthResponseSchema = z.object({
+	auth_provider: z.string().optional(),
 	auth_provider_project_id: z.string(),
 	pub_client_key: z.string().optional(),
 	secret_server_key: z.string().optional(),
@@ -293,6 +295,8 @@ const branchStorageSchema = z.object({
 const functionDeploymentSchema = z.object({
 	id: z.number(),
 	status: z.string(),
+	runtime: z.string().optional(),
+	error: z.string().optional(),
 });
 const neonFunctionSchema = z.object({
 	id: z.string(),
@@ -439,14 +443,15 @@ export function createRealNeonApi(options: {
 
 	// The SDK runs its own retries by default; this adapter does its own 423-aware
 	// `retryOnLocked`, so disable the SDK's to avoid compounding backoff.
-	const client = createNeonClient({
+	const neon = createNeonClient({
 		apiKey: options.apiKey,
 		retries: 0,
+		throwOnError: false,
 		...(options.baseUrl ? { baseUrl: options.baseUrl } : {}),
-	}).client;
+	});
 
 	return new RealNeonApi(
-		client,
+		neon,
 		{
 			maxAttempts: options.retryOnLocked?.maxAttempts ?? 12,
 			initialDelayMs: options.retryOnLocked?.initialDelayMs ?? 250,
@@ -521,11 +526,15 @@ export async function collectCursorPages<T>(
 }
 
 class RealNeonApi implements NeonApi {
+	private readonly client: ApiClient;
+
 	constructor(
-		private readonly client: ApiClient,
+		private readonly neon: SdkNeonClient,
 		private readonly retryConfig: RetryConfig,
 		private readonly restConfig: RestConfig,
-	) {}
+	) {
+		this.client = neon.client;
+	}
 
 	private retry<T>(fn: () => Promise<T>): Promise<T> {
 		return retryOnLocked(fn, this.retryConfig);
@@ -723,8 +732,9 @@ class RealNeonApi implements NeonApi {
 			},
 			endpoints: [endpointOptions],
 		};
-		return this.call(
-			`createBranch(${projectId}/${input.name})`,
+		const op = `createBranch(${projectId}/${input.name})`;
+		const created = await this.call(
+			op,
 			async () => {
 				const data = unwrap(
 					await rawCreateProjectBranch({
@@ -736,10 +746,29 @@ class RealNeonApi implements NeonApi {
 				return {
 					branch: branchToSnapshot(data.branch),
 					endpoints: (data.endpoints ?? []).map(endpointToSnapshot),
+					operations: data.operations ?? [],
 				};
 			},
 			{ projectId, mutating: true },
 		);
+		// Child branch resources (such as cloned Object Storage buckets) can return
+		// empty until the create_branch operation finishes.
+		const createOps = created.operations.filter(
+			(operation) => operation.action === "create_branch",
+		);
+		if (createOps.length > 0) {
+			const waited = await this.neon.operations.waitFor(
+				{ operations: createOps },
+				{ pollIntervalMs: 250, timeoutMs: 60_000 },
+			);
+			if (waited.error) {
+				throw wrapNeonError(waited.error, { op, projectId });
+			}
+		}
+		return {
+			branch: created.branch,
+			endpoints: created.endpoints,
+		};
 	}
 
 	async updateBranch(
@@ -1420,6 +1449,27 @@ class RealNeonApi implements NeonApi {
 		);
 	}
 
+	async updateBranchFunction(
+		projectId: string,
+		branchId: string,
+		slug: string,
+		input: { name: string },
+	): Promise<NeonFunctionSnapshot> {
+		return this.call(
+			`updateBranchFunction(${projectId}/${branchId}/${slug})`,
+			async () => {
+				const data = await this.patchJson(
+					`${branchPreviewPath(projectId, branchId, "functions")}/${encodeURIComponent(slug)}`,
+					{ name: input.name },
+				);
+				return functionToSnapshot(
+					functionGetResponseSchema.parse(data).function,
+				);
+			},
+			{ projectId, mutating: true },
+		);
+	}
+
 	async listBranchTriggers(
 		projectId: string,
 		branchId: string,
@@ -1912,6 +1962,9 @@ function functionToSnapshot(
 			fn.current_deployment,
 		);
 	}
+	const runtime =
+		fn.active_deployment?.runtime ?? fn.current_deployment?.runtime;
+	if (runtime !== undefined) snapshot.runtime = runtime;
 	return snapshot;
 }
 
@@ -1921,6 +1974,7 @@ function deploymentToSnapshot(
 	return {
 		id: deployment.id,
 		status: normalizeDeploymentStatus(deployment.status),
+		...(deployment.error === undefined ? {} : { error: deployment.error }),
 	};
 }
 
@@ -2100,7 +2154,7 @@ export function customDomainsUnavailableError(err: unknown): unknown {
  * `HTTP <status> <reason>` line, includes the raw Neon API message + request id,
  * gives status-specific guidance (see {@link platformFeatureUnavailableHint}),
  * and offers removing the feature from the policy as an escape hatch.
- * `status`/`requestId` are also kept on `details` for programmatic consumers.
+ * `status`/`neonMessage`/`requestId` are also kept on `details` for programmatic consumers.
  */
 export function previewUnavailableError(
 	err: unknown,
@@ -2140,6 +2194,7 @@ export function previewUnavailableError(
 			details: {
 				feature: featureLabel,
 				...(status !== undefined ? { status } : {}),
+				...(neonMessage !== undefined ? { neonMessage } : {}),
 				...(requestId !== undefined ? { requestId } : {}),
 			},
 		},
@@ -2160,6 +2215,8 @@ function neonAuthResponseToSnapshot(
 		snapshot.secretServerKey = data.secret_server_key;
 	}
 	if (data.base_url) snapshot.baseUrl = data.base_url;
+	if (data.auth_provider !== undefined)
+		snapshot.authProvider = data.auth_provider;
 	return snapshot;
 }
 
@@ -2202,8 +2259,9 @@ export function createNeonAuthRestInput(input: {
  *
  * - `zip` — the bundle as a binary part (named `bundle.zip`).
  * - `runtime` — the function runtime.
- * - `environment` — a single JSON-encoded string→string map (multipart can't carry a typed
- *   object part), omitted entirely when there are no env vars.
+ * - `environment` — the secrets as a single JSON-encoded string→string map (multipart can't
+ *   carry a typed object part), omitted entirely when there are none.
+ * - `config` — the config variables, encoded and omitted the same way.
  *
  * Pure (no I/O) so it can be unit-tested against the spec without stubbing `fetch`.
  */
@@ -2217,6 +2275,9 @@ export function buildFunctionDeployForm(input: DeployFunctionInput): FormData {
 	form.set("runtime", input.runtime);
 	if (Object.keys(input.environment).length > 0) {
 		form.set("environment", JSON.stringify(input.environment));
+	}
+	if (input.config && Object.keys(input.config).length > 0) {
+		form.set("config", JSON.stringify(input.config));
 	}
 	return form;
 }

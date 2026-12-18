@@ -1,10 +1,15 @@
 import { type NextRequest, NextResponse } from "next/server";
 import type { NeonAuthMiddlewareConfig } from "@/server/config";
-import { validateCookieConfig, validatePublicRoutes } from "@/server/config";
+import {
+	validateBasePath,
+	validateCookieConfig,
+	validatePublicRoutes,
+} from "@/server/config";
 import {
 	DEFAULT_AUTH_SKIP_ROUTES,
 	processAuthMiddleware,
 } from "@/server/middleware";
+import { AUTH_API_ROUTE } from "@/server/middleware/route-protection";
 
 /**
  * A Next.js middleware to protect routes from unauthenticated requests and refresh the session if required.
@@ -19,8 +24,9 @@ import {
  * @param config.log - Pre-resolved logging sink (set by {@link createNeonAuth})
  * @param config.loginUrl - The URL to redirect to when the user is not authenticated (default: '/auth/sign-in')
  * @param config.publicRoutes - Extra routes that skip authentication; see {@link NeonAuthMiddlewareConfig.publicRoutes}.
+ * @param config.basePath - Path the auth route handler is mounted at (default: '/api/auth'); see {@link NeonAuthMiddlewareConfig.basePath}.
  * @returns A middleware function that can be used in the Next.js app.
- * @throws Error if `cookies.secret` is less than 32 characters, or a `publicRoutes` entry is invalid (see {@link NeonAuthMiddlewareConfig.publicRoutes})
+ * @throws Error if `cookies.secret` is less than 32 characters, a `publicRoutes` entry is invalid (see {@link NeonAuthMiddlewareConfig.publicRoutes}), or `basePath` is invalid
  *
  * @example
  * ```ts
@@ -41,6 +47,7 @@ export function neonAuthMiddleware(config: NeonAuthMiddlewareConfig) {
 		cookies,
 		loginUrl = "/auth/sign-in",
 		publicRoutes = [],
+		basePath = AUTH_API_ROUTE,
 		log,
 		logger,
 		logLevel,
@@ -48,7 +55,12 @@ export function neonAuthMiddleware(config: NeonAuthMiddlewareConfig) {
 
 	validateCookieConfig(cookies);
 	validatePublicRoutes(publicRoutes);
-	const skipRoutes = [...DEFAULT_AUTH_SKIP_ROUTES, ...publicRoutes];
+	validateBasePath(basePath);
+	const skipRoutes = [
+		basePath,
+		...DEFAULT_AUTH_SKIP_ROUTES.filter((route) => route !== AUTH_API_ROUTE),
+		...publicRoutes,
+	];
 	return async (request: NextRequest) => {
 		const pathname = request.nextUrl.pathname;
 
@@ -62,6 +74,7 @@ export function neonAuthMiddleware(config: NeonAuthMiddlewareConfig) {
 			sessionDataTtl: cookies.sessionDataTtl,
 			domain: cookies.domain,
 			sameSite: cookies.sameSite,
+			basePath,
 			log,
 			logger,
 			logLevel,

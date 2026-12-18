@@ -175,7 +175,7 @@ describe("resolveSkillsPlan", () => {
 					},
 				}),
 			),
-		).rejects.toThrow(/Unknown skill: "eve"/);
+		).rejects.toThrow(/Unknown skill: <redacted invalid value>/);
 		expect(asked).toBe(false);
 	});
 
@@ -198,7 +198,7 @@ describe("resolveSkillsPlan", () => {
 					interactive: false,
 				}),
 			),
-		).rejects.toThrow(/Unknown skill: "eve"/);
+		).rejects.toThrow(/Unknown skill: <redacted invalid value>/);
 	});
 
 	test("specified agents skip the agent picker and still ask for skills", async () => {
@@ -256,7 +256,7 @@ describe("resolveSkillsPlan", () => {
 					agents: ["eve"],
 				}),
 			),
-		).rejects.toThrow(/Unknown agent: "eve"/);
+		).rejects.toThrow(/Unknown agent: <redacted invalid value>/);
 		await expect(
 			resolveSkillsPlan(
 				planOptions(cwd, {
@@ -265,7 +265,7 @@ describe("resolveSkillsPlan", () => {
 					agents: ["cursor-cli"],
 				}),
 			),
-		).rejects.toThrow(/Unknown agent: "cursor-cli"/);
+		).rejects.toThrow(/Unknown agent: <redacted invalid value>/);
 	});
 
 	test("skips MCP agents that cannot install skills", async () => {
@@ -350,18 +350,18 @@ describe("resolveSkillsPlan", () => {
 		expect(detectInstalledAgents).not.toHaveBeenCalled();
 	});
 
-	test("--skill without -y and no detected agents asks for -y", async () => {
+	test("--skill without -y uses the host CLI agent when the project has no folders", async () => {
 		const cwd = tmpDir();
-		await expect(
-			resolveSkillsPlan(
-				planOptions(cwd, {
-					agents: [],
-					skills: ["neon"],
-					yes: false,
-					interactive: false,
-				}),
-			),
-		).rejects.toThrow(/Pass -y to use project folders/);
+		const plan = await resolveSkillsPlan(
+			planOptions(cwd, {
+				agents: [],
+				skills: ["neon"],
+				yes: false,
+				interactive: false,
+				detectAgent: () => "opencode",
+			}),
+		);
+		expect(plan.agents).toEqual(["opencode"]);
 	});
 
 	test("-y --global uses installed apps over host", async () => {

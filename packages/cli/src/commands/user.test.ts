@@ -39,6 +39,90 @@ describe("me", () => {
 	test("keeps JSON as the API response", async ({ testCliCommand }) => {
 		await testCliCommand(["me"], { output: "json" });
 	});
+
+	test("keeps the GET /users/me error for a user credential", async ({
+		testCliCommand,
+	}) => {
+		const { stderr } = await testCliCommand(["me"], {
+			mockDir: "me-user-404",
+			code: 1,
+			snapshot: false,
+		});
+		expect(stderr).toContain("user not found");
+	});
+});
+
+describe("me with an organization API key", () => {
+	test("shows the organization and credential in the table", async ({
+		testCliCommand,
+	}) => {
+		const { stdout } = await testCliCommand(["me"], {
+			mockDir: "me-org-key",
+			output: "table",
+			apiKey: false,
+			env: { NEON_API_KEY: "org-key" },
+			snapshot: false,
+		});
+		expect(stdout).toMatch(/^Organization\s+org-test-12345$/m);
+		expect(stdout).toMatch(/^Authentication\s+API key \(NEON_API_KEY\)$/m);
+	});
+
+	test("prints the account id and auth method as JSON", async ({
+		testCliCommand,
+	}) => {
+		const { stdout } = await testCliCommand(["me"], {
+			mockDir: "me-org-key",
+			output: "json",
+			snapshot: false,
+		});
+		expect(JSON.parse(stdout)).toEqual({
+			account_id: "org-test-12345",
+			auth_method: "api_key_org",
+		});
+	});
+
+	test("reports the GET /users/me error, not the GET /auth one, when GET /auth fails", async ({
+		testCliCommand,
+	}) => {
+		const { stderr } = await testCliCommand(["me"], {
+			mockDir: "me-auth-fails",
+			code: 1,
+			snapshot: false,
+		});
+		expect(stderr).toContain("not allowed for organization API keys");
+		expect(stderr).not.toContain("auth lookup failed");
+	});
+});
+
+describe("me with a project-scoped API key", () => {
+	test("names the project and what the key cannot do", async ({
+		testCliCommand,
+	}) => {
+		const { stdout } = await testCliCommand(["me"], {
+			mockDir: "project-key",
+			output: "table",
+			apiKey: false,
+			env: { NEON_API_KEY: "project-key" },
+			snapshot: false,
+			stderr: "This API key is limited to project test-project-123456: it cannot create projects, mint API keys, or read any other project.",
+		});
+		expect(stdout).toMatch(/^Organization\s+test-org-123$/m);
+		expect(stdout).toMatch(/^Project\s+test-project-123456$/m);
+		expect(stdout).toMatch(/^Authentication\s+API key \(NEON_API_KEY\)$/m);
+	});
+
+	test("adds project_id to the JSON", async ({ testCliCommand }) => {
+		const { stdout } = await testCliCommand(["me"], {
+			mockDir: "project-key",
+			output: "json",
+			snapshot: false,
+		});
+		expect(JSON.parse(stdout)).toEqual({
+			account_id: "test-org-123",
+			auth_method: "api_key_org",
+			project_id: "test-project-123456",
+		});
+	});
 });
 
 describe("userDetails", () => {

@@ -46,6 +46,7 @@ import { unzipSync } from "fflate";
 import stripAnsi from "strip-ansi";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { withTestUserinfo } from "../test_utils/connection_uri.js";
 import type { ConfigProps } from "./config.js";
 import {
 	applyCmd,
@@ -190,7 +191,10 @@ class FakeNeonApi implements NeonApi {
 	): Promise<{ uri: string }> {
 		void projectId;
 		return {
-			uri: `postgresql://${input.roleName}:pw@${BRANCH_ID}.fake.neon.tech/${input.databaseName}?sslmode=require`,
+			uri: withTestUserinfo(
+				`postgresql://${BRANCH_ID}.fake.neon.tech/${input.databaseName}?sslmode=require`,
+				input.roleName,
+			),
 		};
 	}
 
@@ -320,6 +324,20 @@ class FakeNeonApi implements NeonApi {
 		if (!fn) {
 			throw new Error(`Function ${slug} was not found.`);
 		}
+		return fn;
+	}
+
+	async updateBranchFunction(
+		_projectId: string,
+		_branchId: string,
+		slug: string,
+		input: { name: string },
+	): Promise<NeonFunctionSnapshot> {
+		const fn = this.functions.get(slug);
+		if (!fn) {
+			throw new Error(`Function ${slug} was not found.`);
+		}
+		fn.name = input.name;
 		return fn;
 	}
 
@@ -465,6 +483,17 @@ class ChildBranchNeonApi extends FakeNeonApi {
  * anything else is absent and would throw if touched.
  */
 /** `apply` always fails partway through — used to prove `deploy.after` does not run then. */
+class BuildingFunctionNeonApi extends FakeNeonApi {
+	override async getBranchFunction(
+		projectId: string,
+		branchId: string,
+		slug: string,
+	): Promise<NeonFunctionSnapshot> {
+		const fn = await super.getBranchFunction(projectId, branchId, slug);
+		return { ...fn, currentDeployment: { id: 1, status: "building" } };
+	}
+}
+
 class RejectAuthNeonApi extends FakeNeonApi {
 	override async enableNeonAuth(): Promise<NeonAuthSnapshot> {
 		throw new Error("Neon Auth enablement rejected (test)");
@@ -506,6 +535,21 @@ const captureOut = (): { stream: PassThrough; read: () => string } => {
 		buffer += chunk.toString();
 	});
 	return { stream, read: () => buffer };
+};
+
+const captureStderr = async (run: () => Promise<void>) => {
+	const chunks: string[] = [];
+	const origErr = process.stderr.write.bind(process.stderr);
+	process.stderr.write = ((chunk: string | Uint8Array) => {
+		chunks.push(chunk.toString());
+		return true;
+	}) as typeof process.stderr.write;
+	try {
+		await run();
+	} finally {
+		process.stderr.write = origErr;
+	}
+	return chunks.join("");
 };
 
 const baseProps = (
@@ -578,6 +622,49 @@ describe("config commands", () => {
 		expect(text).toMatch(/^Compute\s+0\.25 CU$/m);
 		expect(text).toMatch(/^Scale To Zero\s+5m$/m);
 		expect(text).not.toContain("{");
+		expect(text).not.toMatch(/^Realtime/m);
+	});
+
+	it("status reports Realtime and its allowed origins", async () => {
+		const api = new FakeNeonApi();
+		await api.enableProjectBranchRealtime(PROJECT_ID, BRANCH_ID, {
+			allowedOrigins: [
+				"https://app.example.com",
+				"http://localhost:3000",
+			],
+		});
+
+		const json = captureOut();
+		await status(baseProps(api, json.stream));
+		expect(JSON.parse(json.read()).config.preview.realtime).toEqual({
+			allowedOrigins: [
+				"https://app.example.com",
+				"http://localhost:3000",
+			],
+		});
+
+		const table = captureOut();
+		await status({ ...baseProps(api, table.stream), output: "table" });
+		const text = table.read();
+		expect(text).toMatch(/^Realtime\s+enabled$/m);
+		expect(text).toMatch(
+			/^Realtime Origins\s+https:\/\/app\.example\.com, http:\/\/localhost:3000$/m,
+		);
+	});
+
+	it("status reports Realtime that allows every origin", async () => {
+		const api = new FakeNeonApi();
+		await api.enableProjectBranchRealtime(PROJECT_ID, BRANCH_ID);
+
+		const json = captureOut();
+		await status(baseProps(api, json.stream));
+		expect(JSON.parse(json.read()).config.preview.realtime).toBe(true);
+
+		const table = captureOut();
+		await status({ ...baseProps(api, table.stream), output: "table" });
+		const text = table.read();
+		expect(text).toMatch(/^Realtime\s+enabled$/m);
+		expect(text).toMatch(/^Realtime Origins\s+any$/m);
 	});
 
 	it("status --config-json prints only the neon.ts-shaped config to stdout", async () => {
@@ -940,6 +1027,9 @@ describe("config commands", () => {
 		expect(call.projectId).toBe(PROJECT_ID);
 		expect(call.branchId).toBe(BRANCH_ID);
 		expect(call.slug).toBe("hello");
+		expect(
+			(await api.getBranchFunction(PROJECT_ID, BRANCH_ID, "hello")).name,
+		).toBe("Hello");
 
 		// The bundle must be the real ZIP produced by neonctl's bundleEntry + zipBundle
 		// (NOT config-runtime's own esbuild default bundler). A non-empty Uint8Array
@@ -1138,6 +1228,89 @@ describe("config commands", () => {
 		);
 	});
 
+	describe("waiting for function builds", () => {
+		const writeHelloConfig = () => {
+			const source = join(cwd, "hello.ts");
+			writeFileSync(
+				source,
+				"export default { fetch() { return new Response('ok'); } };\n",
+			);
+			return writeConfig(
+				`export default { functions: { hello: { name: 'Hello', source: ${JSON.stringify(
+					source,
+				)} } } };\n`,
+			);
+		};
+
+		const withPollTimeout = async <T>(
+			run: () => Promise<T>,
+		): Promise<T> => {
+			const prev = {
+				interval: process.env.NEON_FUNCTIONS_POLL_INTERVAL_MS,
+				timeout: process.env.NEON_FUNCTIONS_POLL_TIMEOUT_MS,
+			};
+			process.env.NEON_FUNCTIONS_POLL_INTERVAL_MS = "5";
+			process.env.NEON_FUNCTIONS_POLL_TIMEOUT_MS = "40";
+			try {
+				return await run();
+			} finally {
+				for (const [key, value] of [
+					["NEON_FUNCTIONS_POLL_INTERVAL_MS", prev.interval],
+					["NEON_FUNCTIONS_POLL_TIMEOUT_MS", prev.timeout],
+				] as const) {
+					if (value === undefined) delete process.env[key];
+					else process.env[key] = value;
+				}
+			}
+		};
+
+		it("names the functions it waits for, and fails when a build does not finish", async () => {
+			const { stream } = captureOut();
+			const config = writeHelloConfig();
+			let failure: unknown;
+
+			const stderr = await withPollTimeout(() =>
+				captureStderr(async () => {
+					try {
+						await applyCmd({
+							...baseProps(new BuildingFunctionNeonApi(), stream),
+							config,
+						});
+					} catch (err) {
+						failure = err;
+					}
+				}),
+			);
+
+			expect(stderr).toContain(
+				"Waiting for Function builds to finish: hello…",
+			);
+			expect(String(failure)).toMatch(
+				/"hello" deployment 1 did not complete within/,
+			);
+		});
+
+		it("--no-wait returns while the build is still running", async () => {
+			const { stream, read } = captureOut();
+			const config = writeHelloConfig();
+
+			const stderr = await withPollTimeout(() =>
+				captureStderr(() =>
+					applyCmd({
+						...baseProps(new BuildingFunctionNeonApi(), stream),
+						config,
+						wait: false,
+					}),
+				),
+			);
+
+			expect(stderr).not.toContain("Waiting for Function builds");
+			expect(read()).toContain(
+				`https://${BRANCH_ID}.fake.neon.tech/functions/hello`,
+			);
+		});
+	});
+
 	it("keeps the changes table minimal and lists function URLs out of the table (regression)", async () => {
 		// Regression: a deployed function's change details carry a long `invocationUrl`. We used
 		// to JSON.stringify the whole details object into a "Details" table column, which blew the
@@ -1261,6 +1434,89 @@ describe("config commands", () => {
 		await applyCmd({ ...baseProps(api, stream), output: "table", config });
 
 		expect(read()).toContain("Utilized services: Postgres");
+	});
+
+	describe("Neon Auth wiring steps after apply", () => {
+		const writePackageJson = (dependencies: Record<string, string>) => {
+			writeFileSync(
+				join(cwd, "package.json"),
+				JSON.stringify({ dependencies }),
+			);
+			writeFileSync(join(cwd, "package-lock.json"), "{}\n");
+		};
+
+		it("prints them on stderr for a Next.js app with no Neon Auth SDK", async () => {
+			const api = new FakeNeonApi();
+			const { stream, read } = captureOut();
+			writePackageJson({ next: "16.0.0" });
+			const config = writeConfig("export default { auth: true };\n");
+
+			const stderr = await captureStderr(() =>
+				applyCmd({ ...baseProps(api, stream), config }),
+			);
+
+			expect(JSON.parse(read()).applied).toBeDefined();
+			expect(stderr).toContain(
+				"WARNING: Neon Auth is enabled on the branch, but this Next.js app does not depend on @neon/auth, so /api/auth/get-session returns 404 until these steps are done:",
+			);
+			expect(stderr).toContain("npm install @neon/auth");
+			expect(stderr).toContain(
+				'lib/auth/server.ts: import { createNeonAuth } from "@neon/auth/next/server";',
+			);
+			expect(stderr).toContain("  4. app/api/auth/[...path]/route.ts: ");
+			expect(stderr).toContain("GET /api/auth/get-session");
+		});
+
+		it("puts the files under src/ when the app uses a src directory", async () => {
+			const api = new FakeNeonApi();
+			const { stream } = captureOut();
+			writePackageJson({ next: "16.0.0" });
+			mkdirSync(join(cwd, "src", "app"), { recursive: true });
+			const config = writeConfig("export default { auth: true };\n");
+
+			const stderr = await captureStderr(() =>
+				applyCmd({ ...baseProps(api, stream), config }),
+			);
+
+			expect(stderr).toContain("  3. src/lib/auth/server.ts: ");
+			expect(stderr).toContain(
+				"  4. src/app/api/auth/[...path]/route.ts: ",
+			);
+		});
+
+		it.each([
+			[
+				"the app already depends on @neon/auth",
+				{ next: "16.0.0", "@neon/auth": "^0.8.0" },
+				"export default { auth: true };\n",
+			],
+			[
+				"the app already depends on @neon/oauth",
+				{ next: "16.0.0", "@neon/oauth": "^0.1.0" },
+				"export default { auth: true };\n",
+			],
+			[
+				"the app is not a Next.js app",
+				{ react: "19.0.0" },
+				"export default { auth: true };\n",
+			],
+			[
+				"neon.ts does not declare Neon Auth",
+				{ next: "16.0.0" },
+				"export default {};\n",
+			],
+		])("prints nothing when %s", async (_case, dependencies, body) => {
+			const api = new FakeNeonApi();
+			const { stream } = captureOut();
+			writePackageJson(dependencies);
+			const config = writeConfig(body);
+
+			const stderr = await captureStderr(() =>
+				applyCmd({ ...baseProps(api, stream), config }),
+			);
+
+			expect(stderr).not.toContain("Neon Auth is enabled on the branch");
+		});
 	});
 
 	it("plans a custom-domain register without inventing a CNAME target", async () => {
@@ -1534,6 +1790,66 @@ describe("config commands", () => {
 		expect(cliBranchListings).toBe(1);
 		// The apply, the env pull's policy check, and its env fetch.
 		expect(runtimeBranchListings).toBe(3);
+	});
+
+	it("pulls into every envFiles entry the function returns, reusing the apply's branch lookup", async () => {
+		const { stream } = captureOut();
+		for (const dir of ["apps/web", "packages/database"]) {
+			mkdirSync(join(cwd, dir), { recursive: true });
+		}
+		const config = writeConfig(
+			"export default { envFiles: (branch) => branch.isProtected " +
+				'? ["apps/web/.env.local"] ' +
+				': ["apps/web/.env.local", "packages/database/.env"] };\n',
+		);
+		let cliBranchListings = 0;
+		const apiClient = {
+			listProjectBranches: async () => {
+				cliBranchListings += 1;
+				return fakeApiClient.listProjectBranches();
+			},
+		};
+
+		await applyCmd({
+			...baseProps(new FakeNeonApi(), stream),
+			apiClient: apiClient as never,
+			output: "table",
+			config,
+			cwd,
+			envPull: true,
+		});
+
+		for (const file of ["apps/web/.env.local", "packages/database/.env"]) {
+			expect(readFileSync(join(cwd, file), "utf8")).toContain(
+				"DATABASE_URL=",
+			);
+		}
+		expect(existsSync(join(cwd, ".env.local"))).toBe(false);
+		expect(cliBranchListings).toBe(1);
+	});
+
+	it("warns and writes nothing when an envFiles entry cannot be written, keeping the apply", async () => {
+		const { stream } = captureOut();
+		mkdirSync(join(cwd, "apps/web"), { recursive: true });
+		const config = writeConfig(
+			'export default { envFiles: ["apps/web/.env.local", "apps/docs/.env"] };\n',
+		);
+
+		const stderr = await captureStderr(async () => {
+			await applyCmd({
+				...baseProps(new FakeNeonApi(), stream),
+				output: "table",
+				config,
+				cwd,
+				envPull: true,
+			});
+		});
+
+		expect(stderr).toContain(
+			'Branch pinned, but pulling its Neon env vars failed: Cannot write envFiles entry "apps/docs/.env"',
+		);
+		expect(existsSync(join(cwd, "apps/web/.env.local"))).toBe(false);
+		expect(process.exitCode ?? 0).toBe(0);
 	});
 
 	it("skips the env pull after apply when --no-env-pull is set", async () => {

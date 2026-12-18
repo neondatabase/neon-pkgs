@@ -9,4 +9,6 @@ export const ERRORS = {
 		"cookies.sessionDataTtl must be a positive number (in seconds)",
 	INVALID_PUBLIC_ROUTE:
 		"publicRoutes entries must be paths that start with '/' and name a route, for example '/pricing' ('/' alone is allowed and matches only the home page). Received",
+	INVALID_BASE_PATH:
+		"basePath must be the path the auth route handler is mounted at, starting with '/', naming a route other than '/', without a '?' or '#', and without a trailing slash, for example '/api/auth'. Received",
 };

@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 import {
 	applyContext,
+	contextFileFlagPassed,
 	currentContextFile,
 	enrichFromContext,
 	ensureGitignored,
@@ -24,6 +25,8 @@ import {
 	isPluginsCommand,
 	isSkillsCommand,
 	isUnfollowedGitHookSync,
+	nestedProjectRoot,
+	nestedProjectWarning,
 	readContextFile,
 	setGitBranchMap,
 	setGitBranchMapping,
@@ -167,6 +170,100 @@ describe("enrichFromContext", () => {
 		expect(
 			enrichWithPinnedBranch({ _: command, ...flags }),
 		).not.toHaveProperty("branch");
+	});
+
+	describe("NEON_PROJECT_ID", () => {
+		afterEach(() => {
+			delete process.env.NEON_PROJECT_ID;
+		});
+
+		test("--project-id wins over NEON_PROJECT_ID", () => {
+			process.env.NEON_PROJECT_ID = "proj-env";
+			expect(
+				enrichWithPinnedBranch({
+					_: ["branches"],
+					projectId: "proj-flag",
+				}).projectId,
+			).toBe("proj-flag");
+		});
+
+		test(".neon wins over NEON_PROJECT_ID and keeps its pinned branch", () => {
+			process.env.NEON_PROJECT_ID = "proj-env";
+			const enriched = enrichWithPinnedBranch({
+				_: ["databases", "list"],
+			});
+			expect(enriched.projectId).toBe("proj-file");
+			expect(enriched.branch).toBe("dev");
+		});
+
+		const enrichWithoutProjectInContext = (
+			args: Record<string, unknown>,
+		) => {
+			const dir = mkdtempSync(join(tmpdir(), "neon-env-enrich-"));
+			const enriched = {
+				...args,
+				contextFile: join(dir, ".neon"),
+			} as Parameters<typeof enrichFromContext>[0];
+			enrichFromContext(enriched);
+			rmSync(dir, { recursive: true, force: true });
+			return enriched;
+		};
+
+		test("fills the project when .neon names none", () => {
+			process.env.NEON_PROJECT_ID = "proj-env";
+			const enriched = enrichWithoutProjectInContext({
+				_: ["databases", "list"],
+			});
+			expect(enriched.projectId).toBe("proj-env");
+			expect(enriched.branch).toBeUndefined();
+		});
+
+		test("is not read when --org-id was passed", () => {
+			process.env.NEON_PROJECT_ID = "proj-env";
+			const enriched = enrichWithoutProjectInContext({
+				_: ["databases", "list"],
+				orgId: "org-flag",
+			});
+			expect(enriched.projectId).toBeUndefined();
+			expect(enriched.orgId).toBe("org-flag");
+		});
+
+		test("is not read when .neon names only an organization", () => {
+			process.env.NEON_PROJECT_ID = "proj-env";
+			const dir = mkdtempSync(join(tmpdir(), "neon-env-enrich-org-"));
+			const contextFile = join(dir, ".neon");
+			writeFileSync(contextFile, JSON.stringify({ orgId: "org-file" }));
+			const enriched = {
+				_: ["databases", "list"],
+				contextFile,
+			} as Parameters<typeof enrichFromContext>[0];
+			enrichFromContext(enriched);
+			rmSync(dir, { recursive: true, force: true });
+			expect(enriched.projectId).toBeUndefined();
+			expect(enriched.orgId).toBe("org-file");
+		});
+
+		test("ignores a blank value", () => {
+			process.env.NEON_PROJECT_ID = " ";
+			expect(
+				enrichWithoutProjectInContext({ _: ["databases", "list"] })
+					.projectId,
+			).toBeUndefined();
+		});
+
+		test.each([
+			[["link"]],
+			[["set-context"]],
+			[["init"]],
+			[["api-keys", "create"]],
+			[["profile", "create"]],
+			[["mcp"]],
+		])("%j does not read it", (command) => {
+			process.env.NEON_PROJECT_ID = "proj-env";
+			expect(
+				enrichWithoutProjectInContext({ _: command }),
+			).not.toHaveProperty("projectId");
+		});
 	});
 });
 
@@ -411,6 +508,99 @@ describe("currentContextFile", () => {
 		const sub = join(workspace, "fresh-sub");
 		mkdirSync(sub);
 		expect(currentContextFile(sub)).toBe(join(sub, ".neon"));
+	});
+});
+
+describe("nestedProjectRoot", () => {
+	let workspace: string;
+	let parentCtx: string;
+
+	beforeEach(() => {
+		workspace = mkdtempSync(join(tmpdir(), "neonctl-nested-"));
+		parentCtx = join(workspace, ".neon");
+		writeFileSync(
+			parentCtx,
+			JSON.stringify({ projectId: "parent-project" }),
+		);
+	});
+
+	afterEach(() => {
+		rmSync(workspace, { recursive: true, force: true });
+	});
+
+	const app = (configFile = "neon.ts"): string => {
+		const dir = join(workspace, "my-app");
+		mkdirSync(dir);
+		writeFileSync(join(dir, "package.json"), "{}");
+		writeFileSync(join(dir, configFile), "export default {};\n");
+		return dir;
+	};
+
+	test.each([
+		"neon.ts",
+		"neon.mts",
+		"neon.js",
+		"neon.mjs",
+	])("finds an app with package.json and %s while the walk still reaches the parent .neon", (configFile) => {
+		const dir = app(configFile);
+		expect(currentContextFile(dir)).toBe(parentCtx);
+		expect(nestedProjectRoot(dir, parentCtx)).toEqual({ dir, configFile });
+	});
+
+	test("finds the app from one of its subdirectories", () => {
+		const src = join(app(), "src");
+		mkdirSync(src);
+		expect(nestedProjectRoot(src, currentContextFile(src))).toEqual({
+			dir: join(workspace, "my-app"),
+			configFile: "neon.ts",
+		});
+	});
+
+	test("finds nothing once the app has its own .neon", () => {
+		const dir = app();
+		writeFileSync(join(dir, ".neon"), "{}");
+		expect(nestedProjectRoot(dir, currentContextFile(dir))).toBeUndefined();
+	});
+
+	test("finds nothing in a workspace package with only package.json", () => {
+		const web = join(workspace, "apps", "web");
+		mkdirSync(web, { recursive: true });
+		writeFileSync(join(web, "package.json"), "{}");
+		expect(nestedProjectRoot(web, parentCtx)).toBeUndefined();
+	});
+
+	test("finds nothing in a client module directory without package.json", () => {
+		const lib = join(workspace, "src", "lib");
+		mkdirSync(lib, { recursive: true });
+		writeFileSync(join(lib, "neon.ts"), "export const client = {};\n");
+		expect(nestedProjectRoot(lib, parentCtx)).toBeUndefined();
+	});
+
+	test("names the config file the app actually has", () => {
+		const dir = app("neon.mjs");
+		const nested = nestedProjectRoot(dir, parentCtx);
+		if (!nested) throw new Error("expected a nested project");
+		expect(nestedProjectWarning(dir, parentCtx, nested)).toContain(
+			"this directory has its own package.json and neon.mjs.",
+		);
+	});
+
+	test("finds nothing when the context file is not above the working directory", () => {
+		const dir = app();
+		expect(
+			nestedProjectRoot(dir, join(tmpdir(), "elsewhere", ".neon")),
+		).toBeUndefined();
+	});
+});
+
+describe("contextFileFlagPassed", () => {
+	test.each([
+		[["node", "neon", "link", "--context-file", "../.neon"], true],
+		[["node", "neon", "link", "--context-file=../.neon"], true],
+		[["node", "neon", "link", "--contextFile", "../.neon"], true],
+		[["node", "neon", "link", "--project-id", "p"], false],
+	])("%j -> %s", (argv, expected) => {
+		expect(contextFileFlagPassed(argv)).toBe(expected);
 	});
 });
 

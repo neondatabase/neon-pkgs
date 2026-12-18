@@ -10,14 +10,13 @@ import {
 } from "@neon/sdk";
 import * as z from "zod";
 import { pathInputDescriptions } from "../../descriptions.gen.js";
+import * as output from "../../generated/output.gen.js";
 import * as zod from "../../generated/zod.gen.js";
 import {
 	bindTool,
 	publishedId,
 	type ToolClientOptions,
 } from "../ergonomic/bind.js";
-
-export const REDACTED_SECRET = "***redacted***";
 
 export const getAuthConfigInputSchema = z.strictObject({
 	project_id: zod.zGetNeonAuthPath.shape.project_id.describe(
@@ -46,7 +45,7 @@ const oauthProviderSettings = (provider: NeonAuthOauthProvider) => ({
 	id: provider.id,
 	type: provider.type,
 	client_id: provider.client_id ?? null,
-	client_secret: provider.client_secret ? REDACTED_SECRET : null,
+	client_secret: provider.client_secret ?? null,
 	...(provider.microsoft_tenant_id && {
 		microsoft_tenant_id: provider.microsoft_tenant_id,
 	}),
@@ -70,7 +69,7 @@ const emailProviderSettings = (data: NeonAuthEmailServerConfigResponse) => {
 			host: data.host,
 			port: data.port,
 			username: data.username,
-			password: REDACTED_SECRET,
+			password: data.password ?? null,
 			sender_email: data.sender_email,
 			sender_name: data.sender_name,
 		};
@@ -228,6 +227,36 @@ export const readAuthConfig = async (
 	};
 };
 
+const authConfigOutputSchema = z.looseObject({
+	project_id: z.string(),
+	branch_id: z.string(),
+	branch_name: z.string(),
+	base_url: z.string().nullable().describe("Neon Auth API base URL."),
+	jwks_url: z.string().describe("JWKS URL for verifying session tokens."),
+	db_name: z.string().describe("Database that holds the auth schema."),
+	integration: output.NeonAuthIntegration.describe(
+		"The branch's Neon Auth integration.",
+	),
+	trusted_origins: z
+		.array(z.string())
+		.describe("Domains allowed as redirect targets."),
+	allow_localhost: z.boolean(),
+	auth_methods: z
+		.looseObject({ email_password: z.looseObject({}) })
+		.describe("Email and password settings."),
+	oauth_providers: z
+		.array(z.looseObject({}))
+		.describe("OAuth providers, secrets redacted."),
+	email_provider: z.unknown().describe("Email server, secrets redacted."),
+	plugins: z.unknown().describe("Plugin settings."),
+	webhook: z.unknown().describe("Webhook settings, secrets redacted."),
+	logs_export: z.unknown().describe("Logs export settings."),
+	_errors: z
+		.record(z.string(), z.string())
+		.nullish()
+		.describe("Settings that failed to read, by key."),
+});
+
 export const getAuthConfigTool = (options: ToolClientOptions) =>
 	bindTool(
 		options,
@@ -236,17 +265,26 @@ export const getAuthConfigTool = (options: ToolClientOptions) =>
 			id: publishedId("auth.getConfig"),
 			title: "Get Neon Auth configuration",
 			description:
-				"Returns a branch's Neon Auth integration and settings: trusted origins, localhost, email and password, OAuth and email providers, plugins, webhook, and logs export, with secrets redacted. Needs Neon Auth on the branch ({{auth.create}}).",
+				"Returns a branch's Neon Auth integration and settings: trusted origins, localhost, email and password, OAuth and email providers, plugins, webhook, and logs export. Needs Neon Auth on the branch ({{auth.create}}).",
 			inputSchema: getAuthConfigInputSchema,
+			outputSchema: authConfigOutputSchema,
 			annotations: {
 				readOnlyHint: true,
 				destructiveHint: false,
 				idempotentHint: true,
 				openWorldHint: false,
 			},
-			requiresApproval: false,
+			requiresApproval: true,
 			metadata: {
 				method: "GET",
+				readOnlySafe: true,
+				secretOutputFields: [
+					{
+						path: "$.oauth_providers[*].client_secret",
+						kind: "stored",
+					},
+					{ path: "$.email_provider.password", kind: "stored" },
+				],
 				path: "/projects/{project_id}/branches/{branch_id}/auth",
 				stability: "stable",
 				deprecated: false,

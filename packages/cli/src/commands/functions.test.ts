@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect } from "vitest";
@@ -216,7 +216,7 @@ describe("functions", () => {
 		);
 	});
 
-	test("get --list-env-variables lists env variable names", async ({
+	test("get --list-env-variables lists each variable with its type and config value", async ({
 		testCliCommand,
 	}) => {
 		await testCliCommand(
@@ -513,6 +513,40 @@ describe("functions", () => {
 		);
 	});
 
+	test("deploy --config-var encodes config as JSON", async ({
+		testCliCommand,
+	}) => {
+		await testCliCommand(
+			[
+				"functions",
+				"deploy",
+				"configfunc",
+				"--src",
+				fnDir,
+				"--no-wait",
+				"--config-var",
+				"LOG_LEVEL=debug",
+				"--config-var",
+				"A=B",
+				"--project-id",
+				"test-project-123456",
+				"--branch",
+				"main",
+			],
+			{
+				mockDir: "single_org",
+				env: {
+					NEON_FUNCTIONS_POLL_INTERVAL_MS: "1",
+					NEON_ESBUILD_PATH: esbuildBin,
+				},
+				stderr:
+					"Function deployment triggered for function configfunc. " +
+					"Check status with: neon function get configfunc " +
+					"--project-id test-project-123456 --branch br-main-branch-123456",
+			},
+		);
+	});
+
 	test("deploy rejects malformed --env", async ({ testCliCommand }) => {
 		await testCliCommand(
 			[
@@ -532,7 +566,91 @@ describe("functions", () => {
 			{
 				mockDir: "single_org",
 				code: 1,
-				stderr: 'ERROR: Invalid --env value "NOEQUALS". Expected KEY=VALUE.',
+				stderr: "ERROR: Invalid --env value <redacted invalid value>. Expected KEY=VALUE.",
+			},
+		);
+	});
+
+	test("deploy rejects malformed --config-var", async ({
+		testCliCommand,
+	}) => {
+		await testCliCommand(
+			[
+				"functions",
+				"deploy",
+				"myfunc",
+				"--src",
+				fnDir,
+				"--no-wait",
+				"--config-var",
+				"NOEQUALS",
+				"--project-id",
+				"test-project-123456",
+				"--branch",
+				"main",
+			],
+			{
+				mockDir: "single_org",
+				code: 1,
+				stderr: "ERROR: Invalid --config-var value <redacted invalid value>. Expected KEY=VALUE.",
+			},
+		);
+	});
+
+	test("deploy rejects --config-var without a value", async ({
+		testCliCommand,
+	}) => {
+		await testCliCommand(
+			[
+				"functions",
+				"deploy",
+				"myfunc",
+				"--src",
+				fnDir,
+				"--no-wait",
+				"--config-var",
+				"A=B",
+				"--config-var",
+				"--project-id",
+				"test-project-123456",
+			],
+			{
+				mockDir: "single_org",
+				code: 1,
+				snapshot: false,
+				stderr: expect.stringContaining(
+					"ERROR: Not enough arguments following: config-var",
+				),
+			},
+		);
+	});
+
+	test("deploy rejects a key given to both --env and --config-var", async ({
+		testCliCommand,
+	}) => {
+		await testCliCommand(
+			[
+				"functions",
+				"deploy",
+				"myfunc",
+				"--src",
+				fnDir,
+				"--no-wait",
+				"--env",
+				"LOG_LEVEL=debug",
+				"--config-var",
+				"LOG_LEVEL=info",
+				"--project-id",
+				"test-project-123456",
+				"--branch",
+				"main",
+			],
+			{
+				mockDir: "single_org",
+				code: 1,
+				stderr:
+					"ERROR: A variable name is given to both --env and --config-var. " +
+					"Pass each name to one flag only.",
 			},
 		);
 	});
@@ -579,6 +697,97 @@ describe("functions", () => {
 				stderr: 'ERROR: Invalid function slug "my-func". Use 1-20 lowercase letters and digits (no hyphens or other characters).',
 			},
 		);
+	});
+
+	// --runtime defaults to nodejs24 and is never switched to Python by itself, so a Python
+	// project deployed without it fails the Node entry lookup. The error says what to pass.
+	test("deploy of a Python project without --runtime says to pass --runtime python314", async ({
+		testCliCommand,
+	}) => {
+		const dir = mkdtempSync(join(tmpdir(), "neonctl-python-"));
+		try {
+			writeFileSync(
+				join(dir, "pyproject.toml"),
+				'[project]\nname = "api"\n',
+			);
+			writeFileSync(join(dir, "main.py"), "app = 1\n");
+			const hint =
+				"This looks like a Python project. Pass --runtime python314 " +
+				"(and --entrypoint if the app isn't main:app).";
+			await testCliCommand(
+				[
+					"functions",
+					"deploy",
+					"pyfunc",
+					"--src",
+					dir,
+					"--no-wait",
+					"--project-id",
+					"test-project-123456",
+					"--branch",
+					"main",
+				],
+				{
+					mockDir: "single_org",
+					snapshot: false,
+					code: 1,
+					stderr: `ERROR: No entry file found in ${dir}. Expected one of: index.ts, index.js, index.mjs. ${hint}`,
+				},
+			);
+			await testCliCommand(
+				[
+					"functions",
+					"deploy",
+					"pyfunc",
+					"--src",
+					dir,
+					"--no-bundle",
+					"--no-wait",
+					"--project-id",
+					"test-project-123456",
+					"--branch",
+					"main",
+				],
+				{
+					mockDir: "single_org",
+					snapshot: false,
+					code: 1,
+					stderr: expect.stringContaining(hint),
+				},
+			);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("deploy of a directory with no entry file and no Python project gives no Python hint", async ({
+		testCliCommand,
+	}) => {
+		const dir = mkdtempSync(join(tmpdir(), "neonctl-empty-"));
+		try {
+			await testCliCommand(
+				[
+					"functions",
+					"deploy",
+					"emptyfunc",
+					"--src",
+					dir,
+					"--no-wait",
+					"--project-id",
+					"test-project-123456",
+					"--branch",
+					"main",
+				],
+				{
+					mockDir: "single_org",
+					snapshot: false,
+					code: 1,
+					stderr: `ERROR: No entry file found in ${dir}. Expected one of: index.ts, index.js, index.mjs.`,
+				},
+			);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 
 	test("delete", async ({ testCliCommand }) => {
@@ -775,6 +984,301 @@ describe("functions", () => {
 			},
 		);
 		rmSync(emptyDir, { recursive: true, force: true });
+	});
+
+	test("deploy --runtime python314 without --entrypoint goes on with main:app", async ({
+		testCliCommand,
+	}) => {
+		const project = mkdtempSync(join(tmpdir(), "neonctl-python-"));
+		try {
+			writeFileSync(
+				join(project, "pyproject.toml"),
+				'[project]\nname = "api"\n',
+			);
+			// Without --entrypoint the app is main:app, and the deploy goes on to the API's
+			// runtime check: nodeapi is deployed as nodejs24.
+			await testCliCommand(
+				[
+					"functions",
+					"deploy",
+					"nodeapi",
+					"--src",
+					project,
+					"--runtime",
+					"python314",
+					"--no-build",
+					"--project-id",
+					"test-project-123456",
+					"--branch",
+					"main",
+					"--context-file",
+					join(project, ".neon"),
+				],
+				{
+					mockDir: "single_org",
+					code: 1,
+					stderr:
+						"ERROR: Function \"nodeapi\" is deployed as nodejs24, and a function's runtime can't change, so it can't be deployed as python314. " +
+						"To deploy it again, pass --runtime nodejs24. For python314 code, deploy a new function with another slug.",
+				},
+			);
+		} finally {
+			rmSync(project, { recursive: true, force: true });
+		}
+	});
+
+	test("deploy --runtime python314 refuses a function deployed as Node, before packaging", async ({
+		testCliCommand,
+	}) => {
+		const project = mkdtempSync(join(tmpdir(), "neonctl-python-"));
+		try {
+			writeFileSync(
+				join(project, "pyproject.toml"),
+				'[project]\nname = "api"\n',
+			);
+			writeFileSync(join(project, "main.py"), "app = 1\n");
+			await testCliCommand(
+				[
+					"functions",
+					"deploy",
+					"nodeapi",
+					"--src",
+					project,
+					"--runtime",
+					"python314",
+					"--entrypoint",
+					"main:app",
+					"--no-build",
+					"--project-id",
+					"test-project-123456",
+					"--branch",
+					"main",
+					"--context-file",
+					join(project, ".neon"),
+				],
+				{
+					mockDir: "single_org",
+					code: 1,
+					stderr:
+						"ERROR: Function \"nodeapi\" is deployed as nodejs24, and a function's runtime can't change, so it can't be deployed as python314. " +
+						"To deploy it again, pass --runtime nodejs24. For python314 code, deploy a new function with another slug.",
+				},
+			);
+		} finally {
+			rmSync(project, { recursive: true, force: true });
+		}
+	});
+
+	// `neon functions deploy` is the direct API command: it never evaluates neon.ts, which
+	// `neon deploy` is for. Each runtime is deployed next to a neon.ts that throws if run.
+	const THROWING_NEON_TS =
+		'throw new Error("neon functions deploy evaluated neon.ts");\n';
+
+	test("deploy of a Node function never evaluates neon.ts", async ({
+		testCliCommand,
+	}) => {
+		const dir = mkdtempSync(join(tmpdir(), "neonctl-neon-ts-"));
+		try {
+			writeFileSync(join(dir, "neon.ts"), THROWING_NEON_TS);
+			await testCliCommand(
+				[
+					"functions",
+					"deploy",
+					"neontsfunc",
+					"--src",
+					fnDir,
+					"--no-wait",
+					"--project-id",
+					"test-project-123456",
+					"--branch",
+					"main",
+				],
+				{
+					mockDir: "single_org",
+					cwd: dir,
+					snapshot: false,
+					env: {
+						NEON_FUNCTIONS_POLL_INTERVAL_MS: "1",
+						NEON_ESBUILD_PATH: esbuildBin,
+					},
+					stderr:
+						"Function deployment triggered for function neontsfunc. " +
+						"Check status with: neon function get neontsfunc " +
+						"--project-id test-project-123456 --branch br-main-branch-123456",
+				},
+			);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("deploy --runtime python314 never evaluates neon.ts, even without --build", async ({
+		testCliCommand,
+	}) => {
+		const dir = mkdtempSync(join(tmpdir(), "neonctl-neon-ts-"));
+		try {
+			writeFileSync(join(dir, "neon.ts"), THROWING_NEON_TS);
+			mkdirSync(join(dir, "api"));
+			writeFileSync(
+				join(dir, "api", "pyproject.toml"),
+				'[project]\nname = "api"\n',
+			);
+			// nodeapi is deployed as nodejs24, so the API's runtime check stops the deploy
+			// before anything is packaged. Getting there means neon.ts was never run.
+			await testCliCommand(
+				[
+					"functions",
+					"deploy",
+					"nodeapi",
+					"--runtime",
+					"python314",
+					"--src",
+					join(dir, "api"),
+					"--entrypoint",
+					"main:app",
+					"--project-id",
+					"test-project-123456",
+					"--branch",
+					"main",
+				],
+				{
+					mockDir: "single_org",
+					cwd: dir,
+					snapshot: false,
+					code: 1,
+					stderr:
+						"ERROR: Function \"nodeapi\" is deployed as nodejs24, and a function's runtime can't change, so it can't be deployed as python314. " +
+						"To deploy it again, pass --runtime nodejs24. For python314 code, deploy a new function with another slug.",
+				},
+			);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("a bare deploy asks for an option, even for a function neon.ts declares", async ({
+		testCliCommand,
+	}) => {
+		const dir = mkdtempSync(join(tmpdir(), "neonctl-neon-ts-"));
+		try {
+			mkdirSync(join(dir, "api"));
+			writeFileSync(
+				join(dir, "neon.ts"),
+				'import { defineConfig } from "@neon/config/v1";\n' +
+					'export default defineConfig({ functions: { nodeapi: { name: "api", source: "./api", runtime: "python314" } } });\n',
+			);
+			await testCliCommand(
+				[
+					"functions",
+					"deploy",
+					"nodeapi",
+					"--project-id",
+					"test-project-123456",
+					"--branch",
+					"main",
+				],
+				{
+					mockDir: "single_org",
+					cwd: dir,
+					snapshot: false,
+					code: 1,
+					stderr:
+						"ERROR: Provide at least one option to deploy, e.g. --src, --env, or --no-bundle. " +
+						"See: neon function deploy --help.",
+				},
+			);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("deploy --runtime python314 checks --entrypoint is module:attr before packaging", async ({
+		testCliCommand,
+	}) => {
+		const project = mkdtempSync(join(tmpdir(), "neonctl-python-"));
+		writeFileSync(
+			join(project, "pyproject.toml"),
+			'[project]\nname = "api"\n',
+		);
+		writeFileSync(join(project, "main.py"), "app = 1\n");
+		await testCliCommand(
+			[
+				"functions",
+				"deploy",
+				"api",
+				"--src",
+				project,
+				"--runtime",
+				"python314",
+				"--entrypoint",
+				"main",
+				"--project-id",
+				"test-project-123456",
+				"--branch",
+				"main",
+				"--context-file",
+				join(project, ".neon"),
+			],
+			{
+				mockDir: "single_org",
+				code: 1,
+				stderr: 'ERROR: --entrypoint must be module:attr, for example "main:app" or "mysite.asgi:application"',
+			},
+		);
+		rmSync(project, { recursive: true, force: true });
+	});
+
+	test("deploy --entrypoint and --build are only for python314", async ({
+		testCliCommand,
+	}) => {
+		await testCliCommand(
+			[
+				"functions",
+				"deploy",
+				"myfunc",
+				"--src",
+				fnDir,
+				"--entrypoint",
+				"main:app",
+				"--project-id",
+				"test-project-123456",
+				"--branch",
+				"main",
+			],
+			{
+				mockDir: "single_org",
+				code: 1,
+				stderr: "ERROR: --entrypoint and --build are for Python functions. Add --runtime python314.",
+			},
+		);
+	});
+
+	test("deploy --runtime python314 refuses --no-bundle", async ({
+		testCliCommand,
+	}) => {
+		await testCliCommand(
+			[
+				"functions",
+				"deploy",
+				"api",
+				"--src",
+				fnDir,
+				"--runtime",
+				"python314",
+				"--entrypoint",
+				"main:app",
+				"--no-bundle",
+				"--project-id",
+				"test-project-123456",
+				"--branch",
+				"main",
+			],
+			{
+				mockDir: "single_org",
+				code: 1,
+				stderr: "ERROR: --no-bundle is for Node functions: the CLI always packages a python314 function itself.",
+			},
+		);
 	});
 
 	test("deploy requires at least one option", async ({ testCliCommand }) => {
@@ -1148,6 +1652,14 @@ describe("functions", () => {
 		});
 	});
 
+	test("deploy --help lists --config-var", async ({ testCliCommand }) => {
+		await testCliCommand(["functions", "deploy", "--help"], {
+			mockDir: "single_org",
+			snapshot: false,
+			stdout: expect.stringContaining("--config-var"),
+		});
+	});
+
 	test("deploy errors when the --src path does not exist", async ({
 		testCliCommand,
 	}) => {
@@ -1225,6 +1737,92 @@ describe("functions", () => {
 				stderr:
 					"ERROR: --path and --entry were removed. Use --src <dir>; the entry point " +
 					"is discovered as index.ts, index.js, index.mjs in that directory.",
+			},
+		);
+	});
+
+	test("deploy rejects the removed --config flag", async ({
+		testCliCommand,
+	}) => {
+		await testCliCommand(
+			[
+				"functions",
+				"deploy",
+				"myfunc",
+				"--src",
+				fnDir,
+				"--config",
+				"A=B",
+				"--no-wait",
+				"--project-id",
+				"test-project-123456",
+				"--branch",
+				"main",
+			],
+			{
+				mockDir: "single_org",
+				code: 1,
+				snapshot: false,
+				stderr:
+					"ERROR: --config was renamed to --config-var: set a config variable with --config-var KEY=VALUE. " +
+					"neon functions deploy never reads neon.ts; to deploy what neon.ts declares, run neon deploy.",
+			},
+		);
+	});
+
+	test("deploy rejects the removed --config flag when repeated", async ({
+		testCliCommand,
+	}) => {
+		await testCliCommand(
+			[
+				"functions",
+				"deploy",
+				"myfunc",
+				"--config",
+				"A=B",
+				"--config",
+				"C=D",
+				"--no-wait",
+				"--project-id",
+				"test-project-123456",
+				"--branch",
+				"main",
+			],
+			{
+				mockDir: "single_org",
+				code: 1,
+				snapshot: false,
+				stderr:
+					"ERROR: --config was renamed to --config-var: set a config variable with --config-var KEY=VALUE. " +
+					"neon functions deploy never reads neon.ts; to deploy what neon.ts declares, run neon deploy.",
+			},
+		);
+	});
+
+	test.for(["config-var", "env"])("deploy rejects --no-%s", async (flag, {
+		testCliCommand,
+	}) => {
+		await testCliCommand(
+			[
+				"functions",
+				"deploy",
+				"myfunc",
+				"--src",
+				fnDir,
+				`--no-${flag}`,
+				"--no-wait",
+				"--project-id",
+				"test-project-123456",
+				"--branch",
+				"main",
+			],
+			{
+				mockDir: "single_org",
+				code: 1,
+				snapshot: false,
+				stderr:
+					`ERROR: --${flag} takes KEY=VALUE and has no --no- form. ` +
+					`To delete a variable, pass --${flag} KEY= with nothing after the =.`,
 			},
 		);
 	});

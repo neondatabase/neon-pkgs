@@ -246,7 +246,7 @@ export interface DataApiSettings {
 	dbMaxRows?: number;
 	/** Schemas exposed via the API (`db_schemas`). Default `["public"]`. */
 	dbSchemas?: string[];
-	/** JWT claim key used for role extraction (`jwt_role_claim_key`). Default `".role"`. */
+	/** JSON path to the database role in the JWT (`jwt_role_claim_key`). Default `"$.role"`. */
 	jwtRoleClaimKey?: string;
 	/** Maximum lifetime of the JWT cache, in seconds (`jwt_cache_max_lifetime`). */
 	jwtCacheMaxLifetime?: number;
@@ -313,11 +313,10 @@ export type DataApiConfig = DataApiNeonAuthConfig | DataApiExternalAuthConfig;
 export type DataApiInput = boolean | DataApiConfig;
 
 /**
- * Supported function runtimes. Mirrors the Neon Functions deploy API `runtime` enum.
- * Only `nodejs24` exists today; kept as a union so adding runtimes later is a
- * non-breaking, type-checked change.
+ * Function runtimes. Mirrors the Neon Functions deploy API `runtime` enum. A function's
+ * runtime is fixed for its lifetime: switching between Node and Python means a new function.
  */
-export type FunctionRuntime = "nodejs24";
+export type FunctionRuntime = "nodejs24" | "python314";
 
 /**
  * Local-development settings for a function, used by `neon dev` when it serves every
@@ -404,38 +403,45 @@ export type FunctionBundlerInput = "esbuild" | "none" | FunctionBundler;
  * `parseEnv` reads the deployed key, not `value`: inside a Function, `value` refers to an
  * environment the deploy has already read.
  *
+ * `type` sets how the deployed variable can be read. `"secret"` (the default) is write-only:
+ * the Neon API returns only its name. `"config"` is readable: the API returns its value, and
+ * `neon functions get <slug> --list-env-variables` prints it. A project without config
+ * variables rejects a deploy that declares one. A deployed secret becomes config over two
+ * deploys: remove it first, then deploy it with `type: "config"`. A literal string is a secret.
+ *
  * @example { value: process.env.STRIPE_SECRET_KEY, required: true }
+ * @example { value: process.env.LOG_LEVEL ?? "info", required: true, type: "config" }
  */
 export type FunctionEnvVar =
-	| { value: string | undefined; required: boolean; onUndefined?: never }
+	| {
+			value: string | undefined;
+			required: boolean;
+			onUndefined?: never;
+			type?: "secret" | "config";
+	  }
 	| {
 			value: string | undefined;
 			required: false | "default-branch";
 			onUndefined?: "unset" | "skip";
+			type?: "secret" | "config";
 	  };
 
 /** One entry of {@link FunctionDef.env}: a literal string or a {@link FunctionEnvVar}. */
 export type FunctionEnvValue = string | FunctionEnvVar;
 
-/**
- * Static definition of a Neon Function. Declares that the function
- * **exists** on every branch; its branch-unique slug is the **record key** in
- * `functions` (or deprecated {@link PreviewInput.functions}), so slugs are statically enumerable,
- * cannot duplicate, and the `branch` closure can only tune slugs that are declared here.
- * Runtime tuning is **not** here — it varies per branch and lives in the `branch` closure
- * (see {@link FunctionTuning}). Memory is fixed by the platform policy for now and is not
- * user-configurable.
- */
-export interface FunctionDef {
+/** What every function has, whatever its runtime. See {@link FunctionDef}. */
+interface FunctionDefCommon {
 	/** Free-form display name. @example "Hello World" */
 	name: string;
 	/**
 	 * Path to the entry module or source directory, relative to `neon.ts` (or
-	 * absolute). A file is the entry; a directory is searched for `index.ts`,
-	 * then `index.js`, then `index.mjs`. A JS function value has no source path
-	 * for a bundler to resolve.
+	 * absolute). For a Node function, a file is the entry; a directory is searched for
+	 * `index.ts`, then `index.js`, then `index.mjs`. A JS function value has no source path
+	 * for a bundler to resolve. For a Python function, it is the directory holding the
+	 * project's `pyproject.toml`.
 	 * @example "./functions/hello-world.ts"
 	 * @example ".mastra/output"
+	 * @example "./api"
 	 */
 	source: string;
 	/**
@@ -452,6 +458,31 @@ export interface FunctionDef {
 	 * @example { RESEND_API_KEY: { value: process.env.RESEND_API_KEY, required: true }, LOG_LEVEL: "info" }
 	 */
 	env?: Record<string, FunctionEnvValue>;
+	/**
+	 * Local-development settings used by `neon dev` when serving every function from
+	 * `neon.ts`. Ignored at deploy time. See {@link FunctionDevConfig}.
+	 */
+	dev?: FunctionDevConfig;
+	/**
+	 * Customer-owned hostnames that should point at this function.
+	 * v1 only supports functions. Hostnames are unique across functions in the resolved
+	 * policy. Applied after the function is deployed, on the project's default branch.
+	 * Other branches apply a list only when {@link FunctionTuning.customDomains} sets one.
+	 * Domains that exist remotely but are omitted here are left alone — delete with
+	 * `neon function domains delete`.
+	 *
+	 * @example ["docs.example.com"]
+	 */
+	customDomains?: string[];
+}
+
+/** A Node function, bundled with esbuild unless {@link bundler} says otherwise. */
+export interface NodeFunctionDef extends FunctionDefCommon {
+	/**
+	 * The function's runtime. Optional: a function without one is a Node function. It can't
+	 * change once the function is deployed.
+	 */
+	runtime?: "nodejs24";
 	/**
 	 * Ship a dependency's real files into the deployed archive instead of bundling it —
 	 * `sharp` and other packages backed by a native binary.
@@ -524,23 +555,57 @@ export interface FunctionDef {
 	 * @example (fn) => myFrameworkBuild(fn.source)
 	 */
 	bundler?: FunctionBundlerInput;
-	/**
-	 * Local-development settings used by `neon dev` when serving every function from
-	 * `neon.ts`. Ignored at deploy time. See {@link FunctionDevConfig}.
-	 */
-	dev?: FunctionDevConfig;
-	/**
-	 * Customer-owned hostnames that should point at this function.
-	 * v1 only supports functions. Hostnames are unique across functions in the resolved
-	 * policy. Applied after the function is deployed, on the project's default branch.
-	 * Other branches apply a list only when {@link FunctionTuning.customDomains} sets one.
-	 * Domains that exist remotely but are omitted here are left alone — delete with
-	 * `neon function domains delete`.
-	 *
-	 * @example ["docs.example.com"]
-	 */
-	customDomains?: string[];
+	/** Python functions only. */
+	entrypoint?: never;
+	/** Python functions only. */
+	build?: never;
 }
+
+/**
+ * A Python function: a uv project (a `pyproject.toml` and a `uv.lock`) whose ASGI app is
+ * deployed with its dependencies installed for the runtime. Deploys use exactly what is
+ * declared here, and never search the project for the app; `neon functions add` looks at
+ * the project once and writes it in.
+ */
+export interface PythonFunctionDef extends FunctionDefCommon {
+	/** The function's runtime. It can't change once the function is deployed. */
+	runtime: "python314";
+	/**
+	 * The ASGI app to run, as `module:attr`: a module importable from `source` (or from the
+	 * project's installed packages) and a name it defines. Defaults to `"main:app"`, the
+	 * `app` in `main.py` (`DEFAULT_PYTHON_ENTRYPOINT`), like a Node function's
+	 * `index.ts`.
+	 * @default "main:app"
+	 * @example "mysite.asgi:application"
+	 */
+	entrypoint?: string;
+	/**
+	 * A shell command run before deploying, in a copy of the function's directory, through
+	 * `uv run` in the project's environment. Everything it writes into that copy ships with
+	 * the function. The copy has no `node_modules`, and a bundle can't hold the symlinks an
+	 * install leaves, so a frontend build installs and cleans up itself, as in the second
+	 * example.
+	 * @example "python manage.py collectstatic --noinput"
+	 * @example "npm ci && npm run build && rm -rf node_modules"
+	 */
+	build?: string;
+	/** Node functions only. */
+	externalPackages?: never;
+	/** Node functions only. */
+	bundler?: never;
+}
+
+/**
+ * Static definition of a Neon Function. Declares that the function
+ * **exists** on every branch; its branch-unique slug is the **record key** in
+ * `functions` (or deprecated {@link PreviewInput.functions}), so slugs are statically enumerable,
+ * cannot duplicate, and the `branch` closure can only tune slugs that are declared here.
+ * Memory is fixed by the platform policy for now and is not user-configurable.
+ *
+ * A function is a Node function ({@link NodeFunctionDef}) or a Python function
+ * ({@link PythonFunctionDef}, `runtime: "python314"`). Without a `runtime` it is Node.
+ */
+export type FunctionDef = NodeFunctionDef | PythonFunctionDef;
 
 /**
  * A trigger that invokes a function. The trigger name is the record key in
@@ -650,11 +715,14 @@ export interface PreviewInput {
 /**
  * Per-branch deploy tuning for a single function. Returned (per slug) by the `branch`
  * closure. Deliberately **cannot** change the function's existence, source, name, env
- * **keys**, or memory — so the static secret/function set stays sound. Runtime selection
- * and the custom-domain list may vary per branch.
+ * **keys**, memory or runtime — so the static secret/function set stays sound. `runtime`
+ * may only restate the function's own; the custom-domain list may vary per branch.
  */
 export interface FunctionTuning {
-	/** Runtime to execute the function with. Defaults to `"nodejs24"`. */
+	/**
+	 * The function's runtime. A branch can't change it: when set, it must be the function's
+	 * own runtime. Set a Python function's runtime on its definition, not here.
+	 */
 	runtime?: FunctionRuntime;
 	/**
 	 * When present, replaces {@link FunctionDef.customDomains} for this branch.
@@ -751,6 +819,9 @@ export type BranchTuningFn<
 	Functions extends Record<string, FunctionDef> | undefined = undefined,
 > = (branch: BranchTarget) => BranchTuning<FunctionSlugsOf<Preview, Functions>>;
 
+/** Signature of the function form of {@link Config.envFiles}. */
+export type EnvFilesFn = (branch: BranchTarget) => readonly string[];
+
 /**
  * A validated Neon branch policy — the value `defineConfig({ … })` returns and `neon.ts`
  * default-exports.
@@ -812,6 +883,17 @@ export interface Config<
 	preview?: Preview;
 	/** Per-branch tuning closure. Cannot change the static existential set. */
 	branch?: BranchTuningFn<Preview, Functions>;
+	/**
+	 * Dotenv files that `neon env pull` without `--file`, `--service`, or `--env`, and the
+	 * pull bundled into `link` / `checkout` / `deploy`, write the branch's Neon variables to,
+	 * instead of the single default `.env` / `.env.local`. Paths are relative to the
+	 * directory holding `neon.ts` and must stay inside it; each file's parent directory must
+	 * exist. Local tooling only: nothing on the branch changes.
+	 *
+	 * A function receives the same {@link BranchTarget} as `branch` for the branch being
+	 * pulled and returns the list for it. Resolve it with `resolveEnvFiles`.
+	 */
+	envFiles?: readonly string[] | EnvFilesFn;
 	/**
 	 * Experimental (unstable) features, isolated in their own namespace so they can change
 	 * shape or disappear without touching the rest of the policy. See {@link ExperimentalInput}.
@@ -1115,6 +1197,13 @@ export interface ResolvedFunctionConfig {
 	 */
 	externalPackages?: ResolvedExternalPackage[];
 	runtime: FunctionRuntime;
+	/**
+	 * {@link PythonFunctionDef.entrypoint}. Always set for a python314 function:
+	 * `DEFAULT_PYTHON_ENTRYPOINT` (`"main:app"`) when neon.ts leaves it out. Absent for Node.
+	 */
+	entrypoint?: string;
+	/** {@link PythonFunctionDef.build}, when set. */
+	build?: string;
 	bundler: FunctionBundlerInput;
 	/**
 	 * Local-development settings, passed through untouched from {@link FunctionDef.dev}

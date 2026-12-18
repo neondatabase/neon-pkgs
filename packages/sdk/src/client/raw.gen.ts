@@ -61,6 +61,7 @@ import {
 	deleteProjectVpcEndpoint as _deleteProjectVpcEndpoint,
 	deleteSnapshot as _deleteSnapshot,
 	disableNeonAuth as _disableNeonAuth,
+	disableOrganizationSpendingLimit as _disableOrganizationSpendingLimit,
 	disableProjectBranchRealtime as _disableProjectBranchRealtime,
 	enableProjectBranchRealtime as _enableProjectBranchRealtime,
 	finalizeRestoreBranch as _finalizeRestoreBranch,
@@ -110,6 +111,7 @@ import {
 	getProjectEndpoint as _getProjectEndpoint,
 	getProjectJwks as _getProjectJwks,
 	getProjectOperation as _getProjectOperation,
+	getRegionVpcEndpointServices as _getRegionVpcEndpointServices,
 	getSnapshotSchedule as _getSnapshotSchedule,
 	grantPermissionToProject as _grantPermissionToProject,
 	listApiKeys as _listApiKeys,
@@ -194,6 +196,7 @@ import {
 	updateProjectBranchDataApi as _updateProjectBranchDataApi,
 	updateProjectBranchDatabase as _updateProjectBranchDatabase,
 	updateProjectBranchFunction as _updateProjectBranchFunction,
+	updateProjectBranchRole as _updateProjectBranchRole,
 	updateProjectBranchTrigger as _updateProjectBranchTrigger,
 	updateProjectEndpoint as _updateProjectEndpoint,
 	updateSnapshot as _updateSnapshot,
@@ -257,6 +260,7 @@ export const deleteProjectJwks = wrapRaw(_deleteProjectJwks);
 export const deleteProjectVpcEndpoint = wrapRaw(_deleteProjectVpcEndpoint);
 export const deleteSnapshot = wrapRaw(_deleteSnapshot);
 export const disableNeonAuth = wrapRaw(_disableNeonAuth);
+export const disableOrganizationSpendingLimit = wrapRaw(_disableOrganizationSpendingLimit);
 export const disableProjectBranchRealtime = wrapRaw(_disableProjectBranchRealtime);
 export const enableProjectBranchRealtime = wrapRaw(_enableProjectBranchRealtime);
 export const finalizeRestoreBranch = wrapRaw(_finalizeRestoreBranch);
@@ -306,6 +310,7 @@ export const getProjectBranchTrigger = wrapRaw(_getProjectBranchTrigger);
 export const getProjectEndpoint = wrapRaw(_getProjectEndpoint);
 export const getProjectJwks = wrapRaw(_getProjectJwks);
 export const getProjectOperation = wrapRaw(_getProjectOperation);
+export const getRegionVpcEndpointServices = wrapRaw(_getRegionVpcEndpointServices);
 export const getSnapshotSchedule = wrapRaw(_getSnapshotSchedule);
 export const grantPermissionToProject = wrapRaw(_grantPermissionToProject);
 export const listApiKeys = wrapRaw(_listApiKeys);
@@ -390,6 +395,7 @@ export const updateProjectBranch = wrapRaw(_updateProjectBranch);
 export const updateProjectBranchDataApi = wrapRaw(_updateProjectBranchDataApi);
 export const updateProjectBranchDatabase = wrapRaw(_updateProjectBranchDatabase);
 export const updateProjectBranchFunction = wrapRaw(_updateProjectBranchFunction);
+export const updateProjectBranchRole = wrapRaw(_updateProjectBranchRole);
 export const updateProjectBranchTrigger = wrapRaw(_updateProjectBranchTrigger);
 export const updateProjectEndpoint = wrapRaw(_updateProjectEndpoint);
 export const updateSnapshot = wrapRaw(_updateSnapshot);

@@ -1,9 +1,10 @@
 import { accessSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, normalize, resolve } from "node:path";
+import { dirname, normalize, relative, resolve, sep } from "node:path";
 import type yargs from "yargs";
 
 import { log } from "./log.js";
+import { getCliName } from "./utils/cli_name.js";
 
 /**
  * Git → Neon mapping persisted in `.neon` so `git checkout` can drive `neon checkout`.
@@ -94,10 +95,13 @@ export const isConfigInit = (args: {
 
 /**
  * `config add` edits the local `neon.ts` and never calls the Neon API, so the global auth
- * middleware and the single-project resolver skip it, like {@link isConfigInit}.
+ * middleware and the single-project resolver skip it, like {@link isConfigInit}. So does
+ * `functions add`, which is `config add function` under another name.
  */
 export const isConfigAdd = (args: { _: (string | number)[] }): boolean =>
-	args._[0] === "config" && args._[1] === "add";
+	(args._[0] === "config" && args._[1] === "add") ||
+	((args._[0] === "functions" || args._[0] === "function") &&
+		args._[1] === "add");
 
 export const isFunctionsTemplateCommand = (args: {
 	_: (string | number)[];
@@ -295,6 +299,87 @@ export const walkContextFile = (
 export const currentContextFile = (cwd: string = process.cwd()) =>
 	walkContextFile(cwd, normalize("/"), homedir(), resolve, canAccessFile);
 
+/** Config filenames the runtime loads (mirrors @neon/config's loader). */
+export const NEON_CONFIG_FILENAMES = [
+	"neon.ts",
+	"neon.mts",
+	"neon.js",
+	"neon.mjs",
+] as const;
+
+export const neonConfigFilename = (dir: string): string | undefined =>
+	NEON_CONFIG_FILENAMES.find((name) => existsSync(resolve(dir, name)));
+
+/** An app nested in a linked folder, and the Neon config file that makes it one. */
+export type NestedProject = { dir: string; configFile: string };
+
+/**
+ * The nearest directory from `cwd` up to, but not including, the directory holding
+ * `contextFile` that has its own `package.json` and Neon config file: an app nested in a
+ * linked folder, such as one `neon bootstrap` scaffolds there. `currentContextFile` passes
+ * such an app and returns the parent's `.neon`. Requiring `package.json` keeps a client
+ * module like `src/lib/neon.ts` from counting.
+ */
+export const nestedProjectRoot = (
+	cwd: string,
+	contextFile: string,
+): NestedProject | undefined => {
+	const linkedDir = dirname(resolve(cwd, contextFile));
+	let dir = resolve(cwd);
+	if (dir !== linkedDir && !dir.startsWith(linkedDir + sep)) {
+		return undefined;
+	}
+	while (dir !== linkedDir) {
+		const configFile = neonConfigFilename(dir);
+		if (configFile && existsSync(resolve(dir, "package.json"))) {
+			return { dir, configFile };
+		}
+		dir = resolve(dir, "..");
+	}
+	return undefined;
+};
+
+/** Whether `--context-file` was typed, as opposed to resolved by {@link currentContextFile}. */
+export const contextFileFlagPassed = (
+	argv: readonly string[] = process.argv,
+): boolean =>
+	argv.some(
+		(arg) =>
+			arg === "--context-file" ||
+			arg.startsWith("--context-file=") ||
+			arg === "--contextFile" ||
+			arg.startsWith("--contextFile="),
+	);
+
+const displayPath = (cwd: string, path: string): string =>
+	relative(cwd, path) || ".";
+
+const appLabel = (cwd: string, app: NestedProject): string =>
+	app.dir === resolve(cwd) ? "this directory" : displayPath(cwd, app.dir);
+
+/**
+ * Commands keep using a parent folder's `.neon` from inside a nested app, as they always
+ * have, so an app that relies on that link does not switch projects. This says so, and
+ * names the command that links the app on its own.
+ */
+export const nestedProjectWarning = (
+	cwd: string,
+	contextFile: string,
+	app: NestedProject,
+): string => {
+	const label = appLabel(cwd, app);
+	return `Using ${displayPath(cwd, resolve(cwd, contextFile))} from a parent folder, but ${label} has its own package.json and ${app.configFile}. Run \`${getCliName()} link\` in ${label} to link it on its own.`;
+};
+
+export const nestedProjectLinkNotice = (
+	cwd: string,
+	parentContextFile: string,
+	app: NestedProject,
+): string => {
+	const parent = displayPath(cwd, resolve(cwd, parentContextFile));
+	return `Linking ${appLabel(cwd, app)} on its own: it has its own package.json and ${app.configFile}. ${parent} in the parent folder stays as it is; pass --context-file ${parent} to relink that instead.`;
+};
+
 export const readContextFile = (file: string): Context => {
 	try {
 		return JSON.parse(readFileSync(file, "utf-8"));
@@ -302,6 +387,20 @@ export const readContextFile = (file: string): Context => {
 		return {};
 	}
 };
+
+/** Ranks below `.neon`, so a linked directory keeps its project when the variable is exported. */
+const projectIdFromEnv = (): string | undefined => {
+	const value = process.env.NEON_PROJECT_ID?.trim();
+	return value ? value : undefined;
+};
+
+let projectIdTakenFromEnv: string | undefined;
+
+/**
+ * The project ID `enrichFromContext` took from NEON_PROJECT_ID, so an API refusal can name the
+ * variable: a stale value exported for another tool shows up as a project the user never typed.
+ */
+export const envProjectId = (): string | undefined => projectIdTakenFromEnv;
 
 export const enrichFromContext = (
 	args: yargs.Arguments<{ contextFile: string }>,
@@ -352,11 +451,23 @@ export const enrichFromContext = (
 		return;
 	}
 	const context = readContextFile(args.contextFile);
+	if (context.projectId && !contextFileFlagPassed()) {
+		const cwd = process.cwd();
+		const app = nestedProjectRoot(cwd, args.contextFile);
+		if (app) {
+			log.warning(nestedProjectWarning(cwd, args.contextFile, app));
+		}
+	}
 	if (!args.orgId) {
 		args.orgId = context.orgId;
 	}
 	if (!args.projectId) {
-		args.projectId = context.projectId;
+		// An organization from `--org-id` or an org-only `.neon` keeps auto-detecting that
+		// organization's only project rather than being overridden by a variable exported for
+		// some other project.
+		projectIdTakenFromEnv =
+			context.projectId || args.orgId ? undefined : projectIdFromEnv();
+		args.projectId = context.projectId ?? projectIdTakenFromEnv;
 	}
 	if (
 		!args.branch &&
@@ -504,14 +615,41 @@ export const setContext = (file: string, context: ResolvedContext) => {
  * Creates the `.gitignore` if it doesn't exist, otherwise appends the entry only when nothing
  * there already covers it: an exact line, or a basename glob such as `.env*` / `*.local`
  * (see {@link gitignoreCovers}), so a repo that already ignores env files doesn't collect a
- * redundant line per pull.
+ * redundant line per pull. With `coveredFrom`, a covering `.gitignore` in any directory up to
+ * it counts too.
  *
  * Best-effort: a failure here (e.g. read-only filesystem) is logged at debug
  * level and swallowed; persisting the context file is the primary goal and
  * must not be blocked by a `.gitignore` write error.
  */
-export const ensureGitignored = (file: string): void => {
-	ensureGitignoreEntry(file, basenameOf(file));
+export const ensureGitignored = (file: string, coveredFrom?: string): void => {
+	ensureGitignoreEntry(file, basenameOf(file), coveredFrom);
+};
+
+/**
+ * Whether a `.gitignore` in a directory above `path`'s, up to and including `top`, already
+ * covers `entry`. A slash-free pattern applies at every depth below its `.gitignore`, so a
+ * monorepo root that ignores `.env*.local` covers each app's file. An anchored (`/.env`) or
+ * directory-only (`.env/`) line there does not reach a file in a subdirectory.
+ */
+const ancestorIgnores = (path: string, entry: string, top: string): boolean => {
+	let dir = dirname(path);
+	while (dir !== top && dir !== dirname(dir)) {
+		dir = dirname(dir);
+		const gitignorePath = resolve(dir, GITIGNORE_FILE);
+		if (!existsSync(gitignorePath)) continue;
+		const covered = readFileSync(gitignorePath, "utf-8")
+			.split(/\r?\n/)
+			.map((line) => line.trim())
+			.some(
+				(line) =>
+					!line.startsWith("/") &&
+					!line.endsWith("/") &&
+					gitignoreCovers(line, entry),
+			);
+		if (covered) return true;
+	}
+	return false;
 };
 
 /**
@@ -524,11 +662,21 @@ export const ensureDirectoryGitignored = (directory: string): void => {
 	ensureGitignoreEntry(directory, `${basenameOf(normalized)}/`);
 };
 
-const ensureGitignoreEntry = (path: string, entry: string): void => {
+const ensureGitignoreEntry = (
+	path: string,
+	entry: string,
+	coveredFrom?: string,
+): void => {
 	try {
 		const dir = dirname(path);
 		const gitignorePath = resolve(dir, GITIGNORE_FILE);
 		const coveredEntry = entry.replace(/\/$/, "");
+		if (
+			coveredFrom !== undefined &&
+			ancestorIgnores(path, coveredEntry, coveredFrom)
+		) {
+			return;
+		}
 
 		if (!existsSync(gitignorePath)) {
 			writeFileSync(gitignorePath, `${entry}\n`);

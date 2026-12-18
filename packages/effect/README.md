@@ -100,7 +100,7 @@ Retries for `423`, `429` and `503` (including `Retry-After` handling), readiness
 
 | Class / `_tag` | Fields |
 | --- | --- |
-| `NeonApiError` | `status`, `code`, `requestId`, `response`, `body` |
+| `NeonApiError` | `status`, `code`, `requestId`, `cfRay`, `response`, `body` |
 | `NeonNotFoundError` | Same HTTP fields; 404 |
 | `NeonAuthError` | Same HTTP fields; 401/403 |
 | `NeonRateLimitError` | Same HTTP fields; 429 after retries |
@@ -129,6 +129,23 @@ Effect.runPromise(createBranch.pipe(Effect.provide(layerConfig)));
 ```
 
 The recovery path returns `void` when waiting completes. Exceptions outside the SDK error hierarchy become Effect defects. Cancellation interrupts the fiber; the SDK's `aborted` error kind has no tagged counterpart.
+
+`toNeonEffectError` is the mapping these methods use. Pass it as the `catch` of `Effect.tryPromise` to bring a promise from `@neon/sdk`, or from a library built on it, onto the same error channel:
+
+```ts
+import { createNeonClient } from "@neon/sdk";
+import { toNeonEffectError } from "@neon/effect";
+import { Effect } from "effect";
+
+const client = createNeonClient({ apiKey, throwOnError: true });
+
+const project = Effect.tryPromise({
+  try: () => client.projects.get({ projectId: "my-project-id" }),
+  catch: toNeonEffectError,
+});
+```
+
+An SDK error becomes its tagged class, including one thrown by another copy of `@neon/sdk` (when this package and the library that threw resolve different SDK versions). Any other error is rethrown, so the Effect dies with it as a defect.
 
 ## Cancellation and deadlines
 

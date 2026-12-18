@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { NEON_AUTH_SESSION_CHALLENGE_COOKIE_NAME } from "../constants";
 import type { ResolvedNeonAuthLogging } from "../logger";
 import * as proxyHandler from "../proxy/handler";
 import * as oauth from "./oauth";
@@ -157,6 +158,39 @@ describe("processAuthMiddleware", () => {
 
 			// Should NOT call handleAuthProxyRequest when no session cookie
 			expect(handleAuthProxyRequestSpy).not.toHaveBeenCalled();
+		});
+
+		test("drops the session verifier from the session lookup request", async () => {
+			const handleAuthProxyRequestSpy = vi
+				.spyOn(proxyHandler, "handleAuthProxyRequest")
+				.mockResolvedValue(
+					Response.json({
+						session: { id: "session-123" },
+						user: { id: "user-123" },
+					}),
+				);
+
+			await processAuthMiddleware(
+				createTestConfig({
+					request: new Request(
+						"https://app.com/dashboard?neon_auth_session_verifier=stale&tab=a",
+						{
+							headers: {
+								Cookie: "__Secure-neon-auth.session_token=token",
+							},
+						},
+					),
+				}),
+			);
+
+			expect(handleAuthProxyRequestSpy).toHaveBeenCalledTimes(1);
+			const lookupUrl = new URL(
+				handleAuthProxyRequestSpy.mock.calls[0]?.[0].request.url ?? "",
+			);
+			expect(
+				lookupUrl.searchParams.has("neon_auth_session_verifier"),
+			).toBe(false);
+			expect(lookupUrl.searchParams.get("tab")).toBe("a");
 		});
 
 		test("calls handleAuthProxyRequest when session cookie is present", async () => {
@@ -687,5 +721,119 @@ describe("processAuthMiddleware client-info header", () => {
 		});
 
 		expect(upstreamHeaders.get("X-Neon-Client-Info")).toBe(inbound);
+	});
+});
+
+describe("processAuthMiddleware with a spent session verifier and a challenge cookie", () => {
+	const VERIFIER = "neon_auth_session_verifier";
+	const challengeCookie = `${NEON_AUTH_SESSION_CHALLENGE_COOKIE_NAME}=challenge`;
+	let fetchMock: ReturnType<typeof vi.fn>;
+
+	beforeEach(() => {
+		fetchMock = vi.fn(async () =>
+			Response.json(
+				{
+					error: "Verification not found",
+					code: "VERIFICATION_NOT_FOUND",
+				},
+				{ status: 400 },
+			),
+		);
+		vi.stubGlobal("fetch", fetchMock);
+	});
+
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	test("an auth API get-session fetch reaches the route handler and gets the upstream 400", async () => {
+		const request = new Request(
+			`https://app.com/api/auth/get-session?${VERIFIER}=spent`,
+			{ headers: { Cookie: challengeCookie } },
+		);
+
+		const result = await processAuthMiddleware(
+			createTestConfig({
+				request,
+				pathname: "/api/auth/get-session",
+			}),
+		);
+
+		expect(result.action).toBe("allow");
+		expect(fetchMock).not.toHaveBeenCalled();
+
+		const response = await proxyHandler.handleAuthProxyRequest({
+			request,
+			path: "get-session",
+			baseUrl: BASE_URL,
+			cookieSecret: TEST_SECRET,
+		});
+
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		expect(
+			new URL(String(fetchMock.mock.calls[0]?.[0])).searchParams.get(
+				VERIFIER,
+			),
+		).toBe("spent");
+		expect(response.status).toBe(400);
+		await expect(response.json()).resolves.toMatchObject({
+			code: "VERIFICATION_NOT_FOUND",
+		});
+	});
+
+	test("an API fetch under a custom basePath reaches the route handler and gets the upstream 400", async () => {
+		const request = new Request(
+			`https://app.com/auth/get-session?${VERIFIER}=spent`,
+			{ headers: { Cookie: challengeCookie } },
+		);
+
+		const result = await processAuthMiddleware(
+			createTestConfig({
+				request,
+				pathname: "/auth/get-session",
+				basePath: "/auth",
+				skipRoutes: ["/auth"],
+			}),
+		);
+
+		expect(result.action).toBe("allow");
+		expect(fetchMock).not.toHaveBeenCalled();
+
+		const response = await proxyHandler.handleAuthProxyRequest({
+			request,
+			path: "get-session",
+			baseUrl: BASE_URL,
+			cookieSecret: TEST_SECRET,
+		});
+
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		expect(response.status).toBe(400);
+		await expect(response.json()).resolves.toMatchObject({
+			code: "VERIFICATION_NOT_FOUND",
+		});
+	});
+
+	test("a page navigation redirects without the verifier and with the error code", async () => {
+		const result = await processAuthMiddleware(
+			createTestConfig({
+				request: new Request(
+					`https://app.com/dashboard?${VERIFIER}=spent&tab=a`,
+					{ headers: { Cookie: challengeCookie } },
+				),
+				pathname: "/dashboard",
+			}),
+		);
+
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		expect(result.action).toBe("redirect_oauth");
+		if (result.action === "redirect_oauth") {
+			expect(result.redirectUrl.pathname).toBe("/dashboard");
+			expect(result.redirectUrl.searchParams.has(VERIFIER)).toBe(false);
+			expect(result.redirectUrl.searchParams.get("tab")).toBe("a");
+			expect(result.redirectUrl.searchParams.get("error")).toBe(
+				"VERIFICATION_NOT_FOUND",
+			);
+			expect(result.cookies).toEqual([]);
+		}
 	});
 });

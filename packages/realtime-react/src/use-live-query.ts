@@ -32,7 +32,6 @@ export function useLiveQuery<Row>(
 	);
 	useEffect(() => {
 		store.setRefreshCallback(options.refreshQuery);
-		return () => store.setRefreshCallback(undefined);
 	}, [store, options.refreshQuery]);
 	const snapshot = useSyncExternalStore(
 		store.subscribe,

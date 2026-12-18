@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer, type IncomingMessage } from "node:http";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
@@ -19,8 +20,10 @@ import { NeonDbError } from "@neondatabase/serverless";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createNeonTools, customToolIds, publishedId } from "../src/index.js";
 import { registerNeonTools } from "../src/mcp.js";
+import { holdingOutputContract } from "./output-contract.js";
 
 const sqlToolIds = [
+	"branches.create",
 	"postgres.connectionString",
 	"sql.run",
 	"sql.runTransaction",
@@ -37,6 +40,8 @@ const sqlToolIds = [
 ] as const;
 
 const READ_ONLY_ROLE = "e2e_reader";
+
+const DATABASE_ROW = /^:file_folder: (.+) \(DATABASE\)$/u;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
 	typeof value === "object" && value !== null && !Array.isArray(value);
@@ -60,11 +65,13 @@ describe.sequential("e2e — @neon/tools SQL tools", () => {
 		baseUrl: configuredBaseUrl(),
 		throwOnError: true,
 	});
-	const tools = createNeonTools({
-		apiKey: requireApiKey(),
-		baseUrl: configuredBaseUrl(),
-		tools: sqlToolIds,
-	});
+	const tools = holdingOutputContract(
+		createNeonTools({
+			apiKey: requireApiKey(),
+			baseUrl: configuredBaseUrl(),
+			tools: sqlToolIds,
+		}),
+	);
 	let projectId: string;
 	let mainBranchId: string;
 
@@ -152,6 +159,40 @@ describe.sequential("e2e — @neon/tools SQL tools", () => {
 		]);
 	});
 
+	it("SQL tools return dates and timestamps as Postgres text, and timestamptz as ISO when a JavaScript Date can hold it", async () => {
+		const sql = `SELECT '2026-11-25'::date AS day,
+			'2026-11-25 10:00:00.123456'::timestamp AS local_time,
+			ARRAY['2026-11-25'::date, NULL] AS days,
+			'294276-12-31 23:59:59'::timestamp AS last_timestamp,
+			'5874897-12-31'::date AS last_date,
+			'infinity'::timestamptz AS forever,
+			ARRAY['294276-12-31 23:59:59+00'::timestamptz, NULL] AS stamps,
+			'2026-11-25 10:00:00+00'::timestamptz AS today`;
+		const expected = [
+			{
+				day: "2026-11-25",
+				local_time: "2026-11-25 10:00:00.123456",
+				days: ["2026-11-25", null],
+				last_timestamp: "294276-12-31 23:59:59",
+				last_date: "5874897-12-31",
+				forever: "infinity",
+				stamps: ["294276-12-31 23:59:59+00", null],
+				today: "2026-11-25T10:00:00.000Z",
+			},
+		];
+		expect((await run(sql)).data.rows).toEqual(expected);
+		const readOnly = await tools["sql.run"].execute(
+			{ project_id: projectId, sql },
+			{ readOnly: true },
+		);
+		expect(readOnly.data.rows).toEqual(expected);
+		const transaction = await tools["sql.runTransaction"].execute({
+			project_id: projectId,
+			sql_statements: [sql],
+		});
+		expect(transaction.data[0].rows).toEqual(expected);
+	});
+
 	it("sql.run rejects a syntax error with the Postgres NeonDbError", async () => {
 		const failure = run("SELEC 1");
 		await expect(failure).rejects.toBeInstanceOf(NeonDbError);
@@ -188,7 +229,7 @@ describe.sequential("e2e — @neon/tools SQL tools", () => {
 		);
 		await expect(transaction).rejects.toBeInstanceOf(NeonClientError);
 		await expect(transaction).rejects.toThrow(
-			"This tool is unavailable in read-only mode because it runs caller SQL that can leave a read-only transaction.",
+			"run_transaction_sql is unavailable in read-only mode",
 		);
 		const migration = tools["migrations.prepare"].execute(
 			{ project_id: projectId, migration_sql: "SELECT 1" },
@@ -196,10 +237,25 @@ describe.sequential("e2e — @neon/tools SQL tools", () => {
 		);
 		await expect(migration).rejects.toBeInstanceOf(NeonClientError);
 		await expect(migration).rejects.toThrow(
-			"This tool is unavailable in read-only mode because it runs caller SQL that can leave a read-only transaction.",
+			"prepare_migrations is unavailable in read-only mode",
 		);
 		const branchesAfter = await neon.branches.list({ projectId }).all();
 		expect(branchesAfter).toHaveLength(branchesBefore.length);
+	});
+
+	it("factory readOnly: sql.run runs in a READ ONLY transaction", async () => {
+		const readOnlyTools = createNeonTools({
+			apiKey: requireApiKey(),
+			baseUrl: configuredBaseUrl(),
+			tools: ["sql.run"],
+			readOnly: true,
+		});
+		const write = readOnlyTools["sql.run"].execute({
+			project_id: projectId,
+			sql: "INSERT INTO items (name) VALUES ('x')",
+		});
+		await expect(write).rejects.toBeInstanceOf(NeonDbError);
+		await expect(write).rejects.toMatchObject({ code: "25006" });
 	});
 
 	it("postgresRole: connects as the pinned role and rejects another role_name", async () => {
@@ -288,6 +344,51 @@ describe.sequential("e2e — @neon/tools SQL tools", () => {
 		}
 	});
 
+	it("the SQL tools name the branch's databases for postgres, which pg_database lists and the Neon API does not", async () => {
+		const { data } = await run(
+			"SELECT datname FROM pg_database WHERE datname = 'postgres'",
+		);
+		expect(data.rows).toEqual([{ datname: "postgres" }]);
+
+		const target = {
+			project_id: projectId,
+			branch_id: mainBranchId,
+			database_name: "postgres",
+		};
+		for (const call of [
+			() => tools["sql.run"].execute({ ...target, sql: "SELECT 1" }),
+			() =>
+				tools["database.inspect"].execute({
+					...target,
+					check: "locks",
+				}),
+			() => tools["queries.listSlow"].execute(target),
+		]) {
+			const failure = call();
+			await expect(failure).rejects.toBeInstanceOf(NeonClientError);
+			await expect(failure).rejects.toThrow(
+				`Neon reserves the "postgres" database and does not list it on this branch. Pass one of the branch's databases as database_name: "neondb".`,
+			);
+		}
+
+		const { data: withRole } = await tools["sql.run"].execute({
+			...target,
+			role_name: "neondb_owner",
+			sql: "SELECT current_database() AS name",
+		});
+		expect(withRole.rows).toEqual([{ name: "postgres" }]);
+
+		const typo = tools["sql.run"].execute({
+			...target,
+			database_name: "nedb",
+			sql: "SELECT 1",
+		});
+		await expect(typo).rejects.toBeInstanceOf(NeonClientError);
+		await expect(typo).rejects.toThrow(
+			`The Neon API does not list database "nedb" on this branch. Pass one of the branch's databases as database_name: "neondb".`,
+		);
+	});
+
 	it("sql.runTransaction returns rows per statement", async () => {
 		const { data } = await tools["sql.runTransaction"].execute({
 			project_id: projectId,
@@ -355,6 +456,164 @@ describe.sequential("e2e — @neon/tools SQL tools", () => {
 		);
 	});
 
+	it("schema.describeTable lists every constraint, including EXCLUDE and no NOT NULL rows, for the owner and a SELECT-only role", async () => {
+		await run("CREATE TABLE rooms (id int PRIMARY KEY)");
+		await run(`CREATE TABLE bookings (
+			id int PRIMARY KEY,
+			room_id int NOT NULL REFERENCES rooms (id),
+			code text UNIQUE,
+			guests int CHECK (guests > 0),
+			during tsrange,
+			CONSTRAINT bookings_no_overlap EXCLUDE USING gist (during WITH &&)
+		)`);
+		try {
+			for (const context of [{}, { postgresRole: READ_ONLY_ROLE }]) {
+				const { data } = await tools["schema.describeTable"].execute(
+					{ project_id: projectId, table_name: "bookings" },
+					context,
+				);
+				expect(data.raw.constraints).toEqual([
+					{
+						name: "bookings_code_key",
+						type: "UNIQUE",
+						definition: "UNIQUE (code)",
+					},
+					{
+						name: "bookings_guests_check",
+						type: "CHECK",
+						definition: "CHECK ((guests > 0))",
+					},
+					{
+						name: "bookings_no_overlap",
+						type: "EXCLUDE",
+						definition: "EXCLUDE USING gist (during WITH &&)",
+					},
+					{
+						name: "bookings_pkey",
+						type: "PRIMARY KEY",
+						definition: "PRIMARY KEY (id)",
+					},
+					{
+						name: "bookings_room_id_fkey",
+						type: "FOREIGN KEY",
+						definition:
+							"FOREIGN KEY (room_id) REFERENCES rooms(id)",
+					},
+				]);
+				expect(data.formatted).toContain("room_id integer NOT NULL");
+				expect(data.formatted).toContain(
+					"bookings_no_overlap (EXCLUDE)\n    EXCLUDE USING gist (during WITH &&)",
+				);
+			}
+		} finally {
+			await run("DROP TABLE bookings, rooms");
+		}
+	});
+
+	it("schema.describeTable resolves a qualified name longer than 63 bytes", async () => {
+		const longName = `long_${"a".repeat(58)}`;
+		await run(`CREATE TABLE ${longName} (id int)`);
+		try {
+			for (const tableName of [
+				`public.${longName}`,
+				`"public"."${longName}"`,
+			]) {
+				const { data } = await tools["schema.describeTable"].execute({
+					project_id: projectId,
+					table_name: tableName,
+				});
+				expect(data.raw.columns.map((column) => column.name)).toEqual([
+					"id",
+				]);
+			}
+		} finally {
+			await run(`DROP TABLE ${longName}`);
+		}
+	});
+
+	it("schema.describeTable resolves mixed-case names as schema.listTables returns them, and refuses a name two tables match", async () => {
+		await run('CREATE TABLE "User" (id int PRIMARY KEY, email text)');
+		await run('CREATE SCHEMA "Auth"');
+		await run(
+			'CREATE TABLE "Auth"."User" (id int PRIMARY KEY, token text)',
+		);
+		const describedColumns = async (tableName: string) => {
+			const { data } = await tools["schema.describeTable"].execute({
+				project_id: projectId,
+				table_name: tableName,
+			});
+			return data.raw.columns.map((column) => column.name);
+		};
+		try {
+			const { data: tables } = await tools["schema.listTables"].execute({
+				project_id: projectId,
+			});
+			expect(tables).toContainEqual({
+				table_schema: "Auth",
+				table_name: "User",
+				table_type: "BASE TABLE",
+			});
+			for (const tableName of ["User", "public.User", '"User"']) {
+				expect(await describedColumns(tableName)).toEqual([
+					"id",
+					"email",
+				]);
+			}
+			for (const tableName of ["Auth.User", '"Auth"."User"']) {
+				expect(await describedColumns(tableName)).toEqual([
+					"id",
+					"token",
+				]);
+			}
+
+			await run('CREATE TABLE "user" (id int, name text)');
+			for (const tableName of ["User", "public.User"]) {
+				const ambiguous = tools["schema.describeTable"].execute({
+					project_id: projectId,
+					table_name: tableName,
+				});
+				await expect(ambiguous).rejects.toBeInstanceOf(NeonClientError);
+				await expect(ambiguous).rejects.toThrow(
+					`Table name ${tableName} matches 2 tables. Pass one of these quoted names: public."User", public."user"`,
+				);
+			}
+			expect(await describedColumns('public."User"')).toEqual([
+				"id",
+				"email",
+			]);
+			expect(await describedColumns("user")).toEqual(["id", "name"]);
+
+			const { data: tuning } = await tools["queryTuning.prepare"].execute(
+				{
+					project_id: projectId,
+					database_name: "neondb",
+					sql: 'SELECT count(*) FROM "User"',
+				},
+			);
+			try {
+				expect(
+					tuning.table_schemas.map((table) => ({
+						tableName: table.tableName,
+						columns: table.schema.columns.map(
+							(column) => column.name,
+						),
+					})),
+				).toEqual([
+					{ tableName: "public.User", columns: ["id", "email"] },
+				]);
+			} finally {
+				await tools["queryTuning.complete"].execute({
+					...tuning.complete,
+					suggested_sql_statements: [],
+					apply_changes: false,
+				});
+			}
+		} finally {
+			await run('DROP TABLE IF EXISTS "User", "user", "Auth"."User"');
+			await run('DROP SCHEMA "Auth"');
+		}
+	});
+
 	it("branches.describe returns branch details and the database tree", async () => {
 		const { data } = await tools["branches.describe"].execute({
 			project_id: projectId,
@@ -370,6 +629,60 @@ describe.sequential("e2e — @neon/tools SQL tools", () => {
 			"items (TABLE)",
 		);
 		expect(data).not.toHaveProperty("database_structure_error");
+	});
+
+	it("branches.describe lists exactly the databases the SQL tools accept", async () => {
+		await neon.postgres.databases.create(
+			{
+				projectId,
+				branchId: mainBranchId,
+				name: "reports",
+				owner_name: "neondb_owner",
+			},
+			{ waitForReadiness: true },
+		);
+		// A second database would change what later tests inspect, so it is dropped here.
+		try {
+			const { data } = await tools["branches.describe"].execute({
+				project_id: projectId,
+				branch_id: mainBranchId,
+			});
+			const listed = (data.database_structure?.[1] ?? []).flatMap(
+				(row) => {
+					const tree = row.tree_structure;
+					const name =
+						typeof tree === "string"
+							? DATABASE_ROW.exec(tree)?.[1]
+							: undefined;
+					return name === undefined ? [] : [name];
+				},
+			);
+			const registered = await neon.postgres.databases.list({
+				projectId,
+				branchId: mainBranchId,
+			});
+			expect(listed.sort()).toEqual(
+				registered.map((database) => database.name).sort(),
+			);
+			for (const databaseName of listed) {
+				const { data: result } = await tools["sql.run"].execute({
+					project_id: projectId,
+					branch_id: mainBranchId,
+					database_name: databaseName,
+					sql: "SELECT current_database() AS name",
+				});
+				expect(result.rows).toEqual([{ name: databaseName }]);
+			}
+		} finally {
+			await neon.postgres.databases.delete(
+				{
+					projectId,
+					branchId: mainBranchId,
+					databaseName: "reports",
+				},
+				{ waitForReadiness: true },
+			);
+		}
 	});
 
 	it("branches.describe only reads: it works read-only and as a role without CREATE, and leaves show_db_tree alone", async () => {
@@ -406,20 +719,79 @@ describe.sequential("e2e — @neon/tools SQL tools", () => {
 		);
 	});
 
-	it("queries.listSlow needs pg_stat_statements, then lists statements", async () => {
-		const { data: extension } = await run(
-			"SELECT count(*)::int AS n FROM pg_extension WHERE extname = 'pg_stat_statements'",
+	it("queries.listSlow and database.inspect give the same guidance for a missing extension", async () => {
+		const { data: installed } = await run(
+			"SELECT extname FROM pg_extension WHERE extname IN ('pg_stat_statements', 'neon')",
 		);
-		if (extension.rows[0]?.n === 0) {
-			const missing = tools["queries.listSlow"].execute({
-				project_id: projectId,
-			});
-			await expect(missing).rejects.toBeInstanceOf(NeonClientError);
-			await expect(missing).rejects.toThrow(
-				"pg_stat_statements extension is not installed on the database.",
+		expect(installed.rows).toEqual([]);
+		const expectMissing = async (
+			call: Promise<unknown>,
+			needs: string,
+			extension: string,
+		) => {
+			await expect(call).rejects.toBeInstanceOf(NeonClientError);
+			await expect(call).rejects.toThrow(
+				`${needs} needs the "${extension}" extension, which is not installed on database "neondb". Installing it writes to the user's database, so ask the user first, then run \`CREATE EXTENSION IF NOT EXISTS ${extension};\`.`,
 			);
-			await run("CREATE EXTENSION pg_stat_statements");
+		};
+		await expectMissing(
+			tools["queries.listSlow"].execute({ project_id: projectId }),
+			"Listing slow queries",
+			"pg_stat_statements",
+		);
+		await expectMissing(
+			tools["database.inspect"].execute({
+				project_id: projectId,
+				database_name: "neondb",
+				check: "outliers",
+			}),
+			'The "outliers" check',
+			"pg_stat_statements",
+		);
+		await expectMissing(
+			tools["database.inspect"].execute({
+				project_id: projectId,
+				database_name: "neondb",
+				check: "lfc-hit-rate",
+			}),
+			'The "lfc-hit-rate" check',
+			"neon",
+		);
+	});
+
+	it("queries.listSlow and database.inspect read extensions installed in a schema off the search_path", async () => {
+		await run('CREATE SCHEMA "Extensions"');
+		try {
+			await run(
+				'CREATE EXTENSION pg_stat_statements SCHEMA "Extensions"',
+			);
+			await run('CREATE EXTENSION neon SCHEMA "Extensions"');
+			await run("SELECT count(*) FROM items");
+			const { data: slow } = await tools["queries.listSlow"].execute({
+				project_id: projectId,
+				limit: 5,
+			});
+			expect(slow.slow_queries.length).toBeGreaterThan(0);
+			for (const check of [
+				"outliers",
+				"calls",
+				"lfc-hit-rate",
+				"working-set",
+			] as const) {
+				const { data } = await tools["database.inspect"].execute({
+					project_id: projectId,
+					database_name: "neondb",
+					check,
+				});
+				expect(data.rows.length, check).toBeGreaterThan(0);
+			}
+		} finally {
+			await run('DROP SCHEMA IF EXISTS "Extensions" CASCADE');
 		}
+	});
+
+	it("queries.listSlow lists statements from pg_stat_statements", async () => {
+		await run("CREATE EXTENSION pg_stat_statements");
 		await run("SELECT count(*) FROM items");
 		const { data } = await tools["queries.listSlow"].execute({
 			project_id: projectId,
@@ -435,6 +807,112 @@ describe.sequential("e2e — @neon/tools SQL tools", () => {
 				wal: expect.any(Object),
 			}),
 		);
+	});
+
+	it("outliers, calls, and queries.listSlow leave out Neon's own statements and their own SQL", async () => {
+		const sessionReset = [
+			"CLOSE ALL",
+			"SET SESSION AUTHORIZATION DEFAULT",
+			"RESET ALL",
+			"DEALLOCATE ALL",
+			"UNLISTEN *",
+			"SELECT pg_advisory_unlock_all()",
+			"DISCARD TEMP",
+			"DISCARD SEQUENCES",
+		];
+		// Result rows carry no role, and the user's role also runs some of the
+		// same statements (`COMMIT`), so compare only what `cloud_admin` alone ran.
+		const { data: platform } = await run(
+			`SELECT s.query FROM pg_stat_statements s
+			 JOIN pg_roles r ON r.oid = s.userid
+			 WHERE r.rolname = 'cloud_admin'
+			   AND NOT EXISTS (
+			     SELECT 1 FROM pg_stat_statements o
+			     WHERE o.queryid = s.queryid AND o.userid <> s.userid
+			   )`,
+			{ max_rows: 1000 },
+		);
+		const platformQueries = platform.rows.map((row) => String(row.query));
+		const { data: counts } = await run(
+			`SELECT
+			   count(*) FILTER (
+			     WHERE query IN (${sessionReset.map((query) => `'${query}'`).join(", ")})
+			   )::int AS resets,
+			   count(*) FILTER (WHERE query LIKE '%/* neon inspect */%')::int AS tagged
+			 FROM pg_stat_statements`,
+		);
+		// Without each kind of statement in the stats, the checks below pass on
+		// unfiltered output too. `tagged` counts the earlier listSlow run's SQL.
+		expect(platformQueries.length).toBeGreaterThan(0);
+		expect(counts.rows[0]?.resets).toBeGreaterThan(0);
+		expect(counts.rows[0]?.tagged).toBeGreaterThan(0);
+
+		const notWorkload = (query: string) =>
+			platformQueries.includes(query) ||
+			sessionReset.includes(query) ||
+			query.includes("/* neon inspect */");
+		for (const check of ["outliers", "calls"] as const) {
+			const { data } = await tools["database.inspect"].execute({
+				project_id: projectId,
+				check,
+			});
+			const queries = data.rows.map((row) => String(row.query));
+			expect(queries.length, check).toBeGreaterThan(0);
+			expect(queries.filter(notWorkload), check).toEqual([]);
+		}
+		const { data } = await tools["queries.listSlow"].execute({
+			project_id: projectId,
+			limit: 1000,
+		});
+		const queries = data.slow_queries.map((row) => String(row.query));
+		expect(queries.filter(notWorkload)).toEqual([]);
+		expect(queries).toContain("SELECT count(*) FROM items");
+	});
+
+	it("queries.listSlow leaves out statements from other databases on the compute", async () => {
+		const marker = "SELECT pg_sleep($1) AS reports_database_marker";
+		await neon.postgres.databases.create(
+			{
+				projectId,
+				branchId: mainBranchId,
+				name: "reports",
+				owner_name: "neondb_owner",
+			},
+			{ waitForReadiness: true },
+		);
+		// A second database would change what later tests inspect, so it is dropped here.
+		try {
+			await tools["sql.run"].execute({
+				project_id: projectId,
+				branch_id: mainBranchId,
+				database_name: "reports",
+				sql: "SELECT pg_sleep(0.5) AS reports_database_marker",
+			});
+			// pg_stat_statements is shared by every database on the compute, so
+			// without this row the check below passes on unfiltered output too.
+			const { data: everywhere } = await run(
+				"SELECT query FROM pg_stat_statements WHERE query LIKE '%reports_database_marker%'",
+			);
+			expect(everywhere.rows).toContainEqual({ query: marker });
+
+			const { data } = await tools["queries.listSlow"].execute({
+				project_id: projectId,
+				database_name: "neondb",
+				limit: 1000,
+			});
+			const queries = data.slow_queries.map((row) => String(row.query));
+			expect(queries).not.toContain(marker);
+			expect(queries).toContain("SELECT count(*) FROM items");
+		} finally {
+			await neon.postgres.databases.delete(
+				{
+					projectId,
+					branchId: mainBranchId,
+					databaseName: "reports",
+				},
+				{ waitForReadiness: true },
+			);
+		}
 	});
 
 	it("database.inspect runs table-sizes across every database", async () => {
@@ -467,6 +945,42 @@ describe.sequential("e2e — @neon/tools SQL tools", () => {
 		await expect(failure).rejects.toBeInstanceOf(NeonNotFoundError);
 		await expect(failure).rejects.toThrow("(database neondb)");
 		await expect(failure).rejects.toMatchObject({ status: 404 });
+	});
+
+	it("database.inspect keeps the driver's NeonDbError when the role cannot log in", async () => {
+		const role = "e2e_nologin";
+		await run(`CREATE ROLE ${role} LOGIN PASSWORD '${randomUUID()}'`);
+		try {
+			// connection_uri knows only roles the API has picked up from Postgres.
+			await expect
+				.poll(
+					async () =>
+						(
+							await neon.postgres.roles.list({
+								projectId,
+								branchId: mainBranchId,
+							})
+						).map((listed) => listed.name),
+					{ timeout: 60_000, interval: 2_000 },
+				)
+				.toContain(role);
+			await run(`ALTER ROLE ${role} NOLOGIN`);
+			const failure = tools["database.inspect"].execute(
+				{
+					project_id: projectId,
+					check: "table-sizes",
+					database_name: "neondb",
+				},
+				{ postgresRole: role },
+			);
+			await expect(failure).rejects.toBeInstanceOf(NeonDbError);
+			await expect(failure).rejects.toMatchObject({
+				severity: "FATAL",
+				code: expect.stringMatching(/^[0-9A-Z]{5}$/),
+			});
+		} finally {
+			await run(`DROP ROLE ${role}`);
+		}
 	});
 
 	it("migrations.prepare then complete with apply_changes applies to the parent and deletes the temporary branch", async () => {
@@ -604,13 +1118,86 @@ describe.sequential("e2e — @neon/tools SQL tools", () => {
 		expect(await branchExists(temporaryBranchId)).toBe(false);
 	});
 
-	it("a readiness timeout in the prepare tools deletes the temporary branch", async () => {
-		const impatient = createNeonTools({
-			apiKey: requireApiKey(),
-			baseUrl: configuredBaseUrl(),
-			wait: { timeoutMs: 1 },
-			tools: ["migrations.prepare", "queryTuning.prepare"],
+	const itemsIndexNames = async () => {
+		const { data } = await tools["schema.describeTable"].execute({
+			project_id: projectId,
+			table_name: "items",
 		});
+		return data.raw.indexes.map((index) => index.name);
+	};
+
+	it("queryTuning.complete applies CREATE INDEX CONCURRENTLY, which Postgres refuses inside a transaction", async () => {
+		const { data: prepared } = await tools["queryTuning.prepare"].execute({
+			project_id: projectId,
+			database_name: "neondb",
+			sql: "SELECT name FROM items WHERE id = 2",
+		});
+		const temporaryBranchId = prepared.complete.temporary_branch_id;
+		const statement =
+			"CREATE INDEX CONCURRENTLY items_id_name_idx ON items (id, name)";
+
+		const { data: completed } = await tools["queryTuning.complete"].execute(
+			{
+				...prepared.complete,
+				suggested_sql_statements: [statement],
+				apply_changes: true,
+			},
+		);
+		expect(completed).toMatchObject({
+			appliedChanges: [statement],
+			results: [[]],
+			deletedBranches: [temporaryBranchId],
+		});
+		expect(await itemsIndexNames()).toContain("items_id_name_idx");
+		expect(await branchExists(temporaryBranchId)).toBe(false);
+	});
+
+	it("queryTuning.complete stops at the first failing statement and says which ones were applied", async () => {
+		const { data: prepared } = await tools["queryTuning.prepare"].execute({
+			project_id: projectId,
+			database_name: "neondb",
+			sql: "SELECT count(*) FROM items WHERE lower(name) = 'b'",
+		});
+		const temporaryBranchId = prepared.complete.temporary_branch_id;
+
+		try {
+			const failure = tools["queryTuning.complete"].execute({
+				...prepared.complete,
+				suggested_sql_statements: [
+					"CREATE INDEX items_lower_name_idx ON items (lower(name))",
+					"CREATE INDEX missing_table_idx ON missing_table (id)",
+					"CREATE INDEX items_id_desc_idx ON items (id DESC)",
+				],
+				apply_changes: true,
+			});
+			await expect(failure).rejects.toBeInstanceOf(NeonDbError);
+			await expect(failure).rejects.toMatchObject({
+				code: "42P01",
+				message:
+					'Applied 1 of 3 statements; statement 2 failed: relation "missing_table" does not exist',
+			});
+			const indexes = await itemsIndexNames();
+			expect(indexes).toContain("items_lower_name_idx");
+			expect(indexes).not.toContain("items_id_desc_idx");
+		} finally {
+			await tools["queryTuning.complete"].execute({
+				...prepared.complete,
+				suggested_sql_statements: [],
+				apply_changes: false,
+			});
+		}
+		expect(await branchExists(temporaryBranchId)).toBe(false);
+	});
+
+	it("a readiness timeout in the prepare tools deletes the temporary branch", async () => {
+		const impatient = holdingOutputContract(
+			createNeonTools({
+				apiKey: requireApiKey(),
+				baseUrl: configuredBaseUrl(),
+				wait: { timeoutMs: 1 },
+				tools: ["migrations.prepare", "queryTuning.prepare"],
+			}),
+		);
 		const before = await branchIds();
 		await expect(
 			impatient["migrations.prepare"].execute({
@@ -635,11 +1222,13 @@ describe.sequential("e2e — @neon/tools SQL tools", () => {
 	});
 
 	it("every new tool is listed over MCP and sql.run is callable", async () => {
-		const allTools = createNeonTools({
-			apiKey: requireApiKey(),
-			baseUrl: configuredBaseUrl(),
-			tools: customToolIds,
-		});
+		const allTools = holdingOutputContract(
+			createNeonTools({
+				apiKey: requireApiKey(),
+				baseUrl: configuredBaseUrl(),
+				tools: customToolIds,
+			}),
+		);
 		const server = new McpServer({ name: "e2e", version: "1.0.0" });
 		registerNeonTools(server, allTools);
 		const client = new Client({ name: "e2e-client", version: "1.0.0" });
@@ -670,12 +1259,65 @@ describe.sequential("e2e — @neon/tools SQL tools", () => {
 			await server.close();
 		}
 	});
+
+	it("branches.delete returns the deleted branch, then null for the same id", async () => {
+		const branchTools = holdingOutputContract(
+			createNeonTools({
+				apiKey: requireApiKey(),
+				baseUrl: configuredBaseUrl(),
+				tools: ["branches.delete"],
+			}),
+		);
+		const branch = await neon.branches.create({
+			projectId,
+			name: "e2e-delete-branch",
+			noCompute: true,
+		});
+		const remove = () =>
+			branchTools["branches.delete"].execute({
+				project_id: projectId,
+				branch_id: branch.id,
+			});
+
+		expect((await remove()).data).toMatchObject({
+			id: branch.id,
+			name: "e2e-delete-branch",
+		});
+		expect((await remove()).data).toBeNull();
+	});
+
+	it("branches.create recovers a deleted row by LSN or timestamp", async () => {
+		await run("CREATE TABLE recovery AS SELECT 1 AS id");
+		const { data } = await run(
+			"SELECT pg_current_wal_flush_lsn()::text AS lsn, clock_timestamp() AS ts",
+		);
+		const { lsn, ts } = data.rows[0];
+		if (typeof lsn !== "string" || typeof ts !== "string") {
+			throw new Error("Expected an LSN and timestamp from the parent");
+		}
+		await run("DELETE FROM recovery");
+		for (const point of [{ parent_lsn: lsn }, { parent_timestamp: ts }]) {
+			const { data: branch } = await tools["branches.create"].execute({
+				project_id: projectId,
+				...point,
+			});
+			const recovered = await tools["sql.run"].execute({
+				project_id: projectId,
+				branch_id: branch.id,
+				sql: "SELECT id FROM recovery",
+			});
+			expect(recovered.data.rows).toEqual([{ id: 1 }]);
+		}
+		expect((await run("SELECT id FROM recovery")).data.rows).toEqual([]);
+	});
 });
 
 describe("e2e — @neon/tools docs and feedback tools", () => {
-	const tools = createNeonTools({
-		tools: ["docs.search", "docs.get", "feedback.send"],
-	});
+	const tools = holdingOutputContract(
+		createNeonTools({
+			tools: ["docs.search", "docs.get", "feedback.send"],
+		}),
+	);
 
 	it("docs.search queries neon.com without an API key", async () => {
 		const { data } = await tools["docs.search"].execute({
@@ -715,6 +1357,18 @@ describe("e2e — @neon/tools docs and feedback tools", () => {
 		).rejects.toThrow('path traversal ("..") is not allowed');
 	});
 
+	it("docs.get drops neon.com's agent skills note and feedback footer", async () => {
+		const { data } = await tools["docs.get"].execute({
+			slug: "docs/connect/connection-pooling",
+		});
+		expect(data.markdown).toContain(
+			"> Full Neon documentation index: https://neon.com/docs/llms.txt\n",
+		);
+		expect(data.markdown).toContain("# Connection pooling");
+		expect(data.markdown).not.toContain("Agent skills:");
+		expect(data.markdown).not.toContain("Note for AI assistants");
+	});
+
 	it("feedback.send posts { feedback, source } and needs no API key", async () => {
 		const received: { body: unknown; contentType?: string }[] = [];
 		const readBody = async (request: IncomingMessage) => {
@@ -738,19 +1392,23 @@ describe("e2e — @neon/tools docs and feedback tools", () => {
 		const { port } = address;
 		try {
 			const feedbackUrl = `http://127.0.0.1:${port}/`;
-			const local = createNeonTools({
-				tools: ["feedback.send"],
-				feedbackUrl,
-			});
+			const local = holdingOutputContract(
+				createNeonTools({
+					tools: ["feedback.send"],
+					feedbackUrl,
+				}),
+			);
 			const { data } = await local["feedback.send"].execute({
 				feedback: "  The SQL tools work.  ",
 			});
 			expect(data).toEqual({ message: "Feedback received. Thank you!" });
-			const fromMcp = createNeonTools({
-				tools: ["feedback.send"],
-				feedbackUrl,
-				feedbackSource: "neon_mcp",
-			});
+			const fromMcp = holdingOutputContract(
+				createNeonTools({
+					tools: ["feedback.send"],
+					feedbackUrl,
+					feedbackSource: "neon_mcp",
+				}),
+			);
 			await fromMcp["feedback.send"].execute({ feedback: "Second" });
 			expect(received).toEqual([
 				{

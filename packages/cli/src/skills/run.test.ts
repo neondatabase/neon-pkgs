@@ -1,4 +1,7 @@
-import { describe, expect, test } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, test, vi } from "vitest";
 
 import pkg from "../pkg.js";
 import {
@@ -7,9 +10,11 @@ import {
 	nodeMeetsMinimum,
 	npxCommand,
 	SKILLS_MIN_NODE,
+	SkillsLookupError,
 	skillsAddArgs,
 	skillsChildEnv,
 	skillsMetadata,
+	skillsReleaseAgeFlag,
 	skillsUpdateArgs,
 	skillsUpdateDetail,
 	skillsUpdateHadNothing,
@@ -64,6 +69,83 @@ describe("skillsChildEnv", () => {
 		expect(env).not.toHaveProperty("NEON_API_KEY");
 		expect(env).not.toHaveProperty("NeOn_ApI_KeY");
 	});
+
+	test("drops the package and command a parent npm exec exported, keeps other npm config", () => {
+		const env = skillsChildEnv({
+			npm_config_package: "neon@latest",
+			NPM_CONFIG_CALL: "neon init",
+			npm_config_registry: "https://registry.example.test/",
+			npm_config_userconfig: "/tmp/home/.npmrc",
+		});
+		expect(env).toEqual({
+			npm_config_registry: "https://registry.example.test/",
+			npm_config_userconfig: "/tmp/home/.npmrc",
+		});
+	});
+
+	test("drops the core.fsmonitor that GitHub Copilot CLI exports, keeps its other git config", () => {
+		const env = skillsChildEnv({
+			GIT_CONFIG_COUNT: "4",
+			GIT_CONFIG_KEY_0: "core.quotePath",
+			GIT_CONFIG_VALUE_0: "false",
+			GIT_CONFIG_KEY_1: "safe.bareRepository",
+			GIT_CONFIG_VALUE_1: "explicit",
+			GIT_CONFIG_KEY_2: "credential.interactive",
+			GIT_CONFIG_VALUE_2: "false",
+			GIT_CONFIG_KEY_3: "core.fsmonitor",
+			GIT_CONFIG_VALUE_3: "false",
+		});
+		expect(env).toEqual({
+			GIT_CONFIG_COUNT: "3",
+			GIT_CONFIG_KEY_0: "core.quotePath",
+			GIT_CONFIG_VALUE_0: "false",
+			GIT_CONFIG_KEY_1: "safe.bareRepository",
+			GIT_CONFIG_VALUE_1: "explicit",
+			GIT_CONFIG_KEY_2: "credential.interactive",
+			GIT_CONFIG_VALUE_2: "false",
+		});
+	});
+
+	test("moves the git config after a dropped core.fsmonitor key down in order", () => {
+		const env = skillsChildEnv({
+			GIT_CONFIG_COUNT: "4",
+			GIT_CONFIG_KEY_0: "Core.FsMonitor",
+			GIT_CONFIG_VALUE_0: "true",
+			GIT_CONFIG_KEY_1: "core.autocrlf",
+			GIT_CONFIG_VALUE_1: "true",
+			GIT_CONFIG_KEY_2: "core.fsmonitorHookVersion",
+			GIT_CONFIG_VALUE_2: "2",
+			GIT_CONFIG_KEY_3: "http.sslVerify",
+			GIT_CONFIG_VALUE_3: "true",
+		});
+		expect(env).toEqual({
+			GIT_CONFIG_COUNT: "2",
+			GIT_CONFIG_KEY_0: "core.autocrlf",
+			GIT_CONFIG_VALUE_0: "true",
+			GIT_CONFIG_KEY_1: "http.sslVerify",
+			GIT_CONFIG_VALUE_1: "true",
+		});
+	});
+
+	test("sets the git config count to 0 when core.fsmonitor was the only entry", () => {
+		expect(
+			skillsChildEnv({
+				PATH: "/usr/bin",
+				GIT_CONFIG_COUNT: "1",
+				GIT_CONFIG_KEY_0: "core.fsmonitor",
+				GIT_CONFIG_VALUE_0: "false",
+			}),
+		).toEqual({ PATH: "/usr/bin", GIT_CONFIG_COUNT: "0" });
+	});
+
+	test("leaves git config without core.fsmonitor unchanged", () => {
+		const autocrlf = {
+			GIT_CONFIG_COUNT: "1",
+			GIT_CONFIG_KEY_0: "core.autocrlf",
+			GIT_CONFIG_VALUE_0: "true",
+		};
+		expect(skillsChildEnv(autocrlf)).toEqual(autocrlf);
+	});
 });
 
 describe("assertSkillsNode", () => {
@@ -87,8 +169,6 @@ describe("skillsAddArgs", () => {
 			metadata: '{"origin":"neon-cli"}',
 		});
 		expect(args).toEqual([
-			"-y",
-			"skills@latest",
 			"add",
 			"neondatabase/agent-skills",
 			"--skill",
@@ -199,8 +279,6 @@ describe("skillsUpdateDetail", () => {
 describe("skillsUpdateArgs", () => {
 	test("defaults to project scope", () => {
 		expect(skillsUpdateArgs({ global: false })).toEqual([
-			"-y",
-			"skills@latest",
 			"update",
 			"-p",
 			"-y",
@@ -209,11 +287,26 @@ describe("skillsUpdateArgs", () => {
 
 	test("uses -g for user-level updates", () => {
 		expect(skillsUpdateArgs({ global: true })).toEqual([
-			"-y",
-			"skills@latest",
 			"update",
 			"-g",
 			"-y",
 		]);
+	});
+});
+
+describe("skillsReleaseAgeFlag", () => {
+	test("names the missing npx when npm is not on PATH", async () => {
+		const empty = mkdtempSync(join(tmpdir(), "neon-skills-no-npm-"));
+		vi.stubEnv("PATH", empty);
+		try {
+			const lookup = skillsReleaseAgeFlag(empty);
+			await expect(lookup).rejects.not.toBeInstanceOf(SkillsLookupError);
+			await expect(lookup).rejects.toThrow(
+				/neon skills needs npx \(Node\.js\) to run the skills CLI/,
+			);
+		} finally {
+			vi.unstubAllEnvs();
+			rmSync(empty, { recursive: true, force: true });
+		}
 	});
 });

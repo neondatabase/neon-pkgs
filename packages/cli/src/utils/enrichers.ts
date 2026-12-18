@@ -1,12 +1,19 @@
 import type { Branch, Database } from "@neon/sdk";
-import { isNeonApiError, messageFromBody } from "../api.js";
+import {
+	codeFromBody,
+	isNeonApiError,
+	messageFromBody,
+	scopedKeyProject,
+} from "../api.js";
 import {
 	isConfigAdd,
 	isConfigInit,
 	isCurrentBranchProbe,
 	isFunctionsTemplateCommand,
 } from "../context.js";
+import { ProjectNotLinkedError } from "../errors.js";
 import type { BranchScopeProps, CommonProps, OrgScopeProps } from "../types.js";
+import { getCliName } from "./cli_name.js";
 import { looksLikeBranchId } from "./formats.js";
 
 const BRANCHES_LIST_LIMIT = 100;
@@ -324,6 +331,13 @@ export const fillSingleProject = async (
 		if (orgsData.organizations.length === 1) {
 			orgId = orgsData.organizations[0].id;
 		}
+		// Without org_id the API lists only the key's default scope, which need not be
+		// the organization the user is working in.
+		if (orgsData.organizations.length > 1) {
+			throw new Error(
+				"Multiple organizations found, please provide a project with the --project-id option (or NEON_PROJECT_ID), or an organization with the --org-id option",
+			);
+		}
 	}
 
 	try {
@@ -335,8 +349,9 @@ export const fillSingleProject = async (
 			throw new Error("No projects found");
 		}
 		if (data.projects.length > 1) {
+			// NEON_PROJECT_ID is not read once an organization is given.
 			throw new Error(
-				`Multiple projects found, please provide one with the --project-id option`,
+				`Multiple projects found, please provide one with the --project-id option${props.orgId ? "" : " (or NEON_PROJECT_ID)"}`,
 			);
 		}
 		return {
@@ -351,7 +366,26 @@ export const fillSingleProject = async (
 			messageFromBody(error.data)?.includes("org_id is required")
 		) {
 			throw new Error(
-				"Multiple projects found, please provide one with the --project-id option",
+				"Multiple projects found, please provide one with the --project-id option (or NEON_PROJECT_ID)",
+			);
+		}
+		// A project-scoped key reaches exactly one project, and its refusal names it.
+		const scoped = scopedKeyProject(error);
+		if (scoped !== undefined) {
+			return { ...props, projectId: scoped };
+		}
+		// When the refusal names no project: without a typed --org-id the org is the caller's
+		// only membership, so a code-less 404 here means the key reaches one project and cannot
+		// list. A typed --org-id the user is not a member of also 404s, which is why that case
+		// is excluded. Coded errors (SSO) must reach the global handler.
+		if (
+			!props.orgId &&
+			isNeonApiError(error) &&
+			error.status === 404 &&
+			!codeFromBody(error.data)
+		) {
+			throw new ProjectNotLinkedError(
+				`No Neon project is linked here, and a project-scoped API key cannot list projects to pick one (${error.message}). Run the command from the directory you linked with \`${getCliName()} link\`, pass --project-id, or set NEON_PROJECT_ID (and pass --branch for a branch other than the default).`,
 			);
 		}
 		throw error;

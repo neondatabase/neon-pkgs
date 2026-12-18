@@ -1,5 +1,167 @@
 # @neon-internals/env-core
 
+## 0.0.76
+
+### Patch Changes
+
+- Updated dependencies [a778316]
+- Updated dependencies [a778316]
+- Updated dependencies [a778316]
+  - @neon/config@1.17.0
+
+## 0.0.75
+
+### Patch Changes
+
+- Updated dependencies [70f7df6]
+  - @neon/config@1.16.0
+
+## 0.0.74
+
+### Patch Changes
+
+- Updated dependencies [c1ad15b]
+  - @neon/config@1.15.0
+
+## 0.0.73
+
+### Patch Changes
+
+- Updated dependencies [46d09a3]
+  - @neon/config@1.14.22
+
+## 0.0.72
+
+### Patch Changes
+
+- Updated dependencies [77b736a]
+  - @neon/config@1.14.21
+
+## 0.0.71
+
+### Patch Changes
+
+- Updated dependencies [7f673d2]
+  - @neon/config@1.14.20
+
+## 0.0.70
+
+### Patch Changes
+
+- @neon/config@1.14.19
+
+## 0.0.69
+
+### Patch Changes
+
+- @neon/config@1.14.18
+
+## 0.0.68
+
+### Patch Changes
+
+- @neon/config@1.14.17
+
+## 0.0.67
+
+### Patch Changes
+
+- Updated dependencies [43d9513]
+  - @neon/config@1.14.16
+
+## 0.0.66
+
+### Patch Changes
+
+- @neon/config@1.14.15
+
+## 0.0.65
+
+### Patch Changes
+
+- @neon/config@1.14.14
+
+## 0.0.64
+
+### Patch Changes
+
+- Updated dependencies [eb66279]
+  - @neon/config@1.14.13
+
+## 0.0.63
+
+### Patch Changes
+
+- @neon/config@1.14.12
+
+## 0.0.62
+
+### Patch Changes
+
+- @neon/config@1.14.11
+
+## 0.0.61
+
+### Patch Changes
+
+- @neon/config@1.14.10
+
+## 0.0.60
+
+### Patch Changes
+
+- @neon/config@1.14.9
+
+## 0.0.59
+
+### Patch Changes
+
+- Updated dependencies [438d8c2]
+  - @neon/config@1.14.8
+
+## 0.0.58
+
+### Patch Changes
+
+- @neon/config@1.14.7
+
+## 0.0.57
+
+### Patch Changes
+
+- Updated dependencies [6568f37]
+  - @neon/config@1.14.6
+
+## 0.0.56
+
+### Patch Changes
+
+- @neon/config@1.14.5
+
+## 0.0.55
+
+### Patch Changes
+
+- @neon/config@1.14.4
+
+## 0.0.54
+
+### Patch Changes
+
+- @neon/config@1.14.3
+
+## 0.0.53
+
+### Patch Changes
+
+- @neon/config@1.14.2
+
+## 0.0.52
+
+### Patch Changes
+
+- @neon/config@1.14.1
+
 ## 0.0.51
 
 ### Patch Changes

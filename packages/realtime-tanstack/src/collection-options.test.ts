@@ -1,8 +1,13 @@
 import type {
+	AutoRenewingSubscription,
+	AutoRenewOptions,
 	LiveQueryChange,
 	LiveQueryState,
 	MaterializedLiveQueryOptions,
 	MaterializedLiveQuerySubscription,
+	OnDemandLiveQueryOptions,
+	OnDemandLiveQuerySubscription,
+	QuerySealer,
 	RawLiveQueryOptions,
 	RawLiveQueryRow,
 	RawLiveQuerySubscription,
@@ -11,7 +16,10 @@ import type {
 	RealtimeLogEntry,
 	SealedLiveQuery,
 } from "@neon/realtime/client";
-import { createRealtimeClient } from "@neon/realtime/client";
+import {
+	createRealtimeClient,
+	QueryRefreshController,
+} from "@neon/realtime/client";
 import { collectionOptions, createCollection, DbClient } from "@tanstack/db";
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import {
@@ -194,6 +202,72 @@ describe("Realtime TanStack DB collection", () => {
 			expect(collection.has(2)).toBe(false);
 			expect(collection.get(3)).toMatchObject({ id: 3, title: "three" });
 		});
+	});
+
+	it("applies an update whose rows exchange collection keys as a whole", async () => {
+		const client = new TestClient<MessageRow>();
+		const collection = createTestCollection(client);
+		const preload = collection.preload();
+		client.latest().reset([
+			{ rowId: "a", row: { id: 1, title: "a" } },
+			{ rowId: "b", row: { id: 2, title: "b" } },
+			{ rowId: "c", row: { id: 3, title: "c" } },
+		]);
+		await preload;
+
+		// Row IDs a and b swap their IDs, and c takes the ID d gives up.
+		client.latest().batch(
+			[
+				{ type: "upsert", rowId: "a", row: { id: 2, title: "a" } },
+				{ type: "upsert", rowId: "b", row: { id: 1, title: "b" } },
+				{ type: "upsert", rowId: "d", row: { id: 4, title: "d" } },
+			],
+			["42"],
+		);
+		await expect(collection.utils.awaitTxId("42")).resolves.toBe(true);
+		client.latest().batch(
+			[
+				{ type: "remove", rowId: "d" },
+				{ type: "upsert", rowId: "c", row: { id: 4, title: "c" } },
+			],
+			["43"],
+		);
+		await expect(collection.utils.awaitTxId("43")).resolves.toBe(true);
+
+		await eventually(() => {
+			expect(collection.get(1)).toMatchObject({ title: "b" });
+			expect(collection.get(2)).toMatchObject({ title: "a" });
+			expect(collection.has(3)).toBe(false);
+			expect(collection.get(4)).toMatchObject({ title: "c" });
+		});
+		expect(collection.health.error).toBeNull();
+	});
+
+	it("stops without writing an update that leaves one key with two rows", async () => {
+		const client = new TestClient<MessageRow>();
+		const collection = createTestCollection(client);
+		const preload = collection.preload();
+		client.latest().reset([
+			{ rowId: "a", row: { id: 1, title: "a" } },
+			{ rowId: "b", row: { id: 2, title: "b" } },
+		]);
+		await preload;
+
+		client.latest().batch(
+			[
+				{ type: "upsert", rowId: "c", row: { id: 3, title: "c" } },
+				{ type: "upsert", rowId: "a", row: { id: 2, title: "a" } },
+			],
+			["42"],
+		);
+
+		expect(collection.health.error?.cause).toMatchObject({
+			message: "Realtime upserted an existing key: 2",
+		});
+		expect(collection.get(1)).toMatchObject({ title: "a" });
+		expect(collection.get(2)).toMatchObject({ title: "b" });
+		expect(collection.has(3)).toBe(false);
+		expect(client.latest().unsubscribed).toBe(true);
 	});
 
 	it("remembers transactions that arrive before awaitTxId", async () => {
@@ -395,6 +469,22 @@ describe("Realtime TanStack DB collection", () => {
 		expect(collection.get(1)).toMatchObject({ title: "one" });
 		expect(collection.health.error?.cause).toBe(failure);
 		expect(collection.health.failureReason).toBeNull();
+		expect(client.latest().unsubscribed).toBe(true);
+	});
+
+	it("still rejects unknown removals for an eager collection", async () => {
+		const client = new TestClient<MessageRow>();
+		const collection = createTestCollection(client);
+		const preload = collection.preload();
+		client.latest().reset([{ rowId: "a", row: { id: 1, title: "one" } }]);
+		await preload;
+
+		client.latest().batch([{ type: "remove", rowId: "unseen" }], ["42"]);
+
+		expect(collection.health.error?.message).toBe(
+			"Realtime deleted an unknown row ID: unseen",
+		);
+		expect(collection.get(1)?.title).toBe("one");
 		expect(client.latest().unsubscribed).toBe(true);
 	});
 
@@ -873,6 +963,7 @@ function wireClient() {
 			};
 			receive({
 				type: "baseline_sync_start",
+				scope: { kind: "all" },
 				...target,
 				mvcc: { xmin: "1", xmax: "2", xip: [] },
 			});
@@ -888,6 +979,10 @@ function wireClient() {
 }
 
 class TestClient<Row extends object> implements RealtimeClient {
+	subscribePaginated: RealtimeClient["subscribePaginated"] = () => {
+		throw new Error("Test client does not support paginated subscriptions");
+	};
+
 	readonly subscriptions: TestRawSubscription<Row>[] = [];
 	constructor(
 		private readonly initialState: LiveQueryState = {
@@ -898,29 +993,64 @@ class TestClient<Row extends object> implements RealtimeClient {
 	) {}
 
 	subscribe<CurrentRow>(
+		options: OnDemandLiveQueryOptions<CurrentRow> &
+			AutoRenewOptions<CurrentRow>,
+	): AutoRenewingSubscription<OnDemandLiveQuerySubscription<CurrentRow>>;
+	subscribe<CurrentRow>(
+		options: MaterializedLiveQueryOptions<CurrentRow> &
+			AutoRenewOptions<CurrentRow>,
+	): AutoRenewingSubscription<MaterializedLiveQuerySubscription<CurrentRow>>;
+	subscribe<CurrentRow>(
+		options: { materialize: false } & AutoRenewOptions<CurrentRow>,
+	): AutoRenewingSubscription<RawLiveQuerySubscription<CurrentRow>>;
+	subscribe<CurrentRow>(
+		query: SealedLiveQuery<CurrentRow>,
+		options: OnDemandLiveQueryOptions<CurrentRow> &
+			AutoRenewOptions<CurrentRow>,
+	): AutoRenewingSubscription<OnDemandLiveQuerySubscription<CurrentRow>>;
+	subscribe<CurrentRow>(
+		query: SealedLiveQuery<CurrentRow>,
+		options: OnDemandLiveQueryOptions<CurrentRow>,
+	): OnDemandLiveQuerySubscription<CurrentRow>;
+	subscribe<CurrentRow>(
+		query: SealedLiveQuery<CurrentRow>,
+		options: MaterializedLiveQueryOptions<CurrentRow> &
+			AutoRenewOptions<CurrentRow>,
+	): AutoRenewingSubscription<MaterializedLiveQuerySubscription<CurrentRow>>;
+	subscribe<CurrentRow>(
+		query: SealedLiveQuery<CurrentRow>,
+		options: RawLiveQueryOptions<CurrentRow> & AutoRenewOptions<CurrentRow>,
+	): AutoRenewingSubscription<RawLiveQuerySubscription<CurrentRow>>;
+
+	subscribe<CurrentRow>(
 		_query: SealedLiveQuery<CurrentRow>,
 		_options?: MaterializedLiveQueryOptions<CurrentRow>,
 	): MaterializedLiveQuerySubscription<CurrentRow>;
 	subscribe<CurrentRow>(
 		_query: SealedLiveQuery<CurrentRow>,
-		_options: RawLiveQueryOptions,
+		_options: RawLiveQueryOptions<CurrentRow>,
 	): RawLiveQuerySubscription<CurrentRow>;
 	subscribe<CurrentRow>(
-		query: SealedLiveQuery<CurrentRow>,
+		query: SealedLiveQuery<CurrentRow> | AutoRenewOptions<CurrentRow>,
 		options?:
 			| MaterializedLiveQueryOptions<CurrentRow>
-			| RawLiveQueryOptions,
+			| RawLiveQueryOptions<CurrentRow>
+			| OnDemandLiveQueryOptions<CurrentRow>,
 	):
 		| MaterializedLiveQuerySubscription<CurrentRow>
-		| RawLiveQuerySubscription<CurrentRow> {
+		| RawLiveQuerySubscription<CurrentRow>
+		| OnDemandLiveQuerySubscription<CurrentRow> {
+		if (!("capability" in query))
+			throw new Error("Test client expects an explicit sealed query");
 		const failure = this.subscribeFailures.shift();
 		if (failure) throw failure;
-		if (options?.materialize !== false) {
+		if (options?.materialize !== false || options?.mode === "on-demand") {
 			throw new Error("Test client expects a raw subscription");
 		}
 		const subscription = new TestRawSubscription<CurrentRow>(
 			query,
 			this.initialState,
+			options.sealer,
 		);
 		this.subscriptions.push(
 			subscription as unknown as TestRawSubscription<Row>,
@@ -938,6 +1068,7 @@ class TestClient<Row extends object> implements RealtimeClient {
 }
 
 class TestRawSubscription<Row> implements RawLiveQuerySubscription<Row> {
+	getColumns = () => undefined;
 	private readonly appliedTxids = new Set<string>();
 	private readonly txWaiters = new Map<
 		string,
@@ -960,12 +1091,30 @@ class TestRawSubscription<Row> implements RawLiveQuerySubscription<Row> {
 	}> = [];
 	unsubscribed = false;
 	private currentState: LiveQueryState;
+	private readonly refresh: QueryRefreshController<Row>;
 
 	constructor(
 		readonly query: SealedLiveQuery<Row>,
 		initialState: LiveQueryState,
+		sealer?: QuerySealer<Row>,
 	) {
 		this.currentState = initialState;
+		this.refresh = new QueryRefreshController({
+			query,
+			refreshQuery: sealer?.seal,
+			renewSubscription: (replacement) => this.renew(replacement),
+			onRefreshExhausted: (error) =>
+				this.state({
+					status: "error",
+					error: Object.assign(
+						error instanceof Error
+							? error
+							: new Error(String(error)),
+						{ code: "QUERY_REFRESH_FAILED", retryable: false },
+					),
+				}),
+			subscription: this,
+		});
 	}
 
 	getState = (): LiveQueryState => this.currentState;
@@ -1007,7 +1156,13 @@ class TestRawSubscription<Row> implements RawLiveQuerySubscription<Row> {
 		this.state({ status: "connecting", error: undefined });
 	};
 
+	autoRenew = (): (() => void) => {
+		this.refresh.start();
+		return () => this.refresh.stop();
+	};
+
 	unsubscribe = (): void => {
+		this.refresh.stop();
 		this.unsubscribed = true;
 		this.currentState = { status: "closed", error: undefined };
 		this.rejectWaiters(new Error("Live-query subscription is closed"));

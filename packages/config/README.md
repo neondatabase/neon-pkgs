@@ -12,6 +12,13 @@ npm install @neon/config
 
 > **Requirements:** Node.js >= 20.19.
 
+A repository that only declares its services in `neon.ts`, such as one holding only Python
+functions, doesn't need this package installed. When no `node_modules` at or above the
+config's directory holds `@neon/config`, `loadConfigFromFile` serves the `@neon/config` and
+`@neon/config/v1` imports from its own copy, which for the `neon` CLI is the one it ships. A
+copy reachable only through `NODE_PATH` doesn't count. A project that has the package
+installed keeps using its own copy.
+
 ## Define a policy
 
 ```ts
@@ -43,7 +50,7 @@ export default defineConfig({
 A policy is split into a **static** existential set and a **dynamic** `branch` closure:
 
 - **Static top-level** — `auth` / `dataApi` / `aiGateway` / `functions` (keyed by slug) / `buckets` (keyed by name) / `triggers` (keyed by name; each value names the function, and for `storage_object_created` the bucket, it binds). `aiGateway`, `functions`, and `buckets` still work under deprecated `preview`; `neon config apply` / `deploy` warn that those keys can be lifted. Because this is static, the secret set is known at the type level, so `parseEnv` / `fetchEnv` from `@neon/env` return an exact `NeonEnv`. Function source, env, and triggers apply on every branch. Omit a trigger's `enabled` to create it enabled and leave later changes to `neon triggers enable` / `disable`; set `enabled` to enforce that state on every apply. `customDomains` is default-branch-only ([details](#default-branch-only-fields)).
-- **`branch` closure** — receives a **read-only descriptor** (`BranchTarget`) of the branch being evaluated (`name`, `id`, `exists`, `isDefault`, `isProtected`, `parentId`, `expiresAt`) and returns per-branch *tuning*: `parent`, `ttl`, `protected`, `postgres.computeSettings`, per-function `runtime` (`functions` on the returned object, or deprecated `preview.functions`), and per-function `customDomains`. Function memory is fixed at `2048` MiB for now and is not user-configurable. It runs both against existing branches and during pre-create evaluation (`exists: false`). It **cannot** change which services or functions exist — that is what keeps the static secret set sound.
+- **`branch` closure** — receives a **read-only descriptor** (`BranchTarget`) of the branch being evaluated (`name`, `id`, `exists`, `isDefault`, `isProtected`, `parentId`, `expiresAt`) and returns per-branch *tuning*: `parent`, `ttl`, `protected`, `postgres.computeSettings`, per-function `customDomains` (`functions` on the returned object, or deprecated `preview.functions`), and per-function `runtime`, which may only restate the function's own: a function's runtime is fixed on its definition. Function memory is fixed at `2048` MiB for now and is not user-configurable. It runs both against existing branches and during pre-create evaluation (`exists: false`). It **cannot** change which services or functions exist — that is what keeps the static secret set sound.
 
 Service toggles accept `true` / `{}` / `{ enabled: true }` (enabled) and `false` / `{ enabled: false }` (disabled). Function slugs (record keys) must match `^[a-z0-9]{1,20}$`.
 
@@ -128,6 +135,14 @@ An undefined or empty value (`KEY=` in a `.env` file) counts as unset. For a fal
 | `"skip"` | leaves the deployed value as it is | leaves the inherited value as it is |
 
 Use `"skip"` for a value set outside `neon.ts`, for example with `neon functions deploy <slug> --env KEY=VALUE`. A branch created from another starts with its parent's deployed Function env, so `"unset"` also removes a value the new branch inherited. Keys `neon.ts` does not declare are left as they are.
+
+`type` sets how the deployed variable can be read. `"secret"`, the default and the type of every literal string, is write-only: the Neon API returns only its name. `"config"` is readable: the API returns its value, and `neon functions get <slug> --list-env-variables` prints it.
+
+```ts
+LOG_LEVEL: { value: process.env.LOG_LEVEL ?? "info", required: true, type: "config" },
+```
+
+Removing `type: "config"` makes the variable a secret on the next deploy. A deployed secret becomes config over two deploys: declare it `{ value: undefined, required: false }` and deploy, which removes it, then declare it with `type: "config"` and deploy again. A project without config variables rejects a deploy that declares one. `type` needs `@neon/config` 1.16.0 and the `neon` CLI 9.19.0 or later.
 
 `parseEnv(config, slug)` reads each declared key from the Function's own environment, not `value`: inside a deployed Function, `value` refers to the environment the deploy read.
 
@@ -250,6 +265,31 @@ Two invariants are enforced **both** at author time (TypeScript) and at runtime 
 The auth wiring (`authProvider`, `jwksUrl`, …) is set when the Data API is first **enabled** and is immutable afterwards. The runtime `settings` are reconcilable: changing them is treated as an **update** and requires `updateExisting: true` (`apply`) / `--update-existing` (CLI), like compute/TTL/`protected` drift.
 
 Because the provider cannot change, `neon init --services data-api` and `config pull` declare what the live Data API has rather than assuming Neon Auth: when the linked branch's Data API verifies an external IdP (or the API does not say and Neon Auth is off on the branch), they write `dataApi: { authProvider: "external", … }` with whatever wiring the API reports and leave `auth` alone. Otherwise they write `dataApi: true` with `auth: true`.
+
+### Env files (`envFiles`)
+
+`envFiles` lists the dotenv files the Neon CLI writes the branch's env vars into, for a monorepo with `neon.ts` at the root and an env file per app:
+
+```ts
+export default defineConfig({
+  envFiles: ["apps/api/.env.local", "apps/web/.env.local"],
+});
+```
+
+To pick the files per branch, pass a function. It receives the same frozen `BranchTarget` as the `branch` closure (`name`, `id`, `exists`, `parentId`, `isDefault`, `isProtected`, `expiresAt`) for the branch being pulled, and returns the list. With this one, the database package gets connection strings for every branch except protected ones:
+
+```ts
+export default defineConfig({
+  envFiles: (branch) =>
+    branch.isProtected
+      ? ["apps/web/.env.local"]
+      : ["apps/web/.env.local", "packages/database/.env"],
+});
+```
+
+A pull writes only the files the list names, so a file left out keeps the variables an earlier pull wrote: after a pull of a protected branch, `packages/database/.env` above still holds the previous branch's. Keep each app on one file across branches, too. If a function returns `apps/web/.env` for one branch and `apps/web/.env.local` for another, Next.js loads `.env.local` over `.env`, so the old `.env.local` values stay in effect.
+
+Paths are relative to the directory that holds `neon.ts` and must stay inside it. Validation rejects an empty list, absolute paths, backslashes, `..` segments that leave the directory, a path ending in `/`, and two entries that name the same file. A function's list is checked the same way each time it runs, and the error names the branch. `resolveEnvFiles(config, branch)` returns the list for a branch. The field configures local tooling only and has no effect on `apply`.
 
 ## Functions
 

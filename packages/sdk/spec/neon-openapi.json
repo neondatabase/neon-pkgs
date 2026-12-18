@@ -875,6 +875,18 @@
                                         },
                                         {
                                             "$ref": "#/components/schemas/OperationsResponse"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "properties": {
+                                                "failed_restart_endpoint_ids": {
+                                                    "type": "array",
+                                                    "description": "IDs of compute endpoints whose restarts could not be scheduled.",
+                                                    "items": {
+                                                        "type": "string"
+                                                    }
+                                                }
+                                            }
                                         }
                                     ]
                                 },
@@ -1440,10 +1452,10 @@
                                 "type": "object",
                                 "properties": {
                                     "org_id": {
-                                        "description": "The Neon organization ID to transfer the project to. If not provided, the project will be\ntransferred to the current user or organization account.\n",
-                                        "example": "org-cool-darkness-12345678",
                                         "type": "string",
-                                        "pattern": "^[a-z0-9-]{1,60}$"
+                                        "pattern": "^[a-z0-9-]{1,60}$",
+                                        "description": "The Neon organization ID to transfer the project to. If not provided, the project will be\ntransferred to the current user or organization account.\n",
+                                        "example": "org-cool-darkness-12345678"
                                     }
                                 }
                             }
@@ -5799,6 +5811,70 @@
                     }
                 }
             },
+            "patch": {
+                "x-stability-level": "beta",
+                "summary": "Switch role authentication",
+                "description": "Switches an existing role between password and OIDC authentication without\nchanging its ownership or grants. Requires project write access.\nAuthentication switching must be enabled for the owning organization and\nproject cell; otherwise, this endpoint returns 404.\nSwitching to OIDC removes the password. Switching to password returns a new\npassword, not the old one. Wait for the returned operations to complete before reconnecting.\nOnly password-to-OIDC and OIDC-to-password transitions are supported; same-mode\nrequests, OAuth/no-login roles, and updates to existing OIDC configuration are rejected.\nOIDC is available only for projects linked to an active Vercel Marketplace\ninstallation. Console derives the issuer, signing-key endpoint, and audience;\ncallers cannot supply OIDC trust configuration.\nSwitching to an issuer already used by another OIDC role on the branch with\na different provider or audience is also rejected.\nVercel environment variables are not updated automatically. When switching\nback to password authentication, securely store the new password and update\nyour application's credentials before reconnecting.\n",
+                "tags": [
+                    "Branch"
+                ],
+                "operationId": "updateProjectBranchRole",
+                "parameters": [
+                    {
+                        "name": "X-Neon-Idempotency-Key",
+                        "in": "header",
+                        "description": "Reuse this key when retrying the same authentication switch.",
+                        "schema": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 100
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/RoleUpdateRequest"
+                            },
+                            "examples": {
+                                "oidc": {
+                                    "summary": "Switch to OIDC authentication",
+                                    "value": {
+                                        "role": {
+                                            "type": "oidc"
+                                        }
+                                    }
+                                },
+                                "password": {
+                                    "summary": "Switch back to password authentication",
+                                    "value": {
+                                        "role": {
+                                            "type": "password"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Updated role and operations applying the change. When switching to password\nauthentication, the role includes a newly generated password.\n",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/RoleOperations"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "$ref": "#/components/responses/GeneralError"
+                    }
+                }
+            },
             "delete": {
                 "summary": "Delete role",
                 "description": "Deletes the specified Postgres role from the branch.\nFor related information, see [Manage roles](https://neon.com/docs/manage/roles/).\n",
@@ -7086,8 +7162,8 @@
                         "schema": {
                             "type": "array",
                             "items": {
-                                "pattern": "^([a-z0-9-]{1,60}(,[a-z0-9-]{1,60}){0,99})?$",
-                                "type": "string"
+                                "type": "string",
+                                "pattern": "^([a-z0-9-]{1,60}(,[a-z0-9-]{1,60}){0,99})?$"
                             },
                             "minItems": 0,
                             "maxItems": 100
@@ -7216,7 +7292,7 @@
         "/consumption_history/v2/projects": {
             "get": {
                 "summary": "Retrieve project consumption metrics",
-                "description": "Returns consumption metrics for up to `limit` projects per page. If `project_ids` is omitted,\nprojects in the organization are included across pages (use `cursor`). If `project_ids` is\nprovided, the response is limited to those projects (up to 100). Available for accounts on\nLaunch, Scale, Agent, Business, and Enterprise plans.\n\nHistory starts when the account upgrades to an eligible plan.\n\nThe `metrics` query parameter is required. Supported values:\n`compute_unit_seconds`, `root_branch_bytes_month`, `child_branch_bytes_month`,\n`instant_restore_bytes_month`, `public_network_transfer_bytes`, `private_network_transfer_bytes`,\n`extra_branches_month`, `snapshot_storage_bytes_month`,\n`functions_active_capacity_microseconds`, `functions_waiting_capacity_microseconds`,\n`functions_invocations`, `functions_egress_bytes`.\n\nConsumption metrics within each project are returned in ascending time order (oldest first).\nThis request does not wake project computes.\n",
+                "description": "Returns consumption metrics for up to `limit` projects per page. If `project_ids` is omitted,\nprojects in the organization are included across pages (use `cursor`). If `project_ids` is\nprovided, the response is limited to those projects (up to 100). Available for accounts on\nLaunch, Scale, Agent, Business, and Enterprise plans.\n\nHistory starts when the account upgrades to an eligible plan.\n\nThe `metrics` query parameter is required. Supported values:\n`compute_unit_seconds`, `root_branch_bytes_month`, `child_branch_bytes_month`,\n`instant_restore_bytes_month`, `public_network_transfer_bytes`, `private_network_transfer_bytes`,\n`extra_branches_month`, `snapshot_storage_bytes_month`,\n`functions_active_capacity_microseconds`, `functions_waiting_capacity_microseconds`,\n`functions_invocations`, `functions_egress_bytes`,\n`ai_gateway_input_tokens`, `ai_gateway_output_tokens`, `ai_gateway_total_tokens`,\n`ai_gateway_cached_input_tokens`, `ai_gateway_cache_creation_tokens`, `ai_gateway_reasoning_tokens`,\n`object_storage_bytes_month`, `object_storage_network_transfer_bytes`.\n\nConsumption metrics within each project are returned in ascending time order (oldest first).\nThis request does not wake project computes.\n",
                 "tags": [
                     "Consumption"
                 ],
@@ -7248,8 +7324,8 @@
                         "schema": {
                             "type": "array",
                             "items": {
-                                "pattern": "^([a-z0-9-]{1,60}(,[a-z0-9-]{1,60}){0,99})?$",
-                                "type": "string"
+                                "type": "string",
+                                "pattern": "^([a-z0-9-]{1,60}(,[a-z0-9-]{1,60}){0,99})?$"
                             },
                             "minItems": 0,
                             "maxItems": 100
@@ -7297,10 +7373,19 @@
                     {
                         "name": "metrics",
                         "required": true,
-                        "description": "Required. List the metrics to return. Supported values:\n- `compute_unit_seconds`\n- `root_branch_bytes_month`\n- `child_branch_bytes_month`\n- `instant_restore_bytes_month`\n- `public_network_transfer_bytes`\n- `private_network_transfer_bytes`\n- `extra_branches_month`\n- `snapshot_storage_bytes_month`\n- `functions_active_capacity_microseconds`\n- `functions_waiting_capacity_microseconds`\n- `functions_invocations`\n- `functions_egress_bytes`\n\nPass multiple values as repeated query parameters or a comma-separated list:\n- `metrics=compute_unit_seconds&metrics=extra_branches_month`\n- `metrics=compute_unit_seconds,extra_branches_month`\n",
+                        "description": "Required. List the metrics to return. Supported values:\n- `compute_unit_seconds`\n- `root_branch_bytes_month`\n- `child_branch_bytes_month`\n- `instant_restore_bytes_month`\n- `public_network_transfer_bytes`\n- `private_network_transfer_bytes`\n- `extra_branches_month`\n- `snapshot_storage_bytes_month`\n- `functions_active_capacity_microseconds`\n- `functions_waiting_capacity_microseconds`\n- `functions_invocations`\n- `functions_egress_bytes`\n- `ai_gateway_input_tokens`\n- `ai_gateway_output_tokens`\n- `ai_gateway_total_tokens`\n- `ai_gateway_cached_input_tokens`\n- `ai_gateway_cache_creation_tokens`\n- `ai_gateway_reasoning_tokens`\n- `object_storage_bytes_month`\n- `object_storage_network_transfer_bytes`\n\nPass multiple values as repeated query parameters or a comma-separated list:\n- `metrics=compute_unit_seconds&metrics=extra_branches_month`\n- `metrics=compute_unit_seconds,extra_branches_month`\n",
                         "in": "query",
                         "schema": {
                             "$ref": "#/components/schemas/ConsumptionHistoryQueryMetrics"
+                        }
+                    },
+                    {
+                        "name": "group_by",
+                        "description": "Optional. `model` returns each AI Gateway metric once per model, with the model name in\neach metric value's `model` field. Every requested metric must be an `ai_gateway_*`\nmetric, and summing a metric over its models gives the ungrouped value. Omit it for\nthe default response, which has no `model` field. Only available to organizations\nthat have it enabled. An account without an organization, or an organization\nwithout it, gets a 400 with the message \"group_by is not available\" when the\nrequest would read AI Gateway metrics; a request with nothing to read returns an\nempty 200.\n",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "$ref": "#/components/schemas/ConsumptionHistoryGroupBy"
                         }
                     }
                 ],
@@ -7371,11 +7456,10 @@
         "/consumption_history/v2/branches": {
             "get": {
                 "summary": "Retrieve branch consumption metrics",
-                "description": "Returns consumption metrics for each branch across one or more projects listed in\n`project_ids` (1 to 100 projects). Available for accounts on paid usage-based Launch, Scale,\nAgent, and Enterprise plans.\n\nHistory starts when the account first ingests branch-level consumption data.\n\nThe `metrics` query parameter is required. These values are supported on this\nendpoint:\n`compute_unit_seconds`, `root_branch_bytes_month`, `child_branch_bytes_month`,\n`instant_restore_bytes_month`, `public_network_transfer_bytes`, `private_network_transfer_bytes`,\n`functions_active_capacity_microseconds`, `functions_waiting_capacity_microseconds`,\n`functions_invocations`, `functions_egress_bytes`.\n\nThis endpoint does not support `extra_branches_month` or `snapshot_storage_bytes_month`.\nUse `GET /consumption_history/v2/projects` for those.\n\nConsumption metrics within each branch are returned in ascending time order (oldest first).\nThis request does not wake project computes.\n",
+                "description": "Returns consumption metrics for each branch across one or more projects listed in\n`project_ids` (1 to 100 projects). Available for accounts on paid usage-based Launch, Scale,\nAgent, and Enterprise plans.\n\nHistory starts when the account first ingests branch-level consumption data.\n\nThe `metrics` query parameter is required. These values are supported on this\nendpoint:\n`compute_unit_seconds`, `root_branch_bytes_month`, `child_branch_bytes_month`,\n`instant_restore_bytes_month`, `public_network_transfer_bytes`, `private_network_transfer_bytes`,\n`functions_active_capacity_microseconds`, `functions_waiting_capacity_microseconds`,\n`functions_invocations`, `functions_egress_bytes`,\n`ai_gateway_input_tokens`, `ai_gateway_output_tokens`, `ai_gateway_total_tokens`,\n`ai_gateway_cached_input_tokens`, `ai_gateway_cache_creation_tokens`, `ai_gateway_reasoning_tokens`,\n`object_storage_network_transfer_bytes`.\n\nThis endpoint does not support `extra_branches_month`, `snapshot_storage_bytes_month`,\nor `object_storage_bytes_month`.\nUse `GET /consumption_history/v2/projects` for those.\n\nConsumption metrics within each branch are returned in ascending time order (oldest first).\nThis request does not wake project computes.\n",
                 "tags": [
                     "Consumption"
                 ],
-                "x-stability-level": "beta",
                 "operationId": "getConsumptionHistoryPerBranchV2",
                 "parameters": [
                     {
@@ -7405,8 +7489,8 @@
                         "schema": {
                             "type": "array",
                             "items": {
-                                "pattern": "^([a-z0-9-]{1,60}(,[a-z0-9-]{1,60}){0,99})?$",
-                                "type": "string"
+                                "type": "string",
+                                "pattern": "^([a-z0-9-]{1,60}(,[a-z0-9-]{1,60}){0,99})?$"
                             },
                             "minItems": 1,
                             "maxItems": 100
@@ -7419,8 +7503,8 @@
                         "schema": {
                             "type": "array",
                             "items": {
-                                "pattern": "^([a-z0-9-]{1,60}(,[a-z0-9-]{1,60}){0,99})?$",
-                                "type": "string"
+                                "type": "string",
+                                "pattern": "^([a-z0-9-]{1,60}(,[a-z0-9-]{1,60}){0,99})?$"
                             },
                             "minItems": 0,
                             "maxItems": 100
@@ -7468,10 +7552,19 @@
                     {
                         "name": "metrics",
                         "required": true,
-                        "description": "Required. List the metrics to return. Only these values are supported:\n- `compute_unit_seconds`\n- `root_branch_bytes_month`\n- `child_branch_bytes_month`\n- `instant_restore_bytes_month`\n- `public_network_transfer_bytes`\n- `private_network_transfer_bytes`\n- `functions_active_capacity_microseconds`\n- `functions_waiting_capacity_microseconds`\n- `functions_invocations`\n- `functions_egress_bytes`\n\nNot supported on this endpoint: `extra_branches_month`, `snapshot_storage_bytes_month`.\nUse `GET /consumption_history/v2/projects` for those.\n\nPass multiple values as repeated query parameters or a comma-separated list:\n- `metrics=compute_unit_seconds&metrics=public_network_transfer_bytes`\n- `metrics=compute_unit_seconds,public_network_transfer_bytes`\n",
+                        "description": "Required. List the metrics to return. Only these values are supported:\n- `compute_unit_seconds`\n- `root_branch_bytes_month`\n- `child_branch_bytes_month`\n- `instant_restore_bytes_month`\n- `public_network_transfer_bytes`\n- `private_network_transfer_bytes`\n- `functions_active_capacity_microseconds`\n- `functions_waiting_capacity_microseconds`\n- `functions_invocations`\n- `functions_egress_bytes`\n- `ai_gateway_input_tokens`\n- `ai_gateway_output_tokens`\n- `ai_gateway_total_tokens`\n- `ai_gateway_cached_input_tokens`\n- `ai_gateway_cache_creation_tokens`\n- `ai_gateway_reasoning_tokens`\n- `object_storage_network_transfer_bytes`\n\nNot supported on this endpoint: `extra_branches_month`, `snapshot_storage_bytes_month`,\n`object_storage_bytes_month`.\nUse `GET /consumption_history/v2/projects` for those.\n\nPass multiple values as repeated query parameters or a comma-separated list:\n- `metrics=compute_unit_seconds&metrics=public_network_transfer_bytes`\n- `metrics=compute_unit_seconds,public_network_transfer_bytes`\n",
                         "in": "query",
                         "schema": {
                             "$ref": "#/components/schemas/ConsumptionHistoryQueryMetrics"
+                        }
+                    },
+                    {
+                        "name": "group_by",
+                        "description": "Optional. `model` returns each AI Gateway metric once per model, with the model name in\neach metric value's `model` field. Every requested metric must be an `ai_gateway_*`\nmetric, and summing a metric over its models gives the ungrouped value. Omit it for\nthe default response, which has no `model` field. Only available to organizations\nthat have it enabled. An account without an organization, or an organization\nwithout it, gets a 400 with the message \"group_by is not available\" when the\nrequest would read AI Gateway metrics; a request with nothing to read returns an\nempty 200.\n",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "$ref": "#/components/schemas/ConsumptionHistoryGroupBy"
                         }
                     }
                 ],
@@ -7767,8 +7860,8 @@
                 }
             ],
             "get": {
-                "summary": "Retrieve organization spending limit",
-                "description": "Returns the configured monthly spending limit for the specified organization.\n`spending_limit_cents: null` indicates that no limit is currently set.\nAvailable to organization members with read access on Launch and Scale plans only.\n",
+                "summary": "Retrieve organization spending notification threshold",
+                "description": "Returns the organization's monthly spending notification threshold, in cents, and spending limit status.\nNeon emails organization admins when monthly charges reach 80% and 100% of the threshold.\nService suspension follows the saved `spending_limit_enabled` setting.\n`spending_limit_cents: null` indicates that no limit is currently set.\nAvailable to organization members with read access on Launch V3 and Scale V3.\nOther paid plans require the organization spending-limit rollout. Free plans and\npaid plans outside their required rollout return `422`.\n",
                 "tags": [
                     "Organizations"
                 ],
@@ -7776,7 +7869,7 @@
                 "operationId": "getOrganizationSpendingLimit",
                 "responses": {
                     "200": {
-                        "description": "The organization's current spending limit.",
+                        "description": "The organization's current spending notification threshold.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -7791,8 +7884,8 @@
                 }
             },
             "put": {
-                "summary": "Set organization spending limit",
-                "description": "Sets the monthly spending limit for the specified organization.\nTo remove a previously configured limit, send a DELETE request to this endpoint.\nWhen a limit is configured, email notifications are sent at 80% and 100% of the limit.\nComputes are not suspended when the limit is reached.\nAvailable to organization admins on Launch and Scale plans only.\n",
+                "summary": "Set organization spending notification threshold",
+                "description": "Sets the monthly spending limit for the specified organization.\nTo remove a previously configured limit, send a DELETE request to this endpoint.\nWhen a limit is configured, email notifications are sent at 80% and 100% of the limit.\nNew limits default to suspension when service suspension is available for the organization.\nSet `spending_limit_enabled` to false to create a notification-only limit.\nWhen `spending_limit_enabled` is true, reaching the observed current-invoice limit suspends eligible services.\nAmount-only updates to existing limits preserve the current enforcement setting.\nConfiguration is saved even before current-invoice usage is available. An enabled limit\nawaiting evaluation returns null usage and observation time, with status and enforcement_status\npending. An existing unexpired restriction continues to report reached until a valid decision\nclears it or it expires; increases and disables can recover without a fresh observation.\nAvailable to organization admins on Launch V3 and Scale V3. Other paid plans require\nthe organization spending-limit rollout. Free plans and paid plans outside their\nrequired rollout return `422`.\nSee [Spending notifications](https://neon.com/docs/introduction/spending-notifications).\n",
                 "tags": [
                     "Organizations"
                 ],
@@ -7810,7 +7903,7 @@
                 },
                 "responses": {
                     "200": {
-                        "description": "The updated spending limit value.",
+                        "description": "The updated spending notification threshold.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -7825,8 +7918,8 @@
                 }
             },
             "delete": {
-                "summary": "Remove organization spending limit",
-                "description": "Removes the configured monthly spending limit for the specified organization.\nIdempotent \u2014 removing an already-unset limit still succeeds.\nAvailable to organization admins on Launch and Scale plans only.\n",
+                "summary": "Remove organization spending notification threshold",
+                "description": "Removes the configured monthly spending limit for the specified organization.\nIdempotent \u2014 removing an already-unset limit still succeeds.\nAvailable to organization admins on non-free plans, including during rollout rollback.\nFree plans return `422`.\n",
                 "tags": [
                     "Organizations"
                 ],
@@ -7834,11 +7927,49 @@
                 "operationId": "deleteOrganizationSpendingLimit",
                 "responses": {
                     "200": {
-                        "description": "The spending limit has been cleared.",
+                        "description": "The spending notification threshold has been removed.",
                         "content": {
                             "application/json": {
                                 "schema": {
                                     "$ref": "#/components/schemas/EmptyResponse"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "$ref": "#/components/responses/GeneralError"
+                    }
+                }
+            }
+        },
+        "/organizations/{org_id}/billing/spending_limit/disable": {
+            "parameters": [
+                {
+                    "name": "org_id",
+                    "in": "path",
+                    "description": "The Neon organization ID",
+                    "required": true,
+                    "schema": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9-]{1,60}$"
+                    }
+                }
+            ],
+            "post": {
+                "summary": "Disable organization spending limit enforcement",
+                "description": "Disables service suspension without changing the spending notification threshold or emails.\nThis operation takes no request body and changes only `spending_limit_enabled` to false.\nIt preserves concurrent changes to the amount and does not recreate an unset or deleted limit.\nIdempotent: disabling an already-disabled or unset limit succeeds.\nNo current-invoice observation is required, and recovery remains available when the\norganization's enforcement feature is disabled. Spending notifications must be available.\nA successful response acknowledges the configuration update; service recovery is asynchronous.\nAvailable to organization admins on non-free plans. Other plans return `422`.\n",
+                "tags": [
+                    "Organizations"
+                ],
+                "x-stability-level": "beta",
+                "operationId": "disableOrganizationSpendingLimit",
+                "responses": {
+                    "200": {
+                        "description": "The preserved spending notification threshold and updated spending limit status.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/SpendingLimitResponse"
                                 }
                             }
                         }
@@ -8409,6 +8540,54 @@
                 "responses": {
                     "200": {
                         "description": "Deleted the VPC endpoint from the specified Neon organization"
+                    },
+                    "default": {
+                        "$ref": "#/components/responses/GeneralError"
+                    }
+                }
+            }
+        },
+        "/regions/{region_id}/vpc_endpoint_services": {
+            "get": {
+                "summary": "List VPC endpoint service names for a region",
+                "description": "Lists the AWS VPC endpoint service names Neon currently offers in the\ngiven region, for PrivateLink / Neon Private Networking. Add every name\nreturned for your region when configuring your VPC endpoint.\nThe list is always empty for non-AWS regions, and for AWS regions without PrivateLink.\n\n**Note:** Not all regions are available to all organizations. Pass the `org_id`\nparameter to check region availability for your organization. Unknown regions,\nand regions not available to the caller, return 404.\n",
+                "tags": [
+                    "Region"
+                ],
+                "x-stability-level": "beta",
+                "operationId": "getRegionVPCEndpointServices",
+                "parameters": [
+                    {
+                        "name": "region_id",
+                        "in": "path",
+                        "required": true,
+                        "description": "Cloud region (for example, `aws-us-east-1`).",
+                        "schema": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9-]{1,60}$"
+                        }
+                    },
+                    {
+                        "name": "org_id",
+                        "description": "Organization ID. When provided, the region must be available to this organization.\nRecommended for accurate region availability.\n",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9-]{1,60}$"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The region's VPC endpoint service names",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/RegionVPCEndpointServicesResponse"
+                                }
+                            }
+                        }
                     },
                     "default": {
                         "$ref": "#/components/responses/GeneralError"
@@ -9274,7 +9453,7 @@
             ],
             "post": {
                 "summary": "Query branch logs",
-                "description": "Returns logs emitted by services running on the specified branch,\nordered by timestamp according to `sort_order`.\n\nAll supplied filters are combined with `AND`: a record is returned only\nwhen it matches every filter. `minimum_severity` and `severity_text` are\nindependent filters, so setting both requires a record to clear the\nseverity floor *and* match the exact severity text.\n\nSupply `logql` instead of the structured filters to run a raw LogQL\nexpression. Combining it with any structured filter is rejected rather\nthan silently ignored; `limit`, `sort_order`, and the time window still\napply, because those bound the query rather than form part of the\nexpression.\n\nGive the window either as `since` \u2014 a duration ending at `end_time`, or\nat the current time when `end_time` is omitted \u2014 or as an explicit\n`start_time`. Supplying both is rejected.\n\nA single response holds at most 1,000 records. When `is_truncated` is\n`true`, pass the returned `next_cursor` back as `cursor` to fetch the\nnext page, repeating the time range and every filter unchanged.\n\nIf no time range is supplied, the query covers the previous hour. The\nmaximum supported time range is seven days. `end_time` is exclusive.\n\n**Note**: This endpoint is currently in Private Beta.\n",
+                "description": "Returns logs emitted by services running on the specified branch,\nordered by timestamp according to `sort_order`.\n\nAll supplied filters are combined with `AND`: a record is returned only\nwhen it matches every filter. `minimum_severity` and `severity_text` are\nindependent filters, so setting both requires a record to clear the\nseverity floor *and* match the exact severity text.\n\nSupply `logql` instead of the structured filters to run a raw LogQL\nexpression. Combining it with any structured filter is rejected rather\nthan silently ignored; `limit`, `sort_order`, and the time window still\napply, because those bound the query rather than form part of the\nexpression.\n\n`source=neon_auth` returns a 404 `telemetry_not_enabled` response when\nNeon Auth logs are not enabled for this project.\n\n`source=ai_gateway` returns a 404 `telemetry_not_enabled` response when\nAI Gateway logs are not enabled for this project.\n\nGive the window either as `since` \u2014 a duration ending at `end_time`, or\nat the current time when `end_time` is omitted \u2014 or as an explicit\n`start_time`. Supplying both is rejected.\n\nA response can exceed the requested `limit` to keep a timestamp group\nwhole, up to a maximum of 2,000 records. When `next_cursor` is present,\npass it back as `cursor` to fetch the next page, repeating the time range\nand every filter unchanged. A truncated response can have no\n`next_cursor` when a timestamp group exceeds 2,000 records or a read\nbudget. That cursor sequence then cannot resume the remaining group or\nlater records. A smaller page or time window cannot split records at\nthe same timestamp.\n\nIf no time range is supplied, the query covers the previous hour. The\nmaximum supported time range is seven days. `end_time` is exclusive.\n\nUse this operation when you want API v2's JSON `logs` records: it accepts\nstructured filters or a `logql` expression and provides `next_cursor`\nwhen page continuation is safe. For example, a structured request body\ncan be `{\"since\":\"15m\",\"service_name\":\"postgres\",\"limit\":100}`.\n\nIf your client expects Loki's `streams` envelope, use the Console\ntelemetry route\n`GET /telemetry/v1/projects/{project_id}/branches/{branch_id}/loki/api/v1/query_range`\nwith a supported LogQL `query`, for example\n`{service_name=\"postgres\"} |= \"ERROR\"`, and a time window such as\n`since=15m`. A row-capped result can include a `warnings` entry. This\nroute has no cursor field; the two surfaces have different request and\nresponse contracts.\n\n**Note**: This endpoint is currently in Private Beta.\n",
                 "tags": [
                     "Logs"
                 ],
@@ -9321,6 +9500,9 @@
                             }
                         }
                     },
+                    "429": {
+                        "$ref": "#/components/responses/ProjectBranchLogsCapacity"
+                    },
                     "default": {
                         "$ref": "#/components/responses/GeneralError"
                     }
@@ -9352,7 +9534,7 @@
             ],
             "get": {
                 "summary": "List branch log fields",
-                "description": "Lists the low-cardinality log fields observed on this branch whose\ndistinct values can be discovered with the log field-values endpoint.\n\nThe set is computed per branch and grows as new fields are observed, so\ntreat it as data rather than a fixed list: discover a field here, then\npass it as `field_name` to the field-values endpoint.\n\n**Note**: This endpoint is currently in Private Beta.\n",
+                "description": "Read `fields` to discover names accepted for value lookup, such as\n`service_name` and `entity_type`; it does not list every stored attribute.\nDiscover Loki names separately with\n`GET /telemetry/v1/projects/{project_id}/branches/{branch_id}/loki/api/v1/labels`.\nIts sibling `/label/{name}/values` returns `status`/`data`, with optional\n`warnings` when capped; API v2 returns `values`/`is_truncated`. Neither\npaginates. API v2 rejects unadvertised names with `unknown_field`;\nLoki returns empty `data` for unsupported names.\n\n**Note**: This endpoint is currently in Private Beta.\n",
                 "tags": [
                     "Logs"
                 ],
@@ -9360,7 +9542,7 @@
                 "operationId": "listProjectBranchLogFields",
                 "responses": {
                     "200": {
-                        "description": "Log fields available for value discovery on this branch",
+                        "description": "Log field names available for value discovery",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -9378,6 +9560,9 @@
                                 }
                             }
                         }
+                    },
+                    "429": {
+                        "$ref": "#/components/responses/ProjectBranchLogsCapacity"
                     },
                     "default": {
                         "$ref": "#/components/responses/GeneralError"
@@ -9410,7 +9595,7 @@
                 {
                     "name": "field_name",
                     "in": "path",
-                    "description": "The log field whose distinct values should be returned. Must be one of\nthe names returned by the log fields endpoint for this branch.\n",
+                    "description": "The log field whose distinct values should be returned. Must be one of\nthe names returned by the log fields endpoint.\n",
                     "required": true,
                     "schema": {
                         "type": "string",
@@ -9420,7 +9605,7 @@
             ],
             "get": {
                 "summary": "List branch log field values",
-                "description": "Lists the distinct values observed for a low-cardinality log field in\nthe requested time range. Call the log fields endpoint first to learn\nwhich `field_name` values this branch supports; a field that branch has\nnever emitted is rejected with `unknown_field`.\n\nGive the window either as `since` or as an explicit `start_time`;\nsupplying both is rejected. If neither is given, the previous six hours\nare used. The maximum supported time range is seven days.\n\n**Note**: This endpoint is currently in Private Beta.\n",
+                "description": "Lists distinct values of a field advertised by the log fields endpoint\nin the requested window. Other names return `unknown_field`; an\nadvertised field with no values in the window returns an empty list.\n\nChoose `since` or `start_time`, never both. The default window is the\nprevious six hours; the maximum is seven days.\n\n**Note**: This endpoint is currently in Private Beta.\n",
                 "tags": [
                     "Logs"
                 ],
@@ -9455,7 +9640,7 @@
                     },
                     {
                         "name": "source",
-                        "description": "Only consider records emitted by this Neon service.",
+                        "description": "Only consider records emitted by this Neon service. `neon_auth` returns\na 404 `telemetry_not_enabled` response when Neon Auth logs are not enabled\nfor this project. `ai_gateway` returns a 404 `telemetry_not_enabled`\nresponse when AI Gateway logs are not enabled for this project.\n",
                         "in": "query",
                         "schema": {
                             "$ref": "#/components/schemas/ProjectBranchLogSource"
@@ -9503,6 +9688,9 @@
                                 }
                             }
                         }
+                    },
+                    "429": {
+                        "$ref": "#/components/responses/ProjectBranchLogsCapacity"
                     },
                     "default": {
                         "$ref": "#/components/responses/GeneralError"
@@ -10160,7 +10348,7 @@
             ],
             "post": {
                 "summary": "Reveal a credential's secrets",
-                "description": "Returns the live `api_token` and `s3_secret_access_key` of an existing\ncredential, so a credential whose issuance response was lost can be\nrecovered without minting a new one.\n\nThis is a POST with an explicit `/reveal` verb so the secrets never ride\na GET, where they would land in access logs, browser history and proxy\ncaches. Revoked and expired credentials return 404, as does a\n`token_id` that does not belong to this project.\n\nA credential issued before secret retrieval was supported has no\nrecoverable secret and returns 409 \u2014 rotate it to obtain one.\n\n**Note**: This endpoint is currently in Beta.\n",
+                "description": "Returns the live `api_token` and `s3_secret_access_key` of an existing\ncredential, so a credential whose issuance response was lost can be\nrecovered without minting a new one.\n\nThis is a POST with an explicit `/reveal` verb so the secrets never ride\na GET, where they would land in access logs, browser history and proxy\ncaches. Revoked and expired credentials return 404, as does a\n`token_id` that does not belong to this project.\n\nA credential issued before secret retrieval was supported has no\nrecoverable secret and returns 409 \u2014 rotate it to obtain one.\n\nA credential whose AI Gateway policy is managed by Neon can't be\nrevealed and returns 403 with code `AIGW_CREDENTIAL_NEON_MANAGED`.\n\n**Note**: This endpoint is currently in Beta.\n",
                 "tags": [
                     "Credentials"
                 ],
@@ -10173,6 +10361,16 @@
                             "application/json": {
                                 "schema": {
                                     "$ref": "#/components/schemas/CredentialSecret"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "The credential's AI Gateway policy is managed by Neon, so it can't\nbe revealed (code `AIGW_CREDENTIAL_NEON_MANAGED`).\n",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/GeneralError"
                                 }
                             }
                         }
@@ -10237,7 +10435,7 @@
             ],
             "post": {
                 "summary": "Rotate a credential's secrets",
-                "description": "Replaces the secret material on an existing scoped credential in\nplace. `token_id` is preserved \u2014 it is the `AWS_ACCESS_KEY_ID` for\nS3-compatible clients, so the access key id your application already\nholds keeps working and only the secret changes. This is the analog of\nresetting a Postgres password, not of issuing a second credential.\n\nThe response carries the new `api_token` and `s3_secret_access_key`\nexactly once. Rotation is **not** idempotent: retrying after an\nambiguous timeout mints another secret and supersedes the previous\nreplacement, so a retry does not recover a lost response \u2014 it only\ninvalidates the secret you did not receive. If you lose the response,\nissue a replacement credential and revoke this one.\n\nThe old secret stops authenticating as soon as the rotation commits.\nWhere a region caches credentials on its data-plane verifiers, a\nreplica may briefly keep accepting the old secret \u2014 and rejecting the\nnew one \u2014 until its cache entry expires; where it does not, the\ncutover is immediate apart from requests already in flight. Either way\nthe changeover is not atomic across replicas, so retry an unexpected\nauthentication failure right after rotating rather than treating the\nnew secret as bad. `last_used_at` continues to report the logical\ncredential's prior usage and says nothing about whether the new secret\nhas been used yet.\n\nOnly a live, unexpired, unrevoked customer-managed (`user`) credential\non a live project and live branch is eligible. Anything else \u2014\nincluding the platform-internal `function` and `system` credentials \u2014\nis reported as not found, indistinguishable from an unknown\n`token_id`.\n\n**Note**: This endpoint is currently in Beta.\n",
+                "description": "Replaces the secret material on an existing scoped credential in\nplace. `token_id` is preserved \u2014 it is the `AWS_ACCESS_KEY_ID` for\nS3-compatible clients, so the access key id your application already\nholds keeps working and only the secret changes. This is the analog of\nresetting a Postgres password, not of issuing a second credential.\n\nThe response carries the new `api_token` and `s3_secret_access_key`\nexactly once. Rotation is **not** idempotent: retrying after an\nambiguous timeout mints another secret and supersedes the previous\nreplacement, so a retry does not recover a lost response \u2014 it only\ninvalidates the secret you did not receive. If you lose the response,\nissue a replacement credential and revoke this one.\n\nThe old secret stops authenticating as soon as the rotation commits.\nWhere a region caches credentials on its data-plane verifiers, a\nreplica may briefly keep accepting the old secret \u2014 and rejecting the\nnew one \u2014 until its cache entry expires; where it does not, the\ncutover is immediate apart from requests already in flight. Either way\nthe changeover is not atomic across replicas, so retry an unexpected\nauthentication failure right after rotating rather than treating the\nnew secret as bad. `last_used_at` continues to report the logical\ncredential's prior usage and says nothing about whether the new secret\nhas been used yet.\n\nOnly a live, unexpired, unrevoked customer-managed (`user`) credential\non a live project and live branch is eligible. Anything else \u2014\nincluding the platform-internal `function` and `system` credentials \u2014\nis reported as not found, indistinguishable from an unknown\n`token_id`.\n\nA credential whose AI Gateway policy is managed by Neon can't be\nrotated and returns 403 with code `AIGW_CREDENTIAL_NEON_MANAGED`.\n\n**Note**: This endpoint is currently in Beta.\n",
                 "tags": [
                     "Credentials"
                 ],
@@ -10474,7 +10672,7 @@
             ],
             "post": {
                 "summary": "Deploy code to a function",
-                "description": "Creates a deployment for the function. Supply any subset of zip,\nenvironment, and runtime; omitted fields inherit the\nfunction's latest version. At least one field must be supplied. The\nfirst deployment of a function must include zip. The newest deployment\nbecomes active.\n\n**Note**: This endpoint is currently in Beta.\n",
+                "description": "Creates a deployment for the function. Supply any subset of zip,\nenvironment, config, runtime, and concurrency; omitted fields inherit\nthe function's latest successful deployment. A deployment whose build\nfailed is never inherited from, so resend its changes with the next\ndeployment. At least one field must be supplied. The first deployment\nof a function must include zip. The newest deployment becomes active.\nA deployment that changes only concurrency reuses the latest successful\ndeployment's bundle.\n\nEnvironment variables are classified per name as either a **secret**\n(write-only; set through `environment`) or **config** (readable; set\nthrough `config`). A name is in exactly one class. A secret can never be\nreclassified as config (`409`); a config variable can be made a secret by\nsetting it through `environment`.\n\n**Note**: This endpoint is currently in Beta.\n",
                 "tags": [
                     "Functions"
                 ],
@@ -10975,8 +11173,26 @@
                     }
                 }
             },
+            "ProjectBranchLogsCapacity": {
+                "description": "Log read capacity is exhausted. Retrying this read request is safe.\nWait for the delay in Retry-After before retrying.\n",
+                "headers": {
+                    "Retry-After": {
+                        "description": "Delay before retrying, in seconds or as an HTTP date.",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                },
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "$ref": "#/components/schemas/GeneralError"
+                        }
+                    }
+                }
+            },
             "GeneralError": {
-                "description": "General Error.\n\nThe request may or may not be safe to retry, depending on the HTTP method, response status code,\nand whether a response was received.\n\n- If no response is returned from the API, a network error or timeout likely occurred.\n- In some cases, the request may have reached the server and been successfully processed, but the response failed to reach the client. As a result, retrying non-idempotent requests can lead to unintended results.\n\nThe following HTTP methods are considered non-idempotent: `POST`, `PATCH`, `DELETE`, and `PUT`. Retrying these methods is generally **not safe**.\nThe following methods are considered idempotent: `GET`, `HEAD`, and `OPTIONS`. Retrying these methods is **safe** in the event of a network error or timeout.\n\nAny request that returns a `503 Service Unavailable` response is always safe to retry.\n\nAny request that returns a `423 Locked` response is safe to retry. `423 Locked` indicates that the resource is temporarily locked, for example, due to another operation in progress.\n",
+                "description": "General Error.\n\nHTTP `403` uses this shared envelope. Spending-limit denials return\n`code: SPENDING_LIMIT_EXCEEDED`; raise or disable the limit before retrying.\nNon-admin spending-limit writes return `code: INSUFFICIENT_ORG_PERMISSIONS`.\nBilling settings and recovery operations remain available during suspension.\n\nThe request may or may not be safe to retry, depending on the HTTP method, response status code,\nand whether a response was received.\n\n- If no response is returned from the API, a network error or timeout likely occurred.\n- In some cases, the request may have reached the server and been successfully processed, but the response failed to reach the client. As a result, retrying non-idempotent requests can lead to unintended results.\n\nThe following HTTP methods are considered non-idempotent: `POST`, `PATCH`, `DELETE`, and `PUT`. Retrying these methods is generally **not safe**.\nThe following methods are considered idempotent: `GET`, `HEAD`, and `OPTIONS`. Retrying these methods is **safe** in the event of a network error or timeout.\n\nAny request that returns a `503 Service Unavailable` response is always safe to retry.\n\nAny request that returns a `423 Locked` response is safe to retry. `423 Locked` indicates that the resource is temporarily locked, for example, due to another operation in progress.\n",
                 "content": {
                     "application/json": {
                         "schema": {
@@ -10987,6 +11203,12 @@
             }
         },
         "securitySchemes": {
+            "VercelResourceTokenAuth": {
+                "type": "http",
+                "scheme": "bearer",
+                "bearerFormat": "JWT",
+                "description": "A Vercel Marketplace resource token, distinct from Marketplace management and deployment identity tokens."
+            },
             "BearerAuth": {
                 "type": "http",
                 "scheme": "bearer",
@@ -11004,6 +11226,38 @@
             }
         },
         "schemas": {
+            "VercelResourceTokenIdentity": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                    "project_id",
+                    "installation_id",
+                    "branch_id",
+                    "account_id",
+                    "expires_at"
+                ],
+                "properties": {
+                    "project_id": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9-]{1,60}$"
+                    },
+                    "installation_id": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "branch_id": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9-]{1,60}$"
+                    },
+                    "account_id": {
+                        "type": "string"
+                    },
+                    "expires_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    }
+                }
+            },
             "ComputeUnit": {
                 "type": "number",
                 "minimum": 0.25
@@ -11091,9 +11345,9 @@
                         "type": "string"
                     },
                     "branch_id": {
-                        "description": "The Neon branch ID. Returned as `id` from `GET /projects/{project_id}/branches`.",
                         "type": "string",
-                        "pattern": "^[a-z0-9-]{1,60}$"
+                        "pattern": "^[a-z0-9-]{1,60}$",
+                        "description": "The Neon branch ID. Returned as `id` from `GET /projects/{project_id}/branches`."
                     },
                     "jwt_audience": {
                         "description": "Expected `aud` claim in incoming JWTs. When set, tokens with a different audience are rejected; tokens with no audience are still accepted. Omit to skip audience validation.",
@@ -11132,14 +11386,14 @@
                         "type": "string"
                     },
                     "project_id": {
-                        "description": "The Neon project ID. Returned as `id` from `GET /projects`.",
                         "type": "string",
-                        "pattern": "^[a-z0-9-]{1,60}$"
+                        "pattern": "^[a-z0-9-]{1,60}$",
+                        "description": "The Neon project ID. Returned as `id` from `GET /projects`."
                     },
                     "branch_id": {
-                        "description": "The Neon branch ID. Returned as `id` from `GET /projects/{project_id}/branches`.",
                         "type": "string",
-                        "pattern": "^[a-z0-9-]{1,60}$"
+                        "pattern": "^[a-z0-9-]{1,60}$",
+                        "description": "The Neon branch ID. Returned as `id` from `GET /projects/{project_id}/branches`."
                     },
                     "jwks_url": {
                         "description": "URL of the provider's JWKS endpoint used to verify JWTs.",
@@ -11292,9 +11546,9 @@
                         "type": "object",
                         "properties": {
                             "project_id": {
-                                "description": "If set, the API key can access only this project",
                                 "type": "string",
-                                "pattern": "^[a-z0-9-]{1,60}$"
+                                "pattern": "^[a-z0-9-]{1,60}$",
+                                "description": "If set, the API key can access only this project"
                             }
                         }
                     }
@@ -11348,9 +11602,9 @@
                         "type": "object",
                         "properties": {
                             "project_id": {
-                                "description": "If set, the API key can access only this project",
                                 "type": "string",
-                                "pattern": "^[a-z0-9-]{1,60}$"
+                                "pattern": "^[a-z0-9-]{1,60}$",
+                                "description": "If set, the API key can access only this project"
                             }
                         }
                     }
@@ -11411,9 +11665,9 @@
                         "type": "object",
                         "properties": {
                             "project_id": {
-                                "description": "If set, the API key can access only this project",
                                 "type": "string",
-                                "pattern": "^[a-z0-9-]{1,60}$"
+                                "pattern": "^[a-z0-9-]{1,60}$",
+                                "description": "If set, the API key can access only this project"
                             }
                         }
                     }
@@ -11467,9 +11721,9 @@
                         "type": "object",
                         "properties": {
                             "project_id": {
-                                "description": "If set, the API key can access only this project",
                                 "type": "string",
-                                "pattern": "^[a-z0-9-]{1,60}$"
+                                "pattern": "^[a-z0-9-]{1,60}$",
+                                "description": "If set, the API key can access only this project"
                             }
                         }
                     }
@@ -11519,19 +11773,19 @@
                         "format": "uuid"
                     },
                     "project_id": {
-                        "description": "The ID of the project this operation ran on.",
                         "type": "string",
-                        "pattern": "^[a-z0-9-]{1,60}$"
+                        "pattern": "^[a-z0-9-]{1,60}$",
+                        "description": "The ID of the project this operation ran on."
                     },
                     "branch_id": {
-                        "description": "The ID of the branch this operation ran on.",
                         "type": "string",
-                        "pattern": "^[a-z0-9-]{1,60}$"
+                        "pattern": "^[a-z0-9-]{1,60}$",
+                        "description": "The ID of the branch this operation ran on."
                     },
                     "endpoint_id": {
-                        "description": "The ID of the compute endpoint this operation ran on.",
                         "type": "string",
-                        "pattern": "^[a-z0-9-]{1,60}$"
+                        "pattern": "^[a-z0-9-]{1,60}$",
+                        "description": "The ID of the compute endpoint this operation ran on."
                     },
                     "action": {
                         "$ref": "#/components/schemas/OperationAction"
@@ -11647,7 +11901,20 @@
                     "finalize_migration",
                     "mark_migration_prepared",
                     "update_catalog",
-                    "epc_sync"
+                    "epc_sync",
+                    "epc_endpoint_intent",
+                    "upgrade_pg_version_precheck",
+                    "upgrade_pg_version_fence",
+                    "upgrade_pg_version_prepare",
+                    "upgrade_pg_version_run",
+                    "upgrade_pg_version_delete_worker",
+                    "upgrade_pg_version_create_target",
+                    "upgrade_pg_version_validate_target",
+                    "upgrade_pg_version_cutover",
+                    "upgrade_pg_version_restore",
+                    "upgrade_pg_version_restart_compute",
+                    "upgrade_pg_version_rollback",
+                    "upgrade_pg_version_cleanup"
                 ]
             },
             "OperationStatus": {
@@ -11687,9 +11954,9 @@
                 ],
                 "properties": {
                     "id": {
-                        "description": "The Neon project ID. Use as the `project_id` path parameter in other endpoints.",
                         "type": "string",
-                        "pattern": "^[a-z0-9-]{1,60}$"
+                        "pattern": "^[a-z0-9-]{1,60}$",
+                        "description": "The Neon project ID. Use as the `project_id` path parameter in other endpoints."
                     },
                     "platform_id": {
                         "description": "The cloud platform identifier. Currently, only AWS is supported, for which the identifier is `aws`.\n",
@@ -11789,9 +12056,9 @@
                         "format": "date-time"
                     },
                     "org_id": {
-                        "description": "ID of the organization that owns the project. Project permissions are granted to organization members as configured by the organization's admins, independent of which member created the project.\n",
                         "type": "string",
-                        "pattern": "^[a-z0-9-]{1,60}$"
+                        "pattern": "^[a-z0-9-]{1,60}$",
+                        "description": "ID of the organization that owns the project. Project permissions are granted to organization members as configured by the organization's admins, independent of which member created the project.\n"
                     },
                     "org_name": {
                         "type": "string",
@@ -11912,9 +12179,9 @@
                         "deprecated": true
                     },
                     "id": {
-                        "description": "The Neon project ID. Use as the `project_id` path parameter in other endpoints.",
                         "type": "string",
-                        "pattern": "^[a-z0-9-]{1,60}$"
+                        "pattern": "^[a-z0-9-]{1,60}$",
+                        "description": "The Neon project ID. Use as the `project_id` path parameter in other endpoints."
                     },
                     "platform_id": {
                         "description": "The cloud platform identifier. Currently, only AWS is supported, for which the identifier is `aws`.\n",
@@ -12022,10 +12289,10 @@
                         "format": "date-time"
                     },
                     "org_id": {
-                        "description": "The Neon organization ID. Returned as `id` from `GET /users/me/organizations`.",
-                        "example": "org-cool-darkness-12345678",
                         "type": "string",
-                        "pattern": "^[a-z0-9-]{1,60}$"
+                        "pattern": "^[a-z0-9-]{1,60}$",
+                        "description": "The Neon organization ID. Returned as `id` from `GET /users/me/organizations`.",
+                        "example": "org-cool-darkness-12345678"
                     },
                     "maintenance_scheduled_for": {
                         "description": "A timestamp indicating when project update begins. If set, computes might experience a brief restart around this time.\n",
@@ -12164,9 +12431,9 @@
                                 "maximum": 2592000
                             },
                             "org_id": {
-                                "description": "ID of the organization that will own the project. If omitted when using an organization API key, it is inferred from the key.\n",
                                 "type": "string",
-                                "pattern": "^[a-z0-9-]{1,60}$"
+                                "pattern": "^[a-z0-9-]{1,60}$",
+                                "description": "ID of the organization that will own the project. If omitted when using an organization API key, it is inferred from the key.\n"
                             }
                         }
                     }
@@ -12220,9 +12487,9 @@
                         "description": "The unique identifier for the transfer request"
                     },
                     "project_id": {
-                        "description": "The ID of the project that is being transferred",
                         "type": "string",
-                        "pattern": "^[a-z0-9-]{1,60}$"
+                        "pattern": "^[a-z0-9-]{1,60}$",
+                        "description": "The ID of the project that is being transferred"
                     },
                     "created_at": {
                         "type": "string",
@@ -12268,6 +12535,10 @@
             "ProjectSettingsData": {
                 "type": "object",
                 "properties": {
+                    "postgres_telemetry_enabled": {
+                        "type": "boolean",
+                        "description": "Postgres telemetry preference for the project. Saving this preference in a project update restarts active computes, even when the value is unchanged."
+                    },
                     "quota": {
                         "$ref": "#/components/schemas/ProjectQuota"
                     },
@@ -12419,11 +12690,11 @@
                 ],
                 "properties": {
                     "email": {
-                        "description": "Email address of the user to grant project access to.",
                         "type": "string",
                         "format": "email",
                         "minLength": 1,
-                        "maxLength": 256
+                        "maxLength": 256,
+                        "description": "Email address of the user to grant project access to."
                     }
                 }
             },
@@ -12633,19 +12904,32 @@
                             "$ref": "#/components/schemas/ConsumptionHistoryPerProjectV2"
                         },
                         "description": "Per-project consumption history entries for the requested time range."
+                    },
+                    "degraded_sources": {
+                        "$ref": "#/components/schemas/ConsumptionHistoryDegradedSources"
                     }
                 },
                 "required": [
                     "projects"
                 ]
             },
+            "ConsumptionHistoryDegradedSources": {
+                "type": "array",
+                "items": {
+                    "type": "string",
+                    "enum": [
+                        "ai_gateway"
+                    ]
+                },
+                "description": "Sources whose data is missing from this response because their read failed or their\nfeature flag could not be evaluated. Only `ai_gateway` is reported today; failures of\nother sources are not listed here. When a source is listed, the absence of its metrics\nmeans the read failed, not that there was no usage, so retry the request before treating\nthe usage as zero.\n"
+            },
             "ConsumptionHistoryPerProject": {
                 "type": "object",
                 "properties": {
                     "project_id": {
-                        "description": "The Neon project ID. Returned as `id` from `GET /projects`.",
                         "type": "string",
-                        "pattern": "^[a-z0-9-]{1,60}$"
+                        "pattern": "^[a-z0-9-]{1,60}$",
+                        "description": "The Neon project ID. Returned as `id` from `GET /projects`."
                     },
                     "periods": {
                         "type": "array",
@@ -12664,9 +12948,9 @@
                 "type": "object",
                 "properties": {
                     "project_id": {
-                        "description": "The Neon project ID. Returned as `id` from `GET /projects`.",
                         "type": "string",
-                        "pattern": "^[a-z0-9-]{1,60}$"
+                        "pattern": "^[a-z0-9-]{1,60}$",
+                        "description": "The Neon project ID. Returned as `id` from `GET /projects`."
                     },
                     "periods": {
                         "type": "array",
@@ -12690,6 +12974,9 @@
                             "$ref": "#/components/schemas/ConsumptionHistoryPerBranchV2"
                         },
                         "description": "Per-branch consumption history records returned for the requested time range."
+                    },
+                    "degraded_sources": {
+                        "$ref": "#/components/schemas/ConsumptionHistoryDegradedSources"
                     }
                 },
                 "required": [
@@ -12700,15 +12987,15 @@
                 "type": "object",
                 "properties": {
                     "project_id": {
-                        "description": "The ID of the project that owns this branch.",
                         "type": "string",
-                        "pattern": "^[a-z0-9-]{1,60}$"
+                        "pattern": "^[a-z0-9-]{1,60}$",
+                        "description": "The ID of the project that owns this branch."
                     },
                     "branch_id": {
-                        "description": "The Neon branch ID. Returned as `id` from `GET /projects/{project_id}/branches`.",
-                        "example": "br-cool-darkness-12345678",
                         "type": "string",
-                        "pattern": "^[a-z0-9-]{1,60}$"
+                        "pattern": "^[a-z0-9-]{1,60}$",
+                        "description": "The Neon branch ID. Returned as `id` from `GET /projects/{project_id}/branches`.",
+                        "example": "br-cool-darkness-12345678"
                     },
                     "periods": {
                         "type": "array",
@@ -12941,6 +13228,10 @@
                     "value": {
                         "type": "integer",
                         "description": "Measured quantity for the metric named by `metric_name`."
+                    },
+                    "model": {
+                        "type": "string",
+                        "description": "AI Gateway model the value belongs to, as the model's short id listed by\n`/v1/models` (for example `claude-opus-4-8`). Present only when the request sets\n`group_by=model`. Usage that has no model name is reported as `unknown`.\n"
                     }
                 },
                 "required": [
@@ -12954,6 +13245,13 @@
                     "hourly",
                     "daily",
                     "monthly"
+                ]
+            },
+            "ConsumptionHistoryGroupBy": {
+                "type": "string",
+                "description": "Dimension to split AI Gateway metrics by. `model` returns one value per model.\nOnly available to organizations that have it enabled.\n",
+                "enum": [
+                    "model"
                 ]
             },
             "ConsumptionHistoryQueryMetrics": {
@@ -13035,19 +13333,19 @@
                 ],
                 "properties": {
                     "id": {
-                        "description": "The branch ID. This value is generated when a branch is created. A `branch_id` value has a `br` prefix. For example: `br-small-term-683261`.\n",
                         "type": "string",
-                        "pattern": "^[a-z0-9-]{1,60}$"
+                        "pattern": "^[a-z0-9-]{1,60}$",
+                        "description": "The branch ID. This value is generated when a branch is created. A `branch_id` value has a `br` prefix. For example: `br-small-term-683261`.\n"
                     },
                     "project_id": {
-                        "description": "The ID of the project this branch belongs to.",
                         "type": "string",
-                        "pattern": "^[a-z0-9-]{1,60}$"
+                        "pattern": "^[a-z0-9-]{1,60}$",
+                        "description": "The ID of the project this branch belongs to."
                     },
                     "parent_id": {
-                        "description": "The `branch_id` of the parent branch\n",
                         "type": "string",
-                        "pattern": "^[a-z0-9-]{1,60}$"
+                        "pattern": "^[a-z0-9-]{1,60}$",
+                        "description": "The `branch_id` of the parent branch\n"
                     },
                     "parent_lsn": {
                         "description": "The Log Sequence Number (LSN) on the parent branch from which this branch was created.\nWhen restoring a branch using the `POST /projects/{project_id}/branches/{branch_id}/restore` endpoint,\nthis value isn\u2019t finalized until all operations related to the restore have completed successfully.\n",
@@ -13338,9 +13636,9 @@
                         "description": "Optional configuration for the new branch, for example `name`, `parent_id` (fork from a branch), `parent_lsn` or `parent_timestamp` (point-in-time branching), and `protected`.",
                         "properties": {
                             "parent_id": {
-                                "description": "The `branch_id` of the parent branch. If omitted or empty, the branch will be created from the project's default branch.\n",
                                 "type": "string",
-                                "pattern": "^[a-z0-9-]{1,60}$"
+                                "pattern": "^[a-z0-9-]{1,60}$",
+                                "description": "The `branch_id` of the parent branch. If omitted or empty, the branch will be created from the project's default branch.\n"
                             },
                             "name": {
                                 "description": "The branch name\n",
@@ -13372,9 +13670,9 @@
                                 "type": "boolean"
                             },
                             "init_source": {
-                                "example": "parent-data",
                                 "description": "Source of initialization for the branch. `parent-data` copies schema and data from the parent branch. `parent-schema` copies schema only from the parent branch. `schema-only` creates a new root branch containing schema only, using `parent_id` as the source; optionally, `parent_lsn` or `parent_timestamp` can narrow the source point. `import` initializes the branch from an external import.",
-                                "type": "string"
+                                "type": "string",
+                                "example": "parent-data"
                             },
                             "expires_at": {
                                 "description": "The timestamp when the branch is scheduled to expire and be automatically deleted. Must be set by the client following the [RFC 3339, section 5.6](https://tools.ietf.org/html/rfc3339#section-5.6) format with precision up to seconds (such as 2025-06-09T18:02:16Z). Deletion is performed by a background job and may not occur exactly at the specified time.\n\nAccess to this feature is currently limited to participants in the Early Access Program.\n",
@@ -13424,9 +13722,9 @@
                 ],
                 "properties": {
                     "source_branch_id": {
-                        "description": "The `branch_id` of the restore source branch.\nIf `source_timestamp` and `source_lsn` are omitted, the branch will be restored to head.\nIf `source_branch_id` is equal to the branch's id, `source_timestamp` or `source_lsn` is required.\n",
                         "type": "string",
-                        "pattern": "^[a-z0-9-]{1,60}$"
+                        "pattern": "^[a-z0-9-]{1,60}$",
+                        "description": "The `branch_id` of the restore source branch.\nIf `source_timestamp` and `source_lsn` are omitted, the branch will be restored to head.\nIf `source_branch_id` is equal to the branch's id, `source_timestamp` or `source_lsn` is required.\n"
                     },
                     "source_lsn": {
                         "description": "A Postgres LSN (for example, `0/1A2B3C4`) on the source branch to restore from.\nMutually exclusive with `source_timestamp`. Omit both to restore to head.\n",
@@ -13600,14 +13898,14 @@
                 ],
                 "properties": {
                     "project_id": {
-                        "description": "The ID of the project this branch belongs to.",
                         "type": "string",
-                        "pattern": "^[a-z0-9-]{1,60}$"
+                        "pattern": "^[a-z0-9-]{1,60}$",
+                        "description": "The ID of the project this branch belongs to."
                     },
                     "branch_id": {
-                        "description": "The ID of the anonymized branch.",
                         "type": "string",
-                        "pattern": "^[a-z0-9-]{1,60}$"
+                        "pattern": "^[a-z0-9-]{1,60}$",
+                        "description": "The ID of the anonymized branch."
                     },
                     "state": {
                         "description": "The current state of the anonymized branch. `created`: branch record exists but setup has not started. `initialized`: setup is complete and the branch is ready for anonymization. `initialization_error`: an error occurred during setup. `anonymizing`: the anonymization process is currently running. `anonymized`: anonymization completed successfully. `error`: an error occurred during anonymization.\n",
@@ -13784,23 +14082,23 @@
                         "type": "string"
                     },
                     "id": {
-                        "description": "The compute endpoint ID. Compute endpoint IDs have an `ep-` prefix. For example: `ep-little-smoke-851426`\n",
                         "type": "string",
-                        "pattern": "^[a-z0-9-]{1,60}$"
+                        "pattern": "^[a-z0-9-]{1,60}$",
+                        "description": "The compute endpoint ID. Compute endpoint IDs have an `ep-` prefix. For example: `ep-little-smoke-851426`\n"
                     },
                     "name": {
                         "type": "string",
                         "description": "Optional name of the compute endpoint\n"
                     },
                     "project_id": {
-                        "description": "The ID of the project this compute endpoint belongs to.",
                         "type": "string",
-                        "pattern": "^[a-z0-9-]{1,60}$"
+                        "pattern": "^[a-z0-9-]{1,60}$",
+                        "description": "The ID of the project this compute endpoint belongs to."
                     },
                     "branch_id": {
-                        "description": "The ID of the branch this compute endpoint belongs to.",
                         "type": "string",
-                        "pattern": "^[a-z0-9-]{1,60}$"
+                        "pattern": "^[a-z0-9-]{1,60}$",
+                        "description": "The ID of the branch this compute endpoint belongs to."
                     },
                     "autoscaling_limit_min_cu": {
                         "description": "The minimum number of Compute Units\n",
@@ -14028,9 +14326,9 @@
                         ],
                         "properties": {
                             "branch_id": {
-                                "description": "The ID of the branch the compute endpoint will be associated with\n",
                                 "type": "string",
-                                "pattern": "^[a-z0-9-]{1,60}$"
+                                "pattern": "^[a-z0-9-]{1,60}$",
+                                "description": "The ID of the branch the compute endpoint will be associated with\n"
                             },
                             "region_id": {
                                 "description": "The region where the compute endpoint will be created. Only the project's `region_id` is permitted.\n",
@@ -14098,10 +14396,10 @@
                         "description": "Parameters for the compute endpoint update.",
                         "properties": {
                             "branch_id": {
-                                "deprecated": true,
-                                "description": "Deprecated. The destination branch ID; must not have an existing read-write endpoint.\n",
                                 "type": "string",
-                                "pattern": "^[a-z0-9-]{1,60}$"
+                                "pattern": "^[a-z0-9-]{1,60}$",
+                                "deprecated": true,
+                                "description": "Deprecated. The destination branch ID; must not have an existing read-write endpoint.\n"
                             },
                             "autoscaling_limit_min_cu": {
                                 "description": "The minimum number of Compute Units. The minimum value is `0.25`.\nSee [Compute size and Autoscaling configuration](https://neon.com/docs/manage/endpoints#compute-size-and-autoscaling-configuration)\nfor more information.\n",
@@ -14183,6 +14481,9 @@
             },
             "ConnectionURIsOptionalResponse": {
                 "type": "object",
+                "x-sensitive": [
+                    "connection_uris"
+                ],
                 "properties": {
                     "connection_uris": {
                         "type": "array",
@@ -14419,9 +14720,9 @@
                 ],
                 "properties": {
                     "branch_id": {
-                        "description": "The ID of the branch this role belongs to.",
                         "type": "string",
-                        "pattern": "^[a-z0-9-]{1,60}$"
+                        "pattern": "^[a-z0-9-]{1,60}$",
+                        "description": "The ID of the branch this role belongs to."
                     },
                     "name": {
                         "description": "Postgres role name within the branch.\n",
@@ -14459,6 +14760,31 @@
                     "updated_at": "2022-11-23T17:42:25Z"
                 }
             },
+            "RoleAttributes": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "createdb": {
+                        "type": "boolean"
+                    },
+                    "createrole": {
+                        "type": "boolean"
+                    },
+                    "bypassrls": {
+                        "type": "boolean"
+                    }
+                }
+            },
+            "RoleMembershipRequest": {
+                "type": "array",
+                "maxItems": 1,
+                "items": {
+                    "type": "string",
+                    "enum": [
+                        "neon_superuser"
+                    ]
+                }
+            },
             "RoleCreateRequest": {
                 "type": "object",
                 "required": [
@@ -14467,7 +14793,7 @@
                 "properties": {
                     "role": {
                         "type": "object",
-                        "description": "Properties of the role to create.",
+                        "description": "Properties of the role to create. Omitted membership_roles defaults to\n[\"neon_superuser\"]. To set attributes, explicitly send membership_roles: [].\n",
                         "required": [
                             "name"
                         ],
@@ -14479,6 +14805,31 @@
                             "no_login": {
                                 "description": "Whether to create a role that cannot login.\n",
                                 "type": "boolean"
+                            }
+                        }
+                    }
+                }
+            },
+            "RoleUpdateRequest": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                    "role"
+                ],
+                "properties": {
+                    "role": {
+                        "type": "object",
+                        "description": "Properties of the role to update. Omitted attributes and membership_roles\nremain unchanged. Attributes can only be set without neon_superuser membership;\nsend membership_roles: [] to remove that membership in the same request.\n",
+                        "additionalProperties": false,
+                        "minProperties": 1,
+                        "properties": {
+                            "type": {
+                                "type": "string",
+                                "description": "Use oidc for token authentication or password for a new password.",
+                                "enum": [
+                                    "password",
+                                    "oidc"
+                                ]
                             }
                         }
                     }
@@ -14647,11 +14998,11 @@
                         "type": "string"
                     },
                     "email": {
-                        "description": "Billing email, to receive emails related to invoices and subscriptions.\n",
                         "type": "string",
                         "format": "email",
                         "minLength": 1,
-                        "maxLength": 256
+                        "maxLength": 256,
+                        "description": "Billing email, to receive emails related to invoices and subscriptions.\n"
                     },
                     "address_city": {
                         "description": "Billing address city.\n",
@@ -14698,7 +15049,7 @@
                         "description": "Details of the subscription plan associated with the billing account."
                     },
                     "spending_limit_cents": {
-                        "description": "Monthly spending cap in cents for V3 paid plans. When set,\nnotifications are sent at 80% and 100% of this limit. `null`\nmeans no limit is configured.\n",
+                        "description": "Monthly spending limit in cents for non-free plans. When set,\nnotifications are sent at 80% and 100% of this limit. `null`\nmeans no limit is configured. Service suspension follows the saved spending limit setting.\n",
                         "type": "integer",
                         "format": "int64",
                         "nullable": true
@@ -14712,12 +15063,36 @@
                 ],
                 "properties": {
                     "spending_limit_cents": {
-                        "description": "Monthly spending cap in cents. Must be positive. To remove a\npreviously configured limit, send a DELETE request to the\nspending_limit endpoint \u2014 `0` and `null` are rejected here.\nThe cap is alert-only: notifications fire at 80% and 100%, but\ncomputes are not suspended. Setting a cap below the period's\nalready-accrued spend is permitted and will trigger the\nover-limit notification on the next worker run.\n",
+                        "description": "Monthly spending limit in cents. Must be positive. To remove a\npreviously configured limit, send a DELETE request to the\nspending_limit endpoint \u2014 `0` and `null` are rejected here.\nNotifications fire at 80% and 100%. New limits default to suspension\nwhen service suspension is available for the organization. Amount-only\nupdates to existing limits preserve the current enforcement setting.\n",
                         "type": "integer",
                         "format": "int64",
                         "minimum": 1
+                    },
+                    "spending_limit_enabled": {
+                        "description": "Suspend eligible services when observed current-invoice usage reaches\nthis amount. Omission defaults to true for new limits when service suspension\nis available, and preserves the saved setting for existing limits.\nFalse disables suspension while retaining spending notifications.\nMonitoring can lag usage by 1-2 hours and storage charges continue.\n",
+                        "type": "boolean"
                     }
                 }
+            },
+            "SpendingLimitStatus": {
+                "type": "string",
+                "enum": [
+                    "off",
+                    "pending",
+                    "active",
+                    "approaching",
+                    "reached"
+                ],
+                "description": "off means suspension is disabled; pending awaits usable current-invoice usage. active means usage is below 80% of the limit, or a previous block can safely be released without fresh usage. approaching means usage is at least 80% and below the limit. reached means the observed limit was reached or an unexpired block is retained. Unavailable is a UI condition for failed or incomplete status reads, not a wire value. See the spending-limit runbook for recovery and state transitions.\n"
+            },
+            "SpendingLimitEnforcementStatus": {
+                "type": "string",
+                "enum": [
+                    "off",
+                    "pending",
+                    "applied"
+                ],
+                "description": "off means suspension is disabled and no recovery acknowledgement is pending; pending means evaluation or target acknowledgement is outstanding, including recovery; applied means every known target acknowledged the current enabled decision. It does not confirm that every workload finished stopping.\n"
             },
             "SpendingLimitResponse": {
                 "type": "object",
@@ -14726,10 +15101,49 @@
                 ],
                 "properties": {
                     "spending_limit_cents": {
-                        "description": "Monthly spending cap in cents. `null` indicates that no limit\nis currently configured.\n",
+                        "description": "Monthly spending notification threshold in cents. `null` indicates\nthat no threshold is currently configured.\n",
                         "type": "integer",
                         "format": "int64",
                         "nullable": true
+                    },
+                    "spending_limit_enabled": {
+                        "type": "boolean",
+                        "description": "Whether service suspension is enabled for the organization's spending limit."
+                    },
+                    "current_usage_cents": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true,
+                        "description": "Latest observed cost of the current open invoice; null when unavailable."
+                    },
+                    "usage_observed_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true,
+                        "description": "When the current invoice cost was last successfully observed."
+                    },
+                    "invoice_period_id": {
+                        "type": "string",
+                        "description": "The current invoice's consumption-period identifier."
+                    },
+                    "status": {
+                        "$ref": "#/components/schemas/SpendingLimitStatus"
+                    },
+                    "enforcement_status": {
+                        "$ref": "#/components/schemas/SpendingLimitEnforcementStatus"
+                    },
+                    "period_ends_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "description": "Next UTC calendar-month boundary, when Console evaluates and explicitly clears or replaces the restriction."
+                    },
+                    "monitoring_delay": {
+                        "type": "string",
+                        "description": "Expected usage detection delay, currently 1-2 hours."
+                    },
+                    "warning": {
+                        "type": "string",
+                        "description": "Explains when observed usage already reaches the proposed enforced limit."
                     }
                 }
             },
@@ -14797,9 +15211,9 @@
                         "format": "int64"
                     },
                     "branch_id": {
-                        "description": "The ID of the branch this database belongs to.",
                         "type": "string",
-                        "pattern": "^[a-z0-9-]{1,60}$"
+                        "pattern": "^[a-z0-9-]{1,60}$",
+                        "description": "The ID of the branch this database belongs to."
                     },
                     "name": {
                         "description": "The database name\n",
@@ -14933,16 +15347,16 @@
                         "description": "The invitation ID."
                     },
                     "email": {
-                        "description": "Email of the invited user",
                         "type": "string",
                         "format": "email",
                         "minLength": 1,
-                        "maxLength": 256
+                        "maxLength": 256,
+                        "description": "Email of the invited user"
                     },
                     "org_id": {
-                        "description": "Organization id as it is stored in Neon",
                         "type": "string",
-                        "pattern": "^[a-z0-9-]{1,60}$"
+                        "pattern": "^[a-z0-9-]{1,60}$",
+                        "description": "Organization id as it is stored in Neon"
                     },
                     "invited_by": {
                         "description": "UUID for the user_id who extended the invitation",
@@ -14990,10 +15404,10 @@
                         "description": "The Neon user ID."
                     },
                     "org_id": {
-                        "description": "The Neon organization ID. Returned as `id` from `GET /users/me/organizations`.",
-                        "example": "org-cool-darkness-12345678",
                         "type": "string",
-                        "pattern": "^[a-z0-9-]{1,60}$"
+                        "pattern": "^[a-z0-9-]{1,60}$",
+                        "description": "The Neon organization ID. Returned as `id` from `GET /users/me/organizations`.",
+                        "example": "org-cool-darkness-12345678"
                     },
                     "role": {
                         "$ref": "#/components/schemas/MemberRole"
@@ -15015,11 +15429,11 @@
                 ],
                 "properties": {
                     "email": {
-                        "description": "Email address of the organization member's user account.",
                         "type": "string",
                         "format": "email",
                         "minLength": 1,
-                        "maxLength": 256
+                        "maxLength": 256,
+                        "description": "Email address of the organization member's user account."
                     },
                     "has_mfa": {
                         "type": "boolean",
@@ -15062,9 +15476,9 @@
                 ],
                 "properties": {
                     "id": {
-                        "description": "The Neon organization ID. Use as the `org_id` path parameter in other endpoints.",
                         "type": "string",
-                        "pattern": "^[a-z0-9-]{1,60}$"
+                        "pattern": "^[a-z0-9-]{1,60}$",
+                        "description": "The Neon organization ID. Use as the `org_id` path parameter in other endpoints."
                     },
                     "name": {
                         "type": "string",
@@ -15099,6 +15513,12 @@
                     "require_mfa": {
                         "description": "If true, all members must have MFA enabled to access this organization",
                         "type": "boolean"
+                    },
+                    "sso_enforcement_grace_until": {
+                        "description": "When this organization's SSO enforcement grace period ends, if enforcement was recently\nenabled. Present only while the grace window is still open \u2014 sessions established before\nenforcement keep working until then. Lets members see the deadline for signing in through\nthe organization's identity provider before enforcement applies to them.\nOmitted for browser sessions that already satisfy the organization's SSO requirements.\nAn absent value does not mean that SSO enforcement is disabled.\n",
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
                     }
                 }
             },
@@ -15143,11 +15563,11 @@
                 ],
                 "properties": {
                     "email": {
-                        "description": "Email address of the person to invite to the organization.",
                         "type": "string",
                         "format": "email",
                         "minLength": 1,
-                        "maxLength": 256
+                        "maxLength": 256,
+                        "description": "Email address of the person to invite to the organization."
                     },
                     "role": {
                         "$ref": "#/components/schemas/MemberRole"
@@ -15192,6 +15612,29 @@
                             "$ref": "#/components/schemas/MemberWithUser"
                         },
                         "description": "Members of the organization, each combining membership details (role, status) with the associated user's identity."
+                    }
+                }
+            },
+            "RegionVPCEndpointServicesResponse": {
+                "type": "object",
+                "required": [
+                    "region_id",
+                    "vpc_endpoint_service_names"
+                ],
+                "properties": {
+                    "region_id": {
+                        "type": "string",
+                        "example": "aws-us-east-1"
+                    },
+                    "vpc_endpoint_service_names": {
+                        "type": "array",
+                        "description": "Fully-qualified AWS VPC endpoint service names. Always empty for non-AWS regions, and for AWS regions without PrivateLink.",
+                        "items": {
+                            "type": "string"
+                        },
+                        "example": [
+                            "com.amazonaws.vpce.us-east-1.vpce-svc-01aeec2f4b558bc22"
+                        ]
                     }
                 }
             },
@@ -15259,11 +15702,11 @@
                 ],
                 "properties": {
                     "email": {
-                        "description": "Email address associated with this auth account.",
                         "type": "string",
                         "format": "email",
                         "minLength": 1,
-                        "maxLength": 256
+                        "maxLength": 256,
+                        "description": "Email address associated with this auth account."
                     },
                     "image": {
                         "type": "string",
@@ -15323,11 +15766,11 @@
                         "description": "Authentication provider accounts linked to the current user."
                     },
                     "email": {
-                        "description": "Email address of the authenticated user.",
                         "type": "string",
                         "format": "email",
                         "minLength": 1,
-                        "maxLength": 256
+                        "maxLength": 256,
+                        "description": "Email address of the authenticated user."
                     },
                     "id": {
                         "type": "string",
@@ -15411,9 +15854,9 @@
                 ],
                 "properties": {
                     "destination_org_id": {
-                        "description": "The destination organization identifier",
                         "type": "string",
-                        "pattern": "^[a-z0-9-]{1,60}$"
+                        "pattern": "^[a-z0-9-]{1,60}$",
+                        "description": "The destination organization identifier"
                     },
                     "project_ids": {
                         "type": "array",
@@ -15436,6 +15879,7 @@
                     "hasura",
                     "microsoft",
                     "microsoftv2",
+                    "chatgpt",
                     "vercelmp",
                     "keycloak"
                 ]
@@ -15559,11 +16003,11 @@
                 ],
                 "properties": {
                     "email": {
-                        "description": "Email address of the project owner.",
                         "type": "string",
                         "format": "email",
                         "minLength": 1,
-                        "maxLength": 256
+                        "maxLength": 256,
+                        "description": "Email address of the project owner."
                     },
                     "name": {
                         "type": "string",
@@ -15642,9 +16086,9 @@
                             ],
                             "properties": {
                                 "id": {
-                                    "description": "The Neon project ID. Use as the `project_id` path parameter in other endpoints.",
                                     "type": "string",
-                                    "pattern": "^[a-z0-9-]{1,60}$"
+                                    "pattern": "^[a-z0-9-]{1,60}$",
+                                    "description": "The Neon project ID. Use as the `project_id` path parameter in other endpoints."
                                 },
                                 "integration": {
                                     "type": "string",
@@ -15702,8 +16146,8 @@
                     },
                     "jwt_role_claim_key": {
                         "type": "string",
-                        "description": "JWT claim key to use for role extraction",
-                        "default": ".role"
+                        "description": "JSON path to the JWT claim that holds the database role: `$` followed by `.name`, `[\"key\"]` or `[n]` segments, such as `$.role` or `$.user.role`.",
+                        "default": "$.role"
                     },
                     "jwt_cache_max_lifetime": {
                         "type": "integer",
@@ -15982,16 +16426,16 @@
                         "$ref": "#/components/schemas/NeonAuthSupportedAuthProvider"
                     },
                     "project_id": {
-                        "description": "The Neon project ID. Returned as `id` from `GET /projects`.",
-                        "example": "wispy-forest-12345678",
                         "type": "string",
-                        "pattern": "^[a-z0-9-]{1,60}$"
+                        "pattern": "^[a-z0-9-]{1,60}$",
+                        "description": "The Neon project ID. Returned as `id` from `GET /projects`.",
+                        "example": "wispy-forest-12345678"
                     },
                     "branch_id": {
-                        "description": "The Neon branch ID. Returned as `id` from `GET /projects/{project_id}/branches`.",
-                        "example": "br-cool-darkness-12345678",
                         "type": "string",
-                        "pattern": "^[a-z0-9-]{1,60}$"
+                        "pattern": "^[a-z0-9-]{1,60}$",
+                        "description": "The Neon branch ID. Returned as `id` from `GET /projects/{project_id}/branches`.",
+                        "example": "br-cool-darkness-12345678"
                     },
                     "database_name": {
                         "type": "string",
@@ -16079,10 +16523,10 @@
                 ],
                 "properties": {
                     "project_id": {
-                        "description": "The Neon project ID. Returned as `id` from `GET /projects`.",
-                        "example": "wispy-forest-12345678",
                         "type": "string",
-                        "pattern": "^[a-z0-9-]{1,60}$"
+                        "pattern": "^[a-z0-9-]{1,60}$",
+                        "description": "The Neon project ID. Returned as `id` from `GET /projects`.",
+                        "example": "wispy-forest-12345678"
                     },
                     "auth_provider": {
                         "$ref": "#/components/schemas/NeonAuthSupportedAuthProvider"
@@ -16102,19 +16546,19 @@
                 ],
                 "properties": {
                     "project_id": {
-                        "description": "The Neon project ID. Returned as `id` from `GET /projects`.",
                         "type": "string",
-                        "pattern": "^[a-z0-9-]{1,60}$"
+                        "pattern": "^[a-z0-9-]{1,60}$",
+                        "description": "The Neon project ID. Returned as `id` from `GET /projects`."
                     },
                     "auth_provider": {
                         "$ref": "#/components/schemas/NeonAuthSupportedAuthProvider"
                     },
                     "email": {
-                        "description": "Email address of the new user.",
                         "type": "string",
                         "format": "email",
                         "minLength": 1,
-                        "maxLength": 256
+                        "maxLength": 256,
+                        "description": "Email address of the new user."
                     },
                     "name": {
                         "type": "string",
@@ -16135,11 +16579,11 @@
                 ],
                 "properties": {
                     "email": {
-                        "description": "Email address of the new Neon Auth user to create.",
                         "type": "string",
                         "format": "email",
                         "minLength": 1,
-                        "maxLength": 256
+                        "maxLength": 256,
+                        "description": "Email address of the new Neon Auth user to create."
                     },
                     "name": {
                         "type": "string",
@@ -16700,9 +17144,9 @@
                 ],
                 "properties": {
                     "project_id": {
-                        "description": "The Neon project ID. Returned as `id` from `GET /projects`.",
                         "type": "string",
-                        "pattern": "^[a-z0-9-]{1,60}$"
+                        "pattern": "^[a-z0-9-]{1,60}$",
+                        "description": "The Neon project ID. Returned as `id` from `GET /projects`."
                     },
                     "auth_provider": {
                         "$ref": "#/components/schemas/NeonAuthSupportedAuthProvider"
@@ -16798,6 +17242,7 @@
             },
             "NeonAuthWebhookConfig": {
                 "type": "object",
+                "description": "Webhook configuration for Neon Auth. Each delivery is an HTTPS POST carrying the headers\n`Neon-Better-Auth-Signature`, `Neon-Better-Auth-Signature-Kid`, `Neon-Better-Auth-Timestamp`,\n`Neon-Better-Auth-Event-Type`, `Neon-Better-Auth-Event-Id` and `Neon-Better-Auth-Delivery-Attempt`.\nThe `X-Neon-*` headers (`X-Neon-Signature`, `X-Neon-Signature-Kid`, and so on) carry identical values and are deprecated.\nThe signature is an Ed25519 (`EdDSA`) detached JWS (`<header>..<signature>`) over `<timestamp>.<base64url(body)>`,\nwhere `<timestamp>` is the `Neon-Better-Auth-Timestamp` value (Unix milliseconds) and `body` is the raw request body.\nVerify it with the key whose `kid` matches `Neon-Better-Auth-Signature-Kid` from `<auth base URL>/.well-known/jwks.json`.\n",
                 "required": [
                     "enabled"
                 ],
@@ -16808,7 +17253,7 @@
                     },
                     "webhook_url": {
                         "type": "string",
-                        "description": "Destination URL that receives webhook event payloads."
+                        "description": "Destination URL that receives webhook event payloads. Must use `https://` and a public hostname:\n`localhost`, IP-address literals, hostnames that resolve to private or link-local addresses,\nURLs with embedded credentials, and Neon-hosted domains are rejected.\nThe one exception under the Neon domains is a Neon Functions invocation URL\n(`https://br-<branch_id>-<slug>.compute.c-<N>.<region>.aws.neon.tech/...`), which is accepted.\n"
                     },
                     "enabled_events": {
                         "type": "array",
@@ -16824,7 +17269,7 @@
                                 "phone_number.verified"
                             ]
                         },
-                        "description": "Event types that trigger this webhook. Covers user lifecycle, email/OTP delivery, organization invitations, and phone verification events; see the enum for exact values."
+                        "description": "Event types that trigger this webhook. Covers user lifecycle, email/OTP delivery, organization invitations, and phone verification events; see the enum for exact values.\n\n`send.otp` fires whenever an email OTP is sent and, when the phone number plugin is enabled, whenever a phone OTP is sent (`delivery_preference: \"sms\"`).\nIt also fires for a first-time email OTP sign-in where no user exists yet: the payload's `user` then contains only `email` (lowercased)\nand `event_data.user_exists` is `false`. For an existing user, `user` carries the full user object and `user_exists` is `true`.\nA failed `send.otp` delivery for an email OTP is logged and the sign-in request still returns 200, so the response does not reveal whether an account exists.\n"
                     },
                     "timeout_seconds": {
                         "type": "integer",
@@ -17123,11 +17568,11 @@
                         "description": "Display name shown as the sender in outgoing emails."
                     },
                     "recipient_email": {
-                        "description": "The email address to send the test email to.",
                         "type": "string",
                         "format": "email",
                         "minLength": 1,
-                        "maxLength": 256
+                        "maxLength": 256,
+                        "description": "The email address to send the test email to."
                     }
                 }
             },
@@ -17139,11 +17584,11 @@
                 ],
                 "properties": {
                     "recipient_email": {
-                        "description": "The email address to send the test email to.",
                         "type": "string",
                         "format": "email",
                         "minLength": 1,
-                        "maxLength": 256
+                        "maxLength": 256,
+                        "description": "The email address to send the test email to."
                     }
                 }
             },
@@ -17210,7 +17655,7 @@
                     },
                     "disable_sign_up": {
                         "type": "boolean",
-                        "description": "Whether to disable new user sign ups"
+                        "description": "Whether to disable new user sign ups. When true, email and password sign-up is rejected, and an email OTP sign-in\nfor an email with no account returns the same response as for a known account but sends no OTP, so the\nsubsequent verification fails with `INVALID_OTP`. Existing users are unaffected.\n"
                     },
                     "revoke_sessions_on_password_reset": {
                         "type": "boolean",
@@ -17247,7 +17692,7 @@
                     },
                     "disable_sign_up": {
                         "type": "boolean",
-                        "description": "Whether to disable new user sign ups. When omitted, the current setting is not changed."
+                        "description": "Whether to disable new user sign ups. When true, email and password sign-up is rejected, and an email OTP sign-in\nfor an email with no account returns the same response as for a known account but sends no OTP, so the\nsubsequent verification fails with `INVALID_OTP`. Existing users are unaffected. When omitted, the current setting is not changed.\n"
                     },
                     "revoke_sessions_on_password_reset": {
                         "type": "boolean",
@@ -17278,10 +17723,10 @@
                         "description": "Project identifier assigned by the auth provider for this integration."
                     },
                     "branch_id": {
-                        "description": "The Neon branch ID. Returned as `id` from `GET /projects/{project_id}/branches`.",
-                        "example": "br-cool-darkness-12345678",
                         "type": "string",
-                        "pattern": "^[a-z0-9-]{1,60}$"
+                        "pattern": "^[a-z0-9-]{1,60}$",
+                        "description": "The Neon branch ID. Returned as `id` from `GET /projects/{project_id}/branches`.",
+                        "example": "br-cool-darkness-12345678"
                     },
                     "db_name": {
                         "type": "string",
@@ -17647,9 +18092,9 @@
                 ],
                 "properties": {
                     "id": {
-                        "description": "The snapshot ID.",
                         "type": "string",
-                        "pattern": "^[a-z0-9-]{1,60}$"
+                        "pattern": "^[a-z0-9-]{1,60}$",
+                        "description": "The snapshot ID."
                     },
                     "name": {
                         "type": "string",
@@ -17664,9 +18109,9 @@
                         "description": "Point in time captured by the snapshot, in RFC 3339 format (UTC)."
                     },
                     "source_branch_id": {
-                        "description": "Branch from which this snapshot was created.",
                         "type": "string",
-                        "pattern": "^[a-z0-9-]{1,60}$"
+                        "pattern": "^[a-z0-9-]{1,60}$",
+                        "description": "Branch from which this snapshot was created."
                     },
                     "created_at": {
                         "type": "string",
@@ -18027,7 +18472,9 @@
                 "enum": [
                     "function",
                     "storage",
-                    "pg_endpoint"
+                    "pg_endpoint",
+                    "neon_auth",
+                    "ai_gateway"
                 ]
             },
             "ProjectBranchLogSeverity": {
@@ -18097,14 +18544,16 @@
                             "invalid_cursor",
                             "unknown_field",
                             "invalid_logql",
-                            "conflicting_filters"
+                            "conflicting_filters",
+                            "response_too_large"
                         ],
-                        "description": "Machine-readable reason why the request was rejected:\n- `time_range_too_large`: the requested window spans more than seven days.\n- `invalid_time_range`: `end_time` is not after `start_time`.\n- `conflicting_time_range`: both `since` and `start_time` were supplied.\n- `invalid_cursor`: the supplied `cursor` is malformed, expired, or was issued for a\n  different query.\n- `unknown_field`: the requested `field_name` is not one of the fields the log fields\n  endpoint reports for this branch.\n- `invalid_logql`: the supplied `logql` expression does not parse, or uses a\n  construct this endpoint does not accept.\n- `conflicting_filters`: `logql` was supplied alongside one or more structured\n  filters. Use one or the other.\n"
+                        "description": "Machine-readable reason shared by the query and field-values endpoints.\n`invalid_cursor`, `invalid_logql`, `conflicting_filters`, and\n`response_too_large` apply only to the query endpoint.\n- `time_range_too_large`: the requested window spans more than seven days.\n- `invalid_time_range`: `end_time` is not after `start_time`.\n- `conflicting_time_range`: both `since` and `start_time` were supplied.\n- `invalid_cursor`: the supplied `cursor` is malformed, expired, or was issued for a\n  different query.\n- `unknown_field`: the requested `field_name` is not one of the names the log fields\n  endpoint returns.\n- `invalid_logql`: the effective log query is malformed, uses an unsupported\n  construct, or exceeds 16,384 bytes after structured filters are compiled,\n  values are quoted, and source exclusions are applied. The size limit applies\n  to both raw `logql` and structured requests, including `body_contains`.\n- `conflicting_filters`: `logql` was supplied alongside one or more structured\n  filters. Use one or the other.\n- `response_too_large`: the first read used to construct the requested page\n  exceeds a read budget. This applies to every page request, including a\n  request with `cursor`. See the query response limits below.\n"
                     }
                 }
             },
             "ProjectBranchLogsQueryRequest": {
                 "type": "object",
+                "description": "The effective LogQL expression must fit within 16,384 bytes after\nstructured filters are compiled, values are quoted, and source exclusions\nare applied. This applies to raw `logql` and all structured filters,\nincluding `body_contains`; larger queries return `invalid_logql`.\n",
                 "x-sensitive": [
                     "body_contains",
                     "logql",
@@ -18134,7 +18583,7 @@
                         "minimum": 1,
                         "maximum": 1000,
                         "default": 100,
-                        "description": "Maximum number of log records to return per page."
+                        "description": "Requested maximum number of log records per page. A complete\ntimestamp group can cause a response to exceed this value, up to\na maximum of 2,000 records.\n"
                     },
                     "cursor": {
                         "type": "string",
@@ -18183,7 +18632,7 @@
                     "logql": {
                         "type": "string",
                         "minLength": 1,
-                        "description": "Escape hatch for selections the structured filters cannot express: a\nraw LogQL expression, evaluated against this branch's log stream.\n\nOnly stream selectors and line filters are accepted \u2014 no\naggregations and no parser stages. Supplying this alongside any\nstructured filter is rejected with `conflicting_filters` rather than\nsilently ignoring one of them. `limit`, `sort_order`, and the time\nwindow still apply.\n\nThis field passes the underlying query language through to the\ncaller, so unlike the rest of this contract it may change as that\nbackend changes. Prefer the structured filters where they suffice.\n",
+                        "description": "LogQL over this branch's logs: one selector with `=`, `!=`, `=~`,\nor `!~` matchers, optional string metadata predicates (`| name=\"value\"`),\nand line filters (`|=`, `!=`, `|~`, `!~`). Quote matcher/filter values.\nMetadata uses normalized scalar attribute names, for example\n`{entity_type=\"pg_endpoint\"} | log_source=\"postgres\"`.\n\nParser/formatting stages (`json`, `logfmt`, `label_format`, `unwrap`),\naggregations, binary expressions and multiple selectors return\n`invalid_logql`. Combining LogQL with structured filters returns\n`conflicting_filters`; time, `limit`, and `sort_order` still apply.\nThe subset may evolve; prefer structured filters when sufficient.\n",
                         "example": "{entity_type=\"function\"} |~ \"(?i)timeout\""
                     }
                 }
@@ -18199,6 +18648,7 @@
                     "timestamp": {
                         "type": "string",
                         "format": "date-time",
+                        "x-ogen-time-format": "2006-01-02T15:04:05.999999999Z07:00",
                         "description": "The OpenTelemetry record timestamp in UTC."
                     },
                     "message": {
@@ -18224,7 +18674,7 @@
                         "type": "integer",
                         "minimum": 0,
                         "maximum": 24,
-                        "description": "The numeric OpenTelemetry severity."
+                        "description": "The numeric OpenTelemetry severity, when valid and available from the backend."
                     },
                     "severity_text": {
                         "type": "string",
@@ -18241,12 +18691,13 @@
                     "attributes": {
                         "type": "object",
                         "additionalProperties": true,
-                        "description": "Customer-defined OpenTelemetry log and resource attributes."
+                        "description": "Original OpenTelemetry log and resource attributes when available\nfrom the backend, preserving their keys and JSON types. Empty when\nno attributes are available.\n"
                     }
                 }
             },
             "ProjectBranchLogsQueryResponse": {
                 "type": "object",
+                "description": "A response contains at most 2,000 records. Each read used to construct\na page has a 10 MiB encoded-response limit and a 1 MiB aggregate limit\non serialized original attributes, including records fetched to determine\nthe page boundary and cursor.\n\nEvery page request, including a request with `cursor`, starts by reading\nrecords for that page. If this first read exceeds a budget, the request\nreturns HTTP 400 with `response_too_large`. If that read fits but a later\nread to complete its timestamp group exceeds a budget, the request\nreturns HTTP 200 with the fitting records, `is_truncated=true`, and no\n`next_cursor`. A group with more than 2,000 records, or one cut short by\na scan limit, can also produce this terminal truncated response. Without\na cursor, the same sequence cannot resume the remaining group or later\nrecords in the requested window.\n\nA record whose original attributes exceed 1 MiB cannot be returned. Such\na record is not skipped, and valid attributes are not omitted or trimmed\nto make it fit. Smaller page limits can reduce aggregate overflow, but\ncannot make one oversized record or a whole over-budget timestamp group\nfit. Smaller time windows cannot split identical timestamps. More\nselective filters can help only when records have distinguishing fields.\n",
                 "x-sensitive": [
                     "logs",
                     "next_cursor"
@@ -18264,11 +18715,11 @@
                     },
                     "next_cursor": {
                         "type": "string",
-                        "description": "Pagination cursor to pass as `cursor` on the next request. Empty\nwhen the response is not truncated.\n"
+                        "description": "Pagination cursor to pass as `cursor` on the next request when safe\ncontinuation is possible. It can be absent even when `is_truncated`\nis true, including when a timestamp group exceeds a read budget.\nWithout a cursor, that query cannot resume the remaining group.\n"
                     },
                     "is_truncated": {
                         "type": "boolean",
-                        "description": "True when more records matched than were returned."
+                        "description": "True when more records may remain; a continuation request can be\nempty. This does not guarantee resumability: `next_cursor` can be\nabsent when a timestamp group cannot fit within a read budget.\n"
                     }
                 }
             },
@@ -18280,7 +18731,7 @@
                 "properties": {
                     "fields": {
                         "type": "array",
-                        "description": "Log field names observed on this branch, each usable as `field_name`\non the log field-values endpoint. Computed per branch rather than\nfixed by this specification, so clients should not assume a\nparticular set.\n",
+                        "description": "The low-cardinality stream-label names currently returned for value\ndiscovery include `service_name`, `severity_text`, `scope_name`, and\n`entity_type`. Read this array to discover names available for value\nlookup; it does not enumerate every stored log attribute.\n",
                         "items": {
                             "type": "string"
                         }
@@ -18536,6 +18987,11 @@
                             "user"
                         ],
                         "description": "Principal type for the credential. Only `user` is customer-managed\nand accepted here. `function` and `system` credentials are\nplatform-internal (e.g. function-serve auto-mint, presign signer)\nand are never issued through the customer-facing API.\n"
+                    },
+                    "expires_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "description": "When the credential stops working. Omit it for a credential that\ndoesn't expire. Must be at least 1 minute and at most 365 days from\nnow. Rotating the credential keeps the same expiry, and an expired\ncredential can't be rotated.\n"
                     }
                 }
             },
@@ -18836,6 +19292,11 @@
                         "type": "integer",
                         "format": "int32"
                     },
+                    "concurrency": {
+                        "type": "integer",
+                        "format": "int32",
+                        "description": "The ceiling set for this deployment, the most WebSocket connections one instance holds at once. Absent means Neon's default applies."
+                    },
                     "runtime": {
                         "type": "string"
                     },
@@ -18847,7 +19308,21 @@
                         "items": {
                             "type": "string"
                         },
-                        "description": "The NAMES of the deployment's environment variables, sorted.\nValues are encrypted at rest and are never returned \u2014 they are\nwrite-only. To change a value, deploy the variable with the new\nvalue; to remove a variable, deploy it with an empty value.\n"
+                        "description": "The NAMES of ALL the deployment's environment variables, secrets\nand config alike, sorted. Omitted when there are none. `secrets`\nand `config` split the same names by class.\n"
+                    },
+                    "secrets": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "description": "The NAMES of the deployment's secret variables, sorted. Omitted\nwhen there are none. Secret values are encrypted at rest and are\nnever returned \u2014 they are write-only. To change a value, deploy\nthe variable with the new value in `environment`; to remove it,\ndeploy it with an empty value in `environment`. A secret can never\nbecome config.\n"
+                    },
+                    "config": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string"
+                        },
+                        "description": "The deployment's config variables, name to value. Omitted when\nthere are none. Config values are encrypted at rest but are\nreturned here. To change one, deploy it in `config`; to remove it,\ndeploy it with an empty value in `config`; to make it a secret,\ndeploy it with a value in `environment`.\n"
                     },
                     "error": {
                         "type": "string",
@@ -19413,17 +19888,30 @@
                     "zip": {
                         "type": "string",
                         "format": "binary",
-                        "description": "Optional ZIP archive of the function source code. Omit to reuse the\nlatest version's bundle (a config-only change). Required for the\nfirst deployment of a function.\n\nPlace `index.mjs` or `index.js` at the archive root, without a\ncontaining directory. If both exist, `index.mjs` is loaded. Export a\nrequest handler function or an object with a `fetch` method. Use\n`export default` for ESM or `module.exports` for CommonJS; prefer\n`index.mjs` for ESM.\n\nUpload JavaScript ready to run on Node.js 24. Compile TypeScript\nbefore uploading. Bundle dependencies into the entry module, or\ninclude the required modules and assets in the archive with their\nrelative paths preserved (including `node_modules` for external\npackages). Node.js built-in modules do not need to be bundled.\nThe API does not transpile, bundle, or install dependencies.\nThe ZIP is limited to 32 MiB compressed and 128 MiB extracted, with\nat most 32,768 entries and 64 MiB per file. Bundle large dependency\ntrees to keep the archive small. ZIPs larger than 32 MiB are rejected\nwith HTTP 413 before creating a deployment. The extracted-size,\nentry-count, and per-file limits are enforced during the asynchronous\nbuild; an accepted upload that exceeds them fails the build.\n\nFor example, a self-contained ESM bundle needs only `index.mjs`\nat the ZIP root. The Neon CLI bundles source into this layout by\ndefault; `neon function deploy --no-bundle` packages a prebuilt\ndirectory or an entry file named `index.mjs` or `index.js`.\n"
+                        "description": "Optional ZIP archive of the function source code. Omit to reuse the\nlatest successful deployment's bundle (a config-only change).\nRequired for the first deployment of a function.\n\nPlace `index.mjs` or `index.js` at the archive root, without a\ncontaining directory. If both exist, `index.mjs` is loaded. Export a\nrequest handler function or an object with a `fetch` method. Use\n`export default` for ESM or `module.exports` for CommonJS; prefer\n`index.mjs` for ESM.\n\nUpload JavaScript ready to run on Node.js 24. Compile TypeScript\nbefore uploading. Bundle dependencies into the entry module, or\ninclude the required modules and assets in the archive with their\nrelative paths preserved (including `node_modules` for external\npackages). Node.js built-in modules do not need to be bundled.\nThe API does not transpile, bundle, or install dependencies.\nThe ZIP is limited to 256 MiB compressed and 1 GiB extracted, with\nat most 262,144 entries and 262,144 directories (counting those its\nfile paths imply). A single file may be as large as the whole\n1 GiB. Archives with more than 65,535 entries need ZIP64, which\nstandard zip tools write automatically. Bundle large dependency\ntrees to keep the archive small. ZIPs larger than 256 MiB are\nrejected with HTTP 413 before creating a deployment. The\nextracted-size, entry and directory limits are enforced during the\nasynchronous build; an accepted upload that exceeds them fails the\nbuild.\n\nThe build also repackages the files into a compressed image that\nmust fit in the build's 256 MiB of scratch space, so a little under\n256 MiB in practice. The image is usually no larger than the\nZIP, but large, highly compressible files (such as big source maps\nor generated JavaScript) can make it a few percent larger, so a ZIP\nclose to 256 MiB made mostly of such files can fail the build with\nan `image_too_large` error. Remove files the function does not\nneed, or split the code across several functions.\n\nFor example, a self-contained ESM bundle needs only `index.mjs`\nat the ZIP root. The Neon CLI bundles source into this layout by\ndefault; `neon function deploy --no-bundle` packages a prebuilt\ndirectory or an entry file named `index.mjs` or `index.js`.\n"
                     },
                     "runtime": {
                         "type": "string",
+                        "description": "The function's runtime. Without it, a new function runs on\n`nodejs24` and an existing one keeps its runtime; a function's\nruntime never changes, so naming a different one is refused.\n`python314` runs a Python ASGI app from a bundle the Neon CLI\nbuilds. It is available only to accounts it is enabled for;\nothers get HTTP 403 with code `function_runtime_unavailable`.\n",
                         "enum": [
-                            "nodejs24"
+                            "nodejs24",
+                            "python314"
                         ]
                     },
                     "environment": {
                         "type": "string",
-                        "description": "Optional JSON object (a string-to-string map) of environment\nvariables for the deployment, e.g. {\"KEY\":\"VALUE\"}. Carried as a\nJSON-encoded string because multipart form data does not support\ntyped object parts.\n\nValues are write-only: they are encrypted at rest, and responses\ncarry only the variable names (the `environment` array), never the\nvalues.\n"
+                        "description": "Optional JSON object (a string-to-string map) patching the\ndeployment's SECRET variables, e.g. {\"KEY\":\"VALUE\"}: a non-empty\nvalue upserts, an empty string deletes, and names absent from the\npatch are inherited from the latest successful deployment. Carried\nas a JSON-encoded string because multipart form data does not\nsupport typed object parts.\n\nSecret values are write-only: they are encrypted at rest, and\nresponses carry only their names (the `secrets` array and the\n`environment` union), never the values. Setting a value here for a\nname that is currently config moves it to the secret set. A name\ngiven in both `environment` and `config` is rejected (400).\n"
+                    },
+                    "config": {
+                        "type": "string",
+                        "description": "Optional JSON object (a string-to-string map) patching the\ndeployment's CONFIG variables, with the same patch semantics as\n`environment`. Config values are encrypted at rest but ARE returned\nby the API (the `config` map), so use it only for values that may\nbe read back. Setting a value for a name that is currently a secret\nis rejected (409, `secret_reclassified`): a secret never becomes\nreadable. Delete the secret first, then set the config variable in a\nlater deployment. While config variables are not yet available for\nthe project, a deployment that supplies `config` is rejected (400,\n`function_config_variables_unavailable`).\n"
+                    },
+                    "concurrency": {
+                        "type": "integer",
+                        "format": "int32",
+                        "minimum": 1,
+                        "maximum": 1000,
+                        "description": "Maximum number of WebSocket connections one instance of the\nfunction holds at the same time. A WebSocket stays on the\ninstance that accepted it until it closes, so this bounds how\nmany sessions share one instance's CPU, memory and failures.\nHTTP requests do not count toward it; Neon sets HTTP\nconcurrency per instance. If you omit it, Neon keeps the value\nyou last set on a successful deployment, or applies its\ndefault. Supplying it is rejected with 400 where it is not\navailable for your project, and so are values above the limit\ncurrently allowed for your project.\n"
                     }
                 }
             }

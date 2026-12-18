@@ -14,6 +14,7 @@ import type {
 	BetterAuthUser,
 } from "./better-auth-types";
 import { DEFAULT_SESSION_EXPIRY_MS } from "./constants";
+import { isOAuth2EndpointUrl } from "./oauth-routes";
 
 /**
  * Normalize Better Auth errors to standard AuthError format
@@ -105,6 +106,8 @@ export function normalizeBetterAuthError(
 export type AuthHttpError = AuthError & {
 	error: Record<string, unknown> & { status: number };
 	statusText: string;
+	oauthError?: string;
+	oauthErrorDescription?: string;
 };
 
 /**
@@ -118,9 +121,18 @@ export type AuthHttpError = AuthError & {
  * error) depend on `.error`. They also read `.error.status`, falling back to
  * `.status`, to pick the 401, 403 and 429 messages, so `.error.status` carries
  * the raw HTTP status that `.status` does not.
+ *
+ * When `url` is one of the OAuth provider routes, an RFC 6749 error body
+ * (`{ error, error_description }`) is interpreted: the strings are exposed as
+ * `oauthError` and `oauthErrorDescription`, and `error_description` (else
+ * `error`) becomes the message when the body has no `message`. `.code` stays
+ * derived from the HTTP status (or the body's Better Auth `code`). Other
+ * routes keep the generic message, because a non-OAuth body such as a gateway's
+ * `{ "error": "Not Found" }` is not user-facing text.
  */
 export async function createHttpResponseError(
 	response: Response,
+	url?: string,
 ): Promise<AuthHttpError> {
 	const body: unknown = await response
 		.clone()
@@ -128,20 +140,43 @@ export async function createHttpResponseError(
 		.catch(() => ({}));
 	const record =
 		typeof body === "object" && body !== null && !Array.isArray(body)
-			? (body as { message?: string; code?: string })
+			? (body as {
+					message?: string;
+					code?: string;
+					error?: unknown;
+					error_description?: unknown;
+				})
 			: {};
+	const isOAuthRoute = url !== undefined && isOAuth2EndpointUrl(url);
+	const oauthError = isOAuthRoute ? nonEmptyString(record.error) : undefined;
+	const oauthErrorDescription = isOAuthRoute
+		? nonEmptyString(record.error_description)
+		: undefined;
+	const httpMessage = `HTTP ${response.status} ${response.statusText}`;
 	const error = normalizeBetterAuthError({
 		status: response.status,
 		statusText: response.statusText,
-		message:
-			record.message || `HTTP ${response.status} ${response.statusText}`,
+		message: record.message || httpMessage,
 		code: record.code,
 		body,
 	});
+	// The normalizer derives `.code` by scanning the message, so the OAuth text
+	// replaces the message afterwards: the code then depends on the HTTP status
+	// alone and does not change when the server rewords its description.
+	const oauthMessage = oauthErrorDescription || oauthError;
+	if (oauthMessage && error.message === httpMessage) {
+		error.message = oauthMessage;
+	}
 	return Object.assign(error, {
 		statusText: response.statusText,
 		error: { ...record, status: response.status },
+		...(oauthError && { oauthError }),
+		...(oauthErrorDescription && { oauthErrorDescription }),
 	});
+}
+
+function nonEmptyString(value: unknown): string | undefined {
+	return typeof value === "string" && value !== "" ? value : undefined;
 }
 
 /**

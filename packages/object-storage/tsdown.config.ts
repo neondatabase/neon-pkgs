@@ -1,0 +1,11 @@
+import { defineConfig } from "tsdown";
+export default defineConfig({
+	name: "@neon/object-storage",
+	bundle: false,
+	clean: true,
+	dts: true,
+	entry: ["src/index.ts", "src/lib/**/*.ts", "!src/**/*.test.*"],
+	format: "esm",
+	outDir: "dist",
+	treeshake: true,
+});

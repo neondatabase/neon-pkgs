@@ -36,6 +36,20 @@ const mcpErrorPayload = (error: unknown): Record<string, unknown> => {
 		}
 		if (typeof error.code === "string") {
 			payload.code = error.code;
+			const spendingLimitSql =
+				error.code === "57P03" &&
+				typeof error.detail === "string" &&
+				error.detail.includes("SPENDING_LIMIT_EXCEEDED");
+			if (spendingLimitSql) {
+				payload.detail = error.detail;
+			}
+			if (error.code === "SPENDING_LIMIT_EXCEEDED" || spendingLimitSql) {
+				payload.action =
+					"An Organization Admin can increase or disable the spending limit in Organization Billing. Storage charges continue; recovery is asynchronous and other restrictions can remain.";
+			} else if (error.code === "INSUFFICIENT_ORG_PERMISSIONS") {
+				payload.action =
+					"An Organization Admin must perform this action.";
+			}
 		}
 		if (typeof error.source === "string") {
 			payload.source = error.source;
@@ -145,19 +159,25 @@ export const registerNeonToolsWithSchema = (
 	server: McpToolServer,
 	tools: Readonly<Record<string, NeonTool>>,
 	inputSchema: (tool: NeonTool) => unknown,
+	outputSchema: (schema: NonNullable<NeonTool["outputSchema"]>) => unknown,
 ): void => {
 	if (typeof server.registerTool !== "function") {
 		throw new TypeError("Expected an MCP server with registerTool().");
 	}
 
 	for (const tool of Object.values(tools)) {
+		const { readOnlyHint, ...annotations } = tool.annotations;
 		Reflect.apply(server.registerTool, server, [
 			tool.id,
 			{
 				title: tool.title,
 				description: tool.description,
 				inputSchema: inputSchema(tool),
-				annotations: tool.annotations,
+				...(tool.outputSchema === undefined
+					? {}
+					: { outputSchema: outputSchema(tool.outputSchema) }),
+				// MCP defaults readOnlyHint to false; keep the internal flag explicit.
+				annotations: readOnlyHint ? tool.annotations : annotations,
 				_meta: { "neon/requiresApproval": tool.requiresApproval },
 			},
 			createToolHandler(tool),

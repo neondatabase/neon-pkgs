@@ -7,7 +7,9 @@
  * **`detect*` may return undefined, `resolve*` never does**, and `inferPackageManager` is the
  * composed detector for callers that can prompt rather than guess.
  *
- * - {@link detectProjectPackageManager} — lockfile walk from `cwd` up to the repo root
+ * - {@link detectProjectPackageManager} — lockfile walk from `cwd` up to the repo root; the
+ *   project's pin or pnpm layout, then PATH, breaks the tie when one directory has lockfiles
+ *   from several managers
  * - {@link detectInvokingPackageManager} — the tool that launched us (`npx`, `pnpm dlx`, …)
  * - {@link inferPackageManager} — project, then invocation, or nothing (when there is
  *   something to ask the user, an unanswerable guess is worse than a prompt)
@@ -27,7 +29,7 @@
  * emits as agent JSON, or hands to {@link runCommand} comes from the formatters here.
  */
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import which from "which";
@@ -47,7 +49,8 @@ const PACKAGE_MANAGERS: readonly PackageManager[] = [
 /**
  * Lockfiles, and the package manager each one belongs to. npm is last on
  * purpose: a repo with both a pnpm lockfile and a leftover `package-lock.json`
- * (which a failed run like the one this fixes can leave behind) is a pnpm repo.
+ * (which running npm in a pnpm repo leaves behind) is a pnpm repo, unless pnpm
+ * is not installed and nothing binds the repo to it.
  */
 const LOCKFILES: ReadonlyArray<readonly [file: string, pm: PackageManager]> = [
 	["pnpm-lock.yaml", "pnpm"],
@@ -59,11 +62,45 @@ const LOCKFILES: ReadonlyArray<readonly [file: string, pm: PackageManager]> = [
 	["npm-shrinkwrap.json", "npm"],
 ];
 
-const lockfileIn = (dir: string): PackageManager | undefined => {
-	for (const [file, pm] of LOCKFILES) {
-		if (existsSync(join(dir, file))) return pm;
+/**
+ * The package manager `dir` is already bound to: its `packageManager` pin, or pnpm for a
+ * pnpm workspace or a `node_modules` in pnpm's layout, which npm must never run against.
+ */
+const boundPackageManager = (dir: string): PackageManager | undefined => {
+	const pinned = readManifest(dir)?.packageManager;
+	if (typeof pinned === "string") {
+		const name = pinned.split("@")[0];
+		const pm = PACKAGE_MANAGERS.find((candidate) => candidate === name);
+		if (pm !== undefined) return pm;
 	}
-	return undefined;
+	return existsSync(join(dir, "pnpm-workspace.yaml")) ||
+		existsSync(join(dir, "node_modules", ".pnpm"))
+		? "pnpm"
+		: undefined;
+};
+
+/**
+ * The package manager behind `dir`'s lockfiles. Lockfiles from several managers are common
+ * in app-builder exports (`bun.lockb` beside `package-lock.json`), which are then installed
+ * with whichever one the machine has, so the first one on PATH wins unless the project is
+ * bound to one. With none of them installed, the first stays the answer and the install
+ * fails naming it.
+ */
+const lockfileIn = (dir: string): PackageManager | undefined => {
+	const candidates = [
+		...new Set(
+			LOCKFILES.filter(([file]) => existsSync(join(dir, file))).map(
+				([, pm]) => pm,
+			),
+		),
+	];
+	if (candidates.length <= 1) return candidates[0];
+	const bound = boundPackageManager(dir);
+	if (bound !== undefined && candidates.includes(bound)) return bound;
+	return (
+		candidates.find((pm) => which.sync(pm, { nothrow: true }) !== null) ??
+		candidates[0]
+	);
 };
 
 /** `.git` is a file rather than a directory in a worktree or a submodule. */
@@ -235,8 +272,73 @@ export const recommendedCliUpgradeCommand = (
 	return method === undefined ? undefined : CLI_UPGRADE_COMMANDS[method];
 };
 
-/** Where an added package lands in `package.json`. */
-export type AddOptions = { dev?: boolean; exact?: boolean };
+/**
+ * Where an added package lands in `package.json`. `dir` is the directory it is
+ * added to; pass it whenever that can be a monorepo root.
+ *
+ * `acceptPeerConflicts` adds npm's `--force`, which lets npm add packages to a tree
+ * that already has a peer dependency conflict (`ERESOLVE`). The other managers read
+ * `--force` as "refetch and reinstall everything", so they get nothing.
+ */
+export type AddOptions = {
+	dev?: boolean;
+	exact?: boolean;
+	dir?: string;
+	acceptPeerConflicts?: boolean;
+};
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+	typeof value === "object" && value !== null;
+
+const readManifest = (dir: string): Record<string, unknown> | undefined => {
+	try {
+		const manifest: unknown = JSON.parse(
+			readFileSync(join(dir, "package.json"), "utf8"),
+		);
+		return isRecord(manifest) ? manifest : undefined;
+	} catch {
+		return undefined;
+	}
+};
+
+/**
+ * Whether the Yarn workspace root at `dir` uses Yarn Classic, read from its
+ * `packageManager` pin or its `yarn.lock` format. Running `yarn --version`
+ * would answer too, but in a project directory that executes whatever its
+ * `.yarnrc` `yarn-path` names, even on the print-only `--no-install` path.
+ */
+const usesYarnClassic = (
+	dir: string,
+	manifest: Record<string, unknown>,
+): boolean => {
+	const pinned = manifest.packageManager;
+	if (typeof pinned === "string" && pinned.startsWith("yarn@")) {
+		return pinned.startsWith("yarn@1.");
+	}
+	try {
+		return readFileSync(join(dir, "yarn.lock"), "utf8").includes(
+			"# yarn lockfile v1",
+		);
+	} catch {
+		return false;
+	}
+};
+
+/**
+ * The flag that lets `pm` add to the workspace root at `dir`, or nothing when
+ * `dir` is not one. pnpm 9 and early pnpm 10 (ERR_PNPM_ADDING_TO_ROOT) and
+ * Yarn Classic refuse to add there without it; Yarn Berry has no such flag.
+ */
+const workspaceRootFlag = (pm: PackageManager, dir: string): string[] => {
+	if (pm === "pnpm") {
+		return existsSync(join(dir, "pnpm-workspace.yaml")) ? ["-w"] : [];
+	}
+	if (pm !== "yarn") return [];
+	const manifest = readManifest(dir);
+	return manifest?.workspaces !== undefined && usesYarnClassic(dir, manifest)
+		? ["-W"]
+		: [];
+};
 
 /**
  * The argv for an install with `pm`: every dependency in the manifest when
@@ -255,6 +357,12 @@ export const installArgs = (
 	packages?.length
 		? [
 				pm === "npm" ? "install" : "add",
+				...(options?.dir === undefined
+					? []
+					: workspaceRootFlag(pm, options.dir)),
+				...(options?.acceptPeerConflicts && pm === "npm"
+					? ["--force"]
+					: []),
 				// All four accept -D for devDependencies, bun included.
 				...(options?.dev ? ["-D"] : []),
 				...(options?.exact ? ["-E"] : []),
@@ -303,7 +411,14 @@ export const globalInstallCommand = (
 	// Running `yarn --version` at all proves yarn is on PATH.
 	if (pm === "yarn" && yarnMajor() === 1)
 		return { command: "yarn", args: ["global", "add", pkg] };
+	return globalInstallWithoutYarn(pm, pkg);
+};
 
+/** {@link globalInstallCommand} without Yarn Classic, so it never runs yarn. */
+const globalInstallWithoutYarn = (
+	pm: PackageManager,
+	pkg: string,
+): { command: string; args: string[] } | undefined => {
 	// Every branch checks PATH, not just the yarn fallback: `pm` can be the
 	// `?? "npm"` default from resolveInvokingPackageManager, which is a guess
 	// about a machine nobody has looked at yet.
@@ -317,6 +432,50 @@ export const globalInstallCommand = (
 	return usable === "npm"
 		? { command: "npm", args: ["install", "-g", pkg] }
 		: { command: usable, args: ["add", "-g", pkg] };
+};
+
+/**
+ * The error for `npx` missing from PATH while `command` needs it to run `tool`.
+ *
+ * Node.js is running this CLI, so what is missing is npm, which provides npx.
+ * Node.js managed by pnpm, or packaged by a Linux distribution, can come
+ * without it. Keep "needs npx (Node.js)": `errors.ts` classifies it as
+ * NPX_NOT_FOUND, and the skills and plugins commands print it without a retry
+ * line. Never asks yarn for its version: in a project directory that runs the
+ * project's `.yarnrc` `yarn-path`.
+ */
+export const missingNpxMessage = (command: string, tool: string): string => {
+	const install = globalInstallWithoutYarn(
+		resolveInvokingPackageManager(),
+		"npm",
+	);
+	const fix = install
+		? `Install npm, which provides npx, with \`${install.command} ${install.args.join(" ")}\``
+		: "Install npm, which provides npx (it comes with Node.js from nodejs.org)";
+	return `${command} needs npx (Node.js) to run the ${tool}, but npx is not on PATH. ${fix}, then retry.`;
+};
+
+/**
+ * What to do after an install with `pm` failed because `pm` is not on PATH, or undefined
+ * when it is on PATH. Checked with `which` rather than read off the spawn error: on Windows
+ * the spawn goes through cmd.exe, which exits non-zero instead of raising ENOENT.
+ *
+ * Yarn gets no install command: `npm install -g yarn` is Yarn Classic, which a Berry
+ * project's lockfile does not work with.
+ */
+export const missingPackageManagerHint = (
+	pm: PackageManager,
+): string | undefined => {
+	if (installedPackageManagers().includes(pm)) return undefined;
+	const install =
+		pm === "yarn" ? undefined : globalInstallWithoutYarn("npm", pm);
+	const fix =
+		pm === "npm"
+			? "Otherwise install Node.js from nodejs.org, which comes with npm."
+			: install
+				? `Otherwise install it with \`${install.command} ${install.args.join(" ")}\`.`
+				: `Otherwise install ${pm}.`;
+	return `${pm} is not on PATH. If ${pm} is installed, add its directory to PATH in the shell that runs this command: installers often add it only in ~/.zshrc or ~/.bashrc, which non-interactive shells skip. ${fix}`;
 };
 
 /**
@@ -527,6 +686,8 @@ export const runCommandWithDetail = (
 	args: string[],
 	cwd: string,
 	env?: NodeJS.ProcessEnv,
+	/** `shell: false` for a native executable whose path may hold spaces, such as uv. */
+	options: { shell?: boolean } = {},
 ): Promise<CommandResult> =>
 	new Promise((resolvePromise) => {
 		const pipeUnlessTerminal = (stream: NodeJS.WriteStream) =>
@@ -539,7 +700,7 @@ export const runCommandWithDetail = (
 				pipeUnlessTerminal(process.stdout),
 				pipeUnlessTerminal(process.stderr),
 			],
-			shell: process.platform === "win32",
+			shell: options.shell ?? process.platform === "win32",
 			env: commandEnv(env),
 		});
 		let output = "";

@@ -1,9 +1,13 @@
 import {
+	type AutoRenewingSubscription,
 	type LiveQueryChange,
 	type LiveQueryState,
+	type OnDemandLiveQuerySubscription,
+	type OnDemandLiveQueryUpdate,
 	QueryRefreshController,
 	type RawLiveQueryRow,
 	type RawLiveQuerySubscription,
+	type RawLiveQueryUpdate,
 	type RealtimeClient,
 	type SealedLiveQuery,
 } from "@neon/realtime/client";
@@ -15,7 +19,9 @@ import type {
 	UtilsRecord,
 } from "@tanstack/db";
 import { withCollectionConfigFactory } from "@tanstack/db";
+import { planBatch } from "./batch.js";
 import type { NoInferCompat } from "./no-infer.js";
+import { type SealSubsetFn, SubsetLoader } from "./subset-loader.js";
 
 /** Utilities attached to a Realtime-backed TanStack DB collection. */
 export interface RealtimeCollectionUtils extends UtilsRecord {
@@ -75,7 +81,39 @@ export interface RealtimeCollectionConfig<
 	readonly refreshQuery?: () => Promise<SealedLiveQuery<Row>>;
 	/** Derive the stable unique TanStack DB key for a row. */
 	readonly getKey: (row: Row) => Key;
+	/** Eager is the default and receives the complete parent result. */
+	readonly syncMode?: "eager";
+	readonly sealSubset?: never;
 }
+
+/**
+ * An on-demand collection whose application transports subset sealing.
+ * TanStack owns demand planning; the adapter owns reads and materialization.
+ */
+export interface OnDemandRealtimeCollectionConfig<
+	Row extends object,
+	Key extends string | number = string | number,
+	Schema extends StandardSchemaV1 = never,
+> extends Omit<
+		RealtimeCollectionConfig<Row, Key, Schema>,
+		"syncMode" | "sealSubset"
+	> {
+	readonly syncMode: "on-demand";
+	readonly sealSubset: SealSubsetFn<Row>;
+}
+
+type AnyCollectionConfig<
+	Row extends object,
+	Key extends string | number,
+	Schema extends StandardSchemaV1,
+> =
+	| RealtimeCollectionConfig<Row, Key, Schema>
+	| OnDemandRealtimeCollectionConfig<Row, Key, Schema>;
+
+type Subscription<Row> =
+	| RawLiveQuerySubscription<Row>
+	| OnDemandLiveQuerySubscription<Row>;
+type SubscriptionBase<Row> = Omit<RawLiveQuerySubscription<Row>, "onUpdate">;
 
 /**
  * TanStack DB collection options produced by {@link realtimeCollectionOptions}.
@@ -98,7 +136,8 @@ export type RealtimeCollectionOptions<
 
 /**
  * Create TanStack DB collection options backed by a raw live-query subscription.
- * Complete-row replacements and committed change batches are applied atomically.
+ * Eager is the default. On-demand mode loads TanStack-planned subsets through
+ * the required sealSubset callback. Each committed batch applies atomically.
  * This is an unordered keyed collection: move operations do not change membership
  * or values and are ignored. Use core materialized subscriptions for server order.
  *
@@ -115,7 +154,7 @@ export function realtimeCollectionOptions<
 	Schema extends StandardSchemaV1 = never,
 >(
 	// Infer rows from the query, then check collection options against that type.
-	config: RealtimeCollectionConfig<NoInferCompat<Row>, Key, Schema> & {
+	config: AnyCollectionConfig<NoInferCompat<Row>, Key, Schema> & {
 		readonly query: SealedLiveQuery<Row>;
 	},
 ): RealtimeCollectionOptions<Row, Key, Schema> {
@@ -125,7 +164,7 @@ export function realtimeCollectionOptions<
 
 /** How a sync run started: subscribed, or failed while subscribing. */
 type SyncStart<Row> =
-	| { readonly subscription: RawLiveQuerySubscription<Row> }
+	| { readonly subscription: SubscriptionBase<Row> }
 	| { readonly error: unknown };
 
 function monotonicNow(): number {
@@ -156,17 +195,28 @@ function createRealtimeCollectionOptions<
 	Key extends string | number,
 	Schema extends StandardSchemaV1,
 >(
-	config: RealtimeCollectionConfig<Row, Key, Schema>,
+	config: AnyCollectionConfig<Row, Key, Schema>,
 ): RealtimeCollectionOptions<Row, Key, Schema> {
-	const { client, query: initialQuery, refreshQuery, ...baseConfig } = config;
+	const {
+		client,
+		query: initialQuery,
+		refreshQuery,
+		syncMode = "eager",
+		sealSubset,
+		...baseConfig
+	} = config;
+	if (syncMode !== "eager" && syncMode !== "on-demand")
+		throw new Error("Unsupported Realtime collection sync mode");
+	if (syncMode === "on-demand" && typeof sealSubset !== "function")
+		throw new Error("On-demand Realtime collections require sealSubset");
 	// The newest capability this collection has obtained. A restarted or
 	// reloaded sync run subscribes with it rather than with the initial query,
 	// which has often expired by then.
 	let latestQuery = initialQuery;
-	let activeSubscription: RawLiveQuerySubscription<Row> | undefined;
+	let activeSubscription: SubscriptionBase<Row> | undefined;
 	let inactiveSubscriptionFailure: { readonly error: unknown } | undefined;
 	const terminalSubscriptionFailures = new WeakMap<
-		RawLiveQuerySubscription<Row>,
+		SubscriptionBase<Row>,
 		{ readonly error: unknown }
 	>();
 	// awaitTxId calls made before the collection started syncing.
@@ -177,7 +227,7 @@ function createRealtimeCollectionOptions<
 		for (const waiter of waiters) waiter(start);
 	};
 	const waitForSyncStart = (txid: string, timeout: number | undefined) =>
-		new Promise<RawLiveQuerySubscription<Row>>((resolve, reject) => {
+		new Promise<SubscriptionBase<Row>>((resolve, reject) => {
 			const timer =
 				timeout === undefined
 					? undefined
@@ -233,7 +283,7 @@ function createRealtimeCollectionOptions<
 
 	const options: RealtimeCollectionOptions<Row, Key, Schema> = {
 		...baseConfig,
-		syncMode: "eager",
+		syncMode,
 		utils,
 		sync: {
 			rowUpdateMode: "full",
@@ -245,6 +295,7 @@ function createRealtimeCollectionOptions<
 				reportError,
 				reportHealthy,
 				fail,
+				truncate,
 			}) => {
 				let cleaned = false;
 				let stopped = false;
@@ -255,33 +306,66 @@ function createRealtimeCollectionOptions<
 					| undefined;
 				let rowIds = new Map<string, Key>();
 				let keys = new Map<Key, string>();
-				let subscription: RawLiveQuerySubscription<Row>;
+				let subsets: SubsetLoader<Row> | undefined;
+				let initialClearDone = syncMode === "eager";
+				let clearGeneration = 0;
+				let subscription: AutoRenewingSubscription<Subscription<Row>>;
 				try {
-					subscription = client.subscribe(latestQuery, {
-						materialize: false,
-					});
+					const sealer = {
+						seal: () => {
+							if (!refreshQuery)
+								throw new Error("No query refresh callback");
+							return refreshQuery();
+						},
+					};
+					if (config.syncMode === "on-demand") {
+						const raw = client.subscribe(latestQuery, {
+							mode: "on-demand",
+							sealer,
+						});
+						subscription = raw;
+						subsets = new SubsetLoader({
+							subscription: raw,
+							sealSubset: config.sealSubset,
+						});
+					} else {
+						subscription = client.subscribe(latestQuery, {
+							materialize: false,
+							sealer,
+						});
+					}
 				} catch (error) {
 					const failure = { error };
 					inactiveSubscriptionFailure = failure;
 					settleSyncStartWaiters(failure);
 					fail(error);
-					return () => {
+					const cleanup = () => {
 						if (inactiveSubscriptionFailure === failure) {
 							inactiveSubscriptionFailure = undefined;
 						}
 					};
+					return syncMode === "on-demand"
+						? {
+								cleanup,
+								loadSubset: async () => {
+									throw error;
+								},
+							}
+						: cleanup;
 				}
 				activeSubscription = subscription;
 				inactiveSubscriptionFailure = undefined;
 				let unsubscribeUpdate: () => void = () => undefined;
 				let unsubscribeState: () => void = () => undefined;
-				let queryRefresh: QueryRefreshController<Row> | undefined;
 
 				const detach = () => {
 					if (detached) return;
 					detached = true;
-					latestQuery = queryRefresh?.currentQuery() ?? latestQuery;
-					queryRefresh?.stop();
+					subsets?.close();
+					latestQuery =
+						QueryRefreshController.forSubscription(
+							subscription,
+						)?.currentQuery() ?? latestQuery;
 					unsubscribeUpdate();
 					unsubscribeState();
 					subscription.unsubscribe();
@@ -292,6 +376,13 @@ function createRealtimeCollectionOptions<
 				const stop = (error: unknown) => {
 					if (cleaned || stopped) return;
 					stopped = true;
+					subsets?.close(
+						error instanceof Error
+							? error
+							: new Error("Realtime synchronization stopped", {
+									cause: error,
+								}),
+					);
 					const terminalFailure = { error };
 					terminalSubscriptionFailures.set(
 						subscription,
@@ -305,14 +396,6 @@ function createRealtimeCollectionOptions<
 					keys.clear();
 					fail(error);
 				};
-				queryRefresh = new QueryRefreshController({
-					query: latestQuery,
-					refreshQuery,
-					renewSubscription: (replacement) =>
-						subscription.renew(replacement),
-					onRefreshExhausted: stop,
-					subscription,
-				});
 				const observeReceipt = (
 					receipt: SyncAppliedReceipt,
 					onApplied?: () => void,
@@ -395,75 +478,23 @@ function createRealtimeCollectionOptions<
 
 				const applyBatch = (
 					changes: readonly LiveQueryChange<Row>[],
+					subsetId?: string,
 				) => {
+					if (subsets && !subsets.retainRows) return;
 					try {
-						const nextRowIds = new Map(rowIds);
-						const nextKeys = new Map(keys);
-						const writes: Array<
-							| { type: "insert" | "update"; value: Row }
-							| { type: "delete"; key: Key }
-						> = [];
-
-						for (const change of changes) {
-							// Collection membership and values are independent of server order.
-							if (change.type === "move") continue;
-							if (change.type === "upsert") {
-								const key = config.getKey(change.row);
-								const previousKey = nextRowIds.get(
-									change.rowId,
-								);
-								const keyOwner = nextKeys.get(key);
-								if (
-									keyOwner !== undefined &&
-									keyOwner !== change.rowId
-								) {
-									throw new Error(
-										`Realtime upserted an existing key: ${String(key)}`,
-									);
-								}
-								if (previousKey === undefined) {
-									nextRowIds.set(change.rowId, key);
-									nextKeys.set(key, change.rowId);
-									writes.push({
-										type: "insert",
-										value: change.row,
-									});
-								} else if (key !== previousKey) {
-									nextKeys.delete(previousKey);
-									nextKeys.set(key, change.rowId);
-									nextRowIds.set(change.rowId, key);
-									writes.push({
-										type: "delete",
-										key: previousKey,
-									});
-									writes.push({
-										type: "insert",
-										value: change.row,
-									});
-								} else {
-									writes.push({
-										type: "update",
-										value: change.row,
-									});
-								}
-							} else if (change.type === "remove") {
-								const key = nextRowIds.get(change.rowId);
-								if (key === undefined) {
-									throw new Error(
-										`Realtime deleted an unknown row ID: ${change.rowId}`,
-									);
-								}
-								nextRowIds.delete(change.rowId);
-								nextKeys.delete(key);
-								writes.push({ type: "delete", key });
-							}
-						}
-
+						const batch = planBatch(
+							rowIds,
+							keys,
+							changes,
+							config.getKey,
+							syncMode === "on-demand",
+						);
 						begin();
-						for (const message of writes) write(message);
+						for (const message of batch.writes) write(message);
 						const receipt = commit();
-						rowIds = nextRowIds;
-						keys = nextKeys;
+						if (subsetId !== undefined)
+							subsets?.acceptCommit(subsetId, receipt);
+						batch.commit();
 						observeReceipt(receipt);
 					} catch (error) {
 						stop(error);
@@ -482,26 +513,88 @@ function createRealtimeCollectionOptions<
 					)
 						reportInterruption();
 					else if (state.status === "live") reportRecovered();
+					if (state.status === "live" && subsets && initialClearDone)
+						markSynchronized();
 					// Initial connecting maps to loading. Normal cleanup detaches this
 					// listener before closing, so an observed closed state is terminal.
 				};
 
-				unsubscribeUpdate = subscription.onUpdate((update) => {
-					if (update.type === "rows") installReset(update.rows);
-					else applyBatch(update.changes);
-				});
+				const clearRows = () => {
+					const generation = ++clearGeneration;
+					initialClearDone = false;
+					rowIds.clear();
+					keys.clear();
+					try {
+						// TanStack retires synced rows while preserving optimistic writes
+						// and asks its active query owners to establish fresh demand.
+						begin();
+						truncate({ markReady: false });
+						const receipt = commit();
+						observeReceipt(receipt, () => {
+							if (generation !== clearGeneration) return;
+							initialClearDone = true;
+							if (subscription.getState().status === "live")
+								markSynchronized();
+						});
+					} catch (error) {
+						stop(error);
+					}
+				};
+				unsubscribeUpdate = subscription.onUpdate(
+					(
+						update:
+							| RawLiveQueryUpdate<Row>
+							| OnDemandLiveQueryUpdate<Row>,
+					) => {
+						if (cleaned || stopped) return;
+						if (update.type === "rows") {
+							if (subsets)
+								stop(
+									new Error(
+										"Unexpected complete rows on an on-demand subscription",
+									),
+								);
+							else installReset(update.rows);
+						} else if (update.type === "reset") {
+							if (!subsets) {
+								stop(
+									new Error(
+										"Unexpected reset on an eager subscription",
+									),
+								);
+								return;
+							}
+							subsets.reset();
+							clearRows();
+						} else {
+							const subsetId =
+								"source" in update.batch &&
+								update.batch.source === "subset" &&
+								"subsetId" in update.batch &&
+								typeof update.batch.subsetId === "string"
+									? update.batch.subsetId
+									: undefined;
+							applyBatch(update.changes, subsetId);
+						}
+					},
+				);
 				unsubscribeState = subscription.onStateChange(stateChanged);
+				if (subsets) clearRows();
 				const state = subscription.getState();
-				if (state.status === "error" || state.status === "closed") {
+				if (
+					state.status === "error" ||
+					state.status === "closed" ||
+					(subsets && state.status === "live")
+				) {
 					stateChanged(state);
 				}
-				if (!stopped) queryRefresh.start();
+				if (!stopped && refreshQuery) subscription.autoRenew();
 				const start: SyncStart<Row> = terminalSubscriptionFailures.get(
 					subscription,
 				) ?? { subscription };
 				settleSyncStartWaiters(start);
 
-				return () => {
+				const cleanup = () => {
 					cleaned = true;
 					if (
 						inactiveSubscriptionFailure ===
@@ -513,6 +606,9 @@ function createRealtimeCollectionOptions<
 					rowIds.clear();
 					keys.clear();
 				};
+				return subsets
+					? { cleanup, loadSubset: subsets.loadSubset }
+					: cleanup;
 			},
 		},
 	};

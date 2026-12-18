@@ -66,11 +66,17 @@ export interface NeonModelCapabilities {
  * wrong for these two in the first place.
  */
 const GEMINI_NO_PENALTIES = new Set([
+	"gemini-3-1-flash-image",
 	"gemini-3-5-flash-lite",
 	"gemini-3-6-flash",
 	"gemini-3-7-flash",
 	"gemini-3-8-flash",
+	"gemini-3-pro-image",
 	"gemini-4-argon",
+	"gemini-4-carbon",
+	"gemini-4-hydrogen",
+	"gemini-4-neon",
+	"gemini-nano-banana-2-1",
 ]);
 
 /** Gemini models that reject `temperature` and `topP` outright. */
@@ -79,6 +85,10 @@ const GEMINI_NO_SAMPLING = new Set([
 	"gemini-3-7-flash",
 	"gemini-3-8-flash",
 	"gemini-4-argon",
+	"gemini-4-carbon",
+	"gemini-4-hydrogen",
+	"gemini-4-neon",
+	"gemini-nano-banana-2-1",
 ]);
 
 /**
@@ -106,12 +116,13 @@ const GPT5_NO_SAMPLING = new Set([
  * GPT-6 ids that reject `temperature` and `top_p` on the Responses API at their
  * default reasoning effort
  * (`Unsupported parameter: 'temperature' is not supported with this model`).
- * gpt-6-sol and gpt-6-luna accept both when effort is `none`; gpt-6-astra and
- * gpt-6-1-sol reject effort `none`, so they never accept them.
+ * gpt-6-sol, gpt-6-luna and gpt-6-1-terra accept both when effort is `none`;
+ * gpt-6-astra and gpt-6-1-sol reject effort `none`, so they never accept them.
  * Exact ids: a future gpt-6-* is unmeasured.
  */
 const GPT6_NO_SAMPLING = new Set([
 	"gpt-6-1-sol",
+	"gpt-6-1-terra",
 	"gpt-6-astra",
 	"gpt-6-luna",
 	"gpt-6-sol",
@@ -200,10 +211,19 @@ export function getNeonModelCapabilities(
 		};
 	}
 
-	// Google (Gemini): accepts standard sampling params, and does take
+	// Google (Gemini): accepts standard sampling params, and Gemini 3 takes
 	// `reasoning_effort` — the gateway maps it onto Gemini's thinking config.
-	// Measured on gemini-3-6-flash: `minimal` produces 0 reasoning tokens and
-	// `high` produces 310, against 130 with the field absent.
+	// Measured on gemini-3-6-flash: `low` produces 0-111 reasoning tokens and
+	// `high` 325-376. `minimal` is answered with a 400 (`Thinking level is
+	// unsupported: THINKING_LEVEL_MINIMAL`).
+	//
+	// That mapping is broken for Gemini 4 and Nano Banana: `gemini-4-argon`,
+	// `gemini-4-carbon`, `gemini-4-hydrogen`, `gemini-4-neon` and
+	// `gemini-nano-banana-2-1` answer `reasoning_effort` with a 400
+	// (`Unknown name "reasoning_effort" at 'generation_config'`).
+	// It is still forwarded to them, because dropping it needs a
+	// Gemini-specific warning (the reasoningEffort one points at Claude's
+	// effort option).
 	//
 	// Newer Gemini models are stricter, and not in a way the id predicts: the
 	// gateway rejects penalties on `gemini-3-5-flash-lite` while accepting them

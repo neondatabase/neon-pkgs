@@ -120,6 +120,12 @@ export type PlanStep =
 			fn: ResolvedFunctionConfig;
 			/** Whether the function already existed remotely when the plan was computed. */
 			functionExists: boolean;
+			/**
+			 * Present when the listed display name differs from `fn.name`, and reported as
+			 * a `name` change. A deployment carries no name, so apply sets `fn.name` after
+			 * every deploy. `current` is the slug for a function the deploy will create.
+			 */
+			rename?: { current: string; desired: string };
 	  }
 	| {
 			kind: "create-trigger";
@@ -299,11 +305,20 @@ function originsEqual(
 	desired: readonly string[],
 	current: readonly string[] | undefined,
 ): boolean {
-	if (current === undefined || desired.length !== current.length)
-		return false;
-	const left = [...desired].sort();
-	const right = [...current].sort();
-	return left.every((origin, index) => origin === right[index]);
+	if (current === undefined) return false;
+	const left = canonicalOrigins(desired);
+	const right = canonicalOrigins(current);
+	return (
+		left.length === right.length &&
+		left.every((origin, index) => origin === right[index])
+	);
+}
+
+/** The Neon API stores `["*"]` as `[]`; both allow every origin. */
+function canonicalOrigins(origins: readonly string[]): string[] {
+	return origins.length === 1 && origins[0] === "*"
+		? []
+		: [...origins].sort();
 }
 
 /**
@@ -352,14 +367,37 @@ function diffPreview(args: {
 	}
 
 	for (const fn of preview.functions) {
-		const exists = state.functions.some((f) => f.slug === fn.slug);
+		const existing = state.functions.find((f) => f.slug === fn.slug);
+		// A function keeps the runtime it was first deployed with; changing language means a
+		// new function. Refused here, so apply stops before packaging or changing anything.
+		if (
+			existing?.runtime !== undefined &&
+			existing.runtime !== fn.runtime
+		) {
+			conflicts.push({
+				kind: "branch",
+				identifier: fn.slug,
+				field: "runtime",
+				current: existing.runtime,
+				desired: fn.runtime,
+				reason: `function "${fn.slug}" is deployed as ${existing.runtime}, but neon.ts makes it ${fn.runtime}, and a function's runtime can't change. To move it to ${fn.runtime}, add it under a new key in neon.ts, deploy that, and remove "${fn.slug}" once nothing calls it.`,
+			});
+			continue;
+		}
+		const currentName = existing?.name ?? fn.slug;
+		// The API stores the name trimmed; comparing untrimmed would report a rename on every push.
+		const rename =
+			fn.name.trim() === currentName
+				? undefined
+				: { current: currentName, desired: fn.name };
 		plan.push({
 			kind: "deploy-function",
 			projectId: remote.projectId,
 			branchId: remote.branch.id,
 			branchName: remote.branch.name,
 			fn,
-			functionExists: exists,
+			functionExists: existing !== undefined,
+			...(rename ? { rename } : {}),
 		});
 		diffFunctionCustomDomains({
 			fn,
@@ -548,20 +586,30 @@ function diffServices(args: {
 }): void {
 	const { config, remote, options, plan, conflicts } = args;
 	const state = remote.services;
+	const dataApiPolicy =
+		config.dataApiPolicy ?? (config.dataApiEnabled ? "enabled" : "omitted");
+	let authStep: PlanStep | undefined;
 	if (config.authEnabled && !state.authEnabled) {
-		const step: PlanStep = {
+		authStep = {
 			kind: "enable-auth",
 			projectId: remote.projectId,
 			branchId: remote.branch.id,
 			branchName: remote.branch.name,
 		};
-		if (state.databaseName) step.databaseName = state.databaseName;
-		plan.push(step);
+		if (state.databaseName) authStep.databaseName = state.databaseName;
 	}
-	const dataApiPolicy =
-		config.dataApiPolicy ?? (config.dataApiEnabled ? "enabled" : "omitted");
+	// A Neon-Auth Data API create checks for Neon Auth on a read replica and creates it when
+	// it sees none, so right after `POST /auth` it can miss the new row and answer 409 "Neon Auth
+	// already exists for this branch". Creating the Data API first leaves that check nothing to
+	// miss; `enableNeonAuth` then reads the primary and returns or creates the branch's Auth.
+	const dataApiCreatesAuth =
+		dataApiPolicy === "enabled" &&
+		!state.dataApiEnabled &&
+		config.dataApi?.authProvider === "neon";
+	if (authStep && !dataApiCreatesAuth) plan.push(authStep);
 	if (dataApiPolicy === "enabled") {
 		diffDataApi({ config, remote, options, plan, conflicts });
+		if (authStep && dataApiCreatesAuth) plan.push(authStep);
 	} else if (dataApiPolicy === "disabled" && state.dataApiEnabled) {
 		if (options.updateExisting) {
 			plan.push({

@@ -1,6 +1,7 @@
 import type { Branch, NeonClient } from "@neon/sdk";
 import * as z from "zod";
 import { pathInputDescriptions } from "../../../descriptions.gen.js";
+import * as output from "../../../generated/output.gen.js";
 import {
 	bindTool,
 	publishedId,
@@ -12,8 +13,8 @@ import {
 	databaseNameField,
 	projectIdField,
 	resolveConnection,
-	SQL_METADATA,
 	sqlClient,
+	sqlMetadata,
 } from "./connection.js";
 import type { Row } from "./rows.js";
 import { sqlReadAnnotations } from "./schema.js";
@@ -24,9 +25,11 @@ export const describeBranchInputSchema = z.strictObject({
 	database_name: databaseNameField,
 });
 
-// One SELECT over the system catalogs: every database, then the current
-// database's schemas and objects as an indented tree. It creates nothing, so it
-// needs no CREATE privilege and runs in a READ ONLY transaction.
+// One SELECT over the system catalogs: every database but postgres, then the
+// current database's schemas and objects as an indented tree. It creates
+// nothing, so it needs no CREATE privilege and runs in a READ ONLY transaction.
+// The Neon API hides postgres, and the other tools resolve database_name
+// through it, so without role_name they reject that name.
 const DESCRIBE_DATABASE_QUERY = `
 WITH RECURSIVE
     schemas AS (
@@ -79,7 +82,7 @@ WITH RECURSIVE
 SELECT tree_structure FROM (
     SELECT 0 AS part, NULL::text AS path, ':file_folder: ' || datname || ' (DATABASE)' AS tree_structure
     FROM pg_database
-    WHERE datistemplate = false
+    WHERE datistemplate = false AND datname != 'postgres'
 
     UNION ALL
 
@@ -198,6 +201,17 @@ export const describeBranch = async (
 	}
 };
 
+const describeBranchOutputSchema = z.looseObject({
+	branch: output.Branch,
+	console_url: z.string(),
+	text: z.string().describe("The branch details and database tree as text."),
+	database_structure: z
+		.array(z.array(z.record(z.string(), z.unknown())))
+		.nullable()
+		.describe("`[[], treeRows]`, or null when the tree query failed."),
+	database_structure_error: z.string().nullish(),
+});
+
 export const describeBranchTool = (options: ToolClientOptions) => {
 	const consoleUrl = consoleBaseUrl(options.baseUrl ?? DEFAULT_API_BASE_URL);
 	return bindTool(
@@ -207,11 +221,12 @@ export const describeBranchTool = (options: ToolClientOptions) => {
 			id: publishedId("branches.describe"),
 			title: "Describe Branch",
 			description:
-				"Returns a branch summary, its database names, and a tree of one database's schemas, tables, views, indexes, sequences, and functions. Starts a suspended compute. Branch record only: {{branches.get}}; table names: {{schema.listTables}}; columns: {{schema.describeTable}}.",
+				"Returns a branch summary, its database names, and a tree of one database's schemas, tables, views, indexes, sequences, and functions. Read-only: one catalog query in a READ ONLY transaction, so it changes no data; a suspended compute wakes to run it. Branch record only: {{branches.get}}; table names: {{schema.listTables}}; columns: {{schema.describeTable}}.",
 			inputSchema: describeBranchInputSchema,
+			outputSchema: describeBranchOutputSchema,
 			annotations: sqlReadAnnotations,
 			requiresApproval: false,
-			metadata: SQL_METADATA,
+			metadata: sqlMetadata(true),
 		},
 		(neonClient, input, signal, context) =>
 			describeBranch(neonClient, input, context, consoleUrl, signal),

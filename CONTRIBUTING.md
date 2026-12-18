@@ -54,6 +54,7 @@ pnpm --filter @neon/env test:ci
 | Directory | Holds |
 | --- | --- |
 | `packages/` | Everything published to npm, one directory per package |
+| `python/` | Packages published to PyPI. Each is a uv project with its own CI workflow, outside the pnpm workspace and Changesets. They're released through the same external release repository as the npm packages; each package's `RELEASING.md` has the steps |
 | `internals/` | `@neon-internals/*` — private, never published, bundled into the packages that use them. Currently the credential and env-resolution code shared by the `neon` CLI and `@neon/env`; each has its own README |
 | `tests/` | Test-only workspace packages, currently the live e2e harness |
 
@@ -67,6 +68,7 @@ package's file before changing it:
 
 | Package | Notes |
 | --- | --- |
+| [`@neon/durable-streams`](./packages/durable-streams/CONTRIBUTING.md) | Storage/lifecycle invariants, independent packaging, and full actual-Neon protocol qualification |
 | [`@neon/env`](./packages/env/CONTRIBUTING.md) | Why the credential-reuse half lives in `internals/env-core` rather than on the published surface, and the branch-credential rules |
 | [`neon` CLI](./packages/cli/CONTRIBUTING.md) | Human `-o table` output: no boxes, TTY-aware columns |
 | [`@neon/tools`](./packages/tools/CONTRIBUTING.md) | Tool and input descriptions: generated from the spec, overridden where the spec falls short, enforced by tests |
@@ -89,15 +91,25 @@ Decide the layer before writing the change, and name it in the PR with the reaso
 
 `--help` lists every value an enum flag accepts. If `-y` cannot decide, the error names the flag (and values) to pass. Every command exposes flags for every interactive question so it can run with no TTY (`--agent`, `--project-id`, `--skill`, `--global`, `--oauth`, `--project`, `--template`, …). Coding-agent targeting is `--agent <name>` on `skills`, `plugins`, `mcp`, `init`, and `bootstrap`; detection on `-y`; or omit `-y` in a terminal to pick. `init` and `bootstrap` pass `--agent` to plugins, or to skills and mcp, not both. `link` has no `--agent`. Details: [`AGENTS.md`](./AGENTS.md) (CLI package) and [`packages/cli/AGENTS.md`](./packages/cli/AGENTS.md). Table output: [`packages/cli/CONTRIBUTING.md`](./packages/cli/CONTRIBUTING.md).
 
-## Staging-only features
+## Which CLI commands read `neon.ts`
 
-A CLI feature whose API is only on Neon's staging console ships **staging-only**: the CLI exposes it only when the host requests go to (`--api-host`, else `NEON_API_HOST`) has the staging hostname `console-stage.neon.build`. Everywhere else it is hidden from `--help` and fails with a "coming soon" error. No feature is gated today; Neon Realtime was until its API reached production. To try one, point the CLI at staging with a staging API key:
+Only the [dev workflow commands](./AGENTS.md#which-commands-read-neonts) load or edit `neon.ts`. The API client commands work like the REST API: they act on the resource their arguments name, take the default org, project, and branch from `.neon`, and never evaluate `neon.ts`.
 
 ```bash
-export NEON_API_HOST=https://console-stage.neon.build/api/v2
-export NEON_API_KEY=<staging key>
-neon <command> --help
+neon functions deploy api --src ./api   # deploys from its flags
+neon deploy                             # applies all of neon.ts, including every function it declares
 ```
+
+## Staging-only features
+
+A CLI feature whose API is only on Neon's staging console ships **staging-only**: the CLI exposes it only when the host requests go to (`--api-host`, else the selected named profile's recorded host, else `NEON_API_HOST`) has the staging hostname `console-stage.neon.build`. Everywhere else it is hidden from `--help` and fails with a "coming soon" error. No feature is gated today; Neon Realtime was until its API reached production. To try one, store a staging API key in a named profile that records the staging host, then select that profile:
+
+```bash
+echo "$STAGING_KEY" | neon profile create staging --api-key - --api-host https://console-stage.neon.build/api/v2
+neon --profile staging <command> --help
+```
+
+The profile keeps `--api-host` and `--oauth-host` (for `neon login --profile staging`) until you pass them again; passing the production URL removes them. `NEON_API_HOST` with `NEON_API_KEY` also works.
 
 - **An endpoint that answers HTTP 500 in production but works on staging is most likely staging-only for now** and needs the gate. Production answered the unreleased Realtime route with 500, not 404.
 - **Confirm with the feature's owner that it should be staging-only** before adding or removing a gate.
@@ -240,6 +252,18 @@ headless signup can succeed — and both removed when the run ends. The suite is
 purpose (see `packages/auth/e2e/`): a headless run covers the endpoint table the
 server-side proxy depends on and the password session and JWT handshake; everything that
 needs a browser or an outside party — OAuth, magic link, OTP delivery — is out of scope.
+
+### Durable Streams
+
+`pnpm --filter @neon/durable-streams test:ci` runs offline unit/property tests.
+Its [package development guide](packages/durable-streams/CONTRIBUTING.md) covers
+the independent `test:e2e` qualification: actual Neon Postgres, Realtime, Object
+Storage, deployed Functions, the complete upstream protocol suite, and recovery.
+It uses the shared harness credential contract (`NEON_API_KEY`, `NEON_ORG_ID`,
+optional `NEON_PROJECT_ID` and `NEON_API_BASE_URL`) in a dedicated throwaway org.
+`.github/workflows/e2e-durable-streams.yml` maps the existing
+`NEON_TEST_API_KEY` secret and `NEON_TEST_ORG_ID` variable; secret-bearing jobs
+skip fork and Dependabot PRs. See the package README for current release availability.
 
 ### In CI
 

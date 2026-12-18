@@ -190,3 +190,52 @@ describe("oauth2 client against Better Auth with the OAuth provider", () => {
 		expect(result.data?.user.id).toBe("u1");
 	});
 });
+
+describe("oauth2 client error fields on the public methods", () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		BETTER_AUTH_METHODS_CACHE.clearSessionCache();
+	});
+
+	const rejectWith = (status: number, body: Record<string, string>) => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () =>
+				Response.json(body, {
+					status,
+					statusText: status === 401 ? "Unauthorized" : "Bad Request",
+				}),
+			),
+		);
+	};
+
+	test("consent rejects with the OAuth error fields and message", async () => {
+		rejectWith(400, {
+			error: "invalid_request",
+			error_description: "The authorization request has expired",
+		});
+		const auth = createAuthClient("https://auth.example.com");
+		await expect(
+			auth.oauth2.consent({ accept: true }),
+		).rejects.toMatchObject({
+			status: 400,
+			code: "validation_failed",
+			message: "The authorization request has expired",
+			oauthError: "invalid_request",
+			oauthErrorDescription: "The authorization request has expired",
+		});
+	});
+
+	test("publicClient rejects with the OAuth error fields and message", async () => {
+		rejectWith(401, { error: "invalid_token" });
+		const auth = createAuthClient("https://auth.example.com");
+		await expect(
+			auth.oauth2.publicClient({ query: { client_id: "abc" } }),
+		).rejects.toMatchObject({
+			status: 401,
+			code: "invalid_credentials",
+			message: "invalid_token",
+			oauthError: "invalid_token",
+		});
+	});
+});

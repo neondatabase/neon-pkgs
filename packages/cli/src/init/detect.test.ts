@@ -1,7 +1,9 @@
+import { recordCredentialInputs } from "@neon-internals/cli-core/auth_selection";
 import { describe, expect, test } from "vitest";
 import { NeonApiError } from "../api.js";
 import { AuthRefreshError } from "../auth.js";
 import { ConfigInstallFailed } from "../commands/config.js";
+import { pluginsGitError } from "../plugins/plan.js";
 import { collectDetectedAgents } from "./detect.js";
 import {
 	initEndProperties,
@@ -188,6 +190,8 @@ describe("init funnel payloads", () => {
 			argv: ["init", "-y"],
 			detection: {
 				authenticated: false,
+				credentialUnreadable: false,
+				expiredSession: "my-profile",
 				emptyDirectory: true,
 				interactive: false,
 				hostAgent: null,
@@ -199,6 +203,7 @@ describe("init funnel payloads", () => {
 		expect(start.flags).toEqual(["--yes"]);
 		expect(start.authenticated).toBe(false);
 		expect(JSON.stringify(start)).not.toMatch(/api[-_]?key/i);
+		expect(JSON.stringify(start)).not.toContain("my-profile");
 	});
 
 	test("end uses null for choices that were not reached", () => {
@@ -207,6 +212,7 @@ describe("init funnel payloads", () => {
 			mode: null,
 			agentSetup: null,
 			agentsInstalled: [],
+			toolingInstalled: [],
 			link: null,
 			config: null,
 			services: null,
@@ -215,6 +221,7 @@ describe("init funnel payloads", () => {
 		});
 		expect(end.mode).toBeNull();
 		expect(end.agent_setup).toBeNull();
+		expect(end.tooling_installed).toEqual([]);
 		expect(end.outcome).toBe("aborted");
 		expect(end.error_step).toBeNull();
 		expect(end.error_code).toBeNull();
@@ -234,6 +241,7 @@ describe("init funnel payloads", () => {
 			mode: "recommended",
 			agentSetup: "plugin",
 			agentsInstalled: [],
+			toolingInstalled: [],
 			link: "linked",
 			config: null,
 			services: null,
@@ -255,6 +263,7 @@ describe("init funnel payloads", () => {
 			mode: "recommended",
 			agentSetup: "plugin",
 			agentsInstalled: [],
+			toolingInstalled: [],
 			link: "linked",
 			config: "created",
 			services: ["postgres"],
@@ -280,6 +289,7 @@ describe("init funnel payloads", () => {
 			mode: "recommended",
 			agentSetup: "plugin",
 			agentsInstalled: [],
+			toolingInstalled: [],
 			link: "linked",
 			config: "created",
 			services: ["postgres"],
@@ -298,12 +308,56 @@ describe("init funnel payloads", () => {
 		expect(end.error_steps).toEqual(["plugins", "env_pull"]);
 	});
 
+	test("end replaces the profile name the run selected, keeping the error code", () => {
+		recordCredentialInputs({
+			apiKeyFlag: "",
+			apiKeyEnv: "",
+			profileEnv: "",
+			profileFlag: "alice-secret",
+			configDir: "",
+		});
+		try {
+			const end = initEndProperties({
+				initRunId: "run-1",
+				mode: "recommended",
+				agentSetup: null,
+				agentsInstalled: [],
+				toolingInstalled: [],
+				link: null,
+				config: null,
+				services: null,
+				outcome: "error",
+				errors: [
+					{
+						step: "link",
+						error: new Error(
+							'Not signed in: profile "alice-secret" has no stored credential, and this shell has no terminal to start a browser sign-in from.\nSign in with a browser on this machine: `neon login --profile alice-secret`',
+						),
+					},
+				],
+			});
+			expect(end.error_code).toBe("NOT_SIGNED_IN");
+			expect(end.error_message).toBe(
+				'Not signed in: profile "<redacted profile>" has no stored credential, and this shell has no terminal to start a browser sign-in from.\nSign in with a browser on this machine: `neon login --profile <redacted profile>`',
+			);
+		} finally {
+			recordCredentialInputs({
+				apiKeyFlag: "",
+				apiKeyEnv: "",
+				profileEnv: "",
+				profileFlag: "",
+				configDir: "",
+			});
+		}
+	});
+
 	test("end caps the error message", () => {
 		const end = initEndProperties({
 			initRunId: "run-1",
 			mode: null,
 			agentSetup: null,
 			agentsInstalled: [],
+			toolingInstalled: [],
 			link: null,
 			config: null,
 			services: null,
@@ -321,6 +375,16 @@ describe("initErrorCode", () => {
 			"a plugins CLI failure",
 			new Error("plugins CLI failed."),
 			"PLUGINS_CLI_FAILED",
+		],
+		[
+			"a plugins step without git",
+			pluginsGitError({ kind: "missing" }),
+			"GIT_NOT_FOUND",
+		],
+		[
+			"a plugins step with a git that does not run",
+			pluginsGitError({ kind: "broken", detail: "exit code 1" }),
+			"GIT_NOT_FOUND",
 		],
 		[
 			"a dependency install failure",

@@ -1,5 +1,7 @@
 import type { NeonClient } from "@neon/sdk";
+import { NeonDbError } from "@neondatabase/serverless";
 import * as z from "zod";
+import { NeonToolCallerError } from "../../caller-error.js";
 import {
 	bindTool,
 	publishedId,
@@ -15,11 +17,10 @@ import {
 	computeIdField,
 	databaseNameField,
 	projectIdField,
-	refuseInReadOnly,
 	resolveConnection,
 	roleNameField,
-	SQL_METADATA,
 	sqlClient,
+	sqlMetadata,
 } from "./connection.js";
 import {
 	capRows,
@@ -123,6 +124,43 @@ export const runTransaction = async (
 	);
 };
 
+/**
+ * Each statement as its own request, outside a transaction, so statements Postgres
+ * refuses in a transaction block (`CREATE INDEX CONCURRENTLY`) run. Stops at the first
+ * failure; the statements before it stay applied, and the error says how many.
+ */
+export const runStatementsInOrder = async (
+	neonClient: NeonClient<true>,
+	target: ConnectionTarget,
+	statements: readonly string[],
+	context: NeonToolExecutionContext,
+	signal?: AbortSignal,
+): Promise<Row[][]> => {
+	const connection = await resolveConnection(
+		neonClient,
+		target,
+		context,
+		signal,
+	);
+	const query = sqlClient(connection.uri, signal);
+	const results: Row[][] = [];
+	for (const [index, statement] of statements.entries()) {
+		try {
+			results.push(await query.query(statement));
+		} catch (error) {
+			if (
+				statements.length > 1 &&
+				(error instanceof NeonDbError ||
+					error instanceof NeonToolCallerError)
+			) {
+				error.message = `Applied ${index} of ${statements.length} statements; statement ${index + 1} failed: ${error.message}`;
+			}
+			throw error;
+		}
+	}
+	return results;
+};
+
 export const explainStatement = (
 	neonClient: NeonClient<true>,
 	input: {
@@ -144,6 +182,17 @@ export const explainStatement = (
 	);
 };
 
+export const sqlRowsOutputSchema = z.array(z.record(z.string(), z.unknown()));
+
+const sqlResultOutputSchema = z.looseObject({
+	rows: sqlRowsOutputSchema.describe("Result rows, keyed by column name."),
+	totalRowCount: z.number().describe("Rows the statement returned."),
+	truncated: z
+		.boolean()
+		.describe("Whether rows holds fewer than totalRowCount."),
+	note: z.string().nullish(),
+});
+
 export const runSqlTool = (options: ToolClientOptions) =>
 	bindTool(
 		options,
@@ -152,11 +201,12 @@ export const runSqlTool = (options: ToolClientOptions) =>
 			id: publishedId("sql.run"),
 			title: "Run SQL",
 			description:
-				"Runs one SQL statement on a branch's database and returns its rows. After a prepare step, pass its temporary branch_id. NEVER run destructive SQL autonomously; always ask the user first.",
+				"Runs one SQL statement on a branch's database and returns its rows. For several statements, send one per call or use {{sql.runTransaction}}. After a prepare step, pass its temporary branch_id. NEVER run destructive SQL autonomously: run it only when the user's own message asks for it and unambiguously identifies its target; otherwise ask first.",
 			inputSchema: runSqlInputSchema,
+			outputSchema: sqlResultOutputSchema,
 			annotations: sqlWriteAnnotations,
 			requiresApproval: true,
-			metadata: SQL_METADATA,
+			metadata: sqlMetadata(true),
 		},
 		async (neonClient, input, signal, context) =>
 			capRows(
@@ -179,14 +229,14 @@ export const runSqlTransactionTool = (options: ToolClientOptions) =>
 			id: publishedId("sql.runTransaction"),
 			title: "Run SQL Transaction",
 			description:
-				"Runs several SQL statements in one transaction and returns each one's rows. After a prepare step, pass its temporary branch_id. NEVER run destructive SQL autonomously; always ask the user first.",
+				"Runs several SQL statements in one transaction and returns each one's rows. After a prepare step, pass its temporary branch_id. NEVER run destructive SQL autonomously: run it only when the user's own message asks for it and unambiguously identifies its target; otherwise ask first.",
 			inputSchema: runSqlTransactionInputSchema,
+			outputSchema: z.array(sqlResultOutputSchema),
 			annotations: sqlWriteAnnotations,
 			requiresApproval: true,
-			metadata: SQL_METADATA,
+			metadata: sqlMetadata(false),
 		},
 		async (neonClient, input, signal, context) => {
-			refuseInReadOnly(context);
 			const results = await runTransaction(
 				neonClient,
 				input,
@@ -208,9 +258,10 @@ export const explainSqlTool = (options: ToolClientOptions) =>
 			description:
 				"Returns a statement's execution plan as JSON. analyze true executes it, side effects included, so never analyze potentially destructive SQL autonomously. For rows, use {{sql.run}}.",
 			inputSchema: explainSqlInputSchema,
+			outputSchema: sqlRowsOutputSchema,
 			annotations: sqlWriteAnnotations,
 			requiresApproval: true,
-			metadata: SQL_METADATA,
+			metadata: sqlMetadata(true),
 		},
 		(neonClient, input, signal, context) =>
 			explainStatement(neonClient, input, context, signal),

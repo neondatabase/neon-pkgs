@@ -31,6 +31,8 @@ import {
 	canDropProfilesFile,
 	credentialsDisplay,
 	DEFAULT_PROFILE,
+	type HostUpdate,
+	hostsOf,
 	isKeyringPointer,
 	KEYRING_CREDENTIALS,
 	listProfiles,
@@ -50,9 +52,20 @@ import prompts from "prompts";
 import type yargs from "yargs";
 import { getApiClient, isNeonApiError, type NeonApiClient } from "../api.js";
 import { auth, revokeToken } from "../auth.js";
-import { setAuthContext } from "../auth_context.js";
+import {
+	authAudience,
+	ciKeyGuidance,
+	setAuthContext,
+	signInGuidance,
+} from "../auth_context.js";
 import { storeFor } from "../credential_io.js";
-import { isCi } from "../env.js";
+import { isCi, isInteractiveTerminal } from "../env.js";
+import {
+	type Hosts,
+	hostsForProfile,
+	hostUpdateFor,
+	issuingHosts,
+} from "../hosts.js";
 import { log } from "../log.js";
 import {
 	identityFromAuthDetails,
@@ -61,6 +74,7 @@ import {
 	notAnApiKeyMessage,
 } from "../profile_keys.js";
 import {
+	alreadyInvalid,
 	type OutgoingCredential,
 	readOutgoingCredential,
 	retirePreviousCredential,
@@ -68,6 +82,7 @@ import {
 	withdrawKey,
 } from "../retire_credential.js";
 import type { CommonProps } from "../types.js";
+import { getCliName } from "../utils/cli_name.js";
 import { noPassthrough, single } from "../utils/flags.js";
 import { writer } from "../writer.js";
 import { orgIdForProject } from "./api_keys.js";
@@ -195,7 +210,8 @@ export const builder = (argv: yargs.Argv) =>
 						"$0 profile create work --keyring",
 						"Store the credential in the OS keyring instead of a file",
 					),
-			async (args) => await create(args as unknown as CreateProps),
+			async (args) =>
+				await create(withProfileHosts(args as unknown as CreateProps)),
 		)
 		.command(
 			"rotate-key <name>",
@@ -211,7 +227,9 @@ export const builder = (argv: yargs.Argv) =>
 					.check(noPassthrough("profile rotate-key")),
 			async (args) =>
 				await rotateKey(
-					args as unknown as ProfileProps & { name: string },
+					withProfileHosts(
+						args as unknown as ProfileProps & { name: string },
+					),
 				),
 		)
 		.command(
@@ -234,16 +252,26 @@ export const builder = (argv: yargs.Argv) =>
 					.check(noPassthrough("profile remove")),
 			async (args) =>
 				await remove(
-					args as unknown as ProfileProps & {
-						name: string;
-						yes: boolean;
-					},
+					withProfileHosts(
+						args as unknown as ProfileProps & {
+							name: string;
+							yes: boolean;
+						},
+					),
 				),
 		);
 
 export const handler = (_args: yargs.Arguments) => {
 	/* subcommands only */
 };
+
+/**
+ * These subcommands act on the profile they name, which credential selection never picked, so
+ * the hosts the middleware resolved may belong to another profile.
+ */
+const withProfileHosts = <T extends ProfileProps & { name: string }>(
+	props: T,
+): T => ({ ...props, ...hostsForProfile(props.configDir, props.name) });
 
 /**
  * Refuse a global credential flag that a `profile` subcommand cannot honour.
@@ -377,6 +405,8 @@ const list = async (props: ProfileProps) => {
 		return {
 			active: p.name === active ? "*" : "",
 			name: p.name,
+			...(p.apiHost !== undefined ? { apiHost: p.apiHost } : {}),
+			...(p.oauthHost !== undefined ? { oauthHost: p.oauthHost } : {}),
 			account: p.label ?? p.userId ?? storedUserId ?? "-",
 			auth,
 			scope:
@@ -394,10 +424,24 @@ const list = async (props: ProfileProps) => {
 		};
 	});
 
-	writer(props).end(rows, {
-		title: "Profiles",
-		fields: ["active", "name", "account", "auth", "credentials", "scope"],
-	});
+	const fields = [
+		"active",
+		"name",
+		"account",
+		"auth",
+		"credentials",
+		"scope",
+	] as const;
+	if (props.output !== "table") {
+		writer(props).end(rows, { title: "Profiles", fields });
+		return;
+	}
+	// Table headers are title-cased from snake_case, so `api_host` reads "API Host". A column no
+	// profile fills is left out.
+	writer(props).end(
+		rows.map(({ apiHost, ...row }) => ({ ...row, api_host: apiHost })),
+		{ title: "Profiles", fields: [...fields, "api_host"] },
+	);
 };
 
 const credentialsListValue = (
@@ -585,6 +629,8 @@ const create = async (props: CreateProps) => {
 	assertValidProfileName(name);
 	// Before the key is read from stdin, verified against the API, or minted in a browser.
 	assertProfilesUsable(props.configDir, name);
+	const hosts = hostUpdateFor(name);
+	const previousHosts = issuingHosts(props.configDir, name, props);
 	if (props.keyring === true) {
 		storeFor(props.configDir).assertKeyringWritable(
 			existingLocation(props.configDir, name)?.storage === "keyring"
@@ -603,7 +649,7 @@ const create = async (props: CreateProps) => {
 				"--mint creates a new key, so it cannot be combined with --api-key. Drop one.",
 			);
 		}
-		await createByMinting(props);
+		await createByMinting(props, hosts, previousHosts);
 		return;
 	}
 
@@ -621,7 +667,7 @@ const create = async (props: CreateProps) => {
 		// same thing `--mint` says, since the two ways out are the same.
 		if (isCi() && props.forceAuth !== true) {
 			throw new Error(
-				`\`neon profile create ${name}\` with no key signs in through the browser, which cannot happen in CI. Pass a key instead: \`neon profile create ${name} --api-key "$KEY"\`, or pipe it with \`echo "$KEY" | neon profile create ${name} --api-key -\`.`,
+				`\`neon profile create ${name}\` with no key signs in through the browser, which cannot happen in CI. ${ciKeyGuidance(getCliName(), name, true)}`,
 			);
 		}
 		const at = locationForCreate(props.configDir, name, props.keyring);
@@ -636,6 +682,7 @@ const create = async (props: CreateProps) => {
 				_: ["auth"],
 				profile: name,
 				keyring: props.keyring,
+				hosts,
 			})) === ""
 		) {
 			throw new Error(
@@ -644,7 +691,11 @@ const create = async (props: CreateProps) => {
 		}
 		// authFlow retires keyring replacements; repeating it here would revoke the session twice.
 		if (at.storage !== "keyring") {
-			await retirePreviousCredential(props, name, previous);
+			await retirePreviousCredential(
+				{ ...props, ...previousHosts },
+				name,
+				previous,
+			);
 		}
 		const signedIn = readProfiles(props.configDir, log.warning)?.profiles[
 			name
@@ -691,7 +742,7 @@ const create = async (props: CreateProps) => {
 		}),
 	);
 	try {
-		recordProfile(props, name, at, identity);
+		recordProfile(props, name, at, identity, hosts);
 	} catch (err) {
 		if (at.storage === "keyring" && existing?.storage !== "keyring") {
 			warnIfKeyringRollbackUnconfirmed(
@@ -701,7 +752,12 @@ const create = async (props: CreateProps) => {
 		}
 		throw err instanceof Error ? err : new Error(String(err));
 	}
-	await retirePreviousCredential(props, name, previous, apiKey);
+	await retirePreviousCredential(
+		{ ...props, ...previousHosts },
+		name,
+		previous,
+		apiKey,
+	);
 	if (at.storage === "keyring" && existing?.storage === "file") {
 		deleteLeftoverOwnedFile(props.configDir, existing.path, name);
 	}
@@ -769,18 +825,21 @@ const report = (
 	},
 ): void => {
 	const out = writer(props);
+	const entry = readProfiles(props.configDir)?.profiles[record.name];
+	const hosts = entry === undefined ? {} : hostsOf(entry);
 	if (props.output === "table") {
 		log.info(
-			'Profile "%s" now holds %s for %s (%s), in %s',
+			'Profile "%s" now holds %s for %s (%s), in %s%s',
 			record.name,
 			record.auth,
 			record.account,
 			record.scope,
 			record.credentials,
+			hosts.apiHost !== undefined ? `, for ${hosts.apiHost}` : "",
 		);
 		return;
 	}
-	out.end(record as never, {
+	out.end({ ...record, ...hosts } as never, {
 		fields: [
 			"name",
 			"account",
@@ -799,11 +858,13 @@ const recordProfile = (
 	name: string,
 	at: CredentialLocation,
 	identity: { label?: string; userId?: string },
+	hosts: HostUpdate,
 ): void => {
 	upsertProfile(props.configDir, name, {
 		credentials: at.storage === "keyring" ? KEYRING_CREDENTIALS : at.path,
 		...(identity.label ? { label: identity.label } : {}),
 		...(identity.userId ? { userId: identity.userId } : {}),
+		...hosts,
 	});
 };
 
@@ -815,14 +876,18 @@ const recordProfile = (
  * it, so no half-forgotten login is left behind — which also means the file holds exactly one
  * credential, for exactly one account.
  */
-const createByMinting = async (props: CreateProps) => {
+const createByMinting = async (
+	props: CreateProps,
+	hosts: HostUpdate,
+	previousHosts: Hosts,
+) => {
 	const { name } = props;
 
 	// `authFlow` refuses to open a browser in CI; minting calls `auth` directly and so has to
 	// make the same check itself, or this would sit waiting for a login nobody can complete.
 	if (isCi() && props.forceAuth !== true) {
 		throw new Error(
-			`--mint needs a browser sign-in, which cannot happen in CI. Mint the key with \`neon api-keys create --name ${name}\` and pipe it in: echo "$KEY" | neon profile create ${name} --api-key -`,
+			`--mint needs a browser sign-in, which cannot happen in CI. ${ciKeyGuidance(getCliName(), name, true)}`,
 		);
 	}
 
@@ -846,7 +911,10 @@ const createByMinting = async (props: CreateProps) => {
 	// Sign in before anything else that needs an API call. `profile` commands skip
 	// `ensureAuth`, so this invocation has no API client of its own — the session minted here
 	// is the only credential available, and `--project-id` needs one to find the owning org.
-	const tokenSet = await auth(oauthProps);
+	const tokenSet = await auth(oauthProps, {
+		profile: name,
+		explicitProfile: true,
+	});
 	const session = getApiClient({
 		apiKey: tokenSet.access_token ?? "",
 		apiHost: props.apiHost,
@@ -884,7 +952,7 @@ const createByMinting = async (props: CreateProps) => {
 			}),
 		);
 		try {
-			recordProfile(props, name, at, identity);
+			recordProfile(props, name, at, identity, hosts);
 		} catch (err) {
 			if (at.storage === "keyring" && existing?.storage !== "keyring") {
 				warnIfKeyringRollbackUnconfirmed(
@@ -896,7 +964,12 @@ const createByMinting = async (props: CreateProps) => {
 			}
 			throw err instanceof Error ? err : new Error(String(err));
 		}
-		await retirePreviousCredential(props, name, previous, minted.key);
+		await retirePreviousCredential(
+			{ ...props, ...previousHosts },
+			name,
+			previous,
+			minted.key,
+		);
 		if (at.storage === "keyring" && existing?.storage === "file") {
 			deleteLeftoverOwnedFile(props.configDir, existing.path, name);
 		}
@@ -916,13 +989,18 @@ const createByMinting = async (props: CreateProps) => {
 	} finally {
 		// A key minted but never written is unreachable, so it must not be left live.
 		if (minted !== undefined && !keyIsReachable) {
-			if (await withdrawKey(session, mintedScope, minted.id)) {
+			const withdrawal = await withdrawKey(
+				session,
+				mintedScope,
+				minted.id,
+			);
+			if (withdrawal.revoked) {
 				log.info(
 					`Revoked the key that was minted but not stored (id ${minted.id}).`,
 				);
 			} else {
 				log.warning(
-					`Minted key ${minted.id} could be neither stored nor revoked, and may still be live. Remove it with: neon api-keys revoke ${minted.id}${mintedScope.orgId ? ` --org-id ${mintedScope.orgId}` : ""}`,
+					`Minted key ${minted.id} could be neither stored nor revoked (${withdrawal.reason}), and may still be live. Remove it with: neon api-keys revoke ${minted.id}${mintedScope.orgId ? ` --org-id ${mintedScope.orgId}` : ""}`,
 				);
 			}
 		}
@@ -997,12 +1075,12 @@ const mintKey = async (
 		return { id: data.id, key: data.key, name: data.name };
 	}
 
-	const withdrawn = await withdrawKey(client, scope, data.id);
+	const withdrawal = await withdrawKey(client, scope, data.id);
 	throw new Error(
 		`${problem} ${
-			withdrawn
+			withdrawal.revoked
 				? "The key has been revoked; nothing was stored."
-				: `The key could NOT be revoked and may still be live. Remove it with \`neon api-keys revoke ${data.id}${scope.orgId ? ` --org-id ${scope.orgId}` : ""}\`.`
+				: `The key could NOT be revoked (${withdrawal.reason}) and may still be live. Remove it with \`neon api-keys revoke ${data.id}${scope.orgId ? ` --org-id ${scope.orgId}` : ""}\`.`
 		}`,
 	);
 };
@@ -1021,7 +1099,17 @@ const rotateKey = async (props: ProfileProps & { name: string }) => {
 	const credential = await usableCredential(props, at);
 	if (credential === null) {
 		throw new Error(
-			`Profile "${name}" has no usable credential to mint with. Replace it with \`neon profile create ${name} --mint\`.`,
+			`Profile "${name}" has no usable credential to mint with.\n${signInGuidance(
+				{
+					cli: getCliName(),
+					profile: name,
+					explicitProfile: true,
+					audience: authAudience({ forceAuth: props.forceAuth }),
+					commands: {
+						signIn: `${getCliName()} profile create ${name} --mint`,
+					},
+				},
+			)}`,
 		);
 	}
 	// Rotating a *key* is what this command is for. An OAuth profile would otherwise be
@@ -1131,13 +1219,15 @@ const rotateKey = async (props: ProfileProps & { name: string }) => {
 		apiKey: created.key,
 		apiHost: props.apiHost,
 	});
-	if (await withdrawKey(rotated, scope, previousKeyId)) {
+	const withdrawal = await withdrawKey(rotated, scope, previousKeyId);
+	if (withdrawal.revoked) {
 		log.info("Revoked the previous key (id %d)", previousKeyId);
 		return;
 	}
 	log.warning(
-		"Stored the new key, but could not revoke the previous one (id %d) — it may still be live. Revoke it with: neon api-keys revoke %d%s",
+		"Stored the new key, but could not revoke the previous one (id %d): %s. It may still be live. Revoke it with: neon api-keys revoke %d%s",
 		previousKeyId,
+		withdrawal.reason,
 		previousKeyId,
 		scope.orgId ? ` --org-id ${scope.orgId}` : "",
 	);
@@ -1154,14 +1244,9 @@ const remove = async (props: ProfileProps & { name: string; yes: boolean }) => {
 	const profile = resolveProfile(props.configDir, name);
 
 	if (!props.yes) {
-		// Both halves, as every other prompt in the CLI checks. `isCi()` alone left the shape
-		// a pipeline actually produces — stdin held by a pipe, `CI` unset — where `prompts`
-		// draws a question nobody can answer: with stdin open it waits for input that never
-		// comes, and at EOF it resolves to nothing, the event loop drains, and the process
-		// exits 0 having removed nothing. Exiting 0 is the worse half: an agent reads success.
-		if (isCi() || !process.stdin.isTTY) {
+		if (!isInteractiveTerminal()) {
 			throw new Error(
-				"Refusing to remove a profile without confirmation when stdin is not a terminal. Pass --yes.",
+				"No interactive terminal. Removing a profile requires confirmation; re-run interactively or pass --yes.",
 			);
 		}
 		const who = profile.label ?? profile.userId ?? "unknown account";
@@ -1216,11 +1301,16 @@ const remove = async (props: ProfileProps & { name: string; yes: boolean }) => {
 				apiKey: stored.apiKey,
 				apiHost: props.apiHost,
 			});
-			if (await withdrawKey(client, scope, keyId)) {
+			const withdrawal = await withdrawKey(client, scope, keyId);
+			if (withdrawal.revoked) {
 				log.info(`Revoked the API key (id ${keyId})`);
+			} else if (alreadyInvalid(withdrawal)) {
+				log.info(
+					`The API key (id ${keyId}) was already invalid on ${new URL(props.apiHost).host}; nothing to revoke there`,
+				);
 			} else {
 				log.warning(
-					`Could not revoke the API key (id ${keyId}) — it may still be live. Remove it with: neon api-keys revoke ${keyId}${scope.orgId ? ` --org-id ${scope.orgId}` : ""}`,
+					`Could not revoke the API key (id ${keyId}): ${withdrawal.reason}. It may still be live. Remove it with: neon api-keys revoke ${keyId}${scope.orgId ? ` --org-id ${scope.orgId}` : ""}`,
 				);
 			}
 		}

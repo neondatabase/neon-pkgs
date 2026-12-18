@@ -55,7 +55,7 @@ export const commandManifest: CommandEntry[] = [
 	},
 	{
 		command: "me",
-		describe: "Show current user",
+		describe: "Show the current user, organization, or Claimable project",
 		load: () => import("./user.js"),
 	},
 	{
@@ -203,7 +203,7 @@ export const commandManifest: CommandEntry[] = [
 		load: () => import("./skills.js"),
 	},
 	{
-		command: "ask",
+		command: "ask [question]",
 		describe: "Ask a question about Neon",
 		load: () => import("./ask.js"),
 	},
@@ -213,7 +213,7 @@ export const commandManifest: CommandEntry[] = [
 		load: () => import("./feedback.js"),
 	},
 	{
-		command: "docs",
+		command: "docs [terms]",
 		describe: "Search neon.com docs, guides, and more",
 		load: () => import("./docs.js"),
 	},

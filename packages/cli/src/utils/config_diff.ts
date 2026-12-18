@@ -197,6 +197,40 @@ const serviceFieldChanges = (change: AppliedChange): FieldChange[] => {
 	);
 };
 
+const stringList = (value: unknown): string[] =>
+	Array.isArray(value)
+		? value.filter((entry): entry is string => typeof entry === "string")
+		: [];
+
+const functionEnvLines = (
+	change: AppliedChange,
+	paint: ReturnType<typeof palette>,
+): string[] => {
+	const rows: [
+		label: string,
+		keys: string[],
+		paintKeys: (s: string) => string,
+	][] = [
+		["env set", stringList(change.details?.envSet), paint.added],
+		["env unset", stringList(change.details?.envUnset), paint.removed],
+		["config set", stringList(change.details?.configSet), paint.added],
+		[
+			"config unset",
+			stringList(change.details?.configUnset),
+			paint.removed,
+		],
+	];
+	const present = rows.filter(([, keys]) => keys.length > 0);
+	const widest = present.some(([label]) => label.startsWith("config"))
+		? "config unset"
+		: "env unset";
+	const width = widest.length + 2;
+	return present.map(
+		([label, keys, paintKeys]) =>
+			`      ${label.padEnd(width)}${paintKeys(keys.join(", "))}`,
+	);
+};
+
 export const renderAppliedChanges = (
 	changes: AppliedChange[],
 	title: string,
@@ -230,6 +264,9 @@ export const renderAppliedChanges = (
 			lines.push(
 				...renderFieldLines(serviceFieldChanges(service), paint),
 			);
+		}
+		if (service.identifier.startsWith("function:")) {
+			lines.push(...functionEnvLines(service, paint));
 		}
 	}
 

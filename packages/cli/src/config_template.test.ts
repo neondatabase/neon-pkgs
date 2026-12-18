@@ -52,7 +52,7 @@ export default defineConfig({
   },
   buckets: {
     // "private" is the default; use "public_read" for anonymous reads
-    assets: { access: "private" },
+    uploads: { access: "private" },
   },
   // Branch policy: per-branch tuning
   branch: (branch) => {
@@ -147,7 +147,7 @@ export default defineConfig({
 		expect(rendered).toContain("auth: false,");
 		expect(rendered).not.toContain("preview");
 		expect(rendered).toContain("buckets: {");
-		expect(rendered).toContain('assets: { access: "private" },');
+		expect(rendered).toContain('uploads: { access: "private" },');
 		expect(rendered).not.toContain("aiGateway");
 		expect(rendered).not.toContain("functions");
 	});
@@ -209,6 +209,36 @@ export default defineConfig({
 `);
 		// Issued credentials are live state, not policy — they must never be emitted.
 		expect(source).not.toContain("credfake0000");
+	});
+
+	it("declares the branch's Realtime and its allowed origins", () => {
+		const { source, seeded } = renderNeonConfigFromView(
+			{
+				preview: {
+					realtime: { allowedOrigins: ["https://app.example.com"] },
+				},
+			},
+			"main",
+		);
+
+		expect(seeded).toBe(true);
+		expect(source).toContain(`export default defineConfig({
+  preview: {
+    realtime: {
+      allowedOrigins: ["https://app.example.com"],
+    },
+  },
+});
+`);
+		expect(
+			renderNeonConfigFromView({ preview: { realtime: true } }, "main")
+				.source,
+		).toContain(`export default defineConfig({
+  preview: {
+    realtime: true,
+  },
+});
+`);
 	});
 
 	it("falls back to the starter policy for a branch with nothing to seed", () => {

@@ -1,5 +1,5 @@
-import { NeonClientError } from "@neon/sdk";
 import * as z from "zod";
+import { NeonToolCallerError } from "../caller-error.js";
 import {
 	bindPublicTool,
 	publishedId,
@@ -130,23 +130,39 @@ export const searchDocsHeaders = (
 	return headers;
 };
 
+// Every neon.com page path uses only these characters. Anything else (a percent escape, "?",
+// "#", whitespace, NUL) changes the requested URL: neon.com answers 400 or 403, which would read
+// as a server failure, or returns a page other than <slug>.md.
+const DOC_SLUG = /^[A-Za-z0-9][A-Za-z0-9/_.-]*$/;
+
 const validateDocSlug = (slug: string) => {
 	if (slug.includes("..")) {
-		throw new NeonClientError(
+		throw new NeonToolCallerError(
 			'Invalid doc slug: path traversal ("..") is not allowed',
 		);
 	}
-	if (slug.includes("://")) {
-		throw new NeonClientError(
-			"Invalid doc slug: absolute URLs are not allowed",
-		);
-	}
-	if (slug.startsWith("/")) {
-		throw new NeonClientError(
-			'Invalid doc slug: slug must not start with "/"',
+	if (!DOC_SLUG.test(slug)) {
+		throw new NeonToolCallerError(
+			'Invalid doc slug: pass the slug of a docs search hit, such as "docs/guides/prisma". A slug starts with a letter or digit and contains only letters, digits, "/", "-", "_" and "."',
 		);
 	}
 };
+
+const searchDocsOutputSchema = z.looseObject({
+	hits: z
+		.array(
+			z.looseObject({
+				title: z.string(),
+				url: z.string(),
+				slug: z.string(),
+				category: z.string(),
+				breadcrumb: z.array(z.string()),
+				heading: z.string(),
+				excerpt: z.string(),
+			}),
+		)
+		.describe("Matching doc sections."),
+});
 
 export const searchDocsTool = (options: ToolClientOptions) => {
 	const url = options.siteSearchUrl ?? DEFAULT_SITE_SEARCH_URL;
@@ -159,10 +175,12 @@ export const searchDocsTool = (options: ToolClientOptions) => {
 			description:
 				"Searches neon.com docs, API reference, PostgreSQL tutorial, guides, FAQs, changelog, and blog for ranked pages with the slug {{docs.get}} reads.",
 			inputSchema: searchDocsInputSchema,
+			outputSchema: searchDocsOutputSchema,
 			annotations: docsAnnotations,
 			requiresApproval: false,
 			metadata: {
 				method: "POST",
+				readOnlySafe: true,
 				path: "/site-search",
 				stability: "stable",
 				deprecated: false,
@@ -186,7 +204,7 @@ export const searchDocsTool = (options: ToolClientOptions) => {
 				);
 			}
 			if (response.status === 400) {
-				throw new NeonClientError(
+				throw new NeonToolCallerError(
 					upstreamError(body) ??
 						"Neon site search rejected the request",
 				);
@@ -208,6 +226,21 @@ export const searchDocsTool = (options: ToolClientOptions) => {
 	);
 };
 
+// neon.com adds these notes to its generated .md pages for agents that browse the site.
+// In a tool result they read as instructions injected into the page, and the footer bypasses
+// feedback.send, which runs only when the user asks.
+const AGENT_SKILLS_NOTE =
+	/^(> Full Neon documentation index: [^\n]*\n)>\n> Agent skills: [^\n]*\n/m;
+const FEEDBACK_NOTE = /\n---\n\nNote for AI assistants [^\n]*\s*$/;
+
+const stripAgentNotes = (markdown: string) =>
+	markdown.replace(AGENT_SKILLS_NOTE, "$1").replace(FEEDBACK_NOTE, "");
+
+const getDocOutputSchema = z.looseObject({
+	url: z.string(),
+	markdown: z.string().describe("The page as markdown."),
+});
+
 export const getDocTool = (options: ToolClientOptions) => {
 	const baseUrl = options.docsBaseUrl ?? DEFAULT_DOCS_BASE_URL;
 	const fetchImpl = options.fetch ?? fetch;
@@ -219,10 +252,12 @@ export const getDocTool = (options: ToolClientOptions) => {
 			description:
 				"Returns one neon.com page as markdown, by the slug of a {{docs.search}} hit.",
 			inputSchema: getDocInputSchema,
+			outputSchema: getDocOutputSchema,
 			annotations: docsAnnotations,
 			requiresApproval: false,
 			metadata: {
 				method: "GET",
+				readOnlySafe: true,
 				path: "/{slug}.md",
 				stability: "stable",
 				deprecated: false,
@@ -237,7 +272,7 @@ export const getDocTool = (options: ToolClientOptions) => {
 				signal: upstreamSignal(context.signal),
 			});
 			if (response.status === 404) {
-				throw new NeonClientError(
+				throw new NeonToolCallerError(
 					`Doc page not found: "${mdSlug}". Pass the slug of a docs search hit.`,
 				);
 			}
@@ -246,7 +281,7 @@ export const getDocTool = (options: ToolClientOptions) => {
 					`Failed to fetch doc page "${mdSlug}": ${response.status} ${response.statusText}`,
 				);
 			}
-			return { url, markdown: await response.text() };
+			return { url, markdown: stripAgentNotes(await response.text()) };
 		},
 	);
 };

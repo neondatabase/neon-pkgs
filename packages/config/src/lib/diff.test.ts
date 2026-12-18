@@ -42,6 +42,74 @@ describe("diffConfig", () => {
 		]);
 	});
 
+	test("creates a Neon-Auth Data API before Neon Auth so the Data API never races POST /auth", () => {
+		const diff = diffConfig(
+			{
+				authEnabled: true,
+				dataApiEnabled: true,
+				dataApi: { authProvider: "neon" },
+			},
+			remote,
+			{ updateExisting: false },
+		);
+		expect(diff.plan).toEqual([
+			{
+				kind: "enable-data-api",
+				projectId: "proj",
+				branchId: "br-main",
+				branchName: "main",
+				databaseName: "neondb",
+				input: { authProvider: "neon" },
+			},
+			{
+				kind: "enable-auth",
+				projectId: "proj",
+				branchId: "br-main",
+				branchName: "main",
+				databaseName: "neondb",
+			},
+		]);
+	});
+
+	test("keeps Neon Auth first when the Data API does not use it or already exists", () => {
+		const external = diffConfig(
+			{
+				authEnabled: true,
+				dataApiEnabled: true,
+				dataApi: {
+					authProvider: "external",
+					jwksUrl: "https://idp.example.com/jwks.json",
+				},
+			},
+			remote,
+			{ updateExisting: false },
+		);
+		expect(external.plan.map((p) => p.kind)).toEqual([
+			"enable-auth",
+			"enable-data-api",
+		]);
+
+		const existingDataApi = diffConfig(
+			{
+				authEnabled: true,
+				dataApiEnabled: true,
+				dataApi: { authProvider: "neon" },
+			},
+			{
+				...remote,
+				services: {
+					databaseName: "neondb",
+					authEnabled: false,
+					dataApiEnabled: true,
+				},
+			},
+			{ updateExisting: false },
+		);
+		expect(existingDataApi.plan.map((p) => p.kind)).toEqual([
+			"enable-auth",
+		]);
+	});
+
 	test("enable-data-api carries the resolved create input (auth wiring + settings)", () => {
 		const diff = diffConfig(
 			{
@@ -318,6 +386,60 @@ describe("diffConfig", () => {
 		expect(diff).toEqual({ plan: [], conflicts: [] });
 	});
 
+	test('treats "*" and the empty list the API reports for it as the same origins', () => {
+		const anyOriginPolicy = {
+			authEnabled: false,
+			dataApiEnabled: false,
+			realtimePolicy: "enabled" as const,
+			realtime: { allowedOrigins: ["*"] },
+		};
+		const anyOriginRemote: RemoteState = {
+			...remote,
+			realtime: { enabled: true, pending: false, allowedOrigins: [] },
+		};
+		for (const updateExisting of [false, true]) {
+			expect(
+				diffConfig(anyOriginPolicy, anyOriginRemote, {
+					updateExisting,
+				}),
+			).toEqual({ plan: [], conflicts: [] });
+		}
+
+		expect(
+			diffConfig(
+				anyOriginPolicy,
+				{
+					...remote,
+					realtime: {
+						enabled: true,
+						pending: false,
+						allowedOrigins: ["https://app.example.com"],
+					},
+				},
+				{ updateExisting: false },
+			).conflicts[0],
+		).toMatchObject({
+			field: "preview.realtime.allowedOrigins",
+			current: ["https://app.example.com"],
+			desired: ["*"],
+		});
+
+		expect(
+			diffConfig(
+				{
+					...anyOriginPolicy,
+					realtime: { allowedOrigins: ["https://app.example.com"] },
+				},
+				anyOriginRemote,
+				{ updateExisting: false },
+			).conflicts[0],
+		).toMatchObject({
+			field: "preview.realtime.allowedOrigins",
+			current: [],
+			desired: ["https://app.example.com"],
+		});
+	});
+
 	test("reports compute drift unless updateExisting is set", () => {
 		const diff = diffConfig(
 			{
@@ -426,6 +548,139 @@ describe("diffConfig", () => {
 		// The function already exists remotely, so its deploy is flagged as an update.
 		const deploy = diff.plan.find((p) => p.kind === "deploy-function");
 		expect(deploy).toMatchObject({ functionExists: true });
+		expect(deploy).not.toHaveProperty("rename");
+	});
+
+	test("refuses to change a deployed function's runtime", () => {
+		const remoteFunction = (runtime: string) => ({
+			...remote,
+			preview: {
+				buckets: [],
+				functions: [
+					{
+						id: "fn-1",
+						slug: "api",
+						name: "api",
+						invocationUrl: "https://x/functions/api",
+						runtime,
+					},
+				],
+				triggers: [],
+			},
+		});
+		const desired = {
+			authEnabled: false,
+			dataApiEnabled: false,
+			preview: {
+				functions: [
+					{
+						slug: "api",
+						name: "api",
+						source: "./api",
+						env: {},
+						runtime: "python314" as const,
+						bundler: "esbuild" as const,
+						entrypoint: "main:app",
+					},
+				],
+				buckets: [],
+				aiGatewayEnabled: false,
+			},
+		};
+		const changed = diffConfig(desired, remoteFunction("nodejs24"), {
+			updateExisting: true,
+		});
+		expect(changed.plan).toEqual([]);
+		expect(changed.conflicts).toEqual([
+			expect.objectContaining({
+				identifier: "api",
+				field: "runtime",
+				current: "nodejs24",
+				desired: "python314",
+			}),
+		]);
+		expect(changed.conflicts[0]?.reason).toContain(
+			"add it under a new key",
+		);
+
+		const same = diffConfig(desired, remoteFunction("python314"), {
+			updateExisting: false,
+		});
+		expect(same.conflicts).toEqual([]);
+		expect(same.plan.map((p) => p.kind)).toEqual(["deploy-function"]);
+	});
+
+	describe("function display name", () => {
+		const planDeploy = (desiredName: string, remoteName?: string) => {
+			const diff = diffConfig(
+				{
+					authEnabled: false,
+					dataApiEnabled: false,
+					preview: {
+						functions: [
+							{
+								slug: "sum",
+								name: desiredName,
+								source: "./sum.ts",
+								env: {},
+								runtime: "nodejs24",
+								bundler: "esbuild",
+							},
+						],
+						buckets: [],
+						aiGatewayEnabled: false,
+					},
+				},
+				{
+					...remote,
+					preview: {
+						buckets: [],
+						functions:
+							remoteName === undefined
+								? []
+								: [
+										{
+											id: "fn-sum",
+											slug: "sum",
+											name: remoteName,
+											invocationUrl:
+												"https://x/functions/sum",
+										},
+									],
+						triggers: [],
+					},
+				},
+				{ updateExisting: false },
+			);
+			return diff.plan.find((p) => p.kind === "deploy-function");
+		};
+
+		test("a new function is renamed from the slug its first deploy gives it", () => {
+			expect(planDeploy("sum of two numbers")).toMatchObject({
+				rename: { current: "sum", desired: "sum of two numbers" },
+			});
+		});
+
+		test("a new function named like its slug needs no rename", () => {
+			expect(planDeploy("sum")).not.toHaveProperty("rename");
+		});
+
+		test("an existing function is renamed from its remote name", () => {
+			expect(planDeploy("Sum two numbers", "sum")).toMatchObject({
+				functionExists: true,
+				rename: { current: "sum", desired: "Sum two numbers" },
+			});
+		});
+
+		test("an existing function that already has the name is not renamed", () => {
+			expect(
+				planDeploy("sum of two numbers", "sum of two numbers"),
+			).not.toHaveProperty("rename");
+		});
+
+		test("surrounding whitespace, which the API trims, does not plan a rename", () => {
+			expect(planDeploy("  Sum  ", "Sum")).not.toHaveProperty("rename");
+		});
 	});
 
 	test("plans a schedule trigger after the function deploy", () => {

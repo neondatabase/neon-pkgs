@@ -8,6 +8,7 @@ import {
 	toolIds,
 } from "./index.js";
 import { hiddenToolIds } from "./lib/ergonomic/ids.js";
+import { toMcpOutputSchema } from "./mcp.js";
 
 const methodPaths = (value: object, prefix = ""): string[] => {
 	const paths: string[] = [];
@@ -111,6 +112,19 @@ describe("incidents.list", () => {
 		}
 	});
 
+	test("says updated_at is when the overall status was last updated, not when the page was fetched", () => {
+		const tool = createNeonTool("incidents.list", {});
+		expect(tool.description).toContain(
+			"updated_at is when neonstatus.com last updated the overall status",
+		);
+		const schema = z.toJSONSchema(tool.outputSchema);
+		expect(schema.properties?.updated_at).toMatchObject({
+			description: expect.stringContaining(
+				"not when this call fetched it",
+			),
+		});
+	});
+
 	test("rejects unknown input before fetching", async () => {
 		let called = false;
 		const tool = createNeonTool("incidents.list", {
@@ -156,6 +170,100 @@ describe("special mappings", () => {
 		expect(await requests[0].json()).toEqual({
 			destination_org_id: "org-to",
 			project_ids: ["project-id"],
+		});
+	});
+
+	test.each([
+		"consumption.perProjectV2",
+		"consumption.perBranchV2",
+	] as const)("%s sends group_by", async (id) => {
+		const requests: Request[] = [];
+		const tool = createNeonTool(id, {
+			apiKey: "test-key",
+			fetch: async (input, init) => {
+				requests.push(new Request(input, init));
+				return jsonResponse({ projects: [], branches: [] });
+			},
+		});
+
+		await tool.execute({
+			org_id: "org-id",
+			project_ids: ["project-id"],
+			from: "2026-01-01T00:00:00Z",
+			to: "2026-01-02T00:00:00Z",
+			granularity: "daily",
+			metrics: ["ai_gateway_total_tokens"],
+			group_by: "model",
+		});
+
+		expect(new URL(requests[0].url).searchParams.get("group_by")).toBe(
+			"model",
+		);
+	});
+
+	describe("postgres.dataApi.get", () => {
+		const input = {
+			project_id: "project-id",
+			branch_id: "br-main",
+			database_name: "neondb",
+		};
+		const dataApiTool = (response: () => Response) => {
+			const tool = createNeonTool("postgres.dataApi.get", {
+				apiKey: "test-key",
+				fetch: async () => response(),
+			});
+			const validateOutput = (data: unknown) =>
+				toMcpOutputSchema(tool.outputSchema)["~standard"].validate({
+					data,
+				});
+			return { tool, validateOutput };
+		};
+
+		test("returns enabled false when the database has no Data API", async () => {
+			const { tool, validateOutput } = dataApiTool(() =>
+				jsonResponse({ code: "", message: "data api not found" }, 404),
+			);
+
+			const result = await tool.execute(input);
+
+			expect(result).toEqual({ data: { enabled: false } });
+			expect(validateOutput(result.data)).not.toHaveProperty("issues");
+		});
+
+		test("adds enabled true to a configured Data API", async () => {
+			const { tool, validateOutput } = dataApiTool(() =>
+				jsonResponse({
+					url: "https://ep-host.apirest.neon.tech/neondb/rest/v1",
+					status: "ready",
+					settings: { db_schemas: ["public"] },
+				}),
+			);
+
+			const result = await tool.execute(input);
+
+			expect(result).toEqual({
+				data: {
+					url: "https://ep-host.apirest.neon.tech/neondb/rest/v1",
+					status: "ready",
+					settings: { db_schemas: ["public"] },
+					enabled: true,
+				},
+			});
+			expect(validateOutput(result.data)).not.toHaveProperty("issues");
+		});
+
+		test.each([
+			"database not found",
+			"branch not found",
+		])("still throws the 404 for %s", async (message) => {
+			const { tool } = dataApiTool(() =>
+				jsonResponse({ code: "", message }, 404),
+			);
+
+			await expect(tool.execute(input)).rejects.toMatchObject({
+				status: 404,
+				message,
+			});
 		});
 	});
 
@@ -212,6 +320,38 @@ describe("special mappings", () => {
 			since: "30m",
 			limit: "10",
 		});
+	});
+
+	test("types Loki count matrices in the output schema", async () => {
+		const body = {
+			status: "success",
+			data: {
+				resultType: "matrix",
+				result: [
+					{
+						metric: { severity_text: "INFO" },
+						values: [[1797461410.3326488, "3"]],
+					},
+				],
+			},
+		};
+		const tools = createNeonTools({
+			apiKey: "test-key",
+			tools: ["logs.loki.queryRange"] as const,
+			fetch: async () => jsonResponse(body),
+		});
+		const tool = tools["logs.loki.queryRange"];
+		const result = await tool.execute({
+			project_id: "p-1",
+			branch_id: "br-1",
+			query: 'sum by (severity_text) (count_over_time({entity_type="function"}[1m]))',
+		});
+
+		expect(result).toEqual({ data: body });
+		expect(tool.outputSchema.safeParse(result.data).success).toBe(true);
+		const reversed = structuredClone(body);
+		reversed.data.result[0].values = [["3", 1797461410.3326488]];
+		expect(tool.outputSchema.safeParse(reversed).success).toBe(false);
 	});
 
 	test("maps snapshot restore finalize rather than finalize_restore", async () => {
@@ -474,7 +614,7 @@ describe("special mappings", () => {
 		}
 	});
 
-	test("maps the Neon Auth branch settings tools onto the SDK and blanks secrets", async () => {
+	test("maps the Neon Auth branch settings tools onto the SDK and returns the secrets the API returns", async () => {
 		const smtp = {
 			type: "standard",
 			host: "smtp.example.com",
@@ -647,23 +787,10 @@ describe("special mappings", () => {
 			{ enabled: false },
 		]);
 
-		expect(providerGot).toEqual({ data: { ...smtp, password: "" } });
-		expect(providerUpdated).toEqual({ data: { ...smtp, password: "" } });
-		expect(pluginsGot).toEqual({
-			data: {
-				...plugins,
-				email_provider: { ...smtp, password: "" },
-				oauth_providers: [
-					{ id: "google", type: "shared" },
-					{
-						id: "github",
-						type: "standard",
-						client_id: "gh-client",
-						client_secret: "",
-					},
-				],
-			},
-		});
+		expect(providerGot).toEqual({ data: smtp });
+		expect(providerUpdated).toEqual({ data: smtp });
+		expect(pluginsGot).toEqual({ data: plugins });
+
 		expect(sent).toEqual({
 			data: { success: false, error_message: "nope" },
 		});
@@ -689,13 +816,19 @@ describe("special mappings", () => {
 		for (const id of [
 			"auth.allowLocalhost.get",
 			"auth.emailAndPassword.get",
-			"auth.emailProvider.get",
-			"auth.plugins.get",
 			"auth.plugins.phoneNumber.get",
 			"auth.webhooks.get",
 		] as const) {
 			expect(tools[id].requiresApproval).toBe(false);
 			expect(tools[id].annotations.readOnlyHint).toBe(true);
+		}
+		for (const id of [
+			"auth.emailProvider.get",
+			"auth.plugins.get",
+		] as const) {
+			expect(tools[id].requiresApproval).toBe(true);
+			expect(tools[id].annotations.readOnlyHint).toBe(true);
+			expect(tools[id].metadata.readOnlySafe).toBe(true);
 		}
 	});
 
@@ -742,6 +875,7 @@ describe("special mappings", () => {
 			"organizations.invitations.create",
 			"organizations.spendingLimit.set",
 			"organizations.spendingLimit.delete",
+			"organizations.spendingLimit.disable",
 			"organizations.apiKeys.create",
 			"organizations.apiKeys.revoke",
 		] as const) {
@@ -767,12 +901,15 @@ describe("special mappings", () => {
 			apiKey: "test-key",
 			tools: [
 				"organizations.spendingLimit.set",
+				"organizations.spendingLimit.disable",
 				"organizations.apiKeys.create",
 				"organizations.members.list",
 			] as const,
 			fetch: async (input, init) => {
 				const request = new Request(input, init);
 				requests.push(request);
+				if (request.url.includes("/billing/spending_limit"))
+					return jsonResponse({ spending_limit_cents: 5000 });
 				if (request.url.includes("/members")) {
 					return jsonResponse({
 						members: [
@@ -812,6 +949,24 @@ describe("special mappings", () => {
 		});
 		expect(requests).toHaveLength(3);
 		expect(members.data).toEqual([{ member: { id: "m-1" } }]);
+
+		await tools["organizations.spendingLimit.set"].execute({
+			org_id: "org-1",
+			spending_limit_cents: 5000,
+			spending_limit_enabled: false,
+		});
+		expect(await requests[3].json()).toEqual({
+			spending_limit_cents: 5000,
+			spending_limit_enabled: false,
+		});
+		await tools["organizations.spendingLimit.disable"].execute({
+			org_id: "org-1",
+		});
+		expect(requests[4].method).toBe("POST");
+		expect(new URL(requests[4].url).pathname).toBe(
+			"/api/v2/organizations/org-1/billing/spending_limit/disable",
+		);
+		expect(requests[4].body).toBeNull();
 	});
 
 	test("keeps the database selector distinct from its new name", async () => {
@@ -939,7 +1094,7 @@ describe("special mappings", () => {
 		expect(reset.annotations.destructiveHint).toBe(true);
 		expect(reset.requiresApproval).toBe(true);
 		expect(reset.description).toContain(
-			"discarding the branch's own changes. NEVER run autonomously; always ask the user first.",
+			"discarding the branch's own changes. NEVER run autonomously: run it only when the user's own message asks for it and unambiguously identifies its target; otherwise ask first.",
 		);
 		const preserve = z.toJSONSchema(reset.inputSchema).properties
 			?.preserve_under_name;
@@ -1134,6 +1289,48 @@ describe("special mappings", () => {
 		);
 	});
 
+	test("credentials.create sends expires_at in the body", async () => {
+		const requests: Request[] = [];
+		const tools = createNeonTools({
+			apiKey: "test-key",
+			tools: ["credentials.create"] as const,
+			fetch: async (input, init) => {
+				requests.push(new Request(input, init));
+				return jsonResponse({
+					token_id: "nak_live_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+					token_id_short: "aaaaaaaaaaaa",
+					api_token: "nt_live_new",
+					s3_secret_access_key: "nsk_live_new",
+					scopes: ["storage:read"],
+					branch_id: "branch-id",
+					created_at: "2026-09-10T00:00:00Z",
+					expires_at: "2026-09-11T00:00:00Z",
+				});
+			},
+		});
+
+		const result = await tools["credentials.create"].execute({
+			project_id: "project-id",
+			branch_id: "branch-id",
+			scopes: ["storage:read"],
+			principal_type: "user",
+			expires_at: "2026-09-11T00:00:00Z",
+		});
+
+		expect(result.data).toMatchObject({
+			expires_at: "2026-09-11T00:00:00Z",
+		});
+		expect(requests[0].method).toBe("POST");
+		expect(requests[0].url).toContain(
+			"/projects/project-id/branches/branch-id/credentials",
+		);
+		expect(await requests[0].json()).toEqual({
+			scopes: ["storage:read"],
+			principal_type: "user",
+			expires_at: "2026-09-11T00:00:00Z",
+		});
+	});
+
 	test("rotate maps path ids and is marked non-idempotent", async () => {
 		const requests: Request[] = [];
 		const tools = createNeonTools({
@@ -1268,26 +1465,193 @@ describe("special mappings", () => {
 		}
 	});
 
-	test("postgres.roles.create without access sends the same body as before", async () => {
+	test("role creation and authentication changes send distinct role bodies", async () => {
 		const requests: Request[] = [];
-		const tool = createNeonTool("postgres.roles.create", {
+		const updatedRole = {
+			branch_id: "br",
+			name: "app",
+			protected: false,
+			created_at: "2026-01-01T00:00:00Z",
+			updated_at: "2026-01-02T00:00:00Z",
+			authentication_method: "oidc",
+		};
+		const tools = createNeonTools({
+			tools: ["postgres.roles.create", "postgres.roles.update"],
 			apiKey: "test-key",
 			fetch: async (input, init) => {
-				requests.push(new Request(input, init));
+				const req = new Request(input, init);
+				requests.push(req);
+				if (req.method === "PATCH") {
+					return jsonResponse(
+						{ role: updatedRole, operations: [] },
+						200,
+					);
+				}
 				return jsonResponse(
 					{ role: { name: "app" }, operations: [] },
 					201,
 				);
 			},
 		});
-		await tool.execute({ project_id: "p", branch_id: "br", name: "app" });
+		await tools["postgres.roles.create"].execute({
+			project_id: "p",
+			branch_id: "br",
+			name: "app",
+		});
 		expect(requests).toHaveLength(1);
 		expect(await requests[0].json()).toEqual({ role: { name: "app" } });
+
+		const update = tools["postgres.roles.update"];
+		expect(update.requiresApproval).toBe(true);
+		const key = crypto.randomUUID();
+		const { data } = await update.execute({
+			project_id: "p",
+			branch_id: "br",
+			role_name: "app",
+			type: "oidc",
+			idempotency_key: key,
+		});
+		expect(data).toEqual(updatedRole);
+		expect(requests[1].method).toBe("PATCH");
+		expect(new URL(requests[1].url).pathname).toBe(
+			"/api/v2/projects/p/branches/br/roles/app",
+		);
+		expect(requests[1].headers.get("X-Neon-Idempotency-Key")).toBe(key);
+		expect(await requests[1].json()).toEqual({ role: { type: "oidc" } });
 	});
 
 	test("branches.delete has no hard_delete input", () => {
 		const tool = createNeonTool("branches.delete", { apiKey: "test-key" });
 		const schema = z.toJSONSchema(tool.inputSchema);
 		expect(schema.properties).not.toHaveProperty("hard_delete");
+	});
+
+	test("branches.delete succeeds when cleanup fails after the branch is gone", async () => {
+		const operation = (status: string) => ({
+			id: "op-1",
+			project_id: "p",
+			branch_id: "br",
+			action: "delete_timeline",
+			status,
+			failures_count: 0,
+			created_at: "2026-01-01T00:00:00Z",
+			updated_at: "2026-01-01T00:00:00Z",
+			total_duration_ms: 0,
+		});
+		const requests: Request[] = [];
+		const tool = createNeonTool("branches.delete", {
+			apiKey: "test-key",
+			wait: { pollIntervalMs: 1 },
+			fetch: async (input, init) => {
+				const request = new Request(input, init);
+				requests.push(request);
+				if (request.method === "DELETE") {
+					return jsonResponse({
+						branch: { id: "br" },
+						operations: [operation("running")],
+					});
+				}
+				if (request.url.includes("/operations/")) {
+					return jsonResponse({ operation: operation("failed") });
+				}
+				return jsonResponse({ message: "branch not found" }, 404);
+			},
+		});
+
+		await expect(
+			tool.execute({ project_id: "p", branch_id: "br" }),
+		).resolves.toEqual({ data: { id: "br" } });
+		expect(requests.map((request) => request.method)).toEqual([
+			"DELETE",
+			"GET",
+			"GET",
+		]);
+	});
+
+	test("postgres.endpoints.restart rejects with the resource and next step when Neon cancels an operation", async () => {
+		const operation = (status: string) => ({
+			id: "op-1",
+			project_id: "p",
+			branch_id: "br",
+			endpoint_id: "ep",
+			action: "promote_replica",
+			status,
+			failures_count: 0,
+			created_at: "2026-01-01T00:00:00Z",
+			updated_at: "2026-01-01T00:00:00Z",
+			total_duration_ms: 0,
+		});
+		const tool = createNeonTool("postgres.endpoints.restart", {
+			apiKey: "test-key",
+			wait: { pollIntervalMs: 1 },
+			fetch: async (input, init) => {
+				const request = new Request(input, init);
+				if (request.url.includes("/operations/")) {
+					return jsonResponse({ operation: operation("cancelled") });
+				}
+				return jsonResponse({
+					endpoint: { id: "ep" },
+					operations: [operation("running")],
+				});
+			},
+		});
+
+		await expect(
+			tool.execute({ project_id: "p", endpoint_id: "ep" }),
+		).rejects.toMatchObject({
+			kind: "operation",
+			status: "cancelled",
+			message: expect.stringContaining(
+				"on project p, branch br, compute ep ended with status",
+			),
+		});
+	});
+
+	test("branches.delete returns the deleted branch, or null when Neon answers 204", async () => {
+		const branch = {
+			id: "br",
+			project_id: "p",
+			name: "scratch",
+			current_state: "ready",
+			pending_state: "storage_deleted",
+			state_changed_at: "2026-01-01T00:00:00Z",
+			creation_source: "console",
+			default: false,
+			protected: false,
+			cpu_used_sec: 0,
+			compute_time_seconds: 0,
+			active_time_seconds: 0,
+			written_data_bytes: 0,
+			data_transfer_bytes: 0,
+			created_at: "2026-01-01T00:00:00Z",
+			updated_at: "2026-01-01T00:00:00Z",
+		};
+		let status = 200;
+		const tool = createNeonTool("branches.delete", {
+			apiKey: "test-key",
+			fetch: async () =>
+				status === 204
+					? new Response(null, { status })
+					: jsonResponse({ branch, operations: [] }),
+		});
+		const published = toMcpOutputSchema(tool.outputSchema);
+
+		const deleted = await tool.execute({
+			project_id: "p",
+			branch_id: "br",
+		});
+		expect(deleted).toEqual({ data: branch });
+		expect(published["~standard"].validate(deleted)).toEqual({
+			value: deleted,
+		});
+		status = 204;
+		const missing = await tool.execute({
+			project_id: "p",
+			branch_id: "br",
+		});
+		expect(missing).toEqual({ data: null });
+		expect(published["~standard"].validate(missing)).toEqual({
+			value: missing,
+		});
 	});
 });

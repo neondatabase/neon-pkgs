@@ -125,7 +125,11 @@ export {
 	credentialScopesSatisfied,
 	deriveCredentialScopes,
 } from "./lib/credentials.js";
-export { defineConfig, resolveConfig } from "./lib/define-config.js";
+export {
+	defineConfig,
+	resolveConfig,
+	resolveEnvFiles,
+} from "./lib/define-config.js";
 // ─── Diff engine (pure; consumed by @neon/config-runtime) ─────────────
 export type {
 	DiffOptions,
@@ -160,6 +164,7 @@ export type {
 	FunctionSourceEntry,
 } from "./lib/function-entries.js";
 export {
+	DEFAULT_PYTHON_ENTRYPOINT,
 	FUNCTION_ARCHIVE_ENTRIES,
 	FUNCTION_SOURCE_ENTRIES,
 	isFunctionArchiveEntry,
@@ -247,6 +252,7 @@ export type {
 	DeployHooks,
 	DurationString,
 	DurationUnit,
+	EnvFilesFn,
 	ExperimentalInput,
 	ExternalPackageDef,
 	ExternalPackageEntry,
@@ -267,10 +273,12 @@ export type {
 	HookBranch,
 	HookEnv,
 	Hooks,
+	NodeFunctionDef,
 	PostgresConfig,
 	PreviewInput,
 	PreviewTuning,
 	PushResult,
+	PythonFunctionDef,
 	RealtimeConfig,
 	RealtimeInput,
 	ResolvedBranchConfig,

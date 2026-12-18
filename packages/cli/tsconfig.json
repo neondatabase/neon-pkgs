@@ -16,6 +16,7 @@
       // the export map at runtime (the emitted JS keeps the bare specifiers).
       "@neon/sdk": ["node_modules/@neon/sdk/dist/index"],
       "@neon/sdk/raw": ["node_modules/@neon/sdk/dist/raw"],
+      "@neon/sdk/openapi": ["node_modules/@neon/sdk/dist/openapi"],
       // And for `@neon/env/runtime`, the stateful half of `@neon/env` (credential
       // reuse / revocation), which is a subpath export so an app importing
       // `@neon/env` is never offered it.
@@ -27,6 +28,7 @@
       // imports it, and that code is bundled into this package.
       "@neon/config/v1": ["node_modules/@neon/config/dist/v1"],
       "@neon/e2e-harness": ["node_modules/@neon/e2e-harness/src/index"],
+      "@neon/e2e-harness/auth": ["node_modules/@neon/e2e-harness/src/auth"],
       // Same reason for the private internals, which are bundled into this package:
       // classic resolution ignores their `exports` map. tsdown resolves them itself.
       "@neon-internals/cli-core/*": ["node_modules/@neon-internals/cli-core/dist/*"],

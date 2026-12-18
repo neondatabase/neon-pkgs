@@ -19,14 +19,17 @@ import {
 	assertSkillsNode,
 	neonSkillsRetryCommand,
 	runSkillsCli,
+	SkillsLookupError,
 	skillsAddArgs,
 	skillsMetadata,
+	skillsReleaseAgeFlag,
 	skillsUpdateArgs,
 	skillsUpdateDetail,
 	skillsUpdateHadNothing,
 } from "../skills/run.js";
 import {
 	mappedSkillsAgentNames,
+	skillsCliTargets,
 	skillsInstallableAgents,
 } from "../skills/targets.js";
 import { confirmSkillsUpdate } from "../skills/wizard.js";
@@ -272,6 +275,7 @@ export type InstallSkillsOptions = {
 type SkillsInstallFailure = {
 	label: string;
 	message: string;
+	diagnostic?: string;
 	skills: readonly string[];
 };
 
@@ -281,6 +285,11 @@ export type SkillsInstallOutcome = {
 	rows: SkillsInstallRow[];
 	failed: SkillsInstallFailure[];
 };
+
+const failedStep = (error: unknown): string =>
+	error instanceof SkillsLookupError
+		? "npm config lookup failed"
+		: "skills CLI failed";
 
 /**
  * Plans and runs the skills install for every resolved source/invocation. No CLI-only
@@ -315,21 +324,32 @@ export const installSkills = async (
 	}
 
 	const metadata = skillsMetadata("skills");
+	let releaseAge: Promise<string | undefined> | undefined;
 	const rows: SkillsInstallRow[] = [];
 	const failed: SkillsInstallFailure[] = [];
 	const scope = scopeLabel(plan.scope);
-	for (const invocation of plan.invocations) {
-		const skills = invocation.skills.join(", ");
-		const args = skillsAddArgs({
-			source: invocation.source,
+	const targets = plan.invocations.flatMap((invocation) =>
+		skillsCliTargets({
 			skills: invocation.skills,
 			agents: mapped,
+			global: plan.scope === "global",
+			cwd,
+		}).map((target) => ({ source: invocation.source, ...target })),
+	);
+	for (const target of targets) {
+		const skills = target.skills.join(", ");
+		const args = skillsAddArgs({
+			source: target.source,
+			skills: target.skills,
+			agents: target.agents,
 			global: plan.scope === "global",
 			metadata,
 		});
 		try {
+			releaseAge ??= skillsReleaseAgeFlag(cwd);
 			await runSkillsCli({
 				args,
+				releaseAge: await releaseAge,
 				cwd,
 			});
 			rows.push({
@@ -346,12 +366,16 @@ export const installSkills = async (
 				skills,
 				agents: mapped.join(", "),
 				status: "failed",
-				error: "skills CLI failed",
+				error: failedStep(error),
 			});
 			failed.push({
 				label: skills,
 				message,
-				skills: invocation.skills,
+				diagnostic:
+					error instanceof SkillsLookupError
+						? error.diagnostic
+						: undefined,
+				skills: target.skills,
 			});
 		}
 	}
@@ -407,6 +431,8 @@ export const reportSkillsInstall = (
 				? "Wrote skills in this directory."
 				: "Wrote user-level skills.",
 		);
+	} else if (outcome.failed[0]?.diagnostic) {
+		log.error(outcome.failed[0].diagnostic);
 	}
 };
 
@@ -445,9 +471,11 @@ const updateHandler = async (props: SkillsProps) => {
 	const rows: SkillsUpdateRow[] = [];
 	const args = skillsUpdateArgs({ global: scope === "global" });
 	let failure: string | undefined;
+	let failureDiagnostic: string | undefined;
 	try {
 		const result = await runSkillsCli({
 			args,
+			releaseAge: await skillsReleaseAgeFlag(cwd),
 			cwd,
 		});
 		const output = `${result.stdout}\n${result.stderr}`;
@@ -458,10 +486,12 @@ const updateHandler = async (props: SkillsProps) => {
 		});
 	} catch (error) {
 		failure = error instanceof Error ? error.message : String(error);
+		failureDiagnostic =
+			error instanceof SkillsLookupError ? error.diagnostic : undefined;
 		rows.push({
 			scope: scopeLabel(scope),
 			status: "failed",
-			error: "skills CLI failed",
+			error: failedStep(error),
 		});
 	}
 
@@ -473,6 +503,9 @@ const updateHandler = async (props: SkillsProps) => {
 	out.end();
 
 	if (failure !== undefined) {
+		if (failureDiagnostic !== undefined) {
+			log.error(failureDiagnostic);
+		}
 		throw new Error(
 			failure.includes("needs npx (Node.js)") ||
 				failure.includes("needs Node.js")

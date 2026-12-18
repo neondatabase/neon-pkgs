@@ -29,6 +29,7 @@ interface NeonApiErrorInit {
 	status: number;
 	code?: string;
 	requestId?: string;
+	cfRay?: string;
 	response?: Response;
 	body?: unknown;
 }
@@ -64,8 +65,17 @@ export class NeonApiError extends NeonError {
 	readonly status: number;
 	/** Machine-readable Neon error code (`GeneralError.code`), when present. */
 	readonly code?: string;
-	/** Neon request id (`X-Request-Id` / `GeneralError.request_id`), when present. */
+	/**
+	 * Neon request id, when present: `GeneralError.request_id`, else the
+	 * `X-Neon-Ret-Request-Id` header, else `X-Request-Id`.
+	 */
 	readonly requestId?: string;
+	/**
+	 * Cloudflare Ray ID (`CF-Ray`), when present. A response Cloudflare generated itself,
+	 * such as a 524 origin timeout, never reached Neon and carries no `requestId`. Quote
+	 * it, with `requestId` when present, in support requests.
+	 */
+	readonly cfRay?: string;
 	/** The raw response, when one was received. */
 	readonly response?: Response;
 	/** The parsed error body, as returned by the API. */
@@ -77,6 +87,7 @@ export class NeonApiError extends NeonError {
 		this.status = init.status;
 		this.code = init.code;
 		this.requestId = init.requestId;
+		this.cfRay = init.cfRay;
 		this.response = init.response;
 		this.body = init.body;
 	}
@@ -192,7 +203,10 @@ export class NeonAbortError extends NeonError {
 	}
 }
 
-/** A transport-level failure (DNS, connection, abort) — no HTTP response received. */
+/**
+ * A transport-level failure (DNS, connection, abort) — no HTTP response received, or the
+ * connection dropped before the response body was complete.
+ */
 export class NeonNetworkError extends NeonError {
 	declare readonly kind: "network";
 	/**
@@ -279,6 +293,24 @@ function readApiErrorBody(body: unknown): ApiErrorBody {
 	return out;
 }
 
+const SCOPED_KEY_PROJECT = /subject_project_id:"([^"]+)"/;
+
+/**
+ * The project a project-scoped API key is limited to, when `body` is the API's refusal of a
+ * request outside that project (`GET /projects` included); otherwise `undefined`. Pass a
+ * {@link NeonApiError}'s `body`.
+ *
+ * `GET /auth` reports a project-scoped key as `api_key_org`, the same as an organization key,
+ * and the refusal is a 404 that names the project only in its message. That message is the one
+ * place the API says which project the key reaches.
+ */
+export function scopedKeyProjectId(body: unknown): string | undefined {
+	const { message } = readApiErrorBody(body);
+	return message === undefined
+		? undefined
+		: SCOPED_KEY_PROJECT.exec(message)?.[1];
+}
+
 /**
  * Walk a transport failure's `cause` chain for the most specific description available.
  *
@@ -305,6 +337,21 @@ export function describeTransportFailure(error: unknown): string {
 }
 
 /**
+ * Whether `error` is how `fetch` rejects a read of a response body that did not finish:
+ * a `TypeError` when the connection dropped (undici's `terminated`), or an `AbortError` or
+ * `TimeoutError` when the request's signal fired. The SDK classifies its own signals from
+ * the deadline first, so the names matter for a caller-supplied `fetch` that aborts with
+ * `AbortSignal.timeout`. A decoded error body is JSON or text, never an `Error`.
+ */
+export function isBodyReadFailure(error: unknown): boolean {
+	return (
+		error instanceof TypeError ||
+		(error instanceof Error &&
+			(error.name === "AbortError" || error.name === "TimeoutError"))
+	);
+}
+
+/**
  * Build the right {@link NeonError} subclass from a raw client result. `error` is the
  * decoded error body (Neon `GeneralError`); `response` is present unless the failure was
  * transport-level.
@@ -313,7 +360,8 @@ export function toNeonError(
 	error: unknown,
 	response: Response | undefined,
 ): NeonErrorUnion {
-	// Raised by the client's `requestValidator` before any request was sent.
+	// Raised by the client's `requestValidator` before any request was sent, or by its
+	// response interceptor for a 2xx HTML page.
 	if (error instanceof NeonClientError) return error;
 	if (!response) {
 		const reason = describeTransportFailure(error);
@@ -322,9 +370,18 @@ export function toNeonError(
 			{ cause: error, reason },
 		);
 	}
+	// The generated client reads the body after `fetch` resolved, so a connection that
+	// drops mid-body arrives here with the response's headers and status.
+	const status = response.status;
+	if (isBodyReadFailure(error)) {
+		const reason = describeTransportFailure(error);
+		return new NeonNetworkError(
+			`Network error: the Neon API's ${status} response ended before its body was complete (${reason}).`,
+			{ cause: error, reason },
+		);
+	}
 
 	const parsed = readApiErrorBody(error);
-	const status = response.status;
 	const message =
 		parsed.message ?? `Neon API request failed with status ${status}.`;
 	const init = {
@@ -332,8 +389,10 @@ export function toNeonError(
 		code: parsed.code,
 		requestId:
 			parsed.request_id ??
+			response.headers.get("x-neon-ret-request-id") ??
 			response.headers.get("x-request-id") ??
 			undefined,
+		cfRay: response.headers.get("cf-ray") ?? undefined,
 		response,
 		body: error,
 	};

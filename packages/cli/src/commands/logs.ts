@@ -23,12 +23,38 @@ Use neon logs query for structured filters, human-readable tables and cursor pag
 For more information, visit https://neon.com/docs/cli/logs`;
 
 // `satisfies` fails the build if a value here leaves the SDK's union, so the CLI
-// can never offer a source or severity the API rejects.
-const LOG_SOURCES = [
-	"function",
-	"storage",
-	"pg_endpoint",
-] as const satisfies readonly ProjectBranchLogSource[];
+// can never offer a source or severity the API rejects. Sources are keyed by the
+// union, so the build also fails when the SDK gains one the CLI does not offer.
+const LOG_SOURCES = Object.keys({
+	function: true,
+	storage: true,
+	pg_endpoint: true,
+	neon_auth: true,
+	ai_gateway: true,
+} satisfies Record<
+	ProjectBranchLogSource,
+	true
+>) as readonly ProjectBranchLogSource[];
+
+// CLI-only plurals / spellings agents try first. Values stay in the SDK union
+// (and therefore in LOG_SOURCES) so the wire form never drifts.
+const LOG_SOURCE_ALIASES = {
+	functions: "function",
+} as const satisfies Record<string, ProjectBranchLogSource>;
+
+const LOG_SOURCE_CHOICES = [
+	...LOG_SOURCES,
+	...(Object.keys(LOG_SOURCE_ALIASES) as (keyof typeof LOG_SOURCE_ALIASES)[]),
+] as const;
+
+const parseLogSource = (raw: unknown): ProjectBranchLogSource | undefined => {
+	const value = single("source")(raw);
+	if (value === undefined) return undefined;
+	if (Object.prototype.hasOwnProperty.call(LOG_SOURCE_ALIASES, value)) {
+		return LOG_SOURCE_ALIASES[value as keyof typeof LOG_SOURCE_ALIASES];
+	}
+	return value as ProjectBranchLogSource;
+};
 
 const LOG_SORT_ORDERS = ["asc", "desc"] as const satisfies readonly NonNullable<
 	ProjectBranchLogsQueryRequest["sort_order"]
@@ -120,7 +146,7 @@ const CONTENT_FILTERS = [
 
 const scopeOptions = {
 	"project-id": {
-		describe: "Project ID",
+		describe: "Project ID (default: .neon, else NEON_PROJECT_ID)",
 		type: "string",
 		coerce: single("project-id"),
 	},
@@ -192,8 +218,8 @@ export const builder = (argv: yargs.Argv) =>
 						source: {
 							describe: "Only records emitted by this service",
 							type: "string",
-							choices: LOG_SOURCES,
-							coerce: single("source"),
+							choices: LOG_SOURCE_CHOICES,
+							coerce: parseLogSource,
 						},
 						"service-name": {
 							describe:
@@ -224,6 +250,7 @@ export const builder = (argv: yargs.Argv) =>
 							describe:
 								"Match the case-sensitive rendered message. Structured bodies are rendered as compact JSON.",
 							type: "string",
+							alias: "search",
 							coerce: single("body-contains"),
 						},
 						"trace-id": {
@@ -234,7 +261,7 @@ export const builder = (argv: yargs.Argv) =>
 						},
 						logql: {
 							describe:
-								"Raw LogQL expression (stream selectors and line filters only). Replaces the structured filters; the window, --limit, --sort-order and --cursor still apply.",
+								'Raw LogQL expression: a stream selector with line filters and string metadata filters, e.g. {entity_type="pg_endpoint"} | log_source="postgres". Replaces the structured filters; the window, --limit, --sort-order and --cursor still apply.',
 							type: "string",
 							coerce: single("logql"),
 						},
@@ -287,8 +314,8 @@ export const builder = (argv: yargs.Argv) =>
 							describe:
 								"Only consider records emitted by this service",
 							type: "string",
-							choices: LOG_SOURCES,
-							coerce: single("source"),
+							choices: LOG_SOURCE_CHOICES,
+							coerce: parseLogSource,
 						},
 						limit: {
 							describe:
@@ -386,15 +413,16 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const isOptionalString = (value: unknown): value is string | undefined =>
 	value === undefined || typeof value === "string";
 
-const isProjectBranchLogRecord = (
-	value: unknown,
-): value is ProjectBranchLogRecord =>
+// `source` is any string so that a source the API adds before the next CLI
+// release still prints.
+type LogRecord = Omit<ProjectBranchLogRecord, "source"> & { source?: string };
+
+const isLogRecord = (value: unknown): value is LogRecord =>
 	isRecord(value) &&
 	typeof value.timestamp === "string" &&
 	!Number.isNaN(Date.parse(value.timestamp)) &&
 	typeof value.message === "string" &&
-	(value.source === undefined ||
-		LOG_SOURCES.some((source) => source === value.source)) &&
+	isOptionalString(value.source) &&
 	isOptionalString(value.entity_id) &&
 	isOptionalString(value.service_name) &&
 	isOptionalString(value.scope_name) &&
@@ -409,14 +437,14 @@ const isProjectBranchLogRecord = (
 	isRecord(value.attributes);
 
 function assertLogsQueryResponse(value: unknown): asserts value is {
-	logs: ProjectBranchLogRecord[];
+	logs: LogRecord[];
 	next_cursor?: string;
 	is_truncated: boolean;
 } {
 	if (
 		!isRecord(value) ||
 		!Array.isArray(value.logs) ||
-		!value.logs.every(isProjectBranchLogRecord) ||
+		!value.logs.every(isLogRecord) ||
 		!isOptionalString(value.next_cursor) ||
 		typeof value.is_truncated !== "boolean"
 	) {

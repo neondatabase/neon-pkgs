@@ -1,5 +1,53 @@
 # @neon/ai-sdk-provider
 
+## 1.9.2
+
+### Patch Changes
+
+- 8171637: `neon()` no longer suggests the retired `gpt-5`, `gpt-5-mini`, and `gpt-5-nano` IDs. `NeonKnownModelId` still includes them so existing migration tables compile.
+
+## 1.9.1
+
+### Patch Changes
+
+- 0a4d9ac: Gemini models no longer fail with `Gemini models only support one system prompt.` when a call passes the `system` option together with system messages, or several system messages: the provider joins them into one for Gemini ids.
+
+## 1.9.0
+
+### Minor Changes
+
+- 0c002ce: Add `gemini-4-hydrogen` and `gemini-4-neon` to the known model ids, and drop the `temperature`, `topP`, `frequencyPenalty`, and `presencePenalty` call options both reject, each with a warning. Remove `deepseek-v4-1-flash`, which the gateway catalog no longer lists, from `NeonKnownModelId`; code that names it in a position typed as `NeonKnownModelId` no longer compiles, while `neon("deepseek-v4-1-flash")` still type-checks through the `string` fallback.
+
+## 1.8.0
+
+### Minor Changes
+
+- 9225d75: Accept an asynchronous getToken callback for short-lived AI Gateway bearer tokens across all model routes. Token acquisition respects request cancellation and is limited to thirty seconds, independently of inference duration. Existing static API key configuration continues to work.
+
+## 1.7.0
+
+### Minor Changes
+
+- Add `gemini-nano-banana-2-1` to the known model ids. The provider drops the `temperature`, `topP`, `frequencyPenalty`, and `presencePenalty` call options this model rejects and reports each in `result.warnings`.
+
+## 1.6.0
+
+### Minor Changes
+
+- 6b9e8bd: `generateText` and `streamText` return the images `gemini-3-pro-image` and `gemini-3-1-flash-image` generate in `result.files`, and `streamText` emits each one as a `file` part. Before, the provider dropped the image and returned an empty response.
+
+## 1.5.0
+
+### Minor Changes
+
+- Add `gemini-3-1-flash-image`, `gemini-3-pro-image`, and `gpt-6-1-terra` to the known model ids, with the call options the gateway rejects for each (penalties on the two Gemini image models; `temperature` and `topP` on `gpt-6-1-terra` at its default reasoning effort).
+
+## 1.4.0
+
+### Minor Changes
+
+- Add `claude-fable-5-2` and `gemini-4-carbon` to the known model ids, so they autocomplete in `neon("…")`, and stop sending `temperature`, `topP`, `frequencyPenalty`, and `presencePenalty` to `gemini-4-carbon`, which rejects them; each is dropped with a warning.
+
 ## 1.3.2
 
 ### Patch Changes

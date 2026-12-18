@@ -30,6 +30,10 @@ describe.sequential("e2e — @neon/sdk error mapping against the real API", () =
 		expect(error.status).toBe(404);
 		// Neon returns a request id on every error; it's what support asks for first.
 		expect(error.requestId).toBeTruthy();
+		expect(error.requestId).toBe(
+			error.response?.headers.get("x-neon-ret-request-id"),
+		);
+		expect(error.cfRay).toMatch(/^[0-9a-f]{16}-[A-Z]{3}$/);
 	});
 
 	it("maps a rejected API key to NeonAuthError", async () => {

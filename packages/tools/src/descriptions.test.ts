@@ -305,10 +305,18 @@ describe("path parameter descriptions", () => {
 });
 
 describe("mcp-tool-names.json", () => {
+	test("publishes organization spending limit names with the existing selectors", () => {
+		for (const action of ["get", "set", "disable", "delete"]) {
+			expect(mcpToolNames[`${action}_organization_spending_limit`]).toBe(
+				`organizations.spendingLimit.${action}`,
+			);
+		}
+	});
+
 	const selectors = Object.values(mcpToolNames);
 
-	test("maps each of the Neon MCP server's 141 tools to a distinct published selector", () => {
-		expect(Object.keys(mcpToolNames)).toHaveLength(141);
+	test("maps each of the Neon MCP server's 147 tools to a distinct published selector", () => {
+		expect(Object.keys(mcpToolNames)).toHaveLength(147);
 		expect(new Set(selectors).size).toBe(selectors.length);
 		expect(selectors.filter((selector) => !isNeonToolId(selector))).toEqual(
 			[],
@@ -342,11 +350,17 @@ describe("mcp-tool-names.json", () => {
 		expect(byName.get("get_auth")?.description).toContain(
 			"Prefer get_neon_auth_config, which adds the auth settings",
 		);
+		expect(byName.get("create_auth_user")?.description).toContain(
+			"The user has no password",
+		);
 		expect(byName.get("list_postgres_endpoints")?.description).toContain(
 			"use list_branch_computes.",
 		);
 		expect(byName.get("list_branch_computes")?.description).toContain(
 			"use list_postgres_endpoints.",
+		);
+		expect(byName.get("run_sql")?.description).toContain(
+			"For several statements, send one per call or use run_sql_transaction.",
 		);
 	});
 
@@ -380,7 +394,7 @@ describe("README", () => {
 				"postgres.connectionString":
 					"Get a connection string. Call it after {{projects.create}}.",
 				delete_projects:
-					"Delete a Neon project and all its data. NEVER run autonomously; always ask the user first.",
+					"Delete a Neon project and all its data. NEVER run autonomously: run it only when the user's own message asks for it and unambiguously identifies its target; otherwise ask first.",
 			},
 		});
 		expect(tools["projects.create"].description).toBe(

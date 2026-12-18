@@ -62,7 +62,7 @@ pnpm test:e2e:live
 
 | | |
 | --- | --- |
-| **Workflow** | `.github/workflows/e2e-live.yml` — every PR, every push to `main`, plus `workflow_dispatch` |
+| **Workflow** | `.github/workflows/e2e-live.yml` — path-filtered PRs, pushes to `main`, daily schedule, and `workflow_dispatch` |
 | **Org** | `org-autumn-tree-56376911` ("neon-pkgs Integration Test Org"), Launch plan |
 | **Skipped for** | Fork and Dependabot PRs — GitHub does not expose repository secrets to untrusted PR code |
 | **Runner** | Protected runner group. The Neon API is reachable from it. |
@@ -161,7 +161,7 @@ workflow rather than inside `test:e2e:live`:
 
 | | |
 | --- | --- |
-| **Workflow** | `.github/workflows/e2e-gateway.yml` — path-filtered to `packages/ai-sdk-provider/**` and `tests/e2e-harness/**`, plus pushes to `main` and `workflow_dispatch` |
+| **Workflow** | `.github/workflows/e2e-gateway.yml` — path-filtered to `packages/ai-sdk-provider/**` and `tests/e2e-harness/**`, plus pushes to `main`, daily schedule, and `workflow_dispatch` |
 | **Why separate** | A run makes well over a hundred inference requests: `sdk-version-matrix` generates text with **every** model the branch serves on both AI SDK 6 and 7. Attaching that to every pull request would spend on changes it cannot cover |
 | **Credentials** | The same `NEON_TEST_API_KEY`. **No gateway token is stored** |
 
@@ -201,7 +201,7 @@ not to every pull request.
 
 | | |
 | --- | --- |
-| **Workflow** | `.github/workflows/e2e-auth.yml` — path-filtered to `packages/auth/**` and `tests/e2e-harness/**`, plus pushes to `main` and `workflow_dispatch` |
+| **Workflow** | `.github/workflows/e2e-auth.yml` — path-filtered to `packages/auth/**` and `tests/e2e-harness/**`, plus pushes to `main`, daily schedule, and `workflow_dispatch` |
 | **Credentials** | The same `NEON_TEST_API_KEY`. Nothing auth-specific is stored |
 
 `e2e/global-setup.ts` provisions everything from that key: a throwaway project, Neon Auth
@@ -230,6 +230,20 @@ what needs no browser and no outside party:
 Out of scope on purpose: OAuth, magic link, email-OTP delivery, phone/SMS, cross-tab
 `BroadcastChannel`, and the iframe popup — all of them need a browser or an outside party a
 headless run cannot provide.
+
+##### The Durable Streams suite (`@neon/durable-streams`)
+
+`pnpm --filter @neon/durable-streams test:e2e` runs its own path-filtered workflow,
+`.github/workflows/e2e-durable-streams.yml`, using the same harness env contract and
+`NEON_TEST_API_KEY` / `NEON_TEST_ORG_ID` configuration. It qualifies actual Postgres,
+Realtime, Object Storage, Functions, recovery, and the full pinned Durable Streams
+protocol suite. Default `test:ci` stays offline. See the package's
+[CONTRIBUTING.md](packages/durable-streams/CONTRIBUTING.md) and
+[AGENTS.md](packages/durable-streams/AGENTS.md) before changing its storage or delivery
+contracts. Vitest 4 is scoped through a named catalog to match the upstream suite.
+Durable Streams unit and distribution checks follow normal dependent selection. Its
+live workflow also covers Realtime, harness, workflow, and root dependency changes,
+and supports explicit manual dispatch.
 
 ##### The shared harness (`tests/e2e-harness`)
 
@@ -302,8 +316,9 @@ never that a command still works against Neon.
 
 Each invocation is hermetic: `--api-key` from the environment, plus `--config-dir` and
 `--context-file` pointed at temp directories so a developer's real credentials or a
-stray `.neon` in the checkout can't leak into a run. `--no-analytics` keeps Segment
-out of it.
+stray `.neon` in the checkout can't leak into a run. `NEON_PROJECT_ID` is removed from
+the child's environment for the same reason, since the CLI falls back to it when `.neon`
+names no project; a test that needs it passes it in `env`. `--no-analytics` keeps Segment out of it.
 
 `test:e2e` builds first, because unlike the other packages the CLI has no `prepare`
 script and `pnpm install` therefore leaves `dist/` stale.
@@ -354,7 +369,7 @@ pnpm --filter neon-new dry:run
 -   Builds with `tsdown` for bundling and `tsc --noEmit` for type-checking (see each package's `build` script)
 -   Package manager: pnpm@10.30.3. **Node.js requirements are split** (see `CONTRIBUTING.md`): contributors need **Node >=22** (pnpm needs 22.13+; regenerating `@neon/sdk` via `@hey-api/openapi-ts` needs 22.18+), while every **published package** targets **Node >=20.19** at runtime (`engines.node: ">=20.19.0"` — the real floor of the dependency trees, driven by `chokidar@5`/`yargs@18`). The repo-root `package.json` keeps `engines.node: ">=22"` on purpose: it describes the contributor environment, not the shipped packages.
 -   **Dependency Installation**: Prefer `pnpm dedupe` over `pnpm install` - it deduplicates dependencies in node_modules, minimizing conflict issues and reducing filesystem space
--   **Exception — `packages/cli`** (the Neon CLI): emits JavaScript with tsdown like the other packages, then keeps its own upstream `@yao-pkg/pkg` step for standalone binaries. It is linted and formatted by **Biome** like every other package (via a `packages/cli/**` override in `biome.json` that relaxes some rules and enforces `noConsole`), not ESLint/Prettier. See "The CLI package" below.
+-   **Exception — `packages/cli`** (the Neon CLI): emits JavaScript with tsdown like the other packages, then keeps its own upstream `@yao-pkg/pkg` step for standalone binaries. It is linted and formatted by **Biome** like every other package (via a `packages/cli/**` override in `biome.json` that relaxes some rules and enforces `noConsole`), not ESLint/Prettier. The one exception is `pnpm --filter neon lint:oracles`, which runs ESLint with only the `@tanstack/oracles` rules, which Biome has no equivalent for. See "The CLI package" below.
 
 ### Per-package architecture
 
@@ -469,15 +484,28 @@ so "reach into an internal" is not a thing it can do.
 - `-y` / `--yes` / `--default` is the non-interactive path. If it cannot decide, the error names the flag (and values) to pass. `neon link` with no project: pass `--project-id <id>`. `neon skills -y` with no agent: pass `--agent <name>`, run from a supported agent, or omit `-y` in a terminal to pick.
 - Every command exposes flags for every interactive question so it can run with no TTY (`--agent`, `--project-id`, `--skill`, `--global`, `--oauth`, `--project`, `--no-agent-setup`, …). Coding-agent targeting is `--agent <name>` on `skills`, `plugins`, `mcp`, `init`, `bootstrap`, and `functions new`; init Recommended detection is global config, project folders, and the host CLI. `init` may install the plugin and skills/MCP in one run; `bootstrap` still refuses that mix. `link` has no `--agent`.
 
+#### Which commands read `neon.ts`
+
+Only the dev workflow commands load or edit `neon.ts`: `init`, `bootstrap`, `claim create`, `link`, `checkout`, `git sync`, `dev`, `deploy`, `config init`, `config add`, `config plan`, `config apply`, `env pull`, and `functions new`. The API client commands work like the REST API: they act on the resource their arguments name and take the default org, project, and branch from `.neon` (`src/context.ts`).
+
+- An API client command never evaluates `neon.ts` (including its `branch` callback), fills a missing flag from it, or warns when it can't be loaded.
+- When the user wants what `neon.ts` declares, point to the dev workflow command in help and errors. `neon functions deploy api --src ./api` deploys from its flags; `neon deploy` applies all of `neon.ts`, including every function it declares.
+- Tests for an API client command run it next to a `neon.ts` that throws when evaluated.
+
 #### Staging-only features
 
-A CLI feature can ship before its API reaches production. Until then it is **staging-only**: it is exposed only when the host requests go to (`--api-host` or `--apiHost`, else `NEON_API_HOST`) has the staging hostname `console-stage.neon.build` (`https://console-stage.neon.build/api/v2`). With production or no host set, it is left out of `--help`, anything that asks for it fails with a "coming soon" error, and reads the CLI makes on its own (such as `neon env pull` without a `neon.ts`) skip it. No feature is gated today. Neon Realtime was gated until its API reached production.
+A CLI feature can ship before its API reaches production. Until then it is **staging-only**: it is exposed only when the host requests go to (`--api-host` or `--apiHost`, else the selected named profile's recorded `apiHost`, else `NEON_API_HOST`) has the staging hostname `console-stage.neon.build` (`https://console-stage.neon.build/api/v2`). With production or no host set, it is left out of `--help`, anything that asks for it fails with a "coming soon" error, and reads the CLI makes on its own (such as `neon env pull` without a `neon.ts`) skip it. No feature is gated today. Neon Realtime was gated until its API reached production.
 
-Run the CLI against staging with a staging API key:
+Run the CLI against staging with a named profile that records the staging host, or with environment variables:
 
 ```bash
+echo "$STAGING_KEY" | neon profile create staging --api-key - --api-host https://console-stage.neon.build/api/v2
+neon --profile staging <command> --help
+
 NEON_API_HOST=https://console-stage.neon.build/api/v2 NEON_API_KEY=<staging key> neon <command> --help
 ```
+
+`neon login --profile <name>` and `neon profile create <name>` record the `--api-host` and `--oauth-host` typed with them in the profile's `profiles.json` entry (`apiHost`, `oauthHost`); the production URL removes a recorded host, and omitting the flag keeps it. Per host, a command uses the flag, else the profile's recorded host when that profile supplies the credential (`--profile`, or `NEON_PROFILE` without `NEON_API_KEY`), else the environment variable, else production. `DEFAULT` cannot record hosts. The resolution is `packages/cli/src/hosts.ts`; the schema is `internals/cli-core/src/profiles.ts`.
 
 **A production HTTP 500 from an endpoint that works on staging most likely means the feature is staging-only for now** and needs this gate. Production answered the unreleased Realtime route `GET /projects/{id}/branches/{branch}/realtime` with HTTP 500 rather than 404, so on neon 8.4.0 `neon env pull` without a `neon.ts` failed for every project until the read was gated.
 
@@ -502,7 +530,7 @@ The helpers live in `packages/cli/src/utils/staging.ts`:
 -   **Standalone binaries**: `pnpm --filter neon bundle` (`node pkg.js`) Rollup-bundles `dist/cli.js` and cross-compiles `linux-x64`, `linux-arm64`, `macos-x64`, and `win-x64` via `@yao-pkg/pkg`; targets/assets are declared in the package's `pkg` block. The binaries are named after the package, so they ship as `neon-<target>`.
 -   **Conformance tests** (`tests/psql-conformance`) need Docker/testcontainers and are excluded from the default Vitest run; run them explicitly with `pnpm --filter <name> test:conformance`.
 -   **Sibling deps**: every internal dependency — the `@neon/*` packages — is `workspace:*`. Never pin one to a published version; see "Publish order" below for the lockfile deadlock that caused.
--   **`neon init` is one flow** in `src/commands/init.ts` / `src/init/run.ts`. A TTY asks Recommended vs Custom. `-y` is Recommended: plugin (or mixed plugin + skills/MCP) for detected agents (global config, project folders, host CLI), or Cursor+Codex skills in this directory when none are detected; link when authenticated; default neon.ts via in-process `config init` (`silent`, `requireInstall`). `-y` with `--skill`, MCP flags, `--no-agent-setup`, or `--project-setup` is Custom: those flags, Recommended defaults for the rest. `--skill` is skills (not plugin); MCP flags are skills and MCP. Unauthenticated `-y` skips link and prints signup / `neon login` / `neon link` / `neon claim create`; with `--org-id`, `--project-id`, and `--branch` it writes `.neon` offline through `runLink({ checks: false })` and prints `neon login`; with fewer account flags it prints `neon login` and `neon link <those flags>`. When init picks MCP auth and the credential cannot mint (`CannotMintApiKeyError`), it configures MCP with OAuth and continues; after an explicit `--mcp-auth` or picker answer it finishes the other steps, prints the failed summary with `neon mcp` retry commands, then rethrows. Any other plugins, skills, or MCP step failure is deferred the same way: init runs each tooling step separately, keeps going through link, neon.ts, and env pull, prints the failed summary with that step's retry command, then rethrows the first such error. `cli_init_end` carries `error_step` (the step whose error init exited with, else the first failed step: `setup`, `plugins`, `skills`, `mcp`, `link`, `claimable`, `config`, `env_pull`), `error_code` and `error_message` for that error (the code matches `CLI Error`; the message is redacted and at most 2,000 characters), and `error_steps` (every failed step, in order). Interactive Custom keeps plugin vs skills+MCP vs skip, then link or claimable (72h) if unauthenticated, then neon.ts services; package manager is inferred and asked only when none is detected. Mixed is allowed on init, not on bootstrap. Init always sets up the current directory in place and has no template flags. `--agent` skips agent selection and implies Custom when `-y` is omitted. `--no-link` skips linking. Init records `cli_init_start` / `cli_init_end`. `src/init/copy.ts` owns prompt strings. `src/init/chrome.ts` owns the banner and completion summary (stdout, not `log.info`). `src/init/plan.ts` is the planner; `src/init/choices.ts` is config flag resolution; `src/init/wizard.ts` is the pickers; `src/init/tooling.ts` runs the children; `src/init/link.ts` authenticates and runs link in process. Init itself skips global `ensureAuth`. Init links with `deferEnvPull` when it may write a new neon.ts, then pulls once after the neon.ts step (`initEnvPullAfterConfig` in `src/init/choices.ts`): from neon.ts when every declared service is deploy-free (AI Gateway, Functions), else `postgres` plus `ai-gateway` and the scaffolded function's URL key when declared, because a policy pull fails while the branch lacks a declared service.
+-   **`neon init` is one flow** in `src/commands/init.ts` / `src/init/run.ts`. A TTY asks Recommended vs Custom. `-y` is Recommended: plugin (or mixed plugin + skills/MCP) for detected agents (global config, project folders, host CLI), or Cursor+Codex skills in this directory when none are detected; link when authenticated; neon.ts via in-process `config init` (`silent`, `requireInstall`), with `fromBranch` when the link in this run pinned an existing project (`runLink` returns `{ created: false }`) and `--services` is absent, else the starter policy. `-y` with `--skill`, MCP flags, `--no-agent-setup`, or `--project-setup` is Custom: those flags, Recommended defaults for the rest. `--skill` is skills (not plugin); MCP flags are skills and MCP. Unauthenticated `-y` from a detected coding agent (`canSignInUnattended` in `src/auth_context.ts`: a `getCliAgent` marker, not CI, not a remote session) starts the browser sign-in before tooling (`signInBeforeLink`, waiting `UNATTENDED_SIGN_IN_SECONDS`), awaits it at the link step, and links online; a timeout finishes signed out with exit 0, a rejection finishes signed out and exits 1. Any other unauthenticated `-y` skips link and prints signup / the environment's `signInGuidance` / `neon link` / `neon claim create`; with `--org-id`, `--project-id`, and `--branch` it writes `.neon` offline through `runLink({ checks: false })` and prints how to authenticate; with fewer account flags it prints how to authenticate and `neon link <those flags>`; without `--org-id`, `--project-id`, or `--branch` it also prints `neon claim create` with `--project-name`, `--region-id`, and a non-default `--context-file` / `--config-dir` (never `--profile`, which `claim create` refuses). When init picks MCP auth and the credential cannot mint (`CannotMintApiKeyError`), it configures MCP with OAuth and continues; after an explicit `--mcp-auth` or picker answer it finishes the other steps, prints the failed summary with `neon mcp` retry commands, then rethrows. Any other plugins, skills, or MCP step failure is deferred the same way: init runs each tooling step separately, keeps going through link, neon.ts, and env pull, prints the failed summary with that step's retry command, then rethrows the first such error. When agent setup comes from defaults (Recommended, or Custom `auto`) and Node.js is older than the skills CLI needs (`SKILLS_MIN_NODE`), init drops the skills step before running it, records it as a `skills` error on a `pending` run, and lists the Node.js upgrade and the `neon skills` command as a next step; it exits 0. `--skill`, MCP flags, and picked skills still fail. `cli_init_end` carries `error_step` (the step whose error init exited with, else the first failed step: `setup`, `plugins`, `skills`, `mcp`, `link`, `claimable`, `config`, `env_pull`), `error_code` and `error_message` for that error (the code matches `CLI Error`, which a `pending` run does not send; the message is redacted and at most 2,000 characters), and `error_steps` (every failed step, in order). Interactive Custom keeps plugin vs skills+MCP vs skip, then link or claimable (72h) if unauthenticated, then neon.ts services (skipped for an existing project, which is seeded); package manager is inferred and asked only when none is detected. Mixed is allowed on init, not on bootstrap. Init always sets up the current directory in place and has no template flags. `--agent` skips agent selection and implies Custom when `-y` is omitted. `--no-link` skips linking. Init records `cli_init_start` / `cli_init_end`. `src/init/copy.ts` owns prompt strings. `src/init/chrome.ts` owns the banner and completion summary (stdout, not `log.info`). `src/init/plan.ts` is the planner; `src/init/choices.ts` is config flag resolution; `src/init/wizard.ts` is the pickers; `src/init/tooling.ts` runs the children; `src/init/link.ts` authenticates and runs link in process. Init itself skips global `ensureAuth`. Init links with `deferEnvPull` when it may write a new neon.ts, then pulls once after the neon.ts step (`initEnvPullAfterConfig` in `src/init/choices.ts`): from neon.ts when it was seeded from the branch or every declared service is deploy-free (AI Gateway, Functions), else `postgres` plus every declared service, with the ones that need a deploy (`optionalServices`) pulled only when the branch already has them, because a policy pull fails while the branch lacks a declared service.
 -   **Package manager detection** lives in `src/utils/package_manager.ts`, and it is the only module allowed to read a lockfile or `npm_config_user_agent`. Installing into a project directory uses `resolvePackageManager(cwd)` (lockfile walk, then invocation, then PATH, then npm); global installs and fresh scaffolds with no lockfile yet use `resolveInvokingPackageManager()`; an interactive flow that can prompt uses `inferPackageManager(cwd)`, which returns undefined rather than guessing. Never spell an install command by hand — `formatInstallCommand()` builds the string for agent JSON and printed hints, `installArgs()` and `globalInstallArgs()` build argv for `runCommand`, and `execCommand()` builds the line that runs a binary the project depends on (`pnpm exec drizzle-kit`, `npx --no prisma`). A hardcoded `npm install` in an agent instruction is a bug: it tells the agent to run npm against a pnpm project. A bare `npx`/`bunx` is a bug too — both download a missing package instead of failing, so use `execCommand()` for anything the project already depends on.
 
 ### The SDK package (`packages/sdk`)
@@ -672,6 +700,18 @@ To cut one:
 
 The `release` Claude Code skill (`.claude/skills/release/`) automates this end to end,
 including a git-vs-npm check that flags packages which changed but lack a changeset.
+
+### Python packages
+
+The packages under `python/` (currently `neon-functions`) publish to PyPI from the same external
+repository, but through a workflow of their own (`databricks/secure-public-registry-releases-eng` →
+`neon-functions.yml`, `-f ref=main`, a dry run unless `-f dry-run=false`), not `neon-pkgs.yml` and
+not from a workflow in this repo. It uploads with PyPI trusted publishing behind the
+`pypi-neon-functions` environment. They have no changesets: a release is a PR that bumps `version`
+in the package's `pyproject.toml` and runs `uv lock`, then the dispatch.
+[`python/neon-functions/RELEASING.md`](python/neon-functions/RELEASING.md) has the steps. PyPI
+never accepts the same file name twice, even after it is deleted, so a broken release needs a new
+version.
 
 ### Publish order
 

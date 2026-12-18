@@ -2,6 +2,7 @@ import {
 	createOrgApiKey,
 	createOrganizationInvitations,
 	deleteOrganizationSpendingLimit,
+	disableOrganizationSpendingLimit,
 	getOrganization,
 	getOrganizationInvitations,
 	getOrganizationMember,
@@ -59,9 +60,12 @@ export interface OrganizationInvitationCreateParams extends OrganizationParams {
 }
 export type OrganizationSpendingLimitGetParams = OrganizationParams;
 export interface OrganizationSpendingLimitSetParams extends OrganizationParams {
-	/** Monthly cap in cents. Must be positive; use `delete` to clear it. */
+	/** Monthly spending limit in cents. Must be positive; use `delete` to clear it. */
 	spendingLimitCents: number;
+	/** Set false for notifications only. Omit to keep an existing setting or enable suspension where available for a new limit. */
+	spendingLimitEnabled?: boolean;
 }
+export type OrganizationSpendingLimitDisableParams = OrganizationParams;
 export type OrganizationSpendingLimitDeleteParams = OrganizationParams;
 export type OrganizationApiKeyListParams = OrganizationParams;
 export interface OrganizationApiKeyCreateParams extends OrganizationParams {
@@ -163,6 +167,7 @@ export class OrganizationMembers<DThrow extends boolean> {
 			() => this.#ctx.deadlineFor(opts),
 			this.#ctx.shouldThrow(opts),
 			this.#ctx.client,
+			this.#ctx.defaults.retries,
 		);
 	}
 
@@ -374,8 +379,7 @@ export class OrganizationInvitations<DThrow extends boolean> {
 }
 
 /**
- * The organization's monthly spending limit (Launch and Scale plans). The limit only
- * sends notifications at 80% and 100%; computes keep running past it.
+ * Manage an organization's monthly spending limit, notifications, and service suspension.
  */
 export class OrganizationSpendingLimit<DThrow extends boolean> {
 	readonly #ctx: RequestContext;
@@ -385,7 +389,7 @@ export class OrganizationSpendingLimit<DThrow extends boolean> {
 	}
 
 	/**
-	 * `spending_limit_cents` is `null` when no limit is set.
+	 * `spending_limit_cents` is `null` when no threshold is set.
 	 *
 	 * @apiCall GET /organizations/{org_id}/billing/spending_limit
 	 */
@@ -425,7 +429,7 @@ export class OrganizationSpendingLimit<DThrow extends boolean> {
 	}
 
 	/**
-	 * Set the monthly limit. Admin only.
+	 * Set the monthly spending limit. Admin only.
 	 *
 	 * @apiCall PUT /organizations/{org_id}/billing/spending_limit
 	 */
@@ -458,7 +462,10 @@ export class OrganizationSpendingLimit<DThrow extends boolean> {
 				setOrganizationSpendingLimit({
 					client,
 					path: { org_id: orgId },
-					body: { spending_limit_cents: params.spendingLimitCents },
+					body: {
+						spending_limit_cents: params.spendingLimitCents,
+						spending_limit_enabled: params.spendingLimitEnabled,
+					},
 					throwOnError: false,
 					signal,
 				}),
@@ -467,7 +474,46 @@ export class OrganizationSpendingLimit<DThrow extends boolean> {
 	}
 
 	/**
-	 * Clear the limit. Admin only; idempotent.
+	 * Disable suspension while keeping the threshold and emails. Recovery is asynchronous.
+	 *
+	 * @apiCall POST /organizations/{org_id}/billing/spending_limit/disable
+	 */
+	disable(
+		params?: OrganizationSpendingLimitDisableParams,
+	): Promise<Outcome<SpendingLimitResponse, DThrow>>;
+	disable<Throw extends boolean = DThrow>(
+		params: OrganizationSpendingLimitDisableParams | undefined,
+		opts: CallOptions<Throw>,
+	): Promise<Outcome<SpendingLimitResponse, Throw>>;
+	disable(
+		params: OrganizationSpendingLimitDisableParams = {},
+		opts?: CallOptions,
+	): Promise<SpendingLimitResponse | NeonResult<SpendingLimitResponse>> {
+		const resolved = resolveOrg(
+			this.#ctx,
+			params,
+			"organizations.spendingLimit.disable",
+		);
+		if (resolved.error)
+			return invalidParamsResult<SpendingLimitResponse>(
+				resolved.error,
+				this.#ctx.shouldThrow(opts),
+			);
+		return this.#ctx.run(
+			opts,
+			(client, signal) =>
+				disableOrganizationSpendingLimit({
+					client,
+					path: { org_id: resolved.orgId },
+					throwOnError: false,
+					signal,
+				}),
+			(data) => data,
+		);
+	}
+
+	/**
+	 * Clear the threshold, which stops the emails. Admin only; idempotent.
 	 *
 	 * @apiCall DELETE /organizations/{org_id}/billing/spending_limit
 	 */
@@ -640,7 +686,7 @@ export class OrganizationApiKeys<DThrow extends boolean> {
 	}
 }
 
-/** Organization details, members, invitations, spending limit, and API keys. */
+/** Organization details, members, invitations, spending notification threshold, and API keys. */
 export class Organizations<DThrow extends boolean> {
 	readonly #ctx: RequestContext;
 	readonly members: OrganizationMembers<DThrow>;

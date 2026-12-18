@@ -1,6 +1,6 @@
-import { NeonClientError } from "@neon/sdk";
 import { NeonDbError } from "@neondatabase/serverless";
 import * as z from "zod";
+import { NeonToolCallerError } from "../../../caller-error.js";
 import {
 	bindTool,
 	publishedId,
@@ -9,11 +9,13 @@ import {
 import {
 	branchIdField,
 	computeIdField,
+	isSqlTransportFailure,
 	projectIdField,
 	resolveConnection,
-	SQL_METADATA,
 	sqlClient,
+	sqlMetadata,
 } from "../connection.js";
+import { readWithExtension } from "../extensions.js";
 import { sqlReadAnnotations } from "../schema.js";
 import {
 	INSPECT_CHECKS,
@@ -68,10 +70,13 @@ export const inspectDatabaseInputSchema = z.strictObject({
  * The proxy refuses an IP allowlist or blocked-network connection with an HTTP
  * 400 whose `severity` is empty; Postgres sets it on every error it raises. A
  * quota refusal is another 4xx, which `@neondatabase/serverless` reports only as
- * this message. A connection the proxy refused never ran the query.
+ * this message. A connection the proxy refused never ran the query. PgBouncer
+ * and Postgres end the session with `FATAL`, as when they refuse a role that
+ * cannot log in; a rejected statement is `ERROR`.
  */
 const isRefusedConnection = (error: NeonDbError): boolean =>
 	error.severity === "" ||
+	error.severity === "FATAL" ||
 	/^Server error \(HTTP status 4\d\d\)/.test(error.message);
 
 const runDiagnostic = async <T>(
@@ -81,7 +86,11 @@ const runDiagnostic = async <T>(
 	try {
 		return await run();
 	} catch (error) {
-		if (error instanceof NeonDbError && !isRefusedConnection(error)) {
+		if (
+			error instanceof NeonDbError &&
+			!isRefusedConnection(error) &&
+			!isSqlTransportFailure(error)
+		) {
 			throw new InspectDiagnosticError(
 				`The "${check}" diagnostic failed against Postgres: ${error.message}`,
 				check,
@@ -100,23 +109,20 @@ const runInspectOnDatabase = async (
 ): Promise<Record<string, unknown>[]> => {
 	const query = INSPECT_QUERIES[check];
 	const sql = sqlClient(uri, signal);
-	if (query.requiresExtension) {
-		const extension = query.requiresExtension;
-		const installed = await runDiagnostic(check, () =>
-			sql.query("SELECT 1 FROM pg_extension WHERE extname = $1", [
-				extension,
-			]),
+	const extension = query.requiresExtension;
+	if (extension === undefined) {
+		const [rows] = await runDiagnostic(check, () =>
+			sql.transaction([sql.query(query.sql)], { readOnly: true }),
 		);
-		if (installed.length === 0) {
-			throw new NeonClientError(
-				`The "${check}" check needs the "${extension}" extension, which is not installed on database "${databaseName}". Installing it writes to the user's database, so ask the user first, then run \`CREATE EXTENSION IF NOT EXISTS ${extension};\`.`,
-			);
-		}
+		return rows;
 	}
-	const [rows] = await runDiagnostic(check, () =>
-		sql.transaction([sql.query(query.sql)], { readOnly: true }),
+	return runDiagnostic(check, () =>
+		readWithExtension(
+			sql,
+			{ extension, needs: `The "${check}" check`, databaseName },
+			sql.query(query.sql),
+		),
 	);
-	return rows;
 };
 
 /**
@@ -135,6 +141,20 @@ const rethrowInspectError = (
 	throw new Error(wrapped, { cause: error });
 };
 
+const inspectDatabaseOutputSchema = z.looseObject({
+	check: z.string().describe("The check that ran."),
+	describe: z.string().describe("What the check reports."),
+	projectId: z.string(),
+	branchId: z.string(),
+	databaseName: z.string().nullish(),
+	databases: z.array(z.string()).describe("Databases the check covered."),
+	fields: z.array(z.string()).describe("Column names in rows."),
+	totalRowCount: z.number(),
+	rows: z.array(z.record(z.string(), z.unknown())),
+	truncated: z.boolean(),
+	note: z.string().nullish(),
+});
+
 export const inspectDatabaseTool = (options: ToolClientOptions) =>
 	bindTool(
 		options,
@@ -145,9 +165,10 @@ export const inspectDatabaseTool = (options: ToolClientOptions) =>
 			description:
 				"Runs one read-only neon inspect db check; some are compute-wide. outliers ranks queries by total time and calls by count, both via pg_stat_statements; lfc-hit-rate and working-set need the neon extension. If one is missing, the error gives the CREATE EXTENSION; ask before running it. Other SQL: {{sql.run}}; one plan: {{sql.explain}}; new indexes: {{queryTuning.prepare}}.",
 			inputSchema: inspectDatabaseInputSchema,
+			outputSchema: inspectDatabaseOutputSchema,
 			annotations: sqlReadAnnotations,
 			requiresApproval: false,
-			metadata: SQL_METADATA,
+			metadata: sqlMetadata(true),
 		},
 		async (neonClient, input, signal, context) => {
 			const { check, database_name: databaseName, limit } = input;
@@ -179,7 +200,7 @@ export const inspectDatabaseTool = (options: ToolClientOptions) =>
 					(database) => database.name,
 				);
 				if (branchDatabases.length === 0) {
-					throw new NeonClientError(
+					throw new NeonToolCallerError(
 						"No databases found in your project branch",
 					);
 				}

@@ -25,6 +25,7 @@ import {
 	skillsAddArgs,
 	skillsChildEnv,
 	skillsMetadata,
+	skillsReleaseAgeFlag,
 } from "../skills/run.js";
 import {
 	type CommandResult,
@@ -374,7 +375,11 @@ const probeCli = (name: string, cwd: string): CliProbe => {
 };
 
 const defaultOperations: TemplateToolingOperations = {
-	runSkills: (options) => runSkillsCli(options),
+	runSkills: async (options) =>
+		runSkillsCli({
+			...options,
+			releaseAge: await skillsReleaseAgeFlag(options.cwd),
+		}),
 	runAddMcp,
 	globalInstall: (pkg) => globalInstallCommand("npm", pkg),
 	install: runCommandWithDetail,

@@ -1,6 +1,6 @@
 {
 	"name": "@neon/convex-to-postgres",
-	"version": "0.0.0",
+	"version": "0.1.0",
 	"description": "Migrate a Convex deployment to Neon Postgres: generate DDL (including Neon Lakebase Search indexes) from a Convex schema and load a `convex export` snapshot without losing numeric precision.",
 	"keywords": [
 		"neon",

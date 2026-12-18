@@ -1,5 +1,9 @@
 import * as z from "zod";
-import { pathInputDescriptions } from "../../descriptions.gen.js";
+import {
+	pathInputDescriptions,
+	toolDescriptions,
+} from "../../descriptions.gen.js";
+import * as output from "../../generated/output.gen.js";
 import * as zod from "../../generated/zod.gen.js";
 import {
 	COMPUTE_ID_DESCRIPTION,
@@ -70,6 +74,19 @@ export const createBranchInputSchema = z
 		),
 		name: branchCreateFields.name,
 		parent_id: parentIdField,
+		parent_lsn: branchCreateFields.parent_lsn
+			.unwrap()
+			.regex(/^[\da-fA-F]{1,8}\/[\da-fA-F]{1,8}$/)
+			.optional()
+			.describe("Parent WAL position, e.g. 0/19FEBF0."),
+		parent_timestamp: z.iso
+			.datetime({ offset: true })
+			// JSON Schema's date-time already covers offsets. Omit Zod's duplicate regex from tools/list.
+			.meta({ pattern: undefined })
+			.optional()
+			.describe(
+				"RFC 3339 time on the parent, e.g. 2026-01-02T03:04:05Z.",
+			),
 		compute: computeSettingsSchema,
 		no_compute: z
 			.boolean()
@@ -79,6 +96,16 @@ export const createBranchInputSchema = z
 			.optional(),
 	})
 	.superRefine((value, ctx) => {
+		if (
+			value.parent_lsn !== undefined &&
+			value.parent_timestamp !== undefined
+		) {
+			ctx.addIssue({
+				code: "custom",
+				message: "Pass parent_lsn or parent_timestamp, not both.",
+				path: ["parent_timestamp"],
+			});
+		}
 		if (value.no_compute === true && value.compute !== undefined) {
 			ctx.addIssue({
 				code: "custom",
@@ -158,7 +185,7 @@ export const lokiQueryRangeInputSchema = z.strictObject({
 		.string()
 		.min(1)
 		.describe(
-			'LogQL stream selector with optional line filters, e.g. {entity_type="function"} |= "error". The source label is entity_type. No parsers, formatting stages, or metric queries.',
+			'Stream selector with line or string-metadata filters, e.g. {entity_type="function"} |= "error", or sum by (stream labels) (count_over_time(query[1m])). Use entity_type, not source.',
 		),
 	since: z
 		.string()
@@ -188,6 +215,35 @@ export const lokiQueryRangeInputSchema = z.strictObject({
 		.optional(),
 });
 
+const lokiQueryRangeOutputSchema = z.looseObject({
+	status: z.string().describe("Expected: success."),
+	data: z
+		.discriminatedUnion("resultType", [
+			z.looseObject({
+				resultType: z.literal("streams"),
+				result: z.array(
+					z.looseObject({
+						stream: z.record(z.string(), z.string()),
+						values: z.array(z.array(z.string())),
+					}),
+				),
+			}),
+			z.looseObject({
+				resultType: z.literal("matrix"),
+				result: z.array(
+					z.looseObject({
+						metric: z.record(z.string(), z.string()),
+						values: z.array(z.tuple([z.number(), z.string()])),
+					}),
+				),
+			}),
+		])
+		.describe(
+			"Streams [ns, line] or matrix [seconds, count]. Don't sum points.",
+		),
+	warnings: z.array(z.string()).nullish().describe("Includes row caps."),
+});
+
 export const lokiQueryRangeTool = (options: ToolClientOptions) =>
 	bindTool(
 		options,
@@ -196,8 +252,9 @@ export const lokiQueryRangeTool = (options: ToolClientOptions) =>
 			id: publishedId("logs.loki.queryRange"),
 			title: "Query branch logs (Loki)",
 			description:
-				"Runs a LogQL range query on a branch's logs and returns Loki's response: data.result groups lines by stream label as [nanosecond timestamp, line]. {{logs.query}} has structured filters; {{logs.fields}} and {{logs.fieldValues}} list labels. No cursor: limit lines, or the silent 10,000 cap, may mean more exist; narrow the window.",
+				"Runs a native LogQL range query against a branch's Loki endpoint and returns streams or a count matrix. No cursor: a result with limit lines or warnings may be incomplete; narrow the window. Use {{logs.query}} for structured records; {{logs.fields}} and {{logs.fieldValues}} for labels.",
 			inputSchema: lokiQueryRangeInputSchema,
+			outputSchema: lokiQueryRangeOutputSchema,
 			annotations: {
 				readOnlyHint: true,
 				destructiveHint: false,
@@ -207,6 +264,7 @@ export const lokiQueryRangeTool = (options: ToolClientOptions) =>
 			requiresApproval: false,
 			metadata: {
 				method: "GET",
+				readOnlySafe: true,
 				path: "/telemetry/v1/projects/{project_id}/branches/{branch_id}/loki/api/v1/query_range",
 				stability: "beta",
 				deprecated: false,
@@ -305,11 +363,13 @@ export const restoreSnapshotInputSchema = z.strictObject({
 	),
 	snapshot_id: zod.zRestoreSnapshotPath.shape.snapshot_id,
 	name: zod.zRestoreSnapshotBody.shape.name,
-	target_branch_id: zod.zRestoreSnapshotBody.shape.target_branch_id,
+	target_branch_id: zod.zRestoreSnapshotBody.shape.target_branch_id.describe(
+		"Branch that finalize replaces. Defaults to the snapshot's source branch.",
+	),
 	finalize: z
 		.boolean()
 		.describe(
-			"Move computes onto the restored branch now. Default true for a new branch, false onto an existing one.",
+			"Replace the target branch with the restored data now. Default false.",
 		)
 		.optional(),
 });
@@ -341,41 +401,38 @@ export const createBranchTool = (options: ToolClientOptions) =>
 			id: publishedId("branches.create"),
 			title: "Create branch",
 			description:
-				"Creates a branch from its parent's current data, with a read-write compute unless no_compute, and waits until it is ready. Returns no connection string; use {{postgres.connectionString}}.",
+				"Creates a branch from the parent's latest data by default. For recovery, pass either parent_lsn or parent_timestamp within the parent's restore window. Adds a read-write compute unless no_compute and waits for readiness. Returns no connection string; use {{postgres.connectionString}}.",
 			inputSchema: createBranchInputSchema,
+			outputSchema: output.Branch,
 			annotations: writeAnnotations,
 			requiresApproval: true,
 			metadata: {
 				method: "POST",
+				readOnlySafe: false,
 				path: "/projects/{project_id}/branches",
 				stability: "stable",
 				deprecated: false,
 				tags: ["Branch"],
 			},
 		},
-		(neon, input, signal) => {
-			if (input.no_compute === true) {
-				return neon.branches.create(
-					{
-						projectId: input.project_id,
-						name: input.name,
-						parent_id: input.parent_id,
-						noCompute: true,
-					},
-					{ signal },
-				);
-			}
-			return neon.branches.create(
+		(neon, { project_id, compute, no_compute, ...branch }, signal) =>
+			neon.branches.create(
 				{
-					projectId: input.project_id,
-					name: input.name,
-					parent_id: input.parent_id,
-					compute: mapCompute(input.compute),
+					projectId: project_id,
+					...branch,
+					...(no_compute
+						? { noCompute: true }
+						: { compute: mapCompute(compute) }),
 				},
 				{ signal },
-			);
-		},
+			),
 	);
+
+const branchConnectionOutputSchema = z.looseObject({
+	branch: output.Branch.describe("Created branch."),
+	endpoint: output.Endpoint.describe("Branch read-write compute."),
+	connectionString: z.string().describe("Branch database connection string."),
+});
 
 export const createBranchAndConnectTool = (options: ToolClientOptions) =>
 	bindTool(
@@ -387,10 +444,15 @@ export const createBranchAndConnectTool = (options: ToolClientOptions) =>
 			description:
 				"Creates a branch with a read-write compute, waits until it is ready, and returns its connection string.",
 			inputSchema: createBranchAndConnectInputSchema,
+			outputSchema: branchConnectionOutputSchema,
 			annotations: writeAnnotations,
 			requiresApproval: true,
 			metadata: {
 				method: "POST",
+				readOnlySafe: false,
+				secretOutputFields: [
+					{ path: "$.connectionString", kind: "setup" },
+				],
 				path: "/projects/{project_id}/branches",
 				stability: "stable",
 				deprecated: false,
@@ -422,10 +484,12 @@ export const createProjectTool = (options: ToolClientOptions) =>
 			description:
 				"Creates a project with a default branch and read-write compute and waits until it is ready. Returns no connection string; use {{postgres.connectionString}}.",
 			inputSchema: createProjectInputSchema,
+			outputSchema: output.Project,
 			annotations: writeAnnotations,
 			requiresApproval: true,
 			metadata: {
 				method: "POST",
+				readOnlySafe: false,
 				path: "/projects",
 				stability: "stable",
 				deprecated: false,
@@ -434,6 +498,13 @@ export const createProjectTool = (options: ToolClientOptions) =>
 		},
 		(neon, input, signal) => neon.projects.create(input, { signal }),
 	);
+
+const projectConnectionOutputSchema = z.looseObject({
+	project: output.Project,
+	connectionString: z
+		.string()
+		.describe("Default branch database connection string."),
+});
 
 export const createProjectAndConnectTool = (options: ToolClientOptions) =>
 	bindTool(
@@ -445,10 +516,15 @@ export const createProjectAndConnectTool = (options: ToolClientOptions) =>
 			description:
 				"Creates a project, waits until its default branch is ready, and returns a connection string to it.",
 			inputSchema: createProjectAndConnectInputSchema,
+			outputSchema: projectConnectionOutputSchema,
 			annotations: writeAnnotations,
 			requiresApproval: true,
 			metadata: {
 				method: "POST",
+				readOnlySafe: false,
+				secretOutputFields: [
+					{ path: "$.connectionString", kind: "setup" },
+				],
 				path: "/projects",
 				stability: "stable",
 				deprecated: false,
@@ -469,10 +545,12 @@ export const getDefaultTool = (options: ToolClientOptions) =>
 			description:
 				"Gets the project's default branch by its default flag, not its name.",
 			inputSchema: getDefaultInputSchema,
+			outputSchema: output.Branch,
 			annotations: readAnnotations,
 			requiresApproval: false,
 			metadata: {
 				method: "GET",
+				readOnlySafe: true,
 				path: "/projects/{project_id}/branches",
 				stability: "stable",
 				deprecated: false,
@@ -494,12 +572,14 @@ export const resetFromParentTool = (options: ToolClientOptions) =>
 			id: publishedId("branches.resetFromParent"),
 			title: "Reset branch from parent",
 			description:
-				"Resets a branch to its parent's current state, discarding the branch's own changes. NEVER run autonomously; always ask the user first. preserve_under_name first saves the current state as a new branch. To restore a snapshot, use {{snapshots.restore}}.",
+				"Resets a branch to its parent's current state, discarding the branch's own changes. NEVER run autonomously: run it only when the user's own message asks for it and unambiguously identifies its target; otherwise ask first. preserve_under_name first saves the current state as a new branch. To restore a snapshot, use {{snapshots.restore}}.",
 			inputSchema: resetFromParentInputSchema,
+			outputSchema: output.Branch,
 			annotations: writeAnnotations,
 			requiresApproval: true,
 			metadata: {
 				method: "POST",
+				readOnlySafe: false,
 				path: "/projects/{project_id}/branches/{branch_id}/restore",
 				stability: "stable",
 				deprecated: false,
@@ -529,10 +609,12 @@ export const compareSchemaTool = (options: ToolClientOptions) =>
 			description:
 				"Diffs one database's SQL schema on a branch against another branch, by default its parent. lsn, timestamp, base_lsn, and base_timestamp are only for point-in-time comparisons.",
 			inputSchema: compareSchemaInputSchema,
+			outputSchema: output.BranchSchemaCompareResponse,
 			annotations: readAnnotations,
 			requiresApproval: false,
 			metadata: {
 				method: "GET",
+				readOnlySafe: true,
 				path: "/projects/{project_id}/branches/{branch_id}/compare_schema",
 				stability: "stable",
 				deprecated: false,
@@ -563,6 +645,10 @@ export const compareSchemaTool = (options: ToolClientOptions) =>
 			),
 	);
 
+const connectionStringOutputSchema = z
+	.string()
+	.describe("A postgresql:// connection string.");
+
 export const connectionStringTool = (options: ToolClientOptions) =>
 	bindTool(
 		options,
@@ -573,10 +659,14 @@ export const connectionStringTool = (options: ToolClientOptions) =>
 			description:
 				"Returns a Postgres connection string with a role password; the branch needs a compute. Omitted inputs resolve like the SQL tools: default branch, neondb or the first database, and its owner. Call it after {{projects.create}} or {{branches.create}}, which return none.",
 			inputSchema: connectionStringInputSchema,
+			outputSchema: connectionStringOutputSchema,
 			annotations: readAnnotations,
 			requiresApproval: true,
 			metadata: {
 				method: "GET",
+				readOnlySafe: false,
+				secretOutputFields: [{ path: "$", kind: "setup" }],
+				returnsOnlySecrets: true,
 				path: "/projects/{project_id}/connection_uri",
 				stability: "stable",
 				deprecated: false,
@@ -607,10 +697,13 @@ export const createRoleTool = (options: ToolClientOptions) =>
 			description:
 				"Creates a Postgres role on a branch and returns its password. The default access, admin, joins neon_superuser: every database, creating databases and roles, bypassing row-level security, and it cannot be narrowed later. For least privilege pass read_only or read_write with database_name and schemas, covering the tables the database owner owns, now and later.",
 			inputSchema: createRoleInputSchema,
+			outputSchema: output.Role,
 			annotations: writeAnnotations,
 			requiresApproval: true,
 			metadata: {
 				method: "POST",
+				readOnlySafe: false,
+				secretOutputFields: [{ path: "$.password", kind: "setup" }],
 				path: "/projects/{project_id}/branches/{branch_id}/roles",
 				stability: "stable",
 				deprecated: false,
@@ -645,6 +738,61 @@ export const createRoleTool = (options: ToolClientOptions) =>
 		},
 	);
 
+const updateRoleInputSchema = z.strictObject({
+	project_id: zod.zUpdateProjectBranchRolePath.shape.project_id.describe(
+		pathInputDescriptions.project_id,
+	),
+	branch_id: zod.zUpdateProjectBranchRolePath.shape.branch_id.describe(
+		pathInputDescriptions.branch_id,
+	),
+	role_name: zod.zUpdateProjectBranchRolePath.shape.role_name,
+	type: zod.zUpdateProjectBranchRoleBody.shape.role.shape.type,
+	idempotency_key:
+		zod.zUpdateProjectBranchRoleHeaders.shape[
+			"X-Neon-Idempotency-Key"
+		].optional(),
+});
+
+export const updateRoleTool = (options: ToolClientOptions) =>
+	bindTool(
+		options,
+		{
+			operationId: "postgres.roles.update",
+			id: publishedId("postgres.roles.update"),
+			title: "Switch role authentication",
+			description:
+				toolDescriptions["postgres.roles.update"] ??
+				"Switches a role between password and OIDC authentication.",
+			inputSchema: updateRoleInputSchema,
+			outputSchema: output.Role,
+			annotations: writeAnnotations,
+			requiresApproval: true,
+			metadata: {
+				method: "PATCH",
+				readOnlySafe: false,
+				secretOutputFields: [{ path: "$.password", kind: "setup" }],
+				returnsOnlySecrets: true,
+				path: "/projects/{project_id}/branches/{branch_id}/roles/{role_name}",
+				stability: "beta",
+				deprecated: false,
+				tags: ["Branch"],
+			},
+		},
+		(neon, input, signal) =>
+			neon.postgres.roles.update(
+				{
+					projectId: input.project_id,
+					branchId: input.branch_id,
+					roleName: input.role_name,
+					type: input.type,
+					...(input.idempotency_key === undefined
+						? {}
+						: { idempotencyKey: input.idempotency_key }),
+				},
+				{ signal },
+			),
+	);
+
 export const restoreSnapshotTool = (options: ToolClientOptions) =>
 	bindTool(
 		options,
@@ -653,12 +801,14 @@ export const restoreSnapshotTool = (options: ToolClientOptions) =>
 			id: publishedId("snapshots.restore"),
 			title: "Restore snapshot",
 			description:
-				"Restores a snapshot onto a new branch or onto target_branch_id and waits until it is ready. With finalize false, swap it in later with {{branches.finalizeRestore}}.",
+				"Restores a snapshot into a new branch and waits until it is ready. finalize true replaces target_branch_id (default: the snapshot's source branch) with it. NEVER finalize autonomously: finalize only when the user's own message asks for it and unambiguously identifies its target; otherwise ask first. Swap in later with {{branches.finalizeRestore}}.",
 			inputSchema: restoreSnapshotInputSchema,
+			outputSchema: output.Branch,
 			annotations: writeAnnotations,
 			requiresApproval: true,
 			metadata: {
 				method: "POST",
+				readOnlySafe: false,
 				path: "/projects/{project_id}/snapshots/{snapshot_id}/restore",
 				stability: "stable",
 				deprecated: false,
@@ -687,10 +837,12 @@ export const setScheduleTool = (options: ToolClientOptions) =>
 			title: "Set snapshot schedule",
 			description: "Replaces a branch's automatic snapshot schedule.",
 			inputSchema: setScheduleInputSchema,
+			outputSchema: z.null(),
 			annotations: writeAnnotations,
 			requiresApproval: true,
 			metadata: {
 				method: "PUT",
+				readOnlySafe: false,
 				path: "/projects/{project_id}/branches/{branch_id}/backup_schedule",
 				stability: "stable",
 				deprecated: false,

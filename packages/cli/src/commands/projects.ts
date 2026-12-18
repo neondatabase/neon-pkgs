@@ -8,9 +8,14 @@ import type {
 import chalk from "chalk";
 import prompts, { type InitialReturnValue } from "prompts";
 import type yargs from "yargs";
-import { isNeonApiError, messageFromBody } from "../api.js";
+import {
+	isNeonApiError,
+	messageFromBody,
+	projectKeyNote,
+	scopedKeyProject,
+} from "../api.js";
 import { readContextFile, updateContextFile } from "../context.js";
-import { isCi } from "../env.js";
+import { canPrompt } from "../env.js";
 import { log } from "../log.js";
 import {
 	projectCreateRequest,
@@ -280,10 +285,13 @@ const listAll = async (
 	return result;
 };
 
+/** A project list row, or the project a project-scoped key reaches, read with `GET /projects/{id}`. */
+type ListedProject = Omit<ProjectListItem, "active_time">;
+
 const projectColumns = (props: Pick<CommonProps, "contextFile">) => {
 	const current = readContextFile(props.contextFile).projectId;
 	return {
-		name: (project: ProjectListItem) =>
+		name: (project: ListedProject) =>
 			project.id === current
 				? `${chalk.green("[current]")} ${project.name}`
 				: project.name,
@@ -317,12 +325,23 @@ const list = async (
 	// Read after the owned list; this only stops an unread rejection from crashing the process.
 	sharedRequest?.catch(() => undefined);
 
-	let ownedProjects: ProjectListItem[];
+	let ownedProjects: ListedProject[];
 	try {
 		ownedProjects = await ownedRequest;
 	} catch (err) {
-		sharedAbort.abort();
-		throw err;
+		const scoped = props.recoverableOnly
+			? undefined
+			: scopedKeyProject(err);
+		try {
+			if (scoped === undefined) throw err;
+			ownedProjects = [
+				(await props.apiClient.getProject(scoped)).data.project,
+			];
+		} catch (ownedErr) {
+			sharedAbort.abort();
+			throw ownedErr;
+		}
+		log.info(projectKeyNote(scoped));
 	}
 	const sharedProjects = (await sharedRequest) ?? [];
 
@@ -482,9 +501,9 @@ const update = async (
 			);
 		}
 		if (!props.yes) {
-			if (isCi() || !process.stdin.isTTY) {
+			if (!canPrompt(props)) {
 				throw new Error(
-					"Enabling logical replication requires confirmation. Re-run interactively or pass --yes.",
+					"No interactive terminal. Enabling logical replication requires confirmation; re-run interactively or pass --yes.",
 				);
 			}
 			const { proceed } = await prompts({
@@ -622,7 +641,7 @@ const handleMissingOrgId = async (
 	try {
 		await cmd(args as any);
 	} catch (err) {
-		if (!isCi() && isOrgIdError(err)) {
+		if (isOrgIdError(err)) {
 			const orgId = await selectOrg(args as any);
 			await cmd({ ...args, orgId });
 		} else {
@@ -647,6 +666,19 @@ const selectOrg = async (props: CommonProps) => {
 	if (!organizations?.length) {
 		throw new Error(
 			`You don't belong to any organizations. Please create an organization first.`,
+		);
+	}
+
+	if (!canPrompt(props)) {
+		if (organizations.length === 1) {
+			return organizations[0].id;
+		}
+		// Org IDs only: thrown messages go to `CLI Error` telemetry, and org names are user-written.
+		// Leading with "No interactive terminal." classifies the error as NON_INTERACTIVE.
+		throw new Error(
+			`No interactive terminal. Multiple organizations found; pass --org-id with one of: ${organizations
+				.map((org: Organization) => org.id)
+				.join(", ")}`,
 		);
 	}
 

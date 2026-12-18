@@ -1,7 +1,7 @@
 import pkg from "../../package.json" with { type: "json" };
 
 // The Neon Auth server reads this value with /^(\d+)\.(\d+)/ to pick the
-// protocol generation; a range string such as "~1.7.12" fails that match and
+// protocol generation; a range string such as "~1.7.16" fails that match and
 // the client is treated as legacy. It therefore reports the floor of the
 // dependency specifier, which must share major.minor with every version the
 // specifier admits. Only an exact version, "=x.y.z" and "~x.y.z" qualify:

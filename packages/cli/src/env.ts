@@ -1,11 +1,16 @@
 import { isatty } from "node:tty";
 
-export const isCi = () => {
-	return process.env.CI !== "false" && Boolean(process.env.CI);
+export const isCi = (env: NodeJS.Dict<string> = process.env) => {
+	return env.CI !== "false" && Boolean(env.CI);
 };
 
 export const isInteractiveTerminal = (): boolean =>
 	!isCi() && Boolean(process.stdin.isTTY) && Boolean(process.stdout.isTTY);
+
+export const canPrompt = (props?: { output?: string }): boolean =>
+	isInteractiveTerminal() &&
+	props?.output !== "json" &&
+	props?.output !== "yaml";
 
 export const isDebug = () => {
 	return Boolean(process.env.DEBUG);
@@ -16,6 +21,8 @@ export const getTty = () => ({
 	stdin: isatty(0),
 	stdout: isatty(1),
 });
+
+export const hasTerminal = (): boolean => isatty(0) || isatty(1) || isatty(2);
 
 type KnownCliAgent =
 	| "claude-code"
@@ -31,10 +38,29 @@ type KnownCliAgent =
 	| "openclaw"
 	| "amp";
 
-const AI_AGENT_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const SLUG_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const SECRET_VALUE_PREFIX = /^(?:napi_|nak_live_|npg_)/;
 
 const isNonEmpty = (value: string | undefined): boolean =>
 	Boolean(value?.trim());
+
+/**
+ * Referral source for CLI attribution (e.g. `neon init --referrer pglite` or
+ * `NEON_REFERRER=pglite`). Drops anything that is not a short lowercase slug
+ * or looks like a Neon credential so pasted secrets never reach telemetry.
+ */
+export const getCliReferrer = (
+	flagValue: unknown,
+	env: NodeJS.Dict<string> = process.env,
+): string | undefined => {
+	const hasFlag = typeof flagValue === "string" && flagValue.trim() !== "";
+	const raw = hasFlag ? flagValue : env.NEON_REFERRER;
+	const normalized = raw?.trim().toLowerCase();
+	if (!normalized || SECRET_VALUE_PREFIX.test(normalized)) {
+		return undefined;
+	}
+	return SLUG_NAME.test(normalized) ? normalized : undefined;
+};
 
 export const getCliAgent = (env: NodeJS.Dict<string>): string | undefined => {
 	const markers: ReadonlyArray<readonly [KnownCliAgent, boolean]> = [
@@ -72,7 +98,49 @@ export const getCliAgent = (env: NodeJS.Dict<string>): string | undefined => {
 	// AI_AGENT is the cross-agent convention (Hermes, Crush, v0); its value is
 	// free-form, so anything that is not a short slug is dropped.
 	const declared = env.AI_AGENT?.trim().toLowerCase();
-	return declared && AI_AGENT_NAME.test(declared) ? declared : undefined;
+	return declared && SLUG_NAME.test(declared) ? declared : undefined;
+};
+
+/**
+ * A coding agent runs the CLI, or no stdio stream has a terminal a person could be watching.
+ * Nested agents whose markers conflict are not attributed by `getCliAgent`, so with a terminal
+ * they get the human text.
+ */
+export const isAgentContext = (
+	env: NodeJS.Dict<string>,
+	terminal: boolean,
+): boolean => getCliAgent(env) !== undefined || !terminal;
+
+export type RemoteSession = "ssh" | "no-display";
+
+/**
+ * Why a browser on this machine is probably not in front of the user. The browser sign-in
+ * callback is 127.0.0.1 on this machine, so it only finishes in a browser here or through a
+ * forwarded port. `BROWSER` is set by editors that bridge a remote host to the user's browser
+ * and forward its ports (VS Code and Cursor Remote-SSH, devcontainers, Codespaces).
+ */
+export const remoteSession = (
+	env: NodeJS.Dict<string>,
+	platform: NodeJS.Platform = process.platform,
+): RemoteSession | undefined => {
+	if (isNonEmpty(env.BROWSER)) return undefined;
+	if (
+		isNonEmpty(env.SSH_CONNECTION) ||
+		isNonEmpty(env.SSH_CLIENT) ||
+		isNonEmpty(env.SSH_TTY)
+	) {
+		return "ssh";
+	}
+	// WSL opens the Windows browser.
+	if (
+		platform === "linux" &&
+		!isNonEmpty(env.DISPLAY) &&
+		!isNonEmpty(env.WAYLAND_DISPLAY) &&
+		!isNonEmpty(env.WSL_DISTRO_NAME)
+	) {
+		return "no-display";
+	}
+	return undefined;
 };
 
 export const getGithubEnvVars = (env: NodeJS.Dict<string>) => {

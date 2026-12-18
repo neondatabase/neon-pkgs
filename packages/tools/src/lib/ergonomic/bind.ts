@@ -17,11 +17,14 @@ import {
 	type NeonBearerCredential,
 	requireBearerCredential,
 } from "../auth.js";
-import type {
-	JsonSafe,
-	NeonTool,
-	NeonToolAnnotations,
-	NeonToolExecutionContext,
+import {
+	type JsonSafe,
+	type NeonSecretField,
+	type NeonTool,
+	type NeonToolAnnotations,
+	type NeonToolExecutionContext,
+	type NeonToolMetadataInput,
+	toolMetadata,
 } from "../operation.js";
 import { toToolResult } from "../result.js";
 import type { NeonToolId } from "./ids.js";
@@ -35,6 +38,8 @@ export interface ToolClientOptions {
 	siteSearchUrl?: string;
 	/** Where `docs.get` reads `<docsBaseUrl>/<slug>.md`. */
 	docsBaseUrl?: string;
+	/** The OpenAPI spec `api.search` reads. Defaults to the released Neon spec on neon.com. */
+	apiSpecUrl?: string;
 	/** Where `feedback.send` posts. */
 	feedbackUrl?: string;
 	/** The `source` `feedback.send` reports. */
@@ -234,21 +239,35 @@ export const collectPages = async <T>(
 	return items;
 };
 
+type ToolDefinition<
+	InputSchema extends z.ZodType,
+	Id extends string,
+	Output,
+	OutputSchema extends z.ZodType,
+> = Omit<
+	NeonTool<InputSchema, Id, JsonSafe<Awaited<Output>>, OutputSchema>,
+	"execute" | "metadata"
+> & { outputSchema: OutputSchema; metadata: NeonToolMetadataInput };
+
 export const bindTool = <
 	const InputSchema extends z.ZodType,
 	const Id extends string,
 	Output,
+	OutputSchema extends z.ZodType,
 >(
 	options: ToolClientOptions,
-	tool: Omit<NeonTool<InputSchema, Id, JsonSafe<Awaited<Output>>>, "execute">,
+	tool: ToolDefinition<InputSchema, Id, Output, OutputSchema>,
 	run: (
 		neon: NeonClient<true>,
 		input: z.output<InputSchema>,
 		signal: AbortSignal | undefined,
 		context: NeonToolExecutionContext,
 	) => Promise<Output>,
-): NeonTool<InputSchema, Id, JsonSafe<Awaited<Output>>> => ({
+): NeonTool<InputSchema, Id, JsonSafe<Awaited<Output>>, OutputSchema> & {
+	outputSchema: OutputSchema;
+} => ({
 	...tool,
+	metadata: toolMetadata(tool.metadata),
 	async execute(input, context) {
 		const parsed = await tool.inputSchema.parseAsync(input);
 		const result = await run(
@@ -266,14 +285,18 @@ export const bindPublicTool = <
 	const InputSchema extends z.ZodType,
 	const Id extends string,
 	Output,
+	OutputSchema extends z.ZodType,
 >(
-	tool: Omit<NeonTool<InputSchema, Id, JsonSafe<Awaited<Output>>>, "execute">,
+	tool: ToolDefinition<InputSchema, Id, Output, OutputSchema>,
 	run: (
 		input: z.output<InputSchema>,
 		context: NeonToolExecutionContext,
 	) => Promise<Output>,
-): NeonTool<InputSchema, Id, JsonSafe<Awaited<Output>>> => ({
+): NeonTool<InputSchema, Id, JsonSafe<Awaited<Output>>, OutputSchema> & {
+	outputSchema: OutputSchema;
+} => ({
 	...tool,
+	metadata: toolMetadata(tool.metadata),
 	async execute(input, context) {
 		const parsed = await tool.inputSchema.parseAsync(input);
 		return toToolResult(await run(parsed, context ?? {}));
@@ -292,6 +315,10 @@ type FromGeneratedMeta = {
 	list?: boolean;
 	annotations?: NeonToolAnnotations;
 	requiresApproval?: boolean;
+	/** Defaults to a `GET` that needs no approval. */
+	readOnlySafe?: boolean;
+	secretOutputFields?: readonly NeonSecretField[];
+	returnsOnlySecrets?: boolean;
 };
 
 type OmittedInput<G extends NeonOperationId, Keys extends string> = Omit<
@@ -302,34 +329,50 @@ type OmittedArg<G extends NeonOperationId, Keys extends string> = Omit<
 	GeneratedArg<G>,
 	Keys
 >;
+type OmittedSchema<
+	G extends NeonOperationId,
+	Keys extends keyof GeneratedInput<G> & string,
+> =
+	GeneratedSchema<G> extends z.ZodObject<infer Shape, infer Config>
+		? z.ZodObject<Omit<Shape, Keys>, Config>
+		: z.ZodType<OmittedInput<G, Keys>, OmittedArg<G, Keys>>;
 
 export function fromGenerated<
 	const Id extends NeonToolId,
 	const G extends NeonOperationId,
 	Output,
+	OutputSchema extends z.ZodType,
 >(
 	options: ToolClientOptions,
 	spec: FromGeneratedMeta & {
 		id: Id;
 		generated: G;
+		output: OutputSchema;
 		run: (
 			neon: NeonClient<true>,
 			input: GeneratedInput<G>,
 			signal?: AbortSignal,
 		) => Promise<Output>;
 	},
-): NeonTool<GeneratedSchema<G>, PublishedId<Id>, JsonSafe<Awaited<Output>>>;
+): NeonTool<
+	GeneratedSchema<G>,
+	PublishedId<Id>,
+	JsonSafe<Awaited<Output>>,
+	OutputSchema
+> & { outputSchema: OutputSchema };
 export function fromGenerated<
 	const Id extends NeonToolId,
 	const G extends NeonOperationId,
 	const Keys extends keyof GeneratedInput<G> & string,
 	Output,
+	OutputSchema extends z.ZodType,
 >(
 	options: ToolClientOptions,
 	spec: FromGeneratedMeta & {
 		id: Id;
 		generated: G;
 		omit: readonly Keys[];
+		output: OutputSchema;
 		run: (
 			neon: NeonClient<true>,
 			input: OmittedInput<G, Keys>,
@@ -337,16 +380,18 @@ export function fromGenerated<
 		) => Promise<Output>;
 	},
 ): NeonTool<
-	z.ZodType<OmittedInput<G, Keys>, OmittedArg<G, Keys>>,
+	OmittedSchema<G, Keys>,
 	PublishedId<Id>,
-	JsonSafe<Awaited<Output>>
->;
+	JsonSafe<Awaited<Output>>,
+	OutputSchema
+> & { outputSchema: OutputSchema };
 export function fromGenerated(
 	options: ToolClientOptions,
 	spec: FromGeneratedMeta & {
 		id: NeonToolId;
 		generated: NeonOperationId;
 		omit?: readonly string[];
+		output: z.ZodType;
 		run: (
 			neon: NeonClient<true>,
 			input: never,
@@ -361,6 +406,8 @@ export function fromGenerated(
 			? schema
 			: omitObjectKeys(schema, spec.omit);
 	const description = toolDescriptions[spec.id] ?? generated.description;
+	const requiresApproval =
+		spec.requiresApproval ?? generated.requiresApproval;
 	return {
 		operationId: spec.id,
 		id: publishedId(spec.id),
@@ -369,9 +416,17 @@ export function fromGenerated(
 			? `${description.trimEnd()}${ALL_PAGES}`
 			: description,
 		inputSchema,
+		outputSchema: spec.output,
 		annotations: spec.annotations ?? generated.annotations,
-		requiresApproval: spec.requiresApproval ?? generated.requiresApproval,
-		metadata: generated.metadata,
+		requiresApproval,
+		metadata: toolMetadata({
+			...generated.metadata,
+			readOnlySafe:
+				spec.readOnlySafe ??
+				(generated.metadata.method === "GET" && !requiresApproval),
+			secretOutputFields: spec.secretOutputFields,
+			returnsOnlySecrets: spec.returnsOnlySecrets,
+		}),
 		async execute(input, context) {
 			const parsed = await inputSchema.parseAsync(input);
 			const result = await spec.run(

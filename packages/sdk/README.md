@@ -45,9 +45,9 @@ const { project, connectionString } = data;
 | --- | --- | --- | --- |
 | `apiKey` | `string \| (() => string \| Promise<string>)` | — (required) | Neon API key, or a function returning it (sync/async). Sent as a Bearer token. Missing or `""` throws a `"client"`-kind error when the client is created, not a 401 on the first call. |
 | `throwOnError` | `boolean` | `false` | When `true`, methods return the resource directly and **throw** on error. When `false`, they return `{ data, error }`. **Narrows return types** at the type level. |
-| `waitForReadiness` | `boolean` | — (unset) | Omit to use per-method defaults: `projects.create`, `projects.createAndConnect`, `branches.create`, and `branches.createAndConnect` poll until `operations` finish, and `realtime.enable` polls until the Realtime state is no longer `pending`; other mutations do not. Set `false` to disable polling on those five. Set `true` to poll on every mutation that returns operations, and on the `neon.realtime` mutations. |
+| `waitForReadiness` | `boolean` | unset | Omit to use [per-method defaults](#readiness--workflows). Set `false` to disable polling or `true` to poll on every mutation that returns operations and on the `neon.realtime` mutations. |
 | `wait` | `{ pollIntervalMs?: number; timeoutMs?: number }` | `1000` / `300000` | Tuning for the readiness poller. |
-| `retries` | `number` | `2` | Automatic retries on always-safe statuses (`423`, `429`, `503`) with backoff. Must be a non-negative integer (`0` disables retries). `NaN`, `Infinity`, a fraction, or a negative throws a `client`-kind error at construction. |
+| `retries` | `number` | `2` | Automatic retries with backoff on always-safe statuses (`423`, `429`, `503`), and on a `GET` whose connection dropped before a response (`ECONNRESET`, `EPIPE`, `UND_ERR_SOCKET`). Mutations are never resent after a dropped connection. Covers each list page and each readiness poll; a poll's retries count against `wait.timeoutMs`. Must be a non-negative integer (`0` disables retries). `NaN`, `Infinity`, a fraction, or a negative throws a `client`-kind error at construction. |
 | `requestTimeoutMs` | `number` | — (unbounded) | Deadline for a request **and** its retries. Aborts the request and resolves with a `NeonTimeoutError`. Pass `Infinity` per call to opt out of a client-wide value. Separate from `wait.timeoutMs`. |
 | `orgId` | `string` | — | Default organization for project create/list/count and as the transfer source org. Client-wide — not a `CallOptions` key. Override via method input (`org_id` on list/create/count, `fromOrgId` on transfer). |
 | `baseUrl` | `string` | `https://console.neon.tech/api/v2` | Override the API base URL. |
@@ -104,7 +104,7 @@ The `error` channel carries a typed hierarchy (all `Error` subclasses with a `ki
 | Class | `kind` | Notable fields |
 | --- | --- | --- |
 | `NeonError` | (base) | `message`, `kind` |
-| `NeonApiError` | `"api"` | `status`, `code`, `requestId`, `response`, `body` |
+| `NeonApiError` | `"api"` | `status`, `code`, `requestId`, `cfRay`, `response`, `body` |
 | `NeonNotFoundError` | `"not_found"` | (404) — extends `NeonApiError` |
 | `NeonAuthError` | `"auth"` | (401/403) |
 | `NeonRateLimitError` | `"rate_limit"` | (429, after retries) |
@@ -113,8 +113,8 @@ The `error` channel carries a typed hierarchy (all `Error` subclasses with a `ki
 | `NeonRequestTimeoutError` | `"timeout"` | `source: "request"`, `timeoutMs` — `requestTimeoutMs` ran out |
 | `NeonWaitTimeoutError` | `"timeout"` | `source: "wait"`, `timeoutMs`, `operations` — readiness budget ran out; pass `operations` to `neon.operations.waitFor` |
 | `NeonAbortError` | `"aborted"` | the caller's `signal` fired |
-| `NeonNetworkError` | `"network"` | `reason` — transport failure (no response) |
-| `NeonClientError` | `"client"` | SDK-side errors (e.g. ambiguous connection-string selection, invalid `requestTimeoutMs`) |
+| `NeonNetworkError` | `"network"` | `reason` — transport failure (no response, or the connection dropped mid-body) |
+| `NeonClientError` | `"client"` | SDK-side errors (e.g. ambiguous connection-string selection, invalid `requestTimeoutMs`, a 2xx response that is an HTML page because `baseUrl` points somewhere other than the Neon API) |
 
 The error channel is typed as `NeonErrorUnion`, the union of every row below the base.
 
@@ -131,6 +131,7 @@ const { error } = await neon.branches.get({ projectId: pid, branchId: "nope" });
 if (error?.kind === "not_found") {
   error.status;    // 404
   error.requestId; // string | undefined
+  error.cfRay;     // string | undefined
 }
 if (error?.kind === "network") {
   error.reason;    // "ECONNRESET"
@@ -173,6 +174,22 @@ if (error instanceof NeonNetworkError) {
   error.reason; // "ECONNRESET"
   error.message; // 'Network error: no response received from the Neon API (ECONNRESET).'
 }
+```
+
+`describeTransportFailure(error)` reads the same reason from any other `fetch` failure, such as
+the `TypeError: fetch failed` a SQL driver reports.
+
+A project-scoped API key reaches one project. `GET /auth` reports it as `api_key_org`, the same
+as an organization key, and the API refuses it everything outside that project, listing projects
+included, with a `NeonNotFoundError` that names the project only in its message.
+`scopedKeyProjectId` reads it from the error's `body`:
+
+```ts
+import { scopedKeyProjectId } from "@neon/sdk";
+
+const { error } = await neon.projects.list().page();
+const projectId =
+  error?.kind === "not_found" ? scopedKeyProjectId(error.body) : undefined;
 ```
 
 Validating ids and other path parameters before passing them in is the caller's
@@ -285,7 +302,7 @@ consuming it twice gets a fresh deadline each time.
 
 Neon mutations are asynchronous (they return `operations`). `waitForReadiness` blocks until they settle.
 
-Omit the client option to use per-method defaults: `projects.create`, `projects.createAndConnect`, `branches.create`, `branches.createAndConnect`, and `realtime.enable` poll; other mutations (for example `projects.update`) do not. `createNeonClient({ waitForReadiness: false })` disables polling on those five. `createNeonClient({ waitForReadiness: true })` enables it on every mutation that returns operations, and on the `neon.realtime` mutations, which poll the Realtime state instead. Per-call `{ waitForReadiness }` still wins. The connect workflows also hand back a connection string. Per-call `wait` overrides the client's poll interval and timeout for that call, field by field: `{ wait: { timeoutMs: 600_000 } }` keeps the client's `pollIntervalMs`. The primitive is `neon.operations.waitFor({ operations })`.
+Omit the client option to use per-method defaults: `projects.create`, `projects.createAndConnect`, `branches.create`, `branches.createAndConnect`, `postgres.roles.update`, and `realtime.enable` poll; other mutations (for example `projects.update`) do not. `createNeonClient({ waitForReadiness: false })` disables polling on those methods. `createNeonClient({ waitForReadiness: true })` enables it on every mutation that returns operations, and on the `neon.realtime` mutations, which poll the Realtime state instead. Per-call `{ waitForReadiness }` still wins. The connect workflows also hand back a connection string. Per-call `wait` overrides the client's poll interval and timeout for that call, field by field: `{ wait: { timeoutMs: 600_000 } }` keeps the client's `pollIntervalMs`. The primitive is `neon.operations.waitFor({ operations })`.
 
 ```ts
 const neon = createNeonClient({ apiKey });
@@ -349,7 +366,7 @@ await neon.projects.transfer({
 | `get({ projectId, branchId })` | `Branch` | |
 | `create({ projectId, …input })` | `Branch` | RW compute on by default. `noCompute: true` skips the endpoint. No connection string. Readiness polling on by default. `input`: `{ name?, parent_id?, parent_lsn?, parent_timestamp?, protected?, compute?: { minCu?, maxCu?, suspendTimeoutSeconds? }, noCompute? }` |
 | `update({ projectId, branchId, …input })` | `Branch` | `input`: `{ name?, protected?, expires_at? }` |
-| `delete({ projectId, branchId })` | **→void** | |
+| `delete({ projectId, branchId })` | `Branch \| null` | The deleted branch as Neon returned it, or `null` when the project has no branch with that id (Neon answers 204). With readiness polling on, a failed cleanup operation resolves the call only if the branch then reads back 404, while other cleanup may still be running; otherwise `NeonOperationError` (`NeonAbortError` if aborted) |
 | `createAndConnect({ projectId, …input, pooled? }, options?)` | **[W]** `{ branch, endpoint, connectionString }` | `input`: `{ name?, parentId?, compute?: { minCu?, maxCu?, suspendTimeoutSeconds? } }`; `pooled` default `true` |
 | `getDefault({ projectId })` | `Branch` | resolves the default branch by the `default` flag |
 | `setDefault({ projectId, branchId })` | `Branch` | |
@@ -430,6 +447,8 @@ const { data: uri } = await neon.postgres.connectionString({
 | `delete({ projectId, endpointId })` | **→void** |
 | `start` / `suspend` / `restart({ projectId, endpointId })` | `Endpoint` |
 
+With `waitForReadiness`, `create`, `update`, `start`, `suspend`, and `restart` read the endpoint again after the operations finish, so `current_state`, `pending_state`, and `started_at` match a later `get`. Without it, they return the endpoint as Neon accepted the request.
+
 #### `neon.postgres.roles`
 
 | Method | Returns |
@@ -437,6 +456,7 @@ const { data: uri } = await neon.postgres.connectionString({
 | `list({ projectId, branchId })` | `Role[]` |
 | `get({ projectId, branchId, roleName })` | `Role` |
 | `create({ projectId, branchId, name, no_login?, access?, databaseName?, schemas? })` | `Role` (carries the password unless `no_login`) |
+| `update({ projectId, branchId, roleName, type, idempotencyKey? })` | `Role` (switches between `"password"` and `"oidc"`, preserving ownership and grants) |
 | `delete({ projectId, branchId, roleName })` | **→void** |
 | `password({ projectId, branchId, roleName })` | `string` (reveals the password) |
 | `resetPassword({ projectId, branchId, roleName })` | `Role` (carries the new password) |
@@ -447,6 +467,12 @@ const roleParams = { projectId, branchId, roleName: "neondb_owner" };
 const { data: password } = await neon.postgres.roles.password(roleParams);
 const { data: role } = await neon.postgres.roles.resetPassword(roleParams);
 // role.password holds the new secret
+```
+
+Switching to OIDC requires an active Vercel Marketplace installation and removes the role's password, so existing password-based `DATABASE_URL` credentials stop working. Authenticate with a short-lived Vercel Marketplace OIDC token (for example via `@vercel/integrations`; see the [Vercel Marketplace OIDC integration example](https://github.com/vercel/example-marketplace-integration#marketplace-resource-tokens-oidc)). Switching back to `"password"` issues a new password; update your application's credentials and Vercel environment variables before reconnecting. The endpoint returns `404` when switching is not enabled for the project, and rejects same-mode switches and OAuth or no-login roles. The SDK waits for the switch by default. Reuse `idempotencyKey` only for retries of the same switch.
+
+```ts
+await neon.postgres.roles.update({ projectId, branchId, roleName, type: "oidc" });
 ```
 
 `access` decides what the role may do:
@@ -561,7 +587,9 @@ Branch-scoped Neon Functions (beta).
 | `get({ projectId, branchId, slug })` | `NeonFunction` | |
 | `update({ projectId, branchId, slug, …input })` | `NeonFunction` | `input`: `{ name? }` |
 | `delete({ projectId, branchId, slug })` | **→void** | |
-| `deploy({ projectId, branchId, slug, …input })` | `NeonFunctionDeployment` | multipart — `input`: `{ zip?: Blob \| File, runtime?: "nodejs24", environment?: string }` (`environment` is a JSON-encoded `Record<string, string>`) |
+| `deploy({ projectId, branchId, slug, …input })` | `NeonFunctionDeployment` | multipart `input`: `{ zip?: Blob \| File, runtime?: "nodejs24" \| "python314", environment?: string, config?: string, concurrency?: number }` (`environment` patches write-only secret variables and `config` patches config variables the API returns; each is a JSON-encoded `Record<string, string>`) |
+
+On supported projects, `concurrency` limits simultaneous WebSocket connections per instance (1 to 1,000, subject to your project's limit). HTTP requests don't count. After the first deployment, you can send `concurrency` alone to reuse the last successful bundle. Omit it to keep the last successful setting or Neon's default.
 
 ```ts
 // Deploy a bundled index.mjs inside a zip (first deploy must include zip)
@@ -682,10 +710,10 @@ scopes.
 | Method | Returns | Notes |
 | --- | --- | --- |
 | `list({ projectId, branchId })` | `CredentialMeta[]` | |
-| `create({ projectId, branchId, …input })` | `CreateCredentialResponse` | `input`: `{ name?, scopes, principal_type: "user" }` |
+| `create({ projectId, branchId, …input })` | `CreateCredentialResponse` | `input`: `{ name?, scopes, principal_type: "user", expires_at? }`. `expires_at` is 1 minute to 365 days from now (else 400); omit it for a credential that never expires |
 | `revoke({ projectId, branchId, tokenId })` | **→void** | |
-| `reveal({ projectId, branchId, tokenId })` | `CredentialSecret` | `{ token_id, api_token, s3_secret_access_key }` — no `branch_id`. 404 if revoked, expired, or wrong project. 409 if issued before secret retrieval; rotate to obtain one |
-| `rotate({ projectId, branchId, tokenId })` | `RotateCredentialResponse` | Not idempotent. A lost 200 already committed; create a replacement and revoke this one. After rotate, a replica may briefly accept the old secret |
+| `reveal({ projectId, branchId, tokenId })` | `CredentialSecret` | `{ token_id, api_token, s3_secret_access_key }` — no `branch_id`. 404 if revoked, expired, or wrong project. 409 if issued before secret retrieval; rotate to obtain one. 403 `AIGW_CREDENTIAL_NEON_MANAGED` if Neon manages its AI Gateway policy |
+| `rotate({ projectId, branchId, tokenId })` | `RotateCredentialResponse` | Not idempotent. A lost 200 already committed; create a replacement and revoke this one. After rotate, a replica may briefly accept the old secret. Keeps the credential's `expires_at`; an expired credential can't be rotated. 403 `AIGW_CREDENTIAL_NEON_MANAGED` if Neon manages its AI Gateway policy |
 
 ```ts
 const { data: created, error: createError } = await neon.credentials.create(
@@ -756,25 +784,25 @@ enable Realtime on the new branch.
 
 ### `neon.logs`
 
-Branch-scoped logs from the services running on a branch — Neon Functions, object
-storage, and Postgres computes (private beta).
+Branch-scoped logs from services running on a branch: Neon Functions, object storage,
+Postgres computes, Neon Auth, and the AI Gateway (private beta).
 
-Being private beta shows, and all three calls behave the same way on a given branch:
+| Method | Returns | Notes |
+| --- | --- | --- |
+| `query({ projectId, branchId, …input })` | **[P]** `ProjectBranchLogRecord` | `input`: `{ since?, start_time?, end_time?, limit?, sort_order?, source?, service_name?, scope_name?, minimum_severity?, severity_text?, body_contains?, trace_id?, logql? }`. Filters combine with `AND`; `logql` is exclusive with structured filters. `minimum_severity` is rejected by the API; use `severity_text`. `limit` applies per page. |
+| `fields({ projectId, branchId })` | `string[]` | Advertised low-cardinality stream labels (`service_name`, `severity_text`, `scope_name`, `entity_type`), not all stored attributes. |
+| `fieldValues({ projectId, branchId, fieldName, …query })` | `ProjectBranchLogFieldValuesResponse` | `query`: `{ since?, start_time?, end_time?, source?, limit? }`. Unadvertised names return `unknown_field`. Check `is_truncated`; no cursor. |
 
-| Branch state | Response |
-| --- | --- |
-| Telemetry not available in the branch's region | `404`, `reason: "telemetry_not_enabled"` |
-| Project or branch missing, or no access to it | `404`, `reason: "branch_not_found"` |
-| Telemetry available, nothing recorded in the window | `200` with an empty `logs` / `values` array |
-| Telemetry available, backend down | `503`, which the client retries on by default |
+`query` defaults to the last hour and `fieldValues` to the last six hours (max seven days;
+pass `since` or `start_time`, not both). Iterating or calling `.all()` on `query` follows
+`next_cursor` and replays filters unchanged; if a truncated page has no `next_cursor`,
+iteration fails with `NeonClientError`.
 
-**The two 404s need different handling, and only `reason` tells them apart.** Telemetry is
-region-gated and the region is fixed at project creation, so `telemetry_not_enabled` is a
-permanent property of the branch and an ordinary outcome to design around.
-`branch_not_found` is a real error — a wrong id or a key without access — and should not
-be absorbed into the same path. Both arrive as `NeonNotFoundError`, and `reason` is not
-lifted onto the error, so it has to be read off the API's body, which the SDK keeps as
-`unknown`:
+Telemetry is region-gated. A `404` arrives as `NeonNotFoundError` with `body` typed as
+`unknown`; read `body.reason` to distinguish `branch_not_found` from
+`telemetry_not_enabled` (region lacks telemetry, or `source: "neon_auth"` / `"ai_gateway"`
+is disabled for the project). `503` and `429` (with `Retry-After` <= 10s within the
+deadline) retry automatically.
 
 ```ts
 import { NeonNotFoundError } from "@neon/sdk";
@@ -786,105 +814,55 @@ function logsUnavailableReason(error: unknown): string | undefined {
   return typeof body.reason === "string" ? body.reason : undefined;
 }
 
-const { error } = await neon.logs.fields({ projectId, branchId });
-if (error) {
-  if (logsUnavailableReason(error) === "telemetry_not_enabled") {
-    // no logs on this branch, ever — carry on
-  } else throw error;
-}
-```
-
-Two more limits worth knowing, because the spec is wider than the backend. `source` is a
-three-value enum, but only `function` and `storage` were observed emitting; no branch
-produced a `pg_endpoint` record. And `minimum_severity` can be rejected outright with a
-`400` (`NeonApiError`, `kind: "api"`) reading
-`"minimum_severity is not supported by this branch's log backend"` — so filter on
-`severity_text` if you need it to work everywhere.
-
-| Method | Returns | Notes |
-| --- | --- | --- |
-| `query({ projectId, branchId, …input })` | **[P]** `ProjectBranchLogRecord` | `input`: `{ since?, start_time?, end_time?, limit?, sort_order?, source?, service_name?, scope_name?, minimum_severity?, severity_text?, body_contains?, trace_id?, logql? }` — filters combine with `AND` |
-| `fields({ projectId, branchId })` | `string[]` | field names this branch has emitted, usable as `fieldName` below |
-| `fieldValues({ projectId, branchId, fieldName, …query })` | `ProjectBranchLogFieldValuesResponse` | `query`: `{ since?, start_time?, end_time?, source?, limit? }` — check `is_truncated` |
-
-Give the window as **either** `since` (`"30m"`, `"6h"`, `"7d"`) **or** `start_time`;
-supplying both is rejected with `conflicting_time_range`. `logql` replaces the seven
-content filters rather than adding to them — combining them is rejected with
-`conflicting_filters` — while `limit`, `sort_order`, and the time window still apply
-alongside it. Seven days is the widest range served. **The default window differs
-between the two calls:** `query` covers the last hour, `fieldValues` the last six, so a
-value discovered by one is not guaranteed to appear in the other.
-
-`query` pages for you, replaying the filters unchanged as the endpoint requires. If a
-page reports more records than it returned but no cursor to reach them, the walk fails
-with a `NeonClientError` rather than handing back a partial result as if it
-were complete.
-
-```ts
-// Errors from a function over the last 6 hours, newest first
-const { data: errors } = await neon.logs
+const { data: errors, error } = await neon.logs
   .query({
     projectId,
     branchId,
     since: "6h",
     source: "function",
-    // some branches' log backends reject minimum_severity; severity_text always works
-    minimum_severity: "error",
+    severity_text: "ERROR",
   })
   .all();
+if (error && logsUnavailableReason(error) !== "telemetry_not_enabled") throw error;
 
-// Paging replays the filters for you — the endpoint returns wrong results otherwise
-for await (const line of neon.logs.query({ projectId, branchId, since: "1h" })) {
-  console.log(line.timestamp, line.message);
-}
-
-// Discover what you can enumerate, then read one field's values
 const { data: fields } = await neon.logs.fields({ projectId, branchId });
-// e.g. ["service_name", "severity_text", "scope_name", "entity_type"]
-
-const { data: services } = await neon.logs.fieldValues(
-  { projectId, branchId, fieldName: "service_name", since: "24h" },
-);
-console.log(services?.values);
+const { data: services } = await neon.logs.fieldValues({
+  projectId,
+  branchId,
+  fieldName: "service_name",
+  since: "24h",
+});
 if (services?.is_truncated) {
-  // an arbitrary subset — narrow `since` or `source` before filtering on it
+  // Narrow the time window or source to reduce results.
 }
 ```
 
-**`fieldName` must be a name `fields` returned.** The enumerable set and the filterable
-set overlap rather than nest: `source` is a filter — on `query` and on `fieldValues`' own
-query — but is not enumerable, so `fieldValues({ …, fieldName: "source" })` answers `400` with
-`reason: "unknown_field"`; `entity_type` is enumerable but is not a filter on `query`.
-
-`fields` returns a bare `string[]` because its response carries nothing else.
-`fieldValues` returns the whole response, because `is_truncated` is what decides whether
-the values can be trusted and unwrapping would hide it.
-
 #### `neon.logs.loki`
 
-The same records through the branch's Loki-compatible read API
-(`/telemetry/v1/projects/{project_id}/branches/{branch_id}/loki/api/v1`, on the origin of
-`baseUrl`). Each method resolves to Loki's response body unchanged: `query_range` groups
-lines by stream labels and keeps timestamps as nanosecond strings, where `logs.query`
-returns one normalized record per line with second-precision timestamps.
+The branch's Loki-compatible read API (`/telemetry/v1/projects/{project_id}/branches/{branch_id}/loki/api/v1`), returning Loki's native `status`/`data` envelope with no continuation cursor.
 
 | Method | Returns | Notes |
 | --- | --- | --- |
-| `queryRange({ projectId, branchId, query, …params })` | `LokiQueryRangeResponse` | `params`: `{ since?, start?, end?, limit?, direction? }`. LogQL stream selectors and line filters only |
-| `labels({ projectId, branchId, …params })` | `LokiLabelsResponse` | `params`: `{ since?, start?, end?, query? }` |
-| `labelValues({ projectId, branchId, name, …params })` | `LokiLabelsResponse` | `params`: `{ since?, start?, end?, query? }`; `query` is a stream selector without line filters |
+| `queryRange({ projectId, branchId, query, …params })` | `LokiQueryRangeResponse` | `params`: `{ since?, start?, end?, limit?, direction? }` (default `1h`). Accepts one stream selector with line or string-metadata filters, or a `sum by (...) (count_over_time(...[range]))` volume query (SDK type models streams only). |
+| `labels({ projectId, branchId, …params })` | `LokiLabelsResponse` | `params`: `{ since?, start?, end?, query? }` (ignored by the server; returns the same advertised names as `neon.logs.fields`). |
+| `labelValues({ projectId, branchId, name, …params })` | `LokiLabelsResponse` | `params`: `{ since?, start?, end?, query? }` (default `6h`; applied by the server). Unadvertised names return an empty `data` list. |
 
-`start` and `end` take RFC 3339 or Unix nanoseconds as strings. There is no cursor. A
-result holding `limit` lines, or the server's cap (10,000 lines observed, reached without a
-`warnings` entry), may be incomplete; only a narrower window or selector returns the rest.
-A rejected query is a `NeonApiError` carrying Loki's `error` text.
+Check `warnings` for row-cap truncation (a result hitting `limit` or the server cap may be
+incomplete even without warnings; narrow the window or selector to reduce results). A
+volume query exceeding its sample limit returns an error.
 
 ```ts
+const logql = '{entity_type="function"} |= "error"';
+
+const { data: normalized } = await neon.logs
+  .query({ projectId, branchId, logql, since: "30m", limit: 100 })
+  .all();
+
 const result = await neon.logs.loki.queryRange(
   {
     projectId,
     branchId,
-    query: '{entity_type="function"} |= "error"',
+    query: logql,
     since: "30m",
     limit: 100,
   },
@@ -898,7 +876,7 @@ for (const { stream, values } of result.data.result) {
   }
 }
 if (lines === 100 || result.warnings?.length) {
-  // possibly incomplete: narrow `since` or the selector
+  // Possibly incomplete: narrow the time window or selector.
 }
 ```
 
@@ -926,8 +904,14 @@ const { data: snapshot } = await neon.snapshots.create({
 ```
 
 `restore` input: `{ name?, targetBranchId?, finalize?, preview?, keepOnAbort? }`.
-- Restoring **as a new branch** (no `targetBranchId`) finalizes by default → ready to use.
-- Restoring **onto an existing branch** doesn't finalize by default, so you can preview first.
+- The restored branch is always a new branch, and `restore` doesn't finalize by default: the target (`targetBranchId`, or the snapshot's source branch) keeps serving its data.
+- `finalize: true` swaps the restored branch in for the target, moving its computes and name onto the restored data. Without `targetBranchId` that target is the snapshot's source branch:
+
+```ts
+// Replace the snapshot's source branch with the snapshot's data
+await neon.snapshots.restore({ projectId, snapshotId, finalize: true });
+```
+
 - **Transaction-style** with `preview`: it restores un-finalized, runs your callback against the restored branch, then **finalizes (commit)** if it returns `true` or **deletes the preview branch (abort)** if `false` (unless `keepOnAbort`):
 
 ```ts
@@ -964,7 +948,7 @@ const { error } = await neon.operations.waitFor(
 
 ### `neon.consumption`
 
-Cursor-paginated billing metrics. Each takes `{ from, to, granularity, project_ids?, orgId? }` (`perBranchV2` requires `project_ids`; v2 also requires `metrics`). `orgId` defaults to the client's `orgId`. Snake_case `org_id` is still accepted; `orgId` wins when both are set. v2 methods error if no org is set.
+Cursor-paginated billing metrics. Each takes `{ from, to, granularity, project_ids?, orgId? }` (`perBranchV2` requires `project_ids`; v2 also requires `metrics` and accepts `group_by: "model"` to split `ai_gateway_*` metrics per model). `orgId` defaults to the client's `orgId`. Snake_case `org_id` is still accepted; `orgId` wins when both are set. v2 methods error if no org is set.
 
 | Method | Returns |
 | --- | --- |
@@ -1005,8 +989,8 @@ await neon.consumption.perProject({
 ### `neon.organizations`
 
 Every method takes `orgId`, which defaults to the client's `orgId`; with neither, the call
-fails with a `NeonClientError` before any request. Role changes, member removal, the
-spending limit writes, and creating or revoking keys need an organization admin.
+fails with a `NeonClientError` before any request. Role changes, member removal,
+spending limit changes, and creating or revoking keys need an organization admin.
 
 | Method | Returns | Notes |
 | --- | --- | --- |
@@ -1018,7 +1002,8 @@ spending limit writes, and creating or revoking keys need an organization admin.
 | `invitations.list({ orgId? })` | `Invitation[]` | |
 | `invitations.create({ orgId?, invitations })` | `Invitation[]` | `invitations`: `[{ email, role }]`; each invitee is emailed |
 | `spendingLimit.get({ orgId? })` | `SpendingLimitResponse` | `spending_limit_cents` is `null` when unset |
-| `spendingLimit.set({ orgId?, spendingLimitCents })` | `SpendingLimitResponse` | Launch and Scale plans; notifies at 80% and 100%, never suspends computes |
+| `spendingLimit.set({ orgId?, spendingLimitCents, spendingLimitEnabled? })` | `SpendingLimitResponse` | Paid plans (422 on Free or when unavailable). New limits suspend eligible services by default where available. Changing only the amount preserves the current setting. |
+| `spendingLimit.disable({ orgId? })` | `SpendingLimitResponse` | Paid plans (422 on Free or when unavailable). Turns off suspension and keeps the threshold and emails. Services recover asynchronously. |
 | `spendingLimit.delete({ orgId? })` | **→void** | idempotent |
 | `apiKeys.list({ orgId? })` | `OrgApiKeysListResponseItem[]` | `project_id` is set on project-scoped keys |
 | `apiKeys.create({ orgId?, keyName, projectId? })` | `OrgApiKeyCreateResponse` | the `key` token is shown **once**; needs a personal API key |
@@ -1036,7 +1021,10 @@ for await (const { member, user } of neon.organizations.members.list({
   console.log(user.email, member.role);
 }
 
-await neon.organizations.spendingLimit.set({ spendingLimitCents: 50_000 }); // $500
+await neon.organizations.spendingLimit.set({
+  spendingLimitCents: 50_000, // $500
+  spendingLimitEnabled: false, // Email admins at 80% and 100% only.
+});
 ```
 
 ### `neon.regions` / `neon.user`
@@ -1069,6 +1057,8 @@ const report = await listNeonIncidents();
 //   affected_components: [{ name: "Project/Branch Operations", status: "partial_disruption", regions: ["AWS us-east-2"] }],
 // }
 ```
+
+Every call fetches the status page. `updated_at` is when neonstatus.com last updated the overall status, not when the report was fetched.
 
 Region names stay as neonstatus.com prints them (`AWS us-east-2`, `Azure eastus2`, `Global`). An unknown status code or a response that does not match the documented shape is a `NeonClientError`.
 
@@ -1191,6 +1181,49 @@ const { data: grant } = await neon.projects.members.setRole(
 if (grant?.credential_rotation_recommended) { /* rotate database credentials */ }
 if (grant?.org_api_key_rotation_recommended) { /* rotate project-scoped org keys */ }
 ```
+
+### `neon.request`
+
+Any API route by method and path, with the client's auth, deadline, retries, and typed errors. Use it for routes no namespace above wraps, or when the route is only known at runtime. It never polls operations.
+
+| Method | Returns |
+| --- | --- |
+| `request({ method, path, query?, body? })` | The response body: parsed JSON, the text of a non-JSON body, or `null` when empty. A 2xx HTML page is a `NeonClientError` |
+
+```ts
+const { data, error } = await neon.request({
+  method: "POST",
+  path: "/projects/old-flower-123/branches",
+  body: { branch: { name: "dev" } },
+});
+```
+
+`path` is relative to `baseUrl` with every placeholder filled in; query parameters go in `query`, and `body` is sent as JSON. A path that does not start with `/`, keeps a `{placeholder}`, carries `?` or `#`, or has an empty, `.`, `..`, or encoded-slash segment (after percent-decoding) is refused with a `NeonClientError` before anything is sent. `parseApiPath(path)` returns `{ data, error }` with the decoded segments the same check produces, for callers that apply their own rules to a path.
+
+### `@neon/sdk/openapi`
+
+The released Neon OpenAPI spec as data, for listing, searching, and describing endpoints. `neon api --list` and `neon api --describe` use it.
+
+```ts
+import {
+  describeEndpoint,
+  fetchOpenApiSpec,
+  searchEndpoints,
+} from "@neon/sdk/openapi";
+
+const spec = await fetchOpenApiSpec(); // https://neon.com/api_spec/release/v2.json
+const [hit] = searchEndpoints(spec, "create branch", { limit: 5 });
+// { method: "POST", path: "/projects/{project_id}/branches", summary: "Create branch", operationId: "createProjectBranch", tags: [...] }
+const { fields } = describeEndpoint(spec, "/projects/old-flower-123/branches", "POST");
+// [{ in: "path", name: "project_id", ... }, { in: "body", name: "branch.name", type: "string", ... }, ...]
+```
+
+| Export | Returns |
+| --- | --- |
+| `fetchOpenApiSpec({ url?, fetch?, signal? })` | The spec. Throws on a network error, a 10-second timeout, a non-2xx status, or a body without `paths` |
+| `listEndpoints(spec)` | Every route, sorted by path, then method |
+| `searchEndpoints(spec, query, { limit? })` | Routes ranked by how many words of `query` their method, path, summary, operationId, and tags contain; `limit` defaults to 10 |
+| `describeEndpoint(spec, path, method)` | The route's path, query, header, and body fields; body fields are dotted paths into the JSON body. `path` may be concrete. Throws `EndpointNotFoundError` (with `available` methods) when nothing matches |
 
 ---
 

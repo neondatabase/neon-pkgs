@@ -7,8 +7,9 @@ import { isNeonApiError } from "../api.js";
 import { isClaimableEnvTarget } from "../claimable/state.js";
 
 import { applyContext, contextBranch, readContextFile } from "../context.js";
-import { isCi } from "../env.js";
+import { isInteractiveTerminal } from "../env.js";
 import { loadEnvFileIntoProcess } from "../env_file.js";
+import { ProjectNotLinkedError } from "../errors.js";
 import { log } from "../log.js";
 import type { CommonProps } from "../types.js";
 import {
@@ -37,7 +38,7 @@ import {
 	envFlag,
 } from "./config.js";
 import { autoPullEnvAfterPin } from "./env.js";
-import { handler as linkHandler } from "./link.js";
+import { runLink as linkContextFile } from "./link.js";
 
 type CheckoutProps = CommonProps & {
 	projectId?: string;
@@ -82,20 +83,22 @@ export const builder = (argv: yargs.Argv) =>
 		})
 		.options({
 			"project-id": {
-				describe: "Project ID",
+				describe: "Project ID (default: .neon, else NEON_PROJECT_ID)",
 				type: "string",
 			},
 			"env-pull": {
 				describe:
-					"Pull the branch's Neon env vars (DATABASE_URL, …) into a local .env after " +
-					"checkout. On by default; use --no-env-pull to skip (e.g. when injecting env at " +
-					"runtime with `neon-env run` / `neon dev`).",
+					"Pull the branch's Neon env vars (DATABASE_URL, …) into a local .env (or each " +
+					"envFiles entry in neon.ts) after checkout. On by default; use --no-env-pull to " +
+					"skip (e.g. when injecting env at runtime with `neon-env run` / `neon dev`).",
 				type: "boolean",
 				default: true,
 			},
 			create: {
 				describe:
-					"Create the named branch if it does not exist, then check it out",
+					"Create the named branch if it does not exist, then check it out. " +
+					"New branches start from the parent set in neon.ts, else the project's default branch. " +
+					"An existing branch is checked out unchanged.",
 				type: "boolean",
 				default: false,
 			},
@@ -151,7 +154,7 @@ export const handler = async (props: CheckoutProps) => {
 
 	// Branch listing is project-scoped, so `projectId` is the only thing
 	// `checkout` actually needs. Resolve it through the standard chain
-	// (--project-id flag > .neon file > single-project auto-detect); when
+	// (--project-id flag > .neon file > NEON_PROJECT_ID > single-project auto-detect); when
 	// nothing resolves, fall back to an interactive `neonctl link`.
 	const projectId = await resolveProjectId(props);
 
@@ -213,6 +216,14 @@ export const handler = async (props: CheckoutProps) => {
 		await resolveBranchId(props, projectId, { hooks, git, event, cwd });
 
 	const orgId = await (orgRead ?? resolveOrgId(props, projectId));
+
+	if (props.create && !created) {
+		log.warning(
+			"Branch %s (%s) already exists, so --create did not create a new one; checking out the existing branch unchanged. Pass a new name for a fresh branch.",
+			branchName,
+			branchId,
+		);
+	}
 
 	// `checkout` is a thin helper over `link`. It fully "heals" the context file:
 	// it always (re)writes `projectId`, `branch`, and `orgId` (when the project
@@ -392,7 +403,7 @@ const resolveBranchId = async (
 		const picked = await pickBranchInteractively(branches, {
 			message: "Which branch would you like to check out?",
 			nonInteractiveMessage:
-				`No branch specified. Pass a branch name or id (e.g. \`${getCliName()} checkout main\`), ` +
+				`No interactive terminal. Pass a branch name or id (e.g. \`${getCliName()} checkout main\`), ` +
 				"or run interactively to pick one from a list.",
 		});
 		if (picked.kind === "existing") {
@@ -448,7 +459,7 @@ const resolveBranchId = async (
 
 	const missingName = notFoundMessage(ref, branches, { suggestCreate: true });
 	// Name not found: offer to create it interactively, mirroring `branch create`.
-	if (isCi() || !process.stdout.isTTY) {
+	if (!isInteractiveTerminal()) {
 		throw new Error(missingName);
 	}
 
@@ -569,10 +580,11 @@ const resolveOrgId = async (
 /**
  * Resolve the project id `checkout` should target.
  *
- * `props.projectId` is already populated from the `--project-id` flag or the
- * closest `.neon` file (via the global `enrichFromContext` middleware). When
- * it's still missing we try to auto-detect a single project (same behaviour as
- * `branches` / `connection-string`). If that fails we surface a telling error
+ * `props.projectId` is already populated from the `--project-id` flag,
+ * the closest `.neon` file, or `NEON_PROJECT_ID` (via the global
+ * `enrichFromContext` middleware). When it's still missing we try to
+ * auto-detect a single project (same behaviour as `branches` /
+ * `connection-string`). If that fails we surface a telling error
  * and, in an interactive terminal, offer to run `neonctl link` in the current
  * folder so the user can pick a project/branch without having to re-run the
  * command by hand.
@@ -589,11 +601,12 @@ const resolveProjectId = async (props: CheckoutProps): Promise<string> => {
 
 	const missingProjectMessage =
 		"Could not determine which Neon project to check out a branch from. " +
-		"Provide one via the --project-id flag " +
-		`or a .neon file (created by \`${getCliName()} link\` / \`${getCliName()} set-context\`).`;
+		"Provide one via the --project-id flag, " +
+		`a .neon file (created by \`${getCliName()} link\` / \`${getCliName()} set-context\`), ` +
+		"or the NEON_PROJECT_ID environment variable.";
 
-	if (isCi() || !process.stdout.isTTY) {
-		throw new Error(missingProjectMessage);
+	if (!isInteractiveTerminal()) {
+		throw new Error(`No interactive terminal. ${missingProjectMessage}`);
 	}
 
 	log.info(missingProjectMessage);
@@ -607,11 +620,11 @@ const resolveProjectId = async (props: CheckoutProps): Promise<string> => {
 
 	if (!runLink) {
 		throw new Error(
-			"Aborted: no project selected. Re-run with --project-id or link a project first.",
+			"Aborted: no project selected. Re-run with --project-id or NEON_PROJECT_ID, or link a project first.",
 		);
 	}
 
-	await linkHandler({
+	await linkContextFile({
 		...props,
 		yes: false,
 		clear: false,
@@ -646,8 +659,9 @@ const tryAutoDetectProject = async (
 	} catch (err) {
 		// `fillSingleProject` throws on "No projects found" / "Multiple projects
 		// found" — both mean we can't pick a project automatically. Network/auth
-		// errors are real and should surface to the user.
-		if (isNeonApiError(err)) {
+		// errors are real and should surface to the user, and so does a project-scoped
+		// key whose refusal names no project, which `link` cannot help with either.
+		if (isNeonApiError(err) || err instanceof ProjectNotLinkedError) {
 			throw err;
 		}
 		log.debug(

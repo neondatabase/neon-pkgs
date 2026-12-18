@@ -110,6 +110,30 @@ describe.each(
 		expect(getAuthErrorStatus(error)).toBe(429);
 	});
 
+	test("an error/error_description body on a non-OAuth route stays untouched on .error and forges no code", async () => {
+		server.use(
+			http.post(`${BASE_URL}/api/auth/sign-in/email`, () =>
+				HttpResponse.json(
+					{
+						error: "invalid_grant",
+						error_description: "The authorization code has expired",
+					},
+					{ status: 400, statusText: "Bad Request" },
+				),
+			),
+		);
+
+		const error = (await caught(signIn)) as AuthHttpError;
+
+		expect(error.error).toEqual({
+			error: "invalid_grant",
+			error_description: "The authorization code has expired",
+			status: 400,
+		});
+		expect(error.oauthError).toBeUndefined();
+		expect(getAuthErrorCode(error)).toBeUndefined();
+	});
+
 	test("the HTTP status wins over a status carried in the response body", async () => {
 		server.use(
 			http.post(`${BASE_URL}/api/auth/sign-in/email`, () =>

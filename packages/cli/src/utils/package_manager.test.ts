@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import {
+	existsSync,
 	mkdirSync,
 	mkdtempSync,
 	rmSync,
@@ -18,6 +19,7 @@ import {
 	globalInstallCommand,
 	inferPackageManager,
 	installFailureDetail,
+	missingNpxMessage,
 	type PackageManager,
 	resolveInvokingPackageManager,
 	resolvePackageManager,
@@ -280,11 +282,123 @@ describe("detectProjectPackageManager", () => {
 		expect(detectProjectPackageManager(nested)).toBe("yarn");
 	});
 
-	it("treats a leftover package-lock.json next to a pnpm one as pnpm", () => {
-		writeFileSync(join(project, "pnpm-lock.yaml"), "");
-		writeFileSync(join(project, "package-lock.json"), "");
+	describe("lockfiles from several package managers", () => {
+		const originalPath = process.env.PATH;
+		let bin: string;
 
-		expect(detectProjectPackageManager(project)).toBe("pnpm");
+		const install = (...names: PackageManager[]) => {
+			for (const name of names) {
+				writeFileSync(join(bin, name), "#!/bin/sh\nexit 0\n", {
+					mode: 0o755,
+				});
+			}
+		};
+
+		beforeEach(() => {
+			bin = mkdtempSync(join(tmpdir(), "neonctl-pm-detect-bin-"));
+			process.env.PATH = bin;
+		});
+
+		afterEach(() => {
+			process.env.PATH = originalPath;
+			rmSync(bin, { recursive: true, force: true });
+		});
+
+		it("treats a leftover package-lock.json next to a pnpm one as pnpm", () => {
+			install("pnpm", "npm");
+			writeFileSync(join(project, "pnpm-lock.yaml"), "");
+			writeFileSync(join(project, "package-lock.json"), "");
+
+			expect(detectProjectPackageManager(project)).toBe("pnpm");
+		});
+
+		it("picks npm for bun.lockb beside package-lock.json when bun is not installed", () => {
+			install("npm");
+			writeFileSync(join(project, "bun.lockb"), "");
+			writeFileSync(join(project, "package-lock.json"), "");
+
+			expect(detectProjectPackageManager(project)).toBe("npm");
+		});
+
+		it("picks the installed manager from the repo root of a nested package", () => {
+			install("npm");
+			writeFileSync(join(project, "pnpm-lock.yaml"), "");
+			writeFileSync(join(project, "package-lock.json"), "");
+			const nested = join(project, "packages", "app");
+			mkdirSync(nested, { recursive: true });
+
+			expect(detectProjectPackageManager(nested)).toBe("npm");
+		});
+
+		it("keeps the first lockfile's manager when it is installed", () => {
+			install("bun", "npm");
+			writeFileSync(join(project, "bun.lockb"), "");
+			writeFileSync(join(project, "package-lock.json"), "");
+
+			expect(detectProjectPackageManager(project)).toBe("bun");
+		});
+
+		it("keeps the first lockfile's manager when none is installed", () => {
+			writeFileSync(join(project, "bun.lockb"), "");
+			writeFileSync(join(project, "package-lock.json"), "");
+
+			expect(detectProjectPackageManager(project)).toBe("bun");
+		});
+
+		it("keeps the manager package.json pins even when it is not installed", () => {
+			install("npm");
+			writeFileSync(
+				join(project, "package.json"),
+				JSON.stringify({ packageManager: "pnpm@10.12.1" }),
+			);
+			writeFileSync(join(project, "pnpm-lock.yaml"), "");
+			writeFileSync(join(project, "package-lock.json"), "");
+
+			expect(detectProjectPackageManager(project)).toBe("pnpm");
+		});
+
+		it("follows the packageManager pin over an installed first lockfile", () => {
+			install("bun", "npm");
+			writeFileSync(
+				join(project, "package.json"),
+				JSON.stringify({ packageManager: "npm@10.9.2" }),
+			);
+			writeFileSync(join(project, "bun.lockb"), "");
+			writeFileSync(join(project, "package-lock.json"), "");
+
+			expect(detectProjectPackageManager(project)).toBe("npm");
+		});
+
+		it("keeps pnpm at a pnpm workspace root, whose workspace: dependencies npm cannot install", () => {
+			install("npm");
+			writeFileSync(
+				join(project, "pnpm-workspace.yaml"),
+				"packages:\n  - apps/*\n",
+			);
+			writeFileSync(join(project, "pnpm-lock.yaml"), "");
+			writeFileSync(join(project, "package-lock.json"), "");
+
+			expect(detectProjectPackageManager(project)).toBe("pnpm");
+		});
+
+		it("keeps pnpm when node_modules is pnpm's layout, which npm cannot install into", () => {
+			install("npm");
+			mkdirSync(join(project, "node_modules", ".pnpm"), {
+				recursive: true,
+			});
+			writeFileSync(join(project, "pnpm-lock.yaml"), "");
+			writeFileSync(join(project, "package-lock.json"), "");
+
+			expect(detectProjectPackageManager(project)).toBe("pnpm");
+		});
+
+		it("never switches a project with one manager's lockfiles", () => {
+			install("npm");
+			writeFileSync(join(project, "bun.lock"), "");
+			writeFileSync(join(project, "bun.lockb"), "");
+
+			expect(detectProjectPackageManager(project)).toBe("bun");
+		});
 	});
 
 	it("does not look outside the repo for a lockfile", () => {
@@ -492,10 +606,189 @@ describe("formatInstallCommand", () => {
 		).toBe(expected);
 	});
 
+	it.each([
+		["npm", "npm install --force @neon/config @neon/env"],
+		["pnpm", "pnpm add @neon/config @neon/env"],
+		["yarn", "yarn add @neon/config @neon/env"],
+		["bun", "bun add @neon/config @neon/env"],
+	] as const)("accepts peer conflicts with %s", (pm, expected) => {
+		expect(
+			formatInstallCommand(pm, ["@neon/config", "@neon/env"], {
+				acceptPeerConflicts: true,
+			}),
+		).toBe(expected);
+	});
+
 	it("ignores the dev flag when installing the whole manifest", () => {
 		expect(formatInstallCommand("pnpm", [], { dev: true })).toBe(
 			"pnpm install",
 		);
+	});
+});
+
+describe("adding to a workspace root", () => {
+	const originalPath = process.env.PATH;
+	let root: string;
+	let bin: string;
+
+	const add = (pm: PackageManager, dir = root) =>
+		formatInstallCommand(pm, ["@neon/config", "@neon/env"], { dir });
+
+	beforeEach(() => {
+		root = mkdtempSync(join(tmpdir(), "neonctl-pm-workspace-"));
+		bin = mkdtempSync(join(tmpdir(), "neonctl-pm-workspace-bin-"));
+		process.env.PATH = bin;
+	});
+
+	afterEach(() => {
+		process.env.PATH = originalPath;
+		rmSync(root, { recursive: true, force: true });
+		rmSync(bin, { recursive: true, force: true });
+	});
+
+	it("passes -w to pnpm at a pnpm workspace root", () => {
+		writeFileSync(
+			join(root, "pnpm-workspace.yaml"),
+			"packages:\n  - apps/*\n",
+		);
+		expect(add("pnpm")).toBe("pnpm add -w @neon/config @neon/env");
+		expect(
+			formatInstallCommand("pnpm", ["mailer-sdk@1.2.3"], {
+				exact: true,
+				dir: root,
+			}),
+		).toBe("pnpm add -w -E mailer-sdk@1.2.3");
+	});
+
+	it("leaves a pnpm workspace package, a plain project, and whole-manifest installs alone", () => {
+		writeFileSync(
+			join(root, "pnpm-workspace.yaml"),
+			"packages:\n  - apps/*\n",
+		);
+		const app = join(root, "apps", "web");
+		mkdirSync(app, { recursive: true });
+		expect(add("pnpm", app)).toBe("pnpm add @neon/config @neon/env");
+		expect(formatInstallCommand("pnpm", [], { dir: root })).toBe(
+			"pnpm install",
+		);
+		rmSync(join(root, "pnpm-workspace.yaml"));
+		expect(add("pnpm")).toBe("pnpm add @neon/config @neon/env");
+	});
+
+	const yarnRoot = (manifest: Record<string, unknown> = {}) =>
+		writeFileSync(
+			join(root, "package.json"),
+			JSON.stringify({
+				private: true,
+				workspaces: ["apps/*"],
+				...manifest,
+			}),
+		);
+	const CLASSIC_LOCK =
+		"# THIS IS AN AUTOGENERATED FILE. DO NOT EDIT THIS FILE DIRECTLY.\n# yarn lockfile v1\n";
+	const BERRY_LOCK = "__metadata:\n  version: 8\n  cacheKey: 10c0\n";
+
+	it("passes -W to Yarn Classic at a yarn workspace root", () => {
+		yarnRoot();
+		writeFileSync(join(root, "yarn.lock"), CLASSIC_LOCK);
+		expect(add("yarn")).toBe("yarn add -W @neon/config @neon/env");
+		rmSync(join(root, "yarn.lock"));
+		yarnRoot({ packageManager: "yarn@1.22.22" });
+		expect(add("yarn")).toBe("yarn add -W @neon/config @neon/env");
+	});
+
+	it("adds no flag for Yarn Berry, or outside a yarn workspace root", () => {
+		yarnRoot();
+		writeFileSync(join(root, "yarn.lock"), BERRY_LOCK);
+		expect(add("yarn")).toBe("yarn add @neon/config @neon/env");
+		yarnRoot({ packageManager: "yarn@4.1.0" });
+		writeFileSync(join(root, "yarn.lock"), CLASSIC_LOCK);
+		expect(add("yarn")).toBe("yarn add @neon/config @neon/env");
+		writeFileSync(
+			join(root, "package.json"),
+			JSON.stringify({ private: true }),
+		);
+		expect(add("yarn")).toBe("yarn add @neon/config @neon/env");
+	});
+
+	it("never runs yarn to word the command", () => {
+		const ran = join(root, "yarn-ran");
+		writeFileSync(
+			join(bin, "yarn"),
+			`#!/bin/sh\n: > "${ran}"\necho 1.22.22\n`,
+			{
+				mode: 0o755,
+			},
+		);
+		yarnRoot();
+		writeFileSync(join(root, "yarn.lock"), CLASSIC_LOCK);
+		expect(add("yarn")).toBe("yarn add -W @neon/config @neon/env");
+		expect(existsSync(ran)).toBe(false);
+	});
+
+	it.each([
+		["npm", "npm install @neon/config @neon/env"],
+		["bun", "bun add @neon/config @neon/env"],
+	] as const)("adds no flag for %s, which adds to a root as asked", (pm, expected) => {
+		writeFileSync(join(root, "pnpm-workspace.yaml"), "packages: []\n");
+		writeFileSync(
+			join(root, "package.json"),
+			JSON.stringify({ private: true, workspaces: ["apps/*"] }),
+		);
+		expect(add(pm)).toBe(expected);
+	});
+});
+
+describe("missingNpxMessage", () => {
+	const originalPath = process.env.PATH;
+	const originalUserAgent = process.env.npm_config_user_agent;
+	let bin: string;
+
+	beforeEach(() => {
+		bin = mkdtempSync(join(tmpdir(), "neonctl-pm-npx-"));
+		process.env.PATH = bin;
+		delete process.env.npm_config_user_agent;
+	});
+
+	afterEach(() => {
+		process.env.PATH = originalPath;
+		if (originalUserAgent === undefined) {
+			delete process.env.npm_config_user_agent;
+		} else {
+			process.env.npm_config_user_agent = originalUserAgent;
+		}
+		rmSync(bin, { recursive: true, force: true });
+	});
+
+	it("names the global install that brings npx back", () => {
+		writeFileSync(join(bin, "pnpm"), "#!/bin/sh\nexit 0\n", {
+			mode: 0o755,
+		});
+		expect(missingNpxMessage("neon plugins", "plugins CLI")).toBe(
+			"neon plugins needs npx (Node.js) to run the plugins CLI, but npx is not on PATH. Install npm, which provides npx, with `pnpm add -g npm`, then retry.",
+		);
+	});
+
+	it("points at the Node.js installer when nothing can install npm", () => {
+		expect(missingNpxMessage("neon skills", "skills CLI")).toBe(
+			"neon skills needs npx (Node.js) to run the skills CLI, but npx is not on PATH. Install npm, which provides npx (it comes with Node.js from nodejs.org), then retry.",
+		);
+	});
+
+	it("never runs yarn, even when yarn invoked the CLI", () => {
+		const ran = join(bin, "yarn-ran");
+		writeFileSync(
+			join(bin, "yarn"),
+			`#!/bin/sh\n: > "${ran}"\necho 1.22.22\n`,
+			{
+				mode: 0o755,
+			},
+		);
+		process.env.npm_config_user_agent = "yarn/1.22.22 npm/? node/v24.0.0";
+		expect(missingNpxMessage("neon skills", "skills CLI")).toBe(
+			"neon skills needs npx (Node.js) to run the skills CLI, but npx is not on PATH. Install npm, which provides npx (it comes with Node.js from nodejs.org), then retry.",
+		);
+		expect(existsSync(ran)).toBe(false);
 	});
 });
 

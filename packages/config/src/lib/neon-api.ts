@@ -112,6 +112,8 @@ export interface NeonAuthSnapshot {
 	jwksUrl: string;
 	/** Optional base URL of the Neon Auth deployment. */
 	baseUrl?: string;
+	/** The provider (`auth_provider`): `better_auth`, or the legacy `stack`. */
+	authProvider?: string;
 }
 
 /**
@@ -234,6 +236,13 @@ export interface NeonFunctionSnapshot {
 	activeDeploymentId?: number;
 	/** Most recent deployment, including in-progress and failed builds. */
 	currentDeployment?: NeonFunctionDeploymentSnapshot;
+	/**
+	 * The runtime family the function's deployments use, such as `nodejs24`, as the API
+	 * reports it for the active deployment (else the most recent one). A function's runtime
+	 * never changes, so this is what a new deployment must match. Absent before the first
+	 * deployment.
+	 */
+	runtime?: string;
 }
 
 /**
@@ -244,7 +253,10 @@ export interface NeonFunctionSnapshot {
 export interface DeployFunctionInput {
 	bundle: Uint8Array;
 	runtime: FunctionRuntime;
+	/** Write-only secrets to set; `""` removes one. Names left out keep their deployed value. */
 	environment: Record<string, string>;
+	/** Readable config variables, patched the same way as {@link environment}. */
+	config?: Record<string, string>;
 }
 
 /**
@@ -254,6 +266,8 @@ export interface NeonFunctionDeploymentSnapshot {
 	/** The deployment id (monotonic per function). */
 	id: number;
 	status: "pending" | "building" | "completed" | "failed";
+	/** The platform's reason, present only when `status` is `"failed"`. */
+	error?: string;
 }
 
 interface NeonTriggerSnapshotBase {
@@ -621,13 +635,26 @@ export interface NeonApi {
 
 	/**
 	 * Read one function, including {@link NeonFunctionSnapshot.currentDeployment}.
-	 * Optional so a pre-feature adapter still type-checks; retarget waits on it
-	 * before deleting the previous custom-domain registration.
+	 * Optional so a pre-feature adapter still type-checks. Apply polls it until every
+	 * deployment it submitted reports `completed` or `failed`, so an implementation must
+	 * fill in `currentDeployment`; without the method, apply warns and does not wait.
 	 */
 	getBranchFunction?(
 		projectId: string,
 		branchId: string,
 		slug: string,
+	): Promise<NeonFunctionSnapshot>;
+
+	/**
+	 * Set a function's display name. A deployment carries no name, so the first one names
+	 * the function after its slug. Optional so a pre-feature adapter still type-checks;
+	 * without it, apply deploys and warns when the listed name differs from neon.ts.
+	 */
+	updateBranchFunction?(
+		projectId: string,
+		branchId: string,
+		slug: string,
+		input: { name: string },
 	): Promise<NeonFunctionSnapshot>;
 
 	listBranchTriggers(

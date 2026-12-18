@@ -128,6 +128,12 @@ jobs:
               run: pnpm --filter neon test:ci --coverage --coverage.reporter=json --shard=${{ matrix.shard }}/${{ matrix.shards }}
             - if: matrix.suite == 'cli' && matrix.shard == matrix.shards
               run: pnpm --filter neonctl test:ci --coverage --coverage.reporter=json
+            - if: matrix.suite == 'cli' && matrix.shard == 1
+              name: Oracle tests
+              run: |
+                  pnpm --filter neon test:oracles
+                  pnpm --filter neon lint:oracles
+                  pnpm --filter neon exec tsc -p tsconfig.oracles.json
             - if: matrix.suite == 'non-cli'
               env:
                   DIRS: ${{ needs.changes.outputs.dirs }}

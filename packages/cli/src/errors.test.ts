@@ -1,7 +1,17 @@
-import { describe, expect, it } from "vitest";
+import { ErrorCode, PlatformError } from "@neon/config";
+import {
+	type CredentialInputs,
+	recordCredentialInputs,
+} from "@neon-internals/cli-core/auth_selection";
+import { afterEach, describe, expect, it } from "vitest";
 
+import type { AuthContext } from "./auth_context.js";
+import { formatCheckoutPolicyFailure } from "./commands/checkout.js";
+import { projectAccessMessage } from "./commands/link.js";
 import { parseEnvPullKeys } from "./env_services.js";
 import { isNetworkError, matchErrorCode } from "./errors.js";
+import { pluginsGitError } from "./plugins/plan.js";
+import { missingNpxMessage } from "./utils/package_manager.js";
 
 describe("matchErrorCode", () => {
 	it("counts --env NEON_FUNCTION_<SLUG>_BASE_URL apart from unknown errors", () => {
@@ -26,9 +36,33 @@ describe("matchErrorCode", () => {
 		expect(matchErrorCode("Missing required argument: project-id")).toBe(
 			"MISSING_ARGUMENT",
 		);
+		expect(
+			matchErrorCode('Pass a question: `neon ask "<question>"`.'),
+		).toBe("MISSING_ARGUMENT");
 		expect(matchErrorCode("Setup did not finish.")).toBe(
 			"NEON_INIT_FAILED",
 		);
+		expect(
+			matchErrorCode(
+				"No Neon project is linked here, and a project-scoped API key cannot list projects to pick one (not allowed).",
+			),
+		).toBe("PROJECT_NOT_LINKED");
+	});
+
+	it("counts a project the credential cannot see apart from unknown errors, for every credential source", () => {
+		const contexts: (AuthContext | null)[] = [
+			null,
+			{ source: "api-key", apiKeyFrom: "env", configDir: "" },
+			{ source: "api-key", apiKeyFrom: "flag", configDir: "" },
+			{ source: "profile-api-key", profile: "ci.prod", configDir: "" },
+			{ source: "stored-credentials", profile: "work", configDir: "" },
+			{ source: "claimable", configDir: "" },
+		];
+		for (const context of contexts) {
+			expect(
+				matchErrorCode(projectAccessMessage("ghost-project", context)),
+			).toBe("PROJECT_NOT_ACCESSIBLE");
+		}
 	});
 
 	it("classifies neon init and agent-setup failures by their message", () => {
@@ -37,20 +71,55 @@ describe("matchErrorCode", () => {
 				"No interactive terminal. Re-run with -y to set up this directory with Recommended defaults: `neon init -y`.",
 				"NON_INTERACTIVE",
 			],
-			["Authentication timed out after 60 seconds", "AUTH_TIMEOUT"],
+			["Authentication timed out after 10 minutes", "AUTH_TIMEOUT"],
+			[
+				"The Neon authorization server rejected the sign-in: access_denied. Run the command again to sign in.",
+				"AUTH_REJECTED",
+			],
+			[
+				'Not signed in: profile "DEFAULT" holds a session that has expired, and this shell has no terminal to start a browser sign-in from.\nSign in with a browser on this machine: `neon login`',
+				"AUTH_EXPIRED",
+			],
+			[
+				'Not signed in: profile "work" holds a session that has expired.\nSign in with a browser on this machine: `neon login --profile work`',
+				"AUTH_EXPIRED",
+			],
+			[
+				'Cannot run interactive auth in CI. Profile "DEFAULT" holds a session that has expired.\nSet NEON_API_KEY to an API key from https://console.neon.tech/app/settings/api-keys.',
+				"AUTH_EXPIRED",
+			],
+			[
+				'Not signed in: profile "DEFAULT" has no stored credential, and this shell has no terminal to start a browser sign-in from.',
+				"NOT_SIGNED_IN",
+			],
 			[
 				"neon skills needs Node.js 22.20.0 or newer to run the skills CLI. This process is Node.js 22.14.0. Upgrade Node.js, then retry.",
 				"NODE_VERSION_UNSUPPORTED",
 			],
-			[
-				"neon plugins needs npx (Node.js) to run the plugins CLI. Install Node.js, then retry.",
-				"NPX_NOT_FOUND",
-			],
+			[missingNpxMessage("neon plugins", "plugins CLI"), "NPX_NOT_FOUND"],
 			[
 				"skills CLI failed:\nFailed to clone https://github.com/neondatabase/agent-skills.git: Error: spawn git ENOENT",
 				"GIT_NOT_FOUND",
 			],
+			[pluginsGitError({ kind: "missing" }).message, "GIT_NOT_FOUND"],
+			[
+				pluginsGitError({ kind: "broken", detail: "exit code 1" })
+					.message,
+				"GIT_NOT_FOUND",
+			],
+			[
+				'Downloading Neon skills needs Git, and "git" was not found on PATH. Install Git (https://git-scm.com/downloads) or add it to PATH, then retry.\nRetry with: neon skills --agent cursor -y',
+				"GIT_NOT_FOUND",
+			],
+			[
+				'Failed to install Neon agent skills for: neon.\nDownloading Neon skills needs Git, and "git" was not found on PATH. Install Git (https://git-scm.com/downloads) or add it to PATH, then retry.\nRetry with: neon skills -s neon --agent cursor -y',
+				"GIT_NOT_FOUND",
+			],
 			["skills CLI failed:\nboom", "SKILLS_CLI_FAILED"],
+			[
+				"Could not read npm's release settings with `npm config get npm-version offline before min-release-age`:\nnpm error code EACCES\nRetry with: neon skills --agent cursor -y",
+				"SKILLS_CLI_FAILED",
+			],
 			[
 				"Failed to install Neon agent skills for: Cursor.\nskills CLI failed:\nboom\nRetry with: neon skills --agent cursor -y",
 				"SKILLS_CLI_FAILED",
@@ -74,6 +143,19 @@ describe("matchErrorCode", () => {
 			[
 				"Could not install the Neon dependencies with npm (ERESOLVE).",
 				"DEPENDENCY_INSTALL_FAILED",
+			],
+			[
+				'These function deployments were not confirmed complete; every other plan step was applied:\n  • "api" deployment 2 failed: boom',
+				"FUNCTION_BUILD_UNFINISHED",
+			],
+			[
+				formatCheckoutPolicyFailure({
+					branchName: "dev",
+					branchId: "br-dev",
+					failure:
+						'These function deployments were not confirmed complete; every other plan step was applied:\n  • "api" deployment 1 did not complete within 600s',
+				}),
+				"FUNCTION_BUILD_UNFINISHED",
 			],
 		];
 		for (const [message, code] of cases) {
@@ -100,6 +182,27 @@ describe("isNetworkError", () => {
 
 	it('detects a browser-style "Failed to fetch" message', () => {
 		expect(isNetworkError(new TypeError("Failed to fetch"))).toBe(true);
+	});
+
+	it("does not mask a PlatformError quoting another tool's fetch failure", () => {
+		const uvFailure = new PlatformError(
+			ErrorCode.InvalidConfig,
+			'Function "api": installing its dependencies failed.\nerror: Failed to fetch: `https://pypi.org/simple/fastapi/`',
+		);
+		expect(isNetworkError(uvFailure)).toBe(false);
+		// The API adapter's own network failures still count, through their cause.
+		const cause = Object.assign(new TypeError("fetch failed"), {
+			cause: Object.assign(new Error("connect ECONNREFUSED"), {
+				code: "ECONNREFUSED",
+			}),
+		});
+		expect(
+			isNetworkError(
+				new PlatformError(ErrorCode.NetworkError, "Could not reach", {
+					cause,
+				}),
+			),
+		).toBe(true);
 	});
 
 	it('detects a "Network Error" message', () => {
@@ -140,5 +243,79 @@ describe("isNetworkError", () => {
 		expect(isNetworkError(null)).toBe(false);
 		expect(isNetworkError(undefined)).toBe(false);
 		expect(isNetworkError("fetch failed")).toBe(false);
+	});
+});
+
+const NO_INPUTS: CredentialInputs = {
+	apiKeyFlag: "",
+	apiKeyEnv: "",
+	profileEnv: "",
+	profileFlag: "",
+	configDir: "",
+};
+
+describe("projectAccessMessage", () => {
+	afterEach(() => {
+		recordCredentialInputs(NO_INPUTS);
+	});
+
+	it("names a non-default profile in the commands it suggests", () => {
+		const message = projectAccessMessage("ghost-project", {
+			source: "stored-credentials",
+			profile: "work",
+			configDir: "",
+		});
+		expect(message).toContain("`neon me --profile work`");
+		expect(message).toContain("`neon login --profile work`");
+	});
+
+	it("leaves --profile out for the default profile chosen by default", () => {
+		const message = projectAccessMessage("ghost-project", {
+			source: "stored-credentials",
+			profile: "DEFAULT",
+			configDir: "",
+		});
+		expect(message).toContain("`neon me`");
+		expect(message).toContain("`neon login`");
+		expect(message).not.toContain("--profile DEFAULT");
+	});
+
+	it("names --profile DEFAULT when it was passed, since NEON_API_KEY would otherwise win", () => {
+		recordCredentialInputs({ ...NO_INPUTS, profileFlag: "DEFAULT" });
+		const message = projectAccessMessage("ghost-project", {
+			source: "stored-credentials",
+			profile: "DEFAULT",
+			configDir: "",
+		});
+		expect(message).toContain("`neon me --profile DEFAULT`");
+		expect(message).toContain("`neon login --profile DEFAULT`");
+	});
+
+	it("offers --profile for NEON_API_KEY, which --profile outranks", () => {
+		const message = projectAccessMessage("ghost-project", {
+			source: "api-key",
+			apiKeyFrom: "env",
+			configDir: "",
+		});
+		expect(message).toContain(
+			"Project 'ghost-project' was not found, or NEON_API_KEY cannot access it.",
+		);
+		expect(message).toContain(
+			"re-run this command with `--profile <name>`",
+		);
+		expect(message).toContain(
+			"NEON_API_KEY takes precedence over NEON_PROFILE and the DEFAULT profile",
+		);
+	});
+
+	it("names --profile DEFAULT when NEON_PROFILE selected it", () => {
+		recordCredentialInputs({ ...NO_INPUTS, profileEnv: "DEFAULT" });
+		const message = projectAccessMessage("ghost-project", {
+			source: "stored-credentials",
+			profile: "DEFAULT",
+			configDir: "",
+		});
+		expect(message).toContain("`neon me --profile DEFAULT`");
+		expect(message).toContain("`neon login --profile DEFAULT`");
 	});
 });

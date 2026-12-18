@@ -1,5 +1,6 @@
-import { type NeonClient, NeonClientError, type Paginated } from "@neon/sdk";
+import type { NeonClient, Paginated } from "@neon/sdk";
 import * as z from "zod";
+import { NeonToolCallerError } from "../caller-error.js";
 import {
 	bindTool,
 	publishedId,
@@ -176,7 +177,7 @@ const fetchSnapshot = async (
 	);
 	const snapshot = snapshots.find((candidate) => candidate.id === snapshotId);
 	if (snapshot === undefined) {
-		throw new NeonClientError(
+		throw new NeonToolCallerError(
 			`Snapshot ${snapshotId} not found in project ${projectId}`,
 		);
 	}
@@ -203,7 +204,7 @@ ${JSON.stringify(snapshot, null, 2)}
 };
 
 const invalidId = (id: string) =>
-	new NeonClientError(
+	new NeonToolCallerError(
 		`Invalid ID format: "${id}". Expected format: org:*, project:*, branch:<project>/<branch>, endpoint:<project>/<endpoint>, or snapshot:<project>/<snapshot>`,
 	);
 
@@ -284,6 +285,18 @@ export const fetchResource = async (
 	throw invalidId(id);
 };
 
+const fetchResourceOutputSchema = z.looseObject({
+	id: z.string(),
+	title: z.string(),
+	text: z.string().describe("The resource as markdown."),
+	url: z.string().describe("Console URL."),
+	metadata: z
+		.looseObject({})
+		.describe(
+			"API records: organization, members, and projects; project and branches; endpoint; or snapshot.",
+		),
+});
+
 export const fetchResourceTool = (options: ToolClientOptions) => {
 	const consoleUrl = consoleBaseUrl(options.baseUrl ?? DEFAULT_API_BASE_URL);
 	return bindTool(
@@ -295,6 +308,7 @@ export const fetchResourceTool = (options: ToolClientOptions) => {
 			description:
 				"Returns an organization, project, branch, compute, or snapshot by an id from {{resources.search}}: markdown text, console URL, and records in metadata.",
 			inputSchema: fetchResourceInputSchema,
+			outputSchema: fetchResourceOutputSchema,
 			annotations: {
 				readOnlyHint: true,
 				destructiveHint: false,
@@ -304,6 +318,7 @@ export const fetchResourceTool = (options: ToolClientOptions) => {
 			requiresApproval: false,
 			metadata: {
 				method: "SQL",
+				readOnlySafe: true,
 				path: "/projects",
 				stability: "stable",
 				deprecated: false,

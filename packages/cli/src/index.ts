@@ -15,15 +15,19 @@ import {
 	isNeonApiError,
 	messageFromBody,
 	type NeonApiClient,
+	spendingLimitErrorMessage,
 	UnreadableResponseError,
 } from "./api.js";
 import { AuthRefreshError, defaultClientID } from "./auth.js";
-import { getAuthContext } from "./auth_context.js";
 import { recoverFrom401 } from "./auth_recovery.js";
 import { ensureAuth } from "./commands/auth.js";
 import { lazyCommands, preloadCommand } from "./commands/manifest.js";
 import { defaultDir, ensureConfigDir } from "./config.js";
-import { currentContextFile, enrichFromContext } from "./context.js";
+import {
+	currentContextFile,
+	enrichFromContext,
+	envProjectId,
+} from "./context.js";
 import {
 	isNetworkError,
 	matchErrorCode,
@@ -36,6 +40,7 @@ import {
 	showUsageErrorHelp,
 	UsageError,
 } from "./help.js";
+import { invocationHosts } from "./hosts.js";
 import { rewriteUnknownAgentArg } from "./init/unknown_agent_arg.js";
 import { log } from "./log.js";
 import pkg from "./pkg.js";
@@ -50,7 +55,7 @@ import {
 	collapseRepeatedFlags,
 	declaredOptions,
 } from "./utils/repeated_flags.js";
-import { stagingFeaturesEnabledForArgv } from "./utils/staging.js";
+import { isStagingApiHost } from "./utils/staging.js";
 
 const NO_SUBCOMMANDS_VERBS = [
 	// `api <path>` has a handler but no subcommands (like `status`), so the
@@ -88,6 +93,9 @@ const NO_SUBCOMMANDS_VERBS = [
 
 	"ask",
 
+	// `docs <terms>` searches; bare `neon docs` prints help from the docs builder.
+	"docs",
+
 	"feedback",
 
 	"incidents",
@@ -106,159 +114,175 @@ const NO_SUBCOMMANDS_VERBS = [
 	"status",
 ];
 
-let builder = yargs(hideBin(process.argv));
-builder = builder
-	.scriptName(pkg.name)
-	.locale("en")
-	.usage("$0 <command> [options]")
-	.parserConfiguration({
-		"populate--": true,
-		"sort-commands": true,
-		// yargs otherwise rewrites numeric-looking tokens after `--` into numbers (`1e3` becomes
-		// 1000) before they reach psql. Declared positionals keep their own `type` either way.
-		"parse-positional-numbers": false,
-	})
-	.help()
-	.option("output", {
-		alias: "o",
-		group: "Global options:",
-		describe: "Set output format",
-		type: "string",
-		choices: ["json", "yaml", "table"],
-		default: "table",
-	})
-	.option("api-host", {
-		describe: "The API host",
-		hidden: true,
-		default:
-			process.env.NEON_API_HOST ?? "https://console.neon.tech/api/v2",
-	})
-	// Setup config directory
-	.option("config-dir", {
-		describe: "Path to config directory",
-		group: "Global options:",
-		type: "string",
-		default: defaultDir,
-	})
-	.option("profile", {
-		describe:
-			"Named credentials to use, from profiles.json (default: NEON_PROFILE, else DEFAULT)",
-		group: "Global options:",
-		type: "string",
-	})
-	.option("force-auth", {
-		describe: "Force authentication",
-		type: "boolean",
-		hidden: true,
-		default: false,
-	})
-	.middleware(ensureConfigDir)
-	.options({
-		"oauth-host": {
-			description: "URL to Neon OAuth host",
-			hidden: true,
-			default: process.env.NEON_OAUTH_HOST ?? "https://oauth2.neon.tech",
-		},
-		"client-id": {
-			description: "OAuth client id",
-			hidden: true,
+// A named profile can record its own hosts, so the defaults depend on the arguments.
+const hosts = invocationHosts(hideBin(process.argv));
+
+// When a subcommand's handler throws, yargs 17 leaves its parent command in the parse context, so
+// parsing the same instance again resolves `branches branches delete` without its positionals.
+// Each attempt builds its own.
+const makeBuilder = (): yargs.Argv => {
+	const builder: yargs.Argv = yargs(hideBin(process.argv))
+		.scriptName(pkg.name)
+		.locale("en")
+		.usage("$0 <command> [options]")
+		.parserConfiguration({
+			"populate--": true,
+			"sort-commands": true,
+			// yargs otherwise rewrites numeric-looking tokens after `--` into numbers (`1e3` becomes
+			// 1000) before they reach psql. Declared positionals keep their own `type` either way.
+			"parse-positional-numbers": false,
+		})
+		.help()
+		.option("output", {
+			alias: "o",
+			group: "Global options:",
+			describe: "Set output format",
 			type: "string",
-			default: defaultClientID,
-		},
-		"api-key": {
-			describe: "API key",
+			choices: ["json", "yaml", "table"],
+			default: "table",
+		})
+		.option("api-host", {
+			describe: "The API host",
+			hidden: true,
+			default: hosts.apiHost,
+		})
+		// Setup config directory
+		.option("config-dir", {
+			describe: "Path to config directory",
 			group: "Global options:",
 			type: "string",
-			// Take the next token as the value even when it looks like an option, so
-			// `--api-key -` binds the dash rather than being read as a command of its own.
-			// `profile create` gives `-` its meaning; everywhere else it is just a value.
-			nargs: 1,
-			// The default must never be the value of NEON_API_KEY: yargs renders an
-			// option's default into every help screen, so that printed the user's key
-			// verbatim on `neon --help`. `resolveApiKeyFromEnv` reads the env var
-			// instead, and `defaultDescription` names it in help without its value.
-			default: "",
-			defaultDescription: "NEON_API_KEY",
-		},
-		apiClient: {
-			hidden: true,
-			coerce: (v) => v as NeonApiClient,
-			default: null as unknown as NeonApiClient,
-		},
-		"context-file": {
-			describe: "Context file",
-			group: "Global options:",
-			type: "string",
-			default: currentContextFile,
-		},
-		color: {
-			group: "Global options:",
-			describe: "Colorize the output. Example: --no-color, --color false",
-			type: "boolean",
-			default: true,
-		},
-		analytics: {
+			default: defaultDir,
+		})
+		.option("profile", {
 			describe:
-				"Manage analytics. Example: --no-analytics, --analytics false",
+				"Named credentials to use, from profiles.json (default: NEON_PROFILE, else DEFAULT)",
 			group: "Global options:",
+			type: "string",
+		})
+		.option("force-auth", {
+			describe: "Force authentication",
 			type: "boolean",
-			default: true,
-		},
-	})
-	// Before `resolveApiKeyFromEnv`, which replaces a repeated `--api-key` with NEON_API_KEY.
-	.middleware((args) => {
-		collapseRepeatedFlags(args, declaredOptions(builder));
-	}, true)
-	.middleware((args) => {
-		fillInArgs(args);
-	}, true)
-	.middleware(resolveApiKeyFromEnv, true)
-	.middleware(initAnalyticsClientMiddleware, true)
-	.help(false)
-	.group("help", "Global options:")
-	.option("help", {
-		describe: "Show help",
-		type: "boolean",
-		default: false,
-	})
-	.alias("help", "h")
-	// Before validation, so a missing required option can't turn `--help` into an error.
-	.middleware(async (args) => {
-		if (args.help) {
-			await showHelp(builder);
-		}
-	}, true)
-	.middleware(async (args) => {
-		if (
-			(args._.length === 1 &&
-				!NO_SUBCOMMANDS_VERBS.includes(args._[0] as string)) ||
-			(args._.length > 1 && isBareParentCommand(builder, args._))
-		) {
-			await showHelp(builder);
-		}
-	})
-	.middleware(ensureAuth)
-	.middleware(enrichFromContext as any)
-	.middleware(analyticsMiddleware)
-	// @types/yargs declares builders synchronous; yargs 17 awaits a builder's promise.
-	.command(
-		lazyCommands({
-			staging: stagingFeaturesEnabledForArgv(hideBin(process.argv)),
-		}) as any,
-	)
-	.strictCommands()
-	.version(pkg.version)
-	.group("version", "Global options:")
-	.alias("version", "v")
-	.completion()
-	.scriptName(getCliName())
-	.epilog(
-		"For more information, visit https://neon.com/docs/reference/neon-cli",
-	)
-	.wrap(null)
-	.fail(failOnUsageError);
+			hidden: true,
+			default: false,
+		})
+		.middleware(ensureConfigDir)
+		.options({
+			"oauth-host": {
+				description: "URL to Neon OAuth host",
+				hidden: true,
+				default: hosts.oauthHost,
+			},
+			"client-id": {
+				description: "OAuth client id",
+				hidden: true,
+				type: "string",
+				default: defaultClientID,
+			},
+			"api-key": {
+				describe: "API key",
+				group: "Global options:",
+				type: "string",
+				// Take the next token as the value even when it looks like an option, so
+				// `--api-key -` binds the dash rather than being read as a command of its own.
+				// `profile create` gives `-` its meaning; everywhere else it is just a value.
+				nargs: 1,
+				// The default must never be the value of NEON_API_KEY: yargs renders an
+				// option's default into every help screen, so that printed the user's key
+				// verbatim on `neon --help`. `resolveApiKeyFromEnv` reads the env var
+				// instead, and `defaultDescription` names it in help without its value.
+				default: "",
+				defaultDescription: "NEON_API_KEY",
+			},
+			apiClient: {
+				hidden: true,
+				coerce: (v) => v as NeonApiClient,
+				default: null as unknown as NeonApiClient,
+			},
+			"context-file": {
+				describe: "Context file",
+				group: "Global options:",
+				type: "string",
+				default: currentContextFile,
+			},
+			color: {
+				group: "Global options:",
+				describe:
+					"Colorize the output. Example: --no-color, --color false",
+				type: "boolean",
+				default: true,
+			},
+			analytics: {
+				describe:
+					"Manage analytics. Example: --no-analytics, --analytics false",
+				group: "Global options:",
+				type: "boolean",
+				default: true,
+			},
+			referrer: {
+				describe: "Referral source for attribution",
+				type: "string",
+				hidden: true,
+				coerce: (value: unknown) =>
+					Array.isArray(value) ? value.at(-1) : value,
+			},
+		})
+		// Before `resolveApiKeyFromEnv`, which replaces a repeated `--api-key` with NEON_API_KEY.
+		.middleware((args) => {
+			collapseRepeatedFlags(args, declaredOptions(builder));
+		}, true)
+		.middleware((args) => {
+			fillInArgs(args);
+		}, true)
+		.middleware(resolveApiKeyFromEnv, true)
+		.middleware(initAnalyticsClientMiddleware, true)
+		.help(false)
+		.group("help", "Global options:")
+		.option("help", {
+			describe: "Show help",
+			type: "boolean",
+			default: false,
+		})
+		.alias("help", "h")
+		// Before validation, so a missing required option can't turn `--help` into an error.
+		.middleware(async (args) => {
+			if (args.help) {
+				await showHelp(builder);
+			}
+		}, true)
+		.middleware(async (args) => {
+			if (
+				(args._.length === 1 &&
+					!NO_SUBCOMMANDS_VERBS.includes(args._[0] as string)) ||
+				(args._.length > 1 && isBareParentCommand(builder, args._))
+			) {
+				await showHelp(builder);
+			}
+		})
+		.middleware(ensureAuth)
+		.middleware(enrichFromContext as any)
+		.middleware(analyticsMiddleware)
+		// @types/yargs declares builders synchronous; yargs 17 awaits a builder's promise.
+		.command(
+			lazyCommands({
+				staging: isStagingApiHost(hosts.apiHost),
+			}) as any,
+		)
+		.strictCommands()
+		.version(pkg.version)
+		.group("version", "Global options:")
+		.alias("version", "v")
+		.completion()
+		.scriptName(getCliName())
+		.epilog(
+			"For more information, visit https://neon.com/docs/reference/neon-cli",
+		)
+		.wrap(null)
+		.fail(failOnUsageError);
+	return builder;
+};
 
 async function handleError(
+	builder: yargs.Argv,
 	msg: string,
 	err: unknown,
 	canRetry: boolean,
@@ -293,12 +317,6 @@ async function handleError(
 
 	if (err instanceof AuthRefreshError) {
 		log.error(err.message);
-		if (err.terminal) {
-			const context = getAuthContext();
-			log.error(
-				`Run \`neon login --profile ${context?.profile ?? "DEFAULT"}\` to sign in again.`,
-			);
-		}
 		sendError(err, "AUTH_FAILED");
 		return false;
 	}
@@ -340,7 +358,9 @@ async function handleError(
 			sendError(err, "AUTH_FAILED");
 			return await recoverFrom401(canRetry);
 		} else {
-			const serverMessage = messageFromBody(err.data);
+			const serverMessage =
+				spendingLimitErrorMessage(err.data, err) ??
+				messageFromBody(err.data);
 			if (serverMessage) {
 				log.error(serverMessage);
 			} else if (err instanceof UnreadableResponseError) {
@@ -355,6 +375,20 @@ async function handleError(
 					]
 						.filter(Boolean)
 						.join(" | "),
+				);
+			}
+			const fromEnv = envProjectId();
+			// Only the project itself or its branch list, the first request a project-scoped command
+			// makes: a 404 further down means the project exists and something inside it is missing.
+			if (
+				fromEnv &&
+				(err.status === 403 || err.status === 404) &&
+				[`/projects/${fromEnv}`, `/projects/${fromEnv}/branches`].some(
+					(suffix) => err.requestPath?.endsWith(suffix),
+				)
+			) {
+				log.info(
+					`The project ID ${fromEnv} came from NEON_PROJECT_ID. Unset it, or pass --project-id.`,
 				);
 			}
 			log.debug(
@@ -384,8 +418,9 @@ void (async () => {
 	let attempts = 0;
 	const MAX_ATTEMPTS = 2;
 
-	await preloadCommand(builder, hideBin(process.argv));
 	while (attempts < MAX_ATTEMPTS) {
+		const builder = makeBuilder();
+		await preloadCommand(builder, hideBin(process.argv));
 		try {
 			const args = await builder.argv;
 			const configDir =
@@ -436,6 +471,7 @@ void (async () => {
 			takeCommandSuccessExtras();
 			attempts++;
 			const shouldRetry = await handleError(
+				builder,
 				"",
 				err,
 				attempts < MAX_ATTEMPTS,

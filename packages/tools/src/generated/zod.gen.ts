@@ -2,6 +2,14 @@
 
 import * as z from 'zod';
 
+export const zVercelResourceTokenIdentity = z.strictObject({
+    project_id: z.string().regex(/^[a-z0-9-]{1,60}$/),
+    installation_id: z.string().min(1),
+    branch_id: z.string().regex(/^[a-z0-9-]{1,60}$/),
+    account_id: z.string(),
+    expires_at: z.iso.datetime()
+});
+
 export const zComputeUnit = z.number().gte(0.25);
 
 export const zProvisioner = z.string();
@@ -179,7 +187,20 @@ export const zOperationAction = z.enum([
     'finalize_migration',
     'mark_migration_prepared',
     'update_catalog',
-    'epc_sync'
+    'epc_sync',
+    'epc_endpoint_intent',
+    'upgrade_pg_version_precheck',
+    'upgrade_pg_version_fence',
+    'upgrade_pg_version_prepare',
+    'upgrade_pg_version_run',
+    'upgrade_pg_version_delete_worker',
+    'upgrade_pg_version_create_target',
+    'upgrade_pg_version_validate_target',
+    'upgrade_pg_version_cutover',
+    'upgrade_pg_version_restore',
+    'upgrade_pg_version_restart_compute',
+    'upgrade_pg_version_rollback',
+    'upgrade_pg_version_cleanup'
 ]).describe("The action performed by the operation");
 
 /**
@@ -348,6 +369,16 @@ export const zProjectMemberRoleResponse = z.strictObject({
     org_api_key_rotation_recommended: z.boolean().describe("Hint that project-scoped org API keys created by the target user may need rotation.").optional()
 });
 
+/**
+ * Sources whose data is missing from this response because their read failed or their
+ * feature flag could not be evaluated. Only `ai_gateway` is reported today; failures of
+ * other sources are not listed here. When a source is listed, the absence of its metrics
+ * means the read failed, not that there was no usage, so retry the request before treating
+ * the usage as zero.
+ *
+ */
+export const zConsumptionHistoryDegradedSources = z.array(z.enum(['ai_gateway'])).describe("Sources whose data is missing from this response because their read failed or their feature flag could not be evaluated.");
+
 export const zConsumptionHistoryPerTimeframe = z.strictObject({
     timeframe_start: z.iso.datetime().describe("The specified start date-time for the reported consumption."),
     timeframe_end: z.iso.datetime().describe("The specified end date-time for the reported consumption."),
@@ -379,7 +410,8 @@ export const zConsumptionHistoryPerProjectResponse = z.strictObject({
 
 export const zConsumptionMetricValue = z.strictObject({
     metric_name: z.string().describe("Name of the consumption metric, such as compute_time or data_storage_bytes_hour."),
-    value: z.int().describe("Measured quantity for the metric named by `metric_name`.")
+    value: z.int().describe("Measured quantity for the metric named by `metric_name`."),
+    model: z.string().describe("AI Gateway model the value belongs to, as the model's short id listed by `/v1/models` (for example `claude-opus-4-8`).").optional()
 });
 
 export const zConsumptionHistoryPerTimeframeV2 = z.strictObject({
@@ -402,7 +434,8 @@ export const zConsumptionHistoryPerProjectV2 = z.strictObject({
 });
 
 export const zConsumptionHistoryPerProjectV2Response = z.strictObject({
-    projects: z.array(zConsumptionHistoryPerProjectV2).describe("Per-project consumption history entries for the requested time range.")
+    projects: z.array(zConsumptionHistoryPerProjectV2).describe("Per-project consumption history entries for the requested time range."),
+    degraded_sources: zConsumptionHistoryDegradedSources.optional()
 });
 
 export const zConsumptionHistoryPerBranchV2 = z.strictObject({
@@ -412,7 +445,8 @@ export const zConsumptionHistoryPerBranchV2 = z.strictObject({
 });
 
 export const zConsumptionHistoryPerBranchV2Response = z.strictObject({
-    branches: z.array(zConsumptionHistoryPerBranchV2).describe("Per-branch consumption history records returned for the requested time range.")
+    branches: z.array(zConsumptionHistoryPerBranchV2).describe("Per-branch consumption history records returned for the requested time range."),
+    degraded_sources: zConsumptionHistoryDegradedSources.optional()
 });
 
 export const zConsumptionHistoryGranularity = z.enum([
@@ -420,6 +454,13 @@ export const zConsumptionHistoryGranularity = z.enum([
     'daily',
     'monthly'
 ]);
+
+/**
+ * Dimension to split AI Gateway metrics by. `model` returns one value per model.
+ * Only available to organizations that have it enabled.
+ *
+ */
+export const zConsumptionHistoryGroupBy = z.enum(['model']).describe("Dimension to split AI Gateway metrics by.");
 
 export const zConsumptionHistoryQueryMetrics = z.array(z.string());
 
@@ -801,11 +842,25 @@ export const zRole = z.strictObject({
     updated_at: z.iso.datetime().describe("A timestamp indicating when the role was last updated")
 });
 
+export const zRoleAttributes = z.strictObject({
+    createdb: z.boolean().optional(),
+    createrole: z.boolean().optional(),
+    bypassrls: z.boolean().optional()
+});
+
+export const zRoleMembershipRequest = z.array(z.enum(['neon_superuser'])).max(1);
+
 export const zRoleCreateRequest = z.strictObject({
     role: z.strictObject({
         name: z.string().describe("The role name."),
         no_login: z.boolean().describe("Whether to create a role that cannot login.").optional()
     }).describe("Properties of the role to create.")
+});
+
+export const zRoleUpdateRequest = z.strictObject({
+    role: z.strictObject({
+        type: z.enum(['password', 'oidc']).describe("Use oidc for token authentication or password for a new password.")
+    }).describe("Authentication type for the role.")
 });
 
 export const zRoleResponse = z.strictObject({
@@ -878,11 +933,43 @@ export const zPaymentSource = z.strictObject({
 });
 
 export const zSpendingLimitUpdateRequest = z.strictObject({
-    spending_limit_cents: z.int().gte(1).describe("Monthly spending cap in cents.")
+    spending_limit_cents: z.int().gte(1).describe("Monthly spending limit in cents."),
+    spending_limit_enabled: z.boolean().describe("Suspend eligible services when observed current-invoice usage reaches this amount.").optional()
 });
 
+/**
+ * off means suspension is disabled; pending awaits usable current-invoice usage. active means usage is below 80% of the limit, or a previous block can safely be released without fresh usage. approaching means usage is at least 80% and below the limit. reached means the observed limit was reached or an unexpired block is retained. Unavailable is a UI condition for failed or incomplete status reads, not a wire value. See the spending-limit runbook for recovery and state transitions.
+ *
+ */
+export const zSpendingLimitStatus = z.enum([
+    'off',
+    'pending',
+    'active',
+    'approaching',
+    'reached'
+]).describe("off means suspension is disabled; pending awaits usable current-invoice usage.");
+
+/**
+ * off means suspension is disabled and no recovery acknowledgement is pending; pending means evaluation or target acknowledgement is outstanding, including recovery; applied means every known target acknowledged the current enabled decision. It does not confirm that every workload finished stopping.
+ *
+ */
+export const zSpendingLimitEnforcementStatus = z.enum([
+    'off',
+    'pending',
+    'applied'
+]).describe("off means suspension is disabled and no recovery acknowledgement is pending; pending means evaluation or target acknowledgement is outstanding, including recovery; applied means every known target acknowledged the current enabled decision.");
+
 export const zSpendingLimitResponse = z.strictObject({
-    spending_limit_cents: z.int().nullable()
+    spending_limit_cents: z.int().nullable(),
+    spending_limit_enabled: z.boolean().describe("Whether service suspension is enabled for the organization's spending limit.").optional(),
+    current_usage_cents: z.int().nullish(),
+    usage_observed_at: z.iso.datetime().nullish(),
+    invoice_period_id: z.string().describe("The current invoice's consumption-period identifier.").optional(),
+    status: zSpendingLimitStatus.optional(),
+    enforcement_status: zSpendingLimitEnforcementStatus.optional(),
+    period_ends_at: z.iso.datetime().describe("Next UTC calendar-month boundary, when Console evaluates and explicitly clears or replaces the restriction.").optional(),
+    monitoring_delay: z.string().describe("Expected usage detection delay, currently 1-2 hours.").optional(),
+    warning: z.string().describe("Explains when observed usage already reaches the proposed enforced limit.").optional()
 });
 
 /**
@@ -1083,7 +1170,8 @@ export const zOrganization = z.strictObject({
     managed_by: z.string().describe("Organizations created via the Console or the API are managed by `console`."),
     updated_at: z.iso.datetime().describe("A timestamp indicating when the organization was updated"),
     allow_hipaa_projects: z.boolean().describe("If true, allow account to mark projects as HIPAA").optional(),
-    require_mfa: z.boolean().describe("If true, all members must have MFA enabled to access this organization").optional()
+    require_mfa: z.boolean().describe("If true, all members must have MFA enabled to access this organization").optional(),
+    sso_enforcement_grace_until: z.iso.datetime().nullish()
 });
 
 export const zOrganizationsResponse = z.strictObject({
@@ -1109,6 +1197,11 @@ export const zOrganizationMemberUpdateRequest = z.strictObject({
 
 export const zOrganizationMembersResponse = z.strictObject({
     members: z.array(zMemberWithUser).describe("Members of the organization, each combining membership details (role, status) with the associated user's identity.")
+});
+
+export const zRegionVpcEndpointServicesResponse = z.strictObject({
+    region_id: z.string(),
+    vpc_endpoint_service_names: z.array(z.string()).describe("Fully-qualified AWS VPC endpoint service names.")
 });
 
 export const zRegionResponse = z.strictObject({
@@ -1149,6 +1242,7 @@ export const zIdentityProviderId = z.enum([
     'hasura',
     'microsoft',
     'microsoftv2',
+    'chatgpt',
     'vercelmp',
     'keycloak'
 ]).describe("Identity provider id from keycloak");
@@ -1254,6 +1348,7 @@ export const zProjectQuota = z.strictObject({
 }).describe("Per-project consumption quotas.");
 
 export const zProjectSettingsData = z.strictObject({
+    postgres_telemetry_enabled: z.boolean().describe("Postgres telemetry preference for the project.").optional(),
     quota: zProjectQuota.optional(),
     allowed_ips: zAllowedIps.optional(),
     enable_logical_replication: z.boolean().describe("Sets wal_level=logical for all compute endpoints in this project.").optional(),
@@ -1407,6 +1502,7 @@ export const zDefaultEndpointSettings = z.strictObject({
 export const zProjectUpdateRequest = z.strictObject({
     project: z.strictObject({
         settings: z.strictObject({
+            postgres_telemetry_enabled: z.boolean().describe("Postgres telemetry preference for the project.").optional(),
             quota: zProjectQuota.optional(),
             allowed_ips: zAllowedIps.optional(),
             enable_logical_replication: z.boolean().describe("Sets wal_level=logical for all compute endpoints in this project.").optional(),
@@ -1478,6 +1574,7 @@ export const zProjectListItem = z.strictObject({
     provisioner: z.string().describe("Compute provisioner."),
     default_endpoint_settings: zDefaultEndpointSettings.optional(),
     settings: z.strictObject({
+        postgres_telemetry_enabled: z.boolean().describe("Postgres telemetry preference for the project.").optional(),
         quota: zProjectQuota.optional(),
         allowed_ips: zAllowedIps.optional(),
         enable_logical_replication: z.boolean().describe("Sets wal_level=logical for all compute endpoints in this project.").optional(),
@@ -1526,6 +1623,7 @@ export const zProject = z.strictObject({
     provisioner: z.string().describe("Compute provisioner."),
     default_endpoint_settings: zDefaultEndpointSettings.optional(),
     settings: z.strictObject({
+        postgres_telemetry_enabled: z.boolean().describe("Postgres telemetry preference for the project.").optional(),
         quota: zProjectQuota.optional(),
         allowed_ips: zAllowedIps.optional(),
         enable_logical_replication: z.boolean().describe("Sets wal_level=logical for all compute endpoints in this project.").optional(),
@@ -1567,6 +1665,7 @@ export const zProject = z.strictObject({
 export const zProjectCreateRequest = z.strictObject({
     project: z.strictObject({
         settings: z.strictObject({
+            postgres_telemetry_enabled: z.boolean().describe("Postgres telemetry preference for the project.").optional(),
             quota: zProjectQuota.optional(),
             allowed_ips: zAllowedIps.optional(),
             enable_logical_replication: z.boolean().describe("Sets wal_level=logical for all compute endpoints in this project.").optional(),
@@ -1614,6 +1713,7 @@ export const zProjectResponse = z.strictObject({
         provisioner: z.string().describe("Compute provisioner."),
         default_endpoint_settings: zDefaultEndpointSettings.optional(),
         settings: z.strictObject({
+            postgres_telemetry_enabled: z.boolean().describe("Postgres telemetry preference for the project.").optional(),
             quota: zProjectQuota.optional(),
             allowed_ips: zAllowedIps.optional(),
             enable_logical_replication: z.boolean().describe("Sets wal_level=logical for all compute endpoints in this project.").optional(),
@@ -1691,7 +1791,7 @@ export const zDataApiSettings = z.strictObject({
     db_extra_search_path: z.string().describe("Extra schemas to add to the search path").optional(),
     db_max_rows: z.int().describe("Hard limit on the number of rows returned in a single Data API response.").optional(),
     db_schemas: z.array(z.string()).describe("List of schemas to expose via the API.").optional(),
-    jwt_role_claim_key: z.string().describe("JWT claim key to use for role extraction").optional(),
+    jwt_role_claim_key: z.string().describe("JSON path to the JWT claim that holds the database role: `$` followed by `.name`, `[\"key\"]` or `[n]` segments, such as `$.role` or `$.user.role`.").optional(),
     jwt_cache_max_lifetime: z.int().describe("Maximum lifetime of the Data API's JWT cache, in seconds.").optional(),
     openapi_mode: z.string().describe("OpenAPI specification mode (ignore-privileges, disabled)").optional(),
     server_cors_allowed_origins: z.string().describe("CORS allowed origins").optional(),
@@ -1714,7 +1814,7 @@ export const zDataApiCreateRequest = z.strictObject({
         db_extra_search_path: z.string().describe("Extra schemas to add to the search path").optional(),
         db_max_rows: z.int().describe("Hard limit on the number of rows returned in a single Data API response.").optional(),
         db_schemas: z.array(z.string()).describe("List of schemas to expose via the API.").optional(),
-        jwt_role_claim_key: z.string().describe("JWT claim key to use for role extraction").optional(),
+        jwt_role_claim_key: z.string().describe("JSON path to the JWT claim that holds the database role: `$` followed by `.name`, `[\"key\"]` or `[n]` segments, such as `$.role` or `$.user.role`.").optional(),
         jwt_cache_max_lifetime: z.int().describe("Maximum lifetime of the Data API's JWT cache, in seconds.").optional(),
         openapi_mode: z.string().describe("OpenAPI specification mode (ignore-privileges, disabled)").optional(),
         server_cors_allowed_origins: z.string().describe("CORS allowed origins").optional(),
@@ -1754,7 +1854,7 @@ export const zDataApiUpdateRequest = z.strictObject({
         db_extra_search_path: z.string().describe("Extra schemas to add to the search path").optional(),
         db_max_rows: z.int().describe("Hard limit on the number of rows returned in a single Data API response.").optional(),
         db_schemas: z.array(z.string()).describe("List of schemas to expose via the API.").optional(),
-        jwt_role_claim_key: z.string().describe("JWT claim key to use for role extraction").optional(),
+        jwt_role_claim_key: z.string().describe("JSON path to the JWT claim that holds the database role: `$` followed by `.name`, `[\"key\"]` or `[n]` segments, such as `$.role` or `$.user.role`.").optional(),
         jwt_cache_max_lifetime: z.int().describe("Maximum lifetime of the Data API's JWT cache, in seconds.").optional(),
         openapi_mode: z.string().describe("OpenAPI specification mode (ignore-privileges, disabled)").optional(),
         server_cors_allowed_origins: z.string().describe("CORS allowed origins").optional(),
@@ -1998,6 +2098,16 @@ export const zNeonAuthTransferAuthProviderProjectResponse = z.strictObject({
     url: z.string().describe("URL for completing the process of ownership transfer")
 });
 
+/**
+ * Webhook configuration for Neon Auth. Each delivery is an HTTPS POST carrying the headers
+ * `Neon-Better-Auth-Signature`, `Neon-Better-Auth-Signature-Kid`, `Neon-Better-Auth-Timestamp`,
+ * `Neon-Better-Auth-Event-Type`, `Neon-Better-Auth-Event-Id` and `Neon-Better-Auth-Delivery-Attempt`.
+ * The `X-Neon-*` headers (`X-Neon-Signature`, `X-Neon-Signature-Kid`, and so on) carry identical values and are deprecated.
+ * The signature is an Ed25519 (`EdDSA`) detached JWS (`<header>..<signature>`) over `<timestamp>.<base64url(body)>`,
+ * where `<timestamp>` is the `Neon-Better-Auth-Timestamp` value (Unix milliseconds) and `body` is the raw request body.
+ * Verify it with the key whose `kid` matches `Neon-Better-Auth-Signature-Kid` from `<auth base URL>/.well-known/jwks.json`.
+ *
+ */
 export const zNeonAuthWebhookConfig = z.strictObject({
     enabled: z.boolean().describe("Whether the webhook is active."),
     webhook_url: z.string().describe("Destination URL that receives webhook event payloads.").optional(),
@@ -2011,7 +2121,7 @@ export const zNeonAuthWebhookConfig = z.strictObject({
         'phone_number.verified'
     ])).describe("Event types that trigger this webhook.").optional(),
     timeout_seconds: z.int().gte(1).lte(10).describe("Maximum time, in seconds, to wait for a response from the webhook endpoint.").optional()
-});
+}).describe("Webhook configuration for Neon Auth.");
 
 export const zNeonAuthOauthProvider = z.strictObject({
     id: z.enum([
@@ -2176,7 +2286,7 @@ export const zNeonAuthPluginConfigs = z.strictObject({
         auto_sign_in_after_verification: z.boolean().describe("Whether users are automatically signed in after verifying their email"),
         send_verification_email_on_sign_up: z.boolean().describe("Whether to send a verification email when users sign up"),
         send_verification_email_on_sign_in: z.boolean().describe("Whether to send a verification email when users sign in"),
-        disable_sign_up: z.boolean().describe("Whether to disable new user sign ups"),
+        disable_sign_up: z.boolean().describe("Whether to disable new user sign ups."),
         revoke_sessions_on_password_reset: z.boolean().describe("Whether all of a user's sessions are revoked when their password is reset")
     }).describe("Configuration for email and password authentication.").optional(),
     oauth_providers: z.array(zNeonAuthOauthProvider).describe("OAuth provider configurations enabled for this auth setup.").optional(),
@@ -2193,7 +2303,7 @@ export const zNeonAuthEmailAndPasswordConfig = z.strictObject({
     auto_sign_in_after_verification: z.boolean().describe("Whether users are automatically signed in after verifying their email"),
     send_verification_email_on_sign_up: z.boolean().describe("Whether to send a verification email when users sign up"),
     send_verification_email_on_sign_in: z.boolean().describe("Whether to send a verification email when users sign in"),
-    disable_sign_up: z.boolean().describe("Whether to disable new user sign ups"),
+    disable_sign_up: z.boolean().describe("Whether to disable new user sign ups."),
     revoke_sessions_on_password_reset: z.boolean().describe("Whether all of a user's sessions are revoked when their password is reset")
 });
 
@@ -2450,13 +2560,14 @@ export const zBranchStorageNotEnabled = z.strictObject({
 export const zProjectBranchLogSource = z.enum([
     'function',
     'storage',
-    'pg_endpoint'
+    'pg_endpoint',
+    'neon_auth',
+    'ai_gateway'
 ]).describe("The Neon service that emitted the log record.");
 
 /**
- * An OpenTelemetry severity level. A minimum severity includes every
- * higher level in this order: `trace`, `debug`, `info`, `warn`, `error`,
- * `fatal`.
+ * The API currently rejects the `minimum_severity` filter. Use
+ * `severity_text` to match exact severity text.
  *
  */
 export const zProjectBranchLogSeverity = z.enum([
@@ -2466,7 +2577,7 @@ export const zProjectBranchLogSeverity = z.enum([
     'warn',
     'error',
     'fatal'
-]).describe("An OpenTelemetry severity level.");
+]).describe("The API currently rejects the `minimum_severity` filter.");
 
 /**
  * A length of time as a count and a unit, for example `30m`, `6h`, or
@@ -2491,15 +2602,23 @@ export const zProjectBranchLogsInvalidQuery = z.strictObject({
         'invalid_cursor',
         'unknown_field',
         'invalid_logql',
-        'conflicting_filters'
-    ]).describe("Machine-readable reason why the request was rejected: - `time_range_too_large`: the requested window spans more than seven days.")
+        'conflicting_filters',
+        'response_too_large'
+    ]).describe("Machine-readable reason shared by the query and field-values endpoints.")
 });
 
+/**
+ * The effective LogQL expression must fit within 16,384 bytes after
+ * structured filters are compiled, values are quoted, and source exclusions
+ * are applied. This applies to raw `logql` and all structured filters,
+ * including `body_contains`; larger queries return `invalid_logql`.
+ *
+ */
 export const zProjectBranchLogsQueryRequest = z.strictObject({
     since: zProjectBranchLogDuration.optional(),
     start_time: z.iso.datetime().describe("Inclusive beginning of the query window.").optional(),
     end_time: z.iso.datetime().describe("Exclusive end of the query window.").optional(),
-    limit: z.int().gte(1).lte(1000).describe("Maximum number of log records to return per page.").optional(),
+    limit: z.int().gte(1).lte(1000).describe("Requested maximum number of log records per page.").optional(),
     cursor: z.string().describe("Opaque pagination cursor returned as `next_cursor` by a previous call.").optional(),
     sort_order: z.enum(['asc', 'desc']).describe("Order matching records by timestamp.").optional(),
     source: zProjectBranchLogSource.optional(),
@@ -2509,8 +2628,8 @@ export const zProjectBranchLogsQueryRequest = z.strictObject({
     severity_text: z.string().min(1).describe("Match the OpenTelemetry severity text exactly.").optional(),
     body_contains: z.string().min(1).describe("Match records whose rendered `message` contains this case-sensitive substring.").optional(),
     trace_id: z.string().regex(/^[0-9a-f]{32}$/).describe("Match records associated with this OpenTelemetry trace ID.").optional(),
-    logql: z.string().min(1).describe("Escape hatch for selections the structured filters cannot express: a raw LogQL expression, evaluated against this branch's log stream.").optional()
-});
+    logql: z.string().min(1).describe("LogQL over this branch's logs: one selector with `=`, `!=`, `=~`, or `!~` matchers, optional string metadata predicates (`| name=\"value\"`), and line filters (`|=`, `!=`, `|~`, `!~`).").optional()
+}).describe("The effective LogQL expression must fit within 16,384 bytes after structured filters are compiled, values are quoted, and source exclusions are applied.");
 
 export const zProjectBranchLogRecord = z.strictObject({
     timestamp: z.iso.datetime().describe("The OpenTelemetry record timestamp in UTC."),
@@ -2519,21 +2638,45 @@ export const zProjectBranchLogRecord = z.strictObject({
     entity_id: z.string().describe("The Neon identifier of the service instance that emitted the record.").optional(),
     service_name: z.string().describe("The OpenTelemetry `service.name` resource attribute.").optional(),
     scope_name: z.string().describe("The OpenTelemetry instrumentation scope name.").optional(),
-    severity_number: z.int().gte(0).lte(24).describe("The numeric OpenTelemetry severity.").optional(),
+    severity_number: z.int().gte(0).lte(24).describe("The numeric OpenTelemetry severity, when valid and available from the backend.").optional(),
     severity_text: z.string().describe("The original OpenTelemetry severity text.").optional(),
     trace_id: z.string().describe("The OpenTelemetry trace ID, when the record belongs to a trace.").optional(),
     span_id: z.string().describe("The OpenTelemetry span ID, when the record belongs to a span.").optional(),
-    attributes: z.record(z.string(), z.unknown()).describe("Customer-defined OpenTelemetry log and resource attributes.")
+    attributes: z.record(z.string(), z.unknown()).describe("Original OpenTelemetry log and resource attributes when available from the backend, preserving their keys and JSON types.")
 });
 
+/**
+ * A response contains at most 2,000 records. Each read used to construct
+ * a page has a 10 MiB encoded-response limit and a 1 MiB aggregate limit
+ * on serialized original attributes, including records fetched to determine
+ * the page boundary and cursor.
+ *
+ * Every page request, including a request with `cursor`, starts by reading
+ * records for that page. If this first read exceeds a budget, the request
+ * returns HTTP 400 with `response_too_large`. If that read fits but a later
+ * read to complete its timestamp group exceeds a budget, the request
+ * returns HTTP 200 with the fitting records, `is_truncated=true`, and no
+ * `next_cursor`. A group with more than 2,000 records, or one cut short by
+ * a scan limit, can also produce this terminal truncated response. Without
+ * a cursor, the same sequence cannot resume the remaining group or later
+ * records in the requested window.
+ *
+ * A record whose original attributes exceed 1 MiB cannot be returned. Such
+ * a record is not skipped, and valid attributes are not omitted or trimmed
+ * to make it fit. Smaller page limits can reduce aggregate overflow, but
+ * cannot make one oversized record or a whole over-budget timestamp group
+ * fit. Smaller time windows cannot split identical timestamps. More
+ * selective filters can help only when records have distinguishing fields.
+ *
+ */
 export const zProjectBranchLogsQueryResponse = z.strictObject({
     logs: z.array(zProjectBranchLogRecord),
-    next_cursor: z.string().describe("Pagination cursor to pass as `cursor` on the next request.").optional(),
-    is_truncated: z.boolean().describe("True when more records matched than were returned.")
-});
+    next_cursor: z.string().describe("Pagination cursor to pass as `cursor` on the next request when safe continuation is possible.").optional(),
+    is_truncated: z.boolean().describe("True when more records may remain; a continuation request can be empty.")
+}).describe("A response contains at most 2,000 records.");
 
 export const zProjectBranchLogFieldsResponse = z.strictObject({
-    fields: z.array(z.string()).describe("Log field names observed on this branch, each usable as `field_name` on the log field-values endpoint.")
+    fields: z.array(z.string()).describe("The low-cardinality stream-label names currently returned for value discovery include `service_name`, `severity_text`, `scope_name`, and `entity_type`.")
 });
 
 export const zProjectBranchLogFieldValuesResponse = z.strictObject({
@@ -2632,7 +2775,8 @@ export const zGrantedCredentialScope = z.enum([
 export const zCreateCredentialRequest = z.strictObject({
     name: z.string().max(256).describe("Free-form customer label for the credential.").optional(),
     scopes: z.array(zCredentialScope).min(1).max(16),
-    principal_type: z.enum(['user']).describe("Principal type for the credential.")
+    principal_type: z.enum(['user']).describe("Principal type for the credential."),
+    expires_at: z.iso.datetime().describe("When the credential stops working.").optional()
 });
 
 export const zCreateCredentialResponse = z.strictObject({
@@ -2718,9 +2862,12 @@ export const zNeonFunctionDeployment = z.strictObject({
         'failed'
     ]).describe("Build lifecycle status of the deployment."),
     memory_mib: z.int().min(-2147483648, { error: 'Invalid value: Expected int32 to be >= -2147483648' }).max(2147483647, { error: 'Invalid value: Expected int32 to be <= 2147483647' }),
+    concurrency: z.int().min(-2147483648, { error: 'Invalid value: Expected int32 to be >= -2147483648' }).max(2147483647, { error: 'Invalid value: Expected int32 to be <= 2147483647' }).describe("The ceiling set for this deployment, the most WebSocket connections one instance holds at once.").optional(),
     runtime: z.string(),
     created_at: z.string(),
-    environment: z.array(z.string()).describe("The NAMES of the deployment's environment variables, sorted.").optional(),
+    environment: z.array(z.string()).describe("The NAMES of ALL the deployment's environment variables, secrets and config alike, sorted.").optional(),
+    secrets: z.array(z.string()).describe("The NAMES of the deployment's secret variables, sorted.").optional(),
+    config: z.record(z.string(), z.string()).describe("The deployment's config variables, name to value.").optional(),
     error: z.string().describe("Human-readable reason the deployment build failed.").optional()
 });
 
@@ -2904,8 +3051,10 @@ export const zNeonFunctionDeploymentResponse = z.strictObject({
 
 export const zFunctionDeployRequest = z.strictObject({
     zip: z.string().describe("Optional ZIP archive of the function source code.").optional(),
-    runtime: z.enum(['nodejs24']).optional(),
-    environment: z.string().describe("Optional JSON object (a string-to-string map) of environment variables for the deployment, e.g. {\"KEY\":\"VALUE\"}.").optional()
+    runtime: z.enum(['nodejs24', 'python314']).describe("The function's runtime.").optional(),
+    environment: z.string().describe("Optional JSON object (a string-to-string map) patching the deployment's SECRET variables, e.g. {\"KEY\":\"VALUE\"}: a non-empty value upserts, an empty string deletes, and names absent from the patch are inherited from the latest successful deployment.").optional(),
+    config: z.string().describe("Optional JSON object (a string-to-string map) patching the deployment's CONFIG variables, with the same patch semantics as `environment`.").optional(),
+    concurrency: z.int().gte(1).lte(1000).describe("Maximum number of WebSocket connections one instance of the function holds at the same time.").optional()
 });
 
 /**
@@ -3661,6 +3810,18 @@ export const zGetProjectBranchRolePath = z.strictObject({
     role_name: z.string().describe("The role name")
 });
 
+export const zUpdateProjectBranchRoleBody = zRoleUpdateRequest;
+
+export const zUpdateProjectBranchRoleHeaders = z.strictObject({
+    'X-Neon-Idempotency-Key': z.string().min(1).max(100).describe("Reuse this key when retrying the same authentication switch.").optional()
+});
+
+export const zUpdateProjectBranchRolePath = z.strictObject({
+    project_id: z.string().regex(/^[a-z0-9-]{1,60}$/).describe("The Neon project ID"),
+    branch_id: z.string().regex(/^[a-z0-9-]{1,60}$/).describe("The branch ID"),
+    role_name: z.string().describe("The role name")
+});
+
 export const zGetProjectBranchRolePasswordPath = z.strictObject({
     project_id: z.string().regex(/^[a-z0-9-]{1,60}$/).describe("The Neon project ID"),
     branch_id: z.string().regex(/^[a-z0-9-]{1,60}$/).describe("The branch ID"),
@@ -3786,7 +3947,8 @@ export const zGetConsumptionHistoryPerProjectV2Query = z.strictObject({
         'monthly'
     ]).describe("Specify the granularity of consumption metrics."),
     org_id: z.string().regex(/^[a-z0-9-]{1,60}$/).describe("Organization ID."),
-    metrics: z.array(z.string()).describe("Required. List the metrics to return.")
+    metrics: z.array(z.string()).describe("Required. List the metrics to return."),
+    group_by: z.enum(['model']).describe("Optional. `model` returns each AI Gateway metric once per model, with the model name in each metric value's `model` field.").optional()
 });
 
 export const zGetConsumptionHistoryPerBranchV2Query = z.strictObject({
@@ -3802,7 +3964,8 @@ export const zGetConsumptionHistoryPerBranchV2Query = z.strictObject({
         'monthly'
     ]).describe("Specify the granularity of consumption metrics."),
     org_id: z.string().regex(/^[a-z0-9-]{1,60}$/).describe("Organization ID."),
-    metrics: z.array(z.string()).describe("Required. List the metrics to return.")
+    metrics: z.array(z.string()).describe("Required. List the metrics to return."),
+    group_by: z.enum(['model']).describe("Optional. `model` returns each AI Gateway metric once per model, with the model name in each metric value's `model` field.").optional()
 });
 
 export const zGetOrganizationPath = z.strictObject({
@@ -3835,6 +3998,10 @@ export const zGetOrganizationSpendingLimitPath = z.strictObject({
 export const zSetOrganizationSpendingLimitBody = zSpendingLimitUpdateRequest;
 
 export const zSetOrganizationSpendingLimitPath = z.strictObject({
+    org_id: z.string().regex(/^[a-z0-9-]{1,60}$/).describe("The Neon organization ID")
+});
+
+export const zDisableOrganizationSpendingLimitPath = z.strictObject({
     org_id: z.string().regex(/^[a-z0-9-]{1,60}$/).describe("The Neon organization ID")
 });
 
@@ -3913,6 +4080,14 @@ export const zAssignOrganizationVpcEndpointPath = z.strictObject({
     org_id: z.string().regex(/^[a-z0-9-]{1,60}$/).describe("The Neon organization ID"),
     region_id: z.string().describe("The Neon region ID."),
     vpc_endpoint_id: z.string().describe("The VPC endpoint ID")
+});
+
+export const zGetRegionVpcEndpointServicesPath = z.strictObject({
+    region_id: z.string().regex(/^[a-z0-9-]{1,60}$/).describe("Cloud region (for example, `aws-us-east-1`).")
+});
+
+export const zGetRegionVpcEndpointServicesQuery = z.strictObject({
+    org_id: z.string().regex(/^[a-z0-9-]{1,60}$/).describe("Organization ID.").optional()
 });
 
 export const zGetActiveRegionsQuery = z.strictObject({
@@ -4029,7 +4204,9 @@ export const zListProjectBranchLogFieldValuesQuery = z.strictObject({
     source: z.enum([
         'function',
         'storage',
-        'pg_endpoint'
+        'pg_endpoint',
+        'neon_auth',
+        'ai_gateway'
     ]).describe("Only consider records emitted by this Neon service.").optional(),
     limit: z.int().gte(1).lte(1000).describe("Maximum number of distinct values to return.").optional()
 });

@@ -265,6 +265,9 @@ const assertAuthHelpTeachesCredentials = (
 	expect(stderr).toBe("");
 	expect(stdout).toContain(trailer);
 	expect(flat).toContain("Sign in with a browser");
+	expect(flat).toContain("waits up to 10 minutes");
+	expect(flat).toContain("neon login in the background");
+	expect(flat).toContain("signing in on this machine");
 	expect(flat).toContain("login --profile work");
 	expect(flat).toContain('projects list --api-key "$KEY"');
 	expect(flat).toContain('NEON_API_KEY="$KEY"');
@@ -273,6 +276,9 @@ const assertAuthHelpTeachesCredentials = (
 	expect(flat).toContain("profile create ci --mint");
 	expect(flat).toContain("Non-interactive (CI, scripts, agents):");
 	expect(flat).toContain("projects list --profile agent");
+	expect(flat).toContain(
+		"Create an API key in any browser at: https://console.neon.tech/app/settings/api-keys",
+	);
 	expect(flat).toContain("--org-id");
 	expect(flat).toContain("--project-id");
 	expect(flat).toContain("NEON_PROFILE");

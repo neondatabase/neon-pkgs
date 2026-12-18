@@ -9,9 +9,15 @@ export type NeonFunctionDeployment = {
 	memory_mib: number;
 	runtime: string;
 	created_at: string;
-	// Env variable NAMES, sorted by the server. Values are write-only and are
-	// never returned by the API.
+	// Names of ALL env variables, secrets and config alike, sorted by the
+	// server. `secrets` and `config` split the same names by class. Omitted
+	// when empty.
 	environment?: string[];
+	// Names of the write-only secrets, sorted by the server. Values are never
+	// returned by the API. Omitted when empty.
+	secrets?: string[];
+	// Config variables: name to value. Values are readable. Omitted when empty.
+	config?: Record<string, string>;
 	// Build failure reason; present only when status is 'failed'.
 	error?: string;
 };
@@ -95,8 +101,25 @@ export const deleteFunction = async (
 export type DeployParams = {
 	zip: Uint8Array;
 	runtime: string;
-	environment?: string; // JSON-encoded string-to-string map
+	environment?: string; // JSON-encoded string-to-string map: patch of the secret set
+	config?: string; // JSON-encoded string-to-string map: patch of the config set
 };
+
+/**
+ * The console reads a deploy's body for up to 5 minutes, then gives its call to
+ * computeplatform up to 6. A 256 MiB archive needs about 7 Mbit/s to upload in 5 minutes.
+ */
+export const CONSOLE_DEPLOY_BUDGET_MS = (5 + 6) * 60_000;
+
+/**
+ * How long a deploy request may take: the console's {@link CONSOLE_DEPLOY_BUDGET_MS}, and a
+ * minute more. The client's clock starts before the console's (connecting, and any proxy)
+ * and the answer still has to travel back, so a deploy that used all of the console's
+ * budget would otherwise be reported as timed out even when it was created. The CLI's
+ * usual 60 s would cut off a 256 MiB upload the service still accepts on any link slower
+ * than about 36 Mbit/s.
+ */
+export const DEPLOY_REQUEST_TIMEOUT_MS = CONSOLE_DEPLOY_BUDGET_MS + 60_000;
 
 export const createDeployment = async (
 	apiClient: ApiClient,
@@ -113,6 +136,7 @@ export const createDeployment = async (
 	form.append("zip", new Blob([params.zip as BlobPart]), "bundle.zip");
 	form.append("runtime", params.runtime);
 	if (params.environment) form.append("environment", params.environment);
+	if (params.config) form.append("config", params.config);
 
 	// The deploy POST returns an operation the CLI cannot poll; the body is
 	// ignored. We only need the request to succeed.
@@ -125,5 +149,6 @@ export const createDeployment = async (
 		type: ContentType.FormData,
 		body: form,
 		secure: true,
+		timeoutMs: DEPLOY_REQUEST_TIMEOUT_MS,
 	});
 };

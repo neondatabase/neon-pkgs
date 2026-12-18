@@ -1,17 +1,23 @@
 import {
 	listNeonIncidents,
 	NEON_STATUS_API_URL,
-	type NeonAuthEmailServerConfigResponse,
-	type NeonAuthPluginConfigs,
+	NeonNotFoundError,
 } from "@neon/sdk";
 import * as z from "zod";
+import * as output from "../../generated/output.gen.js";
 import { decodeBase64 } from "../binary.js";
+import { callApiTool, searchApiTool } from "../custom/api.js";
 import { getAuthConfigTool } from "../custom/auth-config.js";
 import { getDocTool, searchDocsTool } from "../custom/docs.js";
 import { sendFeedbackTool } from "../custom/feedback.js";
 import { fetchResourceTool } from "../custom/fetch.js";
 import { userOrganizationsTool } from "../custom/organizations.js";
 import { searchResourcesTool } from "../custom/resources.js";
+import {
+	disableSpendingLimitTool,
+	getSpendingLimitTool,
+	setSpendingLimitTool,
+} from "../custom/spending-limit.js";
 import { describeBranchTool } from "../custom/sql/describe-branch.js";
 import { inspectDatabaseTool } from "../custom/sql/inspect/inspect.js";
 import {
@@ -29,7 +35,11 @@ import {
 } from "../custom/sql/run.js";
 import { describeTableTool, listTablesTool } from "../custom/sql/schema.js";
 import { listSlowQueriesTool } from "../custom/sql/slow-queries.js";
-import type { NeonTool, NeonToolExecutionContext } from "../operation.js";
+import {
+	type NeonTool,
+	type NeonToolExecutionContext,
+	toolMetadata,
+} from "../operation.js";
 import { toToolResult } from "../result.js";
 import {
 	bindTool,
@@ -52,6 +62,7 @@ import {
 	resetFromParentTool,
 	restoreSnapshotTool,
 	setScheduleTool,
+	updateRoleTool,
 } from "./composed.js";
 import type { NeonToolId } from "./ids.js";
 
@@ -62,40 +73,70 @@ const logReadAnnotations = {
 	openWorldHint: false,
 } as const;
 
-// Depending on the caller's permissions, the API returns these secrets in full or
-// partially masked. Tools blank them to "", the form the API itself documents as redacted.
-const withoutSmtpPassword = (
-	config: NeonAuthEmailServerConfigResponse,
-): NeonAuthEmailServerConfigResponse =>
-	config.type === "standard" ? { ...config, password: "" } : config;
-
-const withoutPluginSecrets = (
-	plugins: NeonAuthPluginConfigs,
-): NeonAuthPluginConfigs => ({
-	...plugins,
-	...(plugins.email_provider && {
-		email_provider: withoutSmtpPassword(plugins.email_provider),
-	}),
-	...(plugins.oauth_providers && {
-		oauth_providers: plugins.oauth_providers.map((provider) =>
-			provider.client_secret === undefined
-				? provider
-				: { ...provider, client_secret: "" },
-		),
-	}),
-});
-
 const listIncidentsInputSchema = z.strictObject({});
 
 // Reads a public status page, so it takes no credential and ignores one if passed.
+const listIncidentsOutputSchema = z.looseObject({
+	status: z
+		.string()
+		.describe("Overall status: operational, degraded, or outage."),
+	updated_at: z
+		.string()
+		.describe(
+			"When neonstatus.com last updated the overall status, not when this call fetched it.",
+		),
+	status_page_url: z.string(),
+	incidents: z
+		.array(
+			z.looseObject({
+				id: z.string(),
+				name: z.string(),
+				state: z.string(),
+				status: z.string(),
+				started_at: z.string(),
+				updated_at: z.string(),
+				latest_update: z.string(),
+				components: z.array(z.string()),
+				regions: z.array(z.string()),
+				url: z.string(),
+			}),
+		)
+		.describe("Open incidents."),
+	maintenance: z
+		.array(
+			z.looseObject({
+				id: z.string(),
+				name: z.string(),
+				state: z.string(),
+				planned_start: z.string(),
+				planned_end: z.string(),
+				latest_update: z.string(),
+				components: z.array(z.string()),
+				regions: z.array(z.string()),
+				url: z.string(),
+			}),
+		)
+		.describe("Active maintenance first, then upcoming."),
+	affected_components: z
+		.array(
+			z.looseObject({
+				name: z.string(),
+				status: z.string(),
+				regions: z.array(z.string()),
+			}),
+		)
+		.describe("Components that are not operational."),
+});
+
 const listIncidentsTool = (options: ToolClientOptions) =>
 	({
 		operationId: "incidents.list",
 		id: publishedId("incidents.list"),
 		title: "List Neon incidents",
 		description:
-			"Lists open Neon incidents and maintenance from neonstatus.com and the affected components and regions. Needs no credentials. Call it when Neon requests fail unexpectedly or the user asks whether Neon is down.",
+			"Lists open Neon incidents and maintenance from neonstatus.com and the affected components and regions. Needs no credentials. Fetches the page on every call; updated_at is when neonstatus.com last updated the overall status, not when this call fetched it. Call it when Neon requests fail unexpectedly or the user asks whether Neon is down.",
 		inputSchema: listIncidentsInputSchema,
+		outputSchema: listIncidentsOutputSchema,
 		annotations: {
 			readOnlyHint: true,
 			destructiveHint: false,
@@ -103,13 +144,14 @@ const listIncidentsTool = (options: ToolClientOptions) =>
 			openWorldHint: true,
 		},
 		requiresApproval: false,
-		metadata: {
+		metadata: toolMetadata({
 			method: "GET",
+			readOnlySafe: true,
 			path: NEON_STATUS_API_URL,
 			stability: "stable",
 			deprecated: false,
 			tags: ["Status"],
-		},
+		}),
 		async execute(input: unknown, context?: NeonToolExecutionContext) {
 			await listIncidentsInputSchema.parseAsync(input);
 			return toToolResult(
@@ -132,6 +174,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "projects.list",
 			generated: "listProjects",
+			output: z.array(output.ProjectListItem),
 			omit: ["cursor"],
 			list: true,
 			run: (neon, input, signal) =>
@@ -153,6 +196,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "projects.count",
 			generated: "countProjects",
+			output: output.ProjectsCountResponse.shape.count,
 			run: (neon, input, signal) =>
 				neon.projects.count({ org_id: input.org_id }, { signal }),
 		}),
@@ -160,6 +204,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "projects.get",
 			generated: "getProject",
+			output: output.Project,
 			run: (neon, input, signal) =>
 				neon.projects.get({ projectId: input.project_id }, { signal }),
 		}),
@@ -169,6 +214,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "projects.update",
 			generated: "updateProject",
+			output: output.Project,
 			run: (neon, input, signal) =>
 				neon.projects.update(
 					{
@@ -187,6 +233,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "projects.delete",
 			generated: "deleteProject",
+			output: output.Project,
 			run: (neon, input, signal) =>
 				neon.projects.delete(
 					{ projectId: input.project_id },
@@ -197,6 +244,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "projects.recover",
 			generated: "recoverProject",
+			output: output.Project,
 			run: (neon, input, signal) =>
 				neon.projects.recover(
 					{ projectId: input.project_id },
@@ -207,6 +255,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "projects.transfer",
 			generated: "transferProjectsFromOrgToOrg",
+			output: z.null(),
 			run: (neon, input, signal) =>
 				neon.projects.transfer(
 					{
@@ -221,6 +270,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "projects.transferFromUser",
 			generated: "transferProjectsFromUserToOrg",
+			output: z.null(),
 			run: (neon, input, signal) =>
 				neon.projects.transferFromUser(
 					{
@@ -234,6 +284,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "projects.permissions.list",
 			generated: "listProjectPermissions",
+			output: output.ProjectPermissions.shape.project_permissions,
 			run: (neon, input, signal) =>
 				neon.projects.permissions.list(
 					{ projectId: input.project_id },
@@ -244,6 +295,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "projects.permissions.grant",
 			generated: "grantPermissionToProject",
+			output: output.ProjectPermission,
 			run: (neon, input, signal) =>
 				neon.projects.permissions.grant(
 					{ projectId: input.project_id, email: input.email },
@@ -256,6 +308,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "projects.permissions.revoke",
 			generated: "revokePermissionFromProject",
+			output: output.ProjectPermission,
 			run: (neon, input, signal) =>
 				neon.projects.permissions.revoke(
 					{
@@ -269,6 +322,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "projects.members.list",
 			generated: "listProjectMembers",
+			output: z.array(output.ProjectMember),
 			omit: ["cursor"],
 			list: true,
 			run: (neon, input, signal) =>
@@ -284,6 +338,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "projects.members.setRole",
 			generated: "setProjectMemberRole",
+			output: output.ProjectMemberRoleResponse,
 			run: (neon, input, signal) =>
 				neon.projects.members.setRole(
 					{
@@ -301,6 +356,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "projects.members.removeRole",
 			generated: "removeProjectMemberRole",
+			output: output.ProjectMemberRoleResponse,
 			run: (neon, input, signal) =>
 				neon.projects.members.removeRole(
 					{
@@ -317,6 +373,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "branches.list",
 			generated: "listProjectBranches",
+			output: z.array(output.Branch),
 			omit: ["cursor"],
 			list: true,
 			run: (neon, input, signal) =>
@@ -339,6 +396,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "branches.get",
 			generated: "getProjectBranch",
+			output: output.Branch,
 			run: (neon, input, signal) =>
 				neon.branches.get(
 					{ projectId: input.project_id, branchId: input.branch_id },
@@ -353,6 +411,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "branches.update",
 			generated: "updateProjectBranch",
+			output: output.Branch,
 			run: (neon, input, signal) =>
 				neon.branches.update(
 					{
@@ -369,6 +428,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "branches.delete",
 			generated: "deleteProjectBranch",
+			output: output.Branch.nullable(),
 			run: (neon, input, signal) =>
 				neon.branches.delete(
 					{ projectId: input.project_id, branchId: input.branch_id },
@@ -382,6 +442,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "branches.setDefault",
 			generated: "setDefaultProjectBranch",
+			output: output.Branch,
 			run: (neon, input, signal) =>
 				neon.branches.setDefault(
 					{ projectId: input.project_id, branchId: input.branch_id },
@@ -396,6 +457,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "branches.finalizeRestore",
 			generated: "finalizeRestoreBranch",
+			output: z.null(),
 			run: (neon, input, signal) =>
 				neon.branches.finalizeRestore(
 					{
@@ -411,6 +473,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "postgres.endpoints.list",
 			generated: "listProjectEndpoints",
+			output: output.EndpointsResponse.shape.endpoints,
 			run: (neon, input, signal) =>
 				neon.postgres.endpoints.list(
 					{ projectId: input.project_id },
@@ -421,6 +484,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "postgres.endpoints.listByBranch",
 			generated: "listProjectBranchEndpoints",
+			output: output.EndpointsResponse.shape.endpoints,
 			run: (neon, input, signal) =>
 				neon.postgres.endpoints.listByBranch(
 					{ projectId: input.project_id, branchId: input.branch_id },
@@ -431,6 +495,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "postgres.endpoints.get",
 			generated: "getProjectEndpoint",
+			output: output.Endpoint,
 			run: (neon, input, signal) =>
 				neon.postgres.endpoints.get(
 					{
@@ -444,6 +509,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "postgres.endpoints.create",
 			generated: "createProjectEndpoint",
+			output: output.Endpoint,
 			run: (neon, input, signal) =>
 				neon.postgres.endpoints.create(
 					{
@@ -471,6 +537,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "postgres.endpoints.update",
 			generated: "updateProjectEndpoint",
+			output: output.Endpoint,
 			run: (neon, input, signal) =>
 				neon.postgres.endpoints.update(
 					{
@@ -497,6 +564,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "postgres.endpoints.delete",
 			generated: "deleteProjectEndpoint",
+			output: z.null(),
 			run: (neon, input, signal) =>
 				neon.postgres.endpoints.delete(
 					{
@@ -510,6 +578,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "postgres.endpoints.start",
 			generated: "startProjectEndpoint",
+			output: output.Endpoint,
 			run: (neon, input, signal) =>
 				neon.postgres.endpoints.start(
 					{
@@ -523,6 +592,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "postgres.endpoints.suspend",
 			generated: "suspendProjectEndpoint",
+			output: output.Endpoint,
 			run: (neon, input, signal) =>
 				neon.postgres.endpoints.suspend(
 					{
@@ -536,6 +606,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "postgres.endpoints.restart",
 			generated: "restartProjectEndpoint",
+			output: output.Endpoint,
 			run: (neon, input, signal) =>
 				neon.postgres.endpoints.restart(
 					{
@@ -549,6 +620,8 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "postgres.roles.list",
 			generated: "listProjectBranchRoles",
+			output: output.RolesResponse.shape.roles,
+			secretOutputFields: [{ path: "$[*].password", kind: "setup" }],
 			run: (neon, input, signal) =>
 				neon.postgres.roles.list(
 					{ projectId: input.project_id, branchId: input.branch_id },
@@ -561,6 +634,8 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "postgres.roles.get",
 			generated: "getProjectBranchRole",
+			output: output.Role,
+			secretOutputFields: [{ path: "$.password", kind: "setup" }],
 			run: (neon, input, signal) =>
 				neon.postgres.roles.get(
 					{
@@ -572,10 +647,12 @@ export const toolFactories = {
 				),
 		}),
 	"postgres.roles.create": createRoleTool,
+	"postgres.roles.update": updateRoleTool,
 	"postgres.roles.delete": (options) =>
 		fromGenerated(options, {
 			id: "postgres.roles.delete",
 			generated: "deleteProjectBranchRole",
+			output: z.null(),
 			run: (neon, input, signal) =>
 				neon.postgres.roles.delete(
 					{
@@ -590,6 +667,9 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "postgres.roles.resetPassword",
 			generated: "resetProjectBranchRolePassword",
+			output: output.Role,
+			secretOutputFields: [{ path: "$.password", kind: "setup" }],
+			returnsOnlySecrets: true,
 			run: (neon, input, signal) =>
 				neon.postgres.roles.resetPassword(
 					{
@@ -604,6 +684,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "postgres.databases.list",
 			generated: "listProjectBranchDatabases",
+			output: output.DatabasesResponse.shape.databases,
 			run: (neon, input, signal) =>
 				neon.postgres.databases.list(
 					{ projectId: input.project_id, branchId: input.branch_id },
@@ -616,6 +697,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "postgres.databases.get",
 			generated: "getProjectBranchDatabase",
+			output: output.Database,
 			run: (neon, input, signal) =>
 				neon.postgres.databases.get(
 					{
@@ -630,6 +712,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "postgres.databases.create",
 			generated: "createProjectBranchDatabase",
+			output: output.Database,
 			run: (neon, input, signal) =>
 				neon.postgres.databases.create(
 					{
@@ -645,6 +728,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "postgres.databases.update",
 			generated: "updateProjectBranchDatabase",
+			output: output.Database,
 			run: (neon, input, signal) =>
 				neon.postgres.databases.update(
 					{
@@ -661,6 +745,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "postgres.databases.delete",
 			generated: "deleteProjectBranchDatabase",
+			output: z.null(),
 			run: (neon, input, signal) =>
 				neon.postgres.databases.delete(
 					{
@@ -675,20 +760,38 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "postgres.dataApi.get",
 			generated: "getProjectBranchDataAPI",
-			run: (neon, input, signal) =>
-				neon.postgres.dataApi.get(
-					{
-						projectId: input.project_id,
-						branchId: input.branch_id,
-						databaseName: input.database_name,
-					},
-					{ signal },
-				),
+			output: z.union([
+				output.DataAPIReponse.extend({ enabled: z.literal(true) }),
+				z.looseObject({ enabled: z.literal(false) }),
+			]),
+			run: async (neon, input, signal) => {
+				try {
+					const dataApi = await neon.postgres.dataApi.get(
+						{
+							projectId: input.project_id,
+							branchId: input.branch_id,
+							databaseName: input.database_name,
+						},
+						{ signal },
+					);
+					return { ...dataApi, enabled: true as const };
+				} catch (error) {
+					// A missing branch or database is also a 404 with an empty code; only the message tells them apart.
+					if (
+						error instanceof NeonNotFoundError &&
+						/^data api not found$/i.test(error.message)
+					) {
+						return { enabled: false as const };
+					}
+					throw error;
+				}
+			},
 		}),
 	"postgres.dataApi.create": (options) =>
 		fromGenerated(options, {
 			id: "postgres.dataApi.create",
 			generated: "createProjectBranchDataAPI",
+			output: output.DataAPICreateResponse,
 			run: (neon, input, signal) =>
 				neon.postgres.dataApi.create(
 					{
@@ -710,6 +813,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "postgres.dataApi.update",
 			generated: "updateProjectBranchDataAPI",
+			output: z.null(),
 			run: (neon, input, signal) =>
 				neon.postgres.dataApi.update(
 					{
@@ -738,6 +842,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "postgres.dataApi.delete",
 			generated: "deleteProjectBranchDataAPI",
+			output: z.null(),
 			run: (neon, input, signal) =>
 				neon.postgres.dataApi.delete(
 					{
@@ -752,6 +857,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "storage.get",
 			generated: "getProjectBranchStorage",
+			output: output.BranchStorage,
 			run: (neon, input, signal) =>
 				neon.storage.get(
 					{ projectId: input.project_id, branchId: input.branch_id },
@@ -762,6 +868,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "storage.buckets.list",
 			generated: "listProjectBranchBuckets",
+			output: output.BucketsListResponse.shape.buckets,
 			run: (neon, input, signal) =>
 				neon.storage.buckets.list(
 					{ projectId: input.project_id, branchId: input.branch_id },
@@ -774,6 +881,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "storage.buckets.create",
 			generated: "createProjectBranchBucket",
+			output: output.Bucket,
 			run: (neon, input, signal) =>
 				neon.storage.buckets.create(
 					{
@@ -789,6 +897,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "storage.buckets.delete",
 			generated: "deleteProjectBranchBucket",
+			output: z.null(),
 			run: (neon, input, signal) =>
 				neon.storage.buckets.delete(
 					{
@@ -803,6 +912,18 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "storage.objects.list",
 			generated: "listProjectBranchBucketObjects",
+			output: z.looseObject({
+				folders: z.array(z.string()),
+				objects: z.array(
+					z.looseObject({
+						key: z.string(),
+						size: z.number(),
+						last_modified: z.string(),
+						etag: z.string(),
+					}),
+				),
+				prefix: z.string(),
+			}),
 			omit: ["cursor"],
 			list: true,
 			run: (neon, input, signal) =>
@@ -823,6 +944,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "storage.objects.delete",
 			generated: "deleteProjectBranchBucketObject",
+			output: z.null(),
 			run: (neon, input, signal) =>
 				neon.storage.objects.delete(
 					{
@@ -838,6 +960,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "storage.objects.deleteByPrefix",
 			generated: "deleteProjectBranchBucketObjectsByPrefix",
+			output: output.BucketObjectsDeletePrefixResponse,
 			run: (neon, input, signal) =>
 				neon.storage.objects.deleteByPrefix(
 					{
@@ -853,6 +976,9 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "storage.objects.presign",
 			generated: "presignProjectBranchBucketObject",
+			output: output.PresignResponse,
+			secretOutputFields: [{ path: "$.url", kind: "setup" }],
+			returnsOnlySecrets: true,
 			run: (neon, input, signal) =>
 				neon.storage.objects.presign(
 					{
@@ -871,6 +997,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "functions.list",
 			generated: "listProjectBranchFunctions",
+			output: z.array(output.NeonFunction),
 			omit: ["cursor"],
 			list: true,
 			run: (neon, input, signal) =>
@@ -890,6 +1017,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "functions.get",
 			generated: "getProjectBranchFunction",
+			output: output.NeonFunction,
 			run: (neon, input, signal) =>
 				neon.functions.get(
 					{
@@ -904,6 +1032,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "functions.update",
 			generated: "updateProjectBranchFunction",
+			output: output.NeonFunction,
 			run: (neon, input, signal) =>
 				neon.functions.update(
 					{
@@ -919,6 +1048,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "functions.delete",
 			generated: "deleteProjectBranchFunction",
+			output: z.null(),
 			run: (neon, input, signal) =>
 				neon.functions.delete(
 					{
@@ -933,6 +1063,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "functions.deploy",
 			generated: "createProjectBranchFunctionDeployment",
+			output: output.NeonFunctionDeployment,
 			run: (neon, input, signal) =>
 				neon.functions.deploy(
 					{
@@ -945,6 +1076,8 @@ export const toolFactories = {
 								: decodeBase64(input.zip),
 						runtime: input.runtime,
 						environment: input.environment,
+						config: input.config,
+						concurrency: input.concurrency,
 					},
 					{ signal },
 				),
@@ -953,6 +1086,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "functions.customDomains.list",
 			generated: "listProjectBranchCustomDomains",
+			output: z.array(output.CustomDomain),
 			omit: ["cursor"],
 			list: true,
 			run: (neon, input, signal) =>
@@ -972,6 +1106,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "functions.customDomains.register",
 			generated: "registerProjectBranchCustomDomain",
+			output: output.CustomDomain,
 			run: (neon, input, signal) =>
 				neon.functions.customDomains.register(
 					{
@@ -988,6 +1123,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "functions.customDomains.delete",
 			generated: "deleteProjectBranchCustomDomain",
+			output: z.null(),
 			run: (neon, input, signal) =>
 				neon.functions.customDomains.delete(
 					{
@@ -1002,6 +1138,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "triggers.list",
 			generated: "listProjectBranchTriggers",
+			output: output.TriggersListResponse.shape.triggers,
 			run: (neon, input, signal) =>
 				neon.triggers.list(
 					{ projectId: input.project_id, branchId: input.branch_id },
@@ -1014,6 +1151,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "triggers.get",
 			generated: "getProjectBranchTrigger",
+			output: output.Trigger,
 			run: (neon, input, signal) =>
 				neon.triggers.get(
 					{
@@ -1028,6 +1166,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "triggers.create",
 			generated: "createProjectBranchTrigger",
+			output: output.Trigger,
 			run: (neon, input, signal) =>
 				neon.triggers.create(
 					{
@@ -1042,6 +1181,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "triggers.update",
 			generated: "updateProjectBranchTrigger",
+			output: output.Trigger,
 			run: (neon, input, signal) =>
 				neon.triggers.update(
 					{
@@ -1057,6 +1197,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "triggers.delete",
 			generated: "deleteProjectBranchTrigger",
+			output: z.null(),
 			run: (neon, input, signal) =>
 				neon.triggers.delete(
 					{
@@ -1071,6 +1212,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "credentials.list",
 			generated: "listCredentials",
+			output: output.ListCredentialsResponse.shape.credentials,
 			run: (neon, input, signal) =>
 				neon.credentials.list(
 					{ projectId: input.project_id, branchId: input.branch_id },
@@ -1083,6 +1225,11 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "credentials.create",
 			generated: "createCredential",
+			output: output.CreateCredentialResponse,
+			secretOutputFields: [
+				{ path: "$.api_token", kind: "setup" },
+				{ path: "$.s3_secret_access_key", kind: "setup" },
+			],
 			run: (neon, input, signal) =>
 				neon.credentials.create(
 					{
@@ -1091,6 +1238,7 @@ export const toolFactories = {
 						name: input.name,
 						scopes: input.scopes,
 						principal_type: input.principal_type,
+						expires_at: input.expires_at,
 					},
 					{ signal },
 				),
@@ -1099,6 +1247,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "credentials.revoke",
 			generated: "revokeCredential",
+			output: z.null(),
 			run: (neon, input, signal) =>
 				neon.credentials.revoke(
 					{
@@ -1113,6 +1262,12 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "credentials.rotate",
 			generated: "rotateCredential",
+			output: output.RotateCredentialResponse,
+			secretOutputFields: [
+				{ path: "$.api_token", kind: "setup" },
+				{ path: "$.s3_secret_access_key", kind: "setup" },
+			],
+			returnsOnlySecrets: true,
 			annotations: {
 				readOnlyHint: false,
 				destructiveHint: true,
@@ -1133,6 +1288,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "aiGateway.get",
 			generated: "getProjectBranchAiGateway",
+			output: output.BranchAiGateway,
 			run: (neon, input, signal) =>
 				neon.aiGateway.get(
 					{ projectId: input.project_id, branchId: input.branch_id },
@@ -1145,6 +1301,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "realtime.get",
 			generated: "getProjectBranchRealtime",
+			output: output.Realtime,
 			run: (neon, input, signal) =>
 				neon.realtime.get(
 					{ projectId: input.project_id, branchId: input.branch_id },
@@ -1155,6 +1312,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "realtime.enable",
 			generated: "enableProjectBranchRealtime",
+			output: z.null(),
 			run: (neon, input, signal) =>
 				neon.realtime.enable(
 					{
@@ -1169,6 +1327,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "realtime.disable",
 			generated: "disableProjectBranchRealtime",
+			output: z.null(),
 			run: (neon, input, signal) =>
 				neon.realtime.disable(
 					{ projectId: input.project_id, branchId: input.branch_id },
@@ -1179,6 +1338,9 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "realtime.secret",
 			generated: "getProjectBranchRealtimeSecret",
+			output: output.RealtimeSecret,
+			secretOutputFields: [{ path: "$.secret", kind: "setup" }],
+			returnsOnlySecrets: true,
 			requiresApproval: true,
 			run: (neon, input, signal) =>
 				neon.realtime.secret(
@@ -1190,6 +1352,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "realtime.rotateSecret",
 			generated: "rotateProjectBranchRealtimeSecret",
+			output: z.null(),
 			annotations: {
 				readOnlyHint: false,
 				destructiveHint: true,
@@ -1206,10 +1369,12 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "logs.query",
 			generated: "queryProjectBranchLogs",
+			output: z.array(output.ProjectBranchLogRecord),
 			omit: ["cursor"],
 			list: true,
 			annotations: logReadAnnotations,
 			requiresApproval: false,
+			readOnlySafe: true,
 			run: (neon, input, signal) =>
 				collectPages(
 					neon.logs.query(
@@ -1239,6 +1404,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "logs.fields",
 			generated: "listProjectBranchLogFields",
+			output: output.ProjectBranchLogFieldsResponse.shape.fields,
 			run: (neon, input, signal) =>
 				neon.logs.fields(
 					{ projectId: input.project_id, branchId: input.branch_id },
@@ -1249,6 +1415,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "logs.fieldValues",
 			generated: "listProjectBranchLogFieldValues",
+			output: output.ProjectBranchLogFieldValuesResponse,
 			run: (neon, input, signal) =>
 				neon.logs.fieldValues(
 					{
@@ -1269,6 +1436,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "snapshots.list",
 			generated: "listSnapshots",
+			output: z.array(output.Snapshot),
 			run: (neon, input, signal) =>
 				neon.snapshots.list(
 					{ projectId: input.project_id },
@@ -1279,6 +1447,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "snapshots.create",
 			generated: "createSnapshot",
+			output: output.Snapshot,
 			run: (neon, input, signal) =>
 				neon.snapshots.create(
 					{
@@ -1296,6 +1465,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "snapshots.update",
 			generated: "updateSnapshot",
+			output: output.Snapshot,
 			run: (neon, input, signal) =>
 				neon.snapshots.update(
 					{
@@ -1311,6 +1481,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "snapshots.delete",
 			generated: "deleteSnapshot",
+			output: z.null(),
 			run: (neon, input, signal) =>
 				neon.snapshots.delete(
 					{
@@ -1327,6 +1498,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "snapshots.getSchedule",
 			generated: "getSnapshotSchedule",
+			output: output.BackupSchedule,
 			run: (neon, input, signal) =>
 				neon.snapshots.getSchedule(
 					{ projectId: input.project_id, branchId: input.branch_id },
@@ -1340,6 +1512,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "operations.list",
 			generated: "listProjectOperations",
+			output: z.array(output.Operation),
 			omit: ["cursor"],
 			list: true,
 			run: (neon, input, signal) =>
@@ -1355,6 +1528,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "operations.get",
 			generated: "getProjectOperation",
+			output: output.Operation,
 			run: (neon, input, signal) =>
 				neon.operations.get(
 					{
@@ -1370,6 +1544,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "auth.get",
 			generated: "getNeonAuth",
+			output: output.NeonAuthIntegration,
 			run: (neon, input, signal) =>
 				neon.auth.get(
 					{ projectId: input.project_id, branchId: input.branch_id },
@@ -1380,6 +1555,10 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "auth.create",
 			generated: "createNeonAuth",
+			output: output.NeonAuthCreateIntegrationResponse,
+			secretOutputFields: [
+				{ path: "$.secret_server_key", kind: "setup" },
+			],
 			run: (neon, input, signal) =>
 				neon.auth.create(
 					{
@@ -1395,6 +1574,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "auth.disable",
 			generated: "disableNeonAuth",
+			output: z.null(),
 			run: (neon, input, signal) =>
 				neon.auth.disable(
 					{
@@ -1409,6 +1589,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "auth.updateConfig",
 			generated: "updateNeonAuthConfig",
+			output: output.NeonAuthConfigResponse,
 			run: (neon, input, signal) =>
 				neon.auth.updateConfig(
 					{
@@ -1423,6 +1604,10 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "auth.oauthProviders.list",
 			generated: "listBranchNeonAuthOauthProviders",
+			output: output.ListNeonAuthOauthProvidersResponse.shape.providers,
+			secretOutputFields: [
+				{ path: "$[*].client_secret", kind: "stored" },
+			],
 			run: (neon, input, signal) =>
 				neon.auth.oauthProviders.list(
 					{ projectId: input.project_id, branchId: input.branch_id },
@@ -1435,6 +1620,8 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "auth.oauthProviders.add",
 			generated: "addBranchNeonAuthOauthProvider",
+			output: output.NeonAuthOauthProvider,
+			secretOutputFields: [{ path: "$.client_secret", kind: "stored" }],
 			run: (neon, input, signal) =>
 				neon.auth.oauthProviders.add(
 					{
@@ -1454,6 +1641,8 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "auth.oauthProviders.update",
 			generated: "updateBranchNeonAuthOauthProvider",
+			output: output.NeonAuthOauthProvider,
+			secretOutputFields: [{ path: "$.client_secret", kind: "stored" }],
 			run: (neon, input, signal) =>
 				neon.auth.oauthProviders.update(
 					{
@@ -1473,6 +1662,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "auth.oauthProviders.delete",
 			generated: "deleteBranchNeonAuthOauthProvider",
+			output: z.null(),
 			run: (neon, input, signal) =>
 				neon.auth.oauthProviders.delete(
 					{
@@ -1487,6 +1677,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "auth.oauthServer.get",
 			generated: "getNeonAuthOAuthProviderPlugin",
+			output: output.NeonAuthOAuthProviderConfig,
 			run: (neon, input, signal) =>
 				neon.auth.oauthServer.get(
 					{
@@ -1500,6 +1691,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "auth.oauthServer.update",
 			generated: "updateNeonAuthOAuthProviderPlugin",
+			output: output.NeonAuthOAuthProviderConfig,
 			run: (neon, input, signal) =>
 				neon.auth.oauthServer.update(
 					{
@@ -1518,6 +1710,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "auth.oauthClients.list",
 			generated: "listNeonAuthOAuthClients",
+			output: output.ListNeonAuthOAuthClientsResponse.shape.clients,
 			run: (neon, input, signal) =>
 				neon.auth.oauthClients.list(
 					{
@@ -1531,6 +1724,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "auth.oauthClients.get",
 			generated: "getNeonAuthOAuthClient",
+			output: output.NeonAuthOAuthClient,
 			run: (neon, input, signal) =>
 				neon.auth.oauthClients.get(
 					{
@@ -1545,6 +1739,8 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "auth.oauthClients.create",
 			generated: "createNeonAuthOAuthClient",
+			output: output.NeonAuthOAuthClientCreated,
+			secretOutputFields: [{ path: "$.client_secret", kind: "setup" }],
 			run: (neon, input, signal) =>
 				neon.auth.oauthClients.create(
 					{
@@ -1563,6 +1759,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "auth.oauthClients.update",
 			generated: "updateNeonAuthOAuthClient",
+			output: output.NeonAuthOAuthClient,
 			run: (neon, input, signal) =>
 				neon.auth.oauthClients.update(
 					{
@@ -1582,6 +1779,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "auth.oauthClients.delete",
 			generated: "deleteNeonAuthOAuthClient",
+			output: z.null(),
 			run: (neon, input, signal) =>
 				neon.auth.oauthClients.delete(
 					{
@@ -1596,6 +1794,9 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "auth.oauthClients.rotateSecret",
 			generated: "rotateNeonAuthOAuthClientSecret",
+			output: output.NeonAuthOAuthClientSecret,
+			secretOutputFields: [{ path: "$.client_secret", kind: "setup" }],
+			returnsOnlySecrets: true,
 			run: (neon, input, signal) =>
 				neon.auth.oauthClients.rotateSecret(
 					{
@@ -1610,6 +1811,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "auth.trustedDomains.list",
 			generated: "listBranchNeonAuthTrustedDomains",
+			output: z.array(output.NeonAuthRedirectURIWhitelistDomain),
 			run: (neon, input, signal) =>
 				neon.auth.trustedDomains.list(
 					{ projectId: input.project_id, branchId: input.branch_id },
@@ -1622,6 +1824,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "auth.trustedDomains.add",
 			generated: "addBranchNeonAuthTrustedDomain",
+			output: z.null(),
 			run: (neon, input, signal) =>
 				neon.auth.trustedDomains.add(
 					{
@@ -1637,6 +1840,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "auth.trustedDomains.delete",
 			generated: "deleteBranchNeonAuthTrustedDomain",
+			output: z.null(),
 			run: (neon, input, signal) =>
 				neon.auth.trustedDomains.delete(
 					{
@@ -1652,6 +1856,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "auth.users.create",
 			generated: "createBranchNeonAuthNewUser",
+			output: output.NeonAuthCreateNewUserResponse,
 			run: (neon, input, signal) =>
 				neon.auth.users.create(
 					{
@@ -1667,6 +1872,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "auth.users.delete",
 			generated: "deleteBranchNeonAuthUser",
+			output: z.null(),
 			run: (neon, input, signal) =>
 				neon.auth.users.delete(
 					{
@@ -1681,6 +1887,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "auth.users.updateRole",
 			generated: "updateNeonAuthUserRole",
+			output: output.UpdateNeonAuthUserRoleResponse,
 			run: (neon, input, signal) =>
 				neon.auth.users.updateRole(
 					{
@@ -1696,6 +1903,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "auth.allowLocalhost.get",
 			generated: "getNeonAuthAllowLocalhost",
+			output: output.NeonAuthAllowLocalhostResponse,
 			run: (neon, input, signal) =>
 				neon.auth.allowLocalhost.get(
 					{ projectId: input.project_id, branchId: input.branch_id },
@@ -1706,6 +1914,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "auth.allowLocalhost.update",
 			generated: "updateNeonAuthAllowLocalhost",
+			output: output.NeonAuthAllowLocalhostResponse,
 			run: (neon, input, signal) =>
 				neon.auth.allowLocalhost.update(
 					{
@@ -1720,6 +1929,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "auth.emailAndPassword.get",
 			generated: "getNeonAuthEmailAndPasswordConfig",
+			output: output.NeonAuthEmailAndPasswordConfig,
 			run: (neon, input, signal) =>
 				neon.auth.emailAndPassword.get(
 					{ projectId: input.project_id, branchId: input.branch_id },
@@ -1730,6 +1940,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "auth.emailAndPassword.update",
 			generated: "updateNeonAuthEmailAndPasswordConfig",
+			output: output.NeonAuthEmailAndPasswordConfig,
 			run: (neon, input, signal) =>
 				neon.auth.emailAndPassword.update(
 					{
@@ -1757,38 +1968,39 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "auth.emailProvider.get",
 			generated: "getNeonAuthEmailProvider",
-			requiresApproval: false,
-			run: async (neon, input, signal) =>
-				withoutSmtpPassword(
-					await neon.auth.emailProvider.get(
-						{
-							projectId: input.project_id,
-							branchId: input.branch_id,
-						},
-						{ signal },
-					),
+			output: output.NeonAuthEmailServerConfigResponse,
+			secretOutputFields: [{ path: "$.password", kind: "stored" }],
+			readOnlySafe: true,
+			run: (neon, input, signal) =>
+				neon.auth.emailProvider.get(
+					{
+						projectId: input.project_id,
+						branchId: input.branch_id,
+					},
+					{ signal },
 				),
 		}),
 	"auth.emailProvider.update": (options) =>
 		fromGenerated(options, {
 			id: "auth.emailProvider.update",
 			generated: "updateNeonAuthEmailProvider",
-			run: async (neon, input, signal) =>
-				withoutSmtpPassword(
-					await neon.auth.emailProvider.update(
-						{
-							projectId: input.project_id,
-							branchId: input.branch_id,
-							...input.body,
-						},
-						{ signal },
-					),
+			output: output.NeonAuthEmailServerConfigResponse,
+			secretOutputFields: [{ path: "$.password", kind: "stored" }],
+			run: (neon, input, signal) =>
+				neon.auth.emailProvider.update(
+					{
+						projectId: input.project_id,
+						branchId: input.branch_id,
+						...input.body,
+					},
+					{ signal },
 				),
 		}),
 	"auth.emailProvider.sendTest": (options) =>
 		fromGenerated(options, {
 			id: "auth.emailProvider.sendTest",
 			generated: "sendNeonAuthEmailProviderTest",
+			output: output.SendNeonAuthTestEmailResponse,
 			run: (neon, input, signal) =>
 				neon.auth.emailProvider.sendTest(
 					{
@@ -1803,22 +2015,26 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "auth.plugins.get",
 			generated: "getNeonAuthPluginConfigs",
-			requiresApproval: false,
-			run: async (neon, input, signal) =>
-				withoutPluginSecrets(
-					await neon.auth.plugins.get(
-						{
-							projectId: input.project_id,
-							branchId: input.branch_id,
-						},
-						{ signal },
-					),
+			output: output.NeonAuthPluginConfigs,
+			secretOutputFields: [
+				{ path: "$.email_provider.password", kind: "stored" },
+				{ path: "$.oauth_providers[*].client_secret", kind: "stored" },
+			],
+			readOnlySafe: true,
+			run: (neon, input, signal) =>
+				neon.auth.plugins.get(
+					{
+						projectId: input.project_id,
+						branchId: input.branch_id,
+					},
+					{ signal },
 				),
 		}),
 	"auth.plugins.magicLink.update": (options) =>
 		fromGenerated(options, {
 			id: "auth.plugins.magicLink.update",
 			generated: "updateNeonAuthMagicLinkPlugin",
+			output: output.NeonAuthMagicLinkConfig,
 			run: (neon, input, signal) =>
 				neon.auth.plugins.magicLink.update(
 					{
@@ -1835,6 +2051,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "auth.plugins.organization.update",
 			generated: "updateNeonAuthOrganizationPlugin",
+			output: output.NeonAuthOrganizationConfig,
 			run: (neon, input, signal) =>
 				neon.auth.plugins.organization.update(
 					{
@@ -1853,6 +2070,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "auth.plugins.phoneNumber.get",
 			generated: "getNeonAuthPhoneNumberPlugin",
+			output: output.NeonAuthPhoneNumberConfig,
 			run: (neon, input, signal) =>
 				neon.auth.plugins.phoneNumber.get(
 					{ projectId: input.project_id, branchId: input.branch_id },
@@ -1863,6 +2081,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "auth.plugins.phoneNumber.update",
 			generated: "updateNeonAuthPhoneNumberPlugin",
+			output: output.NeonAuthPhoneNumberConfig,
 			run: (neon, input, signal) =>
 				neon.auth.plugins.phoneNumber.update(
 					{
@@ -1878,6 +2097,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "auth.webhooks.get",
 			generated: "getNeonAuthWebhookConfig",
+			output: output.NeonAuthWebhookConfig,
 			run: (neon, input, signal) =>
 				neon.auth.webhooks.get(
 					{ projectId: input.project_id, branchId: input.branch_id },
@@ -1888,6 +2108,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "auth.webhooks.update",
 			generated: "updateNeonAuthWebhookConfig",
+			output: output.NeonAuthWebhookConfig,
 			run: (neon, input, signal) =>
 				neon.auth.webhooks.update(
 					{
@@ -1905,6 +2126,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "auth.logsExport.update",
 			generated: "updateNeonAuthLogsExport",
+			output: output.NeonAuthLogsExportConfig,
 			run: (neon, input, signal) =>
 				neon.auth.logsExport.update(
 					{
@@ -1919,6 +2141,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "consumption.perProject",
 			generated: "getConsumptionHistoryPerProject",
+			output: z.array(output.ConsumptionHistoryPerProject),
 			omit: ["cursor"],
 			list: true,
 			run: (neon, input, signal) =>
@@ -1943,6 +2166,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "consumption.perProjectV2",
 			generated: "getConsumptionHistoryPerProjectV2",
+			output: z.array(output.ConsumptionHistoryPerProjectV2),
 			omit: ["cursor"],
 			list: true,
 			run: (neon, input, signal) =>
@@ -1956,6 +2180,7 @@ export const toolFactories = {
 							granularity: input.granularity,
 							org_id: input.org_id,
 							metrics: input.metrics,
+							group_by: input.group_by,
 						},
 						{ signal },
 					),
@@ -1966,6 +2191,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "consumption.perBranchV2",
 			generated: "getConsumptionHistoryPerBranchV2",
+			output: z.array(output.ConsumptionHistoryPerBranchV2),
 			omit: ["cursor"],
 			list: true,
 			run: (neon, input, signal) =>
@@ -1980,6 +2206,7 @@ export const toolFactories = {
 							granularity: input.granularity,
 							org_id: input.org_id,
 							metrics: input.metrics,
+							group_by: input.group_by,
 						},
 						{ signal },
 					),
@@ -1990,12 +2217,15 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "apiKeys.list",
 			generated: "listApiKeys",
+			output: z.array(output.ApiKeysListResponseItem),
 			run: (neon, _input, signal) => neon.apiKeys.list({ signal }),
 		}),
 	"apiKeys.create": (options) =>
 		fromGenerated(options, {
 			id: "apiKeys.create",
 			generated: "createApiKey",
+			output: output.ApiKeyCreateResponse,
+			secretOutputFields: [{ path: "$.key", kind: "setup" }],
 			run: (neon, input, signal) =>
 				neon.apiKeys.create({ keyName: input.key_name }, { signal }),
 		}),
@@ -2003,6 +2233,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "apiKeys.revoke",
 			generated: "revokeApiKey",
+			output: output.ApiKeyRevokeResponse,
 			run: (neon, input, signal) =>
 				neon.apiKeys.revoke({ keyId: input.key_id }, { signal }),
 		}),
@@ -2010,6 +2241,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "organizations.get",
 			generated: "getOrganization",
+			output: output.Organization,
 			run: (neon, input, signal) =>
 				neon.organizations.get({ orgId: input.org_id }, { signal }),
 		}),
@@ -2017,6 +2249,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "organizations.members.list",
 			generated: "getOrganizationMembers",
+			output: z.array(output.MemberWithUser),
 			omit: ["cursor"],
 			list: true,
 			run: (neon, input, signal) =>
@@ -2037,6 +2270,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "organizations.members.get",
 			generated: "getOrganizationMember",
+			output: output.Member,
 			run: (neon, input, signal) =>
 				neon.organizations.members.get(
 					{ orgId: input.org_id, memberId: input.member_id },
@@ -2047,6 +2281,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "organizations.members.update",
 			generated: "updateOrganizationMember",
+			output: output.Member,
 			run: (neon, input, signal) =>
 				neon.organizations.members.update(
 					{
@@ -2061,6 +2296,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "organizations.members.remove",
 			generated: "removeOrganizationMember",
+			output: z.null(),
 			run: (neon, input, signal) =>
 				neon.organizations.members.remove(
 					{ orgId: input.org_id, memberId: input.member_id },
@@ -2071,6 +2307,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "organizations.invitations.list",
 			generated: "getOrganizationInvitations",
+			output: output.OrganizationInvitationsResponse.shape.invitations,
 			run: (neon, input, signal) =>
 				neon.organizations.invitations.list(
 					{ orgId: input.org_id },
@@ -2081,39 +2318,21 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "organizations.invitations.create",
 			generated: "createOrganizationInvitations",
+			output: output.OrganizationInvitationsResponse.shape.invitations,
 			run: (neon, input, signal) =>
 				neon.organizations.invitations.create(
 					{ orgId: input.org_id, invitations: input.invitations },
 					{ signal },
 				),
 		}),
-	"organizations.spendingLimit.get": (options) =>
-		fromGenerated(options, {
-			id: "organizations.spendingLimit.get",
-			generated: "getOrganizationSpendingLimit",
-			run: (neon, input, signal) =>
-				neon.organizations.spendingLimit.get(
-					{ orgId: input.org_id },
-					{ signal },
-				),
-		}),
-	"organizations.spendingLimit.set": (options) =>
-		fromGenerated(options, {
-			id: "organizations.spendingLimit.set",
-			generated: "setOrganizationSpendingLimit",
-			run: (neon, input, signal) =>
-				neon.organizations.spendingLimit.set(
-					{
-						orgId: input.org_id,
-						spendingLimitCents: input.spending_limit_cents,
-					},
-					{ signal },
-				),
-		}),
+	"organizations.spendingLimit.get": getSpendingLimitTool,
+	"organizations.spendingLimit.set": setSpendingLimitTool,
+	"organizations.spendingLimit.disable": disableSpendingLimitTool,
 	"organizations.spendingLimit.delete": (options) =>
 		fromGenerated(options, {
 			id: "organizations.spendingLimit.delete",
 			generated: "deleteOrganizationSpendingLimit",
+			output: z.null(),
 			run: (neon, input, signal) =>
 				neon.organizations.spendingLimit.delete(
 					{ orgId: input.org_id },
@@ -2124,6 +2343,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "organizations.apiKeys.list",
 			generated: "listOrgApiKeys",
+			output: z.array(output.OrgApiKeysListResponseItem),
 			run: (neon, input, signal) =>
 				neon.organizations.apiKeys.list(
 					{ orgId: input.org_id },
@@ -2134,6 +2354,8 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "organizations.apiKeys.create",
 			generated: "createOrgApiKey",
+			output: output.OrgApiKeyCreateResponse,
+			secretOutputFields: [{ path: "$.key", kind: "setup" }],
 			run: (neon, input, signal) =>
 				neon.organizations.apiKeys.create(
 					{
@@ -2148,6 +2370,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "organizations.apiKeys.revoke",
 			generated: "revokeOrgApiKey",
+			output: output.OrgApiKeyRevokeResponse,
 			run: (neon, input, signal) =>
 				neon.organizations.apiKeys.revoke(
 					{ orgId: input.org_id, keyId: input.key_id },
@@ -2164,10 +2387,12 @@ export const toolFactories = {
 				description:
 					"Lists the regions you can create projects in. An organization API key gets 404.",
 				inputSchema: z.strictObject({}),
+				outputSchema: z.array(output.RegionResponse),
 				annotations: { readOnlyHint: true, openWorldHint: false },
 				requiresApproval: false,
 				metadata: {
 					method: "GET",
+					readOnlySafe: true,
 					path: "/regions",
 					stability: "stable",
 					deprecated: false,
@@ -2180,6 +2405,7 @@ export const toolFactories = {
 		fromGenerated(options, {
 			id: "user.me",
 			generated: "getCurrentUserInfo",
+			output: output.CurrentUserInfoResponse,
 			run: (neon, _input, signal) => neon.user.me({ signal }),
 		}),
 	"incidents.list": listIncidentsTool,
@@ -2201,5 +2427,7 @@ export const toolFactories = {
 	"resources.fetch": fetchResourceTool,
 	"docs.search": searchDocsTool,
 	"docs.get": getDocTool,
+	"api.search": searchApiTool,
+	"api.call": callApiTool,
 	"feedback.send": sendFeedbackTool,
 } satisfies Record<NeonToolId, (options: ToolClientOptions) => unknown>;
