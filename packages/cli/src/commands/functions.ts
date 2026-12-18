@@ -298,6 +298,10 @@ export const builder = (argv: yargs.Argv) =>
 						config: {
 							type: "string",
 							hidden: true,
+							// Repeatable like the old flag, so a repeat reaches deploy()'s rename error
+							// instead of collapseRepeatedFlags' "at most once" (a command's coerce runs
+							// after that global middleware).
+							array: true,
 						},
 						runtime: {
 							describe:
@@ -452,7 +456,7 @@ type DeployProps = BranchScopeProps & {
 	build?: string | false;
 	env?: string[];
 	/** The removed spelling of --config-var; refused. */
-	config?: string;
+	config?: Array<string | boolean>;
 	configVar?: string[];
 	wait: boolean;
 	bundle: boolean;

@@ -1770,6 +1770,35 @@ describe("functions", () => {
 		);
 	});
 
+	test("deploy rejects the removed --config flag when repeated", async ({
+		testCliCommand,
+	}) => {
+		await testCliCommand(
+			[
+				"functions",
+				"deploy",
+				"myfunc",
+				"--config",
+				"A=B",
+				"--config",
+				"C=D",
+				"--no-wait",
+				"--project-id",
+				"test-project-123456",
+				"--branch",
+				"main",
+			],
+			{
+				mockDir: "single_org",
+				code: 1,
+				snapshot: false,
+				stderr:
+					"ERROR: --config was renamed --config-var: set a config variable with --config-var KEY=VALUE. " +
+					"neon functions deploy never reads neon.ts; to deploy what neon.ts declares, run neon deploy.",
+			},
+		);
+	});
+
 	test("deploy rejects --no-config-var", async ({ testCliCommand }) => {
 		await testCliCommand(
 			[
