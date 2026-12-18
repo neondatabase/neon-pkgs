@@ -714,7 +714,7 @@ neon dev --env .env.staging    # loads only .env.staging
 
 ## Config as code (`config` / `deploy`)
 
-Describe a branch's desired state in a `neon.ts` policy and reconcile it from the CLI — the Neon equivalent of `terraform status` / `plan` / `apply`. A policy splits into a **static** existential set — top-level `auth` / `dataApi` / `search` / `aiGateway` / `functions` / `buckets` / `triggers` (`search: true` installs the Lakebase Search extensions on Postgres 16+; see the [`@neon/config` README](../config/README.md#lakebase-search-search); `aiGateway`, `functions`, and `buckets` still work under deprecated `preview`) that decide what _exists_ — and a **dynamic** `branch` closure that tunes each branch (compute settings, TTL, protection, `parent`) based on the branch it's evaluated for (`name`, `isDefault`, …):
+Describe a branch's desired state in a `neon.ts` policy and reconcile it from the CLI — the Neon equivalent of `terraform status` / `plan` / `apply`. A policy splits into a **static** existential set — top-level `auth` / `dataApi` / `search` / `aiGateway` / `functions` / `buckets` / `triggers` (`aiGateway`, `functions`, and `buckets` still work under deprecated `preview`) that decide what _exists_ — and a **dynamic** `branch` closure that tunes each branch (compute settings, TTL, protection, `parent`) based on the branch it's evaluated for (`name`, `isDefault`, …). `search: true` installs the Lakebase Search extensions on Postgres 16 or later, as the [`@neon/config` README](../config/README.md#lakebase-search-search) describes. An example policy:
 
 ```ts
 // neon.ts

@@ -858,7 +858,7 @@ async function pickSearchDatabaseName(
 		ErrorCode.InvalidConfig,
 		databases.length === 0
 			? `Branch ${branch.id} has no database to install Lakebase Search in.`
-			: `Branch ${branch.id} has ${databases.length} databases and none is named "neondb", so search does not know which one to use. Remove search from neon.ts, or keep a single database on the branch.`,
+			: `Branch ${branch.id} has ${databases.length} databases and none is named "neondb", so \`search\` can't pick one. Remove \`search\` from neon.ts and run \`CREATE EXTENSION lakebase_vector CASCADE; CREATE EXTENSION lakebase_text;\` in the database your app uses.`,
 		{
 			details: {
 				branch: branch.name,

@@ -590,7 +590,7 @@ async function runDatabaseSql(
 		].join("");
 		throw new PlatformError(
 			ErrorCode.ServerError,
-			`${op} failed. Postgres said: "${pg.data.message}".${extra} Postgres rolled back these statements.`,
+			`${op} failed. Postgres said: "${pg.data.message}".${extra} Postgres rolled back the transaction, so nothing changed.`,
 			{ details: { op, status: res.status, sqlState: pg.data.code } },
 		);
 	}

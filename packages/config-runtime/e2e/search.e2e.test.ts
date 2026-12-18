@@ -140,7 +140,7 @@ describe("e2e — search toggle", () => {
 				}),
 			).rejects.toMatchObject({
 				message: expect.stringMatching(
-					/cannot drop extension lakebase_vector because other objects depend on it"\. Detail: index docs_embedding_idx depends on .*Postgres rolled back these statements\.$/s,
+					/cannot drop extension lakebase_vector because other objects depend on it"\. Detail: index docs_embedding_idx depends on .*Postgres rolled back the transaction, so nothing changed\.$/s,
 				),
 				details: { sqlState: "2BP01" },
 			});

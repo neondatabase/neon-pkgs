@@ -279,9 +279,9 @@ export default defineConfig({
 - `apply` runs `CREATE EXTENSION IF NOT EXISTS ... CASCADE` as the database owner, in the branch's only database, else in `neondb`. A branch with several databases and none named `neondb` is refused.
 - A branch created from one that has the extensions already has them, so `neon checkout --create` has nothing to install.
 - `search: false` runs `DROP EXTENSION` for both, which is an override (`updateExisting`, `--update-existing`, or `confirm`). Postgres refuses the drop while an index depends on either extension, and the transaction leaves both installed. `pgvector` stays installed.
-- Omitting `search` leaves the extensions alone and makes no database connection.
+- With `search` set, `plan` and `apply` query the database, which wakes a suspended compute. Omitting `search` leaves the extensions alone and makes no database connection.
 - Lakebase Search needs Postgres 16 or later. On Postgres 15, `plan` and `apply` report a conflict that no flag resolves.
-- Create your search indexes in a migration that runs after `apply`, such as a `deploy.after` hook.
+- Create your search indexes in a migration that runs after `apply`, such as a `hooks.deploy.after` hook.
 - `config pull` and `inspect` don't read extensions, so they never write `search` to `neon.ts`.
 
 ### Env files (`envFiles`)

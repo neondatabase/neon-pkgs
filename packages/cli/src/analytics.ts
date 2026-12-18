@@ -557,7 +557,7 @@ const recordProfileArgument = (args: {
 
 /** What Postgres or the SQL endpoint reported for a failed `@neon/config` SQL statement can name the user's tables, indexes, and roles. */
 const POSTGRES_DIAGNOSTICS =
-	/(Postgres|The SQL endpoint) said: .*?(?= Postgres rolled back these statements\.|$)/gs;
+	/(Postgres|The SQL endpoint) said: .*?(?= Postgres rolled back the transaction, so nothing changed\.|$)/gs;
 
 const redactPostgresDiagnostics = (text: string): string =>
 	text.replace(POSTGRES_DIAGNOSTICS, "$1 said: <redacted>.");

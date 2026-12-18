@@ -191,7 +191,7 @@ describe("getErrorAnalyticsEventProperties", () => {
 
 	it("drops what Postgres reported, which can name the user's tables and indexes", () => {
 		const error = new Error(
-			'dropDatabaseExtensions(proj/br-main) failed. Postgres said: "cannot drop extension lakebase_vector because other objects depend on it". Detail: index docs_embedding_idx depends on operator class vector_cosine_ops for access method lakebase_ann. Hint: Use DROP ... CASCADE to drop the dependent objects too. Postgres rolled back these statements.',
+			'dropDatabaseExtensions(proj/br-main) failed. Postgres said: "cannot drop extension lakebase_vector because other objects depend on it". Detail: index docs_embedding_idx depends on operator class vector_cosine_ops for access method lakebase_ann. Hint: Use DROP ... CASCADE to drop the dependent objects too. Postgres rolled back the transaction, so nothing changed.',
 		);
 		const properties = getErrorAnalyticsEventProperties(
 			error,
@@ -199,7 +199,7 @@ describe("getErrorAnalyticsEventProperties", () => {
 		);
 
 		const expected =
-			"dropDatabaseExtensions(proj/br-main) failed. Postgres said: <redacted>. Postgres rolled back these statements.";
+			"dropDatabaseExtensions(proj/br-main) failed. Postgres said: <redacted>. Postgres rolled back the transaction, so nothing changed.";
 		expect(properties.message).toBe(expected);
 		expect(properties.stack).toContain(expected);
 		expect(properties.stack).not.toContain("docs_embedding_idx");
