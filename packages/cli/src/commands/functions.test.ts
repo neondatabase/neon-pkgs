@@ -513,7 +513,7 @@ describe("functions", () => {
 		);
 	});
 
-	test("deploy --config encodes config as JSON", async ({
+	test("deploy --config-var encodes config as JSON", async ({
 		testCliCommand,
 	}) => {
 		await testCliCommand(
@@ -524,9 +524,9 @@ describe("functions", () => {
 				"--src",
 				fnDir,
 				"--no-wait",
-				"--config",
+				"--config-var",
 				"LOG_LEVEL=debug",
-				"--config",
+				"--config-var",
 				"A=B",
 				"--project-id",
 				"test-project-123456",
@@ -571,31 +571,7 @@ describe("functions", () => {
 		);
 	});
 
-	test("deploy rejects malformed --config", async ({ testCliCommand }) => {
-		await testCliCommand(
-			[
-				"functions",
-				"deploy",
-				"myfunc",
-				"--src",
-				fnDir,
-				"--no-wait",
-				"--config",
-				"NOEQUALS",
-				"--project-id",
-				"test-project-123456",
-				"--branch",
-				"main",
-			],
-			{
-				mockDir: "single_org",
-				code: 1,
-				stderr: "ERROR: Invalid --config value <redacted invalid value>. Expected KEY=VALUE.",
-			},
-		);
-	});
-
-	test("deploy rejects --config without a value", async ({
+	test("deploy rejects malformed --config-var", async ({
 		testCliCommand,
 	}) => {
 		await testCliCommand(
@@ -606,9 +582,35 @@ describe("functions", () => {
 				"--src",
 				fnDir,
 				"--no-wait",
-				"--config",
+				"--config-var",
+				"NOEQUALS",
+				"--project-id",
+				"test-project-123456",
+				"--branch",
+				"main",
+			],
+			{
+				mockDir: "single_org",
+				code: 1,
+				stderr: "ERROR: Invalid --config-var value <redacted invalid value>. Expected KEY=VALUE.",
+			},
+		);
+	});
+
+	test("deploy rejects --config-var without a value", async ({
+		testCliCommand,
+	}) => {
+		await testCliCommand(
+			[
+				"functions",
+				"deploy",
+				"myfunc",
+				"--src",
+				fnDir,
+				"--no-wait",
+				"--config-var",
 				"A=B",
-				"--config",
+				"--config-var",
 				"--project-id",
 				"test-project-123456",
 			],
@@ -617,13 +619,13 @@ describe("functions", () => {
 				code: 1,
 				snapshot: false,
 				stderr: expect.stringContaining(
-					"ERROR: Not enough arguments following: config",
+					"ERROR: Not enough arguments following: config-var",
 				),
 			},
 		);
 	});
 
-	test("deploy rejects a key given to both --env and --config", async ({
+	test("deploy rejects a key given to both --env and --config-var", async ({
 		testCliCommand,
 	}) => {
 		await testCliCommand(
@@ -636,7 +638,7 @@ describe("functions", () => {
 				"--no-wait",
 				"--env",
 				"LOG_LEVEL=debug",
-				"--config",
+				"--config-var",
 				"LOG_LEVEL=info",
 				"--project-id",
 				"test-project-123456",
@@ -647,7 +649,7 @@ describe("functions", () => {
 				mockDir: "single_org",
 				code: 1,
 				stderr:
-					"ERROR: A variable name is given to both --env and --config. " +
+					"ERROR: A variable name is given to both --env and --config-var. " +
 					"Pass each name to one flag only.",
 			},
 		);
@@ -1650,13 +1652,11 @@ describe("functions", () => {
 		});
 	});
 
-	test("deploy --help leaves out --config until config variables are GA", async ({
-		testCliCommand,
-	}) => {
+	test("deploy --help lists --config-var", async ({ testCliCommand }) => {
 		await testCliCommand(["functions", "deploy", "--help"], {
 			mockDir: "single_org",
 			snapshot: false,
-			stdout: expect.not.stringContaining("--config"),
+			stdout: expect.stringContaining("--config-var"),
 		});
 	});
 
