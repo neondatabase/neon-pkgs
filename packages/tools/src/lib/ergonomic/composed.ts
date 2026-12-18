@@ -224,7 +224,7 @@ export const lokiQueryRangeInputSchema = z.strictObject({
 });
 
 const lokiQueryRangeOutputSchema = z.looseObject({
-	status: z.string().describe("Loki's response status, `success`."),
+	status: z.string().describe("Expected: success."),
 	data: z
 		.discriminatedUnion("resultType", [
 			z.looseObject({
@@ -247,12 +247,9 @@ const lokiQueryRangeOutputSchema = z.looseObject({
 			}),
 		])
 		.describe(
-			"Streams: [ns, line]; matrix: [Unix seconds, count string]; don't sum.",
+			"Streams [ns, line] or matrix [seconds, count]. Don't sum points.",
 		),
-	warnings: z
-		.array(z.string())
-		.nullish()
-		.describe("Loki warnings, including row caps."),
+	warnings: z.array(z.string()).nullish().describe("Includes row caps."),
 });
 
 export const lokiQueryRangeTool = (options: ToolClientOptions) =>

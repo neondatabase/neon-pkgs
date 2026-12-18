@@ -377,6 +377,26 @@ describe("renderAppliedChanges", () => {
 		expect(text.split("\n")[1]).toBe("  + Realtime");
 	});
 
+	it("renders a search change with its extensions and database", () => {
+		const changes: AppliedChange[] = [
+			{
+				kind: "service",
+				action: "delete",
+				identifier: "search",
+				details: {
+					databaseName: "neondb",
+					extensions: ["lakebase_text", "lakebase_vector"],
+				},
+			},
+		];
+		const text = renderAppliedChanges(changes, "Planned changes", {
+			color: false,
+		});
+		expect(text.split("\n")[1]).toBe(
+			"  - Lakebase Search (lakebase_text, lakebase_vector in neondb)",
+		);
+	});
+
 	it("renders a custom-domain register as + domain <hostname> -> <slug>", () => {
 		const changes: AppliedChange[] = [
 			{

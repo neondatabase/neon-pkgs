@@ -117,6 +117,12 @@ The profile keeps `--api-host` and `--oauth-host` (for `neon login --profile sta
 
 Details, including which helper fits which case: [`AGENTS.md`](./AGENTS.md#staging-only-features).
 
+## Changing hidden or unreleased features
+
+A feature nobody could have found has no users to migrate. That covers a flag or command with `hidden: true`, a staging-only feature, and anything not in a published release yet. Rename, reshape, or remove it in place, with no deprecation alias, no error that names the old spelling, no hidden placeholder option that catches it, and no changeset line about the old form. Reviewers don't ask for one either.
+
+A migration path is for something a user could have found: listed in a published release's `--help` against production, documented in a README or the docs, or exported from a published package. A changelog line about a hidden flag doesn't make it documented.
+
 ## Testing
 
 The standard suite uses [Vitest](https://vitest.dev/) and does not call live Neon services:

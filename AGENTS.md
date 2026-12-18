@@ -659,6 +659,10 @@ Every public tool and every top-level input must have a description within budge
 -   Vitest for testing with `--passWithNoTests`
 -   TypeScript compilation with `tsc --noEmit` before bundling
 
+## Hidden and unreleased features need no migration path
+
+Only something listed in a published release's `--help` against production, documented in a README or the docs, or exported from a published package gets a migration path. Change anything else (a `hidden: true` flag or command, a staging-only feature, an unreleased change) in place, with no alias, rename error, placeholder option, or changeset line, and don't ask for one in review. Details: [`CONTRIBUTING.md`](./CONTRIBUTING.md#changing-hidden-or-unreleased-features).
+
 ## Release Management
 
 This project uses [Changesets](https://github.com/changesets/changesets) for version management. (Publishing to npm happens externally — see "Cutting a Release" below.)
@@ -703,12 +707,15 @@ including a git-vs-npm check that flags packages which changed but lack a change
 
 ### Python packages
 
-The packages under `python/` (currently `neon-functions`) publish to PyPI through the same
-external workflow (`databricks/secure-public-registry-releases-eng` → `neon-pkgs.yml`,
-`-f package=neon-functions`), not from a workflow in this repo. They have no changesets: a
-release is a PR that bumps `version` in the package's `pyproject.toml` and runs `uv lock`, then
-the dispatch. [`python/neon-functions/RELEASING.md`](python/neon-functions/RELEASING.md) has the
-steps. PyPI never accepts the same version twice.
+The packages under `python/` (currently `neon-functions`) publish to PyPI from the same external
+repository, but through a workflow of their own (`databricks/secure-public-registry-releases-eng` →
+`neon-functions.yml`, `-f ref=main`, a dry run unless `-f dry-run=false`), not `neon-pkgs.yml` and
+not from a workflow in this repo. It uploads with PyPI trusted publishing behind the
+`pypi-neon-functions` environment. They have no changesets: a release is a PR that bumps `version`
+in the package's `pyproject.toml` and runs `uv lock`, then the dispatch.
+[`python/neon-functions/RELEASING.md`](python/neon-functions/RELEASING.md) has the steps. PyPI
+never accepts the same file name twice, even after it is deleted, so a broken release needs a new
+version.
 
 ### Publish order
 

@@ -86,8 +86,8 @@ export class SubscriptionRecovery {
 		return true;
 	}
 
-	/** Admission alone does not establish stability; a complete baseline does. */
-	baselineCompleted(): void {
+	/** Start stability after an eager baseline or a changes-only admission is ready. */
+	ready(): void {
 		const episode = this.episode;
 		if (!episode || episode.waiting) return;
 		this.interrupted();

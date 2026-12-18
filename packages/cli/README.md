@@ -714,7 +714,7 @@ neon dev --env .env.staging    # loads only .env.staging
 
 ## Config as code (`config` / `deploy`)
 
-Describe a branch's desired state in a `neon.ts` policy and reconcile it from the CLI — the Neon equivalent of `terraform status` / `plan` / `apply`. A policy splits into a **static** existential set — top-level `auth` / `dataApi` / `aiGateway` / `functions` / `buckets` / `triggers` (`aiGateway`, `functions`, and `buckets` still work under deprecated `preview`) that decide what _exists_ — and a **dynamic** `branch` closure that tunes each branch (compute settings, TTL, protection, `parent`) based on the branch it's evaluated for (`name`, `isDefault`, …):
+Describe a branch's desired state in a `neon.ts` policy and reconcile it from the CLI — the Neon equivalent of `terraform status` / `plan` / `apply`. A policy splits into a **static** existential set — top-level `auth` / `dataApi` / `search` / `aiGateway` / `functions` / `buckets` / `triggers` (`aiGateway`, `functions`, and `buckets` still work under deprecated `preview`) that decide what _exists_ — and a **dynamic** `branch` closure that tunes each branch (compute settings, TTL, protection, `parent`) based on the branch it's evaluated for (`name`, `isDefault`, …). `search: true` installs the Lakebase Search extensions on Postgres 16 or later, as the [`@neon/config` README](../config/README.md#lakebase-search-search) describes. An example policy:
 
 ```ts
 // neon.ts
@@ -765,6 +765,9 @@ neon config init --services auth,functions,object-storage,ai-gateway
 # Data API also writes auth: true (the default provider requires it)
 neon config init --services data-api
 
+# Lakebase Search: search: true (Postgres 16+)
+neon config init --services search
+
 # Repeat the flag instead, and shorten it — every services flag takes all three spellings
 neon config init -s auth -s functions
 
@@ -775,7 +778,7 @@ neon config init --services postgres
 neon config init --no-install
 ```
 
-`postgres` declares nothing, since every branch has Postgres, so it can stand alone or sit next to other services. `neon init --services` takes the same values.
+`postgres` declares nothing, since every branch has Postgres, so it can stand alone or sit next to other services. `search` and `realtime` are flag-only: the interactive picker doesn't list them. `neon init --services` takes the same values.
 
 Object storage is spelled `object-storage` here, matching [`env pull --service`](#env-pull) and the rest of the CLI. The old `storage` still works and warns; it will be removed.
 
@@ -797,6 +800,7 @@ An existing `neon.ts` (or `hello.ts`) is never overwritten. To change one, use `
 ```bash
 neon config add auth                        # auth: true
 neon config add data-api                    # dataApi: true, and auth: true (the default provider needs it)
+neon config add search                      # search: true (Lakebase Search, Postgres 16+)
 neon config add ai-gateway                  # aiGateway: true
 neon config add function sendemail          # functions.sendemail + functions/sendemail.ts
 neon config add function sendemail --name "Send email" --source ./src/send.ts
@@ -814,6 +818,7 @@ Updated neon.ts: added functions.sendemail.
 Next: `neon dev` to run it locally, `neon config apply` to deploy.
 ```
 
+- **`search`** is refused, with the file left as it was, when the project's own `@neon/config` predates the key, since `neon.ts` would stop loading. Upgrade it first.
 - **Functions** take a slug of 1-20 lowercase letters and digits, the same rule `plan` enforces. The handler file is written first and an existing file is never overwritten, so pointing `--source` at code you already have works. A `.js` `neon.ts` gets a `.js` handler.
 - **A source directory** (`--source ./api`) is a Node project, with an `index.ts`, `index.js` or `index.mjs`, or a Python one, with a `pyproject.toml`. `neon functions add` is the same command. A terminal asks which runtime, proposing what the directory looks like; `--runtime` answers it.
 - **A Python project** is read once, here, without running any of it: the CLI finds its ASGI app (`[tool.fastapi] entrypoint`, a Django project's `asgi.py`, or FastAPI's `main.py`/`app.py`/`api.py` convention) and the framework that creates it, then asks you to confirm the framework, the `entrypoint` and a `build` command (Django proposes `python manage.py collectstatic --noinput`; choose None to have no build, or Something else to type one). What you confirm is written to `neon.ts`, and deploys use exactly that, never looking at the project again. An app of `main:app` (the `app` in `main.py`) isn't written, because `neon.ts` defaults to it. `neon dev` can't run Python functions yet, so the next step it prints is the deploy. `--entrypoint`, `--framework` and `--build` (or `--no-build`) answer the questions, and `-y` takes what was found. A Flask app gets told how to wrap it with a2wsgi. Reading the project uses the CLI's own uv and Python 3.14, downloaded into its cache the first time; `NEON_UV` points it at a uv you provide. When the project has its own `@neon/config` from before Python functions, which can't load one, the command refuses and says to upgrade it.
@@ -847,6 +852,9 @@ neon config status
 # `neon status` is an alias for `neon config status`
 neon status
 
+# Also report Lakebase Search (runs SQL, which wakes a suspended compute)
+neon config status --search
+
 # Dry-run diff: show exactly what `apply` would change
 neon config plan
 
@@ -877,7 +885,7 @@ neon deploy --env .env.prod --allow-protected   # production main is protected, 
 neon deploy -y                                   # protected branch and drift, no questions
 ```
 
-**Output**: `status` prints the project, branch, and reverse-engineered config. `plan` / `apply` render a **`git diff`-style report** (matching [`neon diff`](#diff)): service changes (Neon Auth, Data API, buckets, functions) list as green `+` additions, while **branch setting changes** (TTL, `protected`, compute) show grouped under a `~ <branch>` header, one sorted `field → value` line each. Under each function, `env set` names the env keys the deploy sends with a value and `env unset` names the keys it sends empty, which removes them from the function; an optional declared variable that `neon.ts` read as unset shows up under `env unset`. Variables declared `type: "config"` show up under `config set` and `config unset` instead. When `apply` would override settings already present remotely, it prints them as a sorted **before→after** diff (`current → desired`, old in red / new in green) before asking or, without a terminal, before exiting non-zero. Pass `--output json` (or `--output yaml`) to emit the full machine-readable result (`PushResult`) instead, for piping into other tools or CI.
+**Output**: `status` prints the project, branch, and reverse-engineered config. With `--search` it also reports Search as enabled when both Lakebase Search extensions are installed. `config init --from-branch` always checks, and leaves `search` out with a warning when the check fails or the project's `@neon/config` predates it. `plan` / `apply` render a **`git diff`-style report** (matching [`neon diff`](#diff)): service changes (Neon Auth, Data API, buckets, functions) list as green `+` additions, while **branch setting changes** (TTL, `protected`, compute) show grouped under a `~ <branch>` header, one sorted `field → value` line each. Under each function, `env set` names the env keys the deploy sends with a value and `env unset` names the keys it sends empty, which removes them from the function; an optional declared variable that `neon.ts` read as unset shows up under `env unset`. Variables declared `type: "config"` show up under `config set` and `config unset` instead. When `apply` would override settings already present remotely, it prints them as a sorted **before→after** diff (`current → desired`, old in red / new in green) before asking or, without a terminal, before exiting non-zero. Pass `--output json` (or `--output yaml`) to emit the full machine-readable result (`PushResult`) instead, for piping into other tools or CI.
 
 **`config status --current-branch`** (alias `neon status --current-branch`) prints _only_ the branch pinned in the local `.neon` file — no network, no auth, no analytics — and exits non-zero when none is pinned. This behavior lets it safely drive a shell prompt. Example [starship](https://starship.rs) segment:
 
@@ -920,7 +928,7 @@ neon deploy --branch my-feature --update-existing
 
 Function deploys declared under `functions` are bundled with esbuild by default. A directory `source` is discovered as `index.ts`, then `index.js`, then `index.mjs`. Set `bundler: "none"` to ship a prebuilt directory as-is. `neon function deploy --no-bundle` is the same switch without a `neon.ts`.
 
-There are two ways to deploy a function. `neon deploy` deploys the functions `neon.ts` declares, as it declares them. `neon function deploy <slug>` is the direct API call: it deploys one function from its flags alone and never reads `neon.ts`, so it does the same with or without one. Its runtime is `nodejs24` unless you pass `--runtime python314`. A Python function then takes `--src` (its uv project directory, by default the current one), `--entrypoint` (by default `main:app`), `--build` and `--env`.
+There are two ways to deploy a function. `neon deploy` deploys the functions `neon.ts` declares, as it declares them. `neon function deploy <slug>` is the direct API call: it deploys one function from its flags alone and never reads `neon.ts`, so it does the same with or without one. Its runtime is `nodejs24` unless you pass `--runtime python314`. A Python function then takes `--src` (its uv project directory, by default the current one), `--entrypoint` (by default `main:app`), `--build`, `--env` and `--config-var`.
 
 ```bash
 # Everything neon.ts declares

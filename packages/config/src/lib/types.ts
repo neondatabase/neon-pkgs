@@ -866,6 +866,13 @@ export interface Config<
 	 */
 	aiGateway?: AiGateway;
 	/**
+	 * Lakebase Search toggle. Same shapes as `auth`. Enabled installs the `lakebase_vector`
+	 * (with `pgvector`) and `lakebase_text` extensions in the branch's database; `false`
+	 * drops them, which Postgres refuses while a `lakebase_ann` or `lakebase_bm25` index
+	 * depends on them. Omitted leaves the extensions alone. Requires Postgres 16 or later.
+	 */
+	search?: ServiceToggleInput;
+	/**
 	 * Functions to deploy, keyed by branch-unique slug (`^[a-z0-9]{1,20}$`).
 	 */
 	functions?: Functions;
@@ -1282,6 +1289,8 @@ export interface ResolvedBranchConfig {
 	realtimePolicy?: "omitted" | "enabled" | "disabled";
 	/** Realtime options to apply when {@link realtimePolicy} is `"enabled"`. */
 	realtime?: RealtimeConfig;
+	/** Optional for compatibility with hand-built configs. */
+	searchPolicy?: "omitted" | "enabled" | "disabled";
 	authEnabled: boolean;
 	dataApiEnabled: boolean;
 	/** Optional for compatibility with hand-built configs. */

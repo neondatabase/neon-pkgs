@@ -461,7 +461,7 @@ export const resolveNeonEnvVars = async (
 			);
 		}
 		const undeployed = await undeployedResources(
-			withoutFunctionsAndTriggers(config),
+			withoutEnvIndependentResources(config),
 			ctx,
 		);
 		if (undeployed.length === 0) return await fetchAndProject(config, ctx);
@@ -1034,13 +1034,15 @@ export const resolveDevEnv = async (
 };
 
 /**
- * Functions and triggers are omitted because `plan` treats undeployed ones as resources to
- * create, and local env does not depend on whether either is deployed.
+ * Functions, triggers, and search are omitted because `plan` treats undeployed ones as
+ * resources to create, and local env does not depend on whether any is deployed. Reading
+ * search state would also wake the branch's compute.
  */
-const withoutFunctionsAndTriggers = (config: Config): Config => {
+const withoutEnvIndependentResources = (config: Config): Config => {
 	const next: Config = { ...config };
 	if (next.functions !== undefined) delete next.functions;
 	if (next.triggers !== undefined) delete next.triggers;
+	if (next.search !== undefined) delete next.search;
 	if (next.preview?.functions) {
 		const previewWithoutFunctions = { ...next.preview };
 		delete previewWithoutFunctions.functions;
@@ -1103,7 +1105,7 @@ const deployedDeclaredServices = (
  * A planned change that provisions a branch-level resource the branch lacks: a
  * `create` on a service (Neon Auth, Data API, Realtime, a bucket). Branch setting
  * drift (`update`) and `noop`s are ignored — they don't block local dev — and
- * functions are excluded (see {@link withoutFunctionsAndTriggers}).
+ * functions are excluded (see {@link withoutEnvIndependentResources}).
  */
 const isMissingResource = (change: AppliedChange): boolean =>
 	change.kind === "service" &&

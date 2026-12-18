@@ -79,6 +79,24 @@ describe("inspect", () => {
 		expect(result.branch.name).toBe("main");
 		expect(result.config).toBeDefined();
 	});
+
+	test("reads Lakebase Search only when asked", async () => {
+		const { api, projectId } = seededFake();
+		api.seedExtensions(projectId, "br-main", "neondb", {
+			lakebase_text: "0.1.3",
+			lakebase_vector: "1.1.2",
+			vector: "0.8.7",
+		});
+		const plain = await inspect({ api, projectId, branchId: "br-main" });
+		expect(plain.config.search).toBeUndefined();
+		const read = await inspect({
+			api,
+			projectId,
+			branchId: "br-main",
+			search: true,
+		});
+		expect(read.config.search).toBe(true);
+	});
 });
 
 describe("plan", () => {

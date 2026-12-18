@@ -242,7 +242,7 @@ await tools["sql.run"].execute(
 
 ### Docs and feedback
 
-`docs.search`, `docs.get`, and `feedback.send` call neon.com and the Neon feedback service, not the Neon API, and run without `apiKey`. Each request times out after 10 seconds. `docs.get` rejects slugs that contain `..` or `://` or start with `/`. Configure the endpoints on `createNeonTools`:
+`docs.search`, `docs.get`, and `feedback.send` call neon.com and the Neon feedback service, not the Neon API, and run without `apiKey`. Each request times out after 10 seconds. `docs.get` accepts a slug that starts with a letter or digit and contains only letters, digits, `/`, `-`, `_` and `.`, without `..`; it rejects any other slug with `NeonClientError` before a request. Configure the endpoints on `createNeonTools`:
 
 ```ts
 const tools = createNeonTools({

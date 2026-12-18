@@ -3,6 +3,8 @@ export type {
 	PostgresParameterHelpers,
 	PreparedLiveQuery,
 	PreparedLiveQueryParameter,
+	QueryHandler,
+	QuerySubsetSealer,
 	RawSqlParameter,
 	RawSqlQuery,
 	RealtimeAdapter,
@@ -14,7 +16,9 @@ export type {
 	TypedRawSqlParameter,
 } from "./server.js";
 export {
+	createQueryHandler,
 	createRealtime,
 	pgParam,
+	QueryRequestError,
 	rawSql,
 } from "./server.js";

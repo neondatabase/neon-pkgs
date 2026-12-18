@@ -331,6 +331,7 @@ export const describeEdit = (edit: ConfigEdit): string => {
 			return {
 				auth: "auth: true",
 				"data-api": "dataApi: true",
+				search: "search: true",
 				"ai-gateway": "aiGateway: true",
 			}[edit.service];
 		case "realtime":
@@ -408,14 +409,27 @@ export const pythonFunctionsConfigProblem = (
 	projectRoot: string,
 ): string | undefined => {
 	const dir = installedConfigDir(projectRoot);
-	if (dir === undefined || mentionsPython(join(dir, "dist")))
+	if (dir === undefined || mentions(join(dir, "dist"), "python314"))
 		return undefined;
 	const version = installedConfigVersion(projectRoot);
 	return `The project's @neon/config${version ? ` ${version}` : ""} predates Python functions, so a neon.ts declaring one would stop loading. Upgrade @neon/config in the project first.`;
 };
 
-/** Whether any of the JavaScript under `dir` names the python314 runtime. */
-const mentionsPython = (dir: string): boolean => {
+/**
+ * The same question for `search`: a copy from before it rejects the key. It is asked whether
+ * it knows the Lakebase Search extensions.
+ */
+export const searchConfigProblem = (
+	projectRoot: string,
+): string | undefined => {
+	const dir = installedConfigDir(projectRoot);
+	if (dir === undefined || mentions(join(dir, "dist"), "lakebase_vector"))
+		return undefined;
+	return "The project's @neon/config predates `search`, so a neon.ts declaring it would stop loading. Upgrade @neon/config in the project first.";
+};
+
+/** Whether any of the JavaScript under `dir` contains `text`. */
+const mentions = (dir: string, text: string): boolean => {
 	const entries = (() => {
 		try {
 			return readdirSync(dir, { withFileTypes: true });
@@ -426,11 +440,11 @@ const mentionsPython = (dir: string): boolean => {
 	return entries.some((entry) => {
 		const path = join(dir, entry.name);
 		if (entry.isDirectory()) {
-			return entry.name !== "node_modules" && mentionsPython(path);
+			return entry.name !== "node_modules" && mentions(path, text);
 		}
 		return (
 			/\.(c|m)?js$/.test(entry.name) &&
-			readFileSync(path, "utf8").includes("python314")
+			readFileSync(path, "utf8").includes(text)
 		);
 	});
 };

@@ -9,7 +9,9 @@ const fn = (slug: string): ConfigEdit => ({
 	name: "Send Email",
 	source: `./functions/${slug}.ts`,
 });
-const service = (name: "auth" | "data-api" | "ai-gateway"): ConfigEdit => ({
+const service = (
+	name: "auth" | "data-api" | "search" | "ai-gateway",
+): ConfigEdit => ({
 	kind: "service",
 	service: name,
 });
@@ -167,6 +169,42 @@ describe("editNeonConfig on the starter policy", () => {
 		);
 	});
 
+	it("puts search after dataApi and before aiGateway", () => {
+		const withDataApi = editNeonConfig(STARTER, service("data-api")).source;
+		const withGateway = editNeonConfig(
+			withDataApi,
+			service("ai-gateway"),
+		).source;
+		const { source, changes } = editNeonConfig(
+			withGateway,
+			service("search"),
+		);
+
+		expect(changes).toEqual(["added search: true"]);
+		expect(source).toContain(`  auth: true,
+  dataApi: true,
+  search: true,
+  aiGateway: true,`);
+	});
+
+	it.each([
+		["search: false,", "search: true,", "set search: false → true"],
+		[
+			"search: { enabled: false },",
+			"search: { enabled: true },",
+			"set search.enabled: false → true",
+		],
+	])("flips %s on", (declared, expected, change) => {
+		const source = STARTER.replace(
+			"auth: false,",
+			`auth: false,\n  ${declared}`,
+		);
+		const result = editNeonConfig(source, service("search"));
+
+		expect(result.changes).toEqual([change]);
+		expect(result.source).toBe(source.replace(declared, expected));
+	});
+
 	it("data-api enables auth too, in that order", () => {
 		const { source, changes } = editNeonConfig(
 			STARTER,
@@ -187,6 +225,7 @@ describe("editNeonConfig on the starter policy", () => {
 			realtime(true),
 			service("auth"),
 			service("data-api"),
+			service("search"),
 			service("ai-gateway"),
 			fn("sendemail"),
 			bucket("assets"),

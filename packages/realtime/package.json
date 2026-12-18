@@ -49,10 +49,18 @@
     "./schema/realtime-query-capability.schema.json": "./schema/realtime-query-capability.schema.json",
     "./schema/realtime-protocol-v1.schema.json": "./schema/legacy/realtime-protocol-v1.schema.json",
     "./schema/realtime-protocol-v2.schema.json": "./schema/legacy/realtime-protocol-v2.schema.json",
-    "./schema/realtime-protocol-v3.schema.json": "./schema/realtime-protocol.schema.json",
+    "./schema/realtime-protocol-v3.schema.json": "./schema/legacy/realtime-protocol-v3.schema.json",
+    "./schema/realtime-protocol-v4.schema.json": "./schema/realtime-protocol.schema.json",
     "./schema/realtime-query-capability-v1.schema.json": "./schema/legacy/realtime-query-capability-v1.schema.json",
     "./schema/realtime-query-capability-v2.schema.json": "./schema/realtime-query-capability.schema.json",
-    "./schema/realtime-query-capability-v3.schema.json": "./schema/realtime-query-capability-v3.schema.json"
+    "./schema/realtime-query-capability-v3.schema.json": "./schema/realtime-query-capability-v3.schema.json",
+    "./schema/realtime-subset-capability.schema.json": "./schema/realtime-subset-capability.schema.json",
+    "./schema/realtime-subset-capability-v1.schema.json": "./schema/realtime-subset-capability.schema.json",
+    "./hono": {
+      "types": "./dist/hono.d.ts",
+      "import": "./dist/hono.js",
+      "default": "./dist/hono.js"
+    }
   },
   "files": [
     "README.md",
@@ -74,7 +82,8 @@
     "prepare": "npm run build",
     "test": "vitest --passWithNoTests",
     "test:ci": "npm run generate:check && vitest run --passWithNoTests",
-    "tsc": "tsc"
+    "tsc": "tsc",
+    "test:conformance": "vitest run --config vitest.conformance.config.ts"
   },
   "dependencies": {
     "base64-js": "catalog:",
@@ -82,23 +91,31 @@
   },
   "devDependencies": {
     "@hpke/core": "^1.10.0",
+    "@testcontainers/postgresql": "^11.14.0",
     "@types/node": "catalog:",
+    "@types/pg": "8.20.0",
     "@types/ws": "^8.18.2",
     "@vitest/coverage-v8": "catalog:",
     "ajv": "^8.20.0",
     "console-fail-test": "catalog:",
     "fast-check": "^4.9.0",
+    "hono": "4.12.25",
     "json-schema-to-typescript": "^16.0.0",
+    "pg": "^8.23.1",
     "tsdown": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:",
     "ws": "catalog:"
   },
   "peerDependencies": {
-    "ws": "catalog:"
+    "ws": "catalog:",
+    "hono": "^4.7.8"
   },
   "peerDependenciesMeta": {
     "ws": {
+      "optional": true
+    },
+    "hono": {
       "optional": true
     }
   },

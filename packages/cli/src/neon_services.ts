@@ -28,6 +28,7 @@ export const NEON_SERVICES = [
 	"object-storage",
 	"ai-gateway",
 	"realtime",
+	"search",
 ] as const;
 export type NeonService = (typeof NEON_SERVICES)[number];
 
@@ -40,6 +41,7 @@ export const NEON_SERVICE_LABELS: Readonly<Record<NeonService, string>> = {
 	functions: "Functions",
 	"ai-gateway": "AI Gateway",
 	realtime: "Realtime",
+	search: "Lakebase Search",
 };
 
 /**

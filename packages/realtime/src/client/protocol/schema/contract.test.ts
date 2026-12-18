@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import protocolSchema from "../../../../schema/realtime-protocol.schema.json";
 import capabilitySchema from "../../../../schema/realtime-query-capability.schema.json";
 import capabilityFixtures from "../../../server/capability/schema/realtime-query-capability-v2.fixtures.json";
+import onDemandFixtures from "./on-demand.fixtures.json";
 import orderedFixtures from "./ordered-changes.fixtures.json";
 import protocolFixtures from "./realtime-protocol.fixtures.json";
 import segmentRoundFixtures from "./segment-rounds.fixtures.json";
@@ -15,6 +16,8 @@ describe("Realtime protocol contracts", () => {
 			...protocolFixtures.valid,
 			...orderedFixtures.valid,
 			...segmentRoundFixtures.valid,
+			...onDemandFixtures.validClient,
+			...onDemandFixtures.validServer,
 		]) {
 			expect(validate(fixture), JSON.stringify(validate.errors)).toBe(
 				true,
@@ -28,6 +31,8 @@ describe("Realtime protocol contracts", () => {
 			...protocolFixtures.invalid,
 			...orderedFixtures.invalid,
 			...segmentRoundFixtures.invalid,
+			...onDemandFixtures.invalidClient,
+			...onDemandFixtures.invalidServer,
 		]) {
 			expect(validate(fixture), JSON.stringify(fixture)).toBe(false);
 		}

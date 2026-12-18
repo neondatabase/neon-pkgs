@@ -5,7 +5,11 @@ import {
 	resolveEnvFiles,
 } from "./define-config.js";
 import { ConfigValidationError } from "./errors.js";
-import type { BranchTuning, BranchTuningFn } from "./types.js";
+import type {
+	BranchTuning,
+	BranchTuningFn,
+	ServiceToggleInput,
+} from "./types.js";
 
 describe("defineConfig", () => {
 	test("accepts a static policy object and freezes it", () => {
@@ -285,6 +289,34 @@ describe("resolveConfig", () => {
 		});
 		expect(resolved.dataApiEnabled).toBe(false);
 		expect(resolved.dataApiPolicy).toBe("omitted");
+	});
+
+	test("resolves the search toggle to enabled, disabled, or omitted", () => {
+		const policy = (search?: ServiceToggleInput) =>
+			resolveConfig(
+				defineConfig(search === undefined ? {} : { search }),
+				{
+					name: "main",
+					exists: true,
+				},
+			).searchPolicy;
+		expect(policy(true)).toBe("enabled");
+		expect(policy({})).toBe("enabled");
+		expect(policy({ enabled: true })).toBe("enabled");
+		expect(policy(false)).toBe("disabled");
+		expect(policy({ enabled: false })).toBe("disabled");
+		expect(policy()).toBe("omitted");
+	});
+
+	test("rejects a search value that is not a service toggle", () => {
+		expect(() => defineConfig({ search: "lakebase" } as never)).toThrow(
+			/search/,
+		);
+		expect(() =>
+			defineConfig({
+				search: { extensions: ["lakebase_text"] },
+			} as never),
+		).toThrow(/extensions/);
 	});
 
 	test("normalizes Realtime enablement, options, disablement, and omission", () => {

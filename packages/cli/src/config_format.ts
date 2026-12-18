@@ -46,6 +46,8 @@ export type NeonConfigViewDataApi =
 export type NeonConfigView = {
 	auth?: true;
 	dataApi?: NeonConfigViewDataApi;
+	/** Both Lakebase Search extensions are installed in the branch's search database. */
+	search?: true;
 	preview?: {
 		/** `true` when the branch's allowed-origins list is empty, which allows every origin. */
 		realtime?: true | { allowedOrigins: string[] };
@@ -90,6 +92,7 @@ export const toNeonConfigView = (
 
 	if (resolved.authEnabled) view.auth = true;
 	if (resolved.dataApiEnabled) view.dataApi = toDataApiView(resolved.dataApi);
+	if (resolved.searchPolicy === "enabled") view.search = true;
 
 	const previewView = toPreviewView(preview);
 	if (resolved.realtimePolicy === "enabled") {
