@@ -980,7 +980,8 @@ class RealNeonApi implements NeonApi {
 		projectId: string,
 		input: GetConnectionUriInput,
 	): Promise<{ uri: string }> {
-		const op = `getConnectionUri(${projectId}/${input.databaseName}@${input.roleName}${input.pooled ? " pooled" : ""})`;
+		// Database and role names stay out of the label: error messages carry it into CLI telemetry.
+		const op = `getConnectionUri(${projectId}/${input.branchId ?? "default branch"}${input.pooled ? " pooled" : ""})`;
 		// Always send `pooled` explicitly. The Neon API has switched its default
 		// to returning the pooled URI when the parameter is omitted, so we have
 		// to be explicit to get the direct URI back.

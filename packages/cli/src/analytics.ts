@@ -562,16 +562,9 @@ const POSTGRES_DIAGNOSTICS =
 const redactPostgresDiagnostics = (text: string): string =>
 	text.replace(POSTGRES_DIAGNOSTICS, "$1 said: <redacted>.");
 
-/** `@neon/config` names the database and role in `getConnectionUri(<project>/<database>@<role>)`. */
-const CONNECTION_URI_TARGET =
-	/(getConnectionUri\([^/\s]+\/).*?\)(?= failed|: |$)/gs;
-
-const redactConnectionUriTarget = (text: string): string =>
-	text.replace(CONNECTION_URI_TARGET, "$1<redacted>)");
-
 /**
  * Error text as telemetry may send it: no credential token ids, no profile names, no Postgres
- * diagnostics, no database or role names. Stored names go first, because a typed name such as `with` would otherwise break
+ * diagnostics. Stored names go first, because a typed name such as `with` would otherwise break
  * the text they match on.
  */
 export const redactErrorText = (text: string): string => {
@@ -581,9 +574,7 @@ export const redactErrorText = (text: string): string => {
 	);
 	return redactProfileNames(
 		redactStoredProfileNames(
-			redactCredentialTokenIds(
-				redactConnectionUriTarget(redactPostgresDiagnostics(text)),
-			),
+			redactCredentialTokenIds(redactPostgresDiagnostics(text)),
 		),
 		typed,
 	);

@@ -218,26 +218,6 @@ describe("getErrorAnalyticsEventProperties", () => {
 		);
 	});
 
-	it("drops the database and role a connection lookup names", () => {
-		for (const [raw, redacted] of [
-			[
-				"getConnectionUri(proj-1/app (prod)@app_owner) failed: resource not found on Neon.",
-				"getConnectionUri(proj-1/<redacted>) failed: resource not found on Neon.",
-			],
-			[
-				"Could not reach the Neon API while running getConnectionUri(proj-1/neondb@neondb_owner pooled): fetch failed.",
-				"Could not reach the Neon API while running getConnectionUri(proj-1/<redacted>): fetch failed.",
-			],
-		]) {
-			const properties = getErrorAnalyticsEventProperties(
-				new Error(raw),
-				"UNKNOWN_ERROR",
-			);
-			expect(properties.message).toBe(redacted);
-			expect(properties.stack).toContain(redacted);
-		}
-	});
-
 	it("preserves the existing raw error diagnostics", () => {
 		const error = new Error("Could not connect to the database");
 		const properties = getErrorAnalyticsEventProperties(

@@ -666,6 +666,43 @@ describe("getNeonDataApi", () => {
 	});
 });
 
+describe("getConnectionUri", () => {
+	test("names the branch, not the database or role, when the lookup fails", async () => {
+		const server = createServer((req, res) => {
+			req.resume();
+			req.on("end", () => {
+				res.statusCode = 404;
+				res.setHeader("content-type", "application/json");
+				res.end(JSON.stringify({ message: "not found" }));
+			});
+		});
+		try {
+			await new Promise<void>((resolve) => server.listen(0, resolve));
+			const address = server.address();
+			if (address === null || typeof address === "string") {
+				throw new Error("test server has no port");
+			}
+			const api = createRealNeonApi({
+				apiKey: "test-key",
+				baseUrl: `http://localhost:${address.port}`,
+			});
+			const failure = api.getConnectionUri("proj-1", {
+				branchId: "br-1",
+				databaseName: "app_db",
+				roleName: "app_owner",
+				pooled: false,
+			});
+			await expect(failure).rejects.toThrow(
+				/^getConnectionUri\(proj-1\/br-1\) failed: /,
+			);
+			await expect(failure).rejects.not.toThrow(/app_db|app_owner/);
+		} finally {
+			server.closeAllConnections();
+			await new Promise((resolve) => server.close(resolve));
+		}
+	});
+});
+
 describe("enableNeonAuth", () => {
 	const AUTH_PATH = "/projects/proj-1/branches/br-1/auth";
 	const API_MESSAGE =
