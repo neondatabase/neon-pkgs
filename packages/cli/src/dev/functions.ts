@@ -162,7 +162,8 @@ const toPlannedFunction = (
 	const unsetEnv = Object.entries(fn.envVars ?? {})
 		.filter(
 			([key, declaration]) =>
-				!(key in declaredEnv) && declaration.onUndefined !== "skip",
+				!Object.prototype.hasOwnProperty.call(declaredEnv, key) &&
+				declaration.onUndefined !== "skip",
 		)
 		.map(([key]) => key);
 	return {
