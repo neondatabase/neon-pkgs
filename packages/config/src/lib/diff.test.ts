@@ -454,7 +454,14 @@ describe("diffConfig", () => {
 				diffConfig(disabled, installed, { updateExisting: false }),
 			).toMatchObject({
 				plan: [],
-				conflicts: [{ field: "search", current: true, desired: false }],
+				conflicts: [
+					{
+						field: "search",
+						current:
+							"installed (lakebase_vector, lakebase_text in neondb)",
+						desired: false,
+					},
+				],
 			});
 			expect(
 				diffConfig(disabled, installed, { updateExisting: true }),

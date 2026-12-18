@@ -304,7 +304,7 @@ function diffSearch(args: {
 				kind: "branch",
 				identifier: remote.branch.name,
 				field: "search",
-				current: true,
+				current: `installed (${installed.join(", ")} in ${state.databaseName})`,
 				desired: false,
 				reason: `Lakebase Search would be removed from database "${state.databaseName}" (DROP EXTENSION ${installed.join(", ")}). Pass \`updateExisting: true\` (SDK) or \`--update-existing\` (CLI) to apply.`,
 			});

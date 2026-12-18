@@ -128,9 +128,8 @@ describe("e2e — search toggle", () => {
 			).rejects.toBeInstanceOf(PushConflictError);
 
 			await ownerSql(api, projectId, branchId, [
-				"CREATE TABLE docs (id int PRIMARY KEY, body tsvector, embedding vector(3))",
+				"CREATE TABLE docs (id int PRIMARY KEY, embedding vector(3))",
 				"CREATE INDEX docs_embedding_idx ON docs USING lakebase_ann (embedding vector_cosine_ops)",
-				"CREATE INDEX docs_body_idx ON docs USING lakebase_bm25 (body tsvector_bm25_ops)",
 			]);
 			await expect(
 				pushConfig(off, {
@@ -141,10 +140,11 @@ describe("e2e — search toggle", () => {
 				}),
 			).rejects.toMatchObject({
 				message: expect.stringMatching(
-					/cannot drop extension lakebase_(text|vector) because other objects depend on it"\. Detail: index docs_\w+_idx depends on .*Nothing was changed\.$/s,
+					/cannot drop extension lakebase_vector because other objects depend on it"\. Detail: index docs_embedding_idx depends on .*Postgres rolled back these statements\.$/s,
 				),
 				details: { sqlState: "2BP01" },
 			});
+			// lakebase_text drops first, so it is still installed only if the transaction rolled back.
 			expect(await installed(api, projectId, branchId)).toEqual(
 				EXTENSIONS,
 			);

@@ -535,6 +535,8 @@ const extensionRowsSchema = z.object({
 	),
 });
 
+const transactionResultsSchema = z.object({ results: z.array(z.unknown()) });
+
 const postgresErrorSchema = z.object({
 	message: z.string(),
 	code: z.string().optional(),
@@ -588,7 +590,7 @@ async function runDatabaseSql(
 		].join("");
 		throw new PlatformError(
 			ErrorCode.ServerError,
-			`${op} failed. Postgres said: "${pg.data.message}".${extra} Nothing was changed.`,
+			`${op} failed. Postgres said: "${pg.data.message}".${extra} Postgres rolled back these statements.`,
 			{ details: { op, status: res.status, sqlState: pg.data.code } },
 		);
 	}
@@ -1469,7 +1471,7 @@ class RealNeonApi implements NeonApi {
 		await this.call(
 			op,
 			async () => {
-				await runDatabaseSql(
+				const body = await runDatabaseSql(
 					op,
 					await this.ownerConnectionUri(
 						projectId,
@@ -1483,6 +1485,17 @@ class RealNeonApi implements NeonApi {
 						})),
 					},
 				);
+				const results = transactionResultsSchema.safeParse(body);
+				if (
+					!results.success ||
+					results.data.results.length !== statements.length
+				) {
+					throw new PlatformError(
+						ErrorCode.ServerError,
+						`${op} failed: the Neon SQL endpoint did not return one result per statement. The statements may or may not have run; plan again to see the current state.`,
+						{ details: { op } },
+					);
+				}
 			},
 			{ projectId },
 		);
