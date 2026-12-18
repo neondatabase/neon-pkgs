@@ -329,7 +329,7 @@ export const builder = (argv: yargs.Argv) =>
 						"config-var": {
 							requiresArg: true,
 							describe:
-								"Config variable as KEY=VALUE (repeatable). The value is readable through the API. To turn a secret into config, remove it with --env NAME= first, then set it with --config-var in a later deploy. Passing a config name to --env moves it to secrets",
+								"Config variable as KEY=VALUE (repeatable); KEY= deletes it. The value is readable through the API. To turn a secret into config, remove it with --env NAME= first, then set it with --config-var in a later deploy. Passing a config name to --env moves it to secrets",
 							type: "string",
 							array: true,
 						},
@@ -473,7 +473,7 @@ const parseKeyValues = (
 		// yargs turns `--no-env` / `--no-config-var` into `[false]`.
 		if (typeof entry !== "string") {
 			throw new Error(
-				`${flag} takes KEY=VALUE and has no --no- form. To delete a variable, pass ${flag} KEY=.`,
+				`${flag} takes KEY=VALUE and has no --no- form. To delete a variable, pass ${flag} KEY= with nothing after the =.`,
 			);
 		}
 		const eq = entry.indexOf("=");
@@ -604,7 +604,7 @@ const deploy = async (props: DeployProps) => {
 	}
 	if (props.config !== undefined) {
 		throw new Error(
-			"--config was renamed --config-var: set a config variable with --config-var KEY=VALUE. " +
+			"--config was renamed to --config-var: set a config variable with --config-var KEY=VALUE. " +
 				`${getCliName()} functions deploy never reads neon.ts; to deploy what neon.ts declares, run ${getCliName()} deploy.`,
 		);
 	}

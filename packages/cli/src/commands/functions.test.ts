@@ -1764,7 +1764,7 @@ describe("functions", () => {
 				code: 1,
 				snapshot: false,
 				stderr:
-					"ERROR: --config was renamed --config-var: set a config variable with --config-var KEY=VALUE. " +
+					"ERROR: --config was renamed to --config-var: set a config variable with --config-var KEY=VALUE. " +
 					"neon functions deploy never reads neon.ts; to deploy what neon.ts declares, run neon deploy.",
 			},
 		);
@@ -1793,7 +1793,7 @@ describe("functions", () => {
 				code: 1,
 				snapshot: false,
 				stderr:
-					"ERROR: --config was renamed --config-var: set a config variable with --config-var KEY=VALUE. " +
+					"ERROR: --config was renamed to --config-var: set a config variable with --config-var KEY=VALUE. " +
 					"neon functions deploy never reads neon.ts; to deploy what neon.ts declares, run neon deploy.",
 			},
 		);
@@ -1822,7 +1822,7 @@ describe("functions", () => {
 				snapshot: false,
 				stderr:
 					`ERROR: --${flag} takes KEY=VALUE and has no --no- form. ` +
-					`To delete a variable, pass --${flag} KEY=.`,
+					`To delete a variable, pass --${flag} KEY= with nothing after the =.`,
 			},
 		);
 	});
