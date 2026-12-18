@@ -1960,6 +1960,57 @@ describe("pushConfig", () => {
 			);
 		});
 
+		test("with a deploy hook, plan proposes an upload for stale output without running the hook", async () => {
+			const { options } = setup();
+			const source = join(options.functionCacheDir, "output");
+			let text = "one";
+			let builds = 0;
+			const build = () => {
+				builds += 1;
+				mkdirSync(source, { recursive: true });
+				writeFileSync(
+					join(source, "index.mjs"),
+					`export default () => new Response(${JSON.stringify(text)});`,
+				);
+			};
+			const config = defineConfig({
+				functions: { app: { name: "App", source, bundler: "none" } },
+				experimental: { hooks: { deploy: { before: build } } },
+			});
+			await apply(config, { ...options, beforeMutations: build });
+			expect(builds).toBe(1);
+
+			// The hook's input changed but the old output is still on disk.
+			text = "two";
+			const planned = await plan(config, options);
+			expect(planned.applied).toContainEqual(
+				expect.objectContaining({
+					identifier: "function:app",
+					action: "update",
+				}),
+			);
+			expect(builds).toBe(1);
+
+			const applied = await apply(config, {
+				...options,
+				beforeMutations: build,
+			});
+			expect(builds).toBe(2);
+			expect(applied.applied).toContainEqual(
+				expect.objectContaining({
+					identifier: "function:app",
+					action: "update",
+				}),
+			);
+			// Identical output after the hook still skips the upload.
+			const again = await apply(config, {
+				...options,
+				beforeMutations: build,
+			});
+			expect(builds).toBe(3);
+			expect(again.applied.every((c) => c.action === "noop")).toBe(true);
+		});
+
 		test("restores a deleted function and a same-version replacement after the hook", async () => {
 			const { options, policy } = setup();
 			const { api, projectId, branchId } = options;
