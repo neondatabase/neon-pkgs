@@ -185,6 +185,23 @@ describe("config add", () => {
 		expect(read("neon.ts")).toContain("preview: {\n    realtime: true,");
 	});
 
+	test("add search declares search: true without making an API request", async ({
+		testCliCommand,
+	}) => {
+		writeFileSync(join(workspace, "neon.ts"), renderNeonConfig([]));
+
+		const { stderr } = await testCliCommand(["config", "add", "search"], {
+			unreachableHost: true,
+			code: 0,
+			cwd: workspace,
+			snapshot: false,
+		});
+
+		expect(read("neon.ts")).toContain("  auth: false,\n  search: true,\n");
+		expect(stderr).toContain("Updated neon.ts: added search: true.");
+		expect(stderr).toContain("Next: `neon config plan` to preview");
+	});
+
 	test("add realtime writes repeatable allowed origins", async ({
 		testCliCommand,
 	}) => {
@@ -361,6 +378,7 @@ describe("config add", () => {
 			writeFileSync(join(project, "neon.ts"), renderNeonConfig([]));
 			const adds = [
 				{ kind: "service", service: "data-api" },
+				{ kind: "service", service: "search" },
 				{ kind: "service", service: "ai-gateway" },
 				{ kind: "function", slug: "sendemail" },
 				{ kind: "function", slug: "cron", name: "Cron job" },
@@ -383,6 +401,7 @@ describe("config add", () => {
 			expect({
 				authEnabled: resolved.authEnabled,
 				dataApiEnabled: resolved.dataApiEnabled,
+				searchPolicy: resolved.searchPolicy,
 				aiGateway: resolved.preview?.aiGatewayEnabled ?? false,
 				functions: (resolved.preview?.functions ?? []).map(
 					(fn) => `${fn.slug}:${fn.name}:${fn.source}`,
@@ -393,6 +412,7 @@ describe("config add", () => {
 			}).toEqual({
 				authEnabled: true,
 				dataApiEnabled: true,
+				searchPolicy: "enabled",
 				aiGateway: true,
 				functions: [
 					"sendemail:sendemail:./functions/sendemail.ts",

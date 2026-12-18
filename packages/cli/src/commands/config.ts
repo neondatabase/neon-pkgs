@@ -846,7 +846,10 @@ export const initCmd = async (props: ConfigInitProps): Promise<void> => {
 // ── `config add` ──────────────────────────────────────────────────────────────
 
 export type ConfigAddTarget =
-	| { kind: "service"; service: "auth" | "data-api" | "ai-gateway" }
+	| {
+			kind: "service";
+			service: "auth" | "data-api" | "search" | "ai-gateway";
+	  }
 	| {
 			kind: "realtime";
 			allowedOrigins?: readonly string[];
@@ -1365,6 +1368,18 @@ export const builder = (argv: yargs.Argv) =>
 								addProps(args, {
 									kind: "service",
 									service: "data-api",
+								}),
+							),
+					)
+					.command(
+						"search",
+						"Install Lakebase Search (search: true): the lakebase_vector and lakebase_text extensions, on Postgres 16 or later",
+						addSharedOptions,
+						(args) =>
+							addCmd(
+								addProps(args, {
+									kind: "service",
+									service: "search",
 								}),
 							),
 					)

@@ -331,6 +331,7 @@ export const describeEdit = (edit: ConfigEdit): string => {
 			return {
 				auth: "auth: true",
 				"data-api": "dataApi: true",
+				search: "search: true",
 				"ai-gateway": "aiGateway: true",
 			}[edit.service];
 		case "realtime":

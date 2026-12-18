@@ -797,6 +797,7 @@ An existing `neon.ts` (or `hello.ts`) is never overwritten. To change one, use `
 ```bash
 neon config add auth                        # auth: true
 neon config add data-api                    # dataApi: true, and auth: true (the default provider needs it)
+neon config add search                      # search: true (Lakebase Search, Postgres 16+)
 neon config add ai-gateway                  # aiGateway: true
 neon config add function sendemail          # functions.sendemail + functions/sendemail.ts
 neon config add function sendemail --name "Send email" --source ./src/send.ts
