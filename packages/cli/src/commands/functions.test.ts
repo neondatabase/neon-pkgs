@@ -1799,7 +1799,9 @@ describe("functions", () => {
 		);
 	});
 
-	test("deploy rejects --no-config-var", async ({ testCliCommand }) => {
+	test.for(["config-var", "env"])("deploy rejects --no-%s", async (flag, {
+		testCliCommand,
+	}) => {
 		await testCliCommand(
 			[
 				"functions",
@@ -1807,7 +1809,7 @@ describe("functions", () => {
 				"myfunc",
 				"--src",
 				fnDir,
-				"--no-config-var",
+				`--no-${flag}`,
 				"--no-wait",
 				"--project-id",
 				"test-project-123456",
@@ -1819,8 +1821,8 @@ describe("functions", () => {
 				code: 1,
 				snapshot: false,
 				stderr:
-					"ERROR: --config-var takes KEY=VALUE and has no --no- form. " +
-					"To delete a variable, pass --config-var KEY=.",
+					`ERROR: --${flag} takes KEY=VALUE and has no --no- form. ` +
+					`To delete a variable, pass --${flag} KEY=.`,
 			},
 		);
 	});
