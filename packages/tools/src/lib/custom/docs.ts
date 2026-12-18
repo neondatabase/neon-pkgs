@@ -131,8 +131,8 @@ export const searchDocsHeaders = (
 };
 
 // Every neon.com page path uses only these characters. Anything else (a percent escape, "?",
-// "#", whitespace, NUL) changes the requested URL, and neon.com answers 400 or 403, which would
-// read as a server failure.
+// "#", whitespace, NUL) changes the requested URL: neon.com answers 400 or 403, which would read
+// as a server failure, or returns a page other than <slug>.md.
 const DOC_SLUG = /^[A-Za-z0-9][A-Za-z0-9/_.-]*$/;
 
 const validateDocSlug = (slug: string) => {
