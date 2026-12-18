@@ -189,6 +189,22 @@ describe("getErrorAnalyticsEventProperties", () => {
 		});
 	});
 
+	it("drops what Postgres reported, which can name the user's tables and indexes", () => {
+		const error = new Error(
+			'dropDatabaseExtensions(proj/br-main/neondb) failed. Postgres said: "cannot drop extension lakebase_vector because other objects depend on it". Detail: index docs_embedding_idx depends on operator class vector_cosine_ops for access method lakebase_ann. Hint: Use DROP ... CASCADE to drop the dependent objects too. Postgres rolled back these statements.',
+		);
+		const properties = getErrorAnalyticsEventProperties(
+			error,
+			"UNKNOWN_ERROR",
+		);
+
+		const expected =
+			"dropDatabaseExtensions(proj/br-main/neondb) failed. Postgres said: <redacted>. Postgres rolled back these statements.";
+		expect(properties.message).toBe(expected);
+		expect(properties.stack).toContain(expected);
+		expect(properties.stack).not.toContain("docs_embedding_idx");
+	});
+
 	it("preserves the existing raw error diagnostics", () => {
 		const error = new Error("Could not connect to the database");
 		const properties = getErrorAnalyticsEventProperties(

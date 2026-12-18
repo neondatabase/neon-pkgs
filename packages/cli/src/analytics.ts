@@ -555,9 +555,17 @@ const recordProfileArgument = (args: {
 			: undefined;
 };
 
+/** What Postgres reported for a failed `@neon/config` SQL statement can name the user's tables and indexes. */
+const POSTGRES_DIAGNOSTICS =
+	/Postgres said: .*?(?= Postgres rolled back these statements\.|$)/gs;
+
+const redactPostgresDiagnostics = (text: string): string =>
+	text.replace(POSTGRES_DIAGNOSTICS, "Postgres said: <redacted>.");
+
 /**
- * Error text as telemetry may send it: no credential token ids, no profile names. Stored names
- * go first, because a typed name such as `with` would otherwise break the text they match on.
+ * Error text as telemetry may send it: no credential token ids, no profile names, no Postgres
+ * diagnostics. Stored names go first, because a typed name such as `with` would otherwise break
+ * the text they match on.
  */
 export const redactErrorText = (text: string): string => {
 	const { profileFlag, profileEnv } = credentialInputs();
@@ -565,7 +573,9 @@ export const redactErrorText = (text: string): string => {
 		(name) => [name, name.trim()],
 	);
 	return redactProfileNames(
-		redactStoredProfileNames(redactCredentialTokenIds(text)),
+		redactStoredProfileNames(
+			redactCredentialTokenIds(redactPostgresDiagnostics(text)),
+		),
 		typed,
 	);
 };
