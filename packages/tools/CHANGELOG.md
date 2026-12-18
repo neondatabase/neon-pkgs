@@ -1,5 +1,11 @@
 # @neon/tools
 
+## 3.4.2
+
+### Patch Changes
+
+- 1c5c5f9: `schema.describeTable` (`describe_table_schema` over MCP) now lists the indexes of a partitioned table and of a materialized view. It returned an empty `indexes` list for both.
+
 ## 3.4.1
 
 ### Patch Changes
