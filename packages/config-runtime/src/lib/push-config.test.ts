@@ -2192,6 +2192,43 @@ describe("pushConfig", () => {
 			expect(options.bundleFunction).toHaveBeenCalledTimes(1);
 		});
 
+		test("a secret that becomes a config variable is deployed again", async () => {
+			const { options } = setup();
+			const { api } = options;
+			const declared = (config: boolean) =>
+				defineConfig({
+					functions: {
+						app: {
+							name: "App",
+							source: fnSource,
+							env: {
+								TOKEN: config
+									? {
+											value: "abc",
+											required: true,
+											type: "config",
+										}
+									: { value: "abc", required: true },
+							},
+						},
+					},
+				});
+			const deploys = () =>
+				api.history.filter((h) => h.method === "deployBranchFunction")
+					.length;
+			await apply(declared(false), options);
+			expect(deploys()).toBe(1);
+			const planned = await plan(declared(true), options);
+			expect(planned.applied).toContainEqual(
+				expect.objectContaining({
+					identifier: "function:app",
+					action: "update",
+				}),
+			);
+			await apply(declared(true), options);
+			expect(deploys()).toBe(2);
+		});
+
 		test("checks all skipped functions and gets new URLs in one final listing", async () => {
 			const { options, policy } = setup();
 			const { api } = options;

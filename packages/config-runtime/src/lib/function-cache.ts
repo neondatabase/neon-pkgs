@@ -41,9 +41,15 @@ export function deploymentDigest(
 	functionId: string,
 	version: number,
 ): string {
+	// The type is part of the digest: turning a secret into a config variable keeps its value,
+	// but the API only accepts that change in a deploy.
 	const env = Object.keys(fn.env)
 		.sort()
-		.map((key) => [key, fn.env[key]]);
+		.map((key) => [
+			key,
+			fn.env[key],
+			fn.envVars?.[key]?.type === "config" ? "config" : "secret",
+		]);
 	return createHash("sha256")
 		.update(
 			JSON.stringify([functionId, version, fn.runtime, env, bundleHash]),
