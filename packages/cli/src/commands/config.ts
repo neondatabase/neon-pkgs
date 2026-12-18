@@ -1229,7 +1229,13 @@ export const addCmd = async (props: ConfigAddProps): Promise<void> => {
 		);
 	}
 
-	if (props.target.kind === "service" && props.target.service === "search") {
+	// Only a neon.ts that imports @neon/config runs the project's copy; a bare object export is
+	// validated by the CLI's own.
+	if (
+		props.target.kind === "service" &&
+		props.target.service === "search" &&
+		/["']@neon\/config[/"']/.test(source)
+	) {
 		const problem = searchConfigProblem(dirname(configPath));
 		if (problem) throw new Error(problem);
 	}

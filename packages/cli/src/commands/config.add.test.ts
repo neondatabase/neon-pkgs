@@ -239,6 +239,34 @@ describe("config add", () => {
 		}
 	});
 
+	test("add search edits a bare object export even with an older @neon/config installed", async () => {
+		writeFileSync(
+			join(workspace, "neon.mjs"),
+			"export default {\n  auth: false,\n};\n",
+		);
+		mkdirSync(join(workspace, "node_modules/@neon/config/dist"), {
+			recursive: true,
+		});
+		writeFileSync(
+			join(workspace, "node_modules/@neon/config/package.json"),
+			JSON.stringify({ version: "1.16.0" }),
+		);
+		writeFileSync(
+			join(workspace, "node_modules/@neon/config/dist/index.js"),
+			"export const keys = [];\n",
+		);
+
+		await addCmd({
+			cwd: workspace,
+			config: "neon.mjs",
+			target: { kind: "service", service: "search" },
+		});
+
+		expect(read("neon.mjs")).toBe(
+			"export default {\n  auth: false,\n  search: true,\n};\n",
+		);
+	});
+
 	test("add realtime writes repeatable allowed origins", async ({
 		testCliCommand,
 	}) => {
