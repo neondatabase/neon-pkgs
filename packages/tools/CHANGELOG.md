@@ -1,5 +1,54 @@
 # @neon/tools
 
+## 3.4.1
+
+### Patch Changes
+
+- 885fcaa: `docs.get` (`get_doc`) throws `NeonClientError` without a request when the slug doesn't start with a letter or digit or contains anything other than letters, digits, `/`, `-`, `_` and `.`, such as a percent escape, `?`, `#` or whitespace. Such a slug used to change the requested URL, so the tool threw a plain `Error` on neon.com's 400 or 403, or returned a different page.
+
+## 3.4.0
+
+### Minor Changes
+
+- aabbf16: `functions.deploy` accepts and returns `concurrency`, the per-instance WebSocket connection limit. On supported projects, you can change it without uploading a new bundle.
+
+### Patch Changes
+
+- Updated dependencies [aabbf16]
+  - @neon/sdk@7.25.0
+
+## 3.3.2
+
+### Patch Changes
+
+- 621f3d8: The `logs.loki.queryRange` tool description and `neon logs loki --help` now document `sum by (...) (count_over_time(...))` count queries and string metadata filters such as `{entity_type="pg_endpoint"} | log_source="postgres"`. The tool's output schema types the `matrix` that count queries return.
+
+## 3.3.1
+
+### Patch Changes
+
+- 656893f: `queries.listSlow` (`list_slow_queries`) returns only statements that ran in the selected database. Before, it ranked statements from every database on the compute, so another database's queries could fill the result.
+
+## 3.3.0
+
+### Minor Changes
+
+- 4eaacbb: Restore `config` on `functions.deploy` input and output schemas now that Functions config variables are enabled across Neon projects, and describe `environment` as write-only secret variables.
+
+## 3.2.2
+
+### Patch Changes
+
+- Updated dependencies [bee0bd2]
+  - @neon/sdk@7.24.1
+  - @neon/effect@0.5.20
+
+## 3.2.1
+
+### Patch Changes
+
+- bee0bd2: Clarify current log query and discovery choices in tool descriptions, input descriptions, and README.
+
 ## 3.2.0
 
 ### Minor Changes

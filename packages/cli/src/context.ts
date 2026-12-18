@@ -95,10 +95,13 @@ export const isConfigInit = (args: {
 
 /**
  * `config add` edits the local `neon.ts` and never calls the Neon API, so the global auth
- * middleware and the single-project resolver skip it, like {@link isConfigInit}.
+ * middleware and the single-project resolver skip it, like {@link isConfigInit}. So does
+ * `functions add`, which is `config add function` under another name.
  */
 export const isConfigAdd = (args: { _: (string | number)[] }): boolean =>
-	args._[0] === "config" && args._[1] === "add";
+	(args._[0] === "config" && args._[1] === "add") ||
+	((args._[0] === "functions" || args._[0] === "function") &&
+		args._[1] === "add");
 
 export const isFunctionsTemplateCommand = (args: {
 	_: (string | number)[];

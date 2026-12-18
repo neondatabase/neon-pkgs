@@ -1,5 +1,17 @@
 # @neon/sdk
 
+## 7.25.0
+
+### Minor Changes
+
+- aabbf16: Set `concurrency` in `neon.functions.deploy()` to limit WebSocket connections per instance on supported projects. Deployment results expose the configured limit, and `OperationAction` includes the steps of a Postgres version upgrade.
+
+## 7.24.1
+
+### Patch Changes
+
+- bee0bd2: Clarify current log query and discovery choices in the SDK documentation and generated API comments.
+
 ## 7.24.0
 
 ### Minor Changes

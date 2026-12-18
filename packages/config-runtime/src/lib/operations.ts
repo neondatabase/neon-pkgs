@@ -75,7 +75,8 @@ export interface ApplyOptions extends ConfigOperationOptions {
  * `projectId` and `branchId` are **required** (both in `options`).
  */
 export async function inspect(
-	options: ConfigOperationOptions & Pick<PullConfigOptions, "realtime">,
+	options: ConfigOperationOptions &
+		Pick<PullConfigOptions, "realtime" | "search">,
 ): Promise<PulledBranchConfig> {
 	return pullConfig({
 		projectId: options.projectId,
@@ -84,6 +85,7 @@ export async function inspect(
 		...(options.apiKey ? { apiKey: options.apiKey } : {}),
 		...(options.apiHost ? { apiHost: options.apiHost } : {}),
 		...(options.realtime === false ? { realtime: false } : {}),
+		...(options.search === true ? { search: true } : {}),
 	});
 }
 

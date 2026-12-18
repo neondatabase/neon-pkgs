@@ -272,6 +272,38 @@ describe("init handler", () => {
 		expect(initConfig.mock.calls[0]?.[0]).not.toHaveProperty("project");
 	});
 
+	test("--services search reaches the config step and cli_init_end", async () => {
+		const cwd = mkdtempSync(join(tmpdir(), "neon-init-search-"));
+		const ops = makeOperations();
+		const initConfig = vi.fn().mockResolvedValue(undefined);
+		vi.spyOn(process.stdout, "write").mockReturnValue(true);
+		const { handler } = await import("./init.js");
+		const { trackEvent } = await import("../analytics.js");
+		vi.mocked(trackEvent).mockClear();
+
+		await handler(
+			baseProps({
+				cwd,
+				operations: ops,
+				yes: true,
+				link: false,
+				contextFile: join(cwd, ".neon"),
+				initConfig,
+				services: ["search"],
+				analytics: true,
+			}),
+		);
+
+		expect(initConfig).toHaveBeenCalledWith(
+			expect.objectContaining({ services: ["search"] }),
+		);
+		expect(
+			vi
+				.mocked(trackEvent)
+				.mock.calls.find((call) => call[0] === "cli_init_end")?.[1],
+		).toEqual(expect.objectContaining({ services: ["search"] }));
+	});
+
 	test("empty -y is Recommended in place: skills fallback, link, default neon.ts", async () => {
 		const cwd = mkdtempSync(join(tmpdir(), "neon-init-empty-y-"));
 		const ops = makeOperations();
@@ -405,6 +437,84 @@ describe("init handler", () => {
 		expect(out).toContain("Set NEON_API_KEY to an API key from");
 		expect(out).toMatch(/neon link/);
 		expect(out).toMatch(/neon claim create/);
+	});
+
+	test("-y with --project-name and --region-id but no auth keeps both in link and claim create", async () => {
+		const cwd = mkdtempSync(join(tmpdir(), "neon-init-region-unauth-"));
+		const linkProject = vi.fn().mockResolvedValue(undefined);
+		const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+		const { handler } = await import("./init.js");
+
+		await handler(
+			baseProps({
+				cwd,
+				operations: makeOperations(),
+				yes: true,
+				projectName: "my app",
+				regionId: "aws-eu-central-1",
+				contextFile: ".neon",
+				linkProject,
+				hasLocalCredentials: () => false,
+			}),
+		);
+
+		expect(linkProject).not.toHaveBeenCalled();
+		const out = stdoutText(stdout);
+		expect(out).toContain(
+			"neon link --project-name 'my app' --region-id aws-eu-central-1\n",
+		);
+		expect(out).toContain(
+			"neon claim create --project-name 'my app' --region-id aws-eu-central-1\n",
+		);
+	});
+
+	test("claim create carries init's --context-file and --config-dir but not --profile", async () => {
+		const cwd = mkdtempSync(join(tmpdir(), "neon-init-claim-flags-"));
+		const configDir = join(cwd, "neon-config");
+		const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+		const { handler } = await import("./init.js");
+
+		await handler(
+			baseProps({
+				cwd,
+				operations: makeOperations(),
+				yes: true,
+				regionId: "aws-eu-central-1",
+				contextFile: ".neon-work",
+				configDir,
+				profile: "work",
+				hasLocalCredentials: () => false,
+			}),
+		);
+
+		expect(stdoutText(stdout)).toContain(
+			`neon claim create --region-id aws-eu-central-1 --context-file .neon-work --config-dir ${configDir}\n`,
+		);
+	});
+
+	test("-y with --org-id but no auth leaves out claim create, which takes no account", async () => {
+		const cwd = mkdtempSync(join(tmpdir(), "neon-init-org-unauth-"));
+		const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+		const { handler } = await import("./init.js");
+
+		await handler(
+			baseProps({
+				cwd,
+				operations: makeOperations(),
+				yes: true,
+				orgId: "org-example",
+				projectName: "app",
+				regionId: "aws-eu-central-1",
+				contextFile: ".neon",
+				hasLocalCredentials: () => false,
+			}),
+		);
+
+		const out = stdoutText(stdout);
+		expect(out).toContain(
+			"neon link --org-id org-example --project-name app --region-id aws-eu-central-1\n",
+		);
+		expect(out).not.toMatch(/claim create/);
 	});
 
 	test("the saved-key step names the profile NEON_PROFILE selects", async () => {
@@ -767,11 +877,23 @@ describe("init handler", () => {
 		});
 
 		describe("without git", () => {
-			/** A PATH whose only command is an `npx` that fails like the skills CLI when it cannot clone. */
+			/**
+			 * A PATH whose only commands are an `npm` that answers the release-age lookup and an
+			 * `npx` that fails like the skills CLI when it cannot clone.
+			 */
 			const pathWithoutGit = (): string => {
 				const bin = mkdtempSync(
 					join(tmpdir(), "neon-init-no-git-bin-"),
 				);
+				writeFileSync(
+					join(bin, "npm"),
+					[
+						"#!/bin/sh",
+						"printf 'npm-version=10.9.4\\noffline=false\\nbefore=null\\nmin-release-age=null\\n'",
+						"",
+					].join("\n"),
+				);
+				chmodSync(join(bin, "npm"), 0o755);
 				writeFileSync(
 					join(bin, "npx"),
 					[
@@ -2960,6 +3082,14 @@ describe("init handler", () => {
 			name: "a linked branch",
 			pinned: { projectId: "proj-1", branch: "main" },
 			services: ["ai-gateway", "auth"],
+			pulls: 1,
+			heading: "Neon setup needs a next step.",
+			outcome: "pending",
+		},
+		{
+			name: "a linked branch",
+			pinned: { projectId: "proj-1", branch: "main" },
+			services: ["search"],
 			pulls: 1,
 			heading: "Neon setup needs a next step.",
 			outcome: "pending",

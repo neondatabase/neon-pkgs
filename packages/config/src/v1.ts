@@ -136,11 +136,12 @@ export type {
 	DiffResult,
 	PlanStep,
 	RemotePreviewState,
+	RemoteSearchState,
 	RemoteServiceState,
 	RemoteState,
 	TriggerFieldChange,
 } from "./lib/diff.js";
-export { diffConfig } from "./lib/diff.js";
+export { diffConfig, LAKEBASE_SEARCH_EXTENSIONS } from "./lib/diff.js";
 // ─── Errors ────────────────────────────────────────────────────────────────────
 export {
 	ConfigLoadError,
@@ -164,6 +165,7 @@ export type {
 	FunctionSourceEntry,
 } from "./lib/function-entries.js";
 export {
+	DEFAULT_PYTHON_ENTRYPOINT,
 	FUNCTION_ARCHIVE_ENTRIES,
 	FUNCTION_SOURCE_ENTRIES,
 	isFunctionArchiveEntry,
@@ -205,6 +207,7 @@ export type {
 	NeonDataApiSnapshot,
 	NeonDatabaseSnapshot,
 	NeonEndpointSnapshot,
+	NeonExtensionSnapshot,
 	NeonFunctionDeploymentSnapshot,
 	NeonFunctionSnapshot,
 	NeonProjectSnapshot,
@@ -272,10 +275,12 @@ export type {
 	HookBranch,
 	HookEnv,
 	Hooks,
+	NodeFunctionDef,
 	PostgresConfig,
 	PreviewInput,
 	PreviewTuning,
 	PushResult,
+	PythonFunctionDef,
 	RealtimeConfig,
 	RealtimeInput,
 	ResolvedBranchConfig,

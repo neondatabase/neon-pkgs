@@ -185,7 +185,7 @@ export const lokiQueryRangeInputSchema = z.strictObject({
 		.string()
 		.min(1)
 		.describe(
-			'LogQL stream selector with optional line filters, e.g. {entity_type="function"} |= "error". The source label is entity_type. No parsers, formatting stages, or metric queries.',
+			'Stream selector with line or string-metadata filters, e.g. {entity_type="function"} |= "error", or sum by (stream labels) (count_over_time(query[1m])). Use entity_type, not source.',
 		),
 	since: z
 		.string()
@@ -216,21 +216,32 @@ export const lokiQueryRangeInputSchema = z.strictObject({
 });
 
 const lokiQueryRangeOutputSchema = z.looseObject({
-	status: z.string().describe("Loki's response status, `success`."),
+	status: z.string().describe("Expected: success."),
 	data: z
-		.looseObject({
-			resultType: z.string(),
-			result: z.array(
-				z.looseObject({
-					stream: z.record(z.string(), z.string()),
-					values: z.array(z.array(z.string())),
-				}),
-			),
-		})
+		.discriminatedUnion("resultType", [
+			z.looseObject({
+				resultType: z.literal("streams"),
+				result: z.array(
+					z.looseObject({
+						stream: z.record(z.string(), z.string()),
+						values: z.array(z.array(z.string())),
+					}),
+				),
+			}),
+			z.looseObject({
+				resultType: z.literal("matrix"),
+				result: z.array(
+					z.looseObject({
+						metric: z.record(z.string(), z.string()),
+						values: z.array(z.tuple([z.number(), z.string()])),
+					}),
+				),
+			}),
+		])
 		.describe(
-			"Log streams: each has its labels and `[timestamp_ns, line]` pairs.",
+			"Streams [ns, line] or matrix [seconds, count]. Don't sum points.",
 		),
-	warnings: z.array(z.string()).nullish().describe("Loki query warnings."),
+	warnings: z.array(z.string()).nullish().describe("Includes row caps."),
 });
 
 export const lokiQueryRangeTool = (options: ToolClientOptions) =>
@@ -241,7 +252,7 @@ export const lokiQueryRangeTool = (options: ToolClientOptions) =>
 			id: publishedId("logs.loki.queryRange"),
 			title: "Query branch logs (Loki)",
 			description:
-				"Runs a LogQL range query on a branch's logs and returns Loki's response: data.result groups lines by stream label as [nanosecond timestamp, line]. {{logs.query}} has structured filters; {{logs.fields}} and {{logs.fieldValues}} list labels. No cursor: limit lines, or the silent 10,000 cap, may mean more exist; narrow the window.",
+				"Runs a native LogQL range query against a branch's Loki endpoint and returns streams or a count matrix. No cursor: a result with limit lines or warnings may be incomplete; narrow the window. Use {{logs.query}} for structured records; {{logs.fields}} and {{logs.fieldValues}} for labels.",
 			inputSchema: lokiQueryRangeInputSchema,
 			outputSchema: lokiQueryRangeOutputSchema,
 			annotations: {
@@ -489,7 +500,7 @@ export const createProjectTool = (options: ToolClientOptions) =>
 	);
 
 const projectConnectionOutputSchema = z.looseObject({
-	project: output.Project.describe("Created project."),
+	project: output.Project,
 	connectionString: z
 		.string()
 		.describe("Default branch database connection string."),

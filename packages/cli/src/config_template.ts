@@ -188,6 +188,7 @@ export const renderNeonConfig = (
 		services.includes("auth") ||
 		(declaresDataApi && dataApiChoice.kind !== "external");
 	const dataApi = declaresDataApi ? renderDataApiEntry(dataApiChoice) : "";
+	const search = services.includes("search") ? "  search: true,\n" : "";
 	const realtimeDeclaration = services.includes("realtime")
 		? "  preview: {\n    realtime: true,\n  },\n"
 		: "";
@@ -196,7 +197,7 @@ export const renderNeonConfig = (
 export default defineConfig({
   // Declare your Neon services here
 ${realtimeDeclaration}  auth: ${auth},
-${dataApi}${renderGaServices(services)}  // Branch policy: per-branch tuning
+${dataApi}${search}${renderGaServices(services)}  // Branch policy: per-branch tuning
   branch: (branch) => {
     if (branch.isDefault) {
       // Default branch: no overrides, uses project defaults
@@ -362,6 +363,7 @@ export const renderNeonConfigFromView = (
 		view.dataApi
 			? renderDataApiEntry(dataApiChoiceFromView(view.dataApi)).trimEnd()
 			: "",
+		view.search ? "  search: true," : "",
 	].filter((line) => line !== "");
 	const gaServices = renderSeededGaServices(view, branchName);
 	const branch = renderSeededBranch(view);

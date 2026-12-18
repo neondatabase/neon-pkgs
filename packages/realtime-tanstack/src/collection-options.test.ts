@@ -5,6 +5,8 @@ import type {
 	LiveQueryState,
 	MaterializedLiveQueryOptions,
 	MaterializedLiveQuerySubscription,
+	OnDemandLiveQueryOptions,
+	OnDemandLiveQuerySubscription,
 	QuerySealer,
 	RawLiveQueryOptions,
 	RawLiveQueryRow,
@@ -467,6 +469,22 @@ describe("Realtime TanStack DB collection", () => {
 		expect(collection.get(1)).toMatchObject({ title: "one" });
 		expect(collection.health.error?.cause).toBe(failure);
 		expect(collection.health.failureReason).toBeNull();
+		expect(client.latest().unsubscribed).toBe(true);
+	});
+
+	it("still rejects unknown removals for an eager collection", async () => {
+		const client = new TestClient<MessageRow>();
+		const collection = createTestCollection(client);
+		const preload = collection.preload();
+		client.latest().reset([{ rowId: "a", row: { id: 1, title: "one" } }]);
+		await preload;
+
+		client.latest().batch([{ type: "remove", rowId: "unseen" }], ["42"]);
+
+		expect(collection.health.error?.message).toBe(
+			"Realtime deleted an unknown row ID: unseen",
+		);
+		expect(collection.get(1)?.title).toBe("one");
 		expect(client.latest().unsubscribed).toBe(true);
 	});
 
@@ -961,6 +979,10 @@ function wireClient() {
 }
 
 class TestClient<Row extends object> implements RealtimeClient {
+	subscribePaginated: RealtimeClient["subscribePaginated"] = () => {
+		throw new Error("Test client does not support paginated subscriptions");
+	};
+
 	readonly subscriptions: TestRawSubscription<Row>[] = [];
 	constructor(
 		private readonly initialState: LiveQueryState = {
@@ -970,6 +992,26 @@ class TestClient<Row extends object> implements RealtimeClient {
 		private readonly subscribeFailures: Error[] = [],
 	) {}
 
+	subscribe<CurrentRow>(
+		options: OnDemandLiveQueryOptions<CurrentRow> &
+			AutoRenewOptions<CurrentRow>,
+	): AutoRenewingSubscription<OnDemandLiveQuerySubscription<CurrentRow>>;
+	subscribe<CurrentRow>(
+		options: MaterializedLiveQueryOptions<CurrentRow> &
+			AutoRenewOptions<CurrentRow>,
+	): AutoRenewingSubscription<MaterializedLiveQuerySubscription<CurrentRow>>;
+	subscribe<CurrentRow>(
+		options: { materialize: false } & AutoRenewOptions<CurrentRow>,
+	): AutoRenewingSubscription<RawLiveQuerySubscription<CurrentRow>>;
+	subscribe<CurrentRow>(
+		query: SealedLiveQuery<CurrentRow>,
+		options: OnDemandLiveQueryOptions<CurrentRow> &
+			AutoRenewOptions<CurrentRow>,
+	): AutoRenewingSubscription<OnDemandLiveQuerySubscription<CurrentRow>>;
+	subscribe<CurrentRow>(
+		query: SealedLiveQuery<CurrentRow>,
+		options: OnDemandLiveQueryOptions<CurrentRow>,
+	): OnDemandLiveQuerySubscription<CurrentRow>;
 	subscribe<CurrentRow>(
 		query: SealedLiveQuery<CurrentRow>,
 		options: MaterializedLiveQueryOptions<CurrentRow> &
@@ -989,16 +1031,20 @@ class TestClient<Row extends object> implements RealtimeClient {
 		_options: RawLiveQueryOptions<CurrentRow>,
 	): RawLiveQuerySubscription<CurrentRow>;
 	subscribe<CurrentRow>(
-		query: SealedLiveQuery<CurrentRow>,
+		query: SealedLiveQuery<CurrentRow> | AutoRenewOptions<CurrentRow>,
 		options?:
 			| MaterializedLiveQueryOptions<CurrentRow>
-			| RawLiveQueryOptions<CurrentRow>,
+			| RawLiveQueryOptions<CurrentRow>
+			| OnDemandLiveQueryOptions<CurrentRow>,
 	):
 		| MaterializedLiveQuerySubscription<CurrentRow>
-		| RawLiveQuerySubscription<CurrentRow> {
+		| RawLiveQuerySubscription<CurrentRow>
+		| OnDemandLiveQuerySubscription<CurrentRow> {
+		if (!("capability" in query))
+			throw new Error("Test client expects an explicit sealed query");
 		const failure = this.subscribeFailures.shift();
 		if (failure) throw failure;
-		if (options?.materialize !== false) {
+		if (options?.materialize !== false || options?.mode === "on-demand") {
 			throw new Error("Test client expects a raw subscription");
 		}
 		const subscription = new TestRawSubscription<CurrentRow>(
@@ -1022,6 +1068,7 @@ class TestClient<Row extends object> implements RealtimeClient {
 }
 
 class TestRawSubscription<Row> implements RawLiveQuerySubscription<Row> {
+	getColumns = () => undefined;
 	private readonly appliedTxids = new Set<string>();
 	private readonly txWaiters = new Map<
 		string,

@@ -3465,10 +3465,9 @@ export const getProjectBranchAiGateway = <ThrowOnError extends boolean = false>(
  * Returns logs emitted by services running on the specified branch,
  * ordered by timestamp according to `sort_order`.
  *
- * All supplied filters are combined with `AND`: a record is returned only
- * when it matches every filter. `minimum_severity` and `severity_text` are
- * independent filters, so setting both requires a record to clear the
- * severity floor *and* match the exact severity text.
+ * All supported filters are combined with `AND`: a record is returned only
+ * when it matches every supported filter. This endpoint currently rejects
+ * `minimum_severity`; use `severity_text` to match the exact severity text.
  *
  * Supply `logql` instead of the structured filters to run a raw LogQL
  * expression. Combining it with any structured filter is rejected rather
@@ -3498,6 +3497,20 @@ export const getProjectBranchAiGateway = <ThrowOnError extends boolean = false>(
  * If no time range is supplied, the query covers the previous hour. The
  * maximum supported time range is seven days. `end_time` is exclusive.
  *
+ * Use this operation when you want API v2's JSON `logs` records: it accepts
+ * structured filters or a `logql` expression and provides `next_cursor`
+ * when page continuation is safe. For example, a structured request body
+ * can be `{"since":"15m","service_name":"postgres","limit":100}`.
+ *
+ * If your client expects Loki's `streams` envelope, use the Console
+ * telemetry route
+ * `GET /telemetry/v1/projects/{project_id}/branches/{branch_id}/loki/api/v1/query_range`
+ * with a supported LogQL `query`, for example
+ * `{service_name="postgres"} |= "ERROR"`, and a time window such as
+ * `since=15m`. A row-capped result can include a `warnings` entry. This
+ * route has no cursor field; the two surfaces have different request and
+ * response contracts.
+ *
  * **Note**: This endpoint is currently in Private Beta.
  *
  */
@@ -3518,12 +3531,14 @@ export const queryProjectBranchLogs = <ThrowOnError extends boolean = false>(opt
 /**
  * List branch log fields
  *
- * Lists the low-cardinality log fields observed on this branch whose
- * distinct values can be discovered with the log field-values endpoint.
- *
- * The set is computed per branch and grows as new fields are observed, so
- * treat it as data rather than a fixed list: discover a field here, then
- * pass it as `field_name` to the field-values endpoint.
+ * Read `fields` to discover names accepted for value lookup, such as
+ * `service_name` and `entity_type`; it does not list every stored attribute.
+ * Discover Loki names separately with
+ * `GET /telemetry/v1/projects/{project_id}/branches/{branch_id}/loki/api/v1/labels`.
+ * Its sibling `/label/{name}/values` returns `status`/`data`, with optional
+ * `warnings` when capped; API v2 returns `values`/`is_truncated`. Neither
+ * paginates. API v2 rejects unadvertised names with `unknown_field`;
+ * Loki returns empty `data` for unsupported names.
  *
  * **Note**: This endpoint is currently in Private Beta.
  *
@@ -3541,14 +3556,12 @@ export const listProjectBranchLogFields = <ThrowOnError extends boolean = false>
 /**
  * List branch log field values
  *
- * Lists the distinct values observed for a low-cardinality log field in
- * the requested time range. Call the log fields endpoint first to learn
- * which `field_name` values this branch supports; a field that branch has
- * never emitted is rejected with `unknown_field`.
+ * Lists distinct values of a field advertised by the log fields endpoint
+ * in the requested window. Other names return `unknown_field`; an
+ * advertised field with no values in the window returns an empty list.
  *
- * Give the window either as `since` or as an explicit `start_time`;
- * supplying both is rejected. If neither is given, the previous six hours
- * are used. The maximum supported time range is seven days.
+ * Choose `since` or `start_time`, never both. The default window is the
+ * previous six hours; the maximum is seven days.
  *
  * **Note**: This endpoint is currently in Private Beta.
  *
@@ -3942,11 +3955,13 @@ export const updateProjectBranchFunction = <ThrowOnError extends boolean = false
  * Deploy code to a function
  *
  * Creates a deployment for the function. Supply any subset of zip,
- * environment, config, and runtime; omitted fields inherit the
- * function's latest successful deployment. A deployment whose build
+ * environment, config, runtime, and concurrency; omitted fields inherit
+ * the function's latest successful deployment. A deployment whose build
  * failed is never inherited from, so resend its changes with the next
  * deployment. At least one field must be supplied. The first deployment
  * of a function must include zip. The newest deployment becomes active.
+ * A deployment that changes only concurrency reuses the latest successful
+ * deployment's bundle.
  *
  * Environment variables are classified per name as either a **secret**
  * (write-only; set through `environment`) or **config** (readable; set

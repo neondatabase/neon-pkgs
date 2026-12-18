@@ -225,9 +225,9 @@ const hiddenToolHint: Record<HiddenToolId, string> = {
 	"storage.objects.get": "Object bytes are not published as a tool.",
 	"credentials.reveal": "Credential secrets are not published as a tool.",
 	"logs.loki.labels":
-		"Loki labels are the log fields. Use logs.fields to discover them.",
+		"Use logs.fields to list the advertised low-cardinality stream-label names.",
 	"logs.loki.labelValues":
-		"Loki label values are log field values. Use logs.fieldValues to list them.",
+		"Use logs.fieldValues for API v2 values; the SDK's logs.loki.labelValues returns Loki's native response.",
 };
 
 export const unpublishedToolError = (id: string): TypeError => {

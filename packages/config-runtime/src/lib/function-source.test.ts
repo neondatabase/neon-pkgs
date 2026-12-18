@@ -9,7 +9,11 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import type { ResolvedFunctionConfig } from "@neon/config";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { bundleAsIs, resolveEsbuildEntry } from "./function-source.js";
+import {
+	bundleAsIs,
+	concurrencyLimit,
+	resolveEsbuildEntry,
+} from "./function-source.js";
 
 let root: string;
 beforeAll(() => {
@@ -268,5 +272,38 @@ describe("bundleAsIs", () => {
 		symlinkSync(join(source, "a"), join(source, "b", "to-a"));
 		const bundle = await bundleAsIs(noneFn(source));
 		expect(Object.keys(bundle)).toEqual(["index.mjs"]);
+	});
+});
+
+describe("concurrencyLimit", () => {
+	test("runs at most that many tasks at once, and every task", async () => {
+		const limit = concurrencyLimit(3);
+		let active = 0;
+		let peak = 0;
+		const results = await Promise.all(
+			Array.from({ length: 20 }, (_, i) =>
+				limit(async () => {
+					active++;
+					peak = Math.max(peak, active);
+					await new Promise((resolve) =>
+						setTimeout(resolve, 1 + (i % 4)),
+					);
+					active--;
+					return i;
+				}),
+			),
+		);
+		expect(peak).toBe(3);
+		expect(results).toEqual(Array.from({ length: 20 }, (_, i) => i));
+	});
+
+	test("frees the slot of a task that fails", async () => {
+		const limit = concurrencyLimit(1);
+		await expect(
+			limit(async () => {
+				throw new Error("boom");
+			}),
+		).rejects.toThrow("boom");
+		await expect(limit(async () => "next")).resolves.toBe("next");
 	});
 });

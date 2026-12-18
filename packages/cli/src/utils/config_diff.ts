@@ -134,6 +134,13 @@ const serviceLabel = (
 	if (identifier === "auth") return "Neon Auth";
 	if (identifier === "dataApi") return "Data API";
 	if (identifier === "realtime") return "Realtime";
+	if (identifier === "search") {
+		const extensions = stringList(details?.extensions);
+		return extensions.length > 0 &&
+			typeof details?.databaseName === "string"
+			? `Lakebase Search (${extensions.join(", ")} in ${details.databaseName})`
+			: "Lakebase Search";
+	}
 	if (identifier.startsWith("bucket:")) {
 		return `bucket ${identifier.slice("bucket:".length)}`;
 	}
@@ -206,16 +213,29 @@ const functionEnvLines = (
 	change: AppliedChange,
 	paint: ReturnType<typeof palette>,
 ): string[] => {
-	const set = stringList(change.details?.envSet);
-	const unset = stringList(change.details?.envUnset);
-	return [
-		...(set.length > 0
-			? [`      env set    ${paint.added(set.join(", "))}`]
-			: []),
-		...(unset.length > 0
-			? [`      env unset  ${paint.removed(unset.join(", "))}`]
-			: []),
+	const rows: [
+		label: string,
+		keys: string[],
+		paintKeys: (s: string) => string,
+	][] = [
+		["env set", stringList(change.details?.envSet), paint.added],
+		["env unset", stringList(change.details?.envUnset), paint.removed],
+		["config set", stringList(change.details?.configSet), paint.added],
+		[
+			"config unset",
+			stringList(change.details?.configUnset),
+			paint.removed,
+		],
 	];
+	const present = rows.filter(([, keys]) => keys.length > 0);
+	const widest = present.some(([label]) => label.startsWith("config"))
+		? "config unset"
+		: "env unset";
+	const width = widest.length + 2;
+	return present.map(
+		([label, keys, paintKeys]) =>
+			`      ${label.padEnd(width)}${paintKeys(keys.join(", "))}`,
+	);
 };
 
 export const renderAppliedChanges = (

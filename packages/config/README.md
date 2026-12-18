@@ -12,6 +12,13 @@ npm install @neon/config
 
 > **Requirements:** Node.js >= 20.19.
 
+A repository that only declares its services in `neon.ts`, such as one holding only Python
+functions, doesn't need this package installed. When no `node_modules` at or above the
+config's directory holds `@neon/config`, `loadConfigFromFile` serves the `@neon/config` and
+`@neon/config/v1` imports from its own copy, which for the `neon` CLI is the one it ships. A
+copy reachable only through `NODE_PATH` doesn't count. A project that has the package
+installed keeps using its own copy.
+
 ## Define a policy
 
 ```ts
@@ -42,8 +49,8 @@ export default defineConfig({
 
 A policy is split into a **static** existential set and a **dynamic** `branch` closure:
 
-- **Static top-level** — `auth` / `dataApi` / `aiGateway` / `functions` (keyed by slug) / `buckets` (keyed by name) / `triggers` (keyed by name; each value names the function, and for `storage_object_created` the bucket, it binds). `aiGateway`, `functions`, and `buckets` still work under deprecated `preview`; `neon config apply` / `deploy` warn that those keys can be lifted. Because this is static, the secret set is known at the type level, so `parseEnv` / `fetchEnv` from `@neon/env` return an exact `NeonEnv`. Function source, env, and triggers apply on every branch. Omit a trigger's `enabled` to create it enabled and leave later changes to `neon triggers enable` / `disable`; set `enabled` to enforce that state on every apply. `customDomains` is default-branch-only ([details](#default-branch-only-fields)).
-- **`branch` closure** — receives a **read-only descriptor** (`BranchTarget`) of the branch being evaluated (`name`, `id`, `exists`, `isDefault`, `isProtected`, `parentId`, `expiresAt`) and returns per-branch *tuning*: `parent`, `ttl`, `protected`, `postgres.computeSettings`, per-function `runtime` (`functions` on the returned object, or deprecated `preview.functions`), and per-function `customDomains`. Function memory is fixed at `2048` MiB for now and is not user-configurable. It runs both against existing branches and during pre-create evaluation (`exists: false`). It **cannot** change which services or functions exist — that is what keeps the static secret set sound.
+- **Static top-level** — `auth` / `dataApi` / `search` / `aiGateway` / `functions` (keyed by slug) / `buckets` (keyed by name) / `triggers` (keyed by name; each value names the function, and for `storage_object_created` the bucket, it binds). `aiGateway`, `functions`, and `buckets` still work under deprecated `preview`; `neon config apply` / `deploy` warn that those keys can be lifted. Because this is static, the secret set is known at the type level, so `parseEnv` / `fetchEnv` from `@neon/env` return an exact `NeonEnv`. Function source, env, and triggers apply on every branch. Omit a trigger's `enabled` to create it enabled and leave later changes to `neon triggers enable` / `disable`; set `enabled` to enforce that state on every apply. `customDomains` is default-branch-only ([details](#default-branch-only-fields)).
+- **`branch` closure** — receives a **read-only descriptor** (`BranchTarget`) of the branch being evaluated (`name`, `id`, `exists`, `isDefault`, `isProtected`, `parentId`, `expiresAt`) and returns per-branch *tuning*: `parent`, `ttl`, `protected`, `postgres.computeSettings`, per-function `customDomains` (`functions` on the returned object, or deprecated `preview.functions`), and per-function `runtime`, which may only restate the function's own: a function's runtime is fixed on its definition. Function memory is fixed at `2048` MiB for now and is not user-configurable. It runs both against existing branches and during pre-create evaluation (`exists: false`). It **cannot** change which services or functions exist — that is what keeps the static secret set sound.
 
 Service toggles accept `true` / `{}` / `{ enabled: true }` (enabled) and `false` / `{ enabled: false }` (disabled). Function slugs (record keys) must match `^[a-z0-9]{1,20}$`.
 
@@ -128,6 +135,14 @@ An undefined or empty value (`KEY=` in a `.env` file) counts as unset. For a fal
 | `"skip"` | leaves the deployed value as it is | leaves the inherited value as it is |
 
 Use `"skip"` for a value set outside `neon.ts`, for example with `neon functions deploy <slug> --env KEY=VALUE`. A branch created from another starts with its parent's deployed Function env, so `"unset"` also removes a value the new branch inherited. Keys `neon.ts` does not declare are left as they are.
+
+`type` sets how the deployed variable can be read. `"secret"`, the default and the type of every literal string, is write-only: the Neon API returns only its name. `"config"` is readable: the API returns its value, and `neon functions get <slug> --list-env-variables` prints it.
+
+```ts
+LOG_LEVEL: { value: process.env.LOG_LEVEL ?? "info", required: true, type: "config" },
+```
+
+Removing `type: "config"` makes the variable a secret on the next deploy. A deployed secret becomes config over two deploys: declare it `{ value: undefined, required: false }` and deploy, which removes it, then declare it with `type: "config"` and deploy again. A project without config variables rejects a deploy that declares one. `type` needs `@neon/config` 1.16.0 and the `neon` CLI 9.19.0 or later.
 
 `parseEnv(config, slug)` reads each declared key from the Function's own environment, not `value`: inside a deployed Function, `value` refers to the environment the deploy read.
 
@@ -251,6 +266,24 @@ The auth wiring (`authProvider`, `jwksUrl`, …) is set when the Data API is fir
 
 Because the provider cannot change, `neon init --services data-api` and `config pull` declare what the live Data API has rather than assuming Neon Auth: when the linked branch's Data API verifies an external IdP (or the API does not say and Neon Auth is off on the branch), they write `dataApi: { authProvider: "external", … }` with whatever wiring the API reports and leave `auth` alone. Otherwise they write `dataApi: true` with `auth: true`.
 
+### Lakebase Search (`search`)
+
+`search: true` installs Lakebase Search on the branch: the `lakebase_vector` extension (which brings `pgvector` with it) and `lakebase_text`, for `lakebase_ann` vector indexes and `lakebase_bm25` full-text indexes.
+
+```ts
+export default defineConfig({
+  search: true,
+});
+```
+
+- `apply` runs `CREATE EXTENSION IF NOT EXISTS ... CASCADE` as the database owner, in the branch's only database, else in `neondb`. A branch with several databases and none named `neondb` is refused.
+- A branch created from one that has the extensions already has them, so `neon checkout --create` has nothing to install.
+- `search: false` runs `DROP EXTENSION` for both, which is an override (`updateExisting`, `--update-existing`, or `confirm`). Postgres refuses the drop while an index depends on either extension, and the transaction leaves both installed. `pgvector` stays installed.
+- With `search` set, `plan` and `apply` query the database, which wakes a suspended compute. Omitting `search` leaves the extensions alone and makes no database connection.
+- Lakebase Search needs Postgres 16 or later. On Postgres 15, `plan` and `apply` report a conflict that no flag resolves.
+- Create your search indexes in a migration that runs after `apply`, such as a `hooks.deploy.after` hook.
+- `pullConfig` and `inspect` report `search: true` when both extensions are installed, only with `search: true` in their options, since reading them wakes the compute. `neon config status --search` and `config init --from-branch` read them. When that read fails, `--from-branch` leaves `search` out and warns.
+
 ### Env files (`envFiles`)
 
 `envFiles` lists the dotenv files the Neon CLI writes the branch's env vars into, for a monorepo with `neon.ts` at the root and an env file per app:
@@ -328,6 +361,7 @@ import {
 
 - `apply` / `pushConfig` never creates projects or branches.
 - `auth: {}` and `dataApi: {}` enable those integrations with Neon defaults. Absence of `dataApi` leaves an existing Data API alone. `dataApi: false` / `dataApi.enabled: false` disables it (an override: `updateExisting` or `confirm`). `auth.enabled: false` still leaves Auth alone.
+- `search: false` drops the Lakebase Search extensions (an override: `updateExisting` or `confirm`). Absence of `search` leaves them alone.
 - Mutable branch drift (`protected`, `ttl`, `postgres.computeSettings`) is reported as a conflict unless `updateExisting` is passed (or a `confirm` callback is supplied to `pushConfig`).
 - Applying to a branch with the `protected` flag set on Neon requires `allowProtectedBranch` (or a `confirm` callback).
 - Omitted `customDomains` leave remote registrations alone. The static list applies only on the default branch (see [Default-branch-only fields](#default-branch-only-fields)). `[]` in branch tuning registers nothing on that branch. Delete with `neon function domains delete`.

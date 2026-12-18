@@ -38,6 +38,7 @@ export type ErrorCode =
 	| "PROJECT_NOT_ACCESSIBLE"
 	| "AMBIGUOUS_BRANCH_ROLE"
 	| "FUNCTION_BUILD_UNFINISHED"
+	| "SEARCH_CONFIG_OUTDATED"
 	| "UNKNOWN_ERROR";
 
 // First match wins: a skills CLI failure caused by a missing git is GIT_NOT_FOUND.
@@ -68,7 +69,7 @@ const ERROR_MATCHERS = [
 		"GIT_NOT_FOUND",
 	],
 	[
-		/^(Failed to install Neon agent skills|skills CLI failed)/,
+		/^(Failed to install Neon agent skills|skills CLI failed|Could not read npm's release settings)/,
 		"SKILLS_CLI_FAILED",
 	],
 	[/^Cannot install the Neon plugin for /, "AGENT_COMMAND_UNAVAILABLE"],
@@ -104,6 +105,10 @@ const ERROR_MATCHERS = [
 	[
 		/function deployments were not confirmed complete/,
 		"FUNCTION_BUILD_UNFINISHED",
+	],
+	[
+		/^The project's @neon\/config predates `search`/,
+		"SEARCH_CONFIG_OUTDATED",
 	],
 ] as const;
 
@@ -195,7 +200,12 @@ export const isNetworkError = (err: unknown): boolean => {
 		if (code !== undefined && NETWORK_ERROR_CODES.has(code)) {
 			return true;
 		}
+		// A PlatformError says what went wrong itself, and may quote another tool: uv's
+		// "Failed to fetch: <index url>" is about a package index, not the Neon API. Its
+		// cause, if any, is still checked.
+		const platformError = code?.startsWith("PLATFORM_") === true;
 		if (
+			!platformError &&
 			current instanceof Error &&
 			NETWORK_ERROR_MESSAGE_PATTERN.test(current.message)
 		) {

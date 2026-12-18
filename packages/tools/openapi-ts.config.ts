@@ -1,4 +1,5 @@
 import { defineConfig } from "@hey-api/openapi-ts";
+import { patchOpenApi } from "../sdk/scripts/patch-openapi.mjs";
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
 	typeof value === "object" && value !== null && !Array.isArray(value);
@@ -53,6 +54,7 @@ export default defineConfig({
 	parser: {
 		patch: {
 			input: (spec) => {
+				patchOpenApi(spec);
 				if (
 					!("components" in spec) ||
 					!isRecord(spec.components?.schemas)

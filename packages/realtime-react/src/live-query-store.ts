@@ -50,6 +50,7 @@ export class ReactLiveQueryStore<Row> {
 		this.hookSnapshot = this.initialSnapshot;
 		this.utils = Object.freeze({
 			getState: this.getState,
+			getColumns: () => this.subscription?.getColumns(),
 			getSnapshot: this.getSnapshot,
 			awaitRows: this.awaitRows,
 			onUpdate: this.onUpdate,

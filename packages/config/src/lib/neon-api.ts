@@ -185,6 +185,13 @@ export interface ConfigureRealtimeInput {
 	allowedOrigins?: string[];
 }
 
+/** A Postgres extension the database can install, from `pg_available_extensions`. */
+export interface NeonExtensionSnapshot {
+	name: string;
+	/** Absent when the extension is not installed. */
+	installedVersion?: string;
+}
+
 /**
  * A branchable object-storage bucket (Preview). Backed by Neon's
  * branchable-storage service.
@@ -236,6 +243,13 @@ export interface NeonFunctionSnapshot {
 	activeDeploymentId?: number;
 	/** Most recent deployment, including in-progress and failed builds. */
 	currentDeployment?: NeonFunctionDeploymentSnapshot;
+	/**
+	 * The runtime family the function's deployments use, such as `nodejs24`, as the API
+	 * reports it for the active deployment (else the most recent one). A function's runtime
+	 * never changes, so this is what a new deployment must match. Absent before the first
+	 * deployment.
+	 */
+	runtime?: string;
 }
 
 /**
@@ -246,7 +260,10 @@ export interface NeonFunctionSnapshot {
 export interface DeployFunctionInput {
 	bundle: Uint8Array;
 	runtime: FunctionRuntime;
+	/** Write-only secrets to set; `""` removes one. Names left out keep their deployed value. */
 	environment: Record<string, string>;
+	/** Readable config variables, patched the same way as {@link environment}. */
+	config?: Record<string, string>;
 }
 
 /**
@@ -560,6 +577,38 @@ export interface NeonApi {
 	disableProjectBranchRealtime?(
 		projectId: string,
 		branchId: string,
+	): Promise<void>;
+
+	// ─── Postgres extensions ───────────────────────────────────────────────────
+	//
+	// Neon's management API has no extension routes, so these run SQL on the branch's
+	// read-write compute as the database owner, which wakes a suspended compute.
+
+	/** The extensions among `names` that the database can install, with installed versions. */
+	listDatabaseExtensions?(
+		projectId: string,
+		branchId: string,
+		databaseName: string,
+		names: readonly string[],
+	): Promise<NeonExtensionSnapshot[]>;
+
+	/** `CREATE EXTENSION IF NOT EXISTS … CASCADE` for each name, in one transaction. */
+	createDatabaseExtensions?(
+		projectId: string,
+		branchId: string,
+		databaseName: string,
+		names: readonly string[],
+	): Promise<void>;
+
+	/**
+	 * `DROP EXTENSION IF EXISTS …` for each name, in one transaction. Postgres refuses the
+	 * drop while other objects depend on an extension.
+	 */
+	dropDatabaseExtensions?(
+		projectId: string,
+		branchId: string,
+		databaseName: string,
+		names: readonly string[],
 	): Promise<void>;
 
 	// ─── Preview: buckets ──────────────────────────────────────────────────────

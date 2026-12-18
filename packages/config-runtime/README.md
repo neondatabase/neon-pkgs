@@ -15,7 +15,7 @@ npm install @neon/config-runtime
 ## API
 
 - `inspect` / `plan` / `apply` — read the current branch state, diff a policy against it, and apply the changes. `PushResult.customDomains` lists declared hostnames with `slug` and, after apply, `cnameTarget`. Static `customDomains` apply only on the default branch; see [`@neon/config`](../config/README.md#default-branch-only-fields).
-- `pullConfig` / `pushConfig` — lower-level pull/push primitives.
+- `pullConfig` / `pushConfig` — lower-level pull/push primitives. Pass `search: true` to `pullConfig` or `inspect` to read whether Lakebase Search is installed; it runs SQL in the branch's database, so it is off by default.
 - `plan`, `apply`, and `pushConfig` accept `functionCacheDir`. Pass the same private directory and `bundleFunction` (if supplied) to each call. The runtime compares a digest of the local bundle, runtime, and environment patch against the upload for the active deployment. A match with the same display name returns `action: "noop"`. A custom `bundleFunction` can return ZIP bytes or a file map (`Record<string, Uint8Array>`). The runtime compresses file maps only on upload.
 - `apply` rechecks skipped functions before returning. If a function was deleted, replaced, renamed, or redeployed during the build, `apply` throws `PLATFORM_CONFLICT`. Review a fresh plan before retrying. Earlier changes may already have applied.
 - With `bundler: "none"`, the built-in bundler excludes a nested `functionCacheDir` from comparison and upload. If your own bundler calls `bundleAsIs`, pass the same directory as `bundleAsIs(fn, { functionCacheDir })`.
@@ -29,6 +29,7 @@ npm install @neon/config-runtime
 - `traceNativePackages` — install the packages a function stages for the runtime target (`RUNTIME_TARGET`: linux-arm64, glibc) into a throwaway directory, trace the files they reach, and return them keyed by archive path with the `node_modules` layout preserved. Called by `buildFunctionBundle`; exported for a CLI that supplies its own bundler.
 - `findUndeclaredNativePackages` / `describeNativeFinding` — advisory detection of a native package that was bundled in without being declared, and the report text for it. Evidence only: it cannot prove the code path is reached, so it must never fail a deploy.
 - `assertZipWithinLimits` — check a finished archive against the build service's size limits (`DEFAULT_ARCHIVE_LIMITS`), with an error naming the largest files.
+- `zipFunctionBundle` — check a file map against `DEFAULT_ARCHIVE_LIMITS`, zip it, and check the archive. Use it rather than your own ZIP writer: an archive of 65,535 files or more must be ZIP64, which it writes and fflate's `zipSync` does not, and the limit checks cannot tell.
 
 ```ts
 import { inspect, plan, apply } from "@neon/config-runtime/v1";
