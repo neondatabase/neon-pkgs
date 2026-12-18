@@ -17,7 +17,9 @@ function createPaginationOrdering<Row>(
 				? 25
 				: column === "flag"
 					? 16
-					: 23,
+					: column === "token"
+						? 2950
+						: 23,
 			typmod: -1,
 			codec: "pg_text" as const,
 		})),
@@ -88,6 +90,65 @@ describe("declarative PostgreSQL ordering", () => {
 				limit: 1,
 			},
 		);
+	});
+
+	it.each([
+		"asc",
+		"desc",
+	] as const)("compares canonical UUIDs in native byte order (%s), including nulls and ties", (direction) => {
+		type Row = { token: string | null; id: number };
+		const tokens = [
+			"00000000-0000-0000-0000-000000000000",
+			"00000000-0000-0000-0000-00000000000f",
+			"00000000-0000-0000-0000-000000000010",
+			"00000000-0000-0000-0001-000000000000",
+			"00000000-0000-0001-0000-000000000000",
+			"00000000-0001-0000-0000-000000000000",
+			"00000001-0000-0000-0000-000000000000",
+			"7fffffff-ffff-ffff-ffff-ffffffffffff",
+			"80000000-0000-0000-0000-000000000000",
+			"ffffffff-ffff-ffff-ffff-ffffffffffff",
+		];
+		const rows: Row[] = tokens.map((token, id) => ({ token, id }));
+		rows.push({ token: tokens[0], id: 20 });
+		for (const nulls of ["first", "last"] as const) {
+			const order = createPaginationOrdering<Row>([
+				{ column: "token", direction, nulls },
+				{ column: "id" },
+			]);
+			const nullRow = { token: null, id: 21 };
+			const ordered =
+				direction === "asc"
+					? [rows[0], rows[10], ...rows.slice(1, 10)]
+					: [...rows.slice(1, 10).reverse(), rows[0], rows[10]];
+			expect(
+				[...rows].reverse().concat(nullRow).sort(order.compare),
+			).toEqual(
+				nulls === "first"
+					? [nullRow, ...ordered]
+					: [...ordered, nullRow],
+			);
+			expect(
+				order.createDemand({ after: rows[8], limit: 2 }).after,
+			).toEqual([tokens[8], 8]);
+		}
+	});
+
+	it.each([
+		"FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF",
+		"00000000000000000000000000000000",
+		"{00000000-0000-0000-0000-000000000000}",
+		"00000000-0000-0000-0000-00000000000g",
+	])("rejects noncanonical UUID decoding: %s", (token) => {
+		const order = createPaginationOrdering<{ token: string }>([
+			{ column: "token" },
+		]);
+		expect(() => order.compare({ token }, { token })).toThrow(
+			/supported uuid decoding/,
+		);
+		expect(() =>
+			order.createDemand({ after: { token }, limit: 1 }),
+		).toThrow(/supported uuid decoding/);
 	});
 
 	it.each([

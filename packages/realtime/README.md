@@ -1036,8 +1036,10 @@ The helper has no default maximum; use `validate` to enforce the application's
 limit when sealing, as in the example above.
 
 The initial supported ordering types are PostgreSQL `bool`, `int2`, `int4`,
-`text`, `varchar` and `uuid`, using default result decoding. Text and UUID keys
-use explicit `C` collation, matched locally by Unicode code-point order. The
+`text`, `varchar` and `uuid`, using default result decoding. Text keys use
+explicit `C` collation, matched locally by Unicode code-point order. UUIDs use
+native PostgreSQL UUID ordering, matched locally by the lexical order of their
+canonical lowercase strings; UUID columns are not converted to text. The
 pagination wrapper waits for the parent’s existing admission metadata before
 constructing the first demand. It checks the actual output OIDs, codecs and
 active parsers, then automatically adds supported type mappings to the demand;
@@ -1047,10 +1049,12 @@ result metadata for inspection, without loading parent rows.
 
 The application forwards that demand through its existing transport. The server
 helper validates its untrusted mappings and boundary values, then emits ordinary
-parameterized subset SQL, including explicit casts and C collation. In particular,
-UUIDs compare as their canonical text on both sides. The Realtime engine has no
-pagination-specific interpretation; generic subset authorization and validation
-still apply. The optional `validate` hook can further restrict ordering or limits.
+parameterized subset SQL, including explicit UUID cursor casts and C collation
+for text keys. Native UUID comparisons allow PostgreSQL's security barrier to
+push down leakproof UUID predicates without a UUID-to-text conversion. The
+barrier and the rest of the query still determine the final plan. The Realtime
+engine has no pagination-specific interpretation; generic subset authorization
+and validation still apply. The optional `validate` hook can further restrict ordering or limits.
 The type tags are caller-supplied mappings, not a schema attestation. The helper
 checks the supported mappings and boundary values without fetching the parent's
 schema. Altered tags may cause cast errors or different ordering within the
