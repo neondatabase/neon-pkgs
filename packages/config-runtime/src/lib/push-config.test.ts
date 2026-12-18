@@ -2070,6 +2070,49 @@ describe("pushConfig", () => {
 			});
 		});
 
+		test("does not cache an upload when the slug is recreated before its name is set", async () => {
+			const { options, policy } = setup();
+			const { api } = options;
+			const rename = api.updateBranchFunction.bind(api);
+			let recreated = false;
+			api.updateBranchFunction = async (
+				projectId,
+				branchId,
+				slug,
+				input,
+			) => {
+				if (!recreated) {
+					// Between the upload and the name update, another deploy deletes this
+					// slug and recreates it with different code. The recreated function is at
+					// version 1 too, so the version alone cannot tell the uploads apart.
+					recreated = true;
+					await api.deleteBranchFunction(projectId, branchId, slug);
+					await api.deployBranchFunction(projectId, branchId, slug, {
+						bundle: zipSync({
+							"index.mjs": Buffer.from("export default 'other'"),
+						}),
+						runtime: "nodejs24",
+						environment: {},
+					});
+				}
+				return rename(projectId, branchId, slug, input);
+			};
+			const result = await apply(policy(), options);
+			expect(result.applied).toContainEqual(
+				expect.objectContaining({
+					identifier: "function:report",
+					action: "create",
+				}),
+			);
+			const after = await plan(policy(), options);
+			expect(after.applied).toContainEqual(
+				expect.objectContaining({
+					identifier: "function:report",
+					action: "update",
+				}),
+			);
+		});
+
 		test("checks all skipped functions and gets new URLs in one final listing", async () => {
 			const { options, policy } = setup();
 			const { api } = options;

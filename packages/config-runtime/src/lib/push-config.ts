@@ -871,7 +871,15 @@ async function reconcileFunction(
 	}
 	ctx.deploymentIdBySlug.set(fn.slug, deployment.id);
 	const named = await applyFunctionName(step, ctx);
-	if (cacheDir && hash && named) {
+	// Record the upload only when the name update reports the deployment this call created. If
+	// the slug was deleted and recreated in between, the recorded digest would bind this ZIP to
+	// the other function's code.
+	if (
+		cacheDir &&
+		hash &&
+		named &&
+		isSameDeployment(named.currentDeployment, deployment)
+	) {
 		await recordDeployment(
 			cacheDir,
 			fn.slug,
@@ -892,6 +900,22 @@ async function reconcileFunction(
 			...functionEnvDetails(fn),
 		},
 	};
+}
+
+/**
+ * True when `current` is the deployment record `created` returned. Both carry the platform's
+ * creation time, so a same-version deployment of a recreated function does not match.
+ */
+function isSameDeployment(
+	current: NeonFunctionDeploymentSnapshot | undefined,
+	created: NeonFunctionDeploymentSnapshot,
+): boolean {
+	return (
+		current !== undefined &&
+		created.createdAt !== undefined &&
+		current.id === created.id &&
+		current.createdAt === created.createdAt
+	);
 }
 
 function createApiFromOptions(options: PushConfigOptions): NeonApi {

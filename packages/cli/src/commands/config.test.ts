@@ -80,6 +80,7 @@ class FakeNeonApi implements NeonApi {
 		slug: string;
 		input: DeployFunctionInput;
 	}[] = [];
+	private deploymentRecords = 0;
 	readonly enableRealtimeCalls: Array<{
 		projectId: string;
 		branchId: string;
@@ -344,12 +345,16 @@ class FakeNeonApi implements NeonApi {
 				invocationUrl: `https://${branchId}.fake.neon.tech/functions/${slug}`,
 			});
 		}
+		this.deploymentRecords += 1;
+		const createdAt = new Date(
+			Date.UTC(2026, 0, 1) + this.deploymentRecords * 1000,
+		).toISOString();
 		const fn = this.functions.get(slug);
 		if (fn) {
 			fn.activeDeploymentId = 1;
-			fn.currentDeployment = { id: 1, status: "completed" };
+			fn.currentDeployment = { id: 1, status: "completed", createdAt };
 		}
-		return { id: 1, status: "completed" };
+		return { id: 1, status: "completed", createdAt };
 	}
 
 	async getBranchFunction(

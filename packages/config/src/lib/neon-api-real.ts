@@ -298,6 +298,7 @@ const functionDeploymentSchema = z.object({
 	status: z.string(),
 	runtime: z.string().optional(),
 	error: z.string().optional(),
+	created_at: z.string().optional(),
 });
 const neonFunctionSchema = z.object({
 	id: z.string(),
@@ -2231,6 +2232,9 @@ function deploymentToSnapshot(
 		id: deployment.id,
 		status: normalizeDeploymentStatus(deployment.status),
 		...(deployment.error === undefined ? {} : { error: deployment.error }),
+		...(deployment.created_at === undefined
+			? {}
+			: { createdAt: deployment.created_at }),
 	};
 }
 
