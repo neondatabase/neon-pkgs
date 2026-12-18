@@ -235,11 +235,8 @@ export function spendingLimitErrorMessage(
 	if (code === "SPENDING_LIMIT_EXCEEDED") {
 		const detail = message?.trim()
 			? message
-			: "Organization spending limit reached.";
-		if (detail.toLowerCase().includes("organization billing")) {
-			return `${code}: ${detail}`;
-		}
-		return `${code}: ${detail} Ask an Organization Admin to increase or disable the spending limit in Organization Billing. Other restrictions may still apply.`;
+			: "Organization spending limit reached. See Organization Billing.";
+		return `${code}: ${detail}`;
 	}
 	if (code === "INSUFFICIENT_ORG_PERMISSIONS") {
 		return `${code}: ${message ?? "Permission denied."} An Organization Admin must make this change.`;
