@@ -202,6 +202,43 @@ describe("config add", () => {
 		expect(stderr).toContain("Next: `neon config plan` to preview");
 	});
 
+	test.each([
+		["1.16.0", "export const keys = [];\n", false],
+		[
+			"1.17.0",
+			'export const LAKEBASE_SEARCH_EXTENSIONS = ["lakebase_vector", "lakebase_text"];\n',
+			true,
+		],
+	])("add search with the project's @neon/config %s", async (version, dist, writes) => {
+		writeFileSync(join(workspace, "neon.ts"), renderNeonConfig([]));
+		mkdirSync(join(workspace, "node_modules/@neon/config/dist"), {
+			recursive: true,
+		});
+		writeFileSync(
+			join(workspace, "node_modules/@neon/config/package.json"),
+			JSON.stringify({ version }),
+		);
+		writeFileSync(
+			join(workspace, "node_modules/@neon/config/dist/index.js"),
+			dist,
+		);
+		const before = read("neon.ts");
+		const add = addCmd({
+			cwd: workspace,
+			target: { kind: "service", service: "search" },
+		});
+
+		if (writes) {
+			await add;
+			expect(read("neon.ts")).toContain("search: true,");
+		} else {
+			await expect(add).rejects.toThrow(
+				"The project's @neon/config 1.16.0 predates `search`, so a neon.ts declaring it would stop loading. Upgrade @neon/config in the project first.",
+			);
+			expect(read("neon.ts")).toBe(before);
+		}
+	});
+
 	test("add realtime writes repeatable allowed origins", async ({
 		testCliCommand,
 	}) => {

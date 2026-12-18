@@ -81,7 +81,10 @@ import {
 	planPythonFunction,
 	terminalPrompter,
 } from "../functions/add_python.js";
-import { pythonFunctionsConfigProblem } from "../functions/scaffold.js";
+import {
+	pythonFunctionsConfigProblem,
+	searchConfigProblem,
+} from "../functions/scaffold.js";
 import { log } from "../log.js";
 import {
 	deprecatedServiceMessage,
@@ -1226,6 +1229,11 @@ export const addCmd = async (props: ConfigAddProps): Promise<void> => {
 		);
 	}
 
+	if (props.target.kind === "service" && props.target.service === "search") {
+		const problem = searchConfigProblem(dirname(configPath));
+		if (problem) throw new Error(problem);
+	}
+
 	// The handler goes first: a neon.ts pointing at a file that was never written fails at
 	// deploy time, while a handler without a declaration is just a file.
 	if (plan.sourceFile) {
@@ -1373,7 +1381,7 @@ export const builder = (argv: yargs.Argv) =>
 					)
 					.command(
 						"search",
-						"Install Lakebase Search (search: true): the lakebase_vector and lakebase_text extensions, on Postgres 16 or later",
+						"Declare Lakebase Search (search: true). `config apply` installs the lakebase_vector and lakebase_text extensions on Postgres 16 or later",
 						addSharedOptions,
 						(args) =>
 							addCmd(
