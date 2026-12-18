@@ -10,6 +10,7 @@ import {
 	zListProjectsQuery,
 	zRestoreSnapshotQuery,
 	zSetOrganizationSpendingLimitBody,
+	zUpdateProjectBranchRoleBody,
 } from "./schemas.js";
 
 interface OpenApiOperation {
@@ -38,6 +39,16 @@ const generatedSchemaSource = readFileSync(
 );
 
 describe("generated operation coverage", () => {
+	test("a role update must contain an authentication type", () => {
+		expect(
+			zUpdateProjectBranchRoleBody.safeParse({ role: {} }).success,
+		).toBe(false);
+		for (const type of ["password", "oidc"]) {
+			const body = { role: { type } };
+			expect(zUpdateProjectBranchRoleBody.parse(body)).toEqual(body);
+		}
+	});
+
 	test("matches every operationId in the vendored OpenAPI document", () => {
 		expect(operationIds).toHaveLength(197);
 		expect([...operationIds].sort()).toEqual(specOperationIds);

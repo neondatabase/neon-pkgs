@@ -587,7 +587,9 @@ Branch-scoped Neon Functions (beta).
 | `get({ projectId, branchId, slug })` | `NeonFunction` | |
 | `update({ projectId, branchId, slug, …input })` | `NeonFunction` | `input`: `{ name? }` |
 | `delete({ projectId, branchId, slug })` | **→void** | |
-| `deploy({ projectId, branchId, slug, …input })` | `NeonFunctionDeployment` | multipart — `input`: `{ zip?: Blob \| File, runtime?: "nodejs24" \| "python314", environment?: string, config?: string }` (`environment` patches write-only secret variables and `config` patches config variables the API returns; each is a JSON-encoded `Record<string, string>`) |
+| `deploy({ projectId, branchId, slug, …input })` | `NeonFunctionDeployment` | multipart `input`: `{ zip?: Blob \| File, runtime?: "nodejs24" \| "python314", environment?: string, config?: string, concurrency?: number }` (`environment` patches write-only secret variables and `config` patches config variables the API returns; each is a JSON-encoded `Record<string, string>`) |
+
+On supported projects, `concurrency` limits simultaneous WebSocket connections per instance (1 to 1,000, subject to your project's limit). HTTP requests don't count. After the first deployment, you can send `concurrency` alone to reuse the last successful bundle. Omit it to keep the last successful setting or Neon's default.
 
 ```ts
 // Deploy a bundled index.mjs inside a zip (first deploy must include zip)

@@ -9453,7 +9453,7 @@
             ],
             "post": {
                 "summary": "Query branch logs",
-                "description": "Returns logs emitted by services running on the specified branch,\nordered by timestamp according to `sort_order`.\n\nAll supplied filters are combined with `AND`: a record is returned only\nwhen it matches every filter. `minimum_severity` and `severity_text` are\nindependent filters, so setting both requires a record to clear the\nseverity floor *and* match the exact severity text.\n\nSupply `logql` instead of the structured filters to run a raw LogQL\nexpression. Combining it with any structured filter is rejected rather\nthan silently ignored; `limit`, `sort_order`, and the time window still\napply, because those bound the query rather than form part of the\nexpression.\n\n`source=neon_auth` returns a 404 `telemetry_not_enabled` response when\nNeon Auth logs are not enabled for this project.\n\n`source=ai_gateway` returns a 404 `telemetry_not_enabled` response when\nAI Gateway logs are not enabled for this project.\n\nGive the window either as `since` \u2014 a duration ending at `end_time`, or\nat the current time when `end_time` is omitted \u2014 or as an explicit\n`start_time`. Supplying both is rejected.\n\nA response can exceed the requested `limit` to keep a timestamp group\nwhole, up to a maximum of 2,000 records. When `next_cursor` is present,\npass it back as `cursor` to fetch the next page, repeating the time range\nand every filter unchanged. A truncated response can have no\n`next_cursor` when a timestamp group exceeds 2,000 records or a read\nbudget. That cursor sequence then cannot resume the remaining group or\nlater records. A smaller page or time window cannot split records at\nthe same timestamp.\n\nIf no time range is supplied, the query covers the previous hour. The\nmaximum supported time range is seven days. `end_time` is exclusive.\n\n**Note**: This endpoint is currently in Private Beta.\n",
+                "description": "Returns logs emitted by services running on the specified branch,\nordered by timestamp according to `sort_order`.\n\nAll supplied filters are combined with `AND`: a record is returned only\nwhen it matches every filter. `minimum_severity` and `severity_text` are\nindependent filters, so setting both requires a record to clear the\nseverity floor *and* match the exact severity text.\n\nSupply `logql` instead of the structured filters to run a raw LogQL\nexpression. Combining it with any structured filter is rejected rather\nthan silently ignored; `limit`, `sort_order`, and the time window still\napply, because those bound the query rather than form part of the\nexpression.\n\n`source=neon_auth` returns a 404 `telemetry_not_enabled` response when\nNeon Auth logs are not enabled for this project.\n\n`source=ai_gateway` returns a 404 `telemetry_not_enabled` response when\nAI Gateway logs are not enabled for this project.\n\nGive the window either as `since` \u2014 a duration ending at `end_time`, or\nat the current time when `end_time` is omitted \u2014 or as an explicit\n`start_time`. Supplying both is rejected.\n\nA response can exceed the requested `limit` to keep a timestamp group\nwhole, up to a maximum of 2,000 records. When `next_cursor` is present,\npass it back as `cursor` to fetch the next page, repeating the time range\nand every filter unchanged. A truncated response can have no\n`next_cursor` when a timestamp group exceeds 2,000 records or a read\nbudget. That cursor sequence then cannot resume the remaining group or\nlater records. A smaller page or time window cannot split records at\nthe same timestamp.\n\nIf no time range is supplied, the query covers the previous hour. The\nmaximum supported time range is seven days. `end_time` is exclusive.\n\nUse this operation when you want API v2's JSON `logs` records: it accepts\nstructured filters or a `logql` expression and provides `next_cursor`\nwhen page continuation is safe. For example, a structured request body\ncan be `{\"since\":\"15m\",\"service_name\":\"postgres\",\"limit\":100}`.\n\nIf your client expects Loki's `streams` envelope, use the Console\ntelemetry route\n`GET /telemetry/v1/projects/{project_id}/branches/{branch_id}/loki/api/v1/query_range`\nwith a supported LogQL `query`, for example\n`{service_name=\"postgres\"} |= \"ERROR\"`, and a time window such as\n`since=15m`. A row-capped result can include a `warnings` entry. This\nroute has no cursor field; the two surfaces have different request and\nresponse contracts.\n\n**Note**: This endpoint is currently in Private Beta.\n",
                 "tags": [
                     "Logs"
                 ],
@@ -9534,7 +9534,7 @@
             ],
             "get": {
                 "summary": "List branch log fields",
-                "description": "Lists the low-cardinality log fields observed on this branch whose\ndistinct values can be discovered with the log field-values endpoint.\n\nThe set is computed per branch and grows as new fields are observed, so\ntreat it as data rather than a fixed list: discover a field here, then\npass it as `field_name` to the field-values endpoint.\n\n**Note**: This endpoint is currently in Private Beta.\n",
+                "description": "Read `fields` to discover names accepted for value lookup, such as\n`service_name` and `entity_type`; it does not list every stored attribute.\nDiscover Loki names separately with\n`GET /telemetry/v1/projects/{project_id}/branches/{branch_id}/loki/api/v1/labels`.\nIts sibling `/label/{name}/values` returns `status`/`data`, with optional\n`warnings` when capped; API v2 returns `values`/`is_truncated`. Neither\npaginates. API v2 rejects unadvertised names with `unknown_field`;\nLoki returns empty `data` for unsupported names.\n\n**Note**: This endpoint is currently in Private Beta.\n",
                 "tags": [
                     "Logs"
                 ],
@@ -9542,7 +9542,7 @@
                 "operationId": "listProjectBranchLogFields",
                 "responses": {
                     "200": {
-                        "description": "Log fields available for value discovery on this branch",
+                        "description": "Log field names available for value discovery",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -9595,7 +9595,7 @@
                 {
                     "name": "field_name",
                     "in": "path",
-                    "description": "The log field whose distinct values should be returned. Must be one of\nthe names returned by the log fields endpoint for this branch.\n",
+                    "description": "The log field whose distinct values should be returned. Must be one of\nthe names returned by the log fields endpoint.\n",
                     "required": true,
                     "schema": {
                         "type": "string",
@@ -9605,7 +9605,7 @@
             ],
             "get": {
                 "summary": "List branch log field values",
-                "description": "Lists the distinct values observed for a low-cardinality log field in\nthe requested time range. Call the log fields endpoint first to learn\nwhich `field_name` values this branch supports; a field that branch has\nnever emitted is rejected with `unknown_field`.\n\nGive the window either as `since` or as an explicit `start_time`;\nsupplying both is rejected. If neither is given, the previous six hours\nare used. The maximum supported time range is seven days.\n\n**Note**: This endpoint is currently in Private Beta.\n",
+                "description": "Lists distinct values of a field advertised by the log fields endpoint\nin the requested window. Other names return `unknown_field`; an\nadvertised field with no values in the window returns an empty list.\n\nChoose `since` or `start_time`, never both. The default window is the\nprevious six hours; the maximum is seven days.\n\n**Note**: This endpoint is currently in Private Beta.\n",
                 "tags": [
                     "Logs"
                 ],
@@ -10672,7 +10672,7 @@
             ],
             "post": {
                 "summary": "Deploy code to a function",
-                "description": "Creates a deployment for the function. Supply any subset of zip,\nenvironment, config, and runtime; omitted fields inherit the\nfunction's latest successful deployment. A deployment whose build\nfailed is never inherited from, so resend its changes with the next\ndeployment. At least one field must be supplied. The first deployment\nof a function must include zip. The newest deployment becomes active.\n\nEnvironment variables are classified per name as either a **secret**\n(write-only; set through `environment`) or **config** (readable; set\nthrough `config`). A name is in exactly one class. A secret can never be\nreclassified as config (`409`); a config variable can be made a secret by\nsetting it through `environment`.\n\n**Note**: This endpoint is currently in Beta.\n",
+                "description": "Creates a deployment for the function. Supply any subset of zip,\nenvironment, config, runtime, and concurrency; omitted fields inherit\nthe function's latest successful deployment. A deployment whose build\nfailed is never inherited from, so resend its changes with the next\ndeployment. At least one field must be supplied. The first deployment\nof a function must include zip. The newest deployment becomes active.\nA deployment that changes only concurrency reuses the latest successful\ndeployment's bundle.\n\nEnvironment variables are classified per name as either a **secret**\n(write-only; set through `environment`) or **config** (readable; set\nthrough `config`). A name is in exactly one class. A secret can never be\nreclassified as config (`409`); a config variable can be made a secret by\nsetting it through `environment`.\n\n**Note**: This endpoint is currently in Beta.\n",
                 "tags": [
                     "Functions"
                 ],
@@ -11902,7 +11902,19 @@
                     "mark_migration_prepared",
                     "update_catalog",
                     "epc_sync",
-                    "epc_endpoint_intent"
+                    "epc_endpoint_intent",
+                    "upgrade_pg_version_precheck",
+                    "upgrade_pg_version_fence",
+                    "upgrade_pg_version_prepare",
+                    "upgrade_pg_version_run",
+                    "upgrade_pg_version_delete_worker",
+                    "upgrade_pg_version_create_target",
+                    "upgrade_pg_version_validate_target",
+                    "upgrade_pg_version_cutover",
+                    "upgrade_pg_version_restore",
+                    "upgrade_pg_version_restart_compute",
+                    "upgrade_pg_version_rollback",
+                    "upgrade_pg_version_cleanup"
                 ]
             },
             "OperationStatus": {
@@ -14469,6 +14481,9 @@
             },
             "ConnectionURIsOptionalResponse": {
                 "type": "object",
+                "x-sensitive": [
+                    "connection_uris"
+                ],
                 "properties": {
                     "connection_uris": {
                         "type": "array",
@@ -14745,6 +14760,31 @@
                     "updated_at": "2022-11-23T17:42:25Z"
                 }
             },
+            "RoleAttributes": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "createdb": {
+                        "type": "boolean"
+                    },
+                    "createrole": {
+                        "type": "boolean"
+                    },
+                    "bypassrls": {
+                        "type": "boolean"
+                    }
+                }
+            },
+            "RoleMembershipRequest": {
+                "type": "array",
+                "maxItems": 1,
+                "items": {
+                    "type": "string",
+                    "enum": [
+                        "neon_superuser"
+                    ]
+                }
+            },
             "RoleCreateRequest": {
                 "type": "object",
                 "required": [
@@ -14753,7 +14793,7 @@
                 "properties": {
                     "role": {
                         "type": "object",
-                        "description": "Properties of the role to create.",
+                        "description": "Properties of the role to create. Omitted membership_roles defaults to\n[\"neon_superuser\"]. To set attributes, explicitly send membership_roles: [].\n",
                         "required": [
                             "name"
                         ],
@@ -14779,10 +14819,9 @@
                 "properties": {
                     "role": {
                         "type": "object",
+                        "description": "Properties of the role to update. Omitted attributes and membership_roles\nremain unchanged. Attributes can only be set without neon_superuser membership;\nsend membership_roles: [] to remove that membership in the same request.\n",
                         "additionalProperties": false,
-                        "required": [
-                            "type"
-                        ],
+                        "minProperties": 1,
                         "properties": {
                             "type": {
                                 "type": "string",
@@ -18508,7 +18547,7 @@
                             "conflicting_filters",
                             "response_too_large"
                         ],
-                        "description": "Machine-readable reason shared by the query and field-values endpoints.\n`invalid_cursor`, `invalid_logql`, `conflicting_filters`, and\n`response_too_large` apply only to the query endpoint.\n- `time_range_too_large`: the requested window spans more than seven days.\n- `invalid_time_range`: `end_time` is not after `start_time`.\n- `conflicting_time_range`: both `since` and `start_time` were supplied.\n- `invalid_cursor`: the supplied `cursor` is malformed, expired, or was issued for a\n  different query.\n- `unknown_field`: the requested `field_name` is not one of the fields the log fields\n  endpoint reports for this branch.\n- `invalid_logql`: the effective log query is malformed, uses an unsupported\n  construct, or exceeds 16,384 bytes after structured filters are compiled,\n  values are quoted, and source exclusions are applied. The size limit applies\n  to both raw `logql` and structured requests, including `body_contains`.\n- `conflicting_filters`: `logql` was supplied alongside one or more structured\n  filters. Use one or the other.\n- `response_too_large`: the first read used to construct the requested page\n  exceeds a read budget. This applies to every page request, including a\n  request with `cursor`. See the query response limits below.\n"
+                        "description": "Machine-readable reason shared by the query and field-values endpoints.\n`invalid_cursor`, `invalid_logql`, `conflicting_filters`, and\n`response_too_large` apply only to the query endpoint.\n- `time_range_too_large`: the requested window spans more than seven days.\n- `invalid_time_range`: `end_time` is not after `start_time`.\n- `conflicting_time_range`: both `since` and `start_time` were supplied.\n- `invalid_cursor`: the supplied `cursor` is malformed, expired, or was issued for a\n  different query.\n- `unknown_field`: the requested `field_name` is not one of the names the log fields\n  endpoint returns.\n- `invalid_logql`: the effective log query is malformed, uses an unsupported\n  construct, or exceeds 16,384 bytes after structured filters are compiled,\n  values are quoted, and source exclusions are applied. The size limit applies\n  to both raw `logql` and structured requests, including `body_contains`.\n- `conflicting_filters`: `logql` was supplied alongside one or more structured\n  filters. Use one or the other.\n- `response_too_large`: the first read used to construct the requested page\n  exceeds a read budget. This applies to every page request, including a\n  request with `cursor`. See the query response limits below.\n"
                     }
                 }
             },
@@ -18593,7 +18632,7 @@
                     "logql": {
                         "type": "string",
                         "minLength": 1,
-                        "description": "Escape hatch for selections the structured filters cannot express: a\nraw LogQL expression, evaluated against this branch's log stream.\n\nSupported forms include one stream selector with `=`, `!=`, `=~`,\nand `!~` matchers, followed by optional line filters using `|=`,\n`!=`, `|~`, and `!~`. Matcher and filter values must be quoted strings.\nFor example, `{service_name=\"postgres\"} |= \"ERROR\"` selects matching\nlog lines containing `ERROR`. Parser stages such as `| json` and\n`| logfmt`, aggregations, formatting stages such as `label_format`,\n`unwrap`, binary expressions, and multiple stream selectors are not\nsupported. Unsupported expressions return `invalid_logql`.\n\nSupplying this alongside any structured filter is rejected with\n`conflicting_filters`. `limit`, `sort_order`, and the time window\nstill apply. The supported query-language subset may evolve;\nprefer structured filters where they suffice.\n",
+                        "description": "LogQL over this branch's logs: one selector with `=`, `!=`, `=~`,\nor `!~` matchers, optional string metadata predicates (`| name=\"value\"`),\nand line filters (`|=`, `!=`, `|~`, `!~`). Quote matcher/filter values.\nMetadata uses normalized scalar attribute names, for example\n`{entity_type=\"pg_endpoint\"} | log_source=\"postgres\"`.\n\nParser/formatting stages (`json`, `logfmt`, `label_format`, `unwrap`),\naggregations, binary expressions and multiple selectors return\n`invalid_logql`. Combining LogQL with structured filters returns\n`conflicting_filters`; time, `limit`, and `sort_order` still apply.\nThe subset may evolve; prefer structured filters when sufficient.\n",
                         "example": "{entity_type=\"function\"} |~ \"(?i)timeout\""
                     }
                 }
@@ -18692,7 +18731,7 @@
                 "properties": {
                     "fields": {
                         "type": "array",
-                        "description": "Log field names observed on this branch, each usable as `field_name`\non the log field-values endpoint. Computed per branch rather than\nfixed by this specification, so clients should not assume a\nparticular set.\n",
+                        "description": "The low-cardinality stream-label names currently returned for value\ndiscovery include `service_name`, `severity_text`, `scope_name`, and\n`entity_type`. Read this array to discover names available for value\nlookup; it does not enumerate every stored log attribute.\n",
                         "items": {
                             "type": "string"
                         }
@@ -19252,6 +19291,11 @@
                     "memory_mib": {
                         "type": "integer",
                         "format": "int32"
+                    },
+                    "concurrency": {
+                        "type": "integer",
+                        "format": "int32",
+                        "description": "The ceiling set for this deployment, the most WebSocket connections one instance holds at once. Absent means Neon's default applies."
                     },
                     "runtime": {
                         "type": "string"
@@ -19848,7 +19892,7 @@
                     },
                     "runtime": {
                         "type": "string",
-                        "description": "The function's runtime. Without it, a new function runs on\n`nodejs24` and an existing one keeps its runtime; a function's\nruntime never changes, so naming a different one is refused.\n`python314` runs a Python ASGI app from a bundle the Neon CLI\nbuilds. It is available only to accounts it is enabled for;\nothers get HTTP 403.\n",
+                        "description": "The function's runtime. Without it, a new function runs on\n`nodejs24` and an existing one keeps its runtime; a function's\nruntime never changes, so naming a different one is refused.\n`python314` runs a Python ASGI app from a bundle the Neon CLI\nbuilds. It is available only to accounts it is enabled for;\nothers get HTTP 403 with code `function_runtime_unavailable`.\n",
                         "enum": [
                             "nodejs24",
                             "python314"
@@ -19861,6 +19905,13 @@
                     "config": {
                         "type": "string",
                         "description": "Optional JSON object (a string-to-string map) patching the\ndeployment's CONFIG variables, with the same patch semantics as\n`environment`. Config values are encrypted at rest but ARE returned\nby the API (the `config` map), so use it only for values that may\nbe read back. Setting a value for a name that is currently a secret\nis rejected (409, `secret_reclassified`): a secret never becomes\nreadable. Delete the secret first, then set the config variable in a\nlater deployment. While config variables are not yet available for\nthe project, a deployment that supplies `config` is rejected (400,\n`function_config_variables_unavailable`).\n"
+                    },
+                    "concurrency": {
+                        "type": "integer",
+                        "format": "int32",
+                        "minimum": 1,
+                        "maximum": 1000,
+                        "description": "Maximum number of WebSocket connections one instance of the\nfunction holds at the same time. A WebSocket stays on the\ninstance that accepted it until it closes, so this bounds how\nmany sessions share one instance's CPU, memory and failures.\nHTTP requests do not count toward it; Neon sets HTTP\nconcurrency per instance. If you omit it, Neon keeps the value\nyou last set on a successful deployment, or applies its\ndefault. Supplying it is rejected with 400 where it is not\navailable for your project, and so are values above the limit\ncurrently allowed for your project.\n"
                     }
                 }
             }
