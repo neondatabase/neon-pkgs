@@ -67,6 +67,7 @@ export async function buildFunctionFiles(
 			await import("./python/bundle.js");
 		const bundle = await buildPythonFunctionBundle({
 			...pythonBundleOptionsFor(fn),
+			exclude: options.functionCacheDir ? [options.functionCacheDir] : [],
 			uvOverride: options.uvOverride,
 			onWarning: options.onWarning,
 		});

@@ -928,7 +928,7 @@ neon deploy --branch my-feature --update-existing
 
 Function deploys declared under `functions` are bundled with esbuild by default. A directory `source` is discovered as `index.ts`, then `index.js`, then `index.mjs`. Set `bundler: "none"` to ship a prebuilt directory as-is. `neon function deploy --no-bundle` is the same switch without a `neon.ts`.
 
-`neon config plan` and `neon deploy` compare the bundle (including imports), runtime, and environment patch with the last upload recorded in the CLI config directory. If that deployment is still active and the display name matches, the CLI skips the upload. A fresh checkout on another machine, an out-of-band deployment, or retargeting a custom domain can require another upload. Functions with inline bundlers or packages to stage deploy each time so planning doesn't run callbacks or install packages.
+`neon config plan` and `neon deploy` compare the bundle (including imports), runtime, and environment patch with the last upload recorded in the CLI config directory. If that deployment is still active and the display name matches, the CLI skips the upload. A fresh checkout on another machine, an out-of-band deployment, or retargeting a custom domain can require another upload. Python functions, functions with inline bundlers, and functions that stage packages upload every time so planning can skip builds, callbacks, and package installs.
 
 Before reporting success, `neon deploy` rechecks skipped functions. If a function changed or disappeared during the build, deploy reports a conflict. Run `neon config plan` to review the remaining changes before retrying.
 

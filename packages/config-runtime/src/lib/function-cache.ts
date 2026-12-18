@@ -41,8 +41,8 @@ export function deploymentDigest(
 	functionId: string,
 	version: number,
 ): string {
-	// The type is part of the digest: turning a secret into a config variable keeps its value,
-	// but the API only accepts that change in a deploy.
+	// A type change must reach the API even when the value is unchanged. Neon accepts
+	// config to secret and rejects the reverse with secret_reclassified.
 	const env = Object.keys(fn.env)
 		.sort()
 		.map((key) => [

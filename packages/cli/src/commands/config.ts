@@ -42,7 +42,7 @@ import {
 import chalk from "chalk";
 import type yargs from "yargs";
 import { DEFAULT_API_HOST, getApiClient, type NeonApiClient } from "../api.js";
-import { defaultDir } from "../config.js";
+import { defaultDir, functionCacheDir } from "../config.js";
 import {
 	asRelativeModulePath,
 	type ConfigEdit,
@@ -1831,11 +1831,8 @@ const functionCache = ({
 	configDir,
 }: {
 	configDir?: string;
-}): { functionCacheDir?: string } => ({
-	...(configDir
-		? { functionCacheDir: join(configDir, "function-deployments") }
-		: {}),
-});
+}): { functionCacheDir?: string } =>
+	configDir ? { functionCacheDir: functionCacheDir(configDir) } : {};
 
 export const planCmd = async (props: ConfigProps): Promise<void> => {
 	const { config, resolvedPath } = await loadConfig(props);

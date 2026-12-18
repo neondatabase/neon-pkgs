@@ -101,6 +101,10 @@ export class FakeNeonApi implements NeonApi {
 	>();
 	/** Monotonic per-function deployment counter, keyed by `${projectId}:${branchId}:${slug}`. */
 	private readonly functionDeployments = new Map<string, number>();
+	private readonly functionSecrets = new WeakMap<
+		NeonFunctionSnapshot,
+		Set<string>
+	>();
 	private deploymentRecords = 0;
 	/** Functions a branch lists only through its parent, keyed by `${projectId}:${branchId}:${slug}`. */
 	private readonly inheritedFunctions = new Set<string>();
@@ -1053,6 +1057,26 @@ export class FakeNeonApi implements NeonApi {
 			list.push(fn);
 			this.functions.set(key, list);
 		}
+		const secrets = this.functionSecrets.get(fn) ?? new Set<string>();
+		for (const name of Object.keys(input.config ?? {})) {
+			if (secrets.has(name)) {
+				throw new PlatformError(
+					ErrorCode.Conflict,
+					`Secret ${name} cannot be reclassified as config`,
+					{
+						details: {
+							status: 409,
+							neonCode: "secret_reclassified",
+						},
+					},
+				);
+			}
+		}
+		for (const [name, value] of Object.entries(input.environment)) {
+			if (value === "") secrets.delete(name);
+			else secrets.add(name);
+		}
+		this.functionSecrets.set(fn, secrets);
 		const deployKey = `${projectId}:${branchId}:${slug}`;
 		if (this.inheritedFunctions.delete(deployKey)) {
 			// Neon's first deployment of an inherited function creates the branch's own

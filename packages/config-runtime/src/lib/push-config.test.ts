@@ -2164,9 +2164,10 @@ describe("pushConfig", () => {
 			);
 		});
 
-		test("a dry run does not build a Python function to compare it with the cache", async () => {
+		test("plans Python without building and uploads on every apply", async () => {
 			const { api, projectId } = seededFake();
 			const dir = mkdtempSync(join(fnTmpDir, "py-"));
+			const zip = zipSync({ "main.py": Buffer.from("app = None") });
 			const policy = defineConfig({
 				functions: {
 					api: {
@@ -2182,17 +2183,34 @@ describe("pushConfig", () => {
 				projectId,
 				branchId: "br-main",
 				functionCacheDir: join(dir, "cache"),
-				bundleFunction: vi.fn(async () =>
-					zipSync({ "main.py": Buffer.from("app = None") }),
-				),
+				bundleFunction: vi.fn(async () => zip),
 			};
 			await apply(policy, options);
 			expect(options.bundleFunction).toHaveBeenCalledTimes(1);
-			await plan(policy, options);
+			const update = expect.objectContaining({
+				identifier: "function:api",
+				action: "update",
+			});
+			expect((await plan(policy, options)).applied).toContainEqual(
+				update,
+			);
 			expect(options.bundleFunction).toHaveBeenCalledTimes(1);
+			expect((await apply(policy, options)).applied).toContainEqual(
+				update,
+			);
+			expect(
+				api.history.filter((h) => h.method === "deployBranchFunction"),
+			).toHaveLength(2);
+			expect(
+				(await plan(defineConfig({}), options)).warnings,
+			).toContainEqual(
+				expect.stringContaining(
+					'Function "api" is on this branch but missing from neon.ts',
+				),
+			);
 		});
 
-		test("a secret that becomes a config variable is deployed again", async () => {
+		test("changing a variable's type with the same value reaches the deployment API", async () => {
 			const { options } = setup();
 			const { api } = options;
 			const declared = (config: boolean) =>
@@ -2202,31 +2220,57 @@ describe("pushConfig", () => {
 							name: "App",
 							source: fnSource,
 							env: {
-								TOKEN: config
-									? {
-											value: "abc",
-											required: true,
-											type: "config",
-										}
-									: { value: "abc", required: true },
+								MODE: {
+									value: "compact",
+									required: true,
+									...(config
+										? { type: "config" as const }
+										: {}),
+								},
 							},
 						},
 					},
 				});
-			const deploys = () =>
-				api.history.filter((h) => h.method === "deployBranchFunction")
-					.length;
-			await apply(declared(false), options);
-			expect(deploys()).toBe(1);
-			const planned = await plan(declared(true), options);
-			expect(planned.applied).toContainEqual(
-				expect.objectContaining({
-					identifier: "function:app",
-					action: "update",
-				}),
+			const uploads = () =>
+				api.history.filter((h) => h.method === "deployBranchFunction");
+			const config = declared(true);
+			const secret = declared(false);
+			await apply(config, options);
+			expect(uploads()[0].args[3]).toMatchObject({
+				config: { MODE: "compact" },
+				environment: {},
+			});
+			const update = expect.objectContaining({
+				identifier: "function:app",
+				action: "update",
+			});
+			expect((await plan(secret, options)).applied).toContainEqual(
+				update,
 			);
-			await apply(declared(true), options);
-			expect(deploys()).toBe(2);
+			expect((await apply(secret, options)).applied).toContainEqual(
+				update,
+			);
+			expect(uploads()).toHaveLength(2);
+			expect(uploads()[1].args[3]).toMatchObject({
+				environment: { MODE: "compact" },
+			});
+			expect(uploads()[1].args[3]).not.toHaveProperty("config");
+			const unchanged = expect.objectContaining({
+				identifier: "function:app",
+				action: "noop",
+			});
+			expect((await plan(secret, options)).applied).toContainEqual(
+				unchanged,
+			);
+			await expect(apply(config, options)).rejects.toMatchObject({
+				details: { status: 409, neonCode: "secret_reclassified" },
+			});
+			expect(uploads()[2].args[3]).toMatchObject({
+				config: { MODE: "compact" },
+			});
+			expect((await plan(secret, options)).applied).toContainEqual(
+				unchanged,
+			);
 		});
 
 		test("checks all skipped functions and gets new URLs in one final listing", async () => {

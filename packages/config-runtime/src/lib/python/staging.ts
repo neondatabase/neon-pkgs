@@ -46,7 +46,7 @@ export type StageSourceOptions = {
 	 * developer's directory is never written to.
 	 */
 	destination: string;
-	/** Further files to leave out, as absolute paths, such as a `--context-file` in `source`. */
+	/** Files or directory trees to leave out, as absolute paths. */
 	exclude?: readonly string[];
 	/** The git executable used to read ignore rules. Defaults to `git` on `PATH`. */
 	git?: string;
@@ -80,9 +80,9 @@ export async function stageSource(
 	const source = await realSourceDirectory(slug, options.source);
 	const destination = resolve(options.destination);
 	await prepareDestination(slug, source, destination);
-	const excluded = new Set(
-		(await Promise.all((options.exclude ?? []).map(excludedPaths))).flat(),
-	);
+	const excluded = (
+		await Promise.all((options.exclude ?? []).map(excludedPaths))
+	).flat();
 
 	const copier = new Copier(slug, source, destination, excluded, git);
 	await copier.copySource();
@@ -100,7 +100,7 @@ export async function stageSource(
 }
 
 /**
- * The real paths to leave out for one excluded file. Its directory is resolved as the
+ * The real paths to leave out for one excluded entry. Its directory is resolved as the
  * source is, so the path matches how the copy reaches it. When the file is a symlink, its
  * target is left out too: the link must neither be copied as what it points to, nor fail
  * the copy for pointing outside the source.
@@ -134,7 +134,7 @@ class Copier {
 		private readonly slug: string,
 		private readonly sourceRoot: string,
 		private readonly destinationRoot: string,
-		private readonly excluded: ReadonlySet<string>,
+		private readonly excluded: readonly string[],
 		private readonly git: string,
 	) {}
 
@@ -196,7 +196,7 @@ class Copier {
 		// By where it really is too: a linked directory reaches a file under another path.
 		if (
 			this.isExcluded(destinationPath, segments) ||
-			this.excluded.has(absolute)
+			this.isExcludedPath(absolute)
 		)
 			return;
 
@@ -212,7 +212,17 @@ class Copier {
 
 		if (stats.isSymbolicLink()) {
 			await this.copySymlink(absolute, destinationPath);
-		} else if (stats.isDirectory()) {
+			return;
+		}
+		// Git still lists indexed descendants after a parent becomes a symlink.
+		// lstat only identifies a link at the last path component.
+		if (
+			segments.length > 1 &&
+			this.excluded.length > 0 &&
+			this.isExcludedPath(await realpath(absolute))
+		)
+			return;
+		if (stats.isDirectory()) {
 			await this.copyDirectory(absolute, destinationPath, directoryMode);
 		} else if (stats.isFile()) {
 			await this.copyFile(absolute, destinationPath, stats.mode);
@@ -230,7 +240,7 @@ class Copier {
 			);
 		}
 		// Another name for a file left out, such as the env file: left out too.
-		if (this.excluded.has(target)) return;
+		if (this.isExcludedPath(target)) return;
 		if (!isInside(target, this.sourceRoot)) {
 			throw new PlatformError(
 				ErrorCode.InvalidConfig,
@@ -282,6 +292,10 @@ class Copier {
 		return known;
 	}
 
+	private isExcludedPath(path: string): boolean {
+		return this.excluded.some((root) => isInside(path, root));
+	}
+
 	private isExcluded(destinationPath: string, segments: string[]): boolean {
 		if (segments.some((segment) => EXCLUDED_DIRECTORIES.has(segment)))
 			return true;
@@ -290,7 +304,7 @@ class Copier {
 		// git lists a file under a root `.neon/` as one path, which walking never reaches.
 		if (EXCLUDED_AT_ROOT.has(destinationPath.split("/")[0] ?? ""))
 			return true;
-		return this.excluded.has(
+		return this.isExcludedPath(
 			join(this.sourceRoot, ...destinationPath.split("/")),
 		);
 	}
