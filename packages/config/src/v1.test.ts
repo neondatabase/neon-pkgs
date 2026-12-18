@@ -54,6 +54,7 @@ describe("@neon/config public value surface", () => {
 			  "ErrorCode",
 			  "FUNCTION_ARCHIVE_ENTRIES",
 			  "FUNCTION_SOURCE_ENTRIES",
+			  "LAKEBASE_SEARCH_EXTENSIONS",
 			  "MissingContextError",
 			  "PartialBranchCreateError",
 			  "PlatformError",

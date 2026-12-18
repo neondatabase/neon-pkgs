@@ -38,6 +38,10 @@ export const declaredNeonServices = (config: Config): NeonService[] => {
 	return services;
 };
 
+/** Lakebase Search is a pair of Postgres extensions, so it has no env vars or claimable capability. */
+export const declaresSearch = (config: Config): boolean =>
+	isToggleEnabled(config.search);
+
 export type ClaimableRealtimeOptions = { allowed_origins?: string[] };
 
 /** `preview.realtime: true` enables Realtime without touching allowed origins. */

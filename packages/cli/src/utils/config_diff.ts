@@ -134,6 +134,13 @@ const serviceLabel = (
 	if (identifier === "auth") return "Neon Auth";
 	if (identifier === "dataApi") return "Data API";
 	if (identifier === "realtime") return "Realtime";
+	if (identifier === "search") {
+		const extensions = stringList(details?.extensions);
+		return extensions.length > 0 &&
+			typeof details?.databaseName === "string"
+			? `Lakebase Search (${extensions.join(", ")} in ${details.databaseName})`
+			: "Lakebase Search";
+	}
 	if (identifier.startsWith("bucket:")) {
 		return `bucket ${identifier.slice("bucket:".length)}`;
 	}

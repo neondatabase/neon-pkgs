@@ -31,6 +31,7 @@ import type {
 	NeonDataApiSnapshot,
 	NeonDatabaseSnapshot,
 	NeonEndpointSnapshot,
+	NeonExtensionSnapshot,
 	NeonFunctionDeploymentSnapshot,
 	NeonFunctionSnapshot,
 	NeonProjectSnapshot,
@@ -104,7 +105,7 @@ class FakeNeonApi implements NeonApi {
 			id: projectId,
 			name: "dev-project",
 			regionId: "aws-us-east-1",
-			pgVersion: 17,
+			pgVersion: this.pgVersion,
 		};
 	}
 
@@ -254,6 +255,42 @@ class FakeNeonApi implements NeonApi {
 
 	async disableProjectBranchRealtime(): Promise<void> {
 		this.realtime = { enabled: false, pending: false };
+	}
+
+	/** Lakebase Search ships on Postgres 16+; set to 15 to model an older project. */
+	pgVersion = 17;
+	readonly installedExtensions = new Set<string>();
+
+	async listDatabaseExtensions(
+		_projectId: string,
+		_branchId: string,
+		_databaseName: string,
+		names: readonly string[],
+	): Promise<NeonExtensionSnapshot[]> {
+		if (this.pgVersion < 16) return [];
+		return names.map((name) =>
+			this.installedExtensions.has(name)
+				? { name, installedVersion: "1.0.0" }
+				: { name },
+		);
+	}
+
+	async createDatabaseExtensions(
+		_projectId: string,
+		_branchId: string,
+		_databaseName: string,
+		names: readonly string[],
+	): Promise<void> {
+		for (const name of names) this.installedExtensions.add(name);
+	}
+
+	async dropDatabaseExtensions(
+		_projectId: string,
+		_branchId: string,
+		_databaseName: string,
+		names: readonly string[],
+	): Promise<void> {
+		for (const name of names) this.installedExtensions.delete(name);
 	}
 
 	async listBranchBuckets(): Promise<NeonBucketSnapshot[]> {
@@ -1422,6 +1459,88 @@ describe("config commands", () => {
 		expect(out).toContain(
 			"Utilized services: Postgres, Neon Auth, AI Gateway",
 		);
+	});
+
+	describe("search", () => {
+		it("plan lists the extensions to install and Lakebase Search as a utilized service", async () => {
+			const api = new FakeNeonApi();
+			const { stream, read } = captureOut();
+			const config = writeConfig("export default { search: true };\n");
+
+			await planCmd({
+				...baseProps(api, stream),
+				output: "table",
+				config,
+			});
+
+			const out = stripAnsi(read());
+			expect(out).toContain(
+				"+ Lakebase Search (lakebase_vector, lakebase_text in neondb)",
+			);
+			expect(out).toContain(
+				"Utilized services: Postgres, Lakebase Search",
+			);
+			expect(api.installedExtensions.size).toBe(0);
+			expect(process.exitCode ?? 0).toBe(0);
+		});
+
+		it("apply installs the extensions, and a second plan has no changes", async () => {
+			const api = new FakeNeonApi();
+			const { stream } = captureOut();
+			const config = writeConfig("export default { search: true };\n");
+
+			await applyCmd({ ...baseProps(api, stream), config });
+			expect([...api.installedExtensions].sort()).toEqual([
+				"lakebase_text",
+				"lakebase_vector",
+			]);
+
+			const second = captureOut();
+			await planCmd({ ...baseProps(api, second.stream), config });
+			expect(JSON.parse(second.read()).applied).not.toContainEqual(
+				expect.objectContaining({ identifier: "search" }),
+			);
+		});
+
+		it("plan on Postgres 15 reports the conflict and exits non-zero", async () => {
+			const api = new FakeNeonApi();
+			api.pgVersion = 15;
+			const { stream, read } = captureOut();
+			const config = writeConfig("export default { search: true };\n");
+			const origExitCode = process.exitCode;
+			try {
+				await planCmd({
+					...baseProps(api, stream),
+					output: "table",
+					config,
+				});
+				expect(stripAnsi(read())).toContain(
+					'! search: Database "neondb" cannot install lakebase_vector, lakebase_text. Lakebase Search requires Postgres 16 or later. This project runs Postgres 15.',
+				);
+				expect(process.exitCode).toBe(1);
+			} finally {
+				process.exitCode = origExitCode;
+			}
+		});
+
+		it("apply with search: false refuses without --update-existing and drops with it", async () => {
+			const api = new FakeNeonApi();
+			api.installedExtensions.add("lakebase_vector");
+			api.installedExtensions.add("lakebase_text");
+			const config = writeConfig("export default { search: false };\n");
+
+			await expect(
+				applyCmd({ ...baseProps(api, captureOut().stream), config }),
+			).rejects.toThrow(/--update-existing/);
+			expect(api.installedExtensions.size).toBe(2);
+
+			await applyCmd({
+				...baseProps(api, captureOut().stream),
+				config,
+				updateExisting: true,
+			});
+			expect(api.installedExtensions.size).toBe(0);
+		});
 	});
 
 	it("still lists utilized services when the branch already matches (no changes)", async () => {

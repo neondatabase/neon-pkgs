@@ -49,7 +49,7 @@ import {
 	TYPESCRIPT_EXTENSION,
 } from "../config_edit.js";
 import { type NeonConfigView, toNeonConfigView } from "../config_format.js";
-import { declaredNeonServices } from "../config_services.js";
+import { declaredNeonServices, declaresSearch } from "../config_services.js";
 import {
 	type DataApiTemplateChoice,
 	dataApiChoiceFromView,
@@ -1725,8 +1725,10 @@ export const planCmd = async (props: ConfigProps): Promise<void> => {
 	if (
 		result.conflicts.some(
 			(conflict) =>
-				// apply refuses a runtime change whatever the flags.
+				// apply refuses these whatever the flags.
 				conflict.field === "runtime" ||
+				(conflict.field === "search" &&
+					conflict.current === "unavailable") ||
 				(conflict.field === "customDomain" &&
 					!reasonAllowsUpdateExisting(conflict.reason)),
 		)
@@ -1981,6 +1983,7 @@ const utilizedServices = (config: Config): string[] => [
 	...declaredNeonServices(config).map(
 		(service) => NEON_SERVICE_LABELS[service],
 	),
+	...(declaresSearch(config) ? ["Lakebase Search"] : []),
 ];
 
 /**

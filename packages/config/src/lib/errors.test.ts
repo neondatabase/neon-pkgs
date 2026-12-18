@@ -87,6 +87,22 @@ describe("PushConflictError", () => {
 		expect(err.message).not.toContain("updateExisting");
 	});
 
+	test("Lakebase Search on Postgres 15 doesn't suggest --update-existing", () => {
+		const err = new PushConflictError([
+			{
+				kind: "branch",
+				identifier: "main",
+				field: "search",
+				current: "unavailable",
+				desired: true,
+				reason: 'Database "neondb" cannot install lakebase_vector, lakebase_text. Lakebase Search requires Postgres 16 or later. This project runs Postgres 15.',
+			},
+		]);
+		expect(err.message).toContain("use a project on Postgres 16 or later");
+		expect(err.message).not.toContain("--update-existing");
+		expect(err.message).not.toContain("updateExisting");
+	});
+
 	test("a hostname containing updateexisting stays a blocking conflict", () => {
 		const err = new PushConflictError([
 			{

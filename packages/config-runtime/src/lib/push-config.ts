@@ -10,6 +10,7 @@ import {
 	ErrorCode,
 	type FunctionEnvTarget,
 	isPlatformError,
+	LAKEBASE_SEARCH_EXTENSIONS,
 	type NeonApi,
 	type NeonBranchSnapshot,
 	type NeonCustomDomainSnapshot,
@@ -21,6 +22,7 @@ import {
 	PushConflictError,
 	type PushResult,
 	type RemotePreviewState,
+	type RemoteSearchState,
 	type RemoteServiceState,
 	type RemoteState,
 	type ResolvedBranchConfig,
@@ -297,6 +299,29 @@ export async function pushConfig(
 				),
 			)
 		: undefined;
+	const extensionApi = hasSearchPolicy(resolved)
+		? requireExtensionApi(api)
+		: undefined;
+	const searchRead = extensionApi
+		? started(async (): Promise<RemoteSearchState> => {
+				const databaseName = await pickSearchDatabaseName(
+					api,
+					remoteProject.id,
+					branch,
+				);
+				const extensions = await extensionApi.listDatabaseExtensions(
+					remoteProject.id,
+					branch.id,
+					databaseName,
+					LAKEBASE_SEARCH_EXTENSIONS,
+				);
+				return {
+					databaseName,
+					extensions,
+					pgVersion: remoteProject.pgVersion,
+				};
+			})
+		: undefined;
 	const servicesRead = started(() =>
 		resolveServiceState({
 			api,
@@ -335,6 +360,9 @@ export async function pushConfig(
 	};
 	if (realtimeRead) {
 		remote.realtime = await realtimeRead;
+	}
+	if (searchRead) {
+		remote.search = await searchRead;
 	}
 	if (previewRead) {
 		remote.preview = await previewRead;
@@ -461,6 +489,7 @@ function isOverrideStep(step: PlanStep): boolean {
 		step.kind === "disable-realtime" ||
 		step.kind === "update-data-api" ||
 		step.kind === "disable-data-api" ||
+		step.kind === "disable-search" ||
 		step.kind === "retarget-custom-domain"
 	);
 }
@@ -539,6 +568,17 @@ function synthesizeAppliedChange(step: PlanStep): AppliedChange {
 			};
 		case "disable-data-api":
 			return { kind: "service", action: "delete", identifier: "dataApi" };
+		case "enable-search":
+		case "disable-search":
+			return {
+				kind: "service",
+				action: step.kind === "enable-search" ? "create" : "delete",
+				identifier: "search",
+				details: {
+					databaseName: step.databaseName,
+					extensions: step.extensions,
+				},
+			};
 		case "create-bucket":
 			return {
 				kind: "service",
@@ -802,6 +842,28 @@ async function pickServiceDatabaseName(
 	return databases[0]?.name ?? "neondb";
 }
 
+/**
+ * The same choice as {@link pickServiceDatabaseName} without its first-database fallback:
+ * `search: false` drops extensions, so an arbitrary database is never the target.
+ */
+async function pickSearchDatabaseName(
+	api: NeonApi,
+	projectId: string,
+	branch: NeonBranchSnapshot,
+): Promise<string> {
+	const databases = await api.listBranchDatabases(projectId, branch.id);
+	if (databases.length === 1) return databases[0].name;
+	if (databases.some((d) => d.name === "neondb")) return "neondb";
+	const names = databases.map((d) => JSON.stringify(d.name)).join(", ");
+	throw new PlatformError(
+		ErrorCode.InvalidConfig,
+		databases.length === 0
+			? `Branch "${branch.name}" has no database to install Lakebase Search in.`
+			: `Branch "${branch.name}" has databases ${names} and none is named "neondb", so search does not know which one to use. Remove search from neon.ts, or keep a single database on the branch.`,
+		{ details: { branch: branch.name } },
+	);
+}
+
 interface ApplyContext {
 	api: NeonApi;
 	remoteProjectId: string;
@@ -830,6 +892,24 @@ async function applyStep(
 			await requireRealtimeApi(ctx.api).disableProjectBranchRealtime(
 				ctx.remoteProjectId,
 				step.branchId,
+			);
+			return synthesizeAppliedChange(step);
+		}
+		case "enable-search": {
+			await requireExtensionApi(ctx.api).createDatabaseExtensions(
+				ctx.remoteProjectId,
+				step.branchId,
+				step.databaseName,
+				step.extensions,
+			);
+			return synthesizeAppliedChange(step);
+		}
+		case "disable-search": {
+			await requireExtensionApi(ctx.api).dropDatabaseExtensions(
+				ctx.remoteProjectId,
+				step.branchId,
+				step.databaseName,
+				step.extensions,
 			);
 			return synthesizeAppliedChange(step);
 		}
@@ -1141,6 +1221,34 @@ async function applyStep(
 			};
 		}
 	}
+}
+
+function hasSearchPolicy(resolved: ResolvedBranchConfig): boolean {
+	return (
+		resolved.searchPolicy !== undefined &&
+		resolved.searchPolicy !== "omitted"
+	);
+}
+
+function requireExtensionApi(api: NeonApi): {
+	listDatabaseExtensions: NonNullable<NeonApi["listDatabaseExtensions"]>;
+	createDatabaseExtensions: NonNullable<NeonApi["createDatabaseExtensions"]>;
+	dropDatabaseExtensions: NonNullable<NeonApi["dropDatabaseExtensions"]>;
+} {
+	const list = api.listDatabaseExtensions;
+	const create = api.createDatabaseExtensions;
+	const drop = api.dropDatabaseExtensions;
+	if (!list || !create || !drop) {
+		throw new PlatformError(
+			ErrorCode.FeatureUnavailable,
+			"This NeonApi adapter does not implement Postgres extensions. Implement listDatabaseExtensions, createDatabaseExtensions, and dropDatabaseExtensions, or remove search from neon.ts.",
+		);
+	}
+	return {
+		listDatabaseExtensions: list.bind(api),
+		createDatabaseExtensions: create.bind(api),
+		dropDatabaseExtensions: drop.bind(api),
+	};
 }
 
 function hasRealtimePolicy(resolved: ResolvedBranchConfig): boolean {

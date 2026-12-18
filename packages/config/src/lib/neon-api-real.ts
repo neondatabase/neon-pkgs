@@ -69,6 +69,7 @@ import type {
 	NeonDataApiSnapshot,
 	NeonDatabaseSnapshot,
 	NeonEndpointSnapshot,
+	NeonExtensionSnapshot,
 	NeonFunctionDeploymentSnapshot,
 	NeonFunctionSnapshot,
 	NeonProjectSnapshot,
@@ -523,6 +524,98 @@ export async function collectCursorPages<T>(
 		cursor = page.next;
 	}
 	return items;
+}
+
+const extensionRowsSchema = z.object({
+	rows: z.array(
+		z.object({
+			name: z.string(),
+			installed_version: z.string().nullable(),
+		}),
+	),
+});
+
+const postgresErrorSchema = z.object({
+	message: z.string(),
+	code: z.string().optional(),
+	detail: z.string().nullable().optional(),
+	hint: z.string().nullable().optional(),
+});
+
+type SqlQuery = { query: string; params: string[] };
+
+/** Covers waking a suspended compute, which the SQL endpoint does before running the query. */
+const SQL_TIMEOUT_MS = 60_000;
+
+/**
+ * POST to Neon's HTTP SQL endpoint, the protocol `@neondatabase/serverless` uses: the compute
+ * host with its first label replaced by `api`, and the connection string in a header. A body
+ * with `queries` runs them as one transaction. Not retried: a replayed DDL batch can run twice.
+ * Redirects are refused because the header carries a password.
+ */
+async function runDatabaseSql(
+	op: string,
+	connectionString: string,
+	body: SqlQuery | { queries: SqlQuery[] },
+): Promise<unknown> {
+	const host = new URL(connectionString).hostname.replace(/^[^.]+\./, "api.");
+	let res: Response;
+	try {
+		res = await fetch(`https://${host}/sql`, {
+			method: "POST",
+			headers: {
+				"Neon-Connection-String": connectionString,
+				"Content-Type": "application/json",
+			},
+			body: JSON.stringify(body),
+			redirect: "error",
+			signal: AbortSignal.timeout(SQL_TIMEOUT_MS),
+		});
+	} catch (err) {
+		throw new PlatformError(
+			ErrorCode.NetworkError,
+			`${op} failed: no response from the Neon SQL endpoint at ${host} (${err instanceof Error ? err.message : String(err)}). The statements may or may not have run; plan again to see the current state.`,
+			{ cause: err, details: { op, host } },
+		);
+	}
+	const data = await readJsonBody(res);
+	if (res.ok) return data;
+	const pg = postgresErrorSchema.safeParse(data);
+	if (res.status === 400 && pg.success) {
+		const extra = [pg.data.detail, pg.data.hint]
+			.filter((part) => typeof part === "string" && part !== "")
+			.join(" ");
+		throw new PlatformError(
+			ErrorCode.ServerError,
+			`${op} failed. Postgres said: "${pg.data.message}"${extra ? ` (${extra})` : ""}. Nothing was changed.`,
+			{ details: { op, status: res.status, sqlState: pg.data.code } },
+		);
+	}
+	throw new PlatformError(
+		ErrorCode.ServerError,
+		`${op} failed: the Neon SQL endpoint returned HTTP ${res.status}${pg.success ? `: ${pg.data.message}` : ""}.`,
+		{ details: { op, status: res.status } },
+	);
+}
+
+/** Extension names are SQL identifiers; refuse anything that would need escaping. */
+function extensionIdentifier(name: string): string {
+	if (!/^[a-z_][a-z0-9_]{0,62}$/.test(name)) {
+		throw new PlatformError(
+			ErrorCode.InvalidConfig,
+			`Invalid Postgres extension name ${JSON.stringify(name)}: expected lowercase letters, digits, and underscores.`,
+		);
+	}
+	return name;
+}
+
+function quoteIdentifier(identifier: string): string {
+	return `"${identifier}"`;
+}
+
+/** A `text[]` literal for names already checked by {@link extensionIdentifier}. */
+function postgresTextArray(values: string[]): string {
+	return `{${values.join(",")}}`;
 }
 
 class RealNeonApi implements NeonApi {
@@ -1277,6 +1370,141 @@ class RealNeonApi implements NeonApi {
 			},
 			{ projectId, mutating: true },
 		);
+	}
+
+	// ─── Postgres extensions ───────────────────────────────────────────────────
+
+	async listDatabaseExtensions(
+		projectId: string,
+		branchId: string,
+		databaseName: string,
+		names: readonly string[],
+	): Promise<NeonExtensionSnapshot[]> {
+		const op = `listDatabaseExtensions(${projectId}/${branchId}/${databaseName})`;
+		const body = await this.call(
+			op,
+			async () =>
+				runDatabaseSql(
+					op,
+					await this.ownerConnectionUri(
+						projectId,
+						branchId,
+						databaseName,
+					),
+					{
+						query: "SELECT a.name, e.extversion AS installed_version FROM pg_available_extensions a LEFT JOIN pg_extension e ON e.extname = a.name WHERE a.name = ANY($1::text[]) ORDER BY a.name",
+						params: [
+							postgresTextArray(names.map(extensionIdentifier)),
+						],
+					},
+				),
+			{ projectId },
+		);
+		const parsed = extensionRowsSchema.safeParse(body);
+		if (!parsed.success) {
+			throw new PlatformError(
+				ErrorCode.InternalError,
+				`${op} failed: the Neon SQL endpoint returned rows in an unexpected shape.`,
+				{ details: { op } },
+			);
+		}
+		return parsed.data.rows.map((row) =>
+			row.installed_version === null
+				? { name: row.name }
+				: { name: row.name, installedVersion: row.installed_version },
+		);
+	}
+
+	async createDatabaseExtensions(
+		projectId: string,
+		branchId: string,
+		databaseName: string,
+		names: readonly string[],
+	): Promise<void> {
+		const op = `createDatabaseExtensions(${projectId}/${branchId}/${databaseName})`;
+		await this.runDatabaseTransaction(
+			op,
+			projectId,
+			branchId,
+			databaseName,
+			names.map(
+				(name) =>
+					`CREATE EXTENSION IF NOT EXISTS ${quoteIdentifier(extensionIdentifier(name))} CASCADE`,
+			),
+		);
+	}
+
+	async dropDatabaseExtensions(
+		projectId: string,
+		branchId: string,
+		databaseName: string,
+		names: readonly string[],
+	): Promise<void> {
+		const op = `dropDatabaseExtensions(${projectId}/${branchId}/${databaseName})`;
+		await this.runDatabaseTransaction(
+			op,
+			projectId,
+			branchId,
+			databaseName,
+			names.map(
+				(name) =>
+					`DROP EXTENSION IF EXISTS ${quoteIdentifier(extensionIdentifier(name))}`,
+			),
+		);
+	}
+
+	private async runDatabaseTransaction(
+		op: string,
+		projectId: string,
+		branchId: string,
+		databaseName: string,
+		statements: string[],
+	): Promise<void> {
+		if (statements.length === 0) return;
+		await this.call(
+			op,
+			async () => {
+				await runDatabaseSql(
+					op,
+					await this.ownerConnectionUri(
+						projectId,
+						branchId,
+						databaseName,
+					),
+					{
+						queries: statements.map((query) => ({
+							query,
+							params: [],
+						})),
+					},
+				);
+			},
+			{ projectId },
+		);
+	}
+
+	/** Direct connection URI for the database's owner, who may install extensions. */
+	private async ownerConnectionUri(
+		projectId: string,
+		branchId: string,
+		databaseName: string,
+	): Promise<string> {
+		const databases = await this.listBranchDatabases(projectId, branchId);
+		const database = databases.find((d) => d.name === databaseName);
+		if (database === undefined) {
+			throw new PlatformError(
+				ErrorCode.NotFound,
+				`Database ${JSON.stringify(databaseName)} does not exist on branch ${branchId}. Available: ${databases.map((d) => d.name).join(", ") || "(none)"}.`,
+				{ details: { projectId, branchId, databaseName } },
+			);
+		}
+		const { uri } = await this.getConnectionUri(projectId, {
+			branchId,
+			databaseName,
+			roleName: database.ownerName,
+			pooled: false,
+		});
+		return uri;
 	}
 
 	// ─── Preview: buckets ──────────────────────────────────────────────────────

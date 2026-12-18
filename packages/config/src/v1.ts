@@ -136,11 +136,12 @@ export type {
 	DiffResult,
 	PlanStep,
 	RemotePreviewState,
+	RemoteSearchState,
 	RemoteServiceState,
 	RemoteState,
 	TriggerFieldChange,
 } from "./lib/diff.js";
-export { diffConfig } from "./lib/diff.js";
+export { diffConfig, LAKEBASE_SEARCH_EXTENSIONS } from "./lib/diff.js";
 // ─── Errors ────────────────────────────────────────────────────────────────────
 export {
 	ConfigLoadError,
@@ -206,6 +207,7 @@ export type {
 	NeonDataApiSnapshot,
 	NeonDatabaseSnapshot,
 	NeonEndpointSnapshot,
+	NeonExtensionSnapshot,
 	NeonFunctionDeploymentSnapshot,
 	NeonFunctionSnapshot,
 	NeonProjectSnapshot,

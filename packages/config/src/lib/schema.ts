@@ -858,6 +858,7 @@ export const configInputSchema = z
 		auth: serviceToggleInputSchema.optional(),
 		dataApi: dataApiInputSchema.optional(),
 		aiGateway: serviceToggleInputSchema.optional(),
+		search: serviceToggleInputSchema.optional(),
 		functions: functionsRecordSchema.optional(),
 		buckets: z.record(bucketNameSchema, bucketDefSchema).optional(),
 		triggers: triggersRecordSchema.optional(),
