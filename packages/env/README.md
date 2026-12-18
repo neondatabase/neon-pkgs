@@ -233,6 +233,11 @@ Pass `databaseName` / `roleName` to override the auto-pick.
 
 ## Resolution
 
-The **CLI** (`neon-env run`) resolves project + branch itself: `--project-id` / `--branch` flag → `NEON_PROJECT_ID` / `NEON_BRANCH` (name) / `NEON_BRANCH_ID` (legacy id) env → `.neon[/project.json]` walked up from the working directory (its `branch` field, name or id; legacy `branchId` still read). The policy is the `neon.ts` in the directory holding that `.neon` (or the working directory without one), and `.env.local` is read from the same directory; `--config <path>` overrides the policy file. The API key resolves via `--api-key` → `NEON_API_KEY` → `~/.config/neonctl/credentials.json`.
+The **CLI** (`neon-env run`, `neon-env export`) resolves project + branch itself. The `.neon[/project.json]` it reads is the closest one walked up from the working directory.
+
+- **Project:** `--project-id`, then `projectId` in `.neon`, then `NEON_PROJECT_ID` (blank counts as unset). This is the `neon` CLI's order, so `neon env pull` and `neon-env run` in the same directory use the same project. When `.neon` and `NEON_PROJECT_ID` name different projects, `neon-env` uses `.neon` and prints `Using project <id> from .neon. NEON_PROJECT_ID names <other>; pass --project-id <other> to use that project.` to stderr. A project ID from `NEON_PROJECT_ID` that the API does not find adds `The project ID <id> came from NEON_PROJECT_ID. Unset it, or pass --project-id.`
+- **Branch:** `--branch`, then `NEON_BRANCH` (name) or `NEON_BRANCH_ID` (legacy id), then the `branch` field in `.neon` (name or id; legacy `branchId` still read).
+
+The policy is the `neon.ts` in the directory holding that `.neon` (or the working directory without one), and `.env.local` is read from the same directory; `--config <path>` overrides the policy file. The API key resolves via `--api-key` → `NEON_API_KEY` → `~/.config/neonctl/credentials.json`.
 
 The **library functions** do none of this — pass `projectId` / `branch` explicitly. This keeps `.neon` parsing in one place (the CLI / neon) and the functions pure.

@@ -43,7 +43,7 @@
 		"test": "pnpm --filter @neon/env... build && vitest --passWithNoTests",
 		"test:ci": "vitest run --passWithNoTests",
 		"test:types": "vitest run --typecheck.enabled --typecheck.only",
-		"test:e2e": "vitest run --config vitest.e2e.config.ts",
+		"test:e2e": "pnpm --filter \"@neon/env...\" build && vitest run --config vitest.e2e.config.ts",
 		"tsc": "tsc"
 	},
 	"devDependencies": {
