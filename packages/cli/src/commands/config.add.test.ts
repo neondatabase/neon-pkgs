@@ -72,7 +72,7 @@ describe("config add", () => {
 	test("add function follows the config file's language and an explicit --source", async () => {
 		writeFileSync(
 			join(workspace, "neon.mjs"),
-			'// import { defineConfig } from "@neon/config/v1";\nexport default {\n  auth: false,\n};\n',
+			"export default {\n  auth: false,\n};\n",
 		);
 
 		await addCmd({
@@ -267,7 +267,7 @@ describe("config add", () => {
 	test("add search edits a bare object export even with an older @neon/config installed", async () => {
 		writeFileSync(
 			join(workspace, "neon.mjs"),
-			"export default {\n  auth: false,\n};\n",
+			'// import { defineConfig } from "@neon/config/v1";\nexport default {\n  auth: false,\n};\n',
 		);
 		mkdirSync(join(workspace, "node_modules/@neon/config/dist"), {
 			recursive: true,
