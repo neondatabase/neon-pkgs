@@ -1545,6 +1545,7 @@ const liveConfigView = async (opts: {
 		...(opts.apiKey ? { apiKey: opts.apiKey } : {}),
 		...(opts.apiHost ? { apiHost: opts.apiHost } : {}),
 		...(opts.runtimeApi ? { api: opts.runtimeApi } : {}),
+		search: true,
 	});
 	const resolved = resolveConfig(live.config, {
 		name: live.branch.name,
@@ -1641,6 +1642,7 @@ const STATUS_FIELDS = [
 	"expires_at",
 	"auth",
 	"data_api",
+	"search",
 	"realtime",
 	"realtime_origins",
 	"compute",
@@ -1685,6 +1687,7 @@ const writeStatusTables = (
 			// Only an enabled toggle is reported; absence is not proof a service is off.
 			auth: view.auth ? "enabled" : undefined,
 			data_api: view.dataApi ? "enabled" : undefined,
+			search: view.search ? "enabled" : undefined,
 			realtime: realtime ? "enabled" : undefined,
 			realtime_origins:
 				realtime === undefined

@@ -523,6 +523,17 @@ describe("config init", () => {
 		expect(content).toContain("auth: false");
 	});
 
+	test("--services search writes search: true", async () => {
+		await initCmd({
+			cwd: workspace,
+			install: false,
+			services: ["search"],
+		});
+
+		const content = readFileSync(join(workspace, "neon.ts"), "utf8");
+		expect(content).toContain("  auth: false,\n  search: true,\n");
+	});
+
 	test("--services object-storage declares the bucket with its default visibility", async () => {
 		await initCmd({
 			cwd: workspace,

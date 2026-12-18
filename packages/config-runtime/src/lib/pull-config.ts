@@ -7,6 +7,7 @@ import {
 	type DataApiExternalAuthConfig,
 	type DataApiInput,
 	ErrorCode,
+	LAKEBASE_SEARCH_EXTENSIONS,
 	type NeonApi,
 	type NeonBranchSnapshot,
 	type NeonBucketSnapshot,
@@ -19,6 +20,7 @@ import {
 	type NeonRealtimeSnapshot,
 	PlatformError,
 } from "@neon/config";
+import { searchDatabaseName } from "./search-database.js";
 
 export interface PullConfigOptions {
 	/** Neon project id (`<project>`). Required — the API addresses branches by project. */
@@ -33,6 +35,11 @@ export interface PullConfigOptions {
 	api?: NeonApi;
 	/** Read the branch's Realtime state. Defaults to `true`. */
 	realtime?: boolean;
+	/**
+	 * Read whether Lakebase Search is installed. Defaults to `false`: it runs SQL in the
+	 * branch's database, which wakes a suspended compute.
+	 */
+	search?: boolean;
 }
 
 /**
@@ -71,7 +78,7 @@ export interface PulledBranchConfig {
 	};
 	/**
 	 * The branch's live state expressed as a {@link Config}: static `auth` / `dataApi`
-	 * toggles, Realtime under `preview.realtime`, any object-storage `preview.buckets`, plus
+	 * toggles, `search` when read and both Lakebase Search extensions are installed, Realtime under `preview.realtime`, any object-storage `preview.buckets`, plus
 	 * a `branch` closure carrying the
 	 * branch's lifecycle/compute tuning. Buckets are included here (not just in
 	 * {@link PulledBranchConfig.preview}) because they round-trip cleanly — name + access
@@ -111,6 +118,8 @@ export async function pullConfig(
 		options.realtime === false
 			? undefined
 			: api.getProjectBranchRealtime?.bind(api);
+	const listExtensions =
+		options.search === true ? requireListExtensions(api) : undefined;
 
 	// The first three stages need only the project and branch ids, so they start together.
 	// They are awaited in the order they used to run, so the first error reported is the same
@@ -177,6 +186,30 @@ export async function pullConfig(
 		}),
 	);
 
+	// Only a database search would install into is read, so a branch where `search` cannot
+	// pick one reports it as not installed, matching what a pushed `search: true` would refuse.
+	const searchRead = listExtensions
+		? started(() =>
+				databasesRead.then(async (databases) => {
+					const databaseName = searchDatabaseName(databases);
+					if (databaseName === undefined) return false;
+					const extensions = await listExtensions(
+						projectId,
+						branchId,
+						databaseName,
+						LAKEBASE_SEARCH_EXTENSIONS,
+					);
+					return LAKEBASE_SEARCH_EXTENSIONS.every((name) =>
+						extensions.some(
+							(ext) =>
+								ext.name === name &&
+								ext.installedVersion !== undefined,
+						),
+					);
+				}),
+			)
+		: undefined;
+
 	const project = await projectRead;
 	const [branches, endpoints] = await listsRead;
 	const branch = resolveBranch(branchId, branches);
@@ -186,6 +219,7 @@ export async function pullConfig(
 	await databasesRead;
 	const [buckets, functions, credentials, auth, dataApi, realtime] =
 		await previewRead;
+	const searchInstalled = searchRead ? await searchRead : false;
 
 	const pulled = buildPulledBranchConfig(
 		project,
@@ -200,6 +234,7 @@ export async function pullConfig(
 			dataApiEnabled: dataApi !== null,
 			dataApi,
 			realtime,
+			searchInstalled,
 		},
 	);
 	return bucketsUnavailable ? { ...pulled, bucketsUnavailable } : pulled;
@@ -303,6 +338,18 @@ async function degradeUnavailable<T>(
 	}
 }
 
+function requireListExtensions(
+	api: NeonApi,
+): NonNullable<NeonApi["listDatabaseExtensions"]> {
+	if (!api.listDatabaseExtensions) {
+		throw new PlatformError(
+			ErrorCode.FeatureUnavailable,
+			"This NeonApi adapter does not implement listDatabaseExtensions, so pullConfig cannot read Lakebase Search. Implement it, or leave `search` off.",
+		);
+	}
+	return api.listDatabaseExtensions.bind(api);
+}
+
 function createApiFromOptions(options: PullConfigOptions): NeonApi {
 	return createNeonApiFromOptions("pullConfig", {
 		...(options.apiKey ? { apiKey: options.apiKey } : {}),
@@ -331,6 +378,8 @@ export function buildPulledBranchConfig(
 		dataApi?: NeonDataApiSnapshot | null;
 		/** Realtime state when the adapter supports the branch endpoint. */
 		realtime?: NeonRealtimeSnapshot | null;
+		/** Both Lakebase Search extensions are installed. */
+		searchInstalled?: boolean;
 	},
 ): PulledBranchConfig {
 	const parent = branch.parentId
@@ -380,6 +429,7 @@ export function buildPulledBranchConfig(
 	const config: Config = {
 		...(authEnabled ? { auth: true } : {}),
 		...(dataApi !== undefined ? { dataApi } : {}),
+		...(previewState?.searchInstalled ? { search: true } : {}),
 		...(Object.keys(policyPreview).length > 0
 			? { preview: policyPreview }
 			: {}),

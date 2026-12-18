@@ -34,6 +34,7 @@ import {
 	type UpdateTriggerInput,
 } from "@neon/config";
 import type { FunctionBundler } from "./function-bundle.js";
+import { searchDatabaseName } from "./search-database.js";
 
 // Eager loading would evaluate esbuild for callers that provide their own bundler.
 const makeDefaultBundleFunction =
@@ -842,18 +843,15 @@ async function pickServiceDatabaseName(
 	return databases[0]?.name ?? "neondb";
 }
 
-/**
- * The same choice as {@link pickServiceDatabaseName} without its first-database fallback:
- * `search: false` drops extensions, so an arbitrary database is never the target.
- */
+/** {@link searchDatabaseName}, refusing a branch where it finds none. */
 async function pickSearchDatabaseName(
 	api: NeonApi,
 	projectId: string,
 	branch: NeonBranchSnapshot,
 ): Promise<string> {
 	const databases = await api.listBranchDatabases(projectId, branch.id);
-	if (databases.length === 1) return databases[0].name;
-	if (databases.some((d) => d.name === "neondb")) return "neondb";
+	const name = searchDatabaseName(databases);
+	if (name !== undefined) return name;
 	throw new PlatformError(
 		ErrorCode.InvalidConfig,
 		databases.length === 0

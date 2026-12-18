@@ -15,9 +15,11 @@ const isToggleEnabled = (
 	return toggle.enabled !== false;
 };
 
-/** Postgres is omitted because every project includes it. */
-export const declaredNeonServices = (config: Config): NeonService[] => {
-	const services: NeonService[] = [];
+/** Postgres is omitted because every project includes it, and search for the reason on {@link declaresSearch}. */
+export const declaredNeonServices = (
+	config: Config,
+): Exclude<NeonService, "search">[] => {
+	const services: Exclude<NeonService, "search">[] = [];
 	if (isToggleEnabled(config.auth)) services.push("auth");
 	if (isToggleEnabled(config.dataApi)) services.push("data-api");
 	if (Object.keys(authoredBuckets(config) ?? {}).length > 0) {

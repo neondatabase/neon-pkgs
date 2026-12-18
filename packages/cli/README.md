@@ -765,6 +765,9 @@ neon config init --services auth,functions,object-storage,ai-gateway
 # Data API also writes auth: true (the default provider requires it)
 neon config init --services data-api
 
+# Lakebase Search: search: true (Postgres 16+)
+neon config init --services search
+
 # Repeat the flag instead, and shorten it — every services flag takes all three spellings
 neon config init -s auth -s functions
 
@@ -775,7 +778,7 @@ neon config init --services postgres
 neon config init --no-install
 ```
 
-`postgres` declares nothing, since every branch has Postgres, so it can stand alone or sit next to other services. `neon init --services` takes the same values.
+`postgres` declares nothing, since every branch has Postgres, so it can stand alone or sit next to other services. `search` and `realtime` are flag-only: the interactive picker doesn't list them. `neon init --services` takes the same values.
 
 Object storage is spelled `object-storage` here, matching [`env pull --service`](#env-pull) and the rest of the CLI. The old `storage` still works and warns; it will be removed.
 
@@ -879,7 +882,7 @@ neon deploy --env .env.prod --allow-protected   # production main is protected, 
 neon deploy -y                                   # protected branch and drift, no questions
 ```
 
-**Output**: `status` prints the project, branch, and reverse-engineered config. `plan` / `apply` render a **`git diff`-style report** (matching [`neon diff`](#diff)): service changes (Neon Auth, Data API, buckets, functions) list as green `+` additions, while **branch setting changes** (TTL, `protected`, compute) show grouped under a `~ <branch>` header, one sorted `field → value` line each. Under each function, `env set` names the env keys the deploy sends with a value and `env unset` names the keys it sends empty, which removes them from the function; an optional declared variable that `neon.ts` read as unset shows up under `env unset`. Variables declared `type: "config"` show up under `config set` and `config unset` instead. When `apply` would override settings already present remotely, it prints them as a sorted **before→after** diff (`current → desired`, old in red / new in green) before asking or, without a terminal, before exiting non-zero. Pass `--output json` (or `--output yaml`) to emit the full machine-readable result (`PushResult`) instead, for piping into other tools or CI.
+**Output**: `status` prints the project, branch, and reverse-engineered config. It reports `search` as enabled when both Lakebase Search extensions are installed, which runs SQL in the branch's database and wakes a suspended compute. `plan` / `apply` render a **`git diff`-style report** (matching [`neon diff`](#diff)): service changes (Neon Auth, Data API, buckets, functions) list as green `+` additions, while **branch setting changes** (TTL, `protected`, compute) show grouped under a `~ <branch>` header, one sorted `field → value` line each. Under each function, `env set` names the env keys the deploy sends with a value and `env unset` names the keys it sends empty, which removes them from the function; an optional declared variable that `neon.ts` read as unset shows up under `env unset`. Variables declared `type: "config"` show up under `config set` and `config unset` instead. When `apply` would override settings already present remotely, it prints them as a sorted **before→after** diff (`current → desired`, old in red / new in green) before asking or, without a terminal, before exiting non-zero. Pass `--output json` (or `--output yaml`) to emit the full machine-readable result (`PushResult`) instead, for piping into other tools or CI.
 
 **`config status --current-branch`** (alias `neon status --current-branch`) prints _only_ the branch pinned in the local `.neon` file — no network, no auth, no analytics — and exits non-zero when none is pinned. This behavior lets it safely drive a shell prompt. Example [starship](https://starship.rs) segment:
 

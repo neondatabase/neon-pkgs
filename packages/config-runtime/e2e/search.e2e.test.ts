@@ -1,6 +1,7 @@
 import { describe, expect } from "vitest";
 import {
 	defineConfig,
+	inspect,
 	type NeonApi,
 	PushConflictError,
 	plan,
@@ -87,6 +88,9 @@ describe("e2e — search toggle", () => {
 			const branchId = await defaultBranchId(api, projectId);
 			const on = defineConfig({ search: true });
 			const off = defineConfig({ search: false });
+			const detected = async () =>
+				(await inspect({ api, projectId, branchId, search: true }))
+					.config.search;
 
 			const planned = await plan(on, { api, projectId, branchId });
 			expect(planned.applied).toContainEqual({
@@ -99,11 +103,13 @@ describe("e2e — search toggle", () => {
 				},
 			});
 			expect(await installed(api, projectId, branchId)).toEqual([]);
+			expect(await detected()).toBeUndefined();
 
 			await pushConfig(on, { api, projectId, branchId });
 			expect(await installed(api, projectId, branchId)).toEqual(
 				EXTENSIONS,
 			);
+			expect(await detected()).toBe(true);
 
 			const again = await plan(on, { api, projectId, branchId });
 			expect(again.applied.some((c) => c.identifier === "search")).toBe(
@@ -168,6 +174,7 @@ describe("e2e — search toggle", () => {
 			expect(await installed(api, projectId, branchId)).toEqual([
 				"vector",
 			]);
+			expect(await detected()).toBeUndefined();
 			expect(await installed(api, projectId, child.branch.id)).toEqual(
 				EXTENSIONS,
 			);

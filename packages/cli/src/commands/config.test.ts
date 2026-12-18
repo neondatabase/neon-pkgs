@@ -704,6 +704,24 @@ describe("config commands", () => {
 		expect(text).toMatch(/^Realtime Origins\s+any$/m);
 	});
 
+	it("status reports Lakebase Search once both extensions are installed", async () => {
+		const api = new FakeNeonApi();
+		api.installedExtensions.add("lakebase_text");
+
+		const partial = captureOut();
+		await status({ ...baseProps(api, partial.stream), output: "table" });
+		expect(partial.read()).not.toMatch(/^Search\s/m);
+
+		api.installedExtensions.add("lakebase_vector");
+		const table = captureOut();
+		await status({ ...baseProps(api, table.stream), output: "table" });
+		expect(table.read()).toMatch(/^Search\s+enabled$/m);
+
+		const json = captureOut();
+		await status(baseProps(api, json.stream));
+		expect(JSON.parse(json.read()).config.search).toBe(true);
+	});
+
 	it("status --config-json prints only the neon.ts-shaped config to stdout", async () => {
 		const api = new FakeNeonApi();
 		const { stream, read } = captureOut();
@@ -2253,6 +2271,16 @@ describe("config init --from-branch", () => {
 		expect(source).toContain(
 			`Seeded by \`neon config init --from-branch\` from ${BRANCH_NAME}`,
 		);
+	});
+
+	it("declares search when the branch has Lakebase Search installed", async () => {
+		const api = new FakeNeonApi();
+		api.installedExtensions.add("lakebase_vector");
+		api.installedExtensions.add("lakebase_text");
+		await initCmd(seedProps(api));
+
+		const source = readFileSync(join(cwd, "neon.ts"), "utf8");
+		expect(source).toContain("  search: true,\n");
 	});
 
 	it("lists deployed functions as a comment, since source cannot round-trip", async () => {

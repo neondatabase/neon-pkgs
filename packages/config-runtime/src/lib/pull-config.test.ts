@@ -885,4 +885,105 @@ describe("pullConfig", () => {
 			await expect(pulled).rejects.toThrow("databases failed");
 		});
 	});
+
+	describe("search", () => {
+		function seeded(databases?: { name: string; ownerName: string }[]) {
+			const api = new FakeNeonApi();
+			api.seedProject({
+				project: {
+					id: "proj-search",
+					name: "search",
+					regionId: "aws-us-east-1",
+					pgVersion: 17,
+					orgId: "org-search",
+				},
+				branches: [
+					{
+						branch: {
+							id: "br-main",
+							name: "main",
+							isDefault: true,
+						},
+						...(databases
+							? { roles: [{ name: "app_owner" }], databases }
+							: {}),
+					},
+				],
+			});
+			return api;
+		}
+		const pull = (api: FakeNeonApi, search?: boolean) =>
+			pullConfig({
+				api,
+				projectId: "proj-search",
+				branchId: "br-main",
+				...(search === undefined ? {} : { search }),
+			});
+		const extensionReads = (api: FakeNeonApi) =>
+			api.history.filter((h) => h.method === "listDatabaseExtensions");
+
+		test("is not read by default, so no SQL runs", async () => {
+			const api = seeded();
+			api.seedExtensions("proj-search", "br-main", "neondb", {
+				lakebase_text: "0.1.3",
+				lakebase_vector: "1.1.2",
+				vector: "0.8.7",
+			});
+			const pulled = await pull(api);
+			expect(pulled.config.search).toBeUndefined();
+			expect(extensionReads(api)).toEqual([]);
+		});
+
+		test("reports search: true when both extensions are installed", async () => {
+			const api = seeded();
+			api.seedExtensions("proj-search", "br-main", "neondb", {
+				lakebase_text: "0.1.3",
+				lakebase_vector: "1.1.2",
+				vector: "0.8.7",
+			});
+			const pulled = await pull(api, true);
+			expect(pulled.config.search).toBe(true);
+			expect(
+				resolveConfig(pulled.config, { name: "main", exists: true })
+					.searchPolicy,
+			).toBe("enabled");
+		});
+
+		test("omits search when only one extension is installed", async () => {
+			const api = seeded();
+			api.seedExtensions("proj-search", "br-main", "neondb", {
+				lakebase_text: "0.1.3",
+			});
+			expect((await pull(api, true)).config.search).toBeUndefined();
+		});
+
+		test("reads the branch's only database when it is not neondb", async () => {
+			const api = seeded([{ name: "app", ownerName: "app_owner" }]);
+			api.seedExtensions("proj-search", "br-main", "app", {
+				lakebase_text: "0.1.3",
+				lakebase_vector: "1.1.2",
+				vector: "0.8.7",
+			});
+			expect((await pull(api, true)).config.search).toBe(true);
+		});
+
+		test("reads nothing when search could not pick a database", async () => {
+			const api = seeded([
+				{ name: "app", ownerName: "app_owner" },
+				{ name: "jobs", ownerName: "app_owner" },
+			]);
+			expect((await pull(api, true)).config.search).toBeUndefined();
+			expect(extensionReads(api)).toEqual([]);
+		});
+
+		test("refuses an adapter without listDatabaseExtensions", async () => {
+			const api = seeded();
+			Reflect.defineProperty(api, "listDatabaseExtensions", {
+				value: undefined,
+			});
+			await expect(pull(api, true)).rejects.toMatchObject({
+				code: ErrorCode.FeatureUnavailable,
+			});
+		});
+	});
 });
