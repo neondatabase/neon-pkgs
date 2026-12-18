@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isPlatformError } from "@neon/config";
@@ -12,7 +12,7 @@ import { writeTree } from "./test-utils.js";
 
 let root: string;
 beforeEach(() => {
-	root = mkdtempSync(join(tmpdir(), "neon-python-detect-"));
+	root = mkdtempSync(join(realpathSync(tmpdir()), "neon-python-detect-"));
 });
 afterEach(() => {
 	rmSync(root, { recursive: true, force: true });

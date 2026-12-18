@@ -6,6 +6,7 @@ import {
 	mkdtempSync,
 	readdirSync,
 	readFileSync,
+	realpathSync,
 	rmSync,
 	statSync,
 	writeFileSync,
@@ -35,7 +36,7 @@ import {
 
 let root: string;
 beforeEach(() => {
-	root = mkdtempSync(join(tmpdir(), "neon-install-"));
+	root = mkdtempSync(join(realpathSync(tmpdir()), "neon-install-"));
 });
 afterEach(() => {
 	rmSync(root, { recursive: true, force: true });
