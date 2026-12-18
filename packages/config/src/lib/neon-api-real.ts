@@ -582,12 +582,13 @@ async function runDatabaseSql(
 	if (res.ok) return data;
 	const pg = postgresErrorSchema.safeParse(data);
 	if (res.status === 400 && pg.success) {
-		const extra = [pg.data.detail, pg.data.hint]
-			.filter((part) => typeof part === "string" && part !== "")
-			.join(" ");
+		const extra = [
+			pg.data.detail ? ` Detail: ${sentence(pg.data.detail)}` : "",
+			pg.data.hint ? ` Hint: ${sentence(pg.data.hint)}` : "",
+		].join("");
 		throw new PlatformError(
 			ErrorCode.ServerError,
-			`${op} failed. Postgres said: "${pg.data.message}"${extra ? ` (${extra})` : ""}. Nothing was changed.`,
+			`${op} failed. Postgres said: "${pg.data.message}".${extra} Nothing was changed.`,
 			{ details: { op, status: res.status, sqlState: pg.data.code } },
 		);
 	}
@@ -596,6 +597,10 @@ async function runDatabaseSql(
 		`${op} failed: the Neon SQL endpoint returned HTTP ${res.status}${pg.success ? `: ${pg.data.message}` : ""}.`,
 		{ details: { op, status: res.status } },
 	);
+}
+
+function sentence(text: string): string {
+	return /[.!?]$/.test(text) ? text : `${text}.`;
 }
 
 /** Extension names are SQL identifiers; refuse anything that would need escaping. */

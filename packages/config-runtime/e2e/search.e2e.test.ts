@@ -141,7 +141,7 @@ describe("e2e — search toggle", () => {
 				}),
 			).rejects.toMatchObject({
 				message: expect.stringMatching(
-					/cannot drop extension lakebase_(text|vector) because other objects depend on it.*Nothing was changed\./s,
+					/cannot drop extension lakebase_(text|vector) because other objects depend on it"\. Detail: index docs_\w+_idx depends on .*Nothing was changed\.$/s,
 				),
 				details: { sqlState: "2BP01" },
 			});
