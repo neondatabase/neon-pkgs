@@ -125,6 +125,23 @@ describe("bundleAsIs", () => {
 		);
 	});
 
+	test("omits the nested cache through symlinks but keeps adjacent assets", async () => {
+		const source = buildDir({
+			"index.js": "export default {};",
+			".state/cache/branch/fn-app": "digest",
+			".state/cache-assets/app.js": "export default {};",
+		});
+		const functionCacheDir = join(source, ".state", "cache");
+		const branch = join(functionCacheDir, "branch");
+		symlinkSync(branch, join(source, "alias"));
+		symlinkSync(join(branch, "fn-app"), join(source, "copy"));
+		const bundle = await bundleAsIs(noneFn(source), { functionCacheDir });
+		expect(Object.keys(bundle).sort()).toEqual([
+			".state/cache-assets/app.js",
+			"index.js",
+		]);
+	});
+
 	test("ships a directory that has both index.ts and index.js", async () => {
 		const source = buildDir({
 			"index.ts": "export default {};\n",

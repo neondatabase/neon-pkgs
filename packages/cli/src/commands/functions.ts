@@ -15,6 +15,7 @@ import {
 } from "@neon/config-runtime";
 import type yargs from "yargs";
 import { isNeonApiError, retryOnLock } from "../api.js";
+import { functionCacheDir } from "../config.js";
 import {
 	type CustomDomain,
 	deleteCustomDomain,
@@ -448,6 +449,7 @@ type DeployProps = BranchScopeProps & {
 	configVar?: string[];
 	wait: boolean;
 	bundle: boolean;
+	configDir: string;
 	contextFile?: string;
 };
 
@@ -512,8 +514,10 @@ const pythonDeployOptions = async (props: DeployProps) => {
 			...parseKeyValues("--config-var", props.configVar),
 			...parseKeyValues("--env", props.env),
 		},
-		// A --context-file inside the function's directory isn't part of the function.
-		...(props.contextFile ? { exclude: [resolve(props.contextFile)] } : {}),
+		exclude: [
+			functionCacheDir(props.configDir),
+			...(props.contextFile ? [resolve(props.contextFile)] : []),
+		],
 	};
 };
 
@@ -700,7 +704,10 @@ const deploy = async (props: DeployProps) => {
 						runtime: "nodejs24",
 						bundler: "none",
 					},
-					{ via: "no-bundle" },
+					{
+						via: "no-bundle",
+						functionCacheDir: functionCacheDir(props.configDir),
+					},
 				),
 			),
 		);

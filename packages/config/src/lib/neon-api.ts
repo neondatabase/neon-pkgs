@@ -275,6 +275,11 @@ export interface NeonFunctionDeploymentSnapshot {
 	status: "pending" | "building" | "completed" | "failed";
 	/** The platform's reason, present only when `status` is `"failed"`. */
 	error?: string;
+	/**
+	 * When the platform created this deployment record. A function that is deleted and
+	 * recreated starts again at version 1, so the id alone cannot tell the two apart.
+	 */
+	createdAt?: string;
 }
 
 interface NeonTriggerSnapshotBase {

@@ -1,17 +1,34 @@
-import { ErrorCode, PlatformError } from "@neon/config";
+import {
+	ErrorCode,
+	type FunctionBundle,
+	PlatformError,
+	packagesToStage,
+	type ResolvedFunctionConfig,
+} from "@neon/config";
 import { assertZipWithinLimits, enforceLimits } from "./native-packages.js";
 
-/** No size check — the esbuild path without staged native files stayed unlimited. */
-export async function zipEntries(
-	entries: Record<string, Uint8Array>,
+export function zipFunctionFiles(
+	fn: ResolvedFunctionConfig,
+	entries: FunctionBundle,
 ): Promise<Uint8Array> {
+	// Plain esbuild output has always been exempt from the archive limits.
+	if (
+		(fn.bundler === "esbuild" || fn.bundler === undefined) &&
+		packagesToStage(fn.externalPackages ?? []).length === 0
+	)
+		return zipEntries(entries);
+	return zipFunctionBundle(fn.slug, entries);
+}
+
+/** No size check: plain esbuild output without staged native files stays unlimited. */
+export async function zipEntries(entries: FunctionBundle): Promise<Uint8Array> {
 	const { zipSync } = await loadFflate();
 	return withZip64EntryCount(zipSync(entries, { level: 6 }));
 }
 
 export async function zipFunctionBundle(
 	slug: string,
-	entries: Record<string, Uint8Array>,
+	entries: FunctionBundle,
 ): Promise<Uint8Array> {
 	enforceLimits(slug, entries);
 	const zip = await zipEntries(entries);

@@ -782,7 +782,7 @@ neon config init --no-install
 
 Object storage is spelled `object-storage` here, matching [`env pull --service`](#env-pull) and the rest of the CLI. The old `storage` still works and warns; it will be removed.
 
-Choosing **Functions** also writes the handler the policy points at, since `source` is only resolved when `apply` bundles it — a declared function with no file on disk fails at deploy:
+Choosing **Functions** also writes the handler the policy points at. A declared function with no file on disk fails at deploy:
 
 ```ts
 // hello.ts
@@ -927,6 +927,16 @@ neon deploy --branch my-feature --update-existing
 `apply`, `deploy`, and `checkout` wait for every Function build they start to finish, up to 10 minutes, and print the function URLs only after that. A failed or unfinished build exits 1 with the platform's reason, after the other changes are applied. `--no-wait` on `apply` and `deploy` returns once each deployment is accepted; a new function's URL answers 404 until its build finishes.
 
 Function deploys declared under `functions` are bundled with esbuild by default. A directory `source` is discovered as `index.ts`, then `index.js`, then `index.mjs`. Set `bundler: "none"` to ship a prebuilt directory as-is. `neon function deploy --no-bundle` is the same switch without a `neon.ts`.
+
+`neon config plan` and `neon deploy` compare the bundle (including imports), runtime, and environment patch with the last upload recorded in the CLI config directory. If that deployment is still active and the display name matches, the CLI skips the upload. A fresh checkout on another machine, an out-of-band deployment, or retargeting a custom domain can require another upload. Python functions, functions with inline bundlers, and functions that stage packages upload every time so planning can skip builds, callbacks, and package installs.
+
+Before reporting success, `neon deploy` rechecks skipped functions. If a function changed or disappeared during the build, deploy reports a conflict. Run `neon config plan` to review the remaining changes before retrying.
+
+To upload unchanged code again, delete the deployment cache and deploy. The cache is the `function-deployments` directory in the CLI config directory: the `--config-dir` value if you pass one, else `NEON_CONFIG_DIR`, else `NEONCTL_CONFIG_DIR`, else `${XDG_CONFIG_HOME:-$HOME/.config}/neon`. Run `rm -r "<that directory>/function-deployments"`, then `neon deploy`. Credentials and other files in that directory are not touched.
+
+If you set `experimental.hooks.deploy.before`, plan shows an upload because the hook can rebuild the function. Deploy runs the hook first and skips the upload if the output still matches. If plan can't bundle a function for comparison, it warns with the cause and keeps the upload in the plan. Deploy fails if it can't build the bundle.
+
+Removing a slug from `neon.ts` leaves the function running. Plan and deploy show a `neon functions delete` command for each undeclared function they find. Another app may own that function, so delete it only when you no longer need it. With no functions declared, the CLI checks when it has a local upload record or you set `functions: {}` or `preview: { functions: {} }`. If the check fails, the CLI warns and continues. When you declare one or more functions, a failed check stops the command.
 
 There are two ways to deploy a function. `neon deploy` deploys the functions `neon.ts` declares, as it declares them. `neon function deploy <slug>` is the direct API call: it deploys one function from its flags alone and never reads `neon.ts`, so it does the same with or without one. Its runtime is `nodejs24` unless you pass `--runtime python314`. A Python function then takes `--src` (its uv project directory, by default the current one), `--entrypoint` (by default `main:app`), `--build`, `--env` and `--config-var`.
 

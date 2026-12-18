@@ -189,6 +189,23 @@ describe("stageSource outside a git work tree", () => {
 });
 
 describe("stageSource in a git work tree", () => {
+	test("excludes deployment records and their aliases but keeps adjacent assets", async () => {
+		initRepo(root);
+		writeTree(root, {
+			"main.py": "",
+			"cache/branch/fn-api": "digest",
+			"cache-assets/logo.svg": "",
+			"indexed/fn-api": "",
+		});
+		git(root, "add", "indexed/fn-api");
+		rmSync(join(root, "indexed"), { recursive: true });
+		symlinkSync("cache/branch", join(root, "indexed"));
+		symlinkSync("cache/branch/fn-api", join(root, "record"));
+		symlinkSync("cache/branch", join(root, "records"));
+		const { files } = await stage(root, { exclude: [join(root, "cache")] });
+		expect(files).toEqual(["cache-assets/logo.svg", "main.py"]);
+	});
+
 	test("leaves out what git ignores, from every ignore source", async () => {
 		initRepo(root);
 		const globalExcludes = join(dirname(out), "global-excludes");
