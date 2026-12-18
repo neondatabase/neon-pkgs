@@ -2361,6 +2361,23 @@ describe("config init --from-branch", () => {
 		expect(source).not.toContain("search");
 	});
 
+	it("fails on an API read error instead of treating it as a Search failure", async () => {
+		class ProjectReadFailsNeonApi extends LoadedBranchNeonApi {
+			projectReads = 0;
+			override async getProject(): Promise<NeonProjectSnapshot> {
+				this.projectReads += 1;
+				throw new Error("project read failed");
+			}
+		}
+		const api = new ProjectReadFailsNeonApi();
+
+		await expect(initCmd(seedProps(api))).rejects.toThrow(
+			"project read failed",
+		);
+		expect(api.projectReads).toBe(1);
+		expect(existsSync(join(cwd, "neon.ts"))).toBe(false);
+	});
+
 	it("lists deployed functions as a comment, since source cannot round-trip", async () => {
 		await initCmd(seedProps(new LoadedBranchNeonApi()));
 

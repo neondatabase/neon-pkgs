@@ -8,6 +8,7 @@ import {
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
 	type BranchTarget,
+	createNeonApiFromOptions,
 	type DeployEvent,
 	defineConfig,
 	type HookBranch,
@@ -576,6 +577,34 @@ const scaffoldFunction = (cwd: string): void => {
  * `config status --config-json` reports — including what it cannot report (see
  * {@link renderNeonConfigFromView}).
  */
+/** Wraps `api` so a caller can tell a failed Lakebase Search read from the API reads around it. */
+const watchSearchRead = (
+	api: NeonApi,
+): { api: NeonApi; failedSearchRead: (error: unknown) => boolean } => {
+	const failures = new WeakSet<object>();
+	const watched = new Proxy(api, {
+		get(target, prop) {
+			const value: unknown = Reflect.get(target, prop, target);
+			if (typeof value !== "function") return value;
+			if (prop !== "listDatabaseExtensions") return value.bind(target);
+			return async (...args: unknown[]) => {
+				try {
+					return await value.apply(target, args);
+				} catch (error) {
+					if (typeof error === "object" && error !== null)
+						failures.add(error);
+					throw error;
+				}
+			};
+		},
+	});
+	return {
+		api: watched,
+		failedSearchRead: (error) =>
+			typeof error === "object" && error !== null && failures.has(error),
+	};
+};
+
 const seedFromBranch = async (
 	props: ConfigInitProps,
 	cwd: string,
@@ -599,18 +628,24 @@ const seedFromBranch = async (
 		);
 	}
 
+	const { api, failedSearchRead } = watchSearchRead(
+		props.runtimeApi ??
+			createNeonApiFromOptions("pullConfig", {
+				...(props.apiKey ? { apiKey: props.apiKey } : {}),
+				...(props.apiHost ? { apiHost: props.apiHost } : {}),
+			}),
+	);
 	const read = (search: boolean) =>
 		liveConfigView({
 			projectId,
 			branchId: ref.branchId,
 			search,
-			...(props.apiKey ? { apiKey: props.apiKey } : {}),
-			...(props.apiHost ? { apiHost: props.apiHost } : {}),
-			...(props.runtimeApi ? { runtimeApi: props.runtimeApi } : {}),
+			runtimeApi: api,
 		});
 	// The Search read is SQL, which IP Allow, a compute quota, or a slow wake can refuse
 	// while the API reads succeed. The rest of the branch still seeds.
 	const { live, view } = await read(true).catch((error: unknown) => {
+		if (!failedSearchRead(error)) throw error;
 		log.warning(
 			"Could not check Lakebase Search on %s (%s), so neon.ts leaves `search` out. Run `%s config add search` if the branch uses it.",
 			ref.branchName,
