@@ -1388,7 +1388,7 @@ export const builder = (argv: yargs.Argv) =>
 					)
 					.command(
 						"search",
-						"Declare Lakebase Search (search: true). `config apply` installs the lakebase_vector and lakebase_text extensions on Postgres 16 or later",
+						"Enable Lakebase Search (search: true). `config apply` installs the lakebase_vector and lakebase_text extensions on Postgres 16 or later",
 						addSharedOptions,
 						(args) =>
 							addCmd(
