@@ -6,6 +6,7 @@ import { listSkillIds } from "../skills/catalog.js";
 import { coerceAgentFlag } from "../utils/agent_flag.js";
 import { getCliName } from "../utils/cli_name.js";
 import { helpCsv, helpEpilogue } from "../utils/help_text.js";
+import { pgVersionOption } from "./projects.js";
 
 export type { InitProps };
 
@@ -91,6 +92,10 @@ export const builder = (yargs: yargs.Argv) =>
 				"Region for a new project, forwarded to link or to the claimable project",
 			type: "string",
 		})
+		.option("pg-version", {
+			...pgVersionOption,
+			describe: `${pgVersionOption.describe} For new projects in a Neon account. Sign in and pass --project-name and --region-id for unattended setup`,
+		})
 		.option("branch", {
 			alias: "branch-id",
 			describe: "Forwarded to link: branch name or ID to pin",
@@ -140,6 +145,10 @@ export const builder = (yargs: yargs.Argv) =>
 		})
 		.example("$0 init", "Recommended or Custom setup")
 		.example("$0 init -y", "Recommended setup without prompts")
+		.example(
+			"$0 init -y --org-id org-… --project-name my-app --region-id aws-us-east-2 --pg-version 18",
+			"Create and link a new project on PostgreSQL 18",
+		)
 		.example(
 			"$0 init -y --skill neon --mcp-auth oauth --mcp-config-location project",
 			"Custom: those skills and MCP, Recommended defaults for the rest",

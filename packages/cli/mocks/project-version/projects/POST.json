@@ -1,0 +1,12 @@
+{
+	"project": {
+		"id": "new-project-789012",
+		"name": "test_project",
+		"region_id": "aws-us-east-2",
+		"org_id": "org-2"
+	},
+	"branch": {
+		"id": "br-test-branch-789012",
+		"name": "main"
+	}
+}
