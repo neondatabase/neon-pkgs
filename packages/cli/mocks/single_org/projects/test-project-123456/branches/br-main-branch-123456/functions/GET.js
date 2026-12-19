@@ -12,7 +12,7 @@ const page1 = {
       id: 'fn-1',
       slug: 'my-func',
       name: 'My Func',
-      invocation_url: 'https://my-func.functions.neon.tech',
+      invocation_url: 'https://my-func.functions.neon.tech/',
       created_at: '2026-06-03T00:00:00Z',
       current_deployment: deployment,
       active_deployment: deployment,

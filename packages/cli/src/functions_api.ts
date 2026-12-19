@@ -38,6 +38,11 @@ export type NeonFunction = {
 
 type ApiClient = CommonProps["apiClient"];
 
+const normalizeInvocationUrl = (fn: NeonFunction): NeonFunction => ({
+	...fn,
+	invocation_url: fn.invocation_url.replace(/\/+$/, ""),
+});
+
 const functionsPath = (projectId: string, branchId: string) =>
 	`/projects/${pathSegment("project_id", projectId)}/branches/${pathSegment(
 		"branch_id",
@@ -67,7 +72,10 @@ export const listFunctions = async (
 		secure: true,
 		format: "json",
 	});
-	return { functions: data.functions ?? [], next: data.pagination?.next };
+	return {
+		functions: (data.functions ?? []).map(normalizeInvocationUrl),
+		next: data.pagination?.next,
+	};
 };
 
 export const getFunction = async (
@@ -82,7 +90,7 @@ export const getFunction = async (
 		secure: true,
 		format: "json",
 	});
-	return data.function;
+	return normalizeInvocationUrl(data.function);
 };
 
 export const deleteFunction = async (

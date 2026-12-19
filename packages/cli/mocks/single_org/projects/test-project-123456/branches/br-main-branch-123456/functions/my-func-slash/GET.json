@@ -1,0 +1,23 @@
+{
+  "function": {
+    "id": "fn-slash",
+    "slug": "my-func-slash",
+    "name": "My Func Slash",
+    "invocation_url": "https://my-func-slash.functions.neon.tech/",
+    "created_at": "2026-06-03T00:00:00Z",
+    "current_deployment": {
+      "id": 1,
+      "status": "completed",
+      "memory_mib": 256,
+      "runtime": "nodejs24",
+      "created_at": "2026-06-03T00:00:00Z"
+    },
+    "active_deployment": {
+      "id": 1,
+      "status": "completed",
+      "memory_mib": 256,
+      "runtime": "nodejs24",
+      "created_at": "2026-06-03T00:00:00Z"
+    }
+  }
+}
