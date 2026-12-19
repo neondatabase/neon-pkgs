@@ -18,8 +18,8 @@ const REASONING_EFFORT_DETAILS =
 /**
  * Drop call options the resolved model's upstream backend does not accept and
  * collect a warning for each, so callers get a clear signal instead of a hard
- * `400` from the gateway. For Gemini, several system messages are also joined
- * into one, without a warning, since no instruction is dropped.
+ * `400` from the gateway. For Gemini and Gemma, several system messages are
+ * also joined into one, without a warning, since no instruction is dropped.
  */
 export function applyNeonCapabilities(
 	modelId: string,
@@ -124,8 +124,9 @@ export function applyNeonCapabilities(
 		}
 	}
 
-	if (caps.family === "google") {
-		const prompt = joinSystemMessages(options.prompt);
+	const gemma = modelId.toLowerCase().includes("gemma");
+	if (caps.family === "google" || gemma) {
+		const prompt = joinSystemMessages(options.prompt, gemma);
 		if (prompt !== options.prompt) {
 			patch.prompt = prompt;
 		}
@@ -144,14 +145,24 @@ type SystemMessage = Extract<LanguageModelV3Message, { role: "system" }>;
  * one system prompt.`, adjacent or not, while one system message is accepted
  * at any position. Join them into one where the first was, so the AI SDK's
  * `system` option and system entries in `messages` can be combined.
+ *
+ * Gemma's chat template takes a system prompt only at index 0 and counts a
+ * system message anywhere else as a turn, so `[user, assistant, system, user]`
+ * fails with `Conversation roles must alternate user/assistant/...`. With
+ * `leading`, the joined message is moved to the front, even when it is the
+ * only one.
  */
 function joinSystemMessages(
 	prompt: LanguageModelV3Prompt,
+	leading: boolean,
 ): LanguageModelV3Prompt {
 	const systems = prompt.filter(
 		(message): message is SystemMessage => message.role === "system",
 	);
-	if (systems.length < 2) {
+	if (
+		systems.length === 0 ||
+		(systems.length === 1 && (!leading || prompt[0] === systems[0]))
+	) {
 		return prompt;
 	}
 
@@ -170,6 +181,12 @@ function joinSystemMessages(
 		...(providerOptions ? { providerOptions } : {}),
 	};
 
+	if (leading) {
+		return [
+			joined,
+			...prompt.filter((message) => message.role !== "system"),
+		];
+	}
 	return prompt
 		.filter(
 			(message) => message.role !== "system" || message === systems[0],
