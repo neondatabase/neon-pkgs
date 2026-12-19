@@ -911,7 +911,7 @@ if (histogram.data.resultType === "matrix") {
 }
 ```
 
-`step` is the seconds between histogram points, as a number (`60`) or Prometheus duration
+`step` is the spacing between histogram points, as seconds (`60`) or a Prometheus duration
 (`"1m"`); omit it for automatic spacing. Set it to the `count_over_time` range for counts
 that don't overlap. `limit` caps log lines for log queries. A missing sample means no
 matching lines in that range.

@@ -206,7 +206,7 @@ export const lokiQueryRangeInputSchema = z.strictObject({
 	step: z
 		.union([z.string(), z.number()])
 		.describe(
-			"Seconds between histogram points; number or duration, e.g. 60 or 1m.",
+			"Seconds (60) or duration (1m) between points; match [range] to sum.",
 		)
 		.optional(),
 	limit: z
@@ -245,7 +245,7 @@ const lokiQueryRangeOutputSchema = z.looseObject({
 			}),
 		])
 		.describe(
-			"Streams [ns, line] or matrix [seconds, count]. Don't sum points.",
+			"Streams [ns, line] or matrix [seconds, count]. Overlaps don't sum.",
 		),
 	warnings: z.array(z.string()).nullish().describe("Includes row caps."),
 });

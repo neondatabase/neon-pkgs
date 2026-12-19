@@ -1410,7 +1410,7 @@ label endpoint the positional query is an optional stream selector:
 | `--start <timestamp>` | RFC 3339 or Unix nanoseconds, kept as a string. Takes precedence over `since`. |
 | `--end <timestamp>` | RFC 3339 or Unix nanoseconds, kept as a string. Defaults to now. |
 | `--limit <count>` | `query_range` only. Maximum log lines for log queries; the server enforces its cap. |
-| `--step <interval>` | `query_range` only. Seconds between histogram points, as a number (`60`) or Prometheus duration (`1m`). Omit for automatic spacing. |
+| `--step <interval>` | `query_range` only. Spacing between histogram points, as seconds (`60`) or a Prometheus duration (`1m`). Omit for automatic spacing. |
 | `--direction <order>` | `query_range` only. `forward` (oldest first) or `backward` (newest first). |
 
 The CLI does not parse LogQL or convert nanosecond timestamps to numbers.
@@ -1432,7 +1432,7 @@ an empty grouping list is also accepted. Histogram responses have `data.resultTy
 each result has `metric` labels and `values` pairs of `[numeric Unix seconds, count string]`.
 Each point counts the preceding `<duration>`. Set `--step` to the same `<duration>` for
 counts that don't overlap and can be added up; without `--step` the server picks the
-spacing, and points can overlap. A missing point means no matching lines in that range.
+spacing, so points can overlap or leave time uncounted. A missing point means no matching lines in that range.
 
 Other metric expressions, parser/format stages, live tailing and instant queries are
 unsupported. The advertised stream labels are `service_name`,
