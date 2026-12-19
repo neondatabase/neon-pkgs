@@ -352,10 +352,15 @@ const view = fc.record(
 					{ maxKeys: 2 },
 				),
 				credentials: fc.tuple(
-					fc.record({
-						id: fc.constant("credshort"),
-						scopes: fc.tuple(fc.constant("storage:read")),
-					}),
+					fc.record(
+						{
+							id: fc.constant("credshort"),
+							name: fc.constant("uploads"),
+							scopes: fc.tuple(fc.constant("storage:read")),
+							lastUsedAt: fc.constant("2026-01-01T00:00:00Z"),
+						},
+						{ requiredKeys: ["id", "scopes"] },
+					),
 				),
 			},
 			{ requiredKeys: [] },
@@ -467,6 +472,7 @@ oracleProperty({
 			"exact fit",
 			"digit-leading slug",
 			"label resembles metadata",
+			"credential metadata",
 		],
 		constructed: [
 			{
@@ -494,14 +500,19 @@ oracleProperty({
 			},
 			...ambiguousLabels.map((name) => ({
 				name: `label ${name}`,
-				enters: ["label resembles metadata"],
+				enters: ["label resembles metadata", "credential metadata"],
 				build: (): Seed => ({
 					name,
 					view: {
 						auth: true,
 						preview: {
 							credentials: [
-								{ id: "credshort", scopes: ["storage:read"] },
+								{
+									id: "credshort",
+									name: "uploads",
+									scopes: ["storage:read"],
+									lastUsedAt: "2026-01-01T00:00:00Z",
+								},
 							],
 						},
 					},
@@ -577,6 +588,9 @@ oracleProperty({
 			: []),
 		...(ambiguousLabels.some((label) => name === label)
 			? ["label resembles metadata"]
+			: []),
+		...(v.preview?.credentials?.some((c) => c.name && c.lastUsedAt)
+			? ["credential metadata"]
 			: []),
 		...(Object.keys(v.preview?.functions ?? {}).length &&
 		!v.auth &&
