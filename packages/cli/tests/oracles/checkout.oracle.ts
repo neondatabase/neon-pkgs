@@ -19,6 +19,9 @@ identify the last successfully selected project, its organization if any and the
 by name. The README's checkout and link sections promise a "complete and consistent"
 pin, flag before file, a legacy branchId read until the next write and no orgId for
 personal projects. applyContext's JSDoc preserves git only within the same project.
+An explicit --org-id supplies the known organization. Otherwise a 401 on the
+project read refuses checkout and a 404 omits orgId until the next successful
+lookup, as documented by resolveOrgId and the README's missing-field rule.
 The checkout section also gives the transitions: a missing id is a hard error, a missing
 name needs --create and a repeat selects the same branch unchanged. Without neon.ts,
 creation asks for the default parent and a read-write compute.
@@ -31,6 +34,8 @@ cannot hide a wrong pin. A missing --env file exercises the existing-branch exem
 Limits: a linked directory, unique names distinct from ids, no interactive picker,
 neon.ts or git hooks. The API supplies the project and branches; this does not check
 live Neon, project discovery, ambiguous names, or a stale org on the same project.
+Explicit organizations match the target. Lookup failures use existing branches
+to avoid combining a failed project read with a concurrent creation.
 --no-env-pull isolates the pin from the separate env pull contract.
 */
 import { once } from "node:events";
@@ -51,25 +56,40 @@ const projects = Object.keys(organizations);
 const id = (project: string, name: string) => `br-${project}-${name}-123456`;
 const git = { follow: true, map: { "feature/login": "dev" } };
 const project = fc.constantFrom<Project>("red", "blue", "personal");
-const action = fc.record({
+// A pasted id can belong to another project, even when both have the same name.
+const selection = {
 	target: fc.option(project),
+	explicitOrg: fc.boolean(),
+};
+const action = fc.record({
+	...selection,
 	name: fc.constantFrom("main", "dev", "new", "other"),
-	byId: fc.boolean(),
+	idProject: fc.oneof(fc.constant(null), fc.constant("current"), project),
 	create: fc.boolean(),
 	missingEnv: fc.boolean(),
+	lookupFailure: fc.constant(null),
 });
-type Action = typeof action extends fc.Arbitrary<infer A> ? A : never;
-type History = {
-	start: Project;
-	legacy: boolean;
-	actions: Action[];
-	lookupFailure?: 401 | 404;
-};
-const sequences = fc.record({
+const lookup = fc.record({
+	...selection,
+	name: fc.constantFrom("main", "dev"),
+	idProject: fc.constantFrom(null, "current"),
+	create: fc.constant(false),
+	missingEnv: fc.constant(false),
+	lookupFailure: fc.constantFrom(401, 404),
+});
+const histories = fc.record({
 	start: project,
 	legacy: fc.boolean(),
-	actions: fc.array(action, { minLength: 1, maxLength: 4 }),
+	actions: fc.array(
+		fc.oneof(
+			{ weight: 5, arbitrary: action },
+			{ weight: 1, arbitrary: lookup },
+		),
+		{ minLength: 1, maxLength: 4 },
+	),
 });
+type History = typeof histories extends fc.Arbitrary<infer H> ? H : never;
+type Action = History["actions"][number];
 const initial = ({ start, legacy }: History) => ({
 	projectId: start,
 	...(organizations[start] ? { orgId: organizations[start] } : {}),
@@ -83,7 +103,7 @@ type State = {
 	pin: Context & { projectId: Project };
 	added: { projectId: Project; name: string }[];
 };
-const step = (state: State, a: Action, lookupFailure?: 401 | 404) => {
+const step = (state: State, a: Action) => {
 	const projectId = a.target ?? state.pin.projectId;
 	const available = [
 		"dev",
@@ -92,16 +112,20 @@ const step = (state: State, a: Action, lookupFailure?: 401 | 404) => {
 			.filter((b) => b.projectId === projectId)
 			.map((b) => b.name),
 	];
-	const exists = available.includes(a.name);
-	const knownOrg = projectId === state.pin.projectId && state.pin.orgId;
+	const foreignId =
+		a.idProject && a.idProject !== "current" && a.idProject !== projectId;
+	const exists = !foreignId && available.includes(a.name);
+	const knownOrg =
+		(a.explicitOrg && organizations[projectId]) ||
+		(projectId === state.pin.projectId && state.pin.orgId);
 	let error: string | null = null;
-	if (!knownOrg && lookupFailure === 401) error = "unauthorized";
-	else if (!exists && a.byId) error = "missing id";
+	if (!knownOrg && a.lookupFailure === 401) error = "unauthorized";
+	else if (!exists && a.idProject) error = "missing id";
 	else if (!exists && !a.create) error = "missing name";
 	else if (!exists && a.missingEnv) error = "missing env";
 	const create = !exists && !error;
 	const orgId =
-		knownOrg || (lookupFailure ? undefined : organizations[projectId]);
+		knownOrg || (a.lookupFailure ? undefined : organizations[projectId]);
 	const pin: State["pin"] = error
 		? state.pin
 		: {
@@ -144,7 +168,7 @@ const step = (state: State, a: Action, lookupFailure?: 401 | 404) => {
 const model = (h: History) => {
 	let state: State = { pin: initial(h), added: [] };
 	return h.actions.map((a) => {
-		const result = step(state, a, h.lookupFailure);
+		const result = step(state, a);
 		state = result.state;
 		return result.expected;
 	});
@@ -160,11 +184,12 @@ const driver = async (
 	const contextFile = join(dir, ".neon");
 	const names = new Map(projects.map((p) => [p, ["dev", "main"]]));
 	const creates: unknown[] = [];
+	let lookupFailure: Action["lookupFailure"];
 	const app = express();
 	app.use(express.json());
 	app.get("/projects/:project", (req, res) => {
-		if (h.lookupFailure) {
-			res.status(h.lookupFailure).json({
+		if (lookupFailure) {
+			res.status(lookupFailure).json({
 				message: "project lookup failed",
 			});
 			return;
@@ -214,16 +239,24 @@ const driver = async (
 		process.chdir(dir);
 		writeFileSync(contextFile, JSON.stringify(initial(h)));
 		for (const [index, a] of h.actions.entries()) {
+			lookupFailure = a.lookupFailure;
 			creates.length = 0;
-			const before = JSON.parse(readFileSync(contextFile, "utf8"));
-			const ref = a.byId
-				? id(a.target ?? before.projectId, a.name)
+			const before: Context = JSON.parse(
+				readFileSync(contextFile, "utf8"),
+			);
+			const target = a.target ?? before.projectId;
+			if (!target) throw new Error("Missing linked project");
+			const ref = a.idProject
+				? id(a.idProject === "current" ? target : a.idProject, a.name)
 				: a.name;
 			const args = {
 				_: ["checkout"],
 				$0: "neon",
 				contextFile,
 				id: ref,
+				orgId: a.explicitOrg
+					? Reflect.get(organizations, target)
+					: undefined,
 				projectId: a.target ?? undefined,
 			};
 			enrichFromContext(args);
@@ -282,38 +315,21 @@ const driver = async (
 	}
 };
 
-const main: Action = {
+const main = {
 	target: null,
 	name: "main",
-	byId: false,
+	idProject: null,
+	explicitOrg: false,
+	lookupFailure: null,
 	create: false,
 	missingEnv: false,
-};
+} satisfies Action;
 const fresh: Action = { ...main, name: "new", create: true };
 const crossProject: History = {
 	start: "red",
 	legacy: false,
 	actions: [{ ...main, target: "blue" }],
 };
-// Isolate lookup failures from branch creation: the two API calls may race.
-const lookup = fc.record({
-	start: project,
-	legacy: fc.boolean(),
-	lookupFailure: fc.constantFrom<401 | 404>(401, 404),
-	actions: fc.tuple(
-		fc.record({
-			target: project,
-			name: fc.constant("main"),
-			byId: fc.boolean(),
-			create: fc.constant(false),
-			missingEnv: fc.constant(false),
-		}),
-	),
-});
-const histories: fc.Arbitrary<History> = fc.oneof(
-	{ weight: 5, arbitrary: sequences },
-	{ weight: 1, arbitrary: lookup },
-);
 const states = [
 	"switch organization",
 	"switch to personal",
@@ -327,6 +343,9 @@ const states = [
 	"missing env",
 	"unauthorized",
 	"lookup unavailable",
+	"explicit organization",
+	"healed organization",
+	"foreign id",
 ];
 const law = "checkout pin";
 oracleProperty({
@@ -336,7 +355,7 @@ oracleProperty({
 			"For every sequence of noninteractive checkouts, the pin and the next command's defaults identify the last successfully selected project, known organization and branch by name. An unauthorized project read refuses checkout; an unavailable project omits the organization. Only a missing name with --create and a usable environment creates a branch, once off the default with a read-write compute. A refusal keeps the prior pin.",
 		authority:
 			"packages/cli/README.md, checkout and link: 'complete and consistent', 'matched strictly by id', 'Personal-account projects omit orgId'; src/context.ts applyContext JSDoc on project-local git state; checkout.test.ts on missing ids, missing names, --create and --env; checkout.ts on a bad --env during creation and resolveOrgId's auth vs non-auth lookup failures.",
-		limits: "One to four calls, three linked projects, two existing and two creatable names, local API, unique names distinct from ids, --no-env-pull, no policy, hooks, prompts, project discovery or stale same-project organization.",
+		limits: "One to four calls, three linked projects, matching org flags, two existing and two creatable names, lookup failures on existing branches, local API, unique names distinct from ids, --no-env-pull, no policy, hooks, prompts, project discovery or stale same-project organization.",
 	},
 	owns: [
 		"src/commands/checkout.ts#resolveOrgId",
@@ -354,12 +373,49 @@ oracleProperty({
 			{
 				name: "refused lookup",
 				enters: ["unauthorized"],
-				build: (): History => ({ ...crossProject, lookupFailure: 401 }),
+				build: (): History => ({
+					...crossProject,
+					actions: [{ ...main, target: "blue", lookupFailure: 401 }],
+				}),
 			},
 			{
 				name: "unavailable lookup",
-				enters: ["lookup unavailable"],
-				build: (): History => ({ ...crossProject, lookupFailure: 404 }),
+				enters: ["lookup unavailable", "healed organization"],
+				build: (): History => ({
+					...crossProject,
+					actions: [
+						{ ...main, target: "blue", lookupFailure: 404 },
+						main,
+					],
+				}),
+			},
+			{
+				name: "explicit organization",
+				enters: ["explicit organization"],
+				build: (): History => ({
+					...crossProject,
+					actions: [
+						{
+							...main,
+							target: "blue",
+							explicitOrg: true,
+							lookupFailure: 401,
+						},
+					],
+				}),
+			},
+			{
+				name: "foreign id",
+				enters: ["foreign id"],
+				build: (): History => ({
+					...crossProject,
+					actions: [
+						...crossProject.actions,
+						{ ...main, name: "dev", idProject: "current" },
+						fresh,
+						{ ...fresh, name: "dev", idProject: "red" },
+					],
+				}),
 			},
 			{
 				name: "switch",
@@ -381,8 +437,14 @@ oracleProperty({
 				build: (): History => ({
 					start: "red",
 					legacy: true,
-					lookupFailure: 401,
-					actions: [{ ...main, target: "red", byId: true }],
+					actions: [
+						{
+							...main,
+							target: "red",
+							idProject: "current",
+							lookupFailure: 401,
+						},
+					],
 				}),
 			},
 			{
@@ -402,7 +464,7 @@ oracleProperty({
 					legacy: true,
 					actions: [
 						{ ...fresh, create: false },
-						{ ...fresh, byId: true },
+						{ ...fresh, idProject: "current" },
 						{ ...fresh, missingEnv: true },
 					],
 				}),
@@ -413,17 +475,40 @@ oracleProperty({
 		const reached = new Set<string>();
 		const created = new Set<string>();
 		let prior = h.start;
-		if (
-			h.lookupFailure === 404 &&
-			(h.actions[0].target !== h.start || !organizations[h.start])
-		)
-			reached.add("lookup unavailable");
 		if (h.legacy) reached.add("legacy");
 		for (const [i, result] of expected.entries()) {
 			const a = h.actions[i];
+			if (
+				result.error === "missing id" &&
+				a.idProject &&
+				a.idProject !== "current" &&
+				a.idProject !== (a.target ?? prior)
+			)
+				reached.add("foreign id");
 			if (result.error) reached.add(result.error);
 			else {
 				const projectId = result.pin.projectId;
+				if (
+					a.lookupFailure === 401 &&
+					a.explicitOrg &&
+					result.pin.orgId &&
+					projectId !== prior
+				)
+					reached.add("explicit organization");
+				if (
+					a.lookupFailure === 404 &&
+					!result.pin.orgId &&
+					organizations[projectId]
+				)
+					reached.add("lookup unavailable");
+				if (
+					i > 0 &&
+					projectId === prior &&
+					!expected[i - 1].pin.orgId &&
+					result.pin.orgId &&
+					!a.explicitOrg
+				)
+					reached.add("healed organization");
 				if (projectId === prior) reached.add("same project");
 				else
 					reached.add(
@@ -431,7 +516,7 @@ oracleProperty({
 							? "switch organization"
 							: "switch to personal",
 					);
-				if (a.byId) reached.add("by id");
+				if (a.idProject) reached.add("by id");
 				const key = id(projectId, a.name);
 				if (result.creates.length) {
 					created.add(key);
