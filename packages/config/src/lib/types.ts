@@ -431,8 +431,8 @@ export type FunctionEnvValue = string | FunctionEnvVar;
 
 /** What every function has, whatever its runtime. See {@link FunctionDef}. */
 interface FunctionDefCommon {
-	/** Free-form display name. @example "Hello World" */
-	name: string;
+	/** Free-form display name. Defaults to the function's slug. @example "Hello World" */
+	name?: string;
 	/**
 	 * Path to the entry module or source directory, relative to `neon.ts` (or
 	 * absolute). For a Node function, a file is the entry; a directory is searched for
