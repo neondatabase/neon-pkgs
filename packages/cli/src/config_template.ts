@@ -215,9 +215,11 @@ ${dataApi}${search}${renderGaServices(services)}  // Branch policy: per-branch t
 `;
 };
 
-/** Render a scalar the way it has to appear in TypeScript source. */
+// JSON leaves these two line terminators literal. Both end a TypeScript line comment.
 const renderScalar = (value: string | number | boolean): string =>
-	typeof value === "string" ? `"${value}"` : String(value);
+	JSON.stringify(value)
+		.replace(/\u2028/g, "\\u2028")
+		.replace(/\u2029/g, "\\u2029");
 
 /**
  * Render an object key. Live names are not identifiers: a Neon bucket may be called
@@ -325,7 +327,7 @@ const renderSeededGaServices = (
 				"// functions: {",
 				...functions.map(
 					([slug, fn]) =>
-						`//   ${renderKey(slug)}: { name: "${fn.name}", source: "./${slug}.ts" },`,
+						`//   ${renderKey(slug)}: { name: ${renderScalar(fn.name)}, source: "./${slug}.ts" },`,
 				),
 				"// },",
 			),
@@ -355,8 +357,11 @@ const renderSeededGaServices = (
  */
 export const renderNeonConfigFromView = (
 	view: NeonConfigView,
-	branchName: string,
+	name: string,
 ): { source: string; seeded: boolean } => {
+	const branchName = /[\r\n\u2028\u2029]/.test(name)
+		? renderScalar(name)
+		: name;
 	const services = [
 		renderSeededRealtime(view),
 		view.auth ? "  auth: true," : "",
