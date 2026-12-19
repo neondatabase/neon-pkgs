@@ -127,20 +127,15 @@ export const telemetryCredential = (
 
 let client: Analytics | undefined;
 let clientInitialized = false;
-let errorEventContext: ErrorEventContext | undefined;
-let currentReferrer: string | undefined;
-let referrerResolved = false;
+// Commands can load application dotenv files into process.env, even before a retry.
+let invocation: ReturnType<typeof captureInvocation> | undefined;
 /** Set with the client, so it exists only when analytics is on. */
 let anonymousId: string | undefined;
 
-const resolveReferrerOnce = (flagValue: unknown): string | undefined => {
-	if (referrerResolved) {
-		return currentReferrer;
-	}
-	referrerResolved = true;
-	const resolved = getCliReferrer(flagValue, process.env);
+const captureInvocation = (flagValue: unknown) => {
+	const referrer = getCliReferrer(flagValue, process.env);
 	if (
-		resolved === undefined &&
+		referrer === undefined &&
 		((typeof flagValue === "string" && flagValue.trim() !== "") ||
 			Boolean(process.env.NEON_REFERRER?.trim()))
 	) {
@@ -148,8 +143,16 @@ const resolveReferrerOnce = (flagValue: unknown): string | undefined => {
 			"Ignoring invalid CLI referrer; expected a lowercase slug matching [a-z0-9][a-z0-9._-]{0,63}",
 		);
 	}
-	currentReferrer = resolved;
-	return currentReferrer;
+	return {
+		shared: {
+			version: pkg.version,
+			...(referrer ? { referrer } : {}),
+			ci: isCi(),
+			agent: getCliAgent(process.env),
+			tty: getTty(),
+		},
+		githubEnvVars: getGithubEnvVars(process.env),
+	};
 };
 
 type AnalyticsEventArgs = {
@@ -167,26 +170,15 @@ type AnalyticsEventArgs = {
 
 type InputForm = "positional" | "flag";
 
-type AnalyticsEventProperties = {
-	version: string;
+type EventContext = ReturnType<typeof captureInvocation>["shared"];
+
+type AnalyticsEventProperties = EventContext & {
 	command: string;
 	flags: {
 		output: string | undefined;
 	};
 	input_form?: InputForm;
-	referrer?: string;
-	ci: boolean;
-	agent: ReturnType<typeof getCliAgent>;
-	tty: ReturnType<typeof getTty>;
 	githubEnvVars: ReturnType<typeof getGithubEnvVars>;
-};
-
-type ErrorEventContext = {
-	version: string;
-	referrer?: string;
-	ci: boolean;
-	agent: ReturnType<typeof getCliAgent>;
-	tty: ReturnType<typeof getTty>;
 };
 
 /** Lets tests send to a local collector; the CLI itself always uses track.neon.tech. */
@@ -222,8 +214,7 @@ export const initAnalyticsClientMiddleware = (
 		return;
 	}
 	clientInitialized = true;
-	const referrer = resolveReferrerOnce(args.referrer);
-	errorEventContext = getErrorAnalyticsEventContext(referrer);
+	invocation = captureInvocation(args.referrer);
 	client = new Analytics({
 		writeKey: WRITE_KEY,
 		host: "https://track.neon.tech",
@@ -332,7 +323,7 @@ export const analyticsMiddleware = (args: {
 		}
 	}
 
-	resolveReferrerOnce(args.referrer);
+	invocation ??= captureInvocation(args.referrer);
 	const startedProperties = getAnalyticsEventProperties(args);
 	const controller = new AbortController();
 	lookups.add(controller);
@@ -475,16 +466,6 @@ const settleErrorReports = async (deadline: number | undefined) => {
 	await untilDeadline(reports, deadline);
 };
 
-const getErrorAnalyticsEventContext = (
-	referrer?: string,
-): ErrorEventContext => ({
-	version: pkg.version,
-	...(referrer ? { referrer } : {}),
-	ci: isCi(),
-	agent: getCliAgent(process.env),
-	tty: getTty(),
-});
-
 // `nak_live_…` is the credential token id (also AWS_ACCESS_KEY_ID). CLI Started
 // joins argv, so `credentials reveal <tokenId>` would otherwise ship the key id.
 const CREDENTIAL_TOKEN_ID = /\bnak_live_[0-9a-f]+\b/gi;
@@ -601,7 +582,7 @@ const redactStack = (err: Error): string | undefined => {
 export const getErrorAnalyticsEventProperties = (
 	err: Error,
 	errCode: ErrorCode,
-	context?: ErrorEventContext,
+	context?: EventContext,
 ) => {
 	const apiError = isNeonApiError(err) ? err : undefined;
 	const requestId = apiError?.headers?.["x-neon-ret-request-id"];
@@ -628,7 +609,7 @@ export const sendError = (err: Error, errCode: ErrorCode) => {
 	const properties = getErrorAnalyticsEventProperties(
 		err,
 		errCode,
-		errorEventContext,
+		invocation?.shared,
 	);
 	enqueue((analytics, { userId }) => {
 		analytics.track({
@@ -667,9 +648,8 @@ export const trackEvent = (
 	if (!client) {
 		return;
 	}
-	const payload = currentReferrer
-		? { ...properties, referrer: currentReferrer }
-		: properties;
+	const referrer = invocation?.shared.referrer;
+	const payload = referrer ? { ...properties, referrer } : properties;
 	enqueue((analytics, { userId }) => {
 		analytics.track({
 			event,
@@ -792,20 +772,15 @@ export const getAnalyticsEventProperties = (
 	args: AnalyticsEventArgs,
 ): AnalyticsEventProperties => {
 	const form = inputForm(args);
-	const referrer = referrerResolved
-		? currentReferrer
-		: getCliReferrer(args.referrer, process.env);
+	const { shared, githubEnvVars } =
+		invocation ?? captureInvocation(args.referrer);
 	return {
-		version: pkg.version,
+		...shared,
 		command: analyticsCommand(args),
 		flags: {
 			output: args.output,
 		},
 		...(form ? { input_form: form } : {}),
-		...(referrer ? { referrer } : {}),
-		ci: isCi(),
-		agent: getCliAgent(process.env),
-		tty: getTty(),
-		githubEnvVars: getGithubEnvVars(process.env),
+		githubEnvVars,
 	};
 };
