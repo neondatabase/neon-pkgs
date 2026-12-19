@@ -39,9 +39,14 @@ export const resolveEnvFilePath = (
 	location: ProjectLocation & { cwd: string },
 	file?: string,
 ): string => {
+	if (file === "") {
+		throw new Error(
+			"--file cannot be empty. Pass a path or omit --file to use the default.",
+		);
+	}
 	// path.join concatenates a later absolute segment onto cwd, so `--file /abs/path`
 	// would write under the working directory. resolve() keeps an absolute path as-is.
-	if (file) return resolve(location.cwd, file);
+	if (file !== undefined) return resolve(location.cwd, file);
 	const dir = projectDir(location);
 	const dotenv = join(dir, ".env");
 	const local = join(dir, ".env.local");

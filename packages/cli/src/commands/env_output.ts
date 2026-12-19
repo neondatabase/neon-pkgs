@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { isAbsolute, relative } from "node:path";
+import { isAbsolute, relative, sep } from "node:path";
 import chalk from "chalk";
 import {
 	BRANCH_ENV_KEYS,
@@ -25,9 +25,11 @@ export const row = (label: string, value: string): string =>
 /** Relative to `cwd` when the file is inside it, else absolute with the home directory as `~`. */
 export const displayPath = (file: string, cwd: string): string => {
 	const rel = relative(cwd, file);
-	if (rel !== "" && !rel.startsWith("..") && !isAbsolute(rel)) return rel;
+	if (rel !== "" && rel.split(sep, 1)[0] !== ".." && !isAbsolute(rel)) {
+		return rel;
+	}
 	const home = homedir();
-	return file.startsWith(`${home}/`) ? `~${file.slice(home.length)}` : file;
+	return file.startsWith(home + sep) ? `~${file.slice(home.length)}` : file;
 };
 
 const BRANCH_GROUP = "Branch";
