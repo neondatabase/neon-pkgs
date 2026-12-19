@@ -18,7 +18,8 @@ required: false }` reads Y but removes X. Even `constructor` is a variable name.
 Only a value the declaration supplied can replace the inherited value.
 
 For every choice of project files and shell, the environment before neon.ts matches
-the precedence in `dev --help`, including an empty shell value. A missing --env
+the precedence in `dev --help`, including an empty shell value. Shell names match
+regardless of case on Windows (dev.env.test.ts). A missing --env
 file fails with its path (dev.env.test.ts). For every configured Node Function,
 its plan keeps the identity, source, port, literal env and local build options
 specified in functions.test.ts. For every optional
@@ -54,7 +55,7 @@ import {
 } from "../../src/dev/functions.js";
 
 const optional = "optional Function env";
-const keys = ["OPTIONAL", "constructor", "toString"];
+const keys = ["OPTIONAL", "constructor", "toString", "hasOwnProperty"];
 // Cross both unset forms with both optional requirements and all three policies.
 // required: true would make an unset value a config error before planning.
 const declarations = keys.flatMap((key) =>
@@ -70,6 +71,10 @@ const declarations = keys.flatMap((key) =>
 	),
 );
 
+// Reading env[key] alone would mistake an inherited method for a variable.
+const ownValue = (env: NodeJS.ProcessEnv, key: string) =>
+	Object.prototype.hasOwnProperty.call(env, key) ? env[key] : null;
+
 oracleProperty({
 	id: "dev-optional-env",
 	law: {
@@ -77,7 +82,7 @@ oracleProperty({
 			"For every optional declaration the child gets the supplied nonempty value, or the inherited value only with skip, otherwise no variable.",
 		authority:
 			"../config/README.md, Function env: undefined and empty count as unset; unset removes the variable and skip leaves the inherited value.",
-		limits: "One declaration and an inherited value, on keys preserved by @neon/config. --source is checked at its declaration plan.",
+		limits: "One declaration on a key preserved by @neon/config, with the old value in the shell or branch. --source is checked at its declaration plan.",
 	},
 	owns: ["src/dev/functions.ts#toPlannedFunction"],
 	histories: {
@@ -85,6 +90,7 @@ oracleProperty({
 		states: [
 			"prototype name",
 			"ordinary name",
+			"shadows hasOwnProperty",
 			"empty",
 			"missing",
 			"set",
@@ -96,18 +102,24 @@ oracleProperty({
 		Object.prototype.hasOwnProperty.call(Object.prototype, key)
 			? "prototype name"
 			: "ordinary name",
+		...(key === "hasOwnProperty" ? ["shadows hasOwnProperty"] : []),
 		value === undefined ? "missing" : value === "" ? "empty" : "set",
 		...(value ? [] : [onUndefined ?? "unset"]),
 	],
 	// "skip" matters only if no replacement value exists.
-	model: ({ value, onUndefined }) => ({
-		child: value || (onUndefined === "skip" ? "old" : null),
-		sourceValue: value || null,
-		sourceRemoves: !value && onUndefined !== "skip",
-	}),
+	model: ({ value, onUndefined }) => {
+		const child = value || (onUndefined === "skip" ? "old" : null);
+		return {
+			shell: child,
+			branch: child,
+			sourceValue: value || null,
+			sourceRemoves: !value && onUndefined !== "skip",
+		};
+	},
 	driver: async ({ key, value, onUndefined, required }, observe) => {
 		const cwd = mkdtempSync(join(tmpdir(), "dev-declared-"));
 		const source = join(cwd, "a.ts");
+		const previous = process.env;
 		try {
 			writeFileSync(source, "export default () => new Response('ok')");
 			writeFileSync(
@@ -119,27 +131,31 @@ oracleProperty({
 			} }`,
 			);
 			const config = await resolveFunctionsFromConfig(cwd);
-			const [unit] = await planFunctionsToUnits(
-				config?.functions ?? [],
+			const match = await findConfigFunctionBySource(cwd, source);
+			if (!config || !match) throw new Error("Missing Function a");
+			process.env = { ...previous };
+			delete process.env[key];
+			const [branch] = await planFunctionsToUnits(
+				config.functions,
 				{ [key]: "old" },
 				8787,
 			);
-			const match = await findConfigFunctionBySource(cwd, source);
-			// A missing key still reads as a function on an ordinary JS object.
+			process.env[key] = "old";
+			const [shell] = await planFunctionsToUnits(
+				config.functions,
+				{},
+				8787,
+			);
 			observe("env", {
-				child: Object.prototype.hasOwnProperty.call(unit.childEnv, key)
-					? unit.childEnv[key]
-					: null,
-				sourceValue:
-					match?.declaredEnv &&
-					Object.prototype.hasOwnProperty.call(match.declaredEnv, key)
-						? match.declaredEnv[key]
-						: null,
-				sourceRemoves: match?.unsetEnv?.includes(key) ?? false,
+				shell: ownValue(shell.childEnv, key),
+				branch: ownValue(branch.childEnv, key),
+				sourceValue: ownValue(match.declaredEnv ?? {}, key),
+				sourceRemoves: match.unsetEnv?.includes(key) ?? false,
 			});
 		} catch (error) {
 			observe("error", String(error));
 		} finally {
+			process.env = previous;
 			rmSync(cwd, { recursive: true, force: true });
 		}
 	},
@@ -160,7 +176,8 @@ oracleProperty({
 				trace.map((o) => ({
 					...o,
 					value: {
-						child: "old",
+						shell: "old",
+						branch: null,
 						sourceValue: null,
 						sourceRemoves: true,
 					},
@@ -261,6 +278,7 @@ oracleProperty({
 
 const files = "dev file precedence";
 const variable = "DEV_ORACLE";
+const windows = process.platform === "win32";
 const value = fc.constantFrom(undefined, "", "a", "b");
 const layers = fc.record({
 	shell: value,
@@ -277,8 +295,8 @@ oracleProperty({
 		statement:
 			"For every project, shell values win over --env alone or .env.local over .env; files report applied keys and a missing --env fails with its path.",
 		authority:
-			"dev --help and src/commands/dev.env.test.ts: loads .env then .env.local, reads defaults beside .neon but --env from cwd, fails on a missing --env file.",
-		limits: "One shared key in plain assignments and a default-only key, on the host platform.",
+			"dev --help and src/commands/dev.env.test.ts: loads .env then .env.local, treats a shell name in different case as set on Windows, reads defaults beside .neon but --env from cwd, fails on a missing --env file.",
+		limits: "Plain assignments with shared, default-only and differently cased keys on the host platform.",
 	},
 	owns: [
 		"src/commands/dev.ts#loadDevEnvFiles",
@@ -288,7 +306,14 @@ oracleProperty({
 		arbitrary: layers,
 		runs: 30,
 		fixedSeeds: [1],
-		states: ["no files", "override", "shell", "custom", "missing file"],
+		states: [
+			"no files",
+			"override",
+			"shell",
+			"custom",
+			"missing file",
+			"case collision",
+		],
 		constructed: [
 			{
 				name: "missing file",
@@ -307,7 +332,7 @@ oracleProperty({
 			},
 			{
 				name: "override",
-				enters: ["override"],
+				enters: ["override", "case collision"],
 				build: (h) => ({
 					...h,
 					shell: undefined,
@@ -349,6 +374,9 @@ oracleProperty({
 			: []),
 		...(custom === null ? ["missing file"] : []),
 		...(typeof custom === "string" ? ["custom"] : []),
+		...(base !== undefined && custom === undefined
+			? ["case collision"]
+			: []),
 		...(base !== undefined &&
 		local !== undefined &&
 		custom === undefined &&
@@ -371,13 +399,22 @@ oracleProperty({
 			if (base !== undefined)
 				loaded.push({
 					path: ".env",
-					applied: [...applied, "DEV_ORACLE_ONLY"],
+					applied: [
+						...applied,
+						"DEV_ORACLE_ONLY",
+						...(windows ? [] : ["DEV_ORACLE_CASE"]),
+					],
 				});
 			if (local !== undefined)
 				loaded.push({ path: ".env.local", applied });
 		}
 		return {
 			value: shell ?? custom ?? local ?? base,
+			caseValue:
+				!windows && base !== undefined && custom === undefined
+					? "file"
+					: undefined,
+			caseShell: "lower",
 			only:
 				custom === undefined && base !== undefined ? "base" : undefined,
 			loaded,
@@ -396,13 +433,13 @@ oracleProperty({
 			process.env = { ...previous };
 			delete process.env.DEV_ORACLE_ONLY;
 			delete process.env[variable];
-			// A different shell key on POSIX must not block the file's assignment.
-			if (process.platform !== "win32") process.env.dev_oracle = "lower";
+			delete process.env.DEV_ORACLE_CASE;
+			process.env.dev_oracle_case = "lower";
 			if (shell !== undefined) process.env[variable] = shell;
 			if (base !== undefined)
 				writeFileSync(
 					join(root, ".env"),
-					`${variable}=${base}\nDEV_ORACLE_ONLY=base\n`,
+					`${variable}=${base}\nDEV_ORACLE_ONLY=base\nDEV_ORACLE_CASE=file\n`,
 				);
 			if (local !== undefined)
 				writeFileSync(
@@ -425,6 +462,8 @@ oracleProperty({
 			);
 			observe("before neon.ts", {
 				value: process.env[variable],
+				caseValue: process.env.DEV_ORACLE_CASE,
+				caseShell: process.env.dev_oracle_case,
 				only: process.env.DEV_ORACLE_ONLY,
 				loaded: loaded.map(({ path, applied }) => ({
 					path: relative(root, path),
@@ -434,10 +473,11 @@ oracleProperty({
 		} catch (error) {
 			observe(
 				"error",
-				String(error) ===
-					`Error: Env file not found: ${join(cwd, "custom.env")}`
+				String(error).includes(
+					`Env file not found: ${join(cwd, "custom.env")}`,
+				)
 					? "missing custom.env"
-					: String(error),
+					: { unexpected: String(error) },
 			);
 		} finally {
 			process.env = previous;
