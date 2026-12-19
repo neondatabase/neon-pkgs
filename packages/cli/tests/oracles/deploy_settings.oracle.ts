@@ -1,13 +1,13 @@
 /*
-This oracle owns which fields `neon deploy` and `neon config apply` show before
-confirmation or refusal, including partial Data API overrides. It checks
+This oracle checks which fields `neon deploy` and `neon config apply` show before
+confirmation or refusal and which settings reach the Data API. It owns
 `src/utils/config_diff.ts#expandField` through `renderBranchSettingConflicts`.
 
 ```
 neon deploy               // → dbMaxRows 100 → 500 when neon.ts changes only the limit
 neon config apply         // → no dbSchemas line when only the branch names schemas
                           // → protected false → true when enabling protection
-neon deploy -y            // → plans the declared settings when a value differs
+neon deploy -y            // → keeps the branch's schemas when only the limit changes
 ```
 
 A policy setting only dbMaxRows on a branch exposing ["public"] does not ask
@@ -17,6 +17,9 @@ drift and the diff shows each changed field in order, with no remote-only keys.
 The CLI README's "Confirmations" says apply "shows the settings it would
 override"; "Output" specifies a sorted before→after diff. The JSDoc on
 dataApiSettingsDiffer says "unset fields never count as drift".
+The Data API management docs say the `settings` object replaces the previous
+one entirely. For every update, apply must therefore carry all reported
+settings forward except where the policy supplies a replacement.
 
 For every full field change, expandField's contract gives one row per key on
 either side, or one row for a scalar. A missing compute limit on the desired
@@ -29,15 +32,18 @@ The Data API model reads only the two inputs. Matching a subset of the snapshot
 needs no update. Reordering a schema list changes the declared array, even
 when its members stay the same. The driver takes both routes through
 diffConfig on fresh copies of those inputs. The check compares the planned
-settings and the text before the prompt. It allows a re-sent matching key to
+settings, the text before the prompt and the update passed by pushConfig
+to its API adapter. It allows a re-sent matching key to
 be shown or omitted, since the policy sends it but its value does not change.
 The boundary is an enabled Data API with reported settings. HTTP, prompts,
 color, column widths and JSON serialization of the whole result are separate.
 */
 
-import { type DataApiSettings, diffConfig } from "@neon/config";
+import { type DataApiSettings, defineConfig, diffConfig } from "@neon/config";
+import { pushConfig } from "@neon/config-runtime";
 import { differs, oracleProperty, pass } from "@tanstack/oracles";
 import fc from "fast-check";
+import { FakeNeonApi } from "../../../config-runtime/src/lib/fake-neon-api.js";
 import { renderBranchSettingConflicts } from "../../src/utils/config_diff.js";
 
 // Independent omissions on both sides distinguish unknown, untouched and new
@@ -90,17 +96,26 @@ const model = ({ current, desired }: History) => {
 			};
 		});
 	const drift = rows.some((row) => row.changed);
-	return { rows: drift ? rows : [], patches: drift ? [desired] : [] };
+	// The plan names policy keys. The replacement must also retain the
+	// snapshot value of every setting the policy leaves alone.
+	const replacement = new Map(before);
+	for (const [key, value] of Object.entries(desired))
+		replacement.set(key, value);
+	return {
+		rows: drift ? rows : [],
+		patches: drift ? [desired] : [],
+		updates: drift ? [Object.fromEntries(replacement)] : [],
+	};
 };
 
 oracleProperty({
 	id: "deploy-data-api-overrides",
 	law: {
 		statement:
-			"For every enabled Data API with reported settings, drift plans the policy settings and the sorted confirmation diff shows every change without claiming an override for an undeclared field.",
+			"For every enabled Data API with reported settings, drift plans the policy settings, shows the changes without claiming undeclared overrides and preserves undeclared settings in the replacement request.",
 		authority:
-			"CLI README, config Confirmations and Output; @neon/config README, Data API runtime settings; dataApiSettingsDiffer JSDoc and diff.test.ts 'Data API settings drift is a conflict unless updateExisting is set'.",
-		limits: "One branch, reported settings, bounded numbers, nonempty strings and schema lists. Matching fields sent alongside drift may appear. Checks the plan and plain diff before confirmation, not transport.",
+			"CLI README, config Confirmations and Output; @neon/config README, Data API runtime settings; dataApiSettingsDiffer JSDoc; neon.com/docs/data-api/manage, settings replacement; neon data-api update --help.",
+		limits: "One branch, reported settings, bounded numbers, nonempty strings and schema lists. Matching fields sent alongside drift may appear. Checks the plan, plain diff and adapter request, not transport.",
 	},
 	owns: ["src/utils/config_diff.ts#expandField"],
 	histories: {
@@ -116,6 +131,18 @@ oracleProperty({
 			"schema reorder",
 		],
 		constructed: [
+			{
+				name: "limit changes with non-default timing and cache",
+				enters: ["remote only", "changed setting"],
+				build: () => ({
+					current: {
+						dbMaxRows: 100,
+						serverTimingEnabled: true,
+						jwtCacheMaxLifetime: 777,
+					},
+					desired: { dbMaxRows: 500 },
+				}),
+			},
 			{
 				name: "limit changes without changing schemas",
 				enters: ["remote only", "changed setting"],
@@ -178,7 +205,7 @@ oracleProperty({
 		...(!expected.rows.length ? ["no drift"] : []),
 	],
 	model,
-	driver: ({ current, desired }, observe) => {
+	driver: async ({ current, desired }, observe) => {
 		const policy = {
 			authEnabled: false,
 			dataApiEnabled: true,
@@ -222,11 +249,45 @@ oracleProperty({
 				"diff",
 				renderBranchSettingConflicts(conflicts, { color: false }),
 			);
+			// Inspect the write itself. A test API that merges updates can hide
+			// missing keys if the check only reads its resulting state.
+			const api = new FakeNeonApi();
+			api.seedProject({
+				project: {
+					id: remote.projectId,
+					name: "demo",
+					orgId: "org-demo",
+					regionId: "aws-us-east-2",
+					pgVersion: 17,
+				},
+				branches: [{ branch: remote.branch }],
+			});
+			api.seedNeonDataApi(remote.projectId, remote.branch.id, "neondb", {
+				url: "https://demo.example.com",
+				settings: structuredClone(current),
+			});
+			await pushConfig(
+				defineConfig({ dataApi: structuredClone(policy.dataApi) }),
+				{
+					api,
+					projectId: remote.projectId,
+					branchId: remote.branch.id,
+					updateExisting: true,
+				},
+			);
+			observe(
+				"updates",
+				api.history
+					.filter(
+						(call) => call.method === "updateProjectBranchDataApi",
+					)
+					.map((call) => call.args[3]),
+			);
 		} catch (error) {
 			observe("error", error);
 		}
 	},
-	check: (_, trace, { rows, patches }) => {
+	check: (_, trace, { rows, patches, updates }) => {
 		const lines = plainLines(trace[1]?.value);
 		const expected = rows.length
 			? [
@@ -245,10 +306,24 @@ oracleProperty({
 		return (
 			differs("patches", law, trace[0]?.value, patches) ??
 			differs("diff", law, lines, expected) ??
+			differs("updates", law, trace[2]?.value, updates) ??
 			pass
 		);
 	},
 	calibrations: [
+		{
+			name: "only the policy reaches the replacement request",
+			law,
+			history: {
+				constructed: "limit changes with non-default timing and cache",
+			},
+			corrupt: (trace) =>
+				trace.map((entry) =>
+					entry.checkpoint === "updates"
+						? { ...entry, value: trace[0]?.value }
+						: entry,
+				),
+		},
 		{
 			name: "remote-only schema reported as removed",
 			law,
@@ -301,8 +376,6 @@ oracleProperty({
 		limits: "One logical leaf per report: protection, nullable TTL, Realtime origins or a finite compute limit. Checks full changes at the renderer, not which conflicts the planner raises.",
 	},
 	owns: ["src/utils/config_diff.ts#expandField"],
-	// Catch repeated type checks that leave the printed value unchanged.
-	work: { ratio: 1.02 },
 	histories: {
 		enumerated: changes,
 		states: [

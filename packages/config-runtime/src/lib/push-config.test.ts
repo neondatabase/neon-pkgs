@@ -279,7 +279,7 @@ describe("pushConfig", () => {
 			api.seedNeonDataApi("proj-push", "br-main", "neondb", {
 				url: "https://br-main.fake.neon.tech/data-api/neondb",
 				status: "ready",
-				settings: { dbMaxRows: 100 },
+				settings: { dbMaxRows: 100, serverTimingEnabled: true },
 			});
 			return { api, projectId };
 		};
@@ -310,13 +310,20 @@ describe("pushConfig", () => {
 		const update = withFlag.api.history.find(
 			(h) => h.method === "updateProjectBranchDataApi",
 		);
-		expect(update?.args[3]).toEqual({ dbMaxRows: 1000 });
+		expect(update?.args[3]).toEqual({
+			dbMaxRows: 1000,
+			serverTimingEnabled: true,
+		});
 		expect(result.applied).toEqual(
 			expect.arrayContaining([
 				expect.objectContaining({
 					kind: "service",
 					action: "update",
 					identifier: "dataApi",
+					details: {
+						field: "settings",
+						settings: { dbMaxRows: 1000 },
+					},
 				}),
 			]),
 		);
