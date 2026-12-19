@@ -30,6 +30,8 @@ missing-JWKS note, and config_template.format.test.ts fixes two spaces and 80 co
 The model predicts objects, not TypeScript. The driver writes each result in a fresh
 project and uses the CLI's loader so that invalid syntax and changed values both count.
 The check reads notes and layout separately because evaluation discards both.
+A branch name can contain a credential ID, so compare the same view with and
+without credentials instead of looking for an ID in the source.
 
 Limits: generated strings exercise the renderers' typed inputs, not which names or
 provider settings the API accepts. Parent names follow the config pattern grammar.
@@ -72,7 +74,11 @@ const text = fc.oneof(
 const wiring = {
 	providerName: text,
 	jwtAudience: text,
-	jwksUrl: fc.constant("https://idp.example.com/jwks"),
+	jwksUrl: fc.constantFrom(
+		"https://idp.example.com/jwks",
+		"https://idp.example.com/jwks?q=team\\blue",
+		'https://idp.example.com/jwks?q="test"',
+	),
 };
 type Generated<A> = A extends fc.Arbitrary<infer H> ? H : never;
 
@@ -152,6 +158,7 @@ oracleProperty({
 			"default provider",
 			"external alone",
 			"external with auth",
+			"escaped JWKS",
 		],
 		constructed: [
 			{
@@ -184,6 +191,16 @@ oracleProperty({
 				}),
 			},
 			{
+				name: "escaped JWKS",
+				enters: ["external alone", "escaped JWKS"],
+				build: (): Selection => ({
+					services: ["data-api"],
+					external: {
+						jwksUrl: "https://idp.example.com/jwks?q=team\\blue",
+					},
+				}),
+			},
+			{
 				name: "quotes",
 				enters: ["external alone"],
 				build: (): Selection => ({
@@ -199,6 +216,11 @@ oracleProperty({
 	reached: ({ services, external }) => [
 		...(services.length === 0 ? ["empty"] : []),
 		...(services.length === selections.length ? ["all"] : []),
+		...(services.includes("data-api") &&
+		external?.jwksUrl &&
+		/["\\]/.test(external.jwksUrl)
+			? ["escaped JWKS"]
+			: []),
 		...(services.includes("data-api")
 			? [
 					external === null
@@ -324,12 +346,10 @@ const view = fc.record(
 					},
 					{ requiredKeys: [] },
 				),
-				functions: fc.record(
-					{
-						resize: fc.record({ name: text }),
-						thumb: fc.record({ name: text }),
-					},
-					{ requiredKeys: [] },
+				functions: fc.dictionary(
+					fc.constantFrom("resize", "thumb", "1", "2nd"),
+					fc.record({ name: text }),
+					{ maxKeys: 2 },
 				),
 				credentials: fc.tuple(
 					fc.record({
@@ -365,7 +385,11 @@ const view = fc.record(
 	},
 	{ requiredKeys: [] },
 );
-const seed = fc.record({ name: text, view });
+const ambiguousLabels = ["credshort", "qa is protected on Neon"] as const;
+const seed = fc.record({
+	name: fc.oneof(text, fc.constantFrom(...ambiguousLabels)),
+	view,
+});
 type Seed = Generated<typeof seed>;
 // Only an external Data API may stand alone. Protection is checked alongside tuning.
 const resolve = ({
@@ -441,6 +465,8 @@ oracleProperty({
 			"tuning only",
 			"services only",
 			"exact fit",
+			"digit-leading slug",
+			"label resembles metadata",
 		],
 		constructed: [
 			{
@@ -458,6 +484,29 @@ oracleProperty({
 					},
 				}),
 			},
+			{
+				name: "quoted slug",
+				enters: ["digit-leading slug", "functions only"],
+				build: (): Seed => ({
+					name: "main",
+					view: { preview: { functions: { "1": { name: "Acme" } } } },
+				}),
+			},
+			...ambiguousLabels.map((name) => ({
+				name: `label ${name}`,
+				enters: ["label resembles metadata"],
+				build: (): Seed => ({
+					name,
+					view: {
+						auth: true,
+						preview: {
+							credentials: [
+								{ id: "credshort", scopes: ["storage:read"] },
+							],
+						},
+					},
+				}),
+			})),
 			{
 				name: "protected",
 				enters: ["protected", "tuning only"],
@@ -521,13 +570,21 @@ oracleProperty({
 	resolve,
 	reached: ({ name, view: v }) => [
 		...(Object.keys(v).length === 0 ? ["starter"] : []),
-		...(v.preview?.functions?.resize &&
+		...(Object.keys(v.preview?.functions ?? {}).some((slug) =>
+			/^\d/.test(slug),
+		)
+			? ["digit-leading slug"]
+			: []),
+		...(ambiguousLabels.some((label) => name === label)
+			? ["label resembles metadata"]
+			: []),
+		...(Object.keys(v.preview?.functions ?? {}).length &&
 		!v.auth &&
 		!v.dataApi &&
 		!v.search &&
 		!v.branch &&
-		!v.preview.buckets &&
-		!v.preview.realtime
+		!v.preview?.buckets &&
+		!v.preview?.realtime
 			? ["functions only"]
 			: []),
 		...(v.branch?.protected ? ["protected"] : []),
@@ -593,6 +650,13 @@ oracleProperty({
 				"choice",
 				view.dataApi && dataApiChoiceFromView(view.dataApi),
 			);
+			if (view.preview?.credentials) {
+				const { credentials: _credentials, ...preview } = view.preview;
+				observe(
+					"withoutCredentials",
+					renderNeonConfigFromView({ ...view, preview }, name).source,
+				);
+			}
 			return renderNeonConfigFromView(view, name);
 		}, observe),
 	check: (_plan, trace, expected) => {
@@ -600,24 +664,29 @@ oracleProperty({
 		const label = /^\/\/ Seeded by .*? from (.*)\.$/m.exec(source)?.[1];
 		const entries = Array.from(
 			source.matchAll(
-				/^ {2}\/\/ {3}(\w+): \{ name: (.+), source: "\.\/\1\.ts" \},$/gm,
+				/^ {2}\/\/ {3}("?)(\w+)\1: \{ name: (.+), source: "\.\/\2\.ts" \},$/gm,
 			),
-		).sort(([, a], [, b]) => a.localeCompare(b));
+		)
+			.filter(([, quote, slug]) => Boolean(quote) === /^\d/.test(slug))
+			.sort(([, , a], [, , b]) => a.localeCompare(b));
+		const withoutCredentials = at(trace, "withoutCredentials");
 		const notes = {
 			branch:
 				label === undefined || label === expected.notes.branch
 					? label
 					: decodeName(label),
-			protected: /^\s*\/\/ .* is protected on Neon\./m.test(source),
-			slugs: entries.map(([, slug]) => slug),
-			names: entries.map(([, , literal]) => decodeName(literal)),
+			protected: source.includes(`\n// ${label} is protected on Neon.`),
+			slugs: entries.map(([, , slug]) => slug),
+			names: entries.map(([, , , literal]) => decodeName(literal)),
 			count: /^ {2}\/\/ .* has (\d+ deployed functions?)\.$/m.exec(
 				source,
 			)?.[1],
 			external: /^ {4}authProvider: "external",$/m.test(source),
 			jwksNote: /^ {4}\/\/ .*JWKS URL.*project/m.test(source),
 			wrapped: /^ {6}allowedOrigins: \[$/m.test(source),
-			credentials: source.includes("credshort"),
+			credentials:
+				withoutCredentials !== undefined &&
+				withoutCredentials !== source,
 		};
 		return (
 			differs("choice", SEEDED, at(trace, "choice"), expected.choice) ??
@@ -636,7 +705,10 @@ oracleProperty({
 					o.checkpoint === "source"
 						? {
 								...o,
-								value: String(o.value).replace("resize:", ""),
+								value: String(o.value).replace(
+									/^.*\bresize\b.*$/m,
+									"",
+								),
 							}
 						: o,
 				),
