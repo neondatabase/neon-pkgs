@@ -487,24 +487,17 @@ export const pull = async (
 			...(props.runtimeApi ? { api: props.runtimeApi } : {}),
 		});
 
+	const wantsPg = selectedKeys
+		? selectedKeys.some(isPgEnvKey)
+		: (props.pg ??
+			policy?.config.env?.pg ??
+			targets.some((target) => hasPulledPgEnv(target.env)));
 	const branchVars = pickNeonVars(vars);
-	const withPgVars = { ...branchVars, ...pgEnvVars(branchVars) };
-	const pgSetting = props.pg ?? policy?.config.env?.pg;
-	const wantsPg = (env: Record<string, string>): boolean =>
-		selectedKeys
-			? selectedKeys.some(isPgEnvKey)
-			: (pgSetting ?? hasPulledPgEnv(env));
-	const writes = targets.map((target) => ({
-		target,
-		neonVars: pickSelectedVars(
-			wantsPg(target.env) ? withPgVars : branchVars,
-			selectedKeys,
-		),
-	}));
-	const written = [
-		...new Set(writes.flatMap(({ neonVars }) => Object.keys(neonVars))),
-	];
-	if (written.length === 0) {
+	const neonVars = pickSelectedVars(
+		wantsPg ? { ...branchVars, ...pgEnvVars(branchVars) } : branchVars,
+		selectedKeys,
+	);
+	if (Object.keys(neonVars).length === 0) {
 		const skippedUnsupportedOnly =
 			dropped !== null &&
 			dropped.services.length === 0 &&
@@ -526,7 +519,7 @@ export const pull = async (
 	// Reconcile rather than blindly merge: write the branch's current Neon vars and prune any
 	// Neon-owned vars the branch no longer has (e.g. NEON_AUTH_* / NEON_DATA_API_* carried over
 	// from a previous project/branch). Non-Neon lines are always preserved.
-	const files = writes.map(({ target, neonVars }): EnvFileWrite => {
+	const files = targets.map((target): EnvFileWrite => {
 		// Another branch's storage credentials would send the app's writes to that branch's
 		// buckets, so they go when this pull resolves no storage of its own.
 		const staleStorageBranch = storageUnresolved
@@ -570,7 +563,7 @@ export const pull = async (
 	});
 	const outcome: Extract<PullOutcome, { status: "written" }> = {
 		status: "written",
-		written,
+		written: Object.keys(neonVars),
 		files,
 		...(credential && credential.keys.length > 0 ? { credential } : {}),
 		...(skipped && skipped.length > 0 ? { skipped } : {}),
@@ -601,9 +594,8 @@ export const pull = async (
 	// serving needs AI Gateway credits and the model set can be reduced — surface that as a
 	// courtesy notice (best-effort; never fails the pull). The freshly pulled token lets us
 	// probe the branch's own /v1/models, which reports both.
-	const gatewayVars = pickSelectedVars(branchVars, selectedKeys);
-	const gatewayBaseUrl = gatewayVars.NEON_AI_GATEWAY_BASE_URL;
-	const gatewayToken = gatewayVars.NEON_AI_GATEWAY_TOKEN;
+	const gatewayBaseUrl = neonVars.NEON_AI_GATEWAY_BASE_URL;
+	const gatewayToken = neonVars.NEON_AI_GATEWAY_TOKEN;
 	if (gatewayBaseUrl && gatewayToken) {
 		await warnAiGateway({
 			projectId: props.projectId,

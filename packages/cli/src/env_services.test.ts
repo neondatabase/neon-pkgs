@@ -161,21 +161,29 @@ describe("PG* variables", () => {
 		});
 	});
 
-	it("recognizes PG* lines a pull wrote by PGHOST matching the file's DATABASE_URL host", () => {
-		const DATABASE_URL =
-			"postgresql://u:p@ep-x-pooler.example.neon.tech/db?sslmode=require";
+	it("recognizes pulled PG* lines by the pooled and direct host of one endpoint", () => {
 		expect(
 			hasPulledPgEnv({
-				DATABASE_URL,
-				PGHOST: "ep-x-pooler.example.neon.tech",
+				PGHOST: "ep-x-pooler.c-2.us-east-2.aws.neon.tech",
+				PGHOST_UNPOOLED: "ep-x.c-2.us-east-2.aws.neon.tech",
 			}),
 		).toBe(true);
-		expect(hasPulledPgEnv({ DATABASE_URL, PGHOST: "localhost" })).toBe(
-			false,
-		);
-		expect(hasPulledPgEnv({ PGHOST: "localhost" })).toBe(false);
 		expect(
-			hasPulledPgEnv({ DATABASE_URL: "not a url", PGHOST: "localhost" }),
+			hasPulledPgEnv({
+				DATABASE_URL: "postgresql://app@localhost/dev",
+				PGHOST: "localhost",
+			}),
+		).toBe(false);
+		expect(
+			hasPulledPgEnv({
+				PGHOST: "localhost",
+				PGHOST_UNPOOLED: "localhost",
+			}),
+		).toBe(false);
+		expect(
+			hasPulledPgEnv({
+				PGHOST: "ep-x-pooler.c-2.us-east-2.aws.neon.tech",
+			}),
 		).toBe(false);
 	});
 

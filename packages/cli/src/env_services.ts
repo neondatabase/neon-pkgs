@@ -49,17 +49,18 @@ export const pgEnvVars = (
 };
 
 /**
- * Whether a dotenv file's `PG*` lines came from an earlier `--pg` pull: its `PGHOST` is the
- * host of its own `DATABASE_URL`. Those lines follow the branch on every pull, so a checkout
- * doesn't leave `psql` on the previous branch. A `PGHOST` set by hand doesn't match.
+ * Whether a dotenv file holds the `PG*` set a Neon pull writes: `PGHOST` is the pooler host
+ * of the endpoint `PGHOST_UNPOOLED` names (`ep-x-pooler.<rest>` next to `ep-x.<rest>`).
+ * Those lines follow the branch on every pull, so a checkout doesn't leave `psql` on the
+ * previous branch. A `PGHOST` set by hand, such as `localhost`, doesn't form that pair.
  */
 export const hasPulledPgEnv = (env: Record<string, string>): boolean => {
-	const url = env[NEON_ENV_VAR_KEYS.postgres.databaseUrl];
+	const direct = env.PGHOST_UNPOOLED;
+	if (env.PGHOST === undefined || direct === undefined) return false;
+	const [endpoint, ...rest] = direct.split(".");
 	return (
-		env.PGHOST !== undefined &&
-		url !== undefined &&
-		URL.canParse(url) &&
-		new URL(url).hostname === env.PGHOST
+		rest.length > 0 &&
+		env.PGHOST === [`${endpoint}-pooler`, ...rest].join(".")
 	);
 };
 

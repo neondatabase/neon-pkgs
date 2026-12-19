@@ -1969,7 +1969,10 @@ describe("env pull PG* variables", () => {
 		).parseAsync(["pull", ...argv], baseProps(new FakeNeonApi(), cwd));
 
 	it("leaves PG* out of a bare pull and keeps the file's own PG* lines", async () => {
-		writeFileSync(join(cwd, ".env"), "PGHOST=localhost\nPGUSER=me\n");
+		writeFileSync(
+			join(cwd, ".env"),
+			"DATABASE_URL=postgresql://me@localhost/dev\nPGHOST=localhost\nPGUSER=me\n",
+		);
 
 		await pull(baseProps(new FakeNeonApi(), cwd));
 
@@ -2019,7 +2022,6 @@ describe("env pull PG* variables", () => {
 	});
 
 	const OLD_BRANCH_PG_FILE = [
-		"DATABASE_URL=postgresql://neondb_owner:old@ep-old-pooler.fake.neon.tech/neondb?sslmode=require",
 		"PGHOST=ep-old-pooler.fake.neon.tech",
 		"PGHOST_UNPOOLED=ep-old.fake.neon.tech",
 		"PGUSER=neondb_owner",
@@ -2028,7 +2030,7 @@ describe("env pull PG* variables", () => {
 		"",
 	].join("\n");
 
-	it("moves pulled PG* lines to the new branch in the pull bundled into checkout", async () => {
+	it("moves pulled PG* lines to the new branch in the pull bundled into checkout, even without DATABASE_URL", async () => {
 		writeFileSync(join(cwd, ".env"), OLD_BRANCH_PG_FILE);
 
 		await autoPullEnvAfterPin({
