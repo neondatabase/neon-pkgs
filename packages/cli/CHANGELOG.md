@@ -1,5 +1,17 @@
 # neon
 
+## 9.22.2
+
+### Patch Changes
+
+- ea8d50d: `neon checkout --project-id` now writes the target project's organization to `.neon` when switching projects and removes the previous organization for personal projects. If `.neon` already lists the wrong organization, run `neon link --project-id <id> --branch <branch> --no-env-pull` to repair it without updating local env files.
+- a9694b2: `neon deploy`, `neon config apply` and `pushConfig` preserve existing Data API settings omitted from `neon.ts` when updating other settings. The CLI confirmation shows only declared settings.
+- 770d2d4: `neon dev` now removes inherited variables such as `constructor` and `toString` when their optional `neon.ts` declarations resolve to an empty or undefined value. `onUndefined: "skip"` keeps the inherited value.
+- 22d352c: `neon env pull` now rejects an empty `--file` argument instead of updating the default dotenv file. The summary keeps paths like `..env` and `..app/.env` relative to the working directory.
+- 91d9565: `neon config init` preserves quotes and backslashes in generated settings. Line breaks in branch and function names no longer prevent `neon.ts` from loading.
+- Updated dependencies [a9694b2]
+  - @neon/config-runtime@1.17.2
+
 ## 9.22.1
 
 ### Patch Changes
