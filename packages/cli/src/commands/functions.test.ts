@@ -133,6 +133,30 @@ describe("functions", () => {
 		);
 	});
 
+	test("get (table) does not print a trailing slash on the invocation URL", async ({
+		testCliCommand,
+	}) => {
+		await testCliCommand(
+			[
+				"functions",
+				"get",
+				"my-func-slash",
+				"--project-id",
+				"test-project-123456",
+				"--branch",
+				"main",
+			],
+			{
+				mockDir: "single_org",
+				outputTable: true,
+				snapshot: false,
+				stdout: expect.stringMatching(
+					/https:\/\/my-func-slash\.functions\.neon\.tech(?!\/)/,
+				),
+			},
+		);
+	});
+
 	test("get with no active deployment", async ({ testCliCommand }) => {
 		await testCliCommand(
 			[
