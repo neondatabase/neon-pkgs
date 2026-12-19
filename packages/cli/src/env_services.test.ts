@@ -4,6 +4,7 @@ import {
 	ENV_PULL_KEY_HELP,
 	envKeysForSelection,
 	fetchKeysFor,
+	hasPulledPgEnv,
 	isLegacyFunctionBaseUrlKey,
 	parseEnvPullKeys,
 	pgEnvVars,
@@ -158,6 +159,24 @@ describe("PG* variables", () => {
 			PGDATABASE: "my db",
 			PGPASSWORD: "p/ss:w",
 		});
+	});
+
+	it("recognizes PG* lines a pull wrote by PGHOST matching the file's DATABASE_URL host", () => {
+		const DATABASE_URL =
+			"postgresql://u:p@ep-x-pooler.example.neon.tech/db?sslmode=require";
+		expect(
+			hasPulledPgEnv({
+				DATABASE_URL,
+				PGHOST: "ep-x-pooler.example.neon.tech",
+			}),
+		).toBe(true);
+		expect(hasPulledPgEnv({ DATABASE_URL, PGHOST: "localhost" })).toBe(
+			false,
+		);
+		expect(hasPulledPgEnv({ PGHOST: "localhost" })).toBe(false);
+		expect(
+			hasPulledPgEnv({ DATABASE_URL: "not a url", PGHOST: "localhost" }),
+		).toBe(false);
 	});
 
 	it("fetches the URI each selected PG* key comes from", () => {

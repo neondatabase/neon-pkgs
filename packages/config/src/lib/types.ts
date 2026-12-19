@@ -838,10 +838,10 @@ export interface EnvConfig {
 	 */
 	files?: readonly string[] | EnvFilesFn;
 	/**
-	 * Also write the libpq variables the Neon Functions runtime injects: `PGHOST` (pooled
+	 * Also write the `PG*` variables the Neon Functions runtime injects: `PGHOST` (pooled
 	 * host), `PGHOST_UNPOOLED` (direct host), `PGUSER`, `PGDATABASE`, and `PGPASSWORD`.
-	 * Off by default, because these names also configure any other Postgres the machine
-	 * talks to.
+	 * Unset, a pull refreshes them only in a file that already holds pulled ones; `false`
+	 * leaves them alone. These names also configure any other Postgres the machine talks to.
 	 */
 	pg?: boolean;
 }

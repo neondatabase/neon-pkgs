@@ -106,7 +106,7 @@ describe("defineConfig env", () => {
 		expect(() =>
 			defineConfig({ envFiles: [".env.local"] } as never),
 		).toThrow(
-			"envFiles is now env.files: `env: { files: [...] }`. If neon.ts imports @neon/config, upgrade it to 2.x",
+			"envFiles moved to `env: { files: [...] }`; upgrade @neon/config to 2.x first if neon.ts imports it",
 		);
 	});
 });

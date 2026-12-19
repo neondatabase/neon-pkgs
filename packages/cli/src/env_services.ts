@@ -9,9 +9,9 @@ export const ENV_PULL_SERVICES = NEON_SERVICES.filter(
 );
 
 /**
- * The libpq variables the Neon Functions runtime injects next to `DATABASE_URL`. A pull
- * writes them only when asked (`--pg`, `env.pg` in neon.ts, or `-e`), because the same names
- * configure any other Postgres the machine talks to.
+ * The `PG*` variables the Neon Functions runtime injects next to `DATABASE_URL`. A pull
+ * writes them only when asked (`--pg`, `env.pg` in neon.ts, `-e`, or a file that already
+ * holds pulled ones), because the same names configure any other Postgres the machine talks to.
  */
 export const PG_ENV_KEYS = [
 	"PGHOST",
@@ -26,7 +26,7 @@ export const isPgEnvKey = (key: string): key is PgEnvKey =>
 	PG_ENV_KEYS.some((pgKey) => pgKey === key);
 
 /**
- * The libpq variables for a branch, derived the way the Functions runtime sets them: host,
+ * The `PG*` variables for a branch, derived the way the Functions runtime sets them: host,
  * user, database, and password from the pooled `DATABASE_URL`, and `PGHOST_UNPOOLED` from
  * `DATABASE_URL_UNPOOLED`. Returns only what the given URLs provide.
  */
@@ -46,6 +46,21 @@ export const pgEnvVars = (
 		out.PGPASSWORD = decodeURIComponent(url.password);
 	}
 	return out;
+};
+
+/**
+ * Whether a dotenv file's `PG*` lines came from an earlier `--pg` pull: its `PGHOST` is the
+ * host of its own `DATABASE_URL`. Those lines follow the branch on every pull, so a checkout
+ * doesn't leave `psql` on the previous branch. A `PGHOST` set by hand doesn't match.
+ */
+export const hasPulledPgEnv = (env: Record<string, string>): boolean => {
+	const url = env[NEON_ENV_VAR_KEYS.postgres.databaseUrl];
+	return (
+		env.PGHOST !== undefined &&
+		url !== undefined &&
+		URL.canParse(url) &&
+		new URL(url).hostname === env.PGHOST
+	);
 };
 
 /**

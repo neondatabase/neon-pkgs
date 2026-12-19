@@ -4,7 +4,7 @@
 "@neon/env": major
 ---
 
-**Breaking:** `envFiles` in `neon.ts` moved to `env.files`. The new `env` block also takes `pg: true`, which makes `neon env pull` write the libpq variables Neon Functions injects (`PGHOST`, `PGHOST_UNPOOLED`, `PGUSER`, `PGDATABASE`, `PGPASSWORD`).
+**Breaking:** `envFiles` in `neon.ts` moved to `env.files`. The new `env` block also takes `pg: true`, which makes `neon env pull` write the `PG*` variables Neon Functions injects (`PGHOST`, `PGHOST_UNPOOLED`, `PGUSER`, `PGDATABASE`, `PGPASSWORD`).
 
 ```ts
 // before

@@ -2018,6 +2018,39 @@ describe("env pull PG* variables", () => {
 		);
 	});
 
+	const OLD_BRANCH_PG_FILE = [
+		"DATABASE_URL=postgresql://neondb_owner:old@ep-old-pooler.fake.neon.tech/neondb?sslmode=require",
+		"PGHOST=ep-old-pooler.fake.neon.tech",
+		"PGHOST_UNPOOLED=ep-old.fake.neon.tech",
+		"PGUSER=neondb_owner",
+		"PGDATABASE=neondb",
+		"PGPASSWORD=old",
+		"",
+	].join("\n");
+
+	it("moves pulled PG* lines to the new branch in the pull bundled into checkout", async () => {
+		writeFileSync(join(cwd, ".env"), OLD_BRANCH_PG_FILE);
+
+		await autoPullEnvAfterPin({
+			...baseProps(new FakeNeonApi(), cwd),
+			envPull: true,
+		});
+
+		expect(pgVars(readEnvFile(join(cwd, ".env")))).toEqual(
+			FUNCTIONS_PG_VARS,
+		);
+	});
+
+	it("--no-pg leaves pulled PG* lines as they are", async () => {
+		writeFileSync(join(cwd, ".env"), OLD_BRANCH_PG_FILE);
+
+		await runPull(["--no-pg"]);
+
+		const env = readEnvFile(join(cwd, ".env"));
+		expect(env.DATABASE_URL).toBe(POOLED_DATABASE_URL);
+		expect(env.PGHOST).toBe("ep-old-pooler.fake.neon.tech");
+	});
+
 	it("--env PGHOST writes only that variable", async () => {
 		await runPull(["--env", "PGHOST"]);
 

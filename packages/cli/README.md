@@ -598,7 +598,7 @@ Pulled 5 Neon variables into 2 files
 
 `env.files` can also be a function of the pulled branch that returns the list, such as `(branch) => branch.isProtected ? ["apps/web/.env.local"] : ["apps/web/.env.local", "packages/database/.env"]`. A file the list leaves out keeps what an earlier pull wrote, and a framework that loads it after a listed file (Next.js loads `.env.local` over `.env`) keeps its old values in effect; see [`env.files` in `@neon/config`](../config/README.md#env-files-envfiles). Each entry's directory must exist, and a missing, unwritable, or symlinked-outside entry fails the pull before any credential is issued or any file is written. `--file` writes only the file it names.
 
-`--pg`, or `env: { pg: true }` in `neon.ts`, also writes the libpq variables Neon Functions injects. With them exported, `psql` connects with no arguments:
+`--pg`, or `env: { pg: true }` in `neon.ts`, also writes the `PG*` variables Neon Functions injects. With them exported, `psql` connects with no arguments:
 
 ```text
 $ neon env pull --pg
@@ -609,7 +609,7 @@ Pulled 12 Neon variables into .env.local from branch production (br-rapid-paper-
   AI Gateway      NEON_AI_GATEWAY_TOKEN, NEON_AI_GATEWAY_BASE_URL
 ```
 
-`PGHOST` is the pooled host and `PGHOST_UNPOOLED` the direct one. `--no-pg` overrides `neon.ts`, `--pg` adds the variables to a `--service` / `--env` selection, and `--env PGHOST` pulls one of them. `--service postgres` does not include them. A pull never removes `PG*` lines, so delete them yourself after turning `pg` off.
+`PGHOST` is the pooled host and `PGHOST_UNPOOLED` the direct one. `--no-pg` overrides `neon.ts`, `--pg` adds the variables to a `--service` / `--env` selection, and `--env PGHOST` pulls one of them. `--service postgres` does not include them. Once a file holds pulled `PG*` lines (its `PGHOST` is the host of its `DATABASE_URL`), every later pull into it refreshes them, including the one in `checkout`, unless `--no-pg` or `env.pg: false` says otherwise. A pull never removes `PG*` lines, so delete them to stop.
 
 **What gets pulled**, in precedence order:
 
