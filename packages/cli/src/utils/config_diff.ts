@@ -50,11 +50,7 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> =>
 
 const stringifyValue = (value: unknown): string => {
 	if (value === undefined || value === null || value === "") return UNSET;
-	if (typeof value === "string") return value;
-	if (typeof value === "boolean" || typeof value === "number") {
-		return String(value);
-	}
-	return JSON.stringify(value);
+	return typeof value === "object" ? JSON.stringify(value) : String(value);
 };
 
 /**

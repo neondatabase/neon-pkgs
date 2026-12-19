@@ -25,8 +25,10 @@ as in config_diff.test.ts. A list of origins is one setting. The second
 model starts with a single logical row and the driver packs its values into
 a conflict, so it need not rediscover the keys from two objects.
 
-The Data API model reads only the two inputs. The driver takes both routes through
-diffConfig, as apply does for a confirmation. The check compares the planned
+The Data API model reads only the two inputs. Matching a subset of the snapshot
+needs no update. Reordering a schema list changes the declared array, even
+when its members stay the same. The driver takes both routes through
+diffConfig on fresh copies of those inputs. The check compares the planned
 settings and the text before the prompt. It allows a re-sent matching key to
 be shown or omitted, since the policy sends it but its value does not change.
 The boundary is an enabled Data API with reported settings. HTTP, prompts,
@@ -43,7 +45,9 @@ import { renderBranchSettingConflicts } from "../../src/utils/config_diff.js";
 const settings = fc.record(
 	{
 		dbMaxRows: fc.integer({ min: 1, max: 1000 }),
-		dbSchemas: fc.subarray(["public", "api", "archive"], { minLength: 1 }),
+		dbSchemas: fc.shuffledSubarray(["public", "api", "archive"], {
+			minLength: 1,
+		}),
 		dbAnonRole: fc.constantFrom("anonymous", "guest"),
 		dbAggregatesEnabled: fc.boolean(),
 		dbExtraSearchPath: fc.constantFrom("public", "extensions"),
@@ -95,7 +99,7 @@ oracleProperty({
 		statement:
 			"For every enabled Data API with reported settings, drift plans the policy settings and the sorted confirmation diff shows every change without claiming an override for an undeclared field.",
 		authority:
-			"CLI README, config Confirmations and Output; @neon/config dataApiSettingsDiffer JSDoc and diff.test.ts 'Data API settings drift is a conflict unless updateExisting is set'.",
+			"CLI README, config Confirmations and Output; @neon/config README, Data API runtime settings; dataApiSettingsDiffer JSDoc and diff.test.ts 'Data API settings drift is a conflict unless updateExisting is set'.",
 		limits: "One branch, reported settings, bounded numbers, nonempty strings and schema lists. Matching fields sent alongside drift may appear. Checks the plan and plain diff before confirmation, not transport.",
 	},
 	owns: ["src/utils/config_diff.ts#expandField"],
@@ -103,7 +107,14 @@ oracleProperty({
 		arbitrary: fc.record({ current: settings, desired: settings }),
 		runs: 100,
 		fixedSeeds: [1],
-		states: ["remote only", "new setting", "changed setting", "no drift"],
+		states: [
+			"remote only",
+			"new setting",
+			"changed setting",
+			"no drift",
+			"partial match",
+			"schema reorder",
+		],
 		constructed: [
 			{
 				name: "limit changes without changing schemas",
@@ -129,12 +140,34 @@ oracleProperty({
 				enters: ["no drift"],
 				build: ({ desired }) => ({ current: desired, desired }),
 			},
+			{
+				name: "matching limit on a branch with schemas",
+				enters: ["no drift", "partial match"],
+				build: () => ({
+					current: { dbMaxRows: 500, dbSchemas: ["public"] },
+					desired: { dbMaxRows: 500 },
+				}),
+			},
+			{
+				name: "schema order alone changes",
+				enters: ["changed setting", "schema reorder"],
+				build: () => ({
+					current: { dbSchemas: ["public", "api"] },
+					desired: { dbSchemas: ["api", "public"] },
+				}),
+			},
 		],
 	},
 	reached: ({ current, desired }, _, expected) => [
-		...(Object.keys(current).some((key) => !(key in desired)) &&
-		expected.rows.length
-			? ["remote only"]
+		...(Object.keys(current).some((key) => !(key in desired))
+			? [expected.rows.length ? "remote only" : "partial match"]
+			: []),
+		...(current.dbSchemas &&
+		desired.dbSchemas &&
+		display(current.dbSchemas) !== display(desired.dbSchemas) &&
+		display([...current.dbSchemas].sort()) ===
+			display([...desired.dbSchemas].sort())
+			? ["schema reorder"]
 			: []),
 		...(Object.keys(desired).some((key) => !(key in current))
 			? ["new setting"]
@@ -170,19 +203,21 @@ oracleProperty({
 				dataApiSettings: current,
 			},
 		};
-		try {
-			const { plan } = diffConfig(policy, remote, {
-				updateExisting: true,
+		// Plans and conflicts retain references to the settings. An in-place
+		// change must not rewrite the next call's inputs or the model's.
+		const diff = (updateExisting: boolean) =>
+			diffConfig(structuredClone(policy), structuredClone(remote), {
+				updateExisting,
 			});
+		try {
+			const { plan } = diff(true);
 			observe(
 				"patches",
 				plan.map((step) =>
 					step.kind === "update-data-api" ? step.settings : step.kind,
 				),
 			);
-			const { conflicts } = diffConfig(policy, remote, {
-				updateExisting: false,
-			});
+			const { conflicts } = diff(false);
 			observe(
 				"diff",
 				renderBranchSettingConflicts(conflicts, { color: false }),
@@ -266,8 +301,7 @@ oracleProperty({
 		limits: "One logical leaf per report: protection, nullable TTL, Realtime origins or a finite compute limit. Checks full changes at the renderer, not which conflicts the planner raises.",
 	},
 	owns: ["src/utils/config_diff.ts#expandField"],
-	// The protected flag takes 94 site evaluations. Checking both primitive
-	// types on each boolean adds two without changing the printed value.
+	// Catch repeated type checks that leave the printed value unchanged.
 	work: { ratio: 1.02 },
 	histories: {
 		enumerated: changes,
@@ -306,7 +340,8 @@ oracleProperty({
 			`${name} ${before}→ ${after}`,
 		];
 	},
-	driver: (change, observe) => {
+	driver: (history, observe) => {
+		const change = structuredClone(history);
 		const pack = (value: unknown) =>
 			change.key && value !== undefined ? { [change.key]: value } : value;
 		try {
