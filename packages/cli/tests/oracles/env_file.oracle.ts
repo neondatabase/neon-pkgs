@@ -43,7 +43,8 @@ The laws:
   each key assigned once with its value, and the same map whether lines end in LF or CRLF. A `#`
   comment after a value is not part of it: after the closing quote of a quoted value, and after
   whitespace in any other value, so `KEY="v" # note` reads `v` and `PORT=587 # TLS` reads `587`,
-  while `p#ss` stays `p#ss`. Its JSDoc: "Comments, blank lines, and non-assignment lines are
+  while `p#ss` stays `p#ss`. A value the line wraps in matching quotes reads whole when a quote
+  inside it closes early: `TEXT='It's #1'` reads `It's #1`. Its JSDoc: "Comments, blank lines, and non-assignment lines are
   ignored"; `neon dev` runs on Windows. A path with no file throws `Env file not found: <path>`,
   so a mistyped `--env` fails loudly. Decision by Andre Landgraf (GitHub andrelandgraf),
   2026-12-18: `neon deploy --env` reads a trailing comment the way dotenv and `node --env-file`
@@ -72,6 +73,8 @@ quotes are double quotes. After one, only lines that cannot close it are generat
 value starts with `#`: the line written for it would close that quote, so the next identical
 pull appends it again (open). Which value wins when a file assigns a key twice is not checked. Whether `removed`
 names a key once or once per assignment is not checked: reported keys are compared as sets.
+A single-quoted value that holds its own quote has no comment after the line or after an inner
+quote.
 */
 
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -216,7 +219,7 @@ type AssignLine = {
 	exported: "" | "export " | "export\t";
 	separator: "=" | " = " | "\t=\t" | "= ";
 	/** What follows the value on its line: nothing, whitespace, or a `# comment`. */
-	trailing: "" | "  " | " # note" | "\t# note";
+	trailing: "" | "  " | " # note" | "\t# note" | " # note\u2028more";
 };
 type UserLine =
 	| { kind: "comment"; text: string }
@@ -240,7 +243,17 @@ type MergeHistory = { file: EnvFile; pull: Pull };
 type RoundTripHistory = { updates: [string, string][] };
 type ReadHistory = { file: EnvFile };
 
-const assignLine = (quote: Quote, value: fc.Arbitrary<string>) =>
+const assignLine = (
+	quote: Quote,
+	value: fc.Arbitrary<string>,
+	trailing: fc.Arbitrary<AssignLine["trailing"]> = fc.constantFrom(
+		"" as const,
+		"  " as const,
+		" # note" as const,
+		"\t# note" as const,
+		" # note\u2028more" as const,
+	),
+) =>
 	fc.record({
 		kind: fc.constant("assign" as const),
 		key: fc.constantFrom(...KEYS),
@@ -258,13 +271,19 @@ const assignLine = (quote: Quote, value: fc.Arbitrary<string>) =>
 			"\t=\t" as const,
 			"= " as const,
 		),
-		trailing: fc.constantFrom(
-			"" as const,
-			"  " as const,
-			" # note" as const,
-			"\t# note" as const,
-		),
+		trailing,
 	});
+/**
+ * A single-quoted value holding its own quote (`'It's #1'`), which closes it before the line ends.
+ * No comment follows the line or an inner quote: the comment would end the value there.
+ */
+const innerQuoteLine = assignLine(
+	"single",
+	fc
+		.string({ unit: fc.constantFrom(...chars("It's #1ab")), maxLength: 12 })
+		.filter((value) => value.includes("'") && !/'\s*#/.test(value)),
+	fc.constantFrom("" as const, "  " as const),
+);
 const userLine: fc.Arbitrary<UserLine> = fc.oneof(
 	fc.record({
 		kind: fc.constant("comment" as const),
@@ -293,6 +312,7 @@ const userLine: fc.Arbitrary<UserLine> = fc.oneof(
 	assignLine("multiline", multilineValue),
 	assignLine("multiline-single", multilineValue),
 	assignLine("multiline-backtick", multilineValue),
+	innerQuoteLine,
 );
 const envFileOf = (
 	tail: fc.Arbitrary<AssignLine | null>,
@@ -543,17 +563,17 @@ const sortedEntries = (map: Record<string, string>): [string, string][] =>
 /**
  * The value `readEnvFile` owes for an assignment: the quotes it opens and closes are stripped,
  * double-quote escapes are decoded, and single-quoted and backtick values are taken literally.
- * A comment after the closing quote is not part of the value. A bare value, and one whose quote
- * never closes, is the text after `=` up to the first `#` that whitespace precedes, trimmed.
+ * A comment after the closing quote is not part of the value. No generated bare value holds
+ * whitespace or a quote, and every `trailing` comment starts after whitespace, so a bare value is
+ * its own text unless it opens with `#` after whitespace, which makes all of it a comment. A
+ * value whose quote never closes keeps that quote.
  */
 const readValue = (line: AssignLine): string => {
-	if (line.quote === "none" || line.quote === "unclosed") {
-		const text = `${line.separator.slice(line.separator.indexOf("=") + 1)}${
-			line.quote === "unclosed" ? '"' : ""
-		}${line.value}${line.trailing}`;
-		const comment = text.search(/\s#/);
-		return (comment === -1 ? text : text.slice(0, comment)).trim();
-	}
+	if (line.quote === "none")
+		return line.value.startsWith("#") && !line.separator.endsWith("=")
+			? ""
+			: line.value;
+	if (line.quote === "unclosed") return `"${line.value}`;
 	if (line.quote === "multiline-single")
 		return line.value.split("~").join("\\'");
 	if (line.quote === "multiline-backtick")
@@ -638,6 +658,12 @@ const hasAssign = (file: EnvFile, key: string) =>
 const assignCount = (file: EnvFile, key: string) =>
 	allLines(file).filter((line) => line.kind === "assign" && line.key === key)
 		.length;
+const singlyAssigned = (file: EnvFile): AssignLine[] =>
+	allLines(file).flatMap((line) =>
+		line.kind === "assign" && assignCount(file, line.key) === 1
+			? [line]
+			: [],
+	);
 const pulledKeys = (plan: MergeHistory) =>
 	plan.pull.updates.map(([key]) => key);
 
@@ -1480,6 +1506,7 @@ oracleProperty({
 			"unclosed quote",
 			"comment after a value",
 			"# inside a bare value",
+			"quote inside a quoted value",
 		],
 		constructed: [
 			{
@@ -1493,6 +1520,8 @@ oracleProperty({
 				build: (generated): ReadHistory => ({
 					file: {
 						...generated.file,
+						tail: null,
+						afterTail: [],
 						lines: [
 							...room(
 								generated.file.lines.filter(
@@ -1520,6 +1549,30 @@ oracleProperty({
 								trailing: "\t# note",
 							},
 							{ ...assign("FOO", "p#ss"), trailing: " # note" },
+						],
+					},
+				}),
+			},
+			{
+				// A quote inside a single-quoted value closes it before the line ends.
+				name: "quote inside a quoted value",
+				enters: ["quote inside a quoted value", "assignment"],
+				build: (generated): ReadHistory => ({
+					file: {
+						...generated.file,
+						tail: null,
+						afterTail: [],
+						lines: [
+							...room(
+								generated.file.lines.filter(
+									(l) =>
+										l.kind !== "assign" ||
+										l.key !== "NEON_AUTH_BASE_URL",
+								),
+								MAX_LINES,
+								1,
+							),
+							assign("NEON_AUTH_BASE_URL", "It's #1", "single"),
 						],
 					},
 				}),
@@ -1649,18 +1702,18 @@ oracleProperty({
 			? ["multi-line value"]
 			: []),
 		...(plan.file.tail ? ["unclosed quote"] : []),
-		...(allLines(plan.file).some(
-			(l) => l.kind === "assign" && l.trailing.includes("#"),
-		)
+		...(singlyAssigned(plan.file).some((l) => l.trailing.includes("#"))
 			? ["comment after a value"]
 			: []),
-		...(allLines(plan.file).some(
-			(l) =>
-				l.kind === "assign" &&
-				l.quote === "none" &&
-				l.value.includes("#"),
+		...(singlyAssigned(plan.file).some(
+			(l) => l.quote === "none" && l.value.includes("#"),
 		)
 			? ["# inside a bare value"]
+			: []),
+		...(singlyAssigned(plan.file).some(
+			(l) => l.quote === "single" && l.value.includes("'"),
+		)
+			? ["quote inside a quoted value"]
 			: []),
 	],
 	model: (plan) => {

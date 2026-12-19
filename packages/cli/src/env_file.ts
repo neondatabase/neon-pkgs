@@ -301,7 +301,7 @@ const closingQuote = (
 	const closing = closings
 		.reverse()
 		.find(({ line, index }) =>
-			/^\s*(?:#.*)?\s*$/.test(lines[line].slice(index + 1)),
+			/^\s*(?:#|$)/.test(lines[line].slice(index + 1)),
 		);
 	return closing ?? null;
 };
@@ -337,8 +337,9 @@ const parseKey = (line: string): string | null => {
 /**
  * The value of an assignment entry {@link parseKey} matched, which starts after the first `=`
  * (the key and `export` cannot contain one). A quoted value ends at its closing quote
- * ({@link closingQuote}); any other value ends at a `#` that whitespace precedes. Mirrors
- * {@link formatLine}, which quotes every value holding whitespace or a `#`.
+ * ({@link closingQuote}), and a line wrapped in matching quotes is one value even when a quote
+ * inside it closes early (`'It's #1'`); any other value ends at a `#` that whitespace precedes.
+ * Mirrors {@link formatLine}, which quotes every value holding whitespace or a `#`.
  */
 const valueOf = (lines: string[]): string => {
 	const start = lines[0].indexOf("=") + 1;
@@ -351,6 +352,7 @@ const valueOf = (lines: string[]): string => {
 		return unquote(quoted.slice(start).trimStart());
 	}
 	const bare = lines[0].slice(start);
+	if (/^\s*(["'`]).+\1\s*$/s.test(bare)) return unquote(bare.trim());
 	const comment = bare.search(/\s#/);
 	return unquote((comment === -1 ? bare : bare.slice(0, comment)).trim());
 };
