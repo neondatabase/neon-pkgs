@@ -1,5 +1,18 @@
 # neon
 
+## 9.22.0
+
+### Minor Changes
+
+- 8ae4276: Add `neon logs loki --step` for the spacing between histogram points, as seconds (`60`) or a Prometheus duration (`1m`).
+
+### Patch Changes
+
+- Updated dependencies [cccecff]
+  - @neon/sdk@8.0.0
+  - @neon/config@1.18.1
+  - @neon/config-runtime@1.17.1
+
 ## 9.21.0
 
 ### Minor Changes
