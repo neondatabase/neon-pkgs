@@ -57,8 +57,9 @@ export const pgEnvVars = (
 export const hasPulledPgEnv = (env: Record<string, string>): boolean => {
 	const direct = env.PGHOST_UNPOOLED;
 	if (env.PGHOST === undefined || direct === undefined) return false;
-	const [endpoint, ...rest] = direct.split(".");
+	const [endpoint = "", ...rest] = direct.split(".");
 	return (
+		endpoint.startsWith("ep-") &&
 		rest.length > 0 &&
 		env.PGHOST === [`${endpoint}-pooler`, ...rest].join(".")
 	);

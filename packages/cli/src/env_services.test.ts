@@ -182,6 +182,12 @@ describe("PG* variables", () => {
 		).toBe(false);
 		expect(
 			hasPulledPgEnv({
+				PGHOST: "db-pooler.internal",
+				PGHOST_UNPOOLED: "db.internal",
+			}),
+		).toBe(false);
+		expect(
+			hasPulledPgEnv({
 				PGHOST: "ep-x-pooler.c-2.us-east-2.aws.neon.tech",
 			}),
 		).toBe(false);

@@ -297,7 +297,7 @@ export default defineConfig({
 });
 ```
 
-`pg: true` also writes the `PG*` variables Neon Functions injects at runtime: `PGHOST` (the pooled host), `PGHOST_UNPOOLED` (the direct host), `PGUSER`, `PGDATABASE`, and `PGPASSWORD`, taken from the same role and database as `DATABASE_URL`. With those exported, `psql` and other libpq clients connect with no arguments. It is off by default because the same names configure every other Postgres on the machine. Once a file holds pulled `PG*` lines (`PGHOST` and `PGHOST_UNPOOLED` name the pooled and direct host of one Neon endpoint), every later pull into it refreshes them, so `neon checkout` moves them to the new branch; `pg: false` leaves them alone. A pull never removes `PG*` lines, so delete them to stop.
+`pg: true` also writes the `PG*` variables Neon Functions injects at runtime: `PGHOST` (the pooled host), `PGHOST_UNPOOLED` (the direct host), `PGUSER`, `PGDATABASE`, and `PGPASSWORD`, taken from the same role and database as `DATABASE_URL`. With those exported, `psql` and other libpq clients connect with no arguments. It is off by default because the same names configure every other Postgres on the machine. Once a file holds pulled `PG*` lines (`PGHOST` and `PGHOST_UNPOOLED` name the pooled and direct host of one Neon endpoint), every later pull into it without `--service` or `--env` refreshes them, so `neon checkout` moves them to the new branch; `pg: false` leaves them alone. A pull never removes `PG*` lines, so delete them to stop.
 
 `envFiles` from `@neon/config` 1.x is now `env.files`; a `neon.ts` that still has `envFiles` fails to load and says so.
 

@@ -2043,6 +2043,30 @@ describe("env pull PG* variables", () => {
 		);
 	});
 
+	it("refreshes PG* only in the env.files entry that holds pulled ones", async () => {
+		for (const dir of ["apps/web", "apps/api"]) {
+			mkdirSync(join(cwd, dir), { recursive: true });
+		}
+		writeFileSync(
+			join(cwd, "neon.ts"),
+			'export default { env: { files: ["apps/web/.env.local", "apps/api/.env.local"] } };\n',
+		);
+		writeFileSync(join(cwd, "apps/web/.env.local"), OLD_BRANCH_PG_FILE);
+		writeFileSync(
+			join(cwd, "apps/api/.env.local"),
+			"PGHOST=localhost\nPGUSER=me\n",
+		);
+
+		await runPull([]);
+
+		expect(pgVars(readEnvFile(join(cwd, "apps/web/.env.local")))).toEqual(
+			FUNCTIONS_PG_VARS,
+		);
+		const api = readEnvFile(join(cwd, "apps/api/.env.local"));
+		expect(api.DATABASE_URL).toBe(POOLED_DATABASE_URL);
+		expect(pgVars(api)).toEqual({ PGHOST: "localhost", PGUSER: "me" });
+	});
+
 	it("--no-pg leaves pulled PG* lines as they are", async () => {
 		writeFileSync(join(cwd, ".env"), OLD_BRANCH_PG_FILE);
 

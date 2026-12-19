@@ -203,7 +203,8 @@ export const builder = (argv: yargs.Argv) =>
 							'`env: { files: (branch) => branch.isProtected ? ["apps/web/.env.local"]',
 							'  : ["apps/web/.env.local", "packages/database/.env"] }`.',
 							"env pull without --file, --service, or --env, and the pull in link /",
-							"checkout / deploy, write the same variables to each of them. A file",
+							"checkout / deploy, write the same variables to each of them (PG*",
+							"refreshes go only to files that hold pulled ones). A file",
 							"the list leaves out keeps what an earlier pull wrote: when the app's",
 							"framework loads it after a listed file (Next.js loads .env.local over",
 							".env), its old values win, so delete it or list it.",
@@ -211,9 +212,9 @@ export const builder = (argv: yargs.Argv) =>
 							"`env: { pg: true }` in neon.ts, or --pg, also writes the PG*",
 							"variables Neon Functions injects: PGHOST (pooled), PGHOST_UNPOOLED",
 							"(direct), PGUSER, PGDATABASE, and PGPASSWORD. Once a file has them,",
-							"every later pull into it refreshes them, including the one in",
-							"checkout, unless --no-pg or env.pg: false says otherwise. A pull",
-							"never removes PG* lines; delete them to stop.",
+							"every later pull into it without --service / --env refreshes them,",
+							"including the one in checkout, unless --no-pg or env.pg: false says",
+							"otherwise. A pull never removes PG* lines; delete them to stop.",
 							"",
 							"The pull bundled into link / checkout / config apply follows 2 and 3,",
 							"with the AI Gateway only when the file already has its variables. It",
@@ -352,7 +353,10 @@ export type EnvFileWrite = {
 export type PullOutcome =
 	| {
 			status: "written";
-			/** Keys written to every file in {@link files}. */
+			/**
+			 * Keys written to the files in {@link files}: every file gets the same keys, except
+			 * that refreshed `PG*` keys go only to files that already held pulled ones.
+			 */
 			written: string[];
 			files: EnvFileWrite[];
 			/**
@@ -487,17 +491,25 @@ export const pull = async (
 			...(props.runtimeApi ? { api: props.runtimeApi } : {}),
 		});
 
-	const wantsPg = selectedKeys
-		? selectedKeys.some(isPgEnvKey)
-		: (props.pg ??
-			policy?.config.env?.pg ??
-			targets.some((target) => hasPulledPgEnv(target.env)));
 	const branchVars = pickNeonVars(vars);
-	const neonVars = pickSelectedVars(
-		wantsPg ? { ...branchVars, ...pgEnvVars(branchVars) } : branchVars,
-		selectedKeys,
-	);
-	if (Object.keys(neonVars).length === 0) {
+	const withPgVars = { ...branchVars, ...pgEnvVars(branchVars) };
+	const pgSetting = props.pg ?? policy?.config.env?.pg;
+	const writes = targets.map((target) => {
+		const wantsPg = selectedKeys
+			? selectedKeys.some(isPgEnvKey)
+			: (pgSetting ?? hasPulledPgEnv(target.env));
+		return {
+			target,
+			neonVars: pickSelectedVars(
+				wantsPg ? withPgVars : branchVars,
+				selectedKeys,
+			),
+		};
+	});
+	const written = [
+		...new Set(writes.flatMap(({ neonVars }) => Object.keys(neonVars))),
+	];
+	if (written.length === 0) {
 		const skippedUnsupportedOnly =
 			dropped !== null &&
 			dropped.services.length === 0 &&
@@ -519,7 +531,7 @@ export const pull = async (
 	// Reconcile rather than blindly merge: write the branch's current Neon vars and prune any
 	// Neon-owned vars the branch no longer has (e.g. NEON_AUTH_* / NEON_DATA_API_* carried over
 	// from a previous project/branch). Non-Neon lines are always preserved.
-	const files = targets.map((target): EnvFileWrite => {
+	const files = writes.map(({ target, neonVars }): EnvFileWrite => {
 		// Another branch's storage credentials would send the app's writes to that branch's
 		// buckets, so they go when this pull resolves no storage of its own.
 		const staleStorageBranch = storageUnresolved
@@ -563,7 +575,7 @@ export const pull = async (
 	});
 	const outcome: Extract<PullOutcome, { status: "written" }> = {
 		status: "written",
-		written: Object.keys(neonVars),
+		written,
 		files,
 		...(credential && credential.keys.length > 0 ? { credential } : {}),
 		...(skipped && skipped.length > 0 ? { skipped } : {}),
@@ -594,8 +606,9 @@ export const pull = async (
 	// serving needs AI Gateway credits and the model set can be reduced — surface that as a
 	// courtesy notice (best-effort; never fails the pull). The freshly pulled token lets us
 	// probe the branch's own /v1/models, which reports both.
-	const gatewayBaseUrl = neonVars.NEON_AI_GATEWAY_BASE_URL;
-	const gatewayToken = neonVars.NEON_AI_GATEWAY_TOKEN;
+	const gatewayVars = pickSelectedVars(branchVars, selectedKeys);
+	const gatewayBaseUrl = gatewayVars.NEON_AI_GATEWAY_BASE_URL;
+	const gatewayToken = gatewayVars.NEON_AI_GATEWAY_TOKEN;
 	if (gatewayBaseUrl && gatewayToken) {
 		await warnAiGateway({
 			projectId: props.projectId,

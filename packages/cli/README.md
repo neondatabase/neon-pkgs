@@ -609,7 +609,7 @@ Pulled 12 Neon variables into .env.local from branch production (br-rapid-paper-
   AI Gateway      NEON_AI_GATEWAY_TOKEN, NEON_AI_GATEWAY_BASE_URL
 ```
 
-`PGHOST` is the pooled host and `PGHOST_UNPOOLED` the direct one. `--no-pg` overrides `neon.ts`, `--pg` adds the variables to a `--service` / `--env` selection, and `--env PGHOST` pulls one of them. `--service postgres` does not include them. Once a file holds pulled `PG*` lines (`PGHOST` and `PGHOST_UNPOOLED` name the pooled and direct host of one Neon endpoint), every later pull into it refreshes them, including the one in `checkout`, unless `--no-pg` or `env.pg: false` says otherwise. A pull never removes `PG*` lines, so delete them to stop.
+`PGHOST` is the pooled host and `PGHOST_UNPOOLED` the direct one. `--no-pg` overrides `neon.ts`, `--pg` adds the variables to a `--service` / `--env` selection, and `--env PGHOST` pulls one of them. `--service postgres` does not include them. Once a file holds pulled `PG*` lines (`PGHOST` and `PGHOST_UNPOOLED` name the pooled and direct host of one Neon endpoint), every later pull into it without `--service` or `--env` refreshes them, including the one in `checkout`, unless `--no-pg` or `env.pg: false` says otherwise. A pull never removes `PG*` lines, so delete them to stop.
 
 **What gets pulled**, in precedence order:
 
