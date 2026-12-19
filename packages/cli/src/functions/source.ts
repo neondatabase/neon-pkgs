@@ -5,6 +5,7 @@ import { log } from "../log.js";
 import {
 	allowGithubTemplateSources,
 	allowPythonTemplates,
+	allowTemplateAgentTooling,
 	type FunctionTemplate,
 	type GithubTemplateSource,
 	isContainedRelativePath,
@@ -392,7 +393,9 @@ const compileSchemas = async (
 		registry: wrap<RegistryIndexDocument>(
 			allowGithubTemplateSources(registrySchema),
 		),
-		template: wrap<TemplateDocument>(allowPythonTemplates(templateSchema)),
+		template: wrap<TemplateDocument>(
+			allowTemplateAgentTooling(allowPythonTemplates(templateSchema)),
+		),
 	};
 };
 

@@ -1,4 +1,9 @@
 import { didYouMean, REDACTED_INVALID_VALUE } from "../errors.js";
+import {
+	parseTemplateAgentTooling,
+	type TemplateAgentTooling,
+	TemplateToolingError,
+} from "../templates/agent_tooling.js";
 import { entrypointProblem } from "./entrypoint.js";
 
 const MAX_PATH_LENGTH = 255;
@@ -52,6 +57,8 @@ export type FunctionTemplate = {
 	 * declared with `runtime: "python314"` and this `entrypoint`.
 	 */
 	python?: { entrypoint: string; files: string[] };
+	/** Skills, MCP servers, and CLIs the template suggests for coding agents. */
+	agent?: TemplateAgentTooling;
 };
 
 export const GITHUB_OWNER_PATTERN =
@@ -102,6 +109,20 @@ export const allowGithubTemplateSources = (schema: object): object => {
 };
 
 /**
+ * The published template schema predates `agent` and closes its properties, so the CLI
+ * admits the field and validates it in {@link parseTemplateAgentTooling} instead.
+ */
+export const allowTemplateAgentTooling = (schema: object): object => {
+	const clone = structuredClone(schema) as {
+		properties?: Record<string, unknown>;
+	};
+	if (clone.properties && clone.properties.agent === undefined) {
+		clone.properties.agent = { type: "object" };
+	}
+	return clone;
+};
+
+/**
  * The template.json fields a Python template uses, accepted before the published template
  * schema lists them, the way {@link allowGithubTemplateSources} accepts `source`.
  */
@@ -140,13 +161,14 @@ export type RegistryIndexDocument = {
 
 export type TemplateDocument = Omit<
 	FunctionTemplate,
-	"dependencies" | "environment" | "python"
+	"dependencies" | "environment" | "python" | "agent"
 > & {
 	dependencies?: string[];
 	environment?: FunctionTemplateEnvironment[];
 	runtime?: "nodejs24" | "python314";
 	entrypoint?: string;
 	files?: string[];
+	agent?: unknown;
 };
 
 function assertValid<T>(
@@ -257,7 +279,10 @@ const invalidGithubField = (github: unknown): string | undefined => {
 };
 
 /** A python314 template: its project files, copied as they are, and its app. */
-const pythonTemplate = (data: TemplateDocument): FunctionTemplate => {
+const pythonTemplate = (
+	data: TemplateDocument,
+	agent: TemplateAgentTooling | undefined,
+): FunctionTemplate => {
 	const invalid = (why: string) =>
 		new Error(`Invalid template.json for "${data.id}": ${why}`);
 	const problem =
@@ -293,6 +318,7 @@ const pythonTemplate = (data: TemplateDocument): FunctionTemplate => {
 		dependencies: [],
 		environment: data.environment ?? [],
 		python: { entrypoint: data.entrypoint, files: [...new Set(files)] },
+		...(agent ? { agent } : {}),
 	};
 };
 
@@ -306,7 +332,18 @@ export const parseTemplateItem = (
 	if (expectedId !== undefined && data.id !== expectedId) {
 		throw new Error("Invalid template.json: bad or mismatched id.");
 	}
-	if (data.runtime === "python314") return pythonTemplate(data);
+	let agent: TemplateAgentTooling | undefined;
+	if (data.agent !== undefined) {
+		try {
+			agent = parseTemplateAgentTooling(data.agent);
+		} catch (error) {
+			if (!(error instanceof TemplateToolingError)) throw error;
+			throw new Error(
+				`Invalid template.json for "${data.id}": ${error.message}`,
+			);
+		}
+	}
+	if (data.runtime === "python314") return pythonTemplate(data, agent);
 	if (data.entrypoint !== undefined || data.files !== undefined) {
 		throw new Error(
 			`Invalid template.json for "${data.id}": entrypoint and files are for python314 templates.`,
@@ -331,5 +368,6 @@ export const parseTemplateItem = (
 		dependencies: data.dependencies ?? [],
 		environment: data.environment ?? [],
 		...(operations ? { operations } : {}),
+		...(agent ? { agent } : {}),
 	};
 };

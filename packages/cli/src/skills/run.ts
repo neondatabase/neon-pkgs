@@ -48,7 +48,7 @@ const dropRefusedGitConfig = (env: NodeJS.ProcessEnv): void => {
 	env.GIT_CONFIG_COUNT = String(kept.length);
 };
 
-export type SkillsMetadataCommand = "skills";
+export type SkillsMetadataCommand = "skills" | "template";
 
 export const skillsMetadata = (command: SkillsMetadataCommand): string =>
 	JSON.stringify({
@@ -269,6 +269,7 @@ export const runSkillsCli = async (options: {
 	args: readonly string[];
 	releaseAge: string | undefined;
 	cwd: string;
+	env?: NodeJS.ProcessEnv;
 }): Promise<SkillsRunResult> => {
 	assertSkillsNode();
 	const args = [
@@ -280,7 +281,7 @@ export const runSkillsCli = async (options: {
 	try {
 		const result = await execa("npx", args, {
 			cwd: options.cwd,
-			env: skillsChildEnv(),
+			env: options.env ?? skillsChildEnv(),
 			// extendEnv would copy DISABLE_TELEMETRY / DO_NOT_TRACK back in.
 			extendEnv: false,
 			stdio: "pipe",
