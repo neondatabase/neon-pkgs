@@ -2057,8 +2057,15 @@ describe("env pull PG* variables", () => {
 			"PGHOST=localhost\nPGUSER=me\n",
 		);
 
-		await runPull([]);
+		const logged = stripAnsi(
+			await captureLog(async () => {
+				await runPull([]);
+			}),
+		);
 
+		expect(logged).toContain(
+			"  Not written     PGHOST, PGHOST_UNPOOLED, PGUSER, PGDATABASE, PGPASSWORD to apps/api/.env.local",
+		);
 		expect(pgVars(readEnvFile(join(cwd, "apps/web/.env.local")))).toEqual(
 			FUNCTIONS_PG_VARS,
 		);

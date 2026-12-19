@@ -172,7 +172,8 @@ export const builder = (argv: yargs.Argv) =>
 						pg: {
 							describe:
 								`Also write the PG* variables Neon Functions injects: ${PG_ENV_KEYS.join(", ")}. ` +
-								"Defaults to env.pg in neon.ts; --no-pg overrides it. Combines with --service / --env.",
+								"Defaults to env.pg in neon.ts, else refreshes PG* already pulled into the file; " +
+								"--no-pg turns both off. Combines with --service / --env; keys named with --env are written either way.",
 							type: "boolean",
 						},
 					})
@@ -203,8 +204,7 @@ export const builder = (argv: yargs.Argv) =>
 							'`env: { files: (branch) => branch.isProtected ? ["apps/web/.env.local"]',
 							'  : ["apps/web/.env.local", "packages/database/.env"] }`.',
 							"env pull without --file, --service, or --env, and the pull in link /",
-							"checkout / deploy, write the same variables to each of them (PG*",
-							"refreshes go only to files that hold pulled ones). A file",
+							"checkout / deploy, write the same variables to each of them. A file",
 							"the list leaves out keeps what an earlier pull wrote: when the app's",
 							"framework loads it after a listed file (Next.js loads .env.local over",
 							".env), its old values win, so delete it or list it.",
@@ -343,6 +343,8 @@ export type EnvFileWrite = {
 	file: string;
 	/** Neon-owned keys removed from the file because the branch no longer has them. */
 	removed: string[];
+	/** Keys this pull wrote to other files but not to this one. */
+	skipped?: string[];
 	/**
 	 * The file held another branch's Neon Object Storage credentials and this pull
 	 * resolved none, so they were removed. `noBuckets` is the bucket read behind it.
@@ -354,8 +356,8 @@ export type PullOutcome =
 	| {
 			status: "written";
 			/**
-			 * Keys written to the files in {@link files}: every file gets the same keys, except
-			 * that refreshed `PG*` keys go only to files that already held pulled ones.
+			 * Keys written to any of the files in {@link files}. Refreshed `PG*` keys go only to
+			 * files that already held pulled ones; {@link EnvFileWrite.skipped} names the rest.
 			 */
 			written: string[];
 			files: EnvFileWrite[];
@@ -559,9 +561,11 @@ export const pull = async (
 		const isStaleKey = (key: string): boolean =>
 			staleStorageBranch !== undefined &&
 			STALE_STORAGE_KEYS.includes(key);
+		const notWritten = written.filter((key) => !(key in neonVars));
 		return {
 			file: target.file,
 			removed: removed.filter((key) => !isStaleKey(key)),
+			...(notWritten.length > 0 ? { skipped: notWritten } : {}),
 			...(staleStorageBranch
 				? {
 						staleStorage: {

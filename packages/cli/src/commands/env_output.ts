@@ -122,6 +122,18 @@ export const formatPulledEnv = (
 			),
 		);
 	}
+	const skippedFiles = new Map<string, string[]>();
+	for (const write of files) {
+		if (!write.skipped) continue;
+		const keys = [...write.skipped].sort(byKeyRank).join(", ");
+		skippedFiles.set(keys, [
+			...(skippedFiles.get(keys) ?? []),
+			pathOf(write),
+		]);
+	}
+	for (const [keys, paths] of skippedFiles) {
+		lines.push(row("Not written", `${keys} to ${paths.join(", ")}`));
+	}
 	for (const write of files) {
 		if (write.removed.length === 0) continue;
 		lines.push(
