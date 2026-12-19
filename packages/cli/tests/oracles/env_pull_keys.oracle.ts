@@ -18,9 +18,11 @@ for Realtime and canonical order.
 
 The model asks which flag entitles each key to a place in the result. All
 single services and all single keys cross, including storage selections
-where the bundle supplies the missing half. The input is already parsed:
-flag spelling, branch availability, Claimable restrictions, values and
-on-disk pruning are separate contracts.
+where the bundle supplies the missing half. The selector accepts service
+arrays directly. Search has no variables of its own (ENV_PULL_SERVICES and
+envServiceKeys JSDoc), so it contributes only branch identity here. The
+CLI excludes Search from --service. Flag parsing, branch availability,
+Claimable restrictions, values and on-disk pruning are separate contracts.
 */
 
 import { differs, oracleProperty, pass } from "@tanstack/oracles";
@@ -56,10 +58,23 @@ const services = [...new Set(Object.values(catalog))].filter(
 const bundles: NeonService[][] = [
 	[],
 	...services.map((service) => [service]),
+	["search"],
+	// parseServices uses NEON_SERVICES order, which differs from key order.
+	[
+		"postgres",
+		"auth",
+		"data-api",
+		"functions",
+		"object-storage",
+		"ai-gateway",
+		"realtime",
+	],
 	services,
 ];
 const individual: EnvPullKey[][] = [
 	...keys.map((key) => [key]),
+	["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"],
+	["DATABASE_URL", "NEON_BRANCH_ID"],
 	["AWS_SECRET_ACCESS_KEY", "AWS_ACCESS_KEY_ID"],
 	["NEON_BRANCH_ID", "DATABASE_URL"],
 	[],
@@ -72,8 +87,8 @@ oracleProperty({
 		statement:
 			"For every scoped pull select the full service bundles plus branch identity when a service is named and exactly the extra --env keys, in canonical order, or reject an incomplete storage pair.",
 		authority:
-			"README.md, env pull; --env help; src/env_services.test.ts, canonical order, Realtime bundle and paired storage keys.",
-		limits: "Parsed selections of zero, one or all services crossed with individual keys and two pairs. No branch reads or persistence.",
+			"README.md, env pull; --env help; src/env_services.test.ts, canonical order, Realtime bundle and paired storage keys; ENV_PULL_SERVICES and envServiceKeys JSDoc.",
+		limits: "Typed selections of zero, one or all pull services in parser and catalog order, plus Search alone, crossed with individual keys and two pairs in both orders. No branch reads or persistence.",
 	},
 	owns: ["src/env_services.ts#envKeysForSelection"],
 	histories: {
@@ -89,6 +104,7 @@ oracleProperty({
 			"overlap",
 			"half pair",
 			"complete pair",
+			"empty service bundle",
 		],
 	},
 	reached: ({ services, keys }) => {
@@ -109,6 +125,7 @@ oracleProperty({
 				? ["half pair"]
 				: []),
 			...(pair.length === 2 ? ["complete pair"] : []),
+			...(services.includes("search") ? ["empty service bundle"] : []),
 		];
 	},
 	model: ({ services, keys }) => {

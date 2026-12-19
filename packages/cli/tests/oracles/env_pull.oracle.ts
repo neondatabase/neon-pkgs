@@ -22,8 +22,8 @@ elsewhere (README, "env pull": "--file writes only the file it names").
 For every checked policy list with a bad or unwritable entry, the entire
 selection fails and names that entry and cause (src/commands/env.test.ts,
 "fails on %s before minting a credential or writing any file").
-For every target the summary uses a relative
-path inside its base, and an absolute path with home abbreviated outside it
+For every target the summary uses a relative path inside its base, and an
+absolute path with home abbreviated outside it
 (displayPath JSDoc and src/commands/env_output.test.ts).
 
 The layout supplies the three possible bases separately: the project, the
@@ -57,13 +57,27 @@ const sources = ["empty", "relative", "absolute", "policy", "default"] as const;
 const configs = ["", "ts", "mts", "cts", "js", "mjs", "cjs"];
 const existing = [[], [".env"], [".env.local"], [".env", ".env.local"]];
 
-// Every source competes with every existing pair and Nuxt default. A policy
-// lives under infra, while the caller is in app, linked to the parent.
-const layouts = sources.flatMap((source) =>
-	configs.flatMap((nuxt) =>
-		existing.map((files) => ({ source, nuxt, files })),
-	),
-);
+// The command omits the list for --file. The resolver also promises that
+// --file wins if a caller already has a list.
+const layouts = sources.flatMap((source) => {
+	const lists =
+		source === "policy"
+			? [true]
+			: source === "default"
+				? [false]
+				: [false, true];
+	return lists.flatMap((listed) =>
+		configs.flatMap((nuxt) =>
+			existing.map((files) => ({ source, listed, nuxt, files })),
+		),
+	);
+});
+
+// A bare ".env" would resolve under app instead of its linked parent.
+const projectPath = (base: string, path: string) =>
+	path.startsWith(base + sep)
+		? path.slice(base.length + 1)
+		: { unexpectedPath: path };
 
 oracleProperty({
 	id: "env-pull-targets",
@@ -77,10 +91,20 @@ oracleProperty({
 	owns: ["src/env_file.ts#resolveEnvFileTargets"],
 	histories: {
 		enumerated: layouts,
-		states: [...sources, "both exist", "Nuxt default", "local default"],
+		states: [
+			...sources,
+			"explicit without list",
+			"explicit with list",
+			"both exist",
+			"Nuxt default",
+			"local default",
+		],
 	},
-	reached: ({ source, nuxt, files }) => [
+	reached: ({ source, listed, nuxt, files }) => [
 		source,
+		...(source !== "default" && source !== "policy"
+			? [listed ? "explicit with list" : "explicit without list"]
+			: []),
 		...(source === "default" && files.length === 2 ? ["both exist"] : []),
 		...(source === "default" && !files.length
 			? [nuxt ? "Nuxt default" : "local default"]
@@ -100,7 +124,7 @@ oracleProperty({
 			default: { files: [preferred ?? (nuxt ? ".env" : ".env.local")] },
 		}[source];
 	},
-	driver: ({ source, nuxt, files }, observe) => {
+	driver: ({ source, listed, nuxt, files }, observe) => {
 		const base = mkdtempSync(join(tmpdir(), "pull-"));
 		try {
 			const cwd = join(base, "app");
@@ -118,20 +142,18 @@ oracleProperty({
 				policy: undefined,
 				default: undefined,
 			}[source];
-			const listed = { entries, neonTs: join(base, "infra/neon.ts") };
-			// Retain a wrong base in the observation; strip only the temp prefix.
-			const path = (s: string) =>
-				s.startsWith(base + sep) ? s.slice(base.length + 1) : s;
 			try {
 				const result = resolveEnvFileTargets(
 					{ cwd, contextFile: "../.neon" },
 					file,
-					source === "default" ? undefined : listed,
+					listed
+						? { entries, neonTs: join(base, "infra/neon.ts") }
+						: undefined,
 				);
 				observe("selection", {
-					files: result.files.map(path),
+					files: result.files.map((path) => projectPath(base, path)),
 					...(result.root !== undefined
-						? { root: path(result.root) }
+						? { root: projectPath(base, result.root) }
 						: {}),
 				});
 			} catch (error) {
@@ -155,6 +177,21 @@ oracleProperty({
 			history: { enumerated: 0 },
 			corrupt: () => [
 				{ checkpoint: "selection", value: { files: [".env.local"] } },
+			],
+		},
+		{
+			name: "a bare default would write to the caller's directory",
+			law: targets,
+			history: {
+				enumerated: layouts.findIndex(
+					({ source }) => source === "default",
+				),
+			},
+			corrupt: () => [
+				{
+					checkpoint: "selection",
+					value: { files: [projectPath(tmpdir(), ".env.local")] },
+				},
 			],
 		},
 	],
