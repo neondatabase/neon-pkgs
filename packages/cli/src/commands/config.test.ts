@@ -1952,15 +1952,15 @@ describe("config commands", () => {
 		expect(runtimeBranchListings).toBe(3);
 	});
 
-	it("pulls into every envFiles entry the function returns, reusing the apply's branch lookup", async () => {
+	it("pulls into every env.files entry the function returns, reusing the apply's branch lookup", async () => {
 		const { stream } = captureOut();
 		for (const dir of ["apps/web", "packages/database"]) {
 			mkdirSync(join(cwd, dir), { recursive: true });
 		}
 		const config = writeConfig(
-			"export default { envFiles: (branch) => branch.isProtected " +
+			"export default { env: { files: (branch) => branch.isProtected " +
 				'? ["apps/web/.env.local"] ' +
-				': ["apps/web/.env.local", "packages/database/.env"] };\n',
+				': ["apps/web/.env.local", "packages/database/.env"] } };\n',
 		);
 		let cliBranchListings = 0;
 		const apiClient = {
@@ -1988,11 +1988,11 @@ describe("config commands", () => {
 		expect(cliBranchListings).toBe(1);
 	});
 
-	it("warns and writes nothing when an envFiles entry cannot be written, keeping the apply", async () => {
+	it("warns and writes nothing when an env.files entry cannot be written, keeping the apply", async () => {
 		const { stream } = captureOut();
 		mkdirSync(join(cwd, "apps/web"), { recursive: true });
 		const config = writeConfig(
-			'export default { envFiles: ["apps/web/.env.local", "apps/docs/.env"] };\n',
+			'export default { env: { files: ["apps/web/.env.local", "apps/docs/.env"] } };\n',
 		);
 
 		const stderr = await captureStderr(async () => {
@@ -2006,7 +2006,7 @@ describe("config commands", () => {
 		});
 
 		expect(stderr).toContain(
-			'Branch pinned, but pulling its Neon env vars failed: Cannot write envFiles entry "apps/docs/.env"',
+			'Branch pinned, but pulling its Neon env vars failed: Cannot write env.files entry "apps/docs/.env"',
 		);
 		expect(existsSync(join(cwd, "apps/web/.env.local"))).toBe(false);
 		expect(process.exitCode ?? 0).toBe(0);

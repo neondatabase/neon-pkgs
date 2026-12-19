@@ -276,20 +276,26 @@ describe("declared function env", () => {
 	});
 });
 
-describe("envFiles (types)", () => {
-	test("accepts a list, or a function of the branch returning one", () => {
-		defineConfig({ envFiles: ["apps/web/.env.local"] });
+describe("env (types)", () => {
+	test("files accepts a list, or a function of the branch returning one", () => {
+		defineConfig({ env: { files: ["apps/web/.env.local"], pg: true } });
 		defineConfig({
-			envFiles: (branch) => {
-				expectTypeOf(branch).toEqualTypeOf<BranchTarget>();
-				return branch.isProtected
-					? ["apps/web/.env.local"]
-					: ["apps/web/.env.local", "packages/database/.env"];
+			env: {
+				files: (branch) => {
+					expectTypeOf(branch).toEqualTypeOf<BranchTarget>();
+					return branch.isProtected
+						? ["apps/web/.env.local"]
+						: ["apps/web/.env.local", "packages/database/.env"];
+				},
 			},
 		});
 		// @ts-expect-error a single path is not a list.
-		defineConfig({ envFiles: ".env.local" });
+		defineConfig({ env: { files: ".env.local" } });
 		// @ts-expect-error the function must return a list of paths.
-		defineConfig({ envFiles: () => ".env.local" });
+		defineConfig({ env: { files: () => ".env.local" } });
+		// @ts-expect-error pg is a boolean.
+		defineConfig({ env: { pg: "yes" } });
+		// @ts-expect-error envFiles moved to env.files.
+		defineConfig({ envFiles: [".env.local"] });
 	});
 });

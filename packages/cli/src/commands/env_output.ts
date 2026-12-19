@@ -90,7 +90,7 @@ const undeployedLabel = (identifier: string): string => {
 
 export const formatPulledEnv = (
 	outcome: Extract<PullOutcome, { status: "written" }>,
-	/** The cwd, or the neon.ts directory when the files come from `envFiles`. */
+	/** The cwd, or the neon.ts directory when the files come from `env.files`. */
 	relativeTo: string,
 	branch?: ResolvedBranchRef,
 ): string => {
@@ -121,6 +121,18 @@ export const formatPulledEnv = (
 					.join(", "),
 			),
 		);
+	}
+	const skippedFiles = new Map<string, string[]>();
+	for (const write of files) {
+		if (!write.skipped) continue;
+		const keys = [...write.skipped].sort(byKeyRank).join(", ");
+		skippedFiles.set(keys, [
+			...(skippedFiles.get(keys) ?? []),
+			pathOf(write),
+		]);
+	}
+	for (const [keys, paths] of skippedFiles) {
+		lines.push(row("Not written", `${keys} to ${paths.join(", ")}`));
 	}
 	for (const write of files) {
 		if (write.removed.length === 0) continue;

@@ -87,6 +87,36 @@ describe.sequential("e2e — neon env pull against the real API", () => {
 		});
 	});
 
+	it("writes the PG* variables from both connection URIs with --pg", async () => {
+		const result = await runCli(
+			[
+				"env",
+				"pull",
+				"--project-id",
+				projectId,
+				"--branch",
+				branchId,
+				"--file",
+				".env.pg",
+				"--service",
+				"postgres",
+				"--pg",
+			],
+			{ cwd, json: false },
+		);
+
+		expect(result.code, result.stderr).toBe(0);
+		const env = readEnvFile(join(cwd, ".env.pg"));
+		const pooled = new URL(env.DATABASE_URL ?? "");
+		const direct = new URL(env.DATABASE_URL_UNPOOLED ?? "");
+		expect(pooled.hostname).toMatch(/^ep-[^.]+-pooler\./);
+		expect(env.PGHOST).toBe(pooled.hostname);
+		expect(env.PGHOST_UNPOOLED).toBe(direct.hostname);
+		expect(env.PGUSER).toBe(decodeURIComponent(pooled.username));
+		expect(env.PGDATABASE).toBe(pooled.pathname.slice(1));
+		expect(env.PGPASSWORD).toBe(decodeURIComponent(pooled.password));
+	});
+
 	it("connects DATABASE_URL as the role named with --role-name", async () => {
 		await apiRequest(`/projects/${projectId}/branches/${branchId}/roles`, {
 			method: "POST",
@@ -266,15 +296,15 @@ describe.sequential("e2e — neon env pull against the real API", () => {
 		});
 	});
 
-	describe.sequential("envFiles in a monorepo's neon.ts", () => {
-		const monorepo = (envFiles: string): string => {
+	describe.sequential("env.files in a monorepo's neon.ts", () => {
+		const monorepo = (files: string): string => {
 			const dir = mkdtempSync(join(cwd, "monorepo-"));
 			for (const app of ["apps/web", "apps/api", "packages/database"]) {
 				mkdirSync(join(dir, app), { recursive: true });
 			}
 			writeFileSync(
 				join(dir, "neon.ts"),
-				`export default { envFiles: ${envFiles} };\n`,
+				`export default { env: { files: ${files} } };\n`,
 			);
 			return dir;
 		};
@@ -376,14 +406,14 @@ describe.sequential("e2e — neon env pull against the real API", () => {
 
 			expect(linked.code, linked.stderr).toBe(0);
 			expect(linked.stderr).toMatch(
-				/Branch pinned, but pulling its Neon env vars failed: Cannot write envFiles entry "apps\/docs\/\.env" in \S*neon\.ts: directory \S*apps\/docs does not exist/,
+				/Branch pinned, but pulling its Neon env vars failed: Cannot write env\.files entry "apps\/docs\/\.env" in \S*neon\.ts: directory \S*apps\/docs does not exist/,
 			);
 			expect(existsSync(join(root, "apps/web/.env.local"))).toBe(false);
 
 			const pulled = await runCli(["env", "pull"], at(root));
 			expect(pulled.code).not.toBe(0);
 			expect(pulled.stderr).toMatch(
-				/Cannot write envFiles entry "apps\/docs\/\.env"/,
+				/Cannot write env\.files entry "apps\/docs\/\.env"/,
 			);
 		});
 	});
