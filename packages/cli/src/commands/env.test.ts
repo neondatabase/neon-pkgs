@@ -730,7 +730,7 @@ describe("env pull", () => {
 		// The placeholder named no credential, so there was nothing of ours to revoke.
 		expect(api.credentials.filter((c) => c.revokedAt).length).toBe(0);
 		// And the user is told which values are new, so they can update anything holding the old ones.
-		expect(logged).toContain("* new credential value");
+		expect(logged).toContain("* value newly written to this file");
 		expect(logged).toContain("AWS_ACCESS_KEY_ID*");
 	});
 
@@ -809,7 +809,7 @@ describe("env pull", () => {
 			api.credentials.find((c) => c.tokenId === STORAGE_DEFAULT_TOKEN_ID)
 				?.revokedAt,
 		).toBeUndefined();
-		expect(logged).toContain("* new credential value");
+		expect(logged).toContain("* value newly written to this file");
 		expect(logged).toContain("Revoked the credential it replaced");
 	});
 
@@ -950,7 +950,7 @@ describe("env pull --service", () => {
 			});
 		});
 
-		expect(logged).toContain("* new credential value");
+		expect(logged).toContain("* value newly written to this file");
 		expect(logged).not.toContain("Left the credential it replaced live");
 	});
 
