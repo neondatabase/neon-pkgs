@@ -175,6 +175,66 @@ describe("logs loki through dist/cli.js", () => {
 		});
 	});
 
+	it.each([
+		"60",
+		"0.5",
+		"1m",
+		"1m30s",
+		"0.1234567890123456789",
+	])("forwards --step %s and preserves a matrix response", async (step) => {
+		const query =
+			'sum by (severity_text) (count_over_time({entity_type="function"} |= "error" [1m]))';
+		reply.body = {
+			status: "success",
+			data: {
+				resultType: "matrix",
+				result: [
+					{
+						metric: { severity_text: "ERROR" },
+						values: [
+							[1793491200.5, "9007199254740993"],
+							[1793491320.5, "2"],
+						],
+					},
+				],
+			},
+			warnings: ["partial response"],
+		};
+		const output = step === "1m" ? "yaml" : "json";
+		const { stdout, stderr } = await run([
+			query,
+			"--step",
+			step,
+			"--since",
+			"30m",
+			"--output",
+			output,
+		]);
+		expect(
+			output === "yaml" ? YAML.parse(stdout) : JSON.parse(stdout),
+		).toEqual(reply.body);
+		expect(stderr).toBe("");
+		expect(Object.fromEntries(requests.at(-1)!.url.searchParams)).toEqual({
+			query,
+			since: "30m",
+			step,
+		});
+	});
+
+	it.each([
+		"labels",
+		"label/service_name/values",
+	])("rejects --step on %s before any request", async (endpoint) => {
+		const { stderr } = await run(
+			["--endpoint", endpoint, "--step", "1m"],
+			1,
+		);
+		expect(stderr).toContain(
+			"--step applies only to --endpoint query_range",
+		);
+		expect(requests).toEqual([]);
+	});
+
 	it("accepts named bounds without losing nanosecond precision", async () => {
 		await run([
 			EXPRESSION,
@@ -316,6 +376,16 @@ describe("logs loki through dist/cli.js", () => {
 		[[EXPRESSION, "--limit", "0"], "--limit must be a positive integer"],
 		[[EXPRESSION, "--limit", "1.5"], "--limit must be a positive integer"],
 		[[EXPRESSION, "--limit", "nope"], "--limit must be a positive integer"],
+		[[EXPRESSION, "--step", ""], "--step needs a value"],
+		[[EXPRESSION, "--step"], "--step needs a value"],
+		[
+			[EXPRESSION, "--no-step"],
+			"--no-step is not a valid way to skip --step",
+		],
+		[
+			[EXPRESSION, "--step", "1m", "--step", "2m"],
+			"--step was given more than once",
+		],
 		[[EXPRESSION, "--direction", "asc"], "Invalid values"],
 		[[EXPRESSION, "--output", "table"], "--output must be json or yaml"],
 		[
@@ -343,17 +413,18 @@ describe("logs loki through dist/cli.js", () => {
 		expect(stdout).toContain("--start");
 		expect(stdout).toContain("--end");
 		expect(stdout).toContain("--limit");
+		expect(stdout).toContain("--step");
 		expect(stdout).toContain("--direction");
 		expect(stdout.replace(/\s+/g, " ")).toContain('"forward", "backward"');
 		expect(stdout).toContain("--output");
 		expect(stdout).toContain("nanoseconds");
 		expect(stdout).toContain("warnings");
 		expect(stdout).toContain("no continuation cursor");
-		expect(stdout.replace(/\s+/g, " ")).toContain(
-			"sum by (<stream labels>) (count_over_time(<log query>[<interval>]))",
+		expect(stdout).toContain(
+			"sum by (<labels>) (count_over_time(<log query>[<duration>]))",
 		);
 		expect(stdout.replace(/\s+/g, " ")).toContain(
-			"Other metric queries, parser stages, live tailing and instant queries are unsupported",
+			"Other metric expressions, parser/format stages, live tailing and instant queries are unsupported",
 		);
 		expect(stderr).toBe("");
 		expect(requests).toEqual([]);

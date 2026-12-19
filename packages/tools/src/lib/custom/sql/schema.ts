@@ -108,10 +108,9 @@ const DESCRIBE_INDEXES_SQL = `
 		i.relname as name,
 		pg_get_indexdef(i.oid) as definition,
 		pg_size_pretty(pg_relation_size(i.oid)) as size
-	FROM pg_catalog.pg_class t
-	JOIN pg_catalog.pg_index ix ON t.oid = ix.indrelid
+	FROM pg_catalog.pg_index ix
 	JOIN pg_catalog.pg_class i ON i.oid = ix.indexrelid
-	WHERE t.oid = $1::oid AND t.relkind = 'r';
+	WHERE ix.indrelid = $1::oid;
 `;
 
 // information_schema.table_constraints hides constraints from a role that

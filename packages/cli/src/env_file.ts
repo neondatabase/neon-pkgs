@@ -238,7 +238,9 @@ export const mergeEnvContent = (
  * silently load nothing). Lines may end in LF or CRLF, and a quoted value may span lines.
  * Double, single and backtick quotes are stripped, and `\"`, `\\`, `\n` and `\r` are
  * unescaped inside double quotes, matching the quoting {@link mergeEnvFile} writes. Comments,
- * blank lines, and non-assignment lines are ignored.
+ * blank lines, and non-assignment lines are ignored, and so is a `#` comment after a value:
+ * after the closing quote of a quoted value, or after whitespace in any other value, as dotenv
+ * reads it. A `#` that no whitespace precedes stays in an unquoted value (`p#ss`).
  */
 export const readEnvFile = (path: string): Record<string, string> => {
 	if (!existsSync(path)) {
@@ -248,7 +250,7 @@ export const readEnvFile = (path: string): Record<string, string> => {
 	// fromEntries defines own properties, so a `__proto__` key stays a key.
 	return Object.fromEntries(
 		entriesOf(lines).flatMap(({ key, lines }) =>
-			key === null ? [] : [[key, valueOf(lines.join("\n"))]],
+			key === null ? [] : [[key, valueOf(lines)]],
 		),
 	);
 };
@@ -260,7 +262,8 @@ const entriesOf = (lines: string[]): EnvEntry[] => {
 	const entries: EnvEntry[] = [];
 	for (let start = 0; start < lines.length; start++) {
 		const key = parseKey(lines[start]);
-		const end = key === null ? start : quotedValueEnd(lines, start);
+		const end =
+			key === null ? start : (closingQuote(lines, start)?.line ?? start);
 		entries.push({ key, lines: lines.slice(start, end + 1) });
 		start = end;
 	}
@@ -268,17 +271,20 @@ const entriesOf = (lines: string[]): EnvEntry[] => {
 };
 
 /**
- * The line where the value an assignment opens with `"`, `'` or `` ` `` closes, by dotenv's rule:
- * the value can end at any of its quotes up to the first one no backslash precedes, and ends at
- * the last of them that only whitespace or a `#` comment follows on its line. With no such
- * quote, the assignment is its own line.
+ * Where the value an assignment opens with `"`, `'` or `` ` `` closes, by dotenv's rule: the
+ * value can end at any of its quotes up to the first one no backslash precedes, and ends at the
+ * last of them that only whitespace or a `#` comment follows on its line. `null` when the value
+ * opens with no quote or has no such closing quote; the assignment is then its own line.
  */
-const quotedValueEnd = (lines: string[], start: number): number => {
+const closingQuote = (
+	lines: string[],
+	start: number,
+): { line: number; index: number } | null => {
 	const line = lines[start];
 	const value = line.slice(line.indexOf("=") + 1);
 	const open = line.length - value.trimStart().length;
 	const quote = line[open];
-	if (quote !== '"' && quote !== "'" && quote !== "`") return start;
+	if (quote !== '"' && quote !== "'" && quote !== "`") return null;
 	const closings: { line: number; index: number }[] = [];
 	scan: for (let next = start; next < lines.length; next++) {
 		const text = lines[next];
@@ -295,9 +301,9 @@ const quotedValueEnd = (lines: string[], start: number): number => {
 	const closing = closings
 		.reverse()
 		.find(({ line, index }) =>
-			/^\s*(?:#.*)?\s*$/.test(lines[line].slice(index + 1)),
+			/^\s*(?:#|$)/.test(lines[line].slice(index + 1)),
 		);
-	return closing?.line ?? start;
+	return closing ?? null;
 };
 
 /**
@@ -329,11 +335,27 @@ const parseKey = (line: string): string | null => {
 };
 
 /**
- * The unquoted value of an assignment entry {@link parseKey} matched: everything after the
- * first `=`, which the key and `export` cannot contain. Mirrors {@link formatLine}'s quoting.
+ * The value of an assignment entry {@link parseKey} matched, which starts after the first `=`
+ * (the key and `export` cannot contain one). A quoted value ends at its closing quote
+ * ({@link closingQuote}), and a line wrapped in matching quotes is one value even when a quote
+ * inside it closes early (`'It's #1'`); any other value ends at a `#` that whitespace precedes.
+ * Mirrors {@link formatLine}, which quotes every value holding whitespace or a `#`.
  */
-const valueOf = (assignment: string): string =>
-	unquote(assignment.slice(assignment.indexOf("=") + 1).trim());
+const valueOf = (lines: string[]): string => {
+	const start = lines[0].indexOf("=") + 1;
+	const closing = closingQuote(lines, 0);
+	if (closing !== null) {
+		const quoted = [
+			...lines.slice(0, closing.line),
+			lines[closing.line].slice(0, closing.index + 1),
+		].join("\n");
+		return unquote(quoted.slice(start).trimStart());
+	}
+	const bare = lines[0].slice(start);
+	if (/^\s*(["'`]).+\1\s*$/s.test(bare)) return unquote(bare.trim());
+	const comment = bare.search(/\s#/);
+	return unquote((comment === -1 ? bare : bare.slice(0, comment)).trim());
+};
 
 const UNESCAPE: Record<string, string> = {
 	"\\": "\\",
