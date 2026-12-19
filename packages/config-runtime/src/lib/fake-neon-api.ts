@@ -679,7 +679,7 @@ export class FakeNeonApi implements NeonApi {
 		}
 		const updated: NeonDataApiSnapshot = {
 			...existing,
-			settings: { ...(existing.settings ?? {}), ...settings },
+			settings: clone(settings),
 		};
 		this.neonDataApi.set(key, updated);
 		return clone(updated);
