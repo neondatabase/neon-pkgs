@@ -505,7 +505,9 @@ A branch pinned in `.neon` does not change the destination. `.neon` stores the b
 
 ### checkout
 
-`checkout [id|name]` switches the pinned branch in a linked folder. It resolves the branch (by name or id) against the project, then **heals** the `.neon` file: it always (re)writes `projectId`, `branch`, and `orgId` (when the project has one), so a `.neon` that was missing fields or drifted ends up complete and consistent. The branch is stored as its **name** when known (matching `link`). When `orgId` isn't already known (from `--org-id` or the existing `.neon`), it's looked up from the project itself.
+`checkout [id|name]` switches the pinned branch in a linked folder. It resolves the branch against the selected project and writes `projectId`, `branch` and, when known, `orgId` to `.neon`. It stores the branch by **name** when available, matching `link`.
+
+To keep `.neon` complete and consistent when switching projects, checkout uses `--org-id` first and reuses the saved `orgId` only when `.neon` already pins the selected project. Otherwise it looks up the project's organization. Personal projects omit `orgId`.
 
 The branch argument is **optional**: run `neon checkout` with no branch in an interactive terminal to fetch the project's branches and pick one from a list. In a non-interactive context (CI or no TTY), a branch must be passed explicitly.
 
