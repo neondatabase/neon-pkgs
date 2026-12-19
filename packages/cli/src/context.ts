@@ -51,6 +51,9 @@ export type Context = {
 export const contextBranch = (context: Context): string | undefined =>
 	context.branch ?? context.branchId;
 
+const contextOrgId = (context: Context, projectId: unknown) =>
+	projectId && projectId !== context.projectId ? undefined : context.orgId;
+
 /**
  * True when the invocation is the offline "current branch" probe:
  * `(config) status --current-branch`. This mode only reads the pinned branch
@@ -459,7 +462,7 @@ export const enrichFromContext = (
 		}
 	}
 	if (!args.orgId) {
-		args.orgId = context.orgId;
+		args.orgId = contextOrgId(context, args.projectId);
 	}
 	if (!args.projectId) {
 		// An organization from `--org-id` or an org-only `.neon` keeps auto-detecting that
