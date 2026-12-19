@@ -598,7 +598,7 @@ Pulled 5 Neon variables into 2 files
 
 `env.files` can also be a function of the pulled branch that returns the list, such as `(branch) => branch.isProtected ? ["apps/web/.env.local"] : ["apps/web/.env.local", "packages/database/.env"]`. A file the list leaves out keeps what an earlier pull wrote, and a framework that loads it after a listed file (Next.js loads `.env.local` over `.env`) keeps its old values in effect; see [`env.files` in `@neon/config`](../config/README.md#env-files-envfiles). Each entry's directory must exist, and a missing, unwritable, or symlinked-outside entry fails the pull before any credential is issued or any file is written. `--file` writes only the file it names.
 
-`--pg`, or `env: { pg: true }` in `neon.ts`, also writes the libpq variables Neon Functions injects, so `psql` connects with no arguments:
+`--pg`, or `env: { pg: true }` in `neon.ts`, also writes the libpq variables Neon Functions injects. With them exported, `psql` connects with no arguments:
 
 ```text
 $ neon env pull --pg

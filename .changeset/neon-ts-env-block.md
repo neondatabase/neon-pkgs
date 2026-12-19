@@ -13,4 +13,4 @@ envFiles: ["apps/web/.env.local"],
 env: { files: ["apps/web/.env.local"], pg: true },
 ```
 
-A `neon.ts` that still has `envFiles` fails to load and names `env.files`. Upgrade `@neon/config` and the `neon` CLI together: an older CLI ignores `env.files`.
+A `neon.ts` that still has `envFiles` fails to load and names `env.files`. Upgrade `@neon/config` and the `neon` CLI together: an older CLI fails on the `env` key.
