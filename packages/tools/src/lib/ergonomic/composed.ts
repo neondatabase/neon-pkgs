@@ -206,16 +206,14 @@ export const lokiQueryRangeInputSchema = z.strictObject({
 	step: z
 		.union([z.string(), z.number()])
 		.describe(
-			"Histogram spacing: seconds or Prometheus duration, e.g. 60 or 1m.",
+			"Seconds (60) or duration (1m) between points; match [range] to sum.",
 		)
 		.optional(),
 	limit: z
 		.number()
 		.int()
 		.positive()
-		.describe(
-			"Raw log line cap, not histogram precision; server cap applies.",
-		)
+		.describe("Max log lines for log queries; server cap applies.")
 		.optional(),
 	direction: z
 		.enum(["forward", "backward"])
@@ -232,7 +230,7 @@ const lokiQueryRangeOutputSchema = z.looseObject({
 				result: z.array(
 					z.looseObject({
 						stream: z.record(z.string(), z.string()),
-						values: z.array(z.array(z.string())),
+						values: z.array(z.tuple([z.string(), z.string()])),
 					}),
 				),
 			}),
@@ -247,7 +245,7 @@ const lokiQueryRangeOutputSchema = z.looseObject({
 			}),
 		])
 		.describe(
-			"Streams [ns, line] or matrix [seconds, count]. Don't sum points.",
+			"Streams [ns, line] or matrix [seconds, count]. Overlaps don't sum.",
 		),
 	warnings: z.array(z.string()).nullish().describe("Includes row caps."),
 });
