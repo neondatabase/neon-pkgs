@@ -22,9 +22,10 @@ export type LokiQueryRangeParams = {
 	branchId: string;
 	/**
 	 * A supported log query or `sum by (...) (count_over_time(...[range]))` volume query.
-	 * Volume queries return a native matrix, which the SDK response type does not model.
 	 */
 	query: string;
+	/** Histogram evaluation interval as seconds or a Prometheus duration (`60`, `1m`). */
+	step?: string | number;
 	/** Maximum log lines. The server enforces its own cap. */
 	limit?: number;
 	/** `backward` is newest first. */
@@ -46,16 +47,22 @@ export interface LokiStream {
 	values: [timestamp: string, line: string][];
 }
 
+/** One histogram series: its grouping labels and `[Unix seconds, count]` samples. */
+export interface LokiMetricSeries {
+	metric: Record<string, string>;
+	values: [timestamp: number, value: string][];
+}
+
 /**
- * SDK type for the native Loki stream-query response. The route also returns a matrix
- * for supported `sum by (...) (count_over_time(...[range]))` volume queries, which this
- * type does not model. There is no continuation cursor; a capped result may be
- * incomplete. Loki includes `warnings` for row-cap truncation, but their absence does
- * not prove the response is complete.
+ * Native Loki response for log streams or supported histogram matrices. There is no
+ * continuation cursor; a capped log result may be incomplete. Loki includes `warnings`
+ * for row-cap truncation, but their absence does not prove the response is complete.
  */
 export interface LokiQueryRangeResponse {
 	status: "success";
-	data: { resultType: "streams"; result: LokiStream[] };
+	data:
+		| { resultType: "streams"; result: LokiStream[] }
+		| { resultType: "matrix"; result: LokiMetricSeries[] };
 	warnings?: string[];
 }
 
@@ -96,8 +103,7 @@ export class Loki<DThrow extends boolean> {
 	/**
 	 * Run a supported log query or `sum by (...) (count_over_time(...[range]))` volume
 	 * query and return Loki's native response unchanged, without SDK normalization or a
-	 * continuation cursor. Log queries return `streams`; volume queries return `matrix`,
-	 * which is not modeled by `LokiQueryRangeResponse` (its type models streams only).
+	 * continuation cursor. Log queries return `streams`; volume queries return `matrix`.
 	 * For log queries, a capped result may be incomplete; Loki reports row-cap truncation
 	 * in `warnings`, but no warning does not prove completeness. A volume query that
 	 * exceeds its sample limit returns an error.

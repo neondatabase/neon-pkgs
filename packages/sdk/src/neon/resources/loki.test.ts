@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import { createNeonClient } from "../client.js";
 import { NeonApiError } from "../errors.js";
 
@@ -51,6 +51,14 @@ describe("logs.loki", () => {
 
 		expect(error).toBeUndefined();
 		expect(data).toEqual(streams);
+		if (data?.data.resultType === "streams") {
+			expectTypeOf(data.data.result[0].stream).toEqualTypeOf<
+				Record<string, string>
+			>();
+			expectTypeOf(data.data.result[0].values).toEqualTypeOf<
+				[timestamp: string, line: string][]
+			>();
+		}
 		const url = new URL(requests[0]?.url ?? "");
 		expect(requests[0]?.method).toBe("GET");
 		expect(url.origin + url.pathname).toBe(
@@ -65,6 +73,53 @@ describe("logs.loki", () => {
 		expect(requests[0]?.headers.get("authorization")).toBe(
 			"Bearer test-key",
 		);
+	});
+
+	it.each([
+		60,
+		0.5,
+		"60",
+		"1m",
+		"1m30s",
+	])("forwards step %s and preserves matrix samples and warnings", async (step) => {
+		const matrix = {
+			status: "success",
+			data: {
+				resultType: "matrix",
+				result: [
+					{
+						metric: { severity_text: "ERROR" },
+						values: [
+							[1793491200.5, "9007199254740993"],
+							[1793491320.5, "2"],
+						],
+					},
+				],
+			},
+			warnings: ["partial response"],
+		};
+		const { neon, requests } = neonAnswering(matrix);
+		const { data, error } = await neon.logs.loki.queryRange({
+			projectId: "p-1",
+			branchId: "br-1",
+			query: 'sum by (severity_text) (count_over_time({entity_type="function"}[1m]))',
+			step,
+		});
+		expect(error).toBeUndefined();
+		expect(data).toEqual(matrix);
+		expect(new URL(requests[0]?.url ?? "").searchParams.get("step")).toBe(
+			String(step),
+		);
+		if (data?.data.resultType === "matrix") {
+			expectTypeOf(data.data.result[0].metric).toEqualTypeOf<
+				Record<string, string>
+			>();
+			expectTypeOf(data.data.result[0].values).toEqualTypeOf<
+				[timestamp: number, value: string][]
+			>();
+		} else {
+			throw new Error("Expected matrix response");
+		}
 	});
 
 	it("keeps a custom baseUrl's origin", async () => {

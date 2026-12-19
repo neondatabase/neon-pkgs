@@ -1,5 +1,24 @@
 # neon
 
+## 9.22.1
+
+### Patch Changes
+
+- 54c3cbc: `neon deploy --env` and every other command that reads a dotenv file now drop a `#` comment that follows a value, as dotenv and `node --env-file` do: `KEY="value" # note` reads as `value` and `PORT=587 # TLS` as `587`. A `#` after whitespace starts a comment even right after `=`, so `TITLE=Issue #5` now reads as `Issue` and `COLOR= #fff` as empty; quote the value to keep it (`TITLE="Issue #5"`). A `#` with no whitespace before it stays in an unquoted value, so `p#ss` still reads as `p#ss`.
+
+## 9.22.0
+
+### Minor Changes
+
+- 8ae4276: Add `neon logs loki --step` for the spacing between histogram points, as seconds (`60`) or a Prometheus duration (`1m`).
+
+### Patch Changes
+
+- Updated dependencies [cccecff]
+  - @neon/sdk@8.0.0
+  - @neon/config@1.18.1
+  - @neon/config-runtime@1.17.1
+
 ## 9.21.0
 
 ### Minor Changes

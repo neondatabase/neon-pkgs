@@ -2589,6 +2589,46 @@ describe("applyPolicyOnCreate", () => {
 		});
 	});
 
+	it("deploys --env values without the comment that follows them", async () => {
+		const api = new FakeNeonApi();
+		const source = join(cwd, "hello.ts");
+		writeFileSync(
+			source,
+			"export default { fetch() { return new Response('ok'); } };\n",
+		);
+		writeFileSync(
+			join(cwd, "neon.ts"),
+			`export default { preview: { functions: { hello: { name: 'Hello', source: ${JSON.stringify(
+				source,
+			)}, env: { stripe: process.env.STRIPE_SECRET_KEY, port: process.env.SMTP_PORT } } } } };\n`,
+		);
+		const envFile = join(cwd, ".env.local");
+		writeFileSync(
+			envFile,
+			'STRIPE_SECRET_KEY="sk_test_abc123" # test mode key\nSMTP_PORT=587 # TLS\n',
+		);
+		delete process.env.STRIPE_SECRET_KEY;
+		delete process.env.SMTP_PORT;
+
+		try {
+			await applyPolicyOnCreate({
+				projectId: PROJECT_ID,
+				branchId: BRANCH_ID,
+				runtimeApi: api,
+				cwd,
+				env: envFile,
+			});
+		} finally {
+			delete process.env.STRIPE_SECRET_KEY;
+			delete process.env.SMTP_PORT;
+		}
+
+		expect(api.deployBranchFunctionCalls[0].input.environment).toEqual({
+			stripe: "sk_test_abc123",
+			port: "587",
+		});
+	});
+
 	it("still applies when the GA warning list fails", async () => {
 		const api = new ApplyWarningListFailsNeonApi();
 		writeFileSync(join(cwd, "neon.ts"), "export default { auth: {} };\n");

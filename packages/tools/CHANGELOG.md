@@ -1,5 +1,23 @@
 # @neon/tools
 
+## 4.0.0
+
+### Major Changes
+
+- cccecff: Add `step` to Loki range queries in `neon.logs.loki.queryRange({ step })` and the `logs.loki.queryRange` tool. `LokiQueryRangeResponse.data` is now a union of `streams` and `matrix` results, with histogram series typed as `LokiMetricSeries`; check `data.resultType` (`result.data.data.resultType` for tool results) before reading `stream` or `metric` labels.
+
+### Patch Changes
+
+- Updated dependencies [cccecff]
+  - @neon/sdk@8.0.0
+  - @neon/effect@0.6.0
+
+## 3.4.2
+
+### Patch Changes
+
+- 1c5c5f9: `schema.describeTable` (`describe_table_schema` over MCP) now lists the indexes of a partitioned table and of a materialized view. It returned an empty `indexes` list for both.
+
 ## 3.4.1
 
 ### Patch Changes

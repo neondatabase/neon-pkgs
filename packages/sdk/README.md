@@ -843,13 +843,16 @@ The branch's Loki-compatible read API (`/telemetry/v1/projects/{project_id}/bran
 
 | Method | Returns | Notes |
 | --- | --- | --- |
-| `queryRange({ projectId, branchId, query, …params })` | `LokiQueryRangeResponse` | `params`: `{ since?, start?, end?, limit?, direction? }` (default `1h`). Accepts one stream selector with line or string-metadata filters, or a `sum by (...) (count_over_time(...[range]))` volume query (SDK type models streams only). |
+| `queryRange({ projectId, branchId, query, …params })` | `LokiQueryRangeResponse` | `params`: `{ since?, start?, end?, step?, limit?, direction? }` (default `1h`). Accepts one stream selector with line or string-metadata filters, or a `sum by (...) (count_over_time(...[range]))` volume query. |
 | `labels({ projectId, branchId, …params })` | `LokiLabelsResponse` | `params`: `{ since?, start?, end?, query? }` (ignored by the server; returns the same advertised names as `neon.logs.fields`). |
 | `labelValues({ projectId, branchId, name, …params })` | `LokiLabelsResponse` | `params`: `{ since?, start?, end?, query? }` (default `6h`; applied by the server). Unadvertised names return an empty `data` list. |
 
 Check `warnings` for row-cap truncation (a result hitting `limit` or the server cap may be
 incomplete even without warnings; narrow the window or selector to reduce results). A
 volume query exceeding its sample limit returns an error.
+
+`LokiQueryRangeResponse.data` is a union: check `data.resultType` (`"streams"` or
+`"matrix"`) before reading `stream` or `metric` labels.
 
 ```ts
 const logql = '{entity_type="function"} |= "error"';
@@ -868,17 +871,50 @@ const result = await neon.logs.loki.queryRange(
   },
   { throwOnError: true },
 );
-let lines = 0;
-for (const { stream, values } of result.data.result) {
-  for (const [timestamp, line] of values) {
-    console.log(timestamp, stream.service_name, line);
-    lines++;
+if (result.data.resultType === "streams") {
+  let lines = 0;
+  for (const { stream, values } of result.data.result) {
+    for (const [timestamp, line] of values) {
+      console.log(timestamp, stream.service_name, line);
+      lines++;
+    }
+  }
+  if (lines === 100 || result.warnings?.length) {
+    // Possibly incomplete: narrow the time window or selector.
   }
 }
-if (lines === 100 || result.warnings?.length) {
-  // Possibly incomplete: narrow the time window or selector.
+```
+
+Histograms support the narrow form `sum by (<labels>) (count_over_time(<log query>[<duration>]))`,
+where the log query uses supported stream selectors with line or string-metadata filters.
+Grouping labels are
+`service_name`, `severity_text`, `scope_name`, `entity_type`, `level`, and `detected_level`;
+an empty grouping list is also accepted. This is not a general PromQL engine: other metric
+expressions and parser/format stages are unsupported.
+
+```ts
+const histogram = await neon.logs.loki.queryRange(
+  {
+    projectId,
+    branchId,
+    query: 'sum by (severity_text) (count_over_time({entity_type="function"}[1m]))',
+    since: "30m",
+    step: "1m",
+  },
+  { throwOnError: true },
+);
+if (histogram.data.resultType === "matrix") {
+  for (const { metric, values } of histogram.data.result) {
+    // Each sample is [numeric Unix seconds, count string].
+    console.log(metric.severity_text, values);
+  }
 }
 ```
+
+`step` is the spacing between histogram points, as seconds (`60`) or a Prometheus duration
+(`"1m"`); omit it for automatic spacing. Set it to the `count_over_time` range for counts
+that don't overlap. `limit` caps log lines for log queries. A missing sample means no
+matching lines in that range.
 
 ### `neon.snapshots`
 

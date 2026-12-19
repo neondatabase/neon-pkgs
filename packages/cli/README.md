@@ -1392,6 +1392,8 @@ neon logs loki --endpoint labels
 neon logs loki --endpoint label/service_name/values --since 6h
 neon logs loki '{entity_type="function"} |= "error"' --since 30m --limit 100
 neon logs loki '{entity_type="function"}' --limit 200 --direction forward
+neon logs loki 'sum by (severity_text) (count_over_time({entity_type="function"}[1m]))' \
+  --since 30m --step 1m
 neon logs loki '{entity_type="function"}' --project-id <id> --branch main \
   --start 2026-11-01T00:00:00Z --end 2026-11-01T01:00:00Z
 neon logs loki '{entity_type="function"}' --endpoint label/severity_text/values
@@ -1407,7 +1409,8 @@ label endpoint the positional query is an optional stream selector:
 | `--since <duration>` | Positive Go duration such as `30m` or `24h`. Defaults to 1h for range queries and 6h for label values. |
 | `--start <timestamp>` | RFC 3339 or Unix nanoseconds, kept as a string. Takes precedence over `since`. |
 | `--end <timestamp>` | RFC 3339 or Unix nanoseconds, kept as a string. Defaults to now. |
-| `--limit <count>` | `query_range` only. Positive integer limiting the number of log lines; the server enforces its cap. |
+| `--limit <count>` | `query_range` only. Maximum log lines for log queries; the server enforces its cap. |
+| `--step <interval>` | `query_range` only. Spacing between histogram points, as seconds (`60`) or a Prometheus duration (`1m`). Omit for automatic spacing. |
 | `--direction <order>` | `query_range` only. `forward` (oldest first) or `backward` (newest first). |
 
 The CLI does not parse LogQL or convert nanosecond timestamps to numbers.
@@ -1415,20 +1418,26 @@ The CLI does not parse LogQL or convert nanosecond timestamps to numbers.
 Log query responses have `data.resultType: "streams"` and a `data.result` array. Each entry
 contains `stream` labels and `values` pairs of `[timestamp, line]`; timestamps are nanosecond
 strings. There is no continuation cursor. A result with `--limit` lines, or with the
-server's cap of 10,000 lines, may be incomplete, and reaching the cap adds no `warnings`
-entry. Narrow the time window or selector for complete results. The maximum window is
-168 hours.
+server's cap of 10,000 lines, may be incomplete even without `warnings`. Check `warnings`
+for row-cap truncation. Narrowing the time window or selector can reduce results without
+guaranteeing completeness. The maximum window is 168 hours.
 
-Neon's supported LogQL subset is stream selectors (`=`, `!=`, `=~`, `!~`), line filters
-(`|=`, `!=`, `|~`, `!~`), and string metadata filters such as `{entity_type="pg_endpoint"} |
-log_source="postgres"`. The one metric form is `sum by (<stream labels>)
-(count_over_time(<log query>[<interval>]))`, which returns `data.resultType: "matrix"` with
-`[unix_seconds, "count"]` pairs. Each point counts the `<interval>` before it: size the
-interval to about 1/60 of the window and read the trend rather than adding points up. Other
-metric queries, parser/format stages, live tailing and instant queries are unsupported. The
-advertised labels are `service_name`, `severity_text`, `scope_name`, and `entity_type`; use
-`labels` to discover them. Label-value queries accept a stream selector without line
-filters.
+Neon's supported LogQL subset is stream selectors (`=`, `!=`, `=~`, `!~`) and line filters
+(`|=`, `!=`, `|~`, `!~`), as well as string-metadata filters such as
+`{entity_type="pg_endpoint"} | log_source="postgres"`. Histograms support only
+`sum by (<labels>) (count_over_time(<log query>[<duration>]))`, where the inner log query
+uses that subset and the range uses Prometheus duration syntax. Grouping labels are
+`service_name`, `severity_text`, `scope_name`, `entity_type`, `level`, and `detected_level`;
+an empty grouping list is also accepted. Histogram responses have `data.resultType: "matrix"`;
+each result has `metric` labels and `values` pairs of `[numeric Unix seconds, count string]`.
+Each point counts the preceding `<duration>`. Set `--step` to the same `<duration>` for
+counts that don't overlap and can be added up; without `--step` the server picks the
+spacing, so points can overlap or leave time uncounted. A missing point means no matching lines in that range.
+
+Other metric expressions, parser/format stages, live tailing and instant queries are
+unsupported. The advertised stream labels are `service_name`,
+`severity_text`, `scope_name`, and `entity_type`; use `labels` to discover them. Label-value
+queries accept a stream selector without line filters.
 
 Requests go to
 `/telemetry/v1/projects/<project>/branches/<branch>/loki/api/v1/<endpoint>` on the same

@@ -92,6 +92,8 @@ These paginated methods return `Stream<Item, NeonEffectError>`:
 
 Every other method returns `Effect<T, NeonEffectError>`, including array results such as `regions.list` and `postgres.roles.list`. Successful Effects yield the SDK resource directly.
 
+`logs.loki.queryRange` yields the native Loki response; narrow `response.data.resultType` to `"streams"` or `"matrix"` before reading `stream` or `metric` labels. See the [SDK histogram example](../sdk/README.md#neonlogsloki).
+
 Retries for `423`, `429` and `503` (including `Retry-After` handling), readiness polling, `createAndConnect` and connection-string resolution run through the SDK unchanged.
 
 ## Errors
