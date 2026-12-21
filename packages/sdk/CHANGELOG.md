@@ -1,5 +1,11 @@
 # @neon/sdk
 
+## 8.0.1
+
+### Patch Changes
+
+- aaedecf: Document when `neon.functions.customDomains.register` requires an organization-owned project and how to verify the hostname with a DNS TXT record.
+
 ## 8.0.0
 
 ### Major Changes

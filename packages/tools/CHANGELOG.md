@@ -1,5 +1,14 @@
 # @neon/tools
 
+## 4.0.1
+
+### Patch Changes
+
+- aaedecf: The `functions.customDomains.register` tool now explains when an organization-owned project is required and which TXT record to publish before registration if DNS verification is enforced.
+- Updated dependencies [aaedecf]
+  - @neon/sdk@8.0.1
+  - @neon/effect@0.6.1
+
 ## 4.0.0
 
 ### Major Changes

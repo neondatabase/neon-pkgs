@@ -1,5 +1,12 @@
 # @neondatabase/config
 
+## 1.18.2
+
+### Patch Changes
+
+- Updated dependencies [aaedecf]
+  - @neon/sdk@8.0.1
+
 ## 1.18.1
 
 ### Patch Changes
