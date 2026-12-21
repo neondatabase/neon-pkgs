@@ -282,7 +282,7 @@ describe("parseMcpCategories", () => {
 		);
 	});
 
-	test("accepts every category the server serves", () => {
+	test("accepts endpoints, snapshots, functions, storage and realtime", () => {
 		expect(
 			parseMcpCategories([
 				"endpoints",
