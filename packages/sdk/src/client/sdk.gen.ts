@@ -4146,6 +4146,15 @@ export const listProjectBranchCustomDomains = <ThrowOnError extends boolean = fa
  * unsupported type is rejected with `400`), where `entity_id` is the function
  * slug and the function must already exist on the branch (else `404`).
  *
+ * Once transfer protection is enabled, new registrations require
+ * an organization-owned project. Personal projects receive `422`.
+ * When DNS verification is enforced, publish a TXT record at
+ * `_neon-custom-domain.<hostname>` with value
+ * `neon-custom-domain-verification=org:<org-id>` before registering.
+ * Publish the TXT record directly. TXT records at a CNAME target are ignored.
+ * A matching record authorizes any eligible project in that organization to claim
+ * the hostname when it is free. Remove the record to revoke future reuse.
+ *
  * The response includes the `cname_target` the customer must point their
  * domain at with a CNAME record; the domain goes live only once that DNS
  * resolves and a certificate is issued on the first request. A domain already
