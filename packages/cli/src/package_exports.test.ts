@@ -82,13 +82,21 @@ describe("the published export map", () => {
  * shared code outside `_chunks`, where nothing blocks it.
  */
 describe("the built package", () => {
-	it("limits the post-login prompt to agent setup so it doesn't request sign-in again", () => {
+	it("asks the agent to verify the session and get consent before setup", () => {
 		const html = readFileSync(join(distDir, "callback.html"), "utf8");
 		const prompt = /<textarea\b[^>]*>([^<]*)<\/textarea>/.exec(html)?.[1];
+		expect(prompt).toContain("neon me -o json");
+		expect(prompt).toContain("If it fails, stop and tell me");
+		expect(prompt).toContain("Don't run `neon login`");
 		expect(prompt).toContain("https://neon.com/prompts/agent-setup.md");
 		expect(prompt).toContain(
 			'follow only the "Install Neon skills and configure MCP" section',
 		);
+		expect(prompt).toContain("show me the command");
+		expect(prompt).toContain("global settings");
+		expect(prompt).toContain("which account and projects");
+		expect(prompt).toContain("write access");
+		expect(prompt).toContain("Wait for my confirmation");
 	});
 
 	it("embeds the sign-in page assets so the callback server can close immediately", () => {
