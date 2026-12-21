@@ -1,5 +1,76 @@
 # @neon/realtime
 
+## 0.3.0
+
+### Minor Changes
+
+- aaa2980: Add transport-independent shared sealing helpers: `createQuerySealer` constructs
+  parent/subset envelopes for application transport, and `createQueryHandler`
+  dispatches validated envelopes against an authorized server query. The optional
+  `@neon/realtime/hono` adapter preserves demand and live-row types through Hono RPC.
+- aaa2980: Start materialized, raw or on-demand subscriptions with `client.subscribe({ sealer, ...options })` without fetching the initial sealed query yourself. The subscription returns immediately while connecting, infers its rows from `sealer.seal`, and shares its normal error, cancellation and renewal lifecycle with initial sealing. Early subset reads and manual renewals wait for sealing to finish.
+- aaa2980: Add typed native subset callbacks and parent sources to server query handles.
+  Drizzle callbacks receive a prebound select builder and exposed parent fields;
+  Kysely callbacks use native typed column references. Each callback gets a fresh
+  builder over the reserved parent relation without a database connection.
+
+  Custom adapters can optionally supply native subset contexts; existing
+  preparation-only adapters remain supported. The official adapters now require
+  the core minor release containing the subset context types.
+
+- aaa2980: Add server-side query handles that capture a parent definition, seal fresh
+  parent credentials, and seal concrete subset SELECTs against that exact parent.
+  Raw SQL and configured query adapters use the same parameter encoding as
+  existing query sealing.
+- aaa2980: Add raw on-demand subscriptions and parent-bound subset reads. Subscribe with `mode: "on-demand"` to receive keyed changes without a full initial download, then call `readSubset()` to merge authorized data as needed. Read results include the original row count and final row before newer changes are replayed. Cancellation, resets and subscription cleanup settle outstanding reads; shared automatic renewal also supports this mode.
+
+  The SDK now requires a proxy serving `neon.realtime.v4`, for eager subscriptions too. Deploy the compatible proxy before upgrading the SDK. Existing versioned schema exports retain their original contracts.
+
+  Multiplexed on-demand subscriptions allocate finite-read IDs in dispatch order, preserving independent read queues without disconnecting their shared connection.
+
+  Outstanding subset reads reject immediately when parent row parsing fails, without waiting for the server to acknowledge unsubscription or closing other subscriptions on the shared connection.
+
+  React and TanStack integrations require core `^0.3.0` at this protocol compatibility boundary. Their minor releases keep existing 0.2-core installations on compatible adapter versions.
+
+  Reject detached subset reads even when malformed-frame error handling throws.
+  Epoch resets mark invalidated reads retryable so callers can issue a fresh read;
+  closure invalidations remain non-retryable and reads are not retried automatically.
+  Sealed-subset validation errors name the invalid field without echoing credentials.
+
+- 84cb577: Add forward-only paginated subscriptions over the raw on-demand API. Supply
+  matching comparison and page-demand callbacks plus an application subset sealer,
+  then load the first or next page with `loadNextPage()`. Rows stay live within the
+  loaded range, and continuation uses the original snapshot boundary. The wrapper
+  shares subscription renewal and preserves existing rows when a page fails.
+  Pass `{ sealer, pageSize, ordering }` as the only argument to obtain the initial
+  sealed parent automatically, or supply an existing sealed parent separately.
+  Stop superseded listener deliveries when a callback starts a page load or closes
+  the subscription.
+
+  Compatibility: `RealtimeClient` now requires `subscribePaginated`. Custom client
+  implementations and typed test doubles must add this method. This pre-1.0 minor
+  release includes that interface extension alongside the protocol-v4 transition.
+
+  Preserve live updates to the loaded range when a refresh failure interrupts a later page, including updates released synchronously by cancellation, so manual renewal retains current rows.
+
+- 84cb577: Add typed declarative pagination ordering and an optional server subset sealer.
+  The helpers compose with custom pagination and application-owned sealing transport,
+  with PostgreSQL parity for the documented scalar types and C-collated text.
+- aaa2980: Add the JSON-compatible `SealedSubset<Row>` type and publish the subset-grant schema under stable and versioned exports. Subset grants bind an exact parent and a separately parameterized complete subset query, and cannot authorize parent subscriptions or renewals. This establishes the contracts for the following query-driven sync APIs without changing existing subscriptions.
+
+### Patch Changes
+
+- 2a8cddc: Use native PostgreSQL UUID comparisons for declarative pagination instead of
+  casting UUID columns to text. Canonical lowercase UUID strings preserve the same
+  ordering on the client, while native comparisons allow leakproof continuation
+  predicates to pass through PostgreSQL's security barrier. Existing pagination
+  APIs, demand format and row decoding are unchanged.
+- 27f64ff: Docs: say where the Realtime endpoint URL and `db` come from. README examples use the endpoint URL instead of a `wss://live.neon.tech/...` placeholder and explain `db`, the `url` TSDoc notes that an `https:` URL is also accepted, and the `@neon/realtime` README lists its runtime dependencies.
+- 080d984: Make it rare for a renewal or unsubscribe to reach Realtime after the subscription's capability has expired, which made Realtime close the whole connection with `protocol_error`. Automatic refreshes now start when a third of the capability's estimated lifetime or 10 seconds remain, whichever comes first, instead of 10 seconds before expiry, and a renewal is timed from when its refresh callback started. When the SDK estimates that the capability Realtime holds has less than 5 seconds left, `renew()` opens a new subscription with the replacement instead of renewing (reported as the debug event `subscription_resubscribed_before_expiry`), and unsubscribing leaves Realtime to end the subscription at expiry, or, if a renewal already in flight is accepted and leaves enough time, unsubscribes then. With `issuedAt`, a device clock that runs ahead of Realtime's keeps renewing in place instead of resubscribing on every refresh. Sealed queries gain an optional `issuedAt` field, which keeps a freshly issued capability on a device whose clock is behind the server's from making the SDK act late; it does not help a capability that was already old when received. The 5 seconds are one shared headroom for the estimate's error and delivery time together, so a late frame remains possible when they add up past it, for example the server's clock 4 seconds ahead plus 3 seconds of delivery, and when an unsubscribe crosses Realtime ending the subscription for another reason. When Realtime reports `protocol_error` while a `renew` or unsubscribe is unanswered, the client now reconnects once and resubscribes every active subscription with its newest capability instead of ending them all. The retry is used up until Realtime accepts a `renew` or unsubscribe again; any other `protocol_error` still ends the connection.
+- 1c71dec: Add optional automatic renewal to raw and materialized subscriptions. Supply an application-owned `sealer.seal` callback, then call `subscription.autoRenew()` to schedule renewal before expiry and retry temporary failures. Stopping renewal or closing the subscription cancels pending sealing work and ignores late results; manual `renew()` remains available.
+
+  React, TanStack DB and trusted server subscriptions now delegate scheduling to the shared subscription layer. React and TanStack keep their existing `refreshQuery` options and retain the newest sealed query across subscription restarts. Their minimum `@neon/realtime` peer version in this release is 0.3.0.
+
 ## 0.2.3
 
 ### Patch Changes
