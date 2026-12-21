@@ -1,6 +1,7 @@
 import { unzipSync, zipSync } from "fflate";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { withZip64EntryCount, zipEntries } from "./function-zip.js";
+import { unixMode, withZip64EntryCount, zipEntries } from "./function-zip.js";
+import { unixModes } from "./python/test-utils.js";
 
 const manyEntries = (count: number): Record<string, Uint8Array> => {
 	// One shared buffer: the entry count is what is under test, not the bytes.
@@ -29,6 +30,31 @@ describe("zipEntries", () => {
 		expect(await zipEntries(entries)).toEqual(
 			zipSync(entries, { level: 6 }),
 		);
+	});
+
+	test("writes a recorded mode as a Unix regular file, and leaves an unrecorded entry without one", async () => {
+		const text = (value: string) => new TextEncoder().encode(value);
+		const tool = text("#!/bin/sh\n");
+		Object.defineProperty(tool, unixMode, { value: 0o755 });
+		const data = text("plain");
+		Object.defineProperty(data, unixMode, { value: 0o644 });
+		const zip = await zipEntries({
+			"index.mjs": text("export {};"),
+			"bin/tool": tool,
+			"data.txt": data,
+		});
+		expect(unixModes(zip)).toEqual(
+			new Map([
+				["index.mjs", undefined],
+				["bin/tool", 0o755],
+				["data.txt", 0o644],
+			]),
+		);
+		expect(Object.keys(unzipSync(zip)).sort()).toEqual([
+			"bin/tool",
+			"data.txt",
+			"index.mjs",
+		]);
 	});
 
 	test("writes ZIP64 records for more than 65,535 entries, so every entry is read back", {

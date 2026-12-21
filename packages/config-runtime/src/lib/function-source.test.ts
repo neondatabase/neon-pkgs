@@ -1,4 +1,5 @@
 import {
+	chmodSync,
 	mkdirSync,
 	mkdtempSync,
 	rmSync,
@@ -14,6 +15,8 @@ import {
 	concurrencyLimit,
 	resolveEsbuildEntry,
 } from "./function-source.js";
+import { zipFunctionBundle } from "./function-zip.js";
+import { unixModes } from "./python/test-utils.js";
 
 let root: string;
 beforeAll(() => {
@@ -104,6 +107,48 @@ describe("resolveEsbuildEntry", () => {
 });
 
 describe("bundleAsIs", () => {
+	test.each([
+		"no-bundle",
+		"none",
+	] as const)("%s preserves executable files but not special permission bits", async (via) => {
+		const source = buildDir({
+			"index.mjs": "export default {};",
+			"browser/tool": "#!/bin/sh\necho ok\n",
+			"browser/data.txt": "plain data",
+		});
+		chmodSync(join(source, "browser/tool"), 0o4750);
+		chmodSync(join(source, "browser/data.txt"), 0o600);
+		const fn = noneFn(source);
+		const zip = await zipFunctionBundle(
+			fn.slug,
+			await bundleAsIs(fn, { via }),
+		);
+		expect(unixModes(zip)).toEqual(
+			new Map([
+				["index.mjs", 0o644],
+				["browser/tool", 0o755],
+				["browser/data.txt", 0o644],
+			]),
+		);
+	});
+
+	test("an entry replaced in the file map does not inherit the file's mode", async () => {
+		const source = buildDir({
+			"index.mjs": "export default {};",
+			"browser/tool": "#!/bin/sh\necho ok\n",
+		});
+		chmodSync(join(source, "browser/tool"), 0o755);
+		const fn = noneFn(source);
+		const bundle = await bundleAsIs(fn);
+		bundle["browser/tool"] = new TextEncoder().encode("patched");
+		expect(unixModes(await zipFunctionBundle(fn.slug, bundle))).toEqual(
+			new Map([
+				["index.mjs", 0o644],
+				["browser/tool", undefined],
+			]),
+		);
+	});
+
 	test("ships every file in the directory, preserving nested structure", async () => {
 		const source = buildDir({
 			"index.mjs": "export default { fetch: () => new Response('ok') };",
