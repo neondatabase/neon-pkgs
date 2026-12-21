@@ -10,7 +10,6 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import type { ResolvedFunctionConfig } from "@neon/config";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { buildFunctionBundle } from "./function-bundle.js";
 import {
 	bundleAsIs,
 	concurrencyLimit,
@@ -133,14 +132,21 @@ describe("bundleAsIs", () => {
 		);
 	});
 
-	test("buildFunctionBundle preserves an executable single-file entry", async () => {
+	test("an entry replaced in the file map does not inherit the file's mode", async () => {
 		const source = buildDir({
-			"index.mjs": "#!/usr/bin/env node\nexport default {};",
+			"index.mjs": "export default {};",
+			"browser/tool": "#!/bin/sh\necho ok\n",
 		});
-		const entry = join(source, "index.mjs");
-		chmodSync(entry, 0o700);
-		const zip = await buildFunctionBundle(noneFn(entry));
-		expect(unixModes(zip).get("index.mjs")).toBe(0o755);
+		chmodSync(join(source, "browser/tool"), 0o755);
+		const fn = noneFn(source);
+		const bundle = await bundleAsIs(fn);
+		bundle["browser/tool"] = new TextEncoder().encode("patched");
+		expect(unixModes(await zipFunctionBundle(fn.slug, bundle))).toEqual(
+			new Map([
+				["index.mjs", 0o644],
+				["browser/tool", undefined],
+			]),
+		);
 	});
 
 	test("ships every file in the directory, preserving nested structure", async () => {

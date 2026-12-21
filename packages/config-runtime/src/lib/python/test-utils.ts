@@ -5,16 +5,20 @@ import { isPlatformError } from "@neon/config";
 import { zipSync } from "fflate";
 import { expect } from "vitest";
 
-/** Each entry's Unix mode, read from the ZIP's central directory. */
-export const unixModes = (zip: Uint8Array): Map<string, number> => {
+/**
+ * Each entry's Unix mode, read from the ZIP's central directory: `undefined` for an entry
+ * written without a Unix creator, which carries no mode. Reads the classic end record only,
+ * so not an archive of 65,535 entries or more.
+ */
+export const unixModes = (zip: Uint8Array): Map<string, number | undefined> => {
 	const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
 	let end = zip.length - 22;
 	while (view.getUint32(end, true) !== 0x06054b50) end -= 1;
 	const entries = view.getUint16(end + 10, true);
 	let offset = view.getUint32(end + 16, true);
-	const modes = new Map<string, number>();
+	const modes = new Map<string, number | undefined>();
 	for (let i = 0; i < entries; i += 1) {
-		expect(view.getUint8(offset + 5)).toBe(3); // Unix creator
+		const unix = view.getUint8(offset + 5) === 3;
 		const nameLength = view.getUint16(offset + 28, true);
 		const extraLength = view.getUint16(offset + 30, true);
 		const commentLength = view.getUint16(offset + 32, true);
@@ -22,8 +26,10 @@ export const unixModes = (zip: Uint8Array): Map<string, number> => {
 		const name = new TextDecoder().decode(
 			zip.subarray(offset + 46, offset + 46 + nameLength),
 		);
-		expect(external >>> 28).toBe(8); // regular file
-		modes.set(name, (external >>> 16) & 0o7777);
+		if (unix) {
+			expect(external >>> 28, `${name} is a regular file`).toBe(8);
+		}
+		modes.set(name, unix ? (external >>> 16) & 0o7777 : undefined);
 		offset += 46 + nameLength + extraLength + commentLength;
 	}
 	return modes;
