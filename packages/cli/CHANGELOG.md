@@ -1,5 +1,11 @@
 # neon
 
+## 9.22.5
+
+### Patch Changes
+
+- 0a375f5: `neon mcp --category` now accepts `endpoints`, `snapshots`, `functions`, `storage`, and `realtime`, the five categories mcp.neon.tech serves that the CLI rejected.
+
 ## 9.22.4
 
 ### Patch Changes
