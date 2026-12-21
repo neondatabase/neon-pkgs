@@ -256,6 +256,7 @@ export const handler = async (props: CheckoutProps) => {
 					branchId,
 					branchName,
 					contextFile: props.contextFile,
+					...(props.configDir ? { configDir: props.configDir } : {}),
 					...(props.apiKey ? { apiKey: props.apiKey } : {}),
 					...(props.apiHost ? { apiHost: props.apiHost } : {}),
 					...(props.color !== undefined
@@ -506,6 +507,7 @@ const createCheckoutBranch = async (
 		projectId,
 		branchName: name,
 		contextFile: props.contextFile,
+		...(props.configDir ? { configDir: props.configDir } : {}),
 		...(props.apiKey ? { apiKey: props.apiKey } : {}),
 		...(props.apiHost ? { apiHost: props.apiHost } : {}),
 		...(props.color !== undefined ? { color: props.color } : {}),

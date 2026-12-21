@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, sep } from "node:path";
 import {
@@ -57,7 +58,7 @@ export async function resolveEsbuildEntry(source: string): Promise<string> {
  */
 export async function bundleAsIs(
 	fn: ResolvedFunctionConfig,
-	options: { via?: UnbundledVia } = {},
+	options: { via?: UnbundledVia; functionCacheDir?: string } = {},
 ): Promise<FunctionBundle> {
 	const via = options.via ?? "none";
 	let sourceStat: Awaited<ReturnType<typeof stat>>;
@@ -73,11 +74,16 @@ export async function bundleAsIs(
 
 	if (sourceStat.isDirectory()) {
 		const entries: FunctionBundle = {};
+		const rootReal = await realpath(fn.source);
+		const cache = options.functionCacheDir;
+		const cacheReal =
+			cache && existsSync(cache) ? await realpath(cache) : undefined;
 		await collectDirectory(
 			fn.source,
 			fn.source,
 			entries,
-			await realpath(fn.source),
+			rootReal,
+			cacheReal?.startsWith(rootReal + sep) ? cacheReal : undefined,
 			[],
 		);
 		if (FUNCTION_ARCHIVE_ENTRIES.some((name) => name in entries)) {
@@ -178,21 +184,34 @@ async function collectDirectory(
 	dir: string,
 	entries: FunctionBundle,
 	rootReal: string,
+	cacheReal: string | undefined,
 	stack: readonly string[],
 ): Promise<void> {
 	const dirReal = await realpath(dir);
-	if (stack.includes(dirReal)) return;
+	if (dirReal === cacheReal || stack.includes(dirReal)) return;
 	const nextStack = [...stack, dirReal];
 	const dirents = await readdir(dir, { withFileTypes: true });
 	await Promise.all(
 		dirents.map(async (dirent) => {
 			const abs = join(dir, dirent.name);
 			if (dirent.isDirectory()) {
-				await collectDirectory(root, abs, entries, rootReal, nextStack);
+				await collectDirectory(
+					root,
+					abs,
+					entries,
+					rootReal,
+					cacheReal,
+					nextStack,
+				);
 				return;
 			}
 			if (dirent.isSymbolicLink()) {
-				await assertSymlinkInsideSource(abs, root, rootReal);
+				const targetReal = await assertSymlinkInsideSource(
+					abs,
+					root,
+					rootReal,
+				);
+				if (cacheReal && targetReal.startsWith(cacheReal + sep)) return;
 				const target = await stat(abs).catch(() => null);
 				if (!target) return;
 				if (target.isDirectory()) {
@@ -201,6 +220,7 @@ async function collectDirectory(
 						abs,
 						entries,
 						rootReal,
+						cacheReal,
 						nextStack,
 					);
 					return;
@@ -218,7 +238,7 @@ const assertSymlinkInsideSource = async (
 	abs: string,
 	root: string,
 	rootReal: string,
-): Promise<void> => {
+): Promise<string> => {
 	let targetReal: string;
 	try {
 		targetReal = await realpath(abs);
@@ -240,4 +260,5 @@ const assertSymlinkInsideSource = async (
 			`Function source ${root} contains a symlink that points outside the directory: ${abs}.`,
 		);
 	}
+	return targetReal;
 };

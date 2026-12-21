@@ -41,7 +41,7 @@ import type {
 	NeonTriggerSnapshot,
 } from "@neon/config";
 import { resolveConfig } from "@neon/config";
-import { loadConfigFromFile, type NeonApi } from "@neon/config-runtime";
+import { loadConfigFromFile, type NeonApi, plan } from "@neon/config-runtime";
 import { recordCredentialInputs } from "@neon-internals/cli-core/auth_selection";
 import { unzipSync } from "fflate";
 import stripAnsi from "strip-ansi";
@@ -80,6 +80,7 @@ class FakeNeonApi implements NeonApi {
 		slug: string;
 		input: DeployFunctionInput;
 	}[] = [];
+	private deploymentRecords = 0;
 	readonly enableRealtimeCalls: Array<{
 		projectId: string;
 		branchId: string;
@@ -344,12 +345,16 @@ class FakeNeonApi implements NeonApi {
 				invocationUrl: `https://${branchId}.fake.neon.tech/functions/${slug}`,
 			});
 		}
+		this.deploymentRecords += 1;
+		const createdAt = new Date(
+			Date.UTC(2026, 0, 1) + this.deploymentRecords * 1000,
+		).toISOString();
 		const fn = this.functions.get(slug);
 		if (fn) {
 			fn.activeDeploymentId = 1;
-			fn.currentDeployment = { id: 1, status: "completed" };
+			fn.currentDeployment = { id: 1, status: "completed", createdAt };
 		}
-		return { id: 1, status: "completed" };
+		return { id: 1, status: "completed", createdAt };
 	}
 
 	async getBranchFunction(
@@ -1082,9 +1087,6 @@ describe("config commands", () => {
 		const api = new FakeNeonApi();
 		const { stream } = captureOut();
 
-		// A real handler module on disk: applyCmd's injected bundler (bundleEntry +
-		// zipBundle) actually runs esbuild against this source and zips the output, so
-		// it must be valid TypeScript that esbuild can bundle.
 		const source = join(cwd, "hello.ts");
 		writeFileSync(
 			source,
@@ -1109,15 +1111,130 @@ describe("config commands", () => {
 			(await api.getBranchFunction(PROJECT_ID, BRANCH_ID, "hello")).name,
 		).toBe("Hello");
 
-		// The bundle must be the real ZIP produced by neonctl's bundleEntry + zipBundle
-		// (NOT config-runtime's own esbuild default bundler). A non-empty Uint8Array
-		// whose first two bytes are the ZIP local-file-header magic ("PK") proves a real
-		// archive was built by neonctl's injected FunctionBundler.
 		const { bundle } = call.input;
 		expect(bundle).toBeInstanceOf(Uint8Array);
 		expect(bundle.byteLength).toBeGreaterThan(0);
 		expect(bundle[0]).toBe(0x50); // 'P'
 		expect(bundle[1]).toBe(0x4b); // 'K'
+	});
+
+	it.each([
+		"none",
+		"esbuild",
+	])("shares cached %s output with the runtime and uploads edits", async (bundler) => {
+		const api = new FakeNeonApi();
+		const source = join(cwd, "index.mjs");
+		writeFileSync(source, "export default () => new Response('one');");
+		const config = writeConfig(
+			`export default { functions: { app: ${JSON.stringify({ name: "App", source, bundler })} } };`,
+		);
+		const props = () => ({
+			...baseProps(api, captureOut().stream),
+			config,
+			configDir: cwd,
+		});
+		const first = props();
+		await applyCmd(first);
+		const loaded = await loadConfigFromFile({ path: config });
+		const result = await plan(loaded.config, {
+			api,
+			...(first.apiHost ? { apiHost: first.apiHost } : {}),
+			projectId: PROJECT_ID,
+			branchId: BRANCH_ID,
+			functionCacheDir: join(cwd, "function-deployments"),
+		});
+		expect(result.applied.every((c) => c.action === "noop")).toBe(true);
+		await applyCmd(props());
+		expect(api.deployBranchFunctionCalls).toHaveLength(1);
+
+		writeFileSync(source, "export default () => new Response('two');");
+		await applyCmd(props());
+		expect(api.deployBranchFunctionCalls).toHaveLength(2);
+		const { bundle } = api.deployBranchFunctionCalls[1].input;
+		expect(
+			new TextDecoder().decode(unzipSync(bundle)["index.mjs"]),
+		).toContain("two");
+	});
+
+	it("keeps a nested deployment cache out of prebuilt plans and uploads", async () => {
+		const api = new FakeNeonApi();
+		const source = join(cwd, "dist");
+		const configDir = join(source, ".state");
+		const entry = join(source, "index.mjs");
+		mkdirSync(join(source, "function-deployments"), { recursive: true });
+		writeFileSync(
+			join(source, "function-deployments", "asset.txt"),
+			"asset",
+		);
+		writeFileSync(entry, "export default () => new Response('one');");
+		const config = writeConfig(
+			`export default { functions: { app: { name: "App", source: ${JSON.stringify(source)}, bundler: "none" } } };`,
+		);
+		const run = async (cmd: typeof applyCmd | typeof planCmd) => {
+			const { stream, read } = captureOut();
+			await cmd({ ...baseProps(api, stream), config, configDir });
+			return JSON.parse(read()).applied;
+		};
+		const props = baseProps(api, captureOut().stream);
+		await applyCmd({ ...props, config, configDir });
+		const loaded = await loadConfigFromFile({ path: config });
+		const result = await plan(loaded.config, {
+			api,
+			projectId: PROJECT_ID,
+			branchId: BRANCH_ID,
+			functionCacheDir: join(configDir, "function-deployments"),
+			...(props.apiHost ? { apiHost: props.apiHost } : {}),
+		});
+		const unchanged = expect.objectContaining({
+			identifier: "function:app",
+			action: "noop",
+		});
+		expect(result.applied).toContainEqual(unchanged);
+		for (const cmd of [planCmd, applyCmd]) {
+			expect(await run(cmd)).toContainEqual(unchanged);
+		}
+		expect(api.deployBranchFunctionCalls).toHaveLength(1);
+		writeFileSync(entry, "export default () => new Response('two');");
+		expect(await run(applyCmd)).toContainEqual(
+			expect.objectContaining({
+				identifier: "function:app",
+				action: "update",
+			}),
+		);
+		expect(api.deployBranchFunctionCalls).toHaveLength(2);
+		const files = unzipSync(api.deployBranchFunctionCalls[1].input.bundle);
+		expect(Object.keys(files).sort()).toEqual([
+			"function-deployments/asset.txt",
+			"index.mjs",
+		]);
+		expect(new TextDecoder().decode(files["index.mjs"])).toContain("two");
+	});
+
+	it("removing the deployment cache makes the next deploy upload unchanged code", async () => {
+		const api = new FakeNeonApi();
+		const source = join(cwd, "index.mjs");
+		const configDir = join(cwd, "cli-config");
+		writeFileSync(source, "export default () => new Response('one');");
+		const config = writeConfig(
+			`export default { functions: { app: ${JSON.stringify({ name: "App", source, bundler: "none" })} } };`,
+		);
+		const deploy = () =>
+			applyCmd({
+				...baseProps(api, captureOut().stream),
+				config,
+				configDir,
+			});
+		await deploy();
+		await deploy();
+		expect(api.deployBranchFunctionCalls).toHaveLength(1);
+
+		// The documented way to force an upload (packages/cli/README.md).
+		rmSync(join(configDir, "function-deployments"), {
+			recursive: true,
+			force: true,
+		});
+		await deploy();
+		expect(api.deployBranchFunctionCalls).toHaveLength(2);
 	});
 
 	it("apply warns for preview tuning gated on parentId", async () => {
@@ -3096,5 +3213,134 @@ describe("createBranchFromPolicyOnCheckout", () => {
 		} finally {
 			process.stderr.write = origErr;
 		}
+	});
+});
+
+describe("policy creation and the function deployment cache", () => {
+	let cwd: string;
+	const configDir = () => join(cwd, "cli-config");
+	const cacheDir = () => join(configDir(), "function-deployments");
+	const APP_SOURCE = () => join(cwd, "index.mjs");
+	const policyWithApp = () =>
+		`export default { functions: { app: ${JSON.stringify({ name: "App", source: APP_SOURCE(), bundler: "none" })} } };\n`;
+
+	beforeEach(() => {
+		cwd = mkdtempSync(join(tmpdir(), "neonctl-create-cache-"));
+		writeFileSync(
+			APP_SOURCE(),
+			"export default () => new Response('one');",
+		);
+	});
+
+	afterEach(() => {
+		rmSync(cwd, { recursive: true, force: true });
+	});
+
+	/** The plan a later `neon config plan` or `neon deploy` run on the same branch makes. */
+	const planAgainst = async (
+		api: NeonApi,
+		branchId: string,
+		apiHost?: string,
+	) => {
+		const loaded = await loadConfigFromFile({
+			path: join(cwd, "neon.ts"),
+		});
+		return plan(loaded.config, {
+			api,
+			projectId: PROJECT_ID,
+			branchId,
+			functionCacheDir: cacheDir(),
+			...(apiHost ? { apiHost } : {}),
+		});
+	};
+
+	it("checkout --create records the function it deploys, so the next plan finds it unchanged", async () => {
+		const api = new CreateBranchNeonApi();
+		writeFileSync(join(cwd, "neon.ts"), policyWithApp());
+
+		const created = await createBranchFromPolicyOnCheckout({
+			projectId: PROJECT_ID,
+			branchName: NEW_BRANCH_NAME,
+			runtimeApi: api,
+			cwd,
+			configDir: configDir(),
+		});
+		expect(created).toEqual({ branchId: NEW_BRANCH_ID });
+		expect(api.deployBranchFunctionCalls).toHaveLength(1);
+
+		const unchanged = await planAgainst(api, NEW_BRANCH_ID);
+		expect(unchanged.applied).toContainEqual(
+			expect.objectContaining({
+				identifier: "function:app",
+				action: "noop",
+			}),
+		);
+	});
+
+	it("checkout --create uses the same host-keyed cache entry as the next plan", async () => {
+		const api = new CreateBranchNeonApi();
+		const apiHost = "https://console.example.test/api/v2";
+		writeFileSync(join(cwd, "neon.ts"), policyWithApp());
+
+		await createBranchFromPolicyOnCheckout({
+			projectId: PROJECT_ID,
+			branchName: NEW_BRANCH_NAME,
+			runtimeApi: api,
+			cwd,
+			configDir: configDir(),
+			apiHost,
+		});
+
+		const unchanged = await planAgainst(api, NEW_BRANCH_ID, apiHost);
+		expect(unchanged.applied).toContainEqual(
+			expect.objectContaining({
+				identifier: "function:app",
+				action: "noop",
+			}),
+		);
+	});
+
+	it("checkout --create keeps the function's cache record when the policy later drops it", async () => {
+		const api = new CreateBranchNeonApi();
+		writeFileSync(join(cwd, "neon.ts"), policyWithApp());
+		await createBranchFromPolicyOnCheckout({
+			projectId: PROJECT_ID,
+			branchName: NEW_BRANCH_NAME,
+			runtimeApi: api,
+			cwd,
+			configDir: configDir(),
+		});
+
+		// The declaration is removed before the next deploy, so the running function must
+		// be reported, not silently left behind.
+		writeFileSync(join(cwd, "neon.ts"), "export default {};\n");
+		const removed = await planAgainst(api, NEW_BRANCH_ID);
+		expect(removed.warnings).toContainEqual(
+			expect.stringContaining(
+				'Function "app" is on this branch but missing from neon.ts',
+			),
+		);
+	});
+
+	it("config apply on a bare branch records the function it deploys", async () => {
+		const api = new FakeNeonApi();
+		writeFileSync(join(cwd, "neon.ts"), policyWithApp());
+
+		await applyPolicyOnCreate({
+			projectId: PROJECT_ID,
+			branchId: BRANCH_ID,
+			runtimeApi: api,
+			cwd,
+			configDir: configDir(),
+		});
+		expect(api.deployBranchFunctionCalls).toHaveLength(1);
+
+		const unchanged = await planAgainst(api, BRANCH_ID);
+		expect(unchanged.applied).toContainEqual(
+			expect.objectContaining({
+				identifier: "function:app",
+				action: "noop",
+			}),
+		);
 	});
 });

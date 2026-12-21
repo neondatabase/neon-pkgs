@@ -11,10 +11,12 @@ import {
 	createNeonApiFromOptions,
 	type DeployEvent,
 	defineConfig,
+	type FunctionBundle,
 	type HookBranch,
 	type LoadedConfig,
 	packagesToStage,
 	previewGaWarningForConfig,
+	type ResolvedFunctionConfig,
 	resolveConfig,
 } from "@neon/config";
 import {
@@ -25,7 +27,6 @@ import {
 	createBranch as createBranchFromPolicy,
 	describeNativeFinding,
 	detectSourceRuntime,
-	type FunctionBundler,
 	findUndeclaredNativePackages,
 	inspect,
 	isPartialBranchCreateError,
@@ -37,12 +38,11 @@ import {
 	plan,
 	resolveEsbuildEntry,
 	traceNativePackages,
-	zipFunctionBundle,
 } from "@neon/config-runtime";
 import chalk from "chalk";
 import type yargs from "yargs";
 import { DEFAULT_API_HOST, getApiClient, type NeonApiClient } from "../api.js";
-import { defaultDir } from "../config.js";
+import { defaultDir, functionCacheDir } from "../config.js";
 import {
 	asRelativeModulePath,
 	type ConfigEdit,
@@ -131,7 +131,6 @@ import {
 	runCommandWithDetail,
 } from "../utils/package_manager.js";
 import { pickServicesInteractively } from "../utils/service_picker.js";
-import { zipBundle } from "../utils/zip.js";
 import { writer } from "../writer.js";
 import { existingApiClient } from "./auth.js";
 import {
@@ -145,17 +144,24 @@ import { autoPullEnvAfterPin } from "./env.js";
 /**
  * The CLI's function bundler. `configPath` is the loaded neon.ts: a Python function's
  * relative `source` is relative to it, as `functions add` writes it and `neon deploy`
- * reads it. neon.ts itself, the effective `--context-file` and the `--env` file aren't part
- * of the function, so a Python function's copy leaves them out even when they sit in its
- * directory under names the fixed exclusions don't know.
+ * reads it. neon.ts itself, the effective `--context-file`, the `--env` file and the
+ * deployment cache aren't part of the function, so a Python function's copy leaves them out
+ * even when they sit in its directory under names the fixed exclusions don't know.
+ *
+ * Node functions return a file map. The runtime zips it only when it uploads, so a cached
+ * comparison never pays for compression. A Python function is already an archive.
  */
 const neonctlBundler =
 	(options: {
 		configPath: string;
 		contextFile?: string | undefined;
 		envFile?: string | undefined;
+		functionCacheDir?: string | undefined;
 	}) =>
-	async (fn: Parameters<FunctionBundler>[0]) => {
+	async (
+		fn: ResolvedFunctionConfig,
+		warn: (message: string) => void = (message) => log.warning(message),
+	): Promise<FunctionBundle | Uint8Array> => {
 		if (fn.runtime === "python314") {
 			const [{ pythonBundleOptionsFor }, { packagePythonFunction }] =
 				await Promise.all([
@@ -170,6 +176,7 @@ const neonctlBundler =
 					options.configPath,
 					options.contextFile,
 					options.envFile,
+					options.functionCacheDir,
 				]
 					.filter(
 						(path): path is string =>
@@ -178,24 +185,30 @@ const neonctlBundler =
 					.map((path) => resolve(path)),
 			});
 		}
-		return bundleNodeFunction(fn);
+		return bundleNodeFunction(
+			fn,
+			options.functionCacheDir
+				? { functionCacheDir: options.functionCacheDir }
+				: {},
+			warn,
+		);
 	};
 
 // A static esbuild import would make pkg snapshot its native binary.
-const bundleNodeFunction: FunctionBundler = async (fn) => {
-	if (typeof fn.bundler === "function") {
-		return zipFunctionBundle(fn.slug, await fn.bundler(fn));
-	}
-	if (fn.bundler === "none") {
-		return zipFunctionBundle(fn.slug, await bundleAsIs(fn));
-	}
+const bundleNodeFunction = async (
+	fn: ResolvedFunctionConfig,
+	options: { functionCacheDir?: string } = {},
+	warn: (message: string) => void = (message) => log.warning(message),
+): Promise<FunctionBundle | Uint8Array> => {
+	if (typeof fn.bundler === "function") return fn.bundler(fn);
+	if (fn.bundler === "none") return bundleAsIs(fn, options);
 
 	const entry = await resolveEsbuildEntry(fn.source);
 	const externalPackages = fn.externalPackages ?? [];
 	const { files, metafile, warnings } = await bundleEntry(entry, {
 		externalPackages: externalPackages.map((pkg) => pkg.name),
 	});
-	for (const warning of warnings) log.warning(warning);
+	for (const warning of warnings) warn(warning);
 
 	// Advisory only — the evidence cannot prove the code path is reached, so a package with a
 	// working JavaScript fallback must not have its deploy blocked. See native-detect.
@@ -204,13 +217,11 @@ const bundleNodeFunction: FunctionBundler = async (fn) => {
 		declared: externalPackages.map((pkg) => pkg.name),
 		projectDir: dirname(entry),
 	})) {
-		log.warning(describeNativeFinding(fn.slug, finding));
+		warn(describeNativeFinding(fn.slug, finding));
 	}
 
 	const staged = packagesToStage(externalPackages);
-	// Nothing to stage is the pre-existing path: zip the esbuild output and nothing else,
-	// producing the archive it always did.
-	if (staged.length === 0) return zipBundle(files);
+	if (staged.length === 0) return files;
 
 	// Staged packages are installed for the runtime target, traced, and merged in under their
 	// `node_modules/...` paths. The tree layout is load-bearing — a `.node` addon finds its
@@ -220,12 +231,8 @@ const bundleNodeFunction: FunctionBundler = async (fn) => {
 		packages: staged,
 		projectDir: dirname(entry),
 	});
-	for (const warning of traced.warnings) log.warning(warning);
-	const entries = { ...files, ...traced.entries };
-	// Re-checked against the final archive: the staged files were measured without the
-	// bundle, so the entry count and uncompressed total are only complete now. Staged trees
-	// can pass 65,535 files, which only `zipFunctionBundle` writes as ZIP64.
-	return zipFunctionBundle(fn.slug, entries);
+	for (const warning of traced.warnings) warn(warning);
+	return { ...files, ...traced.entries };
 };
 
 // Hostnames are user-controlled; matching /updateExisting/i classified
@@ -236,6 +243,7 @@ const reasonAllowsUpdateExisting = (reason: string): boolean =>
 const INSPECT_FIELDS = ["project", "branch", "config"] as const;
 
 export type ConfigProps = BranchScopeProps & {
+	configDir?: string;
 	/** Explicit path to a neon.ts policy. When omitted, the project's neon.ts (see `projectDir`). */
 	config?: string;
 	/**
@@ -1819,20 +1827,42 @@ const writeStatusTables = (
 	out.end();
 };
 
+const functionCache = ({
+	configDir,
+}: {
+	configDir?: string;
+}): { functionCacheDir?: string } =>
+	configDir ? { functionCacheDir: functionCacheDir(configDir) } : {};
+
 export const planCmd = async (props: ConfigProps): Promise<void> => {
-	const { config } = await loadConfig(props);
+	const { config, resolvedPath } = await loadConfig(props);
 	const branch = await resolveBranchRef(props);
 	announceTargetBranch(props, branch, "Planning against branch");
 	const branchId = branch.branchId;
-	// `plan` is a dry run that never bundles, so its options don't accept (or need)
-	// an injected bundler — only `apply` does (it uses neonctlBundler).
+	const bundleWarnings = new Map<string, string[]>();
+	const cache = functionCache(props);
 	const result = await plan(config, {
 		projectId: props.projectId,
 		branchId,
+		...cache,
+		bundleFunction: (fn: ResolvedFunctionConfig) => {
+			const messages: string[] = [];
+			bundleWarnings.set(`function:${fn.slug}`, messages);
+			return neonctlBundler({
+				configPath: resolvedPath,
+				contextFile: props.contextFile,
+				envFile: props.env,
+				...cache,
+			})(fn, (message) => messages.push(message));
+		},
 		...(props.apiKey ? { apiKey: props.apiKey } : {}),
 		...(props.apiHost ? { apiHost: props.apiHost } : {}),
 		...(props.runtimeApi ? { api: props.runtimeApi } : {}),
 	});
+	for (const change of result.applied) {
+		for (const message of bundleWarnings.get(change.identifier) ?? [])
+			log.warning(message);
+	}
 	const services = utilizedServices(config);
 	reportPushResult(props, result, "plan", services);
 	if (
@@ -1977,6 +2007,7 @@ export const applyCmd = async (props: ConfigProps): Promise<void> => {
 	};
 	let result: PushResult;
 	let declined = false;
+	const cache = functionCache(props);
 	try {
 		result = await apply(config, {
 			projectId: props.projectId,
@@ -2000,18 +2031,24 @@ export const applyCmd = async (props: ConfigProps): Promise<void> => {
 				return proceed;
 			},
 			// After the confirmation, so a declined deploy does not run the hook either.
-			beforeMutations: () =>
-				runDeployBeforeHook({
-					hooks,
-					branch: hookBranch,
-					git,
-					event,
-					cwd,
-				}),
+			...(hooks?.deploy?.before
+				? {
+						beforeMutations: () =>
+							runDeployBeforeHook({
+								hooks,
+								branch: hookBranch,
+								git,
+								event,
+								cwd,
+							}),
+					}
+				: {}),
+			...cache,
 			bundleFunction: neonctlBundler({
 				configPath: resolvedPath,
 				contextFile: props.contextFile,
 				envFile: props.env,
+				...cache,
 			}),
 			...(props.wait === false ? { waitForFunctionBuilds: false } : {}),
 			onWaitForFunctionBuilds: logWaitForFunctionBuilds,
@@ -2132,7 +2169,7 @@ const reportPushResult = (
 	// we can list where to call each function without digging through the raw details blob.
 	// Keyed by slug so a function never shows twice.
 	const functionUrlBySlug = new Map<string, string>();
-	for (const change of appliedChanges) {
+	for (const change of result.applied) {
 		const slug = change.details?.slug;
 		const invocationUrl = change.details?.invocationUrl;
 		if (typeof slug === "string" && typeof invocationUrl === "string") {
@@ -2182,7 +2219,9 @@ const reportPushResult = (
 
 	if (noChanges) {
 		log.info(
-			`No changes — branch ${result.branchName} already matches the policy.`,
+			result.warnings.length > 0
+				? "No changes to declared resources."
+				: `No changes — branch ${result.branchName} already matches the policy.`,
 		);
 	}
 	out.text(`\nUtilized services: ${services.join(", ")}\n`);
@@ -2267,6 +2306,8 @@ export const applyPolicyOnCreate = async (props: {
 	cwd?: string;
 	/** The effective `--context-file`; its directory is the project directory. */
 	contextFile?: string;
+	/** The CLI config directory; its deployment cache is shared with `deploy` and `plan`. */
+	configDir?: string;
 	/** Global `--color` flag; `false` forces the plain-text diff. */
 	color?: boolean;
 	env?: string;
@@ -2302,18 +2343,21 @@ export const applyPolicyOnCreate = async (props: {
 	}
 
 	log.info("Applying neon.ts policy to the new branch…");
+	const cache = functionCache(props);
 	const result = await apply(config, {
 		projectId: props.projectId,
 		branchId: props.branchId,
 		...(props.apiKey ? { apiKey: props.apiKey } : {}),
 		...(props.apiHost ? { apiHost: props.apiHost } : {}),
 		...(props.runtimeApi ? { api: props.runtimeApi } : {}),
+		...cache,
 		updateExisting: true,
 		allowProtectedBranch: true,
 		bundleFunction: neonctlBundler({
 			configPath,
 			contextFile: props.contextFile,
 			envFile: props.env,
+			...cache,
 		}),
 		onWaitForFunctionBuilds: logWaitForFunctionBuilds,
 	});
@@ -2393,6 +2437,8 @@ export const createBranchFromPolicyOnCheckout = async (props: {
 	cwd?: string;
 	/** The effective `--context-file`; its directory is the project directory. */
 	contextFile?: string;
+	/** The CLI config directory; its deployment cache is shared with `deploy` and `plan`. */
+	configDir?: string;
 	/** Global `--color` flag; `false` forces the plain-text diff. */
 	color?: boolean;
 	env?: string;
@@ -2412,6 +2458,7 @@ export const createBranchFromPolicyOnCheckout = async (props: {
 	}
 
 	try {
+		const cache = functionCache(props);
 		const { branchId, branchName, result } = await createBranchFromPolicy(
 			config,
 			{
@@ -2420,10 +2467,12 @@ export const createBranchFromPolicyOnCheckout = async (props: {
 				...(props.apiKey ? { apiKey: props.apiKey } : {}),
 				...(props.apiHost ? { apiHost: props.apiHost } : {}),
 				...(props.runtimeApi ? { api: props.runtimeApi } : {}),
+				...cache,
 				bundleFunction: neonctlBundler({
 					configPath,
 					contextFile: props.contextFile,
 					envFile: props.env,
+					...cache,
 				}),
 				onWaitForFunctionBuilds: logWaitForFunctionBuilds,
 			},
