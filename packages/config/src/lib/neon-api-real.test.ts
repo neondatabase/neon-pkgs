@@ -862,7 +862,7 @@ describe("updateBranchFunction", () => {
 				id: "fn-1",
 				slug: "sum",
 				name: "sum of two numbers",
-				invocationUrl: "https://br-main-sum.example.test/",
+				invocationUrl: "https://br-main-sum.example.test",
 			});
 			expect(requests).toEqual([
 				{

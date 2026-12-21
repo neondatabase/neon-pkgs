@@ -28,6 +28,13 @@ type ListQuery = Omit<
 >;
 type UpdateInput = NeonFunctionUpdateRequest;
 
+// The API returns `invocation_url` with a trailing slash, so `<url>/webhook`
+// would reach the function as `//webhook`.
+const withoutTrailingSlash = (fn: NeonFunction): NeonFunction => ({
+	...fn,
+	invocation_url: fn.invocation_url.replace(/\/+$/, ""),
+});
+
 export type FunctionsListParams = {
 	projectId: string;
 	branchId: string;
@@ -89,7 +96,7 @@ export class Functions<DThrow extends boolean> {
 				});
 			},
 			(data) => ({
-				items: data?.functions ?? [],
+				items: (data?.functions ?? []).map(withoutTrailingSlash),
 				cursor: data?.pagination?.next,
 			}),
 			() => this.#ctx.deadlineFor(opts),
@@ -134,7 +141,7 @@ export class Functions<DThrow extends boolean> {
 					throwOnError: false,
 					signal,
 				}),
-			(data) => data.function,
+			(data) => withoutTrailingSlash(data.function),
 		);
 	}
 
@@ -176,7 +183,7 @@ export class Functions<DThrow extends boolean> {
 					throwOnError: false,
 					signal,
 				}),
-			(data) => data.function,
+			(data) => withoutTrailingSlash(data.function),
 		);
 	}
 

@@ -44,6 +44,13 @@ const functionsPath = (projectId: string, branchId: string) =>
 		branchId,
 	)}/functions`;
 
+// The API returns `invocation_url` with a trailing slash, so `<url>/webhook`
+// would reach the function as `//webhook`.
+const withoutTrailingSlash = (fn: NeonFunction): NeonFunction => ({
+	...fn,
+	invocation_url: fn.invocation_url.replace(/\/+$/, ""),
+});
+
 export type ListFunctionsPage = {
 	functions: NeonFunction[];
 	// Cursor of the next page; absent on the last page and on servers
@@ -67,7 +74,10 @@ export const listFunctions = async (
 		secure: true,
 		format: "json",
 	});
-	return { functions: data.functions ?? [], next: data.pagination?.next };
+	return {
+		functions: (data.functions ?? []).map(withoutTrailingSlash),
+		next: data.pagination?.next,
+	};
 };
 
 export const getFunction = async (
@@ -82,7 +92,7 @@ export const getFunction = async (
 		secure: true,
 		format: "json",
 	});
-	return data.function;
+	return withoutTrailingSlash(data.function);
 };
 
 export const deleteFunction = async (

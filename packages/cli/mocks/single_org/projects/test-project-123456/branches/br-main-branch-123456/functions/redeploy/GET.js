@@ -13,7 +13,7 @@ const fn = (current_deployment) => ({
     id: 'fn-redeploy',
     slug: 'redeploy',
     name: 'Redeploy',
-    invocation_url: 'https://redeploy.functions.neon.tech',
+    invocation_url: 'https://redeploy.functions.neon.tech/',
     created_at: '2026-06-03T00:00:00Z',
     current_deployment,
   },

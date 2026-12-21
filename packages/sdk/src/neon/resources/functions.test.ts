@@ -67,3 +67,47 @@ describe("functions.deploy", () => {
 		expect(forms[0]?.get("runtime")).toBe("nodejs24");
 	});
 });
+
+describe("functions invocation_url", () => {
+	const apiFunction = {
+		id: "fn-1",
+		slug: "api",
+		name: "api",
+		invocation_url: "https://br-main-api.example.test/",
+		created_at: "2026-01-01T00:00:00Z",
+	};
+	const neon = createNeonClient({
+		apiKey: "test",
+		retries: 0,
+		fetch: async (input) => {
+			if (!(input instanceof Request)) {
+				throw new Error("expected a Request");
+			}
+			const body = new URL(input.url).pathname.endsWith("/functions")
+				? { functions: [apiFunction] }
+				: { function: apiFunction };
+			return new Response(JSON.stringify(body), {
+				status: 200,
+				headers: { "content-type": "application/json" },
+			});
+		},
+	});
+
+	it("drops the trailing slash so routes can be appended", async () => {
+		const got = await neon.functions.get(params);
+		const updated = await neon.functions.update({ ...params, name: "api" });
+		const listed = await neon.functions
+			.list({ projectId: params.projectId, branchId: params.branchId })
+			.all();
+
+		expect(got.data?.invocation_url).toBe(
+			"https://br-main-api.example.test",
+		);
+		expect(updated.data?.invocation_url).toBe(
+			"https://br-main-api.example.test",
+		);
+		expect(listed.data?.map((fn) => fn.invocation_url)).toEqual([
+			"https://br-main-api.example.test",
+		]);
+	});
+});

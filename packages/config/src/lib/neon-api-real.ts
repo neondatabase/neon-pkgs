@@ -2200,7 +2200,8 @@ function functionToSnapshot(
 		id: fn.id,
 		slug: fn.slug,
 		name: fn.name,
-		invocationUrl: fn.invocation_url,
+		// The API returns it with a trailing slash; `<url>/webhook` would become `//webhook`.
+		invocationUrl: fn.invocation_url.replace(/\/+$/, ""),
 	};
 	if (fn.active_deployment) {
 		snapshot.activeDeploymentId = fn.active_deployment.id;
