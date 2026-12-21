@@ -1,5 +1,68 @@
 # @neon/realtime-tanstack
 
+## 0.4.0
+
+### Minor Changes
+
+- 985357d: Support `syncMode: "on-demand"` collections with application-owned `sealSubset`
+  transport. Load TanStack-planned subsets, complete loads after their collection
+  commits are queryable, and handle cancellation, reuse and reset recovery while
+  preserving the existing parent refresh callback and optimistic write handling.
+- 985357d: Add the optional tanstackParsers client preset to preserve PostgreSQL bigint
+  precision and temporal text in TanStack DB collections. Compile subset demand
+  to parameterized PostgreSQL expressions without database helper functions.
+  Document native comparison semantics and their collation and representation limits.
+- 985357d: Add server-side TanStack demand validation and subset sealing, with an optional
+  application policy hook, typed shared-endpoint composition and parameterized
+  reads evaluated using native PostgreSQL operators and collations. Deploy the
+  matching on-demand Realtime backend before loading subsets. The collection loading
+  integration ships in the same release.
+- aaa2980: Add raw on-demand subscriptions and parent-bound subset reads. Subscribe with `mode: "on-demand"` to receive keyed changes without a full initial download, then call `readSubset()` to merge authorized data as needed. Read results include the original row count and final row before newer changes are replayed. Cancellation, resets and subscription cleanup settle outstanding reads; shared automatic renewal also supports this mode.
+
+  The SDK now requires a proxy serving `neon.realtime.v4`, for eager subscriptions too. Deploy the compatible proxy before upgrading the SDK. Existing versioned schema exports retain their original contracts.
+
+  Multiplexed on-demand subscriptions allocate finite-read IDs in dispatch order, preserving independent read queues without disconnecting their shared connection.
+
+  Outstanding subset reads reject immediately when parent row parsing fails, without waiting for the server to acknowledge unsubscription or closing other subscriptions on the shared connection.
+
+  React and TanStack integrations require core `^0.3.0` at this protocol compatibility boundary. Their minor releases keep existing 0.2-core installations on compatible adapter versions.
+
+  Reject detached subset reads even when malformed-frame error handling throws.
+  Epoch resets mark invalidated reads retryable so callers can issue a fresh read;
+  closure invalidations remain non-retryable and reads are not retried automatically.
+  Sealed-subset validation errors name the invalid field without echoing credentials.
+
+- 985357d: Export `createRealtimeClient` with TanStack DB parser defaults. Custom parser entries override the defaults, and the client identifies the TanStack DB integration in connection metadata.
+
+### Patch Changes
+
+- 985357d: Match TanStack's zero length for null text and its full true/false boolean text
+  when compiling concatenation predicates for on-demand subset reads.
+- 985357d: Compile zero-argument TanStack concat expressions to empty PostgreSQL text so
+  valid subset demand executes successfully.
+- 985357d: Keep on-demand collections synchronized when the authorized parent removes a row
+  that has never been cached locally. Eager collections retain strict removal validation.
+- 985357d: Preserve PostgreSQL parameter inference for literal membership filters and treat backslashes literally in TanStack LIKE/ILIKE patterns, including trailing backslashes.
+- 985357d: Settle a cancelled queued demand without waiting for an unrelated finite read, while preserving read order and completion after accepted writes become queryable.
+- 27f64ff: Docs: say where the Realtime endpoint URL and `db` come from. README examples use the endpoint URL instead of a `wss://live.neon.tech/...` placeholder and explain `db`, the `url` TSDoc notes that an `https:` URL is also accepted, and the `@neon/realtime` README lists its runtime dependencies.
+- 1c71dec: Add optional automatic renewal to raw and materialized subscriptions. Supply an application-owned `sealer.seal` callback, then call `subscription.autoRenew()` to schedule renewal before expiry and retry temporary failures. Stopping renewal or closing the subscription cancels pending sealing work and ignores late results; manual `renew()` remains available.
+
+  React, TanStack DB and trusted server subscriptions now delegate scheduling to the shared subscription layer. React and TanStack keep their existing `refreshQuery` options and retain the newest sealed query across subscription restarts. Their minimum `@neon/realtime` peer version in this release is 0.3.0.
+
+- Updated dependencies [aaa2980]
+- Updated dependencies [aaa2980]
+- Updated dependencies [aaa2980]
+- Updated dependencies [2a8cddc]
+- Updated dependencies [aaa2980]
+- Updated dependencies [aaa2980]
+- Updated dependencies [84cb577]
+- Updated dependencies [84cb577]
+- Updated dependencies [27f64ff]
+- Updated dependencies [080d984]
+- Updated dependencies [aaa2980]
+- Updated dependencies [1c71dec]
+  - @neon/realtime@0.3.0
+
 ## 0.3.2
 
 ### Patch Changes
