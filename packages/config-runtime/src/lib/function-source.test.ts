@@ -1,4 +1,5 @@
 import {
+	chmodSync,
 	mkdirSync,
 	mkdtempSync,
 	rmSync,
@@ -9,11 +10,14 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import type { ResolvedFunctionConfig } from "@neon/config";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { buildFunctionBundle } from "./function-bundle.js";
 import {
 	bundleAsIs,
 	concurrencyLimit,
 	resolveEsbuildEntry,
 } from "./function-source.js";
+import { zipFunctionBundle } from "./function-zip.js";
+import { unixModes } from "./python/test-utils.js";
 
 let root: string;
 beforeAll(() => {
@@ -104,6 +108,41 @@ describe("resolveEsbuildEntry", () => {
 });
 
 describe("bundleAsIs", () => {
+	test.each([
+		"no-bundle",
+		"none",
+	] as const)("%s preserves executable files but not special permission bits", async (via) => {
+		const source = buildDir({
+			"index.mjs": "export default {};",
+			"browser/tool": "#!/bin/sh\necho ok\n",
+			"browser/data.txt": "plain data",
+		});
+		chmodSync(join(source, "browser/tool"), 0o4750);
+		chmodSync(join(source, "browser/data.txt"), 0o600);
+		const fn = noneFn(source);
+		const zip = await zipFunctionBundle(
+			fn.slug,
+			await bundleAsIs(fn, { via }),
+		);
+		expect(unixModes(zip)).toEqual(
+			new Map([
+				["index.mjs", 0o644],
+				["browser/tool", 0o755],
+				["browser/data.txt", 0o644],
+			]),
+		);
+	});
+
+	test("buildFunctionBundle preserves an executable single-file entry", async () => {
+		const source = buildDir({
+			"index.mjs": "#!/usr/bin/env node\nexport default {};",
+		});
+		const entry = join(source, "index.mjs");
+		chmodSync(entry, 0o700);
+		const zip = await buildFunctionBundle(noneFn(entry));
+		expect(unixModes(zip).get("index.mjs")).toBe(0o755);
+	});
+
 	test("ships every file in the directory, preserving nested structure", async () => {
 		const source = buildDir({
 			"index.mjs": "export default { fetch: () => new Response('ok') };",

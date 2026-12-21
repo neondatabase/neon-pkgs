@@ -1,12 +1,24 @@
 import { ErrorCode, PlatformError } from "@neon/config";
+import type { Zippable } from "fflate";
 import { assertZipWithinLimits, enforceLimits } from "./native-packages.js";
+
+export const unixMode = Symbol("unixMode");
+type BundleFile = Uint8Array & { [unixMode]?: number };
 
 /** No size check — the esbuild path without staged native files stayed unlimited. */
 export async function zipEntries(
-	entries: Record<string, Uint8Array>,
+	entries: Record<string, BundleFile>,
 ): Promise<Uint8Array> {
 	const { zipSync } = await loadFflate();
-	return withZip64EntryCount(zipSync(entries, { level: 6 }));
+	const files: Zippable = Object.create(null);
+	for (const [name, data] of Object.entries(entries)) {
+		const mode = data[unixMode];
+		files[name] =
+			mode === undefined
+				? data
+				: [data, { os: 3, attrs: ((0o100000 | mode) << 16) >>> 0 }];
+	}
+	return withZip64EntryCount(zipSync(files, { level: 6 }));
 }
 
 export async function zipFunctionBundle(

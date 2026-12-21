@@ -10,6 +10,8 @@ import {
 	pickFunctionSourceEntry,
 	type ResolvedFunctionConfig,
 } from "@neon/config";
+import { unixMode } from "./function-zip.js";
+import { bundleMode } from "./python/unix-modes.js";
 
 export type UnbundledVia = "none" | "no-bundle";
 
@@ -119,7 +121,15 @@ export async function bundleAsIs(
 						`The Functions runtime imports index.mjs or index.js at the archive root.`,
 		);
 	}
-	return { [name]: new Uint8Array(await readFile(fn.source)) };
+	return { [name]: await readBundleFile(fn.source) };
+}
+
+async function readBundleFile(path: string): Promise<Uint8Array> {
+	const data = new Uint8Array(await readFile(path));
+	// Keep the public file map byte-only. The mode follows these bytes, not the
+	// path, so replacing a file cannot inherit its executable permission.
+	Object.defineProperty(data, unixMode, { value: await bundleMode(path) });
+	return data;
 }
 
 const typescriptUnbundledMessage = (
@@ -207,9 +217,7 @@ async function collectDirectory(
 				}
 			}
 			const key = relative(root, abs).split(sep).join("/");
-			entries[key] = await limitReads(
-				async () => new Uint8Array(await readFile(abs)),
-			);
+			entries[key] = await limitReads(() => readBundleFile(abs));
 		}),
 	);
 }

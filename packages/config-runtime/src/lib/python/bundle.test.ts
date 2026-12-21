@@ -22,6 +22,7 @@ import {
 	findTestUv,
 	offlineUvEnv,
 	UV_SKIP_REASON,
+	unixModes,
 	writeTree,
 	writeWheel,
 } from "./test-utils.js";
@@ -33,28 +34,6 @@ beforeEach(() => {
 afterEach(() => {
 	rmSync(root, { recursive: true, force: true });
 });
-
-/** Each entry's Unix mode, read from the ZIP's central directory. */
-const unixModes = (zip: Uint8Array): Map<string, number> => {
-	const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
-	let end = zip.length - 22;
-	while (view.getUint32(end, true) !== 0x06054b50) end -= 1;
-	const entries = view.getUint16(end + 10, true);
-	let offset = view.getUint32(end + 16, true);
-	const modes = new Map<string, number>();
-	for (let i = 0; i < entries; i += 1) {
-		const nameLength = view.getUint16(offset + 28, true);
-		const extraLength = view.getUint16(offset + 30, true);
-		const commentLength = view.getUint16(offset + 32, true);
-		const external = view.getUint32(offset + 38, true);
-		const name = new TextDecoder().decode(
-			zip.subarray(offset + 46, offset + 46 + nameLength),
-		);
-		modes.set(name, (external >>> 16) & 0o7777);
-		offset += 46 + nameLength + extraLength + commentLength;
-	}
-	return modes;
-};
 
 describe("zipStagedBundle", () => {
 	test("keeps each file's Unix mode", async () => {
