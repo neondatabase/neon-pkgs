@@ -424,6 +424,7 @@ export async function pushConfig(
 	const ctx: ApplyContext = {
 		api,
 		remoteProjectId: remoteProject.id,
+		dataApiSettings: services.dataApiSettings,
 		branchById,
 		branchByName,
 		bundleFunction:
@@ -869,6 +870,7 @@ async function pickSearchDatabaseName(
 interface ApplyContext {
 	api: NeonApi;
 	remoteProjectId: string;
+	dataApiSettings: RemoteServiceState["dataApiSettings"];
 	branchById: Map<string, NeonBranchSnapshot>;
 	branchByName: Map<string, NeonBranchSnapshot>;
 	bundleFunction: FunctionBundler;
@@ -1005,11 +1007,13 @@ async function applyStep(
 			};
 		}
 		case "update-data-api": {
+			// PATCH replaces the whole settings object. Keep the plan and
+			// receipt limited to policy keys, but send the full snapshot.
 			await ctx.api.updateProjectBranchDataApi(
 				ctx.remoteProjectId,
 				step.branchId,
 				step.databaseName,
-				step.settings,
+				{ ...ctx.dataApiSettings, ...step.settings },
 			);
 			return {
 				kind: "service",

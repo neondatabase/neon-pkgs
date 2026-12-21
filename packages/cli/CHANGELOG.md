@@ -1,6 +1,6 @@
 # neon
 
-## 9.21.1
+## 9.22.3
 
 ### Patch Changes
 
@@ -17,6 +17,37 @@
 - Updated dependencies [aaa2980]
 - Updated dependencies [1c71dec]
   - @neon/realtime@0.3.0
+
+## 9.22.2
+
+### Patch Changes
+
+- ea8d50d: `neon checkout --project-id` now writes the target project's organization to `.neon` when switching projects and removes the previous organization for personal projects. If `.neon` already lists the wrong organization, run `neon link --project-id <id> --branch <branch> --no-env-pull` to repair it without updating local env files.
+- a9694b2: `neon deploy`, `neon config apply` and `pushConfig` preserve existing Data API settings omitted from `neon.ts` when updating other settings. The CLI confirmation shows only declared settings.
+- 770d2d4: `neon dev` now removes inherited variables such as `constructor` and `toString` when their optional `neon.ts` declarations resolve to an empty or undefined value. `onUndefined: "skip"` keeps the inherited value.
+- 22d352c: `neon env pull` now rejects an empty `--file` argument instead of updating the default dotenv file. The summary keeps paths like `..env` and `..app/.env` relative to the working directory.
+- 91d9565: `neon config init` preserves quotes and backslashes in generated settings. Line breaks in branch and function names no longer prevent `neon.ts` from loading.
+- Updated dependencies [a9694b2]
+  - @neon/config-runtime@1.17.2
+
+## 9.22.1
+
+### Patch Changes
+
+- 54c3cbc: `neon deploy --env` and every other command that reads a dotenv file now drop a `#` comment that follows a value, as dotenv and `node --env-file` do: `KEY="value" # note` reads as `value` and `PORT=587 # TLS` as `587`. A `#` after whitespace starts a comment even right after `=`, so `TITLE=Issue #5` now reads as `Issue` and `COLOR= #fff` as empty; quote the value to keep it (`TITLE="Issue #5"`). A `#` with no whitespace before it stays in an unquoted value, so `p#ss` still reads as `p#ss`.
+
+## 9.22.0
+
+### Minor Changes
+
+- 8ae4276: Add `neon logs loki --step` for the spacing between histogram points, as seconds (`60`) or a Prometheus duration (`1m`).
+
+### Patch Changes
+
+- Updated dependencies [cccecff]
+  - @neon/sdk@8.0.0
+  - @neon/config@1.18.1
+  - @neon/config-runtime@1.17.1
 
 ## 9.21.0
 

@@ -1,5 +1,17 @@
 # @neondatabase/config-runtime
 
+## 1.17.2
+
+### Patch Changes
+
+- a9694b2: `neon deploy`, `neon config apply` and `pushConfig` preserve existing Data API settings omitted from `neon.ts` when updating other settings. The CLI confirmation shows only declared settings.
+
+## 1.17.1
+
+### Patch Changes
+
+- @neon/config@1.18.1
+
 ## 1.17.0
 
 ### Minor Changes
