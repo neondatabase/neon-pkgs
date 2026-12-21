@@ -82,6 +82,23 @@ describe("the published export map", () => {
  * shared code outside `_chunks`, where nothing blocks it.
  */
 describe("the built package", () => {
+	it("limits the post-login prompt to agent setup so it doesn't request sign-in again", () => {
+		const html = readFileSync(join(distDir, "callback.html"), "utf8");
+		const prompt = /<textarea\b[^>]*>([^<]*)<\/textarea>/.exec(html)?.[1];
+		expect(prompt).toContain("https://neon.com/prompts/agent-setup.md");
+		expect(prompt).toContain(
+			'follow only the "Install Neon skills and configure MCP" section',
+		);
+	});
+
+	it("embeds the sign-in page assets so the callback server can close immediately", () => {
+		const html = readFileSync(join(distDir, "callback.html"), "utf8");
+		expect(html).toContain("<style>");
+		expect(html).toContain("data:font/woff2;base64,");
+		expect(html).toContain("data:image/svg+xml;base64,");
+		expect(html).not.toMatch(/\.\/callback-assets\/|\.\/callback\.css/);
+	});
+
 	it("resolves the private internals at build time, never at runtime", () => {
 		// Anchored to the start of a line, because rolldown keeps JSDoc blocks and the internals
 		// document themselves with `import … from "@neon-internals/…"` examples. A comment naming

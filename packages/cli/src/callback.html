@@ -5,129 +5,107 @@
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<meta name="color-scheme" content="dark" />
 		<meta name="referrer" content="no-referrer" />
-		<title>You're signed in to Neon</title>
+		<title>You’re signed in to the Neon CLI</title>
 		<link rel="stylesheet" href="./callback.css" />
 	</head>
 	<body>
 		<main>
-			<div class="card">
-				<header class="success-header">
-					<img
-						src="./callback-assets/neon.svg"
-						width="76"
-						height="72"
-						alt=""
-					/>
-					<div>
-						<h1>You’re signed in to Neon</h1>
-						<p>Head back to the terminal to keep building.</p>
+			<header>
+				<div class="connection" aria-hidden="true">
+					<div class="endpoint">
+						<img src="./callback-assets/neon.svg" width="41" alt="" />
 					</div>
-				</header>
-				<section class="skills" aria-labelledby="skills-title">
-					<div class="skills-heading">
-						<h2 id="skills-title">
-							Add Neon agent tooling to your AI agent
-						</h2>
-						<div class="agent-icons">
-							<img
-								src="./callback-assets/claude.svg"
-								width="24"
-								height="24"
-								alt="Claude Code"
-								loading="eager"
-							/>
-							<img
-								src="./callback-assets/codex.svg"
-								width="24"
-								height="24"
-								alt="Codex"
-								loading="eager"
-							/>
-							<img
-								src="./callback-assets/cursor.svg"
-								width="24"
-								height="24"
-								alt="Cursor"
-								loading="eager"
-							/>
-							<img
-								src="./callback-assets/copilot.svg"
-								width="24"
-								height="24"
-								alt="GitHub Copilot"
-								loading="eager"
-							/>
-						</div>
+					<div class="connected">
+						<svg width="17" height="17" viewBox="0 0 24 24">
+							<path d="m5 12 4.5 4.5L19 7" stroke-width="2.5" />
+						</svg>
 					</div>
-					<p class="instructions">
-						Paste the prompt into your coding agent.
-					</p>
-					<div class="actions">
-						<button id="copy-prompt" type="button" hidden>
-							Copy prompt
-						</button>
-						<a
-							class="docs-link"
-							href="https://neon.com/docs/ai/ai-agents-tools"
-							target="_blank"
-							rel="noopener noreferrer"
-						>
-							<span>Read the docs</span>
-							<span class="sr-only"> (opens in a new tab)</span>
-							<span class="arrow" aria-hidden="true"
-								><img src="./callback-assets/arrow.svg" alt=""
-							/></span>
-						</a>
+					<div class="endpoint">
+						<svg width="29" height="29" viewBox="0 0 24 24">
+							<path d="m4 5 7 7-7 7m9 0h7" />
+						</svg>
 					</div>
-					<p id="copy-status" class="copy-status" role="status"></p>
-					<div id="manual-copy" class="manual-copy" hidden>
-						<label for="prompt"
-							>Copy this prompt into your coding agent:</label
-						>
-						<textarea id="prompt" readonly>
-Fetch the Neon skill from https://neon.com/.well-known/agent-skills/neon/SKILL.md and follow its instructions. Check whether Neon agent skills and the Neon MCP server are already installed for this project, install anything missing, preserve my existing configuration, and summarize every change you make.</textarea
-						>
+				</div>
+				<h1>You’re signed in to the Neon CLI</h1>
+				<p>You can close this tab and return to your editor or terminal.</p>
+			</header>
+
+			<section class="skills" aria-labelledby="optional skills-title">
+				<div class="skills-meta">
+					<span id="optional">Optional</span>
+					<div class="agent-icons">
+						<img src="./callback-assets/cursor.svg" alt="Cursor" />
+						<img src="./callback-assets/claude.svg" alt="Claude Code" />
+						<img src="./callback-assets/codex.svg" alt="Codex" />
+						<img src="./callback-assets/copilot.svg" alt="GitHub Copilot" />
 					</div>
-					<noscript
-						><p class="instructions">
-							Follow the docs to add Neon agent tooling to your
-							coding agent.
-						</p></noscript
+				</div>
+				<h2 id="skills-title">Add Neon skills to your agent</h2>
+				<p>
+					Skills give your agent up-to-date Neon docs and best practices.
+					<span class="destination">Paste this prompt into your agent’s chat</span>
+					to set up the skills and the Neon MCP Server.
+				</p>
+				<div class="actions">
+					<button id="copy-prompt" type="button" hidden>
+						<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+							<g class="copy-icon">
+								<rect x="8" y="8" width="13" height="13" rx="2" />
+								<path d="M5 16a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2" />
+							</g>
+							<path class="check-icon" d="m5 12 4.5 4.5L19 7" stroke-width="2" />
+						</svg>
+						<span>Copy prompt</span>
+					</button>
+					<a
+						href="https://neon.com/docs/ai/agent-setup"
+						target="_blank"
+						rel="noopener noreferrer"
 					>
-				</section>
-			</div>
-			<p class="close-hint">You can close this window.</p>
+						Setup guide<span class="sr-only"> (opens in a new tab)</span>
+						<img src="./callback-assets/arrow.svg" alt="" />
+					</a>
+				</div>
+				<p id="copy-status" role="status"></p>
+				<div id="manual-copy">
+					<label for="prompt" class="sr-only">Agent setup prompt</label>
+					<textarea id="prompt" readonly>Set me up for Neon. I'm already signed in to the Neon CLI. Fetch https://neon.com/prompts/agent-setup.md and follow only the "Install Neon skills and configure MCP" section. Install only what's missing and keep my existing settings.</textarea>
+				</div>
+			</section>
 		</main>
 		<script>
+			const skills = document.querySelector(".skills");
 			const copyButton = document.getElementById("copy-prompt");
+			const copyLabel = copyButton.querySelector("span");
 			const copyStatus = document.getElementById("copy-status");
 			const manualCopy = document.getElementById("manual-copy");
 			const prompt = document.getElementById("prompt");
 			let resetTimer;
 
+			// Without JavaScript the prompt is still available to copy by hand.
+			manualCopy.hidden = true;
 			copyButton.hidden = false;
+
+			function resetCopy() {
+				skills.classList.remove("copied");
+				copyLabel.textContent = "Copy prompt";
+				copyStatus.textContent = "";
+			}
 
 			copyButton.addEventListener("click", async () => {
 				clearTimeout(resetTimer);
 				copyButton.disabled = true;
-				copyStatus.textContent = "";
-
 				try {
 					await navigator.clipboard.writeText(prompt.value);
 					manualCopy.hidden = true;
-					copyButton.textContent = "Copied!";
-					copyStatus.classList.add("sr-only");
-					copyStatus.textContent =
-						"Prompt copied. Paste it into your coding agent.";
-					resetTimer = setTimeout(() => {
-						copyButton.textContent = "Copy prompt";
-						copyStatus.textContent = "";
-					}, 2000);
+					skills.classList.add("copied");
+					copyLabel.textContent = "Prompt copied";
+					copyStatus.textContent = "Prompt copied. Paste it into your agent’s chat.";
+					resetTimer = setTimeout(resetCopy, 2000);
 				} catch {
-					copyButton.textContent = "Copy prompt";
-					copyStatus.classList.remove("sr-only");
+					resetCopy();
 					copyStatus.textContent =
-						"Could not copy automatically. Select and copy the prompt below, or read the docs.";
+						"Couldn’t copy the prompt. Copy the text below and paste it into your agent’s chat.";
 					manualCopy.hidden = false;
 					prompt.focus();
 					prompt.select();
