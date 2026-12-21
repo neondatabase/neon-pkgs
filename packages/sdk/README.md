@@ -620,6 +620,21 @@ resolves and a certificate is issued on the first request.
 | `register({ projectId, branchId, …input })` | `CustomDomain` | `input`: `{ domain, entity_type, entity_id }` |
 | `delete({ projectId, branchId, domain })` | **→void** | |
 
+When transfer protection is enabled, new registrations require an
+organization-owned project. Personal projects receive `422`.
+
+If Neon requires DNS verification, publish this TXT record before calling
+`register` for `docs.example.com`. Replace `<org-id>` with the ID of the
+organization that owns the project.
+
+```dns
+_neon-custom-domain.docs.example.com. IN TXT "neon-custom-domain-verification=org:<org-id>"
+```
+
+Publish the record directly at that name. Neon ignores TXT records at a
+CNAME target. Any eligible project in the organization can claim the hostname
+while it's free. Remove the TXT record to revoke permission for future claims.
+
 ```ts
 const { data: registered } = await neon.functions.customDomains.register(
   {

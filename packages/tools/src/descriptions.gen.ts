@@ -62,7 +62,7 @@ export const toolDescriptions: Readonly<Partial<Record<NeonToolId, string>>> = {
 	"functions.delete": "Deletes a function from a branch.",
 	"functions.deploy": "Deploys a function with zip, environment, config, runtime or concurrency. Omitted fields inherit the last successful deployment. May return pending.",
 	"functions.customDomains.list": "Lists a branch's custom domains and their targets.",
-	"functions.customDomains.register": "Routes a domain you own to a function: entity_type function, entity_id the slug from {{functions.list}}. It goes live once a CNAME to the returned cname_target resolves.",
+	"functions.customDomains.register": "Routes a domain to a function from {{functions.list}}. With transfer protection, new registrations require an organization-owned project. If DNS verification is enforced, first publish TXT neon-custom-domain-verification=org:<org-id> directly at _neon-custom-domain.<hostname>. After registration, point a CNAME to cname_target.",
 	"functions.customDomains.delete": "Removes a custom domain from a branch and stops routing it.",
 	"triggers.list": "Lists a branch's function triggers, including inherited ones, which stay disabled on this branch until enabled.",
 	"triggers.get": "Gets a function trigger on a branch.",
