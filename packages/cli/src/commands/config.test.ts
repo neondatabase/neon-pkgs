@@ -40,7 +40,7 @@ import type {
 	NeonRoleSnapshot,
 	NeonTriggerSnapshot,
 } from "@neon/config";
-import { resolveConfig } from "@neon/config";
+import { createRealNeonApi, resolveConfig } from "@neon/config";
 import { loadConfigFromFile, type NeonApi } from "@neon/config-runtime";
 import { recordCredentialInputs } from "@neon-internals/cli-core/auth_selection";
 import { unzipSync } from "fflate";
@@ -1341,6 +1341,59 @@ describe("config commands", () => {
 				}
 			}
 		};
+
+		it("reports the target's lower ZIP limit when the upload returns 413", async () => {
+			const message = "compressed ZIP exceeds the 32 MiB limit";
+			const server = createServer((req, res) => {
+				req.resume();
+				res.writeHead(413, { "content-type": "application/json" });
+				res.end(JSON.stringify({ message }));
+			});
+			await new Promise<void>((resolve) =>
+				server.listen(0, "127.0.0.1", resolve),
+			);
+			try {
+				const { port } = server.address() as AddressInfo;
+				const target = createRealNeonApi({
+					apiKey: "test",
+					baseUrl: `http://127.0.0.1:${port}/api/v2`,
+				});
+				const api = new FakeNeonApi();
+				api.deployBranchFunction =
+					target.deployBranchFunction.bind(target);
+				await expect(
+					applyCmd({
+						...baseProps(api, captureOut().stream),
+						config: writeHelloConfig(),
+					}),
+				).rejects.toThrow(message);
+			} finally {
+				await new Promise<void>((resolve) =>
+					server.close(() => resolve()),
+				);
+			}
+		});
+
+		it("reports the build error even when the upload succeeded", async () => {
+			const api = new FakeNeonApi();
+			const getFunction = api.getBranchFunction.bind(api);
+			api.getBranchFunction = async (...args) => ({
+				...(await getFunction(...args)),
+				currentDeployment: {
+					id: 1,
+					status: "failed",
+					error: "image_too_large: remove unused files",
+				},
+			});
+			await expect(
+				applyCmd({
+					...baseProps(api, captureOut().stream),
+					config: writeHelloConfig(),
+				}),
+			).rejects.toThrow(
+				'"hello" deployment 1 failed: image_too_large: remove unused files',
+			);
+		});
 
 		it("names the functions it waits for, and fails when a build does not finish", async () => {
 			const { stream } = captureOut();
