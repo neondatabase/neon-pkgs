@@ -5,6 +5,7 @@ import {
 	mkdtempSync,
 	rmSync,
 	symlinkSync,
+	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -73,6 +74,47 @@ describe("zipStagedBundle", () => {
 			".neon/site-packages/bin/tool",
 			"main.py",
 		]);
+	});
+
+	test("writes a readable ZIP64 bundle with executable modes at 65,535 files", {
+		timeout: 90_000,
+	}, async () => {
+		const tool = "#!/usr/bin/python3.14\n";
+		writeTree(root, { "bin/tool": tool });
+		chmodSync(join(root, "bin/tool"), 0o755);
+		const data = join(root, "data");
+		mkdirSync(data);
+		for (let i = 0; i < 65_534; i++) writeFileSync(join(data, `${i}`), "");
+
+		const { zip, files } = await zipStagedBundle("api", root);
+		expect(files).toBe(65_535);
+		// At exactly 0xffff, some readers still extract every file without ZIP64.
+		// Check the locator immediately before the classic end record as well.
+		const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+		expect(view.getUint32(zip.length - 22 - 20, true)).toBe(0x07064b50);
+		const extracted = unzipSync(zip);
+		expect(Object.keys(extracted)).toHaveLength(files);
+		expect(new TextDecoder().decode(extracted["bin/tool"])).toBe(tool);
+		expect(unixModes(zip).get("bin/tool")).toBe(0o755);
+	});
+
+	test("accepts exact limits and rejects a ZIP one byte too large", async () => {
+		writeTree(root, { "main.py": "app = 1\n" });
+		const { zip } = await zipStagedBundle("api", root);
+		const limits = {
+			maxEntries: 1,
+			maxTotalBytes: 8,
+			maxZipBytes: zip.length,
+		};
+		await expect(
+			zipStagedBundle("api", root, limits),
+		).resolves.toMatchObject({ files: 1 });
+		await expect(
+			zipStagedBundle("api", root, {
+				...limits,
+				maxZipBytes: zip.length - 1,
+			}),
+		).rejects.toThrow(/compressed; the limit is/);
 	});
 
 	test("a bundle over a limit names its largest parts", async () => {
