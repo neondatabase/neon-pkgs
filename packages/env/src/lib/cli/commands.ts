@@ -11,7 +11,7 @@ import {
 } from "@neon/config/v1";
 import { fetchEnvReusingSecrets } from "@neon-internals/env-core/reuse-secrets";
 import { resolveApiKey } from "./resolve-api-key.js";
-import { resolveContext } from "./resolve-context.js";
+import { type ResolvedContext, resolveContext } from "./resolve-context.js";
 
 /** File `env run` reads to layer one-time auth keys. Matches the Vercel/Next.js convention. */
 const DEFAULT_ENV_FILE = ".env.local";
@@ -101,8 +101,8 @@ export async function runEnvRun(
 		);
 	}
 
-	// The CLI owns project/branch resolution (flags → NEON_* env → .neon file) so the
-	// library functions stay filesystem/env-agnostic.
+	// The CLI owns project/branch resolution so the library functions stay
+	// filesystem/env-agnostic.
 	const resolved = resolveContext({
 		cwd: ctx.cwd,
 		...(options.projectId ? { projectId: options.projectId } : {}),
@@ -117,12 +117,13 @@ export async function runEnvRun(
 			3,
 		);
 	}
+	if (resolved.notice) process.stderr.write(`${resolved.notice}\n`);
 
 	let injected: Record<string, string>;
 	try {
 		injected = await loadConfigAndFetchEnv(options, ctx, resolved.context);
 	} catch (err) {
-		return handleError(err);
+		return handleError(err, resolved.context);
 	}
 
 	const [executable, ...args] = options.command;
@@ -162,12 +163,13 @@ export async function runEnvExport(
 			3,
 		);
 	}
+	if (resolved.notice) process.stderr.write(`${resolved.notice}\n`);
 
 	let entries: Record<string, string>;
 	try {
 		entries = await loadConfigAndFetchEnv(options, ctx, resolved.context);
 	} catch (err) {
-		return handleError(err);
+		return handleError(err, resolved.context);
 	}
 
 	const stdout =
@@ -206,7 +208,7 @@ function formatDotenvLine(key: string, value: string): string {
 async function loadConfigAndFetchEnv(
 	options: EnvResolveOptions,
 	ctx: CommandEnv,
-	resolved: { projectId: string; branch: string; projectDir: string },
+	resolved: ResolvedContext,
 ): Promise<Record<string, string>> {
 	const { config } = await loadConfigFromFile({
 		path: options.configPath ?? projectConfigPath(resolved.projectDir),
@@ -314,7 +316,32 @@ const EXIT_CODE_BY_PLATFORM_ERROR_CODE: Readonly<Record<string, number>> = {
 	[ErrorCode.InternalError]: 99,
 };
 
-function handleError(err: unknown): CommandResult {
+function handleError(err: unknown, context: ResolvedContext): CommandResult {
+	const result = errorResultFor(err);
+	if (projectFromEnvRefused(err, context)) {
+		result.stderr += `The project ID ${context.projectId} came from NEON_PROJECT_ID. Unset it, or pass --project-id.\n`;
+	}
+	return result;
+}
+
+/**
+ * Whether the API refused the project itself, which `NEON_PROJECT_ID` supplied. Listing the
+ * project's branches is the first request `fetchEnv` makes, so a refusal later on means the
+ * project exists and something inside it does not.
+ */
+function projectFromEnvRefused(
+	err: unknown,
+	context: ResolvedContext,
+): boolean {
+	return (
+		context.projectSource === "env" &&
+		err instanceof PlatformError &&
+		(err.code === ErrorCode.NotFound || err.code === ErrorCode.Forbidden) &&
+		err.details.op === `listBranches(${context.projectId})`
+	);
+}
+
+function errorResultFor(err: unknown): CommandResult {
 	if (err instanceof MissingContextError)
 		return errorResult(err, `Missing context: ${err.message}`, 3);
 	if (err instanceof ConfigLoadError)
