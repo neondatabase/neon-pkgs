@@ -81,7 +81,7 @@ export interface ApplyOptions extends ConfigOperationOptions {
  */
 export async function inspect(
 	options: ConfigOperationOptions &
-		Pick<PullConfigOptions, "realtime" | "search">,
+		Pick<PullConfigOptions, "realtime" | "search" | "authSettings">,
 ): Promise<PulledBranchConfig> {
 	return pullConfig({
 		projectId: options.projectId,
@@ -91,6 +91,7 @@ export async function inspect(
 		...(options.apiHost ? { apiHost: options.apiHost } : {}),
 		...(options.realtime === false ? { realtime: false } : {}),
 		...(options.search === true ? { search: true } : {}),
+		...(options.authSettings === true ? { authSettings: true } : {}),
 	});
 }
 

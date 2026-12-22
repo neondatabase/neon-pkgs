@@ -1,18 +1,12 @@
-import type {
-	NeonAuthEmailAndPasswordConfigUpdate,
-	NeonAuthMagicLinkConfigUpdate,
-	NeonAuthOAuthProviderConfig,
-	NeonAuthOAuthProviderConfigUpdate,
-	NeonAuthOauthProvider,
-	NeonAuthOauthProviderId,
-	NeonAuthOrganizationConfigUpdate,
-	NeonAuthPhoneNumberConfigUpdate,
-	NeonAuthUpdateOAuthProviderRequest,
-	NeonAuthWebhookConfig,
-	StandardEmailServer,
-} from "@neon/sdk";
 import { ConfigValidationError } from "./errors.js";
-import type { AuthConfig, AuthInput, ConflictReport } from "./types.js";
+import type {
+	AuthConfig,
+	AuthInput,
+	AuthMcpConfig,
+	AuthPlugins,
+	AuthWebhookEvent,
+	ConflictReport,
+} from "./types.js";
 
 const providers = [
 	"google",
@@ -24,55 +18,76 @@ const providers = [
 ] as const;
 const smtpFields = ["host", "username", "password"] as const;
 type SmtpField = (typeof smtpFields)[number];
-type SmtpSettings = Omit<StandardEmailServer, SmtpField>;
-type ProviderSettings = Omit<
-	NeonAuthUpdateOAuthProviderRequest,
-	"client_secret"
+type SmtpSettings = Partial<
+	Omit<Exclude<AuthConfig["emailProvider"], "shared" | undefined>, SmtpField>
 >;
+type ProviderSettings = {
+	clientId?: string;
+	tenantId?: string;
+	teamId?: string;
+	keyId?: string;
+};
+type ProviderId = keyof NonNullable<AuthConfig["socialProviders"]>;
+type OAuthSettings = Partial<AuthMcpConfig> & { cimd?: boolean };
+type PluginOptions<K extends keyof AuthPlugins> = Exclude<
+	AuthPlugins[K],
+	boolean | undefined
+>;
+type WebhookSettings = {
+	enabled: boolean;
+	events?: readonly AuthWebhookEvent[];
+	timeoutSeconds?: number;
+};
+type EmailSettings = Pick<
+	AuthConfig,
+	"emailAndPassword" | "emailVerification"
+> & { emailOTP?: AuthPlugins["emailOTP"] };
 type Change = Pick<ConflictReport, "field" | "current" | "desired"> & {
 	resend?: boolean;
 };
 type AddUpdate = (mutation: AuthMutation, changes: Change[]) => void;
 
-export interface NeonAuthSettingsSnapshot {
-	name?: string;
-	allow_localhost?: boolean;
-	logs_export?: { enabled: boolean };
-	trustedDomains?: string[];
-	webhooks?: NeonAuthWebhookConfig;
-	email_and_password?: NeonAuthEmailAndPasswordConfigUpdate;
-	magic_link?: NeonAuthMagicLinkConfigUpdate;
-	organization?: NeonAuthOrganizationConfigUpdate;
-	phone_number?: NeonAuthPhoneNumberConfigUpdate;
-	oauth_provider?: NeonAuthOAuthProviderConfig;
-	oauth_providers?: Omit<NeonAuthOauthProvider, "client_secret">[];
-	email_provider?: { type: "shared" } | ({ type: "standard" } & SmtpSettings);
+export interface NeonAuthSettingsSnapshot extends EmailSettings {
+	appName?: string;
+	allowLocalhost?: boolean;
+	logsExport?: boolean;
+	trustedOrigins?: string[];
+	webhooks?: WebhookSettings & { url?: string };
+	magicLink?: PluginOptions<"magicLink">;
+	organization?: PluginOptions<"organization">;
+	phoneNumber?: PluginOptions<"phoneNumber">;
+	oauthProvider?: OAuthSettings;
+	socialProviders?: (ProviderSettings & {
+		id: ProviderId;
+		type: "shared" | "standard";
+	})[];
+	emailProvider?: { type: "shared" } | ({ type: "standard" } & SmtpSettings);
 	/** Compared inside the adapter, while the live credentials are still available. */
 	smtpDrift?: SmtpField[];
 	smtpPasswordUnknown?: boolean;
 }
 
 export type AuthMutation =
-	| { resource: "name"; name: string }
+	| { resource: "appName"; appName: string }
 	| { resource: "allowLocalhost" | "logsExport"; enabled: boolean }
-	| { resource: "trustedDomains"; domain: string; action: "add" | "remove" }
+	| { resource: "trustedOrigins"; origin: string; action: "add" | "remove" }
 	| {
 			resource: "emailAndPassword";
-			body: NeonAuthEmailAndPasswordConfigUpdate;
+			body: EmailSettings;
 	  }
-	| { resource: "magicLink"; body: NeonAuthMagicLinkConfigUpdate }
-	| { resource: "phoneNumber"; body: NeonAuthPhoneNumberConfigUpdate }
-	| { resource: "organization"; body: NeonAuthOrganizationConfigUpdate }
-	| { resource: "oauthProvider"; body: NeonAuthOAuthProviderConfigUpdate }
-	| { resource: "webhooks"; body: Omit<NeonAuthWebhookConfig, "webhook_url"> }
+	| { resource: "magicLink"; body: PluginOptions<"magicLink"> }
+	| { resource: "phoneNumber"; body: PluginOptions<"phoneNumber"> }
+	| { resource: "organization"; body: PluginOptions<"organization"> }
+	| { resource: "oauthProvider"; body: OAuthSettings }
+	| { resource: "webhooks"; body: WebhookSettings }
 	| {
 			resource: "emailProvider";
 			body: { type: "shared" } | ({ type: "standard" } & SmtpSettings);
 			fields: SmtpField[];
 	  }
 	| {
-			resource: "oauthProviders";
-			id: NeonAuthOauthProviderId;
+			resource: "socialProviders";
+			id: ProviderId;
 			action: "add" | "remove" | "update";
 			body?: ProviderSettings;
 	  };
@@ -99,15 +114,15 @@ export function assertAuthCredentials(auth: AuthInput | undefined): void {
 			);
 	}
 	for (const id of providers) {
-		const entry = auth.oauthProviders?.[id];
-		if (typeof entry !== "object") continue;
-		check(`oauthProviders.${id}.clientId`, entry.clientId);
-		check(`oauthProviders.${id}.clientSecret`, entry.clientSecret);
+		const entry = auth.socialProviders?.[id];
+		if (typeof entry !== "object" || entry.enabled === false) continue;
+		check(`socialProviders.${id}.clientId`, entry.clientId);
+		check(`socialProviders.${id}.clientSecret`, entry.clientSecret);
 	}
-	const apple = auth.oauthProviders?.apple;
-	if (apple) {
-		check("oauthProviders.apple.teamId", apple.teamId);
-		check("oauthProviders.apple.keyId", apple.keyId);
+	const apple = auth.socialProviders?.apple;
+	if (apple && apple.enabled !== false) {
+		check("socialProviders.apple.teamId", apple.teamId);
+		check("socialProviders.apple.keyId", apple.keyId);
 	}
 	const smtp = auth.emailProvider;
 	if (typeof smtp === "object") {
@@ -115,13 +130,6 @@ export function assertAuthCredentials(auth: AuthInput | undefined): void {
 			check(`emailProvider.${field}`, smtp[field]);
 	}
 	if (issues.length) throw new ConfigValidationError(issues);
-}
-
-function fieldName(key: string): string {
-	if (key === "enabled_events") return "events";
-	return key
-		.replace(/^(apple|microsoft)_/, "")
-		.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
 }
 
 function patch<T extends object>(
@@ -142,7 +150,7 @@ function patch<T extends object>(
 			continue;
 		body[key] = value;
 		changes.push({
-			field: `auth.${prefix}.${fieldName(key)}`,
+			field: `auth.${prefix}.${key}`,
 			current: prior,
 			desired: value,
 		});
@@ -178,89 +186,115 @@ export function authUpdates(
 		if (changes.length) updates.push({ mutation, changes });
 	}
 	const {
-		name,
+		appName,
 		allowLocalhost,
 		logsExport,
-		emailAndPassword: email,
+		emailAndPassword,
+		emailVerification,
 		plugins,
 		webhooks,
 	} = auth;
-	if (name !== undefined && name !== live?.name)
-		add({ resource: "name", name }, [
-			{ field: "auth.name", current: live?.name, desired: name },
+	if (appName !== undefined && appName !== live?.appName)
+		add({ resource: "appName", appName }, [
+			{ field: "auth.appName", current: live?.appName, desired: appName },
 		]);
-	if (
-		allowLocalhost !== undefined &&
-		allowLocalhost !== live?.allow_localhost
-	)
+	if (allowLocalhost !== undefined && allowLocalhost !== live?.allowLocalhost)
 		add({ resource: "allowLocalhost", enabled: allowLocalhost }, [
 			{
 				field: "auth.allowLocalhost",
-				current: live?.allow_localhost,
+				current: live?.allowLocalhost,
 				desired: allowLocalhost,
 			},
 		]);
-	if (logsExport !== undefined && logsExport !== live?.logs_export?.enabled)
+	if (logsExport !== undefined && logsExport !== live?.logsExport)
 		add({ resource: "logsExport", enabled: logsExport }, [
 			{
 				field: "auth.logsExport",
-				current: live?.logs_export?.enabled,
+				current: live?.logsExport,
 				desired: logsExport,
 			},
 		]);
-	if (email) {
-		const { body, changes } = patch(
-			"emailAndPassword",
-			live?.email_and_password,
-			{
-				enabled: email.enabled,
-				email_verification_method: email.emailVerificationMethod,
-				require_email_verification: email.requireEmailVerification,
-				auto_sign_in_after_verification:
-					email.autoSignInAfterVerification,
-				send_verification_email_on_sign_up:
-					email.sendVerificationEmailOnSignUp,
-				send_verification_email_on_sign_in:
-					email.sendVerificationEmailOnSignIn,
-				disable_sign_up: email.disableSignUp,
-				revoke_sessions_on_password_reset:
-					email.revokeSessionsOnPasswordReset,
-			},
-		);
-		add({ resource: "emailAndPassword", body }, changes);
+	const useOtp = plugins?.emailOTP?.overrideDefaultEmailVerification;
+	if (
+		useOtp === false &&
+		(auth.emailProvider === "shared" ||
+			(!auth.emailProvider && live?.emailProvider?.type !== "standard"))
+	) {
+		throw new ConfigValidationError([
+			"Verification links require SMTP. Set auth.emailProvider to an SMTP server or set auth.plugins.emailOTP.overrideDefaultEmailVerification to true.",
+		]);
 	}
-	if (auth.trustedDomains) {
-		const before = new Set(live?.trustedDomains);
-		const after = new Set(auth.trustedDomains);
-		for (const domain of new Set([...after, ...before])) {
-			if (before.has(domain) === after.has(domain)) continue;
+	if (
+		auth.emailProvider === "shared" &&
+		useOtp === undefined &&
+		live?.emailOTP?.overrideDefaultEmailVerification === false
+	) {
+		throw new ConfigValidationError([
+			"Switching to shared email also switches verification links to codes. Set auth.plugins.emailOTP.overrideDefaultEmailVerification to true to approve both changes.",
+		]);
+	}
+	// Neon accepts link verification only after SMTP is configured.
+	if (typeof auth.emailProvider === "object")
+		diffEmailProvider(auth.emailProvider, live, rotate, add);
+	if (emailAndPassword || emailVerification || plugins?.emailOTP) {
+		const password = patch(
+			"emailAndPassword",
+			live?.emailAndPassword,
+			emailAndPassword ?? {},
+		);
+		const verification = patch(
+			"emailVerification",
+			live?.emailVerification,
+			emailVerification ?? {},
+		);
+		const otp = patch(
+			"plugins.emailOTP",
+			live?.emailOTP,
+			plugins?.emailOTP ?? {},
+		);
+		const body: EmailSettings = {};
+		if (password.changes.length) body.emailAndPassword = password.body;
+		if (verification.changes.length)
+			body.emailVerification = verification.body;
+		if (otp.changes.length) body.emailOTP = plugins?.emailOTP;
+		add({ resource: "emailAndPassword", body }, [
+			...password.changes,
+			...verification.changes,
+			...otp.changes,
+		]);
+	}
+	if (auth.trustedOrigins) {
+		const before = new Set(live?.trustedOrigins);
+		const after = new Set(auth.trustedOrigins);
+		for (const origin of new Set([...after, ...before])) {
+			if (before.has(origin) === after.has(origin)) continue;
 			add(
 				{
-					resource: "trustedDomains",
-					domain,
-					action: after.has(domain) ? "add" : "remove",
+					resource: "trustedOrigins",
+					origin,
+					action: after.has(origin) ? "add" : "remove",
 				},
 				[
 					{
-						field: "auth.trustedDomains",
-						current: before.has(domain) ? domain : undefined,
-						desired: after.has(domain) ? domain : null,
+						field: "auth.trustedOrigins",
+						current: before.has(origin) ? origin : undefined,
+						desired: after.has(origin) ? origin : null,
 					},
 				],
 			);
 		}
 	}
 	diffProviders(auth, live, rotate, add);
-	diffEmailProvider(auth.emailProvider, live, rotate, add);
+	if (auth.emailProvider === "shared")
+		diffEmailProvider(auth.emailProvider, live, rotate, add);
 	if (plugins) diffPlugins(plugins, live, child, add);
 	if (webhooks !== undefined) {
 		const enabled = webhooks !== false;
-		const { webhook_url: currentUrl, ...current } = live?.webhooks ?? {};
+		const { url: currentUrl, ...current } = live?.webhooks ?? {};
 		const { body, changes } = patch("webhooks", live?.webhooks, {
 			enabled,
-			enabled_events:
-				enabled && webhooks.events ? [...webhooks.events] : undefined,
-			timeout_seconds: enabled ? webhooks.timeoutSeconds : undefined,
+			events: enabled ? webhooks.events : undefined,
+			timeoutSeconds: enabled ? webhooks.timeoutSeconds : undefined,
 		});
 		// A webhook destination can carry a token in its path or query.
 		if (enabled && webhooks.url !== currentUrl)
@@ -283,41 +317,40 @@ function diffProviders(
 	add: AddUpdate,
 ) {
 	for (const id of providers) {
-		const desired = auth.oauthProviders?.[id];
+		const desired = auth.socialProviders?.[id];
 		if (desired === undefined) continue;
-		const current = live?.oauth_providers?.find(
+		const current = live?.socialProviders?.find(
 			(provider) => provider.id === id,
 		);
-		const prefix = `oauthProviders.${id}`;
+		const prefix = `socialProviders.${id}`;
 		if (
-			desired === false ||
+			(typeof desired === "object" && desired.enabled === false) ||
 			(desired === true && current?.type === "standard")
 		) {
 			if (current || !live)
-				add({ resource: "oauthProviders", id, action: "remove" }, [
+				add({ resource: "socialProviders", id, action: "remove" }, [
 					{
-						field: `auth.${prefix}`,
-						current: current?.type,
+						field: `auth.${prefix}.enabled`,
+						current: current ? true : undefined,
 						desired: false,
 					},
 				]);
 		}
 		if (desired === true && current?.type !== "shared") {
-			add({ resource: "oauthProviders", id, action: "add" }, [
-				{ field: `auth.${prefix}`, current: false, desired: "shared" },
+			add({ resource: "socialProviders", id, action: "add" }, [
+				{ field: `auth.${prefix}`, current: false, desired: true },
 			]);
 		}
-		if (typeof desired !== "object") continue;
+		if (typeof desired !== "object" || desired.enabled === false) continue;
 		const { body, changes } = patch(prefix, current, {
-			client_id: desired.clientId,
-			microsoft_tenant_id:
-				"tenantId" in desired ? desired.tenantId : undefined,
-			apple_team_id: "teamId" in desired ? desired.teamId : undefined,
-			apple_key_id: "keyId" in desired ? desired.keyId : undefined,
+			clientId: desired.clientId,
+			tenantId: "tenantId" in desired ? desired.tenantId : undefined,
+			teamId: "teamId" in desired ? desired.teamId : undefined,
+			keyId: "keyId" in desired ? desired.keyId : undefined,
 		});
 		if (!changes.length && !rotate && current?.type === "standard")
 			continue;
-		if ("keyId" in desired) body.apple_key_id = desired.keyId;
+		if ("keyId" in desired) body.keyId = desired.keyId;
 		changes.push(
 			secretChange(
 				`${prefix}.clientSecret`,
@@ -327,7 +360,7 @@ function diffProviders(
 		);
 		add(
 			{
-				resource: "oauthProviders",
+				resource: "socialProviders",
 				id,
 				action: current ? "update" : "add",
 				body,
@@ -343,7 +376,7 @@ function diffEmailProvider(
 	rotate: boolean,
 	add: AddUpdate,
 ) {
-	const server = live?.email_provider;
+	const server = live?.emailProvider;
 	if (smtp === "shared" && server?.type !== "shared") {
 		add(
 			{ resource: "emailProvider", body: { type: "shared" }, fields: [] },
@@ -358,8 +391,8 @@ function diffEmailProvider(
 	} else if (typeof smtp === "object") {
 		const { body, changes } = patch("emailProvider", server, {
 			port: smtp.port,
-			sender_email: smtp.senderEmail,
-			sender_name: smtp.senderName,
+			senderEmail: smtp.senderEmail,
+			senderName: smtp.senderName,
 		});
 		const existing = server?.type === "standard";
 		const fields = existing
@@ -395,67 +428,48 @@ function diffPlugins(
 	child: boolean,
 	add: AddUpdate,
 ) {
-	if (plugins.magicLink !== undefined) {
-		const p = plugin(plugins.magicLink);
-		const { body, changes } = patch("plugins.magicLink", live?.magic_link, {
-			enabled: p.enabled,
-			expires_in: p.expiresIn,
-			disable_sign_up: p.disableSignUp,
-		});
-		add({ resource: "magicLink", body }, changes);
-	}
-	if (plugins.phoneNumber !== undefined) {
-		const p = plugin(plugins.phoneNumber);
+	for (const resource of [
+		"magicLink",
+		"phoneNumber",
+		"organization",
+	] as const) {
+		const desired = plugins[resource];
+		if (desired === undefined) continue;
 		const { body, changes } = patch(
-			"plugins.phoneNumber",
-			live?.phone_number,
-			{
-				enabled: p.enabled,
-				otp_expires_in: p.otpExpiresIn,
-			},
+			`plugins.${resource}`,
+			live?.[resource],
+			plugin(desired),
 		);
-		add({ resource: "phoneNumber", body }, changes);
+		add({ resource, body }, changes);
 	}
-	if (plugins.organization !== undefined) {
-		const p = plugin(plugins.organization);
-		const { body, changes } = patch(
-			"plugins.organization",
-			live?.organization,
-			{
-				enabled: p.enabled,
-				organization_limit: p.organizationLimit,
-				membership_limit: p.membershipLimit,
-				creator_role: p.creatorRole,
-				send_invitation_email: p.sendInvitationEmail,
-			},
-		);
-		add({ resource: "organization", body }, changes);
-	}
-	if (plugins.oauthProvider !== undefined && !child) {
-		const p = plugin(plugins.oauthProvider);
-		const current = live?.oauth_provider;
-		const { body, changes } = patch("plugins.oauthProvider", current, {
-			enabled: p.enabled,
-			login_page: p.loginPage,
-			consent_page: p.consentPage,
-			resources: p.resources ? [...p.resources] : undefined,
+	const provider = plugins.mcp ?? plugins.oauthProvider;
+	if (child || provider === undefined) return;
+	const current = live?.oauthProvider;
+	const prefix = plugins.mcp ? "plugins.mcp" : "plugins.oauthProvider";
+	const { body, changes } = patch<OAuthSettings>(
+		prefix,
+		current,
+		plugin(provider),
+	);
+	if (plugins.cimd !== undefined && plugins.cimd !== current?.cimd) {
+		body.cimd = plugins.cimd;
+		changes.push({
+			field: "auth.plugins.cimd",
+			current: current?.cimd,
+			desired: plugins.cimd,
 		});
-		const update: NeonAuthOAuthProviderConfigUpdate = body;
-		if (p.mcp) {
-			const mcp = patch("plugins.oauthProvider.mcp", current?.mcp, {
-				resource: p.mcp.resource,
-				dynamic_registration: p.mcp.dynamicRegistration,
-				client_id_metadata_documents: p.mcp.clientIdMetadataDocuments,
-			});
-			if (mcp.changes.length) {
-				update.mcp = {
-					...current?.mcp,
-					...mcp.body,
-					resource: p.mcp.resource,
-				};
-				changes.push(...mcp.changes);
-			}
-		}
-		add({ resource: "oauthProvider", body: update }, changes);
 	}
+	// The API replaces the entire MCP block whenever one of its fields changes.
+	if (
+		plugins.mcp &&
+		(body.resource !== undefined ||
+			body.allowDynamicClientRegistration !== undefined ||
+			body.cimd !== undefined)
+	) {
+		body.resource = plugins.mcp.resource;
+		body.allowDynamicClientRegistration ??=
+			current?.allowDynamicClientRegistration;
+		body.cimd ??= current?.cimd;
+	}
+	add({ resource: "oauthProvider", body }, changes);
 }

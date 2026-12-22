@@ -16,14 +16,14 @@ describe("Auth settings", () => {
 
 	test("accepts settings with unset credentials at import", () => {
 		const auth = {
-			emailAndPassword: { emailVerificationMethod: "otp" },
-			oauthProviders: {
+			socialProviders: {
 				google: true,
 				github: { clientId: undefined, clientSecret: undefined },
 			},
 			plugins: {
-				magicLink: { expiresIn: 5 },
-				phoneNumber: { otpExpiresIn: 600 },
+				emailOTP: { overrideDefaultEmailVerification: true },
+				magicLink: { expiresIn: 300 },
+				phoneNumber: { expiresIn: 600 },
 				organization: { creatorRole: "owner" },
 			},
 			webhooks: {
@@ -39,29 +39,53 @@ describe("Auth settings", () => {
 	});
 
 	test.each([
+		300, 86400,
+	])("accepts a magic link lifetime of %i seconds", (expiresIn) => {
+		const auth = { plugins: { magicLink: { expiresIn } } };
+		expect(configInputSchema.parse({ auth }).auth).toEqual(auth);
+	});
+
+	test.each([
 		{ enabled: false, allowLocalhost: false },
-		{ emailAndPassword: { emailVerificationMethod: "email" } },
-		{ plugins: { magicLink: { expiresIn: 4 } } },
-		{ plugins: { magicLink: { expiresIn: 1441 } } },
-		{ plugins: { phoneNumber: { otpExpiresIn: 59 } } },
-		{ plugins: { phoneNumber: { otpExpiresIn: 601 } } },
+		{ plugins: { emailOTP: {} } },
+		{ plugins: { emailOTP: { overrideDefaultEmailVerification: "otp" } } },
+		{ plugins: { magicLink: { expiresIn: 240 } } },
+		{ plugins: { magicLink: { expiresIn: 301 } } },
+		{ plugins: { magicLink: { expiresIn: 86460 } } },
+		{ plugins: { phoneNumber: { expiresIn: 59 } } },
+		{ plugins: { phoneNumber: { expiresIn: 601 } } },
 		{ plugins: { organization: { creatorRole: "member" } } },
 		{ plugins: { organization: { organizationLimit: 0 } } },
 		{ plugins: { organization: { membershipLimit: 0 } } },
-		{ plugins: { oauthProvider: { mcp: {} } } },
+		{ plugins: { mcp: {} } },
+		{ plugins: { cimd: true } },
+		{
+			plugins: {
+				oauthProvider: true,
+				mcp: { resource: "https://example.org/mcp" },
+			},
+		},
 		{ webhooks: { url: "https://example.org", events: ["invalid"] } },
 		{ webhooks: { url: "https://example.org", timeoutSeconds: 0 } },
 		{ webhooks: { url: "https://example.org", timeoutSeconds: 11 } },
-		{ oauthProviders: { github: true } },
-		{ oauthProviders: { gitlab: false } },
-		{ oauthProviders: { discord: { teamId: "invalid" } } },
+		{ socialProviders: { github: true } },
+		{ socialProviders: { gitlab: { enabled: false } } },
+		{
+			socialProviders: {
+				discord: {
+					clientId: "app",
+					clientSecret: undefined,
+					teamId: "invalid",
+				},
+			},
+		},
 	])("rejects %j", (auth) => {
 		expect(configInputSchema.safeParse({ auth }).success).toBe(false);
 	});
 
 	test("points to the misspelled plugin field", () => {
 		const result = configInputSchema.safeParse({
-			auth: { plugins: { magicLink: { expires_in: 10 } } },
+			auth: { plugins: { magicLink: { expires_in: 600 } } },
 		});
 		if (result.success) throw new Error("accepted an unknown field");
 		expect(formatZodIssues(result.error).join()).toMatch(
@@ -72,16 +96,19 @@ describe("Auth settings", () => {
 	test("names nested fields on invalid union inputs", () => {
 		for (const [auth, path] of [
 			[
-				{ oauthProviders: { github: true } },
-				"auth.oauthProviders.github",
+				{ socialProviders: { github: true } },
+				"auth.socialProviders.github",
 			],
+			[{ plugins: { mcp: {} } }, "auth.plugins.mcp.resource"],
 			[
-				{ plugins: { oauthProvider: { mcp: {} } } },
-				"auth.plugins.oauthProvider.mcp.resource",
-			],
-			[
-				{ emailAndPassword: { emailVerificationMethod: "invalid" } },
-				"auth.emailAndPassword.emailVerificationMethod",
+				{
+					plugins: {
+						emailOTP: {
+							overrideDefaultEmailVerification: "invalid",
+						},
+					},
+				},
+				"auth.plugins.emailOTP.overrideDefaultEmailVerification",
 			],
 		] as const) {
 			const parsed = configInputSchema.safeParse({ auth });
@@ -92,64 +119,158 @@ describe("Auth settings", () => {
 	});
 });
 
+test.each([
+	"magicLink",
+	"phoneNumber",
+] as const)("reports %s conflicts and plan steps in seconds", (plugin) => {
+	const policy = {
+		authEnabled: true,
+		dataApiEnabled: false,
+		authSettings: { plugins: { [plugin]: { expiresIn: 600 } } },
+	};
+	const remote: RemoteState = {
+		projectId: "project",
+		branch: { id: "br", name: "main", isDefault: true, protected: false },
+		services: {
+			databaseName: "db",
+			authEnabled: true,
+			dataApiEnabled: false,
+			authSettings: { [plugin]: { enabled: true, expiresIn: 300 } },
+		},
+	};
+	const change = {
+		field: `auth.plugins.${plugin}.expiresIn`,
+		current: 300,
+		desired: 600,
+	};
+	const conflict = diffConfig(policy, remote, { updateExisting: false });
+	expect(conflict.plan).toEqual([]);
+	expect(conflict.conflicts).toMatchObject([change]);
+	const update = diffConfig(policy, remote, { updateExisting: true });
+	expect(update.conflicts).toEqual([]);
+	expect(update.plan).toMatchObject([
+		{
+			kind: "update-auth",
+			mutation: { resource: plugin, body: { expiresIn: 600 } },
+			changes: [change],
+		},
+	]);
+	expect(JSON.stringify([conflict, update])).not.toContain("_");
+});
+
+test("groups only changed email settings into one mutation", () => {
+	const updates = authUpdates(
+		{
+			emailAndPassword: { enabled: true, disableSignUp: false },
+			emailVerification: { sendOnSignUp: true, sendOnSignIn: false },
+			plugins: { emailOTP: { overrideDefaultEmailVerification: true } },
+		},
+		{
+			emailAndPassword: {
+				enabled: true,
+				disableSignUp: true,
+				requireEmailVerification: true,
+			},
+			emailVerification: {
+				sendOnSignUp: false,
+				sendOnSignIn: false,
+				autoSignInAfterVerification: true,
+			},
+			emailOTP: { overrideDefaultEmailVerification: false },
+		},
+		false,
+		false,
+	);
+	expect(updates.map((update) => update.mutation)).toStrictEqual([
+		{
+			resource: "emailAndPassword",
+			body: {
+				emailAndPassword: { disableSignUp: false },
+				emailVerification: { sendOnSignUp: true },
+				emailOTP: { overrideDefaultEmailVerification: true },
+			},
+		},
+	]);
+	expect(updates[0]?.changes.map(({ field }) => field).sort()).toEqual([
+		"auth.emailAndPassword.disableSignUp",
+		"auth.emailVerification.sendOnSignUp",
+		"auth.plugins.emailOTP.overrideDefaultEmailVerification",
+	]);
+});
+
 test("patches only declared drift and fills omitted fields on replacement requests", () => {
 	const resource = "https://example.org/mcp";
 	const url = "https://example.org/hook";
 	const updates = authUpdates(
 		{
 			plugins: {
-				oauthProvider: {
-					mcp: { resource, dynamicRegistration: false },
-				},
+				mcp: { resource, allowDynamicClientRegistration: false },
 			},
 			webhooks: { url, timeoutSeconds: 8 },
 			emailAndPassword: { enabled: true, disableSignUp: false },
 		},
 		{
-			oauth_provider: {
+			oauthProvider: {
 				enabled: true,
-				resources: [{ identifier: "https://example.org/api" }],
-				mcp: {
-					resource,
-					dynamic_registration: true,
-					client_id_metadata_documents: true,
-				},
+				resources: ["https://example.org/api"],
+				resource,
+				allowDynamicClientRegistration: true,
+				cimd: true,
 			},
 			webhooks: {
 				enabled: true,
-				webhook_url: url,
-				enabled_events: ["user.created"],
-				timeout_seconds: 5,
+				url,
+				events: ["user.created"],
+				timeoutSeconds: 5,
 			},
-			email_and_password: {
+			emailAndPassword: {
 				enabled: true,
-				disable_sign_up: true,
-				require_email_verification: true,
+				disableSignUp: true,
+				requireEmailVerification: true,
 			},
 		},
 		false,
 		false,
 	);
-	expect(updates.map((update) => update.mutation)).toEqual([
-		{ resource: "emailAndPassword", body: { disable_sign_up: false } },
+	expect(updates.map((update) => update.mutation)).toStrictEqual([
+		{
+			resource: "emailAndPassword",
+			body: { emailAndPassword: { disableSignUp: false } },
+		},
 		{
 			resource: "oauthProvider",
 			body: {
-				mcp: {
-					resource,
-					dynamic_registration: false,
-					client_id_metadata_documents: true,
-				},
+				resource,
+				allowDynamicClientRegistration: false,
+				cimd: true,
 			},
 		},
 		{
 			resource: "webhooks",
 			body: {
 				enabled: true,
-				enabled_events: ["user.created"],
-				timeout_seconds: 8,
+				events: ["user.created"],
+				timeoutSeconds: 8,
 			},
 		},
+	]);
+});
+
+test("replaces OAuth resources with the declared URLs", () => {
+	const resources = ["https://example.org/api", "https://example.org/other"];
+	const updates = authUpdates(
+		{ plugins: { oauthProvider: { resources } } },
+		{
+			oauthProvider: {
+				enabled: true,
+				resources: ["https://example.org/api"],
+			},
+		},
+		false,
+		false,
+	);
+	expect(updates.map(({ mutation }) => mutation)).toStrictEqual([
+		{ resource: "oauthProvider", body: { resources } },
 	]);
 });
 
@@ -166,8 +287,8 @@ test("keeps both webhook URLs out of plans and conflicts", () => {
 			authSettings: {
 				webhooks: {
 					enabled: true,
-					webhook_url: `https://example.org/?key=${old}`,
-					timeout_seconds: 6,
+					url: `https://example.org/?key=${old}`,
+					timeoutSeconds: 6,
 				},
 			},
 		},
@@ -216,10 +337,10 @@ test("resends an unknown SMTP password only on request or alongside drift", () =
 		password,
 	};
 	const live = {
-		email_provider: {
+		emailProvider: {
 			type: "standard",
 			port: 587,
-			sender_email: emailProvider.senderEmail,
+			senderEmail: emailProvider.senderEmail,
 		},
 		smtpPasswordUnknown: true,
 	} as const;
@@ -276,9 +397,9 @@ test("rejects empty and masked credentials before deploy", () => {
 	]) {
 		expect(() =>
 			assertAuthCredentials({
-				oauthProviders: { github: { clientId: "app", clientSecret } },
+				socialProviders: { github: { clientId: "app", clientSecret } },
 			}),
-		).toThrow("auth.oauthProviders.github.clientSecret");
+		).toThrow("auth.socialProviders.github.clientSecret");
 	}
 });
 
@@ -292,7 +413,7 @@ test("groups overrides by endpoint, keeps omitted settings, and redacts credenti
 					disableSignUp: true,
 					requireEmailVerification: true,
 				},
-				oauthProviders: {
+				socialProviders: {
 					github: { clientId: "app", clientSecret: secret },
 				},
 				emailProvider: {
@@ -329,13 +450,13 @@ test("groups overrides by endpoint, keeps omitted settings, and redacts credenti
 	remote.services.authEnabled = true;
 	remote.services.dataApiEnabled = true;
 	remote.services.authSettings = {
-		magic_link: { enabled: true, expires_in: 40 },
-		email_and_password: {
-			disable_sign_up: false,
-			require_email_verification: false,
+		magicLink: { enabled: true, expiresIn: 2400 },
+		emailAndPassword: {
+			disableSignUp: false,
+			requireEmailVerification: false,
 			enabled: false,
 		},
-		oauth_providers: [{ id: "google", type: "shared" }],
+		socialProviders: [{ id: "google", type: "shared" }],
 	};
 	const conflict = diffConfig(policy, remote, { updateExisting: false });
 	expect(conflict.plan).toEqual([]);
@@ -343,7 +464,7 @@ test("groups overrides by endpoint, keeps omitted settings, and redacts credenti
 		expect.arrayContaining([
 			"auth.emailAndPassword.requireEmailVerification",
 			"auth.emailAndPassword.disableSignUp",
-			"auth.oauthProviders.github.clientSecret",
+			"auth.socialProviders.github.clientSecret",
 			"auth.emailProvider.password",
 		]),
 	);

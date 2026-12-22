@@ -28,12 +28,14 @@ import { parseEnv } from "./parse-env.js";
 
 test("Auth settings enable the Auth namespace and the default Data API provider", () => {
 	const config = defineConfig({
-		auth: { emailAndPassword: { emailVerificationMethod: "otp" } },
+		auth: {
+			plugins: { emailOTP: { overrideDefaultEmailVerification: true } },
+		},
 		dataApi: true,
 	});
 	expectTypeOf(
-		config.auth?.emailAndPassword.emailVerificationMethod,
-	).toEqualTypeOf<"otp" | undefined>();
+		config.auth?.plugins.emailOTP.overrideDefaultEmailVerification,
+	).toEqualTypeOf<true | undefined>();
 	expectTypeOf<NeonEnv<typeof config>["auth"]>().toEqualTypeOf<NeonAuthEnv>();
 	expectTypeOf<
 		NeonEnv<typeof config>["dataApi"]

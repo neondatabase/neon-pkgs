@@ -30,9 +30,9 @@ e2eTest(
 				path,
 				`export default { auth: {
 			allowLocalhost: ${allowLocalhost},
-			oauthProviders: { github: { clientId: "example-app", clientSecret: process.env.GITHUB_CLIENT_SECRET } },
+			socialProviders: { github: { clientId: "example-app", clientSecret: process.env.GITHUB_CLIENT_SECRET } },
 			emailProvider: { host: process.env.SMTP_HOST, port: 587, username: process.env.SMTP_USERNAME,
-				password: process.env.SMTP_PASSWORD, senderEmail: "auth@example.org", senderName: "Acme" },
+				password: process.env.SMTP_PASSWORD, senderEmail: "auth@example.org", senderName: "Example" },
 		} };`,
 			);
 		}
@@ -65,7 +65,7 @@ e2eTest(
 		try {
 			policy(false);
 			expect(await run(["config", "plan"])).toContain(
-				"auth.oauthProviders.github.clientSecret",
+				"auth.socialProviders.github.clientSecret",
 			);
 			expect(await run(["config", "plan"], 0, true)).toContain(
 				"(secret)",
@@ -78,7 +78,7 @@ e2eTest(
 			expect(await run(deploy, 1, true)).toContain("auth.allowLocalhost");
 			expect(
 				await run([...deploy, "--update-existing"], 0, true),
-			).toContain("auth.oauthProviders.github.clientSecret");
+			).toContain("auth.socialProviders.github.clientSecret");
 			expect(await run(deploy)).toContain("No changes");
 		} finally {
 			rmSync(cwd, { recursive: true, force: true });

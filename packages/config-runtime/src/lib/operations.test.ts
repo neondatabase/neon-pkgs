@@ -72,6 +72,22 @@ function seedProjectOn<T extends FakeNeonApi>(
 }
 
 describe("Auth settings", () => {
+	test("rejects a fractional minute before a programmatic deploy creates anything", async () => {
+		const { api, projectId } = seededFake();
+		const policy = { auth: { plugins: { magicLink: { expiresIn: 301 } } } };
+		await expect(
+			createBranch(policy, { api, projectId, branchName: "dev" }),
+		).rejects.toThrow("auth.plugins.magicLink.expiresIn");
+		await expect(
+			apply(policy, { api, projectId, branchId: "br-main" }),
+		).rejects.toThrow("auth.plugins.magicLink.expiresIn");
+		expect(
+			api.history.some((call) =>
+				/^(create|enable|update)/.test(call.method),
+			),
+		).toBe(false);
+	});
+
 	test("only the winning Data API create applies Auth defaults", async () => {
 		const { api, projectId } = seededFake();
 		const options = { api, projectId, branchId: "br-main" };
@@ -81,7 +97,7 @@ describe("Auth settings", () => {
 					defineConfig({
 						dataApi: true,
 						auth: {
-							trustedDomains: [`https://${name}.example.org`],
+							trustedOrigins: [`https://${name}.example.org`],
 						},
 					}),
 					options,
@@ -93,8 +109,8 @@ describe("Auth settings", () => {
 			"rejected",
 		]);
 		expect(
-			(await api.getNeonAuthSettings(projectId, options.branchId, {}))
-				.trustedDomains,
+			(await api.getNeonAuthSettings(projectId, options.branchId))
+				.trustedOrigins,
 		).toHaveLength(1);
 	});
 
@@ -104,22 +120,22 @@ describe("Auth settings", () => {
 	])("refuses to replace settings created between planning and enablement (Data API: %s)", async (dataApi) => {
 		const { api, projectId } = seededFake();
 		const options = { api, projectId, branchId: "br-main" };
-		const domain = "https://other.example.org";
+		const origin = "https://other.example.org";
 		await expect(
-			apply(defineConfig({ auth: { trustedDomains: [] }, dataApi }), {
+			apply(defineConfig({ auth: { trustedOrigins: [] }, dataApi }), {
 				...options,
 				beforeMutations: async () => {
 					await apply(
-						defineConfig({ auth: { trustedDomains: [domain] } }),
+						defineConfig({ auth: { trustedOrigins: [origin] } }),
 						options,
 					);
 				},
 			}),
 		).rejects.toThrow("already enabled");
 		expect(
-			(await api.getNeonAuthSettings(projectId, options.branchId, {}))
-				.trustedDomains,
-		).toEqual([domain]);
+			(await api.getNeonAuthSettings(projectId, options.branchId))
+				.trustedOrigins,
+		).toEqual([origin]);
 	});
 
 	test("includes a masked secret sent with a provider change in confirmation", async () => {
@@ -129,7 +145,7 @@ describe("Auth settings", () => {
 		const policy = (tenantId: string) =>
 			defineConfig({
 				auth: {
-					oauthProviders: {
+					socialProviders: {
 						microsoft: { clientId: "app", clientSecret, tenantId },
 					},
 				},
@@ -140,8 +156,8 @@ describe("Auth settings", () => {
 				...options,
 				confirm: ({ overrides }) => {
 					expect(overrides.map((c) => c.field)).toEqual([
-						"auth.oauthProviders.microsoft.tenantId",
-						"auth.oauthProviders.microsoft.clientSecret",
+						"auth.socialProviders.microsoft.tenantId",
+						"auth.socialProviders.microsoft.clientSecret",
 					]);
 					expect(
 						JSON.stringify(overrides).includes(clientSecret),
@@ -155,7 +171,7 @@ describe("Auth settings", () => {
 	test("reports a completed Data API create when the following Auth step fails", async () => {
 		const { api, projectId } = seedProjectOn(new RejectsAuthApi());
 		await expect(
-			apply(defineConfig({ auth: { name: "Acme" }, dataApi: true }), {
+			apply(defineConfig({ auth: { appName: "Acme" }, dataApi: true }), {
 				api,
 				projectId,
 				branchId: "br-main",
@@ -199,12 +215,11 @@ describe("Auth settings", () => {
 		const { webhooks } = await api.getNeonAuthSettings(
 			projectId,
 			options.branchId,
-			{},
 		);
-		expect(webhooks?.webhook_url === url).toBe(true);
+		expect(webhooks?.url === url).toBe(true);
 		expect(webhooks?.enabled).toBe(false);
-		expect(webhooks?.enabled_events).toEqual(["user.created"]);
-		expect(webhooks?.timeout_seconds).toBe(6);
+		expect(webhooks?.events).toEqual(["user.created"]);
+		expect(webhooks?.timeoutSeconds).toBe(6);
 		expect(JSON.stringify([api.history, result]).includes(url)).toBe(false);
 	});
 
@@ -220,7 +235,7 @@ describe("Auth settings", () => {
 				.map((c) => c.method),
 		).toEqual(["getNeonAuth", "enableNeonAuth", "getNeonAuth"]);
 		await expect(
-			createBranch(defineConfig({ auth: { name: "Acme" } }), {
+			createBranch(defineConfig({ auth: { appName: "Acme" } }), {
 				api,
 				projectId,
 				branchName: "dev",
@@ -235,7 +250,7 @@ describe("Auth settings", () => {
 		const { api, projectId } = seededFake();
 		const policy = defineConfig({
 			auth: {
-				oauthProviders: {
+				socialProviders: {
 					apple: {
 						clientId: undefined,
 						teamId: undefined,
@@ -254,7 +269,7 @@ describe("Auth settings", () => {
 		});
 		await expect(
 			createBranch(policy, { api, projectId, branchName: "dev" }),
-		).rejects.toThrow("auth.oauthProviders.apple.clientSecret");
+		).rejects.toThrow("auth.socialProviders.apple.clientSecret");
 		await expect(
 			apply(policy, { api, projectId, branchId: "br-main" }),
 		).rejects.toThrow("auth.emailProvider.password");
@@ -271,7 +286,7 @@ describe("Auth settings", () => {
 		await expect(
 			apply(
 				defineConfig({
-					auth: { name: "Acme" },
+					auth: { appName: "Acme" },
 					branch: () => ({ protected: true }),
 				}),
 				{ api, projectId, branchId: "br-main", updateExisting: true },
@@ -292,7 +307,7 @@ describe("Auth settings", () => {
 		const secret = crypto.randomUUID();
 		const policy = defineConfig({
 			auth: {
-				oauthProviders: {
+				socialProviders: {
 					google: true,
 					github: { clientId: "app", clientSecret: secret },
 				},
@@ -329,14 +344,14 @@ describe("Auth settings", () => {
 		});
 		expect(explicit.applied[1]?.details?.changes).toEqual([
 			{
-				field: "auth.oauthProviders.github.clientSecret",
+				field: "auth.socialProviders.github.clientSecret",
 				current: "(secret)",
 				desired: "(secret)",
 				resend: true,
 			},
 		]);
 		expect(explicit.notices?.join()).toContain(
-			"Resent auth.oauthProviders.github.clientSecret",
+			"Resent auth.socialProviders.github.clientSecret",
 		);
 		expect(
 			JSON.stringify([
@@ -353,16 +368,73 @@ describe("Auth settings", () => {
 		const { api, projectId } = seededFake();
 		const options = { api, projectId, branchId: "br-main" };
 		const policy = defineConfig({
-			auth: { oauthProviders: { google: false } },
+			auth: { socialProviders: { google: { enabled: false } } },
 		});
 		await apply(policy, options);
 		expect(
-			(await api.getNeonAuthSettings(projectId, options.branchId, {}))
-				.oauth_providers,
+			(await api.getNeonAuthSettings(projectId, options.branchId))
+				.socialProviders,
 		).toEqual([]);
 		expect((await inspect(options)).config.auth).toBe(true);
 		expect(
 			(await plan(policy, options)).applied.map((c) => c.action),
+		).toEqual(["noop"]);
+	});
+
+	test("pulls email settings only on request and preserves omitted flags when switching to links", async () => {
+		const { api, projectId } = seededFake();
+		const options = { api, projectId, branchId: "br-main" };
+		await apply(
+			defineConfig({
+				auth: {
+					emailAndPassword: { requireEmailVerification: true },
+					emailVerification: {
+						sendOnSignUp: true,
+						sendOnSignIn: false,
+					},
+					plugins: {
+						emailOTP: { overrideDefaultEmailVerification: true },
+					},
+				},
+			}),
+			options,
+		);
+		await apply(
+			defineConfig({
+				auth: {
+					emailProvider: {
+						host: crypto.randomUUID(),
+						username: crypto.randomUUID(),
+						password: crypto.randomUUID(),
+						port: 587,
+						senderEmail: "auth@example.org",
+					},
+					emailVerification: { sendOnSignIn: true },
+					plugins: {
+						emailOTP: { overrideDefaultEmailVerification: false },
+					},
+				},
+			}),
+			{ ...options, updateExisting: true },
+		);
+		const before = api.history.length;
+		expect((await inspect(options)).config.auth).toBe(true);
+		expect(
+			api.history
+				.slice(before)
+				.some((call) => call.method === "getNeonAuthSettings"),
+		).toBe(false);
+		const { config } = await inspect({ ...options, authSettings: true });
+		expect(config.auth).toMatchObject({
+			emailAndPassword: { requireEmailVerification: true },
+			emailVerification: { sendOnSignUp: true, sendOnSignIn: true },
+			plugins: { emailOTP: { overrideDefaultEmailVerification: false } },
+		});
+		expect((await plan(config, options)).conflicts).toEqual([]);
+		expect(
+			(await apply(config, options)).applied.map(
+				(change) => change.action,
+			),
 		).toEqual(["noop"]);
 	});
 

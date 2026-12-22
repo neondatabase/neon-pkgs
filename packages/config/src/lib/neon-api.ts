@@ -517,7 +517,7 @@ export interface NeonApi {
 	getNeonAuthSettings?(
 		projectId: string,
 		branchId: string,
-		desired: AuthConfig,
+		desired?: AuthConfig,
 	): Promise<NeonAuthSettingsSnapshot>;
 
 	updateNeonAuthSettings?(

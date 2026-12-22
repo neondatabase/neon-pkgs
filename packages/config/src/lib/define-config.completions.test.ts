@@ -92,7 +92,7 @@ function memberCompletionsAt(source: string): string[] {
 }
 
 test(
-	"Auth offers settings and nested provider credentials",
+	"Auth offers settings, provider credentials and keyed plugins",
 	() => {
 		const complete = (auth: string) =>
 			memberCompletionsAt(`
@@ -101,13 +101,39 @@ export default defineConfig({ auth: ${auth} });
 `);
 		expect(complete("{ /*|*/ }")).toEqual(
 			expect.arrayContaining([
+				"appName",
+				"trustedOrigins",
 				"emailAndPassword",
-				"oauthProviders",
+				"emailVerification",
+				"socialProviders",
 				"plugins",
 			]),
 		);
-		expect(complete("{ oauthProviders: { apple: { /*|*/ } } }")).toEqual(
-			expect.arrayContaining(["teamId", "keyId", "clientSecret"]),
+		expect(complete("{ socialProviders: { apple: { /*|*/ } } }")).toEqual(
+			expect.arrayContaining([
+				"enabled",
+				"teamId",
+				"keyId",
+				"clientSecret",
+			]),
+		);
+		expect(complete("{ plugins: { /*|*/ } }")).toEqual(
+			expect.arrayContaining([
+				"emailOTP",
+				"magicLink",
+				"phoneNumber",
+				"organization",
+				"oauthProvider",
+				"mcp",
+				"cimd",
+			]),
+		);
+		expect(complete("{ plugins: { mcp: { /*|*/ } } }")).toEqual(
+			expect.arrayContaining([
+				"resource",
+				"resources",
+				"allowDynamicClientRegistration",
+			]),
 		);
 	},
 	LANGUAGE_SERVICE_TIMEOUT_MS,

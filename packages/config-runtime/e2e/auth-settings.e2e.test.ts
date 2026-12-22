@@ -2,8 +2,11 @@ import { createProject, uniqueProjectName } from "@neon/e2e-harness";
 import { expect } from "vitest";
 import {
 	apply,
+	type Config,
+	type ConfigOperationOptions,
 	createBranch,
 	defineConfig,
+	inspect,
 	PushConflictError,
 	plan,
 } from "../src/v1.js";
@@ -22,6 +25,26 @@ async function root(track: (project: string) => void) {
 	return { api, projectId, branchId: main.id, get };
 }
 
+async function expectAuthNoop(
+	{ auth }: Config,
+	options: ConfigOperationOptions,
+) {
+	for (const operation of [plan, apply]) {
+		const result = await operation({ auth }, options);
+		expect(
+			result.conflicts.filter((change) =>
+				change.field.startsWith("auth."),
+			),
+		).toEqual([]);
+		expect(
+			result.applied.filter(
+				(change) =>
+					change.identifier === "auth" && change.action !== "noop",
+			),
+		).toEqual([]);
+	}
+}
+
 e2eTest(
 	"deploys Auth settings, preserves unmanaged fields, and removes providers",
 	async ({ track }) => {
@@ -32,14 +55,18 @@ e2eTest(
 		const username = crypto.randomUUID();
 		const password = crypto.randomUUID();
 		const auth = {
-			name: "Acme",
+			appName: "Acme",
 			emailAndPassword: {
 				requireEmailVerification: true,
-				emailVerificationMethod: "otp",
 			},
-			trustedDomains: ["https://app.example.org"],
+			emailVerification: {
+				sendOnSignUp: true,
+				sendOnSignIn: false,
+				autoSignInAfterVerification: true,
+			},
+			trustedOrigins: ["https://app.example.org"],
 			allowLocalhost: false,
-			oauthProviders: {
+			socialProviders: {
 				google: true,
 				github: { clientId: "example-app", clientSecret },
 			},
@@ -52,8 +79,9 @@ e2eTest(
 				senderName: "Acme",
 			},
 			plugins: {
-				magicLink: { expiresIn: 10 },
-				phoneNumber: true,
+				emailOTP: { overrideDefaultEmailVerification: true },
+				magicLink: { expiresIn: 660 },
+				phoneNumber: { expiresIn: 173 },
 				organization: {
 					creatorRole: "admin",
 					sendInvitationEmail: true,
@@ -68,99 +96,127 @@ e2eTest(
 		const config = defineConfig({ auth });
 		const first = await apply(config, options);
 		const after = await get(projectId, branchId, auth);
-		for (const value of [first, after]) {
+		expect((await inspect(options)).config.auth).toBe(true);
+		const { config: pulled } = await inspect({
+			...options,
+			authSettings: true,
+		});
+		for (const value of [first, after, pulled]) {
 			for (const secret of [clientSecret, host, username, password]) {
 				expect(JSON.stringify(value).includes(secret)).toBe(false);
 			}
 		}
 		expect(after).toMatchObject({
-			name: "Acme",
-			allow_localhost: false,
-			email_and_password: {
-				require_email_verification: true,
-				email_verification_method: "otp",
-			},
-			trustedDomains: [...auth.trustedDomains],
-			oauth_providers: expect.arrayContaining([
+			appName: auth.appName,
+			allowLocalhost: false,
+			emailAndPassword: auth.emailAndPassword,
+			emailVerification: auth.emailVerification,
+			emailOTP: auth.plugins.emailOTP,
+			trustedOrigins: auth.trustedOrigins,
+			socialProviders: expect.arrayContaining([
 				expect.objectContaining({ id: "google", type: "shared" }),
 				expect.objectContaining({
 					id: "github",
-					client_id: "example-app",
+					clientId: "example-app",
 				}),
 			]),
-			email_provider: {
+			emailProvider: {
 				type: "standard",
 				port: 587,
-				sender_email: "auth@example.org",
-				sender_name: "Acme",
+				senderEmail: "auth@example.org",
+				senderName: "Acme",
 			},
 			smtpDrift: [],
-			magic_link: { enabled: true, expires_in: 10 },
-			phone_number: { enabled: true },
+			magicLink: { enabled: true, expiresIn: 660 },
+			phoneNumber: { enabled: true, expiresIn: 173 },
 			organization: {
 				enabled: true,
-				creator_role: "admin",
-				send_invitation_email: true,
+				creatorRole: "admin",
+				sendInvitationEmail: true,
 			},
 			webhooks: {
 				enabled: true,
-				webhook_url: auth.webhooks.url,
-				timeout_seconds: 5,
-				enabled_events: expect.arrayContaining([
-					...auth.webhooks.events,
-				]),
+				url: auth.webhooks.url,
+				timeoutSeconds: 5,
+				events: expect.arrayContaining([...auth.webhooks.events]),
 			},
 		});
-		expect(
-			(await apply(config, options)).applied.every(
-				(change) => change.action === "noop",
-			),
-		).toBe(true);
+		expect(pulled.auth).toMatchObject({
+			appName: auth.appName,
+			allowLocalhost: false,
+			emailAndPassword: auth.emailAndPassword,
+			emailVerification: auth.emailVerification,
+			trustedOrigins: auth.trustedOrigins,
+			socialProviders: { google: true },
+			plugins: auth.plugins,
+		});
+		expect(pulled.auth).not.toHaveProperty("socialProviders.github");
+		expect(pulled.auth).not.toHaveProperty("emailProvider");
+		expect(pulled.auth).not.toHaveProperty("webhooks");
+		await expectAuthNoop(pulled, options);
+		await expectAuthNoop(config, options);
 		const changed = defineConfig({
-			auth: { emailAndPassword: { requireEmailVerification: false } },
+			auth: {
+				emailAndPassword: { requireEmailVerification: false },
+				plugins: {
+					emailOTP: { overrideDefaultEmailVerification: false },
+				},
+			},
 		});
 		await expect(apply(changed, options)).rejects.toBeInstanceOf(
 			PushConflictError,
 		);
 		await apply(changed, { ...options, updateExisting: true });
+		expect((await get(projectId, branchId)).emailOTP).toEqual({
+			overrideDefaultEmailVerification: false,
+		});
+		await expectAuthNoop(changed, options);
+		await expect(
+			apply(defineConfig({ auth: { emailProvider: "shared" } }), {
+				...options,
+				updateExisting: true,
+			}),
+		).rejects.toThrow("overrideDefaultEmailVerification");
 		await options.api.updateNeonAuthSettings?.(
 			projectId,
 			branchId,
-			{ resource: "magicLink", body: { expires_in: 42 } },
+			{ resource: "magicLink", body: { expiresIn: 2520 } },
 			{},
 		);
 		await apply(
 			defineConfig({
 				auth: {
-					oauthProviders: { github: false },
-					plugins: { magicLink: { disableSignUp: true } },
+					socialProviders: { github: { enabled: false } },
+					plugins: {
+						magicLink: { disableSignUp: true },
+						emailOTP: { overrideDefaultEmailVerification: true },
+					},
 					emailProvider: "shared",
-					trustedDomains: [],
+					trustedOrigins: [],
 					webhooks: { url: auth.webhooks.url, timeoutSeconds: 8 },
 				},
 			}),
 			{ ...options, updateExisting: true },
 		);
-		const final = await get(projectId, branchId, auth);
+		const final = await get(projectId, branchId);
 		expect(final).toMatchObject({
-			email_and_password: {
-				require_email_verification: false,
-				email_verification_method: "otp",
-			},
-			oauth_providers: [{ id: "google", type: "shared" }],
-			email_provider: { type: "shared" },
-			trustedDomains: [],
-			magic_link: { expires_in: 42, disable_sign_up: true },
+			emailAndPassword: { requireEmailVerification: false },
+			emailVerification: auth.emailVerification,
+			emailOTP: { overrideDefaultEmailVerification: true },
+			socialProviders: [{ id: "google", type: "shared" }],
+			emailProvider: { type: "shared" },
+			trustedOrigins: [],
+			magicLink: { expiresIn: 2520, disableSignUp: true },
 			webhooks: {
-				timeout_seconds: 8,
-				enabled_events: after.webhooks?.enabled_events,
+				timeoutSeconds: 8,
+				events: after.webhooks?.events,
 			},
 		});
 		const override = { ...options, updateExisting: true };
 		await apply(
 			defineConfig({
 				auth: {
-					oauthProviders: {
+					socialProviders: {
 						google: { clientId: "example-app", clientSecret },
 					},
 					webhooks: false,
@@ -168,17 +224,30 @@ e2eTest(
 			}),
 			override,
 		);
-		expect(await get(projectId, branchId, auth)).toMatchObject({
-			oauth_providers: [{ id: "google", type: "standard" }],
+		expect(await get(projectId, branchId)).toMatchObject({
+			socialProviders: [{ id: "google", type: "standard" }],
 			webhooks: { enabled: false },
 		});
 		await apply(
-			defineConfig({ auth: { oauthProviders: { google: true } } }),
+			defineConfig({ auth: { socialProviders: { google: true } } }),
 			override,
 		);
-		expect((await get(projectId, branchId, {})).oauth_providers).toEqual([
+		expect((await get(projectId, branchId)).socialProviders).toEqual([
 			{ id: "google", type: "shared" },
 		]);
+		const link = defineConfig({
+			auth: {
+				emailProvider: auth.emailProvider,
+				plugins: {
+					emailOTP: { overrideDefaultEmailVerification: false },
+				},
+			},
+		});
+		await apply(link, override);
+		expect((await get(projectId, branchId)).emailOTP).toEqual({
+			overrideDefaultEmailVerification: false,
+		});
+		await expectAuthNoop(link, options);
 	},
 );
 
@@ -190,7 +259,7 @@ e2eTest(
 		const config = defineConfig({
 			auth: {
 				allowLocalhost: false,
-				oauthProviders: {
+				socialProviders: {
 					github: { clientId: "example-app", clientSecret: secret },
 					apple: {
 						clientId: "example-app",
@@ -216,36 +285,41 @@ e2eTest(
 			);
 			expect(error.cause).toBeUndefined();
 			expect(JSON.stringify(error)).toContain(
-				"auth.oauthProviders.github.clientSecret",
+				"auth.socialProviders.github.clientSecret",
 			);
 		}
 	},
 );
 
-e2eTest("configures the OAuth provider on a root branch", async ({ track }) => {
+e2eTest("round-trips MCP and CIMD on a root branch", async ({ track }) => {
 	const options = await root(track);
+	const mcp = {
+		loginPage: "https://example.org/login",
+		consentPage: "https://example.org/consent",
+		resources: ["https://example.org/api"],
+		resource: "https://example.org/mcp",
+		allowDynamicClientRegistration: true,
+	};
 	const config = defineConfig({
 		auth: {
-			trustedDomains: ["https://example.org"],
-			plugins: {
-				oauthProvider: {
-					loginPage: "https://example.org/login",
-					consentPage: "https://example.org/consent",
-					resources: [{ identifier: "https://example.org/api" }],
-					mcp: {
-						resource: "https://example.org/mcp",
-						clientIdMetadataDocuments: true,
-					},
-				},
-			},
+			trustedOrigins: ["https://example.org"],
+			plugins: { mcp, cimd: true },
 		},
 	});
 	await apply(config, options);
 	expect(
-		(await plan(config, options)).applied.every(
-			(change) => change.action === "noop",
-		),
-	).toBe(true);
+		await options.get(options.projectId, options.branchId),
+	).toMatchObject({
+		oauthProvider: { enabled: true, ...mcp, cimd: true },
+	});
+	const { config: pulled } = await inspect({
+		...options,
+		authSettings: true,
+	});
+	expect(pulled.auth).toMatchObject({ plugins: { mcp, cimd: true } });
+	expect(pulled.auth).not.toHaveProperty("plugins.oauthProvider");
+	await expectAuthNoop(pulled, options);
+	await expectAuthNoop(config, options);
 });
 
 e2eTest(
@@ -273,8 +347,7 @@ e2eTest(
 		const options = await root(track);
 		await apply(defineConfig({ auth: { logsExport: false } }), options);
 		expect(
-			(await options.get(options.projectId, options.branchId, {}))
-				.logs_export?.enabled,
+			(await options.get(options.projectId, options.branchId)).logsExport,
 		).toBe(false);
 	},
 );

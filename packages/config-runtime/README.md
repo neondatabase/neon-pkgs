@@ -31,8 +31,18 @@ import { inspect, plan, apply } from "@neon/config-runtime/v1";
 
 See [`@neon/config`](../config) for authoring the `neon.ts` policy these operate on.
 
-`apply` and `pushConfig` configure [Neon Auth](../config/README.md#neon-auth) when enabling it and treat subsequent differences as overrides. For example, `auth: { allowLocalhost: false }` leaves other settings alone. `updateExisting: true` also resends declared credentials that Neon masks. `plan` reports only detectable changes. `PushResult.notices` reports the root-only OAuth provider plugin on child branches. If an Auth update fails partway through, `error.details.applied` lists completed changes. Custom `NeonApi` adapters need `getNeonAuthSettings` and `updateNeonAuthSettings` for policies with Auth settings.
-
 `apply` / `pushConfig` treat explicit `dataApi: false` as a Data API delete (override).
 Omitting `dataApi` leaves an existing integration alone.
 For an existing Data API, `dataApi: { settings: { dbMaxRows: 500 } }` updates the row limit and preserves the other settings reported by the branch when the plan was built.
+
+## Managed Better Auth
+
+When Auth is enabled, `pullConfig` and `inspect` return `auth: true` in `config` by default. Pass `authSettings: true` to read [Managed Better Auth settings](../config/README.md#managed-better-auth). Both omit custom social provider credentials, SMTP credentials, and enabled webhook destinations.
+
+```ts
+const { config } = await inspect({ projectId, branchId, apiKey, authSettings: true });
+```
+
+`apply` and `pushConfig` configure Auth when enabling it and treat subsequent differences as overrides. `plan` reports only detectable changes. Passing `updateExisting: true` explicitly also resends declared credentials that Neon masks. `PushResult.notices` reports when a child branch skips root-only plugins.
+
+If an Auth update fails partway through, `error.details.applied` lists completed changes. Review the remaining changes with `plan` before retrying. Custom `NeonApi` adapters need `getNeonAuthSettings` and `updateNeonAuthSettings` for policies with Auth settings.

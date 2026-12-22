@@ -163,41 +163,102 @@ export interface ServiceToggle {
  */
 export type ServiceToggleInput = boolean | ServiceToggle;
 
-export interface AuthCredentials {
+export interface AuthCredentials extends ServiceToggle {
 	clientId: string | undefined;
 	/** Neon masks the stored secret. Pass `--update-existing` to rotate it without changing another field. */
 	clientSecret: string | undefined;
 }
 
+type SocialProvider<Credentials extends AuthCredentials = AuthCredentials> =
+	| Credentials
+	| { enabled: false };
+
+export interface AuthOAuthProviderConfig extends ServiceToggle {
+	loginPage?: string;
+	consentPage?: string;
+	resources?: readonly string[];
+}
+
+export interface AuthMcpConfig extends AuthOAuthProviderConfig {
+	resource: string;
+	allowDynamicClientRegistration?: boolean;
+}
+
+export type AuthPlugins = {
+	emailOTP?: {
+		/** Use a one-time code for email verification (true) or a link (false). */
+		overrideDefaultEmailVerification: boolean;
+	};
+	magicLink?:
+		| boolean
+		| {
+				enabled?: boolean;
+				/** Seconds, 300 to 86400 in multiples of 60. */
+				expiresIn?: number;
+				disableSignUp?: boolean;
+		  };
+	phoneNumber?:
+		| boolean
+		| {
+				enabled?: boolean;
+				/** Seconds, 60 to 600. */
+				expiresIn?: number;
+		  };
+	organization?:
+		| boolean
+		| {
+				enabled?: boolean;
+				organizationLimit?: number;
+				membershipLimit?: number;
+				creatorRole?: "admin" | "owner";
+				sendInvitationEmail?: boolean;
+		  };
+} & (
+	| {
+			oauthProvider?: boolean | AuthOAuthProviderConfig;
+			mcp?: never;
+			cimd?: never;
+	  }
+	| {
+			oauthProvider?: never;
+			mcp: AuthMcpConfig;
+			cimd?: boolean;
+	  }
+);
+
 export interface AuthConfig extends ServiceToggle {
-	name?: string;
+	appName?: string;
 	allowLocalhost?: boolean;
-	trustedDomains?: readonly string[];
+	/** Complete list of trusted origins. Omit to preserve the current list. */
+	trustedOrigins?: readonly string[];
 	logsExport?: boolean;
 	emailAndPassword?: {
 		enabled?: boolean;
-		emailVerificationMethod?: "link" | "otp";
 		requireEmailVerification?: boolean;
-		autoSignInAfterVerification?: boolean;
-		sendVerificationEmailOnSignUp?: boolean;
-		sendVerificationEmailOnSignIn?: boolean;
 		disableSignUp?: boolean;
 		revokeSessionsOnPasswordReset?: boolean;
 	};
-	oauthProviders?: {
-		google?: boolean | AuthCredentials;
-		github?: false | AuthCredentials;
-		discord?: false | AuthCredentials;
-		vercel?: false | AuthCredentials;
-		microsoft?:
-			| false
-			| (AuthCredentials & { tenantId?: string | undefined });
-		apple?:
-			| false
-			| (AuthCredentials & {
-					teamId: string | undefined;
-					keyId: string | undefined;
-			  });
+	emailVerification?: {
+		sendOnSignUp?: boolean;
+		sendOnSignIn?: boolean;
+		autoSignInAfterVerification?: boolean;
+	};
+	/** Set a provider to `{ enabled: false }` to remove it. */
+	socialProviders?: {
+		/** `true` uses Neon's shared Google credentials. */
+		google?: true | SocialProvider;
+		github?: SocialProvider;
+		discord?: SocialProvider;
+		vercel?: SocialProvider;
+		microsoft?: SocialProvider<
+			AuthCredentials & { tenantId?: string | undefined }
+		>;
+		apple?: SocialProvider<
+			AuthCredentials & {
+				teamId: string | undefined;
+				keyId: string | undefined;
+			}
+		>;
 	};
 	emailProvider?:
 		| "shared"
@@ -209,45 +270,7 @@ export interface AuthConfig extends ServiceToggle {
 				senderEmail: string;
 				senderName?: string;
 		  };
-	plugins?: {
-		magicLink?:
-			| boolean
-			| {
-					enabled?: boolean;
-					/** Minutes, 5 to 1440. */
-					expiresIn?: number;
-					disableSignUp?: boolean;
-			  };
-		phoneNumber?:
-			| boolean
-			| {
-					enabled?: boolean;
-					/** Seconds, 60 to 600. */
-					otpExpiresIn?: number;
-			  };
-		organization?:
-			| boolean
-			| {
-					enabled?: boolean;
-					organizationLimit?: number;
-					membershipLimit?: number;
-					creatorRole?: "admin" | "owner";
-					sendInvitationEmail?: boolean;
-			  };
-		oauthProvider?:
-			| boolean
-			| {
-					enabled?: boolean;
-					loginPage?: string;
-					consentPage?: string;
-					resources?: readonly { identifier: string }[];
-					mcp?: {
-						resource: string;
-						dynamicRegistration?: boolean;
-						clientIdMetadataDocuments?: boolean;
-					};
-			  };
-	};
+	plugins?: AuthPlugins;
 	webhooks?:
 		| false
 		| {

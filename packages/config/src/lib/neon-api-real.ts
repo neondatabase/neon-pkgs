@@ -65,10 +65,17 @@ import {
 } from "@neon/sdk/raw";
 import { z } from "zod";
 import {
+	authPluginsToSnapshot,
+	emailAndPasswordPatch,
+	magicLinkPatch,
+	oauthProviderPatch,
+	organizationPatch,
+	phoneNumberPatch,
+} from "./auth-mapping.js";
+import {
 	type AuthMutation,
 	assertAuthCredentials,
 	type NeonAuthSettingsSnapshot,
-	unknownSecret,
 } from "./auth-settings.js";
 import { formatSuspendTimeout, parseSuspendTimeout } from "./duration.js";
 import { ErrorCode, PlatformError } from "./errors.js";
@@ -1117,7 +1124,7 @@ class RealNeonApi implements NeonApi {
 	async getNeonAuthSettings(
 		projectId: string,
 		branchId: string,
-		desired: AuthConfig,
+		desired?: AuthConfig,
 	): Promise<NeonAuthSettingsSnapshot> {
 		const options = {
 			client: this.client,
@@ -1129,57 +1136,31 @@ class RealNeonApi implements NeonApi {
 				const [plugins, domains, webhooks, integration] =
 					await Promise.all([
 						getNeonAuthPluginConfigs(options),
-						desired.trustedDomains !== undefined
+						desired === undefined ||
+						desired.trustedOrigins !== undefined
 							? listBranchNeonAuthTrustedDomains(options)
 							: undefined,
-						desired.webhooks !== undefined
+						desired === undefined || desired.webhooks !== undefined
 							? getNeonAuthWebhookConfig(options)
 							: undefined,
-						desired.name !== undefined
+						desired === undefined || desired.appName !== undefined
 							? rawGetNeonAuth(options)
 							: undefined,
 					]);
-				const {
-					email_provider: email,
-					oauth_providers,
-					...rest
-				} = unwrap(plugins);
-				const result: NeonAuthSettingsSnapshot = {
-					...rest,
-					oauth_providers: oauth_providers?.map(
-						({ client_secret: _, ...provider }) => provider,
-					),
-				};
-				if (integration) result.name = unwrap(integration).name;
+				const result = authPluginsToSnapshot(unwrap(plugins), desired);
+				if (integration) result.appName = unwrap(integration).name;
 				if (domains)
-					result.trustedDomains = unwrap(domains).domains.map(
+					result.trustedOrigins = unwrap(domains).domains.map(
 						(item) => item.domain,
 					);
-				if (webhooks) result.webhooks = unwrap(webhooks);
-				if (email?.type === "shared")
-					result.email_provider = { type: "shared" };
-				if (email?.type === "standard") {
-					result.email_provider = {
-						type: "standard",
-						port: email.port,
-						sender_email: email.sender_email,
-						sender_name: email.sender_name,
+				if (webhooks) {
+					const config = unwrap(webhooks);
+					result.webhooks = {
+						enabled: config.enabled,
+						url: config.webhook_url,
+						events: config.enabled_events,
+						timeoutSeconds: config.timeout_seconds,
 					};
-					const smtp = desired.emailProvider;
-					if (typeof smtp === "object") {
-						result.smtpPasswordUnknown = unknownSecret(
-							email.password,
-						);
-						result.smtpDrift = (
-							["host", "username", "password"] as const
-						).filter(
-							(field) =>
-								!(
-									field === "password" &&
-									result.smtpPasswordUnknown
-								) && email[field] !== smtp[field],
-						);
-					}
 				}
 				return result;
 			},
@@ -1196,7 +1177,7 @@ class RealNeonApi implements NeonApi {
 	): Promise<void> {
 		if (
 			mutation.resource === "emailProvider" ||
-			mutation.resource === "oauthProviders"
+			mutation.resource === "socialProviders"
 		) {
 			assertAuthCredentials(desired);
 		}
@@ -1204,10 +1185,10 @@ class RealNeonApi implements NeonApi {
 		const options = { client: this.client, path };
 		const write = async () => {
 			switch (mutation.resource) {
-				case "name":
+				case "appName":
 					return updateNeonAuthConfig({
 						...options,
-						body: { name: mutation.name },
+						body: { name: mutation.appName },
 					});
 				case "allowLocalhost":
 					return updateNeonAuthAllowLocalhost({
@@ -1222,55 +1203,57 @@ class RealNeonApi implements NeonApi {
 				case "emailAndPassword":
 					return updateNeonAuthEmailAndPasswordConfig({
 						...options,
-						body: mutation.body,
+						body: emailAndPasswordPatch(mutation.body),
 					});
 				case "magicLink":
 					return updateNeonAuthMagicLinkPlugin({
 						...options,
-						body: mutation.body,
+						body: magicLinkPatch(mutation.body),
 					});
 				case "phoneNumber":
 					return updateNeonAuthPhoneNumberPlugin({
 						...options,
-						body: mutation.body,
+						body: phoneNumberPatch(mutation.body),
 					});
 				case "organization":
 					return updateNeonAuthOrganizationPlugin({
 						...options,
-						body: mutation.body,
+						body: organizationPatch(mutation.body),
 					});
 				case "oauthProvider":
 					return updateNeonAuthOAuthProviderPlugin({
 						...options,
-						body: mutation.body,
+						body: oauthProviderPatch(mutation.body),
 					});
 				case "webhooks":
 					return updateNeonAuthWebhookConfig({
 						...options,
 						body: {
-							...mutation.body,
+							enabled: mutation.body.enabled,
+							enabled_events: mutation.body.events?.slice(),
+							timeout_seconds: mutation.body.timeoutSeconds,
 							webhook_url: desired.webhooks
 								? desired.webhooks.url
-								: current?.webhooks?.webhook_url,
+								: current?.webhooks?.url,
 						},
 					});
-				case "trustedDomains":
+				case "trustedOrigins":
 					return mutation.action === "add"
 						? addBranchNeonAuthTrustedDomain({
 								...options,
 								body: {
 									auth_provider: "better_auth",
-									domain: mutation.domain,
+									domain: mutation.origin,
 								},
 							})
 						: deleteBranchNeonAuthTrustedDomain({
 								...options,
 								body: {
 									auth_provider: "better_auth",
-									domains: [{ domain: mutation.domain }],
+									domains: [{ domain: mutation.origin }],
 								},
 							});
-				case "oauthProviders": {
+				case "socialProviders": {
 					const { id } = mutation;
 					const providerPath = { ...path, oauth_provider_id: id };
 					if (mutation.action === "remove")
@@ -1278,11 +1261,18 @@ class RealNeonApi implements NeonApi {
 							...options,
 							path: providerPath,
 						});
-					const entry = desired.oauthProviders?.[id];
+					const entry = desired.socialProviders?.[id];
 					const body =
-						typeof entry === "object"
+						typeof entry === "object" && "clientSecret" in entry
 							? {
-									...mutation.body,
+									client_id: mutation.body?.clientId,
+									microsoft_tenant_id:
+										mutation.body?.tenantId,
+									apple_team_id: mutation.body?.teamId,
+									apple_key_id:
+										"keyId" in entry
+											? entry.keyId
+											: undefined,
 									client_secret: entry.clientSecret,
 								}
 							: {};
@@ -1299,9 +1289,15 @@ class RealNeonApi implements NeonApi {
 				}
 				case "emailProvider": {
 					const smtp = desired.emailProvider;
-					const body: NeonAuthEmailServerConfig = {
-						...mutation.body,
-					};
+					const body: NeonAuthEmailServerConfig =
+						mutation.body.type === "shared"
+							? { type: "shared" }
+							: {
+									type: "standard",
+									port: mutation.body.port,
+									sender_email: mutation.body.senderEmail,
+									sender_name: mutation.body.senderName,
+								};
 					if (body.type === "standard" && typeof smtp === "object") {
 						for (const field of mutation.fields)
 							body[field] = smtp[field];
@@ -1321,15 +1317,17 @@ class RealNeonApi implements NeonApi {
 			);
 		} catch (error) {
 			// A validation error can echo the request body, including inside its cause.
-			const fields =
-				mutation.resource === "webhooks"
-					? ["url"]
-					: mutation.resource === "emailProvider"
-						? mutation.fields
-						: mutation.resource === "oauthProviders" &&
-								mutation.body
-							? [`${mutation.id}.clientSecret`]
-							: [];
+			const fields: string[] = [];
+			if (mutation.resource === "webhooks") fields.push("url");
+			if (mutation.resource === "emailProvider")
+				fields.push(...mutation.fields);
+			if (
+				mutation.resource === "socialProviders" &&
+				mutation.action !== "remove" &&
+				typeof desired.socialProviders?.[mutation.id] === "object"
+			) {
+				fields.push(`${mutation.id}.clientSecret`);
+			}
 			if (fields.length === 0) throw error;
 			const status =
 				error instanceof PlatformError

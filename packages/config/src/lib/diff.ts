@@ -276,15 +276,16 @@ export function diffConfig(
 	diffServices({ config, remote, options, plan, conflicts });
 	diffSearch({ config, remote, options, plan, conflicts });
 	diffPreview({ config, remote, options, plan, conflicts });
+	const plugins = config.authSettings?.plugins;
 	if (
 		remote.branch.parentId &&
-		config.authSettings?.plugins?.oauthProvider !== undefined
+		(plugins?.mcp || plugins?.oauthProvider !== undefined)
 	) {
 		return {
 			plan,
 			conflicts,
 			notices: [
-				`Skipped auth.plugins.oauthProvider on ${remote.branch.name}: Neon supports this plugin only on root branches.`,
+				`Skipped ${plugins.mcp ? "auth.plugins.mcp" : "auth.plugins.oauthProvider"}${plugins.cimd !== undefined ? " and auth.plugins.cimd" : ""} on ${remote.branch.name}: Neon supports the OAuth provider only on root branches.`,
 			],
 		};
 	}

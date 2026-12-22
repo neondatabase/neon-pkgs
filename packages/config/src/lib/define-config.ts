@@ -9,6 +9,7 @@ import { normalizeExternalPackage } from "./external-packages.js";
 import { DEFAULT_PYTHON_ENTRYPOINT } from "./function-entries.js";
 import { splitFunctionEnv } from "./function-env.js";
 import {
+	authConfigSchema,
 	branchTuningSchema,
 	configInputSchema,
 	configInputUnknownKeyHints,
@@ -276,7 +277,14 @@ export function resolveConfig(
 	};
 	const realtime = resolveRealtime(realtimeInput);
 	if (realtime) resolved.realtime = realtime;
-	if (resolved.authEnabled && typeof config.auth === "object") {
+	if (typeof config.auth === "object") {
+		// Programmatic plan, apply and createBranch callers can pass an object without defineConfig.
+		const parsed = authConfigSchema.safeParse(config.auth);
+		if (!parsed.success) {
+			throw new ConfigValidationError(
+				formatZodIssues(parsed.error).map((issue) => `auth.${issue}`),
+			);
+		}
 		const { enabled: _, ...settings } = config.auth;
 		if (Object.values(settings).some((value) => value !== undefined)) {
 			resolved.authSettings = settings;

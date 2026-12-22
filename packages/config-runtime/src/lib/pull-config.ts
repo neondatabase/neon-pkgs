@@ -1,4 +1,6 @@
 import {
+	type AuthConfig,
+	type AuthPlugins,
 	type BranchTuning,
 	type BucketAccessLevel,
 	type ComputeSettings,
@@ -9,6 +11,7 @@ import {
 	ErrorCode,
 	LAKEBASE_SEARCH_EXTENSIONS,
 	type NeonApi,
+	type NeonAuthSettingsSnapshot,
 	type NeonBranchSnapshot,
 	type NeonBucketSnapshot,
 	type NeonCredentialMeta,
@@ -35,6 +38,8 @@ export interface PullConfigOptions {
 	api?: NeonApi;
 	/** Read the branch's Realtime state. Defaults to `true`. */
 	realtime?: boolean;
+	/** Read deployable, non-secret settings instead of the Auth toggle. */
+	authSettings?: boolean;
 	/**
 	 * Read whether Lakebase Search is installed. Defaults to `false`: it runs SQL in the
 	 * branch's database, which wakes a suspended compute.
@@ -250,7 +255,73 @@ export async function pullConfig(
 			searchInstalled,
 		},
 	);
+	if (options.authSettings && auth?.authProvider === "better_auth") {
+		if (!api.getNeonAuthSettings)
+			throw new PlatformError(
+				ErrorCode.FeatureUnavailable,
+				"Implement getNeonAuthSettings on this NeonApi adapter to pull Auth settings.",
+			);
+		pulled.config.auth = pulledAuth(
+			await api.getNeonAuthSettings(projectId, branchId),
+			!!branch.parentId,
+		);
+	}
 	return bucketsUnavailable ? { ...pulled, bucketsUnavailable } : pulled;
+}
+
+function pulledAuth(
+	live: NeonAuthSettingsSnapshot,
+	child: boolean,
+): AuthConfig {
+	const {
+		appName,
+		trustedOrigins,
+		allowLocalhost,
+		logsExport,
+		emailAndPassword,
+		emailVerification,
+		emailOTP,
+		magicLink,
+		phoneNumber,
+		organization,
+		oauthProvider,
+	} = live;
+	const common = { emailOTP, magicLink, phoneNumber, organization };
+	let plugins: AuthPlugins = common;
+	if (oauthProvider && !child) {
+		const { resource, allowDynamicClientRegistration, cimd, ...provider } =
+			oauthProvider;
+		plugins = resource
+			? {
+					...common,
+					mcp: {
+						...provider,
+						resource,
+						allowDynamicClientRegistration,
+					},
+					cimd,
+				}
+			: { ...common, oauthProvider: provider };
+	}
+	// Omitting a credential-bearing setting preserves it when the result is reapplied.
+	const auth: AuthConfig = {
+		appName,
+		trustedOrigins,
+		allowLocalhost,
+		logsExport,
+		emailAndPassword,
+		emailVerification,
+		plugins,
+	};
+	if (
+		live.socialProviders?.some(
+			(p) => p.id === "google" && p.type === "shared",
+		)
+	)
+		auth.socialProviders = { google: true };
+	if (live.emailProvider?.type === "shared") auth.emailProvider = "shared";
+	if (live.webhooks?.enabled === false) auth.webhooks = false;
+	return auth;
 }
 
 function responseOf(

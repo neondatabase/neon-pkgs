@@ -609,12 +609,12 @@ export class FakeNeonApi implements NeonApi {
 			);
 		return (
 			this.authSettings.get(key) ?? {
-				allow_localhost: true,
-				logs_export: { enabled: true },
-				email_provider: { type: "shared" },
-				oauth_providers: [{ id: "google", type: "shared" }],
+				allowLocalhost: true,
+				logsExport: true,
+				emailProvider: { type: "shared" },
+				socialProviders: [{ id: "google", type: "shared" }],
 				webhooks: { enabled: false },
-				trustedDomains: [],
+				trustedOrigins: [],
 			}
 		);
 	}
@@ -622,7 +622,7 @@ export class FakeNeonApi implements NeonApi {
 	async getNeonAuthSettings(
 		projectId: string,
 		branchId: string,
-		desired: AuthConfig,
+		desired?: AuthConfig,
 	): Promise<NeonAuthSettingsSnapshot> {
 		this.history.push({
 			method: "getNeonAuthSettings",
@@ -630,6 +630,11 @@ export class FakeNeonApi implements NeonApi {
 		});
 		const key = `${projectId}:${branchId}`;
 		const settings = clone(this.settingsFor(key));
+		if (!desired) return settings;
+		if (desired.appName === undefined) delete settings.appName;
+		if (desired.trustedOrigins === undefined)
+			delete settings.trustedOrigins;
+		if (desired.webhooks === undefined) delete settings.webhooks;
 		const server = this.smtp.get(key);
 		const wanted = desired.emailProvider;
 		if (typeof server === "object" && typeof wanted === "object") {
@@ -653,27 +658,35 @@ export class FakeNeonApi implements NeonApi {
 			args: [projectId, branchId, clone(mutation)],
 		});
 		switch (mutation.resource) {
-			case "name":
-				state.name = mutation.name;
+			case "appName":
+				state.appName = mutation.appName;
 				break;
 			case "allowLocalhost":
-				state.allow_localhost = mutation.enabled;
-				break;
 			case "logsExport":
-				state.logs_export = { enabled: mutation.enabled };
+				state[mutation.resource] = mutation.enabled;
 				break;
-			case "emailAndPassword":
-				state.email_and_password = {
-					...state.email_and_password,
-					...mutation.body,
-				};
+			case "emailAndPassword": {
+				const { emailAndPassword, emailVerification, emailOTP } =
+					mutation.body;
+				if (emailAndPassword)
+					state.emailAndPassword = {
+						...state.emailAndPassword,
+						...emailAndPassword,
+					};
+				if (emailVerification)
+					state.emailVerification = {
+						...state.emailVerification,
+						...emailVerification,
+					};
+				if (emailOTP) state.emailOTP = emailOTP;
 				break;
+			}
 			case "magicLink":
-				state.magic_link = { ...state.magic_link, ...mutation.body };
+				state.magicLink = { ...state.magicLink, ...mutation.body };
 				break;
 			case "phoneNumber":
-				state.phone_number = {
-					...state.phone_number,
+				state.phoneNumber = {
+					...state.phoneNumber,
 					...mutation.body,
 				};
 				break;
@@ -684,44 +697,47 @@ export class FakeNeonApi implements NeonApi {
 				};
 				break;
 			case "oauthProvider":
-				state.oauth_provider = {
+				state.oauthProvider = {
 					enabled: false,
-					...state.oauth_provider,
+					...state.oauthProvider,
 					...mutation.body,
 				};
 				break;
 			case "webhooks":
 				state.webhooks = {
 					...mutation.body,
-					webhook_url: desired.webhooks
+					url: desired.webhooks
 						? desired.webhooks.url
-						: state.webhooks?.webhook_url,
+						: state.webhooks?.url,
 				};
 				break;
 			case "emailProvider":
-				state.email_provider = {
-					...state.email_provider,
-					...mutation.body,
-				};
+				state.emailProvider =
+					mutation.body.type === "shared"
+						? mutation.body
+						: {
+								...state.emailProvider,
+								...mutation.body,
+							};
 				this.smtp.set(key, desired.emailProvider);
 				break;
-			case "trustedDomains": {
-				const domains = new Set(state.trustedDomains);
-				if (mutation.action === "add") domains.add(mutation.domain);
-				else domains.delete(mutation.domain);
-				state.trustedDomains = [...domains];
+			case "trustedOrigins": {
+				const origins = new Set(state.trustedOrigins);
+				if (mutation.action === "add") origins.add(mutation.origin);
+				else origins.delete(mutation.origin);
+				state.trustedOrigins = [...origins];
 				break;
 			}
-			case "oauthProviders": {
-				const existing = state.oauth_providers?.find(
+			case "socialProviders": {
+				const existing = state.socialProviders?.find(
 					(entry) => entry.id === mutation.id,
 				);
-				state.oauth_providers =
-					state.oauth_providers?.filter(
+				state.socialProviders =
+					state.socialProviders?.filter(
 						(entry) => entry.id !== mutation.id,
 					) ?? [];
 				if (mutation.action !== "remove")
-					state.oauth_providers.push({
+					state.socialProviders.push({
 						...existing,
 						id: mutation.id,
 						type: mutation.body ? "standard" : "shared",

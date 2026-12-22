@@ -103,22 +103,32 @@ export const serviceToggleInputSchema = z.union([
 	serviceToggleSchema,
 ]);
 
-const credential = z.string().optional();
-const oauthCredentials = z.strictObject({
+const authFlag = z.boolean().optional();
+// The property must be present, but process.env may be unset until deploy.
+const credential = z.string().or(z.undefined());
+const socialCredentials = z.strictObject({
+	enabled: authFlag,
 	clientId: credential,
 	clientSecret: credential,
 });
-const oauthProvider = z
-	.union([z.literal(false), oauthCredentials], {
-		error: "Only Google supports shared credentials. Supply clientId and clientSecret or set the provider to false.",
-	})
+const removeProvider = z.strictObject({ enabled: z.literal(false) });
+const socialProviderError = {
+	error: "Only Google supports shared credentials. Supply clientId and clientSecret or set { enabled: false } to remove the provider.",
+};
+const socialProvider = z
+	.union([socialCredentials, removeProvider], socialProviderError)
 	.optional();
-const authFlag = z.boolean().optional();
 const authUrl = z.url().refine((value) => {
 	if (!URL.canParse(value)) return true;
 	const url = new URL(value);
 	return !url.username && !url.password;
 }, "URL must not contain credentials");
+
+const oauthOptions = {
+	loginPage: authUrl.optional(),
+	consentPage: authUrl.optional(),
+	resources: z.array(authUrl).optional(),
+};
 
 function plugin<T extends z.ZodRawShape>(shape: T) {
 	return z
@@ -129,42 +139,60 @@ function plugin<T extends z.ZodRawShape>(shape: T) {
 export const authConfigSchema = z
 	.strictObject({
 		enabled: authFlag,
-		name: z.string().min(1).optional(),
+		appName: z.string().min(1).optional(),
 		allowLocalhost: authFlag,
-		trustedDomains: z.array(z.string().min(1)).optional(),
+		trustedOrigins: z.array(z.string().min(1)).optional(),
 		logsExport: authFlag,
 		emailAndPassword: z
 			.strictObject({
 				enabled: authFlag,
-				emailVerificationMethod: z.enum(["link", "otp"]).optional(),
 				requireEmailVerification: authFlag,
-				autoSignInAfterVerification: authFlag,
-				sendVerificationEmailOnSignUp: authFlag,
-				sendVerificationEmailOnSignIn: authFlag,
 				disableSignUp: authFlag,
 				revokeSessionsOnPasswordReset: authFlag,
 			})
 			.optional(),
-		oauthProviders: z
+		emailVerification: z
 			.strictObject({
-				google: z.union([z.boolean(), oauthCredentials]).optional(),
-				github: oauthProvider,
-				discord: oauthProvider,
-				vercel: oauthProvider,
+				sendOnSignUp: authFlag,
+				sendOnSignIn: authFlag,
+				autoSignInAfterVerification: authFlag,
+			})
+			.optional(),
+		socialProviders: z
+			.strictObject({
+				google: z
+					.union(
+						[z.literal(true), socialCredentials, removeProvider],
+						{
+							error: "Set Google to true for shared credentials, supply clientId and clientSecret, or set { enabled: false } to remove it.",
+						},
+					)
+					.optional(),
+				github: socialProvider,
+				discord: socialProvider,
+				vercel: socialProvider,
 				microsoft: z
-					.union([
-						z.literal(false),
-						oauthCredentials.extend({ tenantId: credential }),
-					])
+					.union(
+						[
+							socialCredentials.extend({
+								tenantId: credential.optional(),
+							}),
+							removeProvider,
+						],
+						socialProviderError,
+					)
 					.optional(),
 				apple: z
-					.union([
-						z.literal(false),
-						oauthCredentials.extend({
-							teamId: credential,
-							keyId: credential,
-						}),
-					])
+					.union(
+						[
+							socialCredentials.extend({
+								teamId: credential,
+								keyId: credential,
+							}),
+							removeProvider,
+						],
+						socialProviderError,
+					)
 					.optional(),
 			})
 			.optional(),
@@ -172,10 +200,10 @@ export const authConfigSchema = z
 			.union([
 				z.literal("shared"),
 				z.strictObject({
-					host: credential,
+					host: credential.optional(),
 					port: z.int().positive().max(65535),
-					username: credential,
-					password: credential,
+					username: credential.optional(),
+					password: credential.optional(),
 					senderEmail: z.email(),
 					senderName: z.string().optional(),
 				}),
@@ -183,12 +211,22 @@ export const authConfigSchema = z
 			.optional(),
 		plugins: z
 			.strictObject({
+				emailOTP: z
+					.strictObject({
+						overrideDefaultEmailVerification: z.boolean(),
+					})
+					.optional(),
 				magicLink: plugin({
-					expiresIn: z.int().min(5).max(1440).optional(),
+					expiresIn: z
+						.int()
+						.min(300)
+						.max(86400)
+						.multipleOf(60)
+						.optional(),
 					disableSignUp: authFlag,
 				}),
 				phoneNumber: plugin({
-					otpExpiresIn: z.int().min(60).max(600).optional(),
+					expiresIn: z.int().min(60).max(600).optional(),
 				}),
 				organization: plugin({
 					organizationLimit: z.int32().positive().optional(),
@@ -196,21 +234,33 @@ export const authConfigSchema = z
 					creatorRole: z.enum(["admin", "owner"]).optional(),
 					sendInvitationEmail: authFlag,
 				}),
-				oauthProvider: plugin({
-					loginPage: authUrl.optional(),
-					consentPage: authUrl.optional(),
-					resources: z
-						.array(z.strictObject({ identifier: authUrl }))
-						.optional(),
-					mcp: z
-						.strictObject({
-							resource: authUrl,
-							dynamicRegistration: authFlag,
-							clientIdMetadataDocuments: authFlag,
-						})
-						.optional(),
-				}),
+				oauthProvider: plugin(oauthOptions),
+				mcp: z
+					.strictObject({
+						enabled: authFlag,
+						...oauthOptions,
+						resource: authUrl,
+						allowDynamicClientRegistration: authFlag,
+					})
+					.optional(),
+				cimd: authFlag,
 			})
+			.refine(
+				({ oauthProvider, mcp }) =>
+					oauthProvider === undefined || mcp === undefined,
+				{
+					path: ["mcp"],
+					message:
+						"Choose either oauthProvider or mcp. MCP includes the OAuth provider.",
+				},
+			)
+			.refine(
+				({ cimd, mcp }) => cimd === undefined || mcp !== undefined,
+				{
+					path: ["cimd"],
+					message: "cimd requires the mcp plugin.",
+				},
+			)
 			.optional(),
 		webhooks: z
 			.union([
@@ -1183,8 +1233,13 @@ export function formatZodIssues(
 function authIssues(issue: z.core.$ZodIssue): z.core.$ZodIssue[] {
 	if (issue.path[0] !== "auth" || issue.code !== "invalid_union")
 		return [issue];
-	const nested = issue.errors.flat().filter((child) => child.path.length);
-	return nested.length
+	// Prefer credential field errors over the alternative provider removal shape.
+	const nested = issue.errors.find((branch) =>
+		branch.some(
+			(child) => child.path.length || child.code === "unrecognized_keys",
+		),
+	);
+	return nested
 		? nested.flatMap((child) =>
 				authIssues({
 					...child,
