@@ -39,6 +39,7 @@ export function neon({ api = "shared/api.ts" }: NeonOptions = {}): Plugin {
 	const byEnvironment = new WeakMap<object, DevFunctions>();
 	const apiPath = () => resolve(project.dir, api);
 	const pathInProject = (id: string) => {
+		if (id.startsWith("\0")) return;
 		const [file = id] = id.split("?");
 		const path = relative(project.dir, file);
 		return isAbsolute(path) || path.startsWith("..") ? undefined : path;

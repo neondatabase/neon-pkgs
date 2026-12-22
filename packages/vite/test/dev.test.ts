@@ -111,6 +111,27 @@ test("editing server code restarts its Function, and a syntax error keeps the la
 	expect(await json(client.functionUrl("chat"))).toMatchObject({ pid });
 });
 
+test("the browser gets the client modules, and an error for server code", async () => {
+	const root = await copyFixture();
+	const { origin } = await startApp(root);
+	const get = async (path: string) => {
+		const response = await fetch(`${origin}${path}`);
+		return { status: response.status, text: await response.text() };
+	};
+	expect((await get("/web/main.ts")).status).toBe(200);
+	const endpoints = await get("/@id/__x00__virtual:neon/endpoints");
+	expect(endpoints.status).toBe(200);
+	expect(endpoints.text).toContain("projects.create");
+
+	await writeFile(
+		join(root, "web/bad.ts"),
+		'import { greeting } from "../server/greeting";\nconsole.log(greeting);\n',
+	);
+	const bad = await get("/web/bad.ts");
+	expect(bad.status).toBe(500);
+	expect(bad.text).toContain("web/bad.ts imports server/greeting.ts");
+});
+
 test("a Function that exits is reported with its name", async () => {
 	const { lines, logger } = collectLogs();
 	const { client } = await startApp(await copyFixture(), {
