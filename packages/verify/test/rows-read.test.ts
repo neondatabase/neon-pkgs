@@ -55,7 +55,7 @@ test("a seed that stops growing the table is inconclusive", async () => {
 	});
 	await expect(measuring).rejects.toBeInstanceOf(InconclusiveError);
 	await expect(measuring).rejects.toThrow(
-		"added 10 rows by size 100 to the tables that the query reads (tasks)",
+		"For size 100, `seed` added 0 of 90 rows to the tables that the query reads (tasks)",
 	);
 });
 
@@ -74,7 +74,7 @@ test("a seed that grows another table than the query reads is inconclusive", asy
 				),
 		}),
 	).rejects.toThrow(
-		"added 0 rows by size 100 to the tables that the query reads (tasks)",
+		"For size 100, `seed` added 0 of 100 rows to the tables that the query reads (tasks)",
 	);
 });
 

@@ -124,16 +124,18 @@ test("without a transaction, even the briefest lock is reported", async () => {
 test("without a transaction, a procedure can commit", async () => {
 	const pool = await testPool(`${tasks(1)}
 		CREATE PROCEDURE add_task() LANGUAGE plpgsql AS $$
-		BEGIN INSERT INTO tasks VALUES (2, '2'); COMMIT; END $$;
+		BEGIN INSERT INTO tasks VALUES (nextval('ids'), '2'); COMMIT; END $$;
+		CREATE SEQUENCE ids START 2;
 	`);
 	await rehearseMigration(pool, {
-		migrations: [{ name: "0001", statements: ["CALL add_task()"] }],
+		migrations: [
+			{ name: "0001", statements: ["-- add one\nCALL add_task()"] },
+		],
 		transaction: "none",
 	});
-	const { rows } = await pool.query(
-		"SELECT count(*)::int AS tasks FROM tasks",
-	);
-	expect(rows).toEqual([{ tasks: 2 }]);
+	// It ran once, or the sequence would be further along.
+	const { rows } = await pool.query("SELECT max(id) AS id FROM tasks");
+	expect(rows).toEqual([{ id: 2 }]);
 });
 
 test("a foreign key names both tables, and a new table is left out", async () => {

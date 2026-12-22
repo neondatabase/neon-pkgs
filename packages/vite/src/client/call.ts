@@ -22,6 +22,13 @@ export class CallError extends Error {
 	}
 }
 
+/** One tuple per endpoint, so that a name only goes with its own input. */
+type CallArguments<Name extends EndpointName> = {
+	[N in Name]: unknown extends Input<N>
+		? [name: N, input?: undefined, options?: CallOptions]
+		: [name: N, input: Input<N>, options?: CallOptions];
+}[Name];
+
 interface AnyInput {
 	params?: Record<string, unknown>;
 	query?: Record<string, unknown>;
@@ -35,10 +42,7 @@ interface AnyInput {
  * @throws {CallError} when the API answers with an error status.
  */
 export function call<Name extends EndpointName>(
-	name: Name,
-	...args: [NeedsInput<Name>] extends [never]
-		? [input?: undefined, options?: CallOptions]
-		: [input: Input<NeedsInput<Name>>, options?: CallOptions]
+	...args: CallArguments<Name>
 ): Promise<Result<Name>>;
 export async function call(
 	name: string,

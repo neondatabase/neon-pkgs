@@ -96,10 +96,3 @@ export type Result<Name extends EndpointName> =
 			? undefined
 			: Encoded<Success>
 		: never;
-
-/** The names in `Name` whose endpoint takes an input. */
-export type NeedsInput<Name extends EndpointName> = Name extends EndpointName
-	? unknown extends Input<Name>
-		? never
-		: Name
-	: never;

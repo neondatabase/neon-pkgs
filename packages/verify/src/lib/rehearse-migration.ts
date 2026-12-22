@@ -140,6 +140,7 @@ async function runAlone(
 	statement: string,
 	run: Run,
 ): Promise<BlockedWrites[]> {
+	if (CAN_COMMIT.test(statement)) return run(name, statement);
 	await session.query("BEGIN");
 	try {
 		const taken = await run(name, statement);
@@ -149,14 +150,16 @@ async function runAlone(
 		await session.query("ROLLBACK");
 		if (!(error instanceof MigrationStatementError)) throw error;
 		const { cause } = error;
-		if (!isRecord(cause) || !NEEDS_NO_TRANSACTION.has(cause.code))
-			throw error;
+		if (!isRecord(cause) || cause.code !== ACTIVE_TRANSACTION) throw error;
 		return run(name, statement);
 	}
 }
 
-/** `CREATE INDEX CONCURRENTLY` and the like, and a `CALL` whose procedure commits. */
-const NEEDS_NO_TRANSACTION = new Set<unknown>(["25001", "2D000"]);
+/** A procedure or an anonymous block can commit, which fails inside a transaction. */
+const CAN_COMMIT = /^(?:\s|--.*\n|\/\*[\s\S]*?\*\/)*(?:call|do)\b/i;
+
+/** Postgres refuses `CREATE INDEX CONCURRENTLY` and the like with this before it runs them. */
+const ACTIVE_TRANSACTION = "25001";
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
 	typeof value === "object" && value !== null;

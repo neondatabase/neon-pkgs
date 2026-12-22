@@ -44,17 +44,25 @@ export async function rowsRead(
 		const results: RowsReadResult[] = [];
 		let seeded = 0;
 		for (const size of sizes) {
+			// Postgres keeps counting for the session, so a rolled-back run can still be in there.
+			const before = await addedRows(client);
 			await seed(client, seeded + 1, size);
+			const requested = size - seeded;
 			seeded = size;
-			const added = await analyzeSeededTables(client);
+			const after = await addedRows(client);
+			// Without fresh statistics the planner still plans for the previous size.
+			if (after.size > 0) {
+				await client.query(`ANALYZE ${[...after.keys()].join(", ")}`);
+			}
 			const { buffers, tables } = await explain(client, query);
 			const rows = tables.reduce(
-				(sum, table) => sum + (added.get(table) ?? 0),
+				(sum, table) =>
+					sum + (after.get(table) ?? 0) - (before.get(table) ?? 0),
 				0,
 			);
-			if (rows < size) {
+			if (rows < requested) {
 				throw new InconclusiveError(
-					`\`seed\` added ${rows} rows by size ${size} to the tables that the query reads (${tables.join(", ") || "none"}). Insert every row from \`first\` to \`last\`.`,
+					`For size ${size}, \`seed\` added ${rows} of ${requested} rows to the tables that the query reads (${tables.join(", ") || "none"}). Insert every row from \`first\` to \`last\`.`,
 				);
 			}
 			results.push({ size, buffers });
@@ -73,22 +81,12 @@ export async function rowsRead(
 /** The table that a partition belongs to, or the table itself. */
 const ROOT_TABLE = "coalesce(pg_partition_root(relid), relid)::regclass::text";
 
-/**
- * Without fresh statistics the planner still plans for the previous size. Returns the rows
- * added so far by table.
- */
-async function analyzeSeededTables(
-	client: PoolClient,
-): Promise<Map<string, number>> {
+/** The rows that this session added in its open transaction, by table. */
+async function addedRows(client: PoolClient): Promise<Map<string, number>> {
 	const { rows } = await client.query<{ name: string; added: number }>(`
 		SELECT ${ROOT_TABLE} AS name, sum(n_tup_ins - n_tup_del)::float8 AS added
 		FROM pg_stat_xact_user_tables WHERE n_tup_ins > 0 GROUP BY 1
 	`);
-	if (rows.length > 0) {
-		await client.query(
-			`ANALYZE ${rows.map(({ name }) => name).join(", ")}`,
-		);
-	}
 	return new Map(rows.map(({ name, added }) => [name, added]));
 }
 
