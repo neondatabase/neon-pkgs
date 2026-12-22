@@ -26,7 +26,8 @@ export interface AuthOptions {
 }
 
 const BASE_PATH = "/api/auth";
-const EXPECTED_USER_HEADER = "x-neon-auth-user-id";
+/** Neon removes `x-neon-*` headers from requests to a deployed Function. */
+const EXPECTED_USER_HEADER = "x-expected-user-id";
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
 const CookieSecret = Schema.Redacted(

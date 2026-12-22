@@ -417,7 +417,7 @@ export const { handler } = HttpRouter.toWebHandler(app);
 
 An API that does not receive the cookie accepts a token instead. The page gets one from `GET /api/auth/token`, sends it as `Authorization: Bearer <token>`, and asks again when it expires after 15 minutes.
 
-A request can carry the ID of the user it was made for in `x-neon-auth-user-id`. It answers 403 when the session belongs to someone else, such as after signing in as another user in a second tab.
+A request can carry the ID of the user it was made for in `x-expected-user-id`. It answers 403 when the session belongs to someone else, such as after signing in as another user in a second tab. A page on another origin needs that header in the CORS `allowedHeaders`.
 
 ## UI Components
 

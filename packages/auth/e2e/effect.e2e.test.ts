@@ -93,7 +93,7 @@ test("a session without its cached copy gets one from the response", async () =>
 
 test("a request made for another user is refused", async () => {
 	const expecting = (id: string) =>
-		get("/me", { cookie: session, "x-neon-auth-user-id": id });
+		get("/me", { cookie: session, "x-expected-user-id": id });
 	expect((await expecting(userId)).status).toBe(200);
 	expect((await expecting("someone-else")).status).toBe(403);
 });
