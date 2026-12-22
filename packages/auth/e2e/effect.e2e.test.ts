@@ -101,6 +101,7 @@ test("a request made for another user is refused", async () => {
 test("the issued token identifies the user in an API without the cookie", async () => {
 	expect((await get("/api/auth/token")).status).toBe(401);
 	const issued = await get("/api/auth/token", { cookie: session });
+	expect(issued.headers.get("cache-control")).toBe("no-store");
 	const { token } = await issued.json();
 	const read = await withToken(token);
 	expect([read.status, await read.json()]).toEqual([200, email]);

@@ -42,6 +42,14 @@ test("the Auth routes refuse a write from another origin", async () => {
 	expect((await handler(signOut)).status).toBe(403);
 });
 
+test("the Auth routes refuse a path that leaves the Neon Auth API", async () => {
+	const { handler } = cookieApi(config, { origins: [origin] });
+	for (const path of ["..%2f..%2fother/auth/token", "token%3Fa", "a%5Cb"]) {
+		const response = await handler(request(`/api/auth/${path}`));
+		expect(response.status).toBe(404);
+	}
+});
+
 test("a missing or malformed bearer token answers 401 without fetching the keys", async () => {
 	const { handler } = tokenApi(config);
 	expect((await handler(request("/me"))).status).toBe(401);

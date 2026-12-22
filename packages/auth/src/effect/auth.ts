@@ -28,6 +28,14 @@ export interface AuthOptions {
 const BASE_PATH = "/api/auth";
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
+/** The path below `/api/auth`, or nothing when Neon Auth could read it as a path outside its API. */
+const authPath = (url: string) => {
+	const { pathname } = new URL(url);
+	if (!pathname.startsWith(`${BASE_PATH}/`)) return;
+	if (/%(2f|5c|3f|23)/i.test(pathname)) return;
+	return pathname.slice(BASE_PATH.length + 1);
+};
+
 const CookieSecret = Schema.Redacted(
 	Schema.String.check(Schema.isMinLength(32)),
 );
@@ -75,11 +83,14 @@ const make = Effect.fnUntraced(function* ({
 		/** Sends a request under `/api/auth` to Neon Auth and returns its response. */
 		proxy: Effect.fnUntraced(function* (request: Request) {
 			yield* checkOrigin(request);
-			const { pathname } = new URL(request.url);
-			return yield* send(
-				request,
-				pathname.slice(BASE_PATH.length + 1),
-			).pipe(Effect.withSpan("auth.proxy"));
+			const path = authPath(request.url);
+			if (path === undefined) return new Response(null, { status: 404 });
+			const response = yield* send(request, path).pipe(
+				Effect.withSpan("auth.proxy"),
+			);
+			// The body can be a session or a token.
+			response.headers.set("cache-control", "no-store");
+			return response;
 		}),
 
 		/** Finds the user of the session cookie, with the cookies that refresh the session. */
