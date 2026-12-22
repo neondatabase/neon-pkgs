@@ -1,0 +1,192 @@
+import { Config, Context, Effect, Layer, Redacted, Schema } from "effect";
+import {
+	Cookies,
+	HttpEffect,
+	HttpRouter,
+	HttpServerRequest,
+	HttpServerResponse,
+} from "effect/http";
+import { HttpApiError } from "effect/http-api";
+import {
+	extractNeonAuthCookies,
+	handleAuthProxyRequest,
+	NEON_AUTH_SESSION_COOKIE_NAME,
+	parseCookieValue,
+} from "@/server";
+import { Authenticated, CurrentUser, User } from "./authenticated";
+
+export interface AuthOptions {
+	/**
+	 * Origins of the pages that may use the session cookie, such as
+	 * `https://app.example.com`. A request from another one cannot change state.
+	 */
+	origins: readonly string[];
+	/** Shares the session cookie with the subdomains of this domain. */
+	cookieDomain?: string;
+}
+
+const BASE_PATH = "/api/auth";
+const EXPECTED_USER_HEADER = "x-neon-auth-user-id";
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+const CookieSecret = Schema.Redacted(
+	Schema.String.check(Schema.isMinLength(32)),
+);
+const Session = Schema.NullOr(Schema.Struct({ user: Schema.NullOr(User) }));
+
+const make = Effect.fnUntraced(function* ({
+	origins,
+	cookieDomain,
+}: AuthOptions) {
+	for (const origin of origins) {
+		if (!URL.canParse(origin) || new URL(origin).origin !== origin) {
+			return yield* Effect.die(
+				new TypeError(
+					`Auth.layer: ${JSON.stringify(origin)} is not an origin. Use a scheme and host without a path, such as "https://app.example.com".`,
+				),
+			);
+		}
+	}
+	const { href } = yield* Config.URL("NEON_AUTH_BASE_URL");
+	const secret = yield* Config.schema(
+		CookieSecret,
+		"NEON_AUTH_COOKIE_SECRET",
+	);
+
+	const send = (request: Request, path: string) =>
+		Effect.promise(() =>
+			handleAuthProxyRequest({
+				request,
+				path,
+				baseUrl: href.replace(/\/$/, ""),
+				cookieSecret: Redacted.value(secret),
+				domain: cookieDomain,
+			}),
+		);
+
+	const checkOrigin = Effect.fnUntraced(function* (request: Request) {
+		if (SAFE_METHODS.has(request.method)) return;
+		const origin = request.headers.get("origin");
+		if (origin === null || !origins.includes(origin)) {
+			return yield* new HttpApiError.Forbidden();
+		}
+	});
+
+	return {
+		/** Sends a request under `/api/auth` to Neon Auth and returns its response. */
+		proxy: Effect.fn("auth.proxy")(function* (request: Request) {
+			yield* checkOrigin(request);
+			const { pathname } = new URL(request.url);
+			return yield* send(request, pathname.slice(BASE_PATH.length + 1));
+		}),
+
+		/** Finds the user of the session cookie, with the cookies that refresh the session. */
+		session: Effect.fn("auth.session")(function* (request: Request) {
+			const cookie = extractNeonAuthCookies(request.headers);
+			if (
+				parseCookieValue(cookie, NEON_AUTH_SESSION_COOKIE_NAME) === null
+			) {
+				return yield* new HttpApiError.Unauthorized();
+			}
+			yield* checkOrigin(request);
+
+			const response = yield* send(
+				new Request(new URL(`${BASE_PATH}/get-session`, request.url), {
+					headers: { cookie },
+				}),
+				"get-session",
+			);
+			if (response.status === 401)
+				return yield* new HttpApiError.Unauthorized();
+			if (!response.ok)
+				return yield* new HttpApiError.ServiceUnavailable();
+			const session = yield* Effect.promise(() => response.json()).pipe(
+				Effect.flatMap(Schema.decodeUnknownEffect(Session)),
+				Effect.orDie,
+			);
+			const user = session?.user;
+			if (!user) return yield* new HttpApiError.Unauthorized();
+
+			const expected = request.headers.get(EXPECTED_USER_HEADER);
+			if (expected !== null && expected !== user.id) {
+				return yield* new HttpApiError.Forbidden();
+			}
+			return { user, setCookie: response.headers.getSetCookie() };
+		}),
+	};
+});
+
+/** Neon Auth sessions, kept in a cookie on the origin of this Function. */
+export class Auth extends Context.Service<
+	Auth,
+	Effect.Success<ReturnType<typeof make>>
+>()("@neon/auth/effect/Auth") {
+	/**
+	 * Provides `Auth`, and `Authenticated` backed by the session cookie. Reads
+	 * `NEON_AUTH_BASE_URL` and `NEON_AUTH_COOKIE_SECRET`, which needs 32 characters or more.
+	 */
+	static readonly layer = (
+		options: AuthOptions,
+	): Layer.Layer<Auth | Authenticated, Config.ConfigError> =>
+		Layer.effect(
+			Authenticated,
+			Effect.gen(function* () {
+				const auth = yield* Auth;
+				return (handler) =>
+					Effect.gen(function* () {
+						const request = yield* webRequest;
+						const { user, setCookie } =
+							yield* auth.session(request);
+						if (setCookie.length > 0) {
+							const cookies = Cookies.fromSetCookie(setCookie);
+							yield* HttpEffect.appendPreResponseHandler(
+								(_, response) =>
+									Effect.succeed(
+										HttpServerResponse.mergeCookies(
+											response,
+											cookies,
+										),
+									),
+							);
+						}
+						return yield* Effect.provideService(
+							handler,
+							CurrentUser,
+							user,
+						);
+					});
+			}),
+		).pipe(Layer.provideMerge(Layer.effect(Auth, make(options))));
+
+	/**
+	 * Serves the Neon Auth API under `/api/auth`, for sign-up, sign-in, sign-out and
+	 * `GET /api/auth/token`. Merge it with your handlers.
+	 */
+	static readonly routes: Layer.Layer<
+		never,
+		never,
+		Auth | HttpRouter.HttpRouter
+	> = HttpRouter.use((router) =>
+		Effect.gen(function* () {
+			const auth = yield* Auth;
+			yield* router.add(
+				"*",
+				`${BASE_PATH}/*`,
+				webRequest.pipe(
+					Effect.flatMap(auth.proxy),
+					Effect.map(HttpServerResponse.fromWeb),
+					Effect.catchTag("Forbidden", () =>
+						Effect.succeed(
+							HttpServerResponse.empty({ status: 403 }),
+						),
+					),
+				),
+			);
+		}),
+	);
+}
+
+const webRequest = Effect.flatMap(
+	HttpServerRequest.HttpServerRequest,
+	(request) => Effect.orDie(HttpServerRequest.toWeb(request)),
+);

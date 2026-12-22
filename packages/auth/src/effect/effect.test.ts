@@ -1,0 +1,86 @@
+import { expect, test } from "vitest";
+import { cookieApi, tokenApi } from "./test-api";
+
+const origin = "https://app.example.com";
+// Nothing listens on this port, so a request that gets as far as Neon Auth answers 503.
+const config = {
+	NEON_AUTH_BASE_URL: "http://127.0.0.1:9/neondb/auth",
+	NEON_AUTH_JWKS_URL: "http://127.0.0.1:9/neondb/auth/.well-known/jwks.json",
+	NEON_AUTH_COOKIE_SECRET: "0123456789abcdef0123456789abcdef",
+};
+const cookie = "__Secure-neon-auth.session_token=abc.def";
+const request = (path: string, init?: RequestInit) =>
+	new Request(`https://api.example.com${path}`, init);
+
+test("a request without a session cookie answers 401 without asking Neon Auth", async () => {
+	const { handler } = cookieApi(config, { origins: [origin] });
+	expect((await handler(request("/me"))).status).toBe(401);
+	const other = request("/me", { headers: { cookie: "theme=dark" } });
+	expect((await handler(other)).status).toBe(401);
+});
+
+test("a write with the session cookie needs an allowed origin", async () => {
+	const { handler } = cookieApi(config, { origins: [origin] });
+	const write = (headers: Record<string, string>) =>
+		handler(
+			request("/me", { method: "POST", headers: { cookie, ...headers } }),
+		);
+	expect((await write({})).status).toBe(403);
+	expect((await write({ origin: "https://other.example.com" })).status).toBe(
+		403,
+	);
+	expect((await write({ origin: `${origin}.evil.com` })).status).toBe(403);
+	expect((await write({ origin })).status).toBe(503);
+});
+
+test("the Auth routes refuse a write from another origin", async () => {
+	const { handler } = cookieApi(config, { origins: [origin] });
+	const signOut = request("/api/auth/sign-out", {
+		method: "POST",
+		headers: { cookie, origin: "https://other.example.com" },
+	});
+	expect((await handler(signOut)).status).toBe(403);
+});
+
+test("a missing or malformed bearer token answers 401 without fetching the keys", async () => {
+	const { handler } = tokenApi(config);
+	expect((await handler(request("/me"))).status).toBe(401);
+	for (const authorization of ["Basic abc", "Bearer", "Bearer not-a-token"]) {
+		const response = await handler(
+			request("/me", { headers: { authorization } }),
+		);
+		expect(response.status).toBe(401);
+	}
+});
+
+test("a token answers 503 while the keys cannot be fetched", async () => {
+	const { handler } = tokenApi(config);
+	const part = (value: unknown) =>
+		Buffer.from(JSON.stringify(value)).toString("base64url");
+	const token = [part({ alg: "EdDSA", kid: "a" }), part({}), "AAAA"].join(
+		".",
+	);
+	const response = await handler(
+		request("/me", { headers: { authorization: `Bearer ${token}` } }),
+	);
+	expect(response.status).toBe(503);
+});
+
+test.each([
+	"https://app.example.com/",
+	"app.example.com",
+	"*",
+])("%s is refused as an origin", async (invalid) => {
+	const { handler } = cookieApi(config, { origins: [invalid] });
+	await expect(handler(request("/me"))).rejects.toThrow("is not an origin");
+});
+
+test("a short cookie secret names its variable and does not print it", async () => {
+	const { handler } = cookieApi(
+		{ ...config, NEON_AUTH_COOKIE_SECRET: "too-short" },
+		{ origins: [origin] },
+	);
+	const failure = await handler(request("/me")).catch(String);
+	expect(failure).toContain("NEON_AUTH_COOKIE_SECRET");
+	expect(failure).not.toContain("too-short");
+});

@@ -1,0 +1,114 @@
+import { Config, Context, Data, Effect, Layer, Schema } from "effect";
+import { HttpServerRequest } from "effect/http";
+import { HttpApiError, HttpApiMiddleware } from "effect/http-api";
+import { createRemoteJWKSet, errors, jwtVerify } from "jose";
+
+export const User = Schema.Struct({
+	id: Schema.String,
+	email: Schema.String,
+	name: Schema.String,
+});
+export type User = typeof User.Type;
+
+/** The user who made the request. `Authenticated` provides it to a handler. */
+export class CurrentUser extends Context.Service<CurrentUser, User>()(
+	"@neon/auth/effect/CurrentUser",
+) {}
+
+/**
+ * Middleware for the endpoints of an `HttpApi` that need a signed-in user. It answers 401
+ * without one, 403 for a request that the user did not make from an allowed page, and 503
+ * when Neon Auth cannot be reached.
+ *
+ * `Auth.layer` implements it with the session cookie and `Authenticated.layerToken` with a
+ * bearer token.
+ */
+export class Authenticated extends HttpApiMiddleware.Service<
+	Authenticated,
+	{ provides: CurrentUser }
+>()("@neon/auth/effect/Authenticated", {
+	error: [
+		HttpApiError.Unauthorized,
+		HttpApiError.Forbidden,
+		HttpApiError.ServiceUnavailable,
+	],
+}) {
+	/**
+	 * Accepts the short-lived token that `GET /api/auth/token` issues, sent as
+	 * `Authorization: Bearer <token>`. Use it in a Function that does not receive the session
+	 * cookie. Reads `NEON_AUTH_BASE_URL` and `NEON_AUTH_JWKS_URL`.
+	 */
+	static readonly layerToken: Layer.Layer<Authenticated, Config.ConfigError> =
+		Layer.effect(
+			Authenticated,
+			Effect.gen(function* () {
+				const { origin } = yield* Config.URL("NEON_AUTH_BASE_URL");
+				const keys = createRemoteJWKSet(
+					yield* Config.URL("NEON_AUTH_JWKS_URL"),
+				);
+				const verify = Effect.fn("auth.verifyToken")(function* (
+					token: string,
+				) {
+					const { payload } = yield* Effect.tryPromise({
+						try: () =>
+							jwtVerify(token, keys, {
+								algorithms: ["EdDSA"],
+								audience: origin,
+								issuer: origin,
+								requiredClaims: ["exp", "sub"],
+							}),
+						catch: (cause) => new TokenError({ cause }),
+					}).pipe(Effect.catchTag("TokenError", answer));
+					return yield* Schema.decodeUnknownEffect(User)({
+						...payload,
+						id: payload.sub,
+					}).pipe(
+						Effect.mapError(() => new HttpApiError.Unauthorized()),
+					);
+				});
+				return (handler) =>
+					Effect.gen(function* () {
+						const { headers } =
+							yield* HttpServerRequest.HttpServerRequest;
+						const token = /^Bearer (\S+)$/i.exec(
+							headers.authorization ?? "",
+						)?.[1];
+						if (token === undefined)
+							return yield* new HttpApiError.Unauthorized();
+						const user = yield* verify(token);
+						return yield* Effect.provideService(
+							handler,
+							CurrentUser,
+							user,
+						);
+					});
+			}),
+		);
+}
+
+/** Every other error means the keys could not be fetched, which says nothing about the token. */
+const REJECTED_TOKEN_CODES = new Set([
+	errors.JOSEAlgNotAllowed.code,
+	errors.JOSENotSupported.code,
+	errors.JWKSNoMatchingKey.code,
+	errors.JWSInvalid.code,
+	errors.JWSSignatureVerificationFailed.code,
+	errors.JWTClaimValidationFailed.code,
+	errors.JWTExpired.code,
+	errors.JWTInvalid.code,
+]);
+
+class TokenError extends Data.TaggedError("TokenError")<{
+	readonly cause: unknown;
+}> {}
+
+const answer = Effect.fnUntraced(function* ({ cause }: TokenError) {
+	if (
+		cause instanceof errors.JOSEError &&
+		REJECTED_TOKEN_CODES.has(cause.code)
+	) {
+		return yield* new HttpApiError.Unauthorized();
+	}
+	yield* Effect.logError("Could not read the Neon Auth keys", cause);
+	return yield* new HttpApiError.ServiceUnavailable();
+});

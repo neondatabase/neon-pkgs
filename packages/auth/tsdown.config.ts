@@ -41,6 +41,8 @@ export default defineConfig({
 		// Public framework-agnostic toolkit. Consumers: framework adapter
 		// authors (Hono, Remix, SolidStart, Express, …). See BUILDING-AN-ADAPTER.md.
 		"src/server/index.ts",
+
+		"src/effect/index.ts",
 	],
 	format: "esm",
 	// Entry declarations are emitted under the chunk name pattern, so with a hash
