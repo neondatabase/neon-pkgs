@@ -135,12 +135,16 @@ const GPT5_NO_SAMPLING = new Set([
  * default reasoning effort
  * (`Unsupported parameter: 'temperature' is not supported with this model`).
  * gpt-6-sol, gpt-6-luna and gpt-6-1-terra accept both when effort is `none`;
- * gpt-6-astra and gpt-6-1-sol reject effort `none`, so they never accept them.
+ * gpt-6-astra, gpt-6-1-sol, gpt-6-2-astra, gpt-6-2-sol and gpt-6-3-astra reject
+ * effort `none`, so they never accept them.
  * Exact ids: a future gpt-6-* is unmeasured.
  */
 const GPT6_NO_SAMPLING = new Set([
 	"gpt-6-1-sol",
 	"gpt-6-1-terra",
+	"gpt-6-2-astra",
+	"gpt-6-2-sol",
+	"gpt-6-3-astra",
 	"gpt-6-astra",
 	"gpt-6-luna",
 	"gpt-6-sol",
