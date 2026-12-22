@@ -75,6 +75,10 @@ const make = Effect.fnUntraced(function* ({
 		if (SAFE_METHODS.has(request.method)) return;
 		const origin = request.headers.get("origin");
 		if (origin === null || !origins.includes(origin)) {
+			yield* Effect.logWarning(
+				"Refused a write from an origin that is not in the origins of Auth.layer",
+				{ origin },
+			);
 			return yield* new HttpApiError.Forbidden();
 		}
 	});
