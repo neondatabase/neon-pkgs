@@ -1302,6 +1302,37 @@ importers:
         specifier: 'catalog:'
         version: 3.0.9(@types/debug@4.1.13)(@types/node@20.19.17)(jiti@2.7.0)(jsdom@29.1.1(@noble/hashes@2.4.0))(lightningcss@1.33.0)(msw@2.6.8(@types/node@20.19.17)(typescript@5.9.3))(terser@5.39.0)(tsx@4.22.3)(yaml@2.9.1)
 
+  packages/verify:
+    dependencies:
+      '@types/pg':
+        specifier: ^8.20.0
+        version: 8.20.0
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 20.19.17
+      '@vitest/coverage-v8':
+        specifier: 'catalog:'
+        version: 3.0.9(vitest@3.0.9(@types/debug@4.1.13)(@types/node@20.19.17)(jiti@2.7.0)(jsdom@29.1.1(@noble/hashes@2.4.0))(lightningcss@1.33.0)(msw@2.6.8(@types/node@20.19.17)(typescript@5.9.3))(terser@5.39.0)(tsx@4.22.3)(yaml@2.9.1))
+      console-fail-test:
+        specifier: 'catalog:'
+        version: 0.5.0
+      embedded-postgres:
+        specifier: 17.12.0-beta.19
+        version: 17.12.0-beta.19
+      pg:
+        specifier: 8.23.1
+        version: 8.23.1
+      tsdown:
+        specifier: 'catalog:'
+        version: 0.14.1(@arethetypeswrong/core@0.18.3)(typescript@5.9.3)
+      typescript:
+        specifier: 'catalog:'
+        version: 5.9.3
+      vitest:
+        specifier: 'catalog:'
+        version: 3.0.9(@types/debug@4.1.13)(@types/node@20.19.17)(jiti@2.7.0)(jsdom@29.1.1(@noble/hashes@2.4.0))(lightningcss@1.33.0)(msw@2.6.8(@types/node@20.19.17)(typescript@5.9.3))(terser@5.39.0)(tsx@4.22.3)(yaml@2.9.1)
+
   packages/vite-plugin-db:
     dependencies:
       vite-plugin-neon-new:
@@ -1961,6 +1992,54 @@ packages:
     resolution: {integrity: sha512-1hf14EuaTgLEgIxa5LBLl7623N87RV5zccLFpfCQhCioI3pYRX07k9XyIzAUFIT42U693HD4FUF+Lz9W+GQXVA==}
     engines: {node: '>=18.0.0'}
     hasBin: true
+
+  '@embedded-postgres/darwin-arm64@17.12.0-beta.19':
+    resolution: {integrity: sha512-9JObUQ/ocZG31vGTi6dRppA98Y5SaYFs2xfyEtioMTs2V79aO+kb5l2U7ElnVNcmKr+/uXLzsVkAiNEwD81BMw==}
+    engines: {node: '>=16'}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@embedded-postgres/darwin-x64@17.12.0-beta.19':
+    resolution: {integrity: sha512-zHseOdcPUfHkbUfvqSzsblUZYucSdPGUxDLOHUX4yGVpyD5r4UcWceQNaRd66URZYjhPGguL2FBRLLIQbT4C2g==}
+    engines: {node: '>=16'}
+    cpu: [x64]
+    os: [darwin]
+
+  '@embedded-postgres/linux-arm64@17.12.0-beta.19':
+    resolution: {integrity: sha512-bPk8zsRrSSTxWR8Hd2UMeurcEHVmebpA870mbHBkFLN8VoxRURrj3sZ0ab/KksI6AsBa0QTedHxjensGjyBokQ==}
+    engines: {node: '>=16'}
+    cpu: [arm64]
+    os: [linux]
+
+  '@embedded-postgres/linux-arm@17.12.0-beta.19':
+    resolution: {integrity: sha512-ORJF0DkhDw7gSsMrVgwQQ3rmrPFdtHrBDqHfY3B121pBdax0taiG7y3hM5AGGCm5qkzqIOhKDYYTlIN0fZ/ZsA==}
+    engines: {node: '>=16'}
+    cpu: [arm]
+    os: [linux]
+
+  '@embedded-postgres/linux-ia32@17.12.0-beta.19':
+    resolution: {integrity: sha512-j64Glvbye2cZrhHBFkIqq33rJtP1r/5W0e1oQ5Gkgz8r0gu03K00zOAasGOlkytSlKLsCrWwuyHCC59uIu1X1w==}
+    engines: {node: '>=16'}
+    cpu: [ia32]
+    os: [linux]
+
+  '@embedded-postgres/linux-ppc64@17.12.0-beta.19':
+    resolution: {integrity: sha512-cGfrNGv8xE+Oty3WwEf809iKSycLI74CqlmboahBRakJdgvsfxPqr8u1O/m93AtwNazsHSAMUMxB/YQFQ3PGOg==}
+    engines: {node: '>=16'}
+    cpu: [ppc64]
+    os: [linux]
+
+  '@embedded-postgres/linux-x64@17.12.0-beta.19':
+    resolution: {integrity: sha512-8N6O9R9fadbb8Fnab2DUwhjVr4zKck8+Z1kTuEKiMdPvlzySv1vVNZLCttsv3ErkIkDwvHq0eWBNi9kAmfrPcw==}
+    engines: {node: '>=16'}
+    cpu: [x64]
+    os: [linux]
+
+  '@embedded-postgres/windows-x64@17.12.0-beta.19':
+    resolution: {integrity: sha512-BAbR0nRsyJZs/4wO7b5fyF3HsrhTevEo74zUr5nmFS+zX1s7MbrIOVSos0fGQoLNmpP1Ljj+Jik0B3JDz6xx9w==}
+    engines: {node: '>=16'}
+    cpu: [x64]
+    os: [win32]
 
   '@emnapi/core@2.0.0-beta.2':
     resolution: {integrity: sha512-MzCVoWtcg4Pm2B3je5mMvYMvj3MmBKw+fU7vbsJc9/iT8ip6/eYIHo/Dsm/mr+wsHB6SEyJDuxB09Yy6r/8+4A==}
@@ -4985,6 +5064,10 @@ packages:
   effect@4.1.2:
     resolution: {integrity: sha512-d3Oah1WyKxFLFh19yWheS5IXIVaITzxZ71JkE1rkUozq/6EcJSU5nPk5bF2QrSygZ3SQoiNQB8TsxFriyMeMaQ==}
 
+  embedded-postgres@17.12.0-beta.19:
+    resolution: {integrity: sha512-EcUjFpjOpPK+bD4KSaLcheftEL63mFwcTT/hwMepNRxqjVpxZFR+GpUez5wevyNM6uP6qJEXLq494u3x+PX/wg==}
+    engines: {node: '>=16'}
+
   emocks@3.0.4:
     resolution: {integrity: sha512-LygY/bxYEuWhCId8WPpzTx2JySBoAGBHC5qMjWHT1VEH178TThbzY9fsA3WUrhSK60hcniB21MDQkrgawTA+Mw==}
 
@@ -5213,6 +5296,10 @@ packages:
   execa@9.6.1:
     resolution: {integrity: sha512-9Be3ZoN4LmYR90tUoVu2te2BsbzHfhJyfEiAVfz7N5/zv+jduIfLrV2xdQXOHbaD6KgpGdO9PRPM1Y4Q9QkPkA==}
     engines: {node: ^18.19.0 || >=20.5.0}
+
+  exit-hook@5.1.0:
+    resolution: {integrity: sha512-INjr2xyxHo7bhAqf5ong++GZPPnpcuBcaXUKt03yf7Fie9yWD7FapL4teOU0+awQazGs5ucBh7xWs/AD+6nhog==}
+    engines: {node: '>=20'}
 
   expand-template@2.0.3:
     resolution: {integrity: sha512-XYfuKMvj4O35f/pOXLObndIRvyQ+/+6AhODh+OKWj9S9498pHHn/IMszH+gt0fBCRWMNfk1ZSp5x3AifmnI2vg==}
@@ -8759,6 +8846,30 @@ snapshots:
       - msw
       - vite
 
+  '@embedded-postgres/darwin-arm64@17.12.0-beta.19':
+    optional: true
+
+  '@embedded-postgres/darwin-x64@17.12.0-beta.19':
+    optional: true
+
+  '@embedded-postgres/linux-arm64@17.12.0-beta.19':
+    optional: true
+
+  '@embedded-postgres/linux-arm@17.12.0-beta.19':
+    optional: true
+
+  '@embedded-postgres/linux-ia32@17.12.0-beta.19':
+    optional: true
+
+  '@embedded-postgres/linux-ppc64@17.12.0-beta.19':
+    optional: true
+
+  '@embedded-postgres/linux-x64@17.12.0-beta.19':
+    optional: true
+
+  '@embedded-postgres/windows-x64@17.12.0-beta.19':
+    optional: true
+
   '@emnapi/core@2.0.0-beta.2':
     dependencies:
       '@emnapi/wasi-threads': 2.2.0
@@ -11266,6 +11377,22 @@ snapshots:
 
   effect@4.1.2: {}
 
+  embedded-postgres@17.12.0-beta.19:
+    dependencies:
+      exit-hook: 5.1.0
+      pg: 8.23.1
+    optionalDependencies:
+      '@embedded-postgres/darwin-arm64': 17.12.0-beta.19
+      '@embedded-postgres/darwin-x64': 17.12.0-beta.19
+      '@embedded-postgres/linux-arm': 17.12.0-beta.19
+      '@embedded-postgres/linux-arm64': 17.12.0-beta.19
+      '@embedded-postgres/linux-ia32': 17.12.0-beta.19
+      '@embedded-postgres/linux-ppc64': 17.12.0-beta.19
+      '@embedded-postgres/linux-x64': 17.12.0-beta.19
+      '@embedded-postgres/windows-x64': 17.12.0-beta.19
+    transitivePeerDependencies:
+      - pg-native
+
   emocks@3.0.4:
     dependencies:
       lodash: 4.17.21
@@ -11627,6 +11754,8 @@ snapshots:
       signal-exit: 4.1.0
       strip-final-newline: 4.0.0
       yoctocolors: 2.1.2
+
+  exit-hook@5.1.0: {}
 
   expand-template@2.0.3: {}
 

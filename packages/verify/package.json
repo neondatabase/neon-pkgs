@@ -1,0 +1,68 @@
+{
+	"name": "@neon/verify",
+	"version": "0.0.0",
+	"private": true,
+	"description": "Postgres test helpers for races, statement counts, migration locks and buffers read.",
+	"keywords": [
+		"neon",
+		"postgres",
+		"testing",
+		"migrations",
+		"concurrency"
+	],
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/neondatabase/neon-pkgs.git",
+		"directory": "packages/verify"
+	},
+	"license": "Apache-2.0",
+	"author": {
+		"name": "Neon",
+		"url": "https://neon.com"
+	},
+	"type": "module",
+	"sideEffects": false,
+	"main": "dist/index.js",
+	"types": "dist/index.d.ts",
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"import": "./dist/index.js",
+			"default": "./dist/index.js"
+		}
+	},
+	"files": [
+		"README.md",
+		"dist/",
+		"package.json"
+	],
+	"scripts": {
+		"build": "tsc --noEmit && tsdown",
+		"prepare": "npm run build",
+		"test": "vitest",
+		"test:ci": "vitest run",
+		"tsc": "tsc"
+	},
+	"dependencies": {
+		"@types/pg": "^8.20.0"
+	},
+	"peerDependencies": {
+		"pg": "^8.16.3"
+	},
+	"devDependencies": {
+		"@types/node": "catalog:",
+		"@vitest/coverage-v8": "catalog:",
+		"console-fail-test": "catalog:",
+		"embedded-postgres": "17.12.0-beta.19",
+		"pg": "8.23.1",
+		"tsdown": "catalog:",
+		"typescript": "catalog:",
+		"vitest": "catalog:"
+	},
+	"engines": {
+		"node": ">=20.19.0"
+	},
+	"publishConfig": {
+		"provenance": false
+	}
+}
