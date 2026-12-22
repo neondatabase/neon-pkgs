@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { isAbsolute, relative, sep } from "node:path";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { Plugin } from "vite";
 import { readEndpoints } from "./endpoints.js";
 
@@ -15,13 +15,13 @@ export function browserModules({
 	api,
 	functionUrls,
 	projectDir,
-	serverFiles,
+	serverPaths,
 }: {
 	api: () => { name: string; path: string };
 	functionUrls: () => Promise<Record<string, string>>;
 	projectDir: () => string;
-	/** `neon.ts` and the source of every Function. */
-	serverFiles: () => string[];
+	/** `neon.ts` and the source of every Function, which can be a directory. */
+	serverPaths: () => string[];
 }): Plugin {
 	/** The path of a file inside the project, and nothing for any other module. */
 	const pathInProject = (id: string) => {
@@ -35,15 +35,14 @@ export function browserModules({
 	const serverCode = (id: string) => {
 		const path = pathInProject(id);
 		if (path === undefined) return;
-		const isFile = (file: string) => pathInProject(file) === path;
-		const isApi = isFile(api().path);
-		const [directory = ""] = path.split(sep);
-		if (
-			!isApi &&
-			!SERVER_DIRECTORIES.includes(directory) &&
-			!serverFiles().some(isFile)
-		)
-			return;
+		const isApi = path === pathInProject(api().path);
+		const isServer = [...SERVER_DIRECTORIES, ...serverPaths()].some(
+			(server) => {
+				const file = pathInProject(resolve(projectDir(), server));
+				return path === file || path.startsWith(`${file}${sep}`);
+			},
+		);
+		if (!isApi && !isServer) return;
 		return `${path}, which only runs on the server. ${
 			isApi
 				? "Use `import type`, and `call` to send requests."

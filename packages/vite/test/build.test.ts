@@ -181,13 +181,14 @@ test.each([
 	["functions/chat.ts", 'import greeting from "../functions/chat";'],
 	["shared/api.ts", 'import { api as greeting } from "../shared/api";'],
 	["neon.ts", 'import greeting from "../neon";'],
-	["web/hook.ts", 'import greeting from "./hook";'],
+	["web/hook/index.ts", 'import greeting from "./hook/index";'],
 ])("browser code that imports %s fails the build", async (file, statement) => {
 	const root = await copyFixture();
 	const source = `${statement}\nconsole.log(greeting);\n`;
 	await writeFile(join(root, "web/bad.ts"), source);
-	await writeFile(join(root, "web/hook.ts"), "export default () => {};\n");
-	await editConfig(root, "functions/chat.ts", "web/hook.ts");
+	await mkdir(join(root, "web/hook"));
+	await writeFile(join(root, "web/hook/index.ts"), "export default 1;\n");
+	await editConfig(root, "functions/chat.ts", "web/hook");
 	const main = join(root, "web/main.ts");
 	await writeFile(main, `import "./bad";\n${await readFile(main, "utf8")}`);
 	await expect(buildApp(root)).rejects.toThrow(`web/bad.ts imports ${file}`);
