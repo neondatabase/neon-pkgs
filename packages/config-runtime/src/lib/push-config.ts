@@ -1,6 +1,9 @@
 import {
 	type AppliedChange,
+	type AuthConfig,
+	assertAuthCredentials,
 	assertFunctionEnv,
+	authUpdates,
 	type BranchTarget,
 	type Config,
 	type ConflictReport,
@@ -89,6 +92,8 @@ export interface PushConfigOptions {
 	 *     silently start mutating remote state).
 	 */
 	updateExisting?: boolean;
+	/** An automatic confirmation (for example `--yes`) must not rotate masked credentials. */
+	resendAuthSecrets?: boolean;
 	/**
 	 * Auto-confirm pushing to a protected branch.
 	 *
@@ -252,6 +257,7 @@ export async function pushConfig(
 	config: Config,
 	options: PushConfigOptions,
 ): Promise<PushResult> {
+	assertAuthCredentials(config.auth);
 	const api = options.api ?? createApiFromOptions(options);
 	const projectId = options.projectId;
 
@@ -289,6 +295,7 @@ export async function pushConfig(
 		resolveConfig(config, target),
 		target,
 	);
+	if (resolved.authSettings) requireAuthApi(api);
 	const realtimeApi = hasRealtimePolicy(resolved)
 		? requireRealtimeApi(api)
 		: undefined;
@@ -329,6 +336,7 @@ export async function pushConfig(
 			projectId: remoteProject.id,
 			branch,
 			wantsAuth: resolved.authEnabled,
+			authSettings: resolved.authSettings,
 			wantsDataApi:
 				resolved.dataApiEnabled ||
 				resolved.dataApiPolicy === "disabled",
@@ -372,7 +380,11 @@ export async function pushConfig(
 	// Always compute the plan with `updateExisting: true` so we can see what *would* be
 	// overridden. The decision of whether to apply / prompt / fail is gated below using
 	// the recorded steps.
-	const diff = diffConfig(resolved, remote, { updateExisting: true });
+	const diff = diffConfig(resolved, remote, {
+		updateExisting: true,
+		resendAuthSecrets:
+			updateExisting && options.resendAuthSecrets !== false,
+	});
 	const overrideSteps = diff.plan.filter(isOverrideStep);
 	const needsOverrideConfirm = overrideSteps.length > 0 && !updateExisting;
 	const needsProtectedConfirm = branch.protected && !allowProtectedBranch;
@@ -423,6 +435,7 @@ export async function pushConfig(
 	const branchByName = new Map(branches.map((b) => [b.name, b] as const));
 	const ctx: ApplyContext = {
 		api,
+		authSettings: resolved.authSettings,
 		remoteProjectId: remoteProject.id,
 		dataApiSettings: services.dataApiSettings,
 		branchById,
@@ -437,10 +450,62 @@ export async function pushConfig(
 	};
 
 	for (const step of diff.plan) {
-		const change = dryRun
-			? synthesizeAppliedChange(step)
-			: await applyStep(step, ctx);
-		applied.push(change);
+		if (dryRun) {
+			applied.push(synthesizeAppliedChange(step));
+			continue;
+		}
+		// The pre-create plan has no live defaults. Replace its estimates immediately after provisioning.
+		if (step.kind === "update-auth" && step.onCreate) continue;
+		try {
+			applied.push(await applyStep(step, ctx));
+			if (step.kind === "enable-auth" && resolved.authSettings) {
+				const live = await requireAuthApi(api).get(
+					projectId,
+					branch.id,
+					resolved.authSettings,
+				);
+				for (const update of authUpdates(
+					resolved.authSettings,
+					live,
+					false,
+					!!branch.parentId,
+				)) {
+					applied.push(
+						await applyStep(
+							{
+								...step,
+								kind: "update-auth",
+								onCreate: true,
+								...update,
+							},
+							ctx,
+						),
+					);
+				}
+			}
+		} catch (error) {
+			if (
+				!resolved.authSettings ||
+				(step.kind !== "enable-auth" && step.kind !== "update-auth")
+			)
+				throw error;
+			const completed = applied.filter(
+				(change) => change.action !== "noop",
+			);
+			if (
+				!completed.some(
+					(change) =>
+						change.identifier === "auth" &&
+						change.kind === "service",
+				)
+			)
+				throw error;
+			throw new PlatformError(
+				isPlatformError(error) ? error.code : ErrorCode.ServerError,
+				`${error instanceof Error ? error.message : "Deployment failed."} Neon Auth already exists. Re-run with --update-existing to finish applying its settings.`,
+				{ details: { applied: completed } },
+			);
+		}
 	}
 	if (!dryRun && options.waitForFunctionBuilds !== false) {
 		await waitForFunctionBuilds(
@@ -462,6 +527,17 @@ export async function pushConfig(
 		dryRun,
 	});
 
+	const notices = diff.notices ?? [];
+	for (const step of diff.plan) {
+		if (step.kind !== "update-auth" || step.onCreate) continue;
+		for (const { field, resend } of step.changes) {
+			if (resend) {
+				notices.push(
+					`${dryRun ? "Will resend" : "Resent"} ${field} (secret) because Neon masks the stored value.`,
+				);
+			}
+		}
+	}
 	const result: PushResult = {
 		projectId: remoteProject.id,
 		branchId: branch.id,
@@ -469,6 +545,7 @@ export async function pushConfig(
 		dryRun,
 		applied,
 		conflicts: diff.conflicts,
+		...(notices.length ? { notices } : {}),
 		warnings,
 	};
 	if (remoteProject.orgId) result.orgId = remoteProject.orgId;
@@ -488,6 +565,7 @@ function isOverrideStep(step: PlanStep): boolean {
 		step.kind === "update-branch-protected" ||
 		step.kind === "update-endpoint" ||
 		step.kind === "update-realtime" ||
+		(step.kind === "update-auth" && !step.onCreate) ||
 		step.kind === "disable-realtime" ||
 		step.kind === "update-data-api" ||
 		step.kind === "disable-data-api" ||
@@ -553,6 +631,13 @@ function synthesizeAppliedChange(step: PlanStep): AppliedChange {
 					endpointId: step.endpointId,
 					settings: step.settings,
 				},
+			};
+		case "update-auth":
+			return {
+				kind: "service",
+				action: "update",
+				identifier: "auth",
+				details: { changes: step.changes },
 			};
 		case "enable-auth":
 			// Pure branch on/off toggle: the target branch is redundant (same on
@@ -739,6 +824,7 @@ async function resolveServiceState(args: {
 	projectId: string;
 	branch: NeonBranchSnapshot;
 	wantsAuth: boolean;
+	authSettings?: AuthConfig;
 	wantsDataApi: boolean;
 }): Promise<RemoteServiceState> {
 	const { api, projectId, branch, wantsAuth, wantsDataApi } = args;
@@ -769,6 +855,14 @@ async function resolveServiceState(args: {
 		authEnabled: auth !== null,
 		dataApiEnabled: dataApi !== null,
 	};
+	if (auth && args.authSettings) {
+		assertBetterAuth(auth.authProvider, branch.name);
+		result.authSettings = await requireAuthApi(api).get(
+			projectId,
+			branch.id,
+			args.authSettings,
+		);
+	}
 	// Carry the current Data API settings (when reported) so the diff can detect settings
 	// drift and plan an update. `null` distinguishes "enabled but not reported" from "absent".
 	if (dataApi) result.dataApiSettings = dataApi.settings ?? null;
@@ -869,6 +963,7 @@ async function pickSearchDatabaseName(
 
 interface ApplyContext {
 	api: NeonApi;
+	authSettings?: AuthConfig;
 	remoteProjectId: string;
 	dataApiSettings: RemoteServiceState["dataApiSettings"];
 	branchById: Map<string, NeonBranchSnapshot>;
@@ -966,6 +1061,20 @@ async function applyStep(
 				},
 			};
 		}
+		case "update-auth": {
+			if (!ctx.authSettings)
+				throw new PlatformError(
+					ErrorCode.InternalError,
+					"Missing auth settings for update-auth.",
+				);
+			await requireAuthApi(ctx.api).update(
+				ctx.remoteProjectId,
+				step.branchId,
+				step.mutation,
+				ctx.authSettings,
+			);
+			return synthesizeAppliedChange(step);
+		}
 		case "enable-auth": {
 			const auth = await ctx.api.enableNeonAuth(
 				ctx.remoteProjectId,
@@ -978,6 +1087,8 @@ async function applyStep(
 			);
 			// A Data API create provisions Neon Auth with a provider picked by a Neon
 			// feature flag, which can be the legacy `stack` one.
+			if (ctx.authSettings)
+				assertBetterAuth(auth.authProvider, step.branchName);
 			if (
 				auth.authProvider !== undefined &&
 				auth.authProvider !== "better_auth"
@@ -1255,6 +1366,26 @@ function requireExtensionApi(api: NeonApi): {
 		createDatabaseExtensions: create.bind(api),
 		dropDatabaseExtensions: drop.bind(api),
 	};
+}
+
+function assertBetterAuth(provider: string | undefined, branch: string) {
+	if (provider !== "better_auth") {
+		throw new PlatformError(
+			ErrorCode.Conflict,
+			`Neon Auth settings require the "better_auth" provider. Branch ${branch} uses "${provider ?? "unknown"}". Use \`auth: true\` to leave its settings unchanged.`,
+		);
+	}
+}
+
+export function requireAuthApi(api: NeonApi) {
+	const get = api.getNeonAuthSettings;
+	const update = api.updateNeonAuthSettings;
+	if (!get || !update)
+		throw new PlatformError(
+			ErrorCode.FeatureUnavailable,
+			"This NeonApi adapter must implement getNeonAuthSettings and updateNeonAuthSettings to configure Auth. Use `auth: true` to enable Auth without settings.",
+		);
+	return { get: get.bind(api), update: update.bind(api) };
 }
 
 function hasRealtimePolicy(resolved: ResolvedBranchConfig): boolean {

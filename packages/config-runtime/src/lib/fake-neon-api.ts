@@ -1,5 +1,7 @@
 import { ErrorCode, PlatformError } from "@neon/config";
 import type {
+	AuthConfig,
+	AuthMutation,
 	ComputeSettings,
 	ConfigureRealtimeInput,
 	CreateBranchInput,
@@ -12,6 +14,7 @@ import type {
 	EnableDataApiInput,
 	GetConnectionUriInput,
 	NeonApi,
+	NeonAuthSettingsSnapshot,
 	NeonAuthSnapshot,
 	NeonBranchSnapshot,
 	NeonBranchStorageSnapshot,
@@ -72,6 +75,8 @@ export class FakeNeonApi implements NeonApi {
 	private readonly databases = new Map<string, NeonDatabaseSnapshot[]>();
 	/** Keyed by `${projectId}:${branchId}` so a project can have per-branch integrations. */
 	private readonly neonAuth = new Map<string, NeonAuthSnapshot>();
+	private readonly authSettings = new Map<string, NeonAuthSettingsSnapshot>();
+	private readonly smtp = new Map<string, AuthConfig["emailProvider"]>();
 	/** Keyed by `${projectId}:${branchId}:${databaseName}`. */
 	private readonly neonDataApi = new Map<string, NeonDataApiSnapshot>();
 	/** Branch-level Realtime state, keyed by `${projectId}:${branchId}`. */
@@ -589,6 +594,133 @@ export class FakeNeonApi implements NeonApi {
 		};
 		this.neonAuth.set(key, snapshot);
 		return clone(snapshot);
+	}
+
+	private settingsFor(key: string): NeonAuthSettingsSnapshot {
+		if (!this.neonAuth.has(key))
+			throw new PlatformError(
+				ErrorCode.NotFound,
+				"Neon Auth is not enabled.",
+			);
+		return (
+			this.authSettings.get(key) ?? {
+				allow_localhost: true,
+				logs_export: { enabled: true },
+				email_provider: { type: "shared" },
+				oauth_providers: [{ id: "google", type: "shared" }],
+				webhooks: { enabled: false },
+				trustedDomains: [],
+			}
+		);
+	}
+
+	async getNeonAuthSettings(
+		projectId: string,
+		branchId: string,
+		desired: AuthConfig,
+	): Promise<NeonAuthSettingsSnapshot> {
+		this.history.push({
+			method: "getNeonAuthSettings",
+			args: [projectId, branchId],
+		});
+		const key = `${projectId}:${branchId}`;
+		const settings = clone(this.settingsFor(key));
+		const server = this.smtp.get(key);
+		const wanted = desired.emailProvider;
+		if (typeof server === "object" && typeof wanted === "object") {
+			settings.smtpDrift = (
+				["host", "username", "password"] as const
+			).filter((field) => server[field] !== wanted[field]);
+		}
+		return settings;
+	}
+
+	async updateNeonAuthSettings(
+		projectId: string,
+		branchId: string,
+		mutation: AuthMutation,
+		desired: AuthConfig,
+	): Promise<void> {
+		const key = `${projectId}:${branchId}`;
+		const state = this.settingsFor(key);
+		this.history.push({
+			method: "updateNeonAuthSettings",
+			args: [projectId, branchId, clone(mutation)],
+		});
+		switch (mutation.resource) {
+			case "name":
+				state.name = mutation.name;
+				break;
+			case "allowLocalhost":
+				state.allow_localhost = mutation.enabled;
+				break;
+			case "logsExport":
+				state.logs_export = { enabled: mutation.enabled };
+				break;
+			case "emailAndPassword":
+				state.email_and_password = {
+					...state.email_and_password,
+					...mutation.body,
+				};
+				break;
+			case "magicLink":
+				state.magic_link = { ...state.magic_link, ...mutation.body };
+				break;
+			case "phoneNumber":
+				state.phone_number = {
+					...state.phone_number,
+					...mutation.body,
+				};
+				break;
+			case "organization":
+				state.organization = {
+					...state.organization,
+					...mutation.body,
+				};
+				break;
+			case "oauthProvider":
+				state.oauth_provider = {
+					enabled: false,
+					...state.oauth_provider,
+					...mutation.body,
+				};
+				break;
+			case "webhooks":
+				state.webhooks = mutation.body;
+				break;
+			case "emailProvider":
+				state.email_provider = {
+					...state.email_provider,
+					...mutation.body,
+				};
+				this.smtp.set(key, desired.emailProvider);
+				break;
+			case "trustedDomains": {
+				const domains = new Set(state.trustedDomains);
+				if (mutation.action === "add") domains.add(mutation.domain);
+				else domains.delete(mutation.domain);
+				state.trustedDomains = [...domains];
+				break;
+			}
+			case "oauthProviders": {
+				const existing = state.oauth_providers?.find(
+					(entry) => entry.id === mutation.id,
+				);
+				state.oauth_providers =
+					state.oauth_providers?.filter(
+						(entry) => entry.id !== mutation.id,
+					) ?? [];
+				if (mutation.action !== "remove")
+					state.oauth_providers.push({
+						...existing,
+						id: mutation.id,
+						type: mutation.body ? "standard" : "shared",
+						...mutation.body,
+					});
+				break;
+			}
+		}
+		this.authSettings.set(key, state);
 	}
 
 	async getNeonDataApi(

@@ -71,6 +71,210 @@ function seedProjectOn<T extends FakeNeonApi>(
 	return { api, projectId };
 }
 
+describe("Auth settings", () => {
+	test("plain toggles work on an older adapter; settings fail before writes", async () => {
+		const { api, projectId } = seededFake();
+		Object.defineProperty(api, "getNeonAuthSettings", { value: undefined });
+		const options = { api, projectId, branchId: "br-main" };
+		await apply(defineConfig({ auth: true }), options);
+		await apply(defineConfig({ auth: { enabled: true } }), options);
+		expect(
+			api.history
+				.filter((c) => c.method.includes("Auth"))
+				.map((c) => c.method),
+		).toEqual(["getNeonAuth", "enableNeonAuth", "getNeonAuth"]);
+		await expect(
+			createBranch(defineConfig({ auth: { name: "Acme" } }), {
+				api,
+				projectId,
+				branchName: "dev",
+			}),
+		).rejects.toThrow("getNeonAuthSettings");
+		expect(api.history.some((c) => c.method === "createBranch")).toBe(
+			false,
+		);
+	});
+
+	test("unset credentials fail before creating a branch or applying any settings", async () => {
+		const { api, projectId } = seededFake();
+		const policy = defineConfig({
+			auth: {
+				oauthProviders: {
+					apple: {
+						clientId: undefined,
+						teamId: undefined,
+						keyId: undefined,
+						clientSecret: undefined,
+					},
+				},
+				emailProvider: {
+					host: undefined,
+					port: 587,
+					username: undefined,
+					password: undefined,
+					senderEmail: "mail@example.org",
+				},
+			},
+		});
+		await expect(
+			createBranch(policy, { api, projectId, branchName: "dev" }),
+		).rejects.toThrow("auth.oauthProviders.apple.clientSecret");
+		await expect(
+			apply(policy, { api, projectId, branchId: "br-main" }),
+		).rejects.toThrow("auth.emailProvider.password");
+		expect(api.history).toEqual([]);
+	});
+
+	test("rejects legacy providers before applying branch changes", async () => {
+		const { api, projectId } = seededFake();
+		api.seedNeonAuth(projectId, "br-main", {
+			projectId,
+			jwksUrl: "https://example.org",
+			authProvider: "stack",
+		});
+		await expect(
+			apply(
+				defineConfig({
+					auth: { name: "Acme" },
+					branch: () => ({ protected: true }),
+				}),
+				{ api, projectId, branchId: "br-main", updateExisting: true },
+			),
+		).rejects.toThrow(/better_auth.*stack/);
+		expect(
+			api.history.some(
+				(c) =>
+					c.method.startsWith("update") ||
+					c.method === "getNeonAuthSettings",
+			),
+		).toBe(false);
+	});
+
+	test("reconciles defaults after enabling, and resends hidden secrets only on explicit updates", async () => {
+		const { api, projectId } = seededFake();
+		const options = { api, projectId, branchId: "br-main" };
+		const secret = crypto.randomUUID();
+		const policy = defineConfig({
+			auth: {
+				oauthProviders: {
+					google: true,
+					github: { clientId: "app", clientSecret: secret },
+				},
+				allowLocalhost: false,
+			},
+			dataApi: true,
+		});
+		const first = await apply(policy, options);
+		expect(first.applied.map((c) => c.identifier)).toEqual([
+			"main",
+			"dataApi",
+			"auth",
+			"auth",
+			"auth",
+		]);
+		const dryRun = await plan(policy, options);
+		const second = await apply(policy, {
+			...options,
+			confirm: () => {
+				throw new Error("Unexpected confirmation");
+			},
+		});
+		const automatic = await apply(policy, {
+			...options,
+			updateExisting: true,
+			resendAuthSecrets: false,
+		});
+		for (const result of [dryRun, second, automatic]) {
+			expect(result.applied.map((c) => c.action)).toEqual(["noop"]);
+		}
+		const explicit = await apply(policy, {
+			...options,
+			updateExisting: true,
+		});
+		expect(explicit.applied[1]?.details?.changes).toEqual([
+			{
+				field: "auth.oauthProviders.github.clientSecret",
+				current: "(secret)",
+				desired: "(secret)",
+				resend: true,
+			},
+		]);
+		expect(explicit.notices?.join()).toContain(
+			"Resent auth.oauthProviders.github.clientSecret",
+		);
+		expect(
+			JSON.stringify([
+				api.history,
+				first,
+				dryRun,
+				second,
+				explicit,
+			]).includes(secret),
+		).toBe(false);
+	});
+
+	test("can remove shared Google during provisioning and still pulls a plain toggle", async () => {
+		const { api, projectId } = seededFake();
+		const options = { api, projectId, branchId: "br-main" };
+		const policy = defineConfig({
+			auth: { oauthProviders: { google: false } },
+		});
+		await apply(policy, options);
+		expect(
+			(await api.getNeonAuthSettings(projectId, options.branchId, {}))
+				.oauth_providers,
+		).toEqual([]);
+		expect((await inspect(options)).config.auth).toBe(true);
+		expect(
+			(await plan(policy, options)).applied.map((c) => c.action),
+		).toEqual(["noop"]);
+	});
+
+	test("reports redacted drift for confirmation and respects a decline", async () => {
+		const { api, projectId } = seededFake();
+		const options = { api, projectId, branchId: "br-main" };
+		const secret = crypto.randomUUID();
+		await apply(defineConfig({ auth: true }), options);
+		const config = defineConfig({
+			auth: {
+				emailProvider: {
+					host: secret,
+					username: secret,
+					password: secret,
+					port: 587,
+					senderEmail: "auth@example.org",
+				},
+			},
+		});
+		await expect(
+			apply(config, {
+				...options,
+				confirm: (context) => {
+					expect(
+						context.overrides.map((item) => item.field),
+					).toContain("auth.emailProvider.password");
+					expect(JSON.stringify(context).includes(secret)).toBe(
+						false,
+					);
+					return false;
+				},
+			}),
+		).rejects.toThrow("Aborted");
+		expect(
+			api.history.some((c) => c.method === "updateNeonAuthSettings"),
+		).toBe(false);
+		try {
+			await apply(config, options);
+			throw new Error("Expected conflict");
+		} catch (error) {
+			expect(error).toHaveProperty("name", "PushConflictError");
+			expect(`${error}${JSON.stringify(error)}`.includes(secret)).toBe(
+				false,
+			);
+		}
+	});
+});
+
 describe("inspect", () => {
 	test("returns the selected branch's live state", async () => {
 		const { api, projectId } = seededFake();
