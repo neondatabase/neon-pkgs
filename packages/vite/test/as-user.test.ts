@@ -15,8 +15,8 @@ async function start() {
 		expect(response.ok).toBe(true);
 	};
 	const onSessionEnd = vi.fn();
-	await signIn("ana");
-	const ana = client.asUser("ana", { onSessionEnd });
+	await signIn("zoë");
+	const ana = client.asUser("zoë", { onSessionEnd });
 	return { ana, chat: client.functionUrl("chat"), onSessionEnd, signIn };
 }
 
@@ -71,7 +71,7 @@ test("fetch sends a token to another Function, and reports another user", async 
 	});
 	expect(await response.json()).toMatchObject({
 		authorization: `Bearer ${await ana.token()}`,
-		"x-expected-user-id": "ana",
+		"x-expected-user-id": "zoë",
 		"x-trace": "t2",
 	});
 	expect((await ana.fetch(`${chat}/refuse`)).status).toBe(413);
@@ -84,7 +84,7 @@ test("fetch sends a token to another Function, and reports another user", async 
 
 test("requests share a token until a minute before it expires", async () => {
 	const { ana, signIn } = await start();
-	await signIn("ana", 62);
+	await signIn("zoë", 62);
 	const [first, second] = await Promise.all([ana.token(), ana.token()]);
 	expect(tokenId(second)).toBe(tokenId(first));
 	expect(tokenId(await ana.token())).toBe(tokenId(first));
@@ -98,7 +98,7 @@ test("a token that could not be issued is asked for again", async () => {
 	await expect(ana.token()).rejects.toThrow(
 		"GET /api/auth/token answered 401",
 	);
-	await signIn("ana");
+	await signIn("zoë");
 	expect(await ana.token()).toBeTypeOf("string");
 });
 

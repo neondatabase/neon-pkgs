@@ -31,7 +31,6 @@ const session = HttpApiBuilder.group(api, "session", (handlers) =>
 );
 const cors = HttpRouter.cors({
 	allowedOrigins: [process.env.APP_ORIGIN ?? ""],
-	allowedHeaders: ["content-type", "x-trace"],
 	credentials: true,
 });
 const environment = HttpRouter.add(

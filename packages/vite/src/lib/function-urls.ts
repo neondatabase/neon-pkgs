@@ -4,9 +4,10 @@ import { type BranchTarget, resolveConfig } from "@neon/config";
 import { functionBaseUrl } from "@neon/env";
 import { branchIdentity, type Project } from "./project.js";
 
-/** The deployed URL of every Function on the linked branch, by slug. */
+/** The deployed URL of each of these Functions on the linked branch, by slug. */
 export async function deployedUrls(
 	project: Project,
+	slugs: readonly string[],
 ): Promise<Record<string, string>> {
 	const variables = branchIdentity(project);
 	const { NEON_BRANCH: name = "", NEON_BRANCH_ID: id = "" } = variables;
@@ -15,7 +16,9 @@ export async function deployedUrls(
 		const { preview } = resolveConfig(project.config, branch);
 		return new Map(
 			(preview?.functions ?? []).flatMap(({ slug, customDomains }) =>
-				customDomains?.[0] ? [[slug, customDomains[0]] as const] : [],
+				customDomains?.[0] && slugs.includes(slug)
+					? [[slug, customDomains[0]] as const]
+					: [],
 			),
 		);
 	};
@@ -30,7 +33,7 @@ export async function deployedUrls(
 		depends && (await isDefaultBranch(project, id)) ? onDefault : onOther;
 
 	return Object.fromEntries(
-		project.functions.map(({ slug }) => {
+		slugs.map((slug) => {
 			const domain = custom.get(slug);
 			return [
 				slug,

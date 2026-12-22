@@ -41,6 +41,13 @@ test("the origin is the URL of web, or its custom domain", () => {
 	expect(resolveAppOrigin(app(domains), { branch: main, origin })).toBe(
 		origin,
 	);
+	// A preview on another host does not need the URL of web.
+	vi.stubEnv("NEON_FUNCTION_HOST_SUFFIX", undefined);
+	expect(resolveAppOrigin(app({}), { branch: preview, origin })).toBe(origin);
+	vi.stubEnv(
+		"NEON_FUNCTION_HOST_SUFFIX",
+		variables.NEON_FUNCTION_HOST_SUFFIX,
+	);
 	// The domains belong to the default branch.
 	expect(resolveAppOrigin(app(domains), { branch: preview })).toBe(
 		webUrl.replace(main.id, preview.id),

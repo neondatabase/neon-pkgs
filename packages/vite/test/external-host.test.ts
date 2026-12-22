@@ -85,10 +85,13 @@ test("a variable wins over the linked branch", async () => {
 	const { script } = await buildWith(await copyFixture(), {
 		NEON_FUNCTION_API_URL: "https://api.example.com",
 	});
-	expect(script).toContain('"https://api.example.com"');
-	expect(script).toContain(
-		`https://${branch.NEON_BRANCH_ID}-chat${branch.NEON_FUNCTION_HOST_SUFFIX}`,
-	);
+	const functionUrl = await run(script, "https://app.example.com");
+	expect(functionUrl("api")).toBe("https://api.example.com");
+	for (const slug of ["chat", "web"]) {
+		expect(functionUrl(slug)).toBe(
+			`https://${branch.NEON_BRANCH_ID}-${slug}${branch.NEON_FUNCTION_HOST_SUFFIX}`,
+		);
+	}
 });
 
 test.each([

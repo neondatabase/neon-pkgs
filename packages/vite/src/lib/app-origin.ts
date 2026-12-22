@@ -46,6 +46,7 @@ export function resolveAppOrigin(
 		return origin;
 	}
 
+	if (!branch.isDefault && origin !== undefined) return origin;
 	const domains = web.customDomains ?? [];
 	const webOrigins = domains.map((domain) => `https://${domain}`);
 	if (webOrigins.length === 0) {

@@ -49,7 +49,9 @@ export function asUser(
 		onSessionEnd();
 	};
 	const check = (status: number, body: unknown) => {
-		if (status === 401 || tagOf(body) === "WrongUser") end();
+		if (status === 401) end();
+		if (status === 412 && isRecord(body) && body._tag === "WrongUser")
+			end();
 	};
 
 	function call<Name extends EndpointName>(
@@ -117,10 +119,7 @@ export function asUser(
 			request.headers.set(EXPECTED_USER_HEADER, userId);
 			const response = await globalThis.fetch(request);
 			const { status } = response;
-			if (status === 401) end();
-			else if (status === 412) {
-				check(status, await readBody(response.clone()));
-			}
+			check(status, status === 412 && (await readBody(response.clone())));
 			return response;
 		},
 	};
@@ -130,8 +129,10 @@ function readToken(body: unknown) {
 	const token = isRecord(body) ? body.token : undefined;
 	if (typeof token === "string") {
 		const [, payload = ""] = token.split(".");
+		const binary = atob(payload.replaceAll("-", "+").replaceAll("_", "/"));
+		const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
 		const claims: unknown = JSON.parse(
-			atob(payload.replaceAll("-", "+").replaceAll("_", "/")) || "null",
+			new TextDecoder().decode(bytes) || "null",
 		);
 		if (
 			isRecord(claims) &&
@@ -144,8 +145,6 @@ function readToken(body: unknown) {
 	}
 	throw new TypeError("GET /api/auth/token did not return a token");
 }
-
-const tagOf = (body: unknown) => (isRecord(body) ? body._tag : undefined);
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
 	typeof value === "object" && value !== null;

@@ -95,9 +95,13 @@ test("a custom domain without an answer from the CLI fails the build", async () 
 	const root = await copyFixture();
 	await addDomain(root);
 	vi.stubEnv("PATH", join(root, "nothing-here"));
-	await expect(
-		build(viteConfig(root)).finally(() => vi.unstubAllEnvs()),
-	).rejects.toThrow("Install `neon` and sign in");
+	await expect(build(viteConfig(root))).rejects.toThrow(
+		"Install `neon` and sign in",
+	);
+	// A URL from a variable needs no answer.
+	vi.stubEnv("NEON_FUNCTION_API_URL", "https://api.example.org");
+	const { script } = await buildApp(root).finally(() => vi.unstubAllEnvs());
+	expect(script).toContain("https://api.example.org");
 });
 
 test("a build refuses variables of a branch that is no longer linked", async () => {

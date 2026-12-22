@@ -23,23 +23,18 @@ export async function buildUrls(
 		const value = process.env[name] || project.dotenv[name];
 		urls[slug] = value ? readUrl(name, value) : null;
 	}
-	const missing = Object.keys(urls).filter(
-		(slug) => urls[slug] === null && slug !== FRONTEND_FUNCTION,
-	);
-	if (missing.length === 0) return urls;
+	const unknown = Object.keys(urls).filter((slug) => urls[slug] === null);
+	if (unknown.length === 0) return urls;
 	if (hasBranchIdentity(project)) {
-		const deployed = await deployedUrls(project);
-		return Object.fromEntries(
-			Object.entries(urls).map(([slug, url]) => [
-				slug,
-				url ?? deployed[slug] ?? null,
-			]),
-		);
+		return { ...urls, ...(await deployedUrls(project, unknown)) };
 	}
 
+	const missing = unknown.filter((slug) => slug !== FRONTEND_FUNCTION);
+	if (missing.length === 0) return urls;
 	const names = missing.map(variableOf).join(", ");
-	const isUnconfigured = Object.values(urls).every((url) => url === null);
-	if (isUnconfigured || missing.includes("api")) {
+	// Without any URL, the branch is more likely to be missing than not needed.
+	const hasNone = unknown.length === Object.keys(urls).length;
+	if (hasNone || missing.includes("api")) {
 		throw new Error(
 			`No Neon branch is linked in ${project.dir}. Run \`neon link\`, or give the build the URL of each Function that the browser calls: ${names}.`,
 		);
