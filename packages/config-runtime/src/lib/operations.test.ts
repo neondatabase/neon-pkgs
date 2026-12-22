@@ -161,6 +161,9 @@ describe("Auth settings", () => {
 				branchId: "br-main",
 			}),
 		).rejects.toMatchObject({
+			message: expect.stringMatching(
+				/neon config plan.*neon deploy.*--update-existing/,
+			),
 			details: {
 				applied: [
 					{

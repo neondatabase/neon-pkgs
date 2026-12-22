@@ -309,7 +309,7 @@ export const applyFlags = {
 	yes: {
 		alias: "y",
 		describe:
-			"Approve overrides and protected branch changes without forcing Auth secret rotation",
+			"Approve overrides and protected branch changes without forcing a resend of masked Auth secrets",
 		type: "boolean",
 		default: false,
 	},

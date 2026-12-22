@@ -511,18 +511,9 @@ export async function pushConfig(
 				(change) => change.action !== "noop",
 			);
 			if (!completed.length) throw error;
-			const retry =
-				step.kind === "update-auth" ||
-				completed.some(
-					(change) =>
-						change.identifier === "auth" &&
-						change.kind === "service",
-				)
-					? "Neon Auth already exists. Re-run with --update-existing to finish applying its settings."
-					: "Review the completed changes before retrying.";
 			throw new PlatformError(
 				isPlatformError(error) ? error.code : ErrorCode.ServerError,
-				`${error instanceof Error ? error.message : "Deployment failed."} ${retry}`,
+				`${error instanceof Error ? error.message : "Deployment failed."} Review the remaining changes with \`neon config plan\`, then retry \`neon deploy\`. If Auth now exists, confirm overrides or pass --update-existing to apply them and resend masked credentials.`,
 				{ details: { applied: completed } },
 			);
 		}

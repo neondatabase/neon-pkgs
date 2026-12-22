@@ -246,7 +246,12 @@ export const renderAppliedChanges = (
 	const services = changes
 		.filter((c) => c.kind === "service")
 		.sort((a, b) => a.identifier.localeCompare(b.identifier));
+	// The receipt records each successful API call, but they configure one Auth integration.
+	const isAuthUpdate = (c: AppliedChange) =>
+		c.identifier === "auth" && c.action === "update";
+	const authUpdates = services.filter(isAuthUpdate);
 	for (const service of services) {
+		if (isAuthUpdate(service) && service !== authUpdates[0]) continue;
 		const label = serviceLabel(service.identifier, service.details);
 		const line =
 			service.action === "create"
@@ -264,9 +269,10 @@ export const renderAppliedChanges = (
 			}`,
 		);
 		if (service.action === "update") {
-			lines.push(
-				...renderFieldLines(serviceFieldChanges(service), paint),
-			);
+			const fields = isAuthUpdate(service)
+				? authUpdates.flatMap(serviceFieldChanges)
+				: serviceFieldChanges(service);
+			lines.push(...renderFieldLines(fields, paint));
 		}
 		if (service.identifier.startsWith("function:")) {
 			lines.push(...functionEnvLines(service, paint));
