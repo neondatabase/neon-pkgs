@@ -987,7 +987,7 @@ describe("organization spending-limit CLI", () => {
 		expect(requests.every((req) => req.method === "PUT")).toBe(true);
 	});
 
-	it("prints the spending limit code and Billing guidance for an existing blocked command and exits without retry", async () => {
+	it("prints the API's spending limit code and message and exits without retry", async () => {
 		error = {
 			code: "SPENDING_LIMIT_EXCEEDED",
 			message: "This organization has reached its spending limit",
@@ -1001,9 +1001,9 @@ describe("organization spending-limit CLI", () => {
 			"org-test",
 		]);
 		expect(result.code).toBe(1);
-		expect(result.stderr).toContain(error.code);
-		expect(result.stderr).toContain(error.message);
-		expect(result.stderr).toContain("Organization Billing");
+		expect(result.stderr.trim()).toBe(
+			`ERROR: ${error.code}: ${error.message}`,
+		);
 		expect(requests).toHaveLength(1);
 	});
 });
