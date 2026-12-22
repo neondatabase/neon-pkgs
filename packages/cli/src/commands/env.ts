@@ -693,6 +693,7 @@ export const staleBranchKeys = (
 ): string[] =>
 	[
 		...NEON_OWNED_ENV_KEYS,
+		...Object.keys(env).filter(isLegacyFunctionBaseUrlKey),
 		...(otherBranchStorage(env, neonVars, branchId)
 			? STALE_STORAGE_KEYS
 			: []),

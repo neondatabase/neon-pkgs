@@ -7,6 +7,7 @@ import {
 	readdirSync,
 	readFileSync,
 	rmSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -43,6 +44,8 @@ beforeEach(() => {
 	write(join(templates, "app/node_modules/dep/index.js"), "");
 	write(join(templates, "app/.neon"), '{ "projectId": "another-project" }\n');
 	write(join(templates, "app/.env.local"), "DATABASE_URL=another-branch\n");
+	write(join(templates, "app/.env.prod"), "DATABASE_URL=another-branch\n");
+	write(join(templates, "app/.env.example"), "DATABASE_URL=\n");
 	manifest = join(templates, "templates.yaml");
 	writeFileSync(
 		manifest,
@@ -196,11 +199,29 @@ describe("neon bootstrap with NEON_EXPERIMENTAL=1", { timeout: 60_000 }, () => {
 		);
 		expect(code, stderr).toBe(0);
 		const app = join(cwd, "my-app");
-		expect(readdirSync(app).sort()).toEqual(["bin", "package.json", "src"]);
+		expect(readdirSync(app).sort()).toEqual([
+			".env.example",
+			"bin",
+			"package.json",
+			"src",
+		]);
 		expect(readFileSync(join(app, "src/index.ts"), "utf8")).toBe(
 			"export {};\n",
 		);
 		expect(spawnSync(join(app, "bin/run.sh")).status).toBe(0);
+	});
+
+	test("refuses a template that links outside its directory", () => {
+		symlinkSync("../../work", join(root, "templates/app/outside"));
+		const { code, stderr } = run(
+			["bootstrap", "my-app", "--template", "app"],
+			FLAG,
+		);
+		expect(stderr).toContain(
+			"ERROR: The template links to a file outside its directory.\n",
+		);
+		expect(code).toBe(1);
+		expect(readdirSync(cwd)).toEqual([]);
 	});
 
 	test("lists the templates the manifest names", () => {
@@ -265,6 +286,7 @@ describe("neon init with NEON_EXPERIMENTAL=1", { timeout: 60_000 }, () => {
 			expect(term.text()).toContain("Project scaffolded.");
 			expect(term.text()).not.toContain(MODE_MESSAGE);
 			expect(readdirSync(cwd).sort()).toEqual([
+				".env.example",
 				"bin",
 				"package.json",
 				"src",

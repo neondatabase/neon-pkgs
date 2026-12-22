@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Migration } from "@neon/verify";
 import { escapeIdentifier, type Pool } from "pg";
@@ -28,7 +28,7 @@ export const readMigrations = async (
 		const path = resolve(cwd, dir);
 		return existsSync(journalPath(path))
 			? readDrizzleMigrations(path, await configuredTable(cwd, path))
-			: readSqlFiles(path, dir);
+			: readSqlFiles(path);
 	}
 	if (!existsSync(join(cwd, DRIZZLE_CONFIG))) {
 		throw new Error(
@@ -39,13 +39,19 @@ export const readMigrations = async (
 	const path = outputDir(cwd, config);
 	if (!existsSync(journalPath(path))) {
 		throw new Error(
-			`No migrations in ${relative(cwd, path) || "."}. Generate them with drizzle-kit, or pass --migrations <dir>.`,
+			`${DRIZZLE_CONFIG} names a directory without migrations. Generate them with drizzle-kit, or pass --migrations <dir>.`,
 		);
 	}
 	return readDrizzleMigrations(
 		path,
 		isRecord(config.migrations) ? config.migrations : {},
 	);
+};
+
+/** The cause can hold paths and values of the project, so only stderr gets it, not telemetry. */
+const explained = (message: string, cause: unknown): Error => {
+	log.info("%s", cause instanceof Error ? cause.message : String(cause));
+	return new Error(message);
 };
 
 const outputDir = (cwd: string, { out }: Record<string, unknown>): string =>
@@ -57,16 +63,7 @@ const configuredTable = async (
 	dir: string,
 ): Promise<Record<string, unknown>> => {
 	if (!existsSync(join(cwd, DRIZZLE_CONFIG))) return {};
-	let config: Record<string, unknown>;
-	try {
-		config = await loadDrizzleConfig(cwd);
-	} catch (error) {
-		log.warning(
-			"%s\nLooking for applied migrations in Drizzle's default table.",
-			error instanceof Error ? error.message : String(error),
-		);
-		return {};
-	}
+	const config = await loadDrizzleConfig(cwd);
 	return outputDir(cwd, config) === dir && isRecord(config.migrations)
 		? config.migrations
 		: {};
@@ -83,9 +80,7 @@ const loadDrizzleConfig = async (
 			moduleCache: false,
 		}).import(path, { default: true });
 	} catch (error) {
-		throw new Error(
-			`Can't load ${DRIZZLE_CONFIG}: ${error instanceof Error ? error.message : String(error)}`,
-		);
+		throw explained(`Can't load ${DRIZZLE_CONFIG}.`, error);
 	}
 	if (!isRecord(config)) {
 		throw new Error(`${DRIZZLE_CONFIG} does not export a config object.`);
@@ -99,9 +94,14 @@ const readDrizzleMigrations = (
 	dir: string,
 	table: Record<string, unknown>,
 ): MigrationSource => {
-	const journal: unknown = JSON.parse(readFileSync(journalPath(dir), "utf8"));
+	let journal: unknown;
+	try {
+		journal = JSON.parse(readFileSync(journalPath(dir), "utf8"));
+	} catch (error) {
+		throw explained("Can't read meta/_journal.json.", error);
+	}
 	if (!isRecord(journal) || !Array.isArray(journal.entries)) {
-		throw new Error(`${journalPath(dir)} has no "entries" list.`);
+		throw new Error('meta/_journal.json has no "entries" list.');
 	}
 	return {
 		migrations: journal.entries.map((entry: unknown) => {
@@ -111,13 +111,13 @@ const readDrizzleMigrations = (
 				typeof entry.when !== "number"
 			) {
 				throw new Error(
-					`${journalPath(dir)} has an entry without a "tag" and "when".`,
+					'meta/_journal.json has an entry without a "tag" and "when".',
 				);
 			}
 			return {
 				name: entry.tag,
 				createdAt: entry.when,
-				statements: readFileSync(join(dir, `${entry.tag}.sql`), "utf8")
+				statements: readSql(join(dir, `${entry.tag}.sql`))
 					.split("--> statement-breakpoint")
 					.map((statement) => statement.trim())
 					.filter((statement) => statement !== ""),
@@ -134,19 +134,27 @@ const readDrizzleMigrations = (
 	};
 };
 
-const readSqlFiles = (path: string, dir: string): MigrationSource => {
+const readSql = (path: string): string => {
+	try {
+		return readFileSync(path, "utf8");
+	} catch (error) {
+		throw explained("Can't read a migration file.", error);
+	}
+};
+
+const readSqlFiles = (path: string): MigrationSource => {
 	const files = existsSync(path)
 		? readdirSync(path)
 				.filter((name) => name.endsWith(".sql"))
 				.sort()
 		: [];
 	if (files.length === 0) {
-		throw new Error(`No .sql files in ${dir}.`);
+		throw new Error("No .sql files in the --migrations directory.");
 	}
 	return {
 		migrations: files.map((name) => ({
 			name: name.slice(0, -".sql".length),
-			statements: splitStatements(readFileSync(join(path, name), "utf8"))
+			statements: splitStatements(readSql(join(path, name)))
 				.map((statement) => statement.trim())
 				.filter((statement) => statement !== ""),
 		})),

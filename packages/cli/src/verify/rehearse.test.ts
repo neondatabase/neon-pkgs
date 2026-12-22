@@ -14,6 +14,11 @@ test("only a concurrent index statement runs outside a transaction", () => {
 	expect(file("-- why\n/* and how */ drop index concurrently i")).toBe(true);
 	expect(file("REINDEX (VERBOSE) TABLE CONCURRENTLY a")).toBe(true);
 	expect(file("-- not concurrently\nALTER TABLE a ADD b int;")).toBe(false);
+	expect(
+		file(
+			"/* later: /* */ CREATE INDEX CONCURRENTLY i ON a (b); */ SELECT 1",
+		),
+	).toBe(false);
 	expect(file("INSERT INTO a VALUES ('CREATE INDEX CONCURRENTLY')")).toBe(
 		false,
 	);

@@ -11,7 +11,7 @@ import {
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "fflate";
 import YAML from "yaml";
@@ -559,13 +559,8 @@ export const downloadGithubTarball = async (
 };
 
 /** Installed files, and the links and secrets of whoever ran the template in place. */
-const LOCAL_TEMPLATE_SKIP = new Set([
-	".git",
-	"node_modules",
-	".neon",
-	".env",
-	".env.local",
-]);
+const LOCAL_TEMPLATE_SKIP =
+	/^(?:\.git|node_modules|\.neon|\.env(?:\.(?!example$).*)?)$/;
 
 const readLocalTemplate = (root: string): TemplateFile[] => {
 	const files: TemplateFile[] = [];
@@ -573,17 +568,20 @@ const readLocalTemplate = (root: string): TemplateFile[] => {
 		for (const entry of readdirSync(join(root, dir), {
 			withFileTypes: true,
 		})) {
-			if (LOCAL_TEMPLATE_SKIP.has(entry.name)) continue;
+			if (LOCAL_TEMPLATE_SKIP.test(entry.name)) continue;
 			const path = join(dir, entry.name);
 			const source = join(root, path);
 			if (entry.isDirectory()) {
 				walk(path);
 			} else if (entry.isSymbolicLink()) {
-				files.push({
-					kind: "symlink",
-					path,
-					target: readlinkSync(source),
-				});
+				const target = readlinkSync(source);
+				if (!resolve(dirname(source), target).startsWith(root + sep)) {
+					throw new BootstrapInputError(
+						"The template links to a file outside its directory.",
+						"TEMPLATE_SOURCE_UNAVAILABLE",
+					);
+				}
+				files.push({ kind: "symlink", path, target });
 			} else if (entry.isFile()) {
 				files.push({
 					kind: "file",
@@ -597,6 +595,7 @@ const readLocalTemplate = (root: string): TemplateFile[] => {
 	try {
 		walk("");
 	} catch (error) {
+		if (error instanceof BootstrapInputError) throw error;
 		throw new BootstrapInputError(
 			`Can't read the template directory: ${manifestFailure(error)}.`,
 			"TEMPLATE_SOURCE_UNAVAILABLE",

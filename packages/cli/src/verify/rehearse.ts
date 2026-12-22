@@ -6,6 +6,7 @@ import {
 	rehearseMigration,
 } from "@neon/verify";
 import pg from "pg";
+import { stripLeadingCommentsAndWS } from "../psql/core/common.js";
 import type { CommonProps } from "../types.js";
 import type { ResolvedBranchRef } from "../utils/enrichers.js";
 import { resolveConnectionUri } from "../utils/inspect_db.js";
@@ -45,19 +46,30 @@ export const rehearsePendingMigrations = async (
 		pool.on("error", () => {});
 		try {
 			await assertConnectedTo(pool, branchId);
-			return await rehearse(pool, source, maxBlockedMs);
+			const pending = await postgresSaid(pendingMigrations(pool, source));
+			return await rehearse(pool, source, pending, maxBlockedMs);
 		} finally {
 			void pool.end();
 		}
 	});
 };
 
+/** Error telemetry drops what follows "Postgres said:", which can name hosts, roles, and tables. */
+const postgresSaid = <T>(work: Promise<T>): Promise<T> =>
+	work.catch((error: unknown) => {
+		throw new Error(
+			`Can't read the temporary branch. Postgres said: ${error instanceof Error ? error.message : String(error)}`,
+		);
+	});
+
 const assertConnectedTo = async (
 	pool: pg.Pool,
 	branchId: string,
 ): Promise<void> => {
-	const { rows } = await pool.query<{ branch: string | null }>(
-		"SELECT current_setting('neon.branch_id', true) AS branch",
+	const { rows } = await postgresSaid(
+		pool.query<{ branch: string | null }>(
+			"SELECT current_setting('neon.branch_id', true) AS branch",
+		),
 	);
 	const connected = rows[0]?.branch;
 	if (connected !== branchId) {
@@ -73,9 +85,9 @@ const SHARED_TRANSACTION =
 const rehearse = async (
 	pool: pg.Pool,
 	source: MigrationSource,
+	pending: readonly Migration[],
 	maxBlockedMs: number,
 ): Promise<Check[]> => {
-	const pending = await pendingMigrations(pool, source);
 	if (pending.length === 0) return [];
 	const batches = source.oneTransaction
 		? [pending]
@@ -105,7 +117,6 @@ const rehearse = async (
 	return checks;
 };
 
-const LEADING_COMMENTS = /^(?:\s+|--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)*/;
 const CONCURRENT_INDEX =
 	/^(?:create\s+(?:unique\s+)?index|drop\s+index|reindex\s+(?:\([^)]*\)\s*)?\w+)\s+concurrently\b/i;
 
@@ -113,7 +124,7 @@ const CONCURRENT_INDEX =
 export const runsConcurrently = (migrations: readonly Migration[]): boolean =>
 	migrations.some(({ statements }) =>
 		statements.some((sql) =>
-			CONCURRENT_INDEX.test(sql.replace(LEADING_COMMENTS, "")),
+			CONCURRENT_INDEX.test(stripLeadingCommentsAndWS(sql)),
 		),
 	);
 

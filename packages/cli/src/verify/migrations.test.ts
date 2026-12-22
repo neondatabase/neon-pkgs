@@ -86,11 +86,11 @@ export default { out, migrations: { table: "applied", schema: "public" } };
 			"No drizzle.config.ts in this directory. Pass --migrations <dir>",
 		);
 		await expect(readMigrations(cwd, "sql")).rejects.toThrow(
-			"No .sql files in sql.",
+			"No .sql files in the --migrations directory.",
 		);
 		write("drizzle.config.ts", 'throw new Error("DATABASE_URL is unset");');
 		await expect(readMigrations(cwd, undefined)).rejects.toThrow(
-			"Can't load drizzle.config.ts: DATABASE_URL is unset",
+			/^Can't load drizzle\.config\.ts\.$/,
 		);
 	});
 });
