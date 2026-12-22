@@ -352,6 +352,10 @@ describe("neon init with NEON_EXPERIMENTAL=1", { timeout: 60_000 }, () => {
 			"the template directory is missing",
 			"templates: [{ id: app, title: App, description: App, source: { path: ./gone } }]\n",
 		],
+		[
+			"the template is not a directory",
+			"templates: [{ id: app, title: App, description: App, source: { path: ./templates.yaml } }]\n",
+		],
 	])("does not offer the app when %s", async (_case, content) => {
 		const extra: Record<string, string> = { ...FLAG };
 		if (content === "") extra.NEON_BOOTSTRAP_MANIFEST_URL = "";
@@ -435,6 +439,32 @@ fs.writeFileSync("package-lock.json", JSON.stringify({ packages }));
 			expect(code, stderr).toBe(0);
 			expect(stdout).toContain("installed with npm");
 			expect(readdirSync(cwd)).toContain("package-lock.json");
+		});
+
+		test("works with init's own --context-file", () => {
+			const vars = init();
+			rmSync(cwd, { recursive: true });
+			mkdirSync(cwd);
+			const { code, stdout, stderr } = run(
+				[
+					"init",
+					"-y",
+					"--no-agent-setup",
+					"--context-file",
+					"neon.json",
+					"--org-id",
+					"org-a",
+					"--project-id",
+					"project-a",
+					"--branch",
+					"main",
+				],
+				vars,
+			);
+			expect(code, stderr).toBe(0);
+			expect(stdout).toContain(`${NEXT} --context-file `);
+			expect(readdirSync(cwd)).toContain("neon.json");
+			expect(bootstrap(vars, "--context-file", "neon.json").code).toBe(0);
 		});
 
 		test("still works after init ran twice", () => {

@@ -9,7 +9,7 @@ import {
 	rmSync,
 	writeFileSync,
 } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
 import { parse as parseJsonc } from "jsonc-parser";
 import { mergeNeonConfigs } from "../config_edit.js";
 import { gitignoreCovers } from "../context.js";
@@ -18,26 +18,21 @@ import { log } from "../log.js";
 import { LOCKFILE_NAMES } from "../utils/package_manager.js";
 import type { TemplateFile } from "./bootstrap.js";
 
-/**
- * What `neon init` left in a directory that held nothing else, kept in the config directory so
- * `neon bootstrap .` can tell those files from anyone else's.
- */
+/** The state of each file by path, as {@link listFiles} reads it. */
 type InitFiles = Record<string, string>;
 
-/**
- * Everything init writes outside dot-directories. A file someone else adds while init runs is
- * not on this list, so it still stops bootstrap.
- */
-const VISIBLE_INIT_FILES = new Set([
-	"neon.ts",
-	"hello.ts",
-	"package.json",
-	"pnpm-workspace.yaml",
-	"skills-lock.json",
-	"skills",
-	"node_modules",
-	...LOCKFILE_NAMES,
-]);
+/** Files the given step of init writes. Anything else that appears meanwhile is someone else's. */
+export const INIT_STEP_FILES = {
+	tooling: (path: string) =>
+		path.startsWith(".") ||
+		path.startsWith("skills/") ||
+		path === "skills-lock.json",
+	link: (path: string) => /^\.(?:neon|gitignore|env|env\.local)$/.test(path),
+	config: (path: string) =>
+		/^(?:neon\.ts|hello\.ts|package\.json|pnpm-workspace\.yaml|node_modules|\.gitignore|\.pnp\..*|\.yarn\/.*)$/.test(
+			path,
+		) || LOCKFILE_NAMES.includes(path),
+};
 
 const listFiles = (dir: string): InitFiles => {
 	const files: InitFiles = {};
@@ -52,7 +47,7 @@ const listFiles = (dir: string): InitFiles => {
 			const path =
 				relative === "" ? entry.name : `${relative}/${entry.name}`;
 			if (path === ".git") continue;
-			if (path === "node_modules") {
+			if (path === "node_modules" && entry.isDirectory()) {
 				files[path] = "installed";
 			} else if (entry.isDirectory()) {
 				walk(path);
@@ -76,22 +71,75 @@ const recordPath = (configDir: string, dir: string): string =>
 		`${createHash("sha256").update(realpathSync(dir)).digest("hex")}.json`,
 	);
 
-/** Returns whether the record was saved; without it, bootstrap treats the files as anyone's. */
-export const recordInitFiles = (configDir: string, dir: string): boolean => {
+/**
+ * Keeps, in the config directory, what init wrote to a directory that held nothing else, so
+ * `neon bootstrap .` can tell those files from anyone else's.
+ */
+export class InitFileRecorder {
+	readonly #files: InitFiles;
+
+	/** `dir` is empty or passes {@link holdsOnlyInitFiles}. */
+	constructor(
+		readonly configDir: string,
+		readonly dir: string,
+	) {
+		this.#files = readRecord(configDir, dir) ?? {};
+	}
+
+	/** Runs one step of init and claims the files it wrote, also when it fails. */
+	async during<T>(
+		writes: (path: string) => boolean,
+		step: () => Promise<T>,
+	): Promise<T> {
+		const before = listFiles(this.dir);
+		try {
+			return await step();
+		} finally {
+			const after = listFiles(this.dir);
+			for (const [path, state] of Object.entries(after)) {
+				const wasOurs =
+					before[path] === undefined ||
+					before[path] === this.#files[path];
+				if (before[path] !== state && wasOurs && writes(path)) {
+					this.#files[path] = state;
+				}
+			}
+		}
+	}
+
+	/** Returns whether bootstrap will continue in the directory. */
+	save(): boolean {
+		try {
+			const path = recordPath(this.configDir, this.dir);
+			mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+			writeFileSync(path, JSON.stringify(this.#files), { mode: 0o600 });
+		} catch (error) {
+			log.debug("Could not record the files init wrote: %s", error);
+			return false;
+		}
+		return (
+			Object.keys(listFiles(this.dir)).length === 0 ||
+			holdsOnlyInitFiles(this.configDir, this.dir)
+		);
+	}
+}
+
+const readRecord = (configDir: string, dir: string): InitFiles | undefined => {
 	try {
-		const path = recordPath(configDir, dir);
-		const files = Object.entries(listFiles(dir)).filter(([file]) => {
-			const [top = ""] = file.split("/");
-			return top.startsWith(".") || VISIBLE_INIT_FILES.has(top);
-		});
-		mkdirSync(dirname(path), { recursive: true });
-		writeFileSync(path, JSON.stringify(Object.fromEntries(files)), {
-			mode: 0o600,
-		});
-		return true;
-	} catch (error) {
-		log.debug("Could not record the files init wrote: %s", error);
-		return false;
+		const record: unknown = JSON.parse(
+			readFileSync(recordPath(configDir, dir), "utf8"),
+		);
+		return isRecord(record)
+			? Object.fromEntries(
+					Object.entries(record).map(([path, state]) => [
+						path,
+						String(state),
+					]),
+				)
+			: undefined;
+	} catch {
+		// No record, or no directory: nothing here is known to come from init.
+		return undefined;
 	}
 };
 
@@ -100,19 +148,12 @@ export const forgetInitFiles = (configDir: string, dir: string): void =>
 
 /** Whether `dir` holds files, and every one is as init left it. */
 export const holdsOnlyInitFiles = (configDir: string, dir: string): boolean => {
-	let recorded: unknown;
-	try {
-		recorded = JSON.parse(readFileSync(recordPath(configDir, dir), "utf8"));
-	} catch {
-		// No record, or no directory: nothing here is known to come from init.
-		return false;
-	}
-	if (!isRecord(recorded)) return false;
-	const known = recorded;
+	const recorded = readRecord(configDir, dir);
+	if (recorded === undefined) return false;
 	const files = Object.entries(listFiles(dir));
 	return (
 		files.length > 0 &&
-		files.every(([path, state]) => known[path] === state)
+		files.every(([path, state]) => recorded[path] === state)
 	);
 };
 
@@ -128,28 +169,25 @@ export const mergeWithInitFiles = (
 	files: readonly TemplateFile[],
 ): TemplateFile[] =>
 	files.flatMap((file) => {
-		const existing = join(dir, file.path);
-		if (!isBlocked(dir, file.path)) return [file];
-		if (
-			file.kind === "file" &&
-			lstatSync(existing, { throwIfNoEntry: false })?.isFile()
-		) {
-			const merged = mergeText(
-				file.path,
-				file.bytes.toString("utf8"),
-				existing,
-			);
-			if (merged !== undefined) {
-				return [{ ...file, bytes: Buffer.from(merged) }];
-			}
+		const path = file.path.split(sep).join("/");
+		const existing = join(dir, path);
+		if (!existing.startsWith(dir + sep)) {
+			throw new Error("The template has a file outside its directory.");
+		}
+		// Writing below or onto a link would change the file it leads to.
+		if (hasLinkedParent(dir, path)) return [];
+		const stat = lstatSync(existing, { throwIfNoEntry: false });
+		if (!stat) return [file];
+		if (!stat.isFile() || file.kind !== "file") return [];
+		const merged = mergeText(path, file.bytes.toString("utf8"), existing);
+		if (merged !== undefined) {
+			return [{ ...file, bytes: Buffer.from(merged) }];
 		}
 		// Agent setup: init installed the current version.
-		return /^(?:\.|skills\/)/.test(file.path) ? [] : [file];
+		return /^(?:\.|skills\/)/.test(path) ? [] : [file];
 	});
 
-/** Something init wrote is at `path`, or is a file or link where `path` needs a directory. */
-const isBlocked = (dir: string, path: string): boolean => {
-	if (lstatSync(join(dir, path), { throwIfNoEntry: false })) return true;
+const hasLinkedParent = (dir: string, path: string): boolean => {
 	for (let parent = dirname(path); parent !== "."; parent = dirname(parent)) {
 		const stat = lstatSync(join(dir, parent), { throwIfNoEntry: false });
 		if (stat && !stat.isDirectory()) return true;
@@ -175,15 +213,21 @@ const mergeText = (
 
 const mergeGitignore = (template: string, existing: string): string => {
 	const lines = template.split(/\r?\n/).map((line) => line.trim());
+	// The last matching line decides, so appending also undoes a negation.
+	const negates = lines.some((line) => line.startsWith("!"));
+	const covers = (line: string, entry: string): boolean =>
+		gitignoreCovers(line, entry) &&
+		(!line.endsWith("/") || entry === "node_modules");
 	const missing = existing
 		.split(/\r?\n/)
 		.map((line) => line.trim())
 		.filter(
 			(entry) =>
 				entry !== "" &&
-				!lines.some((line) =>
-					gitignoreCovers(line, entry.replace(/^\/|\/$/g, "")),
-				),
+				(negates ||
+					!lines.some((line) =>
+						covers(line, entry.replace(/^\/|\/$/g, "")),
+					)),
 		);
 	if (missing.length === 0) return template;
 	const separator = template === "" || template.endsWith("\n") ? "" : "\n";
@@ -218,7 +262,9 @@ const mergeJson = (base: unknown, added: unknown): unknown => {
 	if (!isRecord(base) || !isRecord(added)) return base;
 	const merged = { ...base };
 	for (const [key, value] of Object.entries(added)) {
-		merged[key] = key in base ? mergeJson(base[key], value) : value;
+		merged[key] = Object.keys(base).includes(key)
+			? mergeJson(base[key], value)
+			: value;
 	}
 	return merged;
 };

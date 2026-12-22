@@ -630,6 +630,12 @@ export default defineConfig({
 		expect(mergeNeonConfigs(off, renderNeonConfig(["auth"]))).toContain(
 			"  auth: true,",
 		);
+		expect(
+			mergeNeonConfigs(
+				app.replace("auth: true", "auth: { enabled: false }"),
+				renderNeonConfig(["data-api"]),
+			),
+		).toContain("  auth: { enabled: true },\n  dataApi: true,");
 		expect(mergeNeonConfigs(app, renderNeonConfig([]))).toContain(
 			"  auth: true,",
 		);

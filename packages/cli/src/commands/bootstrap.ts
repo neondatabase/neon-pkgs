@@ -316,15 +316,16 @@ export const handler = async (
 			await resolveTemplateList(props),
 		));
 	const targetDir = await resolveTargetDir(props, interactive, template);
+	const configDir = props.configDir ?? defaultDir;
 	const afterInit =
 		!props.force &&
 		isExperimentalTemplate(template.id) &&
-		holdsOnlyInitFiles(props.configDir ?? defaultDir, targetDir)
+		holdsOnlyInitFiles(configDir, targetDir)
 			? describeInitSetup(props, targetDir)
 			: undefined;
 	if (!afterInit) ensureTargetUsable(targetDir, props.force);
-	await scaffold(template, targetDir, afterInit !== undefined);
-	if (afterInit) forgetInitFiles(props.configDir ?? defaultDir, targetDir);
+	await scaffold(template, targetDir, configDir, afterInit !== undefined);
+	if (afterInit) forgetInitFiles(configDir, targetDir);
 	recordScaffoldedTemplate(template.id);
 	printScaffolded(template, targetDir);
 	if (props.deploy && !hasNeonConfig(targetDir)) {
@@ -476,6 +477,7 @@ const describeInitSetup = (
 const scaffold = async (
 	template: BootstrapTemplate,
 	targetDir: string,
+	configDir: string,
 	afterInit: boolean,
 ): Promise<number> => {
 	log.info(
@@ -491,6 +493,10 @@ const scaffold = async (
 		...(afterInit
 			? {
 					prepare: (files) => {
+						// The download took time in which a file could have changed.
+						if (!holdsOnlyInitFiles(configDir, targetDir)) {
+							ensureTargetUsable(targetDir, false);
+						}
 						const merged = combineWithInit(targetDir, files);
 						// It locks init's packages only, and a frozen install would refuse it.
 						for (const name of LOCKFILE_NAMES) {

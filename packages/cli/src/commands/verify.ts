@@ -145,7 +145,16 @@ const checkProject = async (
 	props: VerifyProps,
 	branch: ResolvedBranchRef,
 ): Promise<Check[]> => {
-	if (branch.isProtected) {
+	// The listing can lack a branch that was passed by ID.
+	const isProtected =
+		branch.isProtected ??
+		(
+			await props.apiClient.getProjectBranch(
+				props.projectId,
+				branch.branchId,
+			)
+		).data.branch.protected;
+	if (isProtected) {
 		throw new Error(
 			`Branch ${branch.branchName} (${branch.branchId}) is protected, so ${getCliName()} verify does not run the project's tests against it. Switch to a development branch with \`${getCliName()} checkout <name>\`, or pass --branch <name>.`,
 		);

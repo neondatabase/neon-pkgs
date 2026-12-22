@@ -1,4 +1,4 @@
-import { resolve } from "node:path";
+import { relative, resolve } from "node:path";
 import { selectProfileName } from "../_shared/profiles.js";
 import {
 	type CommandAgentSetup,
@@ -138,7 +138,12 @@ import {
 	recordInitError,
 	recordInitExit,
 } from "./funnel.js";
-import { holdsOnlyInitFiles, recordInitFiles } from "./init_files.js";
+import {
+	forgetInitFiles,
+	holdsOnlyInitFiles,
+	INIT_STEP_FILES,
+	InitFileRecorder,
+} from "./init_files.js";
 import {
 	type InitLinkInputs,
 	type InitLinkProps,
@@ -710,8 +715,22 @@ export const runInit = async (props: InitProps): Promise<void> => {
 	let step: InitFunnelErrorStep = "setup";
 	// Agent setup failures deferred so far, for an exit that never reaches a summary.
 	let deferredFailureNext = (): string[] => [];
-	// The directory held nothing but init's own files, so whatever it holds afterwards is too.
-	let ownsDirectory = false;
+	// Set when the directory holds nothing but init's own files.
+	let recorder: InitFileRecorder | undefined;
+	const recording = <T>(
+		step: keyof typeof INIT_STEP_FILES,
+		work: () => Promise<T>,
+	): Promise<T> => {
+		const customContext = relative(cwd, contextFile);
+		return recorder
+			? recorder.during(
+					(path) =>
+						INIT_STEP_FILES[step](path) ||
+						(step === "link" && path === customContext),
+					work,
+				)
+			: work();
+	};
 
 	try {
 		const detectOpts = {
@@ -752,10 +771,16 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			log.warning(expiredSessionWarning(detection.expiredSession));
 		}
 
-		ownsDirectory =
-			experimentalEnabled() &&
-			(detection.emptyDirectory || holdsOnlyInitFiles(configDir, cwd));
-		let appTemplate = ownsDirectory
+		if (experimentalEnabled()) {
+			if (detection.emptyDirectory) forgetInitFiles(configDir, cwd);
+			if (
+				detection.emptyDirectory ||
+				holdsOnlyInitFiles(configDir, cwd)
+			) {
+				recorder = new InitFileRecorder(configDir, cwd);
+			}
+		}
+		let appTemplate = recorder
 			? await findExperimentalTemplate("app")
 			: undefined;
 		if (
@@ -766,7 +791,7 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			!hasInPlaceSetupFlags(props)
 		) {
 			if (await pickCreateAppInteractively()) {
-				ownsDirectory = false;
+				recorder = undefined;
 				const result = await createApp(
 					props,
 					cwd,
@@ -1233,14 +1258,16 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			for (const toolingStep of steps) {
 				let completed: ToolingStep["kind"][];
 				try {
-					completed = await runToolingSteps([toolingStep], {
-						cwd,
-						output: props.output,
-						auth,
-						operations: props.operations,
-						narrate: "human",
-						mcpOauthFallback: !mcpAuthChosen,
-					});
+					completed = await recording("tooling", () =>
+						runToolingSteps([toolingStep], {
+							cwd,
+							output: props.output,
+							auth,
+							operations: props.operations,
+							narrate: "human",
+							mcpOauthFallback: !mcpAuthChosen,
+						}),
+					);
 				} catch (error) {
 					if (error instanceof InitCancelled) {
 						throw error;
@@ -1390,22 +1417,24 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			step = "claimable";
 			printInitProgress(PROGRESS.claim);
 			const createClaim = props.createClaimable ?? defaultCreateClaimable;
-			await createClaim({
-				cwd,
-				configDir,
-				contextFile,
-				output: props.output,
-				apiKey: props.apiKey,
-				...(props.profile !== undefined
-					? { profile: props.profile }
-					: {}),
-				...(props.regionId !== undefined
-					? { regionId: props.regionId }
-					: {}),
-				...(props.projectName !== undefined
-					? { projectName: props.projectName }
-					: {}),
-			});
+			await recording("link", () =>
+				createClaim({
+					cwd,
+					configDir,
+					contextFile,
+					output: props.output,
+					apiKey: props.apiKey,
+					...(props.profile !== undefined
+						? { profile: props.profile }
+						: {}),
+					...(props.regionId !== undefined
+						? { regionId: props.regionId }
+						: {}),
+					...(props.projectName !== undefined
+						? { projectName: props.projectName }
+						: {}),
+				}),
+			);
 			funnel.link = "claimable";
 			const stored = readLinkedClaimableCredentials(
 				configDir,
@@ -1438,7 +1467,9 @@ export const runInit = async (props: InitProps): Promise<void> => {
 						: PROGRESS.auth,
 				);
 				const linkProject = props.linkProject ?? runAuthenticatedLink;
-				const linkResult = await linkProject(linkProps);
+				const linkResult = await recording("link", () =>
+					linkProject(linkProps),
+				);
 				linkedExisting = linkResult?.created === false;
 				funnel.link = "linked";
 			}
@@ -1456,7 +1487,9 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			linkInputs.regionId === undefined;
 		if (pinnedOffline) {
 			step = "link";
-			await runLink({ ...linkProps, checks: false, envPull: false });
+			await recording("link", () =>
+				runLink({ ...linkProps, checks: false, envPull: false }),
+			);
 			funnel.link = "linked";
 		}
 
@@ -1644,24 +1677,26 @@ export const runInit = async (props: InitProps): Promise<void> => {
 					? contextBranch(readableProject)
 					: undefined;
 			try {
-				await (props.initConfig ?? defaultInitConfig)({
-					cwd,
-					install: true,
-					packageManager: pm,
-					...(planned !== undefined ? { services: planned } : {}),
-					...(seedFromBranch ? { fromBranch: true } : {}),
-					...(typeof readableProject?.projectId === "string"
-						? {
-								project: {
-									projectId: readableProject.projectId,
-									...(readableBranch !== undefined
-										? { branch: readableBranch }
-										: {}),
-									auth,
-								},
-							}
-						: {}),
-				});
+				await recording("config", () =>
+					(props.initConfig ?? defaultInitConfig)({
+						cwd,
+						install: true,
+						packageManager: pm,
+						...(planned !== undefined ? { services: planned } : {}),
+						...(seedFromBranch ? { fromBranch: true } : {}),
+						...(typeof readableProject?.projectId === "string"
+							? {
+									project: {
+										projectId: readableProject.projectId,
+										...(readableBranch !== undefined
+											? { branch: readableBranch }
+											: {}),
+										auth,
+									},
+								}
+							: {}),
+					}),
+				);
 			} catch (error) {
 				if (error instanceof ConfigInstallFailed) {
 					const failed = installFailedNext(
@@ -1721,8 +1756,9 @@ export const runInit = async (props: InitProps): Promise<void> => {
 		if (envPullPlan.kind !== "skip") {
 			step = "env_pull";
 			try {
+				const { projectId } = context;
 				if (
-					typeof context.projectId !== "string" ||
+					typeof projectId !== "string" ||
 					typeof branch !== "string"
 				) {
 					throw new Error(
@@ -1730,22 +1766,24 @@ export const runInit = async (props: InitProps): Promise<void> => {
 					);
 				}
 				printInitProgress(PROGRESS.env);
-				await raceSigint(
-					(props.envPull ?? defaultPullInitEnv)({
-						...auth,
-						output: props.output,
-						cwd,
-						projectId: context.projectId,
-						branch,
-						...(envPullPlan.kind === "services"
-							? {
-									services: envPullPlan.services,
-									envKeys: envPullPlan.envKeys,
-									optionalServices:
-										envPullPlan.optionalServices,
-								}
-							: {}),
-					}),
+				await recording("link", () =>
+					raceSigint(
+						(props.envPull ?? defaultPullInitEnv)({
+							...auth,
+							output: props.output,
+							cwd,
+							projectId,
+							branch,
+							...(envPullPlan.kind === "services"
+								? {
+										services: envPullPlan.services,
+										envKeys: envPullPlan.envKeys,
+										optionalServices:
+											envPullPlan.optionalServices,
+									}
+								: {}),
+						}),
+					),
 				);
 			} catch (error) {
 				// A SIGINT during the pull raced in as InitCancelled (see raceSigint): let it
@@ -1881,7 +1919,7 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			next.push(...configInitNext());
 		}
 		// First, because linking or claiming before it adds files bootstrap would stop at.
-		if (appTemplate && recordInitFiles(configDir, cwd)) {
+		if (appTemplate && recorder?.save()) {
 			next.unshift(
 				...createAppNext(commands.createApp),
 				...(next.length > 0 ? [""] : []),
@@ -1985,7 +2023,7 @@ export const runInit = async (props: InitProps): Promise<void> => {
 		}
 		throw error;
 	} finally {
-		if (ownsDirectory) recordInitFiles(configDir, cwd);
+		recorder?.save();
 		finishInitFunnel(funnel, outcome, analytics);
 	}
 };

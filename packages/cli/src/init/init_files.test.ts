@@ -12,8 +12,9 @@ import type { TemplateFile } from "./bootstrap.js";
 import {
 	forgetInitFiles,
 	holdsOnlyInitFiles,
+	INIT_STEP_FILES,
+	InitFileRecorder,
 	mergeWithInitFiles,
-	recordInitFiles,
 } from "./init_files.js";
 
 let root: string;
@@ -38,13 +39,20 @@ afterEach(() => {
 });
 
 describe("holdsOnlyInitFiles", () => {
-	beforeEach(() => {
-		write("package.json", "{}");
-		write(".env.local", "DATABASE_URL=x\n");
-		write(".agents/skills/neon/SKILL.md", "skill");
-		write("node_modules/dep/index.js", "");
+	beforeEach(async () => {
+		const recorder = new InitFileRecorder(configDir, dir);
+		await recorder.during(INIT_STEP_FILES.tooling, async () => {
+			write(".agents/skills/neon/SKILL.md", "skill");
+		});
+		await recorder.during(INIT_STEP_FILES.link, async () => {
+			write(".env.local", "DATABASE_URL=x\n");
+		});
+		await recorder.during(INIT_STEP_FILES.config, async () => {
+			write("package.json", "{}");
+			write("node_modules/dep/index.js", "");
+		});
 		mkdirSync(join(dir, ".git"));
-		expect(recordInitFiles(configDir, dir)).toBe(true);
+		expect(recorder.save()).toBe(true);
 	});
 
 	test("accepts the directory as init left it, and without a deleted file", () => {
@@ -79,10 +87,33 @@ describe("holdsOnlyInitFiles", () => {
 		expect(holdsOnlyInitFiles(configDir, dir)).toBe(false);
 	});
 
-	test("does not claim a file init never writes", () => {
-		write("README.md", "written by someone else while init ran");
-		recordInitFiles(configDir, dir);
-		expect(holdsOnlyInitFiles(configDir, dir)).toBe(false);
+	test("does not claim files that appear beside init", async () => {
+		const claims = async (change: () => void, during?: () => void) => {
+			const recorder = new InitFileRecorder(configDir, dir);
+			change();
+			await recorder.during(INIT_STEP_FILES.link, async () => during?.());
+			return recorder.save();
+		};
+		// Between two steps, such as while a picker is open.
+		expect(await claims(() => write(".github/ci.yml", "mine"))).toBe(false);
+		rmSync(join(dir, ".github"), { recursive: true });
+		// During a step that does not write it.
+		expect(
+			await claims(
+				() => {},
+				() => write("package.json", '{ "name": "mine" }'),
+			),
+		).toBe(false);
+		write("package.json", "{}");
+		// A file of someone else's that a step adds to.
+		rmSync(join(dir, ".env.local"));
+		forgetInitFiles(configDir, dir);
+		expect(
+			await claims(
+				() => write(".gitignore", "mine\n"),
+				() => write(".gitignore", "mine\n.neon\n"),
+			),
+		).toBe(false);
 	});
 });
 
@@ -156,6 +187,13 @@ describe("mergeWithInitFiles", () => {
 				"node_modules/\n.env*\n",
 			),
 		).toBe("node_modules/\n.env*\n.neon\n.mcp.json\n");
+		// A negation or a directory-only pattern leaves the file tracked.
+		expect(
+			merge(".gitignore", ".env.local\n", ".env*\n!.env.local\n"),
+		).toBe(".env*\n!.env.local\n.env.local\n");
+		expect(merge(".gitignore", ".neon\n", ".neon/\n")).toBe(
+			".neon/\n.neon\n",
+		);
 	});
 
 	test("an agent's JSON config keeps both files' servers", () => {
@@ -182,14 +220,21 @@ describe("mergeWithInitFiles", () => {
 			join(dir, ".claude/skills/neon"),
 		);
 		expect(
-			mergeWithInitFiles(dir, [
-				{
+			mergeWithInitFiles(
+				dir,
+				["SKILL.md", "config.json", "new.md"].map((name) => ({
 					kind: "file",
-					path: ".claude/skills/neon/SKILL.md",
-					bytes: Buffer.from("old"),
+					path: `.claude/skills/neon/${name}`,
+					bytes: Buffer.from("{}"),
 					executable: false,
-				},
-			]),
+				})),
+			),
 		).toEqual([]);
+	});
+
+	test("refuses a template file outside the directory", () => {
+		expect(() => merge("../outside.json", "{}", '{ "a": 1 }')).toThrow(
+			"outside its directory",
+		);
 	});
 });

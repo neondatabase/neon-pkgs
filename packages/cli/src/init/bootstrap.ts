@@ -342,9 +342,19 @@ export const findExperimentalTemplate = async (
 	if (!process.env.NEON_BOOTSTRAP_MANIFEST_URL) return undefined;
 	try {
 		const template = await fetchExperimentalTemplate(id);
-		return "path" in template.source && !existsSync(template.source.path)
-			? undefined
-			: template;
+		if ("path" in template.source) {
+			readLocalTemplate(template.source.path);
+			return template;
+		}
+		const { owner, repo, ref } = template.source;
+		const url = githubTarballUrl(owner, repo, ref);
+		const res = await fetch(url, {
+			method: "HEAD",
+			headers: githubRequestHeaders(url),
+			signal: AbortSignal.timeout(10_000),
+		});
+		if (!res.ok) throw new Error(`HTTP ${res.status}`);
+		return template;
 	} catch (error) {
 		log.debug("Template %s is not available: %s", id, error);
 		return undefined;

@@ -693,6 +693,11 @@ export const editNeonConfig = (
 	return result;
 };
 
+const TOGGLE_KEYS = ["auth", "dataApi", "search", "aiGateway"] as const;
+
+const isToggleKey = (key: string): key is (typeof TOGGLE_KEYS)[number] =>
+	TOGGLE_KEYS.some((toggle) => toggle === key);
+
 /** Declared per name, so two files can each contribute some. */
 const NAMED_ENTRIES = ["functions", "buckets", "triggers", "preview"];
 
@@ -759,6 +764,9 @@ const mergeEntry = (
 
 	const current = entryValue(parsed, existing);
 	if (current === value) return source;
+	if (path.length === 0 && value === "true" && isToggleKey(key)) {
+		return setToggle(parsed, key).source;
+	}
 	if (value === "true") {
 		return current === "false"
 			? source.slice(0, existing.valueStart) +
