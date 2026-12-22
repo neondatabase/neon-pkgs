@@ -17,6 +17,7 @@ import { gunzipSync } from "fflate";
 import YAML from "yaml";
 import { experimentalEnabled } from "../env.js";
 import { isNetworkError } from "../errors.js";
+import { log } from "../log.js";
 import { githubRequestHeaders } from "../utils/github_headers.js";
 
 /**
@@ -332,6 +333,22 @@ export const fetchExperimentalTemplate = async (
 		);
 	}
 	return template;
+};
+
+/** {@link fetchExperimentalTemplate} for callers that offer the template only when it exists. */
+export const findExperimentalTemplate = async (
+	id: string,
+): Promise<BootstrapTemplate | undefined> => {
+	if (!process.env.NEON_BOOTSTRAP_MANIFEST_URL) return undefined;
+	try {
+		const template = await fetchExperimentalTemplate(id);
+		return "path" in template.source && !existsSync(template.source.path)
+			? undefined
+			: template;
+	} catch (error) {
+		log.debug("Template %s is not available: %s", id, error);
+		return undefined;
+	}
 };
 
 /**
@@ -724,6 +741,8 @@ const writeSymlink = (
 export type ScaffoldOptions = {
 	/** Called for non-fatal warnings (e.g. a symlink that fell back to a file). */
 	onWarn?: (message: string) => void;
+	/** Runs on the downloaded files before the first one is written. */
+	prepare?: (files: TemplateFile[]) => TemplateFile[];
 };
 
 /**
@@ -738,7 +757,8 @@ export const scaffoldTemplate = async (
 	targetDir: string,
 	options: ScaffoldOptions = {},
 ): Promise<number> => {
-	const files = await downloadTemplate(template);
+	const downloaded = await downloadTemplate(template);
+	const files = options.prepare?.(downloaded) ?? downloaded;
 
 	mkdirSync(targetDir, { recursive: true });
 	for (const file of files) {

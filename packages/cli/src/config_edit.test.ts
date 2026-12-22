@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { type ConfigEdit, editNeonConfig } from "./config_edit.js";
+import {
+	type ConfigEdit,
+	editNeonConfig,
+	mergeNeonConfigs,
+} from "./config_edit.js";
 import { CONFIG_INIT_SERVICES, renderNeonConfig } from "./config_template.js";
 
 const fn = (slug: string): ConfigEdit => ({
@@ -569,5 +573,80 @@ export default defineConfig({
 				service("auth"),
 			),
 		).toThrow(/unterminated string/);
+	});
+});
+
+describe("mergeNeonConfigs", () => {
+	const app = `import { defineConfig } from "@neon/config/v1";
+
+const source = "functions/api.ts";
+
+export default defineConfig({
+  auth: true,
+  functions: {
+    api: { name: "API", source },
+  },
+});
+`;
+
+	it("adds what only init declares and keeps the template's code", () => {
+		const merged = mergeNeonConfigs(
+			app,
+			renderNeonConfig([
+				"postgres",
+				"functions",
+				"object-storage",
+				"ai-gateway",
+			]),
+		);
+		expect(merged).toContain('const source = "functions/api.ts";');
+		expect(merged).toContain(`  auth: true,
+  aiGateway: true,
+  functions: {
+    api: { name: "API", source },
+    hello: { name: "Hello World", source: "./hello.ts" },
+  },
+  buckets: {
+    // "private" is the default; use "public_read" for anonymous reads
+    uploads: { access: "private" },
+  },
+  branch: (branch) => {
+    if (branch.isDefault) {`);
+		expect(mergeNeonConfigs(merged, renderNeonConfig(["functions"]))).toBe(
+			merged,
+		);
+	});
+
+	it("keeps the template's branch policy over the starter one", () => {
+		const own = app.replace(
+			"  auth: true,",
+			'  auth: true,\n  branch: () => ({ ttl: "1d" }),',
+		);
+		expect(mergeNeonConfigs(own, renderNeonConfig([]))).toBe(own);
+	});
+
+	it("turns on what the template turns off, and never the reverse", () => {
+		const off = app.replace("auth: true", "auth: false");
+		expect(mergeNeonConfigs(off, renderNeonConfig(["auth"]))).toContain(
+			"  auth: true,",
+		);
+		expect(mergeNeonConfigs(app, renderNeonConfig([]))).toContain(
+			"  auth: true,",
+		);
+	});
+
+	it("refuses a name both declare differently", () => {
+		const seeded = `import { defineConfig } from "@neon/config/v1";
+
+export default defineConfig({
+  buckets: {
+    files: { access: "public_read" },
+  },
+});
+`;
+		const template = seeded.replace("public_read", "private");
+		expect(() => mergeNeonConfigs(template, seeded)).toThrow(
+			"Both neon.ts files declare buckets.files, in different ways.",
+		);
 	});
 });

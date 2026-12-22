@@ -240,10 +240,9 @@ export const skippedLinkNext = (): string[] => [
 	`${getCliName()} link`,
 ];
 
-/** Init has written files here by now, and bootstrap refuses a directory that is not empty. */
-export const createAppNext = (): string[] => [
-	"To create a full-stack app in a new directory:",
-	`${getCliName()} bootstrap my-app --template app`,
+export const createAppNext = (command: string): string[] => [
+	"To add a full-stack app to this directory:",
+	command,
 ];
 
 export const newConfigNext = (input: {

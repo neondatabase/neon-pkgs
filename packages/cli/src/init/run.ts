@@ -67,6 +67,10 @@ import {
 	resolveInitConfigApi,
 	signInBeforeLink,
 } from "./auth.js";
+import {
+	type BootstrapTemplate,
+	findExperimentalTemplate,
+} from "./bootstrap.js";
 import { InitCancelled, raceSigint, restoreCursor } from "./cancelled.js";
 import {
 	configPlanFromResolution,
@@ -134,6 +138,7 @@ import {
 	recordInitError,
 	recordInitExit,
 } from "./funnel.js";
+import { holdsOnlyInitFiles, recordInitFiles } from "./init_files.js";
 import {
 	type InitLinkInputs,
 	type InitLinkProps,
@@ -284,6 +289,7 @@ const deferredLinkCommands = (
 	login: string;
 	link: string;
 	claimCreate: string;
+	createApp: string;
 	envPull: string;
 	saveKey: string;
 } => {
@@ -317,6 +323,10 @@ const deferredLinkCommands = (
 			["--region-id", inputs.regionId],
 			...context,
 			session[1],
+		]),
+		createApp: commandLine("bootstrap . --template app", [
+			...context,
+			...session,
 		]),
 		envPull: commandLine("env pull", [...context, ...session]),
 		// `--api-key -` refuses a terminal on stdin, so the key is piped in.
@@ -608,10 +618,12 @@ const createApp = async (
 	props: InitProps,
 	cwd: string,
 	linkInputs: InitLinkInputs,
+	selectedTemplate: BootstrapTemplate,
 ) => {
 	const { handler } = await import("../commands/bootstrap.js");
 	return handler({
 		...props,
+		selectedTemplate,
 		directory: cwd,
 		template: "app",
 		force: false,
@@ -698,6 +710,8 @@ export const runInit = async (props: InitProps): Promise<void> => {
 	let step: InitFunnelErrorStep = "setup";
 	// Agent setup failures deferred so far, for an exit that never reaches a summary.
 	let deferredFailureNext = (): string[] => [];
+	// The directory held nothing but init's own files, so whatever it holds afterwards is too.
+	let ownsDirectory = false;
 
 	try {
 		const detectOpts = {
@@ -738,21 +752,33 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			log.warning(expiredSessionWarning(detection.expiredSession));
 		}
 
-		let suggestApp = experimentalEnabled() && detection.emptyDirectory;
+		ownsDirectory =
+			experimentalEnabled() &&
+			(detection.emptyDirectory || holdsOnlyInitFiles(configDir, cwd));
+		let appTemplate = ownsDirectory
+			? await findExperimentalTemplate("app")
+			: undefined;
 		if (
-			suggestApp &&
+			appTemplate &&
+			detection.emptyDirectory &&
 			detection.interactive &&
 			getCliAgent(process.env) === undefined &&
 			!hasInPlaceSetupFlags(props)
 		) {
 			if (await pickCreateAppInteractively()) {
-				const result = await createApp(props, cwd, linkInputs);
+				ownsDirectory = false;
+				const result = await createApp(
+					props,
+					cwd,
+					linkInputs,
+					appTemplate,
+				);
 				funnel.link = result?.linked ? "linked" : "skipped";
 				outcome = "success";
 				recordCommandSuccessExtras({ init_kind: "empty-template" });
 				return;
 			}
-			suggestApp = false;
+			appTemplate = undefined;
 		}
 
 		const skipAgents = props.agentSetup === false;
@@ -1854,11 +1880,12 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			}
 			next.push(...configInitNext());
 		}
-		if (suggestApp) {
-			if (next.length > 0) {
-				next.push("");
-			}
-			next.push(...createAppNext());
+		// First, because linking or claiming before it adds files bootstrap would stop at.
+		if (appTemplate && recordInitFiles(configDir, cwd)) {
+			next.unshift(
+				...createAppNext(commands.createApp),
+				...(next.length > 0 ? [""] : []),
+			);
 		}
 
 		outcome =
@@ -1958,6 +1985,7 @@ export const runInit = async (props: InitProps): Promise<void> => {
 		}
 		throw error;
 	} finally {
+		if (ownsDirectory) recordInitFiles(configDir, cwd);
 		finishInitFunnel(funnel, outcome, analytics);
 	}
 };

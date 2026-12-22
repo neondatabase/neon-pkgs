@@ -145,6 +145,11 @@ const checkProject = async (
 	props: VerifyProps,
 	branch: ResolvedBranchRef,
 ): Promise<Check[]> => {
+	if (branch.isProtected) {
+		throw new Error(
+			`Branch ${branch.branchName} (${branch.branchId}) is protected, so ${getCliName()} verify does not run the project's tests against it. Switch to a development branch with \`${getCliName()} checkout <name>\`, or pass --branch <name>.`,
+		);
+	}
 	const [
 		{
 			captureShellEnv,

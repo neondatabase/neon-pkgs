@@ -214,6 +214,19 @@ test("env", () => {
 		});
 		expect(passed.code).toBe(0);
 
+		await protect(true);
+		try {
+			const refused = await runCli(args, options);
+			expect(refused.stderr).toContain(
+				`Branch ${parent.name} (${parent.id}) is protected`,
+			);
+			expect(refused.stderr).toContain("neon checkout <name>");
+			expect(refused.stdout).toBe("");
+			expect(refused.code).toBe(1);
+		} finally {
+			await protect(false);
+		}
+
 		writeFileSync(join(app, "index.ts"), 'export const one: number = "1";');
 		rmSync(join(app, "app.test.js"));
 		const failed = await runCli(args, options);

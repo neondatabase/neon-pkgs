@@ -271,7 +271,7 @@ describe("neon bootstrap with NEON_EXPERIMENTAL=1", { timeout: 60_000 }, () => {
 });
 
 describe("neon init with NEON_EXPERIMENTAL=1", { timeout: 60_000 }, () => {
-	const NEXT = "neon bootstrap my-app --template app";
+	const NEXT = "neon bootstrap . --template app";
 
 	test("creates the app in an empty directory", async () => {
 		const term = openTerminal(
@@ -330,18 +330,156 @@ describe("neon init with NEON_EXPERIMENTAL=1", { timeout: 60_000 }, () => {
 		20_000,
 	);
 
+	const NO_SETUP = [
+		"init",
+		"-y",
+		"--no-link",
+		"--no-config",
+		"--no-agent-setup",
+	];
+
 	test("-y prints the bootstrap command only for an empty directory", () => {
-		const args = [
-			"init",
-			"-y",
-			"--no-link",
-			"--no-config",
-			"--no-agent-setup",
-		];
-		expect(run(args, FLAG).stdout).toContain(NEXT);
-		expect(run(args).stdout).not.toContain(NEXT);
+		expect(run(NO_SETUP, FLAG).stdout).toContain(NEXT);
+		expect(run(NO_SETUP).stdout).not.toContain(NEXT);
 		writeFileSync(join(cwd, "README.md"), "mine\n");
-		expect(run(args, FLAG).stdout).not.toContain(NEXT);
+		expect(run(NO_SETUP, FLAG).stdout).not.toContain(NEXT);
+	});
+
+	test.each([
+		["no manifest is set", ""],
+		["the manifest does not list app", "templates: []\n"],
+		[
+			"the template directory is missing",
+			"templates: [{ id: app, title: App, description: App, source: { path: ./gone } }]\n",
+		],
+	])("does not offer the app when %s", async (_case, content) => {
+		const extra: Record<string, string> = { ...FLAG };
+		if (content === "") extra.NEON_BOOTSTRAP_MANIFEST_URL = "";
+		else writeFileSync(manifest, content);
+		expect(run(NO_SETUP, extra).stdout).toBe(run(NO_SETUP).stdout);
+		const term = openTerminal(["init"], extra);
+		try {
+			await term.waitFor(MODE_MESSAGE);
+			expect(term.text()).not.toContain(APP_MESSAGE);
+		} finally {
+			await term.close();
+		}
+	});
+
+	describe("the printed bootstrap command", () => {
+		/** Adds the packages npm would, without the registry. */
+		const NPM = `#!/usr/bin/env node
+const fs = require("node:fs");
+const [command, ...rest] = process.argv.slice(2);
+const packages = rest.filter((arg) => arg.startsWith("@"));
+if (packages.length > 0) {
+	const manifest = JSON.parse(fs.readFileSync("package.json", "utf8"));
+	manifest.dependencies = Object.fromEntries(packages.map((name) => [name.replace(/(.)@.*$/, "$1"), "^9.0.0"]));
+	fs.writeFileSync("package.json", JSON.stringify(manifest));
+}
+fs.mkdirSync("node_modules", { recursive: true });
+fs.writeFileSync("package-lock.json", JSON.stringify({ packages }));
+`;
+		const init = (extra: Record<string, string> = {}) => {
+			const bin = join(root, "bin");
+			write(join(bin, "npm"), NPM);
+			chmodSync(join(bin, "npm"), 0o755);
+			const vars = {
+				...FLAG,
+				PATH: `${bin}:${process.env.PATH ?? ""}`,
+				...extra,
+			};
+			const result = run(
+				["init", "-y", "--no-link", "--no-agent-setup"],
+				vars,
+			);
+			expect(result.code, result.stderr).toBe(0);
+			expect(result.stdout).toContain(NEXT);
+			return vars;
+		};
+		const bootstrap = (vars: Record<string, string>, ...args: string[]) =>
+			run(["bootstrap", ".", "--template", "app", ...args], vars);
+
+		test.each([
+			["a person", {}],
+			["a coding agent", { CURSOR_AGENT: "1" }],
+		])("adds the app to what init wrote for %s", (_who, extra) => {
+			const { code, stdout, stderr } = bootstrap(init(extra));
+			expect(code, stderr).toBe(0);
+			expect(stdout).toContain("unchanged since neon init");
+			expect(readdirSync(cwd).sort()).toEqual([
+				".env.example",
+				".gitignore",
+				"bin",
+				"neon.ts",
+				"node_modules",
+				"package.json",
+				"src",
+			]);
+			expect(
+				JSON.parse(readFileSync(join(cwd, "package.json"), "utf8")),
+			).toMatchObject({
+				name: "app",
+				dependencies: { "@neon/config": "^9.0.0" },
+			});
+		});
+
+		test("-y installs with the lockfile's package manager and does not repeat agent setup", () => {
+			const vars = init();
+			const { code, stdout, stderr } = bootstrap(
+				vars,
+				"-y",
+				"--no-link",
+				"--no-git",
+			);
+			expect(code, stderr).toBe(0);
+			expect(stdout).toContain("installed with npm");
+			expect(readdirSync(cwd)).toContain("package-lock.json");
+		});
+
+		test("still works after init ran twice", () => {
+			init();
+			expect(bootstrap(init()).code).toBe(0);
+		});
+
+		test.each([
+			["a file was added", "README.md"],
+			["a file init wrote was changed", "neon.ts"],
+		])("stops when %s", (_case, file) => {
+			const vars = init();
+			writeFileSync(join(cwd, file), "// mine\n");
+			const before = readdirSync(cwd);
+			const { code, stderr } = bootstrap(vars);
+			expect(stderr).toContain("is not empty. Use --force");
+			expect(code).toBe(1);
+			expect(readdirSync(cwd)).toEqual(before);
+			expect(readFileSync(join(cwd, file), "utf8")).toBe("// mine\n");
+		});
+
+		test("stops without the flag", () => {
+			const { NEON_EXPERIMENTAL: _flag, ...vars } = init();
+			const { code, stderr } = bootstrap(vars);
+			expect(stderr).toContain("Unknown template");
+			expect(code).toBe(1);
+		});
+
+		test("leaves the directory alone when the neon.ts files conflict", () => {
+			write(
+				join(root, "templates/app/neon.ts"),
+				`import { defineConfig } from "@neon/config/v1";
+export default defineConfig({ ...process.env.X, auth: true });
+`,
+			);
+			const vars = init();
+			const before = readdirSync(cwd);
+			const { code, stderr } = bootstrap(vars);
+			expect(stderr).toContain("Nothing was written. Delete neon.ts");
+			expect(code).toBe(1);
+			expect(readdirSync(cwd)).toEqual(before);
+
+			rmSync(join(cwd, "neon.ts"));
+			expect(bootstrap(vars).code).toBe(0);
+		});
 	});
 });
 

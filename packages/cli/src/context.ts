@@ -723,7 +723,7 @@ const hasGitignoreEntry = (content: string, entry: string): boolean => {
  * That's why path-scoped patterns (`config/.env`), negations (`!.env.local`), character
  * classes, and comments are all treated as "does not cover".
  */
-const gitignoreCovers = (line: string, entry: string): boolean => {
+export const gitignoreCovers = (line: string, entry: string): boolean => {
 	if (line === "" || line.startsWith("#") || line.startsWith("!")) {
 		return false;
 	}

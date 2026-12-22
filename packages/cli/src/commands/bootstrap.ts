@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import prompts, { type InitialReturnValue } from "prompts";
 import type yargs from "yargs";
@@ -6,6 +6,9 @@ import {
 	recordCommandSuccessExtras,
 	recordScaffoldedTemplate,
 } from "../analytics.js";
+import { defaultDir } from "../config.js";
+import { ConfigEditError } from "../config_edit.js";
+import { contextBranch, readContextFile } from "../context.js";
 import { isInteractiveTerminal } from "../env.js";
 import { resolveEnvFilePath } from "../env_file.js";
 import { didYouMean, REDACTED_INVALID_VALUE } from "../errors.js";
@@ -20,6 +23,7 @@ import {
 	findTemplate,
 	isExperimentalTemplate,
 	scaffoldTemplate,
+	type TemplateFile,
 	templateDirName,
 	templateIds,
 } from "../init/bootstrap.js";
@@ -31,6 +35,11 @@ import {
 	shouldPrintInitBanner,
 } from "../init/chrome.js";
 import type { InitDeployOptions } from "../init/deploy.js";
+import {
+	forgetInitFiles,
+	holdsOnlyInitFiles,
+	mergeWithInitFiles,
+} from "../init/init_files.js";
 import {
 	type InitLinkInputs,
 	type InitLinkProps,
@@ -61,10 +70,12 @@ import { coerceAgentFlag } from "../utils/agent_flag.js";
 import { getCliName } from "../utils/cli_name.js";
 import { helpCsv, helpEpilogue } from "../utils/help_text.js";
 import {
+	detectProjectPackageManager,
 	formatInstallCommand,
 	inferPackageManager,
 	installArgs,
 	installedPackageManagers,
+	LOCKFILE_NAMES,
 	type PackageManager,
 	resolvePackageManager,
 	runCommand,
@@ -305,8 +316,15 @@ export const handler = async (
 			await resolveTemplateList(props),
 		));
 	const targetDir = await resolveTargetDir(props, interactive, template);
-	ensureTargetUsable(targetDir, props.force);
-	await scaffold(template, targetDir);
+	const afterInit =
+		!props.force &&
+		isExperimentalTemplate(template.id) &&
+		holdsOnlyInitFiles(props.configDir ?? defaultDir, targetDir)
+			? describeInitSetup(props, targetDir)
+			: undefined;
+	if (!afterInit) ensureTargetUsable(targetDir, props.force);
+	await scaffold(template, targetDir, afterInit !== undefined);
+	if (afterInit) forgetInitFiles(props.configDir ?? defaultDir, targetDir);
 	recordScaffoldedTemplate(template.id);
 	printScaffolded(template, targetDir);
 	if (props.deploy && !hasNeonConfig(targetDir)) {
@@ -316,11 +334,15 @@ export const handler = async (
 		);
 	}
 	const result = await runPostScaffoldSteps(
-		props,
+		// Init has set up the agents, or was told not to.
+		afterInit && named.length === 0
+			? { ...props, agentSetup: false }
+			: props,
 		targetDir,
 		interactive,
 		template,
 		named,
+		afterInit,
 	);
 	recordCommandSuccessExtras({ agent_setup: result.agentSetup });
 	return result;
@@ -427,9 +449,34 @@ const resolveTargetDir = async (
 	return resolve(process.cwd(), dir === "." ? "" : dir);
 };
 
+/** What `neon init` decided in a directory bootstrap continues in. */
+type InitSetup = {
+	packageManager?: PackageManager;
+	/** The project and branch `.neon` names. */
+	link?: { projectId: string; branch: string };
+};
+
+const describeInitSetup = (
+	props: BootstrapProps,
+	targetDir: string,
+): InitSetup => {
+	const context = readContextFile(
+		projectContextFile(targetDir, props.contextFile),
+	);
+	const branch = contextBranch(context);
+	const packageManager = inferPackageManager(targetDir);
+	return {
+		...(packageManager ? { packageManager } : {}),
+		...(typeof context.projectId === "string" && branch !== undefined
+			? { link: { projectId: context.projectId, branch } }
+			: {}),
+	};
+};
+
 const scaffold = async (
 	template: BootstrapTemplate,
 	targetDir: string,
+	afterInit: boolean,
 ): Promise<number> => {
 	log.info(
 		"path" in template.source
@@ -441,9 +488,36 @@ const scaffold = async (
 		onWarn: (message) => {
 			log.warning(message);
 		},
+		...(afterInit
+			? {
+					prepare: (files) => {
+						const merged = combineWithInit(targetDir, files);
+						// It locks init's packages only, and a frozen install would refuse it.
+						for (const name of LOCKFILE_NAMES) {
+							rmSync(join(targetDir, name), { force: true });
+						}
+						return merged;
+					},
+				}
+			: {}),
 	});
 	log.info("Scaffolded %d files into %s.", filesWritten, targetDir);
 	return filesWritten;
+};
+
+const combineWithInit = (
+	targetDir: string,
+	files: TemplateFile[],
+): TemplateFile[] => {
+	try {
+		return mergeWithInitFiles(targetDir, files);
+	} catch (error) {
+		if (!(error instanceof ConfigEditError)) throw error;
+		throw new BootstrapInputError(
+			`${error.message}\nNothing was written. Delete neon.ts to use the template's, or choose an empty directory.`,
+			"CONFIG_CONFLICT",
+		);
+	}
 };
 
 // ----------------------------------------------------------------------------
@@ -479,9 +553,13 @@ const runPostScaffoldSteps = async (
 	interactive: boolean,
 	template: BootstrapTemplate,
 	named: readonly AgentType[],
+	afterInit: InitSetup | undefined,
 ): Promise<NestedBootstrapResult> => {
-	const inferred = inferPackageManager(targetDir);
-	const defaultPm = resolvePackageManager(targetDir);
+	const initPm = detectProjectPackageManager(targetDir)
+		? undefined
+		: afterInit?.packageManager;
+	const inferred = initPm ?? inferPackageManager(targetDir);
+	const defaultPm = initPm ?? resolvePackageManager(targetDir);
 	const neonConfig = hasNeonConfig(targetDir);
 
 	if (props.default) {
@@ -492,6 +570,7 @@ const runPostScaffoldSteps = async (
 			neonConfig,
 			template,
 			named,
+			afterInit,
 		);
 	}
 
@@ -506,6 +585,7 @@ const runPostScaffoldSteps = async (
 			link: false,
 			hasNeonConfig: neonConfig,
 			named,
+			afterInit,
 		});
 		finishPostScaffold({
 			heading: "Project scaffolded.",
@@ -514,7 +594,8 @@ const runPostScaffoldSteps = async (
 			pm: defaultPm,
 			...outcome,
 			hasNeonConfig: neonConfig,
-			suggestLink: true,
+			suggestLink: !outcome.linked,
+			afterInit: afterInit !== undefined,
 			skipPrint: props.skipDoneSummary === true,
 		});
 		return nestedResult(template, targetDir, neonConfig, outcome);
@@ -541,7 +622,7 @@ const runPostScaffoldSteps = async (
 				: await (props.pickAgentSetup ?? pickAgentSetupInteractively)();
 
 	const canLink = props.link && !(neonConfig && !wantInstall);
-	if (props.link && !canLink) {
+	if (props.link && !canLink && !afterInit?.link) {
 		logSkippedLink(pm);
 	}
 
@@ -555,6 +636,7 @@ const runPostScaffoldSteps = async (
 		link: canLink,
 		hasNeonConfig: neonConfig,
 		named,
+		afterInit,
 	});
 	finishPostScaffold({
 		heading: "Project scaffolded.",
@@ -564,6 +646,7 @@ const runPostScaffoldSteps = async (
 		...outcome,
 		hasNeonConfig: neonConfig,
 		suggestLink: !outcome.linked,
+		afterInit: afterInit !== undefined,
 		skipPrint: props.skipDoneSummary === true,
 	});
 	return nestedResult(template, targetDir, neonConfig, outcome);
@@ -581,6 +664,7 @@ const runDefaultSteps = async (
 	neonConfig: boolean,
 	template: BootstrapTemplate,
 	named: readonly AgentType[],
+	afterInit: InitSetup | undefined,
 ): Promise<NestedBootstrapResult> => {
 	log.info(
 		"Quick start (--default): skipping the template, install, git, and agent pickers. If several organizations or projects exist, link prints IDs and exits.",
@@ -602,6 +686,7 @@ const runDefaultSteps = async (
 		link: props.link,
 		hasNeonConfig: neonConfig,
 		named,
+		afterInit,
 	});
 	finishPostScaffold({
 		heading: "Project scaffolded.",
@@ -611,6 +696,7 @@ const runDefaultSteps = async (
 		...outcome,
 		hasNeonConfig: neonConfig,
 		suggestLink: !outcome.linked,
+		afterInit: afterInit !== undefined,
 		skipPrint: props.skipDoneSummary === true,
 	});
 	return nestedResult(template, targetDir, neonConfig, outcome);
@@ -629,9 +715,11 @@ const executePostScaffold = async (
 		link: boolean;
 		hasNeonConfig: boolean;
 		named: readonly AgentType[];
+		afterInit: InitSetup | undefined;
 	},
 ): Promise<{
 	installed: boolean;
+	envPullPending: boolean;
 	installFailed: boolean;
 	gitFailed: boolean;
 	git: boolean;
@@ -656,7 +744,10 @@ const executePostScaffold = async (
 	let installFailed = false;
 	let gitFailed = false;
 	let git = false;
-	let linked = false;
+	const initLink = choices.afterInit?.link;
+	let linked = initLink !== undefined;
+	// Init pulled what its own neon.ts declares; the template's can declare more.
+	let envPullPending = linked;
 	let skippedLinkForDeps = false;
 	let agentSetup: InitAgentSetupResult = choices.agentSetup;
 	let agentsRan = false;
@@ -719,8 +810,16 @@ const executePostScaffold = async (
 			throw new Error(`Unhandled post-scaffold action: ${_exhaustive}`);
 		}
 		if (choices.hasNeonConfig && !installed) {
+			if (initLink) continue;
 			skippedLinkForDeps = true;
 			logSkippedLink(choices.pm);
+			continue;
+		}
+		if (initLink) {
+			envPullPending = !(await pullEnvForTemplate(props, targetDir, {
+				...kids.auth,
+				...initLink,
+			}));
 			continue;
 		}
 		const acceptedLink =
@@ -768,6 +867,7 @@ const executePostScaffold = async (
 				});
 	return {
 		installed,
+		envPullPending,
 		installFailed,
 		gitFailed,
 		git,
@@ -777,6 +877,25 @@ const executePostScaffold = async (
 		agentsRan,
 		...deploy,
 	};
+};
+
+/** Returns whether it worked. The app is in place either way, so a failure becomes a next step. */
+const pullEnvForTemplate = async (
+	props: BootstrapProps,
+	targetDir: string,
+	target: InitAuthOptions & { projectId: string; branch: string },
+): Promise<boolean> => {
+	const { pullInitEnv } = await import("../init/auth.js");
+	try {
+		await pullInitEnv({ ...target, output: props.output, cwd: targetDir });
+		return true;
+	} catch (error) {
+		log.warning(
+			"Pulling the branch's environment variables failed: %s",
+			error instanceof Error ? error.message : String(error),
+		);
+		return false;
+	}
 };
 
 /**
@@ -964,6 +1083,9 @@ const printDoneSummary = (input: {
 	skippedLinkForDeps: boolean;
 	suggestLink: boolean;
 	hasNeonConfig: boolean;
+	/** Bootstrap continued in a directory `neon init` had set up. */
+	afterInit: boolean;
+	envPullPending: boolean;
 	deployed: boolean;
 	deployNext?: string;
 }): void => {
@@ -994,6 +1116,9 @@ const printDoneSummary = (input: {
 	if (input.suggestLink) {
 		next.push(`${getCliName()} link`);
 	}
+	if (input.envPullPending) {
+		next.push(`${getCliName()} env pull`);
+	}
 	if (input.deployNext) {
 		next.push(input.deployNext);
 	}
@@ -1010,10 +1135,13 @@ const printDoneSummary = (input: {
 				{ label: "Git", value: git },
 				{
 					label: "Agents",
-					value: agentSetupDoneLabel({
-						setup: input.agentSetup,
-						ran: input.agentsRan,
-					}),
+					value:
+						input.afterInit && !input.agentsRan
+							? "unchanged since neon init"
+							: agentSetupDoneLabel({
+									setup: input.agentSetup,
+									ran: input.agentsRan,
+								}),
 				},
 				{ label: "Project", value: project },
 				...(input.hasNeonConfig

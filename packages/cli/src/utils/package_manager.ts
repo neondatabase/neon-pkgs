@@ -62,6 +62,8 @@ const LOCKFILES: ReadonlyArray<readonly [file: string, pm: PackageManager]> = [
 	["npm-shrinkwrap.json", "npm"],
 ];
 
+export const LOCKFILE_NAMES = LOCKFILES.map(([file]) => file);
+
 /**
  * The package manager `dir` is already bound to: its `packageManager` pin, or pnpm for a
  * pnpm workspace or a `node_modules` in pnpm's layout, which npm must never run against.
