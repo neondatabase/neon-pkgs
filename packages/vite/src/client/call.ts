@@ -1,5 +1,5 @@
 import { endpoints, problem } from "virtual:neon/endpoints";
-import type { EndpointName, Input, NeedsInput, Result } from "./endpoints.js";
+import type { EndpointName, Input, Result } from "./endpoints.js";
 import { functionUrl } from "./function-url.js";
 
 export interface CallOptions {
@@ -22,12 +22,14 @@ export class CallError extends Error {
 	}
 }
 
-/** One tuple per endpoint, so that a name only goes with its own input. */
-type CallArguments<Name extends EndpointName> = {
-	[N in Name]: unknown extends Input<N>
-		? [name: N, input?: undefined, options?: CallOptions]
-		: [name: N, input: Input<N>, options?: CallOptions];
-}[Name];
+/** An input that fits each endpoint in `Name`, for a name that is only known at runtime. */
+type InputOfEvery<Name extends EndpointName> = (
+	Name extends EndpointName
+		? (input: Input<Name>) => void
+		: never
+) extends (input: infer Every) => void
+	? Every
+	: never;
 
 interface AnyInput {
 	params?: Record<string, unknown>;
@@ -42,7 +44,10 @@ interface AnyInput {
  * @throws {CallError} when the API answers with an error status.
  */
 export function call<Name extends EndpointName>(
-	...args: CallArguments<Name>
+	name: Name,
+	...args: unknown extends InputOfEvery<Name>
+		? [input?: undefined, options?: CallOptions]
+		: [input: InputOfEvery<Name>, options?: CallOptions]
 ): Promise<Result<Name>>;
 export async function call(
 	name: string,

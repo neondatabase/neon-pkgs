@@ -36,8 +36,9 @@ test("wrong names and inputs are errors", () => {
 		const either = "whoami" as "projects.find" | "whoami";
 		// @ts-expect-error one of the endpoints needs an input
 		call(either);
-		// @ts-expect-error and it has to fit the endpoint
-		call(either, { params: { id: "a" }, query: { tags: [], limit: "1" } });
+		const save = "projects.find" as "projects.create" | "projects.find";
+		// @ts-expect-error the input has to fit both endpoints
+		call(save, { payload: [] });
 		// @ts-expect-error a streamed response is not JSON
 		call("projects.watch");
 	};
@@ -46,6 +47,11 @@ test("wrong names and inputs are errors", () => {
 	expectTypeOf(() =>
 		call("projects.remove", { params: { id: "a" } }),
 	).returns.resolves.toEqualTypeOf<undefined>();
+	const either = "whoami" as "projects.find" | "whoami";
+	expectTypeOf(call<typeof either>).toBeCallableWith(either, {
+		params: { id: "a" },
+		query: { tags: [], limit: "1" },
+	});
 });
 
 test("Wire follows the JSON codec of Effect", () => {
