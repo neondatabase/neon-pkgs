@@ -268,11 +268,32 @@ describe("getNeonModelCapabilities", () => {
 	// The gateway maps reasoning_effort onto Gemini 3's thinking config, so dropping
 	// it cost callers control they were being billed for either way.
 	it("forwards reasoningEffort to Gemini", () => {
-		for (const id of ["gemini-3-flash", "gemini-3-6-flash"]) {
+		for (const id of [
+			"gemini-3-flash",
+			"gemini-3-6-flash",
+			"gemini-4-argon",
+			"gemini-4-carbon",
+			"gemini-4-neon",
+		]) {
 			expect({
 				id,
 				effort: getNeonModelCapabilities(id).supportsReasoningEffort,
 			}).toEqual({ id, effort: true });
+		}
+	});
+
+	it("drops reasoningEffort for the Gemini ids that reject it", () => {
+		for (const id of [
+			"gemini-4-hydrogen",
+			"gemini-helium",
+			"gemini-nano-banana-2-1",
+			"gemini-nano-banana-3",
+			"databricks-gemini-nano-banana-3",
+		]) {
+			expect({
+				id,
+				effort: getNeonModelCapabilities(id).supportsReasoningEffort,
+			}).toEqual({ id, effort: false });
 		}
 	});
 

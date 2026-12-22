@@ -99,6 +99,17 @@ const GEMINI_NO_SAMPLING = new Set([
 const GEMINI_NO_SEED = new Set(["gemini-nano-banana-3"]);
 
 /**
+ * Gemini models that answer `reasoning_effort` with
+ * `Unknown name "reasoning_effort" at 'generation_config'`.
+ */
+const GEMINI_NO_REASONING_EFFORT = new Set([
+	"gemini-4-hydrogen",
+	"gemini-helium",
+	"gemini-nano-banana-2-1",
+	"gemini-nano-banana-3",
+]);
+
+/**
  * GPT-5 ids that reject `temperature` despite carrying a minor version.
  *
  * The version rule below reads `gpt-5-5-pro` as 5.5 and concludes it takes
@@ -224,14 +235,6 @@ export function getNeonModelCapabilities(
 	// `high` 325-376. `minimal` is answered with a 400 (`Thinking level is
 	// unsupported: THINKING_LEVEL_MINIMAL`).
 	//
-	// That mapping is broken for `gemini-4-hydrogen`, `gemini-helium`,
-	// `gemini-nano-banana-2-1` and `gemini-nano-banana-3`, which answer
-	// `reasoning_effort` with a 400
-	// (`Unknown name "reasoning_effort" at 'generation_config'`).
-	// It is still forwarded to them, because dropping it needs a
-	// Gemini-specific warning (the reasoningEffort one points at Claude's
-	// effort option).
-	//
 	// Newer Gemini models are stricter, and not in a way the id predicts: the
 	// gateway rejects penalties on `gemini-3-5-flash-lite` while accepting them
 	// on `gemini-3-1-flash-lite`, so neither the version nor the `-lite` suffix
@@ -249,6 +252,7 @@ export function getNeonModelCapabilities(
 			supportsTopP: acceptsSampling,
 			supportsPenalties: !GEMINI_NO_PENALTIES.has(canonical),
 			supportsSeed: !GEMINI_NO_SEED.has(canonical),
+			supportsReasoningEffort: !GEMINI_NO_REASONING_EFFORT.has(canonical),
 		};
 	}
 
