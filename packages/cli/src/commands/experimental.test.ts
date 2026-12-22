@@ -480,7 +480,11 @@ fs.writeFileSync("package-lock.json", JSON.stringify({ packages }));
 			writeFileSync(join(cwd, file), "// mine\n");
 			const before = readdirSync(cwd);
 			const { code, stderr } = bootstrap(vars);
-			expect(stderr).toContain("is not empty. Use --force");
+			expect(stderr).toContain(`or changed since: ${file}\n`);
+			expect(stderr).toContain(
+				"is not empty. Move the files that `neon init` did not write or that changed since out of it",
+			);
+			expect(stderr).not.toContain("--force");
 			expect(code).toBe(1);
 			expect(readdirSync(cwd)).toEqual(before);
 			expect(readFileSync(join(cwd, file), "utf8")).toBe("// mine\n");

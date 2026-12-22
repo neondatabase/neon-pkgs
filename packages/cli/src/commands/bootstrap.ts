@@ -9,7 +9,7 @@ import {
 import { defaultDir } from "../config.js";
 import { ConfigEditError } from "../config_edit.js";
 import { contextBranch, readContextFile } from "../context.js";
-import { isInteractiveTerminal } from "../env.js";
+import { experimentalEnabled, isInteractiveTerminal } from "../env.js";
 import { resolveEnvFilePath } from "../env_file.js";
 import { didYouMean, REDACTED_INVALID_VALUE } from "../errors.js";
 import type { InitAuthOptions } from "../init/auth.js";
@@ -36,6 +36,7 @@ import {
 } from "../init/chrome.js";
 import type { InitDeployOptions } from "../init/deploy.js";
 import {
+	filesBesidesInit,
 	forgetInitFiles,
 	holdsOnlyInitFiles,
 	mergeWithInitFiles,
@@ -323,8 +324,16 @@ export const handler = async (
 		holdsOnlyInitFiles(configDir, targetDir)
 			? describeInitSetup(props, targetDir)
 			: undefined;
-	if (!afterInit) ensureTargetUsable(targetDir, props.force);
-	await scaffold(template, targetDir, configDir, afterInit !== undefined);
+	if (!afterInit) {
+		assertTargetUsable(props, template, targetDir, configDir);
+	}
+	await scaffold(
+		props,
+		template,
+		targetDir,
+		configDir,
+		afterInit !== undefined,
+	);
 	if (afterInit) forgetInitFiles(configDir, targetDir);
 	recordScaffoldedTemplate(template.id);
 	printScaffolded(template, targetDir);
@@ -474,7 +483,48 @@ const describeInitSetup = (
 	};
 };
 
+const LISTED_FILES = 5;
+
+/** `--force` would overwrite what init wrote, so it is not offered while any of that is there. */
+const assertTargetUsable = (
+	props: BootstrapProps,
+	template: BootstrapTemplate,
+	targetDir: string,
+	configDir: string,
+): void => {
+	const others =
+		experimentalEnabled() && !props.force
+			? filesBesidesInit(configDir, targetDir)
+			: undefined;
+	if (others === undefined) {
+		ensureTargetUsable(targetDir, props.force);
+		return;
+	}
+	if (!isExperimentalTemplate(template.id)) {
+		ensureTargetUsable(
+			targetDir,
+			false,
+			`It holds files that \`${getCliName()} init\` wrote. Choose an empty directory.`,
+		);
+		return;
+	}
+	// Not in the error, because error telemetry would send the names.
+	const more = others.length - LISTED_FILES;
+	log.warning(
+		"Not written by `%s init`, or changed since: %s",
+		getCliName(),
+		others.slice(0, LISTED_FILES).join(", ") +
+			(more > 0 ? `, and ${more} more` : ""),
+	);
+	ensureTargetUsable(
+		targetDir,
+		false,
+		`Move the files that \`${getCliName()} init\` did not write or that changed since out of it and run this again, or choose an empty directory.`,
+	);
+};
+
 const scaffold = async (
+	props: BootstrapProps,
 	template: BootstrapTemplate,
 	targetDir: string,
 	configDir: string,
@@ -495,7 +545,12 @@ const scaffold = async (
 					prepare: (files) => {
 						// The download took time in which a file could have changed.
 						if (!holdsOnlyInitFiles(configDir, targetDir)) {
-							ensureTargetUsable(targetDir, false);
+							assertTargetUsable(
+								props,
+								template,
+								targetDir,
+								configDir,
+							);
 						}
 						const merged = combineWithInit(targetDir, files);
 						// It locks init's packages only, and a frozen install would refuse it.

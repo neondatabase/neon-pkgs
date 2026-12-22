@@ -6,7 +6,16 @@ export type Check = {
 	/** What `blocked` does not say about why it failed or was inconclusive. */
 	reason?: string;
 	/** Every existing table whose writes a migration blocked, also below the limit. */
-	blocked?: { table: string; statement: string; blocked_ms: number }[];
+	blocked?: BlockedWrites[];
+};
+
+type BlockedWrites = {
+	table: string;
+	/** The statement that took the lock. */
+	statement: string;
+	blocked_ms: number;
+	/** The slowest statement that ran while the lock was held, when that made it last. */
+	prolonged_by?: { migration: string; statement: string; ms: number };
 };
 
 export type Report = { status: CheckStatus; checks: Check[] };
@@ -51,10 +60,16 @@ export const formatChecks = (
 		const details = [
 			...(check.blocked ?? [])
 				.filter(({ blocked_ms }) => blocked_ms > maxBlockedMs)
-				.flatMap(({ table, statement, blocked_ms }) => [
+				.flatMap(({ table, statement, blocked_ms, prolonged_by }) => [
 					// Postgres already quotes a name that needs it.
 					`blocked writes to ${table.includes('"') ? table : `"${table}"`} for ${formatMs(blocked_ms)}`,
 					oneLine(statement),
+					...(prolonged_by === undefined
+						? []
+						: [
+								`The lock was held while ${prolonged_by.migration === check.name ? "a later statement" : prolonged_by.migration} ran for ${formatMs(prolonged_by.ms)}:`,
+								oneLine(prolonged_by.statement),
+							]),
 				]),
 			...(check.reason === undefined ? [] : check.reason.split("\n")),
 		];

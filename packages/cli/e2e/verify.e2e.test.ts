@@ -140,6 +140,22 @@ describe.sequential("e2e — neon verify against the real API", () => {
 		await expectUntouched(before);
 	});
 
+	it("names the statement that took a lock and the one that made it last", async () => {
+		const before = await listBranches();
+		const { code, stdout, stderr } = await runCli(
+			migration(
+				"backfill",
+				"ALTER TABLE tasks ADD COLUMN due date;\nSELECT pg_sleep(2);",
+			),
+			{ cwd, env: FLAG, json: false },
+		);
+		expect(stdout, stderr).toMatch(
+			/^backfill {2}FAIL {2}blocked writes to "tasks" for 2(\.\d)? s\n +ALTER TABLE tasks ADD COLUMN due date;\n +The lock was held while a later statement ran for 2(\.\d)? s:\n +SELECT pg_sleep\(2\);\n$/,
+		);
+		expect(code).toBe(1);
+		await expectUntouched(before);
+	});
+
 	it("deletes only the branch it created when interrupted", async () => {
 		const before = await listBranches();
 		const child = spawnCli(migration("slow", "SELECT pg_sleep(60)"), {

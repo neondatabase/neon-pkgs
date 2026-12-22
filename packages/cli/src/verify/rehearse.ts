@@ -80,7 +80,7 @@ const assertConnectedTo = async (
 };
 
 const SHARED_TRANSACTION =
-	"Drizzle applies the pending migrations in one transaction, so this lock was held until the last one finished.";
+	"Drizzle applies the pending migrations in one transaction, so a lock is held until the last one finishes.";
 
 const rehearse = async (
 	pool: pg.Pool,
@@ -138,10 +138,11 @@ const checkOf = (
 		name,
 		status: failed ? "fail" : "ok",
 		...(failed && sharedTransaction ? { reason: SHARED_TRANSACTION } : {}),
-		blocked: blocked.map(({ table, statement, ms }) => ({
+		blocked: blocked.map(({ table, statement, ms, prolongedBy }) => ({
 			table,
 			statement,
 			blocked_ms: ms,
+			...(prolongedBy === undefined ? {} : { prolonged_by: prolongedBy }),
 		})),
 	};
 };

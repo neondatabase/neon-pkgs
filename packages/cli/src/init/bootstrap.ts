@@ -675,9 +675,14 @@ export class BootstrapInputError extends Error {
  * Ensure `dir` is safe to scaffold into: it must be missing, or an empty
  * directory (a lone `.git` is ignored so you can scaffold into a freshly
  * `git init`ed folder). `force` allows scaffolding into a non-empty directory,
- * overwriting colliding files. Throws a {@link BootstrapInputError} otherwise.
+ * overwriting colliding files. Throws a {@link BootstrapInputError} otherwise, which ends
+ * with `advice`.
  */
-export const ensureTargetUsable = (dir: string, force: boolean): void => {
+export const ensureTargetUsable = (
+	dir: string,
+	force: boolean,
+	advice = "Use --force to scaffold into it anyway (colliding files will be overwritten), or choose an empty directory.",
+): void => {
 	if (!existsSync(dir)) return;
 	if (!statSync(dir).isDirectory()) {
 		throw new BootstrapInputError(
@@ -688,7 +693,7 @@ export const ensureTargetUsable = (dir: string, force: boolean): void => {
 	const contents = readdirSync(dir).filter((name) => name !== ".git");
 	if (contents.length > 0 && !force) {
 		throw new BootstrapInputError(
-			`Target directory ${dir} is not empty. Use --force to scaffold into it anyway (colliding files will be overwritten), or choose an empty directory.`,
+			`Target directory ${dir} is not empty. ${advice}`,
 			"TARGET_NOT_EMPTY",
 		);
 	}

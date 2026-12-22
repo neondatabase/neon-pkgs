@@ -157,6 +157,24 @@ export const holdsOnlyInitFiles = (configDir: string, dir: string): boolean => {
 	);
 };
 
+/**
+ * The files in `dir` that init did not write or that changed since. Nothing when no file there
+ * is known to come from init.
+ */
+export const filesBesidesInit = (
+	configDir: string,
+	dir: string,
+): string[] | undefined => {
+	const recorded = readRecord(configDir, dir);
+	if (recorded === undefined) return undefined;
+	const files = Object.entries(listFiles(dir));
+	return files.some(([path]) => recorded[path] !== undefined)
+		? files
+				.filter(([path, state]) => recorded[path] !== state)
+				.map(([path]) => path)
+		: undefined;
+};
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
 	typeof value === "object" && value !== null && !Array.isArray(value);
 

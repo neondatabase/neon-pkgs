@@ -44,6 +44,37 @@ test("prints each table blocked longer than the limit under its migration", () =
 `);
 });
 
+test("prints the statement that took a lock and the one that made it last", () => {
+	const blocked = (migration: string) => ({
+		table: "tasks",
+		statement: "ALTER A",
+		blocked_ms: 21_040,
+		prolonged_by: { migration, statement: "UPDATE\n B", ms: 20_990 },
+	});
+	expect(
+		formatChecks(
+			[
+				{
+					name: "0001",
+					status: "fail",
+					blocked: [blocked("0002"), blocked("0001")],
+					reason: "One transaction.",
+				},
+			],
+			1000,
+		),
+	).toBe(`0001  FAIL  blocked writes to "tasks" for 21 s
+            ALTER A
+            The lock was held while 0002 ran for 21 s:
+            UPDATE B
+            blocked writes to "tasks" for 21 s
+            ALTER A
+            The lock was held while a later statement ran for 21 s:
+            UPDATE B
+            One transaction.
+`);
+});
+
 test("a failure outranks an inconclusive check, which outranks a pass", () => {
 	const statuses = (...all: ("ok" | "fail" | "inconclusive")[]) =>
 		reportOf(all.map((status) => ({ name: status, status }))).status;
