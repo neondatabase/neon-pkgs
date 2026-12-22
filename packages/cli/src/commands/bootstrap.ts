@@ -492,34 +492,38 @@ const assertTargetUsable = (
 	targetDir: string,
 	configDir: string,
 ): void => {
-	const others =
-		experimentalEnabled() && !props.force
-			? filesBesidesInit(configDir, targetDir)
-			: undefined;
-	if (others === undefined) {
+	if (props.force || !experimentalEnabled()) {
 		ensureTargetUsable(targetDir, props.force);
 		return;
 	}
-	if (!isExperimentalTemplate(template.id)) {
+	const others = filesBesidesInit(configDir, targetDir);
+	if (others !== undefined && isExperimentalTemplate(template.id)) {
+		// Not in the error, because error telemetry would send the names.
+		const more = others.length - LISTED_FILES;
+		log.info(
+			"Not written by `%s init`, or changed since: %s",
+			getCliName(),
+			others.slice(0, LISTED_FILES).join(", ") +
+				(more > 0 ? `, and ${more} more` : ""),
+		);
 		ensureTargetUsable(
 			targetDir,
 			false,
-			`It holds files that \`${getCliName()} init\` wrote. Choose an empty directory.`,
+			"Move the files listed above out of it and run this again, or choose an empty directory.",
 		);
 		return;
 	}
-	// Not in the error, because error telemetry would send the names.
-	const more = others.length - LISTED_FILES;
-	log.warning(
-		"Not written by `%s init`, or changed since: %s",
-		getCliName(),
-		others.slice(0, LISTED_FILES).join(", ") +
-			(more > 0 ? `, and ${more} more` : ""),
-	);
+	// Init keeps no record when the directory held other files before.
+	const hasSetup =
+		others !== undefined ||
+		hasNeonConfig(targetDir) ||
+		existsSync(join(targetDir, ".neon"));
 	ensureTargetUsable(
 		targetDir,
 		false,
-		`Move the files that \`${getCliName()} init\` did not write or that changed since out of it and run this again, or choose an empty directory.`,
+		hasSetup
+			? "It already has a Neon setup. Choose an empty directory."
+			: undefined,
 	);
 };
 

@@ -385,6 +385,11 @@ fs.mkdirSync("node_modules", { recursive: true });
 fs.writeFileSync("package-lock.json", JSON.stringify({ packages }));
 `;
 		const init = (extra: Record<string, string> = {}) => {
+			const { result, vars } = runInit(extra);
+			expect(result.stdout).toContain(NEXT);
+			return vars;
+		};
+		const runInit = (extra: Record<string, string> = {}) => {
 			const bin = join(root, "bin");
 			write(join(bin, "npm"), NPM);
 			chmodSync(join(bin, "npm"), 0o755);
@@ -398,8 +403,7 @@ fs.writeFileSync("package-lock.json", JSON.stringify({ packages }));
 				vars,
 			);
 			expect(result.code, result.stderr).toBe(0);
-			expect(result.stdout).toContain(NEXT);
-			return vars;
+			return { result, vars };
 		};
 		const bootstrap = (vars: Record<string, string>, ...args: string[]) =>
 			run(["bootstrap", ".", "--template", "app", ...args], vars);
@@ -482,12 +486,29 @@ fs.writeFileSync("package-lock.json", JSON.stringify({ packages }));
 			const { code, stderr } = bootstrap(vars);
 			expect(stderr).toContain(`or changed since: ${file}\n`);
 			expect(stderr).toContain(
-				"is not empty. Move the files that `neon init` did not write or that changed since out of it",
+				"is not empty. Move the files listed above out of it",
 			);
 			expect(stderr).not.toContain("--force");
 			expect(code).toBe(1);
 			expect(readdirSync(cwd)).toEqual(before);
 			expect(readFileSync(join(cwd, file), "utf8")).toBe("// mine\n");
+		});
+
+		test.each([
+			["the app, in a directory that held a file before init", "app"],
+			["another template", "hono"],
+		])("does not offer --force for %s", (_case, template) => {
+			if (template === "app") writeFileSync(join(cwd, "a.txt"), "");
+			const { vars } = runInit();
+			const { code, stderr } = run(
+				["bootstrap", ".", "--template", template],
+				vars,
+			);
+			expect(stderr).toContain(
+				"is not empty. It already has a Neon setup. Choose an empty directory.",
+			);
+			expect(stderr).not.toContain("--force");
+			expect(code).toBe(1);
 		});
 
 		test("stops without the flag", () => {
