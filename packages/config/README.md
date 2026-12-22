@@ -271,7 +271,7 @@ export default defineConfig({
 });
 ```
 
-`neon deploy` applies the settings when it enables Auth. To change an existing integration, review `neon config plan` and confirm the changes or pass `--update-existing`. Settings require the `better_auth` provider. `config pull` still returns `auth: true`.
+`neon deploy` applies the settings when it enables Auth. To change an existing integration, review `neon config plan` and confirm the changes or pass `--update-existing`. Settings require the `better_auth` provider. `pullConfig` still returns `auth: true`.
 
 Omitted fields keep their live values. Each list you supply replaces the full list, so include every trusted domain you want to keep. A plugin accepts `true`, `false`, or settings that enable it unless you set `enabled: false`. Neon supports `plugins.oauthProvider` only on root branches. Include the login and consent page origins in `trustedDomains`.
 
