@@ -73,6 +73,7 @@ import { helpCsv, helpEpilogue } from "../utils/help_text.js";
 import {
 	detectProjectPackageManager,
 	formatInstallCommand,
+	formatScriptCommand,
 	inferPackageManager,
 	installArgs,
 	installedPackageManagers,
@@ -1184,7 +1185,13 @@ const printDoneSummary = (input: {
 	if (input.envPullPending) {
 		next.push(`${getCliName()} env pull`);
 	}
-	if (input.deployNext) {
+	const setup = experimentalEnabled()
+		? formatScriptCommand(input.pm, input.targetDir, "setup")
+		: undefined;
+	if (setup) {
+		// It prepares what a deploy needs, and the README covers the deploy.
+		next.push(setup);
+	} else if (input.deployNext) {
 		next.push(input.deployNext);
 	}
 	if (!unfinished) {

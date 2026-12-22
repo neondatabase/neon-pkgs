@@ -227,6 +227,25 @@ describe("neon bootstrap with NEON_EXPERIMENTAL=1", { timeout: 60_000 }, () => {
 		expect(readdirSync(cwd)).toEqual([]);
 	});
 
+	test("lists the setup script of a template in the next steps", () => {
+		const bootstrap = (template: string) => {
+			const { code, stdout, stderr } = run(
+				["bootstrap", template, "--template", template],
+				FLAG,
+			);
+			expect(code, stderr).toBe(0);
+			return stdout.slice(stdout.indexOf("Next"));
+		};
+		write(
+			join(root, "templates/app/package.json"),
+			'{ "name": "app", "scripts": { "setup": "node setup.js" } }\n',
+		);
+		expect(bootstrap("app")).toMatch(
+			/ install\n\s*neon link\n\s*\w+ run setup\n/,
+		);
+		expect(bootstrap("app-external")).not.toContain("setup");
+	});
+
 	test("lists the templates the manifest names", () => {
 		const { stdout } = run(["bootstrap", "--list-templates"], FLAG);
 		expect(stdout).toBe(

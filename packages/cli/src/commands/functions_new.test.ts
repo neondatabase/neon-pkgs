@@ -88,6 +88,27 @@ describe("functions new", () => {
 		);
 	});
 
+	it("names the project's own dev command with @neon/vite, only when experiments are on", async () => {
+		const manifest = (dependencies: Record<string, string>) =>
+			writeFileSync(
+				join(workspace, "package.json"),
+				JSON.stringify({ dependencies, scripts: { dev: "vite" } }),
+			);
+		const next = async (slug: string) => {
+			const result = await run({ template: "notes", slug });
+			return result.cancelled ? [] : result.next;
+		};
+		manifest({ "@neon/vite": "1.0.0" });
+		expect(await next("one")).toContain("neon dev");
+
+		vi.stubEnv("NEON_EXPERIMENTAL", "1");
+		const own = await next("two");
+		expect(own.join("\n")).toMatch(/^\w+ run dev$/m);
+		expect(own).not.toContain("neon dev");
+		manifest({ vite: "8.0.0" });
+		expect(await next("three")).toContain("neon dev");
+	});
+
 	it("uses the recommended operations and an operation's own route", async () => {
 		const result = await run({ template: "notes" });
 
