@@ -8,7 +8,7 @@ import {
 	FRONTEND_FUNCTION,
 	loadProject,
 	type Project,
-	projectFiles,
+	readFile,
 } from "./project.js";
 
 export interface NeonOptions {
@@ -31,6 +31,7 @@ export function neon({ api = "shared/api.ts" }: NeonOptions = {}): Plugin[] {
 	let config: ResolvedConfig;
 	let project: Project;
 	let functionUrls: () => Promise<Record<string, string>>;
+	let onOpen: (origins: Record<string, string>) => void;
 	const byEnvironment = new WeakMap<object, DevFunctions>();
 	const modules = () =>
 		browserModules({
@@ -54,6 +55,15 @@ export function neon({ api = "shared/api.ts" }: NeonOptions = {}): Plugin[] {
 			config = resolved;
 			project = await loadProject(config.root);
 			functionUrls = () => deployedUrls(project);
+			if (config.command === "serve" && !config.server.middlewareMode) {
+				// A module can load before the ports are open, when the server restarts.
+				const opened = new Promise<Record<string, string>>(
+					(resolve) => {
+						onOpen = resolve;
+					},
+				);
+				functionUrls = () => opened;
+			}
 		},
 
 		async configureServer(server) {
@@ -65,7 +75,7 @@ export function neon({ api = "shared/api.ts" }: NeonOptions = {}): Plugin[] {
 				logger: config.logger,
 				tls: config.server.https,
 			});
-			functionUrls = async () => functions.origins;
+			onOpen(functions.origins);
 			byEnvironment.set(server.environments.client, functions);
 
 			const listen = server.listen.bind(server);
@@ -94,10 +104,14 @@ export function neon({ api = "shared/api.ts" }: NeonOptions = {}): Plugin[] {
 				}
 			};
 
-			const files = projectFiles(project);
-			server.watcher.add(files);
+			const { files } = project;
+			const paths = Object.keys(files);
+			server.watcher.add(paths);
 			server.watcher.on("all", (_, path) => {
-				if (files.includes(path)) void server.restart();
+				// The watcher also reports files that were written just before the server started.
+				if (paths.includes(path) && readFile(path) !== files[path]) {
+					void server.restart();
+				}
 			});
 		},
 

@@ -24,6 +24,8 @@ export interface Project {
 	functions: ResolvedFunctionConfig[];
 	/** What `.env` and `.env.local` set. */
 	dotenv: Variables;
+	/** The content of every file that this was read from, by path. */
+	files: Record<string, string | undefined>;
 	/** The project and branch in `.neon`. */
 	link: { projectId?: string; branch?: string };
 }
@@ -45,16 +47,17 @@ export async function loadProject(root: string): Promise<Project> {
 			source: resolve(dir, fn.source),
 		})),
 		dotenv,
+		files: Object.fromEntries(
+			[resolvedPath, join(dir, ".neon"), ...dotenvFiles(dir)].map(
+				(path) => [path, readFile(path)],
+			),
+		),
 		link: readLink(dir),
 	};
 }
 
-/** The files whose changes need a new {@link Project}. */
-export const projectFiles = ({ configPath, dir }: Project): string[] => [
-	configPath,
-	join(dir, ".neon"),
-	...dotenvFiles(dir),
-];
+export const readFile = (path: string): string | undefined =>
+	existsSync(path) ? readFileSync(path, "utf8") : undefined;
 
 /** Every variable of the linked branch that `neon.ts` implies. */
 export const branchVariables = (project: Project): Variables =>
@@ -156,17 +159,15 @@ const dotenvFiles = (dir: string) =>
 function readDotenv(dir: string): Variables {
 	const variables: Variables = {};
 	for (const path of dotenvFiles(dir)) {
-		if (existsSync(path)) {
-			Object.assign(variables, parseEnv(readFileSync(path, "utf8")));
-		}
+		Object.assign(variables, parseEnv(readFile(path) ?? ""));
 	}
 	return variables;
 }
 
 function readLink(dir: string): Project["link"] {
-	const path = join(dir, ".neon");
-	if (!existsSync(path)) return {};
-	const link: unknown = JSON.parse(readFileSync(path, "utf8"));
+	const content = readFile(join(dir, ".neon"));
+	if (content === undefined) return {};
+	const link: unknown = JSON.parse(content);
 	if (typeof link !== "object" || link === null) return {};
 	const read = (key: string) => {
 		const value: unknown = Reflect.get(link, key);

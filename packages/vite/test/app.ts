@@ -46,6 +46,8 @@ export const viteConfig = (
 	config: InlineConfig = {},
 ): InlineConfig => ({
 	configFile: false,
+	// Vite restarts for a dotenv file it sees appear, and the fixture was written just now.
+	envDir: join(root, "shared"),
 	logLevel: "silent",
 	plugins: [neon()],
 	root,
