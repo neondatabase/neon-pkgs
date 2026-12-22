@@ -1,6 +1,5 @@
 import {
 	type AppliedChange,
-	assertAuthCredentials,
 	assertFunctionEnv,
 	type ComputeSettings,
 	type Config,
@@ -20,6 +19,7 @@ import {
 	pullConfig,
 } from "./pull-config.js";
 import {
+	assertDeployableAuth,
 	type PushConfigOptions,
 	pushConfig,
 	requireAuthApi,
@@ -219,7 +219,7 @@ export async function createBranch(
 	config: Config,
 	options: CreateBranchOptions,
 ): Promise<CreateBranchResult> {
-	assertAuthCredentials(config.auth);
+	assertDeployableAuth(config.auth);
 	// A missing required Function env value fails before the branch is created.
 	assertFunctionEnv(config, {
 		name: options.branchName,

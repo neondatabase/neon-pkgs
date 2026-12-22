@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import {
 	type AppliedChange,
 	type AuthConfig,
@@ -257,7 +258,7 @@ export async function pushConfig(
 	config: Config,
 	options: PushConfigOptions,
 ): Promise<PushResult> {
-	assertAuthCredentials(config.auth);
+	assertDeployableAuth(config.auth);
 	const api = options.api ?? createApiFromOptions(options);
 	const projectId = options.projectId;
 
@@ -1380,6 +1381,28 @@ function requireExtensionApi(api: NeonApi): {
 		createDatabaseExtensions: create.bind(api),
 		dropDatabaseExtensions: drop.bind(api),
 	};
+}
+
+export function assertDeployableAuth(auth: Config["auth"]) {
+	assertAuthCredentials(auth);
+	// A local development webhook can be imported but Neon delivers only to public HTTPS hosts.
+	if (typeof auth !== "object" || !auth.webhooks) return;
+	const url = URL.canParse(auth.webhooks.url)
+		? new URL(auth.webhooks.url)
+		: undefined;
+	const host = url?.hostname.replace(/\.$/, "") ?? "";
+	if (
+		url?.protocol !== "https:" ||
+		!host.includes(".") ||
+		host.endsWith(".localhost") ||
+		isIP(host) ||
+		host.startsWith("[")
+	) {
+		throw new PlatformError(
+			ErrorCode.InvalidConfig,
+			"auth.webhooks.url must use HTTPS and a public hostname for deployment.",
+		);
+	}
 }
 
 function assertBetterAuth(provider: string | undefined, branch: string) {

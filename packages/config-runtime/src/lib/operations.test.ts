@@ -72,6 +72,24 @@ function seedProjectOn<T extends FakeNeonApi>(
 }
 
 describe("Auth settings", () => {
+	test.each([
+		"http://localhost:3000",
+		"https://localhost",
+		"https://127.0.0.1",
+		"https://[::1]",
+		"http://example.org",
+	])("accepts local policy imports but rejects %s before provisioning", async (url) => {
+		const { api, projectId } = seededFake();
+		const policy = defineConfig({ auth: { webhooks: { url } } });
+		await expect(
+			createBranch(policy, { api, projectId, branchName: "dev" }),
+		).rejects.toThrow("auth.webhooks.url");
+		await expect(
+			plan(policy, { api, projectId, branchId: "br-main" }),
+		).rejects.toThrow("auth.webhooks.url");
+		expect(api.history).toEqual([]);
+	});
+
 	test("rejects a fractional minute before a programmatic deploy creates anything", async () => {
 		const { api, projectId } = seededFake();
 		const policy = { auth: { plugins: { magicLink: { expiresIn: 301 } } } };

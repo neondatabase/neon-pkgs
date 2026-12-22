@@ -124,6 +124,15 @@ const authUrl = z.url().refine((value) => {
 	return !url.username && !url.password;
 }, "URL must not contain credentials");
 
+const trustedOrigin = authUrl.refine((value) => {
+	if (!URL.canParse(value)) return false;
+	const { hostname } = new URL(value);
+	return (
+		/^https?:\/\/[^/?#\\\s]+$/i.test(value) &&
+		(!hostname.includes("*") || /^\*\.[^*]+$/.test(hostname))
+	);
+}, "Expected an HTTP(S) origin without a trailing slash. A wildcard must be the entire leftmost label.");
+
 const oauthOptions = {
 	loginPage: authUrl.optional(),
 	consentPage: authUrl.optional(),
@@ -139,9 +148,9 @@ function plugin<T extends z.ZodRawShape>(shape: T) {
 export const authConfigSchema = z
 	.strictObject({
 		enabled: authFlag,
-		appName: z.string().min(1).optional(),
+		appName: z.string().min(1).max(256).optional(),
 		allowLocalhost: authFlag,
-		trustedOrigins: z.array(z.string().min(1)).optional(),
+		trustedOrigins: z.array(trustedOrigin).optional(),
 		logsExport: authFlag,
 		emailAndPassword: z
 			.strictObject({

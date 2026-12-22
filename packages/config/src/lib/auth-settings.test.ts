@@ -47,6 +47,10 @@ describe("Auth settings", () => {
 
 	test.each([
 		{ enabled: false, allowLocalhost: false },
+		{ appName: "a".repeat(257) },
+		{ trustedOrigins: ["invalid origin"] },
+		{ trustedOrigins: ["https://app.example.org/path"] },
+		{ trustedOrigins: ["https://app-*.example.org"] },
 		{ plugins: { emailOTP: {} } },
 		{ plugins: { emailOTP: { overrideDefaultEmailVerification: "otp" } } },
 		{ plugins: { magicLink: { expiresIn: 240 } } },
@@ -81,6 +85,19 @@ describe("Auth settings", () => {
 		},
 	])("rejects %j", (auth) => {
 		expect(configInputSchema.safeParse({ auth }).success).toBe(false);
+	});
+
+	test("accepts exact and wildcard origins and a 256-character name", () => {
+		defineConfig({
+			auth: {
+				appName: "a".repeat(256),
+				trustedOrigins: [
+					"https://app.example.org",
+					"https://*.preview.example.org",
+					"http://localhost:3000",
+				],
+			},
+		});
 	});
 
 	test("points to the misspelled plugin field", () => {
