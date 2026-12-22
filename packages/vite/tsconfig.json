@@ -1,0 +1,29 @@
+{
+	"extends": "../../tsconfig.base.json",
+	"compilerOptions": {
+		"lib": [
+			"ES2022",
+			"DOM",
+			"DOM.Iterable"
+		],
+		"module": "ESNext",
+		"moduleResolution": "Bundler",
+		"paths": {
+			"@neon/vite": [
+				"./src/index.ts"
+			],
+			"@neon/vite/client": [
+				"./src/client.ts"
+			],
+			"@neon/vite/frontend": [
+				"./src/frontend.ts"
+			]
+		}
+	},
+	"include": [
+		"src",
+		"test",
+		"vitest.config.ts",
+		"tsdown.config.ts"
+	]
+}

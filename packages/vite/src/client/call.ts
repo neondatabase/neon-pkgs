@@ -1,0 +1,132 @@
+import { endpoints, problem } from "virtual:neon/endpoints";
+import type { EndpointName, Input, Result } from "./endpoints.js";
+import { functionUrl } from "./function-url.js";
+
+export interface CallOptions {
+	/** Added to the headers of the request. */
+	headers?: Record<string, string>;
+	signal?: AbortSignal;
+}
+
+/** The API answered with an error status. */
+export class CallError extends Error {
+	override readonly name = "CallError";
+	constructor(
+		/** The endpoint, such as `projects.create`. */
+		readonly endpoint: string,
+		readonly status: number,
+		/** The parsed JSON of the response, or its text. */
+		readonly body: unknown,
+	) {
+		super(`${endpoint} answered ${status}`);
+	}
+}
+
+interface AnyInput {
+	params?: Record<string, unknown>;
+	query?: Record<string, unknown>;
+	payload?: unknown;
+	headers?: Record<string, unknown>;
+}
+
+/**
+ * Calls an endpoint of the registered API, with cookies, and returns its JSON.
+ *
+ * @throws {CallError} when the API answers with an error status.
+ */
+export function call<Name extends EndpointName>(
+	name: Name,
+	...args: unknown extends Input<Name>
+		? [input?: undefined, options?: CallOptions]
+		: [input: Input<Name>, options?: CallOptions]
+): Promise<Result<Name>>;
+export async function call(
+	name: string,
+	input: AnyInput = {},
+	{ headers: extraHeaders, signal }: CallOptions = {},
+): Promise<unknown> {
+	if (problem !== undefined) throw new Error(`call: ${problem}`);
+	const endpoint = endpoints[name];
+	if (!endpoint)
+		throw new TypeError(`call: the API has no endpoint "${name}"`);
+	if ("unsupported" in endpoint) {
+		throw new TypeError(
+			`call: ${name} ${endpoint.unsupported}. Use fetch with functionUrl instead.`,
+		);
+	}
+
+	const url = new URL(
+		functionUrl("api") + pathOf(endpoint.path, input.params ?? {}),
+	);
+	const headers = new Headers();
+	for (const [key, value] of Object.entries(input.headers ?? {})) {
+		if (value !== undefined) headers.set(key, String(value));
+	}
+	addSearch(url.searchParams, input.query);
+
+	let body: BodyInit | undefined;
+	const { payload } = input;
+	if (payload !== undefined) {
+		if (payload instanceof FormData) body = payload;
+		else if (endpoint.payload === undefined)
+			addSearch(url.searchParams, payload);
+		else {
+			const { contentType, encoding } = endpoint.payload;
+			headers.set("content-type", contentType);
+			if (encoding === "Json") body = JSON.stringify(payload);
+			else if (typeof payload === "string") body = payload;
+			else {
+				body = new URLSearchParams();
+				addSearch(body, payload);
+			}
+		}
+	}
+	for (const [key, value] of Object.entries(extraHeaders ?? {})) {
+		headers.set(key, value);
+	}
+
+	const response = await fetch(url, {
+		body,
+		credentials: "include",
+		headers,
+		method: endpoint.method,
+		signal,
+	});
+	const result = await read(response);
+	if (!response.ok) throw new CallError(name, response.status, result);
+	return result;
+}
+
+function pathOf(path: string, params: Record<string, unknown>): string {
+	return path.replace(
+		/(\/?):(\w+)(?:\([^)]*\))?(\?)?/g,
+		(_, slash: string, key: string, optional: string | undefined) => {
+			const value = params[key];
+			if (value === undefined && optional) return "";
+			const text = String(value ?? "");
+			// The URL parser would resolve `.` and `..` to another path.
+			if (text === "" || text === "." || text === "..") {
+				throw new TypeError(
+					`call: ${JSON.stringify(text)} is not a valid "${key}"`,
+				);
+			}
+			return slash + encodeURIComponent(text);
+		},
+	);
+}
+
+function addSearch(search: URLSearchParams, values: unknown): void {
+	for (const [key, value] of Object.entries(values ?? {})) {
+		for (const item of Array.isArray(value) ? value : [value]) {
+			if (item !== undefined) search.append(key, String(item));
+		}
+	}
+}
+
+async function read(response: Response): Promise<unknown> {
+	const text = await response.text();
+	if (text === "") return undefined;
+	return /[/+]json\b/.test(response.headers.get("content-type") ?? "")
+		? JSON.parse(text)
+		: text;
+}

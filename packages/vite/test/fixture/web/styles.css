@@ -1,0 +1,7 @@
+@font-face {
+	font-family: "Test";
+	src: url("./test.woff2?no-inline");
+}
+body {
+	font-family: "Test";
+}

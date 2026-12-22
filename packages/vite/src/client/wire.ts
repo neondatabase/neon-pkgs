@@ -1,0 +1,22 @@
+/**
+ * The JSON form of an encoded Effect schema type: a `Date` is an ISO string, a `bigint` a
+ * decimal string, bytes are base64 and `undefined` is `null`.
+ */
+export type Wire<T> = unknown extends T
+	? T
+	: T extends string | number | boolean | null
+		? T
+		: T extends undefined
+			? null
+			: T extends bigint | Date | URL | Uint8Array | DateTime
+				? string
+				: T extends ReadonlyMap<infer K, infer V>
+					? [Wire<K>, Wire<V>][]
+					: T extends ReadonlySet<infer V>
+						? Wire<V>[]
+						: { [K in keyof T]: Wire<T[K]> };
+
+/** Effect's `DateTime`, told apart by its shape so these types do not import Effect. */
+interface DateTime {
+	readonly epochMilliseconds: number;
+}

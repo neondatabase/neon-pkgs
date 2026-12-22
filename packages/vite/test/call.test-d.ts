@@ -1,0 +1,51 @@
+import type { Input, Result, Wire } from "@neon/vite/client";
+import { expectTypeOf, test } from "vitest";
+import { call } from "./fixture/web/main";
+
+test("input and result are the JSON form of the schemas", () => {
+	type Project = {
+		readonly id: string;
+		readonly name: string;
+		readonly due: string;
+		readonly note?: string | null | undefined;
+	};
+	expectTypeOf<
+		Input<"projects.create">["payload"][number]
+	>().toEqualTypeOf<Project>();
+	expectTypeOf<
+		Result<"projects.create">["created"][number]
+	>().toEqualTypeOf<Project>();
+	expectTypeOf<Input<"projects.find">["params"]>().toEqualTypeOf<{
+		readonly id: string;
+	}>();
+	expectTypeOf<Result<"projects.remove">>().toEqualTypeOf<undefined>();
+	expectTypeOf<Result<"whoami">["cookie"]>().toEqualTypeOf<string>();
+});
+
+test("wrong names and inputs are errors", () => {
+	const wrong = () => {
+		// @ts-expect-error no such endpoint
+		call("projects.missing");
+		// @ts-expect-error the input is required
+		call("projects.create");
+		call("projects.create", {
+			// @ts-expect-error a date is a string in JSON
+			payload: [{ id: "a", name: "b", due: new Date() }],
+		});
+		// @ts-expect-error a streamed response is not JSON
+		call("projects.watch");
+	};
+	expectTypeOf(wrong).toBeFunction();
+	expectTypeOf(call<"whoami">).toBeCallableWith("whoami");
+});
+
+test("Wire follows the JSON codec of Effect", () => {
+	expectTypeOf<Wire<Date | bigint | null>>().toEqualTypeOf<string | null>();
+	expectTypeOf<Wire<ReadonlyMap<string, Date>>>().toEqualTypeOf<
+		[string, string][]
+	>();
+	expectTypeOf<Wire<readonly [number, Date]>>().toEqualTypeOf<
+		readonly [number, string]
+	>();
+	expectTypeOf<Wire<unknown>>().toEqualTypeOf<unknown>();
+});

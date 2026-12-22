@@ -1,0 +1,172 @@
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { parseEnv } from "node:util";
+import {
+	assertFunctionEnv,
+	authoredFunctions,
+	type Config,
+	loadConfigFromFile,
+	type ResolvedFunctionConfig,
+	resolveConfig,
+} from "@neon/config";
+import { policyEnvKeys } from "@neon-internals/env-core/env";
+
+/** The Function that serves the built frontend. Vite serves the frontend in development. */
+export const FRONTEND_FUNCTION = "web";
+
+type Variables = Record<string, string>;
+
+export interface Project {
+	/** The directory of `neon.ts`, `.neon` and the dotenv files. */
+	dir: string;
+	configPath: string;
+	config: Config;
+	functions: ResolvedFunctionConfig[];
+	/** What `.env` and `.env.local` set. */
+	dotenv: Variables;
+	/** The project and branch in `.neon`. */
+	link: { projectId?: string; branch?: string };
+}
+
+/** Finds the closest `neon.ts` at or above `root` and evaluates it with the dotenv files loaded. */
+export async function loadProject(root: string): Promise<Project> {
+	const dir = findProjectDir(root);
+	const dotenv = readDotenv(dir);
+	const { config, resolvedPath } = await withEnvironment(dotenv, () =>
+		loadConfigFromFile({ cwd: root }),
+	);
+	const { preview } = resolveConfig(config, { name: "local", exists: false });
+	return {
+		dir,
+		configPath: resolvedPath,
+		config,
+		functions: (preview?.functions ?? []).map((fn) => ({
+			...fn,
+			source: resolve(dir, fn.source),
+		})),
+		dotenv,
+		link: readLink(dir),
+	};
+}
+
+/** The files whose changes need a new {@link Project}. */
+export const projectFiles = ({ configPath, dir }: Project): string[] => [
+	configPath,
+	join(dir, ".neon"),
+	...dotenvFiles(dir),
+];
+
+/**
+ * The variables of the linked branch that `neon.ts` declares. Fails when they are missing,
+ * belong to another branch, or are overridden by a different value in the environment.
+ */
+export function branchVariables({
+	config,
+	dir,
+	dotenv,
+	link,
+}: Project): Variables {
+	const hasFiles = Object.keys(dotenv).length > 0;
+	const source: Record<string, string | undefined> = hasFiles
+		? dotenv
+		: process.env;
+	const keys = policyEnvKeys(
+		resolveConfig(config, { name: "local", exists: false }),
+	);
+
+	const missing = keys.filter((key) => !source[key]);
+	if (missing.length > 0) {
+		throw new Error(
+			link.branch
+				? `${missing.join(", ")} not set in ${dir}. Run \`neon env pull\`.`
+				: `No Neon branch is linked in ${dir}. Run \`neon link\`.`,
+		);
+	}
+	const { NEON_BRANCH: name, NEON_BRANCH_ID: id } = source;
+	if (link.branch && link.branch !== name && link.branch !== id) {
+		throw new Error(
+			`The Neon variables in ${dir} belong to branch ${name}, and the linked branch is ${link.branch}. Run \`neon env pull\`.`,
+		);
+	}
+	const overridden = keys.filter(
+		(key) => process.env[key] && process.env[key] !== source[key],
+	);
+	if (overridden.length > 0) {
+		throw new Error(
+			`${overridden.join(", ")} in your environment differs from the linked branch. Unset it, or run \`neon env pull\` when the environment is right.`,
+		);
+	}
+	return Object.fromEntries(keys.map((key) => [key, source[key] ?? ""]));
+}
+
+/** Fails when a variable that a served Function requires is unset. */
+export function assertServedEnvironment(
+	config: Config,
+	served: readonly ResolvedFunctionConfig[],
+): void {
+	const slugs = new Set(served.map(({ slug }) => slug));
+	const functions = Object.entries(authoredFunctions(config) ?? {}).filter(
+		([slug]) => slugs.has(slug),
+	);
+	assertFunctionEnv(
+		{ functions: Object.fromEntries(functions) },
+		"development",
+	);
+}
+
+/** `neon.ts` reads `process.env` while it is evaluated. A variable set by the shell wins. */
+async function withEnvironment<T>(
+	variables: Variables,
+	run: () => Promise<T>,
+): Promise<T> {
+	const added = Object.entries({
+		...variables,
+		// The dev server replaces this with its own origin, which is not known yet.
+		APP_ORIGIN: variables.APP_ORIGIN ?? "http://localhost",
+	}).filter(([key]) => process.env[key] === undefined);
+	for (const [key, value] of added) process.env[key] = value;
+	try {
+		return await run();
+	} finally {
+		for (const [key] of added) delete process.env[key];
+	}
+}
+
+const CONFIG_FILES = ["neon.ts", "neon.mts", "neon.js", "neon.mjs"];
+
+function findProjectDir(root: string): string {
+	for (let dir = root; ; dir = dirname(dir)) {
+		if (CONFIG_FILES.some((name) => existsSync(join(dir, name))))
+			return dir;
+		// `loadConfigFromFile` stops at the same place and explains what it looked for.
+		if (existsSync(join(dir, ".git")) || dirname(dir) === dir) return root;
+	}
+}
+
+const dotenvFiles = (dir: string) =>
+	[".env", ".env.local"].map((name) => join(dir, name));
+
+function readDotenv(dir: string): Variables {
+	const variables: Variables = {};
+	for (const path of dotenvFiles(dir)) {
+		if (existsSync(path)) {
+			Object.assign(variables, parseEnv(readFileSync(path, "utf8")));
+		}
+	}
+	return variables;
+}
+
+function readLink(dir: string): Project["link"] {
+	const path = join(dir, ".neon");
+	if (!existsSync(path)) return {};
+	const link: unknown = JSON.parse(readFileSync(path, "utf8"));
+	if (typeof link !== "object" || link === null) return {};
+	const read = (key: string) => {
+		const value: unknown = Reflect.get(link, key);
+		return typeof value === "string" ? value : undefined;
+	};
+	return {
+		projectId: read("projectId"),
+		branch: read("branch") ?? read("branchId"),
+	};
+}

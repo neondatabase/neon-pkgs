@@ -1,0 +1,90 @@
+import type { TlsOptions } from "node:tls";
+import { resolveFunctionEnv } from "@neon/config";
+import { NEON_DEV_FUNCTION_PORTS } from "@neon-internals/env-core/env";
+import type { Logger } from "vite";
+import { FunctionServer } from "./function-server.js";
+import {
+	assertServedEnvironment,
+	branchVariables,
+	FRONTEND_FUNCTION,
+	type Project,
+} from "./project.js";
+
+export interface DevFunctions {
+	/** The origin of each Function, by slug. The ports are open before the Functions start. */
+	origins: Record<string, string>;
+	start: (appOrigin: string) => Promise<void>;
+	close: () => Promise<void>;
+}
+
+/** Opens a port for every Function in `neon.ts` except the frontend. */
+export async function openDevFunctions(
+	project: Project,
+	{ logger, tls }: { logger: Logger; tls: TlsOptions | undefined },
+): Promise<DevFunctions> {
+	const variables = branchVariables(project);
+	const served = project.functions.filter(({ slug, runtime }) => {
+		if (slug === FRONTEND_FUNCTION) return false;
+		if (runtime !== "python314") return true;
+		logger.warn(
+			`[neon] ${slug} is a Python Function, so it is not served locally.`,
+		);
+		return false;
+	});
+	assertServedEnvironment(project.config, served);
+
+	const origins: Record<string, string> = {};
+	const ports: Record<string, number> = {};
+	const servers: FunctionServer[] = [];
+	const close = async () => {
+		await Promise.all(servers.splice(0).map((server) => server.close()));
+	};
+	const reserved = new Set(served.flatMap(({ dev }) => dev?.port ?? []));
+	try {
+		for (const fn of served) {
+			const server = new FunctionServer(fn, project.dir, logger);
+			servers.push(server);
+			if (tls) {
+				const port = await server.open({
+					port: fn.dev?.port,
+					reserved,
+					tls,
+				});
+				origins[fn.slug] = `https://localhost:${port}`;
+				// `functionBaseUrl` returns plain HTTP on localhost, for calls between Functions.
+				ports[fn.slug] = await server.open({ reserved });
+			} else {
+				const port = await server.open({
+					port: fn.dev?.port,
+					reserved,
+				});
+				origins[fn.slug] = `http://localhost:${port}`;
+				ports[fn.slug] = port;
+			}
+		}
+	} catch (error) {
+		await close();
+		throw error;
+	}
+
+	return {
+		origins,
+		close,
+		async start(appOrigin) {
+			await Promise.all(
+				servers.map((server) =>
+					server.start({
+						...project.dotenv,
+						...process.env,
+						...variables,
+						...server.fn.env,
+						...resolveFunctionEnv(server.fn.envVars, "development")
+							.env,
+						[NEON_DEV_FUNCTION_PORTS]: JSON.stringify(ports),
+						APP_ORIGIN: appOrigin,
+					}),
+				),
+			);
+		},
+	};
+}
