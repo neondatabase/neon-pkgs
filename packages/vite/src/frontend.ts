@@ -28,14 +28,8 @@ export function serveFrontend({
 	files,
 	singlePage,
 }: Frontend): (request: Request) => Response {
-	const decoded = new Map<FrontendFile, Uint8Array<ArrayBuffer>>();
-	const decode = (file: FrontendFile) => {
-		const known = decoded.get(file);
-		if (known) return known;
-		const bytes = Uint8Array.from(Buffer.from(file.body, "base64"));
-		decoded.set(file, bytes);
-		return bytes;
-	};
+	const decode = once((file) => Buffer.from(file.body, "base64"));
+	const unzip = once((file) => gunzipSync(decode(file)));
 	const find = (path: string): FrontendFile | undefined => {
 		for (const name of [path, `${path.replace(/\/$/, "")}/index.html`]) {
 			if (Object.hasOwn(files, name)) return files[name];
@@ -85,12 +79,22 @@ export function serveFrontend({
 		if (file.gzip) {
 			if (/\bgzip\b/.test(request.headers.get("accept-encoding") ?? "")) {
 				headers.set("content-encoding", "gzip");
-			} else body = Uint8Array.from(gunzipSync(body));
+			} else body = unzip(file);
 		}
 		headers.set("content-length", String(body.byteLength));
 		return new Response(request.method === "HEAD" ? null : body, {
 			headers,
 		});
+	};
+}
+
+/** Computes the bytes of a file on its first request only. */
+function once(read: (file: FrontendFile) => Uint8Array) {
+	const known = new Map<FrontendFile, Uint8Array<ArrayBuffer>>();
+	return (file: FrontendFile) => {
+		const bytes = known.get(file) ?? Uint8Array.from(read(file));
+		known.set(file, bytes);
+		return bytes;
 	};
 }
 

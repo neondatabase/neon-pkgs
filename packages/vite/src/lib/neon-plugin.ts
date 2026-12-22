@@ -39,6 +39,10 @@ export function neon({ api = "shared/api.ts" }: NeonOptions = {}): Plugin[] {
 			api: () => ({ name: api, path: resolve(project.dir, api) }),
 			functionUrls: () => functionUrls(),
 			projectDir: () => project.dir,
+			serverFiles: () => [
+				project.configPath,
+				...project.functions.map(({ source }) => source),
+			],
 		});
 
 	const main: Plugin = {

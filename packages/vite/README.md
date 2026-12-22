@@ -109,4 +109,4 @@ functions: {
 
 `web` serves every file of the build, including images, fonts and `public/`. It compresses text, lets browsers keep hashed files, and answers page requests for unknown paths with `index.html`. Build before `neon deploy`, because the deploy uploads that file.
 
-The build fails when browser code imports a file under `server/` or `functions/`, or imports the API definition without `import type`.
+The build fails when browser code imports `neon.ts`, the source of a Function or a file under `server/` or `functions/`, or imports the API definition without `import type`.
