@@ -117,7 +117,7 @@ const reply = await ana.fetch(`${functionUrl("chat")}/messages`, { method: "POST
 | Method | What it does |
 | --- | --- |
 | `call` | `call` with the header `x-expected-user-id` |
-| `fetch` | `fetch` for a Function other than `api`. It sends the header and a bearer token |
+| `fetch` | `fetch` for a Function other than `api`. It sends the header and a bearer token, and refuses a URL that is not on a Function |
 | `token` | The token that `fetch` sends, for a client that takes no `fetch`. Ask for it before each request |
 
 - `onSessionEnd` runs once, after an answer with status 401, or 412 with the body `{ "_tag": "WrongUser" }`. The request fails as it would without it.

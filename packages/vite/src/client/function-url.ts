@@ -16,6 +16,15 @@ export function functionUrl(slug: string): string {
 	return url;
 }
 
+/** Whether a URL has the origin of a Function. */
+export const isFunctionUrl = (url: string): boolean =>
+	Object.values(functions).some(
+		(known) =>
+			known !== null &&
+			new URL(known === "/" ? location.origin : known).origin ===
+				new URL(url).origin,
+	);
+
 /** The URL, or nothing when `neon.ts` has no such Function. */
 export function knownUrl(slug: string): string | undefined {
 	const url = functions[slug];

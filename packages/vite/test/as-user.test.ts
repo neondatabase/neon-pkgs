@@ -75,10 +75,15 @@ test("fetch sends a token to another Function, and reports another user", async 
 		"x-trace": "t2",
 	});
 	expect((await ana.fetch(`${chat}/refuse`)).status).toBe(413);
+	await expect(ana.fetch("https://example.com/headers")).rejects.toThrow(
+		"https://example.com/headers is not on a Function",
+	);
 	expect(onSessionEnd).not.toHaveBeenCalled();
+	const before = await ana.token();
 
 	const refused = await ana.fetch(`${chat}/wrong-user`);
 	expect(await refused.json()).toEqual({ _tag: "WrongUser" });
+	expect(tokenId(await ana.token())).toBe(tokenId(before) + 1);
 	expect(onSessionEnd).toHaveBeenCalledOnce();
 });
 

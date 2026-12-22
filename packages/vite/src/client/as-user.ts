@@ -7,7 +7,7 @@ import {
 	send,
 } from "./call.js";
 import type { EndpointName, Result } from "./endpoints.js";
-import { functionUrl } from "./function-url.js";
+import { functionUrl, isFunctionUrl } from "./function-url.js";
 
 export interface AsUserOptions {
 	/**
@@ -42,8 +42,11 @@ export function asUser(
 	userId: string,
 	{ onSessionEnd }: AsUserOptions,
 ): UserClient {
+	let issued: Promise<string> | undefined;
+	let renewAt = 0;
 	let ended = false;
 	const end = () => {
+		issued = undefined;
 		if (ended) return;
 		ended = true;
 		onSessionEnd();
@@ -91,8 +94,6 @@ export function asUser(
 		// The lifetime, because the clock of this device can be wrong.
 		return { token, renewAt: requestedAt + lifetimeMs - RENEW_BEFORE_MS };
 	};
-	let issued: Promise<string> | undefined;
-	let renewAt = 0;
 	const token = () => {
 		if (issued && Date.now() < renewAt) return issued;
 		// Requests that start in the meantime share this one.
@@ -115,6 +116,11 @@ export function asUser(
 		token,
 		async fetch(input, init) {
 			const request = new Request(input, init);
+			if (!isFunctionUrl(request.url)) {
+				throw new TypeError(
+					`fetch: ${request.url} is not on a Function, so it must not get the token`,
+				);
+			}
 			request.headers.set("authorization", `Bearer ${await token()}`);
 			request.headers.set(EXPECTED_USER_HEADER, userId);
 			const response = await globalThis.fetch(request);
