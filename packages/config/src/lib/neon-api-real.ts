@@ -13,6 +13,7 @@ import type {
 	DefaultEndpointSettings,
 	Endpoint,
 	EndpointUpdateRequest,
+	NeonAuthEmailServerConfig,
 	PgVersion,
 	Project,
 	ProjectCreateRequest,
@@ -22,6 +23,13 @@ import type {
 } from "@neon/sdk";
 import { createNeonClient } from "@neon/sdk";
 import {
+	addBranchNeonAuthOauthProvider,
+	addBranchNeonAuthTrustedDomain,
+	deleteBranchNeonAuthOauthProvider,
+	deleteBranchNeonAuthTrustedDomain,
+	getNeonAuthPluginConfigs,
+	getNeonAuthWebhookConfig,
+	listBranchNeonAuthTrustedDomains,
 	createProject as rawCreateProject,
 	createProjectBranch as rawCreateProjectBranch,
 	createProjectBranchDataApi as rawCreateProjectBranchDataApi,
@@ -43,8 +51,25 @@ import {
 	updateProjectBranch as rawUpdateProjectBranch,
 	updateProjectBranchDataApi as rawUpdateProjectBranchDataApi,
 	updateProjectEndpoint as rawUpdateProjectEndpoint,
+	updateBranchNeonAuthOauthProvider,
+	updateNeonAuthAllowLocalhost,
+	updateNeonAuthConfig,
+	updateNeonAuthEmailAndPasswordConfig,
+	updateNeonAuthEmailProvider,
+	updateNeonAuthLogsExport,
+	updateNeonAuthMagicLinkPlugin,
+	updateNeonAuthOAuthProviderPlugin,
+	updateNeonAuthOrganizationPlugin,
+	updateNeonAuthPhoneNumberPlugin,
+	updateNeonAuthWebhookConfig,
 } from "@neon/sdk/raw";
 import { z } from "zod";
+import {
+	type AuthMutation,
+	assertAuthCredentials,
+	type NeonAuthSettingsSnapshot,
+	unknownSecret,
+} from "./auth-settings.js";
 import { formatSuspendTimeout, parseSuspendTimeout } from "./duration.js";
 import { ErrorCode, PlatformError } from "./errors.js";
 import type {
@@ -82,6 +107,7 @@ import type {
 	UpdateTriggerInput,
 } from "./neon-api.js";
 import type {
+	AuthConfig,
 	BucketAccessLevel,
 	ComputeSettings,
 	DataApiSettings,
@@ -1079,6 +1105,228 @@ class RealNeonApi implements NeonApi {
 				throw neonAuthProvisioningConflict(err, projectId, branchId);
 			}
 			throw err;
+		}
+	}
+
+	async getNeonAuthSettings(
+		projectId: string,
+		branchId: string,
+		desired: AuthConfig,
+	): Promise<NeonAuthSettingsSnapshot> {
+		const options = {
+			client: this.client,
+			path: { project_id: projectId, branch_id: branchId },
+		};
+		return this.call(
+			`getNeonAuthSettings(${projectId}/${branchId})`,
+			async () => {
+				const [plugins, domains, webhooks, integration] =
+					await Promise.all([
+						getNeonAuthPluginConfigs(options),
+						desired.trustedDomains !== undefined
+							? listBranchNeonAuthTrustedDomains(options)
+							: undefined,
+						desired.webhooks !== undefined
+							? getNeonAuthWebhookConfig(options)
+							: undefined,
+						desired.name !== undefined
+							? rawGetNeonAuth(options)
+							: undefined,
+					]);
+				const {
+					email_provider: email,
+					oauth_providers,
+					...rest
+				} = unwrap(plugins);
+				const result: NeonAuthSettingsSnapshot = {
+					...rest,
+					oauth_providers: oauth_providers?.map(
+						({ client_secret: _, ...provider }) => provider,
+					),
+				};
+				if (integration) result.name = unwrap(integration).name;
+				if (domains)
+					result.trustedDomains = unwrap(domains).domains.map(
+						(item) => item.domain,
+					);
+				if (webhooks) result.webhooks = unwrap(webhooks);
+				if (email?.type === "shared")
+					result.email_provider = { type: "shared" };
+				if (email?.type === "standard") {
+					result.email_provider = {
+						type: "standard",
+						port: email.port,
+						sender_email: email.sender_email,
+						sender_name: email.sender_name,
+					};
+					const smtp = desired.emailProvider;
+					if (typeof smtp === "object") {
+						result.smtpPasswordUnknown = unknownSecret(
+							email.password,
+						);
+						result.smtpDrift = (
+							["host", "username", "password"] as const
+						).filter(
+							(field) =>
+								!(
+									field === "password" &&
+									result.smtpPasswordUnknown
+								) && email[field] !== smtp[field],
+						);
+					}
+				}
+				return result;
+			},
+			{ projectId },
+		);
+	}
+
+	async updateNeonAuthSettings(
+		projectId: string,
+		branchId: string,
+		mutation: AuthMutation,
+		desired: AuthConfig,
+	): Promise<void> {
+		if (
+			mutation.resource === "emailProvider" ||
+			mutation.resource === "oauthProviders"
+		) {
+			assertAuthCredentials(desired);
+		}
+		const path = { project_id: projectId, branch_id: branchId };
+		const options = { client: this.client, path };
+		const write = async () => {
+			switch (mutation.resource) {
+				case "name":
+					return updateNeonAuthConfig({
+						...options,
+						body: { name: mutation.name },
+					});
+				case "allowLocalhost":
+					return updateNeonAuthAllowLocalhost({
+						...options,
+						body: { allow_localhost: mutation.enabled },
+					});
+				case "logsExport":
+					return updateNeonAuthLogsExport({
+						...options,
+						body: { enabled: mutation.enabled },
+					});
+				case "emailAndPassword":
+					return updateNeonAuthEmailAndPasswordConfig({
+						...options,
+						body: mutation.body,
+					});
+				case "magicLink":
+					return updateNeonAuthMagicLinkPlugin({
+						...options,
+						body: mutation.body,
+					});
+				case "phoneNumber":
+					return updateNeonAuthPhoneNumberPlugin({
+						...options,
+						body: mutation.body,
+					});
+				case "organization":
+					return updateNeonAuthOrganizationPlugin({
+						...options,
+						body: mutation.body,
+					});
+				case "oauthProvider":
+					return updateNeonAuthOAuthProviderPlugin({
+						...options,
+						body: mutation.body,
+					});
+				case "webhooks":
+					return updateNeonAuthWebhookConfig({
+						...options,
+						body: mutation.body,
+					});
+				case "trustedDomains":
+					return mutation.action === "add"
+						? addBranchNeonAuthTrustedDomain({
+								...options,
+								body: {
+									auth_provider: "better_auth",
+									domain: mutation.domain,
+								},
+							})
+						: deleteBranchNeonAuthTrustedDomain({
+								...options,
+								body: {
+									auth_provider: "better_auth",
+									domains: [{ domain: mutation.domain }],
+								},
+							});
+				case "oauthProviders": {
+					const { id } = mutation;
+					const providerPath = { ...path, oauth_provider_id: id };
+					if (mutation.action === "remove")
+						return deleteBranchNeonAuthOauthProvider({
+							...options,
+							path: providerPath,
+						});
+					const entry = desired.oauthProviders?.[id];
+					const body =
+						typeof entry === "object"
+							? {
+									...mutation.body,
+									client_secret: entry.clientSecret,
+								}
+							: {};
+					return mutation.action === "add"
+						? addBranchNeonAuthOauthProvider({
+								...options,
+								body: { id, ...body },
+							})
+						: updateBranchNeonAuthOauthProvider({
+								...options,
+								path: providerPath,
+								body,
+							});
+				}
+				case "emailProvider": {
+					const smtp = desired.emailProvider;
+					const body: NeonAuthEmailServerConfig = {
+						...mutation.body,
+					};
+					if (body.type === "standard" && typeof smtp === "object") {
+						for (const field of mutation.fields)
+							body[field] = smtp[field];
+					}
+					return updateNeonAuthEmailProvider({ ...options, body });
+				}
+			}
+		};
+		const op = `updateNeonAuthSettings(${mutation.resource})`;
+		try {
+			await this.call(
+				op,
+				async () => {
+					unwrap<unknown>(await write());
+				},
+				{ projectId, mutating: true },
+			);
+		} catch (error) {
+			// A validation error can echo the request body, including inside its cause.
+			const fields =
+				mutation.resource === "emailProvider"
+					? mutation.fields
+					: mutation.resource === "oauthProviders" && mutation.body
+						? [`${mutation.id}.clientSecret`]
+						: [];
+			if (fields.length === 0) throw error;
+			const status =
+				error instanceof PlatformError
+					? error.details.status
+					: undefined;
+			throw new PlatformError(
+				error instanceof PlatformError
+					? error.code
+					: ErrorCode.ServerError,
+				`${op} failed${status ? ` (HTTP ${status})` : ""}. Check ${fields.map((field) => `auth.${mutation.resource}.${field} (secret)`).join(", ")}.`,
+				{ details: { status } },
+			);
 		}
 	}
 

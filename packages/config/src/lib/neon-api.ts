@@ -1,4 +1,9 @@
 import type {
+	AuthMutation,
+	NeonAuthSettingsSnapshot,
+} from "./auth-settings.js";
+import type {
+	AuthConfig,
 	BucketAccessLevel,
 	ComputeSettings,
 	CredentialPrincipalType,
@@ -507,6 +512,19 @@ export interface NeonApi {
 		branchId: string,
 		input?: { databaseName?: string },
 	): Promise<NeonAuthSnapshot>;
+
+	getNeonAuthSettings?(
+		projectId: string,
+		branchId: string,
+		desired: AuthConfig,
+	): Promise<NeonAuthSettingsSnapshot>;
+
+	updateNeonAuthSettings?(
+		projectId: string,
+		branchId: string,
+		mutation: AuthMutation,
+		desired: AuthConfig,
+	): Promise<void>;
 
 	/**
 	 * Fetch the Neon Data API integration attached to a specific branch + database.

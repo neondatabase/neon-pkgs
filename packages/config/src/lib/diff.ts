@@ -1,3 +1,8 @@
+import {
+	type AuthUpdate,
+	authUpdates,
+	type NeonAuthSettingsSnapshot,
+} from "./auth-settings.js";
 import type {
 	ConfigureRealtimeInput,
 	EnableDataApiInput,
@@ -80,6 +85,13 @@ export type PlanStep =
 			branchName: string;
 			databaseName?: string;
 	  }
+	| ({
+			kind: "update-auth";
+			projectId: string;
+			branchId: string;
+			branchName: string;
+			onCreate: boolean;
+	  } & AuthUpdate)
 	| {
 			kind: "enable-data-api";
 			projectId: string;
@@ -191,6 +203,7 @@ export type PlanStep =
 export interface RemoteServiceState {
 	databaseName: string;
 	authEnabled: boolean;
+	authSettings?: NeonAuthSettingsSnapshot;
 	dataApiEnabled: boolean;
 	/**
 	 * Current Data API runtime settings, when the integration is enabled and the API reports
@@ -238,11 +251,13 @@ export interface DiffOptions {
 	 * Default: `false`.
 	 */
 	updateExisting: boolean;
+	resendAuthSecrets?: boolean;
 }
 
 export interface DiffResult {
 	plan: PlanStep[];
 	conflicts: ConflictReport[];
+	notices?: string[];
 }
 
 /**
@@ -260,6 +275,18 @@ export function diffConfig(
 	diffServices({ config, remote, options, plan, conflicts });
 	diffSearch({ config, remote, options, plan, conflicts });
 	diffPreview({ config, remote, options, plan, conflicts });
+	if (
+		remote.branch.parentId &&
+		config.authSettings?.plugins?.oauthProvider !== undefined
+	) {
+		return {
+			plan,
+			conflicts,
+			notices: [
+				`Skipped auth.plugins.oauthProvider on ${remote.branch.name}: Neon supports this plugin only on root branches.`,
+			],
+		};
+	}
 	return { plan, conflicts };
 }
 
@@ -737,6 +764,35 @@ function diffServices(args: {
 				current: true,
 				desired: false,
 				reason: "Existing Data API would be deleted. Pass `updateExisting: true` (SDK) or `--update-existing` (CLI) to apply.",
+			});
+		}
+	}
+	if (!config.authEnabled || !config.authSettings) return;
+	const updates = authUpdates(
+		config.authSettings,
+		state.authSettings,
+		options.updateExisting && options.resendAuthSecrets === true,
+		!!remote.branch.parentId,
+	);
+	for (const update of updates) {
+		if (state.authEnabled && !options.updateExisting) {
+			for (const change of update.changes) {
+				if (change.resend) continue;
+				conflicts.push({
+					kind: "branch",
+					identifier: remote.branch.name,
+					...change,
+					reason: "Existing Neon Auth settings differ. Pass `updateExisting: true` (SDK) or `--update-existing` (CLI) to apply.",
+				});
+			}
+		} else {
+			plan.push({
+				kind: "update-auth",
+				projectId: remote.projectId,
+				branchId: remote.branch.id,
+				branchName: remote.branch.name,
+				onCreate: !state.authEnabled,
+				...update,
 			});
 		}
 	}

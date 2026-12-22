@@ -6,7 +6,11 @@ import {
 import { parseBranchTtl, parseSuspendTimeout } from "./duration.js";
 import { externalPackageRoot } from "./external-packages.js";
 import { isWildcardPattern, validatePattern } from "./patterns.js";
-import { COMPUTE_UNITS, type FunctionBundlerInput } from "./types.js";
+import {
+	AUTH_WEBHOOK_EVENTS,
+	COMPUTE_UNITS,
+	type FunctionBundlerInput,
+} from "./types.js";
 
 /** Autoscaling max from the compute size table; larger sizes are fixed-size only. */
 const AUTOSCALING_MAX_CU = 16;
@@ -98,6 +102,137 @@ export const serviceToggleInputSchema = z.union([
 	z.boolean(),
 	serviceToggleSchema,
 ]);
+
+const credential = z.string().optional();
+const oauthCredentials = z.strictObject({
+	clientId: credential,
+	clientSecret: credential,
+});
+const oauthProvider = z
+	.union([z.literal(false), oauthCredentials], {
+		error: "Only Google supports shared credentials. Supply clientId and clientSecret or set the provider to false.",
+	})
+	.optional();
+const authFlag = z.boolean().optional();
+const authUrl = z.url().refine((value) => {
+	if (!URL.canParse(value)) return true;
+	const url = new URL(value);
+	return !url.username && !url.password;
+}, "URL must not contain credentials");
+
+function plugin<T extends z.ZodRawShape>(shape: T) {
+	return z
+		.union([z.boolean(), z.strictObject({ enabled: authFlag, ...shape })])
+		.optional();
+}
+
+export const authConfigSchema = z
+	.strictObject({
+		enabled: authFlag,
+		name: z.string().min(1).optional(),
+		allowLocalhost: authFlag,
+		trustedDomains: z.array(z.string().min(1)).optional(),
+		logsExport: authFlag,
+		emailAndPassword: z
+			.strictObject({
+				enabled: authFlag,
+				emailVerificationMethod: z.enum(["link", "otp"]).optional(),
+				requireEmailVerification: authFlag,
+				autoSignInAfterVerification: authFlag,
+				sendVerificationEmailOnSignUp: authFlag,
+				sendVerificationEmailOnSignIn: authFlag,
+				disableSignUp: authFlag,
+				revokeSessionsOnPasswordReset: authFlag,
+			})
+			.optional(),
+		oauthProviders: z
+			.strictObject({
+				google: z.union([z.boolean(), oauthCredentials]).optional(),
+				github: oauthProvider,
+				discord: oauthProvider,
+				vercel: oauthProvider,
+				microsoft: z
+					.union([
+						z.literal(false),
+						oauthCredentials.extend({ tenantId: credential }),
+					])
+					.optional(),
+				apple: z
+					.union([
+						z.literal(false),
+						oauthCredentials.extend({
+							teamId: credential,
+							keyId: credential,
+						}),
+					])
+					.optional(),
+			})
+			.optional(),
+		emailProvider: z
+			.union([
+				z.literal("shared"),
+				z.strictObject({
+					host: credential,
+					port: z.int().positive().max(65535),
+					username: credential,
+					password: credential,
+					senderEmail: z.email(),
+					senderName: z.string().optional(),
+				}),
+			])
+			.optional(),
+		plugins: z
+			.strictObject({
+				magicLink: plugin({
+					expiresIn: z.int().min(5).max(1440).optional(),
+					disableSignUp: authFlag,
+				}),
+				phoneNumber: plugin({
+					otpExpiresIn: z.int().min(60).max(600).optional(),
+				}),
+				organization: plugin({
+					organizationLimit: z.int32().positive().optional(),
+					membershipLimit: z.int32().positive().optional(),
+					creatorRole: z.enum(["admin", "owner"]).optional(),
+					sendInvitationEmail: authFlag,
+				}),
+				oauthProvider: plugin({
+					loginPage: authUrl.optional(),
+					consentPage: authUrl.optional(),
+					resources: z
+						.array(z.strictObject({ identifier: authUrl }))
+						.optional(),
+					mcp: z
+						.strictObject({
+							resource: authUrl,
+							dynamicRegistration: authFlag,
+							clientIdMetadataDocuments: authFlag,
+						})
+						.optional(),
+				}),
+			})
+			.optional(),
+		webhooks: z
+			.union([
+				z.literal(false),
+				z.strictObject({
+					url: authUrl,
+					events: z.array(z.enum(AUTH_WEBHOOK_EVENTS)).optional(),
+					timeoutSeconds: z.int().min(1).max(10).optional(),
+				}),
+			])
+			.optional(),
+	})
+	.refine(
+		(auth) =>
+			auth.enabled !== false ||
+			!Object.entries(auth).some(
+				([key, value]) => key !== "enabled" && value !== undefined,
+			),
+		"Remove Auth settings or enable Auth; settings cannot be used with enabled: false.",
+	);
+
+export const authInputSchema = z.union([z.boolean(), authConfigSchema]);
 
 const realtimeAllowedOriginSchema = z
 	.string()
@@ -855,7 +990,7 @@ const envFilesInputSchema = z.unknown().check((ctx) => {
  */
 export const configInputSchema = z
 	.strictObject({
-		auth: serviceToggleInputSchema.optional(),
+		auth: authInputSchema.optional(),
 		dataApi: dataApiInputSchema.optional(),
 		aiGateway: serviceToggleInputSchema.optional(),
 		search: serviceToggleInputSchema.optional(),
@@ -1026,17 +1161,61 @@ export function formatZodIssues(
 	error: z.ZodError,
 	unknownKeyHints: ReadonlyMap<string, string> = new Map(),
 ): string[] {
-	return error.issues.map((issue) => {
+	return error.issues.flatMap(authIssues).map((issue) => {
 		const path = renderPath(issue.path);
 		let message = normaliseIssueMessage(issue);
 		if (issue.code === "unrecognized_keys") {
 			for (const key of issue.keys) {
 				const hint = unknownKeyHints.get(path ? `${path}.${key}` : key);
 				if (hint) message += `. ${hint}`;
+				if (issue.path[0] === "auth") {
+					const suggestion = authKeyHint(issue.path.slice(1), key);
+					if (suggestion)
+						message += `. Did you mean "${suggestion}"?`;
+				}
 			}
 		}
 		return path ? `${path}: ${message}` : message;
 	});
+}
+
+// For toggle-or-object unions Zod reports "Invalid input" on the toggle, burying the field path.
+function authIssues(issue: z.core.$ZodIssue): z.core.$ZodIssue[] {
+	if (issue.path[0] !== "auth" || issue.code !== "invalid_union")
+		return [issue];
+	const nested = issue.errors.flat().filter((child) => child.path.length);
+	return nested.length
+		? nested.flatMap((child) =>
+				authIssues({
+					...child,
+					path: [...issue.path, ...child.path],
+				}),
+			)
+		: [issue];
+}
+
+function authKeyHint(
+	path: readonly PropertyKey[],
+	key: string,
+): string | undefined {
+	let schema: unknown = authConfigSchema;
+	for (const segment of path) {
+		if (schema instanceof z.ZodArray) schema = schema.element;
+		else if (schema instanceof z.ZodObject)
+			schema = schema.shape[String(segment)];
+		else return;
+		if (schema instanceof z.ZodOptional) schema = schema.unwrap();
+		if (schema instanceof z.ZodUnion) {
+			schema = schema.options.find(
+				(option) => option instanceof z.ZodObject,
+			);
+		}
+	}
+	if (!(schema instanceof z.ZodObject)) return;
+	const normalized = key.replace(/_/g, "").toLowerCase();
+	return Object.keys(schema.shape).find(
+		(candidate) => candidate.toLowerCase() === normalized,
+	);
 }
 
 /** Hints for unknown keys at the top level of the `defineConfig` input. */

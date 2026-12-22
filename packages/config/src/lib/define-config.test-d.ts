@@ -102,6 +102,29 @@ describe("NeonAuthRequiredHint documents both fixes (types)", () => {
 });
 
 describe("defineConfig surfaces the guard at the call site (negative types)", () => {
+	test("Auth settings preserve the Data API guard and require provider-specific credentials", () => {
+		// @ts-expect-error a disabled Auth object cannot satisfy the Data API guard.
+		defineConfig({ auth: { enabled: false }, dataApi: true });
+		// @ts-expect-error only Google has shared credentials.
+		defineConfig({ auth: { oauthProviders: { github: true } } });
+		defineConfig({
+			auth: {
+				oauthProviders: {
+					// @ts-expect-error Apple needs the team and key IDs.
+					apple: { clientId: undefined, clientSecret: undefined },
+				},
+			},
+		});
+		defineConfig({
+			auth: {
+				plugins: {
+					// @ts-expect-error the MCP resource is required.
+					oauthProvider: { mcp: { dynamicRegistration: false } },
+				},
+			},
+		});
+	});
+
 	test("a Neon-Auth dataApi (`true`) without auth is a type error", () => {
 		// @ts-expect-error dataApi (neon) needs `auth` enabled.
 		defineConfig({ dataApi: true });
@@ -119,6 +142,33 @@ describe("defineConfig surfaces the guard at the call site (negative types)", ()
 });
 
 describe("defineConfig accepts every valid form (positive types)", () => {
+	test("Auth preserves nested literals with a Neon-verified Data API", () => {
+		const config = defineConfig({
+			auth: {
+				plugins: { organization: { creatorRole: "owner" } },
+				oauthProviders: {
+					google: true,
+					microsoft: {
+						clientId: process.env.CLIENT_ID,
+						clientSecret: process.env.CLIENT_SECRET,
+						tenantId: process.env.TENANT_ID,
+					},
+				},
+				webhooks: {
+					url: "https://example.org",
+					events: ["user.created"],
+				},
+			},
+			dataApi: true,
+		});
+		expectTypeOf(
+			config.auth?.plugins.organization.creatorRole,
+		).toEqualTypeOf<"owner" | undefined>();
+		expectTypeOf(config.auth?.webhooks.events).toEqualTypeOf<
+			readonly ["user.created"] | undefined
+		>();
+	});
+
 	test("Realtime booleans and settings", () => {
 		defineConfig({ preview: { realtime: true } });
 		defineConfig({ preview: { realtime: false } });

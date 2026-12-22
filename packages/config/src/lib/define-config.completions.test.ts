@@ -91,6 +91,28 @@ function memberCompletionsAt(source: string): string[] {
 	return memberCompletionEntriesAt(source).map((e) => e.name);
 }
 
+test(
+	"Auth offers settings and nested provider credentials",
+	() => {
+		const complete = (auth: string) =>
+			memberCompletionsAt(`
+import { defineConfig } from "./define-config.js";
+export default defineConfig({ auth: ${auth} });
+`);
+		expect(complete("{ /*|*/ }")).toEqual(
+			expect.arrayContaining([
+				"emailAndPassword",
+				"oauthProviders",
+				"plugins",
+			]),
+		);
+		expect(complete("{ oauthProviders: { apple: { /*|*/ } } }")).toEqual(
+			expect.arrayContaining(["teamId", "keyId", "clientSecret"]),
+		);
+	},
+	LANGUAGE_SERVICE_TIMEOUT_MS,
+);
+
 describe("preview slug-object autocomplete (language service)", () => {
 	test(
 		"an empty function slug object offers every FunctionDef member",
