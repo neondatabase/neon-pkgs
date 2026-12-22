@@ -23,7 +23,10 @@ export async function copyFixture(
 	variables: Record<string, string> = { ...branch, GREETING: "Ana" },
 ) {
 	const root = await mkdtemp(join(import.meta.dirname, "tmp-"));
-	onTestFinished(() => rm(root, { force: true, recursive: true }));
+	// A build that fails can still be writing a file, so the directory may not be empty at first.
+	onTestFinished(() =>
+		rm(root, { force: true, maxRetries: 10, recursive: true }),
+	);
 	await cp(join(import.meta.dirname, "fixture"), root, { recursive: true });
 	await writeDotenv(root, variables);
 	await writeFile(
