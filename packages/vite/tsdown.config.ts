@@ -1,8 +1,7 @@
 import { defineConfig } from "tsdown";
 
 /**
- * Compiles in `@neon-internals/*`, which is never published, and the parts of the `neon`
- * CLI's Function runtime reached by relative path. Every other package stays an import.
+ * Compiles in `@neon-internals/*`, which is never published. Every other package stays an import.
  */
 const isExternal = (id: string): boolean =>
 	!id.startsWith(".") &&
@@ -23,8 +22,6 @@ export default defineConfig({
 		frontend: "src/frontend.ts",
 		index: "src/index.ts",
 		"function-process": "src/function-process.ts",
-		// A file of its own, because it starts a server when it is the script Node runs.
-		"function-runtime": "../cli/src/dev/runtime.ts",
 	},
 	external: isExternal,
 	format: "esm",

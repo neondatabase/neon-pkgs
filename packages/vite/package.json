@@ -59,6 +59,7 @@
 		"@neon/config-runtime": "workspace:*",
 		"@neon/env": "workspace:*",
 		"esbuild": "^0.28.1",
+		"host-validation-middleware": "^0.1.4",
 		"mrmime": "^2.0.1"
 	},
 	"peerDependencies": {
@@ -71,6 +72,7 @@
 		}
 	},
 	"devDependencies": {
+		"@neon-internals/dev-runtime": "workspace:*",
 		"@neon-internals/env-core": "workspace:*",
 		"@types/node": "catalog:",
 		"@vitest/coverage-v8": "catalog:",

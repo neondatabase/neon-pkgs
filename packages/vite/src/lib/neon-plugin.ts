@@ -11,6 +11,7 @@ import {
 	type Project,
 	readFile,
 } from "./project.js";
+import { allowedHostsOf } from "./public-server.js";
 
 export interface NeonOptions {
 	/**
@@ -76,6 +77,7 @@ export function neon({ api = "shared/api.ts" }: NeonOptions = {}): Plugin[] {
 			if (!server.httpServer) return;
 
 			const functions = await openDevFunctions(project, {
+				allowedHosts: allowedHostsOf(config.server),
 				logger: config.logger,
 				previous: restarting.getStore(),
 				tls: config.server.https,

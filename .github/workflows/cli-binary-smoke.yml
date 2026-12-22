@@ -8,6 +8,7 @@ on:
         paths:
             - "packages/cli/**"
             - "internals/cli-core/**"
+            - "internals/dev-runtime/**"
             - "internals/env-core/**"
             - "packages/config/**"
             - "packages/config-runtime/**"
@@ -23,6 +24,7 @@ on:
         paths:
             - "packages/cli/**"
             - "internals/cli-core/**"
+            - "internals/dev-runtime/**"
             - "internals/env-core/**"
             - "packages/config/**"
             - "packages/config-runtime/**"

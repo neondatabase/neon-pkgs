@@ -105,6 +105,7 @@
 	"devDependencies": {
 		"@apidevtools/swagger-parser": "12.1.0",
 		"@neon-internals/cli-core": "workspace:*",
+		"@neon-internals/dev-runtime": "workspace:*",
 		"@neon-internals/env-core": "workspace:*",
 		"@neon/e2e-harness": "workspace:*",
 		"@neon/env": "workspace:*",

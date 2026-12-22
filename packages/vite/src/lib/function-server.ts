@@ -1,17 +1,24 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdir, rm, writeFile } from "node:fs/promises";
-import { connect, createServer, type Server, type Socket } from "node:net";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import type { ServerOptions } from "node:https";
+import { createServer, type Server, type Socket } from "node:net";
+import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
-import { createServer as createTlsServer, type TlsOptions } from "node:tls";
 import { fileURLToPath } from "node:url";
 import type { ResolvedFunctionConfig } from "@neon/config";
 import { bundleAsIs, resolveEsbuildEntry } from "@neon/config-runtime";
 import * as esbuild from "esbuild";
 import type { Logger } from "vite";
+import { type AllowedHosts, createPublicServer } from "./public-server.js";
+
+interface Access {
+	allowedHosts: AllowedHosts;
+	tls?: ServerOptions;
+}
 
 /** The first port `neon dev` tries too. */
 const FIRST_PORT = 8787;
@@ -28,8 +35,8 @@ const COMMONJS_BANNER =
 
 /**
  * Bundles one Function, runs it in a process of its own, and restarts it when its code
- * changes. Vite's process keeps the public ports open and forwards each connection, so a
- * request that arrives during a restart waits instead of failing.
+ * changes. Vite's process keeps the public ports open and forwards each request, so one that
+ * arrives during a restart waits instead of failing. The Function's process has no port.
  */
 export class FunctionServer {
 	#child: ChildProcess | undefined;
@@ -40,8 +47,9 @@ export class FunctionServer {
 	readonly #firstRun = new Promise<void>((resolve) => {
 		this.#onFirstRun = resolve;
 	});
-	/** The port of the current process, or nothing when it did not start. */
-	#port: Promise<number | undefined> = Promise.resolve(undefined);
+	/** The socket of the current process, or nothing when it did not start. */
+	#socketPath: Promise<string | undefined> = Promise.resolve(undefined);
+	#socketDir: string | undefined;
 	readonly #listeners: Server[] = [];
 	readonly #sockets = new Set<Socket>();
 	#outDir = "";
@@ -57,22 +65,21 @@ export class FunctionServer {
 		port,
 		preferred,
 		reserved,
-		tls,
+		...access
 	}: {
 		port?: number;
 		preferred?: number;
 		reserved: Set<number>;
-		tls?: TlsOptions;
-	}): Promise<number> {
+	} & Access): Promise<number> {
 		if (port !== undefined) {
-			if (await this.#listen(port, tls)) return port;
+			if (await this.#listen(port, access)) return port;
 			throw new Error(
 				`Port ${port} of the Function "${this.fn.slug}" is in use. Free it, or change \`dev.port\` in neon.ts.`,
 			);
 		}
 		const tryPort = async (candidate: number) => {
 			if (reserved.has(candidate)) return false;
-			if (!(await this.#listen(candidate, tls))) return false;
+			if (!(await this.#listen(candidate, access))) return false;
 			reserved.add(candidate);
 			return true;
 		};
@@ -146,7 +153,7 @@ export class FunctionServer {
 		const slow = delay(SLOW_START_MS, true, {
 			signal: timeout.signal,
 		}).catch(() => false);
-		if ((await Promise.race([this.#port, slow])) === true) {
+		if ((await Promise.race([this.#socketPath, slow])) === true) {
 			this.#log(
 				"error",
 				"has not finished loading, so requests to it wait",
@@ -160,10 +167,12 @@ export class FunctionServer {
 		for (const listener of this.#listeners) listener.close();
 		for (const socket of this.#sockets) socket.destroy();
 		await this.#build?.dispose();
-		// First, because a Function that is still loading has no port yet.
+		// First, because a Function that is still loading has no socket yet.
 		await stop(this.#child);
-		await this.#port;
+		await this.#socketPath;
 		await rm(this.#outDir, { force: true, recursive: true });
+		if (this.#socketDir)
+			await rm(this.#socketDir, { force: true, recursive: true });
 	}
 
 	/** Writes `files` and restarts the process, unless it already runs them. */
@@ -189,7 +198,7 @@ export class FunctionServer {
 		const entry = "index.mjs" in files ? "index.mjs" : "index.js";
 		// Before the wait, because the running version may never finish loading.
 		void stop(this.#child);
-		this.#port = this.#port.then(async () => {
+		this.#socketPath = this.#socketPath.then(async () => {
 			await stop(this.#child);
 			return this.#closed ? undefined : this.#run(entry, variables);
 		});
@@ -199,18 +208,23 @@ export class FunctionServer {
 	async #run(
 		entry: string,
 		variables: NodeJS.ProcessEnv,
-	): Promise<number | undefined> {
+	): Promise<string | undefined> {
+		const socketPath = await this.#newSocketPath();
 		const child = spawn(
 			process.execPath,
-			["--enable-source-maps", PROCESS, join(this.#outDir, entry)],
+			[
+				"--enable-source-maps",
+				PROCESS,
+				join(this.#outDir, entry),
+				socketPath,
+			],
 			{ env: variables, stdio: ["ignore", "pipe", "pipe", "ipc"] },
 		);
 		this.#child = child;
 		if (child.stdout) {
-			createInterface(child.stdout).on("line", (line) => {
-				// The runtime announces its port to the CLI this way.
-				if (!line.startsWith("neon-dev:ready")) this.#log("info", line);
-			});
+			createInterface(child.stdout).on("line", (line) =>
+				this.#log("info", line),
+			);
 		}
 		if (child.stderr) {
 			createInterface(child.stderr).on("line", (line) =>
@@ -220,26 +234,40 @@ export class FunctionServer {
 		child.once("exit", (code) => {
 			if (code) this.#log("error", `exited with code ${code}`);
 		});
-		const started: unknown[] = await Promise.race([
-			once(child, "message"),
-			once(child, "exit").then(() => []),
+		return Promise.race([
+			once(child, "message").then(() => socketPath),
+			once(child, "exit").then(() => undefined),
 		]);
-		const [port] = started;
-		return typeof port === "number" ? port : undefined;
+	}
+
+	/** Only this user can open the directory. Windows has named pipes instead of files. */
+	async #newSocketPath(): Promise<string> {
+		if (process.platform === "win32")
+			return `\\\\.\\pipe\\neon-vite-${randomUUID()}`;
+		// Not in the project, because the path of a socket can only be about 100 bytes long.
+		this.#socketDir ??= await mkdtemp(join(tmpdir(), "neon-"));
+		return join(this.#socketDir, randomUUID().slice(0, 8));
 	}
 
 	/** Opens `port` on both loopback addresses. Returns false when something else uses it. */
-	async #listen(port: number, tls: TlsOptions | undefined): Promise<boolean> {
+	async #listen(port: number, access: Access): Promise<boolean> {
 		// macOS lets this process share a port with a server that listens on every address.
 		if (!(await listen(createServer(), port, "::", { release: true }))) {
 			return false;
 		}
 		const opened: Server[] = [];
 		for (const host of LOOPBACK) {
-			const forward = (socket: Socket) => void this.#forward(socket);
-			const server = tls
-				? createTlsServer(tls, forward)
-				: createServer(forward);
+			const server = createPublicServer({
+				...access,
+				target: async () => {
+					await this.#firstRun;
+					return this.#socketPath;
+				},
+			});
+			server.on("connection", (socket) => {
+				this.#sockets.add(socket);
+				socket.once("close", () => this.#sockets.delete(socket));
+			});
 			if (!(await listen(server, port, host))) {
 				for (const other of opened) other.close();
 				return false;
@@ -255,23 +283,6 @@ export class FunctionServer {
 			`${this.fn.slug}-${port}`,
 		);
 		return true;
-	}
-
-	async #forward(socket: Socket): Promise<void> {
-		this.#sockets.add(socket);
-		socket.once("close", () => this.#sockets.delete(socket));
-		socket.on("error", () => socket.destroy());
-		await this.#firstRun;
-		const port = await this.#port;
-		if (port === undefined || socket.destroyed) {
-			socket.destroy();
-			return;
-		}
-		const upstream = connect(port, "127.0.0.1");
-		upstream.on("error", () => socket.destroy());
-		upstream.once("close", () => socket.destroy());
-		socket.once("close", () => upstream.destroy());
-		socket.pipe(upstream).pipe(socket);
 	}
 
 	#report(errors: esbuild.Message[]): void {

@@ -1,4 +1,4 @@
-import type { TlsOptions } from "node:tls";
+import type { ServerOptions } from "node:https";
 import { resolveFunctionEnv } from "@neon/config";
 import { NEON_DEV_FUNCTION_PORTS } from "@neon-internals/env-core/env";
 import type { Logger } from "vite";
@@ -9,6 +9,7 @@ import {
 	FRONTEND_FUNCTION,
 	type Project,
 } from "./project.js";
+import type { AllowedHosts } from "./public-server.js";
 
 export interface DevFunctions {
 	/** The origin of each Function, by slug. The ports are open before the Functions start. */
@@ -21,14 +22,16 @@ export interface DevFunctions {
 export async function openDevFunctions(
 	project: Project,
 	{
+		allowedHosts,
 		logger,
 		previous,
 		tls,
 	}: {
+		allowedHosts: AllowedHosts;
 		logger: Logger;
 		/** Closed once this project is known to be valid. Its Functions keep their ports. */
 		previous?: DevFunctions;
-		tls: TlsOptions | undefined;
+		tls: ServerOptions | undefined;
 	},
 ): Promise<DevFunctions> {
 	const variables = branchVariables(project);
@@ -61,12 +64,23 @@ export async function openDevFunctions(
 				reserved,
 			};
 			if (tls) {
-				const port = await server.open({ ...publicPort, tls });
+				// Vite does not check the host over HTTPS either.
+				const port = await server.open({
+					...publicPort,
+					allowedHosts: true,
+					tls,
+				});
 				origins[fn.slug] = `https://localhost:${port}`;
 				// `functionBaseUrl` returns plain HTTP on localhost, for calls between Functions.
-				ports[fn.slug] = await server.open({ reserved });
+				ports[fn.slug] = await server.open({
+					allowedHosts,
+					reserved,
+				});
 			} else {
-				const port = await server.open(publicPort);
+				const port = await server.open({
+					...publicPort,
+					allowedHosts,
+				});
 				origins[fn.slug] = `http://localhost:${port}`;
 				ports[fn.slug] = port;
 			}
