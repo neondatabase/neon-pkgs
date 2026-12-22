@@ -15,8 +15,8 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "fflate";
 import YAML from "yaml";
+import { experimentalEnabled } from "../env.js";
 import { isNetworkError } from "../errors.js";
-import { experimentalEnabled } from "../utils/experimental.js";
 import { githubRequestHeaders } from "../utils/github_headers.js";
 
 /**

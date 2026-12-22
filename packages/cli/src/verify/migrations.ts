@@ -1,0 +1,152 @@
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import type { Migration } from "@neon/verify";
+import { escapeIdentifier, type Pool } from "pg";
+import { splitStatements } from "../psql/scanner/sql.js";
+
+const DRIZZLE_CONFIG = "drizzle.config.ts";
+
+export type MigrationSource = {
+	migrations: (Migration & { createdAt?: number })[];
+	/** Drizzle applies every pending migration in one transaction. Other tools use one per file. */
+	oneTransaction: boolean;
+	/** The table Drizzle records applied migrations in. Without one, every file is pending. */
+	appliedTable?: { schema: string; table: string };
+};
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+	typeof value === "object" && value !== null;
+
+/** `dir` is `--migrations`. */
+export const readMigrations = async (
+	cwd: string,
+	dir: string | undefined,
+): Promise<MigrationSource> => {
+	if (dir !== undefined) {
+		const path = resolve(cwd, dir);
+		return existsSync(journalPath(path))
+			? readDrizzleMigrations(path, {})
+			: readSqlFiles(path, dir);
+	}
+	if (!existsSync(join(cwd, DRIZZLE_CONFIG))) {
+		throw new Error(
+			`No ${DRIZZLE_CONFIG} in this directory. Pass --migrations <dir> with the pending .sql files.`,
+		);
+	}
+	const config = await loadDrizzleConfig(cwd);
+	const out = typeof config.out === "string" ? config.out : "drizzle";
+	const path = resolve(cwd, out);
+	if (!existsSync(journalPath(path))) {
+		throw new Error(
+			`No migrations in ${relative(cwd, path) || "."}. Generate them with drizzle-kit, or pass --migrations <dir>.`,
+		);
+	}
+	return readDrizzleMigrations(
+		path,
+		isRecord(config.migrations) ? config.migrations : {},
+	);
+};
+
+const loadDrizzleConfig = async (
+	cwd: string,
+): Promise<Record<string, unknown>> => {
+	const { createJiti } = await import("jiti");
+	const path = join(cwd, DRIZZLE_CONFIG);
+	let config: unknown;
+	try {
+		config = await createJiti(pathToFileURL(path).href, {
+			moduleCache: false,
+		}).import(path, { default: true });
+	} catch (error) {
+		throw new Error(
+			`Can't load ${DRIZZLE_CONFIG}: ${error instanceof Error ? error.message : String(error)}\nFix it, or pass --migrations <dir>.`,
+		);
+	}
+	if (!isRecord(config)) {
+		throw new Error(`${DRIZZLE_CONFIG} does not export a config object.`);
+	}
+	return config;
+};
+
+const journalPath = (dir: string): string => join(dir, "meta", "_journal.json");
+
+const readDrizzleMigrations = (
+	dir: string,
+	table: Record<string, unknown>,
+): MigrationSource => {
+	const journal: unknown = JSON.parse(readFileSync(journalPath(dir), "utf8"));
+	if (!isRecord(journal) || !Array.isArray(journal.entries)) {
+		throw new Error(`${journalPath(dir)} has no "entries" list.`);
+	}
+	return {
+		migrations: journal.entries.map((entry: unknown) => {
+			if (
+				!isRecord(entry) ||
+				typeof entry.tag !== "string" ||
+				typeof entry.when !== "number"
+			) {
+				throw new Error(
+					`${journalPath(dir)} has an entry without a "tag" and "when".`,
+				);
+			}
+			return {
+				name: entry.tag,
+				createdAt: entry.when,
+				statements: readFileSync(join(dir, `${entry.tag}.sql`), "utf8")
+					.split("--> statement-breakpoint")
+					.map((statement) => statement.trim())
+					.filter((statement) => statement !== ""),
+			};
+		}),
+		oneTransaction: true,
+		appliedTable: {
+			schema: typeof table.schema === "string" ? table.schema : "drizzle",
+			table:
+				typeof table.table === "string"
+					? table.table
+					: "__drizzle_migrations",
+		},
+	};
+};
+
+const readSqlFiles = (path: string, dir: string): MigrationSource => {
+	const files = existsSync(path)
+		? readdirSync(path)
+				.filter((name) => name.endsWith(".sql"))
+				.sort()
+		: [];
+	if (files.length === 0) {
+		throw new Error(`No .sql files in ${dir}.`);
+	}
+	return {
+		migrations: files.map((name) => ({
+			name: name.slice(0, -".sql".length),
+			statements: splitStatements(readFileSync(join(path, name), "utf8"))
+				.map((statement) => statement.trim())
+				.filter((statement) => statement !== ""),
+		})),
+		oneTransaction: false,
+	};
+};
+
+/** Drizzle applies the entries newer than the last one it recorded. */
+export const pendingMigrations = async (
+	pool: Pool,
+	{ migrations, appliedTable }: MigrationSource,
+): Promise<Migration[]> => {
+	if (appliedTable === undefined) return migrations;
+	const name = `${escapeIdentifier(appliedTable.schema)}.${escapeIdentifier(appliedTable.table)}`;
+	const { rows: found } = await pool.query<{ exists: boolean }>(
+		"SELECT to_regclass($1) IS NOT NULL AS exists",
+		[name],
+	);
+	if (!found[0]?.exists) return migrations;
+	const { rows } = await pool.query<{ last: string | null }>(
+		`SELECT max(created_at)::text AS last FROM ${name}`,
+	);
+	const last = rows[0]?.last;
+	return last === null || last === undefined
+		? migrations
+		: migrations.filter(({ createdAt = 0 }) => createdAt > Number(last));
+};

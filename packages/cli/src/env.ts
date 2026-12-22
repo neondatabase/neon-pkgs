@@ -12,6 +12,10 @@ export const canPrompt = (props?: { output?: string }): boolean =>
 	props?.output !== "json" &&
 	props?.output !== "yaml";
 
+/** Hidden commands and options that can change or go away in any release. Off by default. */
+export const experimentalEnabled = (): boolean =>
+	process.env.NEON_EXPERIMENTAL === "1";
+
 export const isDebug = () => {
 	return Boolean(process.env.DEBUG);
 };

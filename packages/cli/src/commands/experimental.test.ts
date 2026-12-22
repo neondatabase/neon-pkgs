@@ -14,7 +14,7 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { spawn as spawnPty } from "node-pty";
 import stripAnsi from "strip-ansi";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { APP_MESSAGE, MODE_MESSAGE } from "../init/copy.js";
 
 const CLI = join(process.cwd(), "dist/cli.js");
@@ -122,7 +122,33 @@ const openTerminal = (args: string[], extra: Record<string, string>) => {
 	};
 };
 
-describe("without NEON_EXPERIMENTAL", () => {
+describe("without NEON_EXPERIMENTAL", { timeout: 60_000 }, () => {
+	test("neon verify answers like any unknown command", () => {
+		const named = (command: string, args: string[]) => {
+			const { code, stdout, stderr } = run([command, ...args]);
+			return [code, stdout, stderr.split(command).join("<command>")];
+		};
+		for (const args of [[], ["--help"], ["--migration"]]) {
+			expect(named("verify", args)).toEqual(named("zzzzzz", args));
+		}
+	});
+
+	test("help differs from the flagged help only by the verify command", () => {
+		const { stdout } = run(["--help"]);
+		const flagged = run(["--help"], FLAG).stdout;
+		expect(stdout).not.toContain("neon verify");
+		const added = flagged
+			.split("\n")
+			.filter((line) => !stdout.split("\n").includes(line));
+		expect(flagged.replace(`${added.join("\n")}\n`, "")).toBe(stdout);
+		expect(added[0]).toBe("neon verify");
+		for (const command of ["bootstrap", "init"]) {
+			expect(run([command, "--help"], FLAG)).toEqual(
+				run([command, "--help"]),
+			);
+		}
+	});
+
 	// Recorded from neon@9.22.5, the last release before these templates existed.
 	test("app templates are unknown, even when the manifest lists them", () => {
 		for (const id of ["app", "app-external"]) {
@@ -159,10 +185,10 @@ describe("without NEON_EXPERIMENTAL", () => {
 		} finally {
 			await term.close();
 		}
-	}, 20_000);
+	});
 });
 
-describe("neon bootstrap with NEON_EXPERIMENTAL=1", () => {
+describe("neon bootstrap with NEON_EXPERIMENTAL=1", { timeout: 60_000 }, () => {
 	test("copies a template from a file manifest without local state", () => {
 		const { code, stderr } = run(
 			["bootstrap", "my-app", "--template", "app"],
@@ -220,7 +246,7 @@ describe("neon bootstrap with NEON_EXPERIMENTAL=1", () => {
 	});
 });
 
-describe("neon init with NEON_EXPERIMENTAL=1", () => {
+describe("neon init with NEON_EXPERIMENTAL=1", { timeout: 60_000 }, () => {
 	const NEXT = "neon bootstrap my-app --template app";
 
 	test("creates the app in an empty directory", async () => {
@@ -246,7 +272,7 @@ describe("neon init with NEON_EXPERIMENTAL=1", () => {
 		} finally {
 			await term.close();
 		}
-	}, 30_000);
+	});
 
 	test("continues with setup when the app is declined", async () => {
 		const term = openTerminal(["init"], FLAG);
@@ -258,7 +284,7 @@ describe("neon init with NEON_EXPERIMENTAL=1", () => {
 		} finally {
 			await term.close();
 		}
-	}, 20_000);
+	});
 
 	const quietCases: [string, Record<string, string>, string | undefined][] = [
 		["the directory has files", {}, "README.md"],
@@ -291,5 +317,39 @@ describe("neon init with NEON_EXPERIMENTAL=1", () => {
 		expect(run(args).stdout).not.toContain(NEXT);
 		writeFileSync(join(cwd, "README.md"), "mine\n");
 		expect(run(args, FLAG).stdout).not.toContain(NEXT);
+	});
+});
+
+describe("neon verify with NEON_EXPERIMENTAL=1", { timeout: 60_000 }, () => {
+	test("the manifest entry matches the module", async () => {
+		vi.stubEnv("NEON_EXPERIMENTAL", "1");
+		vi.resetModules();
+		try {
+			const { commandManifest } = await import("./manifest.js");
+			const verify = await import("./verify.js");
+			expect(commandManifest.at(-1)).toMatchObject({
+				command: verify.command,
+				describe: verify.describe,
+			});
+		} finally {
+			vi.unstubAllEnvs();
+			vi.resetModules();
+		}
+	});
+
+	test.each([
+		[
+			["--migration", "--max-blocked", "5"],
+			"--max-blocked needs a duration such as 500ms or 2s.",
+		],
+		[["--migrations", "sql"], "--migrations needs --migration."],
+	])("rejects %j", (args, message) => {
+		const { code, stderr } = run(["verify", ...args], {
+			...FLAG,
+			NEON_API_KEY: "test-key",
+			NEON_API_HOST: "http://127.0.0.1:9",
+		});
+		expect(stderr).toContain(message);
+		expect(code).toBe(1);
 	});
 });

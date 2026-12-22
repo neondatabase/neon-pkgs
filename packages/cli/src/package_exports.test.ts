@@ -119,6 +119,15 @@ describe("the built package", () => {
 		expect(leaking).toEqual([]);
 	});
 
+	it("compiles the private @neon/verify in", () => {
+		const importsVerify =
+			/^\s*(?:import|export)\b[^'"`]*?from\s*["']@neon\/verify|\bimport\s*\(\s*["']@neon\/verify/m;
+		const leaking = emittedFiles().filter((path) =>
+			importsVerify.test(readFileSync(path, "utf8")),
+		);
+		expect(leaking).toEqual([]);
+	});
+
 	it("keeps the internals' code inside the directory the map blocks", () => {
 		// A name the CLI reaches only through `@neon-internals/env-core`, so wherever it is
 		// declared is where that package's code ended up. Asserting that some chunk exists would

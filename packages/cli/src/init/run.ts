@@ -33,7 +33,7 @@ import {
 	neonConfigFilename,
 	readContextFile,
 } from "../context.js";
-import { getCliAgent } from "../env.js";
+import { experimentalEnabled, getCliAgent } from "../env.js";
 import { log } from "../log.js";
 import { type AgentType, getAgentDisplayName } from "../mcp/agents.js";
 import { CannotMintApiKeyError } from "../mcp/mint.js";
@@ -56,7 +56,6 @@ import {
 	getCliName,
 	quoteFlagValue,
 } from "../utils/cli_name.js";
-import { experimentalEnabled } from "../utils/experimental.js";
 import {
 	inferPackageManager,
 	type PackageManager,

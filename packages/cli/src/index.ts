@@ -112,6 +112,8 @@ const NO_SUBCOMMANDS_VERBS = [
 
 	// alias of `config status`
 	"status",
+
+	"verify",
 ];
 
 // A named profile can record its own hosts, so the defaults depend on the arguments.

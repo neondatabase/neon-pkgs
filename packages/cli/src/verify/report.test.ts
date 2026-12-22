@@ -1,0 +1,64 @@
+import { expect, test } from "vitest";
+import { formatChecks, formatMs, reportOf } from "./report.js";
+
+test("prints each table blocked longer than the limit under its migration", () => {
+	expect(
+		formatChecks(
+			[
+				{
+					name: "0007_add_due_date",
+					status: "ok",
+					blocked: [
+						{ table: "tasks", statement: "A", blocked_ms: 4 },
+					],
+				},
+				{
+					name: "0008_task_status",
+					status: "fail",
+					blocked: [
+						{
+							table: "tasks",
+							statement: "ALTER\n  A",
+							blocked_ms: 14_200,
+						},
+						{
+							table: "users",
+							statement: "ALTER B",
+							blocked_ms: 1000,
+						},
+						{
+							table: '"Team"',
+							statement: "ALTER C",
+							blocked_ms: 1460,
+						},
+					],
+				},
+			],
+			1000,
+		),
+	).toBe(`0007_add_due_date  ok
+0008_task_status   FAIL  blocked writes to "tasks" for 14 s
+                         ALTER A
+                         blocked writes to "Team" for 1.5 s
+                         ALTER C
+`);
+});
+
+test("a failure outranks an inconclusive check, which outranks a pass", () => {
+	const statuses = (...all: ("ok" | "fail" | "inconclusive")[]) =>
+		reportOf(all.map((status) => ({ name: status, status }))).status;
+	expect(statuses("ok", "inconclusive", "fail")).toBe("fail");
+	expect(statuses("ok", "inconclusive")).toBe("inconclusive");
+	expect(statuses("ok")).toBe("ok");
+	expect(statuses()).toBe("ok");
+});
+
+test("durations", () => {
+	expect([999, 1000, 1449, 9950, 14_499].map(formatMs)).toEqual([
+		"999 ms",
+		"1 s",
+		"1.4 s",
+		"9.9 s",
+		"14 s",
+	]);
+});

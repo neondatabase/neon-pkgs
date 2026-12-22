@@ -1,0 +1,80 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { readMigrations } from "./migrations.js";
+
+let cwd: string;
+
+const write = (path: string, content: string) => {
+	const file = join(cwd, path);
+	mkdirSync(dirname(file), { recursive: true });
+	writeFileSync(file, content);
+};
+
+beforeEach(() => {
+	cwd = mkdtempSync(join(tmpdir(), "neon-migrations-"));
+});
+
+afterEach(() => {
+	rmSync(cwd, { recursive: true, force: true });
+});
+
+describe("readMigrations", () => {
+	test("reads the folder and table drizzle.config.ts names", async () => {
+		write(
+			"drizzle.config.ts",
+			`const out: string = "./db/migrations";
+export default { out, migrations: { table: "applied", schema: "public" } };
+`,
+		);
+		write(
+			"db/migrations/meta/_journal.json",
+			JSON.stringify({ entries: [{ idx: 0, when: 17, tag: "0000_a" }] }),
+		);
+		write(
+			"db/migrations/0000_a.sql",
+			"CREATE TABLE a (id int);--> statement-breakpoint\nCREATE TABLE b (id int);\n",
+		);
+		expect(await readMigrations(cwd, undefined)).toEqual({
+			oneTransaction: true,
+			appliedTable: { schema: "public", table: "applied" },
+			migrations: [
+				{
+					name: "0000_a",
+					createdAt: 17,
+					statements: [
+						"CREATE TABLE a (id int);",
+						"CREATE TABLE b (id int);",
+					],
+				},
+			],
+		});
+	});
+
+	test("reads .sql files in name order and splits them into statements", async () => {
+		write("sql/002_b.sql", "SELECT ';'; SELECT 2");
+		write("sql/001_a.sql", "SELECT 1;\n");
+		write("sql/README.md", "notes");
+		expect(await readMigrations(cwd, "sql")).toEqual({
+			oneTransaction: false,
+			migrations: [
+				{ name: "001_a", statements: ["SELECT 1;"] },
+				{ name: "002_b", statements: ["SELECT ';';", "SELECT 2"] },
+			],
+		});
+	});
+
+	test("says how to continue when there is nothing to read", async () => {
+		await expect(readMigrations(cwd, undefined)).rejects.toThrow(
+			"No drizzle.config.ts in this directory. Pass --migrations <dir>",
+		);
+		await expect(readMigrations(cwd, "sql")).rejects.toThrow(
+			"No .sql files in sql.",
+		);
+		write("drizzle.config.ts", 'throw new Error("DATABASE_URL is unset");');
+		await expect(readMigrations(cwd, undefined)).rejects.toThrow(
+			"Can't load drizzle.config.ts: DATABASE_URL is unset",
+		);
+	});
+});
