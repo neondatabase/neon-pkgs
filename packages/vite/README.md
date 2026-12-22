@@ -82,7 +82,7 @@ declare module "@neon/vite/client" {
 import { call, CallError } from "@neon/vite/client";
 
 const project = await call("projects.create", {
-  payload: { name: "Launch", due: "2027-01-31T00:00:00.000Z" },
+  payload: { name: "Website", due: "2027-01-31T00:00:00.000Z" },
 });
 project.due; // string
 ```
