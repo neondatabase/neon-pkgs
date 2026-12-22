@@ -134,7 +134,7 @@ const make = Effect.fnUntraced(function* ({ origins }: AuthOptions) {
 	};
 });
 
-/** Neon Auth sessions, kept in a cookie on the origin of this Function. */
+/** Neon Auth sessions, kept in a cookie on the host of this Function. */
 export class Auth extends Context.Service<
 	Auth,
 	Effect.Success<ReturnType<typeof make>>
