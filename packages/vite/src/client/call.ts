@@ -1,6 +1,6 @@
 import { endpoints, problem } from "virtual:neon/endpoints";
-import { functions } from "virtual:neon/functions";
 import type { EndpointName, Input, Result } from "./endpoints.js";
+import { knownUrl } from "./function-url.js";
 
 export interface CallOptions {
 	/** Added to the headers of the request. */
@@ -31,7 +31,13 @@ type InputOfEvery<Name extends EndpointName> = (
 	? Every
 	: never;
 
-interface AnyInput {
+/** What follows the name of the endpoint. */
+export type CallArguments<Name extends EndpointName> =
+	unknown extends InputOfEvery<Name>
+		? [input?: undefined, options?: CallOptions]
+		: [input: InputOfEvery<Name>, options?: CallOptions];
+
+export interface AnyInput {
 	params?: Record<string, unknown>;
 	query?: Record<string, unknown>;
 	payload?: unknown;
@@ -45,11 +51,18 @@ interface AnyInput {
  */
 export function call<Name extends EndpointName>(
 	name: Name,
-	...args: unknown extends InputOfEvery<Name>
-		? [input?: undefined, options?: CallOptions]
-		: [input: InputOfEvery<Name>, options?: CallOptions]
+	...args: CallArguments<Name>
 ): Promise<Result<Name>>;
-export async function call(
+export function call(
+	name: string,
+	input?: AnyInput,
+	options?: CallOptions,
+): Promise<unknown> {
+	return send(name, input, options);
+}
+
+/** `call` without its types. */
+export async function send(
 	name: string,
 	input: AnyInput = {},
 	{ headers: extraHeaders, signal }: CallOptions = {},
@@ -64,14 +77,13 @@ export async function call(
 		);
 	}
 
-	if (functions.api === undefined) {
+	const api = knownUrl("api");
+	if (api === undefined) {
 		throw new TypeError(
 			'call: requests go to the Function "api", and neon.ts has none',
 		);
 	}
-	const url = new URL(
-		functions.api + pathOf(endpoint.path, input.params ?? {}),
-	);
+	const url = new URL(api + pathOf(endpoint.path, input.params ?? {}));
 	const headers = new Headers();
 	for (const [key, value] of Object.entries(input.headers ?? {})) {
 		if (value !== undefined) headers.set(key, String(value));
@@ -106,7 +118,7 @@ export async function call(
 		method: endpoint.method,
 		signal,
 	});
-	const result = await read(response);
+	const result = await readBody(response);
 	if (!response.ok) throw new CallError(name, response.status, result);
 	return result;
 }
@@ -137,7 +149,8 @@ function addSearch(search: URLSearchParams, values: unknown): void {
 	}
 }
 
-async function read(response: Response): Promise<unknown> {
+/** The JSON of a response, or its text. */
+export async function readBody(response: Response): Promise<unknown> {
 	const text = await response.text();
 	if (text === "") return undefined;
 	return /[/+]json\b/.test(response.headers.get("content-type") ?? "")

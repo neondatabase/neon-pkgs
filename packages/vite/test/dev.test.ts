@@ -261,7 +261,8 @@ test("HTTPS in Vite serves the Functions over HTTPS with the same certificate", 
 		],
 		{ stdio: "ignore" },
 	);
-	const https = { key: readFileSync(key), cert: readFileSync(cert) };
+	// Vite reads both, paths and content.
+	const https = { key, cert: readFileSync(cert) };
 	const { client, origin } = await startApp(root, { server: { https } });
 	expect(origin).toMatch(/^https:/);
 	const url = `${client.functionUrl("api")}/environment`;

@@ -84,7 +84,10 @@ export async function startApp(
 	return { server, origin: new URL(url).origin, client: clientOf(module) };
 }
 
-type Client = Pick<typeof import("./fixture/web/main"), "call" | "functionUrl">;
+type Client = Pick<
+	typeof import("./fixture/web/main"),
+	"asUser" | "call" | "functionUrl"
+>;
 
 const isClient = (module: object): module is Client =>
 	"call" in module && "functionUrl" in module;

@@ -15,6 +15,9 @@
 			"@neon/vite/client": [
 				"./src/client.ts"
 			],
+			"@neon/vite/deploy": [
+				"./src/deploy.ts"
+			],
 			"@neon/vite/frontend": [
 				"./src/frontend.ts"
 			]

@@ -1,5 +1,6 @@
 declare module "virtual:neon/functions" {
-	export const functions: Record<string, string>;
+	/** `/` is the origin of the page. `null` is a URL that the build did not know. */
+	export const functions: Record<string, string | null>;
 }
 
 declare module "virtual:neon/endpoints" {

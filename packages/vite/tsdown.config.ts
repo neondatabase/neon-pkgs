@@ -19,6 +19,7 @@ export default defineConfig({
 	dts: { resolve: [/^@neon-internals\//] },
 	entry: {
 		client: "src/client.ts",
+		deploy: "src/deploy.ts",
 		frontend: "src/frontend.ts",
 		index: "src/index.ts",
 		"function-process": "src/function-process.ts",

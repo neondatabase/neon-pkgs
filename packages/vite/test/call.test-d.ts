@@ -8,7 +8,7 @@ test("input and result are the JSON form of the schemas", () => {
 		readonly id: string;
 		readonly name: string;
 		readonly due: string;
-		readonly note?: string | null | undefined;
+		readonly note?: string;
 	};
 	expectTypeOf<
 		Input<"projects.create">["payload"][number]
@@ -21,6 +21,16 @@ test("input and result are the JSON form of the schemas", () => {
 	}>();
 	expectTypeOf<Result<"projects.remove">>().toEqualTypeOf<undefined>();
 	expectTypeOf<Result<"whoami">["cookie"]>().toEqualTypeOf<string>();
+});
+
+test("an optional key stays optional, and null and undefined keep their meaning", () => {
+	expectTypeOf<Wire<{ readonly a?: Date }>>().toEqualTypeOf<{
+		readonly a?: string;
+	}>();
+	expectTypeOf<
+		Wire<{ a: number | undefined; b?: number | null }>
+	>().toEqualTypeOf<{ a: number | null; b?: number | null }>();
+	expectTypeOf<Wire<[Date, string?]>>().toEqualTypeOf<[string, string?]>();
 });
 
 test("wrong names and inputs are errors", () => {

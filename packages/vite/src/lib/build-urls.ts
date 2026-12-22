@@ -1,0 +1,64 @@
+import { deployedUrls } from "./function-urls.js";
+import {
+	FRONTEND_FUNCTION,
+	hasBranchIdentity,
+	type Project,
+} from "./project.js";
+
+/** By slug. `/` is the origin of the page, and `null` a URL that the build does not know. */
+export type FunctionUrls = Record<string, string | null>;
+
+/**
+ * The URL of every Function for a build: the value of `NEON_FUNCTION_<SLUG>_URL`, and
+ * otherwise the URL on the linked branch. A build on another host has no linked branch, so it
+ * needs the variable of each Function that the browser calls. `api` is always one of them.
+ */
+export async function buildUrls(
+	project: Project,
+	warn: (message: string) => void,
+): Promise<FunctionUrls> {
+	const urls: FunctionUrls = {};
+	for (const { slug } of project.functions) {
+		const name = variableOf(slug);
+		const value = process.env[name] || project.dotenv[name];
+		urls[slug] = value ? readUrl(name, value) : null;
+	}
+	const missing = Object.keys(urls).filter(
+		(slug) => urls[slug] === null && slug !== FRONTEND_FUNCTION,
+	);
+	if (missing.length === 0) return urls;
+	if (hasBranchIdentity(project)) {
+		const deployed = await deployedUrls(project);
+		return Object.fromEntries(
+			Object.entries(urls).map(([slug, url]) => [
+				slug,
+				url ?? deployed[slug] ?? null,
+			]),
+		);
+	}
+
+	const names = missing.map(variableOf).join(", ");
+	const isUnconfigured = Object.values(urls).every((url) => url === null);
+	if (isUnconfigured || missing.includes("api")) {
+		throw new Error(
+			`No Neon branch is linked in ${project.dir}. Run \`neon link\`, or give the build the URL of each Function that the browser calls: ${names}.`,
+		);
+	}
+	warn(
+		`[neon] The build has no URL for ${missing.join(", ")}. If the browser calls it, add ${names}.`,
+	);
+	return urls;
+}
+
+const variableOf = (slug: string) => `NEON_FUNCTION_${slug.toUpperCase()}_URL`;
+
+function readUrl(name: string, value: string): string {
+	if (value === "/") return value;
+	const url = URL.canParse(value) ? new URL(value) : undefined;
+	if (!url || !/^https?:$/.test(url.protocol) || url.search || url.hash) {
+		throw new Error(
+			`${name} is ${JSON.stringify(value)}. It has to be a URL such as https://api.example.com, or / when the host of the page forwards requests to the Function.`,
+		);
+	}
+	return url.origin + url.pathname.replace(/\/$/, "");
+}

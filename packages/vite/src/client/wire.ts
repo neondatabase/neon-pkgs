@@ -1,6 +1,6 @@
 /**
  * The JSON form of an encoded Effect schema type: a `Date` is an ISO string, a `bigint` a
- * decimal string, bytes are base64 and `undefined` is `null`.
+ * decimal string, bytes are base64 and `undefined` is `null`. An optional key stays optional.
  */
 export type Wire<T> = unknown extends T
 	? T
@@ -14,7 +14,14 @@ export type Wire<T> = unknown extends T
 					? [Wire<K>, Wire<V>][]
 					: T extends ReadonlySet<infer V>
 						? Wire<V>[]
-						: { [K in keyof T]: Wire<T[K]> };
+						: {
+								[K in keyof T]: Record<
+									never,
+									never
+								> extends Pick<T, K>
+									? Wire<Exclude<T[K], undefined>>
+									: Wire<T[K]>;
+							};
 
 /** Every Effect `DateTime`. Spelled out so these types do not import Effect. */
 interface DateTime {

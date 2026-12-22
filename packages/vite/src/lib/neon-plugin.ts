@@ -2,8 +2,8 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { join, resolve } from "node:path";
 import type { Plugin, ResolvedConfig } from "vite";
 import { browserModules } from "./browser-modules.js";
+import { buildUrls, type FunctionUrls } from "./build-urls.js";
 import { writeFrontendFunction } from "./frontend-function.js";
-import { deployedUrls } from "./function-urls.js";
 import { type DevFunctions, openDevFunctions } from "./open-dev-functions.js";
 import {
 	FRONTEND_FUNCTION,
@@ -12,6 +12,7 @@ import {
 	readFile,
 } from "./project.js";
 import { allowedHostsOf } from "./public-server.js";
+import { readHttps } from "./read-https.js";
 
 export interface NeonOptions {
 	/**
@@ -32,7 +33,7 @@ const restarting = new AsyncLocalStorage<DevFunctions>();
 export function neon({ api = "shared/api.ts" }: NeonOptions = {}): Plugin[] {
 	let config: ResolvedConfig;
 	let project: Project;
-	let functionUrls: () => Promise<Record<string, string>>;
+	let functionUrls: () => Promise<FunctionUrls>;
 	let onOpen: (origins: Record<string, string>) => void;
 	const byEnvironment = new WeakMap<object, DevFunctions>();
 	const modules = () =>
@@ -60,7 +61,14 @@ export function neon({ api = "shared/api.ts" }: NeonOptions = {}): Plugin[] {
 		async configResolved(resolved) {
 			config = resolved;
 			project = await loadProject(config.root);
-			functionUrls = () => deployedUrls(project);
+			// Pages and workers load the module separately.
+			let urls: Promise<FunctionUrls> | undefined;
+			functionUrls = () => {
+				urls ??= buildUrls(project, (message) =>
+					config.logger.warn(message),
+				);
+				return urls;
+			};
 			if (config.command === "serve" && !config.server.middlewareMode) {
 				// A module can load before the ports are open, when the server restarts.
 				const opened = new Promise<Record<string, string>>(
@@ -80,7 +88,7 @@ export function neon({ api = "shared/api.ts" }: NeonOptions = {}): Plugin[] {
 				allowedHosts: allowedHostsOf(config.server),
 				logger: config.logger,
 				previous: restarting.getStore(),
-				tls: config.server.https,
+				tls: await readHttps(config.server.https),
 			});
 			onOpen(functions.origins);
 			byEnvironment.set(server.environments.client, functions);

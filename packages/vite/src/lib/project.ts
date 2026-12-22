@@ -72,6 +72,13 @@ export const branchVariables = (project: Project): Variables =>
 export const branchIdentity = (project: Project): Variables =>
 	readVariables(project, Object.values(NEON_ENV_VAR_KEYS.branch));
 
+/** False on a host that only builds the frontend. There, nothing names a branch. */
+export const hasBranchIdentity = ({ dotenv, link }: Project): boolean =>
+	link.branch !== undefined ||
+	Object.values(NEON_ENV_VAR_KEYS.branch).some(
+		(key) => dotenv[key] || process.env[key],
+	);
+
 /**
  * Reads `keys` from the dotenv files, or from the environment when there are none. Fails when
  * one is missing, belongs to a branch other than the linked one, or is overridden by a

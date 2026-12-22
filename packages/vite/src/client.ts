@@ -1,3 +1,8 @@
+export {
+	type AsUserOptions,
+	asUser,
+	type UserClient,
+} from "./client/as-user.js";
 export { CallError, type CallOptions, call } from "./client/call.js";
 export type {
 	EndpointName,

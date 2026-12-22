@@ -35,6 +35,11 @@
 			"import": "./dist/client.js",
 			"default": "./dist/client.js"
 		},
+		"./deploy": {
+			"types": "./dist/deploy.d.ts",
+			"import": "./dist/deploy.js",
+			"default": "./dist/deploy.js"
+		},
 		"./frontend": {
 			"types": "./dist/frontend.d.ts",
 			"import": "./dist/frontend.js",
@@ -60,7 +65,8 @@
 		"@neon/env": "workspace:*",
 		"esbuild": "^0.28.1",
 		"host-validation-middleware": "^0.1.4",
-		"mrmime": "^2.0.1"
+		"mrmime": "^2.0.1",
+		"parse-domain": "^8.4.2"
 	},
 	"peerDependencies": {
 		"effect": "^4.1.0",
