@@ -105,10 +105,16 @@ const rehearse = async (
 	return checks;
 };
 
+const LEADING_COMMENTS = /^(?:\s+|--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)*/;
+const CONCURRENT_INDEX =
+	/^(?:create\s+(?:unique\s+)?index|drop\s+index|reindex\s+(?:\([^)]*\)\s*)?\w+)\s+concurrently\b/i;
+
 /** Postgres refuses these statements inside a transaction, so tools run their file without one. */
-const runsConcurrently = (migrations: readonly Migration[]): boolean =>
+export const runsConcurrently = (migrations: readonly Migration[]): boolean =>
 	migrations.some(({ statements }) =>
-		statements.some((sql) => /\bconcurrently\b/i.test(sql)),
+		statements.some((sql) =>
+			CONCURRENT_INDEX.test(sql.replace(LEADING_COMMENTS, "")),
+		),
 	);
 
 const checkOf = (

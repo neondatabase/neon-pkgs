@@ -52,6 +52,22 @@ export default { out, migrations: { table: "applied", schema: "public" } };
 		});
 	});
 
+	test("--migrations keeps the table drizzle.config.ts sets for that directory", async () => {
+		write(
+			"drizzle.config.ts",
+			'export default { out: "db", migrations: { table: "applied" } };\n',
+		);
+		for (const dir of ["db", "other"]) {
+			write(`${dir}/meta/_journal.json`, '{ "entries": [] }');
+		}
+		expect((await readMigrations(cwd, "db")).appliedTable?.table).toBe(
+			"applied",
+		);
+		expect((await readMigrations(cwd, "other")).appliedTable?.table).toBe(
+			"__drizzle_migrations",
+		);
+	});
+
 	test("reads .sql files in name order and splits them into statements", async () => {
 		write("sql/002_b.sql", "SELECT ';'; SELECT 2");
 		write("sql/001_a.sql", "SELECT 1;\n");

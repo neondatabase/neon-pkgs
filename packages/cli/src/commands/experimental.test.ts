@@ -150,7 +150,7 @@ describe("without NEON_EXPERIMENTAL", { timeout: 60_000 }, () => {
 	});
 
 	// Recorded from neon@9.22.5, the last release before these templates existed.
-	test("app templates are unknown, even when the manifest lists them", () => {
+	test("app templates are unknown, and a file: manifest is ignored", () => {
 		for (const id of ["app", "app-external"]) {
 			expect(run(["bootstrap", "my-app", "--template", id])).toEqual({
 				code: 1,
@@ -343,6 +343,7 @@ describe("neon verify with NEON_EXPERIMENTAL=1", { timeout: 60_000 }, () => {
 			"--max-blocked needs a duration such as 500ms or 2s.",
 		],
 		[["--migrations", "sql"], "--migrations needs --migration."],
+		[["--migration", "--migrations"], "--migrations needs a directory."],
 	])("rejects %j", (args, message) => {
 		const { code, stderr } = run(["verify", ...args], {
 			...FLAG,

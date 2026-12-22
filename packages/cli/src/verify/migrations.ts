@@ -3,6 +3,7 @@ import { join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Migration } from "@neon/verify";
 import { escapeIdentifier, type Pool } from "pg";
+import { log } from "../log.js";
 import { splitStatements } from "../psql/scanner/sql.js";
 
 const DRIZZLE_CONFIG = "drizzle.config.ts";
@@ -26,7 +27,7 @@ export const readMigrations = async (
 	if (dir !== undefined) {
 		const path = resolve(cwd, dir);
 		return existsSync(journalPath(path))
-			? readDrizzleMigrations(path, {})
+			? readDrizzleMigrations(path, await configuredTable(cwd, path))
 			: readSqlFiles(path, dir);
 	}
 	if (!existsSync(join(cwd, DRIZZLE_CONFIG))) {
@@ -35,8 +36,7 @@ export const readMigrations = async (
 		);
 	}
 	const config = await loadDrizzleConfig(cwd);
-	const out = typeof config.out === "string" ? config.out : "drizzle";
-	const path = resolve(cwd, out);
+	const path = outputDir(cwd, config);
 	if (!existsSync(journalPath(path))) {
 		throw new Error(
 			`No migrations in ${relative(cwd, path) || "."}. Generate them with drizzle-kit, or pass --migrations <dir>.`,
@@ -46,6 +46,30 @@ export const readMigrations = async (
 		path,
 		isRecord(config.migrations) ? config.migrations : {},
 	);
+};
+
+const outputDir = (cwd: string, { out }: Record<string, unknown>): string =>
+	resolve(cwd, typeof out === "string" ? out : "drizzle");
+
+/** `--migrations` can name the directory drizzle.config.ts already describes. */
+const configuredTable = async (
+	cwd: string,
+	dir: string,
+): Promise<Record<string, unknown>> => {
+	if (!existsSync(join(cwd, DRIZZLE_CONFIG))) return {};
+	let config: Record<string, unknown>;
+	try {
+		config = await loadDrizzleConfig(cwd);
+	} catch (error) {
+		log.warning(
+			"%s\nLooking for applied migrations in Drizzle's default table.",
+			error instanceof Error ? error.message : String(error),
+		);
+		return {};
+	}
+	return outputDir(cwd, config) === dir && isRecord(config.migrations)
+		? config.migrations
+		: {};
 };
 
 const loadDrizzleConfig = async (
@@ -60,7 +84,7 @@ const loadDrizzleConfig = async (
 		}).import(path, { default: true });
 	} catch (error) {
 		throw new Error(
-			`Can't load ${DRIZZLE_CONFIG}: ${error instanceof Error ? error.message : String(error)}\nFix it, or pass --migrations <dir>.`,
+			`Can't load ${DRIZZLE_CONFIG}: ${error instanceof Error ? error.message : String(error)}`,
 		);
 	}
 	if (!isRecord(config)) {

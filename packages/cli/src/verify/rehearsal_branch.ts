@@ -26,6 +26,7 @@ export const withChildBranch = async <T>(
 	parent: ResolvedBranchRef,
 	work: (branchId: string) => Promise<T>,
 ): Promise<T> => {
+	let interruption: Interrupted | undefined;
 	let interrupt: (reason: Interrupted) => void = () => {};
 	const interrupted = new Promise<never>((_, reject) => {
 		interrupt = reject;
@@ -35,17 +36,24 @@ export const withChildBranch = async <T>(
 	// The listeners stay until the branch is gone: package managers forward a Ctrl-C the
 	// terminal has already delivered, and the second one must not end the process first.
 	const listeners = Object.entries(SIGNALS).map(([signal, exitCode]) => {
-		const listener = () => interrupt(new Interrupted(exitCode));
+		const listener = () => {
+			interruption ??= new Interrupted(exitCode);
+			interrupt(interruption);
+		};
 		process.on(signal, listener);
 		return () => process.removeListener(signal, listener);
 	});
 	try {
 		const child = await createChild(props, parent);
+		let result: T;
 		try {
-			return await Promise.race([work(child.id), interrupted]);
+			if (interruption) throw interruption;
+			result = await Promise.race([work(child.id), interrupted]);
 		} finally {
 			await deleteChild(props, child);
 		}
+		if (interruption) throw interruption;
+		return result;
 	} finally {
 		for (const remove of listeners) remove();
 	}

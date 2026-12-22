@@ -1,6 +1,12 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { apiRequest } from "@neon/e2e-harness";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -154,6 +160,69 @@ describe.sequential("e2e — neon verify against the real API", () => {
 		);
 		expect(code).toBe(130);
 		await expectUntouched(before);
+	});
+
+	it("runs the type check and tests with only the linked branch's environment", async () => {
+		const app = join(cwd, "app");
+		mkdirSync(app);
+		// Supplies typescript and vitest.
+		symlinkSync(
+			resolve(import.meta.dirname, "../node_modules"),
+			join(app, "node_modules"),
+		);
+		writeFileSync(join(app, "package.json"), '{ "type": "module" }');
+		writeFileSync(
+			join(app, "tsconfig.json"),
+			'{ "compilerOptions": { "strict": true, "types": [] }, "include": ["index.ts"] }',
+		);
+		writeFileSync(join(app, "index.ts"), "export const one: number = 1;");
+		writeFileSync(
+			join(app, ".env.local"),
+			"NEON_AUTH_BASE_URL=https://another-branch.example\nMY_OWN=kept\n",
+		);
+		writeFileSync(
+			join(app, "app.test.js"),
+			`import { expect, test } from "vitest";
+test("env", () => {
+	const { NEON_BRANCH_ID, NEON_AUTH_BASE_URL, NEON_API_KEY, MY_OWN } = process.env;
+	expect({ NEON_BRANCH_ID, NEON_AUTH_BASE_URL, NEON_API_KEY, MY_OWN }).toEqual({
+		NEON_BRANCH_ID: "${parent.id}",
+		MY_OWN: "kept",
+	});
+});
+`,
+		);
+		const args = [
+			"verify",
+			"--project-id",
+			projectId,
+			"--branch",
+			parent.id,
+		];
+		const options = {
+			cwd: app,
+			contextFile: join(app, ".neon"),
+			env: FLAG,
+		};
+
+		const passed = await runCli(args, options);
+		expect(JSON.parse(passed.stdout), passed.stderr).toEqual({
+			status: "ok",
+			checks: [
+				{ name: "type check", status: "ok" },
+				{ name: "tests", status: "ok" },
+			],
+		});
+		expect(passed.code).toBe(0);
+
+		writeFileSync(join(app, "index.ts"), 'export const one: number = "1";');
+		rmSync(join(app, "app.test.js"));
+		const failed = await runCli(args, options);
+		expect(JSON.parse(failed.stdout)).toMatchObject({
+			status: "fail",
+			checks: [{ status: "fail" }, { status: "fail" }],
+		});
+		expect(failed.code).toBe(1);
 	});
 
 	const protect = async (value: boolean) => {

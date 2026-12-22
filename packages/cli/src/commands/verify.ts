@@ -94,6 +94,9 @@ export const builder = (argv: yargs.Argv) =>
 			if (args.migrations !== undefined && !args.migration) {
 				throw new Error("--migrations needs --migration.");
 			}
+			if (args.migrations === "") {
+				throw new Error("--migrations needs a directory.");
+			}
 			return true;
 		})
 		.strict()
@@ -151,10 +154,12 @@ const checkProject = async (
 			loadDevEnvFiles,
 			reportDevCredential,
 		},
+		{ staleBranchKeys },
 		{ resolveNeonEnvVars },
 		{ runProjectChecks },
 	] = await Promise.all([
 		import("./dev.js"),
+		import("./env.js"),
 		import("../dev/env.js"),
 		import("../verify/project_checks.js"),
 	]);
@@ -163,12 +168,14 @@ const checkProject = async (
 	loadDevEnvFiles(props, cwd);
 	const { vars, credential } = await resolveNeonEnvVars({
 		...devEnvContext(props, branch.branchId, cwd, shellEnv),
-		// .env.local carries the gateway token when the project uses it without a neon.ts.
-		implyAiGateway: false,
 		// A deploy may follow this command, so neon.ts can be ahead of the branch.
 		skipUndeployed: true,
 	});
 	reportDevCredential(credential);
+	// A dotenv file pulled for another branch must not send the tests to that branch.
+	for (const key of staleBranchKeys(process.env, vars, branch.branchId)) {
+		delete process.env[key];
+	}
 	announceTargetBranch(props, branch, "Running checks against");
 	return runProjectChecks(cwd, vars);
 };
