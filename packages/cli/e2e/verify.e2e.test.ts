@@ -74,7 +74,6 @@ describe.sequential("e2e — neon verify against the real API", () => {
 		writeFileSync(join(dir, `${name}.sql`), sql);
 		return [
 			"verify",
-			"--migration",
 			"--migrations",
 			name,
 			"--project-id",

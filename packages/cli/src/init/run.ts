@@ -738,20 +738,21 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			log.warning(expiredSessionWarning(detection.expiredSession));
 		}
 
-		const canCreateApp = experimentalEnabled() && detection.emptyDirectory;
+		let suggestApp = experimentalEnabled() && detection.emptyDirectory;
 		if (
-			canCreateApp &&
+			suggestApp &&
 			detection.interactive &&
 			getCliAgent(process.env) === undefined &&
-			!hasInPlaceSetupFlags(props) &&
-			(await pickCreateAppInteractively())
+			!hasInPlaceSetupFlags(props)
 		) {
-			const result = await createApp(props, cwd, linkInputs);
-			funnel.agentSetup = result?.agentSetup ?? null;
-			funnel.link = result?.linked ? "linked" : "skipped";
-			outcome = "success";
-			recordCommandSuccessExtras({ init_kind: "empty-template" });
-			return;
+			if (await pickCreateAppInteractively()) {
+				const result = await createApp(props, cwd, linkInputs);
+				funnel.link = result?.linked ? "linked" : "skipped";
+				outcome = "success";
+				recordCommandSuccessExtras({ init_kind: "empty-template" });
+				return;
+			}
+			suggestApp = false;
 		}
 
 		const skipAgents = props.agentSetup === false;
@@ -1853,7 +1854,7 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			}
 			next.push(...configInitNext());
 		}
-		if (canCreateApp) {
+		if (suggestApp) {
 			if (next.length > 0) {
 				next.push("");
 			}

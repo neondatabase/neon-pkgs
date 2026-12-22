@@ -143,11 +143,14 @@ const readSql = (path: string): string => {
 };
 
 const readSqlFiles = (path: string): MigrationSource => {
-	const files = existsSync(path)
-		? readdirSync(path)
-				.filter((name) => name.endsWith(".sql"))
-				.sort()
-		: [];
+	let files: string[];
+	try {
+		files = readdirSync(path)
+			.filter((name) => name.endsWith(".sql"))
+			.sort();
+	} catch (error) {
+		throw explained("Can't read the --migrations directory.", error);
+	}
 	if (files.length === 0) {
 		throw new Error("No .sql files in the --migrations directory.");
 	}

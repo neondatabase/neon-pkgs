@@ -46,7 +46,7 @@ export const builder = (argv: yargs.Argv) =>
 			},
 			migrations: {
 				describe:
-					"Directory of migrations, for a project without drizzle.config.ts. Without a Drizzle journal, every .sql file in it counts as pending, in name order",
+					"Directory of migrations, for a project without drizzle.config.ts. Implies --migration. Without a Drizzle journal, every .sql file in it counts as pending, in name order, so name a directory that holds only the unapplied ones",
 				type: "string",
 			},
 			"max-blocked": {
@@ -91,9 +91,6 @@ export const builder = (argv: yargs.Argv) =>
 			),
 		)
 		.check((args) => {
-			if (args.migrations !== undefined && !args.migration) {
-				throw new Error("--migrations needs --migration.");
-			}
 			if (args.migrations === "") {
 				throw new Error("--migrations needs a directory.");
 			}
@@ -105,13 +102,14 @@ export const builder = (argv: yargs.Argv) =>
 export const handler = async (props: VerifyProps): Promise<void> => {
 	if (!props.branch) {
 		throw new Error(
-			`No linked branch. Run \`${getCliName()} link\`, then \`${getCliName()} checkout <branch>\`, or pass --branch.`,
+			`No linked branch. Run \`${getCliName()} link\`, or pass --branch.`,
 		);
 	}
 	const branch = await resolveBranchRef(props);
-	const checks = props.migration
-		? await rehearse(props, branch)
-		: await checkProject(props, branch);
+	const checks =
+		props.migration || props.migrations !== undefined
+			? await rehearse(props, branch)
+			: await checkProject(props, branch);
 
 	const report = reportOf(checks);
 	if (props.output === "json" || props.output === "yaml") {

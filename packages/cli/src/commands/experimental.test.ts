@@ -211,14 +211,17 @@ describe("neon bootstrap with NEON_EXPERIMENTAL=1", { timeout: 60_000 }, () => {
 		expect(spawnSync(join(app, "bin/run.sh")).status).toBe(0);
 	});
 
-	test("refuses a template that links outside its directory", () => {
-		symlinkSync("../../work", join(root, "templates/app/outside"));
+	test.each([
+		"../../work",
+		"/etc/hosts",
+	])("refuses a template with a link to %s", (target) => {
+		symlinkSync(target, join(root, "templates/app/outside"));
 		const { code, stderr } = run(
 			["bootstrap", "my-app", "--template", "app"],
 			FLAG,
 		);
 		expect(stderr).toContain(
-			"ERROR: The template links to a file outside its directory.\n",
+			"ERROR: The template has a link that is absolute or leads outside its directory.\n",
 		);
 		expect(code).toBe(1);
 		expect(readdirSync(cwd)).toEqual([]);
@@ -364,8 +367,7 @@ describe("neon verify with NEON_EXPERIMENTAL=1", { timeout: 60_000 }, () => {
 			["--migration", "--max-blocked", "5"],
 			"--max-blocked needs a duration such as 500ms or 2s.",
 		],
-		[["--migrations", "sql"], "--migrations needs --migration."],
-		[["--migration", "--migrations"], "--migrations needs a directory."],
+		[["--migrations"], "--migrations needs a directory."],
 	])("rejects %j", (args, message) => {
 		const { code, stderr } = run(["verify", ...args], {
 			...FLAG,

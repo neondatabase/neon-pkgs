@@ -14,7 +14,7 @@ export const APP_CREATE_DESCRIPTION =
 	"Copy a starter app into this directory, then install it and link a project.";
 export const APP_SKIP_TITLE = "Only set up Neon here";
 export const APP_SKIP_DESCRIPTION =
-	"Set up coding agents, link a project, and add neon.ts. No app files.";
+	"Set up coding agents, link a project, and add neon.ts, without app files.";
 
 export const MODE_MESSAGE = "How would you like to set up Neon?";
 export const MODE_RECOMMENDED_TITLE = "Recommended setup";

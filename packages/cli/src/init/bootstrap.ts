@@ -11,7 +11,7 @@ import {
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
-import { basename, dirname, join, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "fflate";
 import YAML from "yaml";
@@ -575,9 +575,12 @@ const readLocalTemplate = (root: string): TemplateFile[] => {
 				walk(path);
 			} else if (entry.isSymbolicLink()) {
 				const target = readlinkSync(source);
-				if (!resolve(dirname(source), target).startsWith(root + sep)) {
+				if (
+					isAbsolute(target) ||
+					!resolve(dirname(source), target).startsWith(root + sep)
+				) {
 					throw new BootstrapInputError(
-						"The template links to a file outside its directory.",
+						"The template has a link that is absolute or leads outside its directory.",
 						"TEMPLATE_SOURCE_UNAVAILABLE",
 					);
 				}
