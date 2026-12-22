@@ -68,7 +68,9 @@ export const NEON_MODELS_DEV_IDS = [
 	"gemini-4-carbon",
 	"gemini-4-hydrogen",
 	"gemini-4-neon",
+	"gemini-helium",
 	"gemini-nano-banana-2-1",
+	"gemini-nano-banana-3",
 	"gemma-3-12b",
 	// Meta (unified MLflow endpoint)
 	"llama-4-maverick",
@@ -81,12 +83,18 @@ export const NEON_MODELS_DEV_IDS = [
 	"glm-5-2",
 	"glm-5-3",
 	"glm-5-3-flash",
+	"glm-5-4",
 	// xAI (unified MLflow endpoint)
 	"grok-4-6",
 	"grok-4-7",
 	// Moonshot (unified MLflow endpoint)
 	"kimi-k3",
 	"kimi-k3-1-pro",
+	"kimi-k3-1-pro-fast",
+	// DeepSeek (unified MLflow endpoint)
+	"deepseek-v4-1-flash-1017",
+	"deepseek-v4-1-flash-1017-fast",
+	"deepseek-v4-1-flash-1214-fast",
 ] as const;
 
 export type NeonCatalogModelId = (typeof NEON_MODELS_DEV_IDS)[number];

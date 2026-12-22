@@ -170,11 +170,14 @@ describe("getNeonModelCapabilities", () => {
 			"gemma-3-12b",
 			"glm-5-2",
 			"glm-5-3",
+			"glm-5-4",
 			"kimi-k3",
 			"kimi-k3-1-pro",
+			"kimi-k3-1-pro-fast",
 			"grok-4-6",
 			"grok-4-7",
 			"deepseek-v4-1-flash",
+			"deepseek-v4-1-flash-1214-fast",
 		]) {
 			expect({
 				id,
@@ -235,7 +238,9 @@ describe("getNeonModelCapabilities", () => {
 			"gemini-4-carbon",
 			"gemini-4-hydrogen",
 			"gemini-4-neon",
+			"gemini-helium",
 			"gemini-nano-banana-2-1",
+			"gemini-nano-banana-3",
 		]) {
 			expect({
 				id,
@@ -314,7 +319,9 @@ describe("getNeonModelCapabilities", () => {
 			"gemini-4-carbon",
 			"gemini-4-hydrogen",
 			"gemini-4-neon",
+			"gemini-helium",
 			"gemini-nano-banana-2-1",
+			"gemini-nano-banana-3",
 		]) {
 			const strict = getNeonModelCapabilities(id);
 			expect({
@@ -335,6 +342,22 @@ describe("getNeonModelCapabilities", () => {
 				temperature: lenient.supportsTemperature,
 				topP: lenient.supportsTopP,
 			}).toEqual({ id, temperature: true, topP: true });
+		}
+	});
+
+	it("drops seed for gemini-nano-banana-3 only among Gemini models", () => {
+		expect(
+			getNeonModelCapabilities("gemini-nano-banana-3").supportsSeed,
+		).toBe(false);
+		expect(
+			getNeonModelCapabilities("databricks-gemini-nano-banana-3")
+				.supportsSeed,
+		).toBe(false);
+		for (const id of ["gemini-nano-banana-2-1", "gemini-helium"]) {
+			expect({
+				id,
+				seed: getNeonModelCapabilities(id).supportsSeed,
+			}).toEqual({ id, seed: true });
 		}
 	});
 
