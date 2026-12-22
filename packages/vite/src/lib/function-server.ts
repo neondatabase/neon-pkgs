@@ -5,6 +5,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { basename, dirname, join } from "node:path";
 import { createInterface } from "node:readline";
+import { setTimeout as delay } from "node:timers/promises";
 import { createServer as createTlsServer, type TlsOptions } from "node:tls";
 import { fileURLToPath } from "node:url";
 import type { ResolvedFunctionConfig } from "@neon/config";
@@ -16,6 +17,7 @@ import type { Logger } from "vite";
 const FIRST_PORT = 8787;
 /** A browser can resolve `localhost` to either address. */
 const LOOPBACK = ["127.0.0.1", "::1"];
+const SLOW_START_MS = 10_000;
 const PROCESS = fileURLToPath(
 	new URL("./function-process.js", import.meta.url),
 );
@@ -42,16 +44,13 @@ export class FunctionServer {
 	#port: Promise<number | undefined> = Promise.resolve(undefined);
 	readonly #listeners: Server[] = [];
 	readonly #sockets = new Set<Socket>();
-	readonly #outDir: string;
+	#outDir = "";
 
 	constructor(
 		readonly fn: ResolvedFunctionConfig,
-		projectDir: string,
+		readonly projectDir: string,
 		readonly logger: Logger,
-	) {
-		// Inside node_modules, an import left out of the bundle resolves from the project.
-		this.#outDir = join(projectDir, "node_modules/.neon-vite", fn.slug);
-	}
+	) {}
 
 	/** Listens on `port`, or on the first free one that is not in `reserved`. */
 	async open({
@@ -88,7 +87,7 @@ export class FunctionServer {
 					: await bundler(this.fn),
 				variables,
 			);
-			await this.#port;
+			await this.#started();
 			return;
 		}
 
@@ -132,7 +131,22 @@ export class FunctionServer {
 		});
 		await this.#build.watch();
 		await firstBuild;
-		await this.#port;
+		await this.#started();
+	}
+
+	/** Waits for the first run, unless the code never finishes loading. */
+	async #started(): Promise<void> {
+		const timeout = new AbortController();
+		const slow = delay(SLOW_START_MS, true, {
+			signal: timeout.signal,
+		}).catch(() => false);
+		if ((await Promise.race([this.#port, slow])) === true) {
+			this.#log(
+				"error",
+				"has not finished loading, so requests to it wait",
+			);
+		}
+		timeout.abort();
 	}
 
 	async close(): Promise<void> {
@@ -140,8 +154,10 @@ export class FunctionServer {
 		for (const listener of this.#listeners) listener.close();
 		for (const socket of this.#sockets) socket.destroy();
 		await this.#build?.dispose();
-		await this.#port;
+		// First, because a Function that is still loading has no port yet.
 		await stop(this.#child);
+		await this.#port;
+		await rm(this.#outDir, { force: true, recursive: true });
 	}
 
 	/** Writes `files` and restarts the process, unless it already runs them. */
@@ -165,6 +181,8 @@ export class FunctionServer {
 			await writeFile(path, contents);
 		}
 		const entry = "index.mjs" in files ? "index.mjs" : "index.js";
+		// Before the wait, because the running version may never finish loading.
+		void stop(this.#child);
 		this.#port = this.#port.then(async () => {
 			await stop(this.#child);
 			return this.#closed ? undefined : this.#run(entry, variables);
@@ -223,6 +241,13 @@ export class FunctionServer {
 			opened.push(server);
 		}
 		this.#listeners.push(...opened);
+		// Inside node_modules, an import left out of the bundle resolves from the project. The
+		// port tells apart two Vite servers of one project.
+		this.#outDir = join(
+			this.projectDir,
+			"node_modules/.neon-vite",
+			`${this.fn.slug}-${port}`,
+		);
 		return true;
 	}
 

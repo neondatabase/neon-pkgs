@@ -82,7 +82,7 @@ export async function rehearseMigration(
 			await tableNames(observer),
 		);
 		const reports: MigrationReport[] = [];
-		const run = async (name: string, statement: string) => {
+		const run: Run = async (name, statement) => {
 			const taken = await locks.during(statement, () =>
 				session.query(statement).catch((cause: unknown) => {
 					throw new MigrationStatementError(name, statement, {
@@ -106,7 +106,11 @@ export async function rehearseMigration(
 			reports.push({ name, blocked });
 			if (transaction !== "none" && isFirst) await session.query("BEGIN");
 			for (const statement of statements) {
-				blocked.push(...(await run(name, statement)));
+				const taken =
+					transaction === "none"
+						? await runAlone(session, name, statement, run)
+						: await run(name, statement);
+				blocked.push(...taken);
 			}
 			if (transaction !== "none" && isLast) await run(name, "COMMIT");
 		}
@@ -123,6 +127,36 @@ export async function rehearseMigration(
 		releaseObserver({ reusable: finished });
 	}
 }
+
+type Run = (name: string, statement: string) => Promise<BlockedWrites[]>;
+
+/**
+ * Runs a statement that commits by itself. Inside a transaction of its own it holds its locks
+ * just as long, and they stay visible until the `COMMIT`, so even a brief one is seen.
+ */
+async function runAlone(
+	session: PoolClient,
+	name: string,
+	statement: string,
+	run: Run,
+): Promise<BlockedWrites[]> {
+	await session.query("BEGIN");
+	try {
+		const taken = await run(name, statement);
+		await run(name, "COMMIT");
+		return taken;
+	} catch (error) {
+		await session.query("ROLLBACK");
+		// Some statements, such as CREATE INDEX CONCURRENTLY, refuse to run in a transaction.
+		if (!(error instanceof MigrationStatementError)) throw error;
+		const { cause } = error;
+		if (!isRecord(cause) || cause.code !== "25001") throw error;
+		return run(name, statement);
+	}
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+	typeof value === "object" && value !== null;
 
 /** Row exclusive, the lock every write takes, conflicts with these modes. */
 const WRITE_BLOCKING_MODES = [
@@ -193,8 +227,8 @@ class LockSampler {
 				});
 				break;
 			}
-			// A lock counts from the last sample without it to the first one after its release,
-			// so the reported time is never shorter than the real one.
+			// A lock counts from the last sample without it to the first one after its release, so
+			// it is not reported shorter than it was.
 			const seenUntil = end ?? performance.now();
 			for (const [oid, { entry, since }] of this.#held) {
 				if (observed.has(oid)) continue;

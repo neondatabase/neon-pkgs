@@ -6,7 +6,6 @@ export default defineConfig({
 		api: {
 			name: "API",
 			source: "functions/api.ts",
-			customDomains: ["api.example.com"],
 			env: { GREETING: { value: process.env.GREETING, required: true } },
 		},
 		chat: { name: "Chat", source: "functions/chat.ts" },

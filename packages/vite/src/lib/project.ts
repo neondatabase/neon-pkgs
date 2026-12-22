@@ -9,7 +9,7 @@ import {
 	type ResolvedFunctionConfig,
 	resolveConfig,
 } from "@neon/config";
-import { policyEnvKeys } from "@neon-internals/env-core/env";
+import { NEON_ENV_VAR_KEYS, policyEnvKeys } from "@neon-internals/env-core/env";
 
 /** The Function that serves the built frontend. Vite serves the frontend in development. */
 export const FRONTEND_FUNCTION = "web";
@@ -56,23 +56,30 @@ export const projectFiles = ({ configPath, dir }: Project): string[] => [
 	...dotenvFiles(dir),
 ];
 
-/**
- * The variables of the linked branch that `neon.ts` declares. Fails when they are missing,
- * belong to another branch, or are overridden by a different value in the environment.
- */
-export function branchVariables({
-	config,
-	dir,
-	dotenv,
-	link,
-}: Project): Variables {
-	const hasFiles = Object.keys(dotenv).length > 0;
-	const source: Record<string, string | undefined> = hasFiles
-		? dotenv
-		: process.env;
-	const keys = policyEnvKeys(
-		resolveConfig(config, { name: "local", exists: false }),
+/** Every variable of the linked branch that `neon.ts` implies. */
+export const branchVariables = (project: Project): Variables =>
+	readVariables(
+		project,
+		policyEnvKeys(
+			resolveConfig(project.config, { name: "local", exists: false }),
+		),
 	);
+
+/** The variables that the URLs of the linked branch are made of. */
+export const branchIdentity = (project: Project): Variables =>
+	readVariables(project, Object.values(NEON_ENV_VAR_KEYS.branch));
+
+/**
+ * Reads `keys` from the dotenv files, or from the environment when there are none. Fails when
+ * one is missing, belongs to a branch other than the linked one, or is overridden by a
+ * different value in the environment.
+ */
+function readVariables(
+	{ dir, dotenv, link }: Project,
+	keys: readonly string[],
+): Variables {
+	const source: Record<string, string | undefined> =
+		Object.keys(dotenv).length > 0 ? dotenv : process.env;
 
 	const missing = keys.filter((key) => !source[key]);
 	if (missing.length > 0) {

@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import type { Client, Pool, PoolClient } from "pg";
 import { InconclusiveError } from "./inconclusive-error.js";
 
@@ -16,7 +17,7 @@ export async function countQueries(
 	let problem: string | undefined;
 	const watched = new Map<
 		PoolClient,
-		{ busy: () => boolean; stop: () => void }
+		{ busy: () => boolean; recovering: () => boolean; stop: () => void }
 	>();
 	const watch = (client: PoolClient) => {
 		if (watched.has(client)) return;
@@ -25,15 +26,22 @@ export async function countQueries(
 				"the pool does not use the JavaScript client of node-postgres";
 			return;
 		}
-		// A query rejects before its connection is ready again, so a failed one is not running.
-		let failed = false;
+		// A query rejects before its connection is ready again or closed.
+		let recovering = false;
+		let ended = false;
 		const complete = () => {
 			statements++;
-			failed = false;
 		};
 		const fail = () => {
 			statements++;
-			failed = true;
+			recovering = true;
+		};
+		const ready = () => {
+			recovering = false;
+		};
+		const end = () => {
+			recovering = false;
+			ended = true;
 		};
 		const suspend = () => {
 			problem ??= "a cursor read part of a result";
@@ -41,12 +49,17 @@ export async function countQueries(
 		const { connection } = client;
 		connection.on("commandComplete", complete);
 		connection.on("errorMessage", fail);
+		connection.on("readyForQuery", ready);
+		connection.on("end", end);
 		connection.on("portalSuspended", suspend);
 		watched.set(client, {
-			busy: () => !failed && !isReady(client),
+			busy: () => !ended && !isReady(client),
+			recovering: () => recovering,
 			stop: () => {
 				connection.off("commandComplete", complete);
 				connection.off("errorMessage", fail);
+				connection.off("readyForQuery", ready);
+				connection.off("end", end);
 				connection.off("portalSuspended", suspend);
 			},
 		});
@@ -66,6 +79,9 @@ export async function countQueries(
 	pool.prependListener("acquire", watch);
 	try {
 		await call();
+		while ([...watched.values()].some(({ recovering }) => recovering())) {
+			await delay(1);
+		}
 		if (inUse()) problem ??= "queries were still running when it returned";
 	} finally {
 		pool.off("connect", connected);

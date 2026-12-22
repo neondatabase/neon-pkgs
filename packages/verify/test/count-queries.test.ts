@@ -89,6 +89,20 @@ test("a client released while its query runs is inconclusive", async () => {
 	await late;
 });
 
+test("a query that follows a failed one and outlives the call is inconclusive", async () => {
+	const pool = await testPool(tasks);
+	let late: Promise<unknown> | undefined;
+	await expect(
+		countQueries(pool, async () => {
+			const client = await pool.connect();
+			await client.query("SELECT 1 / 0").catch(() => {});
+			late = client.query("SELECT pg_sleep(0.15)");
+			client.release();
+		}),
+	).rejects.toThrow("still running");
+	await late;
+});
+
 test("a pool with a client checked out is inconclusive", async () => {
 	const pool = await testPool(tasks);
 	const client = await pool.connect();

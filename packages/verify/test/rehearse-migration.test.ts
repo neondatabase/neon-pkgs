@@ -104,6 +104,23 @@ test("without a transaction, a plain index blocks writes and a concurrent one do
 	expect(second?.blocked).toEqual([]);
 });
 
+test("without a transaction, even the briefest lock is reported", async () => {
+	const pool = await testPool(tasks(1));
+	const [report] = await rehearseMigration(pool, {
+		migrations: [
+			{
+				name: "0001",
+				statements: Array.from(
+					{ length: 30 },
+					(_, i) => `ALTER TABLE tasks ADD COLUMN c${i} int`,
+				),
+			},
+		],
+		transaction: "none",
+	});
+	expect(report?.blocked).toHaveLength(30);
+});
+
 test("a foreign key names both tables, and a new table is left out", async () => {
 	const pool = await testPool(tasks(1));
 	const key =

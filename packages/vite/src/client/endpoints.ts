@@ -29,16 +29,18 @@ type Entry<Group> = Group extends {
 	readonly endpoints: infer Endpoints;
 }
 	? {
-			[K in keyof Endpoints & string]: IsStream<Endpoints[K]> extends true
+			[K in keyof Endpoints & string]: IsBinary<Endpoints[K]> extends true
 				? never
 				: [TopLevel extends true ? K : `${Id}.${K}`, Endpoints[K]];
 		}[keyof Endpoints & string]
 	: never;
 
-type IsStream<Endpoint> = Endpoint extends {
+/** `call` returns JSON or text, so it leaves out streams, upgrades and bytes. */
+type IsBinary<Endpoint> = Endpoint extends {
 	readonly "~Success":
 		| { readonly mode: string }
-		| { readonly protocol: string };
+		| { readonly protocol: string }
+		| { readonly Type: Uint8Array };
 }
 	? true
 	: false;
@@ -94,3 +96,10 @@ export type Result<Name extends EndpointName> =
 			? undefined
 			: Encoded<Success>
 		: never;
+
+/** The names in `Name` whose endpoint takes an input. */
+export type NeedsInput<Name extends EndpointName> = Name extends EndpointName
+	? unknown extends Input<Name>
+		? never
+		: Name
+	: never;

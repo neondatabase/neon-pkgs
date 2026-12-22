@@ -21,8 +21,8 @@ export interface RowsReadResult {
  * Seeds a table to each of `sizes` and returns how many buffers `query` touches at each one.
  * Everything runs in one transaction that is rolled back.
  *
- * @throws {InconclusiveError} when `seed` inserts too few rows, or Postgres reports no
- *   buffers for the query.
+ * @throws {InconclusiveError} when the tables that the query reads did not grow, or Postgres
+ *   reports no buffers for it.
  */
 export async function rowsRead(
 	pool: Pool,
@@ -43,14 +43,23 @@ export async function rowsRead(
 		await client.query("BEGIN");
 		const results: RowsReadResult[] = [];
 		let seeded = 0;
+		let grown = 0;
 		for (const size of sizes) {
 			await seed(client, seeded + 1, size);
 			seeded = size;
-			await analyzeSeededTables(client, size);
-			results.push({
-				size,
-				buffers: await touchedBuffers(client, query),
-			});
+			const inserted = await analyzeSeededTables(client, size);
+			const { buffers, tables } = await explain(client, query);
+			const total = tables.reduce(
+				(sum, table) => sum + (inserted.get(table) ?? 0),
+				0,
+			);
+			if (total <= grown) {
+				throw new InconclusiveError(
+					`\`seed\` added no rows for size ${size} to the tables that the query reads (${tables.join(", ")}).`,
+				);
+			}
+			grown = total;
+			results.push({ size, buffers });
 		}
 		return results;
 	} finally {
@@ -63,62 +72,85 @@ export async function rowsRead(
 	}
 }
 
-/** Without fresh statistics the planner still plans for the previous size. */
+/**
+ * Without fresh statistics the planner still plans for the previous size. Returns the rows
+ * inserted so far by table.
+ */
 async function analyzeSeededTables(
 	client: PoolClient,
 	size: number,
-): Promise<void> {
-	const { rows: tables } = await client.query<{
-		name: string;
-		inserted: number;
-	}>(`
+): Promise<Map<string, number>> {
+	const { rows } = await client.query<{ name: string; inserted: number }>(`
 		SELECT format('%I.%I', schemaname, relname) AS name, n_tup_ins::float8 AS inserted
 		FROM pg_stat_xact_user_tables WHERE n_tup_ins > 0
 	`);
-	const inserted = tables.reduce((sum, table) => sum + table.inserted, 0);
-	if (inserted < size) {
+	const total = rows.reduce((sum, { inserted }) => sum + inserted, 0);
+	if (total < size) {
 		throw new InconclusiveError(
-			`\`seed\` inserted ${inserted} rows by size ${size}, so the table did not grow as asked. Insert every row from \`first\` to \`last\`.`,
+			`\`seed\` inserted ${total} rows by size ${size}. Insert every row from \`first\` to \`last\`.`,
 		);
 	}
-	await client.query(`ANALYZE ${tables.map(({ name }) => name).join(", ")}`);
+	await client.query(`ANALYZE ${rows.map(({ name }) => name).join(", ")}`);
+	return new Map(rows.map(({ name, inserted }) => [name, inserted]));
 }
 
-async function touchedBuffers(
+type PlanNode = Record<string, unknown>;
+
+async function explain(
 	client: PoolClient,
 	{ text, values }: RowsReadOptions["query"],
-): Promise<number> {
+): Promise<{ buffers: number; tables: string[] }> {
 	const { rows } = await client.query<{ "QUERY PLAN": unknown }>(
-		`EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON) ${text}`,
+		`EXPLAIN (ANALYZE, BUFFERS, VERBOSE, TIMING OFF, FORMAT JSON) ${text}`,
 		values,
 	);
-	const plan = planOf(rows[0]?.["QUERY PLAN"]);
-	// The counters of the root node include every node below it.
-	const counters = ["Shared", "Local"].flatMap((kind) => [
-		plan?.[`${kind} Hit Blocks`],
-		plan?.[`${kind} Read Blocks`],
-	]);
+	const output = rows[0]?.["QUERY PLAN"];
+	const root: unknown = Array.isArray(output) ? output[0] : undefined;
+	const plan = isRecord(root) ? root.Plan : undefined;
+	if (!isRecord(plan)) {
+		throw new InconclusiveError("Postgres returned no plan for the query.");
+	}
+
 	let buffers = 0;
-	for (const counter of counters) {
-		if (typeof counter !== "number") {
+	// The counters of the root node include every node below it.
+	for (const counter of [
+		"Shared Hit",
+		"Shared Read",
+		"Local Hit",
+		"Local Read",
+	]) {
+		const blocks = plan[`${counter} Blocks`];
+		if (typeof blocks !== "number") {
 			throw new InconclusiveError(
 				"Postgres did not report buffer counts for the query.",
 			);
 		}
-		buffers += counter;
+		buffers += blocks;
 	}
 	if (buffers === 0) {
 		throw new InconclusiveError(
 			"The query touched no buffers, so it read no table or index.",
 		);
 	}
-	return buffers;
+
+	const names = [...nodesOf(plan)].flatMap((node) =>
+		typeof node["Relation Name"] === "string"
+			? [[node.Schema, node["Relation Name"]]]
+			: [],
+	);
+	const { rows: tables } = await client.query<{ name: string }>(
+		"SELECT DISTINCT format('%I.%I', t->>0, t->>1) AS name FROM json_array_elements($1::json) AS t",
+		[JSON.stringify(names)],
+	);
+	return { buffers, tables: tables.map(({ name }) => name) };
 }
 
-function planOf(explain: unknown): Record<string, unknown> | undefined {
-	const root: unknown = Array.isArray(explain) ? explain[0] : undefined;
-	if (typeof root !== "object" || root === null || !("Plan" in root)) return;
-	const { Plan: plan } = root;
-	if (typeof plan !== "object" || plan === null) return;
-	return Object.fromEntries(Object.entries(plan));
+function* nodesOf(node: PlanNode): Generator<PlanNode> {
+	yield node;
+	const { Plans: children } = node;
+	if (!Array.isArray(children)) return;
+	for (const child of children) if (isRecord(child)) yield* nodesOf(child);
 }
+
+const isRecord = (value: unknown): value is PlanNode =>
+	typeof value === "object" && value !== null;

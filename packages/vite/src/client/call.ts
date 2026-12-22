@@ -1,5 +1,5 @@
 import { endpoints, problem } from "virtual:neon/endpoints";
-import type { EndpointName, Input, Result } from "./endpoints.js";
+import type { EndpointName, Input, NeedsInput, Result } from "./endpoints.js";
 import { functionUrl } from "./function-url.js";
 
 export interface CallOptions {
@@ -36,7 +36,7 @@ interface AnyInput {
  */
 export function call<Name extends EndpointName>(
 	name: Name,
-	...args: unknown extends Input<Name>
+	...args: [NeedsInput<Name>] extends [never]
 		? [input?: undefined, options?: CallOptions]
 		: [input: Input<Name>, options?: CallOptions]
 ): Promise<Result<Name>>;

@@ -8,7 +8,7 @@ export interface RaceOptions<T> {
 	hold: (client: PoolClient) => Promise<unknown>;
 	/** The calls to run at the same time. Each must need a lock that `hold` took. */
 	calls: readonly (() => Promise<T>)[];
-	/** How long to wait for every call to reach the lock. Default 5000. */
+	/** How long to wait for each call to reach the lock. Default 5000. */
 	timeoutMs?: number;
 }
 
@@ -27,29 +27,35 @@ export async function race<T>(
 
 	const { client: holder, release } = await checkOut(pool);
 	const settled: PromiseSettledResult<T>[] = [];
-	let running: Promise<T>[] = [];
-	let waiting = 0;
+	const running: Promise<T>[] = [];
+	let contended = 0;
 	let finishedEarly = false;
 	let failure: unknown;
 	let released = false;
 	try {
 		await holder.query("BEGIN");
 		await hold(holder);
-		running = calls.map(async (call) => call());
-		for (const promise of running) {
+		let waiting = 0;
+		// One at a time, because a session does not say which call opened it: two waiting
+		// sessions could belong to the same call.
+		for (const call of calls) {
+			const promise = (async () => call())();
+			running.push(promise);
 			promise.then(
 				(value) => settled.push({ status: "fulfilled", value }),
 				(reason) => settled.push({ status: "rejected", reason }),
 			);
-		}
-		const deadline = performance.now() + timeoutMs;
-		do {
-			waiting = await countWaiting(holder);
-			if (waiting >= calls.length) break;
+			const reached = await waitForMore(
+				holder,
+				waiting,
+				timeoutMs,
+				() => settled.length > 0,
+			);
 			finishedEarly = settled.length > 0;
-			if (finishedEarly) break;
-			await delay(10);
-		} while (performance.now() < deadline);
+			if (reached === undefined || finishedEarly) break;
+			waiting = reached;
+			contended++;
+		}
 	} catch (error) {
 		failure = error;
 	} finally {
@@ -63,12 +69,12 @@ export async function race<T>(
 
 	const results = await Promise.allSettled(running);
 	if (failure !== undefined) throw failure;
-	if (waiting < calls.length) {
+	if (contended < calls.length) {
 		const rejected = settled.find((result) => result.status === "rejected");
 		throw new InconclusiveError(
 			finishedEarly
 				? "A call finished without waiting on the locks taken by `hold`, so the calls did not race. Lock a row or table that every call needs."
-				: `${waiting} of ${calls.length} calls waited on the locks taken by \`hold\` within ${timeoutMs} ms. Lock a row or table that every call needs, and give the pool at least ${calls.length + 1} connections.`,
+				: `${contended} of ${calls.length} calls waited on the locks taken by \`hold\` within ${timeoutMs} ms. Lock a row or table that every call needs, and give the pool at least ${calls.length + 1} connections.`,
 			rejected ? { cause: rejected.reason } : undefined,
 		);
 	}
@@ -76,6 +82,27 @@ export async function race<T>(
 		if (result.status === "rejected") throw result.reason;
 		return result.value;
 	});
+}
+
+/**
+ * Waits until more than `before` sessions wait on the holder and their number holds still.
+ * Returns that number, or nothing after `timeoutMs` or once `stop` says so.
+ */
+async function waitForMore(
+	holder: PoolClient,
+	before: number,
+	timeoutMs: number,
+	stop: () => boolean,
+): Promise<number | undefined> {
+	const deadline = performance.now() + timeoutMs;
+	let last = before;
+	do {
+		const waiting = await countWaiting(holder);
+		if (waiting > before && waiting === last) return waiting;
+		last = waiting;
+		await delay(20);
+	} while (!stop() && performance.now() < deadline);
+	return undefined;
 }
 
 /** Sessions waiting on the holder, including those queued behind another waiter. */

@@ -16,7 +16,7 @@ export type Wire<T> = unknown extends T
 						? Wire<V>[]
 						: { [K in keyof T]: Wire<T[K]> };
 
-/** Effect's `DateTime`, told apart by its shape so these types do not import Effect. */
+/** Every Effect `DateTime`. Spelled out so these types do not import Effect. */
 interface DateTime {
-	readonly epochMilliseconds: number;
+	readonly "~effect/DateTime": "~effect/DateTime";
 }

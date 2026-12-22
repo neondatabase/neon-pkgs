@@ -23,25 +23,30 @@ console.log(JSON.stringify({ default: ${isDefault} }));
 	vi.stubEnv("PATH", `${bin}${delimiter}${process.env.PATH}`);
 }
 
-async function buildApp(root: string, isDefault = false) {
-	await installCli(root, isDefault);
-	try {
-		await build(viteConfig(root));
-	} finally {
-		vi.unstubAllEnvs();
-	}
+async function buildApp(root: string) {
+	await build(viteConfig(root));
 	const assets = join(root, "dist/assets");
 	const names = await readdir(assets);
-	const script = names.find((name) => name.endsWith(".js"));
-	if (!script) throw new Error("The build wrote no script");
-	return { names, script: await readFile(join(assets, script), "utf8") };
+	const scripts = await Promise.all(
+		names
+			.filter((name) => name.endsWith(".js"))
+			.map((name) => readFile(join(assets, name), "utf8")),
+	);
+	return { names, script: scripts.join("\n") };
 }
 
-const removeWeb = async (root: string) => {
+const editConfig = async (root: string, from: RegExp | string, to: string) => {
 	const path = join(root, "neon.ts");
 	const source = await readFile(path, "utf8");
-	await writeFile(path, source.replace(/^\s*web: .*\n/m, ""));
+	await writeFile(path, source.replace(from, to));
 };
+const removeWeb = (root: string) => editConfig(root, /^\s*web: .*\n/m, "");
+const addDomain = (root: string) =>
+	editConfig(
+		root,
+		'name: "API",',
+		'name: "API", customDomains: ["api.example.com"],',
+	);
 
 async function loadFrontend(root: string) {
 	const module = await import(
@@ -65,22 +70,34 @@ test("the browser bundle holds URLs and endpoint metadata, and neither Effect no
 	expect(script.length).toBeLessThan(6000);
 });
 
-test("the default branch uses the custom domain, and other branches do not", async () => {
-	const { script } = await buildApp(await copyFixture(), true);
-	expect(script).toContain("https://api.example.com");
+test.each([
+	true,
+	false,
+])("the custom domain is used when the branch is the default one: %s", async (isDefault) => {
+	const root = await copyFixture();
+	await addDomain(root);
+	await installCli(root, isDefault);
+	const { script } = await buildApp(root).finally(() => vi.unstubAllEnvs());
+	expect(script.includes("https://api.example.com")).toBe(isDefault);
+	expect(script.includes(deployed("api"))).toBe(!isDefault);
 	expect(script).toContain(deployed("chat"));
-	expect(script).not.toContain(deployed("api"));
-	const other = await buildApp(await copyFixture(), false);
-	expect(other.script).not.toContain("https://api.example.com");
 });
 
 test("a custom domain without an answer from the CLI fails the build", async () => {
 	const root = await copyFixture();
+	await addDomain(root);
 	vi.stubEnv("PATH", join(root, "nothing-here"));
-	await expect(build(viteConfig(root))).rejects.toThrow(
-		"Install `neon` and sign in",
+	await expect(
+		build(viteConfig(root)).finally(() => vi.unstubAllEnvs()),
+	).rejects.toThrow("Install `neon` and sign in");
+});
+
+test("a build refuses variables of a branch that is no longer linked", async () => {
+	const root = await copyFixture();
+	await writeFile(join(root, ".neon"), JSON.stringify({ branch: "other" }));
+	await expect(buildApp(root)).rejects.toThrow(
+		"belong to branch dev, and the linked branch is other",
 	);
-	vi.unstubAllEnvs();
 });
 
 test("the web Function serves pages, scripts, styles, images, fonts and public files", async () => {
@@ -172,13 +189,38 @@ test.each([
 	await expect(buildApp(root)).rejects.toThrow(`web/bad.ts imports ${file}`);
 });
 
+test("a worker can call Functions and cannot import server code", async () => {
+	const root = await copyFixture();
+	const main = join(root, "web/main.ts");
+	const worker = join(root, "web/worker.ts");
+	await writeFile(
+		main,
+		`${await readFile(main, "utf8")}\nnew Worker(new URL("./worker.ts", import.meta.url), { type: "module" });\n`,
+	);
+	await writeFile(
+		worker,
+		'import { functionUrl } from "@neon/vite/client";\npostMessage(functionUrl("chat"));\n',
+	);
+	const { names } = await buildApp(root);
+	const name = names.find((file) => file.startsWith("worker")) ?? "";
+	const script = await readFile(join(root, "dist/assets", name), "utf8");
+	expect(script).toContain(deployed("chat"));
+
+	await writeFile(
+		worker,
+		'import { greeting } from "../server/greeting";\npostMessage(greeting);\n',
+	);
+	await expect(buildApp(root)).rejects.toThrow(
+		"web/worker.ts imports server/greeting.ts",
+	);
+});
+
 test("a definition elsewhere is found through the api option, and a missing one is named by call", async () => {
 	const root = await copyFixture();
 	const definition = await readFile(join(root, "shared/api.ts"), "utf8");
 	await mkdir(join(root, "contract"));
 	await writeFile(join(root, "contract/http.ts"), definition);
 	await removeWeb(root);
-	await installCli(root, false);
 	const plugins = (path: string) => [neon({ api: path })];
 	const read = async () => {
 		const assets = join(root, "dist/assets");
@@ -193,5 +235,4 @@ test("a definition elsewhere is found through the api option, and a missing one 
 	expect(await read()).toContain(
 		"there is no API definition at contract/missing.ts",
 	);
-	vi.unstubAllEnvs();
 });

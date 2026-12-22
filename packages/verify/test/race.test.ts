@@ -92,6 +92,22 @@ test("calls that never contend are inconclusive", async () => {
 	await expect(racing).rejects.toThrow("finished without waiting");
 });
 
+test("two waiting sessions of one call do not stand in for another call", async () => {
+	const pool = await testPool(seats);
+	const update = () =>
+		pool.query("UPDATE workspaces SET seats = 0 WHERE id = 1");
+	const racing = race<unknown>(pool, {
+		hold: (client) =>
+			client.query("SELECT 1 FROM workspaces WHERE id = 1 FOR UPDATE"),
+		calls: [
+			() => Promise.all([update(), update()]),
+			() => pool.query("SELECT pg_sleep(1)"),
+		],
+		timeoutMs: 300,
+	});
+	await expect(racing).rejects.toThrow("1 of 2 calls waited");
+});
+
 test("a pool too small for every call is inconclusive and names the size it needs", async () => {
 	const pool = await testPool(seats, { max: 2 });
 	const update = () =>

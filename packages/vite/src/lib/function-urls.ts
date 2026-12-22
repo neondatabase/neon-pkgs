@@ -2,15 +2,14 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { type BranchTarget, resolveConfig } from "@neon/config";
 import { functionBaseUrl } from "@neon/env";
-import type { Project } from "./project.js";
+import { branchIdentity, type Project } from "./project.js";
 
 /** The deployed URL of every Function on the linked branch, by slug. */
 export async function deployedUrls(
 	project: Project,
 ): Promise<Record<string, string>> {
-	const variables =
-		Object.keys(project.dotenv).length > 0 ? project.dotenv : process.env;
-	const { NEON_BRANCH: name = "local", NEON_BRANCH_ID: id } = variables;
+	const variables = branchIdentity(project);
+	const { NEON_BRANCH: name = "", NEON_BRANCH_ID: id = "" } = variables;
 	const domains = (isDefault: boolean) => {
 		const branch: BranchTarget = { name, id, exists: true, isDefault };
 		const { preview } = resolveConfig(project.config, branch);
@@ -43,9 +42,8 @@ export async function deployedUrls(
 
 async function isDefaultBranch(
 	{ dir, link }: Project,
-	branch: string | undefined,
+	branch: string,
 ): Promise<boolean> {
-	if (branch === undefined) return false;
 	const args = ["branches", "get", branch, "--output", "json"];
 	if (link.projectId) args.push("--project-id", link.projectId);
 	try {

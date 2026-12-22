@@ -1,4 +1,5 @@
 import type { Input, Result, Wire } from "@neon/vite/client";
+import type { DateTime } from "effect";
 import { expectTypeOf, test } from "vitest";
 import { call } from "./fixture/web/main";
 
@@ -32,6 +33,9 @@ test("wrong names and inputs are errors", () => {
 			// @ts-expect-error a date is a string in JSON
 			payload: [{ id: "a", name: "b", due: new Date() }],
 		});
+		const either = "whoami" as "projects.find" | "whoami";
+		// @ts-expect-error one of the endpoints needs an input
+		call(either);
 		// @ts-expect-error a streamed response is not JSON
 		call("projects.watch");
 	};
@@ -47,5 +51,8 @@ test("Wire follows the JSON codec of Effect", () => {
 	expectTypeOf<Wire<readonly [number, Date]>>().toEqualTypeOf<
 		readonly [number, string]
 	>();
+	type Moment = { readonly epochMilliseconds: number };
+	expectTypeOf<Wire<Moment>>().toEqualTypeOf<Moment>();
+	expectTypeOf<Wire<DateTime.Utc>>().toEqualTypeOf<string>();
 	expectTypeOf<Wire<unknown>>().toEqualTypeOf<unknown>();
 });

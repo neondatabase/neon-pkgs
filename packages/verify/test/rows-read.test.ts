@@ -57,6 +57,23 @@ test("a seed that stops growing the table is inconclusive", async () => {
 	await expect(measuring).rejects.toThrow("inserted 10 rows by size 100");
 });
 
+test("a seed that grows another table than the query reads is inconclusive", async () => {
+	const pool = await testPool(
+		`${table} CREATE TABLE other (id int); INSERT INTO tasks VALUES (1, 1, 'Task')`,
+	);
+	await expect(
+		rowsRead(pool, {
+			query,
+			sizes: [100, 1_000],
+			seed: (client, first, last) =>
+				client.query(
+					"INSERT INTO other SELECT generate_series($1::int, $2::int)",
+					[first, last],
+				),
+		}),
+	).rejects.toThrow("to the tables that the query reads (public.tasks)");
+});
+
 test("a query that reads no table is inconclusive", async () => {
 	const pool = await testPool(table);
 	await expect(

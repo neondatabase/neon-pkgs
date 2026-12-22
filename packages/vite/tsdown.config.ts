@@ -23,6 +23,8 @@ export default defineConfig({
 		frontend: "src/frontend.ts",
 		index: "src/index.ts",
 		"function-process": "src/function-process.ts",
+		// A file of its own, because it starts a server when it is the script Node runs.
+		"function-runtime": "../cli/src/dev/runtime.ts",
 	},
 	external: isExternal,
 	format: "esm",

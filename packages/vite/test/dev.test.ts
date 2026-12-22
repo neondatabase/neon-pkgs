@@ -178,6 +178,49 @@ test("changing neon.ts restarts Vite on the same ports, and closing stops every 
 	for (const url of urls) await expect(fetch(url)).rejects.toThrow();
 });
 
+test("two servers of one project keep their own Functions", async () => {
+	const root = await copyFixture();
+	const first = await startApp(root);
+	const second = await startApp(root);
+	expect(first.origin).not.toBe(second.origin);
+	for (const { client, origin } of [first, second]) {
+		const url = `${client.functionUrl("api")}/environment`;
+		expect(await json(url)).toMatchObject({ origin });
+	}
+});
+
+test("a Function that never finishes loading does not block a restart or closing", async () => {
+	const root = await copyFixture();
+	const { client, server } = await startApp(root);
+	const path = join(root, "functions/chat.ts");
+	const source = readFileSync(path, "utf8");
+	const chat = client.functionUrl("chat");
+	const { pid } = await json(chat);
+	await writeFile(
+		path,
+		`await new Promise(() => setInterval(() => {}, 1000));\n${source}`,
+	);
+	await vi.waitFor(
+		() => expect(() => process.kill(pid, 0)).toThrow(),
+		10_000,
+	);
+	await writeFile(path, `${source}\nconsole.log("loaded");\n`);
+	await vi.waitFor(async () => {
+		expect((await json(chat)).pid).not.toBe(pid);
+	}, 10_000);
+	await server.close();
+});
+
+test("a PORT in the environment is left to the app", async () => {
+	const other = createHttpServer().listen(0);
+	onTestFinished(() => void other.close());
+	const address = other.address();
+	vi.stubEnv("PORT", String(typeof address === "object" && address?.port));
+	const { client } = await startApp(await copyFixture());
+	vi.unstubAllEnvs();
+	expect(await json(client.functionUrl("chat"))).toHaveProperty("pid");
+});
+
 test("a taken port is skipped", async () => {
 	const other = createHttpServer().listen(8787);
 	onTestFinished(() => void other.close());
