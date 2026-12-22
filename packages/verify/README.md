@@ -73,7 +73,7 @@ A lock lasts until its transaction ends, so `transaction` has to match your migr
 | `"each"` | One transaction per migration |
 | `"none"` | No transaction, which `CREATE INDEX CONCURRENTLY` needs |
 
-`blocked` lists table locks on tables that existed before the run. With `"none"`, a statement that can't run in a transaction, a `CALL` and a `DO` are checked every 10 ms, so a lock it holds for less time can be missing. An `UPDATE` also blocks other writes to the rows it changed until its transaction ends. Postgres keeps those row locks outside `pg_locks`, so they are not reported.
+`blocked` lists the table locks that block writes, on tables that existed before the run. Some of them, such as the one `ALTER COLUMN ... TYPE` takes, block reads too. With `"none"`, a statement that can't run in a transaction, a `CALL` and a `DO` are checked every 10 ms, so a lock it holds for less time can be missing. An `UPDATE` also blocks other writes to the rows it changed until its transaction ends. Postgres keeps those row locks outside `pg_locks`, so they are not reported.
 
 A failing statement throws `MigrationStatementError` with `migration`, `statement` and the Postgres error as `cause`.
 

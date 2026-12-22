@@ -90,12 +90,17 @@ export function neon({ api = "shared/api.ts" }: NeonOptions = {}): Plugin[] {
 				const url = urls?.local[0] ?? urls?.network[0];
 				if (url === undefined) throw new Error("Vite reported no URL");
 				await functions.start(new URL(url).origin);
+				return listening;
+			};
+
+			const printUrls = server.printUrls.bind(server);
+			server.printUrls = () => {
+				printUrls();
 				for (const [slug, origin] of Object.entries(
 					functions.origins,
 				)) {
 					config.logger.info(`[neon] ${slug} is on ${origin}`);
 				}
-				return listening;
 			};
 
 			const restart = server.restart.bind(server);

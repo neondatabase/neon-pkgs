@@ -52,7 +52,7 @@ The build asks the `neon` CLI whether the linked branch is the default one, only
 
 ## `call`
 
-`call` sends a request to the Function `api` and returns its JSON. It needs the `HttpApi` definition, exported as `api` from `shared/api.ts`:
+`call` sends a request to the Function with the slug `api` and returns its JSON. It needs the `HttpApi` definition, exported as `api` from `shared/api.ts`:
 
 ```ts
 // shared/api.ts
@@ -97,7 +97,7 @@ For a definition in another file, set the path relative to `neon.ts`: `neon({ ap
 
 ## Build
 
-`vite build` writes static files that any host can serve. When `neon.ts` declares a Function named `web`, it also writes that Function to its `source`:
+`vite build` writes static files that any host can serve. The URLs of the linked branch are part of them, so the build needs the branch's variables, in CI too, and each branch needs its own build. When `neon.ts` declares a Function named `web`, it also writes that Function to its `source`:
 
 ```ts
 // neon.ts

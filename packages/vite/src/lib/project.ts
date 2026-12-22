@@ -103,7 +103,7 @@ function readVariables(
 	);
 	if (overridden.length > 0) {
 		throw new Error(
-			`${overridden.join(", ")} in your environment differs from the linked branch. Unset it, or run \`neon env pull\` when the environment is right.`,
+			`Your environment overrides ${overridden.join(", ")} with a value that is not the linked branch's. Unset it, or run \`neon env pull\` when the environment is right.`,
 		);
 	}
 	return Object.fromEntries(keys.map((key) => [key, source[key] ?? ""]));
@@ -158,8 +158,12 @@ function findProjectDir(root: string): string {
 	for (let dir = root; ; dir = dirname(dir)) {
 		if (CONFIG_FILES.some((name) => existsSync(join(dir, name))))
 			return dir;
-		// `loadConfigFromFile` stops at the same place and explains what it looked for.
-		if (existsSync(join(dir, ".git")) || dirname(dir) === dir) return root;
+		// `loadConfigFromFile` stops at the same place.
+		if (existsSync(join(dir, ".git")) || dirname(dir) === dir) {
+			throw new Error(
+				`There is no neon.ts in ${root} or a directory above it. Create one, or run \`neon init\`.`,
+			);
+		}
 	}
 }
 

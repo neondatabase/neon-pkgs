@@ -7,8 +7,9 @@ import { functions } from "virtual:neon/functions";
 export function functionUrl(slug: string): string {
 	const url = functions[slug];
 	if (url === undefined) {
+		const slugs = Object.keys(functions).join(", ") || "none";
 		throw new TypeError(
-			`functionUrl: neon.ts has no Function "${slug}". It has: ${Object.keys(functions).join(", ")}.`,
+			`functionUrl: neon.ts has no Function "${slug}". Its Functions: ${slugs}.`,
 		);
 	}
 	return url;

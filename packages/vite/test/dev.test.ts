@@ -38,7 +38,7 @@ test("each Function has its own port, the branch's variables and the origin Vite
 	});
 	// One Function reaches another on localhost too.
 	expect(await json(chat)).toMatchObject({ api });
-	expect(() => client.functionUrl("missing")).toThrow("It has: ");
+	expect(() => client.functionUrl("missing")).toThrow("Its Functions: ");
 });
 
 test("call sends params, query, payload, headers and credentials", async () => {
@@ -132,17 +132,20 @@ test("the browser gets the client modules, and an error for server code", async 
 	expect(bad.text).toContain("web/bad.ts imports server/greeting.ts");
 });
 
-test("a Function that exits is reported with its name", async () => {
+test("the terminal shows the URL of each Function, and which one exits", async () => {
 	const { lines, logger } = collectLogs();
-	const { client } = await startApp(await copyFixture(), {
+	const { client, server } = await startApp(await copyFixture(), {
 		customLogger: logger,
 	});
+	server.printUrls();
+	expect(lines.at(-1)).toBe(
+		`[neon] chat is on ${client.functionUrl("chat")}`,
+	);
 	await fetch(`${client.functionUrl("chat")}/crash`);
 	await vi.waitFor(
 		() => expect(lines).toContain("[chat] exited with code 3"),
 		5000,
 	);
-	expect(lines).toContain(`[neon] api is on ${client.functionUrl("api")}`);
 });
 
 test("editing the API definition updates call", async () => {
@@ -303,8 +306,14 @@ test("missing, foreign and overridden variables stop startup by name", async () 
 	vi.stubEnv("DATABASE_URL", "postgres://user:secret@other.example.com/db");
 	const failure = await start(overridden).catch(String);
 	vi.unstubAllEnvs();
-	expect(failure).toContain("DATABASE_URL in your environment differs");
+	expect(failure).toContain("Your environment overrides DATABASE_URL");
 	expect(failure).not.toMatch(/secret|pass/);
+});
+
+test("a project without neon.ts does not start", async () => {
+	const root = await copyFixture();
+	await rm(join(root, "neon.ts"));
+	await expect(start(root)).rejects.toThrow(`There is no neon.ts in ${root}`);
 });
 
 test("a variable that neon.ts requires stops startup when it is unset", async () => {

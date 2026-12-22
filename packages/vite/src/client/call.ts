@@ -1,6 +1,6 @@
 import { endpoints, problem } from "virtual:neon/endpoints";
+import { functions } from "virtual:neon/functions";
 import type { EndpointName, Input, Result } from "./endpoints.js";
-import { functionUrl } from "./function-url.js";
 
 export interface CallOptions {
 	/** Added to the headers of the request. */
@@ -64,8 +64,13 @@ export async function call(
 		);
 	}
 
+	if (functions.api === undefined) {
+		throw new TypeError(
+			'call: requests go to the Function "api", and neon.ts has none',
+		);
+	}
 	const url = new URL(
-		functionUrl("api") + pathOf(endpoint.path, input.params ?? {}),
+		functions.api + pathOf(endpoint.path, input.params ?? {}),
 	);
 	const headers = new Headers();
 	for (const [key, value] of Object.entries(input.headers ?? {})) {
