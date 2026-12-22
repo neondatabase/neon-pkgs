@@ -54,7 +54,9 @@ test("a seed that stops growing the table is inconclusive", async () => {
 		},
 	});
 	await expect(measuring).rejects.toBeInstanceOf(InconclusiveError);
-	await expect(measuring).rejects.toThrow("inserted 10 rows by size 100");
+	await expect(measuring).rejects.toThrow(
+		"added 10 rows by size 100 to the tables that the query reads (tasks)",
+	);
 });
 
 test("a seed that grows another table than the query reads is inconclusive", async () => {
@@ -71,7 +73,23 @@ test("a seed that grows another table than the query reads is inconclusive", asy
 					[first, last],
 				),
 		}),
-	).rejects.toThrow("to the tables that the query reads (public.tasks)");
+	).rejects.toThrow(
+		"added 0 rows by size 100 to the tables that the query reads (tasks)",
+	);
+});
+
+test("rows seeded into pruned partitions count for the partitioned table", async () => {
+	const pool = await testPool(`
+		CREATE TABLE tasks (id int, workspace_id int NOT NULL, title text) PARTITION BY LIST (workspace_id);
+		CREATE TABLE tasks_1 PARTITION OF tasks FOR VALUES IN (1);
+		CREATE TABLE tasks_2 PARTITION OF tasks FOR VALUES IN (2);
+	`);
+	const [small, large] = await rowsRead(pool, {
+		query,
+		sizes: [1_000, 10_000],
+		seed,
+	});
+	expect(large?.buffers).toBe(small?.buffers);
 });
 
 test("a query that reads no table is inconclusive", async () => {

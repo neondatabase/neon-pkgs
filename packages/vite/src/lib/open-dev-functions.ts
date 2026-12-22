@@ -20,7 +20,16 @@ export interface DevFunctions {
 /** Opens a port for every Function in `neon.ts` except the frontend. */
 export async function openDevFunctions(
 	project: Project,
-	{ logger, tls }: { logger: Logger; tls: TlsOptions | undefined },
+	{
+		logger,
+		previous,
+		tls,
+	}: {
+		logger: Logger;
+		/** Closed once this project is known to be valid. Its Functions keep their ports. */
+		previous?: DevFunctions;
+		tls: TlsOptions | undefined;
+	},
 ): Promise<DevFunctions> {
 	const variables = branchVariables(project);
 	const served = project.functions.filter(({ slug, runtime }) => {
@@ -32,6 +41,7 @@ export async function openDevFunctions(
 		return false;
 	});
 	assertServedEnvironment(project.config, served);
+	await previous?.close();
 
 	const origins: Record<string, string> = {};
 	const ports: Record<string, number> = {};
@@ -44,20 +54,19 @@ export async function openDevFunctions(
 		for (const fn of served) {
 			const server = new FunctionServer(fn, project.dir, logger);
 			servers.push(server);
+			const origin = previous?.origins[fn.slug];
+			const publicPort = {
+				port: fn.dev?.port,
+				preferred: origin ? Number(new URL(origin).port) : undefined,
+				reserved,
+			};
 			if (tls) {
-				const port = await server.open({
-					port: fn.dev?.port,
-					reserved,
-					tls,
-				});
+				const port = await server.open({ ...publicPort, tls });
 				origins[fn.slug] = `https://localhost:${port}`;
 				// `functionBaseUrl` returns plain HTTP on localhost, for calls between Functions.
 				ports[fn.slug] = await server.open({ reserved });
 			} else {
-				const port = await server.open({
-					port: fn.dev?.port,
-					reserved,
-				});
+				const port = await server.open(publicPort);
 				origins[fn.slug] = `http://localhost:${port}`;
 				ports[fn.slug] = port;
 			}

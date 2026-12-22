@@ -147,13 +147,16 @@ async function runAlone(
 		return taken;
 	} catch (error) {
 		await session.query("ROLLBACK");
-		// Some statements, such as CREATE INDEX CONCURRENTLY, refuse to run in a transaction.
 		if (!(error instanceof MigrationStatementError)) throw error;
 		const { cause } = error;
-		if (!isRecord(cause) || cause.code !== "25001") throw error;
+		if (!isRecord(cause) || !NEEDS_NO_TRANSACTION.has(cause.code))
+			throw error;
 		return run(name, statement);
 	}
 }
+
+/** `CREATE INDEX CONCURRENTLY` and the like, and a `CALL` whose procedure commits. */
+const NEEDS_NO_TRANSACTION = new Set<unknown>(["25001", "2D000"]);
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
 	typeof value === "object" && value !== null;

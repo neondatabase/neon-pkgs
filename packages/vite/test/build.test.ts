@@ -213,6 +213,14 @@ test("a worker can call Functions and cannot import server code", async () => {
 	await expect(buildApp(root)).rejects.toThrow(
 		"web/worker.ts imports server/greeting.ts",
 	);
+
+	await writeFile(
+		main,
+		'new Worker(new URL("../functions/chat.ts", import.meta.url), { type: "module" });\n',
+	);
+	await expect(buildApp(root)).rejects.toThrow(
+		"The browser loads functions/chat.ts",
+	);
 });
 
 test("a definition elsewhere is found through the api option, and a missing one is named by call", async () => {

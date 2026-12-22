@@ -36,6 +36,8 @@ test("wrong names and inputs are errors", () => {
 		const either = "whoami" as "projects.find" | "whoami";
 		// @ts-expect-error one of the endpoints needs an input
 		call(either);
+		// @ts-expect-error and it has to be the right one
+		call(either, {});
 		// @ts-expect-error a streamed response is not JSON
 		call("projects.watch");
 	};

@@ -103,6 +103,21 @@ test("a query that follows a failed one and outlives the call is inconclusive", 
 	await late;
 });
 
+test("a connection closed during a query is inconclusive", async () => {
+	const pool = await testPool(tasks);
+	await expect(
+		countQueries(pool, async () => {
+			const client = await pool.connect();
+			await client.query("SELECT 1");
+			const interrupted = client
+				.query("SELECT pg_sleep(1)")
+				.catch(() => {});
+			client.release(true);
+			await interrupted;
+		}),
+	).rejects.toThrow("closed while it ran a query");
+});
+
 test("a pool with a client checked out is inconclusive", async () => {
 	const pool = await testPool(tasks);
 	const client = await pool.connect();

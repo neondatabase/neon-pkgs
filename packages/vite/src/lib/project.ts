@@ -124,22 +124,32 @@ export function assertServedEnvironment(
 	);
 }
 
-/** `neon.ts` reads `process.env` while it is evaluated. A variable set by the shell wins. */
-async function withEnvironment<T>(
+let evaluating: Promise<unknown> = Promise.resolve();
+
+/**
+ * `neon.ts` reads `process.env` while it is evaluated. A variable set by the shell wins. One
+ * call at a time, because the variables are removed again afterwards.
+ */
+function withEnvironment<T>(
 	variables: Variables,
 	run: () => Promise<T>,
 ): Promise<T> {
-	const added = Object.entries({
-		...variables,
-		// The dev server replaces this with its own origin, which is not known yet.
-		APP_ORIGIN: variables.APP_ORIGIN ?? "http://localhost",
-	}).filter(([key]) => process.env[key] === undefined);
-	for (const [key, value] of added) process.env[key] = value;
-	try {
-		return await run();
-	} finally {
-		for (const [key] of added) delete process.env[key];
-	}
+	const evaluate = async () => {
+		const added = Object.entries({
+			...variables,
+			// The dev server replaces this with its own origin, which is not known yet.
+			APP_ORIGIN: variables.APP_ORIGIN ?? "http://localhost",
+		}).filter(([key]) => process.env[key] === undefined);
+		for (const [key, value] of added) process.env[key] = value;
+		try {
+			return await run();
+		} finally {
+			for (const [key] of added) delete process.env[key];
+		}
+	};
+	const result = evaluating.then(evaluate, evaluate);
+	evaluating = result;
+	return result;
 }
 
 const CONFIG_FILES = ["neon.ts", "neon.mts", "neon.js", "neon.mjs"];

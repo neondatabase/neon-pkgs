@@ -38,7 +38,7 @@ export function call<Name extends EndpointName>(
 	name: Name,
 	...args: [NeedsInput<Name>] extends [never]
 		? [input?: undefined, options?: CallOptions]
-		: [input: Input<Name>, options?: CallOptions]
+		: [input: Input<NeedsInput<Name>>, options?: CallOptions]
 ): Promise<Result<Name>>;
 export async function call(
 	name: string,

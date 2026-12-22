@@ -28,6 +28,20 @@ export function browserModules({
 		return isAbsolute(path) || path.startsWith("..") ? undefined : path;
 	};
 
+	/** Says what is wrong with a module in the browser, and nothing when it may run there. */
+	const serverCode = (id: string) => {
+		const path = pathInProject(id);
+		if (path === undefined) return;
+		const isApi = id.split("?")[0] === api().path;
+		const [directory = ""] = path.split(sep);
+		if (!isApi && !SERVER_DIRECTORIES.includes(directory)) return;
+		return `${path}, which only runs on the server. ${
+			isApi
+				? "Use `import type`, and `call` to send requests."
+				: "Call a Function instead, or use `import type` for a type."
+		}`;
+	};
+
 	return {
 		name: "neon:browser-modules",
 		enforce: "pre",
@@ -39,26 +53,20 @@ export function browserModules({
 				return;
 			const from = pathInProject(importer);
 			if (from === undefined || from.includes("node_modules")) return;
-
 			const resolved = await this.resolve(id, importer, {
 				...options,
 				skipSelf: true,
 			});
-			const path = resolved && pathInProject(resolved.id);
-			if (!path) return;
-			const isApi = resolved.id.split("?")[0] === api().path;
-			const [directory = ""] = path.split(sep);
-			if (!isApi && !SERVER_DIRECTORIES.includes(directory)) return;
-			this.error(
-				`${from} imports ${path}, which only runs on the server. ${
-					isApi
-						? "Use `import type`, and `call` to send requests."
-						: "Call a Function instead, or use `import type` for a type."
-				}`,
-			);
+			const problem = resolved && serverCode(resolved.id);
+			if (problem) this.error(`${from} imports ${problem}`);
 		},
 
 		async load(id) {
+			if (this.environment.config.consumer === "client") {
+				// The entry of a worker has no importer.
+				const problem = serverCode(id);
+				if (problem) this.error(`The browser loads ${problem}`);
+			}
 			if (id === `\0${FUNCTIONS_MODULE}`) {
 				return `export const functions = ${JSON.stringify(await functionUrls())};`;
 			}

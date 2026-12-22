@@ -121,6 +121,21 @@ test("without a transaction, even the briefest lock is reported", async () => {
 	expect(report?.blocked).toHaveLength(30);
 });
 
+test("without a transaction, a procedure can commit", async () => {
+	const pool = await testPool(`${tasks(1)}
+		CREATE PROCEDURE add_task() LANGUAGE plpgsql AS $$
+		BEGIN INSERT INTO tasks VALUES (2, '2'); COMMIT; END $$;
+	`);
+	await rehearseMigration(pool, {
+		migrations: [{ name: "0001", statements: ["CALL add_task()"] }],
+		transaction: "none",
+	});
+	const { rows } = await pool.query(
+		"SELECT count(*)::int AS tasks FROM tasks",
+	);
+	expect(rows).toEqual([{ tasks: 2 }]);
+});
+
 test("a foreign key names both tables, and a new table is left out", async () => {
 	const pool = await testPool(tasks(1));
 	const key =

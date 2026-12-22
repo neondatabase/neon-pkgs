@@ -6,7 +6,10 @@ import { InconclusiveError } from "./inconclusive-error.js";
 export interface RaceOptions<T> {
 	/** Takes the locks the calls contend on. Runs in a transaction that is rolled back. */
 	hold: (client: PoolClient) => Promise<unknown>;
-	/** The calls to run at the same time. Each must need a lock that `hold` took. */
+	/**
+	 * The calls to run at the same time. Each must need a lock that `hold` took, and wait for
+	 * it on one connection: Postgres does not say which call a waiting session belongs to.
+	 */
 	calls: readonly (() => Promise<T>)[];
 	/** How long to wait for each call to reach the lock. Default 5000. */
 	timeoutMs?: number;

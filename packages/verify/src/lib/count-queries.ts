@@ -40,6 +40,9 @@ export async function countQueries(
 			recovering = false;
 		};
 		const end = () => {
+			if (!recovering && !isReady(client)) {
+				problem ??= "a connection closed while it ran a query";
+			}
 			recovering = false;
 			ended = true;
 		};

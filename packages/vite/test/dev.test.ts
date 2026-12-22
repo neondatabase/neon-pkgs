@@ -189,6 +189,16 @@ test("two servers of one project keep their own Functions", async () => {
 	}
 });
 
+test("two servers of one project keep their ports when both restart", async () => {
+	const root = await copyFixture();
+	const servers = [await startApp(root), await startApp(root)];
+	const urls = servers.map(({ client }) => client.functionUrl("api"));
+	await Promise.all(servers.map(({ server }) => server.restart()));
+	for (const [i, { origin }] of servers.entries()) {
+		expect(await json(`${urls[i]}/environment`)).toMatchObject({ origin });
+	}
+});
+
 test("a Function that never finishes loading does not block a restart or closing", async () => {
 	const root = await copyFixture();
 	const { client, server } = await startApp(root);

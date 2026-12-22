@@ -52,13 +52,15 @@ export class FunctionServer {
 		readonly logger: Logger,
 	) {}
 
-	/** Listens on `port`, or on the first free one that is not in `reserved`. */
+	/** Listens on `port`, or on `preferred` or the first free one that is not in `reserved`. */
 	async open({
 		port,
+		preferred,
 		reserved,
 		tls,
 	}: {
 		port?: number;
+		preferred?: number;
 		reserved: Set<number>;
 		tls?: TlsOptions;
 	}): Promise<number> {
@@ -68,12 +70,16 @@ export class FunctionServer {
 				`Port ${port} of the Function "${this.fn.slug}" is in use. Free it, or change \`dev.port\` in neon.ts.`,
 			);
 		}
+		const tryPort = async (candidate: number) => {
+			if (reserved.has(candidate)) return false;
+			if (!(await this.#listen(candidate, tls))) return false;
+			reserved.add(candidate);
+			return true;
+		};
+		if (preferred !== undefined && (await tryPort(preferred)))
+			return preferred;
 		for (let candidate = FIRST_PORT; candidate <= 65_535; candidate++) {
-			if (reserved.has(candidate)) continue;
-			if (await this.#listen(candidate, tls)) {
-				reserved.add(candidate);
-				return candidate;
-			}
+			if (await tryPort(candidate)) return candidate;
 		}
 		throw new Error(`No port is free from ${FIRST_PORT} up`);
 	}

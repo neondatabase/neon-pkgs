@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { join, resolve } from "node:path";
 import type { Plugin, ResolvedConfig } from "vite";
 import { browserModules } from "./browser-modules.js";
@@ -19,8 +20,8 @@ export interface NeonOptions {
 	api?: string;
 }
 
-/** The Functions of a server that is restarting. The new server takes over their ports. */
-const restarting = new Map<string, DevFunctions>();
+/** The Functions of the server that is restarting. The new server takes over their ports. */
+const restarting = new AsyncLocalStorage<DevFunctions>();
 
 /**
  * Serves every Function in the closest `neon.ts` on its own localhost port, gives the browser
@@ -70,9 +71,9 @@ export function neon({ api = "shared/api.ts" }: NeonOptions = {}): Plugin[] {
 			// Middleware mode has no origin of its own. Vitest runs Vite this way.
 			if (!server.httpServer) return;
 
-			await restarting.get(project.dir)?.close();
 			const functions = await openDevFunctions(project, {
 				logger: config.logger,
+				previous: restarting.getStore(),
 				tls: config.server.https,
 			});
 			onOpen(functions.origins);
@@ -93,16 +94,9 @@ export function neon({ api = "shared/api.ts" }: NeonOptions = {}): Plugin[] {
 				return listening;
 			};
 
-			const { dir } = project;
 			const restart = server.restart.bind(server);
-			server.restart = async (...args) => {
-				restarting.set(dir, functions);
-				try {
-					await restart(...args);
-				} finally {
-					restarting.delete(dir);
-				}
-			};
+			server.restart = (...args) =>
+				restarting.run(functions, () => restart(...args));
 
 			const { files } = project;
 			const paths = Object.keys(files);

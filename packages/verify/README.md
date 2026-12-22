@@ -31,7 +31,7 @@ test("the last seat goes to one person", async () => {
 
 `hold` takes a lock that every call needs. `race` starts the calls one after another, each once the one before it is blocked, then releases the lock. A call that reads stale data before it reaches the lock fails this test on every run.
 
-The calls can use another pool, or go through a server in another process, as long as they reach the same database. When they share `pool`, it needs one connection per call plus one. `timeoutMs` (default 5000) limits the wait for each call to block.
+The calls can use another pool, or go through a server in another process, as long as they reach the same database. Each call has to wait on one connection, because Postgres does not say which call a waiting session belongs to. When they share `pool`, it needs one connection per call plus one. `timeoutMs` (default 5000) limits the wait for each call to block.
 
 ## `countQueries`
 

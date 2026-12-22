@@ -43,22 +43,20 @@ export async function rowsRead(
 		await client.query("BEGIN");
 		const results: RowsReadResult[] = [];
 		let seeded = 0;
-		let grown = 0;
 		for (const size of sizes) {
 			await seed(client, seeded + 1, size);
 			seeded = size;
-			const inserted = await analyzeSeededTables(client, size);
+			const added = await analyzeSeededTables(client);
 			const { buffers, tables } = await explain(client, query);
-			const total = tables.reduce(
-				(sum, table) => sum + (inserted.get(table) ?? 0),
+			const rows = tables.reduce(
+				(sum, table) => sum + (added.get(table) ?? 0),
 				0,
 			);
-			if (total <= grown) {
+			if (rows < size) {
 				throw new InconclusiveError(
-					`\`seed\` added no rows for size ${size} to the tables that the query reads (${tables.join(", ")}).`,
+					`\`seed\` added ${rows} rows by size ${size} to the tables that the query reads (${tables.join(", ") || "none"}). Insert every row from \`first\` to \`last\`.`,
 				);
 			}
-			grown = total;
 			results.push({ size, buffers });
 		}
 		return results;
@@ -72,26 +70,26 @@ export async function rowsRead(
 	}
 }
 
+/** The table that a partition belongs to, or the table itself. */
+const ROOT_TABLE = "coalesce(pg_partition_root(relid), relid)::regclass::text";
+
 /**
  * Without fresh statistics the planner still plans for the previous size. Returns the rows
- * inserted so far by table.
+ * added so far by table.
  */
 async function analyzeSeededTables(
 	client: PoolClient,
-	size: number,
 ): Promise<Map<string, number>> {
-	const { rows } = await client.query<{ name: string; inserted: number }>(`
-		SELECT format('%I.%I', schemaname, relname) AS name, n_tup_ins::float8 AS inserted
-		FROM pg_stat_xact_user_tables WHERE n_tup_ins > 0
+	const { rows } = await client.query<{ name: string; added: number }>(`
+		SELECT ${ROOT_TABLE} AS name, sum(n_tup_ins - n_tup_del)::float8 AS added
+		FROM pg_stat_xact_user_tables WHERE n_tup_ins > 0 GROUP BY 1
 	`);
-	const total = rows.reduce((sum, { inserted }) => sum + inserted, 0);
-	if (total < size) {
-		throw new InconclusiveError(
-			`\`seed\` inserted ${total} rows by size ${size}. Insert every row from \`first\` to \`last\`.`,
+	if (rows.length > 0) {
+		await client.query(
+			`ANALYZE ${rows.map(({ name }) => name).join(", ")}`,
 		);
 	}
-	await client.query(`ANALYZE ${rows.map(({ name }) => name).join(", ")}`);
-	return new Map(rows.map(({ name, inserted }) => [name, inserted]));
+	return new Map(rows.map(({ name, added }) => [name, added]));
 }
 
 type PlanNode = Record<string, unknown>;
@@ -139,7 +137,9 @@ async function explain(
 			: [],
 	);
 	const { rows: tables } = await client.query<{ name: string }>(
-		"SELECT DISTINCT format('%I.%I', t->>0, t->>1) AS name FROM json_array_elements($1::json) AS t",
+		`SELECT DISTINCT ${ROOT_TABLE} AS name FROM (
+			SELECT format('%I.%I', t->>0, t->>1)::regclass AS relid FROM json_array_elements($1::json) AS t
+		) AS scanned`,
 		[JSON.stringify(names)],
 	);
 	return { buffers, tables: tables.map(({ name }) => name) };
