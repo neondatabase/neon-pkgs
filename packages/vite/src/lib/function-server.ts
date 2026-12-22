@@ -240,6 +240,16 @@ export class FunctionServer {
 		]);
 	}
 
+	/** An edit can replace a process that a request still waits for. */
+	async #newestSocketPath(): Promise<string | undefined> {
+		await this.#firstRun;
+		for (;;) {
+			const current = this.#socketPath;
+			const path = await current;
+			if (current === this.#socketPath) return path;
+		}
+	}
+
 	/** Only this user can open the directory. Windows has named pipes instead of files. */
 	async #newSocketPath(): Promise<string> {
 		if (process.platform === "win32")
@@ -259,10 +269,7 @@ export class FunctionServer {
 		for (const host of LOOPBACK) {
 			const server = createPublicServer({
 				...access,
-				target: async () => {
-					await this.#firstRun;
-					return this.#socketPath;
-				},
+				target: () => this.#newestSocketPath(),
 			});
 			server.on("connection", (socket) => {
 				this.#sockets.add(socket);

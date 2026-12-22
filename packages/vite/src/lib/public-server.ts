@@ -76,6 +76,8 @@ export function createPublicServer({
 			socketPath,
 		});
 		upstream.once("response", (response) => {
+			// The rest of the request would hold up the next one on this connection.
+			if (!incoming.complete) outgoing.shouldKeepAlive = false;
 			outgoing.writeHead(
 				response.statusCode ?? 502,
 				response.statusMessage,

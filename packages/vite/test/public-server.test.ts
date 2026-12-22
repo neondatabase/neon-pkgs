@@ -1,7 +1,10 @@
-import { type IncomingMessage, request } from "node:http";
+import { once } from "node:events";
+import { readFile, writeFile } from "node:fs/promises";
+import { Agent, type IncomingMessage, request } from "node:http";
+import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import type { ServerOptions } from "vite";
-import { expect, test, vi } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import { copyFixture, startApp } from "./app";
 
 /** `fetch` does not let a caller set `Host`. */
@@ -100,6 +103,45 @@ test("bodies pass through whole, and a Function can answer before it read one", 
 		});
 		expect(response.status).toBe(413);
 	}
+});
+
+test("an answer to a request that is still being sent does not hold up the next one", async () => {
+	const chat = await chatOf();
+	const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+	onTestFinished(() => agent.destroy());
+	const upload = request(`${chat}/refuse`, {
+		agent,
+		headers: { "content-length": 150_000 },
+		method: "POST",
+	});
+	upload.on("error", () => {});
+	upload.write(Buffer.alloc(80_000));
+	const [answer] = await once(upload, "response");
+	expect(answer.statusCode).toBe(413);
+	answer.resume();
+	const next = request(chat, { agent, signal: AbortSignal.timeout(3000) });
+	next.end();
+	const [response] = await once(next, "response");
+	expect(response.statusCode).toBe(200);
+	response.resume();
+});
+
+test("a request that waits for a Function gets the newest version", async () => {
+	const root = await copyFixture();
+	const { client } = await startApp(root);
+	const chat = client.functionUrl("chat");
+	const path = join(root, "functions/chat.ts");
+	const source = await readFile(path, "utf8");
+	const { pid } = await (await fetch(chat)).json();
+	const slow = `await new Promise((done) => setTimeout(done, 1500));\n${source}`;
+	await writeFile(path, slow);
+	await vi.waitFor(
+		() => expect(() => process.kill(pid, 0)).toThrow(),
+		10_000,
+	);
+	const waiting = fetch(chat);
+	await writeFile(path, source.replace("pid: process.pid", "pid: 0"));
+	expect(await (await waiting).json()).toMatchObject({ pid: 0 });
 });
 
 test("a stream opens before its first event, and the Function sees the client leave", async () => {
