@@ -46,10 +46,8 @@ export class Authenticated extends HttpApiMiddleware.Service<
 				const keys = createRemoteJWKSet(
 					yield* Config.URL("NEON_AUTH_JWKS_URL"),
 				);
-				const verify = Effect.fn("auth.verifyToken")(function* (
-					token: string,
-				) {
-					const { payload } = yield* Effect.tryPromise({
+				const verify = (token: string) =>
+					Effect.tryPromise({
 						try: () =>
 							jwtVerify(token, keys, {
 								algorithms: ["EdDSA"],
@@ -58,14 +56,33 @@ export class Authenticated extends HttpApiMiddleware.Service<
 								requiredClaims: ["exp", "sub"],
 							}),
 						catch: (cause) => new TokenError({ cause }),
-					}).pipe(Effect.catchTag("TokenError", answer));
-					return yield* Schema.decodeUnknownEffect(User)({
-						...payload,
-						id: payload.sub,
 					}).pipe(
-						Effect.mapError(() => new HttpApiError.Unauthorized()),
+						Effect.map(({ payload }) => payload),
+						// A rejected token is an answer, so it does not mark the span as failed.
+						Effect.catchIf(isRejected, () =>
+							Effect.succeed(undefined),
+						),
+						Effect.withSpan("auth.verifyToken"),
+						Effect.tapError(({ cause }) =>
+							Effect.logError(
+								"Could not read the Neon Auth keys",
+								cause,
+							),
+						),
+						Effect.mapError(
+							() => new HttpApiError.ServiceUnavailable(),
+						),
+						Effect.flatMap((payload) =>
+							Schema.decodeUnknownEffect(User)({
+								...payload,
+								id: payload?.sub,
+							}).pipe(
+								Effect.mapError(
+									() => new HttpApiError.Unauthorized(),
+								),
+							),
+						),
 					);
-				});
 				return (handler) =>
 					Effect.gen(function* () {
 						const { headers } =
@@ -86,6 +103,7 @@ export class Authenticated extends HttpApiMiddleware.Service<
 const REJECTED_TOKEN_CODES = new Set([
 	errors.JOSEAlgNotAllowed.code,
 	errors.JOSENotSupported.code,
+	errors.JWKSMultipleMatchingKeys.code,
 	errors.JWKSNoMatchingKey.code,
 	errors.JWSInvalid.code,
 	errors.JWSSignatureVerificationFailed.code,
@@ -98,16 +116,8 @@ class TokenError extends Data.TaggedError("TokenError")<{
 	readonly cause: unknown;
 }> {}
 
-const answer = Effect.fnUntraced(function* ({ cause }: TokenError) {
-	if (
-		cause instanceof errors.JOSEError &&
-		REJECTED_TOKEN_CODES.has(cause.code)
-	) {
-		return yield* new HttpApiError.Unauthorized();
-	}
-	yield* Effect.logError("Could not read the Neon Auth keys", cause);
-	return yield* new HttpApiError.ServiceUnavailable();
-});
+const isRejected = ({ cause }: TokenError) =>
+	cause instanceof errors.JOSEError && REJECTED_TOKEN_CODES.has(cause.code);
 
 /** Neon removes `x-neon-*` headers from requests to a deployed Function. */
 const EXPECTED_USER_HEADER = "x-expected-user-id";

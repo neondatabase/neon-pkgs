@@ -73,14 +73,17 @@ const make = Effect.fnUntraced(function* ({
 
 	return {
 		/** Sends a request under `/api/auth` to Neon Auth and returns its response. */
-		proxy: Effect.fn("auth.proxy")(function* (request: Request) {
+		proxy: Effect.fnUntraced(function* (request: Request) {
 			yield* checkOrigin(request);
 			const { pathname } = new URL(request.url);
-			return yield* send(request, pathname.slice(BASE_PATH.length + 1));
+			return yield* send(
+				request,
+				pathname.slice(BASE_PATH.length + 1),
+			).pipe(Effect.withSpan("auth.proxy"));
 		}),
 
 		/** Finds the user of the session cookie, with the cookies that refresh the session. */
-		session: Effect.fn("auth.session")(function* (request: Request) {
+		session: Effect.fnUntraced(function* (request: Request) {
 			const cookie = extractNeonAuthCookies(request.headers);
 			if (
 				parseCookieValue(cookie, NEON_AUTH_SESSION_COOKIE_NAME) === null
@@ -94,18 +97,29 @@ const make = Effect.fnUntraced(function* ({
 					headers: { cookie },
 				}),
 				"get-session",
-			);
+			).pipe(Effect.withSpan("auth.session"));
 			if (response.status === 401)
 				return yield* new HttpApiError.Unauthorized();
-			if (!response.ok)
+			if (!response.ok) {
+				yield* Effect.logError("Neon Auth did not return the session", {
+					status: response.status,
+				});
 				return yield* new HttpApiError.ServiceUnavailable();
-			const session = yield* Effect.promise(() => response.json()).pipe(
+			}
+			const session = yield* Effect.tryPromise(() =>
+				response.json(),
+			).pipe(
 				Effect.flatMap(Schema.decodeUnknownEffect(Session)),
-				Effect.orDie,
+				Effect.tapError((error) =>
+					Effect.logError(
+						"Neon Auth returned an unknown session",
+						error,
+					),
+				),
+				Effect.mapError(() => new HttpApiError.ServiceUnavailable()),
 			);
 			const user = session?.user;
 			if (!user) return yield* new HttpApiError.Unauthorized();
-
 			return { user, setCookie: response.headers.getSetCookie() };
 		}),
 	};
