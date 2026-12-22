@@ -64,7 +64,7 @@ export type AuthMutation =
 	| { resource: "phoneNumber"; body: NeonAuthPhoneNumberConfigUpdate }
 	| { resource: "organization"; body: NeonAuthOrganizationConfigUpdate }
 	| { resource: "oauthProvider"; body: NeonAuthOAuthProviderConfigUpdate }
-	| { resource: "webhooks"; body: NeonAuthWebhookConfig }
+	| { resource: "webhooks"; body: Omit<NeonAuthWebhookConfig, "webhook_url"> }
 	| {
 			resource: "emailProvider";
 			body: { type: "shared" } | ({ type: "standard" } & SmtpSettings);
@@ -83,7 +83,10 @@ export interface AuthUpdate {
 }
 
 export function unknownSecret(value: string | undefined): boolean {
-	return !value?.trim() || /[*•]{3,}|^\(secret\)$/.test(value);
+	// Neon can return four mask characters followed by the last four characters.
+	return (
+		!value?.trim() || /^(?:[*•]{3,}|[*•]{4}.{4}|\(secret\))$/s.test(value)
+	);
 }
 
 export function assertAuthCredentials(auth: AuthInput | undefined): void {
@@ -115,7 +118,6 @@ export function assertAuthCredentials(auth: AuthInput | undefined): void {
 }
 
 function fieldName(key: string): string {
-	if (key === "webhook_url") return "url";
 	if (key === "enabled_events") return "events";
 	return key
 		.replace(/^(apple|microsoft)_/, "")
@@ -253,19 +255,20 @@ export function authUpdates(
 	if (plugins) diffPlugins(plugins, live, child, add);
 	if (webhooks !== undefined) {
 		const enabled = webhooks !== false;
+		const { webhook_url: currentUrl, ...current } = live?.webhooks ?? {};
 		const { body, changes } = patch("webhooks", live?.webhooks, {
 			enabled,
-			webhook_url: enabled ? webhooks.url : undefined,
 			enabled_events:
 				enabled && webhooks.events ? [...webhooks.events] : undefined,
 			timeout_seconds: enabled ? webhooks.timeoutSeconds : undefined,
 		});
+		// A webhook destination can carry a token in its path or query.
+		if (enabled && webhooks.url !== currentUrl)
+			changes.push(secretChange("webhooks.url", !!currentUrl));
 		add(
 			{
 				resource: "webhooks",
-				body: enabled
-					? { ...live?.webhooks, ...body, enabled }
-					: { enabled },
+				body: { ...current, ...body, enabled },
 			},
 			changes,
 		);

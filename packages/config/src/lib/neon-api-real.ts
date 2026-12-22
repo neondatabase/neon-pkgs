@@ -1186,6 +1186,7 @@ class RealNeonApi implements NeonApi {
 		branchId: string,
 		mutation: AuthMutation,
 		desired: AuthConfig,
+		current?: NeonAuthSettingsSnapshot,
 	): Promise<void> {
 		if (
 			mutation.resource === "emailProvider" ||
@@ -1240,7 +1241,12 @@ class RealNeonApi implements NeonApi {
 				case "webhooks":
 					return updateNeonAuthWebhookConfig({
 						...options,
-						body: mutation.body,
+						body: {
+							...mutation.body,
+							webhook_url: desired.webhooks
+								? desired.webhooks.url
+								: current?.webhooks?.webhook_url,
+						},
 					});
 				case "trustedDomains":
 					return mutation.action === "add"
@@ -1310,11 +1316,14 @@ class RealNeonApi implements NeonApi {
 		} catch (error) {
 			// A validation error can echo the request body, including inside its cause.
 			const fields =
-				mutation.resource === "emailProvider"
-					? mutation.fields
-					: mutation.resource === "oauthProviders" && mutation.body
-						? [`${mutation.id}.clientSecret`]
-						: [];
+				mutation.resource === "webhooks"
+					? ["url"]
+					: mutation.resource === "emailProvider"
+						? mutation.fields
+						: mutation.resource === "oauthProviders" &&
+								mutation.body
+							? [`${mutation.id}.clientSecret`]
+							: [];
 			if (fields.length === 0) throw error;
 			const status =
 				error instanceof PlatformError

@@ -146,12 +146,64 @@ test("patches only declared drift and fills omitted fields on replacement reques
 			resource: "webhooks",
 			body: {
 				enabled: true,
-				webhook_url: url,
 				enabled_events: ["user.created"],
 				timeout_seconds: 8,
 			},
 		},
 	]);
+});
+
+test("keeps both webhook URLs out of plans and conflicts", () => {
+	const old = crypto.randomUUID();
+	const next = crypto.randomUUID();
+	const remote: RemoteState = {
+		projectId: "project",
+		branch: { id: "br", name: "main", isDefault: true, protected: false },
+		services: {
+			databaseName: "db",
+			authEnabled: true,
+			dataApiEnabled: false,
+			authSettings: {
+				webhooks: {
+					enabled: true,
+					webhook_url: `https://example.org/?key=${old}`,
+					timeout_seconds: 6,
+				},
+			},
+		},
+	};
+	for (const updateExisting of [false, true]) {
+		const result = diffConfig(
+			{
+				authEnabled: true,
+				dataApiEnabled: false,
+				authSettings: {
+					webhooks: { url: `https://example.org/?key=${next}` },
+				},
+			},
+			remote,
+			{ updateExisting },
+		);
+		const output = JSON.stringify(result);
+		expect([old, next].some((value) => output.includes(value))).toBe(false);
+		expect(output).toContain("auth.webhooks.url");
+		expect(output).toContain("(secret)");
+	}
+});
+
+test("accepts embedded asterisks in a real SMTP credential", () => {
+	const password = `${crypto.randomUUID()}***${crypto.randomUUID()}`;
+	expect(() =>
+		assertAuthCredentials({
+			emailProvider: {
+				host: crypto.randomUUID(),
+				username: crypto.randomUUID(),
+				password,
+				port: 587,
+				senderEmail: "auth@example.org",
+			},
+		}),
+	).not.toThrow();
 });
 
 test("resends an unknown SMTP password only on request or alongside drift", () => {
@@ -216,7 +268,12 @@ test("resends an unknown SMTP password only on request or alongside drift", () =
 });
 
 test("rejects empty and masked credentials before deploy", () => {
-	for (const clientSecret of ["", "(secret)", "*".repeat(12)]) {
+	for (const clientSecret of [
+		"",
+		"(secret)",
+		"*".repeat(12),
+		`****${crypto.randomUUID().slice(-4)}`,
+	]) {
 		expect(() =>
 			assertAuthCredentials({
 				oauthProviders: { github: { clientId: "app", clientSecret } },

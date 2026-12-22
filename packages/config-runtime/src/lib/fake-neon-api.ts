@@ -686,7 +686,12 @@ export class FakeNeonApi implements NeonApi {
 				};
 				break;
 			case "webhooks":
-				state.webhooks = mutation.body;
+				state.webhooks = {
+					...mutation.body,
+					webhook_url: desired.webhooks
+						? desired.webhooks.url
+						: state.webhooks?.webhook_url,
+				};
 				break;
 			case "emailProvider":
 				state.email_provider = {

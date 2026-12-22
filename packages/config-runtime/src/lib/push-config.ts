@@ -436,6 +436,7 @@ export async function pushConfig(
 	const ctx: ApplyContext = {
 		api,
 		authSettings: resolved.authSettings,
+		currentAuth: services.authSettings,
 		remoteProjectId: remoteProject.id,
 		dataApiSettings: services.dataApiSettings,
 		branchById,
@@ -464,6 +465,7 @@ export async function pushConfig(
 					branch.id,
 					resolved.authSettings,
 				);
+				ctx.currentAuth = live;
 				for (const update of authUpdates(
 					resolved.authSettings,
 					live,
@@ -492,17 +494,19 @@ export async function pushConfig(
 			const completed = applied.filter(
 				(change) => change.action !== "noop",
 			);
-			if (
-				!completed.some(
+			if (!completed.length) throw error;
+			const retry =
+				step.kind === "update-auth" ||
+				completed.some(
 					(change) =>
 						change.identifier === "auth" &&
 						change.kind === "service",
 				)
-			)
-				throw error;
+					? "Neon Auth already exists. Re-run with --update-existing to finish applying its settings."
+					: "Review the completed changes before retrying.";
 			throw new PlatformError(
 				isPlatformError(error) ? error.code : ErrorCode.ServerError,
-				`${error instanceof Error ? error.message : "Deployment failed."} Neon Auth already exists. Re-run with --update-existing to finish applying its settings.`,
+				`${error instanceof Error ? error.message : "Deployment failed."} ${retry}`,
 				{ details: { applied: completed } },
 			);
 		}
@@ -964,6 +968,7 @@ async function pickSearchDatabaseName(
 interface ApplyContext {
 	api: NeonApi;
 	authSettings?: AuthConfig;
+	currentAuth?: RemoteServiceState["authSettings"];
 	remoteProjectId: string;
 	dataApiSettings: RemoteServiceState["dataApiSettings"];
 	branchById: Map<string, NeonBranchSnapshot>;
@@ -1072,6 +1077,7 @@ async function applyStep(
 				step.branchId,
 				step.mutation,
 				ctx.authSettings,
+				ctx.currentAuth,
 			);
 			return synthesizeAppliedChange(step);
 		}

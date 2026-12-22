@@ -72,6 +72,59 @@ function seedProjectOn<T extends FakeNeonApi>(
 }
 
 describe("Auth settings", () => {
+	test("reports a completed Data API create when the following Auth step fails", async () => {
+		const { api, projectId } = seedProjectOn(new RejectsAuthApi());
+		await expect(
+			apply(defineConfig({ auth: { name: "Acme" }, dataApi: true }), {
+				api,
+				projectId,
+				branchId: "br-main",
+			}),
+		).rejects.toMatchObject({
+			details: {
+				applied: [
+					{
+						kind: "service",
+						identifier: "dataApi",
+						action: "create",
+					},
+				],
+			},
+		});
+	});
+
+	test("disabling webhooks preserves the destination, events and timeout", async () => {
+		const { api, projectId } = seededFake();
+		const options = { api, projectId, branchId: "br-main" };
+		const url = `https://example.org/?key=${crypto.randomUUID()}`;
+		await apply(
+			defineConfig({
+				auth: {
+					webhooks: {
+						url,
+						events: ["user.created"],
+						timeoutSeconds: 6,
+					},
+				},
+			}),
+			options,
+		);
+		const result = await apply(
+			defineConfig({ auth: { webhooks: false } }),
+			{ ...options, updateExisting: true },
+		);
+		const { webhooks } = await api.getNeonAuthSettings(
+			projectId,
+			options.branchId,
+			{},
+		);
+		expect(webhooks?.webhook_url === url).toBe(true);
+		expect(webhooks?.enabled).toBe(false);
+		expect(webhooks?.enabled_events).toEqual(["user.created"]);
+		expect(webhooks?.timeout_seconds).toBe(6);
+		expect(JSON.stringify([api.history, result]).includes(url)).toBe(false);
+	});
+
 	test("plain toggles work on an older adapter; settings fail before writes", async () => {
 		const { api, projectId } = seededFake();
 		Object.defineProperty(api, "getNeonAuthSettings", { value: undefined });

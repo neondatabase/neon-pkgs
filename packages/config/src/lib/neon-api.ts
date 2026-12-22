@@ -524,6 +524,7 @@ export interface NeonApi {
 		branchId: string,
 		mutation: AuthMutation,
 		desired: AuthConfig,
+		current?: NeonAuthSettingsSnapshot,
 	): Promise<void>;
 
 	/**
