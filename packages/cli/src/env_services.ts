@@ -8,8 +8,83 @@ export const ENV_PULL_SERVICES = NEON_SERVICES.filter(
 		service !== "search",
 );
 
+/**
+ * The `PG*` variables the Neon Functions runtime injects next to `DATABASE_URL`. A pull
+ * writes them only when asked (`--pg`, `env.pg` in neon.ts, `-e`, or a file that already
+ * holds pulled ones), because the same names configure any other Postgres the machine talks to.
+ */
+export const PG_ENV_KEYS = [
+	"PGHOST",
+	"PGHOST_UNPOOLED",
+	"PGUSER",
+	"PGDATABASE",
+	"PGPASSWORD",
+] as const;
+export type PgEnvKey = (typeof PG_ENV_KEYS)[number];
+
+export const isPgEnvKey = (key: string): key is PgEnvKey =>
+	PG_ENV_KEYS.some((pgKey) => pgKey === key);
+
+/**
+ * The `PG*` variables for a branch, derived the way the Functions runtime sets them: host,
+ * user, database, and password from the pooled `DATABASE_URL`, and `PGHOST_UNPOOLED` from
+ * `DATABASE_URL_UNPOOLED`. Returns only what the given URLs provide.
+ */
+export const pgEnvVars = (
+	vars: Record<string, string>,
+): Record<string, string> => {
+	const pooled = vars[NEON_ENV_VAR_KEYS.postgres.databaseUrl];
+	const unpooled = vars[NEON_ENV_VAR_KEYS.postgres.databaseUrlUnpooled];
+	const url = pooled === undefined ? undefined : new URL(pooled);
+	const out: Record<string, string> = {};
+	if (url) out.PGHOST = url.hostname;
+	if (unpooled !== undefined)
+		out.PGHOST_UNPOOLED = new URL(unpooled).hostname;
+	if (url) {
+		out.PGUSER = decodeURIComponent(url.username);
+		out.PGDATABASE = decodeURIComponent(url.pathname.slice(1));
+		out.PGPASSWORD = decodeURIComponent(url.password);
+	}
+	return out;
+};
+
+/**
+ * Whether a dotenv file holds the `PG*` set a Neon pull writes: `PGHOST` is the pooler host
+ * of the endpoint `PGHOST_UNPOOLED` names (`ep-x-pooler.<rest>` next to `ep-x.<rest>`).
+ * Those lines follow the branch on every pull, so a checkout doesn't leave `psql` on the
+ * previous branch. A `PGHOST` set by hand, such as `localhost`, doesn't form that pair.
+ */
+export const hasPulledPgEnv = (env: Record<string, string>): boolean => {
+	const direct = env.PGHOST_UNPOOLED;
+	if (env.PGHOST === undefined || direct === undefined) return false;
+	const [endpoint = "", ...rest] = direct.split(".");
+	return (
+		endpoint.startsWith("ep-") &&
+		rest.length > 0 &&
+		env.PGHOST === [`${endpoint}-pooler`, ...rest].join(".")
+	);
+};
+
+/**
+ * The keys to fetch for a selection: `PG*` keys are derived from the connection URIs, so
+ * they need the URI they come from. The caller writes only the selected keys.
+ */
+export const fetchKeysFor = (selected: readonly string[]): string[] => {
+	const keys = new Set(selected);
+	for (const key of selected) {
+		if (!isPgEnvKey(key)) continue;
+		keys.add(
+			key === "PGHOST_UNPOOLED"
+				? NEON_ENV_VAR_KEYS.postgres.databaseUrlUnpooled
+				: NEON_ENV_VAR_KEYS.postgres.databaseUrl,
+		);
+	}
+	return [...keys];
+};
+
 export const ENV_PULL_KEYS = [
 	...Object.values(NEON_ENV_VAR_KEYS.postgres),
+	...PG_ENV_KEYS,
 	NEON_ENV_VAR_KEYS.branch.name,
 	NEON_ENV_VAR_KEYS.branch.id,
 	NEON_ENV_VAR_KEYS.branch.functionHostSuffix,
@@ -69,6 +144,11 @@ const ENV_KEY_SERVICE: Record<
 > = {
 	DATABASE_URL: "postgres",
 	DATABASE_URL_UNPOOLED: "postgres",
+	PGHOST: "postgres",
+	PGHOST_UNPOOLED: "postgres",
+	PGUSER: "postgres",
+	PGDATABASE: "postgres",
+	PGPASSWORD: "postgres",
 	NEON_BRANCH: null,
 	NEON_BRANCH_ID: null,
 	NEON_FUNCTION_HOST_SUFFIX: "functions",

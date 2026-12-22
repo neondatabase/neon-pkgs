@@ -329,7 +329,7 @@ export const envPullFlag = {
 	"env-pull": {
 		describe:
 			"Pull the branch's Neon env vars (DATABASE_URL, …) into a local .env (or each " +
-			"envFiles entry in neon.ts) after a successful apply. On by default; use " +
+			"env.files entry in neon.ts) after a successful apply. On by default; use " +
 			"--no-env-pull to skip (e.g. when injecting env at runtime with `neon-env run` / " +
 			"`neon dev`).",
 		type: "boolean",

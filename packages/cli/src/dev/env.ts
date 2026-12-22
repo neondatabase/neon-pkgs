@@ -29,6 +29,7 @@ import {
 	ENV_PULL_SERVICES,
 	type EnvPullKey,
 	envKeysForSelection,
+	fetchKeysFor,
 	serviceForEnvKey,
 	servicesForEnvKeys,
 } from "../env_services.js";
@@ -748,7 +749,7 @@ const resolveSelectedServices = async (
 	// persisted secrets name may also back a service it is not resolving. See
 	// `fetchEnvReusingSecrets`'s `revokeSuperseded`.
 	const resolved = await fetchAndProject(config, ctx, {
-		keys: selectedKeys,
+		keys: fetchKeysFor(selectedKeys),
 		revokeSuperseded: false,
 	});
 	return skipped.length > 0 ? { ...resolved, skipped } : resolved;
