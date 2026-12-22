@@ -30,8 +30,8 @@ type ServicesOf<R> = Exclude<
  * `handlers` implements every group in `api`. `services` provides what the handlers use, and
  * is required when they use anything. The layers are built on the first request and shared by
  * the ones after it. When building them fails, that request rejects and the next one builds
- * them again. Unexpected errors go to `console.error` unless `services` sets its own
- * `ErrorReporter`.
+ * them again. Errors go to `console.error`, except those that Effect's `ErrorReporter.ignore`
+ * marks, unless `services` sets its own `ErrorReporter`.
  */
 export function toFunction<
 	Id extends string,
@@ -80,8 +80,9 @@ export function toFunction(
 	return Object.assign(handle, {
 		dispose() {
 			const current = running;
+			if (!current) return released;
 			running = undefined;
-			const release = () => current?.dispose();
+			const release = () => current.dispose();
 			released = released.then(release, release);
 			return released;
 		},

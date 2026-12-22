@@ -154,7 +154,7 @@ export default toFunction(api, projects, Database.layer);
 The second argument holds the handlers. Combine several groups, and router layers such as `HttpRouter.cors`, with `Layer.mergeAll`. The third argument provides the services they use, and leaving one out is a type error.
 
 - The layers are built on the first request and shared by later ones. If building them fails, that request rejects and the next one builds them again.
-- An unexpected error answers 500 and is written with `console.error`. An `ErrorReporter` or `Tracer` in the third argument covers every request.
+- An unexpected error answers 500 and is written with `console.error`. So is an error that your API declares, unless its class sets `readonly [ErrorReporter.ignore] = true`, as the 4xx errors of `HttpApiError` do. An `ErrorReporter` in the third argument replaces the console, and a `Tracer` there covers every request.
 - `dispose()` on the returned handler releases what the layers hold, which is useful in tests.
 
 ## `@neon/functions/hono`

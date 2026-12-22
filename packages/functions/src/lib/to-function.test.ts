@@ -11,6 +11,14 @@ import { expect, test, vi } from "vitest";
 import { toFunction } from "../effect.js";
 
 const Task = Schema.Struct({ id: Schema.Int, due: Schema.Date });
+class Locked extends Schema.TaggedError<Locked>()(
+	"Locked",
+	{},
+	{ httpApiStatus: 409 },
+) {
+	override readonly [ErrorReporter.ignore] = true;
+}
+
 const api = HttpApi.make("tasks-api").add(
 	HttpApiGroup.make("tasks").add(
 		HttpApiEndpoint.get("find", "/tasks/:id", {
@@ -19,6 +27,7 @@ const api = HttpApi.make("tasks-api").add(
 			error: HttpApiError.NotFound,
 		}),
 		HttpApiEndpoint.post("fail", "/fail"),
+		HttpApiEndpoint.post("lock", "/lock", { error: Locked }),
 	),
 );
 
@@ -50,7 +59,8 @@ const tasks = HttpApiBuilder.group(api, "tasks", (handlers) =>
 				return { id: params.id, due: new Date(0) };
 			}),
 		)
-		.handle("fail", () => Effect.die(new Error("unexpected"))),
+		.handle("fail", () => Effect.die(new Error("unexpected")))
+		.handle("lock", () => Effect.fail(new Locked())),
 );
 const url = (path: string) => `https://example.com${path}`;
 
@@ -103,6 +113,17 @@ test("every dispose waits for the resources to be released", async () => {
 	void handler.dispose();
 	await handler.dispose();
 	expect(closed).toBe(true);
+
+	const failing = Layer.effect(
+		Store,
+		Effect.acquireRelease(Effect.succeed({ opened: 1 }), () =>
+			Effect.die(new Error("not released")),
+		),
+	);
+	const other = toFunction(api, tasks, failing);
+	await other(new Request(url("/tasks/1")));
+	const both = await Promise.allSettled([other.dispose(), other.dispose()]);
+	expect(both.map(({ status }) => status)).toEqual(["rejected", "rejected"]);
 });
 
 test("router middleware can use the platform services", async () => {
@@ -181,6 +202,8 @@ test("an unexpected error answers 500 and is logged, and a rejected request is n
 	expect((await handler(new Request(url("/tasks/one")))).status).toBe(400);
 	expect((await handler(new Request(url("/tasks/2")))).status).toBe(404);
 	expect((await handler(new Request(url("/missing")))).status).toBe(404);
+	const lock = new Request(url("/lock"), { method: "POST" });
+	expect((await handler(lock)).status).toBe(409);
 	expect(logged).not.toHaveBeenCalled();
 	expect((await handler(fail())).status).toBe(500);
 	expect(logged).toHaveBeenCalledOnce();
