@@ -353,6 +353,31 @@ describe("a 401 from the Neon API", () => {
 		expect(existsSync(credentialsFile())).toBe(true);
 	});
 
+	it("runs the retried subcommand with its original arguments", async () => {
+		const before = seedCredentials();
+		api.reject(before.access_token as string);
+		api.addBranch({
+			id: "br-ci-run-1",
+			name: "ci-run",
+			project_id: "p-ci",
+		});
+
+		const result = await runCli([
+			"branches",
+			"delete",
+			"ci-run",
+			"--project-id",
+			"p-ci",
+		]);
+
+		expect({ code: result.code, stderr: result.stderr }).toEqual({
+			code: 0,
+			stderr: "",
+		});
+		expect(api.deletedBranches()).toEqual(["p-ci/br-ci-run-1"]);
+		expect(oauth.rotations()).toBe(1);
+	});
+
 	it("keeps the credentials and reports an expired session when the grant is dead", async () => {
 		const before = seedCredentials();
 		api.reject(before.access_token as string);
@@ -486,6 +511,88 @@ describe("no usable credential and no terminal, outside CI", () => {
 			result.stderr.indexOf("Not signed in:"),
 		);
 		expect(matchErrorCode(message)).toBe("NOT_SIGNED_IN");
+	});
+
+	it("keeps the project name and region `link` was given in the claim create command", async () => {
+		const cwd = mkdtempSync(join(configDir, "app-"));
+
+		const result = await runCli(
+			[
+				"link",
+				"--project-name",
+				"my app",
+				"--region-id",
+				"aws-eu-central-1",
+			],
+			noTerminal(),
+			cwd,
+		);
+
+		expect(result.code).toBe(1);
+		expect(result.stderr).toContain(
+			"Or create a temporary project without an account: `neon claim create --project-name 'my app' --region-id aws-eu-central-1` (it expires in 72 hours unless claimed)",
+		);
+	});
+
+	it("offers no claim create to `link` with account flags", async () => {
+		const cwd = mkdtempSync(join(configDir, "app-"));
+
+		const result = await runCli(
+			[
+				"link",
+				"--org-id",
+				"org-example",
+				"--project-name",
+				"app",
+				"--region-id",
+				"aws-eu-central-1",
+			],
+			noTerminal(),
+			cwd,
+		);
+
+		expect(result.code).toBe(1);
+		expect(result.stderr).toContain("Not signed in:");
+		expect(result.stderr).not.toContain("claim create");
+	});
+
+	it("offers no claim create to `link` in a directory that pins an organization", async () => {
+		const cwd = mkdtempSync(join(configDir, "app-"));
+		writeFileSync(
+			join(cwd, ".neon"),
+			JSON.stringify({ orgId: "org-example" }),
+		);
+
+		const result = await runCli(
+			[
+				"link",
+				"--project-name",
+				"app",
+				"--region-id",
+				"aws-eu-central-1",
+			],
+			noTerminal(),
+			cwd,
+		);
+
+		expect(result.code).toBe(1);
+		expect(result.stderr).toContain("Not signed in:");
+		expect(result.stderr).not.toContain("claim create");
+	});
+
+	it("leaves another command's --region-id out of the claim create command", async () => {
+		const cwd = mkdtempSync(join(configDir, "app-"));
+
+		const result = await runCli(
+			["vpc", "endpoint", "list", "--region-id", "aws-eu-central-1"],
+			noTerminal(),
+			cwd,
+		);
+
+		expect(result.code).toBe(1);
+		expect(result.stderr).toContain(
+			"Or create a temporary project without an account: `neon claim create` (it expires in 72 hours unless claimed)",
+		);
 	});
 
 	it("gives a coding agent the same error", async () => {
@@ -679,6 +786,18 @@ describe("signing in from a terminal", { timeout: 30_000 }, () => {
 		...args,
 	];
 
+	/** A browser opener that does nothing; a test that needs the page visits the URL itself. */
+	const noopBrowserPath = (): string => {
+		const dir = join(configDir, "browser-path");
+		mkdirSync(dir, { recursive: true });
+		for (const opener of ["open", "xdg-open"]) {
+			writeFileSync(join(dir, opener), "#!/bin/sh\nexit 0\n", {
+				mode: 0o755,
+			});
+		}
+		return dir;
+	};
+
 	// The `!` shells of OpenCode, Kilo, Gemini CLI, Qwen Code, and Copilot CLI set the same
 	// marker on commands a person types, so the marker cannot say nobody is watching.
 	it.each([
@@ -782,18 +901,6 @@ describe("signing in from a terminal", { timeout: 30_000 }, () => {
 			await browserOauth.stop();
 		});
 
-		/** A browser opener that does nothing; the test visits the URL itself. */
-		const noopBrowserPath = (): string => {
-			const dir = join(configDir, "browser-path");
-			mkdirSync(dir, { recursive: true });
-			for (const opener of ["open", "xdg-open"]) {
-				writeFileSync(join(dir, opener), "#!/bin/sh\nexit 0\n", {
-					mode: 0o755,
-				});
-			}
-			return dir;
-		};
-
 		it("finishes the sign-in and then runs the command", async () => {
 			const before = seedCredentials({ expires_at: Date.now() - 1000 });
 			const child = spawnInPty(
@@ -822,6 +929,40 @@ describe("signing in from a terminal", { timeout: 30_000 }, () => {
 			expect(after.refresh_token).toEqual(expect.any(String));
 			expect(after.refresh_token).not.toBe(before.refresh_token);
 		});
+	});
+
+	it("runs the subcommand with its original arguments after an SSO step-up", async () => {
+		seedCredentials();
+		api.addBranch({
+			id: "br-ci-run-1",
+			name: "ci-run",
+			project_id: "p-ci",
+		});
+		api.requireSsoStepUp("https://console.local/sso-step-up/org-1");
+		const child = spawnInPty(
+			ptyArgs([
+				"branches",
+				"delete",
+				"ci-run",
+				"--project-id",
+				"p-ci",
+				"--output",
+				"json",
+			]),
+			ptyEnv({ PATH: noopBrowserPath() }),
+			{ input: true },
+		);
+		const exited = untilExit(child);
+
+		await untilOutput(child, "Press Enter once you've completed", {
+			kill: false,
+		});
+		child.stdin?.end("\r");
+		const result = await exited;
+
+		expect(result.output).not.toContain("Not enough non-option arguments");
+		expect(result.code).toBe(0);
+		expect(api.deletedBranches()).toEqual(["p-ci/br-ci-run-1"]);
 	});
 });
 

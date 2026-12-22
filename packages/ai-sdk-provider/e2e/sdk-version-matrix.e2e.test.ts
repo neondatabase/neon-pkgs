@@ -14,9 +14,19 @@ import {
 import { beforeAll, describe, expect, it } from "vitest";
 import { createNeon, neon } from "../src/index.js";
 import { NEON_EMBEDDING_MODEL_IDS } from "../src/lib/neon-embedding-options.js";
-import { assertGatewayEnv, withRateLimitRetry } from "./helpers.js";
+import {
+	assertGatewayEnv,
+	MATRIX_MODELS,
+	withRateLimitRetry,
+} from "./helpers.js";
 
 const PROMPT = "Reply with exactly the single word pong.";
+/**
+ * The Gemini image models sometimes answer the prompt with an image, which costs 1120 output
+ * tokens on top of their reasoning (up to 954 tokens observed). A cap below that sum makes
+ * the gateway return finish_reason "length" with neither text nor an image.
+ */
+const MAX_OUTPUT_TOKENS = 4096;
 const CONCURRENCY = 4;
 
 type EmbeddingProviderOptions = { neon: { dimensions: number } };
@@ -24,6 +34,7 @@ type EmbeddingProviderOptions = { neon: { dimensions: number } };
 interface Generation {
 	text: string;
 	hasImage: boolean;
+	finishReason: string;
 }
 
 function containsImage(files: readonly { mediaType: string }[]): boolean {
@@ -49,10 +60,14 @@ const SDK_RUNNERS: readonly [SdkRunner, SdkRunner] = [
 				generateTextV6({
 					model: neon(modelId),
 					prompt: PROMPT,
-					maxOutputTokens: 2048,
+					maxOutputTokens: MAX_OUTPUT_TOKENS,
 				}),
 			);
-			return { text: result.text, hasImage: containsImage(result.files) };
+			return {
+				text: result.text,
+				hasImage: containsImage(result.files),
+				finishReason: result.finishReason,
+			};
 		},
 		async embed(model, value, providerOptions) {
 			const result = await withRateLimitRetry(() =>
@@ -74,10 +89,14 @@ const SDK_RUNNERS: readonly [SdkRunner, SdkRunner] = [
 				generateTextV7({
 					model: neon(modelId),
 					prompt: PROMPT,
-					maxOutputTokens: 2048,
+					maxOutputTokens: MAX_OUTPUT_TOKENS,
 				}),
 			);
-			return { text: result.text, hasImage: containsImage(result.files) };
+			return {
+				text: result.text,
+				hasImage: containsImage(result.files),
+				finishReason: result.finishReason,
+			};
 		},
 		async embed(model, value, providerOptions) {
 			const result = await withRateLimitRetry(() =>
@@ -200,10 +219,11 @@ async function verifyAllModels(
 		const results = await Promise.all(
 			batch.map(async (modelId) => {
 				try {
-					const { text, hasImage } = await runner.generate(modelId);
+					const { text, hasImage, finishReason } =
+						await runner.generate(modelId);
 					if (text.trim().length > 0) return null;
 					if (imageOutputIds.has(modelId) && hasImage) return null;
-					return `${modelId}: generated an empty response`;
+					return `${modelId}: generated an empty response (finishReason: ${finishReason})`;
 				} catch (error) {
 					const message =
 						error instanceof Error ? error.message : String(error);
@@ -245,9 +265,10 @@ describe("e2e — every currently enabled chat model on AI SDK 6 and 7", () => {
 	}
 
 	it("uses the Neon image-generation tool with AI SDK 7", async () => {
+		expect(modelIds).toContain(MATRIX_MODELS.openai);
 		const gotImage = await withRateLimitRetry(async () => {
 			const result = streamTextV7({
-				model: neon("gpt-5-mini"),
+				model: neon(MATRIX_MODELS.openai),
 				prompt: "Generate a simple red circle on a white background.",
 				tools: {
 					image_generation: neon.tools.imageGeneration({

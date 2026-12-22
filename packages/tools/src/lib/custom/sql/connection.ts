@@ -209,6 +209,10 @@ export const resolveConnection = async (
 export const isSqlTransportFailure = (error: NeonDbError): boolean =>
 	error.sourceError !== undefined;
 
+// The SQL endpoint sends response headers only once the statement finishes.
+const STATEMENT_OUTLASTED_REQUEST =
+	"The statement did not finish before the SQL-over-HTTP request stopped waiting for a response (300 seconds by default in Node's fetch), so the request ended and Neon stopped the statement. A statement that changes data may or may not have taken effect; check with a read query before you run it again. Run a statement that needs longer over a direct Postgres connection, such as psql or a Postgres driver with the branch's connection string.";
+
 // The driver's message stops at `fetch failed`; the reason is on its cause.
 const withTransportReason = (error: unknown, signal?: AbortSignal) => {
 	if (
@@ -219,6 +223,11 @@ const withTransportReason = (error: unknown, signal?: AbortSignal) => {
 		return error;
 	}
 	const reason = describeTransportFailure(error.sourceError);
+	if (reason === "UND_ERR_HEADERS_TIMEOUT") {
+		return new NeonToolCallerError(STATEMENT_OUTLASTED_REQUEST, {
+			cause: error,
+		});
+	}
 	const described = new NeonDbError(
 		`Network error: no response received from the database's SQL endpoint (${reason}). Retrying a read is safe; a statement that changes data may or may not have run, so check its effect with a read query before you retry it.`,
 	);

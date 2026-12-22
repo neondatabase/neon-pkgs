@@ -22,7 +22,9 @@ import type { NeonResult, Outcome } from "../result.js";
 import { Loki } from "./loki.js";
 
 /**
- * Filters for {@link Logs.query}.
+ * Structured filters or supported raw `logql` input for {@link Logs.query}. Raw
+ * LogQL allows one stream selector with line or string-metadata filters; parser
+ * stages such as `| json` and aggregations are not supported.
  *
  * `cursor` is absent because {@link Paginated} owns paging: the endpoint requires
  * every filter and the time window to be repeated unchanged on each page, and
@@ -57,13 +59,18 @@ export type LogsFieldValuesParams = {
  * same `404` while the project's logs for that service are not enabled, even when the
  * other sources return logs. A branch that has telemetry but nothing recorded answers
  * `200` with an empty array, and one whose backend is down answers `503`, which the
- * client retries on by default.
+ * client retries on by default. Exhausted log read capacity answers `429` with a
+ * `Retry-After`, retried by default only when that delay is at most 10 seconds and
+ * fits the request deadline.
  *
- * The spec is wider than the backend: of the `source` values only `function` and
- * `storage` were observed emitting, and `minimum_severity` can be rejected as unsupported
- * by a branch's log backend, where `severity_text` still works.
+ * The API currently rejects `minimum_severity`; use `severity_text` to match the
+ * exact severity text.
  */
 export class Logs<DThrow extends boolean> {
+	/**
+	 * Loki-native query and label responses. `query` returns normalized API v2 records
+	 * from structured filters or raw LogQL; `fields`/`fieldValues` use API v2 discovery.
+	 */
 	readonly loki: Loki<DThrow>;
 	readonly #ctx: RequestContext;
 
@@ -73,8 +80,13 @@ export class Logs<DThrow extends boolean> {
 	}
 
 	/**
-	 * Query branch logs (cursor-paginated). Every supplied filter is combined with
-	 * `AND`.
+	 * Query branch logs as normalized `ProjectBranchLogRecord` items using structured
+	 * filters or supported raw `logql` (one stream selector with line or
+	 * string-metadata filters).
+	 * The SDK follows `next_cursor` only when the page is marked `is_truncated`; a
+	 * truncated page without a cursor raises an error instead of returning partial data.
+	 * Use `loki.queryRange` for Loki's native response. Supported filters combine
+	 * with `AND`.
 	 *
 	 * Give the window as either `since` or `start_time` — supplying both is rejected.
 	 * `logql` replaces the seven content filters rather than adding to them, while
@@ -136,13 +148,15 @@ export class Logs<DThrow extends boolean> {
 			() => this.#ctx.deadlineFor(opts),
 			this.#ctx.shouldThrow(opts),
 			this.#ctx.client,
+			this.#ctx.defaults.retries,
 		);
 	}
 
 	/**
-	 * List the log fields whose values {@link Logs.fieldValues} can enumerate on
-	 * this branch. Computed per branch and grows as fields are observed, so read it
-	 * rather than assuming a fixed set.
+	 * List the currently advertised low-cardinality stream-label names available to
+	 * {@link Logs.fieldValues}. The current set includes `service_name`,
+	 * `severity_text`, `scope_name`, and `entity_type`; these are the same names exposed
+	 * by `loki.labels`, not a scan of attributes stored on this branch.
 	 *
 	 * @apiCall GET /projects/{project_id}/branches/{branch_id}/logs/fields
 	 */
@@ -180,16 +194,17 @@ export class Logs<DThrow extends boolean> {
 	}
 
 	/**
-	 * List the distinct values observed for one log field, for use as a filter.
-	 * `fieldName` must be one of the names {@link Logs.fields} reports; anything else is
-	 * rejected with `unknown_field`. The enumerable set and the set {@link Logs.query} can
-	 * filter on overlap rather than nest: `source` is a filter but is not enumerable, and
+	 * List the distinct values for one advertised low-cardinality stream label, for use
+	 * as a filter. `fieldName` must be one of the names {@link Logs.fields} reports; an
+	 * unadvertised name is rejected with `unknown_field`, while an advertised label
+	 * with no matches returns an empty list. The enumerable set and the set
+	 * {@link Logs.query} can filter on overlap rather than nest: `source` is a filter
+	 * but is not enumerable, and
 	 * `entity_type` is enumerable but is not a filter.
 	 *
 	 * The whole response is returned rather than the bare values because
-	 * `is_truncated` decides whether the list can be trusted: when it is `true` the
-	 * values are an arbitrary subset, and the window or `source` needs narrowing
-	 * before filtering on them.
+	 * `is_truncated` reports when values are an arbitrary subset. Narrowing the window
+	 * or `source` can reduce results but does not guarantee a complete value list.
 	 *
 	 * @apiCall GET /projects/{project_id}/branches/{branch_id}/logs/fields/{field_name}/values
 	 */

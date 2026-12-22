@@ -69,6 +69,7 @@ import type {
 	NeonDataApiSnapshot,
 	NeonDatabaseSnapshot,
 	NeonEndpointSnapshot,
+	NeonExtensionSnapshot,
 	NeonFunctionDeploymentSnapshot,
 	NeonFunctionSnapshot,
 	NeonProjectSnapshot,
@@ -87,7 +88,8 @@ import type {
 } from "./types.js";
 import { wrapNeonError } from "./wrap-neon-error.js";
 
-type ApiClient = ReturnType<typeof createNeonClient>["client"];
+type SdkNeonClient = ReturnType<typeof createNeonClient<false>>;
+type ApiClient = SdkNeonClient["client"];
 const DEFAULT_NEON_API_BASE_URL = "https://console.neon.tech/api/v2";
 
 /**
@@ -114,6 +116,7 @@ function unwrap<T>(result: {
 }
 
 const neonAuthResponseSchema = z.object({
+	auth_provider: z.string().optional(),
 	auth_provider_project_id: z.string(),
 	pub_client_key: z.string().optional(),
 	secret_server_key: z.string().optional(),
@@ -293,6 +296,7 @@ const branchStorageSchema = z.object({
 const functionDeploymentSchema = z.object({
 	id: z.number(),
 	status: z.string(),
+	runtime: z.string().optional(),
 	error: z.string().optional(),
 });
 const neonFunctionSchema = z.object({
@@ -440,14 +444,15 @@ export function createRealNeonApi(options: {
 
 	// The SDK runs its own retries by default; this adapter does its own 423-aware
 	// `retryOnLocked`, so disable the SDK's to avoid compounding backoff.
-	const client = createNeonClient({
+	const neon = createNeonClient({
 		apiKey: options.apiKey,
 		retries: 0,
+		throwOnError: false,
 		...(options.baseUrl ? { baseUrl: options.baseUrl } : {}),
-	}).client;
+	});
 
 	return new RealNeonApi(
-		client,
+		neon,
 		{
 			maxAttempts: options.retryOnLocked?.maxAttempts ?? 12,
 			initialDelayMs: options.retryOnLocked?.initialDelayMs ?? 250,
@@ -521,12 +526,116 @@ export async function collectCursorPages<T>(
 	return items;
 }
 
+const extensionRowsSchema = z.object({
+	rows: z.array(
+		z.object({
+			name: z.string(),
+			installed_version: z.string().nullable(),
+		}),
+	),
+});
+
+const transactionResultsSchema = z.object({ results: z.array(z.unknown()) });
+
+const postgresErrorSchema = z.object({
+	message: z.string(),
+	code: z.string().optional(),
+	detail: z.string().nullable().optional(),
+	hint: z.string().nullable().optional(),
+});
+
+type SqlQuery = { query: string; params: string[] };
+
+/** Covers waking a suspended compute, which the SQL endpoint does before running the query. */
+const SQL_TIMEOUT_MS = 60_000;
+
+/**
+ * POST to Neon's HTTP SQL endpoint, the protocol `@neondatabase/serverless` uses: the compute
+ * host with its first label replaced by `api`, and the connection string in a header. A body
+ * with `queries` runs them as one transaction. Not retried: a replayed DDL batch can run twice.
+ * Redirects are refused because the header carries a password.
+ */
+async function runDatabaseSql(
+	op: string,
+	connectionString: string,
+	body: SqlQuery | { queries: SqlQuery[] },
+): Promise<unknown> {
+	const host = new URL(connectionString).hostname.replace(/^[^.]+\./, "api.");
+	const transaction = "queries" in body;
+	let res: Response;
+	try {
+		res = await fetch(`https://${host}/sql`, {
+			method: "POST",
+			headers: {
+				"Neon-Connection-String": connectionString,
+				"Content-Type": "application/json",
+			},
+			body: JSON.stringify(body),
+			redirect: "error",
+			signal: AbortSignal.timeout(SQL_TIMEOUT_MS),
+		});
+	} catch (err) {
+		throw new PlatformError(
+			ErrorCode.NetworkError,
+			`${op} failed: no response from the Neon SQL endpoint at ${host} (${err instanceof Error ? err.message : String(err)}).${transaction ? " The statements may or may not have run; plan again to see the current state." : ""}`,
+			{ cause: err, details: { op, host } },
+		);
+	}
+	const data = await readJsonBody(res);
+	if (res.ok) return data;
+	const pg = postgresErrorSchema.safeParse(data);
+	if (res.status === 400 && pg.success) {
+		const extra = [
+			pg.data.detail ? ` Detail: ${sentence(pg.data.detail)}` : "",
+			pg.data.hint ? ` Hint: ${sentence(pg.data.hint)}` : "",
+		].join("");
+		throw new PlatformError(
+			ErrorCode.ServerError,
+			`${op} failed. Postgres said: "${pg.data.message}".${extra}${transaction ? " Postgres rolled back the transaction, so nothing changed." : ""}`,
+			{ details: { op, status: res.status, sqlState: pg.data.code } },
+		);
+	}
+	throw new PlatformError(
+		ErrorCode.ServerError,
+		`${op} failed: the Neon SQL endpoint returned HTTP ${res.status}.${pg.success ? ` The SQL endpoint said: "${pg.data.message}".` : ""}`,
+		{ details: { op, status: res.status } },
+	);
+}
+
+function sentence(text: string): string {
+	return /[.!?]$/.test(text) ? text : `${text}.`;
+}
+
+/** Extension names are SQL identifiers; refuse anything that would need escaping. */
+function extensionIdentifier(name: string): string {
+	if (!/^[a-z_][a-z0-9_]{0,62}$/.test(name)) {
+		throw new PlatformError(
+			ErrorCode.InvalidConfig,
+			`Invalid Postgres extension name ${JSON.stringify(name)}: expected lowercase letters, digits, and underscores.`,
+		);
+	}
+	return name;
+}
+
+function quoteIdentifier(identifier: string): string {
+	return `"${identifier}"`;
+}
+
+/** A `text[]` literal for names already checked by {@link extensionIdentifier}. */
+function postgresTextArray(values: string[]): string {
+	return `{${values.join(",")}}`;
+}
+
 class RealNeonApi implements NeonApi {
+	private readonly client: ApiClient;
+
 	constructor(
-		private readonly client: ApiClient,
+		private readonly neon: SdkNeonClient,
 		private readonly retryConfig: RetryConfig,
 		private readonly restConfig: RestConfig,
-	) {}
+	) {
+		this.client = neon.client;
+	}
 
 	private retry<T>(fn: () => Promise<T>): Promise<T> {
 		return retryOnLocked(fn, this.retryConfig);
@@ -724,8 +833,9 @@ class RealNeonApi implements NeonApi {
 			},
 			endpoints: [endpointOptions],
 		};
-		return this.call(
-			`createBranch(${projectId}/${input.name})`,
+		const op = `createBranch(${projectId}/${input.name})`;
+		const created = await this.call(
+			op,
 			async () => {
 				const data = unwrap(
 					await rawCreateProjectBranch({
@@ -737,10 +847,29 @@ class RealNeonApi implements NeonApi {
 				return {
 					branch: branchToSnapshot(data.branch),
 					endpoints: (data.endpoints ?? []).map(endpointToSnapshot),
+					operations: data.operations ?? [],
 				};
 			},
 			{ projectId, mutating: true },
 		);
+		// Child branch resources (such as cloned Object Storage buckets) can return
+		// empty until the create_branch operation finishes.
+		const createOps = created.operations.filter(
+			(operation) => operation.action === "create_branch",
+		);
+		if (createOps.length > 0) {
+			const waited = await this.neon.operations.waitFor(
+				{ operations: createOps },
+				{ pollIntervalMs: 250, timeoutMs: 60_000 },
+			);
+			if (waited.error) {
+				throw wrapNeonError(waited.error, { op, projectId });
+			}
+		}
+		return {
+			branch: created.branch,
+			endpoints: created.endpoints,
+		};
 	}
 
 	async updateBranch(
@@ -852,7 +981,8 @@ class RealNeonApi implements NeonApi {
 		projectId: string,
 		input: GetConnectionUriInput,
 	): Promise<{ uri: string }> {
-		const op = `getConnectionUri(${projectId}/${input.databaseName}@${input.roleName}${input.pooled ? " pooled" : ""})`;
+		// Database and role names stay out of the label: error messages carry it into CLI telemetry.
+		const op = `getConnectionUri(${projectId}/${input.branchId ?? "default branch"}${input.pooled ? " pooled" : ""})`;
 		// Always send `pooled` explicitly. The Neon API has switched its default
 		// to returning the pooled URI when the parameter is omitted, so we have
 		// to be explicit to get the direct URI back.
@@ -1249,6 +1379,152 @@ class RealNeonApi implements NeonApi {
 			},
 			{ projectId, mutating: true },
 		);
+	}
+
+	// ─── Postgres extensions ───────────────────────────────────────────────────
+
+	async listDatabaseExtensions(
+		projectId: string,
+		branchId: string,
+		databaseName: string,
+		names: readonly string[],
+	): Promise<NeonExtensionSnapshot[]> {
+		const op = `listDatabaseExtensions(${projectId}/${branchId})`;
+		const body = await this.call(
+			op,
+			async () =>
+				runDatabaseSql(
+					op,
+					await this.ownerConnectionUri(
+						projectId,
+						branchId,
+						databaseName,
+					),
+					{
+						query: "SELECT a.name, e.extversion AS installed_version FROM pg_available_extensions a LEFT JOIN pg_extension e ON e.extname = a.name WHERE a.name = ANY($1::text[]) ORDER BY a.name",
+						params: [
+							postgresTextArray(names.map(extensionIdentifier)),
+						],
+					},
+				),
+			{ projectId },
+		);
+		const parsed = extensionRowsSchema.safeParse(body);
+		if (!parsed.success) {
+			throw new PlatformError(
+				ErrorCode.InternalError,
+				`${op} failed: the Neon SQL endpoint returned rows in an unexpected shape.`,
+				{ details: { op } },
+			);
+		}
+		return parsed.data.rows.map((row) =>
+			row.installed_version === null
+				? { name: row.name }
+				: { name: row.name, installedVersion: row.installed_version },
+		);
+	}
+
+	async createDatabaseExtensions(
+		projectId: string,
+		branchId: string,
+		databaseName: string,
+		names: readonly string[],
+	): Promise<void> {
+		const op = `createDatabaseExtensions(${projectId}/${branchId})`;
+		await this.runDatabaseTransaction(
+			op,
+			projectId,
+			branchId,
+			databaseName,
+			names.map(
+				(name) =>
+					`CREATE EXTENSION IF NOT EXISTS ${quoteIdentifier(extensionIdentifier(name))} CASCADE`,
+			),
+		);
+	}
+
+	async dropDatabaseExtensions(
+		projectId: string,
+		branchId: string,
+		databaseName: string,
+		names: readonly string[],
+	): Promise<void> {
+		const op = `dropDatabaseExtensions(${projectId}/${branchId})`;
+		await this.runDatabaseTransaction(
+			op,
+			projectId,
+			branchId,
+			databaseName,
+			names.map(
+				(name) =>
+					`DROP EXTENSION IF EXISTS ${quoteIdentifier(extensionIdentifier(name))}`,
+			),
+		);
+	}
+
+	private async runDatabaseTransaction(
+		op: string,
+		projectId: string,
+		branchId: string,
+		databaseName: string,
+		statements: string[],
+	): Promise<void> {
+		if (statements.length === 0) return;
+		await this.call(
+			op,
+			async () => {
+				const body = await runDatabaseSql(
+					op,
+					await this.ownerConnectionUri(
+						projectId,
+						branchId,
+						databaseName,
+					),
+					{
+						queries: statements.map((query) => ({
+							query,
+							params: [],
+						})),
+					},
+				);
+				const results = transactionResultsSchema.safeParse(body);
+				if (
+					!results.success ||
+					results.data.results.length !== statements.length
+				) {
+					throw new PlatformError(
+						ErrorCode.ServerError,
+						`${op} failed: the Neon SQL endpoint did not return one result per statement. The statements may or may not have run; plan again to see the current state.`,
+						{ details: { op } },
+					);
+				}
+			},
+			{ projectId },
+		);
+	}
+
+	/** Direct connection URI for the database's owner, who may install extensions. */
+	private async ownerConnectionUri(
+		projectId: string,
+		branchId: string,
+		databaseName: string,
+	): Promise<string> {
+		const databases = await this.listBranchDatabases(projectId, branchId);
+		const database = databases.find((d) => d.name === databaseName);
+		if (database === undefined) {
+			throw new PlatformError(
+				ErrorCode.NotFound,
+				`The database to run extension statements in does not exist on branch ${branchId}.`,
+				{ details: { projectId, branchId, databaseName } },
+			);
+		}
+		const { uri } = await this.getConnectionUri(projectId, {
+			branchId,
+			databaseName,
+			roleName: database.ownerName,
+			pooled: false,
+		});
+		return uri;
 	}
 
 	// ─── Preview: buckets ──────────────────────────────────────────────────────
@@ -1934,6 +2210,9 @@ function functionToSnapshot(
 			fn.current_deployment,
 		);
 	}
+	const runtime =
+		fn.active_deployment?.runtime ?? fn.current_deployment?.runtime;
+	if (runtime !== undefined) snapshot.runtime = runtime;
 	return snapshot;
 }
 
@@ -2184,6 +2463,8 @@ function neonAuthResponseToSnapshot(
 		snapshot.secretServerKey = data.secret_server_key;
 	}
 	if (data.base_url) snapshot.baseUrl = data.base_url;
+	if (data.auth_provider !== undefined)
+		snapshot.authProvider = data.auth_provider;
 	return snapshot;
 }
 
@@ -2226,8 +2507,9 @@ export function createNeonAuthRestInput(input: {
  *
  * - `zip` — the bundle as a binary part (named `bundle.zip`).
  * - `runtime` — the function runtime.
- * - `environment` — a single JSON-encoded string→string map (multipart can't carry a typed
- *   object part), omitted entirely when there are no env vars.
+ * - `environment` — the secrets as a single JSON-encoded string→string map (multipart can't
+ *   carry a typed object part), omitted entirely when there are none.
+ * - `config` — the config variables, encoded and omitted the same way.
  *
  * Pure (no I/O) so it can be unit-tested against the spec without stubbing `fetch`.
  */
@@ -2241,6 +2523,9 @@ export function buildFunctionDeployForm(input: DeployFunctionInput): FormData {
 	form.set("runtime", input.runtime);
 	if (Object.keys(input.environment).length > 0) {
 		form.set("environment", JSON.stringify(input.environment));
+	}
+	if (input.config && Object.keys(input.config).length > 0) {
+		form.set("config", JSON.stringify(input.config));
 	}
 	return form;
 }

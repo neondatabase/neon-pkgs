@@ -188,6 +188,7 @@ export const renderNeonConfig = (
 		services.includes("auth") ||
 		(declaresDataApi && dataApiChoice.kind !== "external");
 	const dataApi = declaresDataApi ? renderDataApiEntry(dataApiChoice) : "";
+	const search = services.includes("search") ? "  search: true,\n" : "";
 	const realtimeDeclaration = services.includes("realtime")
 		? "  preview: {\n    realtime: true,\n  },\n"
 		: "";
@@ -196,7 +197,7 @@ export const renderNeonConfig = (
 export default defineConfig({
   // Declare your Neon services here
 ${realtimeDeclaration}  auth: ${auth},
-${dataApi}${renderGaServices(services)}  // Branch policy: per-branch tuning
+${dataApi}${search}${renderGaServices(services)}  // Branch policy: per-branch tuning
   branch: (branch) => {
     if (branch.isDefault) {
       // Default branch: no overrides, uses project defaults
@@ -214,9 +215,11 @@ ${dataApi}${renderGaServices(services)}  // Branch policy: per-branch tuning
 `;
 };
 
-/** Render a scalar the way it has to appear in TypeScript source. */
+// JSON leaves these two line terminators literal. Both end a TypeScript line comment.
 const renderScalar = (value: string | number | boolean): string =>
-	typeof value === "string" ? `"${value}"` : String(value);
+	JSON.stringify(value)
+		.replace(/\u2028/g, "\\u2028")
+		.replace(/\u2029/g, "\\u2029");
 
 /**
  * Render an object key. Live names are not identifiers: a Neon bucket may be called
@@ -324,7 +327,7 @@ const renderSeededGaServices = (
 				"// functions: {",
 				...functions.map(
 					([slug, fn]) =>
-						`//   ${renderKey(slug)}: { name: "${fn.name}", source: "./${slug}.ts" },`,
+						`//   ${renderKey(slug)}: { name: ${renderScalar(fn.name)}, source: "./${slug}.ts" },`,
 				),
 				"// },",
 			),
@@ -354,14 +357,18 @@ const renderSeededGaServices = (
  */
 export const renderNeonConfigFromView = (
 	view: NeonConfigView,
-	branchName: string,
+	name: string,
 ): { source: string; seeded: boolean } => {
+	const branchName = /[\r\n\u2028\u2029]/.test(name)
+		? renderScalar(name)
+		: name;
 	const services = [
 		renderSeededRealtime(view),
 		view.auth ? "  auth: true," : "",
 		view.dataApi
 			? renderDataApiEntry(dataApiChoiceFromView(view.dataApi)).trimEnd()
 			: "",
+		view.search ? "  search: true," : "",
 	].filter((line) => line !== "");
 	const gaServices = renderSeededGaServices(view, branchName);
 	const branch = renderSeededBranch(view);

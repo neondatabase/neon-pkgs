@@ -13,6 +13,11 @@ import { sendFeedbackTool } from "../custom/feedback.js";
 import { fetchResourceTool } from "../custom/fetch.js";
 import { userOrganizationsTool } from "../custom/organizations.js";
 import { searchResourcesTool } from "../custom/resources.js";
+import {
+	disableSpendingLimitTool,
+	getSpendingLimitTool,
+	setSpendingLimitTool,
+} from "../custom/spending-limit.js";
 import { describeBranchTool } from "../custom/sql/describe-branch.js";
 import { inspectDatabaseTool } from "../custom/sql/inspect/inspect.js";
 import {
@@ -57,6 +62,7 @@ import {
 	resetFromParentTool,
 	restoreSnapshotTool,
 	setScheduleTool,
+	updateRoleTool,
 } from "./composed.js";
 import type { NeonToolId } from "./ids.js";
 
@@ -641,6 +647,7 @@ export const toolFactories = {
 				),
 		}),
 	"postgres.roles.create": createRoleTool,
+	"postgres.roles.update": updateRoleTool,
 	"postgres.roles.delete": (options) =>
 		fromGenerated(options, {
 			id: "postgres.roles.delete",
@@ -1070,6 +1077,7 @@ export const toolFactories = {
 						runtime: input.runtime,
 						environment: input.environment,
 						config: input.config,
+						concurrency: input.concurrency,
 					},
 					{ signal },
 				),
@@ -2172,6 +2180,7 @@ export const toolFactories = {
 							granularity: input.granularity,
 							org_id: input.org_id,
 							metrics: input.metrics,
+							group_by: input.group_by,
 						},
 						{ signal },
 					),
@@ -2197,6 +2206,7 @@ export const toolFactories = {
 							granularity: input.granularity,
 							org_id: input.org_id,
 							metrics: input.metrics,
+							group_by: input.group_by,
 						},
 						{ signal },
 					),
@@ -2315,31 +2325,9 @@ export const toolFactories = {
 					{ signal },
 				),
 		}),
-	"organizations.spendingLimit.get": (options) =>
-		fromGenerated(options, {
-			id: "organizations.spendingLimit.get",
-			generated: "getOrganizationSpendingLimit",
-			output: output.SpendingLimitResponse,
-			run: (neon, input, signal) =>
-				neon.organizations.spendingLimit.get(
-					{ orgId: input.org_id },
-					{ signal },
-				),
-		}),
-	"organizations.spendingLimit.set": (options) =>
-		fromGenerated(options, {
-			id: "organizations.spendingLimit.set",
-			generated: "setOrganizationSpendingLimit",
-			output: output.SpendingLimitResponse,
-			run: (neon, input, signal) =>
-				neon.organizations.spendingLimit.set(
-					{
-						orgId: input.org_id,
-						spendingLimitCents: input.spending_limit_cents,
-					},
-					{ signal },
-				),
-		}),
+	"organizations.spendingLimit.get": getSpendingLimitTool,
+	"organizations.spendingLimit.set": setSpendingLimitTool,
+	"organizations.spendingLimit.disable": disableSpendingLimitTool,
 	"organizations.spendingLimit.delete": (options) =>
 		fromGenerated(options, {
 			id: "organizations.spendingLimit.delete",

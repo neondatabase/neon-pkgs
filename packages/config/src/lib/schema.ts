@@ -237,6 +237,7 @@ const functionEnvVarSchema = z
 			.union([z.boolean(), z.literal("default-branch")])
 			.optional(),
 		onUndefined: z.enum(["unset", "skip"]).optional(),
+		type: z.enum(["secret", "config"]).optional(),
 	})
 	// superRefine, unlike .check, keeps its issues when the entry union reports them.
 	.superRefine((value, ctx) => {
@@ -269,7 +270,7 @@ const functionEnvEntrySchema = z.union(
 	{
 		error: (issue) =>
 			undefinedFunctionEnvMessage(issue) ??
-			'Expected a string or { value, required: true | false | "default-branch", onUndefined?: "unset" | "skip" }.',
+			'Expected a string or { value, required: true | false | "default-branch", onUndefined?: "unset" | "skip", type?: "secret" | "config" }.',
 	},
 );
 
@@ -428,7 +429,41 @@ const externalPackageEntrySchema = z.union([
  */
 const functionExternalPackagesSchema = z.array(externalPackageEntrySchema);
 
-const runtimeSchema = z.literal("nodejs24");
+const runtimeSchema = z.enum(["nodejs24", "python314"]);
+
+/** Python names, which `entrypoint` must be made of. */
+const PYTHON_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+// Python's reserved words, which `ast` would reject as a module or attribute name.
+const PYTHON_KEYWORDS = new Set(
+	"False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield".split(
+		" ",
+	),
+);
+
+const isPythonName = (part: string): boolean =>
+	PYTHON_NAME.test(part) && !PYTHON_KEYWORDS.has(part);
+
+/** `module:attr`: a dotted module path and one top-level name, as the runtime loads it. */
+const entrypointSchema = z.string().refine(
+	(value) => {
+		const [modulePath, attr, ...rest] = value.split(":");
+		return (
+			rest.length === 0 &&
+			modulePath !== undefined &&
+			attr !== undefined &&
+			modulePath.split(".").every(isPythonName) &&
+			isPythonName(attr)
+		);
+	},
+	{
+		error: 'entrypoint must be module:attr, for example "main:app" or "mysite.asgi:application"',
+	},
+);
+
+const buildCommandSchema = z.string().refine((value) => value.trim() !== "", {
+	error: "build must be a non-empty shell command",
+});
 
 const bundlerSchema = z.custom<FunctionBundlerInput>(
 	(value) =>
@@ -455,8 +490,8 @@ const entryIncludesFiles = (
 
 /**
  * Static definition of a function (existence). The slug is the record key (validated by
- * {@link functionSlugSchema}), so it is not a field here. Deploy tuning (`runtime`) lives
- * in the `branch` closure, not here.
+ * {@link functionSlugSchema}), so it is not a field here. `runtime` is static: the `branch`
+ * closure can only restate it.
  *
  * `externalPackages` entries are checked for contradictions: the same package named twice,
  * or named once bare and once through a subpath with a different `includeFiles`. Both state
@@ -474,12 +509,48 @@ export const functionDefSchema = z
 			}),
 		source: z.string().min(1),
 		env: functionEnvSchema.optional(),
+		runtime: runtimeSchema.optional(),
+		entrypoint: entrypointSchema.optional(),
+		build: buildCommandSchema.optional(),
 		externalPackages: functionExternalPackagesSchema.optional(),
 		bundler: bundlerSchema.optional(),
 		dev: functionDevConfigSchema.optional(),
 		customDomains: customDomainsSchema.optional(),
 	})
 	.check((ctx) => {
+		// The type-level split into NodeFunctionDef and PythonFunctionDef, for plain-JS callers.
+		const nodeOnly = (["bundler", "externalPackages"] as const).filter(
+			(key) => ctx.value[key] !== undefined,
+		);
+		const pythonOnly = (["entrypoint", "build"] as const).filter(
+			(key) => ctx.value[key] !== undefined,
+		);
+		if (ctx.value.runtime === "python314") {
+			for (const key of nodeOnly) {
+				ctx.issues.push({
+					code: "custom",
+					input: ctx.value[key],
+					path: [key],
+					message: `${key} only applies to Node functions, which esbuild bundles. Remove it from this python314 function`,
+				});
+			}
+			// Without an entrypoint the function runs DEFAULT_PYTHON_ENTRYPOINT (main:app).
+			return;
+		}
+		// Without a runtime a function is Node, so Python's options need it said explicitly.
+		for (const key of pythonOnly) {
+			ctx.issues.push({
+				code: "custom",
+				input: ctx.value[key],
+				path: [key],
+				message:
+					ctx.value.runtime === "nodejs24"
+						? `${key} only applies to Python functions, but this function's runtime is nodejs24`
+						: `${key} only applies to Python functions. Set runtime: "python314" on this function, or remove ${key}`,
+			});
+		}
+		if (pythonOnly.length > 0) return;
+
 		const entries = ctx.value.externalPackages ?? [];
 
 		// Other bundlers own their output, so `externalPackages` would be ignored.
@@ -678,6 +749,106 @@ export const experimentalInputSchema = z.strictObject({
 });
 
 /**
+ * Normalize an `envFiles` entry to segments relative to the directory that holds
+ * `neon.ts`, or describe why it cannot be one. Backslashes are refused rather than read as
+ * separators, because POSIX `path.resolve` would treat them as part of a file name.
+ */
+function normalizeEnvFilePath(
+	entry: string,
+): { path: string } | { error: string } {
+	const quoted = JSON.stringify(entry);
+	if (entry.trim() === "") return { error: "must be a file path" };
+	if (entry.includes("\\")) {
+		return { error: `${quoted} must use forward slashes` };
+	}
+	if (/^(\/|[A-Za-z]:)/.test(entry)) {
+		return { error: `${quoted} must be relative to neon.ts` };
+	}
+	if (entry.endsWith("/")) {
+		return { error: `${quoted} must name a file, not a directory` };
+	}
+	const segments: string[] = [];
+	for (const segment of entry.split(/\/+/)) {
+		if (segment === ".") continue;
+		if (segment === "..") {
+			if (segments.pop() === undefined) {
+				return {
+					error: `${quoted} leaves the directory that holds neon.ts; list paths inside it`,
+				};
+			}
+			continue;
+		}
+		segments.push(segment);
+	}
+	if (segments.length === 0) {
+		return { error: `${quoted} must name a file, not a directory` };
+	}
+	return { path: segments.join("/") };
+}
+
+/**
+ * A list of `envFiles` paths: the static form, and what the function form must return.
+ * Entries that normalize to the same file are refused, since the second write would
+ * only repeat the first.
+ */
+export const envFilesSchema = z
+	.array(z.string(), { error: "must be an array of file paths" })
+	.min(1, "must list at least one file; remove envFiles to use the default")
+	.check((ctx) => {
+		const seen = new Map<string, number>();
+		ctx.value.forEach((entry, index) => {
+			const normalized = normalizeEnvFilePath(entry);
+			if ("error" in normalized) {
+				ctx.issues.push({
+					code: "custom",
+					input: entry,
+					path: [index],
+					message: normalized.error,
+				});
+				return;
+			}
+			const first = seen.get(normalized.path);
+			if (first !== undefined) {
+				ctx.issues.push({
+					code: "custom",
+					input: entry,
+					path: [index],
+					message: `${JSON.stringify(entry)} names the same file as envFiles[${first}]`,
+				});
+				return;
+			}
+			seen.set(normalized.path, index);
+		});
+	});
+
+/**
+ * `envFiles` as authored: a list, or a function of the branch whose return value
+ * `resolveEnvFiles` validates with {@link envFilesSchema} each time it runs.
+ */
+const envFilesInputSchema = z.unknown().check((ctx) => {
+	if (typeof ctx.value === "function") return;
+	if (!Array.isArray(ctx.value)) {
+		ctx.issues.push({
+			code: "custom",
+			input: ctx.value,
+			message:
+				"must be an array of file paths, or a function of the branch that returns one",
+		});
+		return;
+	}
+	const parsed = envFilesSchema.safeParse(ctx.value);
+	if (parsed.success) return;
+	for (const issue of parsed.error.issues) {
+		ctx.issues.push({
+			code: "custom",
+			input: ctx.value,
+			path: issue.path,
+			message: issue.message,
+		});
+	}
+});
+
+/**
  * The top-level object accepted by `defineConfig`. The `branch` closure is validated
  * structurally as a function here; its returned tuning is validated per-evaluation by
  * {@link branchTuningSchema} inside `resolveConfig`.
@@ -687,6 +858,7 @@ export const configInputSchema = z
 		auth: serviceToggleInputSchema.optional(),
 		dataApi: dataApiInputSchema.optional(),
 		aiGateway: serviceToggleInputSchema.optional(),
+		search: serviceToggleInputSchema.optional(),
 		functions: functionsRecordSchema.optional(),
 		buckets: z.record(bucketNameSchema, bucketDefSchema).optional(),
 		triggers: triggersRecordSchema.optional(),
@@ -700,6 +872,7 @@ export const configInputSchema = z
 				},
 			)
 			.optional(),
+		envFiles: envFilesInputSchema.optional(),
 		experimental: experimentalInputSchema.optional(),
 	})
 	.superRefine((cfg, ctx) => {

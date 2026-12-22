@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Analytics } from "@segment/analytics-node";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { loadEnvFileIntoProcess } from "./env_file.js";
 
 // The account lookup runs alongside the command. These tests drive the real Segment client
 // against a local collector and a local API whose /auth and /users/me answers are held, so
@@ -100,6 +101,40 @@ const setup = async (apiUrl: string) => {
 };
 
 const sent = () => events.map((e) => (e.type === "track" ? e.event : e.type));
+
+it("keeps the invocation environment when a command loads dotenv", async () => {
+	const { analytics, args } = await setup(collector.url);
+	const command = { ...args, _: ["config", "plan"], apiKey: undefined };
+	const file = join(args.configDir, ".env");
+	writeFileSync(
+		file,
+		"AI_AGENT=sample-user\nCI=true\nGITHUB_REPOSITORY=example/app\nNEON_REFERRER=from-app\n",
+	);
+	const env = process.env;
+	try {
+		process.env = { GITHUB_RUN_ID: "123" };
+		analytics.analyticsMiddleware(command);
+		expect(loadEnvFileIntoProcess(file)).toHaveLength(4);
+		analytics.trackCommandSuccess(command);
+	} finally {
+		process.env = env;
+	}
+	await analytics.closeAnalytics();
+
+	expect(sent()).toEqual(["identify", "CLI Started", "cli_command_success"]);
+	const started = events[1].properties;
+	expect(started).toMatchObject({
+		ci: false,
+		githubEnvVars: { GITHUB_RUN_ID: "123" },
+	});
+	expect(started).not.toHaveProperty("agent");
+	expect(started).not.toHaveProperty("referrer");
+	const success = events[2].properties;
+	expect(success?.agent).toEqual(started?.agent);
+	expect(success?.ci).toEqual(started?.ci);
+	expect(success?.githubEnvVars).toEqual(started?.githubEnvVars);
+	expect(success?.referrer).toEqual(started?.referrer);
+});
 
 describe("analytics account lookup", () => {
 	it("lets the command run while /auth is pending and attributes every event", async () => {
@@ -314,6 +349,7 @@ describe("analytics account lookup", () => {
 			const { analytics, args, anonymousId } = await setup(api.url);
 
 			analytics.analyticsMiddleware({ ...args, apiKey: "a" });
+			vi.stubEnv("CI", "true");
 			analytics.sendError(new Error("token expired"), "AUTH_FAILED");
 			await vi.waitFor(() => expect(releaseFirst).toBeDefined());
 			analytics.analyticsMiddleware({ ...args, apiKey: "b" });
@@ -331,6 +367,10 @@ describe("analytics account lookup", () => {
 				["CLI Started", "user-b"],
 				["cli_command_success", "user-b"],
 			]);
+			for (const event of events.filter((e) => e.type === "track")) {
+				expect(event.properties?.ci).toBe(false);
+			}
+			expect(events[2].properties).not.toHaveProperty("githubEnvVars");
 			for (const event of events) {
 				expect(event.anonymousId).toBe(anonymousId);
 			}
@@ -338,6 +378,83 @@ describe("analytics account lookup", () => {
 				accountId: "acct-b",
 				authData: "b",
 			});
+		} finally {
+			await api.close();
+		}
+	});
+});
+
+describe("CLI Error payload", () => {
+	it("sends the error code with the profile names replaced", async () => {
+		const { analytics, args } = await setup("http://127.0.0.1:1");
+		const { resolveApiKeyFromEnv } = await import("./utils/middlewares.js");
+		const removing = {
+			...args,
+			_: ["profile", "remove"],
+			name: "acme-prod",
+		};
+		resolveApiKeyFromEnv(removing);
+		analytics.initAnalyticsClientMiddleware(removing);
+
+		analytics.sendError(
+			new Error(
+				'Unknown profile "acme-prod". Known profiles: DEFAULT, bob. Create it with `neon profile create acme-prod`.',
+			),
+			"UNKNOWN_ERROR",
+		);
+		await analytics.closeAnalytics();
+
+		const error = events.find((event) => event.event === "CLI Error");
+		expect(error?.properties).toMatchObject({
+			errCode: "UNKNOWN_ERROR",
+			message:
+				'Unknown profile "<redacted profile>". Known profiles: <redacted profiles>. Create it with `neon profile create <redacted profile>`.',
+		});
+		expect(error?.properties?.stack).toMatch(
+			/^Error: Unknown profile "<redacted profile>"\. Known profiles: <redacted profiles>\./,
+		);
+		expect(JSON.stringify(events)).not.toMatch(/acme-prod|\bbob\b/);
+	});
+});
+
+describe("referrer attribution lifecycle", () => {
+	it("attaches referrer to CLI Started, cli_init_start, cli_init_end, and cli_command_success", async () => {
+		const api = await listen((req, res) => {
+			if (req.url?.startsWith("/auth")) {
+				json(res, {
+					account_id: "acct-1",
+					auth_method: "api_key_user",
+					auth_data: "key-1",
+				});
+			} else if (req.url?.startsWith("/users/me")) {
+				json(res, { id: "user-1" });
+			}
+		});
+		try {
+			const { analytics, args } = await setup(api.url);
+			const initArgs = { ...args, _: ["init"], referrer: "pglite" };
+
+			analytics.analyticsMiddleware(initArgs);
+			analytics.trackEvent("cli_init_start", {
+				init_run_id: "run-1",
+			});
+			analytics.trackEvent("cli_init_end", {
+				init_run_id: "run-1",
+				outcome: "success",
+			});
+			analytics.trackCommandSuccess(initArgs);
+			await analytics.closeAnalytics();
+
+			const tracked = events.filter((e) => e.type === "track");
+			expect(tracked.map((e) => e.event)).toEqual([
+				"CLI Started",
+				"cli_init_start",
+				"cli_init_end",
+				"cli_command_success",
+			]);
+			for (const event of tracked) {
+				expect(event.properties?.referrer).toBe("pglite");
+			}
 		} finally {
 			await api.close();
 		}

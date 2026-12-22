@@ -54,6 +54,7 @@ pnpm --filter @neon/env test:ci
 | Directory | Holds |
 | --- | --- |
 | `packages/` | Everything published to npm, one directory per package |
+| `python/` | Packages published to PyPI. Each is a uv project with its own CI workflow, outside the pnpm workspace and Changesets. They're released through the same external release repository as the npm packages; each package's `RELEASING.md` has the steps |
 | `internals/` | `@neon-internals/*` — private, never published, bundled into the packages that use them. Currently the credential and env-resolution code shared by the `neon` CLI and `@neon/env`; each has its own README |
 | `tests/` | Test-only workspace packages, currently the live e2e harness |
 
@@ -90,6 +91,15 @@ Decide the layer before writing the change, and name it in the PR with the reaso
 
 `--help` lists every value an enum flag accepts. If `-y` cannot decide, the error names the flag (and values) to pass. Every command exposes flags for every interactive question so it can run with no TTY (`--agent`, `--project-id`, `--skill`, `--global`, `--oauth`, `--project`, `--template`, …). Coding-agent targeting is `--agent <name>` on `skills`, `plugins`, `mcp`, `init`, and `bootstrap`; detection on `-y`; or omit `-y` in a terminal to pick. `init` and `bootstrap` pass `--agent` to plugins, or to skills and mcp, not both. `link` has no `--agent`. Details: [`AGENTS.md`](./AGENTS.md) (CLI package) and [`packages/cli/AGENTS.md`](./packages/cli/AGENTS.md). Table output: [`packages/cli/CONTRIBUTING.md`](./packages/cli/CONTRIBUTING.md).
 
+## Which CLI commands read `neon.ts`
+
+Only the [dev workflow commands](./AGENTS.md#which-commands-read-neonts) load or edit `neon.ts`. The API client commands work like the REST API: they act on the resource their arguments name, take the default org, project, and branch from `.neon`, and never evaluate `neon.ts`.
+
+```bash
+neon functions deploy api --src ./api   # deploys from its flags
+neon deploy                             # applies all of neon.ts, including every function it declares
+```
+
 ## Staging-only features
 
 A CLI feature whose API is only on Neon's staging console ships **staging-only**: the CLI exposes it only when the host requests go to (`--api-host`, else the selected named profile's recorded host, else `NEON_API_HOST`) has the staging hostname `console-stage.neon.build`. Everywhere else it is hidden from `--help` and fails with a "coming soon" error. No feature is gated today; Neon Realtime was until its API reached production. To try one, store a staging API key in a named profile that records the staging host, then select that profile:
@@ -106,6 +116,12 @@ The profile keeps `--api-host` and `--oauth-host` (for `neon login --profile sta
 - The helpers are in `packages/cli/src/utils/staging.ts`. When a staging-only feature ships to production, remove its call sites and any library opt-in it added (or make that opt-in default on), but keep the generic helpers (`isStagingApiHost()`, `stagingFeaturesEnabled()`, `stagingFeaturesEnabledForArgv()`, `StagingOnlyError`, `NEON_STAGING_API_HOST`) and the `stagingOnly` manifest field, so the next one reuses them.
 
 Details, including which helper fits which case: [`AGENTS.md`](./AGENTS.md#staging-only-features).
+
+## Changing hidden or unreleased features
+
+A feature nobody could have found has no users to migrate. That covers a flag or command with `hidden: true`, a staging-only feature, and anything not in a published release yet. Rename, reshape, or remove it in place, with no deprecation alias, no error that names the old spelling, no hidden placeholder option that catches it, and no changeset line about the old form. Reviewers don't ask for one either.
+
+A migration path is for something a user could have found: listed in a published release's `--help` against production, documented in a README or the docs, or exported from a published package. A changelog line about a hidden flag doesn't make it documented.
 
 ## Testing
 

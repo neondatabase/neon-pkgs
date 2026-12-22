@@ -7,6 +7,11 @@ export const isCi = (env: NodeJS.Dict<string> = process.env) => {
 export const isInteractiveTerminal = (): boolean =>
 	!isCi() && Boolean(process.stdin.isTTY) && Boolean(process.stdout.isTTY);
 
+export const canPrompt = (props?: { output?: string }): boolean =>
+	isInteractiveTerminal() &&
+	props?.output !== "json" &&
+	props?.output !== "yaml";
+
 export const isDebug = () => {
 	return Boolean(process.env.DEBUG);
 };
@@ -33,10 +38,29 @@ type KnownCliAgent =
 	| "openclaw"
 	| "amp";
 
-const AI_AGENT_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const SLUG_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const SECRET_VALUE_PREFIX = /^(?:napi_|nak_live_|npg_)/;
 
 const isNonEmpty = (value: string | undefined): boolean =>
 	Boolean(value?.trim());
+
+/**
+ * Referral source for CLI attribution (e.g. `neon init --referrer pglite` or
+ * `NEON_REFERRER=pglite`). Drops anything that is not a short lowercase slug
+ * or looks like a Neon credential so pasted secrets never reach telemetry.
+ */
+export const getCliReferrer = (
+	flagValue: unknown,
+	env: NodeJS.Dict<string> = process.env,
+): string | undefined => {
+	const hasFlag = typeof flagValue === "string" && flagValue.trim() !== "";
+	const raw = hasFlag ? flagValue : env.NEON_REFERRER;
+	const normalized = raw?.trim().toLowerCase();
+	if (!normalized || SECRET_VALUE_PREFIX.test(normalized)) {
+		return undefined;
+	}
+	return SLUG_NAME.test(normalized) ? normalized : undefined;
+};
 
 export const getCliAgent = (env: NodeJS.Dict<string>): string | undefined => {
 	const markers: ReadonlyArray<readonly [KnownCliAgent, boolean]> = [
@@ -74,7 +98,7 @@ export const getCliAgent = (env: NodeJS.Dict<string>): string | undefined => {
 	// AI_AGENT is the cross-agent convention (Hermes, Crush, v0); its value is
 	// free-form, so anything that is not a short slug is dropped.
 	const declared = env.AI_AGENT?.trim().toLowerCase();
-	return declared && AI_AGENT_NAME.test(declared) ? declared : undefined;
+	return declared && SLUG_NAME.test(declared) ? declared : undefined;
 };
 
 /**

@@ -187,6 +187,7 @@ export type {
 	LokiLabelsParams,
 	LokiLabelsResponse,
 	LokiLabelValuesParams,
+	LokiMetricSeries,
 	LokiQueryRangeParams,
 	LokiQueryRangeResponse,
 	LokiStream,
@@ -210,6 +211,7 @@ export type {
 	OrganizationMemberUpdateParams,
 	OrganizationParams,
 	OrganizationSpendingLimitDeleteParams,
+	OrganizationSpendingLimitDisableParams,
 	OrganizationSpendingLimitGetParams,
 	OrganizationSpendingLimitSetParams,
 } from "./neon/resources/organizations.js";
@@ -251,6 +253,7 @@ export type {
 	RolesListParams,
 	RolesPasswordParams,
 	RolesResetPasswordParams,
+	RolesUpdateParams,
 } from "./neon/resources/roles.js";
 export type {
 	BackupScheduleItemInput,

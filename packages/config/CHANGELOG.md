@@ -1,5 +1,93 @@
 # @neondatabase/config
 
+## 1.18.2
+
+### Patch Changes
+
+- Updated dependencies [aaedecf]
+  - @neon/sdk@8.0.1
+
+## 1.18.1
+
+### Patch Changes
+
+- Updated dependencies [cccecff]
+  - @neon/sdk@8.0.0
+
+## 1.18.0
+
+### Minor Changes
+
+- 651ee04: Add `search: true` to `neon.ts` to install Lakebase Search (the `lakebase_vector` and `lakebase_text` extensions, Postgres 16 or later) with `neon config apply`; `search: false` drops them with `--update-existing`. `neon config add search` and `neon init --services search` write the key, and `neon config status --search` and `config init --from-branch` read it from the branch.
+
+## 1.17.0
+
+### Minor Changes
+
+- a778316: `NeonFunctionSnapshot` now carries `runtime`: the runtime family the function's deployments use (for example `nodejs24`), as the Functions API reports it for the active deployment, or for the most recent one when nothing is active yet. It is absent before a function's first deployment. A function's runtime never changes, so this is what a new deployment has to match.
+- a778316: Load a `neon.ts` in a repository without `node_modules`. When the config's directory can't resolve an installed `@neon/config`, the `import { defineConfig } from "@neon/config/v1"` at its top (and an import of `@neon/config` itself) now gets the copy that loads the file, which is the one bundled with the CLI. Before, the load failed with "Cannot find module '@neon/config/v1'", so every repository needed `npm install @neon/config` even when it held no JavaScript, such as one with only Python functions. A project that has `@neon/config` installed keeps using its own copy, exactly as before. A `neon.js` or `neon.mjs` without an installed copy is now loaded through jiti too, because Node's own `import()` can't substitute a module.
+- a778316: Declare Python functions in `neon.ts`. A function definition takes a static `runtime` (`"nodejs24"` or `"python314"`; without one a function is Node, as before). A Python function names its ASGI app in `entrypoint`, as `module:attr` such as `"mysite.asgi:application"`. Without one it runs `"main:app"`, the `app` in `main.py` (exported as `DEFAULT_PYTHON_ENTRYPOINT`), the way a Node function's directory runs its `index.ts`. It can also set `build`, a shell command run before deploying. `FunctionDef` is now `NodeFunctionDef | PythonFunctionDef`, so the types and `defineConfig`'s validation agree on what goes together: a `python314` function can't set `bundler` or `externalPackages`, and `entrypoint` and `build` need `runtime: "python314"`. A function's runtime is fixed: the `branch` closure can restate it but not change it, and can't make a function Python. A resolved `python314` function always carries its `entrypoint` (`"main:app"` when left out), and `build` when set.
+
+  `neon dev` can't run Python functions locally yet: it leaves `python314` functions out with a warning and serves the rest, rather than serving them as Node functions.
+
+## 1.16.0
+
+### Minor Changes
+
+- 70f7df6: A Function env declaration in `neon.ts` takes `type: "secret" | "config"`. `"secret"` stays the default. `neon deploy` and `neon config apply` deploy `type: "config"` variables as readable config variables, and `neon config plan` lists them on `config set` and `config unset` lines. `neon functions get --list-env-variables` names its column `Type`.
+
+### Patch Changes
+
+- Updated dependencies [bee0bd2]
+  - @neon/sdk@7.24.1
+
+## 1.15.0
+
+### Minor Changes
+
+- c1ad15b: `envFiles` in `neon.ts` lists the env files, relative to `neon.ts`, that `neon env pull` and the pull in `neon link`, `neon checkout`, and `neon deploy` write, as an array or as a function of the pulled branch such as `(branch) => branch.isProtected ? ["apps/web/.env.local"] : ["apps/web/.env.local", "packages/database/.env"]`. A file the list leaves out keeps what an earlier pull wrote, so avoid lists where a framework loads that file over a listed one.
+
+## 1.14.22
+
+### Patch Changes
+
+- 46d09a3: `neon deploy`, `neon config apply`, and `pushConfig` no longer fail intermittently with `Neon Auth already exists for this branch` when `neon.ts` enables both `auth` and `dataApi`.
+
+## 1.14.21
+
+### Patch Changes
+
+- 77b736a: Correct the documented default for the Data API's `jwtRoleClaimKey` to `$.role`.
+- Updated dependencies [77b736a]
+  - @neon/sdk@7.24.0
+
+## 1.14.20
+
+### Patch Changes
+
+- 7f673d2: Wait for the `create_branch` operation to finish before returning a newly created branch in `neon checkout --create`, interactive `neon link` branch creation, and `@neon/config`'s `createBranch`. Previously, reading the new branch's Object Storage buckets immediately after creation could race with branch cloning and return an empty list, causing `neon checkout --create` to strip existing `AWS_*` variables from `.env.local`.
+- Updated dependencies [7596337]
+  - @neon/sdk@7.23.1
+
+## 1.14.19
+
+### Patch Changes
+
+- Updated dependencies [e05a45a]
+- Updated dependencies [a494710]
+- Updated dependencies [4b3e668]
+- Updated dependencies [9149ca9]
+- Updated dependencies [c3f03ac]
+  - @neon/sdk@7.23.0
+
+## 1.14.18
+
+### Patch Changes
+
+- Updated dependencies [e3645e3]
+- Updated dependencies [553e34e]
+  - @neon/sdk@7.22.0
+
 ## 1.14.17
 
 ### Patch Changes

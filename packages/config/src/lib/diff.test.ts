@@ -42,6 +42,74 @@ describe("diffConfig", () => {
 		]);
 	});
 
+	test("creates a Neon-Auth Data API before Neon Auth so the Data API never races POST /auth", () => {
+		const diff = diffConfig(
+			{
+				authEnabled: true,
+				dataApiEnabled: true,
+				dataApi: { authProvider: "neon" },
+			},
+			remote,
+			{ updateExisting: false },
+		);
+		expect(diff.plan).toEqual([
+			{
+				kind: "enable-data-api",
+				projectId: "proj",
+				branchId: "br-main",
+				branchName: "main",
+				databaseName: "neondb",
+				input: { authProvider: "neon" },
+			},
+			{
+				kind: "enable-auth",
+				projectId: "proj",
+				branchId: "br-main",
+				branchName: "main",
+				databaseName: "neondb",
+			},
+		]);
+	});
+
+	test("keeps Neon Auth first when the Data API does not use it or already exists", () => {
+		const external = diffConfig(
+			{
+				authEnabled: true,
+				dataApiEnabled: true,
+				dataApi: {
+					authProvider: "external",
+					jwksUrl: "https://idp.example.com/jwks.json",
+				},
+			},
+			remote,
+			{ updateExisting: false },
+		);
+		expect(external.plan.map((p) => p.kind)).toEqual([
+			"enable-auth",
+			"enable-data-api",
+		]);
+
+		const existingDataApi = diffConfig(
+			{
+				authEnabled: true,
+				dataApiEnabled: true,
+				dataApi: { authProvider: "neon" },
+			},
+			{
+				...remote,
+				services: {
+					databaseName: "neondb",
+					authEnabled: false,
+					dataApiEnabled: true,
+				},
+			},
+			{ updateExisting: false },
+		);
+		expect(existingDataApi.plan.map((p) => p.kind)).toEqual([
+			"enable-auth",
+		]);
+	});
+
 	test("enable-data-api carries the resolved create input (auth wiring + settings)", () => {
 		const diff = diffConfig(
 			{
@@ -289,6 +357,153 @@ describe("diffConfig", () => {
 		).toMatchObject({ kind: "disable-realtime" });
 	});
 
+	describe("search", () => {
+		const available = [
+			{ name: "lakebase_text" },
+			{ name: "lakebase_vector" },
+		];
+		const withSearch = (
+			extensions: { name: string; installedVersion?: string }[],
+		): RemoteState => ({
+			...remote,
+			search: { databaseName: "neondb", extensions, pgVersion: 17 },
+		});
+		const enabled = {
+			authEnabled: false,
+			dataApiEnabled: false,
+			searchPolicy: "enabled" as const,
+		};
+		const disabled = { ...enabled, searchPolicy: "disabled" as const };
+
+		test("installs both extensions when neither is installed", () => {
+			expect(
+				diffConfig(enabled, withSearch(available), {
+					updateExisting: false,
+				}),
+			).toEqual({
+				plan: [
+					{
+						kind: "enable-search",
+						projectId: "proj",
+						branchId: "br-main",
+						branchName: "main",
+						databaseName: "neondb",
+						extensions: ["lakebase_vector", "lakebase_text"],
+					},
+				],
+				conflicts: [],
+			});
+		});
+
+		test("installs only the missing extension", () => {
+			const diff = diffConfig(
+				enabled,
+				withSearch([
+					{ name: "lakebase_text" },
+					{ name: "lakebase_vector", installedVersion: "1.1.2" },
+				]),
+				{ updateExisting: false },
+			);
+			expect(diff.plan).toMatchObject([
+				{ kind: "enable-search", extensions: ["lakebase_text"] },
+			]);
+		});
+
+		test("plans nothing when both are installed", () => {
+			const installed = withSearch([
+				{ name: "lakebase_text", installedVersion: "0.1.3" },
+				{ name: "lakebase_vector", installedVersion: "1.1.2" },
+			]);
+			expect(
+				diffConfig(enabled, installed, { updateExisting: true }),
+			).toEqual({ plan: [], conflicts: [] });
+		});
+
+		test("reports a conflict naming the Postgres version when the extensions are unavailable", () => {
+			const diff = diffConfig(
+				enabled,
+				{
+					...remote,
+					search: {
+						databaseName: "neondb",
+						extensions: [],
+						pgVersion: 15,
+					},
+				},
+				{ updateExisting: true },
+			);
+			expect(diff.plan).toEqual([]);
+			expect(diff.conflicts).toEqual([
+				{
+					kind: "branch",
+					identifier: "main",
+					field: "search",
+					current: "unavailable",
+					desired: true,
+					reason: "The branch's Postgres does not offer lakebase_vector, lakebase_text. Lakebase Search requires Postgres 16 or later. This project runs Postgres 15.",
+				},
+			]);
+		});
+
+		test("drops installed extensions only with updateExisting", () => {
+			const installed = withSearch([
+				{ name: "lakebase_text", installedVersion: "0.1.3" },
+				{ name: "lakebase_vector", installedVersion: "1.1.2" },
+			]);
+			expect(
+				diffConfig(disabled, installed, { updateExisting: false }),
+			).toMatchObject({
+				plan: [],
+				conflicts: [
+					{
+						field: "search",
+						current:
+							"installed (lakebase_vector, lakebase_text in neondb)",
+						desired: false,
+					},
+				],
+			});
+			expect(
+				diffConfig(disabled, installed, { updateExisting: true }),
+			).toMatchObject({
+				plan: [
+					{
+						kind: "disable-search",
+						databaseName: "neondb",
+						extensions: ["lakebase_text", "lakebase_vector"],
+					},
+				],
+				conflicts: [],
+			});
+		});
+
+		test("plans nothing for search: false when nothing is installed", () => {
+			expect(
+				diffConfig(disabled, withSearch(available), {
+					updateExisting: true,
+				}),
+			).toEqual({ plan: [], conflicts: [] });
+		});
+
+		test("ignores extension state when the policy omits search", () => {
+			expect(
+				diffConfig(
+					{ authEnabled: false, dataApiEnabled: false },
+					withSearch([
+						{ name: "lakebase_text", installedVersion: "0.1.3" },
+					]),
+					{ updateExisting: true },
+				),
+			).toEqual({ plan: [], conflicts: [] });
+		});
+
+		test("throws when the policy sets search but the remote state has no snapshot", () => {
+			expect(() =>
+				diffConfig(enabled, remote, { updateExisting: false }),
+			).toThrow(/no `search` snapshot/);
+		});
+	});
+
 	test("does not update Realtime when allowed origins only differ in order", () => {
 		const diff = diffConfig(
 			{
@@ -481,6 +696,65 @@ describe("diffConfig", () => {
 		const deploy = diff.plan.find((p) => p.kind === "deploy-function");
 		expect(deploy).toMatchObject({ functionExists: true });
 		expect(deploy).not.toHaveProperty("rename");
+	});
+
+	test("refuses to change a deployed function's runtime", () => {
+		const remoteFunction = (runtime: string) => ({
+			...remote,
+			preview: {
+				buckets: [],
+				functions: [
+					{
+						id: "fn-1",
+						slug: "api",
+						name: "api",
+						invocationUrl: "https://x/functions/api",
+						runtime,
+					},
+				],
+				triggers: [],
+			},
+		});
+		const desired = {
+			authEnabled: false,
+			dataApiEnabled: false,
+			preview: {
+				functions: [
+					{
+						slug: "api",
+						name: "api",
+						source: "./api",
+						env: {},
+						runtime: "python314" as const,
+						bundler: "esbuild" as const,
+						entrypoint: "main:app",
+					},
+				],
+				buckets: [],
+				aiGatewayEnabled: false,
+			},
+		};
+		const changed = diffConfig(desired, remoteFunction("nodejs24"), {
+			updateExisting: true,
+		});
+		expect(changed.plan).toEqual([]);
+		expect(changed.conflicts).toEqual([
+			expect.objectContaining({
+				identifier: "api",
+				field: "runtime",
+				current: "nodejs24",
+				desired: "python314",
+			}),
+		]);
+		expect(changed.conflicts[0]?.reason).toContain(
+			"add it under a new key",
+		);
+
+		const same = diffConfig(desired, remoteFunction("python314"), {
+			updateExisting: false,
+		});
+		expect(same.conflicts).toEqual([]);
+		expect(same.plan.map((p) => p.kind)).toEqual(["deploy-function"]);
 	});
 
 	describe("function display name", () => {

@@ -98,8 +98,15 @@ Each tool includes its Zod 4 `inputSchema` and `outputSchema`, published `id`, t
 
 Paginated lists call `.all()` and return the item array. Do not pass a cursor; those fields are omitted from the input schema.
 
+`branches.create` forks the latest data by default. To recover deleted rows, pass either a Postgres `parent_lsn` or an RFC 3339 `parent_timestamp` from before the deletion, within the parent's restore window.
+
 ```ts
-const createBranch = createNeonTool("branches.createAndConnect", { apiKey });
+const createBranch = createNeonTool("branches.create", { apiKey });
+const { data: branch } = await createBranch.execute({
+	project_id: projectId,
+	parent_id: branchId,
+	parent_lsn: "0/19FEBF0",
+});
 ```
 
 `incidents.list` (`list_incidents`) is the exception to the credential rule. It reads neonstatus.com, needs no credential, and never sends one, so it works for anonymous agents:
@@ -125,12 +132,12 @@ Custom tools combine several requests into one call, or call Postgres or neon.co
 | `schema.listTables` | `list_tables_schema` | `{ table_schema, table_name, table_type }` for every table outside `pg_catalog` and `information_schema`. |
 | `schema.describeTable` | `describe_table_schema` | `{ raw, formatted }`: columns, indexes, constraints, and sizes. A missing table, or a name that matches two tables, throws `NeonClientError`. |
 | `branches.describe` | `describe_branches` | `{ branch, console_url, text, database_structure }`, where `database_structure` is `[[], rows]`: one `{ tree_structure }` row per database except Neon's reserved `postgres`, which the other SQL tools reject, then the connected database's schemas and objects, read from the system catalogs in a `READ ONLY` transaction. When that query fails it is `null` and `database_structure_error` says why. |
-| `queries.listSlow` | `list_slow_queries` | `{ slow_queries, total_queries_found }` from `pg_stat_statements`, slowest mean time first. Without the extension it throws `NeonClientError` with the same message `database.inspect` gives: ask the user, then run the `CREATE EXTENSION` statement it names. |
+| `queries.listSlow` | `list_slow_queries` | `{ slow_queries, total_queries_found }` from `pg_stat_statements` for the selected database only, slowest mean time first. Without the extension it throws `NeonClientError` with the same message `database.inspect` gives: ask the user, then run the `CREATE EXTENSION` statement it names. |
 | `database.inspect` | `inspect_database` | One `neon inspect db` check: `{ check, describe, projectId, branchId, databases, fields, totalRowCount, rows, truncated, note? }`. |
 | `migrations.prepare` | `prepare_migrations` | Runs `migration_sql` on a new temporary branch and returns `{ complete, temporary_branch, migration_result }`. `complete` holds exactly the fields `migrations.complete` takes (`migration_id`, `migration_sql`, `database_name`, `project_id`, `temporary_branch_id`, `parent_branch_id`); `temporary_branch` is `{ id, name, parent_id }`; `migration_result` holds each statement's rows. |
 | `migrations.complete` | `complete_migrations` | Applies the migration to the parent unless `apply_changes` is false, deletes the temporary branch, and returns `{ applied, deletedBranchId?, cleanupError?, migrationResult? }`. |
 | `queryTuning.prepare` | `prepare_query_tuning` | Runs `EXPLAIN ANALYZE` on a new temporary branch and returns `{ complete, execution_plan, table_schemas, sql, baseline_metrics }`. `complete` holds `tuning_id`, `database_name`, `project_id`, `temporary_branch_id`, and `role_name` when one was passed; `baseline_metrics` holds time, cost, rows, and buffer counters of the root plan node. |
-| `queryTuning.complete` | `complete_query_tuning` | Applies `suggested_sql_statements` when `apply_changes` is true, deletes the temporary branch unless `should_delete_temporary_branch` is false, and returns `{ appliedChanges?, results?, deletedBranches?, message }`. |
+| `queryTuning.complete` | `complete_query_tuning` | Applies `suggested_sql_statements` when `apply_changes` is true, one at a time and outside a transaction, so `CREATE INDEX CONCURRENTLY` works; the first failure stops the rest, and when there are several statements its error says how many were applied. Deletes the temporary branch unless `should_delete_temporary_branch` is false, and returns `{ appliedChanges?, results?, deletedBranches?, message }`. |
 | `docs.search` | `search_docs` | `{ hits: [{ title, url, slug, category, breadcrumb, heading, excerpt }] }` from neon.com site search. |
 | `docs.get` | `get_docs` | `{ url, markdown }` for one neon.com page slug, without the agent skills note and feedback footer neon.com adds for agents that browse the site. |
 | `api.search` | `search_api` | `{ endpoints: [{ method, path, summary, operation_id, body_required, content_type?, fields }] }`: the endpoints of the released Neon OpenAPI spec that match `query`, best first, with each one's path, query, header, and body fields (body fields as dotted paths, descriptions cut to one sentence). Needs no credential. |
@@ -206,7 +213,7 @@ result; // { rows: [{ id: 1, email: "a@example.com" }, { id: 2, email: "b@exampl
 
 The SQL tools resolve a connection from `project_id` (required), then `branch_id` (default branch), `database_name` (`neondb`, else the first database), `role_name` (that database's owner), and `compute_id` (the branch's read-write compute). Without `role_name` or a pinned role, a `database_name` the Neon API does not list on the branch, such as Neon's reserved `postgres`, throws `NeonClientError` naming the branch's databases. Their `metadata.method` is `"SQL"` and `metadata.path` is `/projects/{project_id}/connection_uri`, so `inject.projectId` fills `project_id`. Whether a tool can change data is in `annotations`, not `metadata.method`. `postgres.connectionString` resolves the same way and returns the URI, with `endpoint_id` as the compute and `pooled` defaulting to `true`.
 
-A Postgres error rejects with the `NeonDbError` from `@neondatabase/serverless`, carrying `code` (SQLSTATE), `position`, `detail`, `hint`, and `where`. When the SQL endpoint sends no response, the `NeonDbError` has no `code`, its message names the reason (an error code such as `ECONNRESET` or `UND_ERR_SOCKET` when `fetch` gives one), and `cause` is the `fetch` failure. `database.inspect` throws `InspectDiagnosticError` (exported from `@neon/tools`, with `check` and the `NeonDbError` as `cause`) when Postgres rejects one of its own diagnostic queries, which is a bug in this package rather than in the input. A caller-side problem (a missing extension, a missing database, a refused connection, including a role that cannot log in) keeps its own class, and so does an endpoint that sent no response.
+A Postgres error rejects with the `NeonDbError` from `@neondatabase/serverless`, carrying `code` (SQLSTATE), `position`, `detail`, `hint`, and `where`. When the SQL endpoint sends no response, the `NeonDbError` has no `code`, its message names the reason (an error code such as `ECONNRESET` or `UND_ERR_SOCKET` when `fetch` gives one), and `cause` is the `fetch` failure. A statement still running when `fetch` stops waiting for response headers (`UND_ERR_HEADERS_TIMEOUT`, after 300 seconds in Node) throws `NeonClientError` instead, with the `NeonDbError` as `cause`; the endpoint stops the statement when the request ends. `database.inspect` throws `InspectDiagnosticError` (exported from `@neon/tools`, with `check` and the `NeonDbError` as `cause`) when Postgres rejects one of its own diagnostic queries, which is a bug in this package rather than in the input. A caller-side problem (a missing extension, a missing database, a refused connection, including a role that cannot log in) keeps its own class, and so does an endpoint that sent no response.
 
 `inspectChecks` lists every `database.inspect` check from the catalog the tool runs, as frozen objects with `id`, `scope` (`database` or `compute`), `requiresExtension`, `fields`, `sqlLimit`, and the `emptyNote` an empty result carries (`emptyNoteAllDatabases` when `database_name` is omitted).
 
@@ -235,7 +242,7 @@ await tools["sql.run"].execute(
 
 ### Docs and feedback
 
-`docs.search`, `docs.get`, and `feedback.send` call neon.com and the Neon feedback service, not the Neon API, and run without `apiKey`. Each request times out after 10 seconds. `docs.get` rejects slugs that contain `..` or `://` or start with `/`. Configure the endpoints on `createNeonTools`:
+`docs.search`, `docs.get`, and `feedback.send` call neon.com and the Neon feedback service, not the Neon API, and run without `apiKey`. Each request times out after 10 seconds. `docs.get` accepts a slug that starts with a letter or digit and contains only letters, digits, `/`, `-`, `_` and `.`, without `..`; it rejects any other slug with `NeonClientError` before a request. Configure the endpoints on `createNeonTools`:
 
 ```ts
 const tools = createNeonTools({
@@ -266,6 +273,18 @@ await tools["api.call"].execute({
 ```
 
 Neon's feedback reporting counts `manual_test`, `neon_agent`, `neon_cli`, `neon_mcp`, and `neon_website` by name and any other `feedbackSource`, including the default, as `other`.
+
+## Organization spending limits
+
+MCP names: `get_organization_spending_limit`, `set_organization_spending_limit`, `disable_organization_spending_limit`, and `delete_organization_spending_limit`.
+
+`organizations.spendingLimit.get` reads the notification threshold, observed current-invoice usage and optional enforcement status. `organizations.spendingLimit.set` takes a positive safe integer `spending_limit_cents` in USD cents (10000 means $100.00). For a new limit, omitting `spending_limit_enabled` defaults suspension on when the organization's `organization_spending_limits_enabled` rollout flag is available. For an existing limit, omission and amount-only updates preserve the saved enforcement setting: existing notification-only limits stay off. Explicit `false` creates a notification-only limit; explicit `true` requests suspension. The tools forward an omitted boolean unchanged and let the API choose the applicable default.
+
+Saving a new limit, enabling suspension on an existing limit, and lowering an enforced amount all succeed before current-invoice usage is observed. The configured `spending_limit_cents` and `spending_limit_enabled` are retained. For enabled limits awaiting an evaluable current-invoice usage observation, `current_usage_cents` and `usage_observed_at` are null, and `status` and `enforcement_status` stay `pending` until evaluation. An existing unexpired spending-limit block stays `reached` while usage is unavailable. New notification-only limits have limit status `off`. Increases and disables need no fresh observation and retain existing recovery behavior; safe increases can use the last observation to stay `active` or await recovery acknowledgement. `organizations.spendingLimit.disable` sends a bodyless POST to `/organizations/{org_id}/billing/spending_limit/disable`, atomically turning off suspension while retaining the current amount or null and notification emails, including concurrent amount changes or deletion. Disabling requires no usage observation. Disable uses the SDK's standard HTTP 423/429/503 retries, honoring `Retry-After`; ambiguous network failures and permanent errors such as HTTP 403/404/405 are not retried. Older servers can reject this endpoint; there is no legacy GET/PUT/DELETE fallback. `organizations.spendingLimit.delete` sends a bodyless DELETE to `/organizations/{org_id}/billing/spending_limit`, removing the threshold, suspension, and notification emails; deleting an unset limit also succeeds. Use disable instead to retain the threshold and emails. The CLI exposes the same deletion as `neon orgs spending-limit delete`. Global rollout gates remain off by default; creating a limit does not enable those gates.
+
+Writes require Organization Admin permission from the API. This additive contract needs the organization spending-limit API rollout; no SDK schema upgrade is required. Missing status is unavailable or unsupported, never proof enforcement is off or applied. Results preserve optional status fields and include operational `notice` alongside any backend warning. Accepted saves do not confirm workload shutdown or recovery: a `pending` limit status applies to enabled limits awaiting an evaluable current-invoice usage observation; enforcement status can also be `pending` while control planes acknowledge a restriction or clear. `applied` does not mean all workloads finished stopping or resuming. Other restrictions may remain.
+
+Billing resets on the first UTC calendar day of each month. Only the current open invoice counts, including when a month contains multiple invoices. Detection can lag by 1-2 hours, actual bills can exceed the threshold, and storage charges continue during suspension. Deleting stored objects requires lifting the restriction. The tools do not compute usage or enforcement decisions. Unsafe int64 values outside JavaScript's exact integer range are rejected rather than rounded.
 
 ## Read-only
 
@@ -359,7 +378,7 @@ await tools["realtime.secret"].execute(
 | `projects.createAndConnect`, `branches.createAndConnect` | `$.connectionString` | `setup` | no |
 | `postgres.roles.list` | `$[*].password` | `setup` | no |
 | `postgres.roles.get`, `postgres.roles.create` | `$.password` | `setup` | no |
-| `postgres.roles.resetPassword` | `$.password` | `setup` | yes |
+| `postgres.roles.update`, `postgres.roles.resetPassword` | `$.password` | `setup` | yes |
 | `credentials.create` | `$.api_token`, `$.s3_secret_access_key` | `setup` | no |
 | `credentials.rotate` | `$.api_token`, `$.s3_secret_access_key` | `setup` | yes |
 | `realtime.secret` | `$.secret` | `setup` | yes |
@@ -392,9 +411,30 @@ An abort `signal` on `execute` or a wait timeout stops the poll, not the create:
 
 `metadata.method` and `metadata.path` name the first request; extra readiness GETs are not listed there.
 
-These public client methods are not tools: `operations.waitFor`, `postgres.roles.password`, `storage.objects.get`, `credentials.reveal`, `logs.loki.labels`, and `logs.loki.labelValues`. Waiting is what the write tools already do. Loki labels are the log fields, so `logs.fields` and `logs.fieldValues` are the discovery tools for both `logs.query` and `logs.loki.queryRange`; the latter returns Loki's response, with lines grouped by stream labels, and nanosecond timestamp strings. `realtime.secret` is a GET that requires approval: it returns the branch's Realtime secret, which an application backend seals queries with. After `realtime.rotateSecret`, it returns the new value once `pending` is `false`. `projects.create` and `branches.create` return the created resource without a connection string; `createAndConnect` returns a URI. `postgres.dataApi.get` returns `{ enabled: false }` for a database without a Data API, where the SDK method throws `NeonNotFoundError`, and adds `enabled: true` to a configured one; a missing branch or database still throws. `triggers.create` and `triggers.update` take the OpenAPI discriminator as a nested `body` field. `credentials.rotate` requires approval and is not idempotent: a lost success already replaced the secret; create a replacement and revoke the rotated credential.
+These public client methods are not tools: `operations.waitFor`, `postgres.roles.password`, `storage.objects.get`, `credentials.reveal`, `logs.loki.labels`, and `logs.loki.labelValues`. Waiting is what the write tools already do.
+
+`realtime.secret` is a GET that requires approval: it returns the branch's Realtime secret, which an application backend seals queries with. After `realtime.rotateSecret`, it returns the new value once `pending` is `false`. `projects.create` and `branches.create` return the created resource without a connection string; `createAndConnect` returns a URI. `postgres.dataApi.get` returns `{ enabled: false }` for a database without a Data API, where the SDK method throws `NeonNotFoundError`, and adds `enabled: true` to a configured one; a missing branch or database still throws. `triggers.create` and `triggers.update` take the OpenAPI discriminator as a nested `body` field. `credentials.rotate` requires approval and is not idempotent: a lost success already replaced the secret; create a replacement and revoke the rotated credential.
+
+## Log query and discovery
+
+| Surface | Use it for | Result and limits |
+| --- | --- | --- |
+| `logs.query` | Structured API v2 filters (AND) or raw LogQL (exclusive; one selector, no parsers or aggregations). | Normalized API v2 records; `limit` caps total tool output across pages and is also sent as each page's API limit. |
+| `logs.fields` / `logs.fieldValues` | Advertised low-cardinality stream labels (not every stored attribute) and their values. | Unadvertised names return `unknown_field`; no matches return an empty list. Check `is_truncated`; no cursor. |
+| `logs.loki.queryRange` | Log streams or `sum by (...) (count_over_time(...[range]))` histograms when the caller needs Loki's native `status`/`data` response. | Streams use nanosecond timestamp strings; matrices use numeric Unix seconds and count strings. Counts cover the preceding range; set `step` to that range to sum points. No cursor; log results hitting `limit` or carrying `warnings` may be incomplete. |
+| SDK-only `logs.loki.labels` / `logs.loki.labelValues` | Native Loki label discovery. | `labels` ignores query/time inputs; `labelValues` applies them. No cursor; check `warnings` for capped results. |
+
+The Loki tool's `step` input is the spacing between histogram points, as seconds (`60`) or a
+Prometheus duration (`1m`); omit it for automatic spacing. Set it to the `count_over_time`
+range for counts that don't overlap.
+
+After `const result = await tool.execute(input)`, narrow
+`result.data.data.resultType` to `"streams"` or `"matrix"` before reading the
+corresponding `stream` or `metric` labels.
 
 ## Roles
+
+`postgres.roles.update` switches a role to `type: "oidc"` or `type: "password"`. OIDC requires an active Vercel Marketplace installation, removes the password, and authenticates with a short-lived Vercel Marketplace OIDC token (see [`@neon/sdk`'s `neon.postgres.roles`](../sdk/README.md#neonpostgresroles)). Switching back returns a new password, so `secrets: "none"` blocks this tool before either switch. The API returns `404` when switching is not enabled for the project, and rejects same-mode switches and OAuth or no-login roles.
 
 `postgres.roles.create` (`create_postgres_roles`) defaults to `access: "admin"`, which joins `neon_superuser`. Pass `read_only` or `read_write` for a least-privilege credential. Scoped roles are created with SQL as the database owner; see [`@neon/sdk`'s `neon.postgres.roles`](../sdk/README.md#neonpostgresroles) for the grants and limits.
 
@@ -580,6 +620,8 @@ Every tool also publishes an `outputSchema` for its `structuredContent`, `{ data
 
 That is an excerpt of `list_branches`. The schema types the fields of `data`, or of each list item, and stops there: a nested object is `{ "type": "object" }`. Enums are strings and extra fields are allowed, so a new API value or field still validates. Descriptions appear only where this package wrote them. The server checks every successful result against this schema, the same check a validating MCP client runs; a result that breaks it becomes an `isError` result reading `Output validation error`. Failures return `{ error }` and are not checked.
 
+Simple nullable arrays publish as `{ "type": ["array", "null"], "items": ... }` on MCP 2. The MCP 1 SDK may serialize the equivalent `anyOf` form when it converts the schema through Zod.
+
 `tool.outputSchema` is the full Zod schema of `data`. Hosts that register tools themselves can publish the same compact form:
 
 ```ts
@@ -609,7 +651,7 @@ const inputSchema = compactJsonSchema(
 );
 ```
 
-That keeps Zod's full date-time patterns. `toMcpInputSchema(tool.inputSchema)` from `@neon/tools/mcp` returns the Standard Schema `registerNeonTools` registers, with `pattern: "Z$"` in its JSON Schema.
+That keeps Zod's full date-time patterns. `toMcpInputSchema(tool.inputSchema)` from `@neon/tools/mcp` returns the Standard Schema `registerNeonTools` registers, with `pattern: "Z$"` and without the ±`Number.MAX_SAFE_INTEGER` bounds Zod adds to integers in its JSON Schema.
 
 For a remote MCP server that already authenticated the client, omit `apiKey` at construction. `registerNeonTools` sends `authInfo.token` as the Bearer credential: MCP 2.x `http.authInfo.token`, MCP 1.x `authInfo.token`. The host must put a Neon API key or Neon OAuth access token there. A present `authInfo` with an empty token is an error, not a fall back to a constructor key.
 
@@ -632,7 +674,7 @@ MCP 1.x still receives Zod input schemas, including their `.describe()` copy. Ge
 
 The adapter returns both text content and object-valued `structuredContent`. Execution failures use `isError: true` with `{ error: { message, name, kind, status, code, source, timeoutMs, requestId, reason, operationId } }` when those fields exist on the thrown error. A wait timeout has `kind: "timeout"` and `source: "wait"`.
 
-MCP annotations are advisory; the protocol does not enforce approval. Tools expose `neon/requiresApproval` in MCP `_meta`. Hosts must read that value and enforce their own approval policy before execution.
+MCP annotations are advisory; the protocol does not enforce approval. Published annotations omit `readOnlyHint: false`, the protocol default; internal tool annotations keep the explicit flag. Tools expose `neon/requiresApproval` in MCP `_meta`. Hosts must read that value and enforce their own approval policy before execution.
 
 ## Eve
 

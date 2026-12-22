@@ -7,7 +7,8 @@ import {
 } from "ai";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { neon } from "../src/index.js";
+import { createNeon, neon } from "../src/index.js";
+import type { NeonCatalogModelId } from "../src/lib/neon-chat-options.js";
 import {
 	assertGatewayEnv,
 	expectNoHardFailureWarnings,
@@ -21,6 +22,7 @@ import {
 
 const PROMPT = "Reply with exactly three words.";
 const SYSTEM = "You are a terse assistant. Never use more than three words.";
+const GEMINI_FLASH = "gemini-3-8-flash" satisfies NeonCatalogModelId;
 
 const summarySchema = z.object({
 	topic: z.string(),
@@ -79,21 +81,39 @@ function modelOptions(family: MatrixFamily) {
 	};
 }
 
+function formatDiagnostic(fields: {
+	finishReason: string;
+	rawFinishReason: string | undefined;
+	text: string;
+	rawUsage: unknown;
+	requestId: string | undefined;
+}): string {
+	return [
+		`finishReason=${fields.finishReason}`,
+		`rawFinishReason=${JSON.stringify(fields.rawFinishReason)}`,
+		`text=${JSON.stringify(fields.text)}`,
+		`usage=${JSON.stringify(fields.rawUsage)}`,
+		`requestId=${fields.requestId ?? "none"}`,
+	].join(" ");
+}
+
 assertGatewayEnv();
 
 const served = await fetchServedModelIds();
 
 describe("e2e — Neon AI Gateway capability matrix", () => {
 	it("serves every model the matrix pins", () => {
-		const missing = Object.entries(MATRIX_MODELS)
+		const pins = {
+			...MATRIX_MODELS,
+			"Gemini sampling and reasoning": GEMINI_FLASH,
+		};
+		const missing = Object.entries(pins)
 			.filter(([, modelId]) => !served.has(modelId))
-			.map(([family, modelId]) => `${family} (${modelId})`);
+			.map(([probe, modelId]) => `${probe} (${modelId})`);
 		expect(
 			missing,
-			`The gateway no longer serves ${missing.length} of the ${
-				Object.keys(MATRIX_MODELS).length
-			} pinned models, so those families' cases below skipped and proved nothing. ` +
-				"Pick a replacement id per family in e2e/helpers.ts, or restore the account's access.",
+			`Missing from /v1/models: ${missing.join(", ")}. ` +
+				"Restore access or update MATRIX_MODELS (e2e/helpers.ts) or GEMINI_FLASH (this file)",
 		).toEqual([]);
 	});
 
@@ -269,41 +289,96 @@ describe("e2e — Neon AI Gateway capability matrix", () => {
 
 	describe("Gemini image model — image output on chat completions", () => {
 		const IMAGE_MODEL = "gemini-3-1-flash-image";
+		const IMAGE_PROMPT =
+			"Generate an image of a red circle on a white background.";
 		const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47];
 
-		it("generateText returns the image in result.files", async () => {
-			const result = await withRateLimitRetry(() =>
-				generateText({
-					model: neon(IMAGE_MODEL),
-					prompt: "Generate an image of a red circle on a white background.",
-				}),
+		interface ImageOutcome {
+			files: ReadonlyArray<{ mediaType: string; uint8Array: Uint8Array }>;
+			text: string;
+			finishReason: string;
+			rawFinishReason: string | undefined;
+			outputTokens: number | undefined;
+			rawUsage: unknown;
+			requestId: string | undefined;
+		}
+
+		// gemini-3-1-flash-image intermittently ends a 200 response with
+		// finishReason "other", zero completion tokens, and neither text nor
+		// an image (spending only reasoning tokens). Retry once only on that
+		// exact empty upstream completion so a broken image parser (where
+		// finishReason is "stop" and outputTokens > 0) still fails immediately.
+		const isEmptyUpstreamImageCompletion = (outcome: ImageOutcome) =>
+			outcome.files.length === 0 &&
+			outcome.text.length === 0 &&
+			outcome.finishReason === "other" &&
+			(outcome.outputTokens ?? 0) === 0;
+
+		const runWithEmptyImageRetry = async (
+			run: () => Promise<ImageOutcome>,
+		): Promise<ImageOutcome> => {
+			const first = await withRateLimitRetry(run);
+			if (!isEmptyUpstreamImageCompletion(first)) {
+				return first;
+			}
+			console.warn(
+				`${IMAGE_MODEL} returned an empty upstream completion (${formatDiagnostic(first)}); retrying once`,
 			);
-			expect(
-				result.files,
-				`finishReason=${result.finishReason} text=${JSON.stringify(result.text)} usage=${JSON.stringify(result.usage.raw)}`,
-			).toHaveLength(1);
-			expect(result.files[0].mediaType).toBe("image/png");
-			expect([...result.files[0].uint8Array.subarray(0, 4)]).toEqual(
+			return withRateLimitRetry(run);
+		};
+
+		it("generateText returns the image in result.files", async () => {
+			const outcome = await runWithEmptyImageRetry(async () => {
+				const result = await generateText({
+					model: neon(IMAGE_MODEL),
+					prompt: IMAGE_PROMPT,
+				});
+				return {
+					files: result.files,
+					text: result.text,
+					finishReason: result.finishReason,
+					rawFinishReason: result.rawFinishReason,
+					outputTokens: result.usage.outputTokens,
+					rawUsage: result.usage.raw,
+					requestId: result.response.headers?.["x-request-id"],
+				};
+			});
+			expect(outcome.files, formatDiagnostic(outcome)).toHaveLength(1);
+			expect(outcome.files[0].mediaType).toBe("image/png");
+			expect([...outcome.files[0].uint8Array.subarray(0, 4)]).toEqual(
 				PNG_MAGIC,
 			);
 		}, 180_000);
 
 		it("streamText emits the image as a file part", async () => {
-			const files = await withRateLimitRetry(async () => {
+			const outcome = await runWithEmptyImageRetry(async () => {
 				const result = streamText({
 					model: neon(IMAGE_MODEL),
-					prompt: "Generate an image of a red circle on a white background.",
+					prompt: IMAGE_PROMPT,
 				});
 				const streamed = [];
 				for await (const part of result.fullStream) {
 					if (part.type === "file") streamed.push(part.file);
 				}
 				expect(await result.files).toHaveLength(streamed.length);
-				return streamed;
+				const usage = await result.usage;
+				return {
+					files: streamed,
+					text: await result.text,
+					finishReason: await result.finishReason,
+					rawFinishReason: await result.rawFinishReason,
+					outputTokens: usage.outputTokens,
+					rawUsage: usage.raw,
+					requestId: (await result.response).headers?.[
+						"x-request-id"
+					],
+				};
 			});
-			expect(files).toHaveLength(1);
-			expect(files[0].mediaType).toBe("image/png");
-			expect([...files[0].uint8Array.subarray(0, 4)]).toEqual(PNG_MAGIC);
+			expect(outcome.files, formatDiagnostic(outcome)).toHaveLength(1);
+			expect(outcome.files[0].mediaType).toBe("image/png");
+			expect([...outcome.files[0].uint8Array.subarray(0, 4)]).toEqual(
+				PNG_MAGIC,
+			);
 		}, 180_000);
 	});
 
@@ -322,7 +397,7 @@ describe("e2e — Neon AI Gateway capability matrix", () => {
 				dropped: ["frequencyPenalty", "presencePenalty"],
 			},
 			{
-				model: "gemini-3-6-flash",
+				model: GEMINI_FLASH,
 				dropped: [
 					"temperature",
 					"topP",
@@ -377,12 +452,10 @@ describe("e2e — Neon AI Gateway capability matrix", () => {
 	// either way. Asserted live because the claim was about the gateway.
 	describe("reasoningEffort on Gemini", () => {
 		it("changes how much the model reasons", async () => {
-			// gemini-3-6-flash answers `minimal` with a 400 ("Thinking level is
-			// unsupported: THINKING_LEVEL_MINIMAL"), so the low end is `low`.
 			const reason = async (effort: "low" | "high") => {
 				const result = await withRateLimitRetry(() =>
 					generateText({
-						model: neon("gemini-3-6-flash"),
+						model: neon(GEMINI_FLASH),
 						prompt: "A farmer has 17 sheep. All but 9 run away. How many remain? Think it through.",
 						maxOutputTokens: 900,
 						providerOptions: { neon: { reasoningEffort: effort } },
@@ -411,36 +484,105 @@ describe("e2e — Neon AI Gateway capability matrix", () => {
 	});
 
 	describe("array content normalization on the chat route", () => {
-		// The gateway returns gemini-4-argon `message.content` as an array of
-		// text parts on every non-streaming response; the provider normalizes
-		// it to the OpenAI Chat Completions contract. Its streamed deltas are
-		// strings, so the streamText case is a sanity check on the same model.
-		// gpt-oss, which this block covered first (#308), returns a string now.
+		// gemini-3-pro-image returns array `content` (`reasoning` + `text`) on
+		// both non-streaming and streaming `/v1/chat/completions` responses.
+		// Its reasoning tokens need headroom under the output cap.
+		const ARRAY_CONTENT_MODEL = "gemini-3-pro-image";
+		const ARRAY_CONTENT_PROMPT =
+			"Reply with exactly three words of plain text. Do not generate an image.";
+
 		it("generateText works and does not throw on the array shape", async () => {
-			const result = await withRateLimitRetry(() =>
-				generateText({
-					model: neon("gemini-4-argon"),
-					prompt: "Reply with exactly three words.",
-					maxOutputTokens: 512,
+			let rawContent: unknown;
+			const recording = createNeon({
+				fetch: async (input, init) => {
+					const response = await fetch(input, init);
+					if (response.ok) {
+						const body = (await response.clone().json()) as {
+							choices?: Array<{
+								message?: { content?: unknown };
+							}>;
+						};
+						rawContent = body.choices?.[0]?.message?.content;
+					}
+					return response;
+				},
+			});
+			const result = await withRateLimitRetry(() => {
+				rawContent = undefined;
+				return generateText({
+					model: recording(ARRAY_CONTENT_MODEL),
+					prompt: ARRAY_CONTENT_PROMPT,
+					maxOutputTokens: 4096,
+				});
+			});
+			expect(
+				Array.isArray(rawContent),
+				`${ARRAY_CONTENT_MODEL} returned non-array content (${typeof rawContent}); pick another model that still returns array content or retire the normalizer`,
+			).toBe(true);
+			expect(
+				result.text.trim().length,
+				formatDiagnostic({
+					finishReason: result.finishReason,
+					rawFinishReason: result.rawFinishReason,
+					text: result.text,
+					rawUsage: result.usage.raw,
+					requestId: result.response.headers?.["x-request-id"],
 				}),
-			);
-			expect(result.text.trim().length).toBeGreaterThan(0);
+			).toBeGreaterThan(0);
 		}, 180_000);
 
 		it("streamText returns text", async () => {
-			const text = await withRateLimitRetry(async () => {
+			let rawStreamPromise: Promise<string> | undefined;
+			const recording = createNeon({
+				fetch: async (input, init) => {
+					const response = await fetch(input, init);
+					if (response.ok) {
+						rawStreamPromise = response.clone().text();
+					}
+					return response;
+				},
+			});
+			const outcome = await withRateLimitRetry(async () => {
+				rawStreamPromise = undefined;
 				const result = streamText({
-					model: neon("gemini-4-argon"),
-					prompt: "Reply with exactly three words.",
-					maxOutputTokens: 512,
+					model: recording(ARRAY_CONTENT_MODEL),
+					prompt: ARRAY_CONTENT_PROMPT,
+					maxOutputTokens: 4096,
 				});
 				let collected = "";
 				for await (const part of result.textStream) {
 					collected += part;
 				}
-				return collected;
+				const rawSse = (await rawStreamPromise) ?? "";
+				const sawArrayDelta = rawSse.split(/\r?\n/).some((line) => {
+					if (!line.startsWith("data:")) return false;
+					const payload = line.slice(5).trim();
+					if (!payload || payload === "[DONE]") return false;
+					const parsed = JSON.parse(payload) as {
+						choices?: Array<{ delta?: { content?: unknown } }>;
+					};
+					return Array.isArray(parsed.choices?.[0]?.delta?.content);
+				});
+				const usage = await result.usage;
+				return {
+					sawArrayDelta,
+					text: collected,
+					finishReason: await result.finishReason,
+					rawFinishReason: await result.rawFinishReason,
+					rawUsage: usage.raw,
+					requestId: (await result.response).headers?.[
+						"x-request-id"
+					],
+				};
 			});
-			expect(text.trim().length).toBeGreaterThan(0);
+			expect(
+				outcome.sawArrayDelta,
+				`${ARRAY_CONTENT_MODEL} stream returned no array delta.content frames; pick another model that still returns array content or retire the normalizer`,
+			).toBe(true);
+			expect(
+				outcome.text.trim().length,
+				formatDiagnostic(outcome),
+			).toBeGreaterThan(0);
 		}, 180_000);
 	});
 });

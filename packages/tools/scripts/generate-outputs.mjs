@@ -12,11 +12,13 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { patchOpenApi } from "../../sdk/scripts/patch-openapi.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const specPath = resolve(here, "../../sdk/spec/neon-openapi.json");
 const outPath = resolve(here, "../src/generated/output.gen.ts");
 const document = JSON.parse(readFileSync(specPath, "utf8"));
+patchOpenApi(document);
 const components = document.components.schemas;
 
 const refName = (reference) => {

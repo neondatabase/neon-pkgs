@@ -1,5 +1,45 @@
 # @neon/realtime-react
 
+## 0.3.0
+
+### Minor Changes
+
+- aaa2980: Add raw on-demand subscriptions and parent-bound subset reads. Subscribe with `mode: "on-demand"` to receive keyed changes without a full initial download, then call `readSubset()` to merge authorized data as needed. Read results include the original row count and final row before newer changes are replayed. Cancellation, resets and subscription cleanup settle outstanding reads; shared automatic renewal also supports this mode.
+
+  The SDK now requires a proxy serving `neon.realtime.v4`, for eager subscriptions too. Deploy the compatible proxy before upgrading the SDK. Existing versioned schema exports retain their original contracts.
+
+  Multiplexed on-demand subscriptions allocate finite-read IDs in dispatch order, preserving independent read queues without disconnecting their shared connection.
+
+  Outstanding subset reads reject immediately when parent row parsing fails, without waiting for the server to acknowledge unsubscription or closing other subscriptions on the shared connection.
+
+  React and TanStack integrations require core `^0.3.0` at this protocol compatibility boundary. Their minor releases keep existing 0.2-core installations on compatible adapter versions.
+
+  Reject detached subset reads even when malformed-frame error handling throws.
+  Epoch resets mark invalidated reads retryable so callers can issue a fresh read;
+  closure invalidations remain non-retryable and reads are not retried automatically.
+  Sealed-subset validation errors name the invalid field without echoing credentials.
+
+### Patch Changes
+
+- 27f64ff: Docs: say where the Realtime endpoint URL and `db` come from. README examples use the endpoint URL instead of a `wss://live.neon.tech/...` placeholder and explain `db`, the `url` TSDoc notes that an `https:` URL is also accepted, and the `@neon/realtime` README lists its runtime dependencies.
+- 1c71dec: Add optional automatic renewal to raw and materialized subscriptions. Supply an application-owned `sealer.seal` callback, then call `subscription.autoRenew()` to schedule renewal before expiry and retry temporary failures. Stopping renewal or closing the subscription cancels pending sealing work and ignores late results; manual `renew()` remains available.
+
+  React, TanStack DB and trusted server subscriptions now delegate scheduling to the shared subscription layer. React and TanStack keep their existing `refreshQuery` options and retain the newest sealed query across subscription restarts. Their minimum `@neon/realtime` peer version in this release is 0.3.0.
+
+- Updated dependencies [aaa2980]
+- Updated dependencies [aaa2980]
+- Updated dependencies [aaa2980]
+- Updated dependencies [2a8cddc]
+- Updated dependencies [aaa2980]
+- Updated dependencies [aaa2980]
+- Updated dependencies [84cb577]
+- Updated dependencies [84cb577]
+- Updated dependencies [27f64ff]
+- Updated dependencies [080d984]
+- Updated dependencies [aaa2980]
+- Updated dependencies [1c71dec]
+  - @neon/realtime@0.3.0
+
 ## 0.2.0
 
 ### Minor Changes

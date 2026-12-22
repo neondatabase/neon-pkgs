@@ -1,5 +1,148 @@
 # @neon/tools
 
+## 4.0.1
+
+### Patch Changes
+
+- aaedecf: The `functions.customDomains.register` tool now explains when an organization-owned project is required and which TXT record to publish before registration if DNS verification is enforced.
+- Updated dependencies [aaedecf]
+  - @neon/sdk@8.0.1
+  - @neon/effect@0.6.1
+
+## 4.0.0
+
+### Major Changes
+
+- cccecff: Add `step` to Loki range queries in `neon.logs.loki.queryRange({ step })` and the `logs.loki.queryRange` tool. `LokiQueryRangeResponse.data` is now a union of `streams` and `matrix` results, with histogram series typed as `LokiMetricSeries`; check `data.resultType` (`result.data.data.resultType` for tool results) before reading `stream` or `metric` labels.
+
+### Patch Changes
+
+- Updated dependencies [cccecff]
+  - @neon/sdk@8.0.0
+  - @neon/effect@0.6.0
+
+## 3.4.2
+
+### Patch Changes
+
+- 1c5c5f9: `schema.describeTable` (`describe_table_schema` over MCP) now lists the indexes of a partitioned table and of a materialized view. It returned an empty `indexes` list for both.
+
+## 3.4.1
+
+### Patch Changes
+
+- 885fcaa: `docs.get` (`get_doc`) throws `NeonClientError` without a request when the slug doesn't start with a letter or digit or contains anything other than letters, digits, `/`, `-`, `_` and `.`, such as a percent escape, `?`, `#` or whitespace. Such a slug used to change the requested URL, so the tool threw a plain `Error` on neon.com's 400 or 403, or returned a different page.
+
+## 3.4.0
+
+### Minor Changes
+
+- aabbf16: `functions.deploy` accepts and returns `concurrency`, the per-instance WebSocket connection limit. On supported projects, you can change it without uploading a new bundle.
+
+### Patch Changes
+
+- Updated dependencies [aabbf16]
+  - @neon/sdk@7.25.0
+
+## 3.3.2
+
+### Patch Changes
+
+- 621f3d8: The `logs.loki.queryRange` tool description and `neon logs loki --help` now document `sum by (...) (count_over_time(...))` count queries and string metadata filters such as `{entity_type="pg_endpoint"} | log_source="postgres"`. The tool's output schema types the `matrix` that count queries return.
+
+## 3.3.1
+
+### Patch Changes
+
+- 656893f: `queries.listSlow` (`list_slow_queries`) returns only statements that ran in the selected database. Before, it ranked statements from every database on the compute, so another database's queries could fill the result.
+
+## 3.3.0
+
+### Minor Changes
+
+- 4eaacbb: Restore `config` on `functions.deploy` input and output schemas now that Functions config variables are enabled across Neon projects, and describe `environment` as write-only secret variables.
+
+## 3.2.2
+
+### Patch Changes
+
+- Updated dependencies [bee0bd2]
+  - @neon/sdk@7.24.1
+  - @neon/effect@0.5.20
+
+## 3.2.1
+
+### Patch Changes
+
+- bee0bd2: Clarify current log query and discovery choices in tool descriptions, input descriptions, and README.
+
+## 3.2.0
+
+### Minor Changes
+
+- 02c4e8d: Pass `parent_lsn` or `parent_timestamp` to `branches.create` to recover data from a point within the parent's restore window. Omit both to branch from the latest data.
+
+## 3.1.0
+
+### Minor Changes
+
+- 52fcea3: Publish MCP names `get_organization_spending_limit`, `set_organization_spending_limit`, and `disable_organization_spending_limit`. Extend organization spending-limit tools with observed usage and asynchronous enforcement status. New limits default to suspension when rollout is available; omitted enforcement preserves existing limits, including notification-only settings. Explicit false creates notifications only. Add a disable tool using the atomic bodyless POST endpoint to preserve the current amount or null and emails, including concurrent changes or deletion. Disabling requires server support and uses the SDK's standard HTTP 423/429/503 retries without retrying ambiguous network failures or using a legacy fallback. Limits save successfully before current-invoice usage is observed, retaining the amount and enabled setting. Enabled limits awaiting an evaluable current-invoice usage observation have null usage and observation time with pending limit and enforcement status until evaluation; new notification-only limits have limit status off. Existing unexpired blocks stay reached while usage is unavailable. Increases and disables need no fresh observation and retain existing recovery behavior, including safe increases using the last observation to stay active or await recovery acknowledgement. Validate integer cents without precision loss and retain monitoring-delay and storage-charge guidance.
+- 77b736a: Add `postgres.roles.update` to switch a Postgres role between password and OIDC authentication, and refresh generated OpenAPI schemas and tool definitions.
+
+### Patch Changes
+
+- 52fcea3: Reduce MCP catalog size by omitting the protocol's default-false readOnlyHint from published annotations. Internal annotations, other advisory hints, and approval metadata are preserved.
+- 52fcea3: Reduce MCP output-schema size by publishing simple nullable arrays with a shared items schema. Accepted output values and returned data are unchanged.
+- 52fcea3: Keep spending-limit tool help within the MCP catalog budget by removing duplicated suspension defaults from the set-tool description. Input help and result notices retain the defaults, saved-mode preservation, and notifications-only guidance. Preserve unrelated organization help, including showing and storing one-time API keys.
+- 52fcea3: Publish `delete_organization_spending_limit` using the existing admin-only spending-limit delete tool. Delete removes the threshold, suspension, and notification emails; use `disable_organization_spending_limit` to retain the threshold and emails. Delete requires approval and is unavailable in read-only mode.
+- 52fcea3: Give generic Organization Admin guidance for organization permission denials across MCP tools. Reserve Organization Billing guidance for spending-limit denials.
+- Updated dependencies [77b736a]
+  - @neon/sdk@7.24.0
+  - @neon/effect@0.5.19
+
+## 3.0.0
+
+### Major Changes
+
+- c64f85c: `functions.deploy` omits `config` from its input and output schemas until Functions config variables reach GA, and describes `environment` as all environment variables. Projects with config variables enabled can still pass `config` through `@neon/sdk`'s `neon.functions.deploy`.
+
+## 2.23.1
+
+### Patch Changes
+
+- 3864db3: `queryTuning.complete` now applies `suggested_sql_statements` one at a time, in order, outside a transaction, so `CREATE INDEX CONCURRENTLY` works. When one of several statements fails, the rest are skipped and the error says how many were already applied.
+- Updated dependencies [7596337]
+  - @neon/sdk@7.23.1
+  - @neon/effect@0.5.18
+
+## 2.23.0
+
+### Minor Changes
+
+- c3f03ac: The `consumption.perProjectV2` and `consumption.perBranchV2` tools take a `group_by` input (`model`) that splits AI Gateway metrics per model, and their results carry each value's `model`. `functions.deploy` accepts the `python314` runtime, and project settings add `postgres_telemetry_enabled`. `registerNeonTools` from `@neon/tools/mcp` no longer publishes the ±`Number.MAX_SAFE_INTEGER` bounds Zod adds to integer inputs; the tools still validate them.
+
+### Patch Changes
+
+- Updated dependencies [e05a45a]
+- Updated dependencies [a494710]
+- Updated dependencies [4b3e668]
+- Updated dependencies [9149ca9]
+- Updated dependencies [c3f03ac]
+  - @neon/sdk@7.23.0
+  - @neon/effect@0.5.17
+
+## 2.22.1
+
+### Patch Changes
+
+- e3645e3: Regenerate schemas from the refreshed Neon OpenAPI spec; no tool input or output changed.
+- e7f48be: A SQL statement still running when the SQL-over-HTTP request stops waiting for a response (300 seconds by default in Node) now throws `NeonClientError` saying Neon stopped it and to run longer statements over a direct Postgres connection, instead of a network error.
+- 553e34e: When a mutation's wait for its operations times out, the error now names the project, branch, and compute, lists the operations still running, and says to wait for them to finish and check the current state before retrying.
+- Updated dependencies [e3645e3]
+- Updated dependencies [553e34e]
+  - @neon/sdk@7.22.0
+  - @neon/effect@0.5.16
+
 ## 2.22.0
 
 ### Minor Changes

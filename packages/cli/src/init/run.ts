@@ -22,7 +22,7 @@ import {
 	initCmd,
 } from "../commands/config.js";
 import type { EnvPullProps, PullOutcome } from "../commands/env.js";
-import { quoteFlagValue, runLink } from "../commands/link.js";
+import { runLink } from "../commands/link.js";
 import { defaultDir } from "../config.js";
 import {
 	CONFIG_INIT_SERVICES,
@@ -46,9 +46,15 @@ import {
 	unusablePluginsCommands,
 } from "../plugins/targets.js";
 import { hasNeonConfigFile } from "../project.js";
+import { SKILLS_MIN_NODE, skillsNodeError } from "../skills/run.js";
 import { skillsInstallableAgents } from "../skills/targets.js";
 import type { CommonProps } from "../types.js";
-import { getCliName } from "../utils/cli_name.js";
+import {
+	commandLine,
+	type FlagPairs,
+	getCliName,
+	quoteFlagValue,
+} from "../utils/cli_name.js";
 import {
 	inferPackageManager,
 	type PackageManager,
@@ -108,6 +114,7 @@ import {
 	PROGRESS,
 	PROJECT_PINNED_OFFLINE,
 	signInStoppedNext,
+	skillsNeedNodeNext,
 	skippedLinkNext,
 	toolingFailedNext,
 	unattendedUnauthedNext,
@@ -120,6 +127,7 @@ import {
 	type InitFunnelAgentSetup,
 	type InitFunnelErrorStep,
 	type InitFunnelOutcome,
+	initErrorCode,
 	initStartProperties,
 	recordInitError,
 	recordInitExit,
@@ -257,6 +265,8 @@ export type InitProps = CommonProps & {
 	detectAgent?: () => AgentType | null;
 	hasLocalCredentials?: (configDir: string) => boolean;
 	hasProjectPlugins?: (cwd: string) => Promise<boolean>;
+	/** The running Node.js version (tests). Defaults to `process.version`. */
+	nodeVersion?: string;
 };
 
 const isLinked = (contextFile: string): boolean => {
@@ -264,20 +274,16 @@ const isLinked = (contextFile: string): boolean => {
 	return typeof projectId === "string" && projectId.length > 0;
 };
 
-type FlagPairs = [string, string | undefined][];
-
-const commandLine = (command: string, pairs: FlagPairs): string =>
-	[
-		`${getCliName()} ${command}`,
-		...pairs.flatMap(([flag, value]) =>
-			value === undefined ? [] : [`${flag} ${quoteFlagValue(value)}`],
-		),
-	].join(" ");
-
 const deferredLinkCommands = (
 	props: InitProps,
 	inputs: InitLinkInputs,
-): { login: string; link: string; envPull: string; saveKey: string } => {
+): {
+	login: string;
+	link: string;
+	claimCreate: string;
+	envPull: string;
+	saveKey: string;
+} => {
 	const session: FlagPairs = [
 		["--profile", props.profile],
 		[
@@ -302,6 +308,13 @@ const deferredLinkCommands = (
 			...context,
 			...session,
 		]),
+		// `claim create` refuses --profile.
+		claimCreate: commandLine("claim create", [
+			["--project-name", inputs.projectName],
+			["--region-id", inputs.regionId],
+			...context,
+			session[1],
+		]),
 		envPull: commandLine("env pull", [...context, ...session]),
 		// `--api-key -` refuses a terminal on stdin, so the key is piped in.
 		saveKey: `echo "$KEY" | ${commandLine(
@@ -322,7 +335,6 @@ const initSignInGuidance = (
 		explicitProfile: Boolean(
 			props.profile?.trim() || process.env.NEON_PROFILE?.trim(),
 		),
-		offerClaimable: false,
 		audience: authAudience(),
 		commands: { signIn: commands.login, saveKey: commands.saveKey },
 	});
@@ -364,6 +376,19 @@ const warnUnusablePluginCommands = (
 				pluginsCommandProblemText(row),
 			);
 		}
+	}
+};
+
+const warnSkippedAgents = (
+	missing: readonly UnusablePluginsCommand[],
+): void => {
+	for (const row of missing) {
+		log.warning(
+			'Skipping %s: "%s" was not found on PATH. To set it up anyway, pass --agent %s.',
+			getAgentDisplayName(row.agent),
+			row.command.name,
+			row.agent,
+		);
 	}
 };
 
@@ -577,6 +602,7 @@ export const runInit = async (props: InitProps): Promise<void> => {
 	const contextFile = resolve(cwd, props.contextFile);
 	const yes = props.yes === true;
 	const analytics = props.analytics !== false;
+	const nodeVersion = props.nodeVersion ?? process.version;
 	const named = resolveNamedAgents(props.agent ?? []);
 	assertNamedAgentTooling(named, "init", yes ? { yes: true } : undefined);
 	assertAgentSetupFlags({
@@ -787,7 +813,30 @@ export const runInit = async (props: InitProps): Promise<void> => {
 		};
 		const unavailablePluginAgents = (): AgentType[] =>
 			unusablePluginCommands().map((row) => row.agent);
+		// Copilot CLI and Grok Build are detected from config paths (~/.copilot, a project
+		// .mcp.json, .grok) that exist without their CLI installed.
+		const installedDetectedAgents = (): AgentType[] => {
+			const missing = new Set(
+				missingPluginCommands().map((row) => row.agent),
+			);
+			return detection.detectedAgents.filter((id) => !missing.has(id));
+		};
+		let warnedSkipped = false;
+		const unattendedDetectedAgents = (): AgentType[] => {
+			if (named.length > 0) {
+				return detection.detectedAgents;
+			}
+			if (!warnedSkipped) {
+				warnedSkipped = true;
+				warnSkippedAgents(missingPluginCommands());
+			}
+			return installedDetectedAgents();
+		};
 
+		// An unreadable stored credential still links, so the link step reports it, but cannot
+		// mint an MCP key, so MCP defaults to OAuth as it does when signed out.
+		const canMintMcpKey =
+			detection.authenticated && !detection.credentialUnreadable;
 		let tooling: InitToolingPlan = { setup: "skip" };
 		let mcpAuth: InitMcpAuthChoice | undefined = props.mcpAuth;
 		let mcpAuthChosen = props.mcpAuth !== undefined;
@@ -795,6 +844,8 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			props.mcpConfigLocation ?? "global";
 		let selectedSkills: readonly string[] | undefined = props.skill;
 		let delayMcp = false;
+		// Defaults install what this Node.js can run. Skills the user asked for still fail.
+		let defaultAgentSetup = recommended;
 
 		if (recommended) {
 			tooling =
@@ -805,15 +856,15 @@ export const runInit = async (props: InitProps): Promise<void> => {
 							unavailablePluginAgents(),
 						)
 					: recommendedTooling(
-							detection.detectedAgents,
+							unattendedDetectedAgents(),
 							unavailablePluginAgents(),
 						);
-			if (named.length === 0 && detection.detectedAgents.length === 0) {
+			if (named.length === 0 && unattendedDetectedAgents().length === 0) {
 				printInitProgress(NO_AGENTS_FALLBACK_STATUS);
 			}
 			warnUnusablePluginCommands(unusablePluginCommands(), tooling);
 			mcpAuth =
-				!detection.authenticated &&
+				!canMintMcpKey &&
 				(tooling.setup === "skills-mcp" || tooling.setup === "mixed")
 					? "oauth"
 					: mcpAuth;
@@ -830,8 +881,9 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			if (inferred.kind === "skip") {
 				tooling = { setup: "skip" };
 			} else if (inferred.kind === "auto") {
+				defaultAgentSetup = true;
 				const autoAgents =
-					named.length > 0 ? named : detection.detectedAgents;
+					named.length > 0 ? named : unattendedDetectedAgents();
 				tooling = splitInitTooling(
 					autoAgents,
 					mcpConfigLocation,
@@ -859,22 +911,18 @@ export const runInit = async (props: InitProps): Promise<void> => {
 						pickOrDetectAgents({
 							named,
 							available,
-							detected: detection.detectedAgents,
+							// Without a picker this list is installed as is; a picker lets the user
+							// opt in, so it lists the agent unchecked.
+							detected:
+								props.pickAgents === undefined &&
+								!detection.interactive
+									? unattendedDetectedAgents()
+									: detection.detectedAgents,
 							// Detected agents are not run before the user picks; installing a
 							// picked agent probes its command.
+							preselected: installedDetectedAgents(),
 							...(setup === "plugin"
-								? {
-										preselected:
-											detection.detectedAgents.filter(
-												(id) =>
-													!missingPluginCommands().some(
-														(row) =>
-															row.agent === id,
-													),
-											),
-										unusableCommands:
-											missingPluginCommands(),
-									}
+								? { unusableCommands: missingPluginCommands() }
 								: {}),
 							interactive: detection.interactive,
 							setup,
@@ -954,14 +1002,12 @@ export const runInit = async (props: InitProps): Promise<void> => {
 								(yes
 									? undefined
 									: await pickAuth?.({
-											authenticated:
-												detection.authenticated,
+											authenticated: canMintMcpKey,
 										}));
 							mcpAuthChosen = chosenAuth !== undefined;
 							mcpAuth =
 								chosenAuth ??
-								(detection.authenticated &&
-								props.claimable !== true
+								(canMintMcpKey && props.claimable !== true
 									? "api-key"
 									: "oauth");
 						}
@@ -984,7 +1030,7 @@ export const runInit = async (props: InitProps): Promise<void> => {
 		if (
 			mcpAuth === undefined &&
 			usesMcp &&
-			(!detection.authenticated || props.claimable === true)
+			(!canMintMcpKey || props.claimable === true)
 		) {
 			mcpAuth = "oauth";
 		}
@@ -1006,14 +1052,18 @@ export const runInit = async (props: InitProps): Promise<void> => {
 		// Reported after project setup, so an agent that cannot install does not leave the
 		// directory without the link and neon.ts it asked for.
 		const toolingFailures: {
-			kind: ToolingStep["kind"];
+			step: ToolingStep;
 			command: string;
 			error: unknown;
 		}[] = [];
+		let skippedSkillsCommand: string | undefined;
 		const reportedTooling = (): InitToolingPlan => {
 			const dropped = new Set(
-				toolingFailures.map((failure) => failure.kind),
+				toolingFailures.map((failure) => failure.step.kind),
 			);
+			if (skippedSkillsCommand !== undefined) {
+				dropped.add("skills");
+			}
 			if (
 				mcpState.error !== undefined ||
 				mcpState.deferredPin !== undefined
@@ -1024,20 +1074,50 @@ export const runInit = async (props: InitProps): Promise<void> => {
 		};
 		const agentsRow = (): string => {
 			const reported = reportedTooling();
-			return toolingFailures.length > 0 && reported.setup === "skip"
+			return (toolingFailures.length > 0 ||
+				skippedSkillsCommand !== undefined) &&
+				reported.setup === "skip"
 				? AGENTS_NOT_INSTALLED
 				: agentsRowValue({
 						tooling: reported,
 						installed: funnel.agentsInstalled,
 					});
 		};
-		const toolingFailedNextLines = (): string[] =>
-			toolingFailedNext(
-				toolingFailures.map((failure) => ({
-					kind: failure.kind,
-					command: failure.command,
-				})),
+		const toolingFailedNextLines = (): string[] => {
+			const gitFailures = toolingFailures.filter(
+				(failure) => initErrorCode(failure.error) === "GIT_NOT_FOUND",
 			);
+			const gitPluginAgents = gitFailures.flatMap((failure) =>
+				failure.step.kind === "plugins"
+					? (failure.step.options.agents ?? [])
+					: [],
+			);
+			const mcpAgents = mcpInstallableAgents("global").filter((id) =>
+				gitPluginAgents.includes(id),
+			);
+			return joinNext(
+				toolingFailedNext(
+					toolingFailures.map((failure) => ({
+						kind: failure.step.kind,
+						command: failure.command,
+						needsGit: gitFailures.includes(failure),
+					})),
+					mcpAgents.length === 0
+						? undefined
+						: [
+								`${getCliName()} mcp -y --oauth`,
+								...mcpAgents.map((agent) => `--agent ${agent}`),
+							].join(" "),
+				),
+				skippedSkillsCommand === undefined
+					? []
+					: skillsNeedNodeNext({
+							required: SKILLS_MIN_NODE,
+							found: nodeVersion,
+							command: skippedSkillsCommand,
+						}),
+			);
+		};
 		const mcpCommand = (projectIdArg: string | undefined): string =>
 			[
 				`${getCliName()} mcp -y`,
@@ -1094,7 +1174,7 @@ export const runInit = async (props: InitProps): Promise<void> => {
 						mcpState.reason = "cannot-mint";
 					} else {
 						toolingFailures.push({
-							kind: toolingStep.kind,
+							step: toolingStep,
 							command: `${getCliName()} ${toolingStepCommandText(toolingStep)}`,
 							error,
 						});
@@ -1112,7 +1192,7 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			}
 		};
 
-		const toolingSteps = planInitToolingSteps({
+		let toolingSteps = planInitToolingSteps({
 			tooling: earlyTooling,
 			yes: true,
 			skillsGlobal: recommended,
@@ -1120,6 +1200,19 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			mcpProject: mcpConfigLocation === "project",
 			...(selectedSkills !== undefined ? { skills: selectedSkills } : {}),
 		});
+		const skillsStep = toolingSteps.find(
+			(planned) => planned.kind === "skills",
+		);
+		const skillsNodeFailure = defaultAgentSetup
+			? skillsNodeError(nodeVersion)
+			: undefined;
+		if (skillsStep !== undefined && skillsNodeFailure !== undefined) {
+			skippedSkillsCommand = `${getCliName()} ${toolingStepCommandText(skillsStep)}`;
+			recordInitError(funnel, "skills", skillsNodeFailure);
+			toolingSteps = toolingSteps.filter(
+				(planned) => planned !== skillsStep,
+			);
+		}
 		if (toolingSteps.length > 0) {
 			await runTooling(toolingSteps, earlyTooling);
 		}
@@ -1655,6 +1748,7 @@ export const runInit = async (props: InitProps): Promise<void> => {
 				}),
 			);
 		} else if (pendingUnauthed) {
+			const pinned = readContextFile(contextFile);
 			next.push(
 				...unattendedUnauthedNext({
 					guidance: initSignInGuidance(props, commands),
@@ -1662,9 +1756,13 @@ export const runInit = async (props: InitProps): Promise<void> => {
 						? commands.link
 						: `${getCliName()} link`,
 					deferred: hasExplicitLinkInputs,
-					claimable:
-						readContextFile(contextFile).projectId === undefined &&
-						readContextFile(contextFile).orgId === undefined,
+					// `claim create` takes no account flags and refuses a directory that pins a project or an organization.
+					claimCreate:
+						!hasAccountLinkInputs &&
+						pinned.projectId === undefined &&
+						pinned.orgId === undefined
+							? commands.claimCreate
+							: undefined,
 				}),
 			);
 			const deferredMcp = mcpDeferredNext();
@@ -1723,6 +1821,9 @@ export const runInit = async (props: InitProps): Promise<void> => {
 			!pendingExisting
 		) {
 			outcome = "success";
+		}
+		if (skippedSkillsCommand !== undefined) {
+			outcome = "pending";
 		}
 		const deferredError =
 			toolingFailures[0]?.error ?? mcpState.error ?? signInFailure;

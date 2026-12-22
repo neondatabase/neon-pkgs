@@ -5,6 +5,7 @@ import type {
 	NeonBucketSnapshot,
 	NeonCustomDomainSnapshot,
 	NeonEndpointSnapshot,
+	NeonExtensionSnapshot,
 	NeonFunctionSnapshot,
 	NeonRealtimeSnapshot,
 	NeonTriggerSnapshot,
@@ -19,6 +20,12 @@ import type {
 	ResolvedFunctionConfig,
 	ResolvedFunctionTrigger,
 } from "./types.js";
+
+/** The extensions `search: true` installs, in install order. */
+export const LAKEBASE_SEARCH_EXTENSIONS = [
+	"lakebase_vector",
+	"lakebase_text",
+] as const;
 
 /**
  * A planned action to perform a single mutation against the Neon API. The diff engine
@@ -96,6 +103,24 @@ export type PlanStep =
 			branchId: string;
 			branchName: string;
 			databaseName: string;
+	  }
+	| {
+			kind: "enable-search";
+			projectId: string;
+			branchId: string;
+			branchName: string;
+			databaseName: string;
+			/** The Lakebase Search extensions that are not installed yet. */
+			extensions: string[];
+	  }
+	| {
+			kind: "disable-search";
+			projectId: string;
+			branchId: string;
+			branchName: string;
+			databaseName: string;
+			/** The installed Lakebase Search extensions. */
+			extensions: string[];
 	  }
 	| {
 			kind: "create-bucket";
@@ -193,8 +218,18 @@ export interface RemoteState {
 	endpoint?: NeonEndpointSnapshot;
 	/** Present when the policy manages Realtime. */
 	realtime?: NeonRealtimeSnapshot;
+	/** Present when the policy sets `search`. */
+	search?: RemoteSearchState;
 	services: RemoteServiceState;
 	preview?: RemotePreviewState;
+}
+
+export interface RemoteSearchState {
+	databaseName: string;
+	/** The Lakebase Search extensions the database can install. */
+	extensions: NeonExtensionSnapshot[];
+	/** Postgres major version, for the error when an extension is unavailable. */
+	pgVersion?: number;
 }
 
 export interface DiffOptions {
@@ -223,8 +258,83 @@ export function diffConfig(
 	diffBranchConfig({ config, remote, options, plan, conflicts });
 	diffRealtime({ config, remote, options, plan, conflicts });
 	diffServices({ config, remote, options, plan, conflicts });
+	diffSearch({ config, remote, options, plan, conflicts });
 	diffPreview({ config, remote, options, plan, conflicts });
 	return { plan, conflicts };
+}
+
+function diffSearch(args: {
+	config: ResolvedBranchConfig;
+	remote: RemoteState;
+	options: DiffOptions;
+	plan: PlanStep[];
+	conflicts: ConflictReport[];
+}): void {
+	const { config, remote, options, plan, conflicts } = args;
+	const policy = config.searchPolicy ?? "omitted";
+	if (policy === "omitted") return;
+	const state = remote.search;
+	if (state === undefined) {
+		throw new Error(
+			"diffConfig: the policy sets `search`, but the remote state has no `search` snapshot.",
+		);
+	}
+	const target = {
+		projectId: remote.projectId,
+		branchId: remote.branch.id,
+		branchName: remote.branch.name,
+		databaseName: state.databaseName,
+	};
+	const installed = LAKEBASE_SEARCH_EXTENSIONS.filter((name) =>
+		state.extensions.some(
+			(ext) => ext.name === name && ext.installedVersion !== undefined,
+		),
+	);
+
+	if (policy === "disabled") {
+		if (installed.length === 0) return;
+		if (options.updateExisting) {
+			plan.push({
+				kind: "disable-search",
+				...target,
+				extensions: [...installed].reverse(),
+			});
+		} else {
+			conflicts.push({
+				kind: "branch",
+				identifier: remote.branch.name,
+				field: "search",
+				current: `installed (${installed.join(", ")} in ${state.databaseName})`,
+				desired: false,
+				reason: `Lakebase Search would be removed from database "${state.databaseName}" (DROP EXTENSION ${installed.join(", ")}). Pass \`updateExisting: true\` (SDK) or \`--update-existing\` (CLI) to apply.`,
+			});
+		}
+		return;
+	}
+
+	const missing = LAKEBASE_SEARCH_EXTENSIONS.filter(
+		(name) => !installed.includes(name),
+	);
+	if (missing.length === 0) return;
+	const unavailable = missing.filter(
+		(name) => !state.extensions.some((ext) => ext.name === name),
+	);
+	if (unavailable.length > 0) {
+		const version =
+			state.pgVersion === undefined
+				? ""
+				: ` This project runs Postgres ${state.pgVersion}.`;
+		conflicts.push({
+			kind: "branch",
+			identifier: remote.branch.name,
+			field: "search",
+			current: "unavailable",
+			desired: true,
+			reason: `The branch's Postgres does not offer ${unavailable.join(", ")}. Lakebase Search requires Postgres 16 or later.${version}`,
+		});
+		return;
+	}
+	plan.push({ kind: "enable-search", ...target, extensions: [...missing] });
 }
 
 function diffRealtime(args: {
@@ -368,6 +478,22 @@ function diffPreview(args: {
 
 	for (const fn of preview.functions) {
 		const existing = state.functions.find((f) => f.slug === fn.slug);
+		// A function keeps the runtime it was first deployed with; changing language means a
+		// new function. Refused here, so apply stops before packaging or changing anything.
+		if (
+			existing?.runtime !== undefined &&
+			existing.runtime !== fn.runtime
+		) {
+			conflicts.push({
+				kind: "branch",
+				identifier: fn.slug,
+				field: "runtime",
+				current: existing.runtime,
+				desired: fn.runtime,
+				reason: `function "${fn.slug}" is deployed as ${existing.runtime}, but neon.ts makes it ${fn.runtime}, and a function's runtime can't change. To move it to ${fn.runtime}, add it under a new key in neon.ts, deploy that, and remove "${fn.slug}" once nothing calls it.`,
+			});
+			continue;
+		}
 		const currentName = existing?.name ?? fn.slug;
 		// The API stores the name trimmed; comparing untrimmed would report a rename on every push.
 		const rename =
@@ -570,20 +696,30 @@ function diffServices(args: {
 }): void {
 	const { config, remote, options, plan, conflicts } = args;
 	const state = remote.services;
+	const dataApiPolicy =
+		config.dataApiPolicy ?? (config.dataApiEnabled ? "enabled" : "omitted");
+	let authStep: PlanStep | undefined;
 	if (config.authEnabled && !state.authEnabled) {
-		const step: PlanStep = {
+		authStep = {
 			kind: "enable-auth",
 			projectId: remote.projectId,
 			branchId: remote.branch.id,
 			branchName: remote.branch.name,
 		};
-		if (state.databaseName) step.databaseName = state.databaseName;
-		plan.push(step);
+		if (state.databaseName) authStep.databaseName = state.databaseName;
 	}
-	const dataApiPolicy =
-		config.dataApiPolicy ?? (config.dataApiEnabled ? "enabled" : "omitted");
+	// A Neon-Auth Data API create checks for Neon Auth on a read replica and creates it when
+	// it sees none, so right after `POST /auth` it can miss the new row and answer 409 "Neon Auth
+	// already exists for this branch". Creating the Data API first leaves that check nothing to
+	// miss; `enableNeonAuth` then reads the primary and returns or creates the branch's Auth.
+	const dataApiCreatesAuth =
+		dataApiPolicy === "enabled" &&
+		!state.dataApiEnabled &&
+		config.dataApi?.authProvider === "neon";
+	if (authStep && !dataApiCreatesAuth) plan.push(authStep);
 	if (dataApiPolicy === "enabled") {
 		diffDataApi({ config, remote, options, plan, conflicts });
+		if (authStep && dataApiCreatesAuth) plan.push(authStep);
 	} else if (dataApiPolicy === "disabled" && state.dataApiEnabled) {
 		if (options.updateExisting) {
 			plan.push({

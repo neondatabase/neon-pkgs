@@ -51,6 +51,9 @@ export type Context = {
 export const contextBranch = (context: Context): string | undefined =>
 	context.branch ?? context.branchId;
 
+const contextOrgId = (context: Context, projectId: unknown) =>
+	projectId && projectId !== context.projectId ? undefined : context.orgId;
+
 /**
  * True when the invocation is the offline "current branch" probe:
  * `(config) status --current-branch`. This mode only reads the pinned branch
@@ -95,10 +98,13 @@ export const isConfigInit = (args: {
 
 /**
  * `config add` edits the local `neon.ts` and never calls the Neon API, so the global auth
- * middleware and the single-project resolver skip it, like {@link isConfigInit}.
+ * middleware and the single-project resolver skip it, like {@link isConfigInit}. So does
+ * `functions add`, which is `config add function` under another name.
  */
 export const isConfigAdd = (args: { _: (string | number)[] }): boolean =>
-	args._[0] === "config" && args._[1] === "add";
+	(args._[0] === "config" && args._[1] === "add") ||
+	((args._[0] === "functions" || args._[0] === "function") &&
+		args._[1] === "add");
 
 export const isFunctionsTemplateCommand = (args: {
 	_: (string | number)[];
@@ -456,7 +462,7 @@ export const enrichFromContext = (
 		}
 	}
 	if (!args.orgId) {
-		args.orgId = context.orgId;
+		args.orgId = contextOrgId(context, args.projectId);
 	}
 	if (!args.projectId) {
 		// An organization from `--org-id` or an org-only `.neon` keeps auto-detecting that
@@ -612,14 +618,41 @@ export const setContext = (file: string, context: ResolvedContext) => {
  * Creates the `.gitignore` if it doesn't exist, otherwise appends the entry only when nothing
  * there already covers it: an exact line, or a basename glob such as `.env*` / `*.local`
  * (see {@link gitignoreCovers}), so a repo that already ignores env files doesn't collect a
- * redundant line per pull.
+ * redundant line per pull. With `coveredFrom`, a covering `.gitignore` in any directory up to
+ * it counts too.
  *
  * Best-effort: a failure here (e.g. read-only filesystem) is logged at debug
  * level and swallowed; persisting the context file is the primary goal and
  * must not be blocked by a `.gitignore` write error.
  */
-export const ensureGitignored = (file: string): void => {
-	ensureGitignoreEntry(file, basenameOf(file));
+export const ensureGitignored = (file: string, coveredFrom?: string): void => {
+	ensureGitignoreEntry(file, basenameOf(file), coveredFrom);
+};
+
+/**
+ * Whether a `.gitignore` in a directory above `path`'s, up to and including `top`, already
+ * covers `entry`. A slash-free pattern applies at every depth below its `.gitignore`, so a
+ * monorepo root that ignores `.env*.local` covers each app's file. An anchored (`/.env`) or
+ * directory-only (`.env/`) line there does not reach a file in a subdirectory.
+ */
+const ancestorIgnores = (path: string, entry: string, top: string): boolean => {
+	let dir = dirname(path);
+	while (dir !== top && dir !== dirname(dir)) {
+		dir = dirname(dir);
+		const gitignorePath = resolve(dir, GITIGNORE_FILE);
+		if (!existsSync(gitignorePath)) continue;
+		const covered = readFileSync(gitignorePath, "utf-8")
+			.split(/\r?\n/)
+			.map((line) => line.trim())
+			.some(
+				(line) =>
+					!line.startsWith("/") &&
+					!line.endsWith("/") &&
+					gitignoreCovers(line, entry),
+			);
+		if (covered) return true;
+	}
+	return false;
 };
 
 /**
@@ -632,11 +665,21 @@ export const ensureDirectoryGitignored = (directory: string): void => {
 	ensureGitignoreEntry(directory, `${basenameOf(normalized)}/`);
 };
 
-const ensureGitignoreEntry = (path: string, entry: string): void => {
+const ensureGitignoreEntry = (
+	path: string,
+	entry: string,
+	coveredFrom?: string,
+): void => {
 	try {
 		const dir = dirname(path);
 		const gitignorePath = resolve(dir, GITIGNORE_FILE);
 		const coveredEntry = entry.replace(/\/$/, "");
+		if (
+			coveredFrom !== undefined &&
+			ancestorIgnores(path, coveredEntry, coveredFrom)
+		) {
+			return;
+		}
 
 		if (!existsSync(gitignorePath)) {
 			writeFileSync(gitignorePath, `${entry}\n`);

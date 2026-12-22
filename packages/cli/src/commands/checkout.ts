@@ -7,7 +7,7 @@ import { isNeonApiError } from "../api.js";
 import { isClaimableEnvTarget } from "../claimable/state.js";
 
 import { applyContext, contextBranch, readContextFile } from "../context.js";
-import { isCi } from "../env.js";
+import { isInteractiveTerminal } from "../env.js";
 import { loadEnvFileIntoProcess } from "../env_file.js";
 import { ProjectNotLinkedError } from "../errors.js";
 import { log } from "../log.js";
@@ -88,9 +88,9 @@ export const builder = (argv: yargs.Argv) =>
 			},
 			"env-pull": {
 				describe:
-					"Pull the branch's Neon env vars (DATABASE_URL, …) into a local .env after " +
-					"checkout. On by default; use --no-env-pull to skip (e.g. when injecting env at " +
-					"runtime with `neon-env run` / `neon dev`).",
+					"Pull the branch's Neon env vars (DATABASE_URL, …) into a local .env (or each " +
+					"envFiles entry in neon.ts) after checkout. On by default; use --no-env-pull to " +
+					"skip (e.g. when injecting env at runtime with `neon-env run` / `neon dev`).",
 				type: "boolean",
 				default: true,
 			},
@@ -403,7 +403,7 @@ const resolveBranchId = async (
 		const picked = await pickBranchInteractively(branches, {
 			message: "Which branch would you like to check out?",
 			nonInteractiveMessage:
-				`No branch specified. Pass a branch name or id (e.g. \`${getCliName()} checkout main\`), ` +
+				`No interactive terminal. Pass a branch name or id (e.g. \`${getCliName()} checkout main\`), ` +
 				"or run interactively to pick one from a list.",
 		});
 		if (picked.kind === "existing") {
@@ -459,7 +459,7 @@ const resolveBranchId = async (
 
 	const missingName = notFoundMessage(ref, branches, { suggestCreate: true });
 	// Name not found: offer to create it interactively, mirroring `branch create`.
-	if (isCi() || !process.stdout.isTTY) {
+	if (!isInteractiveTerminal()) {
 		throw new Error(missingName);
 	}
 
@@ -605,8 +605,8 @@ const resolveProjectId = async (props: CheckoutProps): Promise<string> => {
 		`a .neon file (created by \`${getCliName()} link\` / \`${getCliName()} set-context\`), ` +
 		"or the NEON_PROJECT_ID environment variable.";
 
-	if (isCi() || !process.stdout.isTTY) {
-		throw new Error(missingProjectMessage);
+	if (!isInteractiveTerminal()) {
+		throw new Error(`No interactive terminal. ${missingProjectMessage}`);
 	}
 
 	log.info(missingProjectMessage);

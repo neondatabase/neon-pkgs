@@ -244,6 +244,7 @@ export class Realtime<DThrow extends boolean> {
 				}),
 			settled,
 			`Realtime on branch ${params.branchId} to apply the change`,
+			this.#ctx.defaults.retries,
 			{
 				pollIntervalMs:
 					opts?.wait?.pollIntervalMs ?? defaults.pollIntervalMs,

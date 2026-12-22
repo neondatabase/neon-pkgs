@@ -31,6 +31,7 @@ import type {
 	NeonDataApiSnapshot,
 	NeonDatabaseSnapshot,
 	NeonEndpointSnapshot,
+	NeonExtensionSnapshot,
 	NeonFunctionDeploymentSnapshot,
 	NeonFunctionSnapshot,
 	NeonProjectSnapshot,
@@ -39,13 +40,14 @@ import type {
 	NeonRoleSnapshot,
 	NeonTriggerSnapshot,
 } from "@neon/config";
-import { resolveConfig } from "@neon/config";
+import { createRealNeonApi, resolveConfig } from "@neon/config";
 import { loadConfigFromFile, type NeonApi } from "@neon/config-runtime";
 import { recordCredentialInputs } from "@neon-internals/cli-core/auth_selection";
 import { unzipSync } from "fflate";
 import stripAnsi from "strip-ansi";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { withTestUserinfo } from "../test_utils/connection_uri.js";
 import type { ConfigProps } from "./config.js";
 import {
 	applyCmd,
@@ -103,7 +105,7 @@ class FakeNeonApi implements NeonApi {
 			id: projectId,
 			name: "dev-project",
 			regionId: "aws-us-east-1",
-			pgVersion: 17,
+			pgVersion: this.pgVersion,
 		};
 	}
 
@@ -190,7 +192,10 @@ class FakeNeonApi implements NeonApi {
 	): Promise<{ uri: string }> {
 		void projectId;
 		return {
-			uri: `postgresql://${input.roleName}:pw@${BRANCH_ID}.fake.neon.tech/${input.databaseName}?sslmode=require`,
+			uri: withTestUserinfo(
+				`postgresql://${BRANCH_ID}.fake.neon.tech/${input.databaseName}?sslmode=require`,
+				input.roleName,
+			),
 		};
 	}
 
@@ -250,6 +255,42 @@ class FakeNeonApi implements NeonApi {
 
 	async disableProjectBranchRealtime(): Promise<void> {
 		this.realtime = { enabled: false, pending: false };
+	}
+
+	/** Lakebase Search ships on Postgres 16+; set to 15 to model an older project. */
+	pgVersion = 17;
+	readonly installedExtensions = new Set<string>();
+
+	async listDatabaseExtensions(
+		_projectId: string,
+		_branchId: string,
+		_databaseName: string,
+		names: readonly string[],
+	): Promise<NeonExtensionSnapshot[]> {
+		if (this.pgVersion < 16) return [];
+		return names.map((name) =>
+			this.installedExtensions.has(name)
+				? { name, installedVersion: "1.0.0" }
+				: { name },
+		);
+	}
+
+	async createDatabaseExtensions(
+		_projectId: string,
+		_branchId: string,
+		_databaseName: string,
+		names: readonly string[],
+	): Promise<void> {
+		for (const name of names) this.installedExtensions.add(name);
+	}
+
+	async dropDatabaseExtensions(
+		_projectId: string,
+		_branchId: string,
+		_databaseName: string,
+		names: readonly string[],
+	): Promise<void> {
+		for (const name of names) this.installedExtensions.delete(name);
 	}
 
 	async listBranchBuckets(): Promise<NeonBucketSnapshot[]> {
@@ -661,6 +702,47 @@ describe("config commands", () => {
 		const text = table.read();
 		expect(text).toMatch(/^Realtime\s+enabled$/m);
 		expect(text).toMatch(/^Realtime Origins\s+any$/m);
+	});
+
+	it("status --search reports Lakebase Search once both extensions are installed", async () => {
+		const api = new FakeNeonApi();
+		api.installedExtensions.add("lakebase_text");
+
+		const partial = captureOut();
+		await status({
+			...baseProps(api, partial.stream),
+			output: "table",
+			search: true,
+		});
+		expect(partial.read()).not.toMatch(/^Search\s/m);
+
+		api.installedExtensions.add("lakebase_vector");
+		const table = captureOut();
+		await status({
+			...baseProps(api, table.stream),
+			output: "table",
+			search: true,
+		});
+		expect(table.read()).toMatch(/^Search\s+enabled$/m);
+
+		const json = captureOut();
+		await status({ ...baseProps(api, json.stream), search: true });
+		expect(JSON.parse(json.read()).config.search).toBe(true);
+	});
+
+	it("status runs no SQL for Lakebase Search without --search", async () => {
+		class NoSqlNeonApi extends FakeNeonApi {
+			override async listDatabaseExtensions(): Promise<
+				NeonExtensionSnapshot[]
+			> {
+				throw new Error(
+					"status must not read extensions without --search",
+				);
+			}
+		}
+		const json = captureOut();
+		await status(baseProps(new NoSqlNeonApi(), json.stream));
+		expect(JSON.parse(json.read()).config.search).toBeUndefined();
 	});
 
 	it("status --config-json prints only the neon.ts-shaped config to stdout", async () => {
@@ -1260,6 +1342,59 @@ describe("config commands", () => {
 			}
 		};
 
+		it("reports the target's lower ZIP limit when the upload returns 413", async () => {
+			const message = "compressed ZIP exceeds the 32 MiB limit";
+			const server = createServer((req, res) => {
+				req.resume();
+				res.writeHead(413, { "content-type": "application/json" });
+				res.end(JSON.stringify({ message }));
+			});
+			await new Promise<void>((resolve) =>
+				server.listen(0, "127.0.0.1", resolve),
+			);
+			try {
+				const { port } = server.address() as AddressInfo;
+				const target = createRealNeonApi({
+					apiKey: "test",
+					baseUrl: `http://127.0.0.1:${port}/api/v2`,
+				});
+				const api = new FakeNeonApi();
+				api.deployBranchFunction =
+					target.deployBranchFunction.bind(target);
+				await expect(
+					applyCmd({
+						...baseProps(api, captureOut().stream),
+						config: writeHelloConfig(),
+					}),
+				).rejects.toThrow(message);
+			} finally {
+				await new Promise<void>((resolve) =>
+					server.close(() => resolve()),
+				);
+			}
+		});
+
+		it("reports the build error even when the upload succeeded", async () => {
+			const api = new FakeNeonApi();
+			const getFunction = api.getBranchFunction.bind(api);
+			api.getBranchFunction = async (...args) => ({
+				...(await getFunction(...args)),
+				currentDeployment: {
+					id: 1,
+					status: "failed",
+					error: "image_too_large: remove unused files",
+				},
+			});
+			await expect(
+				applyCmd({
+					...baseProps(api, captureOut().stream),
+					config: writeHelloConfig(),
+				}),
+			).rejects.toThrow(
+				'"hello" deployment 1 failed: image_too_large: remove unused files',
+			);
+		});
+
 		it("names the functions it waits for, and fails when a build does not finish", async () => {
 			const { stream } = captureOut();
 			const config = writeHelloConfig();
@@ -1418,6 +1553,88 @@ describe("config commands", () => {
 		expect(out).toContain(
 			"Utilized services: Postgres, Neon Auth, AI Gateway",
 		);
+	});
+
+	describe("search", () => {
+		it("plan lists the extensions to install and Lakebase Search as a utilized service", async () => {
+			const api = new FakeNeonApi();
+			const { stream, read } = captureOut();
+			const config = writeConfig("export default { search: true };\n");
+
+			await planCmd({
+				...baseProps(api, stream),
+				output: "table",
+				config,
+			});
+
+			const out = stripAnsi(read());
+			expect(out).toContain(
+				"+ Lakebase Search (lakebase_vector, lakebase_text in neondb)",
+			);
+			expect(out).toContain(
+				"Utilized services: Postgres, Lakebase Search",
+			);
+			expect(api.installedExtensions.size).toBe(0);
+			expect(process.exitCode ?? 0).toBe(0);
+		});
+
+		it("apply installs the extensions, and a second plan has no changes", async () => {
+			const api = new FakeNeonApi();
+			const { stream } = captureOut();
+			const config = writeConfig("export default { search: true };\n");
+
+			await applyCmd({ ...baseProps(api, stream), config });
+			expect([...api.installedExtensions].sort()).toEqual([
+				"lakebase_text",
+				"lakebase_vector",
+			]);
+
+			const second = captureOut();
+			await planCmd({ ...baseProps(api, second.stream), config });
+			expect(JSON.parse(second.read()).applied).not.toContainEqual(
+				expect.objectContaining({ identifier: "search" }),
+			);
+		});
+
+		it("plan on Postgres 15 reports the conflict and exits non-zero", async () => {
+			const api = new FakeNeonApi();
+			api.pgVersion = 15;
+			const { stream, read } = captureOut();
+			const config = writeConfig("export default { search: true };\n");
+			const origExitCode = process.exitCode;
+			try {
+				await planCmd({
+					...baseProps(api, stream),
+					output: "table",
+					config,
+				});
+				expect(stripAnsi(read())).toContain(
+					"! search: The branch's Postgres does not offer lakebase_vector, lakebase_text. Lakebase Search requires Postgres 16 or later. This project runs Postgres 15.",
+				);
+				expect(process.exitCode).toBe(1);
+			} finally {
+				process.exitCode = origExitCode;
+			}
+		});
+
+		it("apply with search: false refuses without --update-existing and drops with it", async () => {
+			const api = new FakeNeonApi();
+			api.installedExtensions.add("lakebase_vector");
+			api.installedExtensions.add("lakebase_text");
+			const config = writeConfig("export default { search: false };\n");
+
+			await expect(
+				applyCmd({ ...baseProps(api, captureOut().stream), config }),
+			).rejects.toThrow(/--update-existing/);
+			expect(api.installedExtensions.size).toBe(2);
+
+			await applyCmd({
+				...baseProps(api, captureOut().stream),
+				config,
+				updateExisting: true,
+			});
+			expect(api.installedExtensions.size).toBe(0);
+		});
 	});
 
 	it("still lists utilized services when the branch already matches (no changes)", async () => {
@@ -1788,6 +2005,66 @@ describe("config commands", () => {
 		expect(runtimeBranchListings).toBe(3);
 	});
 
+	it("pulls into every envFiles entry the function returns, reusing the apply's branch lookup", async () => {
+		const { stream } = captureOut();
+		for (const dir of ["apps/web", "packages/database"]) {
+			mkdirSync(join(cwd, dir), { recursive: true });
+		}
+		const config = writeConfig(
+			"export default { envFiles: (branch) => branch.isProtected " +
+				'? ["apps/web/.env.local"] ' +
+				': ["apps/web/.env.local", "packages/database/.env"] };\n',
+		);
+		let cliBranchListings = 0;
+		const apiClient = {
+			listProjectBranches: async () => {
+				cliBranchListings += 1;
+				return fakeApiClient.listProjectBranches();
+			},
+		};
+
+		await applyCmd({
+			...baseProps(new FakeNeonApi(), stream),
+			apiClient: apiClient as never,
+			output: "table",
+			config,
+			cwd,
+			envPull: true,
+		});
+
+		for (const file of ["apps/web/.env.local", "packages/database/.env"]) {
+			expect(readFileSync(join(cwd, file), "utf8")).toContain(
+				"DATABASE_URL=",
+			);
+		}
+		expect(existsSync(join(cwd, ".env.local"))).toBe(false);
+		expect(cliBranchListings).toBe(1);
+	});
+
+	it("warns and writes nothing when an envFiles entry cannot be written, keeping the apply", async () => {
+		const { stream } = captureOut();
+		mkdirSync(join(cwd, "apps/web"), { recursive: true });
+		const config = writeConfig(
+			'export default { envFiles: ["apps/web/.env.local", "apps/docs/.env"] };\n',
+		);
+
+		const stderr = await captureStderr(async () => {
+			await applyCmd({
+				...baseProps(new FakeNeonApi(), stream),
+				output: "table",
+				config,
+				cwd,
+				envPull: true,
+			});
+		});
+
+		expect(stderr).toContain(
+			'Branch pinned, but pulling its Neon env vars failed: Cannot write envFiles entry "apps/docs/.env"',
+		);
+		expect(existsSync(join(cwd, "apps/web/.env.local"))).toBe(false);
+		expect(process.exitCode ?? 0).toBe(0);
+	});
+
 	it("skips the env pull after apply when --no-env-pull is set", async () => {
 		const api = new FakeNeonApi();
 		const { stream } = captureOut();
@@ -1895,6 +2172,16 @@ describe("config init --services data-api", () => {
 		}
 	}
 
+	class ExternalDataApiWithoutSqlNeonApi extends ExternalDataApiNeonApi {
+		override async listDatabaseExtensions(): Promise<
+			NeonExtensionSnapshot[]
+		> {
+			throw new Error(
+				"extension read must not run for --services data-api",
+			);
+		}
+	}
+
 	class UnreadableDataApiNeonApi extends LoadedBranchNeonApi {
 		override async getNeonDataApi(): Promise<NeonDataApiSnapshot> {
 			throw new Error("data api read failed");
@@ -1908,6 +2195,14 @@ describe("config init --services data-api", () => {
 		apiClient: fakeApiClient as never,
 		projectId: PROJECT_ID,
 		runtimeApi: api,
+	});
+
+	it("reads the Data API without running SQL for Lakebase Search", async () => {
+		await initCmd(linkedProps(new ExternalDataApiWithoutSqlNeonApi()));
+
+		expect(readFileSync(join(cwd, "neon.ts"), "utf8")).toContain(
+			'authProvider: "external",',
+		);
 	});
 
 	it("declares an external Data API the way the branch has it, without Neon Auth", async () => {
@@ -2070,6 +2365,70 @@ describe("config init --from-branch", () => {
 		expect(source).toContain(
 			`Seeded by \`neon config init --from-branch\` from ${BRANCH_NAME}`,
 		);
+	});
+
+	it("declares search when the branch has Lakebase Search installed", async () => {
+		const api = new FakeNeonApi();
+		api.installedExtensions.add("lakebase_vector");
+		api.installedExtensions.add("lakebase_text");
+		await initCmd(seedProps(api));
+
+		const source = readFileSync(join(cwd, "neon.ts"), "utf8");
+		expect(source).toContain("  search: true,\n");
+	});
+
+	it("leaves search out when the project's @neon/config predates it", async () => {
+		const api = new FakeNeonApi();
+		api.installedExtensions.add("lakebase_vector");
+		api.installedExtensions.add("lakebase_text");
+		mkdirSync(join(cwd, "node_modules/@neon/config/dist"), {
+			recursive: true,
+		});
+		writeFileSync(
+			join(cwd, "node_modules/@neon/config/package.json"),
+			JSON.stringify({ version: "1.16.0" }),
+		);
+		writeFileSync(
+			join(cwd, "node_modules/@neon/config/dist/index.js"),
+			"export const keys = [];\n",
+		);
+
+		await initCmd(seedProps(api));
+
+		const source = readFileSync(join(cwd, "neon.ts"), "utf8");
+		expect(source).not.toContain("search");
+	});
+
+	it("seeds the rest of the branch when Lakebase Search can't be read", async () => {
+		class SqlRefusedNeonApi extends LoadedBranchNeonApi {
+			override async listDatabaseExtensions(): Promise<
+				NeonExtensionSnapshot[]
+			> {
+				throw new Error("IP address not allowed");
+			}
+		}
+		await initCmd(seedProps(new SqlRefusedNeonApi()));
+
+		const source = readFileSync(join(cwd, "neon.ts"), "utf8");
+		expect(source).toContain("auth: true,");
+		expect(source).not.toContain("search");
+	});
+
+	it("fails on an API read error instead of treating it as a Search failure", async () => {
+		class ProjectReadFailsNeonApi extends LoadedBranchNeonApi {
+			projectReads = 0;
+			override async getProject(): Promise<NeonProjectSnapshot> {
+				this.projectReads += 1;
+				throw new Error("project read failed");
+			}
+		}
+		const api = new ProjectReadFailsNeonApi();
+
+		await expect(initCmd(seedProps(api))).rejects.toThrow(
+			"project read failed",
+		);
+		expect(api.projectReads).toBe(1);
+		expect(existsSync(join(cwd, "neon.ts"))).toBe(false);
 	});
 
 	it("lists deployed functions as a comment, since source cannot round-trip", async () => {
@@ -2280,6 +2639,46 @@ describe("applyPolicyOnCreate", () => {
 		expect(api.deployBranchFunctionCalls).toHaveLength(1);
 		expect(api.deployBranchFunctionCalls[0].input.environment).toEqual({
 			resendApiKey: "re_from_file",
+		});
+	});
+
+	it("deploys --env values without the comment that follows them", async () => {
+		const api = new FakeNeonApi();
+		const source = join(cwd, "hello.ts");
+		writeFileSync(
+			source,
+			"export default { fetch() { return new Response('ok'); } };\n",
+		);
+		writeFileSync(
+			join(cwd, "neon.ts"),
+			`export default { preview: { functions: { hello: { name: 'Hello', source: ${JSON.stringify(
+				source,
+			)}, env: { stripe: process.env.STRIPE_SECRET_KEY, port: process.env.SMTP_PORT } } } } };\n`,
+		);
+		const envFile = join(cwd, ".env.local");
+		writeFileSync(
+			envFile,
+			'STRIPE_SECRET_KEY="sk_test_abc123" # test mode key\nSMTP_PORT=587 # TLS\n',
+		);
+		delete process.env.STRIPE_SECRET_KEY;
+		delete process.env.SMTP_PORT;
+
+		try {
+			await applyPolicyOnCreate({
+				projectId: PROJECT_ID,
+				branchId: BRANCH_ID,
+				runtimeApi: api,
+				cwd,
+				env: envFile,
+			});
+		} finally {
+			delete process.env.STRIPE_SECRET_KEY;
+			delete process.env.SMTP_PORT;
+		}
+
+		expect(api.deployBranchFunctionCalls[0].input.environment).toEqual({
+			stripe: "sk_test_abc123",
+			port: "587",
 		});
 	});
 

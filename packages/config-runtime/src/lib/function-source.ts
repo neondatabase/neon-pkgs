@@ -1,4 +1,4 @@
-import { readdir, readFile, realpath, stat } from "node:fs/promises";
+import { open, readdir, realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, sep } from "node:path";
 import {
 	ErrorCode,
@@ -10,6 +10,8 @@ import {
 	pickFunctionSourceEntry,
 	type ResolvedFunctionConfig,
 } from "@neon/config";
+import { unixMode } from "./function-zip.js";
+import { fileHandleMode } from "./python/unix-modes.js";
 
 export type UnbundledVia = "none" | "no-bundle";
 
@@ -119,7 +121,24 @@ export async function bundleAsIs(
 						`The Functions runtime imports index.mjs or index.js at the archive root.`,
 		);
 	}
-	return { [name]: new Uint8Array(await readFile(fn.source)) };
+	return { [name]: await readBundleFile(fn.source) };
+}
+
+async function readBundleFile(path: string): Promise<Uint8Array> {
+	// One handle for the bytes and the mode, so both describe the same file even if the
+	// path is replaced while the bundle is read.
+	const handle = await open(path, "r");
+	try {
+		const data = new Uint8Array(await handle.readFile());
+		// Keep the public file map byte-only. The mode follows these bytes, not the
+		// path, so replacing a file cannot inherit its executable permission.
+		Object.defineProperty(data, unixMode, {
+			value: await fileHandleMode(handle, data),
+		});
+		return data;
+	} finally {
+		await handle.close();
+	}
 }
 
 const typescriptUnbundledMessage = (
@@ -130,6 +149,48 @@ const typescriptUnbundledMessage = (
 		? `TypeScript must be bundled. ${fn.source} has no index.mjs or index.js; omit --no-bundle to esbuild it, or emit one of those files.`
 		: `Function "${fn.slug}" bundler is "none" but ${fn.source} is TypeScript. ` +
 			`Use the default esbuild bundler, or emit index.mjs / index.js.`;
+
+/**
+ * Run at most `max` of the tasks given to the returned function at once; the rest wait
+ * their turn, in order.
+ */
+export function concurrencyLimit(
+	max: number,
+): <T>(task: () => Promise<T>) => Promise<T> {
+	let active = 0;
+	// A queue read from `head`: `shift()` on an array this long (one entry per file still
+	// waiting, up to 262,144) copies the whole array each time, which took seconds.
+	let waiting: Array<() => void> = [];
+	let head = 0;
+	return async (task) => {
+		if (active < max) active++;
+		else await new Promise<void>((resolve) => waiting.push(resolve));
+		try {
+			return await task();
+		} finally {
+			// A finished task hands its slot straight to the next one, so a task that
+			// starts in between cannot take it too.
+			if (head < waiting.length) {
+				const next = waiting[head++];
+				if (head === waiting.length) {
+					waiting = [];
+					head = 0;
+				}
+				next();
+			} else {
+				active--;
+			}
+		}
+	};
+}
+
+/**
+ * Directory packaging reads at most this many files at once. `readFile` keeps a file open
+ * across several thread-pool steps, so starting every read in a tree of tens of thousands
+ * of files together holds nearly all of them open at once, and passes the process's limit
+ * on open files (EMFILE). The archive limits allow 262,144 files.
+ */
+const limitReads = concurrencyLimit(64);
 
 async function collectDirectory(
 	root: string,
@@ -165,7 +226,7 @@ async function collectDirectory(
 				}
 			}
 			const key = relative(root, abs).split(sep).join("/");
-			entries[key] = new Uint8Array(await readFile(abs));
+			entries[key] = await limitReads(() => readBundleFile(abs));
 		}),
 	);
 }

@@ -159,7 +159,7 @@ describe("trusted direct subscriptions", () => {
 		const socket = connectAndAdmit();
 		baselineSync(socket, "hello");
 		expect(socket.url).toBe("ws://live.test/v1");
-		expect(socket.protocols).toBe("neon.realtime.v3");
+		expect(socket.protocols).toBe("neon.realtime.v4");
 		expect(subscription.getSnapshot()).toMatchObject({
 			status: "live",
 			data: [{ id: 1, body: "hello" }],
@@ -246,9 +246,15 @@ describe("trusted direct subscriptions", () => {
 		).authorization;
 
 		await vi.advanceTimersByTimeAsync(50_000);
-		await flushWebCrypto();
+		await vi.waitFor(() => {
+			expect(
+				socket.sent.find((message) => message.type === "renew"),
+			).toMatchObject({
+				type: "renew",
+				live_id: "41",
+			});
+		});
 		const renewal = socket.sent.find((message) => message.type === "renew");
-		expect(renewal).toMatchObject({ type: "renew", live_id: "41" });
 		expect(defined(renewal).authorization).not.toBe(initialCapability);
 		socket.receive({ type: "renewed", live_id: "41" });
 		await Promise.resolve();

@@ -1,5 +1,80 @@
 # @neondatabase/env
 
+## 2.1.31
+
+### Patch Changes
+
+- @neon/config@1.18.2
+
+## 2.1.30
+
+### Patch Changes
+
+- @neon/config@1.18.1
+
+## 2.1.29
+
+### Patch Changes
+
+- Updated dependencies [651ee04]
+  - @neon/config@1.18.0
+
+## 2.1.28
+
+### Patch Changes
+
+- Updated dependencies [a778316]
+- Updated dependencies [a778316]
+- Updated dependencies [a778316]
+  - @neon/config@1.17.0
+
+## 2.1.27
+
+### Patch Changes
+
+- Updated dependencies [70f7df6]
+  - @neon/config@1.16.0
+
+## 2.1.26
+
+### Patch Changes
+
+- Updated dependencies [c1ad15b]
+  - @neon/config@1.15.0
+
+## 2.1.25
+
+### Patch Changes
+
+- Updated dependencies [46d09a3]
+  - @neon/config@1.14.22
+
+## 2.1.24
+
+### Patch Changes
+
+- Updated dependencies [77b736a]
+  - @neon/config@1.14.21
+
+## 2.1.23
+
+### Patch Changes
+
+- Updated dependencies [7f673d2]
+  - @neon/config@1.14.20
+
+## 2.1.22
+
+### Patch Changes
+
+- @neon/config@1.14.19
+
+## 2.1.21
+
+### Patch Changes
+
+- @neon/config@1.14.18
+
 ## 2.1.20
 
 ### Patch Changes

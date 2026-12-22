@@ -1,5 +1,188 @@
 # neonctl
 
+## 9.22.5
+
+### Patch Changes
+
+- Updated dependencies [0a375f5]
+  - neon@9.22.5
+
+## 9.22.4
+
+### Patch Changes
+
+- Updated dependencies [1ecac1b]
+- Updated dependencies [45a4069]
+- Updated dependencies [4391f34]
+  - neon@9.22.4
+
+## 9.22.3
+
+### Patch Changes
+
+- neon@9.22.3
+
+## 9.22.2
+
+### Patch Changes
+
+- Updated dependencies [ea8d50d]
+- Updated dependencies [a9694b2]
+- Updated dependencies [770d2d4]
+- Updated dependencies [22d352c]
+- Updated dependencies [91d9565]
+  - neon@9.22.2
+
+## 9.22.1
+
+### Patch Changes
+
+- Updated dependencies [54c3cbc]
+  - neon@9.22.1
+
+## 9.22.0
+
+### Patch Changes
+
+- Updated dependencies [8ae4276]
+  - neon@9.22.0
+
+## 9.21.0
+
+### Patch Changes
+
+- Updated dependencies [651ee04]
+  - neon@9.21.0
+
+## 9.20.0
+
+### Patch Changes
+
+- Updated dependencies [84791c3]
+- Updated dependencies [a778316]
+- Updated dependencies [de2c996]
+- Updated dependencies [a778316]
+- Updated dependencies [a778316]
+- Updated dependencies [a778316]
+- Updated dependencies [a778316]
+  - neon@9.20.0
+
+## 9.19.3
+
+### Patch Changes
+
+- Updated dependencies [621f3d8]
+  - neon@9.19.3
+
+## 9.19.2
+
+### Patch Changes
+
+- Updated dependencies
+  - neon@9.19.2
+
+## 9.19.1
+
+### Patch Changes
+
+- Updated dependencies [975e2a3]
+  - neon@9.19.1
+
+## 9.19.0
+
+### Patch Changes
+
+- Updated dependencies [d03c907]
+- Updated dependencies [70f7df6]
+  - neon@9.19.0
+
+## 9.18.0
+
+### Patch Changes
+
+- Updated dependencies [4f763b7]
+  - neon@9.18.0
+
+## 9.17.0
+
+### Patch Changes
+
+- Updated dependencies [c1ad15b]
+  - neon@9.17.0
+
+## 9.16.2
+
+### Patch Changes
+
+- Updated dependencies [46d09a3]
+  - neon@9.16.2
+
+## 9.16.1
+
+### Patch Changes
+
+- neon@9.16.1
+
+## 9.16.0
+
+### Patch Changes
+
+- Updated dependencies [8982c10]
+- Updated dependencies [730199c]
+- Updated dependencies [52fcea3]
+  - neon@9.16.0
+
+## 9.15.5
+
+### Patch Changes
+
+- Updated dependencies [0881f4c]
+- Updated dependencies [661bb85]
+- Updated dependencies [89bdbca]
+- Updated dependencies [7596337]
+- Updated dependencies [4df2e7f]
+- Updated dependencies [76d4ea4]
+- Updated dependencies [a05c727]
+- Updated dependencies [98da924]
+- Updated dependencies [1be541c]
+- Updated dependencies [f2c5170]
+- Updated dependencies [d159b62]
+- Updated dependencies [aa40ad3]
+- Updated dependencies [40f7afc]
+- Updated dependencies [f53bbfd]
+- Updated dependencies [7f673d2]
+  - neon@9.15.5
+
+## 9.15.4
+
+### Patch Changes
+
+- Updated dependencies [8c89f15]
+- Updated dependencies [e05a45a]
+  - neon@9.15.4
+
+## 9.15.3
+
+### Patch Changes
+
+- Updated dependencies [7ce9546]
+- Updated dependencies [d78d3a8]
+- Updated dependencies [da68ca8]
+  - neon@9.15.3
+
+## 9.15.2
+
+### Patch Changes
+
+- Updated dependencies [553e34e]
+  - neon@9.15.2
+
+## 9.15.1
+
+### Patch Changes
+
+- neon@9.15.1
+
 ## 9.15.0
 
 ### Patch Changes

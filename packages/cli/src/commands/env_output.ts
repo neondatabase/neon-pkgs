@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { isAbsolute, relative } from "node:path";
+import { isAbsolute, relative, sep } from "node:path";
 import chalk from "chalk";
 import {
 	BRANCH_ENV_KEYS,
@@ -14,7 +14,7 @@ import {
 } from "../neon_services.js";
 import { getCliName } from "../utils/cli_name.js";
 import type { ResolvedBranchRef } from "../utils/enrichers.js";
-import type { PullOutcome, StaleStorage } from "./env.js";
+import type { EnvFileWrite, PullOutcome, StaleStorage } from "./env.js";
 
 /** Wide enough for the longest label ("Object Storage") plus a gutter, so blocks align. */
 const LABEL_WIDTH = 16;
@@ -25,9 +25,11 @@ export const row = (label: string, value: string): string =>
 /** Relative to `cwd` when the file is inside it, else absolute with the home directory as `~`. */
 export const displayPath = (file: string, cwd: string): string => {
 	const rel = relative(cwd, file);
-	if (rel !== "" && !rel.startsWith("..") && !isAbsolute(rel)) return rel;
+	if (rel !== "" && rel.split(sep, 1)[0] !== ".." && !isAbsolute(rel)) {
+		return rel;
+	}
 	const home = homedir();
-	return file.startsWith(`${home}/`) ? `~${file.slice(home.length)}` : file;
+	return file.startsWith(home + sep) ? `~${file.slice(home.length)}` : file;
 };
 
 const BRANCH_GROUP = "Branch";
@@ -90,15 +92,25 @@ const undeployedLabel = (identifier: string): string => {
 
 export const formatPulledEnv = (
 	outcome: Extract<PullOutcome, { status: "written" }>,
-	cwd: string,
+	/** The cwd, or the neon.ts directory when the files come from `envFiles`. */
+	relativeTo: string,
 	branch?: ResolvedBranchRef,
 ): string => {
 	const fresh = new Set(outcome.credential?.fresh ?? []);
 	const count = outcome.written.length;
 	const source = branch ? ` from ${pulledBranch(branch)}` : "";
+	const files = outcome.files;
+	const several = files.length > 1;
+	const pathOf = (write: EnvFileWrite): string =>
+		displayPath(write.file, relativeTo);
 	const lines = [
-		`Pulled ${count} Neon variable${count === 1 ? "" : "s"} into ${displayPath(outcome.file, cwd)}${source}`,
+		`Pulled ${count} Neon variable${count === 1 ? "" : "s"} into ${several ? `${files.length} files` : files.map(pathOf).join(", ")}${source}`,
 	];
+	if (several) {
+		files.forEach((write, index) => {
+			lines.push(row(index === 0 ? "Files" : "", pathOf(write)));
+		});
+	}
 	const groups = groupKeys(outcome.written);
 	for (const group of GROUP_ORDER) {
 		const keys = groups.get(group);
@@ -112,15 +124,16 @@ export const formatPulledEnv = (
 			),
 		);
 	}
-	if (outcome.removed.length > 0) {
+	for (const write of files) {
+		if (write.removed.length === 0) continue;
 		lines.push(
 			row(
 				"Removed",
-				`${outcome.removed.join(", ")} (not produced by this pull)`,
+				`${write.removed.join(", ")}${several ? ` from ${pathOf(write)}` : ""} (not produced by this pull)`,
 			),
 		);
 	}
-	if (outcome.removed.some(isLegacyFunctionBaseUrlKey)) {
+	if (files.some((write) => write.removed.some(isLegacyFunctionBaseUrlKey))) {
 		lines.push(
 			row("", 'Use functionBaseUrl("<slug>") from @neon/env instead.'),
 		);
@@ -129,7 +142,7 @@ export const formatPulledEnv = (
 		lines.push(
 			row(
 				"Not pulled",
-				`Object Storage, to keep the AWS_* keys already in ${displayPath(outcome.file, cwd)}. ` +
+				`Object Storage, to keep the AWS_* keys already in ${files.map(pathOf).join(", ")}. ` +
 					`Use \`${getCliName()} env pull -s object-storage\` to replace them.`,
 			),
 		);

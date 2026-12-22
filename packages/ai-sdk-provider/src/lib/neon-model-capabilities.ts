@@ -74,7 +74,11 @@ const GEMINI_NO_PENALTIES = new Set([
 	"gemini-3-pro-image",
 	"gemini-4-argon",
 	"gemini-4-carbon",
+	"gemini-4-hydrogen",
+	"gemini-4-neon",
+	"gemini-helium",
 	"gemini-nano-banana-2-1",
+	"gemini-nano-banana-3",
 ]);
 
 /** Gemini models that reject `temperature` and `topP` outright. */
@@ -84,7 +88,25 @@ const GEMINI_NO_SAMPLING = new Set([
 	"gemini-3-8-flash",
 	"gemini-4-argon",
 	"gemini-4-carbon",
+	"gemini-4-hydrogen",
+	"gemini-4-neon",
+	"gemini-helium",
 	"gemini-nano-banana-2-1",
+	"gemini-nano-banana-3",
+]);
+
+/** Gemini models that answer `seed` with `seed is not supported for this model`. */
+const GEMINI_NO_SEED = new Set(["gemini-nano-banana-3"]);
+
+/**
+ * Gemini models that answer `reasoning_effort` with
+ * `Unknown name "reasoning_effort" at 'generation_config'`.
+ */
+const GEMINI_NO_REASONING_EFFORT = new Set([
+	"gemini-4-hydrogen",
+	"gemini-helium",
+	"gemini-nano-banana-2-1",
+	"gemini-nano-banana-3",
 ]);
 
 /**
@@ -113,12 +135,16 @@ const GPT5_NO_SAMPLING = new Set([
  * default reasoning effort
  * (`Unsupported parameter: 'temperature' is not supported with this model`).
  * gpt-6-sol, gpt-6-luna and gpt-6-1-terra accept both when effort is `none`;
- * gpt-6-astra and gpt-6-1-sol reject effort `none`, so they never accept them.
+ * gpt-6-astra, gpt-6-1-sol, gpt-6-2-astra, gpt-6-2-sol and gpt-6-3-astra reject
+ * effort `none`, so they never accept them.
  * Exact ids: a future gpt-6-* is unmeasured.
  */
 const GPT6_NO_SAMPLING = new Set([
 	"gpt-6-1-sol",
 	"gpt-6-1-terra",
+	"gpt-6-2-astra",
+	"gpt-6-2-sol",
+	"gpt-6-3-astra",
 	"gpt-6-astra",
 	"gpt-6-luna",
 	"gpt-6-sol",
@@ -213,18 +239,11 @@ export function getNeonModelCapabilities(
 	// `high` 325-376. `minimal` is answered with a 400 (`Thinking level is
 	// unsupported: THINKING_LEVEL_MINIMAL`).
 	//
-	// That mapping is broken for Gemini 4 and Nano Banana: `gemini-4-argon`,
-	// `gemini-4-carbon` and `gemini-nano-banana-2-1` answer `reasoning_effort`
-	// with a 400 (`Unknown name "reasoning_effort" at 'generation_config'`).
-	// It is still forwarded to them, because dropping it needs a
-	// Gemini-specific warning (the reasoningEffort one points at Claude's
-	// effort option).
-	//
 	// Newer Gemini models are stricter, and not in a way the id predicts: the
 	// gateway rejects penalties on `gemini-3-5-flash-lite` while accepting them
 	// on `gemini-3-1-flash-lite`, so neither the version nor the `-lite` suffix
 	// is the rule. The `GEMINI_NO_SAMPLING` ids refuse temperature and topP
-	// outright ("does not support the temperature parameter"). Both sets above
+	// outright ("does not support the temperature parameter"). The sets above
 	// are listed by id because that is what was measured; a new Gemini model
 	// inherits the permissive default until someone measures it.
 	if (id.includes("gemini")) {
@@ -236,6 +255,8 @@ export function getNeonModelCapabilities(
 			supportsTemperature: acceptsSampling,
 			supportsTopP: acceptsSampling,
 			supportsPenalties: !GEMINI_NO_PENALTIES.has(canonical),
+			supportsSeed: !GEMINI_NO_SEED.has(canonical),
+			supportsReasoningEffort: !GEMINI_NO_REASONING_EFFORT.has(canonical),
 		};
 	}
 

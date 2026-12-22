@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import { type SealedLiveQuery, validateSealedQuery } from "./sealed-query.js";
+import type { SealedSubset } from "./sealed-subset.js";
 import type {
 	MaterializedLiveQuerySubscription,
 	RawLiveQuerySubscription,
@@ -50,6 +51,19 @@ describe("sealed query row types", () => {
 		vi.stubGlobal("atob", undefined);
 
 		expect(() => validateSealedQuery(sealedQuery())).not.toThrow();
+	});
+
+	it("accepts an optional issue time before expiry", () => {
+		const query = { ...sealedQuery(), expiresAt: 60_000 };
+		expect(() => validateSealedQuery(query)).not.toThrow();
+		expect(() =>
+			validateSealedQuery({ ...query, issuedAt: 0 }),
+		).not.toThrow();
+		for (const issuedAt of [60_000, -1, 1.5, Number.NaN]) {
+			expect(() => validateSealedQuery({ ...query, issuedAt })).toThrow(
+				"Invalid sealed live query",
+			);
+		}
 	});
 
 	it("rejects non-ASCII protected headers", () => {
@@ -132,3 +146,13 @@ function sealedQuery(
 		expiresAt: 1,
 	};
 }
+
+it("preserves subset row types through JSON-aware transports", () => {
+	type Transported = JsonTransport<SealedSubset<TimestampRow>>;
+	type Row = Transported extends SealedSubset<infer Result> ? Result : never;
+	expectTypeOf<Row>().toEqualTypeOf<TimestampRow>();
+	expectTypeOf<Transported["capability"]>().toEqualTypeOf<string>();
+	expectTypeOf<
+		Transported["parentQueryFingerprint"]
+	>().toEqualTypeOf<string>();
+});

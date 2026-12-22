@@ -16,7 +16,12 @@ import { Readable } from "node:stream";
 import * as raw from "@neon/sdk/raw";
 
 import { type Client, createClient, createConfig } from "@neon/sdk/raw";
-import { EnvHttpProxyAgent, setGlobalDispatcher } from "undici";
+import {
+	Agent,
+	type Dispatcher,
+	EnvHttpProxyAgent,
+	setGlobalDispatcher,
+} from "undici";
 
 import { log } from "./log.js";
 import pkg from "./pkg.js";
@@ -34,8 +39,54 @@ const PROXY_ENV_VARS = [
 	"ALL_PROXY",
 	"all_proxy",
 ];
-if (PROXY_ENV_VARS.some((name) => process.env[name])) {
+const proxyConfigured = PROXY_ENV_VARS.some((name) => process.env[name]);
+if (proxyConfigured) {
 	setGlobalDispatcher(new EnvHttpProxyAgent());
+}
+
+/**
+ * undici's own limits on how long a response's headers, and then each chunk of its body,
+ * may take: 300,000 ms each, measured from the last byte sent or received. A request whose
+ * timeout is longer would still be cut off by them, so it goes through
+ * {@link longRequestDispatcher} instead.
+ */
+const UNDICI_DEFAULT_TIMEOUT_MS = 300_000;
+
+/**
+ * `dispatcher`, with undici's headers and body timeouts turned off for every request it
+ * sends. They are set on each request rather than on the agent because undici reads a
+ * request's own values first, and because an agent's options do not always reach the
+ * connections it makes: undici 7.28's `ProxyAgent` drops them for a SOCKS proxy.
+ */
+export function withoutUndiciTimeouts(dispatcher: Dispatcher): Dispatcher {
+	return dispatcher.compose(
+		(dispatch) => (options, handler) =>
+			dispatch(
+				{ ...options, headersTimeout: 0, bodyTimeout: 0 },
+				handler,
+			),
+	);
+}
+
+let longRequests: Dispatcher | undefined;
+
+/**
+ * The dispatcher for a request whose timeout is longer than undici's defaults. It turns
+ * those off, so the request's `AbortSignal` is its only deadline. A deploy's upload can
+ * be followed by up to 6 minutes of the console's work before it answers, and undici's
+ * default would fail it at 5 with `UND_ERR_HEADERS_TIMEOUT`, which the CLI reports as an
+ * unreachable API. Proxy-aware when a proxy is configured, like the global dispatcher.
+ *
+ * Every request the CLI's own clients send with such a timeout gets it: {@link getApiClient}'s,
+ * and `@neon/sdk`'s through {@link cliFetch}. `@neon/config` uploads the function archives of
+ * `neon deploy` and `neon config apply` with the global `fetch`, so those uploads still wait
+ * at most 5 minutes for the console's answer.
+ */
+function longRequestDispatcher(): Dispatcher {
+	longRequests ??= withoutUndiciTimeouts(
+		proxyConfigured ? new EnvHttpProxyAgent() : new Agent(),
+	);
+	return longRequests;
 }
 
 export type ApiCallProps = {
@@ -170,6 +221,34 @@ export function codeFromBody(body: unknown): string | undefined {
 			const code = error.code;
 			if (typeof code === "string") return code;
 		}
+	}
+	return undefined;
+}
+
+/** Actionable billing denials keep their backend code and message. */
+export function spendingLimitErrorMessage(
+	body: unknown,
+	context?: Pick<NeonApiError, "status" | "requestPath">,
+): string | undefined {
+	const code = codeFromBody(body);
+	const message = messageFromBody(body);
+	if (code === "SPENDING_LIMIT_EXCEEDED") {
+		const detail = message?.trim()
+			? message
+			: "Organization spending limit reached. See Organization Billing.";
+		return `${code}: ${detail}`;
+	}
+	if (code === "INSUFFICIENT_ORG_PERMISSIONS") {
+		return `${code}: ${message ?? "Permission denied."} An Organization Admin must make this change.`;
+	}
+	if (
+		context?.requestPath?.match(
+			/\/organizations\/[^/]+\/billing\/spending_limit$/,
+		) &&
+		context.status === 404 &&
+		message === "spending limit enforcement is not available"
+	) {
+		return `${code ? `${code}: ` : ""}${message} Use \`--suspend-on-limit=false\` with \`neon orgs spending-limit set\` to save a notification-only limit when suspension is unavailable.`;
 	}
 	return undefined;
 }
@@ -401,8 +480,16 @@ const makeTimedFetch =
 			init?.method ?? (input instanceof Request ? input.method : "GET");
 		const url = input instanceof Request ? input.url : String(input);
 		log.debug("%s %s", method.toUpperCase(), url);
+		const dispatcher =
+			requestTimeoutMs > UNDICI_DEFAULT_TIMEOUT_MS
+				? { dispatcher: longRequestDispatcher() }
+				: {};
 		try {
-			const response = await fetch(input, { ...init, signal });
+			const response = await fetch(input, {
+				...init,
+				signal,
+				...dispatcher,
+			} as RequestInit);
 			log.debug("%d %s", response.status, response.statusText);
 			return response;
 		} catch (err) {
@@ -497,6 +584,11 @@ export type RequestParams = {
 	 * override any default when they need to.
 	 */
 	headers?: Record<string, string>;
+	/**
+	 * This request's timeout, in place of the client's `requestTimeoutMs`. For a request
+	 * whose body alone can take longer than the client's timeout to send.
+	 */
+	timeoutMs?: number;
 };
 
 /** The fetch {@link getApiClient} sends requests with, for clients built outside it. */
@@ -545,7 +637,8 @@ export const getApiClient = ({
 		} catch (err) {
 			throw networkError(err);
 		}
-		// The SDK rejected the input before sending; its message is the one to show.
+		// The SDK rejected the input before sending, or a 2xx HTML page; its message is the
+		// one to show.
 		if (
 			result.error instanceof Error &&
 			"kind" in result.error &&
@@ -611,9 +704,13 @@ export const getApiClient = ({
 			}
 		}
 
+		const send =
+			params.timeoutMs === undefined
+				? fetchWithTimeout
+				: makeTimedFetch(validateRequestTimeout(params.timeoutMs));
 		let response: Response;
 		try {
-			response = await fetchWithTimeout(url, {
+			response = await send(url, {
 				method: params.method,
 				headers,
 				...(payload !== undefined ? { body: payload } : {}),
@@ -750,6 +847,13 @@ export const getApiClient = ({
 					client,
 					path: { project_id: projectId },
 					query,
+				}),
+			),
+		getProjectOperation: (projectId: string, operationId: string) =>
+			call(() =>
+				raw.getProjectOperation({
+					client,
+					path: { project_id: projectId, operation_id: operationId },
 				}),
 			),
 

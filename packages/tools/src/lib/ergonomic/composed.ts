@@ -1,5 +1,8 @@
 import * as z from "zod";
-import { pathInputDescriptions } from "../../descriptions.gen.js";
+import {
+	pathInputDescriptions,
+	toolDescriptions,
+} from "../../descriptions.gen.js";
 import * as output from "../../generated/output.gen.js";
 import * as zod from "../../generated/zod.gen.js";
 import {
@@ -71,6 +74,19 @@ export const createBranchInputSchema = z
 		),
 		name: branchCreateFields.name,
 		parent_id: parentIdField,
+		parent_lsn: branchCreateFields.parent_lsn
+			.unwrap()
+			.regex(/^[\da-fA-F]{1,8}\/[\da-fA-F]{1,8}$/)
+			.optional()
+			.describe("Parent WAL position, e.g. 0/19FEBF0."),
+		parent_timestamp: z.iso
+			.datetime({ offset: true })
+			// JSON Schema's date-time already covers offsets. Omit Zod's duplicate regex from tools/list.
+			.meta({ pattern: undefined })
+			.optional()
+			.describe(
+				"RFC 3339 time on the parent, e.g. 2026-01-02T03:04:05Z.",
+			),
 		compute: computeSettingsSchema,
 		no_compute: z
 			.boolean()
@@ -80,6 +96,16 @@ export const createBranchInputSchema = z
 			.optional(),
 	})
 	.superRefine((value, ctx) => {
+		if (
+			value.parent_lsn !== undefined &&
+			value.parent_timestamp !== undefined
+		) {
+			ctx.addIssue({
+				code: "custom",
+				message: "Pass parent_lsn or parent_timestamp, not both.",
+				path: ["parent_timestamp"],
+			});
+		}
 		if (value.no_compute === true && value.compute !== undefined) {
 			ctx.addIssue({
 				code: "custom",
@@ -159,7 +185,7 @@ export const lokiQueryRangeInputSchema = z.strictObject({
 		.string()
 		.min(1)
 		.describe(
-			'LogQL stream selector with optional line filters, e.g. {entity_type="function"} |= "error". The source label is entity_type. No parsers, formatting stages, or metric queries.',
+			"One selector with line or string-metadata filters, or sum by (...) (count_over_time(...[range])). Source label: entity_type. No parsers or other metrics.",
 		),
 	since: z
 		.string()
@@ -177,11 +203,17 @@ export const lokiQueryRangeInputSchema = z.strictObject({
 			"Window end as RFC 3339 or Unix nanoseconds. Defaults to now.",
 		)
 		.optional(),
+	step: z
+		.union([z.string(), z.number()])
+		.describe(
+			"Seconds (60) or duration (1m) between points; match [range] to sum.",
+		)
+		.optional(),
 	limit: z
 		.number()
 		.int()
 		.positive()
-		.describe("Maximum log lines. The server enforces its own cap.")
+		.describe("Max log lines for log queries; server cap applies.")
 		.optional(),
 	direction: z
 		.enum(["forward", "backward"])
@@ -190,21 +222,32 @@ export const lokiQueryRangeInputSchema = z.strictObject({
 });
 
 const lokiQueryRangeOutputSchema = z.looseObject({
-	status: z.string().describe("Loki's response status, `success`."),
+	status: z.string().describe("Expected: success."),
 	data: z
-		.looseObject({
-			resultType: z.string(),
-			result: z.array(
-				z.looseObject({
-					stream: z.record(z.string(), z.string()),
-					values: z.array(z.array(z.string())),
-				}),
-			),
-		})
+		.discriminatedUnion("resultType", [
+			z.looseObject({
+				resultType: z.literal("streams"),
+				result: z.array(
+					z.looseObject({
+						stream: z.record(z.string(), z.string()),
+						values: z.array(z.tuple([z.string(), z.string()])),
+					}),
+				),
+			}),
+			z.looseObject({
+				resultType: z.literal("matrix"),
+				result: z.array(
+					z.looseObject({
+						metric: z.record(z.string(), z.string()),
+						values: z.array(z.tuple([z.number(), z.string()])),
+					}),
+				),
+			}),
+		])
 		.describe(
-			"Log streams: each has its labels and `[timestamp_ns, line]` pairs.",
+			"Streams [ns, line] or matrix [seconds, count]. Overlaps don't sum.",
 		),
-	warnings: z.array(z.string()).nullish().describe("Loki query warnings."),
+	warnings: z.array(z.string()).nullish().describe("Includes row caps."),
 });
 
 export const lokiQueryRangeTool = (options: ToolClientOptions) =>
@@ -215,7 +258,7 @@ export const lokiQueryRangeTool = (options: ToolClientOptions) =>
 			id: publishedId("logs.loki.queryRange"),
 			title: "Query branch logs (Loki)",
 			description:
-				"Runs a LogQL range query on a branch's logs and returns Loki's response: data.result groups lines by stream label as [nanosecond timestamp, line]. {{logs.query}} has structured filters; {{logs.fields}} and {{logs.fieldValues}} list labels. No cursor: limit lines, or the silent 10,000 cap, may mean more exist; narrow the window.",
+				"Returns Loki streams or histogram matrices. Capped logs may be incomplete; no cursor. Use {{logs.query}} for records or {{logs.fields}}/{{logs.fieldValues}} for labels.",
 			inputSchema: lokiQueryRangeInputSchema,
 			outputSchema: lokiQueryRangeOutputSchema,
 			annotations: {
@@ -243,6 +286,7 @@ export const lokiQueryRangeTool = (options: ToolClientOptions) =>
 					since: input.since,
 					start: input.start,
 					end: input.end,
+					step: input.step,
 					limit: input.limit,
 					direction: input.direction,
 				},
@@ -364,7 +408,7 @@ export const createBranchTool = (options: ToolClientOptions) =>
 			id: publishedId("branches.create"),
 			title: "Create branch",
 			description:
-				"Creates a branch from its parent's current data, with a read-write compute unless no_compute, and waits until it is ready. Returns no connection string; use {{postgres.connectionString}}.",
+				"Creates a branch from the parent's latest data by default. For recovery, pass either parent_lsn or parent_timestamp within the parent's restore window. Adds a read-write compute unless no_compute and waits for readiness. Returns no connection string; use {{postgres.connectionString}}.",
 			inputSchema: createBranchInputSchema,
 			outputSchema: output.Branch,
 			annotations: writeAnnotations,
@@ -378,36 +422,23 @@ export const createBranchTool = (options: ToolClientOptions) =>
 				tags: ["Branch"],
 			},
 		},
-		(neon, input, signal) => {
-			if (input.no_compute === true) {
-				return neon.branches.create(
-					{
-						projectId: input.project_id,
-						name: input.name,
-						parent_id: input.parent_id,
-						noCompute: true,
-					},
-					{ signal },
-				);
-			}
-			return neon.branches.create(
+		(neon, { project_id, compute, no_compute, ...branch }, signal) =>
+			neon.branches.create(
 				{
-					projectId: input.project_id,
-					name: input.name,
-					parent_id: input.parent_id,
-					compute: mapCompute(input.compute),
+					projectId: project_id,
+					...branch,
+					...(no_compute
+						? { noCompute: true }
+						: { compute: mapCompute(compute) }),
 				},
 				{ signal },
-			);
-		},
+			),
 	);
 
 const branchConnectionOutputSchema = z.looseObject({
-	branch: output.Branch.describe("The created branch."),
-	endpoint: output.Endpoint.describe("The branch's read-write compute."),
-	connectionString: z
-		.string()
-		.describe("Connection string for the branch's database."),
+	branch: output.Branch.describe("Created branch."),
+	endpoint: output.Endpoint.describe("Branch read-write compute."),
+	connectionString: z.string().describe("Branch database connection string."),
 });
 
 export const createBranchAndConnectTool = (options: ToolClientOptions) =>
@@ -476,10 +507,10 @@ export const createProjectTool = (options: ToolClientOptions) =>
 	);
 
 const projectConnectionOutputSchema = z.looseObject({
-	project: output.Project.describe("The created project."),
+	project: output.Project,
 	connectionString: z
 		.string()
-		.describe("Connection string for the default branch's database."),
+		.describe("Default branch database connection string."),
 });
 
 export const createProjectAndConnectTool = (options: ToolClientOptions) =>
@@ -712,6 +743,61 @@ export const createRoleTool = (options: ToolClientOptions) =>
 			}
 			return neon.postgres.roles.create(role, { signal });
 		},
+	);
+
+const updateRoleInputSchema = z.strictObject({
+	project_id: zod.zUpdateProjectBranchRolePath.shape.project_id.describe(
+		pathInputDescriptions.project_id,
+	),
+	branch_id: zod.zUpdateProjectBranchRolePath.shape.branch_id.describe(
+		pathInputDescriptions.branch_id,
+	),
+	role_name: zod.zUpdateProjectBranchRolePath.shape.role_name,
+	type: zod.zUpdateProjectBranchRoleBody.shape.role.shape.type,
+	idempotency_key:
+		zod.zUpdateProjectBranchRoleHeaders.shape[
+			"X-Neon-Idempotency-Key"
+		].optional(),
+});
+
+export const updateRoleTool = (options: ToolClientOptions) =>
+	bindTool(
+		options,
+		{
+			operationId: "postgres.roles.update",
+			id: publishedId("postgres.roles.update"),
+			title: "Switch role authentication",
+			description:
+				toolDescriptions["postgres.roles.update"] ??
+				"Switches a role between password and OIDC authentication.",
+			inputSchema: updateRoleInputSchema,
+			outputSchema: output.Role,
+			annotations: writeAnnotations,
+			requiresApproval: true,
+			metadata: {
+				method: "PATCH",
+				readOnlySafe: false,
+				secretOutputFields: [{ path: "$.password", kind: "setup" }],
+				returnsOnlySecrets: true,
+				path: "/projects/{project_id}/branches/{branch_id}/roles/{role_name}",
+				stability: "beta",
+				deprecated: false,
+				tags: ["Branch"],
+			},
+		},
+		(neon, input, signal) =>
+			neon.postgres.roles.update(
+				{
+					projectId: input.project_id,
+					branchId: input.branch_id,
+					roleName: input.role_name,
+					type: input.type,
+					...(input.idempotency_key === undefined
+						? {}
+						: { idempotencyKey: input.idempotency_key }),
+				},
+				{ signal },
+			),
 	);
 
 export const restoreSnapshotTool = (options: ToolClientOptions) =>

@@ -67,6 +67,7 @@ export const operationIds = [
 	"deleteProjectVPCEndpoint",
 	"deleteSnapshot",
 	"disableNeonAuth",
+	"disableOrganizationSpendingLimit",
 	"disableProjectBranchRealtime",
 	"enableProjectBranchRealtime",
 	"finalizeRestoreBranch",
@@ -201,6 +202,7 @@ export const operationIds = [
 	"updateProjectBranchDataAPI",
 	"updateProjectBranchDatabase",
 	"updateProjectBranchFunction",
+	"updateProjectBranchRole",
 	"updateProjectBranchTrigger",
 	"updateProjectEndpoint",
 	"updateSnapshot"
@@ -1089,9 +1091,10 @@ export const operationFactories = {
 	"branch_id": zod.zCreateProjectBranchFunctionDeploymentPath.shape["branch_id"].describe("A br-... id, not a name."),
 	"slug": zod.zCreateProjectBranchFunctionDeploymentPath.shape["slug"],
 	"zip": z.base64().describe("Base64 ZIP of the function source; required for the first deployment.").optional(),
-	"runtime": zod.zCreateProjectBranchFunctionDeploymentBody.shape["runtime"].describe("The Node.js runtime for the deployment."),
+	"runtime": zod.zCreateProjectBranchFunctionDeploymentBody.shape["runtime"],
 	"environment": zod.zCreateProjectBranchFunctionDeploymentBody.shape["environment"].describe("JSON map of write-only secret variables; an empty value deletes one."),
-	"config": zod.zCreateProjectBranchFunctionDeploymentBody.shape["config"].describe("JSON map of config variables, readable through the API, so never secrets. A current secret's name 409s."),
+	"config": zod.zCreateProjectBranchFunctionDeploymentBody.shape["config"].describe("JSON map of readable config variables (never secrets); an empty value deletes one. A current secret's name 409s: delete it first, then set in a later deploy."),
+	"concurrency": zod.zCreateProjectBranchFunctionDeploymentBody.shape["concurrency"].describe("Max WebSocket connections per instance, subject to project limits."),
 }),
 				annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
 				requiresApproval: true,
@@ -1105,7 +1108,7 @@ export const operationFactories = {
 				invoke: (client, input, signal) =>
 					raw.createProjectBranchFunctionDeployment({
 			path: optionalGroup({ "project_id": input["project_id"], "branch_id": input["branch_id"], "slug": input["slug"] }, true),
-			body: decodeBinaryFields(optionalGroup({ "zip": input["zip"], "runtime": input["runtime"], "environment": input["environment"], "config": input["config"] }, true), ["zip"], decodeBase64),
+			body: decodeBinaryFields(optionalGroup({ "zip": input["zip"], "runtime": input["runtime"], "environment": input["environment"], "config": input["config"], "concurrency": input["concurrency"] }, true), ["zip"], decodeBase64),
 			client,
 			signal,
 			throwOnError: true,
@@ -1543,7 +1546,7 @@ export const operationFactories = {
 				operationId: "deleteOrganizationSpendingLimit",
 				id: "delete_organization_spending_limit",
 				title: "Remove organization spending notification threshold",
-				description: "Removes the organization's monthly spending notification threshold, which stops the spending notification emails.",
+				description: "Removes the configured monthly spending limit for the specified organization.",
 				inputSchema: z.strictObject({
 	"org_id": zod.zDeleteOrganizationSpendingLimitPath.shape["org_id"].describe("Organization id."),
 }),
@@ -2090,6 +2093,35 @@ export const operationFactories = {
 			}),
 			client,
 		),
+	"disableOrganizationSpendingLimit": (client: Client) =>
+		bindOperation(
+			defineOperation({
+				operationId: "disableOrganizationSpendingLimit",
+				id: "disable_organization_spending_limit",
+				title: "Disable organization spending limit enforcement",
+				description: "Disables service suspension without changing the spending notification threshold or emails.",
+				inputSchema: z.strictObject({
+	"org_id": zod.zDisableOrganizationSpendingLimitPath.shape["org_id"].describe("Organization id."),
+}),
+				annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+				requiresApproval: true,
+				metadata: {
+					method: "POST",
+					path: "/organizations/{org_id}/billing/spending_limit/disable",
+					stability: "beta",
+					deprecated: false,
+					tags: ["Organizations"],
+				},
+				invoke: (client, input, signal) =>
+					raw.disableOrganizationSpendingLimit({
+			path: optionalGroup({ "org_id": input["org_id"] }, true),
+			client,
+			signal,
+			throwOnError: true,
+		}),
+			}),
+			client,
+		),
 	"disableProjectBranchRealtime": (client: Client) =>
 		bindOperation(
 			defineOperation({
@@ -2352,6 +2384,7 @@ export const operationFactories = {
 	"granularity": zod.zGetConsumptionHistoryPerBranchV2Query.shape["granularity"].describe("hourly reaches back 168 hours, daily 60 days, monthly one year."),
 	"org_id": zod.zGetConsumptionHistoryPerBranchV2Query.shape["org_id"].describe("Organization id from {{user.organizations}}."),
 	"metrics": zod.zGetConsumptionHistoryPerBranchV2Query.shape["metrics"].describe("Metric names from the tool description; any other returns HTTP 400."),
+	"group_by": zod.zGetConsumptionHistoryPerBranchV2Query.shape["group_by"].describe("model splits each metric per AI Gateway model, named in each value's model field. Every metric must then be ai_gateway_*; HTTP 400 where per-model grouping is not enabled."),
 }),
 				annotations: { readOnlyHint: true, openWorldHint: false },
 				requiresApproval: false,
@@ -2364,7 +2397,7 @@ export const operationFactories = {
 				},
 				invoke: (client, input, signal) =>
 					raw.getConsumptionHistoryPerBranchV2({
-			query: optionalGroup({ "cursor": input["cursor"], "limit": input["limit"], "project_ids": input["project_ids"], "branch_ids": input["branch_ids"], "from": input["from"], "to": input["to"], "granularity": input["granularity"], "org_id": input["org_id"], "metrics": input["metrics"] }, true),
+			query: optionalGroup({ "cursor": input["cursor"], "limit": input["limit"], "project_ids": input["project_ids"], "branch_ids": input["branch_ids"], "from": input["from"], "to": input["to"], "granularity": input["granularity"], "org_id": input["org_id"], "metrics": input["metrics"], "group_by": input["group_by"] }, true),
 			client,
 			signal,
 			throwOnError: true,
@@ -2425,6 +2458,7 @@ export const operationFactories = {
 	"granularity": zod.zGetConsumptionHistoryPerProjectV2Query.shape["granularity"].describe("hourly reaches back 168 hours, daily 60 days, monthly one year."),
 	"org_id": zod.zGetConsumptionHistoryPerProjectV2Query.shape["org_id"].describe("Organization id from {{user.organizations}}."),
 	"metrics": zod.zGetConsumptionHistoryPerProjectV2Query.shape["metrics"].describe("Metric names from the tool description. An unknown name returns no data rather than an error."),
+	"group_by": zod.zGetConsumptionHistoryPerProjectV2Query.shape["group_by"].describe("model splits each metric per AI Gateway model, named in each value's model field. Every metric must then be ai_gateway_*; HTTP 400 where per-model grouping is not enabled."),
 }),
 				annotations: { readOnlyHint: true, openWorldHint: false },
 				requiresApproval: false,
@@ -2437,7 +2471,7 @@ export const operationFactories = {
 				},
 				invoke: (client, input, signal) =>
 					raw.getConsumptionHistoryPerProjectV2({
-			query: optionalGroup({ "cursor": input["cursor"], "limit": input["limit"], "project_ids": input["project_ids"], "from": input["from"], "to": input["to"], "granularity": input["granularity"], "org_id": input["org_id"], "metrics": input["metrics"] }, true),
+			query: optionalGroup({ "cursor": input["cursor"], "limit": input["limit"], "project_ids": input["project_ids"], "from": input["from"], "to": input["to"], "granularity": input["granularity"], "org_id": input["org_id"], "metrics": input["metrics"], "group_by": input["group_by"] }, true),
 			client,
 			signal,
 			throwOnError: true,
@@ -2959,7 +2993,7 @@ export const operationFactories = {
 				operationId: "getOrganizationSpendingLimit",
 				id: "get_organization_spending_limit",
 				title: "Retrieve organization spending notification threshold",
-				description: "Returns the organization's monthly spending notification threshold, in cents.",
+				description: "Returns the organization's monthly spending notification threshold, in cents, and spending limit status.",
 				inputSchema: z.strictObject({
 	"org_id": zod.zGetOrganizationSpendingLimitPath.shape["org_id"].describe("Organization id."),
 }),
@@ -4254,7 +4288,7 @@ export const operationFactories = {
 				operationId: "listProjectBranchLogFields",
 				id: "list_project_branch_log_fields",
 				title: "List branch log fields",
-				description: "Lists the low-cardinality log fields observed on this branch whose distinct values can be discovered with the log field-values endpoint.",
+				description: "Read `fields` to discover names accepted for value lookup, such as `service_name` and `entity_type`; it does not list every stored attribute.",
 				inputSchema: z.strictObject({
 	"project_id": zod.zListProjectBranchLogFieldsPath.shape["project_id"].describe("Project id."),
 	"branch_id": zod.zListProjectBranchLogFieldsPath.shape["branch_id"].describe("A br-... id, not a name."),
@@ -4284,15 +4318,15 @@ export const operationFactories = {
 				operationId: "listProjectBranchLogFieldValues",
 				id: "list_project_branch_log_field_values",
 				title: "List branch log field values",
-				description: "Lists the distinct values observed for a low-cardinality log field in the requested time range.",
+				description: "Lists distinct values of a field advertised by the log fields endpoint in the requested window.",
 				inputSchema: z.strictObject({
 	"project_id": zod.zListProjectBranchLogFieldValuesPath.shape["project_id"].describe("Project id."),
 	"branch_id": zod.zListProjectBranchLogFieldValuesPath.shape["branch_id"].describe("A br-... id, not a name."),
-	"field_name": zod.zListProjectBranchLogFieldValuesPath.shape["field_name"].describe("A field name from {{logs.fields}}."),
-	"since": zod.zListProjectBranchLogFieldValuesQuery.shape["since"].optional(),
-	"start_time": zod.zListProjectBranchLogFieldValuesQuery.shape["start_time"].optional(),
+	"field_name": zod.zListProjectBranchLogFieldValuesPath.shape["field_name"].describe("A low-cardinality label from {{logs.fields}}."),
+	"since": zod.zListProjectBranchLogFieldValuesQuery.shape["since"].describe("Lookback ending at end_time or now; default 6h, max 7d; exclusive with start_time.").optional(),
+	"start_time": zod.zListProjectBranchLogFieldValuesQuery.shape["start_time"].describe("Inclusive start; end_time defaults to now; max 7d; exclusive with since.").optional(),
 	"end_time": zod.zListProjectBranchLogFieldValuesQuery.shape["end_time"].optional(),
-	"source": zod.zListProjectBranchLogFieldValuesQuery.shape["source"].describe("Only this service's records; neon_auth and ai_gateway 404 telemetry_not_enabled when their logs are off.").optional(),
+	"source": zod.zListProjectBranchLogFieldValuesQuery.shape["source"].describe("Service records only; neon_auth/ai_gateway 404 telemetry_not_enabled if disabled.").optional(),
 	"limit": zod.zListProjectBranchLogFieldValuesQuery.shape["limit"].optional(),
 }),
 				annotations: { readOnlyHint: true, openWorldHint: false },
@@ -4667,20 +4701,20 @@ export const operationFactories = {
 				inputSchema: z.strictObject({
 	"project_id": zod.zQueryProjectBranchLogsPath.shape["project_id"].describe("Project id."),
 	"branch_id": zod.zQueryProjectBranchLogsPath.shape["branch_id"].describe("A br-... id, not a name."),
-	"since": zod.zQueryProjectBranchLogsBody.shape["since"],
-	"start_time": zod.zQueryProjectBranchLogsBody.shape["start_time"],
+	"since": zod.zQueryProjectBranchLogsBody.shape["since"].describe("Lookback ending at end_time or now; default 1h, max 7d; exclusive with start_time."),
+	"start_time": zod.zQueryProjectBranchLogsBody.shape["start_time"].describe("Inclusive start; end_time defaults to now; max 7d; exclusive with since."),
 	"end_time": zod.zQueryProjectBranchLogsBody.shape["end_time"],
-	"limit": zod.zQueryProjectBranchLogsBody.shape["limit"],
+	"limit": zod.zQueryProjectBranchLogsBody.shape["limit"].describe("Caps total records across pages; also sets each page's API limit."),
 	"cursor": zod.zQueryProjectBranchLogsBody.shape["cursor"],
 	"sort_order": zod.zQueryProjectBranchLogsBody.shape["sort_order"],
-	"source": zod.zQueryProjectBranchLogsBody.shape["source"].describe("Only this service's records; neon_auth and ai_gateway 404 telemetry_not_enabled when their logs are off."),
+	"source": zod.zQueryProjectBranchLogsBody.shape["source"].describe("Service records only; neon_auth/ai_gateway 404 telemetry_not_enabled if disabled."),
 	"service_name": zod.zQueryProjectBranchLogsBody.shape["service_name"],
 	"scope_name": zod.zQueryProjectBranchLogsBody.shape["scope_name"],
-	"minimum_severity": zod.zQueryProjectBranchLogsBody.shape["minimum_severity"],
+	"minimum_severity": zod.zQueryProjectBranchLogsBody.shape["minimum_severity"].describe("Unsupported by the API; use severity_text instead."),
 	"severity_text": zod.zQueryProjectBranchLogsBody.shape["severity_text"],
 	"body_contains": zod.zQueryProjectBranchLogsBody.shape["body_contains"],
 	"trace_id": zod.zQueryProjectBranchLogsBody.shape["trace_id"],
-	"logql": zod.zQueryProjectBranchLogsBody.shape["logql"],
+	"logql": zod.zQueryProjectBranchLogsBody.shape["logql"].describe("Raw LogQL expression; exclusive with structured filters."),
 }),
 				annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
 				requiresApproval: true,
@@ -4741,9 +4775,9 @@ export const operationFactories = {
 				inputSchema: z.strictObject({
 	"project_id": zod.zRegisterProjectBranchCustomDomainPath.shape["project_id"].describe("Project id."),
 	"branch_id": zod.zRegisterProjectBranchCustomDomainPath.shape["branch_id"].describe("A br-... id, not a name."),
-	"domain": zod.zRegisterProjectBranchCustomDomainBody.shape["domain"],
-	"entity_type": zod.zRegisterProjectBranchCustomDomainBody.shape["entity_type"],
-	"entity_id": zod.zRegisterProjectBranchCustomDomainBody.shape["entity_id"].describe("The function slug from {{functions.list}}."),
+	"domain": zod.zRegisterProjectBranchCustomDomainBody.shape["domain"].describe("A hostname you own, e.g. docs.example.com."),
+	"entity_type": zod.zRegisterProjectBranchCustomDomainBody.shape["entity_type"].describe("Use function."),
+	"entity_id": zod.zRegisterProjectBranchCustomDomainBody.shape["entity_id"].describe("The function slug."),
 }),
 				annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
 				requiresApproval: true,
@@ -5306,10 +5340,11 @@ export const operationFactories = {
 				operationId: "setOrganizationSpendingLimit",
 				id: "set_organization_spending_limit",
 				title: "Set organization spending notification threshold",
-				description: "Sets a monthly spending notification threshold for the organization, in cents.",
+				description: "Sets the monthly spending limit for the specified organization.",
 				inputSchema: z.strictObject({
 	"org_id": zod.zSetOrganizationSpendingLimitPath.shape["org_id"].describe("Organization id."),
 	"spending_limit_cents": zod.zSetOrganizationSpendingLimitBody.shape["spending_limit_cents"].describe("Monthly threshold in cents."),
+	"spending_limit_enabled": zod.zSetOrganizationSpendingLimitBody.shape["spending_limit_enabled"].describe("Set false for notifications only. With suspension enabled, usage detection can lag by 1-2 hours and storage charges continue."),
 }),
 				annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
 				requiresApproval: true,
@@ -5323,7 +5358,7 @@ export const operationFactories = {
 				invoke: (client, input, signal) =>
 					raw.setOrganizationSpendingLimit({
 			path: optionalGroup({ "org_id": input["org_id"] }, true),
-			body: optionalGroup({ "spending_limit_cents": input["spending_limit_cents"] }, true),
+			body: optionalGroup({ "spending_limit_cents": input["spending_limit_cents"], "spending_limit_enabled": input["spending_limit_enabled"] }, true),
 			client,
 			signal,
 			throwOnError: true,
@@ -6328,6 +6363,41 @@ export const operationFactories = {
 					raw.updateProjectBranchFunction({
 			path: optionalGroup({ "project_id": input["project_id"], "branch_id": input["branch_id"], "slug": input["slug"] }, true),
 			body: optionalGroup({ "name": input["name"] }, true),
+			client,
+			signal,
+			throwOnError: true,
+		}),
+			}),
+			client,
+		),
+	"updateProjectBranchRole": (client: Client) =>
+		bindOperation(
+			defineOperation({
+				operationId: "updateProjectBranchRole",
+				id: "update_project_branch_role",
+				title: "Switch role authentication",
+				description: "Switches an existing role between password and OIDC authentication without changing its ownership or grants.",
+				inputSchema: z.strictObject({
+	"project_id": zod.zUpdateProjectBranchRolePath.shape["project_id"].describe("Project id."),
+	"branch_id": zod.zUpdateProjectBranchRolePath.shape["branch_id"].describe("A br-... id, not a name."),
+	"role_name": zod.zUpdateProjectBranchRolePath.shape["role_name"],
+	"X-Neon-Idempotency-Key": zod.zUpdateProjectBranchRoleHeaders.shape["X-Neon-Idempotency-Key"].optional(),
+	"type": zod.zUpdateProjectBranchRoleBody.shape["role"].shape["type"],
+}),
+				annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+				requiresApproval: true,
+				metadata: {
+					method: "PATCH",
+					path: "/projects/{project_id}/branches/{branch_id}/roles/{role_name}",
+					stability: "beta",
+					deprecated: false,
+					tags: ["Branch"],
+				},
+				invoke: (client, input, signal) =>
+					raw.updateProjectBranchRole({
+			path: optionalGroup({ "project_id": input["project_id"], "branch_id": input["branch_id"], "role_name": input["role_name"] }, true),
+			headers: optionalGroup({ "X-Neon-Idempotency-Key": input["X-Neon-Idempotency-Key"] }, false),
+			body: optionalGroup({ "role": optionalGroup({ "type": input["type"] }, true) }, true),
 			client,
 			signal,
 			throwOnError: true,

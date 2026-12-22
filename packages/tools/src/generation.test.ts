@@ -10,6 +10,7 @@ import {
 	zListProjectsQuery,
 	zRestoreSnapshotQuery,
 	zSetOrganizationSpendingLimitBody,
+	zUpdateProjectBranchRoleBody,
 } from "./schemas.js";
 
 interface OpenApiOperation {
@@ -38,8 +39,18 @@ const generatedSchemaSource = readFileSync(
 );
 
 describe("generated operation coverage", () => {
+	test("a role update must contain an authentication type", () => {
+		expect(
+			zUpdateProjectBranchRoleBody.safeParse({ role: {} }).success,
+		).toBe(false);
+		for (const type of ["password", "oidc"]) {
+			const body = { role: { type } };
+			expect(zUpdateProjectBranchRoleBody.parse(body)).toEqual(body);
+		}
+	});
+
 	test("matches every operationId in the vendored OpenAPI document", () => {
-		expect(operationIds).toHaveLength(195);
+		expect(operationIds).toHaveLength(197);
 		expect([...operationIds].sort()).toEqual(specOperationIds);
 	});
 
@@ -73,6 +84,7 @@ describe("generated operation coverage", () => {
 			"auth.emailProvider.sendTest",
 			"organizations.invitations.create",
 			"organizations.spendingLimit.set",
+			"organizations.spendingLimit.disable",
 			"auth.webhooks.update",
 			"auth.emailProvider.update",
 			"postgres.dataApi.create",
@@ -254,6 +266,12 @@ describe("generated operation coverage", () => {
 		);
 		expect(description("functions.deploy", "zip")).toBe(
 			"Base64 ZIP of the function source; required for the first deployment.",
+		);
+		expect(description("functions.deploy", "environment")).toBe(
+			"JSON map of write-only secret variables; an empty value deletes one.",
+		);
+		expect(description("functions.deploy", "config")).toBe(
+			"JSON map of readable config variables (never secrets); an empty value deletes one. A current secret's name 409s: delete it first, then set in a later deploy.",
 		);
 		expect(
 			description("postgres.dataApi.create", "add_default_grants"),

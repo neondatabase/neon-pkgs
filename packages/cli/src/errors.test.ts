@@ -1,3 +1,7 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { ErrorCode, PlatformError } from "@neon/config";
 import {
 	type CredentialInputs,
 	recordCredentialInputs,
@@ -9,8 +13,29 @@ import { formatCheckoutPolicyFailure } from "./commands/checkout.js";
 import { projectAccessMessage } from "./commands/link.js";
 import { parseEnvPullKeys } from "./env_services.js";
 import { isNetworkError, matchErrorCode } from "./errors.js";
+import { searchConfigProblem } from "./functions/scaffold.js";
 import { pluginsGitError } from "./plugins/plan.js";
 import { missingNpxMessage } from "./utils/package_manager.js";
+
+/** What `config add search` reports for a project whose installed `@neon/config` is `version`. */
+const searchConfigProblemFor = (version: string): string => {
+	const project = mkdtempSync(join(tmpdir(), "neonctl-search-config-"));
+	try {
+		const installed = join(project, "node_modules/@neon/config");
+		mkdirSync(join(installed, "dist"), { recursive: true });
+		writeFileSync(
+			join(installed, "package.json"),
+			JSON.stringify({ version }),
+		);
+		writeFileSync(join(installed, "dist/index.js"), "export {};\n");
+		const problem = searchConfigProblem(project);
+		if (problem === undefined)
+			throw new Error("expected a search config problem");
+		return problem;
+	} finally {
+		rmSync(project, { recursive: true, force: true });
+	}
+};
 
 describe("matchErrorCode", () => {
 	it("counts --env NEON_FUNCTION_<SLUG>_BASE_URL apart from unknown errors", () => {
@@ -106,7 +131,19 @@ describe("matchErrorCode", () => {
 					.message,
 				"GIT_NOT_FOUND",
 			],
+			[
+				'Downloading Neon skills needs Git, and "git" was not found on PATH. Install Git (https://git-scm.com/downloads) or add it to PATH, then retry.\nRetry with: neon skills --agent cursor -y',
+				"GIT_NOT_FOUND",
+			],
+			[
+				'Failed to install Neon agent skills for: neon.\nDownloading Neon skills needs Git, and "git" was not found on PATH. Install Git (https://git-scm.com/downloads) or add it to PATH, then retry.\nRetry with: neon skills -s neon --agent cursor -y',
+				"GIT_NOT_FOUND",
+			],
 			["skills CLI failed:\nboom", "SKILLS_CLI_FAILED"],
+			[
+				"Could not read npm's release settings with `npm config get npm-version offline before min-release-age`:\nnpm error code EACCES\nRetry with: neon skills --agent cursor -y",
+				"SKILLS_CLI_FAILED",
+			],
 			[
 				"Failed to install Neon agent skills for: Cursor.\nskills CLI failed:\nboom\nRetry with: neon skills --agent cursor -y",
 				"SKILLS_CLI_FAILED",
@@ -144,6 +181,7 @@ describe("matchErrorCode", () => {
 				}),
 				"FUNCTION_BUILD_UNFINISHED",
 			],
+			[searchConfigProblemFor("1.16.0"), "SEARCH_CONFIG_OUTDATED"],
 		];
 		for (const [message, code] of cases) {
 			expect(matchErrorCode(message), message).toBe(code);
@@ -169,6 +207,27 @@ describe("isNetworkError", () => {
 
 	it('detects a browser-style "Failed to fetch" message', () => {
 		expect(isNetworkError(new TypeError("Failed to fetch"))).toBe(true);
+	});
+
+	it("does not mask a PlatformError quoting another tool's fetch failure", () => {
+		const uvFailure = new PlatformError(
+			ErrorCode.InvalidConfig,
+			'Function "api": installing its dependencies failed.\nerror: Failed to fetch: `https://pypi.org/simple/fastapi/`',
+		);
+		expect(isNetworkError(uvFailure)).toBe(false);
+		// The API adapter's own network failures still count, through their cause.
+		const cause = Object.assign(new TypeError("fetch failed"), {
+			cause: Object.assign(new Error("connect ECONNREFUSED"), {
+				code: "ECONNREFUSED",
+			}),
+		});
+		expect(
+			isNetworkError(
+				new PlatformError(ErrorCode.NetworkError, "Could not reach", {
+					cause,
+				}),
+			),
+		).toBe(true);
 	});
 
 	it('detects a "Network Error" message', () => {

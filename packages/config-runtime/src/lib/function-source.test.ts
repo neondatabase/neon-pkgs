@@ -1,4 +1,5 @@
 import {
+	chmodSync,
 	mkdirSync,
 	mkdtempSync,
 	rmSync,
@@ -9,7 +10,13 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import type { ResolvedFunctionConfig } from "@neon/config";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { bundleAsIs, resolveEsbuildEntry } from "./function-source.js";
+import {
+	bundleAsIs,
+	concurrencyLimit,
+	resolveEsbuildEntry,
+} from "./function-source.js";
+import { zipFunctionBundle } from "./function-zip.js";
+import { unixModes } from "./python/test-utils.js";
 
 let root: string;
 beforeAll(() => {
@@ -100,6 +107,48 @@ describe("resolveEsbuildEntry", () => {
 });
 
 describe("bundleAsIs", () => {
+	test.each([
+		"no-bundle",
+		"none",
+	] as const)("%s preserves executable files but not special permission bits", async (via) => {
+		const source = buildDir({
+			"index.mjs": "export default {};",
+			"browser/tool": "#!/bin/sh\necho ok\n",
+			"browser/data.txt": "plain data",
+		});
+		chmodSync(join(source, "browser/tool"), 0o4750);
+		chmodSync(join(source, "browser/data.txt"), 0o600);
+		const fn = noneFn(source);
+		const zip = await zipFunctionBundle(
+			fn.slug,
+			await bundleAsIs(fn, { via }),
+		);
+		expect(unixModes(zip)).toEqual(
+			new Map([
+				["index.mjs", 0o644],
+				["browser/tool", 0o755],
+				["browser/data.txt", 0o644],
+			]),
+		);
+	});
+
+	test("an entry replaced in the file map does not inherit the file's mode", async () => {
+		const source = buildDir({
+			"index.mjs": "export default {};",
+			"browser/tool": "#!/bin/sh\necho ok\n",
+		});
+		chmodSync(join(source, "browser/tool"), 0o755);
+		const fn = noneFn(source);
+		const bundle = await bundleAsIs(fn);
+		bundle["browser/tool"] = new TextEncoder().encode("patched");
+		expect(unixModes(await zipFunctionBundle(fn.slug, bundle))).toEqual(
+			new Map([
+				["index.mjs", 0o644],
+				["browser/tool", undefined],
+			]),
+		);
+	});
+
 	test("ships every file in the directory, preserving nested structure", async () => {
 		const source = buildDir({
 			"index.mjs": "export default { fetch: () => new Response('ok') };",
@@ -251,5 +300,38 @@ describe("bundleAsIs", () => {
 		symlinkSync(join(source, "a"), join(source, "b", "to-a"));
 		const bundle = await bundleAsIs(noneFn(source));
 		expect(Object.keys(bundle)).toEqual(["index.mjs"]);
+	});
+});
+
+describe("concurrencyLimit", () => {
+	test("runs at most that many tasks at once, and every task", async () => {
+		const limit = concurrencyLimit(3);
+		let active = 0;
+		let peak = 0;
+		const results = await Promise.all(
+			Array.from({ length: 20 }, (_, i) =>
+				limit(async () => {
+					active++;
+					peak = Math.max(peak, active);
+					await new Promise((resolve) =>
+						setTimeout(resolve, 1 + (i % 4)),
+					);
+					active--;
+					return i;
+				}),
+			),
+		);
+		expect(peak).toBe(3);
+		expect(results).toEqual(Array.from({ length: 20 }, (_, i) => i));
+	});
+
+	test("frees the slot of a task that fails", async () => {
+		const limit = concurrencyLimit(1);
+		await expect(
+			limit(async () => {
+				throw new Error("boom");
+			}),
+		).rejects.toThrow("boom");
+		await expect(limit(async () => "next")).resolves.toBe("next");
 	});
 });

@@ -10,6 +10,7 @@ import {
 	ErrorCode,
 	type FunctionEnvTarget,
 	isPlatformError,
+	LAKEBASE_SEARCH_EXTENSIONS,
 	type NeonApi,
 	type NeonBranchSnapshot,
 	type NeonCustomDomainSnapshot,
@@ -21,6 +22,7 @@ import {
 	PushConflictError,
 	type PushResult,
 	type RemotePreviewState,
+	type RemoteSearchState,
 	type RemoteServiceState,
 	type RemoteState,
 	type ResolvedBranchConfig,
@@ -32,6 +34,7 @@ import {
 	type UpdateTriggerInput,
 } from "@neon/config";
 import type { FunctionBundler } from "./function-bundle.js";
+import { searchDatabaseName } from "./search-database.js";
 
 // Eager loading would evaluate esbuild for callers that provide their own bundler.
 const makeDefaultBundleFunction =
@@ -187,18 +190,52 @@ function withDeployFunctionEnv(
 	};
 }
 
-/**
- * The env key names a function deployment sends, split by whether the deploy API sets them or
- * removes them (`""`). Values stay out: `details` reaches `-o json` output and hooks.
- */
-function functionEnvDetails(env: Record<string, string>): {
-	envSet: string[];
-	envUnset: string[];
+function functionEnvParts(fn: ResolvedFunctionConfig): {
+	environment: Record<string, string>;
+	config: Record<string, string>;
+} {
+	const environment: Record<string, string> = {};
+	const config: Record<string, string> = {};
+	for (const [key, value] of Object.entries(fn.env)) {
+		if (fn.envVars?.[key]?.type === "config") config[key] = value;
+		else environment[key] = value;
+	}
+	return { environment, config };
+}
+
+function setAndUnsetKeys(env: Record<string, string>): {
+	set: string[];
+	unset: string[];
 } {
 	const keys = Object.keys(env).sort();
 	return {
-		envSet: keys.filter((key) => env[key] !== ""),
-		envUnset: keys.filter((key) => env[key] === ""),
+		set: keys.filter((key) => env[key] !== ""),
+		unset: keys.filter((key) => env[key] === ""),
+	};
+}
+
+/**
+ * The env key names a function deployment sends, split by whether the deploy API sets them or
+ * removes them (`""`), with config variables apart from secrets. Values stay out: `details`
+ * reaches `-o json` output and hooks.
+ */
+function functionEnvDetails(fn: ResolvedFunctionConfig): {
+	envSet: string[];
+	envUnset: string[];
+	configSet?: string[];
+	configUnset?: string[];
+} {
+	const { environment, config } = functionEnvParts(fn);
+	const secrets = setAndUnsetKeys(environment);
+	if (Object.keys(config).length === 0) {
+		return { envSet: secrets.set, envUnset: secrets.unset };
+	}
+	const configKeys = setAndUnsetKeys(config);
+	return {
+		envSet: secrets.set,
+		envUnset: secrets.unset,
+		configSet: configKeys.set,
+		configUnset: configKeys.unset,
 	};
 }
 
@@ -263,6 +300,29 @@ export async function pushConfig(
 				),
 			)
 		: undefined;
+	const extensionApi = hasSearchPolicy(resolved)
+		? requireExtensionApi(api)
+		: undefined;
+	const searchRead = extensionApi
+		? started(async (): Promise<RemoteSearchState> => {
+				const databaseName = await pickSearchDatabaseName(
+					api,
+					remoteProject.id,
+					branch,
+				);
+				const extensions = await extensionApi.listDatabaseExtensions(
+					remoteProject.id,
+					branch.id,
+					databaseName,
+					LAKEBASE_SEARCH_EXTENSIONS,
+				);
+				return {
+					databaseName,
+					extensions,
+					pgVersion: remoteProject.pgVersion,
+				};
+			})
+		: undefined;
 	const servicesRead = started(() =>
 		resolveServiceState({
 			api,
@@ -301,6 +361,9 @@ export async function pushConfig(
 	};
 	if (realtimeRead) {
 		remote.realtime = await realtimeRead;
+	}
+	if (searchRead) {
+		remote.search = await searchRead;
 	}
 	if (previewRead) {
 		remote.preview = await previewRead;
@@ -361,6 +424,7 @@ export async function pushConfig(
 	const ctx: ApplyContext = {
 		api,
 		remoteProjectId: remoteProject.id,
+		dataApiSettings: services.dataApiSettings,
 		branchById,
 		branchByName,
 		bundleFunction:
@@ -427,6 +491,7 @@ function isOverrideStep(step: PlanStep): boolean {
 		step.kind === "disable-realtime" ||
 		step.kind === "update-data-api" ||
 		step.kind === "disable-data-api" ||
+		step.kind === "disable-search" ||
 		step.kind === "retarget-custom-domain"
 	);
 }
@@ -505,6 +570,17 @@ function synthesizeAppliedChange(step: PlanStep): AppliedChange {
 			};
 		case "disable-data-api":
 			return { kind: "service", action: "delete", identifier: "dataApi" };
+		case "enable-search":
+		case "disable-search":
+			return {
+				kind: "service",
+				action: step.kind === "enable-search" ? "create" : "delete",
+				identifier: "search",
+				details: {
+					databaseName: step.databaseName,
+					extensions: step.extensions,
+				},
+			};
 		case "create-bucket":
 			return {
 				kind: "service",
@@ -526,7 +602,7 @@ function synthesizeAppliedChange(step: PlanStep): AppliedChange {
 					source: step.fn.source,
 					runtime: step.fn.runtime,
 					...renameChanges(step),
-					...functionEnvDetails(step.fn.env),
+					...functionEnvDetails(step.fn),
 				},
 			};
 		case "create-trigger":
@@ -768,9 +844,33 @@ async function pickServiceDatabaseName(
 	return databases[0]?.name ?? "neondb";
 }
 
+/** {@link searchDatabaseName}, refusing a branch where it finds none. */
+async function pickSearchDatabaseName(
+	api: NeonApi,
+	projectId: string,
+	branch: NeonBranchSnapshot,
+): Promise<string> {
+	const databases = await api.listBranchDatabases(projectId, branch.id);
+	const name = searchDatabaseName(databases);
+	if (name !== undefined) return name;
+	throw new PlatformError(
+		ErrorCode.InvalidConfig,
+		databases.length === 0
+			? `Branch ${branch.id} has no database to install Lakebase Search in.`
+			: `Branch ${branch.id} has ${databases.length} databases and none is named "neondb", so \`search\` can't pick one. Remove \`search\` from neon.ts and run \`CREATE EXTENSION lakebase_vector CASCADE; CREATE EXTENSION lakebase_text;\` in the database your app uses.`,
+		{
+			details: {
+				branch: branch.name,
+				databases: databases.map((d) => d.name),
+			},
+		},
+	);
+}
+
 interface ApplyContext {
 	api: NeonApi;
 	remoteProjectId: string;
+	dataApiSettings: RemoteServiceState["dataApiSettings"];
 	branchById: Map<string, NeonBranchSnapshot>;
 	branchByName: Map<string, NeonBranchSnapshot>;
 	bundleFunction: FunctionBundler;
@@ -796,6 +896,24 @@ async function applyStep(
 			await requireRealtimeApi(ctx.api).disableProjectBranchRealtime(
 				ctx.remoteProjectId,
 				step.branchId,
+			);
+			return synthesizeAppliedChange(step);
+		}
+		case "enable-search": {
+			await requireExtensionApi(ctx.api).createDatabaseExtensions(
+				ctx.remoteProjectId,
+				step.branchId,
+				step.databaseName,
+				step.extensions,
+			);
+			return synthesizeAppliedChange(step);
+		}
+		case "disable-search": {
+			await requireExtensionApi(ctx.api).dropDatabaseExtensions(
+				ctx.remoteProjectId,
+				step.branchId,
+				step.databaseName,
+				step.extensions,
 			);
 			return synthesizeAppliedChange(step);
 		}
@@ -849,11 +967,26 @@ async function applyStep(
 			};
 		}
 		case "enable-auth": {
-			await ctx.api.enableNeonAuth(ctx.remoteProjectId, step.branchId, {
-				...(step.databaseName
-					? { databaseName: step.databaseName }
-					: {}),
-			});
+			const auth = await ctx.api.enableNeonAuth(
+				ctx.remoteProjectId,
+				step.branchId,
+				{
+					...(step.databaseName
+						? { databaseName: step.databaseName }
+						: {}),
+				},
+			);
+			// A Data API create provisions Neon Auth with a provider picked by a Neon
+			// feature flag, which can be the legacy `stack` one.
+			if (
+				auth.authProvider !== undefined &&
+				auth.authProvider !== "better_auth"
+			) {
+				throw new PlatformError(
+					ErrorCode.Conflict,
+					`Neon Auth on branch ${step.branchName} was set up with the "${auth.authProvider}" provider, and \`auth\` in neon.ts expects "better_auth". Running the push again applies the remaining changes, and Neon Auth keeps the "${auth.authProvider}" provider.`,
+				);
+			}
 			return {
 				kind: "service",
 				action: "create",
@@ -874,11 +1007,13 @@ async function applyStep(
 			};
 		}
 		case "update-data-api": {
+			// PATCH replaces the whole settings object. Keep the plan and
+			// receipt limited to policy keys, but send the full snapshot.
 			await ctx.api.updateProjectBranchDataApi(
 				ctx.remoteProjectId,
 				step.branchId,
 				step.databaseName,
-				step.settings,
+				{ ...ctx.dataApiSettings, ...step.settings },
 			);
 			return {
 				kind: "service",
@@ -917,18 +1052,29 @@ async function applyStep(
 		}
 		case "deploy-function": {
 			const bundle = await ctx.bundleFunction(step.fn);
+			const { environment, config } = functionEnvParts(step.fn);
 			// Neon creates the function on its first deployment — there is no separate
 			// create call — so a single deploy both creates (when absent) and ships code.
-			const deployment = await ctx.api.deployBranchFunction(
-				ctx.remoteProjectId,
-				step.branchId,
-				step.fn.slug,
-				{
-					bundle,
-					runtime: step.fn.runtime,
-					environment: step.fn.env,
-				},
-			);
+			let deployment: NeonFunctionDeploymentSnapshot;
+			try {
+				deployment = await ctx.api.deployBranchFunction(
+					ctx.remoteProjectId,
+					step.branchId,
+					step.fn.slug,
+					{
+						bundle,
+						runtime: step.fn.runtime,
+						environment,
+						...(Object.keys(config).length > 0 ? { config } : {}),
+					},
+				);
+			} catch (err) {
+				throw rewriteFunctionEnvError(err, {
+					slug: step.fn.slug,
+					branchName: step.branchName,
+					configKeys: Object.keys(config),
+				});
+			}
 			ctx.deploymentIdBySlug.set(step.fn.slug, deployment.id);
 			const named = await applyFunctionName(step, ctx);
 			return {
@@ -941,7 +1087,7 @@ async function applyStep(
 					runtime: step.fn.runtime,
 					deploymentId: deployment.id,
 					...(named ? renameChanges(step) : {}),
-					...functionEnvDetails(step.fn.env),
+					...functionEnvDetails(step.fn),
 				},
 			};
 		}
@@ -1081,6 +1227,34 @@ async function applyStep(
 			};
 		}
 	}
+}
+
+function hasSearchPolicy(resolved: ResolvedBranchConfig): boolean {
+	return (
+		resolved.searchPolicy !== undefined &&
+		resolved.searchPolicy !== "omitted"
+	);
+}
+
+function requireExtensionApi(api: NeonApi): {
+	listDatabaseExtensions: NonNullable<NeonApi["listDatabaseExtensions"]>;
+	createDatabaseExtensions: NonNullable<NeonApi["createDatabaseExtensions"]>;
+	dropDatabaseExtensions: NonNullable<NeonApi["dropDatabaseExtensions"]>;
+} {
+	const list = api.listDatabaseExtensions;
+	const create = api.createDatabaseExtensions;
+	const drop = api.dropDatabaseExtensions;
+	if (!list || !create || !drop) {
+		throw new PlatformError(
+			ErrorCode.FeatureUnavailable,
+			"This NeonApi adapter does not implement Postgres extensions. Implement listDatabaseExtensions, createDatabaseExtensions, and dropDatabaseExtensions, or remove search from neon.ts.",
+		);
+	}
+	return {
+		listDatabaseExtensions: list.bind(api),
+		createDatabaseExtensions: create.bind(api),
+		dropDatabaseExtensions: drop.bind(api),
+	};
 }
 
 function hasRealtimePolicy(resolved: ResolvedBranchConfig): boolean {
@@ -1458,6 +1632,42 @@ function rewriteCustomDomainConflict(err: unknown, domain: string): unknown {
 		]
 			.filter((part): part is string => part !== undefined)
 			.join(" "),
+		{ cause: err, details: { ...err.details } },
+	);
+}
+
+export function rewriteFunctionEnvError(
+	err: unknown,
+	deploy: { slug: string; branchName: string; configKeys: readonly string[] },
+): unknown {
+	if (!(err instanceof PlatformError)) return err;
+	const slug = JSON.stringify(deploy.slug);
+	let fix: string;
+	switch (err.details.neonCode) {
+		case "secret_reclassified": {
+			const [only, ...rest] = deploy.configKeys;
+			const variable =
+				only !== undefined && rest.length === 0 ? only : undefined;
+			fix = `Function ${slug} declares ${variable ?? "a variable"} with type: "config" in neon.ts that is a secret on branch ${deploy.branchName}. A secret becomes config over two deploys: deploy once with ${variable ?? "that variable"} declared as { value: undefined, required: false } without type, which removes the secret, then restore its original declaration with type: "config" and deploy again.`;
+			break;
+		}
+		case "function_config_variables_unavailable":
+			fix = `Config variables aren't available for this project yet. Function ${slug} declares ${deploy.configKeys.join(", ")} with type: "config" in neon.ts; remove type: "config" to deploy them as secrets.`;
+			break;
+		default:
+			return err;
+	}
+	const { status, neonMessage, requestId } = err.details;
+	const apiParts = [
+		typeof status === "number" ? `HTTP ${status}` : undefined,
+		typeof neonMessage === "string"
+			? `Neon API said: "${neonMessage}"`
+			: undefined,
+		typeof requestId === "string" ? `request id ${requestId}` : undefined,
+	].filter((part): part is string => part !== undefined);
+	return new PlatformError(
+		err.code,
+		apiParts.length > 0 ? `${fix} (${apiParts.join("; ")})` : fix,
 		{ cause: err, details: { ...err.details } },
 	);
 }

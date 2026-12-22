@@ -263,7 +263,7 @@ describe("checkout", () => {
 		await testCliCommand(["checkout", "main", "--context-file", ctx], {
 			mockDir: "checkout_no_project",
 			code: 1,
-			stderr: "ERROR: Could not determine which Neon project to check out a branch from. Provide one via the --project-id flag, a .neon file (created by `neon link` / `neon set-context`), or the NEON_PROJECT_ID environment variable.",
+			stderr: "ERROR: No interactive terminal. Could not determine which Neon project to check out a branch from. Provide one via the --project-id flag, a .neon file (created by `neon link` / `neon set-context`), or the NEON_PROJECT_ID environment variable.",
 		});
 		removeFile(ctx);
 	});
@@ -415,7 +415,7 @@ describe("checkout", () => {
 			["checkout", "--project-id", "test", "--context-file", ctx],
 			{
 				code: 1,
-				stderr: "ERROR: No branch specified. Pass a branch name or id (e.g. `neon checkout main`), or run interactively to pick one from a list.",
+				stderr: "ERROR: No interactive terminal. Pass a branch name or id (e.g. `neon checkout main`), or run interactively to pick one from a list.",
 			},
 		);
 		removeFile(ctx);

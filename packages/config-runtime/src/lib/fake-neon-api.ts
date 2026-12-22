@@ -23,6 +23,7 @@ import type {
 	NeonDataApiSnapshot,
 	NeonDatabaseSnapshot,
 	NeonEndpointSnapshot,
+	NeonExtensionSnapshot,
 	NeonFunctionDeploymentSnapshot,
 	NeonFunctionSnapshot,
 	NeonProjectSnapshot,
@@ -33,6 +34,13 @@ import type {
 	UpdateBranchInput,
 	UpdateTriggerInput,
 } from "@neon/config/v1";
+
+/** Extensions the fake can install, with the versions production Neon reported. */
+const FAKE_EXTENSION_VERSIONS: Record<string, string> = {
+	lakebase_text: "0.1.3",
+	lakebase_vector: "1.1.2",
+	vector: "0.8.7",
+};
 
 /**
  * Test-only branch seed shape. Permits omitting `protected` (defaults to `false`) so the
@@ -68,6 +76,8 @@ export class FakeNeonApi implements NeonApi {
 	private readonly neonDataApi = new Map<string, NeonDataApiSnapshot>();
 	/** Branch-level Realtime state, keyed by `${projectId}:${branchId}`. */
 	private readonly realtime = new Map<string, NeonRealtimeSnapshot>();
+	/** Installed extension name → version, keyed by `${projectId}:${branchId}:${databaseName}`. */
+	private readonly extensions = new Map<string, Map<string, string>>();
 	/** Preview buckets, keyed by `${projectId}:${branchId}`. */
 	private readonly buckets = new Map<string, NeonBucketSnapshot[]>();
 	/** Object-storage connection overrides, keyed by `${projectId}:${branchId}`. */
@@ -101,6 +111,8 @@ export class FakeNeonApi implements NeonApi {
 		>
 	>();
 	readonly history: Array<{ method: string; args: unknown[] }> = [];
+	/** The provider a Neon-Auth Data API create picks; Neon reads it from a feature flag. */
+	dataApiNeonAuthProvider = "better_auth";
 
 	/**
 	 * Seed the fake with a fully-formed project (and optionally extra branches), bypassing
@@ -401,6 +413,16 @@ export class FakeNeonApi implements NeonApi {
 					: {}),
 			});
 		}
+		if (branch.parentId) {
+			const prefix = `${projectId}:${branch.parentId}:`;
+			for (const [key, installed] of this.extensions) {
+				if (!key.startsWith(prefix)) continue;
+				this.extensions.set(
+					`${projectId}:${branch.id}:${key.slice(prefix.length)}`,
+					new Map(installed),
+				);
+			}
+		}
 		this.seedDefaultBranchCredentials(projectId, branch.id);
 
 		return { branch: clone(branch), endpoints: [clone(endpoint)] };
@@ -563,6 +585,7 @@ export class FakeNeonApi implements NeonApi {
 			secretServerKey: `secret-${branchId}`,
 			jwksUrl: `https://api.fake.neon.tech/auth/${projectId}/${branchId}/.well-known/jwks.json`,
 			baseUrl: `https://api.fake.neon.tech/auth/${projectId}/${branchId}`,
+			authProvider: "better_auth",
 		};
 		this.neonAuth.set(key, snapshot);
 		return clone(snapshot);
@@ -619,6 +642,18 @@ export class FakeNeonApi implements NeonApi {
 				snapshot.jwtAudience = input.jwtAudience;
 		}
 		if (input?.settings) snapshot.settings = { ...input.settings };
+		// Neon provisions Neon Auth on the branch when the project has none on any branch.
+		const projectHasAuth = [...this.neonAuth.keys()].some((authKey) =>
+			authKey.startsWith(`${projectId}:`),
+		);
+		if (input?.authProvider === "neon" && !projectHasAuth) {
+			this.neonAuth.set(`${projectId}:${branchId}`, {
+				projectId: `auth-${branchId}`,
+				jwksUrl: `https://api.fake.neon.tech/auth/${projectId}/${branchId}/.well-known/jwks.json`,
+				baseUrl: `https://api.fake.neon.tech/auth/${projectId}/${branchId}`,
+				authProvider: this.dataApiNeonAuthProvider,
+			});
+		}
 		this.neonDataApi.set(key, snapshot);
 		return clone(snapshot);
 	}
@@ -644,7 +679,7 @@ export class FakeNeonApi implements NeonApi {
 		}
 		const updated: NeonDataApiSnapshot = {
 			...existing,
-			settings: { ...(existing.settings ?? {}), ...settings },
+			settings: clone(settings),
 		};
 		this.neonDataApi.set(key, updated);
 		return clone(updated);
@@ -741,6 +776,99 @@ export class FakeNeonApi implements NeonApi {
 		this.requireProject(projectId);
 		this.requireBranch(projectId, branchId);
 		this.realtime.delete(`${projectId}:${branchId}`);
+	}
+
+	async listDatabaseExtensions(
+		projectId: string,
+		branchId: string,
+		databaseName: string,
+		names: readonly string[],
+	): Promise<NeonExtensionSnapshot[]> {
+		this.history.push({
+			method: "listDatabaseExtensions",
+			args: [projectId, branchId, databaseName, [...names]],
+		});
+		this.requireDatabase(projectId, branchId, databaseName);
+		const installed = this.extensions.get(
+			`${projectId}:${branchId}:${databaseName}`,
+		);
+		return names
+			.filter((name) => this.extensionAvailable(projectId, name))
+			.sort()
+			.map((name) => {
+				const version = installed?.get(name);
+				return version === undefined
+					? { name }
+					: { name, installedVersion: version };
+			});
+	}
+
+	async createDatabaseExtensions(
+		projectId: string,
+		branchId: string,
+		databaseName: string,
+		names: readonly string[],
+	): Promise<void> {
+		this.history.push({
+			method: "createDatabaseExtensions",
+			args: [projectId, branchId, databaseName, [...names]],
+		});
+		this.requireDatabase(projectId, branchId, databaseName);
+		const key = `${projectId}:${branchId}:${databaseName}`;
+		const installed = new Map(this.extensions.get(key));
+		for (const name of names) {
+			const version = FAKE_EXTENSION_VERSIONS[name];
+			if (
+				version === undefined ||
+				!this.extensionAvailable(projectId, name)
+			) {
+				throw new Error(
+					`Fake Neon: extension "${name}" is not in the allowed extensions list`,
+				);
+			}
+			if (name === "lakebase_vector" && !installed.has("vector")) {
+				installed.set("vector", FAKE_EXTENSION_VERSIONS.vector);
+			}
+			if (!installed.has(name)) installed.set(name, version);
+		}
+		this.extensions.set(key, installed);
+	}
+
+	async dropDatabaseExtensions(
+		projectId: string,
+		branchId: string,
+		databaseName: string,
+		names: readonly string[],
+	): Promise<void> {
+		this.history.push({
+			method: "dropDatabaseExtensions",
+			args: [projectId, branchId, databaseName, [...names]],
+		});
+		this.requireDatabase(projectId, branchId, databaseName);
+		const installed = this.extensions.get(
+			`${projectId}:${branchId}:${databaseName}`,
+		);
+		for (const name of names) installed?.delete(name);
+	}
+
+	/** Lakebase extensions ship with Postgres 16 and later, as on Neon. */
+	private extensionAvailable(projectId: string, name: string): boolean {
+		if (FAKE_EXTENSION_VERSIONS[name] === undefined) return false;
+		const pgVersion = this.projects.get(projectId)?.pgVersion ?? 0;
+		return !name.startsWith("lakebase_") || pgVersion >= 16;
+	}
+
+	/** Test helper: mark extensions installed in a branch database. */
+	seedExtensions(
+		projectId: string,
+		branchId: string,
+		databaseName: string,
+		installed: Record<string, string>,
+	): void {
+		this.extensions.set(
+			`${projectId}:${branchId}:${databaseName}`,
+			new Map(Object.entries(installed)),
+		);
 	}
 
 	/** Test helper: attach a Neon Auth integration to a branch. */
@@ -1325,6 +1453,24 @@ export class FakeNeonApi implements NeonApi {
 			throw new Error(`Fake Neon: project ${projectId} not found`);
 	}
 
+	private requireDatabase(
+		projectId: string,
+		branchId: string,
+		databaseName: string,
+	): void {
+		this.requireProject(projectId);
+		this.requireBranch(projectId, branchId);
+		if (
+			!(this.databases.get(branchId) ?? []).some(
+				(d) => d.name === databaseName,
+			)
+		) {
+			throw new Error(
+				`Fake Neon: database ${databaseName} not found on branch ${branchId}`,
+			);
+		}
+	}
+
 	private requireBranch(projectId: string, branchId: string): void {
 		const branchList = this.branches.get(projectId) ?? [];
 		if (!branchList.some((b) => b.id === branchId)) {
@@ -1449,5 +1595,7 @@ function publicNeonAuthSnapshot(snapshot: NeonAuthSnapshot): NeonAuthSnapshot {
 		jwksUrl: snapshot.jwksUrl,
 	};
 	if (snapshot.baseUrl) publicSnapshot.baseUrl = snapshot.baseUrl;
+	if (snapshot.authProvider)
+		publicSnapshot.authProvider = snapshot.authProvider;
 	return publicSnapshot;
 }

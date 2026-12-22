@@ -34,7 +34,6 @@ export const NEON_MODELS_DEV_IDS = [
 	"claude-sonnet-5",
 	"claude-sonnet-5-5",
 	// OpenAI (native Responses API)
-	"gpt-5",
 	"gpt-5-1",
 	"gpt-5-2",
 	"gpt-5-3-codex",
@@ -46,10 +45,11 @@ export const NEON_MODELS_DEV_IDS = [
 	"gpt-5-6-luna",
 	"gpt-5-6-sol",
 	"gpt-5-6-terra",
-	"gpt-5-mini",
-	"gpt-5-nano",
 	"gpt-6-1-sol",
 	"gpt-6-1-terra",
+	"gpt-6-2-astra",
+	"gpt-6-2-sol",
+	"gpt-6-3-astra",
 	"gpt-6-astra",
 	"gpt-6-luna",
 	"gpt-6-sol",
@@ -69,7 +69,11 @@ export const NEON_MODELS_DEV_IDS = [
 	"gemini-3-pro-image",
 	"gemini-4-argon",
 	"gemini-4-carbon",
+	"gemini-4-hydrogen",
+	"gemini-4-neon",
+	"gemini-helium",
 	"gemini-nano-banana-2-1",
+	"gemini-nano-banana-3",
 	"gemma-3-12b",
 	// Meta (unified MLflow endpoint)
 	"llama-4-maverick",
@@ -82,22 +86,32 @@ export const NEON_MODELS_DEV_IDS = [
 	"glm-5-2",
 	"glm-5-3",
 	"glm-5-3-flash",
+	"glm-5-4",
 	// xAI (unified MLflow endpoint)
 	"grok-4-6",
 	"grok-4-7",
 	// Moonshot (unified MLflow endpoint)
 	"kimi-k3",
 	"kimi-k3-1-pro",
+	"kimi-k3-1-pro-fast",
 	// DeepSeek (unified MLflow endpoint)
-	"deepseek-v4-1-flash",
+	"deepseek-v4-1-flash-1017",
+	"deepseek-v4-1-flash-1017-fast",
+	"deepseek-v4-1-flash-1214-fast",
 ] as const;
 
-/** A known Neon AI Gateway model id. */
-export type NeonKnownModelId = (typeof NEON_MODELS_DEV_IDS)[number];
+export type NeonCatalogModelId = (typeof NEON_MODELS_DEV_IDS)[number];
+
+/** Includes retired ids so existing code can still look up stored models. */
+export type NeonKnownModelId =
+	| NeonCatalogModelId
+	| "gpt-5"
+	| "gpt-5-mini"
+	| "gpt-5-nano";
 
 /**
- * A Neon AI Gateway model id. Known ids are listed for autocomplete; any other
+ * A Neon AI Gateway model id. Catalog ids are listed for autocomplete; any other
  * id (e.g. a brand-new model, or the legacy `databricks-` prefixed form) is
  * accepted via the `(string & {})` fallback.
  */
-export type NeonChatModelId = NeonKnownModelId | (string & {});
+export type NeonChatModelId = NeonCatalogModelId | (string & {});

@@ -1,4 +1,7 @@
-import type { FunctionTriggerDef } from "@neon/config/v1";
+import {
+	DEFAULT_PYTHON_ENTRYPOINT,
+	type FunctionTriggerDef,
+} from "@neon/config/v1";
 import {
 	classify,
 	entryObject,
@@ -40,7 +43,10 @@ export class ConfigEditError extends Error {
 }
 
 export type ConfigEdit =
-	| { kind: "service"; service: "auth" | "data-api" | "ai-gateway" }
+	| {
+			kind: "service";
+			service: "auth" | "data-api" | "search" | "ai-gateway";
+	  }
 	| {
 			kind: "realtime";
 			enabled: true;
@@ -59,6 +65,11 @@ export type ConfigEdit =
 			 */
 			envForm?: "declaration" | "process-env";
 			typescript?: boolean;
+			/**
+			 * A Python function: written one property per line, with its app and build. An app
+			 * of `main:app` is left out, since neon.ts defaults to it.
+			 */
+			python?: { entrypoint: string; build?: string };
 	  }
 	| { kind: "bucket"; name: string; access?: "private" | "public_read" }
 	| ({ kind: "trigger"; name: string } & FunctionTriggerDef);
@@ -89,12 +100,14 @@ type Step = { source: string; change?: string };
 const KEY_ORDER: readonly string[] = [
 	"auth",
 	"dataApi",
+	"search",
 	"aiGateway",
 	"functions",
 	"buckets",
 	"triggers",
 	"preview",
 	"branch",
+	"envFiles",
 	"experimental",
 ];
 
@@ -345,7 +358,7 @@ const readToggle = (
 
 const setToggle = (
 	parsed: Parsed,
-	key: "auth" | "dataApi" | "aiGateway",
+	key: "auth" | "dataApi" | "search" | "aiGateway",
 ): Step => {
 	const snippet = [`${key}: true,`];
 	if (key === "aiGateway") assertNotUnderPreview(parsed, key, snippet);
@@ -576,6 +589,8 @@ const apply = (source: string, edit: ConfigEdit): ConfigEditResult => {
 				run((parsed) => setToggle(parsed, "auth"));
 			} else if (edit.service === "ai-gateway") {
 				run((parsed) => setToggle(parsed, "aiGateway"));
+			} else if (edit.service === "search") {
+				run((parsed) => setToggle(parsed, "search"));
 			} else {
 				// The default Data API provider verifies Neon Auth tokens, and `defineConfig`
 				// rejects `dataApi` without `auth`.
@@ -588,18 +603,46 @@ const apply = (source: string, edit: ConfigEdit): ConfigEditResult => {
 		case "function": {
 			const assertion = edit.typescript === false ? "" : "!";
 			const env = edit.env?.length
-				? `, env: { ${edit.env
+				? `{ ${edit.env
 						.map(({ name, required }) =>
 							edit.envForm === "process-env"
 								? `${renderKey(name)}: process.env.${name}${assertion}`
 								: `${renderKey(name)}: { value: process.env.${name}, required: ${JSON.stringify(required)} }`,
 						)
 						.join(", ")} }`
-				: "";
+				: undefined;
+			const { python } = edit;
 			run((parsed) =>
-				addNamed(parsed, "functions", edit.slug, [
-					`${renderKey(edit.slug)}: { name: ${JSON.stringify(edit.name)}, source: ${JSON.stringify(edit.source)}${env} },`,
-				]),
+				addNamed(
+					parsed,
+					"functions",
+					edit.slug,
+					python
+						? [
+								`${renderKey(edit.slug)}: {`,
+								...[
+									`name: ${JSON.stringify(edit.name)},`,
+									`source: ${JSON.stringify(edit.source)},`,
+									'runtime: "python314",',
+									...(python.entrypoint !==
+									DEFAULT_PYTHON_ENTRYPOINT
+										? [
+												`entrypoint: ${JSON.stringify(python.entrypoint)},`,
+											]
+										: []),
+									...(python.build !== undefined
+										? [
+												`build: ${JSON.stringify(python.build)},`,
+											]
+										: []),
+									...(env ? [`env: ${env},`] : []),
+								].map((line) => parsed.unit + line),
+								"},",
+							]
+						: [
+								`${renderKey(edit.slug)}: { name: ${JSON.stringify(edit.name)}, source: ${JSON.stringify(edit.source)}${env ? `, env: ${env}` : ""} },`,
+							],
+				),
 			);
 			break;
 		}

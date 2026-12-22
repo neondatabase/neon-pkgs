@@ -6,11 +6,13 @@ import { normalizeCustomDomain } from "./custom-domain.js";
 import { parseBranchTtl } from "./duration.js";
 import { ConfigValidationError } from "./errors.js";
 import { normalizeExternalPackage } from "./external-packages.js";
+import { DEFAULT_PYTHON_ENTRYPOINT } from "./function-entries.js";
 import { splitFunctionEnv } from "./function-env.js";
 import {
 	branchTuningSchema,
 	configInputSchema,
 	configInputUnknownKeyHints,
+	envFilesSchema,
 	formatZodIssues,
 } from "./schema.js";
 import type {
@@ -21,6 +23,7 @@ import type {
 	Config,
 	DataApiInput,
 	DataApiSettings,
+	EnvFilesFn,
 	ExperimentalInput,
 	FunctionDef,
 	FunctionTriggerDef,
@@ -151,7 +154,7 @@ type BucketsAutocomplete<Buckets> =
  * ```
  *
  * The policy is split into a **static** existential set (`preview.realtime`, top-level `auth` /
- * `dataApi` / `aiGateway` / `functions` / `buckets` / `triggers`, plus the deprecated
+ * `dataApi` / `aiGateway` / `search` / `functions` / `buckets` / `triggers`, plus the deprecated
  * aliases under `preview`) and a
  * **dynamic** per-branch `branch` closure. The static half determines which secrets exist —
  * so `NeonEnv<typeof config>` and `parseEnv` are exact — while the closure can only *tune*
@@ -186,6 +189,7 @@ export function defineConfig<
 	// as the field's expected type instead of collapsing the value to `never`.
 	dataApi?: DataApiField<Auth, DataApi>;
 	aiGateway?: AiGateway & ServiceToggleInput;
+	search?: ServiceToggleInput;
 	functions?: Functions &
 		Record<string, FunctionDef> &
 		FunctionsAutocomplete<Functions>;
@@ -198,6 +202,7 @@ export function defineConfig<
 	// object (see `PreviewAutocomplete`), which the bare index signature otherwise hides.
 	preview?: Preview & PreviewInput & PreviewAutocomplete<Preview>;
 	branch?: BranchTuningFn<Preview, Functions>;
+	envFiles?: readonly string[] | EnvFilesFn;
 	// Experimental (unstable) features — currently just lifecycle hooks. Static — carried
 	// through onto the returned Config and read by the runtime at `checkout` / `deploy` time.
 	// Never evaluated here.
@@ -251,6 +256,12 @@ export function resolveConfig(
 			realtimeInput === undefined
 				? "omitted"
 				: isRealtimeEnabled(realtimeInput)
+					? "enabled"
+					: "disabled",
+		searchPolicy:
+			config.search === undefined
+				? "omitted"
+				: isServiceEnabled(config.search)
 					? "enabled"
 					: "disabled",
 		authEnabled: isServiceEnabled(config.auth),
@@ -315,6 +326,37 @@ function evaluateBranchTuning(
 		throw new ConfigValidationError(formatZodIssues(parsed.error));
 	}
 	return parsed.data as BranchTuning;
+}
+
+/**
+ * The `envFiles` list for a branch: the static list as written, or what the function form
+ * returns for `branch`, validated like a static list. `undefined` when the policy has none.
+ */
+export function resolveEnvFiles(
+	config: Pick<Config, "envFiles">,
+	branch: BranchTarget,
+): readonly string[] | undefined {
+	const envFiles = config.envFiles;
+	if (typeof envFiles !== "function") return envFiles;
+	let raw: unknown;
+	try {
+		raw = envFiles(Object.freeze({ ...branch }));
+	} catch (cause) {
+		throw new ConfigValidationError([
+			`envFiles threw while evaluating branch "${branch.name}".`,
+			cause instanceof Error ? cause.message : String(cause),
+		]);
+	}
+	const parsed = envFilesSchema.safeParse(raw);
+	if (!parsed.success) {
+		throw new ConfigValidationError(
+			parsed.error.issues.map(
+				(issue) =>
+					`envFiles${issue.path.map((index) => `[${String(index)}]`).join("")} for branch "${branch.name}": ${issue.code === "too_small" ? "must return at least one file" : issue.message}`,
+			),
+		);
+	}
+	return parsed.data;
 }
 
 function isServiceEnabled(toggle: ServiceToggleInput | undefined): boolean {
@@ -430,12 +472,17 @@ function resolveFunctionConfig(
 	branch: BranchTarget,
 ): ResolvedFunctionConfig {
 	const customDomains = resolveFunctionCustomDomains(def, tuning, branch);
+	const runtime = resolveFunctionRuntime(slug, def, tuning, branch);
 	return {
 		slug,
 		name: def.name,
 		source: def.source,
 		...splitFunctionEnv(def.env),
-		runtime: tuning.runtime ?? DEFAULT_FUNCTION_RUNTIME,
+		runtime,
+		...(runtime === "python314"
+			? { entrypoint: def.entrypoint ?? DEFAULT_PYTHON_ENTRYPOINT }
+			: {}),
+		...(def.build !== undefined ? { build: def.build } : {}),
 		bundler: def.bundler ?? DEFAULT_FUNCTION_BUNDLER,
 		// Normalized only when declared, so a policy without it resolves unchanged and takes
 		// the pre-existing bundling path. Both bundlers read it; `neon dev` mirrors it so a
@@ -497,6 +544,31 @@ function resolveFunctionCustomDomains(
 		return def.customDomains.map(normalizeCustomDomain);
 	}
 	return undefined;
+}
+
+/**
+ * A function's runtime is fixed for its lifetime, so a branch can only restate it. The
+ * static `runtime` wins; without one, a branch may still say `nodejs24`, as it always could,
+ * but can't make a function Python.
+ */
+function resolveFunctionRuntime(
+	slug: string,
+	def: FunctionDef,
+	tuning: FunctionTuning,
+	branch: BranchTarget,
+): ResolvedFunctionConfig["runtime"] {
+	if (tuning.runtime !== undefined && def.runtime !== undefined) {
+		if (tuning.runtime !== def.runtime) {
+			throw new ConfigValidationError([
+				`functions.${slug}.runtime: the branch closure sets "${tuning.runtime}" for branch "${branch.name}", but the function's runtime is "${def.runtime}". A branch can't change a function's runtime`,
+			]);
+		}
+	} else if (tuning.runtime === "python314") {
+		throw new ConfigValidationError([
+			`functions.${slug}.runtime: the branch closure sets "python314" for branch "${branch.name}", but a branch can't change a function's runtime. Set runtime: "python314" on the function itself`,
+		]);
+	}
+	return def.runtime ?? tuning.runtime ?? DEFAULT_FUNCTION_RUNTIME;
 }
 
 function assertUniqueResolvedCustomDomains(

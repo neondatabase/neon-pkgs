@@ -1,0 +1,2048 @@
+{
+  "oracle": "@neon/realtime createPaginationOrdering v1",
+  "pageSize": 2,
+  "rows": [
+    {
+      "id": 1,
+      "priority": 2,
+      "rank": 4,
+      "flag": true,
+      "name": "𐀀",
+      "label": "𐀀",
+      "token": "00000000-0000-0000-0000-000000000001"
+    },
+    {
+      "id": 2,
+      "priority": 2,
+      "rank": 4,
+      "flag": false,
+      "name": "",
+      "label": "",
+      "token": "00000000-0000-0000-0000-000000000002"
+    },
+    {
+      "id": 3,
+      "priority": null,
+      "rank": null,
+      "flag": null,
+      "name": "a",
+      "label": "a",
+      "token": null
+    },
+    {
+      "id": 4,
+      "priority": 1,
+      "rank": 2,
+      "flag": true,
+      "name": "ä",
+      "label": "ä",
+      "token": "00000000-0000-0000-0000-000000000004"
+    },
+    {
+      "id": 5,
+      "priority": null,
+      "rank": null,
+      "flag": false,
+      "name": null,
+      "label": null,
+      "token": "00000000-0000-0000-0000-000000000005"
+    },
+    {
+      "id": 6,
+      "priority": -1,
+      "rank": -2,
+      "flag": null,
+      "name": "a",
+      "label": "a",
+      "token": "00000000-0000-0000-0000-000000000006"
+    }
+  ],
+  "suites": [
+    {
+      "label": "priority-asc-nulls-first",
+      "ordering": [
+        {
+          "column": "priority",
+          "direction": "asc",
+          "nulls": "first"
+        },
+        {
+          "column": "id"
+        }
+      ],
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "3",
+            "5"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "5",
+            "6"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": [
+            "6",
+            "4"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": [
+            "4",
+            "1"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "1",
+            "2"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "2"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": []
+        }
+      ]
+    },
+    {
+      "label": "priority-asc-nulls-last",
+      "ordering": [
+        {
+          "column": "priority",
+          "direction": "asc",
+          "nulls": "last"
+        },
+        {
+          "column": "id"
+        }
+      ],
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "6",
+            "4"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": [
+            "4",
+            "1"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "1",
+            "2"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "2",
+            "3"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "3",
+            "5"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "5"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": []
+        }
+      ]
+    },
+    {
+      "label": "priority-desc-nulls-first",
+      "ordering": [
+        {
+          "column": "priority",
+          "direction": "desc",
+          "nulls": "first"
+        },
+        {
+          "column": "id"
+        }
+      ],
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "3",
+            "5"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "5",
+            "1"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": [
+            "1",
+            "2"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "2",
+            "4"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "4",
+            "6"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "6"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": []
+        }
+      ]
+    },
+    {
+      "label": "priority-desc-nulls-last",
+      "ordering": [
+        {
+          "column": "priority",
+          "direction": "desc",
+          "nulls": "last"
+        },
+        {
+          "column": "id"
+        }
+      ],
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "1",
+            "2"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "2",
+            "4"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "4",
+            "6"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "6",
+            "3"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": [
+            "3",
+            "5"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "5"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": []
+        }
+      ]
+    },
+    {
+      "label": "rank-asc-nulls-first",
+      "ordering": [
+        {
+          "column": "rank",
+          "direction": "asc",
+          "nulls": "first"
+        },
+        {
+          "column": "id"
+        }
+      ],
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "3",
+            "5"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "5",
+            "6"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": [
+            "6",
+            "4"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": [
+            "4",
+            "1"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "1",
+            "2"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "2"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": []
+        }
+      ]
+    },
+    {
+      "label": "rank-asc-nulls-last",
+      "ordering": [
+        {
+          "column": "rank",
+          "direction": "asc",
+          "nulls": "last"
+        },
+        {
+          "column": "id"
+        }
+      ],
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "6",
+            "4"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": [
+            "4",
+            "1"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "1",
+            "2"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "2",
+            "3"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "3",
+            "5"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "5"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": []
+        }
+      ]
+    },
+    {
+      "label": "rank-desc-nulls-first",
+      "ordering": [
+        {
+          "column": "rank",
+          "direction": "desc",
+          "nulls": "first"
+        },
+        {
+          "column": "id"
+        }
+      ],
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "3",
+            "5"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "5",
+            "1"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": [
+            "1",
+            "2"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "2",
+            "4"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "4",
+            "6"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "6"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": []
+        }
+      ]
+    },
+    {
+      "label": "rank-desc-nulls-last",
+      "ordering": [
+        {
+          "column": "rank",
+          "direction": "desc",
+          "nulls": "last"
+        },
+        {
+          "column": "id"
+        }
+      ],
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "1",
+            "2"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "2",
+            "4"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "4",
+            "6"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "6",
+            "3"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": [
+            "3",
+            "5"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "5"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": []
+        }
+      ]
+    },
+    {
+      "label": "flag-asc-nulls-first",
+      "ordering": [
+        {
+          "column": "flag",
+          "direction": "asc",
+          "nulls": "first"
+        },
+        {
+          "column": "id"
+        }
+      ],
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "3",
+            "6"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "6",
+            "2"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": [
+            "2",
+            "5"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "5",
+            "1"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": [
+            "1",
+            "4"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "4"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": []
+        }
+      ]
+    },
+    {
+      "label": "flag-asc-nulls-last",
+      "ordering": [
+        {
+          "column": "flag",
+          "direction": "asc",
+          "nulls": "last"
+        },
+        {
+          "column": "id"
+        }
+      ],
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "2",
+            "5"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "5",
+            "1"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": [
+            "1",
+            "4"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "4",
+            "3"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "3",
+            "6"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "6"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": []
+        }
+      ]
+    },
+    {
+      "label": "flag-desc-nulls-first",
+      "ordering": [
+        {
+          "column": "flag",
+          "direction": "desc",
+          "nulls": "first"
+        },
+        {
+          "column": "id"
+        }
+      ],
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "3",
+            "6"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "6",
+            "1"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": [
+            "1",
+            "4"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "4",
+            "2"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "2",
+            "5"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "5"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": []
+        }
+      ]
+    },
+    {
+      "label": "flag-desc-nulls-last",
+      "ordering": [
+        {
+          "column": "flag",
+          "direction": "desc",
+          "nulls": "last"
+        },
+        {
+          "column": "id"
+        }
+      ],
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "1",
+            "4"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "4",
+            "2"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "2",
+            "5"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "5",
+            "3"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": [
+            "3",
+            "6"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "6"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": []
+        }
+      ]
+    },
+    {
+      "label": "name-asc-nulls-first",
+      "ordering": [
+        {
+          "column": "name",
+          "direction": "asc",
+          "nulls": "first"
+        },
+        {
+          "column": "id"
+        }
+      ],
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "5",
+            "3"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": [
+            "3",
+            "6"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "6",
+            "4"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": [
+            "4",
+            "2"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "2",
+            "1"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "1"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": []
+        }
+      ]
+    },
+    {
+      "label": "name-asc-nulls-last",
+      "ordering": [
+        {
+          "column": "name",
+          "direction": "asc",
+          "nulls": "last"
+        },
+        {
+          "column": "id"
+        }
+      ],
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "3",
+            "6"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "6",
+            "4"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": [
+            "4",
+            "2"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "2",
+            "1"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "1",
+            "5"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "5"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": []
+        }
+      ]
+    },
+    {
+      "label": "name-desc-nulls-first",
+      "ordering": [
+        {
+          "column": "name",
+          "direction": "desc",
+          "nulls": "first"
+        },
+        {
+          "column": "id"
+        }
+      ],
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "5",
+            "1"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": [
+            "1",
+            "2"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "2",
+            "4"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "4",
+            "3"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "3",
+            "6"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "6"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": []
+        }
+      ]
+    },
+    {
+      "label": "name-desc-nulls-last",
+      "ordering": [
+        {
+          "column": "name",
+          "direction": "desc",
+          "nulls": "last"
+        },
+        {
+          "column": "id"
+        }
+      ],
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "1",
+            "2"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "2",
+            "4"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "4",
+            "3"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "3",
+            "6"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "6",
+            "5"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": [
+            "5"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": []
+        }
+      ]
+    },
+    {
+      "label": "label-asc-nulls-first",
+      "ordering": [
+        {
+          "column": "label",
+          "direction": "asc",
+          "nulls": "first"
+        },
+        {
+          "column": "id"
+        }
+      ],
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "5",
+            "3"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": [
+            "3",
+            "6"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "6",
+            "4"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": [
+            "4",
+            "2"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "2",
+            "1"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "1"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": []
+        }
+      ]
+    },
+    {
+      "label": "label-asc-nulls-last",
+      "ordering": [
+        {
+          "column": "label",
+          "direction": "asc",
+          "nulls": "last"
+        },
+        {
+          "column": "id"
+        }
+      ],
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "3",
+            "6"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "6",
+            "4"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": [
+            "4",
+            "2"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "2",
+            "1"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "1",
+            "5"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "5"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": []
+        }
+      ]
+    },
+    {
+      "label": "label-desc-nulls-first",
+      "ordering": [
+        {
+          "column": "label",
+          "direction": "desc",
+          "nulls": "first"
+        },
+        {
+          "column": "id"
+        }
+      ],
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "5",
+            "1"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": [
+            "1",
+            "2"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "2",
+            "4"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "4",
+            "3"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "3",
+            "6"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "6"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": []
+        }
+      ]
+    },
+    {
+      "label": "label-desc-nulls-last",
+      "ordering": [
+        {
+          "column": "label",
+          "direction": "desc",
+          "nulls": "last"
+        },
+        {
+          "column": "id"
+        }
+      ],
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "1",
+            "2"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "2",
+            "4"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "4",
+            "3"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "3",
+            "6"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "6",
+            "5"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": [
+            "5"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": []
+        }
+      ]
+    },
+    {
+      "label": "token-asc-nulls-first",
+      "ordering": [
+        {
+          "column": "token",
+          "direction": "asc",
+          "nulls": "first"
+        },
+        {
+          "column": "id"
+        }
+      ],
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "3",
+            "1"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "1",
+            "2"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "2",
+            "4"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "4",
+            "5"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "5",
+            "6"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": [
+            "6"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": []
+        }
+      ]
+    },
+    {
+      "label": "token-asc-nulls-last",
+      "ordering": [
+        {
+          "column": "token",
+          "direction": "asc",
+          "nulls": "last"
+        },
+        {
+          "column": "id"
+        }
+      ],
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "1",
+            "2"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "2",
+            "4"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "4",
+            "5"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "5",
+            "6"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": [
+            "6",
+            "3"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": [
+            "3"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": []
+        }
+      ]
+    },
+    {
+      "label": "token-desc-nulls-first",
+      "ordering": [
+        {
+          "column": "token",
+          "direction": "desc",
+          "nulls": "first"
+        },
+        {
+          "column": "id"
+        }
+      ],
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "3",
+            "6"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "6",
+            "5"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": [
+            "5",
+            "4"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": [
+            "4",
+            "2"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "2",
+            "1"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "1"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": []
+        }
+      ]
+    },
+    {
+      "label": "token-desc-nulls-last",
+      "ordering": [
+        {
+          "column": "token",
+          "direction": "desc",
+          "nulls": "last"
+        },
+        {
+          "column": "id"
+        }
+      ],
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "6",
+            "5"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": [
+            "5",
+            "4"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": [
+            "4",
+            "2"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "2",
+            "1"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "1",
+            "3"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "3"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": []
+        }
+      ]
+    },
+    {
+      "label": "quoted\"name-asc-nulls-first",
+      "ordering": [
+        {
+          "column": "quoted\"name",
+          "direction": "asc",
+          "nulls": "first"
+        },
+        {
+          "column": "id"
+        }
+      ],
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "5",
+            "3"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": [
+            "3",
+            "6"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "6",
+            "4"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": [
+            "4",
+            "2"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "2",
+            "1"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "1"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": []
+        }
+      ]
+    },
+    {
+      "label": "quoted\"name-asc-nulls-last",
+      "ordering": [
+        {
+          "column": "quoted\"name",
+          "direction": "asc",
+          "nulls": "last"
+        },
+        {
+          "column": "id"
+        }
+      ],
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "3",
+            "6"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "6",
+            "4"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": [
+            "4",
+            "2"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "2",
+            "1"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "1",
+            "5"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "5"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": []
+        }
+      ]
+    },
+    {
+      "label": "quoted\"name-desc-nulls-first",
+      "ordering": [
+        {
+          "column": "quoted\"name",
+          "direction": "desc",
+          "nulls": "first"
+        },
+        {
+          "column": "id"
+        }
+      ],
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "5",
+            "1"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": [
+            "1",
+            "2"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "2",
+            "4"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "4",
+            "3"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "3",
+            "6"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "6"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": []
+        }
+      ]
+    },
+    {
+      "label": "quoted\"name-desc-nulls-last",
+      "ordering": [
+        {
+          "column": "quoted\"name",
+          "direction": "desc",
+          "nulls": "last"
+        },
+        {
+          "column": "id"
+        }
+      ],
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "1",
+            "2"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "2",
+            "4"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "4",
+            "3"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "3",
+            "6"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "6",
+            "5"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": [
+            "5"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": []
+        }
+      ]
+    },
+    {
+      "label": "computed rank-asc-nulls-first",
+      "ordering": [
+        {
+          "column": "computed rank",
+          "direction": "asc",
+          "nulls": "first"
+        },
+        {
+          "column": "id"
+        }
+      ],
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "3",
+            "5"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "5",
+            "6"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": [
+            "6",
+            "1"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": [
+            "1",
+            "2"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "2",
+            "4"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "4"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": []
+        }
+      ]
+    },
+    {
+      "label": "computed rank-asc-nulls-last",
+      "ordering": [
+        {
+          "column": "computed rank",
+          "direction": "asc",
+          "nulls": "last"
+        },
+        {
+          "column": "id"
+        }
+      ],
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "6",
+            "1"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": [
+            "1",
+            "2"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "2",
+            "4"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "4",
+            "3"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "3",
+            "5"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "5"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": []
+        }
+      ]
+    },
+    {
+      "label": "computed rank-desc-nulls-first",
+      "ordering": [
+        {
+          "column": "computed rank",
+          "direction": "desc",
+          "nulls": "first"
+        },
+        {
+          "column": "id"
+        }
+      ],
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "3",
+            "5"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "5",
+            "2"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": [
+            "2",
+            "4"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "4",
+            "1"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "1",
+            "6"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "6"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": []
+        }
+      ]
+    },
+    {
+      "label": "computed rank-desc-nulls-last",
+      "ordering": [
+        {
+          "column": "computed rank",
+          "direction": "desc",
+          "nulls": "last"
+        },
+        {
+          "column": "id"
+        }
+      ],
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "2",
+            "4"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "4",
+            "1"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "1",
+            "6"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "6",
+            "3"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": [
+            "3",
+            "5"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "5"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": []
+        }
+      ]
+    },
+    {
+      "label": "mixed-three-column-ordering",
+      "ordering": [
+        {
+          "column": "flag",
+          "direction": "desc",
+          "nulls": "last"
+        },
+        {
+          "column": "priority",
+          "direction": "asc",
+          "nulls": "first"
+        },
+        {
+          "column": "id",
+          "direction": "desc"
+        }
+      ],
+      "cases": [
+        {
+          "afterId": null,
+          "expected": [
+            "4",
+            "1"
+          ]
+        },
+        {
+          "afterId": 4,
+          "expected": [
+            "1",
+            "5"
+          ]
+        },
+        {
+          "afterId": 1,
+          "expected": [
+            "5",
+            "2"
+          ]
+        },
+        {
+          "afterId": 5,
+          "expected": [
+            "2",
+            "3"
+          ]
+        },
+        {
+          "afterId": 2,
+          "expected": [
+            "3",
+            "6"
+          ]
+        },
+        {
+          "afterId": 3,
+          "expected": [
+            "6"
+          ]
+        },
+        {
+          "afterId": 6,
+          "expected": []
+        }
+      ]
+    }
+  ]
+}

@@ -50,19 +50,14 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> =>
 
 const stringifyValue = (value: unknown): string => {
 	if (value === undefined || value === null || value === "") return UNSET;
-	if (typeof value === "string") return value;
-	if (typeof value === "boolean" || typeof value === "number") {
-		return String(value);
-	}
-	return JSON.stringify(value);
+	return typeof value === "object" ? JSON.stringify(value) : String(value);
 };
 
 /**
- * Expand one policy field into flat {@link FieldChange}s. When either side is a
- * plain object (compute settings, Data API settings) it splits into one
- * `field.key` entry per key across both sides, so the diff reads as sorted
- * scalar lines (`computeSettings.autoscalingLimitMaxCu  2 → 4`) rather than an
- * opaque JSON blob. Scalars produce a single entry.
+ * Scalars and lists get one line. Object settings get one `field.key`
+ * line per key across both sides.
+ * Data API settings are a patch against a full snapshot: keys omitted
+ * from the policy stay on the branch.
  */
 const expandField = (
 	field: string,
@@ -72,10 +67,11 @@ const expandField = (
 	if (isPlainObject(current) || isPlainObject(desired)) {
 		const cur = isPlainObject(current) ? current : {};
 		const des = isPlainObject(desired) ? desired : {};
-		const keys = Array.from(
-			new Set([...Object.keys(cur), ...Object.keys(des)]),
-		).sort();
-		return keys.map((key) => ({
+		const keys =
+			field === "dataApi.settings"
+				? Object.keys(des)
+				: [...new Set([...Object.keys(cur), ...Object.keys(des)])];
+		return keys.sort().map((key) => ({
 			field: `${field}.${key}`,
 			...(key in cur ? { current: stringifyValue(cur[key]) } : {}),
 			desired: stringifyValue(des[key]),
@@ -134,6 +130,13 @@ const serviceLabel = (
 	if (identifier === "auth") return "Neon Auth";
 	if (identifier === "dataApi") return "Data API";
 	if (identifier === "realtime") return "Realtime";
+	if (identifier === "search") {
+		const extensions = stringList(details?.extensions);
+		return extensions.length > 0 &&
+			typeof details?.databaseName === "string"
+			? `Lakebase Search (${extensions.join(", ")} in ${details.databaseName})`
+			: "Lakebase Search";
+	}
 	if (identifier.startsWith("bucket:")) {
 		return `bucket ${identifier.slice("bucket:".length)}`;
 	}
@@ -206,16 +209,29 @@ const functionEnvLines = (
 	change: AppliedChange,
 	paint: ReturnType<typeof palette>,
 ): string[] => {
-	const set = stringList(change.details?.envSet);
-	const unset = stringList(change.details?.envUnset);
-	return [
-		...(set.length > 0
-			? [`      env set    ${paint.added(set.join(", "))}`]
-			: []),
-		...(unset.length > 0
-			? [`      env unset  ${paint.removed(unset.join(", "))}`]
-			: []),
+	const rows: [
+		label: string,
+		keys: string[],
+		paintKeys: (s: string) => string,
+	][] = [
+		["env set", stringList(change.details?.envSet), paint.added],
+		["env unset", stringList(change.details?.envUnset), paint.removed],
+		["config set", stringList(change.details?.configSet), paint.added],
+		[
+			"config unset",
+			stringList(change.details?.configUnset),
+			paint.removed,
+		],
 	];
+	const present = rows.filter(([, keys]) => keys.length > 0);
+	const widest = present.some(([label]) => label.startsWith("config"))
+		? "config unset"
+		: "env unset";
+	const width = widest.length + 2;
+	return present.map(
+		([label, keys, paintKeys]) =>
+			`      ${label.padEnd(width)}${paintKeys(keys.join(", "))}`,
+	);
 };
 
 export const renderAppliedChanges = (

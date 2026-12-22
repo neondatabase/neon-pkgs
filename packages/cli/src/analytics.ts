@@ -1,4 +1,6 @@
+import { credentialInputs } from "@neon-internals/cli-core/auth_selection";
 import { OAUTH } from "@neon-internals/cli-core/credentials";
+import { DEFAULT_PROFILE } from "@neon-internals/cli-core/profiles";
 import { Analytics, type TrackParams } from "@segment/analytics-node";
 import { getOrCreateAnonymousId } from "./anonymous_id.js";
 import {
@@ -8,9 +10,15 @@ import {
 } from "./api.js";
 import { type AuthContext, getAuthContext } from "./auth_context.js";
 import { credentialsPath } from "./config.js";
-import { isCurrentBranchProbe } from "./context.js";
+import { isCurrentBranchProbe, isProfileCommand } from "./context.js";
 import { storeFor } from "./credential_io.js";
-import { getCliAgent, getGithubEnvVars, getTty, isCi } from "./env.js";
+import {
+	getCliAgent,
+	getCliReferrer,
+	getGithubEnvVars,
+	getTty,
+	isCi,
+} from "./env.js";
 import { type ErrorCode, isUnexpectedError } from "./errors.js";
 import { log } from "./log.js";
 import pkg from "./pkg.js";
@@ -119,9 +127,33 @@ export const telemetryCredential = (
 
 let client: Analytics | undefined;
 let clientInitialized = false;
-let errorEventContext: ErrorEventContext | undefined;
+// Commands can load application dotenv files into process.env, even before a retry.
+let invocation: ReturnType<typeof captureInvocation> | undefined;
 /** Set with the client, so it exists only when analytics is on. */
 let anonymousId: string | undefined;
+
+const captureInvocation = (flagValue: unknown) => {
+	const referrer = getCliReferrer(flagValue, process.env);
+	if (
+		referrer === undefined &&
+		((typeof flagValue === "string" && flagValue.trim() !== "") ||
+			Boolean(process.env.NEON_REFERRER?.trim()))
+	) {
+		log.debug(
+			"Ignoring invalid CLI referrer; expected a lowercase slug matching [a-z0-9][a-z0-9._-]{0,63}",
+		);
+	}
+	return {
+		shared: {
+			version: pkg.version,
+			...(referrer ? { referrer } : {}),
+			ci: isCi(),
+			agent: getCliAgent(process.env),
+			tty: getTty(),
+		},
+		githubEnvVars: getGithubEnvVars(process.env),
+	};
+};
 
 type AnalyticsEventArgs = {
 	_: (string | number)[];
@@ -133,28 +165,20 @@ type AnalyticsEventArgs = {
 	terms?: string;
 	query?: string;
 	url?: string;
+	referrer?: unknown;
 };
 
 type InputForm = "positional" | "flag";
 
-type AnalyticsEventProperties = {
-	version: string;
+type EventContext = ReturnType<typeof captureInvocation>["shared"];
+
+type AnalyticsEventProperties = EventContext & {
 	command: string;
 	flags: {
 		output: string | undefined;
 	};
 	input_form?: InputForm;
-	ci: boolean;
-	agent: ReturnType<typeof getCliAgent>;
-	tty: ReturnType<typeof getTty>;
 	githubEnvVars: ReturnType<typeof getGithubEnvVars>;
-};
-
-type ErrorEventContext = {
-	version: string;
-	ci: boolean;
-	agent: ReturnType<typeof getCliAgent>;
-	tty: ReturnType<typeof getTty>;
 };
 
 /** Lets tests send to a local collector; the CLI itself always uses track.neon.tech. */
@@ -173,8 +197,12 @@ export const useAnalyticsClientForTests = (
  * Does not resolve user id or send CLI Started.
  */
 export const initAnalyticsClientMiddleware = (
-	args: AnalyticsEventArgs & { analytics: boolean },
+	args: AnalyticsEventArgs & {
+		analytics: boolean;
+		name?: unknown;
+	},
 ) => {
+	recordProfileArgument(args);
 	if (!args.analytics || clientInitialized) {
 		return;
 	}
@@ -186,7 +214,7 @@ export const initAnalyticsClientMiddleware = (
 		return;
 	}
 	clientInitialized = true;
-	errorEventContext = getErrorAnalyticsEventContext(args);
+	invocation = captureInvocation(args.referrer);
 	client = new Analytics({
 		writeKey: WRITE_KEY,
 		host: "https://track.neon.tech",
@@ -295,6 +323,7 @@ export const analyticsMiddleware = (args: {
 		}
 	}
 
+	invocation ??= captureInvocation(args.referrer);
 	const startedProperties = getAnalyticsEventProperties(args);
 	const controller = new AbortController();
 	lookups.add(controller);
@@ -437,15 +466,6 @@ const settleErrorReports = async (deadline: number | undefined) => {
 	await untilDeadline(reports, deadline);
 };
 
-const getErrorAnalyticsEventContext = (
-	_args: AnalyticsEventArgs,
-): ErrorEventContext => ({
-	version: pkg.version,
-	ci: isCi(),
-	agent: getCliAgent(process.env),
-	tty: getTty(),
-});
-
 // `nak_live_…` is the credential token id (also AWS_ACCESS_KEY_ID). CLI Started
 // joins argv, so `credentials reveal <tokenId>` would otherwise ship the key id.
 const CREDENTIAL_TOKEN_ID = /\bnak_live_[0-9a-f]+\b/gi;
@@ -453,18 +473,124 @@ const CREDENTIAL_TOKEN_ID = /\bnak_live_[0-9a-f]+\b/gi;
 export const redactCredentialTokenIds = (text: string): string =>
 	text.replace(CREDENTIAL_TOKEN_ID, "nak_live_<redacted>");
 
+const PROFILE_PLACEHOLDER = "<redacted profile>";
+
+/**
+ * Replaces each name where it stands on its own. A dot is a boundary, so `credentials.work.json`
+ * becomes `credentials.<redacted profile>.json`; longer names are tried first, so `bob.personal`
+ * is replaced whole rather than leaving `.personal` behind `bob`. A name touching `<` or `>` is
+ * left alone, so one cannot match inside a placeholder.
+ */
+export const redactProfileNames = (
+	text: string,
+	names: readonly string[],
+): string => {
+	const alternatives = [...new Set(names)]
+		.filter((name) => name.trim() !== "" && name !== DEFAULT_PROFILE)
+		.sort((a, b) => b.length - a.length)
+		.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+	if (alternatives.length === 0) {
+		return text;
+	}
+	const pattern = new RegExp(
+		`(?<![\\w<>-])(?:${alternatives.join("|")})(?![\\w<>-])`,
+		"g",
+	);
+	return text.replace(pattern, PROFILE_PLACEHOLDER);
+};
+
+/**
+ * Names from `profiles.json` that this run did not type reach an error through the list
+ * `Unknown profile` prints and the reasons a malformed file is rejected
+ * (`@neon-internals/cli-core/profiles`). The list becomes one placeholder, so the message does
+ * not vary with how many profiles a user has. Any quoted `profile "…"` is replaced too.
+ */
+const redactStoredProfileNames = (text: string): string =>
+	text
+		.replace(
+			/(Known profiles: ).*?(?=\. Create it with )/g,
+			"$1<redacted profiles>",
+		)
+		.replace(
+			/(profiles file: )"[\s\S]*"( is not a valid profile name)/g,
+			`$1"${PROFILE_PLACEHOLDER}"$2`,
+		)
+		.replace(
+			/\b(profile )"([^"\n]*)"/gi,
+			(_match, lead: string, name: string) =>
+				name === DEFAULT_PROFILE
+					? `${lead}"${name}"`
+					: `${lead}"${PROFILE_PLACEHOLDER}"`,
+		);
+
+let typedProfileArgument: string | undefined;
+
+/** The name a `profile` subcommand takes as its argument. Every other command's `name` is a resource. */
+const recordProfileArgument = (args: {
+	_: (string | number)[];
+	name?: unknown;
+}): void => {
+	typedProfileArgument =
+		isProfileCommand(args) && typeof args.name === "string"
+			? args.name
+			: undefined;
+};
+
+/** What Postgres or the SQL endpoint reported for a failed `@neon/config` SQL statement can name the user's tables, indexes, and roles. */
+const POSTGRES_DIAGNOSTICS =
+	/(Postgres|The SQL endpoint) said: .*?(?= Postgres rolled back the transaction, so nothing changed\.|$)/gs;
+
+const redactPostgresDiagnostics = (text: string): string =>
+	text.replace(POSTGRES_DIAGNOSTICS, "$1 said: <redacted>.");
+
+/**
+ * Error text as telemetry may send it: no credential token ids, no profile names, no Postgres
+ * diagnostics. Stored names go first, because a typed name such as `with` would otherwise break
+ * the text they match on.
+ */
+export const redactErrorText = (text: string): string => {
+	const { profileFlag, profileEnv } = credentialInputs();
+	const typed = [profileFlag, profileEnv, typedProfileArgument ?? ""].flatMap(
+		(name) => [name, name.trim()],
+	);
+	return redactProfileNames(
+		redactStoredProfileNames(
+			redactCredentialTokenIds(redactPostgresDiagnostics(text)),
+		),
+		typed,
+	);
+};
+
+/**
+ * Frames get only the credential redaction: they are code paths, where a typed name like `dist`
+ * would match a directory.
+ */
+const redactStack = (err: Error): string | undefined => {
+	const stack = err.stack;
+	if (!stack) {
+		return stack;
+	}
+	const header = err.message ? `${err.name}: ${err.message}` : err.name;
+	const frames = stack.startsWith(header)
+		? header.length
+		: stack.search(/\n {4}at /);
+	return frames === -1
+		? redactErrorText(stack)
+		: `${redactErrorText(stack.slice(0, frames))}${redactCredentialTokenIds(stack.slice(frames))}`;
+};
+
 export const getErrorAnalyticsEventProperties = (
 	err: Error,
 	errCode: ErrorCode,
-	context?: ErrorEventContext,
+	context?: EventContext,
 ) => {
 	const apiError = isNeonApiError(err) ? err : undefined;
 	const requestId = apiError?.headers?.["x-neon-ret-request-id"];
 
 	return {
 		...context,
-		message: redactCredentialTokenIds(err.message),
-		stack: err.stack ? redactCredentialTokenIds(err.stack) : err.stack,
+		message: redactErrorText(err.message),
+		stack: redactStack(err),
 		errCode,
 		statusCode: apiError?.status,
 		requestId,
@@ -483,7 +609,7 @@ export const sendError = (err: Error, errCode: ErrorCode) => {
 	const properties = getErrorAnalyticsEventProperties(
 		err,
 		errCode,
-		errorEventContext,
+		invocation?.shared,
 	);
 	enqueue((analytics, { userId }) => {
 		analytics.track({
@@ -522,11 +648,13 @@ export const trackEvent = (
 	if (!client) {
 		return;
 	}
+	const referrer = invocation?.shared.referrer;
+	const payload = referrer ? { ...properties, referrer } : properties;
 	enqueue((analytics, { userId }) => {
 		analytics.track({
 			event,
 			...analyticsIdentity(userId, anonymousId),
-			properties,
+			properties: payload,
 		});
 	});
 	log.debug("Sent CLI event: %s", event);
@@ -644,16 +772,15 @@ export const getAnalyticsEventProperties = (
 	args: AnalyticsEventArgs,
 ): AnalyticsEventProperties => {
 	const form = inputForm(args);
+	const { shared, githubEnvVars } =
+		invocation ?? captureInvocation(args.referrer);
 	return {
-		version: pkg.version,
+		...shared,
 		command: analyticsCommand(args),
 		flags: {
 			output: args.output,
 		},
 		...(form ? { input_form: form } : {}),
-		ci: isCi(),
-		agent: getCliAgent(process.env),
-		tty: getTty(),
-		githubEnvVars: getGithubEnvVars(process.env),
+		githubEnvVars,
 	};
 };

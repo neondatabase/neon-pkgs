@@ -94,7 +94,7 @@ import {
 } from "../retire_credential.js";
 import type { ExtendedTokenSet } from "../types.js";
 import { extendTokenSet } from "../utils/auth.js";
-import { getCliName } from "../utils/cli_name.js";
+import { commandLine, getCliName } from "../utils/cli_name.js";
 import { helpEpilogue, helpWidth, wrapHelpText } from "../utils/help_text.js";
 
 type AuthProps = {
@@ -118,6 +118,31 @@ type AuthProps = {
 	explicitProfile?: boolean;
 	/** How long a browser sign-in waits. Omitted, `AUTH_TIMEOUT_MINUTES`. */
 	signInTimeoutSeconds?: number;
+	orgId?: string;
+	projectId?: string;
+	projectName?: string;
+	regionId?: string;
+	branch?: string;
+};
+
+/**
+ * Only `link`'s `--project-name` and `--region-id` describe a new project: other commands'
+ * `--region-id` names a different region, such as a VPC endpoint's. `claim create` takes no
+ * account, so `link` with account flags gets no offer.
+ */
+const claimCreateCommand = (props: AuthProps): string | undefined => {
+	if (props._[0] !== "link") return commandLine("claim create", []);
+	if (
+		props.orgId !== undefined ||
+		props.projectId !== undefined ||
+		props.branch !== undefined
+	) {
+		return undefined;
+	}
+	return commandLine("claim create", [
+		["--project-name", props.projectName],
+		["--region-id", props.regionId],
+	]);
 };
 
 export const locationForAuth = (
@@ -1142,10 +1167,12 @@ export const ensureAuth = async (
 		profile: selection.profile,
 		explicitProfile: selection.explicit,
 		// `claim create` refuses a directory that pins a project or an organization.
-		offerClaimable:
+		claimCreate:
 			loaded === null &&
 			localContext.projectId === undefined &&
-			localContext.orgId === undefined,
+			localContext.orgId === undefined
+				? claimCreateCommand(props)
+				: undefined,
 		audience: authAudience({ forceAuth }),
 	});
 
