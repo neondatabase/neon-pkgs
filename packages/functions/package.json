@@ -30,6 +30,11 @@
 			"import": "./dist/index.js",
 			"default": "./dist/index.js"
 		},
+		"./effect": {
+			"types": "./dist/effect.d.ts",
+			"import": "./dist/effect.js",
+			"default": "./dist/effect.js"
+		},
 		"./hono": {
 			"types": "./dist/hono.d.ts",
 			"import": "./dist/hono.js",
@@ -57,15 +62,20 @@
 		"@types/node": "catalog:",
 		"@vitest/coverage-v8": "catalog:",
 		"console-fail-test": "catalog:",
+		"effect": "4.1.2",
 		"hono": "^4.12.25",
 		"tsdown": "catalog:",
 		"typescript": "catalog:",
 		"vitest": "catalog:"
 	},
 	"peerDependencies": {
+		"effect": "^4.1.0",
 		"hono": "^4.7.8"
 	},
 	"peerDependenciesMeta": {
+		"effect": {
+			"optional": true
+		},
 		"hono": {
 			"optional": true
 		}

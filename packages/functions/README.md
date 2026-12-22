@@ -6,6 +6,7 @@ Runtime helpers for [Neon Functions](https://neon.com):
 - **`upgradeWebSocket`** — serve WebSockets from a `fetch` handler, or from a
   [Hono](https://hono.dev) route via `@neon/functions/hono`.
 - **`attachDatabasePool`** — keep a module-scope `pg.Pool` from killing the isolate when Postgres drops an idle client.
+- **`toFunction`**: serve an Effect `HttpApi` via `@neon/functions/effect`.
 - **`parseTriggerDelivery`** — parse a Function Trigger delivery (`@neon/functions/triggers`), including schedule and `storage_object_created`. `parseTriggerInvocation` and Hono `parseTrigger(c)` remain schedule-only.
 
 ## Install
@@ -115,6 +116,46 @@ no protocol is negotiated: the response header is absent and `socket.protocol` i
 locally under `neon dev`. On an older runtime it throws the "only available inside a Neon
 Functions invocation" `TypeError` rather than misbehaving.
 
+
+## `@neon/functions/effect`
+
+`toFunction` turns an [Effect](https://effect.website) `HttpApi` into a request handler. Install Effect alongside this package:
+
+```bash
+npm install @neon/functions effect
+```
+
+> **Requirements:** `effect` `^4.1.0`, declared as an optional peer. Its `HttpApi` is marked unstable, so pin the exact version you test with.
+
+```ts
+import { toFunction } from "@neon/functions/effect";
+import { Effect, Layer, Schema } from "effect";
+import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiGroup } from "effect/http-api";
+import { Database } from "./database";
+
+const api = HttpApi.make("app").add(
+	HttpApiGroup.make("projects").add(
+		HttpApiEndpoint.get("list", "/projects", { success: Schema.Array(Schema.String) }),
+	),
+);
+
+const projects = HttpApiBuilder.group(api, "projects", (handlers) =>
+	handlers.handle("list", () =>
+		Effect.gen(function* () {
+			const database = yield* Database;
+			return yield* database.projectNames;
+		}),
+	),
+);
+
+export default toFunction(api, projects, Database.layer);
+```
+
+The second argument holds the handlers. Combine several groups, and router layers such as `HttpRouter.cors`, with `Layer.mergeAll`. The third argument provides the services they use, and leaving one out is a type error.
+
+- The layers are built on the first request and shared by later ones. If building them fails, that request rejects and the next one builds them again.
+- An unexpected error answers 500 and is written with `console.error`. An `ErrorReporter` or `Tracer` in the third argument covers every request.
+- `dispose()` on the returned handler releases what the layers hold, which is useful in tests.
 
 ## `@neon/functions/hono`
 

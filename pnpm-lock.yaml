@@ -770,6 +770,9 @@ importers:
       console-fail-test:
         specifier: 'catalog:'
         version: 0.5.0
+      effect:
+        specifier: 4.1.2
+        version: 4.1.2
       hono:
         specifier: ^4.12.25
         version: 4.12.25
