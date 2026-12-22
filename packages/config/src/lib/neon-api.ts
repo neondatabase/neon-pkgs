@@ -162,6 +162,8 @@ export interface NeonDataApiSnapshot {
  * `neon_auth` / `external` by the adapter).
  */
 export interface EnableDataApiInput {
+	/** An existing Data API cannot prove this deploy provisioned Auth. */
+	requireCreate?: boolean;
 	authProvider?: DataApiAuthProvider;
 	jwksUrl?: string;
 	providerName?: string;

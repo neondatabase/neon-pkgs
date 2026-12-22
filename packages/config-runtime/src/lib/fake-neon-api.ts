@@ -764,6 +764,11 @@ export class FakeNeonApi implements NeonApi {
 		this.requireBranch(projectId, branchId);
 		const key = `${projectId}:${branchId}:${databaseName}`;
 		const existing = this.neonDataApi.get(key);
+		if (existing && input?.requireCreate)
+			throw new PlatformError(
+				ErrorCode.Conflict,
+				"Data API already enabled.",
+			);
 		if (existing) return clone(existing);
 		const snapshot: NeonDataApiSnapshot = {
 			url: `https://${branchId}.fake.neon.tech/data-api/${databaseName}`,

@@ -827,6 +827,12 @@ function diffDataApi(args: {
 			databaseName: state.databaseName,
 		};
 		const input = desired ? enableInputFromResolved(desired) : undefined;
+		if (
+			input?.authProvider === "neon" &&
+			config.authSettings &&
+			!state.authEnabled
+		)
+			input.requireCreate = true;
 		if (input) step.input = input;
 		plan.push(step);
 		return;

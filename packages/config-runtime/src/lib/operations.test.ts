@@ -72,6 +72,32 @@ function seedProjectOn<T extends FakeNeonApi>(
 }
 
 describe("Auth settings", () => {
+	test("only the winning Data API create applies Auth defaults", async () => {
+		const { api, projectId } = seededFake();
+		const options = { api, projectId, branchId: "br-main" };
+		const results = await Promise.allSettled(
+			["a", "b"].map((name) =>
+				apply(
+					defineConfig({
+						dataApi: true,
+						auth: {
+							trustedDomains: [`https://${name}.example.org`],
+						},
+					}),
+					options,
+				),
+			),
+		);
+		expect(results.map((result) => result.status).sort()).toEqual([
+			"fulfilled",
+			"rejected",
+		]);
+		expect(
+			(await api.getNeonAuthSettings(projectId, options.branchId, {}))
+				.trustedDomains,
+		).toHaveLength(1);
+	});
+
 	test.each([
 		true,
 		false,

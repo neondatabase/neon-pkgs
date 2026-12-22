@@ -1481,6 +1481,12 @@ class RealNeonApi implements NeonApi {
 					branchId,
 					databaseName,
 				);
+				if (existing && input?.requireCreate) {
+					throw new PlatformError(
+						ErrorCode.Conflict,
+						`The Data API is already enabled on ${branchId}. Run \`neon config plan\` again to review the existing Auth settings.`,
+					);
+				}
 				if (existing) return existing;
 			}
 			throw err;
