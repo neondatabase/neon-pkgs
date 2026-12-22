@@ -409,7 +409,7 @@ export const { handler } = HttpRouter.toWebHandler(app);
 | --- | --- |
 | `Authenticated` | Middleware for endpoints that need a user. Answers 401 without one, 403 for a request that is not allowed, and 503 when Neon Auth cannot be reached |
 | `CurrentUser` | The user in a handler: `id`, `email` and `name` |
-| `Auth.layer({ origins, cookieDomain })` | Backs `Authenticated` with the session cookie. Reads `NEON_AUTH_BASE_URL` and `NEON_AUTH_COOKIE_SECRET` |
+| `Auth.layer({ origins })` | Backs `Authenticated` with the session cookie. Reads `NEON_AUTH_BASE_URL` and `NEON_AUTH_COOKIE_SECRET` |
 | `Auth.routes` | Serves the Neon Auth API under `/api/auth`, with `Cache-Control: no-store` |
 | `Authenticated.layerToken` | Backs `Authenticated` with a bearer token. Reads `NEON_AUTH_BASE_URL` and `NEON_AUTH_JWKS_URL` |
 
@@ -424,7 +424,7 @@ HttpRouter.cors({
 
 The page and the API have to be on the same site, such as `app.example.com` and `api.example.com`, because browsers keep the cookie from other sites.
 
-An API that does not receive the cookie accepts a token instead. The page gets one from `GET /api/auth/token`, sends it as `Authorization: Bearer <token>`, and asks again when it expires after 15 minutes.
+The browser sends the cookie only to the API that set it. Other Functions accept a token instead. The page gets one from `GET /api/auth/token`, sends it as `Authorization: Bearer <token>`, and asks again when it expires after 15 minutes.
 
 A request can carry the ID of the user it was made for in `x-expected-user-id`. It answers 403 when the session belongs to someone else, such as after signing in as another user in a second tab.
 

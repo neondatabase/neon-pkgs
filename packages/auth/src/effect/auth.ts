@@ -21,8 +21,6 @@ export interface AuthOptions {
 	 * `https://app.example.com`. A request from another one cannot change state.
 	 */
 	origins: readonly string[];
-	/** Shares the session cookie with the subdomains of this domain. */
-	cookieDomain?: string;
 }
 
 const BASE_PATH = "/api/auth";
@@ -41,10 +39,7 @@ const CookieSecret = Schema.Redacted(
 );
 const Session = Schema.NullOr(Schema.Struct({ user: Schema.NullOr(User) }));
 
-const make = Effect.fnUntraced(function* ({
-	origins,
-	cookieDomain,
-}: AuthOptions) {
+const make = Effect.fnUntraced(function* ({ origins }: AuthOptions) {
 	for (const origin of origins) {
 		if (!URL.canParse(origin) || new URL(origin).origin !== origin) {
 			return yield* Effect.die(
@@ -67,7 +62,6 @@ const make = Effect.fnUntraced(function* ({
 				path,
 				baseUrl: href.replace(/\/$/, ""),
 				cookieSecret: Redacted.value(secret),
-				domain: cookieDomain,
 			}),
 		);
 
