@@ -38,14 +38,7 @@ e2eTest(
 		}
 		async function run(args: string[], code = 0, json = false) {
 			const result = await runCli(
-				[
-					...args,
-					"--project-id",
-					projectId,
-					"--config",
-					path,
-					...(json ? ["--debug"] : []),
-				],
+				[...args, "--project-id", projectId, "--config", path],
 				{
 					cwd,
 					json,
@@ -61,7 +54,11 @@ e2eTest(
 			for (const value of [...Object.values(env), requireApiKey()])
 				expect(output.includes(value)).toBe(false);
 			expect(result.code, output).toBe(code);
-			if (json) JSON.parse(result.stdout);
+			if (json) {
+				JSON.parse(result.stdout);
+				if (code !== 0)
+					expect(result.stderr).toContain("DEBUG: Stack:");
+			}
 			return output;
 		}
 		const deploy = ["deploy", "--no-env-pull"];
