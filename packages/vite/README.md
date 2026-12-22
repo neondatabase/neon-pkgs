@@ -93,7 +93,6 @@ project.due; // string
 - Cookies are sent. A third argument takes `headers` and `signal`.
 - An error status throws a `CallError` with `endpoint`, `status` and `body`.
 - An endpoint that streams or answers with bytes is left out. Use `fetch` with `functionUrl`.
-
 - An optional key stays optional. A handler that returns `undefined` for a `Schema.optional` key sends `null`, so leave the key out or use `Schema.optionalKey`.
 
 For a definition in another file, set the path relative to `neon.ts`: `neon({ api: "contract/http.ts" })`.
