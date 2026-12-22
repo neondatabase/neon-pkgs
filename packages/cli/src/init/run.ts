@@ -33,6 +33,7 @@ import {
 	neonConfigFilename,
 	readContextFile,
 } from "../context.js";
+import { getCliAgent } from "../env.js";
 import { log } from "../log.js";
 import { type AgentType, getAgentDisplayName } from "../mcp/agents.js";
 import { CannotMintApiKeyError } from "../mcp/mint.js";
@@ -55,6 +56,7 @@ import {
 	getCliName,
 	quoteFlagValue,
 } from "../utils/cli_name.js";
+import { experimentalEnabled } from "../utils/experimental.js";
 import {
 	inferPackageManager,
 	type PackageManager,
@@ -95,6 +97,7 @@ import {
 	claimableNext,
 	claimableThenServicesNext,
 	configInitNext,
+	createAppNext,
 	envPullFailedNext,
 	existingConfigNext,
 	expiredSessionWarning,
@@ -169,6 +172,7 @@ import {
 } from "./tooling.js";
 import {
 	pickAgentSetupInteractively,
+	pickCreateAppInteractively,
 	pickInitAgentsInteractively,
 	pickInitConfigInteractively,
 	pickInitMcpAuthInteractively,
@@ -591,6 +595,36 @@ const defaultCreateClaimable: InitClaimFn = async (input) => {
 	});
 };
 
+/** Answers to questions only the in-place setup asks, so the choice is already made. */
+const hasInPlaceSetupFlags = (props: InitProps): boolean =>
+	props.skill !== undefined ||
+	hasInitMcpFlags(props) ||
+	props.claimable === true ||
+	props.config !== undefined ||
+	props.services !== undefined ||
+	props.packageManager !== undefined;
+
+/** `neon bootstrap . --template app` with the account and link flags init was given. */
+const createApp = async (
+	props: InitProps,
+	cwd: string,
+	linkInputs: InitLinkInputs,
+) => {
+	const { handler } = await import("../commands/bootstrap.js");
+	return handler({
+		...props,
+		directory: cwd,
+		template: "app",
+		force: false,
+		default: false,
+		listTemplates: false,
+		git: true,
+		link: props.link !== false,
+		linkInputs,
+		printBanner: false,
+	});
+};
+
 export const runInit = async (props: InitProps): Promise<void> => {
 	if (props.output === "json" || props.output === "yaml") {
 		throw new Error(
@@ -703,6 +737,22 @@ export const runInit = async (props: InitProps): Promise<void> => {
 		}
 		if (detection.expiredSession !== null) {
 			log.warning(expiredSessionWarning(detection.expiredSession));
+		}
+
+		const canCreateApp = experimentalEnabled() && detection.emptyDirectory;
+		if (
+			canCreateApp &&
+			detection.interactive &&
+			getCliAgent(process.env) === undefined &&
+			!hasInPlaceSetupFlags(props) &&
+			(await pickCreateAppInteractively())
+		) {
+			const result = await createApp(props, cwd, linkInputs);
+			funnel.agentSetup = result?.agentSetup ?? null;
+			funnel.link = result?.linked ? "linked" : "skipped";
+			outcome = "success";
+			recordCommandSuccessExtras({ init_kind: "empty-template" });
+			return;
 		}
 
 		const skipAgents = props.agentSetup === false;
@@ -1803,6 +1853,12 @@ export const runInit = async (props: InitProps): Promise<void> => {
 				next.push("");
 			}
 			next.push(...configInitNext());
+		}
+		if (canCreateApp) {
+			if (next.length > 0) {
+				next.push("");
+			}
+			next.push(...createAppNext());
 		}
 
 		outcome =

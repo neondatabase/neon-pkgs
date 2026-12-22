@@ -15,9 +15,12 @@ import {
 	type BootstrapTemplate,
 	ensureTargetUsable,
 	FALLBACK_TEMPLATES,
+	fetchExperimentalTemplate,
 	fetchTemplates,
 	findTemplate,
+	isExperimentalTemplate,
 	scaffoldTemplate,
+	templateDirName,
 	templateIds,
 } from "../init/bootstrap.js";
 import {
@@ -330,10 +333,14 @@ export const handler = async (
  */
 const resolveTemplateList = async (
 	props: BootstrapProps,
-): Promise<BootstrapTemplate[]> =>
-	props.template && findTemplate(FALLBACK_TEMPLATES, props.template)
+): Promise<BootstrapTemplate[]> => {
+	if (props.template && isExperimentalTemplate(props.template)) {
+		return [await fetchExperimentalTemplate(props.template)];
+	}
+	return props.template && findTemplate(FALLBACK_TEMPLATES, props.template)
 		? FALLBACK_TEMPLATES
 		: fetchTemplates();
+};
 
 const resolveSelectedTemplate = async (
 	props: BootstrapProps,
@@ -397,7 +404,7 @@ const resolveTargetDir = async (
 		// --default supplies a directory (the template's name) so the quick start
 		// needs nothing but a template.
 		if (props.default) {
-			return resolve(process.cwd(), defaultDirName(template));
+			return resolve(process.cwd(), templateDirName(template));
 		}
 		if (!interactive) {
 			throw new Error(
@@ -409,7 +416,7 @@ const resolveTargetDir = async (
 			type: "text",
 			name: "value",
 			message: "Where should we scaffold your project?",
-			initial: defaultDirName(template),
+			initial: templateDirName(template),
 			validate: (input: string) =>
 				input && input.trim().length > 0
 					? true
@@ -420,14 +427,16 @@ const resolveTargetDir = async (
 	return resolve(process.cwd(), dir === "." ? "" : dir);
 };
 
-const defaultDirName = (template: BootstrapTemplate): string =>
-	template.source.subdir.split("/").pop() || template.id;
-
 const scaffold = async (
 	template: BootstrapTemplate,
 	targetDir: string,
 ): Promise<number> => {
-	log.info('Fetching template "%s" from GitHub…', template.id);
+	log.info(
+		"path" in template.source
+			? 'Copying template "%s"…'
+			: 'Fetching template "%s" from GitHub…',
+		template.id,
+	);
 	const filesWritten = await scaffoldTemplate(template, targetDir, {
 		onWarn: (message) => {
 			log.warning(message);
