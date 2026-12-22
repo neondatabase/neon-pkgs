@@ -12,6 +12,7 @@ import {
 	type DeployEvent,
 	defineConfig,
 	type HookBranch,
+	isPlatformError,
 	type LoadedConfig,
 	packagesToStage,
 	previewGaWarningForConfig,
@@ -296,7 +297,7 @@ export const envFlag = {
 export const applyFlags = {
 	"update-existing": {
 		describe:
-			"Override branch settings that differ from neon.ts without asking",
+			"Override branch settings without asking and resend declared Auth secrets that Neon masks",
 		type: "boolean",
 		default: false,
 	},
@@ -308,7 +309,7 @@ export const applyFlags = {
 	yes: {
 		alias: "y",
 		describe:
-			"Answer yes to every confirmation: --update-existing and --allow-protected",
+			"Approve overrides and protected branch changes without forcing Auth secret rotation",
 		type: "boolean",
 		default: false,
 	},
@@ -1987,6 +1988,7 @@ export const applyCmd = async (props: ConfigProps): Promise<void> => {
 			...(props.updateExisting || props.yes
 				? { updateExisting: true }
 				: {}),
+			resendAuthSecrets: props.updateExisting === true,
 			...(props.allowProtected || props.yes
 				? { allowProtectedBranch: true }
 				: {}),
@@ -2031,6 +2033,17 @@ export const applyCmd = async (props: ConfigProps): Promise<void> => {
 			throw new Error(
 				"The policy conflicts with remote state. --update-existing will not resolve every conflict shown above.",
 			);
+		}
+		if (isPlatformError(err) && Array.isArray(err.details?.applied)) {
+			const applied = err.details.applied;
+			const out = writer(props);
+			if (props.output === "json" || props.output === "yaml") {
+				out.end({ applied, error: err.message }, { fields: [] });
+			} else {
+				out.text(
+					`${renderAppliedChanges(applied, "Applied before failure", { color: props.color !== false })}\n`,
+				);
+			}
 		}
 		throw err;
 	}
@@ -2143,6 +2156,7 @@ const reportPushResult = (
 	// chalk self-detects TTY/NO_COLOR; `--no-color` (props.color === false) forces plain.
 	const color = props.color !== false;
 	const out = writer(props);
+	for (const notice of result.notices ?? []) out.text(`${notice}\n`);
 	const noChanges =
 		appliedChanges.length === 0 && result.conflicts.length === 0;
 
@@ -2180,7 +2194,7 @@ const reportPushResult = (
 		}
 	}
 
-	if (noChanges) {
+	if (noChanges && !result.notices?.length) {
 		log.info(
 			`No changes — branch ${result.branchName} already matches the policy.`,
 		);
@@ -2309,6 +2323,7 @@ export const applyPolicyOnCreate = async (props: {
 		...(props.apiHost ? { apiHost: props.apiHost } : {}),
 		...(props.runtimeApi ? { api: props.runtimeApi } : {}),
 		updateExisting: true,
+		resendAuthSecrets: false,
 		allowProtectedBranch: true,
 		bundleFunction: neonctlBundler({
 			configPath,
@@ -2335,6 +2350,7 @@ const logPolicyResult = (
 	opts: { color: boolean },
 ): void => {
 	const changes = result.applied.filter((c) => c.action !== "noop");
+	for (const notice of result.notices ?? []) log.info("%s", notice);
 	if (changes.length === 0 && result.conflicts.length === 0) {
 		log.info("neon.ts applied — no changes were needed.");
 		const followup = renderCustomDomainFollowup(result, opts);

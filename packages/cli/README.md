@@ -880,7 +880,9 @@ The branch is chosen with `--branch <id|name>`; without it the project's default
 
 - `--update-existing` — override settings that differ from `neon.ts`.
 - `--allow-protected` — apply to a protected branch.
-- `-y`, `--yes` — both.
+- `-y`, `--yes` — approve both confirmations.
+
+For [Neon Auth settings](../config/README.md#neon-auth), `auth: true` leaves the current settings alone. `auth: { emailAndPassword: { requireEmailVerification: true } }` requires verification when enabling Auth and prompts before changing an existing integration. Pass `--update-existing` explicitly to resend declared OAuth secrets and a masked SMTP password, even when `neon config plan` shows no changes. `--yes` alone does not force rotation.
 
 ```bash
 neon deploy --env .env.prod --allow-protected   # production main is protected, no drift expected
