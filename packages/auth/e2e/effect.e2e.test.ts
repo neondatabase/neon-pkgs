@@ -40,10 +40,10 @@ const cookies = (response: Response) =>
 		.getSetCookie()
 		.map((cookie) => cookie.split(";")[0])
 		.join("; ");
-const withToken = (token: string) =>
+const withToken = (token: string, headers: Record<string, string> = {}) =>
 	other.handler(
 		new Request("http://localhost:8788/me", {
-			headers: { authorization: `Bearer ${token}` },
+			headers: { authorization: `Bearer ${token}`, ...headers },
 		}),
 	);
 
@@ -104,6 +104,11 @@ test("the issued token identifies the user in an API without the cookie", async 
 	const { token } = await issued.json();
 	const read = await withToken(token);
 	expect([read.status, await read.json()]).toEqual([200, email]);
+
+	const expecting = (id: string) =>
+		withToken(token, { "x-expected-user-id": id });
+	expect((await expecting(userId)).status).toBe(200);
+	expect((await expecting("someone-else")).status).toBe(403);
 
 	const [header, payload, signature] = token.split(".");
 	const claims = JSON.parse(Buffer.from(payload, "base64url").toString());

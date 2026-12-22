@@ -379,7 +379,7 @@ for a walkthrough.
 
 ### Effect
 
-`@neon/auth/effect` adds Neon Auth to an [Effect](https://effect.website) `HttpApi`. It needs `effect` `^4.1.0`, an optional peer.
+`@neon/auth/effect` adds Neon Auth to an [Effect](https://effect.website) `HttpApi`. It needs `effect` 4.1 or later, an optional peer.
 
 ```typescript
 import { Auth, Authenticated, CurrentUser } from '@neon/auth/effect';
@@ -413,7 +413,7 @@ export const { handler } = HttpRouter.toWebHandler(app);
 | `Auth.routes` | Serves the Neon Auth API under `/api/auth` |
 | `Authenticated.layerToken` | Backs `Authenticated` with a bearer token. Reads `NEON_AUTH_BASE_URL` and `NEON_AUTH_JWKS_URL` |
 
-`origins` lists the exact origins whose pages may write with the session cookie. Any other `POST`, `PUT`, `PATCH` or `DELETE` answers 403. When a page is on a different origin than the API, also add `HttpRouter.cors` with the same origins and `credentials: true`.
+`origins` lists the exact origins whose pages may write with the session cookie. Any other `POST`, `PUT`, `PATCH` or `DELETE` answers 403. When a page is on a different origin than the API, also add `HttpRouter.cors` with the same origins and `credentials: true`. The two have to be on the same site, such as `app.example.com` and `api.example.com`, because browsers keep the cookie from other sites.
 
 An API that does not receive the cookie accepts a token instead. The page gets one from `GET /api/auth/token`, sends it as `Authorization: Bearer <token>`, and asks again when it expires after 15 minutes.
 

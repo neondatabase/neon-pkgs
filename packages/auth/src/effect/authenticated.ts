@@ -76,11 +76,7 @@ export class Authenticated extends HttpApiMiddleware.Service<
 						if (token === undefined)
 							return yield* new HttpApiError.Unauthorized();
 						const user = yield* verify(token);
-						return yield* Effect.provideService(
-							handler,
-							CurrentUser,
-							user,
-						);
+						return yield* provideUser(handler, user);
 					});
 			}),
 		);
@@ -111,4 +107,20 @@ const answer = Effect.fnUntraced(function* ({ cause }: TokenError) {
 	}
 	yield* Effect.logError("Could not read the Neon Auth keys", cause);
 	return yield* new HttpApiError.ServiceUnavailable();
+});
+
+/** Neon removes `x-neon-*` headers from requests to a deployed Function. */
+const EXPECTED_USER_HEADER = "x-expected-user-id";
+
+/** Runs `handler` as `user`, unless the request was made for someone else. */
+export const provideUser = Effect.fnUntraced(function* <A, E, R>(
+	handler: Effect.Effect<A, E, R>,
+	user: User,
+) {
+	const { headers } = yield* HttpServerRequest.HttpServerRequest;
+	const expected = headers[EXPECTED_USER_HEADER];
+	if (expected !== undefined && expected !== user.id) {
+		return yield* new HttpApiError.Forbidden();
+	}
+	return yield* Effect.provideService(handler, CurrentUser, user);
 });

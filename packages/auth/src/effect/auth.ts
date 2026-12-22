@@ -13,7 +13,7 @@ import {
 	NEON_AUTH_SESSION_COOKIE_NAME,
 	parseCookieValue,
 } from "@/server";
-import { Authenticated, CurrentUser, User } from "./authenticated";
+import { Authenticated, provideUser, User } from "./authenticated";
 
 export interface AuthOptions {
 	/**
@@ -26,8 +26,6 @@ export interface AuthOptions {
 }
 
 const BASE_PATH = "/api/auth";
-/** Neon removes `x-neon-*` headers from requests to a deployed Function. */
-const EXPECTED_USER_HEADER = "x-expected-user-id";
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
 const CookieSecret = Schema.Redacted(
@@ -108,10 +106,6 @@ const make = Effect.fnUntraced(function* ({
 			const user = session?.user;
 			if (!user) return yield* new HttpApiError.Unauthorized();
 
-			const expected = request.headers.get(EXPECTED_USER_HEADER);
-			if (expected !== null && expected !== user.id) {
-				return yield* new HttpApiError.Forbidden();
-			}
 			return { user, setCookie: response.headers.getSetCookie() };
 		}),
 	};
@@ -150,11 +144,7 @@ export class Auth extends Context.Service<
 									),
 							);
 						}
-						return yield* Effect.provideService(
-							handler,
-							CurrentUser,
-							user,
-						);
+						return yield* provideUser(handler, user);
 					});
 			}),
 		).pipe(Layer.provideMerge(Layer.effect(Auth, make(options))));

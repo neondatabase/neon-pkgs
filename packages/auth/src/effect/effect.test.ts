@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { cookieApi, tokenApi } from "./test-api";
 
 const origin = "https://app.example.com";
-// Nothing listens on this port, so a request that gets as far as Neon Auth answers 503.
+// `fetch` refuses this port, so a request that gets as far as Neon Auth answers 503.
 const config = {
 	NEON_AUTH_BASE_URL: "http://127.0.0.1:9/neondb/auth",
 	NEON_AUTH_JWKS_URL: "http://127.0.0.1:9/neondb/auth/.well-known/jwks.json",
