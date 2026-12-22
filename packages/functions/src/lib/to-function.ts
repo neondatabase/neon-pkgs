@@ -63,7 +63,7 @@ export function toFunction(
 	);
 	const start = () => HttpRouter.toWebHandler(app, { disableLogger: true });
 	let running: ReturnType<typeof start> | undefined;
-	let released = Promise.resolve();
+	let released: Promise<void> = Promise.resolve();
 
 	const handle = async (request: Request) => {
 		running ??= start();
@@ -81,7 +81,8 @@ export function toFunction(
 		dispose() {
 			const current = running;
 			running = undefined;
-			if (current) released = released.then(() => current.dispose());
+			const release = () => current?.dispose();
+			released = released.then(release, release);
 			return released;
 		},
 	});
