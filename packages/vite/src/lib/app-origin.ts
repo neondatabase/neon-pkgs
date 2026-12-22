@@ -35,7 +35,7 @@ export function resolveAppOrigin(
 	if (!web) {
 		if (origin === undefined) {
 			throw new Error(
-				"APP_ORIGIN is missing. It is the origin of the frontend, such as https://app.example.com.",
+				"The option `origin` (APP_ORIGIN) is missing. It is the origin of the frontend, such as https://app.example.com.",
 			);
 		}
 		if (branch.isDefault && api && !isSameSite(origin, apiDomain)) {

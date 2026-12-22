@@ -42,11 +42,10 @@ export function asUser(
 	userId: string,
 	{ onSessionEnd }: AsUserOptions,
 ): UserClient {
-	let issued: Promise<string> | undefined;
-	let renewAt = 0;
+	let current: { token: Promise<string>; renewAt: number } | undefined;
 	let ended = false;
 	const end = () => {
-		issued = undefined;
+		current = undefined;
 		if (ended) return;
 		ended = true;
 		onSessionEnd();
@@ -95,20 +94,23 @@ export function asUser(
 		return { token, renewAt: requestedAt + lifetimeMs - RENEW_BEFORE_MS };
 	};
 	const token = () => {
-		if (issued && Date.now() < renewAt) return issued;
-		// Requests that start in the meantime share this one.
-		renewAt = Number.POSITIVE_INFINITY;
-		issued = issueToken().then(
-			(next) => {
-				renewAt = next.renewAt;
-				return next.token;
+		if (current && Date.now() < current.renewAt) return current.token;
+		const issuing = issueToken();
+		const next = {
+			token: issuing.then(({ token }) => token),
+			// Requests that start in the meantime share this one.
+			renewAt: Number.POSITIVE_INFINITY,
+		};
+		issuing.then(
+			({ renewAt }) => {
+				next.renewAt = renewAt;
 			},
-			(error: unknown) => {
-				issued = undefined;
-				throw error;
+			() => {
+				if (current === next) current = undefined;
 			},
 		);
-		return issued;
+		current = next;
+		return next.token;
 	};
 
 	return {

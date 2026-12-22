@@ -97,7 +97,7 @@ test("a frontend on another host needs APP_ORIGIN, and a warning when the cookie
 	const warn = vi.fn();
 	const check = (api: string | undefined, origin?: string, branch = main) =>
 		resolveAppOrigin(app({ api }, false), { branch, origin, warn });
-	expect(() => check(undefined)).toThrow("APP_ORIGIN is missing");
+	expect(() => check(undefined)).toThrow("(APP_ORIGIN) is missing");
 
 	const origin = "https://example.com";
 	expect(check("api.example.com", origin)).toBe(origin);

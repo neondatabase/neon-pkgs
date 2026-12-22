@@ -120,8 +120,12 @@ const reply = await ana.fetch(`${functionUrl("chat")}/messages`, { method: "POST
 | `fetch` | `fetch` for a Function other than `api`. It sends the header and a bearer token, and refuses a URL that is not on a Function |
 | `token` | The token that `fetch` sends, for a client that takes no `fetch`. Ask for it before each request |
 
-- `onSessionEnd` runs once, after an answer with status 401, or 412 with the body `{ "_tag": "WrongUser" }`. The request fails as it would without it.
-- The token comes from `GET /api/auth/token` of `api`, which answers `{ "token": "<JWT>" }`. Requests share it until a minute before it expires.
+`api` has to do its part:
+
+- It compares `x-expected-user-id` with the user who is signed in, and answers 412 with `{ "_tag": "WrongUser" }` for another one. `onSessionEnd` runs once after that, or after a 401. The request still fails.
+- It serves `GET /api/auth/token`, which answers `{ "token": "<JWT>" }`. Requests share the token until a minute before it expires.
+
+When the URL of a Function is the [origin of the page](#on-another-host), `fetch` sends the token to every URL on that origin.
 
 ## Build
 
@@ -164,7 +168,7 @@ process.env.APP_ORIGIN = resolveAppOrigin(config, {
 });
 ```
 
-It returns `origin`, and otherwise the custom domain or the URL of `web`. On the default branch:
+`neon branches get <branch> --output json` prints the ID, the name and `default`, which is `isDefault`. The function returns `origin`, and otherwise the custom domain or the URL of `web`. On the default branch:
 
 | `neon.ts` | Result |
 | --- | --- |
