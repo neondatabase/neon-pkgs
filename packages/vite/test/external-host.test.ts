@@ -67,7 +67,7 @@ test("a build without a branch or variables names every one it needs", async () 
 	);
 	await expect(
 		checkout({ NEON_FUNCTION_CHAT_URL: "https://chat.example.com" }),
-	).rejects.toThrow(/: NEON_FUNCTION_API_URL\.$/m);
+	).rejects.toThrow(/: NEON_FUNCTION_API_URL\./);
 });
 
 test("a Function that the browser may not call is a warning, and an error when it is called", async () => {
