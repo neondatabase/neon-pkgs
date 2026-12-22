@@ -75,7 +75,7 @@ A lock lasts until its transaction ends, so `transaction` has to match your migr
 
 `blocked` lists the table locks that block writes, on tables that existed before the run. Some of them, such as the one `ALTER COLUMN ... TYPE` takes, block reads too. With `"none"`, a statement that can't run in a transaction, a `CALL` and a `DO` are checked every 10 ms, so a lock it holds for less time can be missing. An `UPDATE` also blocks other writes to the rows it changed until its transaction ends. Postgres keeps those row locks outside `pg_locks`, so they are not reported.
 
-When later statements in the transaction held a lock longer than the statement that took it, the entry also has `prolongedBy`, the slowest of them:
+When the later statements in the transaction together held a lock longer than the statement that took it, the entry also has `prolongedBy`, the slowest of them:
 
 ```ts
 {
