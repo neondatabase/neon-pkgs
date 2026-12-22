@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { relative, resolve, sep } from "node:path";
 import type { Plugin } from "vite";
 import { readEndpoints } from "./endpoints.js";
 
@@ -23,27 +23,17 @@ export function browserModules({
 	/** `neon.ts` and the source of every Function, which can be a directory. */
 	serverPaths: () => string[];
 }): Plugin {
-	/** The path of a file inside the project, and nothing for any other module. */
-	const pathInProject = (id: string) => {
-		if (id.startsWith("\0")) return;
-		const [file = id] = id.split("?");
-		const path = relative(projectDir(), file);
-		return isAbsolute(path) || path.startsWith("..") ? undefined : path;
-	};
-
 	/** Says what is wrong with a module in the browser, and nothing when it may run there. */
 	const serverCode = (id: string) => {
-		const path = pathInProject(id);
-		if (path === undefined) return;
-		const isApi = path === pathInProject(api().path);
-		const isServer = [...SERVER_DIRECTORIES, ...serverPaths()].some(
-			(server) => {
-				const file = pathInProject(resolve(projectDir(), server));
-				return path === file || path.startsWith(`${file}${sep}`);
-			},
-		);
+		if (id.startsWith("\0")) return;
+		const file = toPath(id);
+		const isApi = file === api().path;
+		const isServer = [...SERVER_DIRECTORIES, ...serverPaths()]
+			.map((path) => resolve(projectDir(), path))
+			// The source of a Function can be the directory that also holds the frontend.
+			.some((path) => holds(path, file) && !holds(path, projectDir()));
 		if (!isApi && !isServer) return;
-		return `${path}, which only runs on the server. ${
+		return `${relative(projectDir(), file)}, which only runs on the server. ${
 			isApi
 				? "Use `import type`, and `call` to send requests."
 				: "Call a Function instead, or use `import type` for a type."
@@ -59,14 +49,18 @@ export function browserModules({
 				return `\0${id}`;
 			if (!importer || this.environment.config.consumer !== "client")
 				return;
-			const from = pathInProject(importer);
-			if (from === undefined || from.includes("node_modules")) return;
+			if (importer.startsWith("\0") || importer.includes("node_modules"))
+				return;
 			const resolved = await this.resolve(id, importer, {
 				...options,
 				skipSelf: true,
 			});
 			const problem = resolved && serverCode(resolved.id);
-			if (problem) this.error(`${from} imports ${problem}`);
+			if (problem) {
+				const from = relative(projectDir(), toPath(importer));
+				this.error(`${from} imports ${problem}`);
+			}
+			return resolved;
 		},
 
 		async load(id) {
@@ -94,3 +88,9 @@ export function browserModules({
 		},
 	};
 }
+
+/** The file of a module ID, which Vite writes with `/` on Windows too. */
+const toPath = (id: string) => resolve(id.split("?")[0] ?? id);
+
+const holds = (path: string, file: string) =>
+	file === path || file.startsWith(`${path}${sep}`);

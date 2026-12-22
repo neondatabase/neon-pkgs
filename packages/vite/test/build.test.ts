@@ -1,4 +1,12 @@
-import { chmod, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import {
+	chmod,
+	cp,
+	mkdir,
+	readdir,
+	readFile,
+	rename,
+	writeFile,
+} from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { neon } from "@neon/vite";
@@ -192,6 +200,21 @@ test.each([
 	const main = join(root, "web/main.ts");
 	await writeFile(main, `import "./bad";\n${await readFile(main, "utf8")}`);
 	await expect(buildApp(root)).rejects.toThrow(`web/bad.ts imports ${file}`);
+});
+
+test("browser code cannot import a Function outside the project", async () => {
+	const parent = await copyFixture();
+	const root = join(parent, "app");
+	await cp(join(import.meta.dirname, "fixture"), root, { recursive: true });
+	await rename(join(root, "functions/chat.ts"), join(parent, "chat.ts"));
+	await editConfig(root, "functions/chat.ts", "../chat.ts");
+	await cp(join(parent, ".env.local"), join(root, ".env.local"));
+	const main = join(root, "web/main.ts");
+	const source = await readFile(main, "utf8");
+	await writeFile(main, `import "../../chat";\n${source}`);
+	await expect(buildApp(root)).rejects.toThrow(
+		"web/main.ts imports ../chat.ts",
+	);
 });
 
 test("a worker can call Functions and cannot import server code", async () => {
