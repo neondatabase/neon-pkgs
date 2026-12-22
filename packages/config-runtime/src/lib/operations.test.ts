@@ -72,12 +72,15 @@ function seedProjectOn<T extends FakeNeonApi>(
 }
 
 describe("Auth settings", () => {
-	test("refuses to replace settings created between planning and enablement", async () => {
+	test.each([
+		true,
+		false,
+	])("refuses to replace settings created between planning and enablement (Data API: %s)", async (dataApi) => {
 		const { api, projectId } = seededFake();
 		const options = { api, projectId, branchId: "br-main" };
 		const domain = "https://other.example.org";
 		await expect(
-			apply(defineConfig({ auth: { trustedDomains: [] } }), {
+			apply(defineConfig({ auth: { trustedDomains: [] }, dataApi }), {
 				...options,
 				beforeMutations: async () => {
 					await apply(

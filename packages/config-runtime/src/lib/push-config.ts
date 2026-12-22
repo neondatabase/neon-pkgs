@@ -427,6 +427,22 @@ export async function pushConfig(
 
 	if (!dryRun) await options.beforeMutations?.();
 
+	// Data API creation can provision Auth itself, so its subsequent Auth 409
+	// cannot distinguish that default from a concurrent deploy during confirmation.
+	if (
+		!dryRun &&
+		resolved.authSettings &&
+		!services.authEnabled &&
+		!services.dataApiEnabled &&
+		resolved.dataApi?.authProvider === "neon" &&
+		(await api.getNeonAuth(projectId, branch.id))
+	) {
+		throw new PlatformError(
+			ErrorCode.Conflict,
+			`Neon Auth is already enabled on ${branch.id}. Run \`neon config plan\` again to review the existing settings.`,
+		);
+	}
+
 	const applied: AppliedChange[] = [
 		{ kind: "branch", action: "noop", identifier: branch.name },
 	];
