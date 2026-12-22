@@ -125,7 +125,7 @@ Functions invocation" `TypeError` rather than misbehaving.
 npm install @neon/functions effect
 ```
 
-> **Requirements:** `effect` `^4.1.0`, declared as an optional peer. Its `HttpApi` is marked unstable, so pin the exact version you test with.
+> **Requirements:** `effect` 4.1 or later, an optional peer. Its `HttpApi` is marked unstable, so pin the exact version you test with.
 
 ```ts
 import { toFunction } from "@neon/functions/effect";

@@ -1,4 +1,4 @@
-import { Context, Effect, ErrorReporter, Layer, Schema } from "effect";
+import { Context, Effect, ErrorReporter, Layer, Path, Schema } from "effect";
 import { HttpRouter } from "effect/http";
 import {
 	HttpApi,
@@ -85,6 +85,38 @@ test("requests share one build of the layers, and dispose releases it", async ()
 	expect(events).toEqual(["open"]);
 	await handler.dispose();
 	expect(events).toEqual(["open", "close"]);
+});
+
+test("every dispose waits for the resources to be released", async () => {
+	let closed = false;
+	const slow = Layer.effect(
+		Store,
+		Effect.acquireRelease(Effect.succeed({ opened: 1 }), () =>
+			Effect.promise(async () => {
+				await new Promise((resolve) => setTimeout(resolve, 20));
+				closed = true;
+			}),
+		),
+	);
+	const handler = toFunction(api, tasks, slow);
+	await handler(new Request(url("/tasks/1")));
+	void handler.dispose();
+	await handler.dispose();
+	expect(closed).toBe(true);
+});
+
+test("router middleware can use the platform services", async () => {
+	const middleware = HttpRouter.middleware(
+		(app) => Effect.andThen(Path.Path, app),
+		{ global: true },
+	);
+	const handler = toFunction(
+		api,
+		Layer.merge(tasks, middleware),
+		storeLayer(() => false),
+	);
+	expect((await handler(new Request(url("/tasks/1")))).status).toBe(200);
+	await handler.dispose();
 });
 
 test("a failed build rejects its requests, and the next request builds again", async () => {

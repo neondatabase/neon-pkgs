@@ -56,13 +56,14 @@ export function toFunction(
 ): EffectFunction {
 	const app = HttpApiBuilder.layer(api).pipe(
 		Layer.provide(handlers),
-		// Merged, so a tracer or error reporter in `services` also covers the request itself.
+		// Merged, so that a tracer in `services` covers the request and middleware finds its services.
 		Layer.provideMerge(services),
 		Layer.provideMerge(reportToConsole),
-		Layer.provide(HttpServer.layerServices),
+		Layer.provideMerge(HttpServer.layerServices),
 	);
 	const start = () => HttpRouter.toWebHandler(app, { disableLogger: true });
 	let running: ReturnType<typeof start> | undefined;
+	let released = Promise.resolve();
 
 	const handle = async (request: Request) => {
 		running ??= start();
@@ -77,10 +78,11 @@ export function toFunction(
 		}
 	};
 	return Object.assign(handle, {
-		async dispose() {
+		dispose() {
 			const current = running;
 			running = undefined;
-			await current?.dispose();
+			if (current) released = released.then(() => current.dispose());
+			return released;
 		},
 	});
 }
