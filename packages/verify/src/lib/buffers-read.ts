@@ -2,7 +2,7 @@ import type { Pool, PoolClient } from "pg";
 import { checkOut } from "./check-out.js";
 import { InconclusiveError } from "./inconclusive-error.js";
 
-export interface RowsReadOptions {
+export interface BuffersReadOptions {
 	/** The query to measure. `EXPLAIN ANALYZE` runs it, so a write is executed too. */
 	query: { text: string; values?: unknown[] };
 	/** Row counts to measure at, in increasing order. */
@@ -11,7 +11,7 @@ export interface RowsReadOptions {
 	seed: (client: PoolClient, first: number, last: number) => Promise<unknown>;
 }
 
-export interface RowsReadResult {
+export interface BuffersReadResult {
 	size: number;
 	/** 8 kB buffers the query touched, whether they came from cache or disk. */
 	buffers: number;
@@ -24,16 +24,16 @@ export interface RowsReadResult {
  * @throws {InconclusiveError} when the tables that the query reads did not grow, or Postgres
  *   reports no buffers for it.
  */
-export async function rowsRead(
+export async function buffersRead(
 	pool: Pool,
-	{ query, sizes, seed }: RowsReadOptions,
-): Promise<RowsReadResult[]> {
+	{ query, sizes, seed }: BuffersReadOptions,
+): Promise<BuffersReadResult[]> {
 	const increasing = sizes.every(
 		(size, i) => Number.isSafeInteger(size) && size > (sizes[i - 1] ?? 0),
 	);
 	if (sizes.length < 2 || !increasing) {
 		throw new TypeError(
-			"rowsRead needs at least two sizes: positive whole numbers in increasing order",
+			"buffersRead needs at least two sizes: positive whole numbers in increasing order",
 		);
 	}
 
@@ -41,7 +41,7 @@ export async function rowsRead(
 	let rolledBack = false;
 	try {
 		await client.query("BEGIN");
-		const results: RowsReadResult[] = [];
+		const results: BuffersReadResult[] = [];
 		let seeded = 0;
 		for (const size of sizes) {
 			// Postgres keeps counting for the session, so a rolled-back run can still be in there.
@@ -94,7 +94,7 @@ type PlanNode = Record<string, unknown>;
 
 async function explain(
 	client: PoolClient,
-	{ text, values }: RowsReadOptions["query"],
+	{ text, values }: BuffersReadOptions["query"],
 ): Promise<{ buffers: number; tables: string[] }> {
 	const { rows } = await client.query<{ "QUERY PLAN": unknown }>(
 		`EXPLAIN (ANALYZE, BUFFERS, VERBOSE, TIMING OFF, FORMAT JSON) ${text}`,

@@ -26,6 +26,11 @@ export interface BlockedWrites {
 	table: string;
 	/** How long the lock was held, up to the end of its transaction. */
 	ms: number;
+	/**
+	 * The slowest statement that ran later in the transaction, while the lock was held. Only
+	 * there when the later statements together took longer than `statement` itself.
+	 */
+	prolongedBy?: { migration: string; statement: string; ms: number };
 }
 
 export interface MigrationReport {
@@ -81,9 +86,9 @@ export async function rehearseMigration(
 			pid,
 			await tableNames(observer),
 		);
-		const reports: MigrationReport[] = [];
+		const reports: { name: string; locks: TakenLock[] }[] = [];
 		const run: Run = async (name, statement) => {
-			const taken = await locks.during(statement, () =>
+			const taken = await locks.during(name, statement, () =>
 				session.query(statement).catch((cause: unknown) => {
 					throw new MigrationStatementError(name, statement, {
 						cause,
@@ -102,25 +107,22 @@ export async function rehearseMigration(
 			const isFirst = transaction === "each" || i === 0;
 			const isLast =
 				transaction === "each" || i === migrations.length - 1;
-			const blocked: BlockedWrites[] = [];
-			reports.push({ name, blocked });
+			const report: (typeof reports)[number] = { name, locks: [] };
+			reports.push(report);
 			if (transaction !== "none" && isFirst) await session.query("BEGIN");
 			for (const statement of statements) {
 				const taken =
 					transaction === "none"
 						? await runAlone(session, name, statement, run)
 						: await run(name, statement);
-				blocked.push(...taken);
+				report.locks.push(...taken);
 			}
-			if (transaction !== "none" && isLast) await run(name, "COMMIT");
+			if (transaction !== "none" && isLast) await run(name, COMMIT);
 		}
 		finished = true;
-		return reports.map(({ name, blocked }) => ({
+		return reports.map(({ name, locks }) => ({
 			name,
-			blocked: blocked.map((entry) => ({
-				...entry,
-				ms: Math.round(entry.ms),
-			})),
+			blocked: locks.map(toBlockedWrites),
 		}));
 	} finally {
 		releaseSession({ reusable: finished });
@@ -128,7 +130,7 @@ export async function rehearseMigration(
 	}
 }
 
-type Run = (name: string, statement: string) => Promise<BlockedWrites[]>;
+type Run = (name: string, statement: string) => Promise<TakenLock[]>;
 
 /**
  * Runs a statement that commits by itself. Inside a transaction of its own it holds its locks
@@ -139,12 +141,12 @@ async function runAlone(
 	name: string,
 	statement: string,
 	run: Run,
-): Promise<BlockedWrites[]> {
+): Promise<TakenLock[]> {
 	if (CAN_COMMIT.test(statement)) return run(name, statement);
 	await session.query("BEGIN");
 	try {
 		const taken = await run(name, statement);
-		await run(name, "COMMIT");
+		await run(name, COMMIT);
 		return taken;
 	} catch (error) {
 		await session.query("ROLLBACK");
@@ -154,6 +156,8 @@ async function runAlone(
 		return run(name, statement);
 	}
 }
+
+const COMMIT = "COMMIT";
 
 /** A procedure or an anonymous block can commit, which fails inside a transaction. */
 const CAN_COMMIT = /^(?:\s|--.*\n|\/\*[\s\S]*?\*\/)*(?:call|do)\b/i;
@@ -175,9 +179,36 @@ const SAMPLE_INTERVAL_MS = 10;
 /** A lock can come and go unseen between two samples, so they must stay close together. */
 const MAX_SAMPLE_GAP_MS = 1000;
 
+interface TakenLock {
+	statement: string;
+	table: string;
+	/** How long the statement that took it held it. */
+	ms: number;
+	/** Every statement that ran while it was held after that. */
+	later: { migration: string; statement: string; ms: number }[];
+}
+
+function toBlockedWrites({
+	statement,
+	table,
+	ms,
+	later,
+}: TakenLock): BlockedWrites {
+	const total = later.reduce((sum, { ms }) => sum + ms, ms);
+	const blocked = { statement, table, ms: Math.round(total) };
+	const statements = later.filter(({ statement }) => statement !== COMMIT);
+	const [slowest] = [...statements].sort((a, b) => b.ms - a.ms);
+	if (!slowest || statements.reduce((sum, { ms }) => sum + ms, 0) <= ms)
+		return blocked;
+	return {
+		...blocked,
+		prolongedBy: { ...slowest, ms: Math.round(slowest.ms) },
+	};
+}
+
 interface HeldLock {
-	entry: BlockedWrites;
-	/** The current stretch of holding it is not in `entry.ms` yet. */
+	lock: TakenLock;
+	/** The current stretch of holding it is not in `lock` yet. */
 	since: number;
 }
 
@@ -193,17 +224,23 @@ class LockSampler {
 	) {}
 
 	/**
-	 * Runs `run`, adds the time each lock was held to its entry, and returns an entry for
-	 * every lock `run` took. Time between two calls does not count, because it is spent here
+	 * Runs `run`, adds the time that each lock was held meanwhile, and returns every lock that
+	 * `run` took. Time between two calls does not count, because it is spent here
 	 * and not in the migration.
 	 */
 	async during(
+		migration: string,
 		statement: string,
 		run: () => Promise<unknown>,
-	): Promise<BlockedWrites[]> {
-		const taken: BlockedWrites[] = [];
+	): Promise<TakenLock[]> {
+		const taken: TakenLock[] = [];
+		const addTime = ({ lock, since }: HeldLock, until: number) => {
+			const ms = until - since;
+			if (taken.includes(lock)) lock.ms += ms;
+			else lock.later.push({ migration, statement, ms });
+		};
 		const start = performance.now();
-		for (const lock of this.#held.values()) lock.since = start;
+		for (const held of this.#held.values()) held.since = start;
 
 		let end: number | undefined;
 		const running = run().finally(() => {
@@ -236,25 +273,25 @@ class LockSampler {
 			// A lock counts from the last sample without it to the first one after its release, so
 			// it is not reported shorter than it was.
 			const seenUntil = end ?? performance.now();
-			for (const [oid, { entry, since }] of this.#held) {
+			for (const [oid, held] of this.#held) {
 				if (observed.has(oid)) continue;
-				entry.ms += seenUntil - since;
+				addTime(held, seenUntil);
 				this.#held.delete(oid);
 			}
 			for (const oid of observed) {
 				const table = this.tables.get(oid);
 				if (table === undefined || this.#held.has(oid)) continue;
-				const entry = { statement, table, ms: 0 };
-				this.#held.set(oid, { entry, since: previous });
-				taken.push(entry);
+				const lock = { statement, table, ms: 0, later: [] };
+				this.#held.set(oid, { lock, since: previous });
+				taken.push(lock);
 			}
 			previous = at;
 			if (!last) await Promise.race([settled, delay(SAMPLE_INTERVAL_MS)]);
 		}
 		await running;
 		if (problem) throw problem;
-		for (const { entry, since } of this.#held.values()) {
-			entry.ms += (end ?? since) - since;
+		for (const held of this.#held.values()) {
+			addTime(held, end ?? held.since);
 		}
 		return taken;
 	}

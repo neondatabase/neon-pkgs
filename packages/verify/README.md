@@ -11,7 +11,7 @@ This package is not published yet.
 | [`race`](#race) | What each call returned, after all of them waited on the same lock |
 | [`countQueries`](#countqueries) | The number of SQL statements a call sends |
 | [`rehearseMigration`](#rehearsemigration) | How long each statement blocks writes, per table |
-| [`rowsRead`](#rowsread) | The buffers a query touches as its table grows |
+| [`buffersRead`](#buffersread) | The buffers a query touches as its table grows |
 
 A helper that cannot measure what it promises throws `InconclusiveError`. Its message says what to change.
 
@@ -75,15 +75,26 @@ A lock lasts until its transaction ends, so `transaction` has to match your migr
 
 `blocked` lists the table locks that block writes, on tables that existed before the run. Some of them, such as the one `ALTER COLUMN ... TYPE` takes, block reads too. With `"none"`, a statement that can't run in a transaction, a `CALL` and a `DO` are checked every 10 ms, so a lock it holds for less time can be missing. An `UPDATE` also blocks other writes to the rows it changed until its transaction ends. Postgres keeps those row locks outside `pg_locks`, so they are not reported.
 
-A failing statement throws `MigrationStatementError` with `migration`, `statement` and the Postgres error as `cause`.
-
-## `rowsRead`
+When later statements in the transaction held a lock longer than the statement that took it, the entry also has `prolongedBy`, the slowest of them:
 
 ```ts
-import { rowsRead } from "@neon/verify";
+{
+  statement: "ALTER TABLE tasks ADD COLUMN due_date date",
+  table: "tasks",
+  ms: 21040,
+  prolongedBy: { migration: "0002_backfill", statement: "UPDATE tasks SET …", ms: 20990 },
+}
+```
+
+A failing statement throws `MigrationStatementError` with `migration`, `statement` and the Postgres error as `cause`.
+
+## `buffersRead`
+
+```ts
+import { buffersRead } from "@neon/verify";
 
 test("the newest tasks stay cheap to read", async () => {
-  const results = await rowsRead(pool, {
+  const results = await buffersRead(pool, {
     query: { text: "SELECT * FROM tasks WHERE workspace_id = $1 ORDER BY id DESC LIMIT 10", values: [1] },
     sizes: [1_000, 10_000, 100_000],
     seed: (client, first, last) =>

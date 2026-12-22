@@ -1,3 +1,8 @@
+export {
+	type BuffersReadOptions,
+	type BuffersReadResult,
+	buffersRead,
+} from "./lib/buffers-read.js";
 export { countQueries } from "./lib/count-queries.js";
 export { InconclusiveError } from "./lib/inconclusive-error.js";
 export { type RaceOptions, race } from "./lib/race.js";
@@ -9,8 +14,3 @@ export {
 	type RehearseMigrationOptions,
 	rehearseMigration,
 } from "./lib/rehearse-migration.js";
-export {
-	type RowsReadOptions,
-	type RowsReadResult,
-	rowsRead,
-} from "./lib/rows-read.js";

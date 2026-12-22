@@ -49,7 +49,7 @@ const slowAfterLock = [
 	{ name: "0002", statements: ["SELECT pg_sleep(0.4)"] },
 ];
 
-test("a lock is charged to the statement that took it until the shared transaction ends", async () => {
+test("a lock is charged to the statement that took it, and names the one that prolonged it", async () => {
 	const pool = await testPool(tasks(1));
 	const [first, second] = await rehearseMigration(pool, {
 		migrations: slowAfterLock,
@@ -57,7 +57,37 @@ test("a lock is charged to the statement that took it until the shared transacti
 	expect(first?.blocked).toMatchObject([{ statement: addColumn }]);
 	expect(first?.blocked[0]?.ms).toBeGreaterThanOrEqual(400);
 	expect(first?.blocked[0]?.ms).toBeLessThan(700);
+	expect(first?.blocked[0]?.prolongedBy).toEqual({
+		migration: "0002",
+		statement: "SELECT pg_sleep(0.4)",
+		ms: expect.closeTo(400, -2),
+	});
 	expect(second?.blocked).toEqual([]);
+});
+
+test("the slowest of the later statements is named, and none when the first one is slower", async () => {
+	const pool = await testPool(tasks(1));
+	const sleepAndLock =
+		"DO $$ BEGIN LOCK TABLE projects IN SHARE MODE; PERFORM pg_sleep(0.5); END $$";
+	const [report] = await rehearseMigration(pool, {
+		migrations: [
+			{
+				name: "0001",
+				statements: [
+					addColumn,
+					"SELECT pg_sleep(0.1)",
+					sleepAndLock,
+					"SELECT pg_sleep(0.2)",
+				],
+			},
+		],
+	});
+	expect(report?.blocked).toMatchObject([
+		{ table: "tasks", prolongedBy: { statement: sleepAndLock } },
+		{ table: "projects" },
+	]);
+	expect(report?.blocked[1]).not.toHaveProperty("prolongedBy");
+	expect(report?.blocked[1]?.ms).toBeGreaterThanOrEqual(700);
 });
 
 test("a transaction per migration releases the lock before the next one", async () => {
@@ -67,6 +97,7 @@ test("a transaction per migration releases the lock before the next one", async 
 		transaction: "each",
 	});
 	expect(first?.blocked[0]?.ms).toBeLessThan(200);
+	expect(first?.blocked[0]).not.toHaveProperty("prolongedBy");
 });
 
 test("the time spent sampling between statements is not charged to a lock", async () => {

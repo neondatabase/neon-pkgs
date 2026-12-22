@@ -1,6 +1,6 @@
 import type { PoolClient } from "pg";
 import { expect, test } from "vitest";
-import { InconclusiveError, rowsRead } from "../src/index.js";
+import { buffersRead, InconclusiveError } from "../src/index.js";
 import { testPool } from "./pool.js";
 
 const table = `
@@ -23,21 +23,21 @@ const sizes = [1_000, 10_000, 100_000];
 
 test("known failure: without an index the buffers grow with the table", async () => {
 	const pool = await testPool(table);
-	const [small, , large] = await rowsRead(pool, { query, sizes, seed });
+	const [small, , large] = await buffersRead(pool, { query, sizes, seed });
 	expect(small?.size).toBe(1_000);
 	expect(large?.buffers).toBeGreaterThan(20 * (small?.buffers ?? 0));
 });
 
 test("control: with an index the buffers stay under a fixed limit", async () => {
 	const pool = await testPool(table + index);
-	const results = await rowsRead(pool, { query, sizes, seed });
+	const results = await buffersRead(pool, { query, sizes, seed });
 	expect(results.map(({ size }) => size)).toEqual(sizes);
 	for (const { buffers } of results) expect(buffers).toBeLessThan(10);
 });
 
 test("the seeded rows are rolled back", async () => {
 	const pool = await testPool(table, { max: 1 });
-	await rowsRead(pool, { query, sizes: [10, 100], seed });
+	await buffersRead(pool, { query, sizes: [10, 100], seed });
 	const { rows } = await pool.query(
 		"SELECT count(*)::int AS tasks FROM tasks",
 	);
@@ -46,7 +46,7 @@ test("the seeded rows are rolled back", async () => {
 
 test("a seed that stops growing the table is inconclusive", async () => {
 	const pool = await testPool(table);
-	const measuring = rowsRead(pool, {
+	const measuring = buffersRead(pool, {
 		query,
 		sizes: [10, 100],
 		seed: async (client, first) => {
@@ -64,7 +64,7 @@ test("a seed that grows another table than the query reads is inconclusive", asy
 		`${table} CREATE TABLE other (id int); INSERT INTO tasks VALUES (1, 1, 'Task')`,
 	);
 	await expect(
-		rowsRead(pool, {
+		buffersRead(pool, {
 			query,
 			sizes: [100, 1_000],
 			seed: (client, first, last) =>
@@ -84,7 +84,7 @@ test("rows seeded into pruned partitions count for the partitioned table", async
 		CREATE TABLE tasks_1 PARTITION OF tasks FOR VALUES IN (1);
 		CREATE TABLE tasks_2 PARTITION OF tasks FOR VALUES IN (2);
 	`);
-	const [small, large] = await rowsRead(pool, {
+	const [small, large] = await buffersRead(pool, {
 		query,
 		sizes: [1_000, 10_000],
 		seed,
@@ -95,13 +95,17 @@ test("rows seeded into pruned partitions count for the partitioned table", async
 test("a query that reads no table is inconclusive", async () => {
 	const pool = await testPool(table);
 	await expect(
-		rowsRead(pool, { query: { text: "SELECT 1" }, sizes: [10, 100], seed }),
+		buffersRead(pool, {
+			query: { text: "SELECT 1" },
+			sizes: [10, 100],
+			seed,
+		}),
 	).rejects.toThrow("touched no buffers");
 });
 
 test("sizes must increase", async () => {
 	const pool = await testPool(table);
 	await expect(
-		rowsRead(pool, { query, sizes: [100, 10], seed }),
+		buffersRead(pool, { query, sizes: [100, 10], seed }),
 	).rejects.toThrow("increasing order");
 });
