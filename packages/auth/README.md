@@ -418,12 +418,11 @@ export const { handler } = HttpRouter.toWebHandler(app);
 ```typescript
 HttpRouter.cors({
   allowedOrigins: origins,
-  allowedHeaders: ['authorization', 'content-type', 'x-expected-user-id'],
   credentials: true,
 });
 ```
 
-The two have to be on the same site, such as `app.example.com` and `api.example.com`, because browsers keep the cookie from other sites.
+The page and the API have to be on the same site, such as `app.example.com` and `api.example.com`, because browsers keep the cookie from other sites.
 
 An API that does not receive the cookie accepts a token instead. The page gets one from `GET /api/auth/token`, sends it as `Authorization: Bearer <token>`, and asks again when it expires after 15 minutes.
 
