@@ -753,6 +753,11 @@ export const installCommandFrom = (
 		...options,
 		dir,
 	});
+	return commandFrom(dir, command);
+};
+
+/** A command to print, prefixed with a `cd` when it has to run in another directory. */
+export const commandFrom = (dir: string, command: string): string => {
 	const rel = relative(process.cwd(), dir);
 	if (rel === "") return command;
 	const target = rel.length <= dir.length ? rel : dir;

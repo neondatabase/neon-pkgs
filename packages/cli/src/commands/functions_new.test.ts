@@ -103,7 +103,8 @@ describe("functions new", () => {
 
 		vi.stubEnv("NEON_EXPERIMENTAL", "1");
 		const own = await next("two");
-		expect(own.join("\n")).toMatch(/^\w+ run dev$/m);
+		// The test does not run in the project, so the command goes there first.
+		expect(own.join("\n")).toMatch(/^cd \S+ && \w+ run dev$/m);
 		expect(own).not.toContain("neon dev");
 		manifest({ vite: "8.0.0" });
 		expect(await next("three")).toContain("neon dev");

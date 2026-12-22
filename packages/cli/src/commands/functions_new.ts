@@ -54,6 +54,7 @@ import {
 } from "../utils/package_manager.js";
 import { writer } from "../writer.js";
 import {
+	commandFrom,
 	ensureConfigPackages,
 	installCommandFrom,
 	missingDependencies,
@@ -519,10 +520,13 @@ export const scaffoldFromTemplate = async (
 	} else if (register) {
 		const flag = options.config ? ` --config ${options.config}` : "";
 		const envFlag = variables ? ` --env ${envFile}` : "";
+		const runDev = ownDev
+			? commandFrom(projectRoot, ownDev)
+			: `${cli} dev${flag}`;
 		nextSteps.push(
-			`Next: \`${dev}${flag}\` to run it locally, \`${cli} config apply${flag}${envFlag}\` to deploy.`,
+			`Next: \`${runDev}\` to run it locally, \`${cli} config apply${flag}${envFlag}\` to deploy.`,
 		);
-		next.push(`${dev}${flag}`, `${cli} config apply${flag}${envFlag}`);
+		next.push(runDev, `${cli} config apply${flag}${envFlag}`);
 	} else if (template.python) {
 		// Declaring it in neon.ts records its entrypoint for every later deploy. `functions
 		// add` resolves --source against neon.ts's directory, so the hint does too.
