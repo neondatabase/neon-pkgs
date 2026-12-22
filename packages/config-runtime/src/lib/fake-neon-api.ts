@@ -573,7 +573,7 @@ export class FakeNeonApi implements NeonApi {
 	async enableNeonAuth(
 		projectId: string,
 		branchId: string,
-		input: { databaseName?: string } = {},
+		input: { databaseName?: string; requireCreate?: boolean } = {},
 	): Promise<NeonAuthSnapshot> {
 		this.history.push({
 			method: "enableNeonAuth",
@@ -583,6 +583,11 @@ export class FakeNeonApi implements NeonApi {
 		this.requireBranch(projectId, branchId);
 		const key = `${projectId}:${branchId}`;
 		const existing = this.neonAuth.get(key);
+		if (existing && input.requireCreate)
+			throw new PlatformError(
+				ErrorCode.Conflict,
+				"Neon Auth is already enabled.",
+			);
 		if (existing) return clone(publicNeonAuthSnapshot(existing));
 		const snapshot: NeonAuthSnapshot = {
 			projectId: `auth-${branchId}`,

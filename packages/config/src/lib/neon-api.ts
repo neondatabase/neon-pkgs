@@ -503,14 +503,13 @@ export interface NeonApi {
 	): Promise<NeonAuthSnapshot | null>;
 
 	/**
-	 * Enable the Neon Auth integration on a specific branch. Idempotent: if an integration
-	 * is already enabled, the existing snapshot is returned unchanged. Used by
-	 * `pushConfig` and `branch` to honour branch policy `auth: {}` / `auth.enabled: true`.
+	 * Returns an existing integration unless `requireCreate` protects settings
+	 * another deploy configured after the initial read.
 	 */
 	enableNeonAuth(
 		projectId: string,
 		branchId: string,
-		input?: { databaseName?: string },
+		input?: { databaseName?: string; requireCreate?: boolean },
 	): Promise<NeonAuthSnapshot>;
 
 	getNeonAuthSettings?(

@@ -84,6 +84,7 @@ export type PlanStep =
 			branchId: string;
 			branchName: string;
 			databaseName?: string;
+			requireCreate?: boolean;
 	  }
 	| ({
 			kind: "update-auth";
@@ -725,7 +726,7 @@ function diffServices(args: {
 	const state = remote.services;
 	const dataApiPolicy =
 		config.dataApiPolicy ?? (config.dataApiEnabled ? "enabled" : "omitted");
-	let authStep: PlanStep | undefined;
+	let authStep: Extract<PlanStep, { kind: "enable-auth" }> | undefined;
 	if (config.authEnabled && !state.authEnabled) {
 		authStep = {
 			kind: "enable-auth",
@@ -743,7 +744,10 @@ function diffServices(args: {
 		dataApiPolicy === "enabled" &&
 		!state.dataApiEnabled &&
 		config.dataApi?.authProvider === "neon";
-	if (authStep && !dataApiCreatesAuth) plan.push(authStep);
+	if (authStep && !dataApiCreatesAuth) {
+		if (config.authSettings) authStep.requireCreate = true;
+		plan.push(authStep);
+	}
 	if (dataApiPolicy === "enabled") {
 		diffDataApi({ config, remote, options, plan, conflicts });
 		if (authStep && dataApiCreatesAuth) plan.push(authStep);
@@ -777,7 +781,6 @@ function diffServices(args: {
 	for (const update of updates) {
 		if (state.authEnabled && !options.updateExisting) {
 			for (const change of update.changes) {
-				if (change.resend) continue;
 				conflicts.push({
 					kind: "branch",
 					identifier: remote.branch.name,

@@ -1074,7 +1074,7 @@ class RealNeonApi implements NeonApi {
 	async enableNeonAuth(
 		projectId: string,
 		branchId: string,
-		input: { databaseName?: string } = {},
+		input: { databaseName?: string; requireCreate?: boolean } = {},
 	): Promise<NeonAuthSnapshot> {
 		// Idempotent: if an integration already exists on the branch, the POST returns 409
 		// (`Conflict`). We swallow that and re-fetch the existing snapshot so callers can
@@ -1101,6 +1101,12 @@ class RealNeonApi implements NeonApi {
 				err.code === ErrorCode.Conflict
 			) {
 				const existing = await this.getNeonAuth(projectId, branchId);
+				if (existing && input.requireCreate) {
+					throw new PlatformError(
+						ErrorCode.Conflict,
+						`Neon Auth is already enabled on ${branchId}. Run \`neon config plan\` again to review the existing settings.`,
+					);
+				}
 				if (existing) return existing;
 				throw neonAuthProvisioningConflict(err, projectId, branchId);
 			}

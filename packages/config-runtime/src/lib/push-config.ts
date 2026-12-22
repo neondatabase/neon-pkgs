@@ -1086,6 +1086,7 @@ async function applyStep(
 				ctx.remoteProjectId,
 				step.branchId,
 				{
+					...(step.requireCreate ? { requireCreate: true } : {}),
 					...(step.databaseName
 						? { databaseName: step.databaseName }
 						: {}),

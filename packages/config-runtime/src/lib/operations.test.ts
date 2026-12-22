@@ -72,6 +72,57 @@ function seedProjectOn<T extends FakeNeonApi>(
 }
 
 describe("Auth settings", () => {
+	test("refuses to replace settings created between planning and enablement", async () => {
+		const { api, projectId } = seededFake();
+		const options = { api, projectId, branchId: "br-main" };
+		const domain = "https://other.example.org";
+		await expect(
+			apply(defineConfig({ auth: { trustedDomains: [] } }), {
+				...options,
+				beforeMutations: async () => {
+					await apply(
+						defineConfig({ auth: { trustedDomains: [domain] } }),
+						options,
+					);
+				},
+			}),
+		).rejects.toThrow("already enabled");
+		expect(
+			(await api.getNeonAuthSettings(projectId, options.branchId, {}))
+				.trustedDomains,
+		).toEqual([domain]);
+	});
+
+	test("includes a masked secret sent with a provider change in confirmation", async () => {
+		const { api, projectId } = seededFake();
+		const options = { api, projectId, branchId: "br-main" };
+		const clientSecret = crypto.randomUUID();
+		const policy = (tenantId: string) =>
+			defineConfig({
+				auth: {
+					oauthProviders: {
+						microsoft: { clientId: "app", clientSecret, tenantId },
+					},
+				},
+			});
+		await apply(policy("old"), options);
+		await expect(
+			apply(policy("new"), {
+				...options,
+				confirm: ({ overrides }) => {
+					expect(overrides.map((c) => c.field)).toEqual([
+						"auth.oauthProviders.microsoft.tenantId",
+						"auth.oauthProviders.microsoft.clientSecret",
+					]);
+					expect(
+						JSON.stringify(overrides).includes(clientSecret),
+					).toBe(false);
+					return false;
+				},
+			}),
+		).rejects.toThrow("Aborted");
+	});
+
 	test("reports a completed Data API create when the following Auth step fails", async () => {
 		const { api, projectId } = seedProjectOn(new RejectsAuthApi());
 		await expect(
