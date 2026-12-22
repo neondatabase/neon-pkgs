@@ -1,4 +1,12 @@
-import { Config, Context, Data, Effect, Layer, Schema } from "effect";
+import {
+	Config,
+	Context,
+	Data,
+	Effect,
+	ErrorReporter,
+	Layer,
+	Schema,
+} from "effect";
 import { HttpServerRequest } from "effect/http";
 import { HttpApiError, HttpApiMiddleware } from "effect/http-api";
 import { createRemoteJWKSet, errors, jwtVerify } from "jose";
@@ -16,9 +24,19 @@ export class CurrentUser extends Context.Service<CurrentUser, User>()(
 ) {}
 
 /**
+ * The request was made for another user than the one who is signed in, by its header
+ * `x-expected-user-id`. The page should load again.
+ */
+export class WrongUser extends Schema.Error<WrongUser>(
+	"@neon/auth/effect/WrongUser",
+)({ _tag: Schema.tag("WrongUser") }, { httpApiStatus: 412 }) {
+	override readonly [ErrorReporter.ignore] = true;
+}
+
+/**
  * Middleware for the endpoints of an `HttpApi` that need a signed-in user. It answers 401
- * without one, 403 for a request that the user did not make from an allowed page, and 503
- * when Neon Auth cannot be reached.
+ * without one, 403 for a write from an origin that is not allowed, 412 when the request was
+ * made for another user, and 503 when Neon Auth cannot be reached.
  *
  * `Auth.layer` implements it with the session cookie and `Authenticated.layerToken` with a
  * bearer token.
@@ -30,6 +48,7 @@ export class Authenticated extends HttpApiMiddleware.Service<
 	error: [
 		HttpApiError.Unauthorized,
 		HttpApiError.Forbidden,
+		WrongUser,
 		HttpApiError.ServiceUnavailable,
 	],
 }) {
@@ -130,7 +149,7 @@ export const provideUser = Effect.fnUntraced(function* <A, E, R>(
 	const { headers } = yield* HttpServerRequest.HttpServerRequest;
 	const expected = headers[EXPECTED_USER_HEADER];
 	if (expected !== undefined && expected !== user.id) {
-		return yield* new HttpApiError.Forbidden();
+		return yield* new WrongUser();
 	}
 	return yield* Effect.provideService(handler, CurrentUser, user);
 });

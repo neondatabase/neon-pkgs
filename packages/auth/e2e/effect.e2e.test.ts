@@ -95,7 +95,11 @@ test("a request made for another user is refused", async () => {
 	const expecting = (id: string) =>
 		get("/me", { cookie: session, "x-expected-user-id": id });
 	expect((await expecting(userId)).status).toBe(200);
-	expect((await expecting("someone-else")).status).toBe(403);
+	const refused = await expecting("someone-else");
+	expect([refused.status, await refused.json()]).toEqual([
+		412,
+		{ _tag: "WrongUser" },
+	]);
 });
 
 test("the issued token identifies the user in an API without the cookie", async () => {
@@ -109,7 +113,11 @@ test("the issued token identifies the user in an API without the cookie", async 
 	const expecting = (id: string) =>
 		withToken(token, { "x-expected-user-id": id });
 	expect((await expecting(userId)).status).toBe(200);
-	expect((await expecting("someone-else")).status).toBe(403);
+	const refused = await expecting("someone-else");
+	expect([refused.status, await refused.json()]).toEqual([
+		412,
+		{ _tag: "WrongUser" },
+	]);
 
 	const [header, payload, signature] = token.split(".");
 	const claims = JSON.parse(Buffer.from(payload, "base64url").toString());

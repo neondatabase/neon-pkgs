@@ -6,4 +6,9 @@
  * @module
  */
 export { Auth, type AuthOptions } from "./auth";
-export { Authenticated, CurrentUser, type User } from "./authenticated";
+export {
+	Authenticated,
+	CurrentUser,
+	type User,
+	WrongUser,
+} from "./authenticated";
