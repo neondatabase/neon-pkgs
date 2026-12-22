@@ -12,8 +12,10 @@ const PENALTY_DETAILS =
 	"The request was sent without it. Check getNeonModelCapabilities('<model-id>').supportsPenalties before setting penalties.";
 const GENERIC_DETAILS =
 	"The request was sent without it. Call getNeonModelCapabilities('<model-id>') to see which sampling parameters this model takes, or steer it through the prompt.";
-const REASONING_EFFORT_DETAILS =
+const CLAUDE_REASONING_EFFORT_DETAILS =
 	"The request was sent without it. Claude takes providerOptions.anthropic.effort instead.";
+const GEMINI_REASONING_EFFORT_DETAILS =
+	"The request was sent without it. Check getNeonModelCapabilities('<model-id>').supportsReasoningEffort before setting it.";
 
 /**
  * Drop call options the resolved model's upstream backend does not accept and
@@ -108,7 +110,12 @@ export function applyNeonCapabilities(
 			);
 
 		if (hasProviderEffort) {
-			drop("reasoningEffort", REASONING_EFFORT_DETAILS);
+			drop(
+				"reasoningEffort",
+				caps.family === "google"
+					? GEMINI_REASONING_EFFORT_DETAILS
+					: CLAUDE_REASONING_EFFORT_DETAILS,
+			);
 			if (providerOptions != null) {
 				const cleaned: SharedV3ProviderOptions = {};
 				for (const [key, group] of Object.entries(providerOptions)) {
