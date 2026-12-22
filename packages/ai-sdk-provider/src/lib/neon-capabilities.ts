@@ -15,7 +15,7 @@ const GENERIC_DETAILS =
 const CLAUDE_REASONING_EFFORT_DETAILS =
 	"The request was sent without it. Claude takes providerOptions.anthropic.effort instead.";
 const GEMINI_REASONING_EFFORT_DETAILS =
-	"The request was sent without it. This Gemini model has no reasoning effort setting on Chat Completions.";
+	"The request was sent without it. Check getNeonModelCapabilities('<model-id>').supportsReasoningEffort before setting it.";
 
 /**
  * Drop call options the resolved model's upstream backend does not accept and

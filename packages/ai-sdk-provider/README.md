@@ -171,7 +171,7 @@ There is no `generateImage()` image-model endpoint. Images come from two kinds o
 
 ### Gemini image models
 
-`gemini-3-pro-image`, `gemini-3-1-flash-image`, `gemini-nano-banana-2-1`, and `gemini-nano-banana-3` generate images directly. `gemini-nano-banana-3` returns JPEG. `generateText` and `streamText` return them in `result.files`:
+`gemini-3-pro-image`, `gemini-3-1-flash-image`, `gemini-nano-banana-2-1`, and `gemini-nano-banana-3` generate images directly. `gemini-nano-banana-3` returns `image/jpeg`, so take the file extension from `file.mediaType`. `generateText` and `streamText` return them in `result.files`:
 
 ```ts
 import { writeFile } from "node:fs/promises";
