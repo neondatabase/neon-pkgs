@@ -407,7 +407,7 @@ export const { handler } = HttpRouter.toWebHandler(app);
 
 | Export | What it does |
 | --- | --- |
-| `Authenticated` | Middleware for endpoints that need a user. Answers 401 without one, 403 for a write from another origin, 412 for another user, and 503 when Neon Auth cannot be reached |
+| `Authenticated` | Middleware for endpoints that need a user. Answers 401 without one, 403 for a write from an origin that is not allowed, 412 for another user, and 503 when Neon Auth cannot be reached |
 | `CurrentUser` | The user in a handler: `id`, `email` and `name` |
 | `WrongUser` | The error that answers 412 |
 | `Auth.layer({ origins })` | Backs `Authenticated` with the session cookie. Reads `NEON_AUTH_BASE_URL` and `NEON_AUTH_COOKIE_SECRET` |
