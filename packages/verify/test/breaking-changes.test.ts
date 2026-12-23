@@ -4,6 +4,8 @@ import { testPool } from "./pool.js";
 
 const setup = `
 	CREATE TYPE status AS ENUM ('todo', 'done');
+	CREATE DOMAIN state AS status;
+	CREATE DOMAIN kind AS state;
 	CREATE SCHEMA billing;
 	CREATE TABLE billing.invoices (id int PRIMARY KEY);
 	CREATE TABLE tasks (
@@ -12,7 +14,10 @@ const setup = `
 		"dueDate" date,
 		status status NOT NULL DEFAULT 'todo',
 		price numeric(10, 2),
-		rank smallint
+		rank smallint,
+		codes varchar(10)[],
+		due timestamp,
+		kind kind
 	);
 `;
 
@@ -106,6 +111,18 @@ test.each([
 			from: "status (todo, done)",
 			to: "status (todo, closed)",
 		},
+		{
+			change: "retyped",
+			table: "tasks",
+			column: "kind",
+			from: "kind (todo, done)",
+			to: "kind (todo, closed)",
+		},
+	],
+	[
+		"a domain that became required",
+		"ALTER DOMAIN state SET NOT NULL",
+		{ change: "required", table: "tasks", column: "kind" },
 	],
 	[
 		"a column that became required",
@@ -122,8 +139,8 @@ test.each([
 		"ALTER TABLE tasks ADD COLUMN owner_id text NOT NULL",
 		{ change: "required", table: "tasks", column: "owner_id" },
 	],
-])("%s breaks the deployed code", async (_case, statement, change) => {
-	expect(await breaking([[statement]])).toEqual([[change]]);
+])("%s breaks the deployed code", async (_case, statement, ...changes) => {
+	expect(await breaking([[statement]])).toEqual([changes]);
 });
 
 test("additions and wider types break nothing", async () => {
@@ -137,7 +154,10 @@ test("additions and wider types break nothing", async () => {
 				"ALTER TABLE tasks ALTER COLUMN title TYPE text",
 				"ALTER TABLE tasks ALTER COLUMN rank TYPE int",
 				"ALTER TABLE tasks ALTER COLUMN price TYPE numeric(12, 2)",
+				"ALTER TABLE tasks ALTER COLUMN codes TYPE varchar(20)[]",
+				"ALTER TABLE tasks ALTER COLUMN due TYPE timestamp(6)",
 				"ALTER TABLE tasks ALTER COLUMN title DROP NOT NULL",
+				"ALTER TABLE tasks ALTER COLUMN title TYPE varchar",
 				"ALTER TYPE status ADD VALUE 'blocked'",
 				"CREATE INDEX ON tasks (title)",
 			],
@@ -152,7 +172,6 @@ test("an enum that is created again with every value breaks nothing", async () =
 		`CREATE TYPE status AS ENUM (${values})`,
 		"ALTER TABLE tasks ALTER COLUMN status TYPE status USING status::text::status",
 		"ALTER TABLE tasks ALTER COLUMN status SET DEFAULT 'todo'",
-		"DROP TYPE status_old",
 	];
 	expect(await breaking([replace("'todo', 'done', 'blocked'")])).toEqual([
 		[],
@@ -173,6 +192,9 @@ test("a view with the old name stands in for a renamed table", async () => {
 			{ change: "removed", column: "status" },
 			{ change: "removed", column: "price" },
 			{ change: "removed", column: "rank" },
+			{ change: "removed", column: "codes" },
+			{ change: "removed", column: "due" },
+			{ change: "removed", column: "kind" },
 		],
 	]);
 });
@@ -231,6 +253,47 @@ test("a change that is undone later counts only when it was committed in between
 			[],
 		]);
 	}
+	const [inOneFile] = await breaking(
+		[
+			[
+				'ALTER TABLE tasks ALTER COLUMN "dueDate" SET NOT NULL',
+				'ALTER TABLE tasks ALTER COLUMN "dueDate" SET DEFAULT now()',
+			],
+		],
+		"none",
+	);
+	expect(inOneFile).toMatchObject([{ change: "required" }]);
+});
+
+test("in one transaction, a change that is undone and made again is reported once", async () => {
+	const type = "ALTER TABLE tasks ALTER COLUMN rank TYPE";
+	expect(
+		await breaking([
+			["ALTER TABLE tasks RENAME COLUMN title TO name", `${type} text`],
+			["ALTER TABLE tasks RENAME COLUMN name TO title"],
+			["ALTER TABLE tasks DROP COLUMN title", `${type} date USING now()`],
+		]),
+	).toMatchObject([
+		[{ change: "retyped", column: "rank", to: "text" }],
+		[],
+		[{ change: "removed", column: "title" }],
+	]);
+});
+
+test("a table can become a partition", async () => {
+	expect(
+		await breaking([
+			[
+				"ALTER TABLE tasks RENAME TO tasks_1",
+				"CREATE TABLE tasks (LIKE tasks_1 INCLUDING DEFAULTS) PARTITION BY RANGE (id)",
+				"ALTER TABLE tasks ATTACH PARTITION tasks_1 DEFAULT",
+			],
+			[
+				"CREATE TABLE all_invoices (id int) PARTITION BY RANGE (id)",
+				"ALTER TABLE all_invoices ATTACH PARTITION billing.invoices DEFAULT",
+			],
+		]),
+	).toEqual([[], []]);
 });
 
 test("a partition can come and go", async () => {

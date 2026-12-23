@@ -141,21 +141,32 @@ export async function rehearseMigration(
 			};
 			reports.push(report);
 			if (transaction !== "none" && isFirst) await session.query("BEGIN");
+			const compare = async () => {
+				const nowBroken = breakingChanges(
+					deployed,
+					await schemaOf(session),
+				);
+				for (const [key, change] of nowBroken) {
+					if (broken.has(key)) continue;
+					if (transaction === "all") {
+						for (const { breaking } of reports)
+							breaking.delete(key);
+					}
+					report.breaking.set(key, change);
+				}
+				broken = nowBroken;
+			};
 			for (const statement of statements) {
-				const taken =
-					transaction === "none"
-						? await runAlone(session, name, statement, run)
-						: await run(name, statement);
-				report.locks.push(...taken);
+				if (transaction === "none") {
+					report.locks.push(
+						...(await runAlone(session, name, statement, run)),
+					);
+					await compare();
+				} else {
+					report.locks.push(...(await run(name, statement)));
+				}
 			}
-			const nowBroken = breakingChanges(
-				deployed,
-				await schemaOf(session),
-			);
-			for (const [key, change] of nowBroken) {
-				if (!broken.has(key)) report.breaking.set(key, change);
-			}
-			broken = nowBroken;
+			if (transaction !== "none") await compare();
 			if (transaction !== "none" && isLast) await run(name, COMMIT);
 		}
 		finished = true;

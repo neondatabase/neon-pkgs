@@ -25,11 +25,12 @@ export interface Column {
 	required: boolean;
 	/** As in SQL. A migration that sets the search path changes how it reads. */
 	type: string;
-	/** Schema and name of the type, without a length or precision. */
+	/** Schema and name of the type, or of the values in an array. */
 	base: string;
+	isArray: boolean;
 	/** `-1` without a length or precision. */
 	modifier: number;
-	/** The values of an enum, or of the enum in an array. */
+	/** The values of an enum, also of one in an array or a domain. */
 	values: string[] | null;
 }
 
@@ -37,7 +38,10 @@ export interface Table {
 	id: string;
 	label: string;
 	schema: string;
-	/** False for a view, which can stand in for a table that was renamed. */
+	/**
+	 * False for a view and a partition. They can stand in for a table that was there before,
+	 * and nothing reports it when they go.
+	 */
 	isTable: boolean;
 	columns: Map<string, Column>;
 }
@@ -47,7 +51,7 @@ export type Schema = ReadonlyMap<string, Table>;
 
 /**
  * The tables and columns that code can use by name, for the `deployed` option of
- * `rehearseMigration`. A partition is left out, because code reaches it through its table.
+ * `rehearseMigration`.
  */
 export async function readSchema(client: Pool | ClientBase): Promise<Schema> {
 	const { rows } = await client.query<{
@@ -59,30 +63,53 @@ export async function readSchema(client: Pool | ClientBase): Promise<Schema> {
 		isTable: boolean;
 		columns: (Column & { name: string })[];
 	}>(`
+		WITH RECURSIVE
+			part (type, oid, element) AS (
+				SELECT atttypid, atttypid, false FROM pg_attribute WHERE attnum > 0 GROUP BY 1
+				UNION ALL
+				SELECT part.type, inner_type.oid, element OR t.typbasetype = 0
+				FROM part JOIN pg_type AS t ON t.oid = part.oid
+					JOIN pg_type AS inner_type ON inner_type.oid = CASE
+						WHEN t.typbasetype <> 0 THEN t.typbasetype
+						WHEN t.typcategory = 'A' THEN t.typelem
+					END
+			),
+			type AS MATERIALIZED (
+				SELECT part.type AS oid,
+					bool_or(t.typnotnull AND NOT element) AS required,
+					(
+						SELECT json_agg(enumlabel ORDER BY enumsortorder) FROM pg_enum
+						WHERE enumtypid = ANY(array_agg(part.oid))
+					) AS "values"
+				FROM part JOIN pg_type AS t ON t.oid = part.oid GROUP BY part.type
+			)
 		SELECT c.oid::text AS id, n.nspname AS schema, c.relname AS "table",
 			quote_ident(n.nspname) AS "schemaLabel", quote_ident(c.relname) AS "tableLabel",
-			c.relkind IN ('r', 'p') AS "isTable",
-			(
-				SELECT coalesce(json_agg(json_build_object(
-					'id', a.attnum,
-					'name', a.attname,
-					'label', quote_ident(a.attname),
-					'required', (a.attnotnull OR t.typnotnull)
-						AND NOT a.atthasdef AND a.attidentity = '' AND t.typdefault IS NULL,
-					'type', format_type(a.atttypid, a.atttypmod),
-					'base', concat(t.typnamespace::regnamespace, '.', t.typname),
-					'modifier', a.atttypmod,
-					'values', (
-						SELECT json_agg(e.enumlabel ORDER BY e.enumsortorder) FROM pg_enum AS e
-						WHERE e.enumtypid IN (t.oid, t.typelem)
-					)
-				) ORDER BY a.attnum), '[]')
-				FROM pg_attribute AS a JOIN pg_type AS t ON t.oid = a.atttypid
-				WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
-			) AS columns
+			c.relkind IN ('r', 'p') AND NOT c.relispartition AS "isTable",
+			coalesce(json_agg(json_build_object(
+				'id', a.attnum,
+				'name', a.attname,
+				'label', quote_ident(a.attname),
+				'required', (a.attnotnull OR type.required)
+					AND NOT a.atthasdef AND a.attidentity = '' AND t.typdefault IS NULL,
+				'type', format_type(a.atttypid, a.atttypmod),
+				'base', concat(v.typnamespace::regnamespace, '.', v.typname),
+				'isArray', v.oid <> t.oid,
+				'modifier', a.atttypmod,
+				'values', type."values"
+			) ORDER BY a.attnum) FILTER (WHERE v.oid IS NOT NULL), '[]') AS columns
 		FROM pg_class AS c JOIN pg_namespace AS n ON n.oid = c.relnamespace
-		WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND NOT c.relispartition
+			LEFT JOIN pg_attribute AS a
+				ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+			LEFT JOIN pg_type AS t ON t.oid = a.atttypid
+			LEFT JOIN type ON type.oid = t.oid
+			LEFT JOIN pg_type AS v ON v.oid = CASE
+				WHEN t.typcategory = 'A' AND t.typtype = 'b' THEN t.typelem
+				ELSE t.oid
+			END
+		WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
 			AND n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'
+		GROUP BY c.oid, n.nspname
 	`);
 	return new Map(
 		rows.map(
@@ -204,20 +231,28 @@ const WIDER: Record<string, string> = {
 };
 
 function isCompatible(was: Column, is: Column): boolean {
+	if (was.isArray !== is.isArray) return false;
+	if (WIDER[was.base] === is.base) return true;
+	const hasNoLimit = is.modifier === -1;
+	if (WIDER[is.base] === was.base) {
+		return is.base === "pg_catalog.varchar" && hasNoLimit;
+	}
+	if (was.base !== is.base) return false;
 	if (was.values && is.values) {
 		const values = new Set(is.values);
-		return was.base === is.base && was.values.every((v) => values.has(v));
+		return was.values.every((value) => values.has(value));
 	}
-	if (WIDER[was.base] === is.base) return true;
-	if (was.base !== is.base) return false;
-	if (is.modifier === was.modifier || is.modifier === -1) return true;
+	if (hasNoLimit || is.modifier === was.modifier) return true;
+	if (TEMPORAL.test(is.base)) {
+		return is.modifier >= (was.modifier === -1 ? 6 : was.modifier);
+	}
 	if (was.modifier === -1 || is.modifier < was.modifier) return false;
-	// The low bits of the modifier of a numeric are its scale.
-	return was.base === "pg_catalog.numeric"
-		? (is.modifier - 4) % 65_536 === (was.modifier - 4) % 65_536
-		: GROWS.test(was.base);
+	if (is.base === "pg_catalog.numeric") {
+		// The low bits are the scale.
+		return (is.modifier - 4) % 65_536 === (was.modifier - 4) % 65_536;
+	}
+	return is.base === "pg_catalog.varchar" || is.base === "pg_catalog.varbit";
 }
 
-/** A larger length or precision of these holds every value of a smaller one. */
-const GROWS =
-	/^pg_catalog\.(?:varchar|varbit|time|timetz|timestamp|timestamptz)$/;
+/** Their modifier is the number of digits of a second, 6 when there is none. */
+const TEMPORAL = /^pg_catalog\.time(?:stamp)?(?:tz)?$/;
