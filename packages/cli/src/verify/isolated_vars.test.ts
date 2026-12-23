@@ -16,6 +16,7 @@ test("tests get the variables of the temporary branch, and nothing of another on
 		SIGNING_KEY: "parent-realtime-secret",
 		PGPASSWORD: "parent-password",
 		OLD_PASSWORD: "inherited-password",
+		NEON_API_KEY: "napi_key",
 		// About neither.
 		PATH: "/opt/ep-test-tools-v2/bin:/usr/bin",
 		DEMO_ORIGIN: "https://ep-demo-app-42.example.org",
@@ -44,6 +45,7 @@ test("tests get the variables of the temporary branch, and nothing of another on
 			SIGNING_KEY: "",
 			PGPASSWORD: "",
 			OLD_PASSWORD: "",
+			NEON_API_KEY: "",
 		},
 		emptied: [
 			"NEON_DATA_API_URL",
@@ -51,6 +53,7 @@ test("tests get the variables of the temporary branch, and nothing of another on
 			"SIGNING_KEY",
 			"PGPASSWORD",
 			"OLD_PASSWORD",
+			"NEON_API_KEY",
 		],
 	});
 });
@@ -83,4 +86,20 @@ test("the tests use the database and role of the migrations, with the new passwo
 		DATABASE_URL: `postgresql://app_role:new@${host}/app?sslmode=require`,
 		NEON_BRANCH: "verify",
 	});
+});
+
+test("the password of a local database is not a credential of the linked branch", () => {
+	const project = {
+		DATABASE_URL: "postgres://postgres:test@localhost:5432/test",
+		NODE_ENV: "test",
+	};
+	const vars = {
+		DATABASE_URL: `postgres://u:p@${childHost}.us-east-2.aws.neon.tech/neondb`,
+	};
+	expect(
+		isolatedVars(project, vars, {
+			stale: [],
+			inheritedPassword: "inherited-password",
+		}).emptied,
+	).toEqual([]);
 });

@@ -276,6 +276,7 @@ const checkOnTemporaryBranch = async (
 		const { vars } = await resolveNeonEnvVars({
 			...devEnvContext(props, branchId, cwd, shellEnv),
 			...(props.roleName ? { roleName: props.roleName } : {}),
+			...(props.databaseName ? { databaseName: props.databaseName } : {}),
 			// Nothing of the linked branch is reused, or revoked because this branch replaces it.
 			env: {},
 			skipUndeployed: true,
@@ -302,7 +303,7 @@ const checkOnTemporaryBranch = async (
 	});
 	if (isolated.emptied.length > 0) {
 		log.info(
-			"Left empty for the tests, because they belong to another branch: %s",
+			"Left empty for the tests, because they reach more than this branch: %s",
 			isolated.emptied.join(", "),
 		);
 	}

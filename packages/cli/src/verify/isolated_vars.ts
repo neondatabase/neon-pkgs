@@ -32,16 +32,18 @@ export const withConnection = (
 	return changed;
 };
 
+/** Of a Neon connection string only: a local one can be as short as "test". */
 const passwordIn = (value: string): string[] =>
-	URL.canParse(value)
+	value.search(COMPUTE) !== -1 && URL.canParse(value)
 		? [decodeURIComponent(new URL(value).password)].filter(Boolean)
 		: [];
 
 /**
  * `vars` of a temporary branch, and an empty value for each of the project's variables that
  * reaches another branch: the `stale` ones, which Neon sets, and any other that names another
- * compute or repeats a credential that `vars` replaces. Empty instead of unset, because a test
- * setup that loads the dotenv files again only fills in what is unset.
+ * compute or repeats a credential that `vars` replaces. `NEON_API_KEY`, which reaches them all,
+ * is one of these. Empty instead of unset, because a test setup that loads the dotenv files
+ * again only fills in what is unset.
  */
 export const isolatedVars = (
 	project: NodeJS.Dict<string>,
@@ -53,7 +55,7 @@ export const isolatedVars = (
 		.filter((key) => !DESCRIPTIVE.has(key) && project[key] !== vars[key])
 		.flatMap((key) => project[key] || [])
 		.flatMap((value) => [value, ...passwordIn(value)])
-		.concat(other.inheritedPassword);
+		.concat(other.inheritedPassword, project.NEON_API_KEY || []);
 	const reachesAnotherBranch = (value: string) =>
 		credentials.some((credential) => value.includes(credential)) ||
 		(value.match(COMPUTE) ?? []).some((compute) => !own.includes(compute));

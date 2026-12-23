@@ -272,7 +272,7 @@ describe.sequential("e2e — neon verify against the real API", () => {
 		sql("ALTER TABLE tasks ADD COLUMN due date");
 		writeFileSync(
 			join(app, ".env.local"),
-			`DATABASE_URL="${connectionString}"\nOTHER_URL="${connectionString}"\nNEON_BRANCH_ID=${parent.id}\nNEON_AUTH_BASE_URL=https://auth.example\nMY_OWN=kept\n`,
+			`DATABASE_URL="${connectionString}"\nOTHER_URL="${connectionString}"\nNEON_BRANCH_ID=${parent.id}\nNEON_AUTH_BASE_URL=https://auth.example\nNEON_API_KEY=napi_in_the_file\nMY_OWN=kept\n`,
 		);
 		const test = (last: string) =>
 			writeFileSync(
@@ -284,7 +284,7 @@ test("on the copy", async () => {
 	const env = process.env;
 	expect(env.NEON_BRANCH_ID).not.toBe("${parent.id}");
 	expect([env.OTHER_URL, env.NEON_AUTH_BASE_URL, env.MY_OWN]).toEqual(["", "", "kept"]);
-	expect(process.env.NEON_API_KEY).toBe(undefined);
+	expect(process.env.NEON_API_KEY).toBe("");
 	const { password } = new URL(env.DATABASE_URL);
 	expect(password).not.toBe("${new URL(connectionString).password}");
 	const client = new pg.Client({ connectionString: env.DATABASE_URL });
@@ -321,7 +321,7 @@ test("on the copy", async () => {
 				"0000_due    ok\ntype check  ok\ntests       ok\n",
 			);
 			expect(passed.stderr).toContain(
-				"Left empty for the tests, because they belong to another branch: ",
+				"Left empty for the tests, because they reach more than this branch: ",
 			);
 			expect(passed.code).toBe(0);
 		} finally {
