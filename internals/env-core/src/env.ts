@@ -167,7 +167,10 @@ export interface NeonDataApiEnv {
 
 /** Connection values for a branch with Realtime enabled. */
 export interface NeonRealtimeEnv {
-	/** WebSocket endpoint passed to `createRealtimeClient`. */
+	/**
+	 * Realtime endpoint passed to `createRealtimeClient`: the `https://` URL the Neon API
+	 * returns, the same value Neon Functions get as `NEON_REALTIME_URL`.
+	 */
 	url: string;
 	/** Server-only key passed to `createRealtime`. Never expose it to browser code. */
 	secret: string;
@@ -788,11 +791,9 @@ async function resolveRealtimeEnv(args: {
 				resolvedEnv = {
 					...(args.wantsUrl
 						? {
-								url: realtimeWebSocketUrl(
-									requiredRealtimeInvocationUrl(
-										snapshot,
-										args.branch,
-									),
+								url: requiredRealtimeInvocationUrl(
+									snapshot,
+									args.branch,
 								),
 							}
 						: {}),
@@ -822,28 +823,6 @@ function requiredRealtimeInvocationUrl(
 		`Realtime is enabled on branch ${branch.name} (${branch.id}), but the Neon API returned no invocation URL.`,
 		{ details: { branchId: branch.id } },
 	);
-}
-
-/** Normalize the control-plane invocation URL to the WebSocket URL the client SDK needs. */
-function realtimeWebSocketUrl(value: string): string {
-	let parsed: URL;
-	try {
-		parsed = new URL(value);
-	} catch {
-		throw new PlatformError(
-			ErrorCode.ServerError,
-			`Realtime invocation URL is invalid: ${JSON.stringify(value)}.`,
-		);
-	}
-	if (parsed.protocol === "https:") parsed.protocol = "wss:";
-	else if (parsed.protocol === "http:") parsed.protocol = "ws:";
-	else if (parsed.protocol !== "wss:" && parsed.protocol !== "ws:") {
-		throw new PlatformError(
-			ErrorCode.ServerError,
-			`Realtime invocation URL must use http(s) or ws(s): ${JSON.stringify(value)}.`,
-		);
-	}
-	return parsed.toString();
 }
 
 /**
@@ -1086,7 +1065,7 @@ export async function fetchEnvKeysState(
 		if (wants(K.realtime.url)) {
 			realtimeEnv.url = requiredValue(
 				realtime.url,
-				"WebSocket URL for enabled Realtime",
+				"endpoint URL for enabled Realtime",
 			);
 		}
 		if (wants(K.realtime.secret)) {

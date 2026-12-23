@@ -21,15 +21,15 @@ npm install @neon/realtime
 
 On Neon, `neon env pull --service realtime` writes the endpoint URL and the
 secret to your env file as `NEON_REALTIME_URL` and `NEON_REALTIME_SECRET`. The
-URL is a `wss://` address on your branch's Realtime endpoint host. The Console's
-Realtime page and the Realtime API show the same host with `https://`, and the
-Console also lets you copy the secret. See the
+URL is the `https://` address of your branch's Realtime endpoint, the same value
+that Neon Functions, the Console's Realtime page, and the Realtime API give you.
+The Console also lets you copy the secret. See the
 [Realtime quickstart](https://neon.com/docs/realtime/quickstart).
 
-Prefer the `wss://` form. Node.js 22 and later and `ws` 8 also accept the
-`https://` form and connect over `wss://`, as do browsers that implement the
-current WebSocket standard. A runtime that doesn't accept `https://` keeps
-retrying instead of failing, so if a client stays in `connecting`, change the
+`createRealtime` and `createRealtimeClient` accept the URL as `https://` or
+`wss://` and always connect over `wss://`. In `@neon/realtime` 0.3.0 and
+earlier, the client passes the URL to `WebSocket` unchanged, and a browser whose
+`WebSocket` rejects `https://` stays in `connecting`. Upgrade, or change the
 scheme to `wss://`.
 
 The URL isn't secret, so browser code can read it from a public variable your

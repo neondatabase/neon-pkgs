@@ -650,6 +650,26 @@ describe("RealtimeClient", () => {
 		}
 	});
 
+	it.each([
+		["https://live.test/v1?a=http://b", "wss://live.test/v1?a=http://b"],
+		["http://localhost:4000/", "ws://localhost:4000/"],
+		["wss://live.test/v1", "wss://live.test/v1"],
+	])("opens %s as %s", (url, opened) => {
+		const webSocketFactory = vi.fn(
+			(socketUrl: string, protocols: string | string[]) =>
+				new FakeWebSocket(socketUrl, protocols),
+		);
+		const client = createRealtimeClient({ url, webSocketFactory });
+
+		client.subscribe(query("socket scheme"));
+
+		expect(webSocketFactory).toHaveBeenCalledExactlyOnceWith(
+			opened,
+			"neon.realtime.v4",
+		);
+		client.close();
+	});
+
 	it("uses a custom WebSocket factory", () => {
 		const webSocketFactory = vi.fn(
 			(url: string, protocols: string | string[]) =>

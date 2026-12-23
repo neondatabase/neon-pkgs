@@ -585,7 +585,7 @@ describe("env pull", () => {
 			getProjectBranchRealtime: async () => ({
 				enabled: true,
 				pending: false,
-				invocationUrl: "wss://realtime.fake.neon.tech/v1",
+				invocationUrl: "https://realtime.fake.neon.tech/v1",
 			}),
 			getProjectBranchRealtimeSecret: async () => ({
 				secret: "nrt_live_1_bare-pull",
@@ -597,7 +597,7 @@ describe("env pull", () => {
 
 		const env = readEnvFile(join(cwd, ".env.local"));
 		expect(env).toMatchObject({
-			NEON_REALTIME_URL: "wss://realtime.fake.neon.tech/v1",
+			NEON_REALTIME_URL: "https://realtime.fake.neon.tech/v1",
 			NEON_REALTIME_SECRET: "nrt_live_1_bare-pull",
 		});
 		expect(env).not.toHaveProperty("NEON_REALTIME_DATABASE_NAME");
@@ -912,7 +912,7 @@ describe("env pull --service", () => {
 
 		const env = readEnvFile(join(cwd, ".env.local"));
 		expect(env).toMatchObject({
-			NEON_REALTIME_URL: "wss://realtime.fake.neon.tech/v1",
+			NEON_REALTIME_URL: "https://realtime.fake.neon.tech/v1",
 			NEON_REALTIME_SECRET: "nrt_live_1_cli-test",
 		});
 		expect(env).not.toHaveProperty("NEON_REALTIME_DATABASE_NAME");
@@ -1863,7 +1863,9 @@ describe("env pull on a claimable project", () => {
 			BRANCH_ID,
 		);
 		expect(env.DATABASE_URL).toBeDefined();
-		expect(env.NEON_REALTIME_URL).toBe("wss://realtime.fake.neon.tech/v1");
+		expect(env.NEON_REALTIME_URL).toBe(
+			"https://realtime.fake.neon.tech/v1",
+		);
 		expect(env.NEON_REALTIME_SECRET).toBe(secret);
 		expect(api.credentialCreateCalls).toBe(0);
 	});
@@ -1897,7 +1899,9 @@ describe("env pull on a claimable project", () => {
 
 		const env = readEnvFile(join(cwd, ".env.local"));
 		expect(env.DATABASE_URL).toBeDefined();
-		expect(env.NEON_REALTIME_URL).toBe("wss://realtime.fake.neon.tech/v1");
+		expect(env.NEON_REALTIME_URL).toBe(
+			"https://realtime.fake.neon.tech/v1",
+		);
 		expect(env.NEON_REALTIME_SECRET).toBeDefined();
 	});
 
@@ -1921,7 +1925,9 @@ describe("env pull on a claimable project", () => {
 		});
 
 		const env = readEnvFile(join(cwd, ".env.local"));
-		expect(env.NEON_REALTIME_URL).toBe("wss://realtime.fake.neon.tech/v1");
+		expect(env.NEON_REALTIME_URL).toBe(
+			"https://realtime.fake.neon.tech/v1",
+		);
 		expect(env.DATABASE_URL).toBeUndefined();
 		expect(logged).not.toMatch(/Skipped realtime/);
 	});
@@ -1997,7 +2003,7 @@ const realtimeStorageApi = (): StorageNeonApi =>
 		getProjectBranchRealtime: async () => ({
 			enabled: true,
 			pending: false,
-			invocationUrl: "wss://realtime.fake.neon.tech/v1",
+			invocationUrl: "https://realtime.fake.neon.tech/v1",
 		}),
 		getProjectBranchRealtimeSecret: async () => ({
 			secret: "nrt_live_1_bundled",

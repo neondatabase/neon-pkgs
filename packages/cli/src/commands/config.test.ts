@@ -246,7 +246,7 @@ class FakeNeonApi implements NeonApi {
 		this.realtime = {
 			enabled: true,
 			pending: false,
-			invocationUrl: "wss://realtime.fake.neon.tech/v1",
+			invocationUrl: "https://realtime.fake.neon.tech/v1",
 			...(input?.allowedOrigins !== undefined
 				? { allowedOrigins: [...input.allowedOrigins] }
 				: {}),
@@ -1960,7 +1960,7 @@ describe("config commands", () => {
 
 		const env = readFileSync(join(cwd, ".env.local"), "utf8");
 		expect(env).toContain(
-			"NEON_REALTIME_URL=wss://realtime.fake.neon.tech/v1",
+			"NEON_REALTIME_URL=https://realtime.fake.neon.tech/v1",
 		);
 		expect(env).toContain(
 			"NEON_REALTIME_SECRET=nrt_live_1_cli-config-test",
