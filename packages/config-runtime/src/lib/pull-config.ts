@@ -149,6 +149,26 @@ export async function pullConfig(
 	// The group starts together once databases resolve (the Data API probe needs one), as
 	// before, so which member's error comes first is unchanged.
 	let bucketsUnavailable: PulledBranchConfig["bucketsUnavailable"];
+	const authRead = started(() =>
+		databasesRead.then(() => api.getNeonAuth(projectId, branchId)),
+	);
+	const authSettingsRead = options.authSettings
+		? started(async () => {
+				const auth = await authRead;
+				if (auth?.authProvider !== "better_auth") return;
+				if (!api.getNeonAuthSettings)
+					throw new PlatformError(
+						ErrorCode.FeatureUnavailable,
+						"Implement getNeonAuthSettings on this NeonApi adapter to pull Auth settings.",
+					);
+				return api.getNeonAuthSettings(
+					projectId,
+					branchId,
+					undefined,
+					auth.appName,
+				);
+			})
+		: undefined;
 	const previewRead = started(() =>
 		databasesRead.then((databases) => {
 			const probeDatabase = pickProbeDatabase(databases);
@@ -174,7 +194,7 @@ export async function pullConfig(
 						[],
 					),
 				),
-				started(() => api.getNeonAuth(projectId, branchId)),
+				authRead,
 				started(() =>
 					probeDatabase
 						? api.getNeonDataApi(projectId, branchId, probeDatabase)
@@ -255,17 +275,9 @@ export async function pullConfig(
 			searchInstalled,
 		},
 	);
-	if (options.authSettings && auth?.authProvider === "better_auth") {
-		if (!api.getNeonAuthSettings)
-			throw new PlatformError(
-				ErrorCode.FeatureUnavailable,
-				"Implement getNeonAuthSettings on this NeonApi adapter to pull Auth settings.",
-			);
-		pulled.config.auth = pulledAuth(
-			await api.getNeonAuthSettings(projectId, branchId),
-			!!branch.parentId,
-		);
-	}
+	const authSettings = authSettingsRead ? await authSettingsRead : undefined;
+	if (authSettings)
+		pulled.config.auth = pulledAuth(authSettings, !!branch.parentId);
 	return bucketsUnavailable ? { ...pulled, bucketsUnavailable } : pulled;
 }
 

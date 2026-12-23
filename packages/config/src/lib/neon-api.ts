@@ -107,6 +107,7 @@ export interface NeonDatabaseSnapshot {
  * includes them on create / rotate responses; `GET /auth` returns the public fields.
  */
 export interface NeonAuthSnapshot {
+	appName?: string;
 	/** The Neon Auth project id (`auth_provider_project_id` on the Neon API). */
 	projectId: string;
 	/** Public client key (`pub_client_key`), only present on create / rotate responses. */
@@ -518,6 +519,7 @@ export interface NeonApi {
 		projectId: string,
 		branchId: string,
 		desired?: AuthConfig,
+		knownAppName?: string,
 	): Promise<NeonAuthSettingsSnapshot>;
 
 	updateNeonAuthSettings?(

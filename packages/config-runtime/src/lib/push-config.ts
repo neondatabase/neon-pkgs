@@ -854,27 +854,32 @@ async function resolveServiceState(args: {
 		branch.id,
 	);
 
-	const [auth, dataApi] = await Promise.all([
-		wantsAuth
-			? handled(api.getNeonAuth(projectId, branch.id))
-			: Promise.resolve(null),
+	const authRead = wantsAuth
+		? handled(api.getNeonAuth(projectId, branch.id))
+		: Promise.resolve(null);
+	const [auth, dataApi, authSettings] = await Promise.all([
+		authRead,
 		wantsDataApi
 			? handled(api.getNeonDataApi(projectId, branch.id, databaseName))
 			: Promise.resolve(null),
+		args.authSettings &&
+			authRead.then((auth) => {
+				if (!auth) return;
+				assertBetterAuth(auth.authProvider, branch.name);
+				return requireAuthApi(api).get(
+					projectId,
+					branch.id,
+					args.authSettings,
+					auth.appName,
+				);
+			}),
 	]);
 	const result: RemoteServiceState = {
 		databaseName,
 		authEnabled: auth !== null,
 		dataApiEnabled: dataApi !== null,
 	};
-	if (auth && args.authSettings) {
-		assertBetterAuth(auth.authProvider, branch.name);
-		result.authSettings = await requireAuthApi(api).get(
-			projectId,
-			branch.id,
-			args.authSettings,
-		);
-	}
+	if (authSettings) result.authSettings = authSettings;
 	// Carry the current Data API settings (when reported) so the diff can detect settings
 	// drift and plan an update. `null` distinguishes "enabled but not reported" from "absent".
 	if (dataApi) result.dataApiSettings = dataApi.settings ?? null;

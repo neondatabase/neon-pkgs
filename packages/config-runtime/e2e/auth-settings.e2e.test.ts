@@ -1,3 +1,4 @@
+import { channel } from "node:diagnostics_channel";
 import { createProject, uniqueProjectName } from "@neon/e2e-harness";
 import { expect } from "vitest";
 import {
@@ -44,6 +45,59 @@ async function expectAuthNoop(
 		).toEqual([]);
 	}
 }
+
+e2eTest(
+	"reuses the integration name and fetches only the requested Auth resources",
+	async ({ track }) => {
+		const options = await root(track);
+		await apply(defineConfig({ auth: { appName: "Acme" } }), options);
+		const requests = channel("undici:request:create");
+		const paths: string[] = [];
+		const prefix = `/projects/${options.projectId}/branches/${options.branchId}/auth`;
+		function record(message: unknown) {
+			if (
+				!message ||
+				typeof message !== "object" ||
+				!("request" in message)
+			)
+				return;
+			const { request } = message;
+			if (
+				!request ||
+				typeof request !== "object" ||
+				!("path" in request) ||
+				typeof request.path !== "string"
+			)
+				return;
+			const path = request.path.split("?")[0];
+			if (path.includes(prefix))
+				paths.push(path.slice(path.indexOf(prefix) + prefix.length));
+		}
+		requests.subscribe(record);
+		try {
+			await plan({ auth: { appName: "Acme" } }, options);
+			expect(paths.splice(0)).toEqual([""]);
+			await plan(
+				{ auth: { trustedOrigins: [], webhooks: false } },
+				options,
+			);
+			expect(paths.splice(0).sort()).toEqual([
+				"",
+				"/domains",
+				"/webhooks",
+			]);
+			await inspect({ ...options, authSettings: true });
+			expect(paths.sort()).toEqual([
+				"",
+				"/domains",
+				"/plugins",
+				"/webhooks",
+			]);
+		} finally {
+			requests.unsubscribe(record);
+		}
+	},
+);
 
 e2eTest(
 	"deploys Auth settings, preserves unmanaged fields, and removes providers",

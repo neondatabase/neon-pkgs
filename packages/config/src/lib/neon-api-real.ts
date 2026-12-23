@@ -149,6 +149,7 @@ function unwrap<T>(result: {
 }
 
 const neonAuthResponseSchema = z.object({
+	name: z.string().optional(),
 	auth_provider: z.string().optional(),
 	auth_provider_project_id: z.string(),
 	pub_client_key: z.string().optional(),
@@ -1125,6 +1126,7 @@ class RealNeonApi implements NeonApi {
 		projectId: string,
 		branchId: string,
 		desired?: AuthConfig,
+		knownAppName?: string,
 	): Promise<NeonAuthSettingsSnapshot> {
 		const options = {
 			client: this.client,
@@ -1133,9 +1135,22 @@ class RealNeonApi implements NeonApi {
 		return this.call(
 			`getNeonAuthSettings(${projectId}/${branchId})`,
 			async () => {
+				const readName =
+					desired === undefined || desired.appName !== undefined;
+				const readPlugins =
+					!desired ||
+					desired.allowLocalhost !== undefined ||
+					desired.logsExport !== undefined ||
+					desired.emailAndPassword ||
+					desired.emailVerification ||
+					desired.socialProviders ||
+					desired.emailProvider ||
+					desired.plugins;
 				const [plugins, domains, webhooks, integration] =
 					await Promise.all([
-						getNeonAuthPluginConfigs(options),
+						readPlugins
+							? getNeonAuthPluginConfigs(options)
+							: undefined,
 						desired === undefined ||
 						desired.trustedOrigins !== undefined
 							? listBranchNeonAuthTrustedDomains(options)
@@ -1143,12 +1158,17 @@ class RealNeonApi implements NeonApi {
 						desired === undefined || desired.webhooks !== undefined
 							? getNeonAuthWebhookConfig(options)
 							: undefined,
-						desired === undefined || desired.appName !== undefined
+						readName && knownAppName === undefined
 							? rawGetNeonAuth(options)
 							: undefined,
 					]);
-				const result = authPluginsToSnapshot(unwrap(plugins), desired);
-				if (integration) result.appName = unwrap(integration).name;
+				const result: NeonAuthSettingsSnapshot = plugins
+					? authPluginsToSnapshot(unwrap(plugins), desired)
+					: {};
+				if (readName)
+					result.appName = integration
+						? unwrap(integration).name
+						: knownAppName;
 				if (domains)
 					result.trustedOrigins = unwrap(domains).domains.map(
 						(item) => item.domain,
@@ -2730,6 +2750,7 @@ function neonAuthResponseToSnapshot(
 		snapshot.secretServerKey = data.secret_server_key;
 	}
 	if (data.base_url) snapshot.baseUrl = data.base_url;
+	if (data.name !== undefined) snapshot.appName = data.name;
 	if (data.auth_provider !== undefined)
 		snapshot.authProvider = data.auth_provider;
 	return snapshot;

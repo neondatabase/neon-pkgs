@@ -785,6 +785,32 @@ describe("pullConfig", () => {
 			});
 		});
 
+		test("reads requested Auth settings while buckets and Data API are pending", async () => {
+			const { api, release, flush } = gatedApi();
+			api.seedNeonAuth("proj-gate", "br-main", {
+				projectId: "auth",
+				jwksUrl: "https://example.org/jwks",
+				authProvider: "better_auth",
+			});
+			const pulled = pullConfig({
+				api,
+				projectId: "proj-gate",
+				branchId: "br-main",
+				authSettings: true,
+			});
+			await flush();
+			release("listBranchDatabases");
+			await flush();
+			release("getNeonAuth");
+			await flush();
+			const started = api.history.some(
+				(entry) => entry.method === "getNeonAuthSettings",
+			);
+			for (const name of READS) release(name);
+			await pulled;
+			expect(started).toBe(true);
+		});
+
 		test("reads Lakebase Search without waiting for the branch list", async () => {
 			const { api, release, flush } = gatedApi();
 			const pulled = pullConfig({
