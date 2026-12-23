@@ -16,7 +16,9 @@ import {
 	type MigrationSource,
 	pendingMigrations,
 	readMigrations,
+	recordMigrations,
 } from "./migrations.js";
+import { skippedProjectChecks } from "./project_checks.js";
 import { withChildBranch } from "./rehearsal_branch.js";
 import { breakingReason, type Check } from "./report.js";
 
@@ -33,16 +35,20 @@ type Limits = {
 	acceptBreaking: readonly string[];
 };
 
-/** One check per pending migration, measured on a temporary child of `parent`. */
+/**
+ * One check per pending migration, measured on a temporary child of `parent`. With `next`, the
+ * checks it returns for the migrated child follow.
+ */
 export const rehearsePendingMigrations = async (
 	props: RehearseProps,
 	parent: ResolvedBranchRef,
 	limits: Limits,
+	next?: (branchId: string, signal: AbortSignal) => Promise<Check[]>,
 ): Promise<Check[]> => {
 	const source = await readMigrations(process.cwd(), props.migrations);
 	assertNamed(source.migrations, limits.acceptBreaking);
-	if (source.migrations.length === 0) return [];
-	return withChildBranch(props, parent, async (branchId) => {
+	if (source.migrations.length === 0 && !next) return [];
+	return withChildBranch(props, parent, async (branchId, signal) => {
 		const { connectionUri } = await resolveConnectionUri({
 			...props,
 			branch: branchId,
@@ -56,7 +62,19 @@ export const rehearsePendingMigrations = async (
 		try {
 			await assertConnectedTo(pool, branchId);
 			const pending = await postgresSaid(pendingMigrations(pool, source));
-			return await rehearse(pool, source, pending, limits);
+			const { checks, applied } = await rehearse(
+				pool,
+				source,
+				pending,
+				limits,
+			);
+			if (!next) return checks;
+			if (!applied) {
+				const reason = "not run, because a migration was not applied";
+				return [...checks, ...skippedProjectChecks(reason)];
+			}
+			await postgresSaid(recordMigrations(pool, source, pending));
+			return [...checks, ...(await next(branchId, signal))];
 		} finally {
 			void pool.end();
 		}
@@ -111,8 +129,8 @@ const rehearse = async (
 	source: MigrationSource,
 	pending: readonly Migration[],
 	limits: Limits,
-): Promise<Check[]> => {
-	if (pending.length === 0) return [];
+): Promise<{ checks: Check[]; applied: boolean }> => {
+	if (pending.length === 0) return { checks: [], applied: true };
 	const deployed = await postgresSaid(readSchema(pool));
 	const batches = source.oneTransaction
 		? [pending]
@@ -134,13 +152,11 @@ const rehearse = async (
 				),
 			);
 		} catch (error) {
-			return [
-				...checks,
-				...unmeasured(pending.slice(checks.length), error),
-			];
+			const rest = unmeasured(pending.slice(checks.length), error);
+			return { checks: [...checks, ...rest], applied: false };
 		}
 	}
-	return checks;
+	return { checks, applied: true };
 };
 
 const CONCURRENT_INDEX =

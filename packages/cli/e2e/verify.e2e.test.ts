@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { apiRequest } from "@neon/e2e-harness";
 import pg from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
 	createProject,
 	deleteProject,
@@ -242,6 +242,133 @@ describe.sequential("e2e — neon verify against the real API", () => {
 			/^Created branch (verify-\w+) .*\nDeleted branch \1\.\nERROR: Interrupted\.\n$/,
 		);
 		expect(code).toBe(130);
+		await expectUntouched(before);
+	});
+
+	it("runs the tests on a migrated temporary branch, without a way to reach the linked one", async () => {
+		const before = await listBranches();
+		const app = join(cwd, "on-temporary");
+		mkdirSync(join(app, "drizzle/meta"), { recursive: true });
+		symlinkSync(
+			resolve(import.meta.dirname, "../node_modules"),
+			join(app, "node_modules"),
+		);
+		writeFileSync(join(app, "package.json"), '{ "type": "module" }');
+		writeFileSync(
+			join(app, "tsconfig.json"),
+			'{ "compilerOptions": { "strict": true, "types": [] }, "include": ["index.ts"] }',
+		);
+		writeFileSync(join(app, "index.ts"), "export const one: number = 1;");
+		writeFileSync(
+			join(app, "drizzle.config.ts"),
+			'export default { dialect: "postgresql" };',
+		);
+		writeFileSync(
+			join(app, "drizzle/meta/_journal.json"),
+			JSON.stringify({ entries: [{ tag: "0000_due", when: 1 }] }),
+		);
+		const sql = (statement: string) =>
+			writeFileSync(join(app, "drizzle/0000_due.sql"), statement);
+		sql("ALTER TABLE tasks ADD COLUMN due date");
+		writeFileSync(
+			join(app, ".env.local"),
+			`DATABASE_URL="${connectionString}"\nOTHER_URL="${connectionString}"\nNEON_BRANCH_ID=${parent.id}\nNEON_AUTH_BASE_URL=https://auth.example\nMY_OWN=kept\n`,
+		);
+		const test = (last: string) =>
+			writeFileSync(
+				join(app, "app.test.js"),
+				`import pg from "pg";
+import { expect, test } from "vitest";
+test("on the copy", async () => {
+	process.loadEnvFile(".env.local"); // As a test setup does. It fills in what is unset.
+	const env = process.env;
+	expect(env.NEON_BRANCH_ID).not.toBe("${parent.id}");
+	expect([env.OTHER_URL, env.NEON_AUTH_BASE_URL, env.MY_OWN]).toEqual(["", "", "kept"]);
+	expect(process.env.NEON_API_KEY).toBe(undefined);
+	const client = new pg.Client({ connectionString: env.DATABASE_URL });
+	await client.connect();
+	const { rows } = await client.query("SELECT current_setting('neon.branch_id') AS id");
+	expect(rows[0].id).toBe(env.NEON_BRANCH_ID);
+	await client.query("INSERT INTO tasks (id, status, due) VALUES (0, 'new', now())");
+	const applied = await client.query("SELECT created_at FROM drizzle.__drizzle_migrations");
+	expect(applied.rows).toEqual([{ created_at: "1" }]);
+	await client.end();
+	${last}
+});
+`,
+			);
+		const args = [
+			"verify",
+			"--temporary-branch",
+			"--project-id",
+			projectId,
+			"--branch",
+			parent.id,
+		];
+		const options = {
+			cwd: app,
+			contextFile: join(app, ".neon"),
+			env: FLAG,
+		};
+
+		test("");
+		await protect(true);
+		try {
+			const passed = await runCli(args, { ...options, json: false });
+			expect(passed.stdout, passed.stderr).toBe(
+				"0000_due    ok\ntype check  ok\ntests       ok\n",
+			);
+			expect(passed.stderr).toContain(
+				"Left empty for the tests, because they belong to another branch: ",
+			);
+			expect(passed.code).toBe(0);
+		} finally {
+			await protect(false);
+		}
+		await expectUntouched(before);
+
+		test('throw new Error("no");');
+		const failed = await runCli(args, options);
+		expect(JSON.parse(failed.stdout), failed.stderr).toMatchObject({
+			status: "fail",
+			checks: [
+				{ name: "0000_due", status: "ok" },
+				{ name: "type check", status: "ok" },
+				{ name: "tests", status: "fail" },
+			],
+		});
+		expect(failed.code).toBe(1);
+		await expectUntouched(before);
+
+		// SIGTERM reaches only the CLI, so it has to stop the tests itself.
+		test(
+			'console.log("PID", process.pid); await new Promise((done) => setTimeout(done, 4000));',
+		);
+		const child = spawnCli(args, options);
+		let stderr = "";
+		child.stderr.on("data", (chunk) => {
+			stderr += String(chunk);
+			if (stderr.includes("PID") && !child.killed) child.kill("SIGTERM");
+		});
+		const code = await new Promise((done) => child.on("close", done));
+		expect(stderr).toMatch(
+			/Deleted branch verify-\w+\.\nERROR: Interrupted/,
+		);
+		expect(code).toBe(143);
+		const pid = Number(/PID (\d+)/.exec(stderr)?.[1]);
+		await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow());
+		await expectUntouched(before);
+
+		sql("ALTER TABLE missing ADD COLUMN due date");
+		const unapplied = await runCli(args, options);
+		expect(JSON.parse(unapplied.stdout)).toMatchObject({
+			status: "fail",
+			checks: [
+				{ name: "0000_due", status: "fail" },
+				{ name: "type check", status: "inconclusive" },
+				{ name: "tests", status: "inconclusive" },
+			],
+		});
 		await expectUntouched(before);
 	});
 

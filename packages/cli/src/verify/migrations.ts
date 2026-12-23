@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -8,8 +9,11 @@ import { splitStatements } from "../psql/scanner/sql.js";
 
 const DRIZZLE_CONFIG = "drizzle.config.ts";
 
+/** `createdAt` and `hash` are what Drizzle records of a migration. */
+type SourceMigration = Migration & { createdAt?: number; hash?: string };
+
 export type MigrationSource = {
-	migrations: (Migration & { createdAt?: number })[];
+	migrations: SourceMigration[];
 	/** Drizzle applies every pending migration in one transaction. Other tools use one per file. */
 	oneTransaction: boolean;
 	/** The table Drizzle records applied migrations in. Without one, every file is pending. */
@@ -114,10 +118,12 @@ const readDrizzleMigrations = (
 					'meta/_journal.json has an entry without a "tag" and "when".',
 				);
 			}
+			const sql = readSql(join(dir, `${entry.tag}.sql`));
 			return {
 				name: entry.tag,
 				createdAt: entry.when,
-				statements: readSql(join(dir, `${entry.tag}.sql`))
+				hash: createHash("sha256").update(sql).digest("hex"),
+				statements: sql
 					.split("--> statement-breakpoint")
 					.map((statement) => statement.trim())
 					.filter((statement) => statement !== ""),
@@ -169,9 +175,9 @@ const readSqlFiles = (path: string): MigrationSource => {
 export const pendingMigrations = async (
 	pool: Pool,
 	{ migrations, appliedTable }: MigrationSource,
-): Promise<Migration[]> => {
+): Promise<SourceMigration[]> => {
 	if (appliedTable === undefined) return migrations;
-	const name = `${escapeIdentifier(appliedTable.schema)}.${escapeIdentifier(appliedTable.table)}`;
+	const name = qualified(appliedTable);
 	const { rows: found } = await pool.query<{ exists: boolean }>(
 		"SELECT to_regclass($1) IS NOT NULL AS exists",
 		[name],
@@ -184,4 +190,29 @@ export const pendingMigrations = async (
 	return last === null || last === undefined
 		? migrations
 		: migrations.filter(({ createdAt = 0 }) => createdAt > Number(last));
+};
+
+const qualified = ({ schema, table }: { schema: string; table: string }) =>
+	`${escapeIdentifier(schema)}.${escapeIdentifier(table)}`;
+
+/** Records them as Drizzle does, so that a test setup that migrates does not apply them again. */
+export const recordMigrations = async (
+	pool: Pool,
+	{ appliedTable }: MigrationSource,
+	applied: readonly SourceMigration[],
+): Promise<void> => {
+	if (appliedTable === undefined || applied.length === 0) return;
+	const table = qualified(appliedTable);
+	await pool.query(
+		`CREATE SCHEMA IF NOT EXISTS ${escapeIdentifier(appliedTable.schema)}`,
+	);
+	await pool.query(
+		`CREATE TABLE IF NOT EXISTS ${table} (id SERIAL PRIMARY KEY, hash text NOT NULL, created_at bigint)`,
+	);
+	for (const { hash, createdAt } of applied) {
+		await pool.query(
+			`INSERT INTO ${table} (hash, created_at) VALUES ($1, $2)`,
+			[hash, createdAt],
+		);
+	}
 };

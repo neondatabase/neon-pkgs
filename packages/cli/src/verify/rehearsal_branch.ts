@@ -19,13 +19,15 @@ export class Interrupted extends Error {
 
 /**
  * Runs `work` with a new child of `parent` and deletes that child afterwards, also when `work`
- * fails or the process is interrupted. An interruption rejects with {@link Interrupted}.
+ * fails or the process is interrupted. An interruption aborts the signal that `work` gets, and
+ * rejects with {@link Interrupted}.
  */
 export const withChildBranch = async <T>(
 	props: Pick<CommonProps, "apiClient"> & { projectId: string },
 	parent: ResolvedBranchRef,
-	work: (branchId: string) => Promise<T>,
+	work: (branchId: string, signal: AbortSignal) => Promise<T>,
 ): Promise<T> => {
+	const controller = new AbortController();
 	let interruption: Interrupted | undefined;
 	let interrupt: (reason: Interrupted) => void = () => {};
 	const interrupted = new Promise<never>((_, reject) => {
@@ -39,6 +41,7 @@ export const withChildBranch = async <T>(
 		const listener = () => {
 			interruption ??= new Interrupted(exitCode);
 			interrupt(interruption);
+			controller.abort(interruption);
 		};
 		process.on(signal, listener);
 		return () => process.removeListener(signal, listener);
@@ -48,7 +51,10 @@ export const withChildBranch = async <T>(
 		let result: T;
 		try {
 			if (interruption) throw interruption;
-			result = await Promise.race([work(child.id), interrupted]);
+			result = await Promise.race([
+				work(child.id, controller.signal),
+				interrupted,
+			]);
 		} finally {
 			await deleteChild(props, child);
 		}

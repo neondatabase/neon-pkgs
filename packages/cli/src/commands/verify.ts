@@ -21,6 +21,7 @@ type VerifyProps = CommonProps & {
 	projectId: string;
 	branch?: string;
 	migration: boolean;
+	temporaryBranch: boolean;
 	migrations?: string;
 	maxBlocked: number;
 	acceptBreaking?: string[];
@@ -45,9 +46,15 @@ export const builder = (argv: yargs.Argv) =>
 				type: "boolean",
 				default: false,
 			},
+			"temporary-branch": {
+				describe:
+					"Run everything on a temporary child of the linked branch: apply and check the pending migrations as --migration does, then run the type check and tests there with only its credentials",
+				type: "boolean",
+				default: false,
+			},
 			migrations: {
 				describe:
-					"Directory of migrations, for a project without drizzle.config.ts. Implies --migration. Without a Drizzle journal, every .sql file in it counts as pending, in name order, so name a directory that holds only the unapplied ones",
+					"Directory of migrations, for a project without drizzle.config.ts. Implies --migration unless --temporary-branch is set. Without a Drizzle journal, every .sql file in it counts as pending, in name order, so name a directory that holds only the unapplied ones",
 				type: "string",
 			},
 			"max-blocked": {
@@ -93,6 +100,10 @@ export const builder = (argv: yargs.Argv) =>
 		})
 		.example("$0 verify", "Run the type check and tests")
 		.example("$0 verify --migration", "Rehearse the pending migrations")
+		.example(
+			"$0 verify --temporary-branch",
+			"Check the migrations, types and tests before a deploy",
+		)
 		.epilogue(
 			helpEpilogue(
 				"Exits 0 when every check passed, 1 when one failed or the command could not run, and 2 when none failed and at least one was inconclusive.",
@@ -102,12 +113,20 @@ export const builder = (argv: yargs.Argv) =>
 			if (args.migrations === "") {
 				throw new Error("--migrations needs a directory.");
 			}
+			if (args.migration && args["temporary-branch"]) {
+				throw new Error(
+					"--temporary-branch checks the migrations too, and --migration skips the tests. Pass one of them.",
+				);
+			}
 			if (
 				args["accept-breaking"] &&
 				!args.migration &&
+				!args["temporary-branch"] &&
 				args.migrations === undefined
 			) {
-				throw new Error("--accept-breaking needs --migration.");
+				throw new Error(
+					"--accept-breaking needs --migration or --temporary-branch.",
+				);
 			}
 			return true;
 		})
@@ -122,7 +141,9 @@ export const handler = async (props: VerifyProps): Promise<void> => {
 	}
 	const branch = await resolveBranchRef(props);
 	const checks =
-		props.migration || props.migrations !== undefined
+		props.migration ||
+		props.temporaryBranch ||
+		props.migrations !== undefined
 			? await rehearse(props, branch)
 			: await checkProject(props, branch);
 
@@ -148,10 +169,18 @@ const rehearse = async (
 		import("../verify/rehearsal_branch.js"),
 	]);
 	try {
-		return await rehearsePendingMigrations(props, branch, {
-			maxBlockedMs: props.maxBlocked,
-			acceptBreaking: props.acceptBreaking ?? [],
-		});
+		return await rehearsePendingMigrations(
+			props,
+			branch,
+			{
+				maxBlockedMs: props.maxBlocked,
+				acceptBreaking: props.acceptBreaking ?? [],
+			},
+			props.temporaryBranch
+				? (branchId, signal) =>
+						checkOnTemporaryBranch(props, branchId, signal)
+				: undefined,
+		);
 	} catch (error) {
 		if (!(error instanceof Interrupted)) throw error;
 		log.error(error.message);
@@ -178,22 +207,15 @@ const checkProject = async (
 			`Branch ${branchName} (${branch.branchId}) is protected, so ${getCliName()} verify does not run the project's tests against it. Switch to a development branch with \`${getCliName()} checkout <name>\`, or pass --branch <name>.`,
 		);
 	}
-	const [
-		{
-			captureShellEnv,
-			devEnvContext,
-			loadDevEnvFiles,
-			reportDevCredential,
-		},
-		{ staleBranchKeys },
-		{ resolveNeonEnvVars },
-		{ runProjectChecks },
-	] = await Promise.all([
-		import("./dev.js"),
-		import("./env.js"),
-		import("../dev/env.js"),
-		import("../verify/project_checks.js"),
-	]);
+	const {
+		captureShellEnv,
+		devEnvContext,
+		loadDevEnvFiles,
+		reportDevCredential,
+		staleBranchKeys,
+		resolveNeonEnvVars,
+		runProjectChecks,
+	} = await loadProjectChecks();
 	const cwd = process.cwd();
 	const shellEnv = captureShellEnv();
 	loadDevEnvFiles(props, cwd);
@@ -209,4 +231,72 @@ const checkProject = async (
 	}
 	announceTargetBranch(props, branch, "Running checks against");
 	return runProjectChecks(cwd, vars);
+};
+
+const loadProjectChecks = async () => {
+	const [dev, { staleBranchKeys }, { resolveNeonEnvVars }, checks] =
+		await Promise.all([
+			import("./dev.js"),
+			import("./env.js"),
+			import("../dev/env.js"),
+			import("../verify/project_checks.js"),
+		]);
+	return { ...dev, staleBranchKeys, resolveNeonEnvVars, ...checks };
+};
+
+const checkOnTemporaryBranch = async (
+	props: VerifyProps,
+	branchId: string,
+	signal: AbortSignal,
+): Promise<Check[]> => {
+	const [
+		{
+			captureShellEnv,
+			devEnvContext,
+			loadDevEnvFiles,
+			staleBranchKeys,
+			resolveNeonEnvVars,
+			runProjectChecks,
+		},
+		{ isolatedVars, readTestEnvFiles },
+		{ fromSdkError, getNeonClient },
+	] = await Promise.all([
+		loadProjectChecks(),
+		import("../verify/isolated_vars.js"),
+		import("../neon_client.js"),
+	]);
+	const cwd = process.cwd();
+	const shellEnv = captureShellEnv();
+	loadDevEnvFiles(props, cwd);
+	const { vars } = await resolveNeonEnvVars({
+		...devEnvContext(props, branchId, cwd, shellEnv),
+		// Nothing of the linked branch is reused, or revoked because this branch replaces it.
+		env: {},
+		skipUndeployed: true,
+	});
+	if (vars.NEON_AUTH_BASE_URL !== undefined) {
+		// Tests sign in from localhost, which the settings copied from the linked branch can refuse.
+		await getNeonClient(props)
+			.auth.allowLocalhost.update({
+				projectId: props.projectId,
+				branchId,
+				allow_localhost: true,
+			})
+			.catch((error: unknown) => {
+				throw fromSdkError(error, props.apiHost);
+			});
+	}
+	const isolated = isolatedVars(
+		{ ...readTestEnvFiles(cwd), ...process.env },
+		vars,
+		staleBranchKeys(process.env, vars, branchId),
+	);
+	if (isolated.emptied.length > 0) {
+		log.info(
+			"Left empty for the tests, because they belong to another branch: %s",
+			isolated.emptied.join(", "),
+		);
+	}
+	signal.throwIfAborted();
+	return runProjectChecks(cwd, isolated.vars, signal);
 };

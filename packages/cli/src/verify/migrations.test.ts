@@ -43,6 +43,7 @@ export default { out, migrations: { table: "applied", schema: "public" } };
 				{
 					name: "0000_a",
 					createdAt: 17,
+					hash: expect.stringMatching(/^[0-9a-f]{64}$/),
 					statements: [
 						"CREATE TABLE a (id int);",
 						"CREATE TABLE b (id int);",

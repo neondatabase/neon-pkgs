@@ -1,42 +1,58 @@
-import { spawn } from "node:child_process";
+import { type SpawnOptions, spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { commandEnv } from "../utils/package_manager.js";
 import type { Check } from "./report.js";
 
-/** Runs the project's own `tsc` and `vitest` with `neonEnv`. Their output goes to stderr. */
+/**
+ * Runs the project's own `tsc` and `vitest` with `neonEnv`. Their output goes to stderr.
+ * `signal` stops the one that runs.
+ */
 export const runProjectChecks = async (
 	cwd: string,
 	neonEnv: Record<string, string>,
-): Promise<Check[]> => [
-	existsSync(join(cwd, "tsconfig.json"))
-		? await runTool(cwd, neonEnv, {
-				name: "type check",
-				packageName: "typescript",
-				binary: "tsc",
-				args: ["--noEmit"],
-			})
-		: {
-				name: "type check",
-				status: "inconclusive",
-				reason: "There is no tsconfig.json in this directory.",
-			},
-	await runTool(cwd, neonEnv, {
-		name: "tests",
-		packageName: "vitest",
-		binary: "vitest",
-		args: ["run"],
-	}),
-];
+	signal?: AbortSignal,
+): Promise<Check[]> => {
+	const options = { cwd, env: commandEnv(neonEnv), signal };
+	return [
+		existsSync(join(cwd, "tsconfig.json"))
+			? await runTool(options, {
+					name: "type check",
+					packageName: "typescript",
+					binary: "tsc",
+					args: ["--noEmit"],
+				})
+			: {
+					name: "type check",
+					status: "inconclusive",
+					reason: "There is no tsconfig.json in this directory.",
+				},
+		await runTool(options, {
+			name: "tests",
+			packageName: "vitest",
+			binary: "vitest",
+			args: ["run"],
+		}),
+	];
+};
+
+/** The same checks when there is nothing to run them against. */
+export const skippedProjectChecks = (reason: string): Check[] =>
+	["type check", "tests"].map((name) => ({
+		name,
+		status: "inconclusive",
+		reason,
+	}));
+
+type RunOptions = Pick<SpawnOptions, "env" | "signal"> & { cwd: string };
 
 const runTool = async (
-	cwd: string,
-	neonEnv: Record<string, string>,
+	options: RunOptions,
 	tool: { name: string; packageName: string; binary: string; args: string[] },
 ): Promise<Check> => {
 	const { name, packageName, binary, args } = tool;
-	const script = installedBinary(cwd, packageName, binary);
+	const script = installedBinary(options.cwd, packageName, binary);
 	if (script === undefined) {
 		return {
 			name,
@@ -44,7 +60,7 @@ const runTool = async (
 			reason: `${packageName} is not installed in this project.`,
 		};
 	}
-	const exit = await runNode([script, ...args], cwd, commandEnv(neonEnv));
+	const exit = await runNode([script, ...args], options);
 	return exit === 0
 		? { name, status: "ok" }
 		: { name, status: "fail", reason: `${binary} exited with ${exit}` };
@@ -73,14 +89,12 @@ const installedBinary = (
 
 const runNode = (
 	args: string[],
-	cwd: string,
-	env: NodeJS.ProcessEnv,
+	options: RunOptions,
 ): Promise<number | NodeJS.Signals> =>
 	new Promise((resolve, reject) => {
 		// Not process.execPath, which is the CLI itself in the standalone binary.
 		const child = spawn("node", args, {
-			cwd,
-			env,
+			...options,
 			// stdout carries the report, which `--output json` consumers parse.
 			stdio: ["inherit", 2, 2],
 		});
