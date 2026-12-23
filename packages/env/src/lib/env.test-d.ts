@@ -26,6 +26,22 @@ import type {
 } from "./parse-env.js";
 import { parseEnv } from "./parse-env.js";
 
+test("Auth settings enable the Auth namespace and the default Data API provider", () => {
+	const config = defineConfig({
+		auth: {
+			plugins: { emailOTP: { overrideDefaultEmailVerification: true } },
+		},
+		dataApi: true,
+	});
+	expectTypeOf(
+		config.auth?.plugins.emailOTP.overrideDefaultEmailVerification,
+	).toEqualTypeOf<true | undefined>();
+	expectTypeOf<NeonEnv<typeof config>["auth"]>().toEqualTypeOf<NeonAuthEnv>();
+	expectTypeOf<
+		NeonEnv<typeof config>["dataApi"]
+	>().toEqualTypeOf<NeonDataApiEnv>();
+});
+
 // Type-level tests for `parseEnv`. Run via `pnpm --filter @neon/env test:types`
 // (Vitest typecheck mode) and additionally enforced by `tsc --noEmit` during the build,
 // since this file lives under `src`.

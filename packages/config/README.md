@@ -223,6 +223,75 @@ Entries are package names, optionally with a subpath (`pkg`, `@scope/pkg`, `pkg/
 
 Under `neon dev` the list only keeps the package out of the bundle. Nothing is installed or copied, and it resolves from your own `node_modules` against your host architecture — which is what you want locally.
 
+### Managed Better Auth
+
+`auth: true` enables Managed Better Auth and leaves existing settings alone. To manage settings on each branch, declare them in `neon.ts`:
+
+```ts
+import { defineConfig } from "@neon/config/v1";
+
+export default defineConfig({
+  auth: {
+    appName: "Example",
+    emailAndPassword: { requireEmailVerification: true },
+    emailVerification: { sendOnSignUp: true, autoSignInAfterVerification: true },
+    trustedOrigins: ["https://app.example.org"],
+    allowLocalhost: false,
+    socialProviders: {
+      google: true,
+      github: {
+        clientId: process.env.GITHUB_CLIENT_ID,
+        clientSecret: process.env.GITHUB_CLIENT_SECRET,
+      },
+    },
+    emailProvider: {
+      host: process.env.SMTP_HOST,
+      port: 587,
+      username: process.env.SMTP_USERNAME,
+      password: process.env.SMTP_PASSWORD,
+      senderEmail: "auth@example.org",
+      senderName: "Example",
+    },
+    plugins: {
+      emailOTP: { overrideDefaultEmailVerification: true },
+      magicLink: { expiresIn: 600 },
+      phoneNumber: { expiresIn: 300 },
+      organization: { creatorRole: "admin", sendInvitationEmail: true },
+      mcp: {
+        enabled: true,
+        loginPage: "https://app.example.org/login",
+        consentPage: "https://app.example.org/consent",
+        resources: ["https://app.example.org/api"],
+        resource: "https://app.example.org/mcp",
+        allowDynamicClientRegistration: false,
+      },
+      cimd: true,
+    },
+    webhooks: { url: "https://app.example.org/hooks/auth", events: ["user.created", "send.otp"], timeoutSeconds: 5 },
+    logsExport: true,
+  },
+});
+```
+
+`neon deploy` applies settings when it enables Auth. On an existing integration, review `neon config plan` and confirm the changes or pass `--update-existing`. Settings require the `better_auth` provider. Omitted fields keep their live values. Each list replaces the one on the branch, so include every origin you want to keep in `trustedOrigins`.
+
+Run only one first deploy per branch. When the Data API provisions Auth, a concurrent deploy can mistake another deploy's settings for defaults and overwrite them without confirmation.
+
+Use Better Auth option names. Declare plugins by name instead of calling plugin functions:
+
+- `plugins.emailOTP.overrideDefaultEmailVerification` selects a one-time code (`true`) or a verification link (`false`). Links require SMTP. To switch from links to shared email, set this option to `true` alongside `emailProvider: "shared"`.
+- `magicLink`, `phoneNumber`, `organization`, and `oauthProvider` accept `true`, `false`, or an object that enables the plugin unless you set `enabled: false`.
+- `expiresIn` is in seconds: 300 to 86,400 in multiples of 60 for `magicLink`, 60 to 600 for `phoneNumber`.
+- Choose either `plugins.oauthProvider` or `plugins.mcp`. Both accept `enabled`, `loginPage`, `consentPage`, and `resources` (an array of URL strings). Include both page origins in `trustedOrigins`. `mcp` also requires `resource` and accepts `allowDynamicClientRegistration`. Set `plugins.cimd` to `true` or `false` alongside `plugins.mcp` to control client ID metadata documents. Child branches skip these root-only settings and report a notice.
+
+Neon manages email delivery, so `plugins.organization.sendInvitationEmail` is a boolean in place of Better Auth's callback. Neon also adds `allowLocalhost`, `logsExport`, `emailProvider`, and `webhooks`. Use `emailProvider: "shared"` to restore Neon's email server or `webhooks: false` to stop delivery. `webhooks.timeoutSeconds` accepts 1 to 10 seconds. Neon supports `allowDynamicClientRegistration` only for an MCP resource.
+
+Only `google: true` selects shared credentials. To use your own, set `clientId` and `clientSecret` for `google`, `github`, `microsoft`, `apple`, `discord`, or `vercel`. Microsoft accepts `tenantId`. For Apple, Neon needs `teamId`, `keyId`, and the PEM contents of the `.p8` private key as `clientSecret` because Neon generates the JWT. To remove a provider, use `socialProviders: { github: { enabled: false } }`.
+
+You can import the policy before setting credentials. Supply them in the environment or with `neon deploy --env <file>` before deployment. Neon masks OAuth secrets and may hide the SMTP password. To rotate a hidden value, pass `--update-existing` explicitly. This resends all declared hidden credentials, even when other settings match. `--yes` alone approves visible changes without forcing rotation.
+
+By default, `pullConfig` and `inspect` return `auth: true` when Auth is enabled. Pass [`authSettings: true`](../config-runtime/README.md#managed-better-auth) to include the settings Neon can return without credentials.
+
 ### Data API
 
 `dataApi` accepts the same boolean/toggle forms **or** an object that selects the auth provider and reusable runtime `settings`:

@@ -163,6 +163,135 @@ export interface ServiceToggle {
  */
 export type ServiceToggleInput = boolean | ServiceToggle;
 
+export interface AuthCredentials extends ServiceToggle {
+	clientId: string | undefined;
+	/** For Apple, supply the PEM contents of the .p8 private key. Neon creates the JWT. Pass `--update-existing` for secret-only rotation because Neon masks the stored value. */
+	clientSecret: string | undefined;
+}
+
+type SocialProvider<Credentials extends AuthCredentials = AuthCredentials> =
+	| Credentials
+	| { enabled: false };
+
+export interface AuthOAuthProviderConfig extends ServiceToggle {
+	loginPage?: string;
+	consentPage?: string;
+	resources?: readonly string[];
+}
+
+export interface AuthMcpConfig extends AuthOAuthProviderConfig {
+	resource: string;
+	allowDynamicClientRegistration?: boolean;
+}
+
+export type AuthPlugins = {
+	emailOTP?: {
+		/** Use a one-time code for email verification (true) or a link (false). */
+		overrideDefaultEmailVerification: boolean;
+	};
+	magicLink?:
+		| boolean
+		| {
+				enabled?: boolean;
+				/** Seconds, 300 to 86400 in multiples of 60. */
+				expiresIn?: number;
+				disableSignUp?: boolean;
+		  };
+	phoneNumber?:
+		| boolean
+		| {
+				enabled?: boolean;
+				/** Seconds, 60 to 600. */
+				expiresIn?: number;
+		  };
+	organization?:
+		| boolean
+		| {
+				enabled?: boolean;
+				organizationLimit?: number;
+				membershipLimit?: number;
+				creatorRole?: "admin" | "owner";
+				sendInvitationEmail?: boolean;
+		  };
+} & (
+	| {
+			oauthProvider?: boolean | AuthOAuthProviderConfig;
+			mcp?: never;
+			cimd?: never;
+	  }
+	| {
+			oauthProvider?: never;
+			mcp: AuthMcpConfig;
+			cimd?: boolean;
+	  }
+);
+
+export interface AuthConfig extends ServiceToggle {
+	appName?: string;
+	allowLocalhost?: boolean;
+	/** Complete list of trusted origins. Omit to preserve the current list. */
+	trustedOrigins?: readonly string[];
+	logsExport?: boolean;
+	emailAndPassword?: {
+		enabled?: boolean;
+		requireEmailVerification?: boolean;
+		disableSignUp?: boolean;
+		revokeSessionsOnPasswordReset?: boolean;
+	};
+	emailVerification?: {
+		sendOnSignUp?: boolean;
+		sendOnSignIn?: boolean;
+		autoSignInAfterVerification?: boolean;
+	};
+	/** Set a provider to `{ enabled: false }` to remove it. */
+	socialProviders?: {
+		/** `true` uses Neon's shared Google credentials. */
+		google?: true | SocialProvider;
+		github?: SocialProvider;
+		discord?: SocialProvider;
+		vercel?: SocialProvider;
+		microsoft?: SocialProvider<
+			AuthCredentials & { tenantId?: string | undefined }
+		>;
+		apple?: SocialProvider<
+			AuthCredentials & {
+				teamId: string | undefined;
+				keyId: string | undefined;
+			}
+		>;
+	};
+	emailProvider?:
+		| "shared"
+		| {
+				host: string | undefined;
+				port: number;
+				username: string | undefined;
+				password: string | undefined;
+				senderEmail: string;
+				senderName?: string;
+		  };
+	plugins?: AuthPlugins;
+	webhooks?:
+		| false
+		| {
+				url: string;
+				events?: readonly AuthWebhookEvent[];
+				timeoutSeconds?: number;
+		  };
+}
+
+export const AUTH_WEBHOOK_EVENTS = [
+	"user.before_create",
+	"user.created",
+	"send.otp",
+	"send.magic_link",
+	"organization.invitation.created",
+	"organization.invitation.accepted",
+	"phone_number.verified",
+] as const;
+export type AuthWebhookEvent = (typeof AUTH_WEBHOOK_EVENTS)[number];
+export type AuthInput = boolean | AuthConfig;
+
 /**
  * Realtime settings for a branch. The object's presence enables Realtime; omit
  * `allowedOrigins` to leave the inherited/current allowlist unchanged.
@@ -837,9 +966,7 @@ export type EnvFilesFn = (branch: BranchTarget) => readonly string[];
  * so existing positional `Config<Auth, DataApi, Preview>` consumers keep compiling.
  */
 export interface Config<
-	Auth extends ServiceToggleInput | undefined =
-		| ServiceToggleInput
-		| undefined,
+	Auth extends AuthInput | undefined = AuthInput | undefined,
 	DataApi extends DataApiInput | undefined = DataApiInput | undefined,
 	Preview extends PreviewInput | undefined = PreviewInput | undefined,
 	Functions extends Record<string, FunctionDef> | undefined =
@@ -852,7 +979,7 @@ export interface Config<
 		| ServiceToggleInput
 		| undefined,
 > {
-	/** Neon Auth integration toggle (GA). Static — drives `NeonEnv.auth`. */
+	/** Enable Neon Auth and manage only the settings declared here. */
 	auth?: Auth;
 	/**
 	 * Neon Data API integration (GA). Static — drives `NeonEnv.dataApi`. A boolean/toggle, or
@@ -862,11 +989,11 @@ export interface Config<
 	 */
 	dataApi?: DataApi;
 	/**
-	 * AI Gateway toggle (GA). Static — drives `NeonEnv.aiGateway`. Same shapes as `auth`.
+	 * AI Gateway toggle (GA). Static — drives `NeonEnv.aiGateway`.
 	 */
 	aiGateway?: AiGateway;
 	/**
-	 * Lakebase Search toggle. Same shapes as `auth`. Enabled installs the `lakebase_vector`
+	 * Lakebase Search toggle. Enabled installs the `lakebase_vector`
 	 * (with `pgvector`) and `lakebase_text` extensions in the branch's database; `false`
 	 * drops them, which Postgres refuses while a `lakebase_ann` or `lakebase_bm25` index
 	 * depends on them. Omitted leaves the extensions alone. Requires Postgres 16 or later.
@@ -1292,6 +1419,7 @@ export interface ResolvedBranchConfig {
 	/** Optional for compatibility with hand-built configs. */
 	searchPolicy?: "omitted" | "enabled" | "disabled";
 	authEnabled: boolean;
+	authSettings?: AuthConfig;
 	dataApiEnabled: boolean;
 	/** Optional for compatibility with hand-built configs. */
 	dataApiPolicy?: "omitted" | "enabled" | "disabled";
@@ -1353,6 +1481,7 @@ export interface PushResult {
 	dryRun: boolean;
 	applied: AppliedChange[];
 	conflicts: ConflictReport[];
+	notices?: string[];
 	/**
 	 * Declared custom domains for this branch after the push (or what apply would
 	 * leave in place). `cnameTarget` is omitted when the domain is not registered yet

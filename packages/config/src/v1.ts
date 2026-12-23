@@ -50,6 +50,8 @@ import {
 	PushConflictError,
 } from "./lib/errors.js";
 import {
+	authConfigSchema,
+	authInputSchema,
 	branchTuningSchema,
 	bucketDefSchema,
 	computeSettingsSchema,
@@ -89,6 +91,8 @@ export const errors = {
 
 /** The zod schemas underlying `defineConfig`, grouped under product-friendly names. */
 export const schemas = {
+	auth: authConfigSchema,
+	authInput: authInputSchema,
 	config: configInputSchema,
 	branchTuning: branchTuningSchema,
 	bucket: bucketDefSchema,
@@ -111,6 +115,12 @@ export const schemas = {
 
 // ─── Lower-level adapters ──────────────────────────────────────────────────────
 export { createNeonApiFromOptions } from "./lib/auth.js";
+export {
+	type AuthMutation,
+	assertAuthCredentials,
+	authUpdates,
+	type NeonAuthSettingsSnapshot,
+} from "./lib/auth-settings.js";
 export {
 	authoredAiGateway,
 	authoredBuckets,
@@ -223,6 +233,13 @@ export type {
 export { createRealNeonApi } from "./lib/neon-api-real.js";
 export type {
 	AppliedChange,
+	AuthConfig,
+	AuthCredentials,
+	AuthInput,
+	AuthMcpConfig,
+	AuthOAuthProviderConfig,
+	AuthPlugins,
+	AuthWebhookEvent,
 	BranchTarget,
 	BranchTuning,
 	BranchTuningFn,

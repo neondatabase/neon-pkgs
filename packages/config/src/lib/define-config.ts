@@ -9,6 +9,7 @@ import { normalizeExternalPackage } from "./external-packages.js";
 import { DEFAULT_PYTHON_ENTRYPOINT } from "./function-entries.js";
 import { splitFunctionEnv } from "./function-env.js";
 import {
+	authConfigSchema,
 	branchTuningSchema,
 	configInputSchema,
 	configInputUnknownKeyHints,
@@ -16,6 +17,7 @@ import {
 	formatZodIssues,
 } from "./schema.js";
 import type {
+	AuthInput,
 	BranchTarget,
 	BranchTuning,
 	BranchTuningFn,
@@ -170,7 +172,7 @@ type BucketsAutocomplete<Buckets> =
  * is validated every time it is evaluated so errors point at the concrete branch target.
  */
 export function defineConfig<
-	const Auth extends ServiceToggleInput | undefined = undefined,
+	const Auth extends AuthInput | undefined = undefined,
 	const DataApi extends DataApiInput | undefined = undefined,
 	const Preview extends PreviewInput | undefined = undefined,
 	const Functions extends Record<string, FunctionDef> | undefined = undefined,
@@ -183,7 +185,7 @@ export function defineConfig<
 	// lose hints for `aiGateway` / `functions` / `buckets`. `& PreviewInput` restores the
 	// full shape for autocomplete while still inferring the `const` literal that types the
 	// `branch` closure's slugs (BranchTuningFn<Preview>) and the returned Config.
-	auth?: Auth & ServiceToggleInput;
+	auth?: Auth & AuthInput;
 	// The `dataApi` field carries the Neon-Auth cross-field guard at the type level (see
 	// `DataApiField`): a Neon-Auth Data API without `auth` enabled surfaces a readable hint
 	// as the field's expected type instead of collapsing the value to `never`.
@@ -275,6 +277,19 @@ export function resolveConfig(
 	};
 	const realtime = resolveRealtime(realtimeInput);
 	if (realtime) resolved.realtime = realtime;
+	if (typeof config.auth === "object") {
+		// Programmatic plan, apply and createBranch callers can pass an object without defineConfig.
+		const parsed = authConfigSchema.safeParse(config.auth);
+		if (!parsed.success) {
+			throw new ConfigValidationError(
+				formatZodIssues(parsed.error).map((issue) => `auth.${issue}`),
+			);
+		}
+		const { enabled: _, ...settings } = config.auth;
+		if (Object.values(settings).some((value) => value !== undefined)) {
+			resolved.authSettings = settings;
+		}
+	}
 	const dataApi = resolveDataApi(config.dataApi);
 	if (dataApi) resolved.dataApi = dataApi;
 	if (tuning.parent !== undefined) resolved.parent = tuning.parent;

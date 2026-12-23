@@ -13,6 +13,7 @@ import type {
 	DefaultEndpointSettings,
 	Endpoint,
 	EndpointUpdateRequest,
+	NeonAuthEmailServerConfig,
 	PgVersion,
 	Project,
 	ProjectCreateRequest,
@@ -22,6 +23,13 @@ import type {
 } from "@neon/sdk";
 import { createNeonClient } from "@neon/sdk";
 import {
+	addBranchNeonAuthOauthProvider,
+	addBranchNeonAuthTrustedDomain,
+	deleteBranchNeonAuthOauthProvider,
+	deleteBranchNeonAuthTrustedDomain,
+	getNeonAuthPluginConfigs,
+	getNeonAuthWebhookConfig,
+	listBranchNeonAuthTrustedDomains,
 	createProject as rawCreateProject,
 	createProjectBranch as rawCreateProjectBranch,
 	createProjectBranchDataApi as rawCreateProjectBranchDataApi,
@@ -43,8 +51,32 @@ import {
 	updateProjectBranch as rawUpdateProjectBranch,
 	updateProjectBranchDataApi as rawUpdateProjectBranchDataApi,
 	updateProjectEndpoint as rawUpdateProjectEndpoint,
+	updateBranchNeonAuthOauthProvider,
+	updateNeonAuthAllowLocalhost,
+	updateNeonAuthConfig,
+	updateNeonAuthEmailAndPasswordConfig,
+	updateNeonAuthEmailProvider,
+	updateNeonAuthLogsExport,
+	updateNeonAuthMagicLinkPlugin,
+	updateNeonAuthOAuthProviderPlugin,
+	updateNeonAuthOrganizationPlugin,
+	updateNeonAuthPhoneNumberPlugin,
+	updateNeonAuthWebhookConfig,
 } from "@neon/sdk/raw";
 import { z } from "zod";
+import {
+	authPluginsToSnapshot,
+	emailAndPasswordPatch,
+	magicLinkPatch,
+	oauthProviderPatch,
+	organizationPatch,
+	phoneNumberPatch,
+} from "./auth-mapping.js";
+import {
+	type AuthMutation,
+	assertAuthCredentials,
+	type NeonAuthSettingsSnapshot,
+} from "./auth-settings.js";
 import { formatSuspendTimeout, parseSuspendTimeout } from "./duration.js";
 import { ErrorCode, PlatformError } from "./errors.js";
 import type {
@@ -82,6 +114,7 @@ import type {
 	UpdateTriggerInput,
 } from "./neon-api.js";
 import type {
+	AuthConfig,
 	BucketAccessLevel,
 	ComputeSettings,
 	DataApiSettings,
@@ -116,6 +149,7 @@ function unwrap<T>(result: {
 }
 
 const neonAuthResponseSchema = z.object({
+	name: z.string().optional(),
 	auth_provider: z.string().optional(),
 	auth_provider_project_id: z.string(),
 	pub_client_key: z.string().optional(),
@@ -1048,7 +1082,7 @@ class RealNeonApi implements NeonApi {
 	async enableNeonAuth(
 		projectId: string,
 		branchId: string,
-		input: { databaseName?: string } = {},
+		input: { databaseName?: string; requireCreate?: boolean } = {},
 	): Promise<NeonAuthSnapshot> {
 		// Idempotent: if an integration already exists on the branch, the POST returns 409
 		// (`Conflict`). We swallow that and re-fetch the existing snapshot so callers can
@@ -1075,10 +1109,257 @@ class RealNeonApi implements NeonApi {
 				err.code === ErrorCode.Conflict
 			) {
 				const existing = await this.getNeonAuth(projectId, branchId);
+				if (existing && input.requireCreate) {
+					throw new PlatformError(
+						ErrorCode.Conflict,
+						`Neon Auth is already enabled on ${branchId}. Run \`neon config plan\` again to review the existing settings.`,
+					);
+				}
 				if (existing) return existing;
 				throw neonAuthProvisioningConflict(err, projectId, branchId);
 			}
 			throw err;
+		}
+	}
+
+	async getNeonAuthSettings(
+		projectId: string,
+		branchId: string,
+		desired?: AuthConfig,
+		knownAppName?: string,
+	): Promise<NeonAuthSettingsSnapshot> {
+		const options = {
+			client: this.client,
+			path: { project_id: projectId, branch_id: branchId },
+		};
+		return this.call(
+			`getNeonAuthSettings(${projectId}/${branchId})`,
+			async () => {
+				const readName =
+					desired === undefined || desired.appName !== undefined;
+				const readPlugins =
+					!desired ||
+					desired.allowLocalhost !== undefined ||
+					desired.logsExport !== undefined ||
+					desired.emailAndPassword ||
+					desired.emailVerification ||
+					desired.socialProviders ||
+					desired.emailProvider ||
+					desired.plugins;
+				const [plugins, domains, webhooks, integration] =
+					await Promise.all([
+						readPlugins
+							? getNeonAuthPluginConfigs(options)
+							: undefined,
+						desired === undefined ||
+						desired.trustedOrigins !== undefined
+							? listBranchNeonAuthTrustedDomains(options)
+							: undefined,
+						desired === undefined || desired.webhooks !== undefined
+							? getNeonAuthWebhookConfig(options)
+							: undefined,
+						readName && knownAppName === undefined
+							? rawGetNeonAuth(options)
+							: undefined,
+					]);
+				const result: NeonAuthSettingsSnapshot = plugins
+					? authPluginsToSnapshot(unwrap(plugins), desired)
+					: {};
+				if (readName)
+					result.appName = integration
+						? unwrap(integration).name
+						: knownAppName;
+				if (domains)
+					result.trustedOrigins = unwrap(domains).domains.map(
+						(item) => item.domain,
+					);
+				if (webhooks) {
+					const config = unwrap(webhooks);
+					result.webhooks = {
+						enabled: config.enabled,
+						url: config.webhook_url,
+						events: config.enabled_events,
+						timeoutSeconds: config.timeout_seconds,
+					};
+				}
+				return result;
+			},
+			{ projectId },
+		);
+	}
+
+	async updateNeonAuthSettings(
+		projectId: string,
+		branchId: string,
+		mutation: AuthMutation,
+		desired: AuthConfig,
+		current?: NeonAuthSettingsSnapshot,
+	): Promise<void> {
+		if (
+			mutation.resource === "emailProvider" ||
+			mutation.resource === "socialProviders"
+		) {
+			assertAuthCredentials(desired);
+		}
+		const path = { project_id: projectId, branch_id: branchId };
+		const options = { client: this.client, path };
+		const write = async () => {
+			switch (mutation.resource) {
+				case "appName":
+					return updateNeonAuthConfig({
+						...options,
+						body: { name: mutation.appName },
+					});
+				case "allowLocalhost":
+					return updateNeonAuthAllowLocalhost({
+						...options,
+						body: { allow_localhost: mutation.enabled },
+					});
+				case "logsExport":
+					return updateNeonAuthLogsExport({
+						...options,
+						body: { enabled: mutation.enabled },
+					});
+				case "emailAndPassword":
+					return updateNeonAuthEmailAndPasswordConfig({
+						...options,
+						body: emailAndPasswordPatch(mutation.body),
+					});
+				case "magicLink":
+					return updateNeonAuthMagicLinkPlugin({
+						...options,
+						body: magicLinkPatch(mutation.body),
+					});
+				case "phoneNumber":
+					return updateNeonAuthPhoneNumberPlugin({
+						...options,
+						body: phoneNumberPatch(mutation.body),
+					});
+				case "organization":
+					return updateNeonAuthOrganizationPlugin({
+						...options,
+						body: organizationPatch(mutation.body),
+					});
+				case "oauthProvider":
+					return updateNeonAuthOAuthProviderPlugin({
+						...options,
+						body: oauthProviderPatch(mutation.body),
+					});
+				case "webhooks":
+					return updateNeonAuthWebhookConfig({
+						...options,
+						body: {
+							enabled: mutation.body.enabled,
+							enabled_events: mutation.body.events?.slice(),
+							timeout_seconds: mutation.body.timeoutSeconds,
+							webhook_url: desired.webhooks
+								? desired.webhooks.url
+								: current?.webhooks?.url,
+						},
+					});
+				case "trustedOrigins":
+					return mutation.action === "add"
+						? addBranchNeonAuthTrustedDomain({
+								...options,
+								body: {
+									auth_provider: "better_auth",
+									domain: mutation.origin,
+								},
+							})
+						: deleteBranchNeonAuthTrustedDomain({
+								...options,
+								body: {
+									auth_provider: "better_auth",
+									domains: [{ domain: mutation.origin }],
+								},
+							});
+				case "socialProviders": {
+					const { id } = mutation;
+					const providerPath = { ...path, oauth_provider_id: id };
+					if (mutation.action === "remove")
+						return deleteBranchNeonAuthOauthProvider({
+							...options,
+							path: providerPath,
+						});
+					const entry = desired.socialProviders?.[id];
+					const body =
+						typeof entry === "object" && "clientSecret" in entry
+							? {
+									client_id: mutation.body?.clientId,
+									microsoft_tenant_id:
+										mutation.body?.tenantId,
+									apple_team_id: mutation.body?.teamId,
+									apple_key_id:
+										"keyId" in entry
+											? entry.keyId
+											: undefined,
+									client_secret: entry.clientSecret,
+								}
+							: {};
+					return mutation.action === "add"
+						? addBranchNeonAuthOauthProvider({
+								...options,
+								body: { id, ...body },
+							})
+						: updateBranchNeonAuthOauthProvider({
+								...options,
+								path: providerPath,
+								body,
+							});
+				}
+				case "emailProvider": {
+					const smtp = desired.emailProvider;
+					const body: NeonAuthEmailServerConfig =
+						mutation.body.type === "shared"
+							? { type: "shared" }
+							: {
+									type: "standard",
+									port: mutation.body.port,
+									sender_email: mutation.body.senderEmail,
+									sender_name: mutation.body.senderName,
+								};
+					if (body.type === "standard" && typeof smtp === "object") {
+						for (const field of mutation.fields)
+							body[field] = smtp[field];
+					}
+					return updateNeonAuthEmailProvider({ ...options, body });
+				}
+			}
+		};
+		const op = `updateNeonAuthSettings(${mutation.resource})`;
+		try {
+			await this.call(
+				op,
+				async () => {
+					unwrap<unknown>(await write());
+				},
+				{ projectId, mutating: true },
+			);
+		} catch (error) {
+			// A validation error can echo the request body, including inside its cause.
+			const fields: string[] = [];
+			if (mutation.resource === "webhooks") fields.push("url");
+			if (mutation.resource === "emailProvider")
+				fields.push(...mutation.fields);
+			if (
+				mutation.resource === "socialProviders" &&
+				mutation.action !== "remove" &&
+				typeof desired.socialProviders?.[mutation.id] === "object"
+			) {
+				fields.push(`${mutation.id}.clientSecret`);
+			}
+			if (fields.length === 0) throw error;
+			const status =
+				error instanceof PlatformError
+					? error.details.status
+					: undefined;
+			throw new PlatformError(
+				error instanceof PlatformError
+					? error.code
+					: ErrorCode.ServerError,
+				`${op} failed${status ? ` (HTTP ${status})` : ""}. Check ${fields.map((field) => `auth.${mutation.resource}.${field} (secret)`).join(", ")}.`,
+				{ details: { status } },
+			);
 		}
 	}
 
@@ -1218,6 +1499,12 @@ class RealNeonApi implements NeonApi {
 					branchId,
 					databaseName,
 				);
+				if (existing && input?.requireCreate) {
+					throw new PlatformError(
+						ErrorCode.Conflict,
+						`The Data API is already enabled on ${branchId}. Run \`neon config plan\` again to review the existing Auth settings.`,
+					);
+				}
 				if (existing) return existing;
 			}
 			throw err;
@@ -2463,6 +2750,7 @@ function neonAuthResponseToSnapshot(
 		snapshot.secretServerKey = data.secret_server_key;
 	}
 	if (data.base_url) snapshot.baseUrl = data.base_url;
+	if (data.name !== undefined) snapshot.appName = data.name;
 	if (data.auth_provider !== undefined)
 		snapshot.authProvider = data.auth_provider;
 	return snapshot;

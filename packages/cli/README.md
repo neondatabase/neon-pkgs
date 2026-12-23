@@ -876,11 +876,15 @@ neon deploy
 
 The branch is chosen with `--branch <id|name>`; without it the project's default branch is used. The policy is the `neon.ts` in the project directory (next to `.neon`, or the current directory without one); pass `--config <path>` to point at another file.
 
-**Confirmations** (also on `deploy`). Two things need a yes before `apply` changes anything: applying to a branch Neon marks as protected, and overriding settings the branch already has (compute, TTL, `protected`, Data API settings, custom-domain targets, and disabling an existing Data API). Adding services and deploying functions is not an override, so on an unprotected branch it never asks. In a terminal, `apply` shows the settings it would override and asks once, default No. Without a terminal (CI, agents, pipes) or with `-o json|yaml`, it exits 1 before changing anything and names the flag to pass:
+**Confirmations** (also on `deploy`). Two things need a yes before `apply` changes anything: applying to a branch Neon marks as protected, and overriding settings the branch already has (compute, TTL, `protected`, Auth settings, Data API settings, custom-domain targets, and disabling an existing Data API). Adding services and deploying functions is not an override, so on an unprotected branch it never asks. In a terminal, `apply` shows the settings it would override and asks once, default No. Without a terminal (CI, agents, pipes) or with `-o json|yaml`, it exits 1 before changing anything and names the flag to pass:
 
 - `--update-existing` — override settings that differ from `neon.ts`.
 - `--allow-protected` — apply to a protected branch.
-- `-y`, `--yes` — both.
+- `-y`, `--yes` — approve both confirmations.
+
+For [Managed Better Auth](../config/README.md#managed-better-auth), `auth: true` leaves existing settings alone. To require email verification, set `auth: { emailAndPassword: { requireEmailVerification: true } }` in `neon.ts`. `neon deploy` applies it when enabling Auth. Run first deploys one at a time on the same branch, especially when the Data API also provisions Auth.
+
+Pass `--update-existing` explicitly to resend declared OAuth secrets and a masked SMTP password, even when `neon config plan` shows no changes. `--yes` alone does not force rotation.
 
 ```bash
 neon deploy --env .env.prod --allow-protected   # production main is protected, no drift expected

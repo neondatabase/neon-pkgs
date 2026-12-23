@@ -1,4 +1,9 @@
 import type {
+	AuthMutation,
+	NeonAuthSettingsSnapshot,
+} from "./auth-settings.js";
+import type {
+	AuthConfig,
 	BucketAccessLevel,
 	ComputeSettings,
 	CredentialPrincipalType,
@@ -102,6 +107,7 @@ export interface NeonDatabaseSnapshot {
  * includes them on create / rotate responses; `GET /auth` returns the public fields.
  */
 export interface NeonAuthSnapshot {
+	appName?: string;
 	/** The Neon Auth project id (`auth_provider_project_id` on the Neon API). */
 	projectId: string;
 	/** Public client key (`pub_client_key`), only present on create / rotate responses. */
@@ -157,6 +163,8 @@ export interface NeonDataApiSnapshot {
  * `neon_auth` / `external` by the adapter).
  */
 export interface EnableDataApiInput {
+	/** An existing Data API cannot prove this deploy provisioned Auth. */
+	requireCreate?: boolean;
 	authProvider?: DataApiAuthProvider;
 	jwksUrl?: string;
 	providerName?: string;
@@ -498,15 +506,29 @@ export interface NeonApi {
 	): Promise<NeonAuthSnapshot | null>;
 
 	/**
-	 * Enable the Neon Auth integration on a specific branch. Idempotent: if an integration
-	 * is already enabled, the existing snapshot is returned unchanged. Used by
-	 * `pushConfig` and `branch` to honour branch policy `auth: {}` / `auth.enabled: true`.
+	 * Returns an existing integration unless `requireCreate` protects settings
+	 * another deploy configured after the initial read.
 	 */
 	enableNeonAuth(
 		projectId: string,
 		branchId: string,
-		input?: { databaseName?: string },
+		input?: { databaseName?: string; requireCreate?: boolean },
 	): Promise<NeonAuthSnapshot>;
+
+	getNeonAuthSettings?(
+		projectId: string,
+		branchId: string,
+		desired?: AuthConfig,
+		knownAppName?: string,
+	): Promise<NeonAuthSettingsSnapshot>;
+
+	updateNeonAuthSettings?(
+		projectId: string,
+		branchId: string,
+		mutation: AuthMutation,
+		desired: AuthConfig,
+		current?: NeonAuthSettingsSnapshot,
+	): Promise<void>;
 
 	/**
 	 * Fetch the Neon Data API integration attached to a specific branch + database.

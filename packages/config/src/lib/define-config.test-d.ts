@@ -102,6 +102,49 @@ describe("NeonAuthRequiredHint documents both fixes (types)", () => {
 });
 
 describe("defineConfig surfaces the guard at the call site (negative types)", () => {
+	test("Auth settings preserve the Data API guard and require provider-specific credentials", () => {
+		// @ts-expect-error a disabled Auth object cannot satisfy the Data API guard.
+		defineConfig({ auth: { enabled: false }, dataApi: true });
+		// @ts-expect-error only Google has shared credentials.
+		defineConfig({ auth: { socialProviders: { github: true } } });
+		defineConfig({
+			// @ts-expect-error enabling a custom provider requires credentials.
+			auth: { socialProviders: { google: { enabled: true } } },
+		});
+		defineConfig({
+			auth: {
+				socialProviders: {
+					// @ts-expect-error Apple needs the team and key IDs.
+					apple: { clientId: undefined, clientSecret: undefined },
+				},
+			},
+		});
+	});
+
+	test("Auth plugins require a verification choice and a single OAuth provider", () => {
+		// @ts-expect-error emailOTP must select OTP or link verification.
+		defineConfig({ auth: { plugins: { emailOTP: {} } } });
+		// @ts-expect-error cimd requires mcp.
+		defineConfig({ auth: { plugins: { cimd: true } } });
+		defineConfig({
+			auth: {
+				plugins: {
+					oauthProvider: false,
+					// @ts-expect-error mcp and oauthProvider configure the same provider.
+					mcp: { resource: "https://example.org/mcp" },
+				},
+			},
+		});
+		defineConfig({
+			auth: {
+				plugins: {
+					// @ts-expect-error the MCP resource is required.
+					mcp: { allowDynamicClientRegistration: false },
+				},
+			},
+		});
+	});
+
 	test("a Neon-Auth dataApi (`true`) without auth is a type error", () => {
 		// @ts-expect-error dataApi (neon) needs `auth` enabled.
 		defineConfig({ dataApi: true });
@@ -119,6 +162,71 @@ describe("defineConfig surfaces the guard at the call site (negative types)", ()
 });
 
 describe("defineConfig accepts every valid form (positive types)", () => {
+	test("Auth preserves nested literals with a Neon-verified Data API", () => {
+		const config = defineConfig({
+			auth: {
+				appName: "Acme",
+				trustedOrigins: ["https://example.org"],
+				emailAndPassword: { requireEmailVerification: true },
+				emailVerification: { sendOnSignUp: true, sendOnSignIn: false },
+				plugins: {
+					emailOTP: { overrideDefaultEmailVerification: false },
+					magicLink: { expiresIn: 300 },
+					phoneNumber: { expiresIn: 60 },
+					organization: { creatorRole: "owner" },
+					oauthProvider: { resources: ["https://example.org/api"] },
+				},
+				socialProviders: {
+					google: true,
+					github: { enabled: false },
+					microsoft: {
+						enabled: true,
+						clientId: process.env.CLIENT_ID,
+						clientSecret: process.env.CLIENT_SECRET,
+						tenantId: process.env.TENANT_ID,
+					},
+				},
+				webhooks: {
+					url: "https://example.org",
+					events: ["user.created"],
+				},
+			},
+			dataApi: true,
+		});
+		expectTypeOf(config.auth?.socialProviders.google).toEqualTypeOf<
+			true | undefined
+		>();
+		expectTypeOf(
+			config.auth?.plugins.oauthProvider.resources,
+		).toEqualTypeOf<readonly ["https://example.org/api"] | undefined>();
+		expectTypeOf(
+			config.auth?.plugins.organization.creatorRole,
+		).toEqualTypeOf<"owner" | undefined>();
+		expectTypeOf(config.auth?.webhooks.events).toEqualTypeOf<
+			readonly ["user.created"] | undefined
+		>();
+	});
+
+	test("MCP accepts OAuth settings and a companion cimd toggle", () => {
+		const config = defineConfig({
+			auth: {
+				plugins: {
+					mcp: {
+						resource: "https://example.org/mcp",
+						resources: ["https://example.org/api"],
+						loginPage: "https://example.org/login",
+						consentPage: "https://example.org/consent",
+						allowDynamicClientRegistration: false,
+					},
+					cimd: true,
+				},
+			},
+		});
+		expectTypeOf(config.auth?.plugins.mcp.resource).toEqualTypeOf<
+			"https://example.org/mcp" | undefined
+		>();
+	});
+
 	test("Realtime booleans and settings", () => {
 		defineConfig({ preview: { realtime: true } });
 		defineConfig({ preview: { realtime: false } });

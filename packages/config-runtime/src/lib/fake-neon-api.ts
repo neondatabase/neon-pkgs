@@ -1,5 +1,7 @@
 import { ErrorCode, PlatformError } from "@neon/config";
 import type {
+	AuthConfig,
+	AuthMutation,
 	ComputeSettings,
 	ConfigureRealtimeInput,
 	CreateBranchInput,
@@ -12,6 +14,7 @@ import type {
 	EnableDataApiInput,
 	GetConnectionUriInput,
 	NeonApi,
+	NeonAuthSettingsSnapshot,
 	NeonAuthSnapshot,
 	NeonBranchSnapshot,
 	NeonBranchStorageSnapshot,
@@ -72,6 +75,8 @@ export class FakeNeonApi implements NeonApi {
 	private readonly databases = new Map<string, NeonDatabaseSnapshot[]>();
 	/** Keyed by `${projectId}:${branchId}` so a project can have per-branch integrations. */
 	private readonly neonAuth = new Map<string, NeonAuthSnapshot>();
+	private readonly authSettings = new Map<string, NeonAuthSettingsSnapshot>();
+	private readonly smtp = new Map<string, AuthConfig["emailProvider"]>();
 	/** Keyed by `${projectId}:${branchId}:${databaseName}`. */
 	private readonly neonDataApi = new Map<string, NeonDataApiSnapshot>();
 	/** Branch-level Realtime state, keyed by `${projectId}:${branchId}`. */
@@ -568,7 +573,7 @@ export class FakeNeonApi implements NeonApi {
 	async enableNeonAuth(
 		projectId: string,
 		branchId: string,
-		input: { databaseName?: string } = {},
+		input: { databaseName?: string; requireCreate?: boolean } = {},
 	): Promise<NeonAuthSnapshot> {
 		this.history.push({
 			method: "enableNeonAuth",
@@ -578,6 +583,11 @@ export class FakeNeonApi implements NeonApi {
 		this.requireBranch(projectId, branchId);
 		const key = `${projectId}:${branchId}`;
 		const existing = this.neonAuth.get(key);
+		if (existing && input.requireCreate)
+			throw new PlatformError(
+				ErrorCode.Conflict,
+				"Neon Auth is already enabled.",
+			);
 		if (existing) return clone(publicNeonAuthSnapshot(existing));
 		const snapshot: NeonAuthSnapshot = {
 			projectId: `auth-${branchId}`,
@@ -589,6 +599,154 @@ export class FakeNeonApi implements NeonApi {
 		};
 		this.neonAuth.set(key, snapshot);
 		return clone(snapshot);
+	}
+
+	private settingsFor(key: string): NeonAuthSettingsSnapshot {
+		if (!this.neonAuth.has(key))
+			throw new PlatformError(
+				ErrorCode.NotFound,
+				"Neon Auth is not enabled.",
+			);
+		return (
+			this.authSettings.get(key) ?? {
+				allowLocalhost: true,
+				logsExport: true,
+				emailProvider: { type: "shared" },
+				socialProviders: [{ id: "google", type: "shared" }],
+				webhooks: { enabled: false },
+				trustedOrigins: [],
+			}
+		);
+	}
+
+	async getNeonAuthSettings(
+		projectId: string,
+		branchId: string,
+		desired?: AuthConfig,
+	): Promise<NeonAuthSettingsSnapshot> {
+		this.history.push({
+			method: "getNeonAuthSettings",
+			args: [projectId, branchId],
+		});
+		const key = `${projectId}:${branchId}`;
+		const settings = clone(this.settingsFor(key));
+		if (!desired) return settings;
+		if (desired.appName === undefined) delete settings.appName;
+		if (desired.trustedOrigins === undefined)
+			delete settings.trustedOrigins;
+		if (desired.webhooks === undefined) delete settings.webhooks;
+		const server = this.smtp.get(key);
+		const wanted = desired.emailProvider;
+		if (typeof server === "object" && typeof wanted === "object") {
+			settings.smtpDrift = (
+				["host", "username", "password"] as const
+			).filter((field) => server[field] !== wanted[field]);
+		}
+		return settings;
+	}
+
+	async updateNeonAuthSettings(
+		projectId: string,
+		branchId: string,
+		mutation: AuthMutation,
+		desired: AuthConfig,
+	): Promise<void> {
+		const key = `${projectId}:${branchId}`;
+		const state = this.settingsFor(key);
+		this.history.push({
+			method: "updateNeonAuthSettings",
+			args: [projectId, branchId, clone(mutation)],
+		});
+		switch (mutation.resource) {
+			case "appName":
+				state.appName = mutation.appName;
+				break;
+			case "allowLocalhost":
+			case "logsExport":
+				state[mutation.resource] = mutation.enabled;
+				break;
+			case "emailAndPassword": {
+				const { emailAndPassword, emailVerification, emailOTP } =
+					mutation.body;
+				if (emailAndPassword)
+					state.emailAndPassword = {
+						...state.emailAndPassword,
+						...emailAndPassword,
+					};
+				if (emailVerification)
+					state.emailVerification = {
+						...state.emailVerification,
+						...emailVerification,
+					};
+				if (emailOTP) state.emailOTP = emailOTP;
+				break;
+			}
+			case "magicLink":
+				state.magicLink = { ...state.magicLink, ...mutation.body };
+				break;
+			case "phoneNumber":
+				state.phoneNumber = {
+					...state.phoneNumber,
+					...mutation.body,
+				};
+				break;
+			case "organization":
+				state.organization = {
+					...state.organization,
+					...mutation.body,
+				};
+				break;
+			case "oauthProvider":
+				state.oauthProvider = {
+					enabled: false,
+					...state.oauthProvider,
+					...mutation.body,
+				};
+				break;
+			case "webhooks":
+				state.webhooks = {
+					...mutation.body,
+					url: desired.webhooks
+						? desired.webhooks.url
+						: state.webhooks?.url,
+				};
+				break;
+			case "emailProvider":
+				state.emailProvider =
+					mutation.body.type === "shared"
+						? mutation.body
+						: {
+								...state.emailProvider,
+								...mutation.body,
+							};
+				this.smtp.set(key, desired.emailProvider);
+				break;
+			case "trustedOrigins": {
+				const origins = new Set(state.trustedOrigins);
+				if (mutation.action === "add") origins.add(mutation.origin);
+				else origins.delete(mutation.origin);
+				state.trustedOrigins = [...origins];
+				break;
+			}
+			case "socialProviders": {
+				const existing = state.socialProviders?.find(
+					(entry) => entry.id === mutation.id,
+				);
+				state.socialProviders =
+					state.socialProviders?.filter(
+						(entry) => entry.id !== mutation.id,
+					) ?? [];
+				if (mutation.action !== "remove")
+					state.socialProviders.push({
+						...existing,
+						id: mutation.id,
+						type: mutation.body ? "standard" : "shared",
+						...mutation.body,
+					});
+				break;
+			}
+		}
+		this.authSettings.set(key, state);
 	}
 
 	async getNeonDataApi(
@@ -622,6 +780,11 @@ export class FakeNeonApi implements NeonApi {
 		this.requireBranch(projectId, branchId);
 		const key = `${projectId}:${branchId}:${databaseName}`;
 		const existing = this.neonDataApi.get(key);
+		if (existing && input?.requireCreate)
+			throw new PlatformError(
+				ErrorCode.Conflict,
+				"Data API already enabled.",
+			);
 		if (existing) return clone(existing);
 		const snapshot: NeonDataApiSnapshot = {
 			url: `https://${branchId}.fake.neon.tech/data-api/${databaseName}`,

@@ -91,6 +91,54 @@ function memberCompletionsAt(source: string): string[] {
 	return memberCompletionEntriesAt(source).map((e) => e.name);
 }
 
+test(
+	"Auth offers settings, provider credentials and keyed plugins",
+	() => {
+		const complete = (auth: string) =>
+			memberCompletionsAt(`
+import { defineConfig } from "./define-config.js";
+export default defineConfig({ auth: ${auth} });
+`);
+		expect(complete("{ /*|*/ }")).toEqual(
+			expect.arrayContaining([
+				"appName",
+				"trustedOrigins",
+				"emailAndPassword",
+				"emailVerification",
+				"socialProviders",
+				"plugins",
+			]),
+		);
+		expect(complete("{ socialProviders: { apple: { /*|*/ } } }")).toEqual(
+			expect.arrayContaining([
+				"enabled",
+				"teamId",
+				"keyId",
+				"clientSecret",
+			]),
+		);
+		expect(complete("{ plugins: { /*|*/ } }")).toEqual(
+			expect.arrayContaining([
+				"emailOTP",
+				"magicLink",
+				"phoneNumber",
+				"organization",
+				"oauthProvider",
+				"mcp",
+				"cimd",
+			]),
+		);
+		expect(complete("{ plugins: { mcp: { /*|*/ } } }")).toEqual(
+			expect.arrayContaining([
+				"resource",
+				"resources",
+				"allowDynamicClientRegistration",
+			]),
+		);
+	},
+	LANGUAGE_SERVICE_TIMEOUT_MS,
+);
+
 describe("preview slug-object autocomplete (language service)", () => {
 	test(
 		"an empty function slug object offers every FunctionDef member",
