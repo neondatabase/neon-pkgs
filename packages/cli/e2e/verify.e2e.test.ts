@@ -171,7 +171,7 @@ describe.sequential("e2e — neon verify against the real API", () => {
 					status: "fail",
 					breaking: [change],
 					reason: expect.stringContaining(
-						"--accept-breaking 0003_state",
+						"--accept-breaking=0003_state",
 					),
 				},
 				{ name: "0004_drop", status: "ok", breaking: [] },

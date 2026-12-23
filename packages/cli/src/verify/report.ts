@@ -1,4 +1,5 @@
 import type { BreakingChange } from "@neon/verify";
+import { quoteFlagValue } from "../utils/cli_name.js";
 
 export type CheckStatus = "ok" | "fail" | "inconclusive";
 
@@ -76,15 +77,16 @@ const formatChange = (change: BreakingChange): string => {
 	}
 };
 
+const REPLACE =
+	"add the new one and write both, copy the old values and read the new one, make the old one optional and stop writing it, then drop it.";
+
 const STEPS: Record<BreakingChange["change"], string> = {
 	removed:
-		"Remove in steps: deploy code that no longer uses it, then drop it in a later migration.",
-	renamed:
-		"Rename in steps: add the new name next to the old one, deploy code that uses it, then drop the old one in a later migration.",
-	retyped:
-		"Change a type in steps: add a column with the new type, deploy code that uses it, then drop the old one in a later migration.",
+		"Remove in steps: make it optional, deploy code that no longer uses it, then drop it in a later migration.",
+	renamed: `Rename in steps, with a deploy after each: ${REPLACE}`,
+	retyped: `Change a type in steps, with a deploy after each: ${REPLACE}`,
 	required:
-		"Require a column in steps: add it as optional or with a default, deploy code that sets it, then require it in a later migration.",
+		"Require a column in steps: add it as optional or with a default, deploy code that sets it, fill the empty rows, then require it in a later migration.",
 };
 
 /** Why breaking changes fail a migration, and the way out. */
@@ -95,7 +97,7 @@ export const breakingReason = (
 	[
 		"The version that is deployed can still use the old schema.",
 		...new Set(breaking.map(({ change }) => STEPS[change])),
-		`If the deployed version already works with this change, pass --accept-breaking ${migration}.`,
+		`If the deployed version already works with this change, pass --accept-breaking=${quoteFlagValue(migration)}`,
 	].join("\n");
 
 export const formatChecks = (
