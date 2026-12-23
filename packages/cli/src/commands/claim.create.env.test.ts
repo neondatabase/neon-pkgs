@@ -487,7 +487,7 @@ describe("claim create env pull", () => {
 		]);
 		const env = readEnvFile(join(cwd, ".env.local"));
 		expect(env.DATABASE_URL).toBeDefined();
-		expect(env.NEON_REALTIME_URL).toBe("wss://realtime.fake.neon.tech/");
+		expect(env.NEON_REALTIME_URL).toBe("https://realtime.fake.neon.tech/");
 		expect(env.NEON_REALTIME_SECRET).toBe(REALTIME_SECRET);
 		expect(service.wasDeleted()).toBe(false);
 	});

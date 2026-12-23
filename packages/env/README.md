@@ -126,7 +126,7 @@ These are the OS-level vars `fetchEnv` / `parseEnv` read and `toEntries` (so `ne
 
 | Key | From |
 | --- | --- |
-| `NEON_REALTIME_URL` | WebSocket endpoint passed to `createRealtimeClient` |
+| `NEON_REALTIME_URL` | `https://` Realtime endpoint passed to `createRealtimeClient`, the same value Neon Functions get |
 | `NEON_REALTIME_SECRET` | shared key passed to server-side `createRealtime`; never expose it to browser code |
 
 Derive the database passed to `createRealtime` from `DATABASE_URL` so the two cannot drift out of sync.

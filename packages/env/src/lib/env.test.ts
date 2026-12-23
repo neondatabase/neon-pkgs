@@ -399,12 +399,12 @@ describe("fetchEnv", () => {
 		);
 
 		expect(env.realtime).toEqual({
-			url: "wss://realtime.example.test/v1",
+			url: "https://realtime.example.test/v1",
 			secret: "nrt_live_1_env-test",
 		});
 		const entries = toEntries(env);
 		expect(entries).toMatchObject({
-			NEON_REALTIME_URL: "wss://realtime.example.test/v1",
+			NEON_REALTIME_URL: "https://realtime.example.test/v1",
 			NEON_REALTIME_SECRET: "nrt_live_1_env-test",
 		});
 		expect(entries).not.toHaveProperty("NEON_REALTIME_DATABASE_NAME");

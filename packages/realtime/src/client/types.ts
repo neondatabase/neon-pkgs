@@ -583,9 +583,9 @@ export interface RealtimeClientOptions {
 	/** Optional integration identity for usage telemetry. Unsupported values are ignored. */
 	readonly wrapper?: RealtimeWrapper;
 	/**
-	 * Realtime endpoint URL. Use `wss:` outside local development; an `https:`
-	 * URL is also accepted where the WebSocket implementation supports it
-	 * (Node.js 22 and later, `ws` 8, current browsers).
+	 * Realtime endpoint URL, such as `NEON_REALTIME_URL`. Accepts `https:` and
+	 * `wss:`; the client opens an `https:` URL as `wss:`. Use `http:` or `ws:`
+	 * only for local development.
 	 */
 	readonly url: string;
 	/**
