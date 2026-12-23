@@ -344,7 +344,7 @@ test("on the copy", async () => {
 
 		// SIGTERM reaches only the CLI, so it has to stop the tests itself.
 		test(
-			'console.log("PIDS", process.ppid, process.pid); process.on("SIGTERM", () => {}); await new Promise((done) => setTimeout(done, 20_000));',
+			'console.log("PIDS", process.ppid, process.pid); await new Promise((done) => setTimeout(done, 20_000));',
 		);
 		const child = spawnCli(args, options);
 		let stderr = "";
