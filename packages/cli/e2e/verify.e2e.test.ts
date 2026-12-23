@@ -285,6 +285,8 @@ test("on the copy", async () => {
 	expect(env.NEON_BRANCH_ID).not.toBe("${parent.id}");
 	expect([env.OTHER_URL, env.NEON_AUTH_BASE_URL, env.MY_OWN]).toEqual(["", "", "kept"]);
 	expect(process.env.NEON_API_KEY).toBe(undefined);
+	const { password } = new URL(env.DATABASE_URL);
+	expect(password).not.toBe("${new URL(connectionString).password}");
 	const client = new pg.Client({ connectionString: env.DATABASE_URL });
 	await client.connect();
 	const { rows } = await client.query("SELECT current_setting('neon.branch_id') AS id");
@@ -342,21 +344,26 @@ test("on the copy", async () => {
 
 		// SIGTERM reaches only the CLI, so it has to stop the tests itself.
 		test(
-			'console.log("PID", process.pid); await new Promise((done) => setTimeout(done, 4000));',
+			'console.log("PIDS", process.ppid, process.pid); process.on("SIGTERM", () => {}); await new Promise((done) => setTimeout(done, 20_000));',
 		);
 		const child = spawnCli(args, options);
 		let stderr = "";
 		child.stderr.on("data", (chunk) => {
 			stderr += String(chunk);
-			if (stderr.includes("PID") && !child.killed) child.kill("SIGTERM");
+			if (stderr.includes("PIDS") && !child.killed) child.kill("SIGTERM");
 		});
 		const code = await new Promise((done) => child.on("close", done));
 		expect(stderr).toMatch(
 			/Deleted branch verify-\w+\.\nERROR: Interrupted/,
 		);
 		expect(code).toBe(143);
-		const pid = Number(/PID (\d+)/.exec(stderr)?.[1]);
-		await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow());
+		const [, ...pids] = /PIDS (\d+) (\d+)/.exec(stderr) ?? [];
+		expect(pids).toHaveLength(2);
+		await vi.waitFor(() => {
+			for (const pid of pids) {
+				expect(() => process.kill(Number(pid), 0)).toThrow();
+			}
+		});
 		await expectUntouched(before);
 
 		sql("ALTER TABLE missing ADD COLUMN due date");

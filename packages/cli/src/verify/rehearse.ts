@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import {
 	InconclusiveError,
 	type Migration,
@@ -19,7 +20,7 @@ import {
 	recordMigrations,
 } from "./migrations.js";
 import { skippedProjectChecks } from "./project_checks.js";
-import { withChildBranch } from "./rehearsal_branch.js";
+import { untilAborted, withChildBranch } from "./rehearsal_branch.js";
 import { breakingReason, type Check } from "./report.js";
 
 export type RehearseProps = CommonProps & {
@@ -35,6 +36,15 @@ type Limits = {
 	acceptBreaking: readonly string[];
 };
 
+/** The migrated child of the linked branch, for the checks that follow. */
+export type MigratedBranch = {
+	branchId: string;
+	/** The database and role that the migrations ran with, under a password of its own. */
+	connection: URL;
+	/** What the password was. A child starts with the passwords of its parent. */
+	inheritedPassword: string;
+};
+
 /**
  * One check per pending migration, measured on a temporary child of `parent`. With `next`, the
  * checks it returns for the migrated child follow.
@@ -43,42 +53,60 @@ export const rehearsePendingMigrations = async (
 	props: RehearseProps,
 	parent: ResolvedBranchRef,
 	limits: Limits,
-	next?: (branchId: string, signal: AbortSignal) => Promise<Check[]>,
+	next?: (branch: MigratedBranch, signal: AbortSignal) => Promise<Check[]>,
 ): Promise<Check[]> => {
 	const source = await readMigrations(process.cwd(), props.migrations);
 	assertNamed(source.migrations, limits.acceptBreaking);
 	if (source.migrations.length === 0 && !next) return [];
 	return withChildBranch(props, parent, async (branchId, signal) => {
-		const { connectionUri } = await resolveConnectionUri({
-			...props,
-			branch: branchId,
-			// A pooled connection can move between Postgres sessions, which hides the locks.
-			pooled: false,
-			ssl: "verify-full",
-		});
+		const { connectionUri } = await untilAborted(
+			signal,
+			resolveConnectionUri({
+				...props,
+				branch: branchId,
+				// A pooled connection can move between Postgres sessions, which hides the locks.
+				pooled: false,
+				ssl: "verify-full",
+			}),
+		);
 		const pool = new pg.Pool({ connectionString: connectionUri, max: 2 });
 		// Deleting the branch ends idle connections, which would otherwise crash the process.
 		pool.on("error", () => {});
-		try {
+		const migrate = async () => {
 			await assertConnectedTo(pool, branchId);
 			const pending = await postgresSaid(pendingMigrations(pool, source));
-			const { checks, applied } = await rehearse(
-				pool,
-				source,
-				pending,
-				limits,
-			);
-			if (!next) return checks;
-			if (!applied) {
-				const reason = "not run, because a migration was not applied";
-				return [...checks, ...skippedProjectChecks(reason)];
-			}
+			const result = await rehearse(pool, source, pending, limits);
+			if (!next || !result.applied) return result;
 			await postgresSaid(recordMigrations(pool, source, pending));
-			return [...checks, ...(await next(branchId, signal))];
+			const connection = new URL(connectionUri);
+			const inheritedPassword = decodeURIComponent(connection.password);
+			connection.password = await postgresSaid(changePassword(pool));
+			return {
+				...result,
+				migrated: { branchId, connection, inheritedPassword },
+			};
+		};
+		try {
+			const { checks, migrated } = await untilAborted(signal, migrate());
+			if (!next) return checks;
+			return [
+				...checks,
+				...(migrated
+					? await next(migrated, signal)
+					: skippedProjectChecks(
+							"not run, because a migration was not applied",
+						)),
+			];
 		} finally {
 			void pool.end();
 		}
 	});
+};
+
+const changePassword = async (pool: pg.Pool): Promise<string> => {
+	const password = randomBytes(24).toString("hex");
+	await pool.query(`ALTER ROLE CURRENT_USER PASSWORD '${password}'`);
+	return password;
 };
 
 /** One that is no longer pending passes, so the same command works after the migration ran. */
@@ -129,7 +157,11 @@ const rehearse = async (
 	source: MigrationSource,
 	pending: readonly Migration[],
 	limits: Limits,
-): Promise<{ checks: Check[]; applied: boolean }> => {
+): Promise<{
+	checks: Check[];
+	applied: boolean;
+	migrated?: MigratedBranch;
+}> => {
 	if (pending.length === 0) return { checks: [], applied: true };
 	const deployed = await postgresSaid(readSchema(pool));
 	const batches = source.oneTransaction

@@ -19,8 +19,8 @@ export class Interrupted extends Error {
 
 /**
  * Runs `work` with a new child of `parent` and deletes that child afterwards, also when `work`
- * fails or the process is interrupted. An interruption aborts the signal that `work` gets, and
- * rejects with {@link Interrupted}.
+ * fails or the process is interrupted. An interruption aborts the signal that `work` gets with
+ * an {@link Interrupted}, and `work` has to settle soon after that.
  */
 export const withChildBranch = async <T>(
 	props: Pick<CommonProps, "apiClient"> & { projectId: string },
@@ -28,42 +28,41 @@ export const withChildBranch = async <T>(
 	work: (branchId: string, signal: AbortSignal) => Promise<T>,
 ): Promise<T> => {
 	const controller = new AbortController();
-	let interruption: Interrupted | undefined;
-	let interrupt: (reason: Interrupted) => void = () => {};
-	const interrupted = new Promise<never>((_, reject) => {
-		interrupt = reject;
-	});
-	// It can reject while the branch is still being created, before anything awaits it.
-	interrupted.catch(() => {});
+	const { signal } = controller;
 	// The listeners stay until the branch is gone: package managers forward a Ctrl-C the
 	// terminal has already delivered, and the second one must not end the process first.
-	const listeners = Object.entries(SIGNALS).map(([signal, exitCode]) => {
-		const listener = () => {
-			interruption ??= new Interrupted(exitCode);
-			interrupt(interruption);
-			controller.abort(interruption);
-		};
-		process.on(signal, listener);
-		return () => process.removeListener(signal, listener);
+	const listeners = Object.entries(SIGNALS).map(([name, exitCode]) => {
+		const listener = () => controller.abort(new Interrupted(exitCode));
+		process.on(name, listener);
+		return () => process.removeListener(name, listener);
 	});
 	try {
 		const child = await createChild(props, parent);
 		let result: T;
 		try {
-			if (interruption) throw interruption;
-			result = await Promise.race([
-				work(child.id, controller.signal),
-				interrupted,
-			]);
+			signal.throwIfAborted();
+			result = await work(child.id, signal);
 		} finally {
 			await deleteChild(props, child);
 		}
-		if (interruption) throw interruption;
+		signal.throwIfAborted();
 		return result;
 	} finally {
 		for (const remove of listeners) remove();
 	}
 };
+
+/** What `work` returns, unless `signal` aborts first. `work` itself goes on in that case. */
+export const untilAborted = <T>(
+	signal: AbortSignal,
+	work: Promise<T>,
+): Promise<T> =>
+	new Promise((resolve, reject) => {
+		const stop = () => reject(signal.reason);
+		if (signal.aborted) stop();
+		signal.addEventListener("abort", stop, { once: true });
+		work.then(resolve, reject);
+	});
 
 type Child = { id: string; name: string };
 

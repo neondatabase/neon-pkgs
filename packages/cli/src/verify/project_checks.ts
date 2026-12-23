@@ -1,4 +1,4 @@
-import { type SpawnOptions, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
@@ -45,13 +45,21 @@ export const skippedProjectChecks = (reason: string): Check[] =>
 		reason,
 	}));
 
-type RunOptions = Pick<SpawnOptions, "env" | "signal"> & { cwd: string };
+type RunOptions = {
+	cwd: string;
+	env: NodeJS.ProcessEnv;
+	signal: AbortSignal | undefined;
+};
+
+/** A test run that is asked to stop can still be cleaning up. */
+const KILL_AFTER_MS = 5000;
 
 const runTool = async (
 	options: RunOptions,
 	tool: { name: string; packageName: string; binary: string; args: string[] },
 ): Promise<Check> => {
 	const { name, packageName, binary, args } = tool;
+	const { signal } = options;
 	const script = installedBinary(options.cwd, packageName, binary);
 	if (script === undefined) {
 		return {
@@ -60,6 +68,7 @@ const runTool = async (
 			reason: `${packageName} is not installed in this project.`,
 		};
 	}
+	signal?.throwIfAborted();
 	const exit = await runNode([script, ...args], options);
 	return exit === 0
 		? { name, status: "ok" }
@@ -89,15 +98,28 @@ const installedBinary = (
 
 const runNode = (
 	args: string[],
-	options: RunOptions,
+	{ cwd, env, signal }: RunOptions,
 ): Promise<number | NodeJS.Signals> =>
 	new Promise((resolve, reject) => {
 		// Not process.execPath, which is the CLI itself in the standalone binary.
 		const child = spawn("node", args, {
-			...options,
+			cwd,
+			env,
 			// stdout carries the report, which `--output json` consumers parse.
 			stdio: ["inherit", 2, 2],
 		});
+		let killing: NodeJS.Timeout | undefined;
+		const stop = () => {
+			child.kill();
+			killing = setTimeout(() => child.kill("SIGKILL"), KILL_AFTER_MS);
+		};
+		signal?.addEventListener("abort", stop, { once: true });
 		child.on("error", reject);
-		child.on("close", (code, signal) => resolve(code ?? signal ?? 1));
+		child.on("close", (code, killedBy) => {
+			clearTimeout(killing);
+			signal?.removeEventListener("abort", stop);
+			// Only now, so that nothing of the project still runs when the caller goes on.
+			if (signal?.aborted) reject(signal.reason);
+			else resolve(code ?? killedBy ?? 1);
+		});
 	});

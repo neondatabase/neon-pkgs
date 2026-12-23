@@ -9,6 +9,7 @@ import {
 	resolveBranchRef,
 } from "../utils/enrichers.js";
 import { helpEpilogue } from "../utils/help_text.js";
+import type { MigratedBranch } from "../verify/rehearse.js";
 import {
 	type Check,
 	EXIT_CODES,
@@ -177,8 +178,8 @@ const rehearse = async (
 				acceptBreaking: props.acceptBreaking ?? [],
 			},
 			props.temporaryBranch
-				? (branchId, signal) =>
-						checkOnTemporaryBranch(props, branchId, signal)
+				? (migrated, signal) =>
+						checkOnTemporaryBranch(props, migrated, signal)
 				: undefined,
 		);
 	} catch (error) {
@@ -246,7 +247,7 @@ const loadProjectChecks = async () => {
 
 const checkOnTemporaryBranch = async (
 	props: VerifyProps,
-	branchId: string,
+	branch: MigratedBranch,
 	signal: AbortSignal,
 ): Promise<Check[]> => {
 	const [
@@ -258,45 +259,52 @@ const checkOnTemporaryBranch = async (
 			resolveNeonEnvVars,
 			runProjectChecks,
 		},
-		{ isolatedVars, readTestEnvFiles },
+		{ isolatedVars, readTestEnvFiles, withConnection },
+		{ untilAborted },
 		{ fromSdkError, getNeonClient },
 	] = await Promise.all([
 		loadProjectChecks(),
 		import("../verify/isolated_vars.js"),
+		import("../verify/rehearsal_branch.js"),
 		import("../neon_client.js"),
 	]);
+	const { branchId, connection, inheritedPassword } = branch;
 	const cwd = process.cwd();
 	const shellEnv = captureShellEnv();
 	loadDevEnvFiles(props, cwd);
-	const { vars } = await resolveNeonEnvVars({
-		...devEnvContext(props, branchId, cwd, shellEnv),
-		// Nothing of the linked branch is reused, or revoked because this branch replaces it.
-		env: {},
-		skipUndeployed: true,
+	const prepare = async () => {
+		const { vars } = await resolveNeonEnvVars({
+			...devEnvContext(props, branchId, cwd, shellEnv),
+			...(props.roleName ? { roleName: props.roleName } : {}),
+			// Nothing of the linked branch is reused, or revoked because this branch replaces it.
+			env: {},
+			skipUndeployed: true,
+		});
+		if (vars.NEON_AUTH_BASE_URL !== undefined) {
+			// Tests sign in from localhost, which the settings copied from the linked branch can refuse.
+			await getNeonClient(props)
+				.auth.allowLocalhost.update({
+					projectId: props.projectId,
+					branchId,
+					allow_localhost: true,
+				})
+				.catch((error: unknown) => {
+					throw fromSdkError(error, props.apiHost);
+				});
+		}
+		return withConnection(vars, connection);
+	};
+	const vars = await untilAborted(signal, prepare());
+	const project = { ...readTestEnvFiles(cwd), ...process.env };
+	const isolated = isolatedVars(project, vars, {
+		stale: staleBranchKeys(project, vars, branchId),
+		inheritedPassword,
 	});
-	if (vars.NEON_AUTH_BASE_URL !== undefined) {
-		// Tests sign in from localhost, which the settings copied from the linked branch can refuse.
-		await getNeonClient(props)
-			.auth.allowLocalhost.update({
-				projectId: props.projectId,
-				branchId,
-				allow_localhost: true,
-			})
-			.catch((error: unknown) => {
-				throw fromSdkError(error, props.apiHost);
-			});
-	}
-	const isolated = isolatedVars(
-		{ ...readTestEnvFiles(cwd), ...process.env },
-		vars,
-		staleBranchKeys(process.env, vars, branchId),
-	);
 	if (isolated.emptied.length > 0) {
 		log.info(
 			"Left empty for the tests, because they belong to another branch: %s",
 			isolated.emptied.join(", "),
 		);
 	}
-	signal.throwIfAborted();
 	return runProjectChecks(cwd, isolated.vars, signal);
 };
