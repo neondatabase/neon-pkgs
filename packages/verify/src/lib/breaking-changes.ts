@@ -27,7 +27,8 @@ export interface Column {
 	type: string;
 	/** Schema and name of the type below any domain and array. */
 	base: string;
-	isArray: boolean;
+	/** 1 for an array, and 2 for one of a domain, which clients do not parse. */
+	array: 0 | 1 | 2;
 	/** `-1` without a length or precision. */
 	modifier: number;
 	/** `base` as in SQL, with its length or precision. */
@@ -66,12 +67,16 @@ export async function readSchema(client: Pool | ClientBase): Promise<Schema> {
 		columns: (Column & { name: string })[];
 	}>(`
 		WITH RECURSIVE
-			part (type, oid, modifier, element) AS (
-				SELECT atttypid, atttypid, -1, false FROM pg_attribute WHERE attnum > 0 GROUP BY 1
+			part (type, oid, modifier, "array") AS (
+				SELECT atttypid, atttypid, -1, 0 FROM pg_attribute WHERE attnum > 0 GROUP BY 1
 				UNION ALL
 				SELECT part.type, inner_type.oid,
 					CASE WHEN t.typbasetype <> 0 THEN t.typtypmod ELSE part.modifier END,
-					element OR t.typbasetype = 0
+					CASE
+						WHEN t.typbasetype = 0 THEN 1
+						WHEN part."array" > 0 THEN 2
+						ELSE 0
+					END
 				FROM part JOIN pg_type AS t ON t.oid = part.oid
 					JOIN pg_type AS inner_type ON inner_type.oid = CASE
 						WHEN t.typbasetype <> 0 THEN t.typbasetype
@@ -80,7 +85,7 @@ export async function readSchema(client: Pool | ClientBase): Promise<Schema> {
 			),
 			required AS MATERIALIZED (
 				SELECT DISTINCT part.type FROM part JOIN pg_type AS t ON t.oid = part.oid
-				WHERE t.typnotnull AND NOT element
+				WHERE t.typnotnull AND part."array" = 0
 			),
 			value AS MATERIALIZED (
 				SELECT part.*, concat(t.typnamespace::regnamespace, '.', t.typname) AS base,
@@ -102,7 +107,7 @@ export async function readSchema(client: Pool | ClientBase): Promise<Schema> {
 					AND NOT a.atthasdef AND a.attidentity = '' AND t.typdefault IS NULL,
 				'type', format_type(a.atttypid, a.atttypmod),
 				'base', value.base,
-				'isArray', value.element,
+				'array', value."array",
 				'modifier', greatest(a.atttypmod, value.modifier),
 				'below', format_type(value.oid, greatest(a.atttypmod, value.modifier)),
 				'values', value."values"
@@ -237,7 +242,7 @@ const WIDER: Record<string, string> = {
 };
 
 function isCompatible(was: Column, is: Column): boolean {
-	if (was.isArray !== is.isArray) return false;
+	if (was.array !== is.array) return false;
 	// Whatever the enum is called: a client sends and gets its values as text.
 	if (was.values && is.values) {
 		const values = new Set(is.values);

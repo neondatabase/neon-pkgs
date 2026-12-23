@@ -185,7 +185,7 @@ test("an enum that is created again with every value breaks nothing", async () =
 test("a domain is compared by the type below it", async () => {
 	const pool = await testPool(`
 		CREATE DOMAIN code AS varchar(20);
-		CREATE TABLE coupons (code code, codes code[], note varchar(20));
+		CREATE TABLE coupons (code code, codes code[], note varchar(20), notes varchar(20)[]);
 	`);
 	const [report] = await rehearseMigration(pool, {
 		migrations: [
@@ -193,6 +193,7 @@ test("a domain is compared by the type below it", async () => {
 				name: "0001",
 				statements: [
 					"ALTER TABLE coupons ALTER COLUMN note TYPE code",
+					"ALTER TABLE coupons ALTER COLUMN notes TYPE code[]",
 					"ALTER DOMAIN code RENAME TO code_old",
 					"CREATE DOMAIN code AS varchar(5)",
 					"ALTER TABLE coupons ALTER COLUMN code TYPE code",
@@ -205,6 +206,8 @@ test("a domain is compared by the type below it", async () => {
 	expect(report?.breaking).toMatchObject([
 		{ column: "code", from: `code (${from})`, to: `code (${to})` },
 		{ column: "codes", from: `code[] (${from})`, to: `code[] (${to})` },
+		// node-postgres returns an array of a domain as a string.
+		{ column: "notes", from: `${from}[]`, to: "code_old[]" },
 	]);
 });
 
