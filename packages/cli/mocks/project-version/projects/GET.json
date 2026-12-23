@@ -1,0 +1,9 @@
+{
+	"projects": [
+		{
+			"id": "test",
+			"name": "Existing project",
+			"region_id": "aws-us-east-2"
+		}
+	]
+}
