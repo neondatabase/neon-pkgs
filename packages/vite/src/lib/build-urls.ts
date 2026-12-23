@@ -1,7 +1,7 @@
 import { deployedUrls } from "./function-urls.js";
 import {
 	FRONTEND_FUNCTION,
-	hasBranchVariables,
+	hasBranchIdentity,
 	type Project,
 } from "./project.js";
 
@@ -28,7 +28,7 @@ export async function buildUrls(
 	// Without any URL, the branch is more likely to be missing than not needed.
 	const hasNone = unknown.length === Object.keys(urls).length;
 	const { branch } = project.link;
-	if (hasBranchVariables(project) || (hasNone && branch !== undefined)) {
+	if (hasBranchIdentity(project) || (hasNone && branch !== undefined)) {
 		return { ...urls, ...(await deployedUrls(project, unknown)) };
 	}
 

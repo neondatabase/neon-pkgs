@@ -89,6 +89,11 @@ test("a .neon file without the variables of its branch does not stop a build tha
 	).rejects.toThrow(
 		/branch dev are not set in .* Run `neon env pull`, or .*: NEON_FUNCTION_API_URL\./,
 	);
+	// Nor does a host that sets only some of them.
+	await checkout(
+		{ NEON_FUNCTION_API_URL: "/", NEON_BRANCH: "dev" },
+		{ linked: true },
+	);
 	await expect(checkout({}, { linked: true })).rejects.toThrow(
 		"Run `neon env pull`",
 	);

@@ -73,10 +73,13 @@ export const branchIdentity = (project: Project): Variables =>
 	readVariables(project, Object.values(NEON_ENV_VAR_KEYS.branch));
 
 /** False on a host that only builds the frontend, also when `.neon` was uploaded to it. */
-export const hasBranchVariables = ({ dotenv }: Project): boolean =>
-	Object.values(NEON_ENV_VAR_KEYS.branch).some(
-		(key) => dotenv[key] || process.env[key],
-	);
+export const hasBranchIdentity = ({ dotenv }: Project): boolean => {
+	const source = sourceOf(dotenv);
+	return Object.values(NEON_ENV_VAR_KEYS.branch).every((key) => source[key]);
+};
+
+const sourceOf = (dotenv: Variables): Record<string, string | undefined> =>
+	Object.keys(dotenv).length > 0 ? dotenv : process.env;
 
 /**
  * Reads `keys` from the dotenv files, or from the environment when there are none. Fails when
@@ -87,8 +90,7 @@ function readVariables(
 	{ dir, dotenv, link }: Project,
 	keys: readonly string[],
 ): Variables {
-	const source: Record<string, string | undefined> =
-		Object.keys(dotenv).length > 0 ? dotenv : process.env;
+	const source = sourceOf(dotenv);
 
 	const missing = keys.filter((key) => !source[key]);
 	if (missing.length > 0) {
