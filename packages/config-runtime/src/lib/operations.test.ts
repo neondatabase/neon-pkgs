@@ -72,6 +72,27 @@ function seedProjectOn<T extends FakeNeonApi>(
 }
 
 describe("Auth settings", () => {
+	test("requires Apple's .p8 file contents before applying settings", async () => {
+		const { api, projectId } = seededFake();
+		const clientSecret = crypto.randomUUID();
+		const policy = defineConfig({
+			auth: {
+				socialProviders: {
+					apple: {
+						clientId: "app",
+						teamId: "team",
+						keyId: "key",
+						clientSecret,
+					},
+				},
+			},
+		});
+		await expect(
+			apply(policy, { api, projectId, branchId: "br-main" }),
+		).rejects.toThrow(/auth.socialProviders.apple.clientSecret.*\.p8/);
+		expect(api.history).toEqual([]);
+	});
+
 	test.each([
 		"http://localhost:3000",
 		"https://localhost",

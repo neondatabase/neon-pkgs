@@ -123,6 +123,16 @@ export function assertAuthCredentials(auth: AuthInput | undefined): void {
 	if (apple && apple.enabled !== false) {
 		check("socialProviders.apple.teamId", apple.teamId);
 		check("socialProviders.apple.keyId", apple.keyId);
+		if (
+			apple.clientSecret &&
+			!/^-----BEGIN PRIVATE KEY-----\r?\n[\s\S]+\r?\n-----END PRIVATE KEY-----$/.test(
+				apple.clientSecret.trim(),
+			)
+		) {
+			issues.push(
+				"auth.socialProviders.apple.clientSecret requires the PEM contents of the Apple .p8 private key. Neon generates the client JWT.",
+			);
+		}
 	}
 	const smtp = auth.emailProvider;
 	if (typeof smtp === "object") {

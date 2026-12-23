@@ -43,6 +43,6 @@ When Auth is enabled, `pullConfig` and `inspect` return `auth: true` in `config`
 const { config } = await inspect({ projectId, branchId, apiKey, authSettings: true });
 ```
 
-`apply` and `pushConfig` configure Auth when enabling it and treat subsequent differences as overrides. `plan` reports only detectable changes. Passing `updateExisting: true` explicitly also resends declared credentials that Neon masks. `PushResult.notices` reports when a child branch skips root-only plugins.
+`apply` and `pushConfig` configure Auth when enabling it and treat subsequent differences as overrides. `plan` reports only detectable changes. Passing `updateExisting: true` also resends declared credentials that Neon masks. Add `resendAuthSecrets: false` to approve visible changes without forcing a resend. `PushResult.notices` reports when a child branch skips root-only plugins.
 
 If an Auth update fails partway through, `error.details.applied` lists completed changes. Review the remaining changes with `plan` before retrying. Custom `NeonApi` adapters need `getNeonAuthSettings` and `updateNeonAuthSettings` for policies with Auth settings.

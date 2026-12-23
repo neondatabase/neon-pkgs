@@ -165,7 +165,7 @@ export type ServiceToggleInput = boolean | ServiceToggle;
 
 export interface AuthCredentials extends ServiceToggle {
 	clientId: string | undefined;
-	/** Neon masks the stored secret. Pass `--update-existing` to rotate it without changing another field. */
+	/** For Apple, supply the PEM contents of the .p8 private key. Neon creates the JWT. Pass `--update-existing` for secret-only rotation because Neon masks the stored value. */
 	clientSecret: string | undefined;
 }
 

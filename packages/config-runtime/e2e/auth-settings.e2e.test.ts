@@ -319,7 +319,8 @@ e2eTest(
 						clientId: "example-app",
 						teamId: "example",
 						keyId: "example",
-						clientSecret: secret,
+						// A valid envelope reaches the API, where the invalid key must fail.
+						clientSecret: `-----BEGIN PRIVATE KEY-----\n${secret}\n-----END PRIVATE KEY-----`,
 					},
 				},
 			},

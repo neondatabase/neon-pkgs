@@ -93,7 +93,7 @@ export interface PushConfigOptions {
 	 *     silently start mutating remote state).
 	 */
 	updateExisting?: boolean;
-	/** An automatic confirmation (for example `--yes`) must not rotate masked credentials. */
+	/** With `updateExisting`, resend declared masked credentials even if other fields match. Defaults to true. */
 	resendAuthSecrets?: boolean;
 	/**
 	 * Auto-confirm pushing to a protected branch.
