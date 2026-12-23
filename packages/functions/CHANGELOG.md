@@ -1,5 +1,11 @@
 # @neondatabase/functions
 
+## 0.12.0
+
+### Minor Changes
+
+- 220cc52: Add `toFunction` in `@neon/functions/effect`, which serves an Effect `HttpApi` from a Neon Function. `effect` is an optional peer dependency.
+
 ## 0.11.0
 
 ### Minor Changes
