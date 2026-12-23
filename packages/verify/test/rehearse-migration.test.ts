@@ -210,6 +210,38 @@ test("a failing statement names its migration and leaves the transaction closed"
 	expect(rows).toEqual([{ open: 0 }]);
 });
 
+test("a slow network does not make quick statements look blocking", async () => {
+	const pool = await testPool(tasks(1), { roundTripMs: 200 });
+	const statements = Array.from(
+		{ length: 9 },
+		(_, i) => `ALTER TABLE tasks ADD COLUMN extra_${i} int`,
+	);
+	const [report] = await rehearseMigration(pool, {
+		migrations: [{ name: "0001", statements }],
+	});
+	expect(report?.blocked).toHaveLength(1);
+	expect(report?.blocked[0]?.ms).toBeLessThan(200);
+});
+
+test("a slow network does not hide or stretch a lock that blocks", async () => {
+	const pool = await testPool(tasks(1), { roundTripMs: 200 });
+	const [report] = await rehearseMigration(pool, {
+		migrations: [
+			{
+				name: "0001",
+				statements: [
+					"ALTER TABLE tasks ADD COLUMN extra int",
+					"SELECT pg_sleep(1.2)",
+				],
+			},
+		],
+	});
+	const ms = report?.blocked[0]?.ms ?? 0;
+	expect(ms).toBeGreaterThanOrEqual(1200);
+	expect(ms).toBeLessThan(1400);
+	expect(report?.blocked[0]?.prolongedBy?.ms).toBeGreaterThanOrEqual(1200);
+});
+
 test("losing the observing connection is inconclusive", async () => {
 	const pool = await testPool(tasks(1));
 	pool.on("error", () => {});

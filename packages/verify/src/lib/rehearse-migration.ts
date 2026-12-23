@@ -262,14 +262,27 @@ function toBlockedWrites({
 
 interface HeldLock {
 	lock: TakenLock;
-	/** The current stretch of holding it is not in `lock` yet. */
-	since: number;
+	/** From the last sample without it. Nothing when an earlier statement took it. */
+	since?: number;
+	/** To the first sample after its release. Nothing while it is held. */
+	until?: number;
+}
+
+/** Times are those of the server's clock, in milliseconds. */
+interface Sample {
+	at: number;
+	/** When the session received its latest statement. */
+	started: number;
+	/** When it finished that statement, and nothing while it runs. */
+	finished: number | null;
+	/** The tables it holds a write-blocking lock on, by OID. */
+	locked: string[];
 }
 
 /** Follows the write-blocking table locks that one Postgres session holds. */
 class LockSampler {
 	/** By table OID. Locks stay here across statements until their transaction ends. */
-	readonly #held = new Map<string, HeldLock>();
+	readonly #held = new Map<string, TakenLock>();
 
 	constructor(
 		readonly observer: PoolClient,
@@ -279,85 +292,107 @@ class LockSampler {
 
 	/**
 	 * Runs `run`, adds the time that each lock was held meanwhile, and returns every lock that
-	 * `run` took. Time between two calls does not count, because it is spent here
-	 * and not in the migration.
+	 * `run` took. Only the time the server spent on the statement counts, so neither the
+	 * network nor the work between two statements makes a lock look longer.
 	 */
 	async during(
 		migration: string,
 		statement: string,
 		run: () => Promise<unknown>,
 	): Promise<TakenLock[]> {
+		const locks = new Map<string, HeldLock>(
+			[...this.#held].map(([oid, lock]) => [oid, { lock }]),
+		);
+		const released: HeldLock[] = [];
 		const taken: TakenLock[] = [];
-		const addTime = ({ lock, since }: HeldLock, until: number) => {
-			const ms = until - since;
-			if (taken.includes(lock)) lock.ms += ms;
-			else lock.later.push({ migration, statement, ms });
-		};
-		const start = performance.now();
-		for (const held of this.#held.values()) held.since = start;
 
-		let end: number | undefined;
+		let settled = false;
 		const running = run().finally(() => {
-			end = performance.now();
+			settled = true;
 		});
-		const settled = running.then(
+		const done = running.then(
 			() => {},
 			() => {},
 		);
 		let problem: InconclusiveError | undefined;
-		let previous = start;
+		let previous: Sample | undefined;
 		for (let last = false; !last && !problem; ) {
-			last = end !== undefined;
-			const at = performance.now();
-			if (at - previous > MAX_SAMPLE_GAP_MS) {
-				problem = new InconclusiveError(
-					`The locks went unobserved for ${Math.round(at - previous)} ms. Run the rehearsal closer to the database.`,
-				);
-				break;
-			}
-			let observed: Set<string>;
+			last = settled;
+			let sample: Sample;
 			try {
-				observed = await this.#sample();
+				sample = await this.#sample();
 			} catch (cause) {
 				problem = new InconclusiveError("Could not read pg_locks.", {
 					cause,
 				});
 				break;
 			}
+			const gap = previous ? sample.at - previous.at : 0;
+			if (gap > MAX_SAMPLE_GAP_MS) {
+				problem = new InconclusiveError(
+					`The locks went unobserved for ${Math.round(gap)} ms. Run the rehearsal closer to the database.`,
+				);
+				break;
+			}
 			// A lock counts from the last sample without it to the first one after its release, so
 			// it is not reported shorter than it was.
-			const seenUntil = end ?? performance.now();
-			for (const [oid, held] of this.#held) {
-				if (observed.has(oid)) continue;
-				addTime(held, seenUntil);
-				this.#held.delete(oid);
+			const locked = new Set(sample.locked);
+			for (const [oid, held] of locks) {
+				if (locked.has(oid)) continue;
+				released.push({ ...held, until: sample.at });
+				locks.delete(oid);
 			}
-			for (const oid of observed) {
+			for (const oid of locked) {
 				const table = this.tables.get(oid);
-				if (table === undefined || this.#held.has(oid)) continue;
+				if (table === undefined || locks.has(oid)) continue;
 				const lock = { statement, table, ms: 0, later: [] };
-				this.#held.set(oid, { lock, since: previous });
+				locks.set(oid, { lock, since: previous?.at });
 				taken.push(lock);
 			}
-			previous = at;
-			if (!last) await Promise.race([settled, delay(SAMPLE_INTERVAL_MS)]);
+			previous = sample;
+			if (!last) await Promise.race([done, delay(SAMPLE_INTERVAL_MS)]);
 		}
 		await running;
 		if (problem) throw problem;
-		for (const held of this.#held.values()) {
-			addTime(held, end ?? held.since);
+		// The last sample started after the statement finished, and nothing has run since.
+		const { started, finished } = previous ?? {};
+		if (started === undefined || typeof finished !== "number") {
+			throw new InconclusiveError(
+				"Postgres did not report how long a statement ran. Check that `track_activities` is on.",
+			);
 		}
+		for (const { lock, since, until } of [...released, ...locks.values()]) {
+			const from = Math.max(started, since ?? started);
+			const ms = Math.max(
+				0,
+				Math.min(finished, until ?? finished) - from,
+			);
+			if (taken.includes(lock)) lock.ms += ms;
+			else lock.later.push({ migration, statement, ms });
+		}
+		this.#held.clear();
+		for (const [oid, { lock }] of locks) this.#held.set(oid, lock);
 		return taken;
 	}
 
-	async #sample(): Promise<Set<string>> {
-		const { rows } = await this.observer.query<{ oid: string }>(
-			`SELECT relation::text AS oid FROM pg_locks
-			WHERE pid = $1 AND granted AND locktype = 'relation' AND mode = ANY($2)
-				AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
+	async #sample(): Promise<Sample> {
+		const { rows } = await this.observer.query<Sample>(
+			`SELECT
+				extract(epoch FROM statement_timestamp())::float8 * 1000 AS at,
+				extract(epoch FROM query_start)::float8 * 1000 AS started,
+				CASE WHEN state <> 'active'
+					THEN extract(epoch FROM state_change)::float8 * 1000 END AS finished,
+				ARRAY(
+					SELECT relation::text FROM pg_locks
+					WHERE pid = $1 AND granted AND locktype = 'relation' AND mode = ANY($2)
+						AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+				) AS locked
+			FROM pg_stat_activity WHERE pid = $1`,
 			[this.pid, WRITE_BLOCKING_MODES],
 		);
-		return new Set(rows.map(({ oid }) => oid));
+		const [sample] = rows;
+		if (!sample) throw new Error("The session of the migration ended.");
+		return sample;
 	}
 }
 
