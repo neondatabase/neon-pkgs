@@ -101,7 +101,8 @@ const runNode = (
 	{ cwd, env, signal }: RunOptions,
 ): Promise<number | NodeJS.Signals> =>
 	new Promise((resolve, reject) => {
-		// A test runner that is stopped can leave its workers behind, so they form a group.
+		// A test runner that is stopped can leave its workers behind, so they form a group. Such a
+		// group can't read from the terminal.
 		const detached = signal !== undefined && process.platform !== "win32";
 		// Not process.execPath, which is the CLI itself in the standalone binary.
 		const child = spawn("node", args, {
@@ -109,7 +110,7 @@ const runNode = (
 			env,
 			detached,
 			// stdout carries the report, which `--output json` consumers parse.
-			stdio: ["inherit", 2, 2],
+			stdio: [detached ? "ignore" : "inherit", 2, 2],
 		});
 		let killing: NodeJS.Timeout | undefined;
 		const kill = (name: NodeJS.Signals) => {
