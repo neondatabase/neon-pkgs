@@ -27,10 +27,9 @@ The Console also lets you copy the secret. See the
 [Realtime quickstart](https://neon.com/docs/realtime/quickstart).
 
 `createRealtime` and `createRealtimeClient` accept the URL as `https://` or
-`wss://` and always connect over `wss://`. In `@neon/realtime` 0.3.0 and
-earlier, the client passes the URL to `WebSocket` unchanged, and a browser whose
-`WebSocket` rejects `https://` stays in `connecting`. Upgrade, or change the
-scheme to `wss://`.
+`wss://` and connect over `wss://`. In `@neon/realtime` 0.3.0 and earlier, an
+`https://` URL leaves the client in `connecting` in Chrome before 125, Firefox
+before 124, and Safari before 17.3. Upgrade, or change the scheme to `wss://`.
 
 The URL isn't secret, so browser code can read it from a public variable your
 bundler exposes, such as `VITE_NEON_REALTIME_URL` in Vite or

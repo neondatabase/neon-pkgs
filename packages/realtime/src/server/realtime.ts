@@ -254,8 +254,8 @@ export interface RealtimeDirectServerOptions<
 /**
  * Create a server-only Realtime SDK.
  *
- * `seal()` performs local encryption and no network requests. Supplying a
- * WebSocket `url` additionally enables trusted direct subscriptions that mint
+ * `seal()` performs local encryption and no network requests. Supplying
+ * `url` additionally enables trusted direct subscriptions that mint
  * and refresh their own capabilities. Keep the project secret out of browser
  * bundles.
  *
