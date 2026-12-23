@@ -1,5 +1,18 @@
 # neon
 
+## 9.23.0
+
+### Minor Changes
+
+- 0a9b692: Configure Managed Better Auth in `neon.ts` with Better Auth options such as `auth.emailAndPassword.requireEmailVerification`. Preview changes with `neon config plan` and apply them with `neon deploy`.
+
+### Patch Changes
+
+- 6b049e3: Avoid repeating billing guidance in spending-limit errors.
+- Updated dependencies [0a9b692]
+  - @neon/config@1.19.0
+  - @neon/config-runtime@1.18.0
+
 ## 9.22.5
 
 ### Patch Changes
