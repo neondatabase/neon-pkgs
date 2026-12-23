@@ -114,11 +114,12 @@ test("prints what a migration breaks, how to do it in steps, and what was accept
             removes table "notes"
             changes the type of column "dueDate" of "tasks" from date to text
             requires column "owner" of "tasks", which has no default
-            The version that is deployed can still use the old schema.
-            Rename in steps, with a deploy after each: add the new one and write both, copy the old values and read the new one, make the old one optional and stop writing it, then drop it.
-            Remove in steps: make it optional, deploy code that no longer uses it, then drop it in a later migration.
-            Change a type in steps, with a deploy after each: add the new one and write both, copy the old values and read the new one, make the old one optional and stop writing it, then drop it.
+            The deployed version may still read or write the old schema.
+            Rename in steps, with a deploy after each: add the new one and write both, copy the old values and read the new one, stop writing the old one, then drop it.
+            Remove in steps: deploy code that no longer uses it, then drop it in a later migration.
+            Change a type in steps, with a deploy after each: add the new one and write both, copy the old values and read the new one, stop writing the old one, then drop it.
             Require a column in steps: add it as optional or with a default, deploy code that sets it, fill the empty rows, then require it in a later migration.
+            Make a required column optional before you deploy code that stops writing it.
             If the deployed version already works with this change, pass --accept-breaking='0001 add owner'
 0002  ok    removes table "notes" (accepted)
 0003  ok

@@ -78,11 +78,11 @@ const formatChange = (change: BreakingChange): string => {
 };
 
 const REPLACE =
-	"add the new one and write both, copy the old values and read the new one, make the old one optional and stop writing it, then drop it.";
+	"add the new one and write both, copy the old values and read the new one, stop writing the old one, then drop it.";
 
 const STEPS: Record<BreakingChange["change"], string> = {
 	removed:
-		"Remove in steps: make it optional, deploy code that no longer uses it, then drop it in a later migration.",
+		"Remove in steps: deploy code that no longer uses it, then drop it in a later migration.",
 	renamed: `Rename in steps, with a deploy after each: ${REPLACE}`,
 	retyped: `Change a type in steps, with a deploy after each: ${REPLACE}`,
 	required:
@@ -95,8 +95,13 @@ export const breakingReason = (
 	breaking: readonly BreakingChange[],
 ): string =>
 	[
-		"The version that is deployed can still use the old schema.",
+		"The deployed version may still read or write the old schema.",
 		...new Set(breaking.map(({ change }) => STEPS[change])),
+		...(breaking.some(({ change }) => change !== "required")
+			? [
+					"Make a required column optional before you deploy code that stops writing it.",
+				]
+			: []),
 		`If the deployed version already works with this change, pass --accept-breaking=${quoteFlagValue(migration)}`,
 	].join("\n");
 
