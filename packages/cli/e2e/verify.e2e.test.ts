@@ -140,6 +140,74 @@ describe.sequential("e2e — neon verify against the real API", () => {
 		await expectUntouched(before);
 	});
 
+	it("fails a migration that breaks the deployed version until it is accepted by name", async () => {
+		const before = await listBranches();
+		const args = migration(
+			"0001_expand",
+			"CREATE TABLE notes (id int PRIMARY KEY, body text NOT NULL); ALTER TABLE tasks ADD COLUMN draft text;",
+		);
+		const write = (name: string, sql: string) =>
+			writeFileSync(join(cwd, "0001_expand", `${name}.sql`), sql);
+		// Only code that is not deployed yet can use "draft".
+		write("0002_draft", "ALTER TABLE tasks RENAME COLUMN draft TO body");
+		write("0003_state", "ALTER TABLE tasks RENAME COLUMN status TO state");
+		write("0004_drop", "ALTER TABLE tasks DROP COLUMN state");
+		const options = { cwd, env: FLAG };
+
+		const failed = await runCli(args, options);
+		const change = {
+			change: "renamed",
+			table: "tasks",
+			column: "status",
+			to: "state",
+		};
+		expect(JSON.parse(failed.stdout), failed.stderr).toMatchObject({
+			status: "fail",
+			checks: [
+				{ name: "0001_expand", status: "ok", breaking: [] },
+				{ name: "0002_draft", status: "ok", breaking: [] },
+				{
+					name: "0003_state",
+					status: "fail",
+					breaking: [change],
+					reason: expect.stringContaining(
+						"--accept-breaking 0003_state",
+					),
+				},
+				{ name: "0004_drop", status: "ok", breaking: [] },
+			],
+		});
+		expect(failed.code).toBe(1);
+
+		const accept = (name: string) =>
+			runCli([...args, "--accept-breaking", name], {
+				...options,
+				json: false,
+			});
+		const other = await accept("0004_drop");
+		expect(other.stdout).toContain(
+			'0003_state   FAIL  renames column "status" of "tasks" to "state"\n',
+		);
+		expect(other.code).toBe(1);
+		const accepted = await accept("0003_state");
+		expect(accepted.stdout, accepted.stderr).toBe(
+			`0001_expand  ok
+0002_draft   ok
+0003_state   ok  renames column "status" of "tasks" to "state" (accepted)
+0004_drop    ok
+`,
+		);
+		expect(accepted.code).toBe(0);
+
+		const unknown = await accept("0003");
+		expect(unknown.stderr).toContain(
+			"Not a migration of this project: 0003\n",
+		);
+		expect(unknown.stderr).not.toContain("Created branch");
+		expect(unknown.code).toBe(1);
+		await expectUntouched(before);
+	});
+
 	it("names the statement that took a lock and the one that made it last", async () => {
 		const before = await listBranches();
 		const { code, stdout, stderr } = await runCli(

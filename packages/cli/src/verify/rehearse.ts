@@ -3,9 +3,11 @@ import {
 	type Migration,
 	type MigrationReport,
 	MigrationStatementError,
+	readSchema,
 	rehearseMigration,
 } from "@neon/verify";
 import pg from "pg";
+import { log } from "../log.js";
 import { stripLeadingCommentsAndWS } from "../psql/core/common.js";
 import type { CommonProps } from "../types.js";
 import type { ResolvedBranchRef } from "../utils/enrichers.js";
@@ -16,7 +18,7 @@ import {
 	readMigrations,
 } from "./migrations.js";
 import { withChildBranch } from "./rehearsal_branch.js";
-import type { Check } from "./report.js";
+import { breakingReason, type Check } from "./report.js";
 
 export type RehearseProps = CommonProps & {
 	projectId: string;
@@ -25,13 +27,20 @@ export type RehearseProps = CommonProps & {
 	roleName?: string;
 };
 
+type Limits = {
+	maxBlockedMs: number;
+	/** Names of the migrations that may break the deployed version. */
+	acceptBreaking: readonly string[];
+};
+
 /** One check per pending migration, measured on a temporary child of `parent`. */
 export const rehearsePendingMigrations = async (
 	props: RehearseProps,
 	parent: ResolvedBranchRef,
-	maxBlockedMs: number,
+	limits: Limits,
 ): Promise<Check[]> => {
 	const source = await readMigrations(process.cwd(), props.migrations);
+	assertNamed(source.migrations, limits.acceptBreaking);
 	if (source.migrations.length === 0) return [];
 	return withChildBranch(props, parent, async (branchId) => {
 		const { connectionUri } = await resolveConnectionUri({
@@ -47,11 +56,26 @@ export const rehearsePendingMigrations = async (
 		try {
 			await assertConnectedTo(pool, branchId);
 			const pending = await postgresSaid(pendingMigrations(pool, source));
-			return await rehearse(pool, source, pending, maxBlockedMs);
+			return await rehearse(pool, source, pending, limits);
 		} finally {
 			void pool.end();
 		}
 	});
+};
+
+/** One that is no longer pending passes, so the same command works after the migration ran. */
+const assertNamed = (
+	migrations: readonly Migration[],
+	accepted: readonly string[],
+): void => {
+	const names = migrations.map(({ name }) => name);
+	const unknown = accepted.filter((name) => !names.includes(name));
+	if (unknown.length === 0) return;
+	// Error telemetry sends the text of an error, so the names stay out of it.
+	log.info("Not a migration of this project: %s", unknown.join(", "));
+	throw new Error(
+		"--accept-breaking needs the name of a migration as `verify --migration` prints it.",
+	);
 };
 
 /** Error telemetry drops what follows "Postgres said:", which can name hosts, roles, and tables. */
@@ -86,9 +110,10 @@ const rehearse = async (
 	pool: pg.Pool,
 	source: MigrationSource,
 	pending: readonly Migration[],
-	maxBlockedMs: number,
+	limits: Limits,
 ): Promise<Check[]> => {
 	if (pending.length === 0) return [];
+	const deployed = await postgresSaid(readSchema(pool));
 	const batches = source.oneTransaction
 		? [pending]
 		: pending.map((migration) => [migration]);
@@ -101,10 +126,11 @@ const rehearse = async (
 					!source.oneTransaction && runsConcurrently(migrations)
 						? "none"
 						: "all",
+				deployed,
 			});
 			checks.push(
 				...reports.map((report) =>
-					checkOf(report, maxBlockedMs, migrations.length > 1),
+					checkOf(report, limits, migrations.length > 1),
 				),
 			);
 		} catch (error) {
@@ -129,21 +155,29 @@ export const runsConcurrently = (migrations: readonly Migration[]): boolean =>
 	);
 
 const checkOf = (
-	{ name, blocked }: MigrationReport,
-	maxBlockedMs: number,
+	{ name, blocked, breaking }: MigrationReport,
+	{ maxBlockedMs, acceptBreaking }: Limits,
 	sharedTransaction: boolean,
 ): Check => {
-	const failed = blocked.some(({ ms }) => ms > maxBlockedMs);
+	const blocksTooLong = blocked.some(({ ms }) => ms > maxBlockedMs);
+	const breaks = breaking.length > 0;
+	const accepted = breaks && acceptBreaking.includes(name);
+	const reasons = [
+		...(blocksTooLong && sharedTransaction ? [SHARED_TRANSACTION] : []),
+		...(breaks && !accepted ? [breakingReason(name, breaking)] : []),
+	];
 	return {
 		name,
-		status: failed ? "fail" : "ok",
-		...(failed && sharedTransaction ? { reason: SHARED_TRANSACTION } : {}),
+		status: blocksTooLong || (breaks && !accepted) ? "fail" : "ok",
+		...(reasons.length > 0 ? { reason: reasons.join("\n") } : {}),
 		blocked: blocked.map(({ table, statement, ms, prolongedBy }) => ({
 			table,
 			statement,
 			blocked_ms: ms,
 			...(prolongedBy === undefined ? {} : { prolonged_by: prolongedBy }),
 		})),
+		breaking,
+		...(accepted ? { breaking_accepted: true } : {}),
 	};
 };
 

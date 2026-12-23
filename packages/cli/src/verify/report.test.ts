@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { formatChecks, formatMs, reportOf } from "./report.js";
+import { breakingReason, formatChecks, formatMs, reportOf } from "./report.js";
 
 test("prints each table blocked longer than the limit under its migration", () => {
 	expect(
@@ -72,6 +72,56 @@ test("prints the statement that took a lock and the one that made it last", () =
             The lock was held while a later statement ran for 21 s:
             UPDATE B
             One transaction.
+`);
+});
+
+test("prints what a migration breaks, how to do it in steps, and what was accepted", () => {
+	const table = "tasks";
+	const breaking = [
+		{ change: "renamed", table, column: "title", to: "name" },
+		{ change: "renamed", table: '"Team"', to: "teams" },
+		{ change: "removed", table: "notes" },
+		{
+			change: "retyped",
+			table,
+			column: '"dueDate"',
+			from: "date",
+			to: "text",
+		},
+		{ change: "required", table, column: "owner" },
+	] as const;
+	expect(
+		formatChecks(
+			[
+				{
+					name: "0001",
+					status: "fail",
+					breaking: [...breaking],
+					reason: breakingReason("0001", breaking),
+				},
+				{
+					name: "0002",
+					status: "ok",
+					breaking: [breaking[2]],
+					breaking_accepted: true,
+				},
+				{ name: "0003", status: "ok", breaking: [] },
+			],
+			1000,
+		),
+	).toBe(`0001  FAIL  renames column "title" of "tasks" to "name"
+            renames table "Team" to "teams"
+            removes table "notes"
+            changes the type of column "dueDate" of "tasks" from date to text
+            requires column "owner" of "tasks", which has no default
+            The version that is deployed can still use the old schema.
+            Rename in steps: add the new name next to the old one, deploy code that uses it, then drop the old one in a later migration.
+            Remove in steps: deploy code that no longer uses it, then drop it in a later migration.
+            Change a type in steps: add a column with the new type, deploy code that uses it, then drop the old one in a later migration.
+            Require a column in steps: add it as optional or with a default, deploy code that sets it, then require it in a later migration.
+            If the deployed version already works with this change, pass --accept-breaking 0001.
+0002  ok    removes table "notes" (accepted)
+0003  ok
 `);
 });
 

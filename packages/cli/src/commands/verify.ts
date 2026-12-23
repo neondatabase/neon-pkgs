@@ -23,6 +23,7 @@ type VerifyProps = CommonProps & {
 	migration: boolean;
 	migrations?: string;
 	maxBlocked: number;
+	acceptBreaking?: string[];
 	databaseName?: string;
 	roleName?: string;
 	configDir?: string;
@@ -40,7 +41,7 @@ export const builder = (argv: yargs.Argv) =>
 		.options({
 			migration: {
 				describe:
-					"Apply the pending migrations to a temporary child of the linked branch and report how long each one blocks writes. Skips the type check and tests",
+					"Apply the pending migrations to a temporary child of the linked branch and report how long each one blocks writes and what it breaks for the version that is deployed. Skips the type check and tests",
 				type: "boolean",
 				default: false,
 			},
@@ -63,6 +64,13 @@ export const builder = (argv: yargs.Argv) =>
 					}
 					return Number(amount) * (unit === "s" ? 1000 : 1);
 				},
+			},
+			"accept-breaking": {
+				describe:
+					"Name of a migration that may break the deployed version, such as the last step of a planned change. Repeat it to name several",
+				type: "string",
+				array: true,
+				nargs: 1,
 			},
 			"project-id": {
 				describe: "Project ID (default: .neon, else NEON_PROJECT_ID)",
@@ -93,6 +101,13 @@ export const builder = (argv: yargs.Argv) =>
 		.check((args) => {
 			if (args.migrations === "") {
 				throw new Error("--migrations needs a directory.");
+			}
+			if (
+				args["accept-breaking"] &&
+				!args.migration &&
+				args.migrations === undefined
+			) {
+				throw new Error("--accept-breaking needs --migration.");
 			}
 			return true;
 		})
@@ -133,7 +148,10 @@ const rehearse = async (
 		import("../verify/rehearsal_branch.js"),
 	]);
 	try {
-		return await rehearsePendingMigrations(props, branch, props.maxBlocked);
+		return await rehearsePendingMigrations(props, branch, {
+			maxBlockedMs: props.maxBlocked,
+			acceptBreaking: props.acceptBreaking ?? [],
+		});
 	} catch (error) {
 		if (!(error instanceof Interrupted)) throw error;
 		log.error(error.message);

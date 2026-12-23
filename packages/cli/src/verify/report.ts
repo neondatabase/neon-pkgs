@@ -1,12 +1,18 @@
+import type { BreakingChange } from "@neon/verify";
+
 export type CheckStatus = "ok" | "fail" | "inconclusive";
 
 export type Check = {
 	name: string;
 	status: CheckStatus;
-	/** What `blocked` does not say about why it failed or was inconclusive. */
+	/** What the lists below do not say about why it failed or was inconclusive, and what to do. */
 	reason?: string;
 	/** Every existing table whose writes a migration blocked, also below the limit. */
 	blocked?: BlockedWrites[];
+	/** What the version that is deployed can't use after the migration. */
+	breaking?: BreakingChange[];
+	/** The user passed --accept-breaking for this migration, so `breaking` does not fail it. */
+	breaking_accepted?: true;
 };
 
 type BlockedWrites = {
@@ -49,6 +55,49 @@ export const formatMs = (ms: number): string =>
 		? `${ms} ms`
 		: `${Number((ms / 1000).toFixed(ms < 10_000 ? 1 : 0))} s`;
 
+/** Postgres already quotes a name that needs it. */
+const quoted = (name: string): string =>
+	name.includes('"') ? name : `"${name}"`;
+
+const formatChange = (change: BreakingChange): string => {
+	const object =
+		change.column === undefined
+			? `table ${quoted(change.table)}`
+			: `column ${quoted(change.column)} of ${quoted(change.table)}`;
+	switch (change.change) {
+		case "removed":
+			return `removes ${object}`;
+		case "renamed":
+			return `renames ${object} to ${quoted(change.to)}`;
+		case "retyped":
+			return `changes the type of ${object} from ${change.from} to ${change.to}`;
+		case "required":
+			return `requires ${object}, which has no default`;
+	}
+};
+
+const STEPS: Record<BreakingChange["change"], string> = {
+	removed:
+		"Remove in steps: deploy code that no longer uses it, then drop it in a later migration.",
+	renamed:
+		"Rename in steps: add the new name next to the old one, deploy code that uses it, then drop the old one in a later migration.",
+	retyped:
+		"Change a type in steps: add a column with the new type, deploy code that uses it, then drop the old one in a later migration.",
+	required:
+		"Require a column in steps: add it as optional or with a default, deploy code that sets it, then require it in a later migration.",
+};
+
+/** Why breaking changes fail a migration, and the way out. */
+export const breakingReason = (
+	migration: string,
+	breaking: readonly BreakingChange[],
+): string =>
+	[
+		"The version that is deployed can still use the old schema.",
+		...new Set(breaking.map(({ change }) => STEPS[change])),
+		`If the deployed version already works with this change, pass --accept-breaking ${migration}.`,
+	].join("\n");
+
 export const formatChecks = (
 	checks: readonly Check[],
 	maxBlockedMs: number,
@@ -61,8 +110,7 @@ export const formatChecks = (
 			...(check.blocked ?? [])
 				.filter(({ blocked_ms }) => blocked_ms > maxBlockedMs)
 				.flatMap(({ table, statement, blocked_ms, prolonged_by }) => [
-					// Postgres already quotes a name that needs it.
-					`blocked writes to ${table.includes('"') ? table : `"${table}"`} for ${formatMs(blocked_ms)}`,
+					`blocked writes to ${quoted(table)} for ${formatMs(blocked_ms)}`,
 					oneLine(statement),
 					...(prolonged_by === undefined
 						? []
@@ -71,6 +119,10 @@ export const formatChecks = (
 								oneLine(prolonged_by.statement),
 							]),
 				]),
+			...(check.breaking ?? []).map(
+				(change) =>
+					`${formatChange(change)}${check.breaking_accepted ? " (accepted)" : ""}`,
+			),
 			...(check.reason === undefined ? [] : check.reason.split("\n")),
 		];
 		const start = `${check.name.padEnd(nameWidth)}  ${label(check).padEnd(statusWidth)}`;
