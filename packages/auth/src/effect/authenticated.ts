@@ -14,6 +14,8 @@ import { createRemoteJWKSet, errors, jwtVerify } from "jose";
 export const User = Schema.Struct({
 	id: Schema.String,
 	email: Schema.String,
+	/** Missing when the bearer token does not say it, so compare it with `true`. */
+	emailVerified: Schema.optionalKey(Schema.Boolean),
 	name: Schema.String,
 });
 export type User = typeof User.Type;

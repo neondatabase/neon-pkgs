@@ -1,4 +1,7 @@
-import { expect, test } from "vitest";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { exportJWK, generateKeyPair, SignJWT } from "jose";
+import { expect, onTestFinished, test } from "vitest";
 import { cookieApi, tokenApi } from "./test-api";
 
 const origin = "https://app.example.com";
@@ -72,6 +75,36 @@ test("a token answers 503 while the keys cannot be fetched", async () => {
 		request("/me", { headers: { authorization: `Bearer ${token}` } }),
 	);
 	expect(response.status).toBe(503);
+});
+
+test("a token says whether the email is verified, or the user has no emailVerified", async () => {
+	const { privateKey, publicKey } = await generateKeyPair("EdDSA");
+	const keys = JSON.stringify({ keys: [await exportJWK(publicKey)] });
+	const server = createServer((_, response) => response.end(keys));
+	onTestFinished(() => void server.close());
+	await once(server.listen(0, "127.0.0.1"), "listening");
+	const address = server.address();
+	if (typeof address !== "object" || !address) throw new Error("No port");
+	const origin = `http://127.0.0.1:${address.port}`;
+	const { handler } = tokenApi({
+		NEON_AUTH_BASE_URL: `${origin}/neondb/auth`,
+		NEON_AUTH_JWKS_URL: `${origin}/jwks.json`,
+	});
+	const read = async (claims: Record<string, unknown>) => {
+		const user = { email: "ana@example.com", name: "Ana", ...claims };
+		const token = await new SignJWT(user)
+			.setProtectedHeader({ alg: "EdDSA" })
+			.setSubject("user-1")
+			.setIssuer(origin)
+			.setAudience(origin)
+			.setExpirationTime("1m")
+			.sign(privateKey);
+		const headers = { authorization: `Bearer ${token}` };
+		return (await handler(request("/me/verified", { headers }))).json();
+	};
+	expect(await read({ emailVerified: true })).toEqual({ value: true });
+	expect(await read({ emailVerified: false })).toEqual({ value: false });
+	expect(await read({})).toEqual({});
 });
 
 test.each([

@@ -40,9 +40,13 @@ const cookies = (response: Response) =>
 		.getSetCookie()
 		.map((cookie) => cookie.split(";")[0])
 		.join("; ");
-const withToken = (token: string, headers: Record<string, string> = {}) =>
+const withToken = (
+	token: string,
+	headers: Record<string, string> = {},
+	path = "/me",
+) =>
 	other.handler(
-		new Request("http://localhost:8788/me", {
+		new Request(`http://localhost:8788${path}`, {
 			headers: { authorization: `Bearer ${token}`, ...headers },
 		}),
 	);
@@ -80,6 +84,9 @@ test("the session cookie identifies the user on a read and a write", async () =>
 	const read = await get("/me", { cookie: session });
 	expect([read.status, await read.json()]).toEqual([200, email]);
 	expect((await post("/me", {}, { cookie: session })).status).toBe(200);
+	// Nobody has confirmed the address of this sign-up.
+	const verified = await get("/me/verified", { cookie: session });
+	expect(await verified.json()).toEqual({ value: false });
 });
 
 test("a session without its cached copy gets one from the response", async () => {
@@ -109,6 +116,11 @@ test("the issued token identifies the user in an API without the cookie", async 
 	const { token } = await issued.json();
 	const read = await withToken(token);
 	expect([read.status, await read.json()]).toEqual([200, email]);
+	const verified = await withToken(token, {}, "/me/verified");
+	expect(await verified.json()).toEqual({ value: false });
+
+	const [header, payload, signature] = token.split(".");
+	const claims = JSON.parse(Buffer.from(payload, "base64url").toString());
 
 	const expecting = (id: string) =>
 		withToken(token, { "x-expected-user-id": id });
@@ -119,8 +131,6 @@ test("the issued token identifies the user in an API without the cookie", async 
 		{ _tag: "WrongUser" },
 	]);
 
-	const [header, payload, signature] = token.split(".");
-	const claims = JSON.parse(Buffer.from(payload, "base64url").toString());
 	const forged = Buffer.from(
 		JSON.stringify({ ...claims, sub: "someone-else" }),
 	).toString("base64url");

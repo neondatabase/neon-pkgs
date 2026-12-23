@@ -408,11 +408,13 @@ export const { handler } = HttpRouter.toWebHandler(app);
 | Export | What it does |
 | --- | --- |
 | `Authenticated` | Middleware for endpoints that need a user. Answers 401 without one, 403 for a write from an origin that is not allowed, 412 for another user, and 503 when Neon Auth cannot be reached |
-| `CurrentUser` | The user in a handler: `id`, `email` and `name` |
+| `CurrentUser` | The user in a handler: `id`, `email`, `name` and `emailVerified`, which is missing when a bearer token does not carry it |
 | `WrongUser` | The error that answers 412 |
 | `Auth.layer({ origins })` | Backs `Authenticated` with the session cookie. Reads `NEON_AUTH_BASE_URL` and `NEON_AUTH_COOKIE_SECRET` |
 | `Auth.routes` | Serves the Neon Auth API under `/api/auth`, with `Cache-Control: no-store` |
 | `Authenticated.layerToken` | Backs `Authenticated` with a bearer token. Reads `NEON_AUTH_BASE_URL` and `NEON_AUTH_JWKS_URL` |
+
+Anyone can sign up with an email that is not theirs, so check that `emailVerified` is `true` before you use `email` for access, such as an invitation.
 
 `origins` lists the exact origins whose pages may write with the session cookie. Any other `POST`, `PUT`, `PATCH` or `DELETE` answers 403 and logs the origin, so include the one you develop on. When a page is on a different origin than the API, merge CORS headers into `app` as well:
 

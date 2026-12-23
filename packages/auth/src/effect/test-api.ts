@@ -13,6 +13,11 @@ const api = HttpApi.make("test").add(
 		.add(
 			HttpApiEndpoint.get("read", "/me", { success: Schema.String }),
 			HttpApiEndpoint.post("write", "/me", { success: Schema.String }),
+			HttpApiEndpoint.get("verified", "/me/verified", {
+				success: Schema.Struct({
+					value: Schema.optionalKey(Schema.Boolean),
+				}),
+			}),
 		)
 		.middleware(Authenticated),
 );
@@ -20,7 +25,16 @@ const email = Effect.map(CurrentUser, (user) => user.email);
 const app = HttpApiBuilder.layer(api).pipe(
 	Layer.provide(
 		HttpApiBuilder.group(api, "me", (handlers) =>
-			handlers.handle("read", () => email).handle("write", () => email),
+			handlers
+				.handle("read", () => email)
+				.handle("write", () => email)
+				.handle("verified", () =>
+					Effect.map(CurrentUser, ({ emailVerified }) =>
+						emailVerified === undefined
+							? {}
+							: { value: emailVerified },
+					),
+				),
 		),
 	),
 	Layer.provide(HttpServer.layerServices),
