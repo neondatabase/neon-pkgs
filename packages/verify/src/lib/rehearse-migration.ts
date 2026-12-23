@@ -1,5 +1,11 @@
 import { setTimeout as delay } from "node:timers/promises";
 import type { Pool, PoolClient } from "pg";
+import {
+	type BreakingChange,
+	breakingChanges,
+	readSchema,
+	type Schema,
+} from "./breaking-changes.js";
 import { checkOut } from "./check-out.js";
 import { InconclusiveError } from "./inconclusive-error.js";
 
@@ -18,6 +24,11 @@ export interface RehearseMigrationOptions {
 	 * transaction ends, so this decides how long writes are blocked.
 	 */
 	transaction?: "all" | "each" | "none";
+	/**
+	 * The schema that `breaking` compares with, from `readSchema`. Default: the one before the
+	 * first migration. Pass it when you rehearse the pending migrations in several calls.
+	 */
+	deployed?: Schema;
 }
 
 export interface BlockedWrites {
@@ -37,6 +48,8 @@ export interface MigrationReport {
 	name: string;
 	/** Every existing table whose writes the migration blocked. */
 	blocked: BlockedWrites[];
+	/** What code written for the `deployed` schema can't use after this migration. */
+	breaking: BreakingChange[];
 }
 
 /** A migration statement failed. `cause` is the Postgres error. */
@@ -55,15 +68,21 @@ export class MigrationStatementError extends Error {
 
 /**
  * Applies `migrations` to the database behind `pool` and reports how long each statement
- * held a table lock that blocks writes. The migrations are committed, so use a disposable
- * copy of the database that holds realistic data, over a direct connection.
+ * held a table lock that blocks writes, and what the code that is deployed can't use any more.
+ * The migrations are committed, so use a disposable copy of the database that holds realistic
+ * data, over a direct connection.
  *
  * @throws {MigrationStatementError} when a statement fails.
- * @throws {InconclusiveError} when the locks could not be observed throughout.
+ * @throws {InconclusiveError} when the locks could not be observed throughout, or the
+ * schema could not be read.
  */
 export async function rehearseMigration(
 	pool: Pool,
-	{ migrations, transaction = "all" }: RehearseMigrationOptions,
+	{
+		migrations,
+		transaction = "all",
+		deployed: given,
+	}: RehearseMigrationOptions,
 ): Promise<MigrationReport[]> {
 	if ((pool.options.max ?? 10) < 2) {
 		throw new TypeError(
@@ -86,7 +105,15 @@ export async function rehearseMigration(
 			pid,
 			await tableNames(observer),
 		);
-		const reports: { name: string; locks: TakenLock[] }[] = [];
+		const reports: {
+			name: string;
+			locks: TakenLock[];
+			breaking: Map<string, BreakingChange>;
+		}[] = [];
+		// On the session, which sees what it has not committed yet.
+		const before = await schemaOf(session);
+		const deployed = given ?? before;
+		let broken = breakingChanges(deployed, before);
 		const run: Run = async (name, statement) => {
 			const taken = await locks.during(name, statement, () =>
 				session.query(statement).catch((cause: unknown) => {
@@ -107,7 +134,11 @@ export async function rehearseMigration(
 			const isFirst = transaction === "each" || i === 0;
 			const isLast =
 				transaction === "each" || i === migrations.length - 1;
-			const report: (typeof reports)[number] = { name, locks: [] };
+			const report: (typeof reports)[number] = {
+				name,
+				locks: [],
+				breaking: new Map(),
+			};
 			reports.push(report);
 			if (transaction !== "none" && isFirst) await session.query("BEGIN");
 			for (const statement of statements) {
@@ -117,12 +148,24 @@ export async function rehearseMigration(
 						: await run(name, statement);
 				report.locks.push(...taken);
 			}
+			const nowBroken = breakingChanges(
+				deployed,
+				await schemaOf(session),
+			);
+			for (const [key, change] of nowBroken) {
+				if (!broken.has(key)) report.breaking.set(key, change);
+			}
+			broken = nowBroken;
 			if (transaction !== "none" && isLast) await run(name, COMMIT);
 		}
 		finished = true;
-		return reports.map(({ name, locks }) => ({
+		return reports.map(({ name, locks, breaking }) => ({
 			name,
 			blocked: locks.map(toBlockedWrites),
+			breaking: [...breaking]
+				// Nobody sees what a later migration of the same transaction undoes.
+				.filter(([key]) => transaction !== "all" || broken.has(key))
+				.map(([, change]) => change),
 		}));
 	} finally {
 		releaseSession({ reusable: finished });
@@ -306,6 +349,11 @@ class LockSampler {
 		return new Set(rows.map(({ oid }) => oid));
 	}
 }
+
+const schemaOf = (session: PoolClient): Promise<Schema> =>
+	readSchema(session).catch((cause: unknown) => {
+		throw new InconclusiveError("Could not read the schema.", { cause });
+	});
 
 async function backendPid(client: PoolClient): Promise<number> {
 	const { rows } = await client.query<{ pid: number }>(

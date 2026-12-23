@@ -1,4 +1,9 @@
 export {
+	type BreakingChange,
+	readSchema,
+	type Schema,
+} from "./lib/breaking-changes.js";
+export {
 	type BuffersReadOptions,
 	type BuffersReadResult,
 	buffersRead,

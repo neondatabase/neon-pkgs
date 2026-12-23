@@ -10,7 +10,7 @@ This package is not published yet.
 | --- | --- |
 | [`race`](#race) | What each call returned, after all of them waited on the same lock |
 | [`countQueries`](#countqueries) | The number of SQL statements a call sends |
-| [`rehearseMigration`](#rehearsemigration) | How long each statement blocks writes, per table |
+| [`rehearseMigration`](#rehearsemigration) | How long each statement blocks writes, per table, and what breaks deployed code |
 | [`buffersRead`](#buffersread) | The buffers a query touches as its table grows |
 
 A helper that cannot measure what it promises throws `InconclusiveError`. Its message says what to change.
@@ -60,7 +60,11 @@ const reports = await rehearseMigration(pool, {
     },
   ],
 });
-// [{ name: "0008_task_status", blocked: [{ statement: "ALTER TABLE tasks …", table: "tasks", ms: 14012 }] }]
+// [{
+//   name: "0008_task_status",
+//   blocked: [{ statement: "ALTER TABLE tasks …", table: "tasks", ms: 14012 }],
+//   breaking: [{ change: "retyped", table: "tasks", column: "status", from: "text", to: "integer" }],
+// }]
 ```
 
 **It commits the migrations.** Point `pool` at a disposable copy that holds realistic data, such as a new Neon branch, over a direct connection. The pool needs two connections.
@@ -83,6 +87,28 @@ When the later statements in the transaction together held a lock longer than th
   table: "tasks",
   ms: 21040,
   prolongedBy: { migration: "0002_backfill", statement: "UPDATE tasks SET …", ms: 20990 },
+}
+```
+
+`breaking` lists what the code that is deployed now can't use after the migration:
+
+| `change` | Meaning | Other fields |
+| --- | --- | --- |
+| `"removed"` | The table or column is gone | `table`, `column?` |
+| `"renamed"` | It has another name or schema | `table`, `column?`, `to` |
+| `"retyped"` | The new type does not take or return every value as before | `table`, `column`, `from`, `to` |
+| `"required"` | The column is `NOT NULL` without a default, and was not before | `table`, `column` |
+
+An entry without `column` is about the table. A new table, an optional column, a wider `varchar` or `numeric` and a new enum value are not listed. `integer` to `bigint` is, because node-postgres returns a `bigint` as a string. Constraints, triggers, functions and views are not compared.
+
+Every migration is compared with the schema before the first one, so a column that one pending migration adds and the next one renames is not listed. To rehearse them in several calls, pass that schema to each:
+
+```ts
+import { readSchema, rehearseMigration } from "@neon/verify";
+
+const deployed = await readSchema(pool);
+for (const migration of pending) {
+  await rehearseMigration(pool, { migrations: [migration], deployed });
 }
 ```
 
