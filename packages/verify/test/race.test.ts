@@ -96,6 +96,8 @@ test("two waiting sessions of one call do not stand in for another call", async 
 	const pool = await testPool(seats);
 	const update = () =>
 		pool.query("UPDATE workspaces SET seats = 0 WHERE id = 1");
+	// Open connections, so that both updates wait before the next call starts.
+	await Promise.all([1, 2, 3].map(() => pool.query("SELECT pg_sleep(0.1)")));
 	const racing = race<unknown>(pool, {
 		hold: (client) =>
 			client.query("SELECT 1 FROM workspaces WHERE id = 1 FOR UPDATE"),
