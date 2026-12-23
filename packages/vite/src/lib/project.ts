@@ -72,9 +72,8 @@ export const branchVariables = (project: Project): Variables =>
 export const branchIdentity = (project: Project): Variables =>
 	readVariables(project, Object.values(NEON_ENV_VAR_KEYS.branch));
 
-/** False on a host that only builds the frontend. There, nothing names a branch. */
-export const hasBranchIdentity = ({ dotenv, link }: Project): boolean =>
-	link.branch !== undefined ||
+/** False on a host that only builds the frontend, also when `.neon` was uploaded to it. */
+export const hasBranchVariables = ({ dotenv }: Project): boolean =>
 	Object.values(NEON_ENV_VAR_KEYS.branch).some(
 		(key) => dotenv[key] || process.env[key],
 	);

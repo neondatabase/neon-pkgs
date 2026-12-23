@@ -1,7 +1,7 @@
 import { deployedUrls } from "./function-urls.js";
 import {
 	FRONTEND_FUNCTION,
-	hasBranchIdentity,
+	hasBranchVariables,
 	type Project,
 } from "./project.js";
 
@@ -10,8 +10,8 @@ export type FunctionUrls = Record<string, string | null>;
 
 /**
  * The URL of every Function for a build: the value of `NEON_FUNCTION_<SLUG>_URL`, and
- * otherwise the URL on the linked branch. A build on another host has no linked branch, so it
- * needs the variable of each Function that the browser calls. `api` is always one of them.
+ * otherwise the URL on the linked branch. A build on another host has no branch variables, so
+ * it needs the variable of each Function that the browser calls. `api` is always one of them.
  */
 export async function buildUrls(
 	project: Project,
@@ -25,18 +25,23 @@ export async function buildUrls(
 	}
 	const unknown = Object.keys(urls).filter((slug) => urls[slug] === null);
 	if (unknown.length === 0) return urls;
-	if (hasBranchIdentity(project)) {
+	// Without any URL, the branch is more likely to be missing than not needed.
+	const hasNone = unknown.length === Object.keys(urls).length;
+	const { branch } = project.link;
+	if (hasBranchVariables(project) || (hasNone && branch !== undefined)) {
 		return { ...urls, ...(await deployedUrls(project, unknown)) };
 	}
 
 	const missing = unknown.filter((slug) => slug !== FRONTEND_FUNCTION);
 	if (missing.length === 0) return urls;
 	const names = missing.map(variableOf).join(", ");
-	// Without any URL, the branch is more likely to be missing than not needed.
-	const hasNone = unknown.length === Object.keys(urls).length;
 	if (hasNone || missing.includes("api")) {
+		const problem =
+			branch === undefined
+				? `No Neon branch is linked in ${project.dir}. Run \`neon link\``
+				: `The variables of branch ${branch} are not set in ${project.dir}. Run \`neon env pull\``;
 		throw new Error(
-			`No Neon branch is linked in ${project.dir}. Run \`neon link\`, or give the build the URL of each Function that the browser calls: ${names}.`,
+			`${problem}, or give the build the URL of each Function that the browser calls: ${names}.`,
 		);
 	}
 	warn(

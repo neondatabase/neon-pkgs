@@ -144,7 +144,7 @@ The build fails when browser code imports `neon.ts`, the source of a Function or
 
 ### On another host
 
-A build without a linked branch, such as one on the host of the frontend, takes the URL of each Function from a variable:
+A build without the variables of a branch, such as one on the host of the frontend, takes the URL of each Function from a variable:
 
 ```sh
 NEON_FUNCTION_API_URL=https://api.example.com

@@ -4,10 +4,13 @@ import { build } from "vite";
 import { expect, test, vi } from "vitest";
 import { branch, collectLogs, copyFixture, viteConfig } from "./app";
 
-/** A checkout on a host that knows nothing of the Neon branch. */
-async function checkout(variables: Record<string, string>) {
+/** A checkout on a host that knows nothing of the Neon branch, or only what `.neon` says. */
+async function checkout(
+	variables: Record<string, string>,
+	{ linked = false } = {},
+) {
 	const root = await copyFixture({});
-	await rm(join(root, ".neon"));
+	if (!linked) await rm(join(root, ".neon"));
 	await rm(join(root, ".env.local"));
 	return buildWith(root, variables);
 }
@@ -68,6 +71,27 @@ test("a build without a branch or variables names every one it needs", async () 
 	await expect(
 		checkout({ NEON_FUNCTION_CHAT_URL: "https://chat.example.com" }),
 	).rejects.toThrow(/: NEON_FUNCTION_API_URL\./);
+});
+
+test("a .neon file without the variables of its branch does not stop a build that has URLs", async () => {
+	const { script, warnings } = await checkout(
+		{ NEON_FUNCTION_API_URL: "https://api.example.com" },
+		{ linked: true },
+	);
+	expect(warnings).toContain("The build has no URL for chat.");
+	const functionUrl = await run(script, "https://app.example.com");
+	expect(functionUrl("api")).toBe("https://api.example.com");
+	await expect(
+		checkout(
+			{ NEON_FUNCTION_CHAT_URL: "https://chat.example.com" },
+			{ linked: true },
+		),
+	).rejects.toThrow(
+		/branch dev are not set in .* Run `neon env pull`, or .*: NEON_FUNCTION_API_URL\./,
+	);
+	await expect(checkout({}, { linked: true })).rejects.toThrow(
+		"Run `neon env pull`",
+	);
 });
 
 test("a Function that the browser may not call is a warning, and an error when it is called", async () => {
