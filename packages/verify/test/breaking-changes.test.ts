@@ -159,6 +159,7 @@ test("additions and wider types break nothing", async () => {
 				"ALTER TABLE tasks ALTER COLUMN title DROP NOT NULL",
 				"ALTER TABLE tasks ALTER COLUMN title TYPE varchar",
 				"ALTER TYPE status ADD VALUE 'blocked'",
+				"ALTER TYPE status RENAME TO task_status",
 				"CREATE INDEX ON tasks (title)",
 			],
 		]),
@@ -178,6 +179,32 @@ test("an enum that is created again with every value breaks nothing", async () =
 	]);
 	expect(await breaking([replace("'todo'")])).toMatchObject([
 		[{ change: "retyped", to: "status (todo)" }],
+	]);
+});
+
+test("a domain is compared by the type below it", async () => {
+	const pool = await testPool(`
+		CREATE DOMAIN code AS varchar(20);
+		CREATE TABLE coupons (code code, codes code[], note varchar(20));
+	`);
+	const [report] = await rehearseMigration(pool, {
+		migrations: [
+			{
+				name: "0001",
+				statements: [
+					"ALTER TABLE coupons ALTER COLUMN note TYPE code",
+					"ALTER DOMAIN code RENAME TO code_old",
+					"CREATE DOMAIN code AS varchar(5)",
+					"ALTER TABLE coupons ALTER COLUMN code TYPE code",
+					"ALTER TABLE coupons ALTER COLUMN codes TYPE code[]",
+				],
+			},
+		],
+	});
+	const [from, to] = [20, 5].map((n) => `character varying(${n})`);
+	expect(report?.breaking).toMatchObject([
+		{ column: "code", from: `code (${from})`, to: `code (${to})` },
+		{ column: "codes", from: `code[] (${from})`, to: `code[] (${to})` },
 	]);
 });
 

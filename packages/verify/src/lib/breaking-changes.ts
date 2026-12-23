@@ -25,11 +25,13 @@ export interface Column {
 	required: boolean;
 	/** As in SQL. A migration that sets the search path changes how it reads. */
 	type: string;
-	/** Schema and name of the type, or of the values in an array. */
+	/** Schema and name of the type below any domain and array. */
 	base: string;
 	isArray: boolean;
 	/** `-1` without a length or precision. */
 	modifier: number;
+	/** `base` as in SQL, with its length or precision. */
+	below: string;
 	/** The values of an enum, also of one in an array or a domain. */
 	values: string[] | null;
 }
@@ -64,24 +66,30 @@ export async function readSchema(client: Pool | ClientBase): Promise<Schema> {
 		columns: (Column & { name: string })[];
 	}>(`
 		WITH RECURSIVE
-			part (type, oid, element) AS (
-				SELECT atttypid, atttypid, false FROM pg_attribute WHERE attnum > 0 GROUP BY 1
+			part (type, oid, modifier, element) AS (
+				SELECT atttypid, atttypid, -1, false FROM pg_attribute WHERE attnum > 0 GROUP BY 1
 				UNION ALL
-				SELECT part.type, inner_type.oid, element OR t.typbasetype = 0
+				SELECT part.type, inner_type.oid,
+					CASE WHEN t.typbasetype <> 0 THEN t.typtypmod ELSE part.modifier END,
+					element OR t.typbasetype = 0
 				FROM part JOIN pg_type AS t ON t.oid = part.oid
 					JOIN pg_type AS inner_type ON inner_type.oid = CASE
 						WHEN t.typbasetype <> 0 THEN t.typbasetype
 						WHEN t.typcategory = 'A' THEN t.typelem
 					END
 			),
-			type AS MATERIALIZED (
-				SELECT part.type AS oid,
-					bool_or(t.typnotnull AND NOT element) AS required,
+			required AS MATERIALIZED (
+				SELECT DISTINCT part.type FROM part JOIN pg_type AS t ON t.oid = part.oid
+				WHERE t.typnotnull AND NOT element
+			),
+			value AS MATERIALIZED (
+				SELECT part.*, concat(t.typnamespace::regnamespace, '.', t.typname) AS base,
 					(
 						SELECT json_agg(enumlabel ORDER BY enumsortorder) FROM pg_enum
-						WHERE enumtypid = ANY(array_agg(part.oid))
+						WHERE enumtypid = t.oid
 					) AS "values"
-				FROM part JOIN pg_type AS t ON t.oid = part.oid GROUP BY part.type
+				FROM part JOIN pg_type AS t ON t.oid = part.oid
+				WHERE t.typbasetype = 0 AND (t.typcategory <> 'A' OR t.typelem = 0)
 			)
 		SELECT c.oid::text AS id, n.nspname AS schema, c.relname AS "table",
 			quote_ident(n.nspname) AS "schemaLabel", quote_ident(c.relname) AS "tableLabel",
@@ -90,23 +98,21 @@ export async function readSchema(client: Pool | ClientBase): Promise<Schema> {
 				'id', a.attnum,
 				'name', a.attname,
 				'label', quote_ident(a.attname),
-				'required', (a.attnotnull OR type.required)
+				'required', (a.attnotnull OR required.type IS NOT NULL)
 					AND NOT a.atthasdef AND a.attidentity = '' AND t.typdefault IS NULL,
 				'type', format_type(a.atttypid, a.atttypmod),
-				'base', concat(v.typnamespace::regnamespace, '.', v.typname),
-				'isArray', v.oid <> t.oid,
-				'modifier', a.atttypmod,
-				'values', type."values"
-			) ORDER BY a.attnum) FILTER (WHERE v.oid IS NOT NULL), '[]') AS columns
+				'base', value.base,
+				'isArray', value.element,
+				'modifier', greatest(a.atttypmod, value.modifier),
+				'below', format_type(value.oid, greatest(a.atttypmod, value.modifier)),
+				'values', value."values"
+			) ORDER BY a.attnum) FILTER (WHERE value.oid IS NOT NULL), '[]') AS columns
 		FROM pg_class AS c JOIN pg_namespace AS n ON n.oid = c.relnamespace
 			LEFT JOIN pg_attribute AS a
 				ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
 			LEFT JOIN pg_type AS t ON t.oid = a.atttypid
-			LEFT JOIN type ON type.oid = t.oid
-			LEFT JOIN pg_type AS v ON v.oid = CASE
-				WHEN t.typcategory = 'A' AND t.typtype = 'b' THEN t.typelem
-				ELSE t.oid
-			END
+			LEFT JOIN required ON required.type = t.oid
+			LEFT JOIN value ON value.type = t.oid
 		WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
 			AND n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'
 		GROUP BY c.oid, n.nspname
@@ -187,7 +193,7 @@ export function breakingChanges(
 			if (!isCompatible(was, is)) {
 				const [from, to] =
 					was.type === is.type
-						? [withValues(was), withValues(is)]
+						? [inDetail(was), inDetail(is)]
 						: [was.type, is.type];
 				found.set(`${at} retyped`, {
 					change: "retyped",
@@ -220,8 +226,8 @@ export function breakingChanges(
 	return found;
 }
 
-const withValues = ({ type, values }: Column) =>
-	values ? `${type} (${values.join(", ")})` : type;
+const inDetail = ({ type, below, values }: Column) =>
+	`${type} (${values?.join(", ") ?? below})`;
 
 /** Types whose values a client reads and writes the same way, from narrow to wide. */
 const WIDER: Record<string, string> = {
@@ -232,16 +238,17 @@ const WIDER: Record<string, string> = {
 
 function isCompatible(was: Column, is: Column): boolean {
 	if (was.isArray !== is.isArray) return false;
+	// Whatever the enum is called: a client sends and gets its values as text.
+	if (was.values && is.values) {
+		const values = new Set(is.values);
+		return was.values.every((value) => values.has(value));
+	}
 	if (WIDER[was.base] === is.base) return true;
 	const hasNoLimit = is.modifier === -1;
 	if (WIDER[is.base] === was.base) {
 		return is.base === "pg_catalog.varchar" && hasNoLimit;
 	}
 	if (was.base !== is.base) return false;
-	if (was.values && is.values) {
-		const values = new Set(is.values);
-		return was.values.every((value) => values.has(value));
-	}
 	if (hasNoLimit || is.modifier === was.modifier) return true;
 	if (TEMPORAL.test(is.base)) {
 		return is.modifier >= (was.modifier === -1 ? 6 : was.modifier);

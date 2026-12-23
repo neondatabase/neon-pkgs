@@ -95,11 +95,11 @@ When the later statements in the transaction together held a lock longer than th
 | `change` | Meaning | Other fields |
 | --- | --- | --- |
 | `"removed"` | The table or column is gone | `table`, `column?` |
-| `"renamed"` | It has another name or schema | `table`, `column?`, `to` |
+| `"renamed"` | It has another name or schema, which `to` holds | `table`, `column?`, `to` |
 | `"retyped"` | The new type does not take or return every value as before | `table`, `column`, `from`, `to` |
 | `"required"` | The column is `NOT NULL` without a default, and was not before | `table`, `column` |
 
-An entry without `column` is about the table. A new table, an optional column, a wider `varchar` or `numeric` and a new enum value are not listed. `integer` to `bigint` is, because node-postgres returns a `bigint` as a string. Constraints, triggers, functions and views are not compared.
+An entry without `column` is about the table. Names are the old ones, quoted where SQL needs it, such as `'"dueDate"'`, and with the schema for a table outside `public`. A new table, an optional column, a wider `varchar` or `numeric` and a new enum value are not listed. `integer` to `bigint` is, because node-postgres returns a `bigint` as a string. Constraints, triggers, functions and views are not compared.
 
 Every migration is compared with the schema before the first one, so a column that one pending migration adds and the next one renames is not listed. To rehearse them in several calls, pass that schema to each:
 
