@@ -273,10 +273,20 @@ const checkOnTemporaryBranch = async (
 	const shellEnv = captureShellEnv();
 	loadDevEnvFiles(props, cwd);
 	const prepare = async () => {
+		const { data } = await props.apiClient.listProjectBranchDatabases(
+			props.projectId,
+			branchId,
+		);
+		// With a neondb it needs no choice, and then the Data API is read from that database.
+		const mustChoose = data.databases.every(
+			({ name }) => name !== "neondb",
+		);
 		const { vars } = await resolveNeonEnvVars({
 			...devEnvContext(props, branchId, cwd, shellEnv),
 			...(props.roleName ? { roleName: props.roleName } : {}),
-			...(props.databaseName ? { databaseName: props.databaseName } : {}),
+			...(props.databaseName && mustChoose
+				? { databaseName: props.databaseName }
+				: {}),
 			// Nothing of the linked branch is reused, or revoked because this branch replaces it.
 			env: {},
 			skipUndeployed: true,
@@ -299,7 +309,11 @@ const checkOnTemporaryBranch = async (
 	const project = { ...readTestEnvFiles(cwd), ...process.env };
 	const isolated = isolatedVars(project, vars, {
 		stale: staleBranchKeys(project, vars, branchId),
-		inheritedPassword,
+		credentials: [
+			inheritedPassword,
+			props.apiKey,
+			project.NEON_API_KEY ?? "",
+		],
 	});
 	if (isolated.emptied.length > 0) {
 		log.info(

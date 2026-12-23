@@ -17,6 +17,8 @@ test("tests get the variables of the temporary branch, and nothing of another on
 		PGPASSWORD: "parent-password",
 		OLD_PASSWORD: "inherited-password",
 		NEON_API_KEY: "napi_key",
+		API_URL:
+			"https://br-cool-lab-a1b2c3d4-api.compute.c-2.us-east-2.aws.neon.tech",
 		// About neither.
 		PATH: "/opt/ep-test-tools-v2/bin:/usr/bin",
 		DEMO_ORIGIN: "https://ep-demo-app-42.example.org",
@@ -35,7 +37,7 @@ test("tests get the variables of the temporary branch, and nothing of another on
 	expect(
 		isolatedVars(project, vars, {
 			stale: ["NEON_DATA_API_URL"],
-			inheritedPassword: "inherited-password",
+			credentials: ["inherited-password", "napi_key", ""],
 		}),
 	).toEqual({
 		vars: {
@@ -46,6 +48,7 @@ test("tests get the variables of the temporary branch, and nothing of another on
 			PGPASSWORD: "",
 			OLD_PASSWORD: "",
 			NEON_API_KEY: "",
+			API_URL: "",
 		},
 		emptied: [
 			"NEON_DATA_API_URL",
@@ -54,6 +57,7 @@ test("tests get the variables of the temporary branch, and nothing of another on
 			"PGPASSWORD",
 			"OLD_PASSWORD",
 			"NEON_API_KEY",
+			"API_URL",
 		],
 	});
 });
@@ -64,7 +68,7 @@ test("a variable that already names the temporary branch stays", () => {
 	expect(
 		isolatedVars({ COPY: url }, vars, {
 			stale: [],
-			inheritedPassword: "inherited-password",
+			credentials: ["inherited-password", "napi_key", ""],
 		}),
 	).toEqual({
 		vars,
@@ -99,7 +103,7 @@ test("the password of a local database is not a credential of the linked branch"
 	expect(
 		isolatedVars(project, vars, {
 			stale: [],
-			inheritedPassword: "inherited-password",
+			credentials: ["inherited-password", "napi_key", ""],
 		}).emptied,
 	).toEqual([]);
 });

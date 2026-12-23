@@ -101,25 +101,37 @@ const runNode = (
 	{ cwd, env, signal }: RunOptions,
 ): Promise<number | NodeJS.Signals> =>
 	new Promise((resolve, reject) => {
+		// A test runner that is stopped can leave its workers behind, so they form a group.
+		const detached = signal !== undefined && process.platform !== "win32";
 		// Not process.execPath, which is the CLI itself in the standalone binary.
 		const child = spawn("node", args, {
 			cwd,
 			env,
+			detached,
 			// stdout carries the report, which `--output json` consumers parse.
 			stdio: ["inherit", 2, 2],
 		});
 		let killing: NodeJS.Timeout | undefined;
+		const kill = (name: NodeJS.Signals) => {
+			if (!detached || child.pid === undefined) return child.kill(name);
+			try {
+				process.kill(-child.pid, name);
+			} catch {
+				// Nothing of the group is left.
+			}
+		};
 		const stop = () => {
-			child.kill();
-			killing = setTimeout(() => child.kill("SIGKILL"), KILL_AFTER_MS);
+			kill("SIGTERM");
+			killing = setTimeout(() => kill("SIGKILL"), KILL_AFTER_MS);
 		};
 		signal?.addEventListener("abort", stop, { once: true });
 		child.on("error", reject);
 		child.on("close", (code, killedBy) => {
 			clearTimeout(killing);
 			signal?.removeEventListener("abort", stop);
-			// Only now, so that nothing of the project still runs when the caller goes on.
-			if (signal?.aborted) reject(signal.reason);
-			else resolve(code ?? killedBy ?? 1);
+			if (!signal?.aborted) return resolve(code ?? killedBy ?? 1);
+			// Nothing of the project still runs when the caller goes on.
+			kill("SIGKILL");
+			reject(signal.reason);
 		});
 	});
