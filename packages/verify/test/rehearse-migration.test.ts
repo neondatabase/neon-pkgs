@@ -242,6 +242,18 @@ test("a slow network does not hide or stretch a lock that blocks", async () => {
 	expect(report?.blocked[0]?.prolongedBy?.ms).toBeGreaterThanOrEqual(1200);
 });
 
+test("a statement that nobody watched for a second is inconclusive", async () => {
+	const pool = await testPool(tasks(1), { roundTripMs: 2400 });
+	const lock =
+		"DO $$ BEGIN LOCK TABLE tasks; PERFORM pg_sleep(0.1); COMMIT; PERFORM pg_sleep(3); END $$";
+	await expect(
+		rehearseMigration(pool, {
+			migrations: [{ name: "0001", statements: [lock] }],
+			transaction: "none",
+		}),
+	).rejects.toThrow("The locks went unobserved for");
+});
+
 test("losing the observing connection is inconclusive", async () => {
 	const pool = await testPool(tasks(1));
 	pool.on("error", () => {});

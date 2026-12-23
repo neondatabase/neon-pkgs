@@ -95,7 +95,7 @@ test("a .neon file without the variables of its branch does not stop a build tha
 		{ linked: true },
 	);
 	await expect(checkout({}, { linked: true })).rejects.toThrow(
-		"Run `neon env pull`",
+		/Run `neon env pull`, or .*: NEON_FUNCTION_API_URL, NEON_FUNCTION_CHAT_URL\./,
 	);
 });
 

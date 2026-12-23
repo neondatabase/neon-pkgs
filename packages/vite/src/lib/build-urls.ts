@@ -25,17 +25,17 @@ export async function buildUrls(
 	}
 	const unknown = Object.keys(urls).filter((slug) => urls[slug] === null);
 	if (unknown.length === 0) return urls;
-	// Without any URL, the branch is more likely to be missing than not needed.
-	const hasNone = unknown.length === Object.keys(urls).length;
-	const { branch } = project.link;
-	if (hasBranchIdentity(project) || (hasNone && branch !== undefined)) {
+	if (hasBranchIdentity(project)) {
 		return { ...urls, ...(await deployedUrls(project, unknown)) };
 	}
 
 	const missing = unknown.filter((slug) => slug !== FRONTEND_FUNCTION);
 	if (missing.length === 0) return urls;
 	const names = missing.map(variableOf).join(", ");
+	// Without any URL, the branch is more likely to be missing than not needed.
+	const hasNone = unknown.length === Object.keys(urls).length;
 	if (hasNone || missing.includes("api")) {
+		const { branch } = project.link;
 		const problem =
 			branch === undefined
 				? `No Neon branch is linked in ${project.dir}. Run \`neon link\``

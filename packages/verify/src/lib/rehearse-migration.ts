@@ -315,6 +315,7 @@ class LockSampler {
 			() => {},
 		);
 		let problem: InconclusiveError | undefined;
+		let first: Sample | undefined;
 		let previous: Sample | undefined;
 		for (let last = false; !last && !problem; ) {
 			last = settled;
@@ -327,13 +328,9 @@ class LockSampler {
 				});
 				break;
 			}
-			const gap = previous ? sample.at - previous.at : 0;
-			if (gap > MAX_SAMPLE_GAP_MS) {
-				problem = new InconclusiveError(
-					`The locks went unobserved for ${Math.round(gap)} ms. Run the rehearsal closer to the database.`,
-				);
-				break;
-			}
+			first ??= sample;
+			problem = unobserved(previous?.at ?? sample.at, sample.at);
+			if (problem) break;
 			// A lock counts from the last sample without it to the first one after its release, so
 			// it is not reported shorter than it was.
 			const locked = new Set(sample.locked);
@@ -361,6 +358,8 @@ class LockSampler {
 				"Postgres did not report how long a statement ran. Check that `track_activities` is on.",
 			);
 		}
+		const late = first && unobserved(started, first.at);
+		if (late) throw late;
 		for (const { lock, since, until } of [...released, ...locks.values()]) {
 			const from = Math.max(started, since ?? started);
 			const ms = Math.max(
@@ -395,6 +394,13 @@ class LockSampler {
 		return sample;
 	}
 }
+
+const unobserved = (from: number, to: number): InconclusiveError | undefined =>
+	to - from > MAX_SAMPLE_GAP_MS
+		? new InconclusiveError(
+				`The locks went unobserved for ${Math.round(to - from)} ms. Run the rehearsal closer to the database.`,
+			)
+		: undefined;
 
 const schemaOf = (session: PoolClient): Promise<Schema> =>
 	readSchema(session).catch((cause: unknown) => {
