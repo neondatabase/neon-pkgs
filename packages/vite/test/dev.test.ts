@@ -151,12 +151,14 @@ test("the terminal shows the URL of each Function, and which one exits", async (
 test("editing the API definition updates call", async () => {
 	const root = await copyFixture();
 	const { server } = await startApp(root);
-	const path = join(root, "shared/api.ts");
-	const source = readFileSync(path, "utf8");
-	await writeFile(
-		path,
-		source.replace('"whoami", "/whoami"', '"me", "/whoami"'),
-	);
+	for (const [file, from, to] of [
+		["functions/api.ts", 'handle("whoami"', 'handle("me"'],
+		["shared/api.ts", '"whoami", "/whoami"', '"me", "/whoami"'],
+	] as const) {
+		const source = readFileSync(join(root, file), "utf8");
+		expect(source).toContain(from);
+		await writeFile(join(root, file), source.replace(from, to));
+	}
 	await vi.waitFor(async () => {
 		const { call } = clientOf(await server.ssrLoadModule("/web/main.ts"));
 		// @ts-expect-error the new name is not in the types of the fixture

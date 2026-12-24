@@ -126,7 +126,7 @@ const reply = await ana.fetch(`${functionUrl("chat")}/messages`, { method: "POST
 
 ## Build
 
-`vite build` writes static files. The URLs of one Neon branch are part of them, so each branch needs its own build, and the build prints the branch. It uses the variables that `neon env pull` wrote for the linked branch.
+`vite build` writes static files. The URLs of one Neon branch are part of them, so each branch needs its own build. It uses the variables that `neon env pull` wrote for the linked branch.
 
 When `neon.ts` declares a Function named `web`, it also writes that Function to its `source`:
 

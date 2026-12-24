@@ -31,7 +31,7 @@ export interface Project {
 	/** The content of every file that this was read from, by path. */
 	files: Record<string, string | undefined>;
 	/** The project and branch in `.neon`. */
-	link: { projectId?: string; branch?: string };
+	link: { branch?: string };
 }
 
 /** Finds the closest `neon.ts` at or above `root` and evaluates it with the dotenv files loaded. */
@@ -194,8 +194,5 @@ function readLink(dir: string): Project["link"] {
 		const value: unknown = Reflect.get(link, key);
 		return typeof value === "string" ? value : undefined;
 	};
-	return {
-		projectId: read("projectId"),
-		branch: read("branch") ?? read("branchId"),
-	};
+	return { branch: read("branch") ?? read("branchId") };
 }

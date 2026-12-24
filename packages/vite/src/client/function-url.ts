@@ -1,7 +1,7 @@
 import { apiByOrigin, functions } from "virtual:neon/functions";
 
 /** The host of the page forwards the requests for `api`, so they go to its own origin. */
-export const isApiForwarded = functions.api === "/";
+const isApiForwarded = functions.api === "/";
 
 /**
  * The URL of a Function in `neon.ts`, without a trailing slash. It is on localhost in

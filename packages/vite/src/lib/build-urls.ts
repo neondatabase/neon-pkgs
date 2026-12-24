@@ -37,7 +37,7 @@ export function buildUrls(
 	const isHosted = hasFrontend(project);
 	const functions: Record<string, string> = {};
 	if (!isHosted && slugs.includes("api")) functions.api = "/";
-	const onNeon = slugs.filter((slug) => functions[slug] === undefined);
+	const onNeon = slugs.filter((slug) => isHosted || slug !== "api");
 	if (onNeon.length === 0) return { functions, apiByOrigin: {} };
 
 	const branch = readBranch(project);
@@ -68,10 +68,24 @@ function readBranch(project: Project): Record<string, string | undefined> {
 	return { [ID]: process.env[ID], [SUFFIX]: process.env[SUFFIX] };
 }
 
+/** Every kind of branch, by the facts that `neon.ts` can read and the build does not know. */
+const BRANCH_KINDS = [true, false].flatMap((isDefault) =>
+	[true, false].flatMap((isProtected) =>
+		[{}, { parentId: "br-parent" }].flatMap((parent) =>
+			[{}, { expiresAt: "2100-01-01T00:00:00Z" }].map((expiry) => ({
+				isDefault,
+				isProtected,
+				...parent,
+				...expiry,
+			})),
+		),
+	),
+);
+
 /**
- * Where `api` is for a page on each custom domain of `web`. The build does not know if its
- * branch is the default or a protected one, and need not: it covers all four cases, and a page
- * is only on a domain that its branch owns.
+ * Where `api` is for a page on each custom domain of `web`. The build does not know which kind
+ * of branch it is for, and need not: it covers all of them, and a page is only on a domain that
+ * its branch owns.
  */
 function customDomains(
 	{ config, dotenv }: Project,
@@ -84,33 +98,29 @@ function customDomains(
 		);
 	}
 	const apiByOrigin: Record<string, string> = {};
-	for (const isDefault of [true, false]) {
-		for (const isProtected of [true, false]) {
-			const branch = { id, name: name ?? "", exists: true };
-			let functions: { slug: string; customDomains?: string[] }[] = [];
-			try {
-				functions =
-					resolveConfig(config, { ...branch, isDefault, isProtected })
-						.preview?.functions ?? [];
-			} catch {
-				// `neon.ts` can refuse a branch. If it refuses this one, the deploy says so.
+	for (const kind of BRANCH_KINDS) {
+		const branch = { id, name: name ?? "", exists: true, ...kind };
+		let functions: { slug: string; customDomains?: string[] }[] = [];
+		try {
+			functions = resolveConfig(config, branch).preview?.functions ?? [];
+		} catch {
+			// `neon.ts` can refuse a branch. If it refuses this one, the deploy says so.
+		}
+		const domainsOf = (slug: string) =>
+			functions.find((fn) => fn.slug === slug)?.customDomains ?? [];
+		const [domain] = domainsOf("api");
+		// Nobody can sign in on a domain of `web` alone, so a deploy refuses that.
+		if (domain === undefined) continue;
+		const api = `https://${domain}`;
+		for (const web of domainsOf(FRONTEND_FUNCTION)) {
+			const page = `https://${web}`;
+			const known = apiByOrigin[page] ?? api;
+			if (known !== api) {
+				throw new Error(
+					`neon.ts gives "web" the domain ${web} on branch ${name}, and "api" either ${known} or ${api}. Which one depends on more than the name of the branch, and the build knows only that. Choose both domains by name.`,
+				);
 			}
-			const domainsOf = (slug: string) =>
-				functions.find((fn) => fn.slug === slug)?.customDomains ?? [];
-			const [domain] = domainsOf("api");
-			// Nobody can sign in on a domain of `web` alone, so a deploy refuses that.
-			if (domain === undefined) continue;
-			const api = `https://${domain}`;
-			for (const web of domainsOf(FRONTEND_FUNCTION)) {
-				const page = `https://${web}`;
-				const known = apiByOrigin[page] ?? api;
-				if (known !== api) {
-					throw new Error(
-						`neon.ts gives "web" the domain ${web} on branch ${name}, and "api" either ${known} or ${api}, by whether the branch is the default or a protected one. The build does not know that. Choose both domains by the name of the branch.`,
-					);
-				}
-				apiByOrigin[page] = api;
-			}
+			apiByOrigin[page] = api;
 		}
 	}
 	return apiByOrigin;

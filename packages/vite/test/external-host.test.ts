@@ -190,17 +190,18 @@ test("a host that answers with its page instead of forwarding is one clear error
 	);
 });
 
-test.each([
+test.each<[kind: string, policy: string, others?: Record<string, string>]>([
 	["static domains", 'domains("example.com", "api.example.com")'],
 	[
-		"a policy by the default branch",
-		'({ isDefault, isProtected }) => isDefault && isProtected ? domains("example.com", "api.example.com") : domains("dev.example.org", "api.example.org")',
+		"a policy by facts that the build does not know",
+		'({ isDefault, isProtected, parentId, expiresAt }) => !isDefault && isProtected && parentId && expiresAt ? domains("example.com", "api.example.com") : domains("dev.example.org", "api.example.org")',
+		{ "https://dev.example.org": "https://api.example.org" },
 	],
 	[
 		"a policy by name that refuses some branches",
 		'({ name, isDefault, isProtected }) => { if (isDefault && !isProtected) throw new Error("no"); return domains(name === "dev" ? "example.com" : "wrong.example.com", "api.example.com"); }',
 	],
-])("next to web, api is on the custom domain only for a page on one: %s", async (kind, policy) => {
+])("next to web, api is on the custom domain only for a page on one: %s", async (kind, policy, others = {}) => {
 	const isStatic = kind === "static domains";
 	const root = await hosted(isStatic ? "" : `branch: ${policy},`);
 	if (isStatic) {
@@ -227,6 +228,9 @@ test.each([
 	const { on } = await buildWith(root);
 	const apiOf = (origin: string) => on(origin).functionUrl("api");
 	expect(apiOf("https://example.com")).toBe("https://api.example.com");
+	for (const [page, api] of Object.entries(others)) {
+		expect(apiOf(page)).toBe(api);
+	}
 	expect(on("https://example.com").functionUrl("chat")).toBe(
 		onNeon("chat", branch),
 	);
@@ -249,7 +253,7 @@ test("a policy that does not settle where api is for a page stops the build", as
 		),
 	);
 	await expect(buildWith(unsettled)).rejects.toThrow(
-		/"web" the domain dev\.example\.com .* Choose both domains by the name/,
+		/"web" the domain dev\.example\.com .* Choose both domains by name/,
 	);
 	// A deploy refuses `web` with a domain and `api` without one, so only the default is left.
 	const settled = await hosted(
