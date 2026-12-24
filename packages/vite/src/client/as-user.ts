@@ -120,7 +120,7 @@ export function asUser(
 			const request = new Request(input, init);
 			if (!takesToken(request.url)) {
 				throw new TypeError(
-					`fetch: ${request.url} is not on a Function other than "api", so it must not get the token`,
+					`fetch: ${request.url} is not on a Function other than "api", so it must not get the token. Use \`call\` for "api".`,
 				);
 			}
 			request.headers.set("authorization", `Bearer ${await token()}`);

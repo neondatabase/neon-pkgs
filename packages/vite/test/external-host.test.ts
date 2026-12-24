@@ -254,7 +254,7 @@ test("a policy that does not settle where api is for a page stops the build", as
 			`branch: ({ name, isDefault }) => ({ functions: { web: { customDomains: [\`\${name}.example.com\`] }, api: { customDomains: [${api}] } } }),`,
 		);
 		await expect(buildWith(root)).rejects.toThrow(
-			/"web" the domain dev\.example\.com .* Choose both domains by name/,
+			/"web" the domain dev\.example\.com .* Choose both domains by the same condition/,
 		);
 	}
 });

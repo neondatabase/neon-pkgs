@@ -41,8 +41,7 @@ export function neon({ api = "shared/api.ts" }: NeonOptions = {}): Plugin[] {
 		browserModules({
 			api: () => ({ name: api, path: resolve(project.dir, api) }),
 			functionUrls: () => functionUrls(),
-			isApiForwarded: () =>
-				config.command === "build" && !hasFrontend(project),
+			isApiForwarded: () => !hasFrontend(project),
 			projectDir: () => project.dir,
 			serverPaths: () => [
 				project.configPath,

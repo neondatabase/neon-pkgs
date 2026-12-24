@@ -46,7 +46,7 @@ const reply = await fetch(`${functionUrl("chat")}/messages`, { method: "POST" })
 | Where | `functionUrl("chat")` | `functionUrl("api")` |
 | --- | --- | --- |
 | Development | `http://localhost:8788` | `http://localhost:8787` |
-| Build, `neon.ts` has a Function `web` | Its URL on the Neon branch | The same, or its [custom domain](#custom-domains) next to the one of `web` |
+| Build, `neon.ts` has a Function `web` | Its URL on the Neon branch | The same. For a page on a [custom domain](#custom-domains) of `web`, the custom domain of `api` |
 | Build, [another host](#on-another-host) serves the pages | Its URL on the Neon branch | The origin of the page |
 
 `api` is the Function with the session cookie, which browsers send only to the site of the page. Every other Function takes a [token](#asuser), which works from any site.
@@ -126,7 +126,7 @@ const reply = await ana.fetch(`${functionUrl("chat")}/messages`, { method: "POST
 
 ## Build
 
-`vite build` writes static files. The URLs of one Neon branch are part of them, so each branch needs its own build. It uses the variables that `neon env pull` wrote for the linked branch.
+`vite build` writes static files. The URLs of one Neon branch are part of them, so each branch needs its own build. It uses the variables that `neon env pull` wrote for the linked branch. A dotenv file that sets `NEON_BRANCH_ID` has to agree with `.neon` and the environment. Without one, the environment decides, whatever `.neon` says.
 
 When `neon.ts` declares a Function named `web`, it also writes that Function to its `source`:
 
@@ -151,19 +151,17 @@ NEON_BRANCH_ID=br-cool-lab-a1b2c3d4
 NEON_FUNCTION_HOST_SUFFIX=.compute.c-2.us-east-2.aws.neon.tech
 ```
 
-The host has to forward `/api/*` to `https://<NEON_BRANCH_ID>-api<NEON_FUNCTION_HOST_SUFFIX>` and keep the path. The page and `api` are then on one origin, so sign-in works on every address of the host, previews included. **A host that can't forward requests can't offer sign-in.**
+The host has to forward `/api/*` to `https://<NEON_BRANCH_ID>-api<NEON_FUNCTION_HOST_SUFFIX>` and keep the path. Make the rule from the variables, in the build if the host's rules can't read them, so that each preview calls its own branch. The page and `api` are then on one origin, and `api` has to accept that origin as its [`APP_ORIGIN`](#before-a-deploy). **A host that can't forward requests can't offer sign-in.**
 
-- Every path of the API has to start with `/api/`. The build fails and names the endpoint otherwise.
-- `call` says so when the host answers with a page instead of forwarding.
+- Every path of the API has to start with `/api/`. Vite stops and names an endpoint that does not, also in development.
+- `call` says so when the host answers with a page instead of forwarding. `vite preview` does that, because it does not forward.
 - Long streams, WebSockets and large uploads belong in another Function. The browser calls that one directly, so they don't pass through the host.
-
-A dotenv file that sets `NEON_BRANCH_ID` has to agree with `.neon` and the environment. Without one, the environment decides, whatever `.neon` says.
 
 ### Custom domains
 
-Give `web` and `api` custom domains of one site, such as `example.com` and `api.example.com`. A page on `example.com` calls `api.example.com`. The same page on the Neon URL of `web` calls the Neon URL of `api`, so both addresses work when the CORS of `api` allows both origins. A page never reaches the `api` of another branch.
+Give `web` and `api` custom domains of one site, such as `example.com` and `api.example.com`. A page on `example.com` calls `api.example.com`. The same page on the Neon URL of `web` calls the Neon URL of `api`.
 
-The `branch` function in `neon.ts` can give each branch its own domains. Choose them by `name` or `isDefault`. The build does not know the ID of the parent or the expiration date.
+The `branch` function in `neon.ts` can give each branch its own domains. Choose the ones of `web` and `api` by the same condition, such as the name. With a `branch` function, the build also needs `NEON_BRANCH`, which `neon env pull` writes. It does not know the ID of the parent or the expiration date.
 
 ### Before a deploy
 
@@ -181,5 +179,5 @@ process.env.APP_ORIGIN = resolveAppOrigin(config, {
 
 `neon branches get <branch> --output json` prints these as `id`, `name`, `default` and `protected`.
 
-- With `web`, it returns the custom domain or the URL of `web`. It throws when `origin` is somewhere else, when only `web` has a custom domain, and when the two domains are different sites by the [public suffix list](https://publicsuffix.org), such as `one.co.uk` and `two.co.uk`.
+- With `web`, it returns the custom domain or the URL of `web`, which it makes from `NEON_FUNCTION_HOST_SUFFIX`. It throws when `origin` is somewhere else, when only `web` has a custom domain, and when the two domains are different sites by the [public suffix list](https://publicsuffix.org), such as `one.co.uk` and `two.co.uk`.
 - Without `web`, it returns `origin`, and throws when that is missing.

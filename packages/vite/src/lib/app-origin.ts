@@ -75,7 +75,7 @@ export function resolveAppOrigin(
 		domains.find((domain) => siteOf(domain) !== siteOf(apiDomain));
 	if (other) {
 		problems.push(
-			`${other} and ${apiDomain} are different sites. Two domains such as example.com and api.example.com are one site.`,
+			`"web" is on ${other} and "api" is on ${apiDomain}, which are different sites. Give them domains of one site in neon.ts, such as example.com and api.example.com.`,
 		);
 	}
 	if (problems.length > 0) {

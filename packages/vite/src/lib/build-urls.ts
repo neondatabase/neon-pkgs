@@ -116,7 +116,7 @@ function customDomains(
 			const known = apiByOrigin[page] ?? api;
 			if (known !== api) {
 				throw new Error(
-					`neon.ts gives "web" the domain ${web} on branch ${name}, and "api" either ${known} or ${api}. Which one depends on more than the name of the branch, and the build knows only that. Choose both domains by name.`,
+					`neon.ts gives "web" the domain ${web} on branch ${name}, and "api" either ${known} or ${api}. That depends on more than the name of the branch, and the build knows only the name. Choose both domains by the same condition, such as the name.`,
 				);
 			}
 			apiByOrigin[page] = api;

@@ -67,7 +67,9 @@ test.each([
 	const check = () => resolveAppOrigin(app({ web, api }), { branch: main });
 	if (isAllowed) expect(check()).toBe(`https://${web.toLowerCase()}`);
 	else {
-		expect(check).toThrow(`${web} and ${api} are different sites`);
+		expect(check).toThrow(
+			`"web" is on ${web} and "api" is on ${api}, which are different sites`,
+		);
 	}
 });
 
