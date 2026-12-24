@@ -37,8 +37,14 @@ export function resolveAppOrigin(
 	}
 	if (origin !== undefined && !branch.isDefault) return origin;
 
+	const { parentId, expiresAt, ...facts } = branch;
 	const { [FRONTEND_FUNCTION]: web, api: apiUrls } = functionUrls(config, {
-		branch,
+		// A deploy leaves out what the branch does not have, and `neon.ts` can look for that.
+		branch: {
+			...facts,
+			...(parentId !== undefined && { parentId }),
+			...(expiresAt !== undefined && { expiresAt }),
+		},
 		hostSuffix: process.env[NEON_ENV_VAR_KEYS.branch.functionHostSuffix],
 		unknown: [
 			...(branch.isProtected === undefined

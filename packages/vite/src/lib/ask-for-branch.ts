@@ -15,6 +15,14 @@ export async function askForBranch(
 	const args = ["branches", "get", id, "--output", "json"];
 	if (projectId) args.push("--project-id", projectId);
 	try {
+		// They go through a shell on Windows.
+		for (const value of [id, projectId ?? id]) {
+			if (!/^[a-z0-9][a-z0-9-]*$/i.test(value)) {
+				throw new Error(
+					`${JSON.stringify(value)} is not an ID of Neon.`,
+				);
+			}
+		}
 		const { stdout } = await promisify(execFile)("neon", args, {
 			cwd: dir,
 			// npm installs the CLI as a script on Windows, which only a shell can start.

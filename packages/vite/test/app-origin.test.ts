@@ -106,6 +106,30 @@ test("the domains that neon.ts gives a branch are checked on every branch", () =
 	}
 });
 
+test("a branch without a parent looks to neon.ts as it does in a deploy", () => {
+	const config: Config = {
+		...app({}),
+		branch: (branch) =>
+			Object.hasOwn(branch, "parentId")
+				? {}
+				: {
+						functions: {
+							web: { customDomains: ["example.com"] },
+							api: { customDomains: ["api.example.com"] },
+						},
+					},
+	};
+	const branch = { ...main, isProtected: false, expiresAt: undefined };
+	expect(
+		resolveAppOrigin(config, {
+			branch: { ...branch, parentId: undefined },
+		}),
+	).toBe("https://example.com");
+	expect(() => resolveAppOrigin(config, { branch })).toThrow(
+		"branch.parentId, which is not known",
+	);
+});
+
 test("web can be on any of its domains", () => {
 	const domains = ["example.com", "www.example.com"];
 	const config = defineConfig({
