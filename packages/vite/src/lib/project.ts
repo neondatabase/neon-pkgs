@@ -74,7 +74,10 @@ export const branchVariables = (project: Project): Variables =>
 
 /** The variables that the URLs of the linked branch are made of. */
 export const branchIdentity = (project: Project): Variables =>
-	readVariables(project, Object.values(NEON_ENV_VAR_KEYS.branch));
+	readVariables(project, [
+		NEON_ENV_VAR_KEYS.branch.id,
+		NEON_ENV_VAR_KEYS.branch.functionHostSuffix,
+	]);
 
 /**
  * Reads `keys` from the dotenv files, or from the environment when there are none. Fails when
@@ -99,7 +102,7 @@ function readVariables(
 	const { NEON_BRANCH: name, NEON_BRANCH_ID: id } = source;
 	if (link.branch && link.branch !== name && link.branch !== id) {
 		throw new Error(
-			`The Neon variables in ${dir} belong to branch ${name}, and the linked branch is ${link.branch}. Run \`neon env pull\`.`,
+			`The Neon variables in ${dir} belong to branch ${name || id}, and the linked branch is ${link.branch}. Run \`neon env pull\`.`,
 		);
 	}
 	const overridden = keys.filter(

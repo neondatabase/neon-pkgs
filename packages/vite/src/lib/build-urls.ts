@@ -1,4 +1,4 @@
-import { type Config, resolveConfig } from "@neon/config";
+import { resolveConfig } from "@neon/config";
 import { NEON_ENV_VAR_KEYS } from "@neon-internals/env-core/env";
 import { functionBaseUrl } from "@neon-internals/env-core/function-base-url";
 import {
@@ -16,7 +16,11 @@ export interface BrowserUrls {
 	apiByOrigin: Record<string, string>;
 }
 
-const { id: ID, functionHostSuffix: SUFFIX } = NEON_ENV_VAR_KEYS.branch;
+const {
+	id: ID,
+	name: NAME,
+	functionHostSuffix: SUFFIX,
+} = NEON_ENV_VAR_KEYS.branch;
 
 /**
  * The URLs for a build. A Function other than `api` gets a token, which works from any site, so
@@ -30,27 +34,21 @@ export function buildUrls(
 	const slugs = project.functions
 		.map(({ slug }) => slug)
 		.filter((slug) => slug !== FRONTEND_FUNCTION);
-	const isForwarded = (slug: string) =>
-		slug === "api" && !hasFrontend(project);
-	if (slugs.every(isForwarded)) {
-		return {
-			functions: Object.fromEntries(slugs.map((slug) => [slug, "/"])),
-			apiByOrigin: {},
-		};
-	}
+	const isHosted = hasFrontend(project);
+	const functions: Record<string, string> = {};
+	if (!isHosted && slugs.includes("api")) functions.api = "/";
+	const onNeon = slugs.filter((slug) => functions[slug] === undefined);
+	if (onNeon.length === 0) return { functions, apiByOrigin: {} };
 
 	const branch = readBranch(project);
 	log(`[neon] The pages call the Functions of branch ${branch[ID]}.`);
+	for (const slug of onNeon) functions[slug] = functionBaseUrl(slug, branch);
 	return {
-		functions: Object.fromEntries(
-			slugs.map((slug) => [
-				slug,
-				isForwarded(slug) ? "/" : functionBaseUrl(slug, branch),
-			]),
-		),
-		apiByOrigin: hasFrontend(project)
-			? customDomains(project.config, branch)
-			: {},
+		functions,
+		apiByOrigin:
+			isHosted && functions.api !== undefined
+				? customDomains(project, branch[ID] ?? "", functions.api)
+				: {},
 	};
 }
 
@@ -67,23 +65,23 @@ function readBranch(project: Project): Record<string, string | undefined> {
 			`The build does not know which Neon branch the pages call, because ${missing.join(" and ")} ${missing.length > 1 ? "are" : "is"} not set. On your computer, run \`neon link\` and \`neon env pull\` in ${project.dir}. On another host, set ${ID} and ${SUFFIX} to the values that \`neon env pull\` writes for the branch.`,
 		);
 	}
-	return process.env;
+	return { [ID]: process.env[ID], [SUFFIX]: process.env[SUFFIX] };
 }
 
 /**
- * The custom domain of `api` for each one of `web`. A page is only on a custom domain when its
- * branch owns it, so this covers every kind of branch and the page picks by its own address.
+ * Where `api` is for a page on each custom domain of `web`. The build does not know if its
+ * branch is the default or a protected one, and need not: it covers all four cases, and a page
+ * is only on a domain that its branch owns.
  */
 function customDomains(
-	config: Config,
-	{
-		NEON_BRANCH_ID: id,
-		NEON_BRANCH: name,
-	}: Record<string, string | undefined>,
+	{ config, dotenv }: Project,
+	id: string,
+	neonUrl: string,
 ): Record<string, string> {
+	const name = dotenv[NAME] || process.env[NAME];
 	if (config.branch && !name) {
 		throw new Error(
-			"neon.ts has a `branch` function, which can choose custom domains by name. Set NEON_BRANCH to the name of the branch.",
+			`neon.ts has a \`branch\` function, which can choose custom domains by name. Set ${NAME} to the name of the branch.`,
 		);
 	}
 	const apiByOrigin: Record<string, string> = {};
@@ -96,14 +94,21 @@ function customDomains(
 					resolveConfig(config, { ...branch, isDefault, isProtected })
 						.preview?.functions ?? [];
 			} catch {
-				// `neon.ts` can refuse a branch. If this one is refused, its deploy says so.
+				// `neon.ts` can refuse a branch. If it refuses this one, the deploy says so.
 			}
 			const domainsOf = (slug: string) =>
 				functions.find((fn) => fn.slug === slug)?.customDomains ?? [];
-			const [api] = domainsOf("api");
-			if (api === undefined) continue;
+			const [domain] = domainsOf("api");
+			const api = domain === undefined ? neonUrl : `https://${domain}`;
 			for (const web of domainsOf(FRONTEND_FUNCTION)) {
-				apiByOrigin[`https://${web}`] ??= `https://${api}`;
+				const page = `https://${web}`;
+				const known = apiByOrigin[page] ?? api;
+				if (known !== api) {
+					throw new Error(
+						`neon.ts gives "web" the domain ${web} on branch ${name}, and "api" either ${known} or ${api}, by whether the branch is the default or a protected one. The build does not know that. Choose both domains by the name of the branch.`,
+					);
+				}
+				apiByOrigin[page] = api;
 			}
 		}
 	}

@@ -4,7 +4,13 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { build } from "vite";
 import { expect, onTestFinished, test, vi } from "vitest";
-import { branch, collectLogs, copyFixture, viteConfig } from "./app";
+import {
+	branch,
+	collectLogs,
+	copyFixture,
+	viteConfig,
+	writeDotenv,
+} from "./app";
 
 /** What a host has to set. */
 const host = {
@@ -231,6 +237,38 @@ test.each([
 	]) {
 		expect(apiOf(origin)).toBe(onNeon("api", branch));
 	}
+});
+
+test("a policy that does not settle where api is for a page stops the build", async () => {
+	for (const api of [
+		'isDefault ? "api.example.com" : "api-" + name + ".example.com"',
+		'...(isDefault ? ["api.example.com"] : [])',
+	]) {
+		const root = await hosted(
+			`branch: ({ name, isDefault }) => ({ functions: { web: { customDomains: [\`\${name}.example.com\`] }, api: { customDomains: [${api}] } } }),`,
+		);
+		await expect(buildWith(root)).rejects.toThrow(
+			/"web" the domain dev\.example\.com .* Choose both domains by the name/,
+		);
+	}
+});
+
+test("a variable of the development server does not reach a build", async () => {
+	const { on } = await buildWith(await checkout(), {
+		...host,
+		NEON_DEV_FUNCTION_PORTS: '{"chat":8788}',
+	});
+	expect(on(app).functionUrl("chat")).toBe(onNeon("chat"));
+	// A page that the Function itself serves is no place for the token.
+	const ana = on(onNeon("chat")).asUser("ana", { onSessionEnd() {} });
+	await expect(ana.fetch(`${onNeon("chat")}/x`)).rejects.toThrow("the token");
+});
+
+test("a dotenv file with the two variables is enough", async () => {
+	const root = await checkout();
+	await writeDotenv(root, host);
+	const { on } = await buildWith(root);
+	expect(on(app).functionUrl("chat")).toBe(onNeon("chat"));
 });
 
 test("next to web, a policy needs the name of the branch", async () => {

@@ -21,12 +21,17 @@ export function functionUrl(slug: string): string {
 	return url;
 }
 
-/** Whether a URL is on a Function that takes a token, which `api` does not. */
-export const takesToken = (url: string): boolean =>
-	Object.entries(functions).some(
-		([slug, known]) =>
-			slug !== "api" && new URL(known).origin === new URL(url).origin,
+/** Whether a URL is on a Function that takes a token. `api` does not, nor does the page's host. */
+export function takesToken(url: string): boolean {
+	const { origin } = new URL(url);
+	return (
+		origin !== globalThis.location?.origin &&
+		Object.entries(functions).some(
+			([slug, known]) =>
+				slug !== "api" && new URL(known).origin === origin,
+		)
 	);
+}
 
 /** The URL, or nothing when `neon.ts` has no such Function. */
 export function knownUrl(slug: string): string | undefined {
