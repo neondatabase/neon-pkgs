@@ -174,12 +174,12 @@ import { resolveAppOrigin } from "@neon/vite/deploy";
 import config from "../neon.ts";
 
 process.env.APP_ORIGIN = resolveAppOrigin(config, {
-  branch: { id: "br-cool-lab-a1b2c3d4", name: "main", isDefault: true },
+  branch: { id: "br-cool-lab-a1b2c3d4", name: "main", isDefault: true, isProtected: false },
   origin: process.env.APP_ORIGIN,
 });
 ```
 
-`neon branches get <branch> --output json` prints the ID, the name and `default`, which is `isDefault`. When `neon.ts` chooses domains by `isProtected`, `parentId` or `expiresAt`, pass that too.
+`neon branches get <branch> --output json` prints these as `id`, `name`, `default` and `protected`.
 
 - With `web`, it returns the custom domain or the URL of `web`. It throws when `origin` is somewhere else, when only `web` has a custom domain, and when the two domains are different sites by the [public suffix list](https://publicsuffix.org), such as `one.co.uk` and `two.co.uk`.
 - Without `web`, it returns `origin`, and throws when that is missing.

@@ -11,8 +11,18 @@ beforeEach(() => {
 	return () => vi.unstubAllEnvs();
 });
 
-const main = { id: "br-main-1", name: "main", isDefault: true };
-const preview = { id: "br-preview-1", name: "preview", isDefault: false };
+const main = {
+	id: "br-main-1",
+	name: "main",
+	isDefault: true,
+	isProtected: false,
+};
+const preview = {
+	id: "br-preview-1",
+	name: "preview",
+	isDefault: false,
+	isProtected: false,
+};
 const webUrl = `https://${main.id}-web${variables.NEON_FUNCTION_HOST_SUFFIX}`;
 
 const app = (domains: { web?: string; api?: string }, hasWeb = true): Config =>
@@ -81,13 +91,14 @@ test("the domains that neon.ts gives a branch are checked on every branch", () =
 			},
 		}),
 	});
-	const branch = { ...preview, isProtected: false };
 	expect(
-		resolveAppOrigin(config("api-preview.example.com"), { branch }),
+		resolveAppOrigin(config("api-preview.example.com"), {
+			branch: preview,
+		}),
 	).toBe("https://preview.example.com");
-	expect(() => resolveAppOrigin(config("example.org"), { branch })).toThrow(
-		"different sites",
-	);
+	expect(() =>
+		resolveAppOrigin(config("example.org"), { branch: preview }),
+	).toThrow("different sites");
 });
 
 test("web can be on any of its domains", () => {

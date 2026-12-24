@@ -10,7 +10,7 @@ export interface AppOriginOptions {
 		id: string;
 		name: string;
 		isDefault: boolean;
-		isProtected?: boolean;
+		isProtected: boolean;
 		parentId?: string;
 		expiresAt?: string;
 	};

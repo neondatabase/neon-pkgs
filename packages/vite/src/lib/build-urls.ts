@@ -47,7 +47,7 @@ export function buildUrls(
 		functions,
 		apiByOrigin:
 			isHosted && functions.api !== undefined
-				? customDomains(project, branch[ID] ?? "")
+				? customDomains(project, branch[ID] ?? "", functions.api)
 				: {},
 	};
 }
@@ -90,6 +90,7 @@ const BRANCH_KINDS = [true, false].flatMap((isDefault) =>
 function customDomains(
 	{ config, dotenv }: Project,
 	id: string,
+	neonUrl: string,
 ): Record<string, string> {
 	const name = dotenv[NAME] || process.env[NAME];
 	if (config.branch && !name) {
@@ -109,9 +110,7 @@ function customDomains(
 		const domainsOf = (slug: string) =>
 			functions.find((fn) => fn.slug === slug)?.customDomains ?? [];
 		const [domain] = domainsOf("api");
-		// Nobody can sign in on a domain of `web` alone, so a deploy refuses that.
-		if (domain === undefined) continue;
-		const api = `https://${domain}`;
+		const api = domain === undefined ? neonUrl : `https://${domain}`;
 		for (const web of domainsOf(FRONTEND_FUNCTION)) {
 			const page = `https://${web}`;
 			const known = apiByOrigin[page] ?? api;
