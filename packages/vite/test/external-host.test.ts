@@ -241,17 +241,24 @@ test.each([
 });
 
 test("a policy that does not settle where api is for a page stops the build", async () => {
-	for (const api of [
-		'isDefault ? "api.example.com" : "api-" + name + ".example.com"',
-		'...(isDefault ? ["api.example.com"] : [])',
-	]) {
-		const root = await hosted(
-			`branch: ({ name, isDefault }) => ({ functions: { web: { customDomains: [\`\${name}.example.com\`] }, api: { customDomains: [${api}] } } }),`,
-		);
-		await expect(buildWith(root)).rejects.toThrow(
-			/"web" the domain dev\.example\.com .* Choose both domains by the name/,
-		);
-	}
+	const policy = (api: string) =>
+		`branch: ({ name, isDefault }) => ({ functions: { web: { customDomains: [\`\${name}.example.com\`] }, api: { customDomains: [${api}] } } }),`;
+	const unsettled = await hosted(
+		policy(
+			'isDefault ? "api.example.com" : "api-" + name + ".example.com"',
+		),
+	);
+	await expect(buildWith(unsettled)).rejects.toThrow(
+		/"web" the domain dev\.example\.com .* Choose both domains by the name/,
+	);
+	// A deploy refuses `web` with a domain and `api` without one, so only the default is left.
+	const settled = await hosted(
+		policy('...(isDefault ? ["api.example.com"] : [])'),
+	);
+	const { on } = await buildWith(settled);
+	expect(on("https://dev.example.com").functionUrl("api")).toBe(
+		"https://api.example.com",
+	);
 });
 
 test("a variable of the development server does not reach a build", async () => {
