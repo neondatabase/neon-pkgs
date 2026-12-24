@@ -113,9 +113,10 @@ test("on another host, api is on the page's origin and every other Function on i
 		"neon.ts",
 		"defineConfig({",
 		`defineConfig({
-	branch: ({ isDefault }) => ({
-		functions: { chat: { customDomains: [isDefault ? "a.example.com" : "b.example.com"] } },
-	}),`,
+	branch: ({ name, isDefault }) => {
+		if (!name) throw new Error("no name");
+		return { functions: { api: { customDomains: [isDefault ? "a.example.com" : "b.example.com"] } } };
+	},`,
 	);
 	const { on, log } = await buildWith(root, host);
 	expect(log).toContain("the Functions of branch br-main-1.");
