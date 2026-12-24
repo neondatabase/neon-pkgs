@@ -2,8 +2,16 @@ import { type BranchTarget, type Config, resolveConfig } from "@neon/config/v1";
 import { NEON_ENV_VAR_KEYS } from "./env.js";
 import { functionBaseUrl } from "./function-base-url.js";
 
+const FACTS = [
+	"name",
+	"isDefault",
+	"isProtected",
+	"parentId",
+	"expiresAt",
+] as const;
+
 /** What `neon.ts` can read about a branch, apart from its ID. */
-export type BranchFact = Exclude<keyof BranchTarget, "id" | "exists">;
+export type BranchFact = (typeof FACTS)[number];
 
 export interface FunctionUrlsOptions {
 	branch: Omit<BranchTarget, "exists"> & { id: string };
@@ -45,14 +53,16 @@ export function functionUrls(
 	});
 	const domainsWith = (flags: Flags): Domains => {
 		const target = { ...branch, ...flags, exists: true };
+		return (resolveConfig(observed, target).preview?.functions ?? [])
+			.filter(({ slug }) => slugs?.includes(slug) ?? true)
+			.map(({ slug, customDomains = [] }) => [slug, customDomains]);
+	};
+	/** A policy can refuse a branch by throwing, so that is a result like any other. */
+	const outcomeOf = (flags: Flags): string => {
 		try {
-			return (resolveConfig(observed, target).preview?.functions ?? [])
-				.filter(({ slug }) => slugs?.includes(slug) ?? true)
-				.map(({ slug, customDomains = [] }) => [slug, customDomains]);
+			return JSON.stringify(domainsWith(flags));
 		} catch (error) {
-			// A policy can fail on a fact that is missing.
-			if (untried(read).length > 0) return [];
-			throw error;
+			return String(error);
 		}
 	};
 
@@ -60,19 +70,22 @@ export function functionUrls(
 	// which depend on `isDefault` without a policy that reads it.
 	const flags = FLAGS.filter((fact) => unknown.includes(fact));
 	const attempts = combinations(flags);
-	const changesWith = (flag: Flag) =>
+	const decisive = flags.filter((flag) =>
 		attempts.some(
 			(attempt) =>
-				JSON.stringify(domainsWith(attempt)) !==
-				JSON.stringify(
-					domainsWith({ ...attempt, [flag]: !attempt[flag] }),
-				),
-		);
-	const decisive = flags.filter(changesWith);
-	const domains = domainsWith(attempts[0] ?? {});
-	const missing = [...untried(read), ...decisive];
+				outcomeOf(attempt) !==
+				outcomeOf({ ...attempt, [flag]: !attempt[flag] }),
+		),
+	);
+	// Without an unknown flag, nothing has run the policy yet to see what it reads.
+	if (flags.length === 0) outcomeOf({});
+	const missing = [
+		...[...read].filter((fact) => !FLAGS.some((flag) => flag === fact)),
+		...decisive,
+	];
 	if (missing.length > 0) throw new UnknownBranchFactsError(missing);
 
+	const domains = domainsWith(attempts[0] ?? {});
 	return Object.fromEntries(
 		domains.map(([slug, [first, ...others]]) => [
 			slug,
@@ -96,9 +109,6 @@ const FLAGS = ["isDefault", "isProtected"] as const;
 type Flag = (typeof FLAGS)[number];
 type Flags = Partial<Record<Flag, boolean>>;
 
-const untried = (read: ReadonlySet<BranchFact>): BranchFact[] =>
-	[...read].filter((fact) => !FLAGS.some((flag) => flag === fact));
-
 const combinations = (flags: readonly Flag[]): Flags[] =>
 	flags.reduce<Flags[]>(
 		(all, flag) =>
@@ -116,20 +126,27 @@ function observeBranch(
 ): Config {
 	const { branch: policy } = config;
 	if (!policy) return config;
+	const handler: ProxyHandler<BranchTarget> = {
+		get(target, key) {
+			onRead(key);
+			return Reflect.get(target, key);
+		},
+		has(target, key) {
+			onRead(key);
+			return Reflect.has(target, key);
+		},
+		getOwnPropertyDescriptor(target, key) {
+			onRead(key);
+			return Reflect.getOwnPropertyDescriptor(target, key);
+		},
+		// A copy or a list of the properties shows which ones are missing.
+		ownKeys(target) {
+			for (const fact of FACTS) onRead(fact);
+			return Reflect.ownKeys(target);
+		},
+	};
 	return {
 		...config,
-		branch: (target) =>
-			policy(
-				new Proxy(target, {
-					get: (object, key) => {
-						onRead(key);
-						return Reflect.get(object, key);
-					},
-					has: (object, key) => {
-						onRead(key);
-						return Reflect.has(object, key);
-					},
-				}),
-			),
+		branch: (target) => policy(new Proxy(target, handler)),
 	};
 }

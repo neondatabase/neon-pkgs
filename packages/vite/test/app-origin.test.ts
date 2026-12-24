@@ -99,9 +99,11 @@ test("the domains that neon.ts gives a branch are checked on every branch", () =
 	expect(() => resolveAppOrigin(config("example.org"), { branch })).toThrow(
 		"different sites",
 	);
-	expect(() =>
-		resolveAppOrigin(config("example.org"), { branch: preview }),
-	).toThrow("branch.isProtected, which is not known");
+	for (const unknown of [preview, { ...preview, isProtected: undefined }]) {
+		expect(() =>
+			resolveAppOrigin(config("example.org"), { branch: unknown }),
+		).toThrow("branch.isProtected, which is not known");
+	}
 });
 
 test("web can be on any of its domains", () => {

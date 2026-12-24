@@ -40,7 +40,15 @@ export function resolveAppOrigin(
 	const { [FRONTEND_FUNCTION]: web, api: apiUrls } = functionUrls(config, {
 		branch,
 		hostSuffix: process.env[NEON_ENV_VAR_KEYS.branch.functionHostSuffix],
-		unknown: OPTIONAL_FACTS.filter((fact) => !(fact in branch)),
+		unknown: [
+			...(branch.isProtected === undefined
+				? (["isProtected"] as const)
+				: []),
+			// Present without a value says that the branch has none.
+			...(["parentId", "expiresAt"] as const).filter(
+				(fact) => !(fact in branch),
+			),
+		],
 		slugs: [FRONTEND_FUNCTION, "api"],
 	});
 	const api = apiUrls?.[0];
@@ -79,8 +87,6 @@ export function resolveAppOrigin(
 	}
 	return chosen;
 }
-
-const OPTIONAL_FACTS = ["isProtected", "parentId", "expiresAt"] as const;
 
 const isOrigin = (value: string) =>
 	URL.canParse(value) && new URL(value).origin === value;

@@ -120,6 +120,41 @@ test("a fact that the domains depend on is named when it is unknown", () => {
 	]);
 });
 
+test.each<[string, Config["branch"]]>([
+	[
+		"a copy",
+		(branch) => ({ ...branch }).parentId ? {} : apiOn("a.example.com"),
+	],
+	[
+		"the rest",
+		({ name: _, ...rest }) => (rest.parentId ? {} : apiOn("a.example.com")),
+	],
+	[
+		"hasOwn",
+		(branch) =>
+			Object.hasOwn(branch, "parentId") ? {} : apiOn("a.example.com"),
+	],
+])("a policy that looks at %s of the branch needs every fact", (_, policy) => {
+	expect(missing(app(policy))).toContain("parentId");
+});
+
+test("a policy that refuses some branches needs to know which one this is", () => {
+	const strict = app(({ isDefault, isProtected }) => {
+		if (isDefault && !isProtected) throw new Error("protect the default");
+		return {};
+	});
+	expect(missing(strict)).toEqual(["isDefault", "isProtected"]);
+	const branch = {
+		id: "br-one",
+		name: "pr",
+		isDefault: false,
+		isProtected: false,
+	};
+	expect(resolve(strict, { branch, unknown: [] }).api).toEqual([
+		neonUrl("api"),
+	]);
+});
+
 test("a policy that fails on its own is not a missing fact", () => {
 	const broken = app(() => {
 		throw new Error("broken policy");

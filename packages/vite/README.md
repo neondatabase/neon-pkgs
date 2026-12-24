@@ -183,7 +183,7 @@ Browsers send a session cookie only to the site of the page. A host can serve th
 export default defineConfig({ plugins: [neon({ sameOrigin: ["api"] })] });
 ```
 
-`functionUrl("api")` is then the origin of the page in a build. Development ignores the option. The rule on the host forwards to the Function's own URL, `https://<NEON_BRANCH_ID>-api<NEON_FUNCTION_HOST_SUFFIX>`.
+`functionUrl("api")` is then the origin of the page in a build. Development ignores the option. Turn it on only for the builds of that host, for example by a variable that the host sets: the page would look for `api` on its own origin everywhere, also when the Function `web` serves it. The rule on the host forwards to the Function's own URL, `https://<NEON_BRANCH_ID>-api<NEON_FUNCTION_HOST_SUFFIX>`.
 
 ### Before a deploy
 
