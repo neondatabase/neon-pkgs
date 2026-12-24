@@ -12,9 +12,7 @@ import { beforeAll, describe, expect, test } from "vitest";
 // `Record<string, FunctionDef>` index signature. So we drive the real TypeScript language
 // service and assert on the member completions it returns at a marked cursor position.
 
-// Each test boots a full TypeScript language service over the package's source. That is
-// inherently CPU-heavy and gets markedly slower under `--coverage` instrumentation and CI
-// parallelism, so the default 5s timeout is too tight. Give them generous headroom.
+// The first completion loads the whole project and can exceed 5s under coverage.
 const LANGUAGE_SERVICE_TIMEOUT_MS = 30_000;
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -23,7 +21,9 @@ const PKG_DIR = resolve(HERE, "..", "..");
 // source module under the project's module resolution.
 const FIXTURE = resolve(HERE, "__completions_fixture__.ts");
 
-let parsedOptions: ts.ParsedCommandLine;
+let service: ts.LanguageService;
+let fixtureText = "";
+let fixtureVersion = 0;
 
 beforeAll(() => {
 	const configPath = ts.findConfigFile(
@@ -33,11 +33,36 @@ beforeAll(() => {
 	);
 	if (!configPath) throw new Error("tsconfig.json not found");
 	const { config } = ts.readConfigFile(configPath, ts.sys.readFile);
-	parsedOptions = ts.parseJsonConfigFileContent(
+	const parsedOptions = ts.parseJsonConfigFileContent(
 		config,
 		ts.sys,
 		dirname(configPath),
 	);
+
+	const readFile = (fileName: string) =>
+		fileName === FIXTURE ? fixtureText : ts.sys.readFile(fileName);
+	const host: ts.LanguageServiceHost = {
+		getScriptFileNames: () => [FIXTURE, ...parsedOptions.fileNames],
+		getScriptVersion: (fileName) =>
+			fileName === FIXTURE ? String(fixtureVersion) : "1",
+		getScriptSnapshot: (fileName) => {
+			const content = readFile(fileName);
+			return content === undefined
+				? undefined
+				: ts.ScriptSnapshot.fromString(content);
+		},
+		getCurrentDirectory: () => PKG_DIR,
+		getCompilationSettings: () => parsedOptions.options,
+		getDefaultLibFileName: (o) => ts.getDefaultLibFilePath(o),
+		fileExists: (f) => f === FIXTURE || ts.sys.fileExists(f),
+		readFile,
+		readDirectory: ts.sys.readDirectory,
+		directoryExists: ts.sys.directoryExists,
+		getDirectories: ts.sys.getDirectories,
+	};
+
+	service = ts.createLanguageService(host, ts.createDocumentRegistry());
+	return () => service.dispose();
 });
 
 /**
@@ -49,31 +74,9 @@ function memberCompletionEntriesAt(source: string): ts.CompletionEntry[] {
 	const marker = "/*|*/";
 	const position = source.indexOf(marker);
 	if (position < 0) throw new Error("missing /*|*/ marker in fixture source");
-	const text = source.replace(marker, "");
+	fixtureText = source.replace(marker, "");
+	fixtureVersion += 1;
 
-	const host: ts.LanguageServiceHost = {
-		getScriptFileNames: () => [FIXTURE, ...parsedOptions.fileNames],
-		getScriptVersion: () => "1",
-		getScriptSnapshot: (fileName) =>
-			fileName === FIXTURE
-				? ts.ScriptSnapshot.fromString(text)
-				: (() => {
-						const content = ts.sys.readFile(fileName);
-						return content === undefined
-							? undefined
-							: ts.ScriptSnapshot.fromString(content);
-					})(),
-		getCurrentDirectory: () => PKG_DIR,
-		getCompilationSettings: () => parsedOptions.options,
-		getDefaultLibFileName: (o) => ts.getDefaultLibFilePath(o),
-		fileExists: (f) => f === FIXTURE || ts.sys.fileExists(f),
-		readFile: (f) => (f === FIXTURE ? text : ts.sys.readFile(f)),
-		readDirectory: ts.sys.readDirectory,
-		directoryExists: ts.sys.directoryExists,
-		getDirectories: ts.sys.getDirectories,
-	};
-
-	const service = ts.createLanguageService(host, ts.createDocumentRegistry());
 	const info = service.getCompletionsAtPosition(FIXTURE, position, {
 		includeCompletionsForModuleExports: false,
 		triggerKind: ts.CompletionTriggerKind.Invoked,
@@ -94,11 +97,20 @@ function memberCompletionsAt(source: string): string[] {
 test(
 	"Auth offers settings, provider credentials and keyed plugins",
 	() => {
-		const complete = (auth: string) =>
-			memberCompletionsAt(`
+		const configSources = new Set<ts.SourceFile>();
+		const complete = (auth: string) => {
+			const names = memberCompletionsAt(`
 import { defineConfig } from "./define-config.js";
 export default defineConfig({ auth: ${auth} });
 `);
+			const source = service
+				.getProgram()
+				?.getSourceFile(resolve(HERE, "define-config.ts"));
+			if (!source)
+				throw new Error("define-config.ts missing from program");
+			configSources.add(source);
+			return names;
+		};
 		expect(complete("{ /*|*/ }")).toEqual(
 			expect.arrayContaining([
 				"appName",
@@ -135,6 +147,8 @@ export default defineConfig({ auth: ${auth} });
 				"allowDynamicClientRegistration",
 			]),
 		);
+		// Rebuilding the project for each cursor can exhaust the test timeout.
+		expect(configSources.size).toBe(1);
 	},
 	LANGUAGE_SERVICE_TIMEOUT_MS,
 );
