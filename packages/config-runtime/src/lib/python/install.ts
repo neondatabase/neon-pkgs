@@ -24,6 +24,11 @@ export const RUNTIME_PYTHON = "/usr/bin/python3.14";
 /** Where the bundle is mounted in the VM. */
 export const RUNTIME_ROOT = "/opt/function";
 
+const WHEEL_HINT = [
+	"To use a prebuilt manylinux wheel, run `uv add --no-sync <path-to-wheel.whl>` in the function's directory.",
+	"https://neon.com/docs/compute/functions/python#dependencies-with-compiled-code",
+].join("\n");
+
 /**
  * Packages that publish only C source, which can't be built for Linux arm64 here, and what
  * to use instead. Keyed by normalized name.
@@ -313,6 +318,13 @@ async function pipInstall(
 			([name, replacement]) =>
 				`${name} can't be built for Linux arm64 here. Use ${replacement} instead.`,
 		);
+	if (
+		/The built wheel \S+ is not compatible|has no wheels with a matching platform tag/.test(
+			output,
+		)
+	) {
+		hints.push(WHEEL_HINT);
+	}
 	throw new PlatformError(
 		ErrorCode.InvalidConfig,
 		[
@@ -501,10 +513,10 @@ export async function checkInstalledWheels(
 		problems.push(
 			[
 				isProject
-					? `- The project ${described} builds native code (${tags.join(", ") || "no tag"}), which can't be built for Linux arm64 here.`
+					? `- The project ${described} builds native code (${tags.join(", ") || "no tag"}). Move it into a separate dependency.`
 					: built
-						? `- ${described} has no wheel for Linux arm64 and Python ${TARGET_PYTHON_VERSION}. It was built from source on this machine, and the result isn't pure Python (${tags.join(", ") || "no tag"}).`
-						: `- ${described} isn't a Linux arm64 or pure-Python wheel (${tags.join(", ") || "no tag"}).`,
+						? `- ${described} was built from source on this machine (${tags.join(", ") || "no tag"}).`
+						: `- ${described} has an incompatible wheel (${tags.join(", ") || "no tag"}).`,
 				replacement === undefined
 					? undefined
 					: `  Use ${replacement} instead.`,
@@ -517,8 +529,10 @@ export async function checkInstalledWheels(
 		throw new PlatformError(
 			ErrorCode.InvalidConfig,
 			[
-				`Function "${slug}": these packages can't run on Neon, which needs Linux arm64 wheels or pure Python:`,
+				`Function "${slug}" requires pure Python or manylinux wheels for Linux arm64 (aarch64) and Python ${TARGET_PYTHON_VERSION}.`,
 				...problems,
+				"",
+				WHEEL_HINT,
 			].join("\n"),
 		);
 	}
