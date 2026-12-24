@@ -24,10 +24,8 @@ export const RUNTIME_PYTHON = "/usr/bin/python3.14";
 /** Where the bundle is mounted in the VM. */
 export const RUNTIME_ROOT = "/opt/function";
 
-const WHEEL_HINT = [
-	"To use a prebuilt manylinux wheel, run `uv add --no-sync <path-to-wheel.whl>` in the function's directory.",
-	"https://neon.com/docs/compute/functions/python#dependencies-with-compiled-code",
-].join("\n");
+const WHEEL_DOCS =
+	"https://neon.com/docs/compute/functions/python#dependencies-with-compiled-code";
 
 /**
  * Packages that publish only C source, which can't be built for Linux arm64 here, and what
@@ -318,19 +316,14 @@ async function pipInstall(
 			([name, replacement]) =>
 				`${name} can't be built for Linux arm64 here. Use ${replacement} instead.`,
 		);
-	if (
-		/The built wheel \S+ is not compatible|has no wheels with a matching platform tag/.test(
-			output,
-		)
-	) {
-		hints.push(WHEEL_HINT);
-	}
 	throw new PlatformError(
 		ErrorCode.InvalidConfig,
 		[
 			`Function "${slug}": installing its dependencies for Linux arm64 and Python ${TARGET_PYTHON_VERSION} failed.`,
 			output,
-			...(hints.length > 0 ? ["", ...hints] : []),
+			"",
+			...hints,
+			`If you need a compatible wheel for deployment, see ${WHEEL_DOCS}`,
 		].join("\n"),
 	);
 }
@@ -532,7 +525,8 @@ export async function checkInstalledWheels(
 				`Function "${slug}" requires pure Python or manylinux wheels for Linux arm64 (aarch64) and Python ${TARGET_PYTHON_VERSION}.`,
 				...problems,
 				"",
-				WHEEL_HINT,
+				"To use a prebuilt manylinux wheel, run `uv add --no-sync <path-to-wheel.whl>` in the function's directory.",
+				WHEEL_DOCS,
 			].join("\n"),
 		);
 	}

@@ -578,6 +578,7 @@ describe.skipIf(uv === undefined)(
 				"The lockfile at `uv.lock` needs to be updated, but `--locked` was provided.",
 			);
 			expect(message).not.toContain("Using CPython");
+			expect(message).not.toContain("#dependencies-with-compiled-code");
 		}, 120_000);
 
 		test("installs workspace and path dependencies as real packages", async () => {
@@ -685,7 +686,7 @@ describe.skipIf(uv === undefined)(
 			expect(message).toContain(
 				"psycopg2 can't be built for Linux arm64 here. Use psycopg (which uses the runtime's libpq) or psycopg2-binary instead.",
 			);
-			expect(message).toContain("uv add --no-sync <path-to-wheel.whl>");
+			expect(message).not.toContain("uv add --no-sync");
 			expect(message).toContain(
 				"https://neon.com/docs/compute/functions/python#dependencies-with-compiled-code",
 			);
