@@ -15,11 +15,14 @@ const SERVER_DIRECTORIES = ["server", "functions"];
 export function browserModules({
 	api,
 	functionUrls,
+	isApiForwarded,
 	projectDir,
 	serverPaths,
 }: {
 	api: () => { name: string; path: string };
 	functionUrls: () => Promise<BrowserUrls>;
+	/** The host of the page serves everything but `/api/*` itself. */
+	isApiForwarded: () => boolean;
 	projectDir: () => string;
 	/** `neon.ts` and the source of every Function, which can be a directory. */
 	serverPaths: () => string[];
@@ -71,7 +74,8 @@ export function browserModules({
 				if (problem) this.error(`The browser loads ${problem}`);
 			}
 			if (id === `\0${FUNCTIONS_MODULE}`) {
-				return `export const functions = ${JSON.stringify(await functionUrls())};`;
+				const { functions, apiByOrigin } = await functionUrls();
+				return `export const functions = ${JSON.stringify(functions)}, apiByOrigin = ${JSON.stringify(apiByOrigin)};`;
 			}
 			if (id === `\0${ENDPOINTS_MODULE}`) {
 				const { name, path } = api();
@@ -84,6 +88,13 @@ export function browserModules({
 					path,
 				);
 				for (const file of files) this.addWatchFile(file);
+				for (const [endpoint, { path }] of Object.entries(endpoints)) {
+					if (isApiForwarded() && !path.startsWith("/api/")) {
+						this.error(
+							`The endpoint ${endpoint} in ${name} is on ${path}. neon.ts has no Function "web", so another host serves the pages and forwards only /api/* to "api". Start the path with /api/.`,
+						);
+					}
+				}
 				return `export const endpoints = ${JSON.stringify(endpoints)}, problem = undefined;`;
 			}
 		},

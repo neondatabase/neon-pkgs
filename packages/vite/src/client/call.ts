@@ -1,6 +1,6 @@
 import { endpoints, problem } from "virtual:neon/endpoints";
 import type { EndpointName, Input, Result } from "./endpoints.js";
-import { knownUrl } from "./function-url.js";
+import { isApiForwarded, knownUrl } from "./function-url.js";
 
 export interface CallOptions {
 	/** Added to the headers of the request. */
@@ -149,11 +149,15 @@ function addSearch(search: URLSearchParams, values: unknown): void {
 	}
 }
 
-/** The JSON of a response, or its text. */
+/** The JSON of a response of `api`, or its text. */
 export async function readBody(response: Response): Promise<unknown> {
+	const type = response.headers.get("content-type") ?? "";
+	if (isApiForwarded && type.startsWith("text/html")) {
+		throw new Error(
+			`${response.url} answered with a page (status ${response.status}). ${location.origin} has to forward /api/* to the Function "api" of the Neon branch.`,
+		);
+	}
 	const text = await response.text();
 	if (text === "") return undefined;
-	return /[/+]json\b/.test(response.headers.get("content-type") ?? "")
-		? JSON.parse(text)
-		: text;
+	return /[/+]json\b/.test(type) ? JSON.parse(text) : text;
 }

@@ -1,15 +1,9 @@
-import {
-	chmod,
-	mkdir,
-	readdir,
-	readFile,
-	rm,
-	writeFile,
-} from "node:fs/promises";
-import { delimiter, join } from "node:path";
-import { type NeonOptions, neon } from "@neon/vite";
+import { once } from "node:events";
+import { readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { join } from "node:path";
 import { build } from "vite";
-import { expect, test, vi } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import { branch, collectLogs, copyFixture, viteConfig } from "./app";
 
 /** What a host has to set. */
@@ -22,48 +16,37 @@ const onNeon = (
 	{ NEON_BRANCH_ID, NEON_FUNCTION_HOST_SUFFIX } = host,
 ) => `https://${NEON_BRANCH_ID}-${slug}${NEON_FUNCTION_HOST_SUFFIX}`;
 
-/** The app as a host checks it out: without dotenv files, and without `.neon` unless linked. */
+async function edit(root: string, file: string, from: string, to: string) {
+	const path = join(root, file);
+	const source = await readFile(path, "utf8");
+	expect(source).toContain(from);
+	await writeFile(path, source.replaceAll(from, to));
+}
+
+/** The app as a host checks it out: without `web`, dotenv files and, unless linked, `.neon`. */
 async function checkout({ linked = false } = {}) {
 	const root = await copyFixture({});
 	await rm(join(root, ".env.local"));
 	if (!linked) await rm(join(root, ".neon"));
+	await edit(
+		root,
+		"neon.ts",
+		'web: { name: "Web", source: "dist/web.mjs" },',
+		"",
+	);
+	await edit(root, "shared/api.ts", '", "/', '", "/api/');
 	return root;
 }
 
-async function edit(root: string, from: string, to: string) {
-	const path = join(root, "neon.ts");
-	const source = await readFile(path, "utf8");
-	expect(source).toContain(from);
-	await writeFile(path, source.replace(from, to));
+/** The app as it is built for Neon, with `web`. */
+async function hosted(config: string) {
+	const root = await copyFixture(branch);
+	await edit(root, "neon.ts", "defineConfig({", `defineConfig({\n${config}`);
+	return root;
 }
-const addDomain = (root: string) =>
-	edit(
-		root,
-		'name: "API",',
-		'name: "API", customDomains: ["api.example.com"],',
-	);
-const chooseByName = (root: string) =>
-	edit(
-		root,
-		"export default defineConfig({",
-		`export default defineConfig({
-	branch: ({ name }) => ({
-		functions: {
-			api: {
-				customDomains:
-					name === "main" ? ["api.example.com"] : name.startsWith("pr-") ? [\`api-\${name}.example.com\`] : [],
-			},
-		},
-	}),`,
-	);
 
-/** Builds, runs the page script on `origin`, and returns its `functionUrl`. */
-async function buildWith(
-	root: string,
-	variables: Record<string, string>,
-	options: NeonOptions = {},
-	origin = "https://app.example.com/board",
-) {
+/** Builds, and returns what the page script exports for a page on `origin`. */
+async function buildWith(root: string, variables: Record<string, string> = {}) {
 	const { lines, logger } = collectLogs();
 	// Vite would still look for the font after a build that fails, and warn about it.
 	await writeFile(join(root, "web/styles.css"), "");
@@ -74,7 +57,6 @@ async function buildWith(
 		viteConfig(root, {
 			build: { modulePreload: { polyfill: false } },
 			customLogger: logger,
-			plugins: [neon(options)],
 		}),
 	).finally(() => vi.unstubAllEnvs());
 	const assets = join(root, "dist/assets");
@@ -84,8 +66,8 @@ async function buildWith(
 	const scripts = await Promise.all(
 		names.map((name) => readFile(join(assets, name), "utf8")),
 	);
-	const functionUrl = run(scripts.join("\n"), origin);
-	return { functionUrl, log: lines.join("\n") };
+	const on = (origin: string) => run(scripts.join("\n"), origin);
+	return { on, log: lines.join("\n") };
 }
 
 /** The built page script puts its exports on the global object. */
@@ -94,146 +76,165 @@ function run(script: string, origin: string) {
 	const body = script.replace(/export\s*\{[^}]*\};?/g, "");
 	const assign = Object.assign;
 	new Function("globalThis", "location", "Object", body)(
-		page,
+		Object.assign(page, { fetch }),
 		page.location,
 		Object.create(Object, { assign: { value: assign } }),
 	);
-	const { functionUrl } = page;
-	if (typeof functionUrl !== "function") throw new Error("Nothing exported");
-	return (slug: string): unknown => functionUrl(slug);
+	const { asUser, call, functionUrl } = page;
+	if (
+		typeof functionUrl !== "function" ||
+		typeof call !== "function" ||
+		typeof asUser !== "function"
+	) {
+		throw new Error("Nothing exported");
+	}
+	return { asUser, call, functionUrl };
 }
 
-/** Puts a `neon` on the PATH that knows one branch of project-2. */
-async function installCli(root: string, answer: object) {
-	const bin = join(root, "bin");
-	await mkdir(bin);
-	const script = `#!/usr/bin/env node
-const expected = "branches get ${host.NEON_BRANCH_ID} --output json --project-id project-2";
-if (process.argv.slice(2).join(" ") !== expected) process.exit(1);
-console.log(${JSON.stringify(JSON.stringify(answer))});
-`;
-	await writeFile(join(bin, "neon"), script);
-	await chmod(join(bin, "neon"), 0o755);
-	return {
-		NEON_PROJECT_ID: "project-2",
-		PATH: `${bin}${delimiter}${process.env.PATH}`,
-	};
-}
+const app = "https://app.example.com";
 
-test("two variables of the branch are enough for the URL of every Function", async () => {
-	const { functionUrl, log } = await buildWith(await checkout(), host);
-	expect(functionUrl("api")).toBe(onNeon("api"));
-	expect(functionUrl("chat")).toBe(onNeon("chat"));
-	expect(log).toContain("the Functions of branch br-main-1.");
-	// The page is what `web` serves.
-	expect(() => functionUrl("web")).toThrow(
-		'no Function "web" that a page calls',
+test("on another host, api is on the page's origin and every other Function on its branch", async () => {
+	const root = await checkout();
+	// Neither matters there, so the build needs no name, sign-in or API key.
+	await edit(
+		root,
+		"neon.ts",
+		'name: "API",',
+		'name: "API", customDomains: ["api.example.com"],',
 	);
+	await edit(
+		root,
+		"neon.ts",
+		"defineConfig({",
+		`defineConfig({
+	branch: ({ isDefault }) => ({
+		functions: { chat: { customDomains: [isDefault ? "a.example.com" : "b.example.com"] } },
+	}),`,
+	);
+	const { on, log } = await buildWith(root, host);
+	expect(log).toContain("the Functions of branch br-main-1.");
+	for (const origin of [app, "https://preview-1.example.app"]) {
+		const { functionUrl } = on(origin);
+		expect(functionUrl("api")).toBe(origin);
+		expect(functionUrl("chat")).toBe(onNeon("chat"));
+		expect(() => functionUrl("web")).toThrow('no Function "web"');
+	}
 });
 
 test("a build without a branch says what to set and what to run", async () => {
-	await expect(buildWith(await checkout(), {})).rejects.toThrow(
-		/NEON_BRANCH_ID and NEON_FUNCTION_HOST_SUFFIX are not set.*`neon link`.*On another host, set/,
+	await expect(buildWith(await checkout())).rejects.toThrow(
+		/NEON_BRANCH_ID and NEON_FUNCTION_HOST_SUFFIX are not set.*`neon env pull`.*On another host, set/,
 	);
 	const { NEON_BRANCH_ID } = host;
 	await expect(
 		buildWith(await checkout({ linked: true }), { NEON_BRANCH_ID }),
-	).rejects.toThrow(
-		/because NEON_FUNCTION_HOST_SUFFIX is not set.*`neon env pull`/,
-	);
-});
-
-test("the environment wins over a .neon file that was uploaded", async () => {
-	const root = await checkout({ linked: true });
-	const { functionUrl, log } = await buildWith(root, {
-		...host,
-		NEON_BRANCH: "main",
-	});
-	expect(functionUrl("api")).toBe(onNeon("api"));
-	expect(log).toContain("names branch main, and .neon links dev");
-});
-
-test("an environment of another branch than the dotenv files stops the build", async () => {
-	await expect(buildWith(await copyFixture(), host)).rejects.toThrow(
-		"Your environment overrides NEON_BRANCH_ID",
-	);
-	// The same values are not a conflict, as when a script loads the files first.
-	const { functionUrl } = await buildWith(await copyFixture(), branch);
-	expect(functionUrl("api")).toBe(onNeon("api", branch));
-});
-
-test.each([
-	["main", "https://api.example.com"],
-	["pr-7", "https://api-pr-7.example.com"],
-	["dev", onNeon("api")],
-])("neon.ts chooses the domain of branch %s by its name", async (name, url) => {
+	).rejects.toThrow("because NEON_FUNCTION_HOST_SUFFIX is not set");
+	// The host forwards to `api`, so an app without another Function calls no Neon URL.
 	const root = await checkout();
-	await chooseByName(root);
-	const { functionUrl } = await buildWith(root, {
-		...host,
-		NEON_BRANCH: name,
-	});
-	expect(functionUrl("api")).toBe(url);
-	expect(functionUrl("chat")).toBe(onNeon("chat"));
-});
-
-test("a build that can't know the domain stops, and says how it could", async () => {
-	const named = await checkout();
-	await chooseByName(named);
-	const offline = { ...host, PATH: join(named, "nothing-here") };
-	await expect(buildWith(named, offline)).rejects.toThrow(
-		/depends on branch\.name in neon\.ts[\s\S]*set NEON_BRANCH/,
-	);
-	const root = await checkout();
-	await addDomain(root);
-	await expect(
-		buildWith(root, { ...offline, NEON_BRANCH: "main" }),
-	).rejects.toThrow(
-		/depends on branch\.isDefault[\s\S]*choose the domains by name[\s\S]*NEON_API_KEY and NEON_PROJECT_ID.*\nAsking failed: spawn neon ENOENT/,
-	);
-});
-
-test("the CLI answers for the project of the environment, about the branch that was asked for", async () => {
-	const root = await checkout({ linked: true });
-	await addDomain(root);
-	const answer = { id: host.NEON_BRANCH_ID, name: "main", protected: false };
-	const cli = await installCli(root, { ...answer, default: true });
-	const { functionUrl } = await buildWith(root, { ...host, ...cli });
-	expect(functionUrl("api")).toBe("https://api.example.com");
-
-	const other = await checkout();
-	await addDomain(other);
-	const wrong = await installCli(other, {
-		...answer,
-		id: "br-2",
-		default: true,
-	});
-	await expect(buildWith(other, { ...host, ...wrong })).rejects.toThrow(
-		/did not describe branch br-main-1/,
-	);
-});
-
-test("a Function that the host forwards to is on the origin of the page", async () => {
-	const options = { sameOrigin: ["api"] };
-	const root = await checkout();
-	// Only the domain of `api` depends on the default branch, and nobody needs it.
-	await addDomain(root);
-	const { functionUrl } = await buildWith(root, host, options);
-	expect(functionUrl("api")).toBe("https://app.example.com");
-	expect(functionUrl("chat")).toBe(onNeon("chat"));
-
-	// Without another Function, the build needs no branch.
-	const only = await checkout();
 	await edit(
-		only,
+		root,
+		"neon.ts",
 		'chat: { name: "Chat", source: "functions/chat.ts" },',
 		"",
 	);
-	const alone = await buildWith(only, {}, options);
-	expect(alone.functionUrl("api")).toBe("https://app.example.com");
-	await expect(
-		buildWith(only, {}, { sameOrigin: ["api", "web"] }),
-	).rejects.toThrow(
-		'names "web", which is not a Function in neon.ts that a page calls',
+	const { on } = await buildWith(root);
+	expect(on(app).functionUrl("api")).toBe(app);
+});
+
+test("the environment wins over a .neon file that was uploaded, and not over a dotenv file", async () => {
+	const { on } = await buildWith(await checkout({ linked: true }), host);
+	expect(on(app).functionUrl("chat")).toBe(onNeon("chat"));
+	await expect(buildWith(await copyFixture(), host)).rejects.toThrow(
+		"Your environment overrides NEON_BRANCH_ID",
 	);
+});
+
+test("an endpoint that the host would not forward fails the build", async () => {
+	const root = await checkout();
+	await edit(root, "shared/api.ts", '"/api/projects/watch/all"', '"/watch"');
+	await expect(buildWith(root, host)).rejects.toThrow(
+		"The endpoint projects.watch in shared/api.ts is on /watch.",
+	);
+});
+
+test("a host that answers with its page instead of forwarding is one clear error", async () => {
+	const { on } = await buildWith(await checkout(), host);
+	const server = createServer((_, response) => {
+		response.setHeader("content-type", "text/html; charset=utf-8");
+		response.end("<!doctype html>");
+	});
+	onTestFinished(() => void server.close());
+	await once(server.listen(0, "127.0.0.1"), "listening");
+	const address = server.address();
+	if (typeof address !== "object" || !address) throw new Error("No port");
+	const origin = `http://127.0.0.1:${address.port}`;
+	const { asUser, call } = on(origin);
+	const problem = `answered with a page (status 200). ${origin} has to forward /api/*`;
+	await expect(call("whoami")).rejects.toThrow(
+		`${origin}/api/whoami ${problem}`,
+	);
+	const ana = asUser("ana", { onSessionEnd() {} });
+	await expect(ana.token()).rejects.toThrow(
+		`${origin}/api/auth/token ${problem}`,
+	);
+	// The token is for the other Functions, and never for what is on the page's origin.
+	await expect(ana.fetch(`${origin}/api/whoami`)).rejects.toThrow(
+		'is not on a Function other than "api"',
+	);
+});
+
+test.each([
+	["static domains", 'domains("example.com", "api.example.com")'],
+	[
+		"a policy by the default branch",
+		'({ isDefault, isProtected }) => isDefault && isProtected ? domains("example.com", "api.example.com") : domains("dev.example.org", "api.example.org")',
+	],
+	[
+		"a policy by name that refuses some branches",
+		'({ name, isDefault, isProtected }) => { if (isDefault && !isProtected) throw new Error("no"); return domains(name === "dev" ? "example.com" : "wrong.example.com", "api.example.com"); }',
+	],
+])("next to web, api is on the custom domain only for a page on one: %s", async (kind, policy) => {
+	const isStatic = kind === "static domains";
+	const root = await hosted(isStatic ? "" : `branch: ${policy},`);
+	if (isStatic) {
+		await edit(
+			root,
+			"neon.ts",
+			'name: "Web",',
+			'name: "Web", customDomains: ["example.com"],',
+		);
+		await edit(
+			root,
+			"neon.ts",
+			'name: "API",',
+			'name: "API", customDomains: ["api.example.com"],',
+		);
+	} else {
+		const path = join(root, "neon.ts");
+		const source = await readFile(path, "utf8");
+		await writeFile(
+			path,
+			`${source}\nfunction domains(web: string, api: string) {\n	return { functions: { web: { customDomains: [web] }, api: { customDomains: [api] } } };\n}\n`,
+		);
+	}
+	const { on } = await buildWith(root);
+	const apiOf = (origin: string) => on(origin).functionUrl("api");
+	expect(apiOf("https://example.com")).toBe("https://api.example.com");
+	expect(on("https://example.com").functionUrl("chat")).toBe(
+		onNeon("chat", branch),
+	);
+	// A page of this branch anywhere else must not reach the API of another branch.
+	for (const origin of [
+		onNeon("web", branch),
+		app,
+		"http://localhost:4173",
+	]) {
+		expect(apiOf(origin)).toBe(onNeon("api", branch));
+	}
+});
+
+test("next to web, a policy needs the name of the branch", async () => {
+	const root = await hosted("branch: () => ({}),");
+	await rm(join(root, ".env.local"));
+	await expect(buildWith(root, host)).rejects.toThrow("Set NEON_BRANCH");
 });

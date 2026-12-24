@@ -43,12 +43,13 @@ import { functionUrl } from "@neon/vite/client";
 const reply = await fetch(`${functionUrl("chat")}/messages`, { method: "POST" });
 ```
 
-| Where | `functionUrl("api")` |
-| --- | --- |
-| Development | `http://localhost:8787` |
-| Build | The Function's URL on the [Neon branch of the build](#build) |
-| Build, with a custom domain in `neon.ts` for that branch | `https://` and the first custom domain |
-| Build, with [`sameOrigin: ["api"]`](#when-the-host-forwards-requests) | The origin of the page |
+| Where | `functionUrl("chat")` | `functionUrl("api")` |
+| --- | --- | --- |
+| Development | `http://localhost:8788` | `http://localhost:8787` |
+| Build, `neon.ts` has a Function `web` | Its URL on the Neon branch | The same, or its [custom domain](#custom-domains) next to the one of `web` |
+| Build, [another host](#on-another-host) serves the pages | Its URL on the Neon branch | The origin of the page |
+
+`api` is the Function with the session cookie, which browsers send only to the site of the page. Every other Function takes a [token](#asuser), which works from any site.
 
 ## `call`
 
@@ -115,7 +116,7 @@ const reply = await ana.fetch(`${functionUrl("chat")}/messages`, { method: "POST
 | Method | What it does |
 | --- | --- |
 | `call` | `call` with the header `x-expected-user-id` |
-| `fetch` | `fetch` for a Function other than `api`. It sends the header and a bearer token, and refuses a URL that is not on a Function |
+| `fetch` | `fetch` for a Function other than `api`. It sends the header and a bearer token, and refuses any other URL |
 | `token` | The token that `fetch` sends, for a client that takes no `fetch`. Ask for it before each request |
 
 `api` has to do its part:
@@ -123,11 +124,9 @@ const reply = await ana.fetch(`${functionUrl("chat")}/messages`, { method: "POST
 - It compares `x-expected-user-id` with the user who is signed in, and answers 412 with `{ "_tag": "WrongUser" }` for another one. `onSessionEnd` runs once after that, or after a 401. The request still fails.
 - It serves `GET /api/auth/token`, which answers `{ "token": "<JWT>" }`. Requests share the token until a minute before it expires.
 
-When the URL of a Function is the [origin of the page](#when-the-host-forwards-requests), `fetch` sends the token to every URL on that origin.
-
 ## Build
 
-`vite build` writes static files that any host can serve. The URLs of one Neon branch are part of them, so each branch needs its own build, and the build prints the branch.
+`vite build` writes static files. The URLs of one Neon branch are part of them, so each branch needs its own build, and the build prints the branch. It uses the variables that `neon env pull` wrote for the linked branch.
 
 When `neon.ts` declares a Function named `web`, it also writes that Function to its `source`:
 
@@ -143,56 +142,26 @@ functions: {
 
 The build fails when browser code imports `neon.ts`, the source of a Function or a file under `server/` or `functions/`, or imports the API definition without `import type`.
 
-### The branch of a build
+### On another host
 
-On your computer, the build uses the variables that `neon env pull` wrote for the linked branch. On another host, set two of them:
+Without a Function `web` in `neon.ts`, another host serves the pages. The build needs two variables there, which `neon env pull` writes for the branch:
 
 ```sh
 NEON_BRANCH_ID=br-cool-lab-a1b2c3d4
 NEON_FUNCTION_HOST_SUFFIX=.compute.c-2.us-east-2.aws.neon.tech
 ```
 
-When a dotenv file sets `NEON_BRANCH_ID`, it has to agree with `.neon` and with the environment, and the build stops otherwise. Without one, the environment decides, whatever `.neon` says.
+The host has to forward `/api/*` to `https://<NEON_BRANCH_ID>-api<NEON_FUNCTION_HOST_SUFFIX>` and keep the path. The page and `api` are then on one origin, so sign-in works on every address of the host, previews included. **A host that can't forward requests can't offer sign-in.**
+
+- Every path of the API has to start with `/api/`. The build fails and names the endpoint otherwise.
+- `call` says so when the host answers with a page instead of forwarding.
+- Long streams, WebSockets and large uploads belong in another Function. The browser calls that one directly, so they don't pass through the host.
+
+A dotenv file that sets `NEON_BRANCH_ID` has to agree with `.neon` and the environment. Without one, the environment decides, whatever `.neon` says.
 
 ### Custom domains
 
-`customDomains` of a Function belong to the default branch, and the two variables don't say if that is the branch of the build. So the build asks the Neon CLI, and stops when it gets no answer. Outside your computer that needs the package `neon`, `NEON_API_KEY` and `NEON_PROJECT_ID`.
-
-A host needs none of them when `neon.ts` chooses the domains by name and the host also sets `NEON_BRANCH`, the name of the branch. This works for previews too:
-
-```ts
-// neon.ts
-export default defineConfig({
-  functions: { api: { name: "API", source: "functions/api.ts" } },
-  branch: ({ name }) => {
-    if (name === "main") return { functions: { api: { customDomains: ["api.example.com"] } } };
-    if (name.startsWith("pr-")) return { functions: { api: { customDomains: [`api-${name}.example.com`] } } };
-    return {};
-  },
-});
-```
-
-Set the three variables together for each environment of the host, and for each preview that has a Neon branch of its own. A name of one branch with the ID of another gives the page the wrong domain.
-
-### When the host forwards requests
-
-Browsers send a session cookie only to the site of the page. A host can serve the page and forward `/api/*` to the Function, so that both are on one origin, also on a preview URL of the host:
-
-```ts
-// vite.config.ts
-export default defineConfig({ plugins: [neon({ sameOrigin: ["api"] })] });
-```
-
-`functionUrl("api")` is then the origin of the page in a build, and `call` sends `/api/projects` there. So every route of `api` has to start with `/api/`, and the host has to keep the path. Development ignores the option.
-
-The host forwards to the Function's own URL. It belongs to one Neon branch, so make it from the variables of the build, in a configuration file that is code or in the build command:
-
-```ts
-const { NEON_BRANCH_ID, NEON_FUNCTION_HOST_SUFFIX } = process.env;
-const target = `https://${NEON_BRANCH_ID}-api${NEON_FUNCTION_HOST_SUFFIX}`;
-```
-
-Turn the option on only for the builds of that host, for example by a variable that the host sets: the page would look for `api` on its own origin everywhere, also when the Function `web` serves it.
+Give `web` and `api` custom domains of one site, such as `example.com` and `api.example.com`. A page on `example.com` calls `api.example.com`. The same page on the Neon URL of `web` calls the Neon URL of `api`, so both addresses work, and a page never reaches the `api` of another branch.
 
 ### Before a deploy
 
@@ -208,12 +177,7 @@ process.env.APP_ORIGIN = resolveAppOrigin(config, {
 });
 ```
 
-`neon branches get <branch> --output json` prints the ID, the name and `default`, which is `isDefault`. When `neon.ts` chooses domains by `isProtected`, `parentId` or `expiresAt`, pass that too. The function returns `origin`, and otherwise the custom domain or the URL of `web`:
+`neon branches get <branch> --output json` prints the ID, the name and `default`, which is `isDefault`. When `neon.ts` chooses domains by `isProtected`, `parentId` or `expiresAt`, pass that too.
 
-| Case | Result |
-| --- | --- |
-| `web` and `api` are on different sites by the [public suffix list](https://publicsuffix.org), such as `one.co.uk` and `two.co.uk`, or only one has a custom domain | Throws |
-| `origin` is not where `web` is | Throws |
-| No `web`, and `api` has no custom domain on the site of `origin` | Warns, because sign-in then needs a host that forwards requests |
-
-On a branch other than the default one, it returns an `origin` without these checks.
+- With `web`, it returns the custom domain or the URL of `web`. It throws when `origin` is somewhere else, when only `web` has a custom domain, and when the two domains are different sites by the [public suffix list](https://publicsuffix.org), such as `one.co.uk` and `two.co.uk`.
+- Without `web`, it returns `origin`, and throws when that is missing.

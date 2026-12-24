@@ -13,7 +13,7 @@ export type Endpoint =
 				encoding: "FormUrlEncoded" | "Json" | "Multipart" | "Text";
 			};
 	  }
-	| { unsupported: string };
+	| { path: string; unsupported: string };
 
 export interface EndpointManifest {
 	endpoints: Record<string, Endpoint>;
@@ -82,16 +82,16 @@ HttpApi.reflect(api, {
 export default endpoints;
 
 function describe({ method, path, payload }, successes) {
-	if (successes.length === 0) return { unsupported: "streams its response" };
+	if (successes.length === 0) return { path, unsupported: "streams its response" };
 	for (const schema of successes) {
 		if (HttpApiSchema.getResponseEncodingSchema(schema)._tag === "Uint8Array") {
-			return { unsupported: "answers with bytes" };
+			return { path, unsupported: "answers with bytes" };
 		}
 	}
 	const [first] = payload.values();
 	if (!first || method === "GET" || method === "HEAD" || method === "OPTIONS") return { method, path };
 	const { _tag: encoding, contentType } = first.encoding;
-	if (encoding === "Stream" || encoding === "Uint8Array") return { unsupported: "takes bytes or a stream" };
+	if (encoding === "Stream" || encoding === "Uint8Array") return { path, unsupported: "takes bytes or a stream" };
 	return { method, path, payload: { contentType, encoding } };
 }
 `;

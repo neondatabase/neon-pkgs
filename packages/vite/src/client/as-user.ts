@@ -7,7 +7,7 @@ import {
 	send,
 } from "./call.js";
 import type { EndpointName, Result } from "./endpoints.js";
-import { functionUrl, isFunctionUrl } from "./function-url.js";
+import { functionUrl, takesToken } from "./function-url.js";
 
 export interface AsUserOptions {
 	/**
@@ -118,9 +118,9 @@ export function asUser(
 		token,
 		async fetch(input, init) {
 			const request = new Request(input, init);
-			if (!isFunctionUrl(request.url)) {
+			if (!takesToken(request.url)) {
 				throw new TypeError(
-					`fetch: ${request.url} is not on a Function, so it must not get the token`,
+					`fetch: ${request.url} is not on a Function other than "api", so it must not get the token`,
 				);
 			}
 			request.headers.set("authorization", `Bearer ${await token()}`);

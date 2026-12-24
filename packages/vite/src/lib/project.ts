@@ -14,6 +14,10 @@ import { NEON_ENV_VAR_KEYS, policyEnvKeys } from "@neon-internals/env-core/env";
 /** The Function that serves the built frontend. Vite serves the frontend in development. */
 export const FRONTEND_FUNCTION = "web";
 
+/** Without it, another host serves the pages and forwards `/api/*` to `api`. */
+export const hasFrontend = ({ functions }: Project): boolean =>
+	functions.some(({ slug }) => slug === FRONTEND_FUNCTION);
+
 type Variables = Record<string, string>;
 
 export interface Project {

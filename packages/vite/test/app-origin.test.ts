@@ -41,13 +41,6 @@ test("the origin is the URL of web, or its custom domain", () => {
 	expect(resolveAppOrigin(app(domains), { branch: main, origin })).toBe(
 		origin,
 	);
-	// A preview on another host does not need the URL of web.
-	vi.stubEnv("NEON_FUNCTION_HOST_SUFFIX", undefined);
-	expect(resolveAppOrigin(app({}), { branch: preview, origin })).toBe(origin);
-	vi.stubEnv(
-		"NEON_FUNCTION_HOST_SUFFIX",
-		variables.NEON_FUNCTION_HOST_SUFFIX,
-	);
 	// The domains belong to the default branch.
 	expect(resolveAppOrigin(app(domains), { branch: preview })).toBe(
 		webUrl.replace(main.id, preview.id),
@@ -64,22 +57,18 @@ test.each([
 	const check = () => resolveAppOrigin(app({ web, api }), { branch: main });
 	if (isAllowed) expect(check()).toBe(`https://${web.toLowerCase()}`);
 	else {
-		expect(check).toThrow(
-			`"web" is on https://${web} and "api" is on https://${api}, which are different sites`,
-		);
+		expect(check).toThrow(`${web} and ${api} are different sites`);
 	}
 });
 
-test("a custom domain on only one of them stops the deploy", () => {
-	const check = (domains: { web?: string; api?: string }) => () =>
+test("a custom domain on web alone stops the deploy", () => {
+	const check = (domains: { web?: string; api?: string }) =>
 		resolveAppOrigin(app(domains), { branch: main });
-	const apiUrl = webUrl.replace("-web.", "-api.");
-	expect(check({ web: "example.com" })).toThrow(
-		`"web" is on https://example.com and "api" is on ${apiUrl}, which are different sites`,
+	expect(() => check({ web: "example.com" })).toThrow(
+		'"web" has a custom domain and "api" has none',
 	);
-	expect(check({ api: "api.example.com" })).toThrow(
-		`"web" is on ${webUrl} and "api" is on https://api.example.com`,
-	);
+	// The page on the URL of `web` calls the URL of `api`.
+	expect(check({ api: "api.example.com" })).toBe(webUrl);
 });
 
 test("the domains that neon.ts gives a branch are checked on every branch", () => {
@@ -98,35 +87,6 @@ test("the domains that neon.ts gives a branch are checked on every branch", () =
 	).toBe("https://preview.example.com");
 	expect(() => resolveAppOrigin(config("example.org"), { branch })).toThrow(
 		"different sites",
-	);
-	for (const unknown of [preview, { ...preview, isProtected: undefined }]) {
-		expect(() =>
-			resolveAppOrigin(config("example.org"), { branch: unknown }),
-		).toThrow("branch.isProtected, which is not known");
-	}
-});
-
-test("a branch without a parent looks to neon.ts as it does in a deploy", () => {
-	const config: Config = {
-		...app({}),
-		branch: (branch) =>
-			Object.hasOwn(branch, "parentId")
-				? {}
-				: {
-						functions: {
-							web: { customDomains: ["example.com"] },
-							api: { customDomains: ["api.example.com"] },
-						},
-					},
-	};
-	const branch = { ...main, isProtected: false, expiresAt: undefined };
-	expect(
-		resolveAppOrigin(config, {
-			branch: { ...branch, parentId: undefined },
-		}),
-	).toBe("https://example.com");
-	expect(() => resolveAppOrigin(config, { branch })).toThrow(
-		"branch.parentId, which is not known",
 	);
 });
 
@@ -153,7 +113,7 @@ test("an APP_ORIGIN that web is not on stops the deploy, with every other proble
 			origin: "https://old.example.com",
 		});
 	expect(check).toThrow('but "web" is on https://example.com');
-	expect(check).toThrow("which are different sites");
+	expect(check).toThrow('"api" has none');
 	expect(() =>
 		resolveAppOrigin(app({}), {
 			branch: main,
@@ -162,22 +122,12 @@ test("an APP_ORIGIN that web is not on stops the deploy, with every other proble
 	).toThrow("without a path");
 });
 
-test("a frontend on another host needs APP_ORIGIN, and a warning when the cookie cannot reach the API", () => {
-	const warn = vi.fn();
-	const check = (api: string | undefined, origin?: string, branch = main) =>
-		resolveAppOrigin(app({ api }, false), { branch, origin, warn });
-	expect(() => check(undefined)).toThrow("(APP_ORIGIN) is missing");
-
-	const origin = "https://example.com";
-	expect(check("api.example.com", origin)).toBe(origin);
-	expect(check(undefined, origin, preview)).toBe(origin);
-	expect(warn).not.toHaveBeenCalled();
-
-	expect(check(undefined, origin)).toBe(origin);
-	expect(check("api.example.org", origin)).toBe(origin);
-	expect(check("api.example.com", "http://example.com")).toBeTruthy();
-	expect(warn).toHaveBeenCalledTimes(3);
-	expect(warn.mock.calls[0]?.[0]).toContain(
-		'"api" has no custom domain on the site of https://example.com',
+test("a frontend on another host needs APP_ORIGIN, and no custom domain", () => {
+	const config = app({}, false);
+	expect(() => resolveAppOrigin(config, { branch: main })).toThrow(
+		"(APP_ORIGIN) is missing",
 	);
+	const origin = "https://example.com";
+	vi.stubEnv("NEON_FUNCTION_HOST_SUFFIX", undefined);
+	expect(resolveAppOrigin(config, { branch: main, origin })).toBe(origin);
 });

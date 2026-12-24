@@ -7,6 +7,7 @@ import { writeFrontendFunction } from "./frontend-function.js";
 import { type DevFunctions, openDevFunctions } from "./open-dev-functions.js";
 import {
 	FRONTEND_FUNCTION,
+	hasFrontend,
 	loadProject,
 	type Project,
 	readFile,
@@ -20,11 +21,6 @@ export interface NeonOptions {
 	 * `neon.ts`. `call` needs it. Default `shared/api.ts`.
 	 */
 	api?: string;
-	/**
-	 * Slugs of the Functions that the host of the page forwards requests to, such as `["api"]`
-	 * when it sends `/api/*` there. In a build, `functionUrl` of these is the origin of the page.
-	 */
-	sameOrigin?: readonly string[];
 }
 
 /** The Functions of the server that is restarting. The new server takes over their ports. */
@@ -35,10 +31,7 @@ const restarting = new AsyncLocalStorage<DevFunctions>();
  * their URLs, and keeps server code out of the browser. When `neon.ts` declares a `web`
  * Function, the build also writes it, to serve the frontend.
  */
-export function neon({
-	api = "shared/api.ts",
-	sameOrigin = [],
-}: NeonOptions = {}): Plugin[] {
+export function neon({ api = "shared/api.ts" }: NeonOptions = {}): Plugin[] {
 	let config: ResolvedConfig;
 	let project: Project;
 	let functionUrls: () => Promise<BrowserUrls>;
@@ -48,6 +41,8 @@ export function neon({
 		browserModules({
 			api: () => ({ name: api, path: resolve(project.dir, api) }),
 			functionUrls: () => functionUrls(),
+			isApiForwarded: () =>
+				config.command === "build" && !hasFrontend(project),
 			projectDir: () => project.dir,
 			serverPaths: () => [
 				project.configPath,
@@ -70,12 +65,11 @@ export function neon({
 			config = resolved;
 			project = await loadProject(config.root);
 			// Pages and workers load the module separately.
-			let urls: Promise<BrowserUrls> | undefined;
-			functionUrls = () => {
-				urls ??= buildUrls(project, {
-					sameOrigin,
-					logger: config.logger,
-				});
+			let urls: BrowserUrls | undefined;
+			functionUrls = async () => {
+				urls ??= buildUrls(project, (message) =>
+					config.logger.info(message),
+				);
 				return urls;
 			};
 			if (config.command === "serve" && !config.server.middlewareMode) {
@@ -85,7 +79,10 @@ export function neon({
 						onOpen = resolve;
 					},
 				);
-				functionUrls = () => opened;
+				functionUrls = async () => ({
+					functions: await opened,
+					apiByOrigin: {},
+				});
 			}
 		},
 

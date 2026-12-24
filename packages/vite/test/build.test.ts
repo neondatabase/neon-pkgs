@@ -1,5 +1,4 @@
 import {
-	chmod,
 	cp,
 	mkdir,
 	readdir,
@@ -7,29 +6,15 @@ import {
 	rename,
 	writeFile,
 } from "node:fs/promises";
-import { delimiter, join } from "node:path";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { neon } from "@neon/vite";
 import { build } from "vite";
-import { expect, test, vi } from "vitest";
+import { expect, test } from "vitest";
 import { branch, copyFixture, viteConfig } from "./app";
 
 const deployed = (slug: string) =>
 	`https://${branch.NEON_BRANCH_ID}-${slug}${branch.NEON_FUNCTION_HOST_SUFFIX}`;
-
-/** Puts a `neon` on the PATH that answers as the CLI does for this branch. */
-async function installCli(root: string, isDefault: boolean) {
-	const bin = join(root, "bin");
-	await mkdir(bin);
-	const script = `#!/usr/bin/env node
-const expected = "branches get ${branch.NEON_BRANCH_ID} --output json --project-id project-1";
-if (process.argv.slice(2).join(" ") !== expected) process.exit(1);
-console.log(JSON.stringify({ id: "${branch.NEON_BRANCH_ID}", name: "dev", default: ${isDefault}, protected: false }));
-`;
-	await writeFile(join(bin, "neon"), script);
-	await chmod(join(bin, "neon"), 0o755);
-	vi.stubEnv("PATH", `${bin}${delimiter}${process.env.PATH}`);
-}
 
 async function buildApp(root: string) {
 	await build(viteConfig(root));
@@ -48,13 +33,13 @@ const editConfig = async (root: string, from: RegExp | string, to: string) => {
 	const source = await readFile(path, "utf8");
 	await writeFile(path, source.replace(from, to));
 };
-const removeWeb = (root: string) => editConfig(root, /^\s*web: .*\n/m, "");
-const addDomain = (root: string) =>
-	editConfig(
-		root,
-		'name: "API",',
-		'name: "API", customDomains: ["api.example.com"],',
-	);
+/** Another host serves the pages then, and forwards only `/api/*`. */
+async function removeWeb(root: string) {
+	await editConfig(root, /^\s*web: .*\n/m, "");
+	const path = join(root, "shared/api.ts");
+	const source = await readFile(path, "utf8");
+	await writeFile(path, source.replaceAll('", "/', '", "/api/'));
+}
 
 async function loadFrontend(root: string) {
 	const module = await import(
@@ -76,28 +61,6 @@ test("the browser bundle holds URLs and endpoint metadata, and neither Effect no
 	expect(script).toContain("/projects/:id");
 	expect(script).not.toMatch(/effect|Schema|hello|localhost|DATABASE_URL/);
 	expect(script.length).toBeLessThan(6000);
-});
-
-test.each([
-	true,
-	false,
-])("the custom domain is used when the branch is the default one: %s", async (isDefault) => {
-	const root = await copyFixture();
-	await addDomain(root);
-	await installCli(root, isDefault);
-	const { script } = await buildApp(root).finally(() => vi.unstubAllEnvs());
-	expect(script.includes("https://api.example.com")).toBe(isDefault);
-	expect(script.includes(deployed("api"))).toBe(!isDefault);
-	expect(script).toContain(deployed("chat"));
-});
-
-test("a custom domain without an answer from the CLI fails the build", async () => {
-	const root = await copyFixture();
-	await addDomain(root);
-	vi.stubEnv("PATH", join(root, "nothing-here"));
-	await expect(
-		build(viteConfig(root)).finally(() => vi.unstubAllEnvs()),
-	).rejects.toThrow("depends on branch.isDefault in neon.ts");
 });
 
 test("a build refuses variables of a branch that is no longer linked", async () => {
@@ -253,10 +216,10 @@ test("a worker can call Functions and cannot import server code", async () => {
 
 test("a definition elsewhere is found through the api option, and a missing one is named by call", async () => {
 	const root = await copyFixture();
+	await removeWeb(root);
 	const definition = await readFile(join(root, "shared/api.ts"), "utf8");
 	await mkdir(join(root, "contract"));
 	await writeFile(join(root, "contract/http.ts"), definition);
-	await removeWeb(root);
 	const plugins = (path: string) => [neon({ api: path })];
 	const read = async () => {
 		const assets = join(root, "dist/assets");
@@ -266,7 +229,7 @@ test("a definition elsewhere is found through the api option, and a missing one 
 		return readFile(join(assets, name ?? ""), "utf8");
 	};
 	await build(viteConfig(root, { plugins: plugins("contract/http.ts") }));
-	expect(await read()).toContain("/projects/:id");
+	expect(await read()).toContain("/api/projects/:id");
 	await build(viteConfig(root, { plugins: plugins("contract/missing.ts") }));
 	expect(await read()).toContain(
 		"there is no API definition at contract/missing.ts",

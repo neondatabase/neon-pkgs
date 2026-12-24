@@ -44,7 +44,6 @@ you find yourself widening this package's exports so `packages/cli` can reach an
 | --- | --- | --- |
 | `internals/env-core/src/env.ts` | `fetchEnv`, `NEON_ENV_VAR_KEYS`, the `NeonEnv` shapes, `toEntries` | No |
 | `internals/env-core/src/function-base-url.ts` | `functionBaseUrl`, the hostname rule of a Function | Reads `process.env`, mutates nothing |
-| `internals/env-core/src/function-urls.ts` | `functionUrls`, which adds the custom domains that `neon.ts` gives a branch. `@neon/vite` uses it, and it is not published | No |
 | `internals/env-core/src/reuse-secrets.ts` | `fetchEnvReusingSecrets` | Yes — mints and revokes branch credentials |
 | `packages/env/src/lib/parse-env.ts` | `parseEnv` and its zod schemas | Reads `process.env`, mutates nothing |
 | `packages/env/src/index.ts` | The published surface: re-exports the pure parts of the two above | No |
@@ -67,7 +66,7 @@ Changing `internals/env-core` is not free — these all have to keep working:
 | `@neon/env` itself | `fetchEnv` / `toEntries`, re-exported from `src/index.ts` |
 | `neon-env run` / `neon-env export` (`src/lib/cli/`) | Injecting a branch's env into a subprocess without minting a credential per invocation |
 | `neon env pull`, `neon dev`, `neon link`, `neon checkout` (`packages/cli/src/dev/env.ts`) | The shared tiered resolver behind all four |
-| `@neon/vite` | `functionUrls`, for the URLs in a build and the check before a deploy |
+| `@neon/vite` | `functionBaseUrl`, for the URLs in a build |
 
 Every consumer lists it in `devDependencies` and bundles it, so it is compiled into each `dist`
 and resolves nothing at runtime.
