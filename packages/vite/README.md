@@ -58,7 +58,7 @@ const reply = await fetch(`${functionUrl("chat")}/messages`, { method: "POST" })
 // shared/api.ts
 export const api = HttpApi.make("app").add(
   HttpApiGroup.make("projects").add(
-    HttpApiEndpoint.post("create", "/projects", {
+    HttpApiEndpoint.post("create", "/api/projects", {
       payload: Schema.Struct({ name: Schema.String, due: Schema.Date }),
       success: Schema.Struct({ id: Schema.String, due: Schema.Date }),
     }),
@@ -156,9 +156,9 @@ When a dotenv file sets `NEON_BRANCH_ID`, it has to agree with `.neon` and with 
 
 ### Custom domains
 
-`customDomains` of a Function belong to the default branch, and the two variables don't say if that is the branch of the build. So the build asks the Neon CLI, which needs a sign-in or `NEON_API_KEY`. It stops when it gets no answer.
+`customDomains` of a Function belong to the default branch, and the two variables don't say if that is the branch of the build. So the build asks the Neon CLI, and stops when it gets no answer. Outside your computer that needs the package `neon`, `NEON_API_KEY` and `NEON_PROJECT_ID`.
 
-A host needs neither when `neon.ts` chooses the domains by name and the host also sets `NEON_BRANCH`, the name of the branch. This works for previews too:
+A host needs none of them when `neon.ts` chooses the domains by name and the host also sets `NEON_BRANCH`, the name of the branch. This works for previews too:
 
 ```ts
 // neon.ts
@@ -172,7 +172,7 @@ export default defineConfig({
 });
 ```
 
-Set the three variables together for each environment of the host. A name of one branch with the ID of another gives the page the wrong domain.
+Set the three variables together for each environment of the host, and for each preview that has a Neon branch of its own. A name of one branch with the ID of another gives the page the wrong domain.
 
 ### When the host forwards requests
 
@@ -183,7 +183,16 @@ Browsers send a session cookie only to the site of the page. A host can serve th
 export default defineConfig({ plugins: [neon({ sameOrigin: ["api"] })] });
 ```
 
-`functionUrl("api")` is then the origin of the page in a build. Development ignores the option. Turn it on only for the builds of that host, for example by a variable that the host sets: the page would look for `api` on its own origin everywhere, also when the Function `web` serves it. The rule on the host forwards to the Function's own URL, `https://<NEON_BRANCH_ID>-api<NEON_FUNCTION_HOST_SUFFIX>`.
+`functionUrl("api")` is then the origin of the page in a build, and `call` sends `/api/projects` there. So every route of `api` has to start with `/api/`, and the host has to keep the path. Development ignores the option.
+
+The host forwards to the Function's own URL. It belongs to one Neon branch, so make it from the variables of the build, in a configuration file that is code or in the build command:
+
+```ts
+const { NEON_BRANCH_ID, NEON_FUNCTION_HOST_SUFFIX } = process.env;
+const target = `https://${NEON_BRANCH_ID}-api${NEON_FUNCTION_HOST_SUFFIX}`;
+```
+
+Turn the option on only for the builds of that host, for example by a variable that the host sets: the page would look for `api` on its own origin everywhere, also when the Function `web` serves it.
 
 ### Before a deploy
 

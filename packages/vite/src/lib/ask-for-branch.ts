@@ -37,10 +37,19 @@ export async function askForBranch(
 				"- Either choose the domains by name in neon.ts, and set NEON_BRANCH to the name of the branch:",
 				'  branch: ({ name }) => name === "main" ? { functions: { api: { customDomains: ["api.example.com"] } } } : {}',
 				"- Or let the build ask Neon. It needs the package `neon`, and a sign-in or NEON_API_KEY and NEON_PROJECT_ID.",
+				`Asking failed: ${firstLine(cause)}`,
 			].join("\n"),
 			{ cause },
 		);
 	}
+}
+
+/** The CLI writes what went wrong to stderr. */
+function firstLine(cause: unknown): string {
+	const stderr: unknown =
+		cause instanceof Error ? Reflect.get(cause, "stderr") : undefined;
+	const text = stderr || (cause instanceof Error ? cause.message : cause);
+	return String(text).trim().split("\n")[0] ?? "";
 }
 
 function readBranch(value: unknown, id: string): FunctionUrlsOptions["branch"] {

@@ -189,7 +189,7 @@ test("a build that can't know the domain stops, and says how it could", async ()
 	await expect(
 		buildWith(root, { ...offline, NEON_BRANCH: "main" }),
 	).rejects.toThrow(
-		/depends on branch\.isDefault[\s\S]*choose the domains by name[\s\S]*NEON_API_KEY and NEON_PROJECT_ID/,
+		/depends on branch\.isDefault[\s\S]*choose the domains by name[\s\S]*NEON_API_KEY and NEON_PROJECT_ID.*\nAsking failed: spawn neon ENOENT/,
 	);
 });
 
@@ -209,7 +209,7 @@ test("the CLI answers for the project of the environment, about the branch that 
 		default: true,
 	});
 	await expect(buildWith(other, { ...host, ...wrong })).rejects.toThrow(
-		"the build does not know that",
+		/did not describe branch br-main-1/,
 	);
 });
 
