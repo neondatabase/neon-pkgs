@@ -163,6 +163,8 @@ A dotenv file that sets `NEON_BRANCH_ID` has to agree with `.neon` and the envir
 
 Give `web` and `api` custom domains of one site, such as `example.com` and `api.example.com`. A page on `example.com` calls `api.example.com`. The same page on the Neon URL of `web` calls the Neon URL of `api`, so both addresses work when the CORS of `api` allows both origins. A page never reaches the `api` of another branch.
 
+The `branch` function in `neon.ts` can give each branch its own domains. Choose them by `name` or `isDefault`. The build does not know the ID of the parent or the expiration date.
+
 ### Before a deploy
 
 Browsers send the session cookie of `api` only from a page on the same site. A deploy script can check that, and gets the origin of the page:
