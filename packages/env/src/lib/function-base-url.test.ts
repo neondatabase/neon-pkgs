@@ -1,6 +1,6 @@
 import { ErrorCode } from "@neon/config/v1";
+import { functionBaseUrl } from "@neon-internals/env-core/function-base-url";
 import { describe, expect, test } from "vitest";
-import { functionBaseUrl } from "./function-base-url.js";
 
 const deployed = {
 	NEON_BRANCH_ID: "br-lingering-lab-bcm0swdb",

@@ -38,7 +38,7 @@ test("each Function has its own port, the branch's variables and the origin Vite
 	});
 	// One Function reaches another on localhost too.
 	expect(await json(chat)).toMatchObject({ api });
-	expect(() => client.functionUrl("missing")).toThrow("Its Functions: ");
+	expect(() => client.functionUrl("missing")).toThrow("Those are: ");
 });
 
 test("call sends params, query, payload, headers and credentials", async () => {

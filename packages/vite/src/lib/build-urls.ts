@@ -1,64 +1,77 @@
-import { deployedUrls } from "./function-urls.js";
+import type { FunctionUrlsOptions } from "@neon-internals/env-core/function-urls";
 import {
-	FRONTEND_FUNCTION,
-	hasBranchIdentity,
-	type Project,
-} from "./project.js";
+	functionUrls,
+	UnknownBranchFactsError,
+} from "@neon-internals/env-core/function-urls";
+import { askForBranch } from "./ask-for-branch.js";
+import { type BuildBranch, buildBranch } from "./build-branch.js";
+import { FRONTEND_FUNCTION, type Project } from "./project.js";
 
-/** By slug. `/` is the origin of the page, and `null` a URL that the build does not know. */
-export type FunctionUrls = Record<string, string | null>;
+/** By slug. `/` is the origin of the page. */
+export type BrowserUrls = Record<string, string>;
 
 /**
- * The URL of every Function for a build: the value of `NEON_FUNCTION_<SLUG>_URL`, and
- * otherwise the URL on the linked branch. A build on another host has no branch variables, so
- * it needs the variable of each Function that the browser calls. `api` is always one of them.
+ * The URL of every Function that a page can call, for a build. The host of the page forwards
+ * requests for the `sameOrigin` ones, so their URLs do not depend on the branch.
  */
 export async function buildUrls(
 	project: Project,
-	warn: (message: string) => void,
-): Promise<FunctionUrls> {
-	const urls: FunctionUrls = {};
-	for (const { slug } of project.functions) {
-		const name = variableOf(slug);
-		const value = process.env[name] || project.dotenv[name];
-		urls[slug] = value ? readUrl(name, value) : null;
-	}
-	const unknown = Object.keys(urls).filter((slug) => urls[slug] === null);
-	if (unknown.length === 0) return urls;
-	if (hasBranchIdentity(project)) {
-		return { ...urls, ...(await deployedUrls(project, unknown)) };
-	}
-
-	const missing = unknown.filter((slug) => slug !== FRONTEND_FUNCTION);
-	if (missing.length === 0) return urls;
-	const names = missing.map(variableOf).join(", ");
-	// Without any URL, the branch is more likely to be missing than not needed.
-	const hasNone = unknown.length === Object.keys(urls).length;
-	if (hasNone || missing.includes("api")) {
-		const { branch } = project.link;
-		const problem =
-			branch === undefined
-				? `No Neon branch is linked in ${project.dir}. Run \`neon link\``
-				: `The variables of branch ${branch} are not set in ${project.dir}. Run \`neon env pull\``;
+	{
+		sameOrigin,
+		logger,
+	}: {
+		sameOrigin: readonly string[];
+		logger: { info(message: string): void; warn(message: string): void };
+	},
+): Promise<BrowserUrls> {
+	const callable = project.functions
+		.map(({ slug }) => slug)
+		.filter((slug) => slug !== FRONTEND_FUNCTION);
+	const unknown = sameOrigin.find((slug) => !callable.includes(slug));
+	if (unknown !== undefined) {
 		throw new Error(
-			`${problem}, or give the build the URL of each Function that the browser calls: ${names}.`,
+			`The option sameOrigin of the neon() plugin names "${unknown}", which is not a Function in neon.ts that a page calls. Those are: ${callable.join(", ") || "none"}.`,
 		);
 	}
-	warn(
-		`[neon] The build has no URL for ${missing.join(", ")}. If the browser calls it, add ${names}.`,
+	const forwarded = sameOrigin.map((slug) => [slug, "/"]);
+	const slugs = callable.filter((slug) => !sameOrigin.includes(slug));
+	if (slugs.length === 0) return Object.fromEntries(forwarded);
+
+	const branch = buildBranch(project, logger.warn);
+	logger.info(
+		`[neon] The pages call the Functions of branch ${branch.name ? `${branch.name} (${branch.id})` : branch.id}.`,
 	);
-	return urls;
+	const urls = await deployedUrls(project, branch, slugs);
+	return Object.fromEntries([
+		...forwarded,
+		...Object.entries(urls).map(([slug, [url]]) => [slug, url]),
+	]);
 }
 
-const variableOf = (slug: string) => `NEON_FUNCTION_${slug.toUpperCase()}_URL`;
-
-function readUrl(name: string, value: string): string {
-	if (value === "/") return value;
-	const url = URL.canParse(value) ? new URL(value) : undefined;
-	if (!url || !/^https?:$/.test(url.protocol) || url.search || url.hash) {
-		throw new Error(
-			`${name} is ${JSON.stringify(value)}. It has to be a URL such as https://api.example.com, or / when the host of the page forwards requests to the Function.`,
-		);
+/** Asks Neon about the branch only when `neon.ts` needs more than the variables say. */
+async function deployedUrls(
+	project: Project,
+	branch: BuildBranch,
+	slugs: readonly string[],
+) {
+	const { id, name = "", hostSuffix } = branch;
+	const resolve = (known: Pick<FunctionUrlsOptions, "branch" | "unknown">) =>
+		functionUrls(project.config, { ...known, hostSuffix, slugs });
+	try {
+		return resolve({
+			branch: { id, name },
+			unknown: [
+				...(branch.name ? [] : (["name"] as const)),
+				"isDefault",
+				"isProtected",
+				"parentId",
+				"expiresAt",
+			],
+		});
+	} catch (error) {
+		if (!(error instanceof UnknownBranchFactsError)) throw error;
+		return resolve({
+			branch: await askForBranch(project, branch, error.facts),
+		});
 	}
-	return url.origin + url.pathname.replace(/\/$/, "");
 }

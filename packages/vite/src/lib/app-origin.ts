@@ -1,11 +1,19 @@
-import { type Config, resolveConfig } from "@neon/config";
-import { functionBaseUrl } from "@neon/env";
+import type { Config } from "@neon/config";
+import { NEON_ENV_VAR_KEYS } from "@neon-internals/env-core/env";
+import { functionUrls } from "@neon-internals/env-core/function-urls";
 import { parseDomain } from "parse-domain";
 import { FRONTEND_FUNCTION } from "./project.js";
 
 export interface AppOriginOptions {
-	/** The branch to deploy to. */
-	branch: { id: string; name: string; isDefault: boolean };
+	/** The branch to deploy to. `neon.ts` can choose the domains by any of these. */
+	branch: {
+		id: string;
+		name: string;
+		isDefault: boolean;
+		isProtected?: boolean;
+		parentId?: string;
+		expiresAt?: string;
+	};
 	/** The origin of the frontend, from `APP_ORIGIN`. Default: the URL of `web`. */
 	origin?: string;
 	/** Default `console.warn`. */
@@ -14,8 +22,9 @@ export interface AppOriginOptions {
 
 /**
  * Returns the origin that the pages of the app are on, for `APP_ORIGIN` of the Functions.
- * Browsers send the session cookie of `api` only from a page on the same site, so on the
- * default branch this throws when the custom domains of `web` and `api` rule that out.
+ * Browsers send the session cookie of `api` only from a page on the same site, so this throws
+ * when `web` and `api` are on different sites. On a branch other than the default one, an
+ * `origin` is returned as it is.
  */
 export function resolveAppOrigin(
 	config: Config,
@@ -26,11 +35,15 @@ export function resolveAppOrigin(
 			`APP_ORIGIN is ${JSON.stringify(origin)}. It has to be a scheme and host without a path, such as https://app.example.com.`,
 		);
 	}
-	const { preview } = resolveConfig(config, { ...branch, exists: true });
-	const functions = preview?.functions ?? [];
-	const web = functions.find(({ slug }) => slug === FRONTEND_FUNCTION);
-	const api = functions.find(({ slug }) => slug === "api");
-	const apiDomain = api?.customDomains?.[0];
+	if (origin !== undefined && !branch.isDefault) return origin;
+
+	const { [FRONTEND_FUNCTION]: web, api: apiUrls } = functionUrls(config, {
+		branch,
+		hostSuffix: process.env[NEON_ENV_VAR_KEYS.branch.functionHostSuffix],
+		unknown: OPTIONAL_FACTS.filter((fact) => !(fact in branch)),
+		slugs: [FRONTEND_FUNCTION, "api"],
+	});
+	const api = apiUrls?.[0];
 
 	if (!web) {
 		if (origin === undefined) {
@@ -38,7 +51,7 @@ export function resolveAppOrigin(
 				"The option `origin` (APP_ORIGIN) is missing. It is the origin of the frontend, such as https://app.example.com.",
 			);
 		}
-		if (branch.isDefault && api && !isSameSite(origin, apiDomain)) {
+		if (api && !isSameSite(origin, api)) {
 			warn(
 				`"api" has no custom domain on the site of ${origin}, so browsers do not send it the session cookie. Sign-in works only when that host forwards requests to "api".`,
 			);
@@ -46,35 +59,18 @@ export function resolveAppOrigin(
 		return origin;
 	}
 
-	if (!branch.isDefault && origin !== undefined) return origin;
-	const domains = web.customDomains ?? [];
-	const webOrigins = domains.map((domain) => `https://${domain}`);
-	if (webOrigins.length === 0) {
-		const variables = { ...process.env, NEON_BRANCH_ID: branch.id };
-		webOrigins.push(functionBaseUrl(FRONTEND_FUNCTION, variables));
-	}
-	const chosen = origin ?? webOrigins[0] ?? "";
-	if (!branch.isDefault) return chosen;
-
+	const chosen = origin ?? web[0];
 	const problems: string[] = [];
-	if (!webOrigins.includes(chosen)) {
+	if (!web.includes(chosen)) {
 		problems.push(
-			`APP_ORIGIN is ${chosen}, but "web" is on ${webOrigins.join(" and ")}. Remove APP_ORIGIN, or make them the same.`,
+			`APP_ORIGIN is ${chosen}, but "web" is on ${web.join(" and ")}. Remove APP_ORIGIN, or make them the same.`,
 		);
 	}
-	if (api && domains.length > 0 && apiDomain === undefined) {
-		problems.push(onlyOneDomain("web", "api"));
-	} else if (api && domains.length === 0 && apiDomain !== undefined) {
-		problems.push(onlyOneDomain("api", "web"));
-	} else if (apiDomain !== undefined) {
-		const other = domains.find(
-			(domain) => !isSameSite(`https://${domain}`, apiDomain),
+	const other = api && web.find((url) => !isSameSite(url, api));
+	if (other) {
+		problems.push(
+			`"web" is on ${other} and "api" is on ${api}, which are different sites. Give both a custom domain of one site in neon.ts, such as example.com and api.example.com, or neither.`,
 		);
-		if (other !== undefined) {
-			problems.push(
-				`${other} and ${apiDomain} are different sites. Two domains such as example.com and api.example.com are one site.`,
-			);
-		}
 	}
 	if (problems.length > 0) {
 		throw new Error(
@@ -84,23 +80,22 @@ export function resolveAppOrigin(
 	return chosen;
 }
 
-const onlyOneDomain = (has: string, lacks: string) =>
-	`"${has}" has a custom domain and "${lacks}" has none, so they are different sites. Give both a custom domain, or neither.`;
+const OPTIONAL_FACTS = ["isProtected", "parentId", "expiresAt"] as const;
 
 const isOrigin = (value: string) =>
 	URL.canParse(value) && new URL(value).origin === value;
 
-/** Whether a page on `origin` and `https://<domain>` are one site to a browser. */
-function isSameSite(origin: string, domain: string | undefined): boolean {
-	if (domain === undefined) return false;
-	const { hostname, protocol } = new URL(origin);
-	return protocol === "https:" && siteOf(hostname) === siteOf(domain);
+/** Whether a browser takes a page on `origin` and `url` for one site. */
+function isSameSite(origin: string, url: string): boolean {
+	const [page, target] = [new URL(origin), new URL(url)];
+	return (
+		page.protocol === target.protocol &&
+		siteOf(page.hostname) === siteOf(target.hostname)
+	);
 }
 
 /** The part of a host that someone registered, by the public suffix list. */
-function siteOf(host: string): string {
-	// Lower case, and ASCII for an international name.
-	const { hostname } = new URL(`https://${host}`);
+function siteOf(hostname: string): string {
 	const parsed = parseDomain(hostname);
 	return parsed.type === "LISTED" && parsed.domain !== undefined
 		? [parsed.domain, ...parsed.topLevelDomains].join(".")

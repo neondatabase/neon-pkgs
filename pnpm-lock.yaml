@@ -1363,9 +1363,6 @@ importers:
       '@neon/config-runtime':
         specifier: workspace:*
         version: link:../config-runtime
-      '@neon/env':
-        specifier: workspace:*
-        version: link:../env
       esbuild:
         specifier: ^0.28.1
         version: 0.28.2
@@ -1385,6 +1382,9 @@ importers:
       '@neon-internals/env-core':
         specifier: workspace:*
         version: link:../../internals/env-core
+      '@neon/env':
+        specifier: workspace:*
+        version: link:../env
       '@types/node':
         specifier: 'catalog:'
         version: 20.19.17

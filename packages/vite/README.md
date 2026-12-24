@@ -46,10 +46,9 @@ const reply = await fetch(`${functionUrl("chat")}/messages`, { method: "POST" })
 | Where | `functionUrl("api")` |
 | --- | --- |
 | Development | `http://localhost:8787` |
-| Build | The Function's URL on the linked branch |
-| Build, default branch, Function with `customDomains` | `https://` and the first custom domain |
-
-The build asks the `neon` CLI whether the linked branch is the default one, only when a custom domain depends on it.
+| Build | The Function's URL on the [Neon branch of the build](#build) |
+| Build, with a custom domain in `neon.ts` for that branch | `https://` and the first custom domain |
+| Build, with [`sameOrigin: ["api"]`](#when-the-host-forwards-requests) | The origin of the page |
 
 ## `call`
 
@@ -124,11 +123,13 @@ const reply = await ana.fetch(`${functionUrl("chat")}/messages`, { method: "POST
 - It compares `x-expected-user-id` with the user who is signed in, and answers 412 with `{ "_tag": "WrongUser" }` for another one. `onSessionEnd` runs once after that, or after a 401. The request still fails.
 - It serves `GET /api/auth/token`, which answers `{ "token": "<JWT>" }`. Requests share the token until a minute before it expires.
 
-When the URL of a Function is the [origin of the page](#on-another-host), `fetch` sends the token to every URL on that origin.
+When the URL of a Function is the [origin of the page](#when-the-host-forwards-requests), `fetch` sends the token to every URL on that origin.
 
 ## Build
 
-`vite build` writes static files that any host can serve. The URLs of the linked branch are part of them, so each branch needs its own build. The build needs the branch's variables, in CI too, or [the URLs themselves](#on-another-host). When `neon.ts` declares a Function named `web`, it also writes that Function to its `source`:
+`vite build` writes static files that any host can serve. The URLs of one Neon branch are part of them, so each branch needs its own build, and the build prints the branch.
+
+When `neon.ts` declares a Function named `web`, it also writes that Function to its `source`:
 
 ```ts
 // neon.ts
@@ -142,16 +143,47 @@ functions: {
 
 The build fails when browser code imports `neon.ts`, the source of a Function or a file under `server/` or `functions/`, or imports the API definition without `import type`.
 
-### On another host
+### The branch of a build
 
-A build without the variables of a branch, such as one on the host of the frontend, takes the URL of each Function from a variable:
+On your computer, the build uses the variables that `neon env pull` wrote for the linked branch. On another host, set two of them:
 
 ```sh
-NEON_FUNCTION_API_URL=https://api.example.com
-NEON_FUNCTION_CHAT_URL=/
+NEON_BRANCH_ID=br-cool-lab-a1b2c3d4
+NEON_FUNCTION_HOST_SUFFIX=.compute.c-2.us-east-2.aws.neon.tech
 ```
 
-`/` is the origin of the page, for a host that forwards requests to the Function. The build stops when it has no URL for `api`, and names every variable that is missing. A missing URL of another Function is a warning, and `functionUrl` throws when the browser asks for it. A variable also wins over the linked branch. Development ignores them.
+When a dotenv file sets `NEON_BRANCH_ID`, it has to agree with `.neon` and with the environment, and the build stops otherwise. Without one, the environment decides, whatever `.neon` says.
+
+### Custom domains
+
+`customDomains` of a Function belong to the default branch, and the two variables don't say if that is the branch of the build. So the build asks the Neon CLI, which needs a sign-in or `NEON_API_KEY`. It stops when it gets no answer.
+
+A host needs neither when `neon.ts` chooses the domains by name and the host also sets `NEON_BRANCH`, the name of the branch. This works for previews too:
+
+```ts
+// neon.ts
+export default defineConfig({
+  functions: { api: { name: "API", source: "functions/api.ts" } },
+  branch: ({ name }) => {
+    if (name === "main") return { functions: { api: { customDomains: ["api.example.com"] } } };
+    if (name.startsWith("pr-")) return { functions: { api: { customDomains: [`api-${name}.example.com`] } } };
+    return {};
+  },
+});
+```
+
+Set the three variables together for each environment of the host. A name of one branch with the ID of another gives the page the wrong domain.
+
+### When the host forwards requests
+
+Browsers send a session cookie only to the site of the page. A host can serve the page and forward `/api/*` to the Function, so that both are on one origin, also on a preview URL of the host:
+
+```ts
+// vite.config.ts
+export default defineConfig({ plugins: [neon({ sameOrigin: ["api"] })] });
+```
+
+`functionUrl("api")` is then the origin of the page in a build. Development ignores the option. The rule on the host forwards to the Function's own URL, `https://<NEON_BRANCH_ID>-api<NEON_FUNCTION_HOST_SUFFIX>`.
 
 ### Before a deploy
 
@@ -167,11 +199,12 @@ process.env.APP_ORIGIN = resolveAppOrigin(config, {
 });
 ```
 
-`neon branches get <branch> --output json` prints the ID, the name and `default`, which is `isDefault`. The function returns `origin`, and otherwise the custom domain or the URL of `web`. On the default branch:
+`neon branches get <branch> --output json` prints the ID, the name and `default`, which is `isDefault`. When `neon.ts` chooses domains by `isProtected`, `parentId` or `expiresAt`, pass that too. The function returns `origin`, and otherwise the custom domain or the URL of `web`:
 
-| `neon.ts` | Result |
+| Case | Result |
 | --- | --- |
-| Only one of `web` and `api` has a custom domain | Throws |
-| The two domains are different sites by the [public suffix list](https://publicsuffix.org), such as `one.co.uk` and `two.co.uk` | Throws |
+| `web` and `api` are on different sites by the [public suffix list](https://publicsuffix.org), such as `one.co.uk` and `two.co.uk`, or only one has a custom domain | Throws |
 | `origin` is not where `web` is | Throws |
 | No `web`, and `api` has no custom domain on the site of `origin` | Warns, because sign-in then needs a host that forwards requests |
+
+On a branch other than the default one, it returns an `origin` without these checks.

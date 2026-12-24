@@ -63,18 +63,61 @@ test.each([
 ])("two custom domains with %s", (_case, web, api, isAllowed) => {
 	const check = () => resolveAppOrigin(app({ web, api }), { branch: main });
 	if (isAllowed) expect(check()).toBe(`https://${web.toLowerCase()}`);
-	else expect(check).toThrow(`${web} and ${api} are different sites`);
+	else {
+		expect(check).toThrow(
+			`"web" is on https://${web} and "api" is on https://${api}, which are different sites`,
+		);
+	}
 });
 
 test("a custom domain on only one of them stops the deploy", () => {
 	const check = (domains: { web?: string; api?: string }) => () =>
 		resolveAppOrigin(app(domains), { branch: main });
+	const apiUrl = webUrl.replace("-web.", "-api.");
 	expect(check({ web: "example.com" })).toThrow(
-		'"web" has a custom domain and "api" has none',
+		`"web" is on https://example.com and "api" is on ${apiUrl}, which are different sites`,
 	);
 	expect(check({ api: "api.example.com" })).toThrow(
-		'"api" has a custom domain and "web" has none',
+		`"web" is on ${webUrl} and "api" is on https://api.example.com`,
 	);
+});
+
+test("the domains that neon.ts gives a branch are checked on every branch", () => {
+	const config = (api: string): Config => ({
+		...app({}),
+		branch: ({ name, isProtected }) => ({
+			functions: {
+				web: { customDomains: [`${name}.example.com`] },
+				api: { customDomains: isProtected ? [] : [api] },
+			},
+		}),
+	});
+	const branch = { ...preview, isProtected: false };
+	expect(
+		resolveAppOrigin(config("api-preview.example.com"), { branch }),
+	).toBe("https://preview.example.com");
+	expect(() => resolveAppOrigin(config("example.org"), { branch })).toThrow(
+		"different sites",
+	);
+	expect(() =>
+		resolveAppOrigin(config("example.org"), { branch: preview }),
+	).toThrow("branch.isProtected, which is not known");
+});
+
+test("web can be on any of its domains", () => {
+	const domains = ["example.com", "www.example.com"];
+	const config = defineConfig({
+		functions: {
+			web: { name: "Web", source: "web.mjs", customDomains: domains },
+			api: {
+				name: "API",
+				source: "api.ts",
+				customDomains: ["api.example.com"],
+			},
+		},
+	});
+	const origin = "https://www.example.com";
+	expect(resolveAppOrigin(config, { branch: main, origin })).toBe(origin);
 });
 
 test("an APP_ORIGIN that web is not on stops the deploy, with every other problem", () => {
@@ -84,7 +127,7 @@ test("an APP_ORIGIN that web is not on stops the deploy, with every other proble
 			origin: "https://old.example.com",
 		});
 	expect(check).toThrow('but "web" is on https://example.com');
-	expect(check).toThrow('"api" has none');
+	expect(check).toThrow("which are different sites");
 	expect(() =>
 		resolveAppOrigin(app({}), {
 			branch: main,

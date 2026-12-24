@@ -24,7 +24,7 @@ async function installCli(root: string, isDefault: boolean) {
 	const script = `#!/usr/bin/env node
 const expected = "branches get ${branch.NEON_BRANCH_ID} --output json --project-id project-1";
 if (process.argv.slice(2).join(" ") !== expected) process.exit(1);
-console.log(JSON.stringify({ default: ${isDefault} }));
+console.log(JSON.stringify({ id: "${branch.NEON_BRANCH_ID}", name: "dev", default: ${isDefault}, protected: false }));
 `;
 	await writeFile(join(bin, "neon"), script);
 	await chmod(join(bin, "neon"), 0o755);
@@ -95,13 +95,9 @@ test("a custom domain without an answer from the CLI fails the build", async () 
 	const root = await copyFixture();
 	await addDomain(root);
 	vi.stubEnv("PATH", join(root, "nothing-here"));
-	await expect(build(viteConfig(root))).rejects.toThrow(
-		"Install `neon` and sign in",
-	);
-	// A URL from a variable needs no answer.
-	vi.stubEnv("NEON_FUNCTION_API_URL", "https://api.example.org");
-	const { script } = await buildApp(root).finally(() => vi.unstubAllEnvs());
-	expect(script).toContain("https://api.example.org");
+	await expect(
+		build(viteConfig(root)).finally(() => vi.unstubAllEnvs()),
+	).rejects.toThrow("depends on branch.isDefault in neon.ts");
 });
 
 test("a build refuses variables of a branch that is no longer linked", async () => {

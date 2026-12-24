@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { relative, resolve, sep } from "node:path";
 import type { Plugin } from "vite";
-import type { FunctionUrls } from "./build-urls.js";
+import type { BrowserUrls } from "./build-urls.js";
 import { readEndpoints } from "./endpoints.js";
 
 const FUNCTIONS_MODULE = "virtual:neon/functions";
@@ -19,7 +19,7 @@ export function browserModules({
 	serverPaths,
 }: {
 	api: () => { name: string; path: string };
-	functionUrls: () => Promise<FunctionUrls>;
+	functionUrls: () => Promise<BrowserUrls>;
 	projectDir: () => string;
 	/** `neon.ts` and the source of every Function, which can be a directory. */
 	serverPaths: () => string[];
