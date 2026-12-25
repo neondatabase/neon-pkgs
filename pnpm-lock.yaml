@@ -1372,6 +1372,9 @@ importers:
       esbuild:
         specifier: ^0.28.1
         version: 0.28.2
+      hono:
+        specifier: ^4.12.25
+        version: 4.12.25
       host-validation-middleware:
         specifier: ^0.1.4
         version: 0.1.4
