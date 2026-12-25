@@ -163,7 +163,7 @@ Give `web` and `api` custom domains of one site, such as `example.com` and `api.
 
 The `branch` function in `neon.ts` can give each branch its own domains. Choose the ones of `web` and `api` by the same condition, such as the name. With a `branch` function, the build also needs `NEON_BRANCH`, which `neon env pull` writes.
 
-A build does not know the parent or the expiration date of its branch. It stops when, for the same `name`, the `branch` function can read `parentId` or `expiresAt` and can set a domain of `web` or `api`, even if only another setting uses the value. This one is fine:
+A build does not know the parent or the expiration date of its branch. It stops when, for the same `name`, the `branch` function can read `parentId` or `expiresAt` and can set a domain of `web` or `api`, even if only another setting uses the value. Destructuring in the parameters, such as `({ name, parentId }) =>`, reads `parentId` for every name. This one is fine:
 
 ```ts
 branch: (branch) =>
@@ -172,7 +172,7 @@ branch: (branch) =>
     : { postgres: { computeSettings: { autoscalingLimitMaxCu: branch.parentId ? 1 : 2 } } },
 ```
 
-It can't see domains that only one specific value of these facts gives, such as `parentId === "br-cool-lab-a1b2c3d4" ? domains : {}`. A page on such a domain calls the Neon URL of its own `api`, so nobody can sign in there. Don't combine such a condition with `customDomains` on the Functions themselves, because the build takes the domain of `api` from there.
+It can't see domains that only one specific value of these facts gives, such as `parentId === "br-cool-lab-a1b2c3d4" ? domains : {}`. A page on such a domain calls the Neon URL of its own `api`, so nobody can sign in there. Don't combine such a condition with `customDomains` outside the `branch` function, because the build takes the domain of `api` from there.
 
 ### Before a deploy
 
@@ -188,7 +188,7 @@ process.env.APP_ORIGIN = resolveAppOrigin(config, {
 });
 ```
 
-`neon branches get <branch> --output json` prints these as `id`, `name`, `default` and `protected`. When the domains depend on `parentId` or `expiresAt`, pass `parent_id` and `expires_at` too, as `undefined` when they are missing. `resolveAppOrigin` throws when one was not passed, by the same rule as [a build](#custom-domains).
+`neon branches get <branch> --output json` prints these as `id`, `name`, `default` and `protected`. When the `branch` function reads `parentId` or `expiresAt`, pass them too, from `parent_id` and `expires_at`, and as `undefined` when the branch has none. Without them, `resolveAppOrigin` throws by the same rule as [a build](#custom-domains).
 
 - With `web`, it returns the custom domain or the URL of `web`, which it makes from `NEON_FUNCTION_HOST_SUFFIX`. It throws when `origin` is somewhere else, when only `web` has a custom domain, and when the two domains are different sites by the [public suffix list](https://publicsuffix.org), such as `one.co.uk` and `two.co.uk`.
 - Without `web`, it returns `origin`, and throws when that is missing.

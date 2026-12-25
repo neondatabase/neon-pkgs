@@ -8,7 +8,8 @@ import { FRONTEND_FUNCTION } from "./project.js";
 export interface AppOriginOptions {
 	/**
 	 * The branch to deploy to, with everything that `neon.ts` chooses domains by. Pass
-	 * `undefined` for a parent or an expiration that the branch does not have.
+	 * `undefined` for a parent or an expiration that the branch does not have. One that is left
+	 * out is not known, which throws when the domains can depend on it.
 	 */
 	branch: {
 		id: string;
@@ -63,7 +64,7 @@ export function resolveAppOrigin(
 		),
 		"`resolveAppOrigin`",
 		(facts) =>
-			`Choose the domains by \`name\`, or pass ${facts} in \`branch\`, as \`undefined\` when the branch has none.`,
+			`Pass ${facts} in \`branch\`, as \`undefined\` when the branch has none.`,
 	);
 	const domains = web.customDomains ?? [];
 	const { id: ID, functionHostSuffix: SUFFIX } = NEON_ENV_VAR_KEYS.branch;
