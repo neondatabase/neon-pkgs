@@ -336,6 +336,9 @@ importers:
       fflate:
         specifier: ^0.8.3
         version: 0.8.3
+      hono:
+        specifier: ^4.12.25
+        version: 4.12.25
       jiti:
         specifier: ^2.7.0
         version: 2.7.0
@@ -487,9 +490,6 @@ importers:
       fast-check:
         specifier: ^4.10.2
         version: 4.10.2
-      hono:
-        specifier: ^4.12.25
-        version: 4.12.25
       node-pty:
         specifier: 1.1.0
         version: 1.1.0

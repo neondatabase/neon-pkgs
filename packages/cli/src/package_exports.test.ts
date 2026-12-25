@@ -186,6 +186,36 @@ describe("the published manifests", () => {
 		);
 	});
 
+	// npm installs a missing peer on its own, except with `--legacy-peer-deps`.
+	it("declares every peer that its dependencies require", () => {
+		const read = (path: string): Record<string, unknown> => {
+			const manifest: unknown = JSON.parse(
+				readFileSync(new URL(path, import.meta.url), "utf8"),
+			);
+			if (!isRecord(manifest))
+				throw new Error(`${path} is not an object.`);
+			return manifest;
+		};
+		const namesIn = (value: unknown) =>
+			isRecord(value) ? Object.keys(value) : [];
+		const declared = namesIn(read("../package.json").dependencies);
+		expect(declared).not.toEqual([]);
+
+		const missing = declared.flatMap((name) => {
+			const { peerDependencies, peerDependenciesMeta: meta } = read(
+				`../node_modules/${name}/package.json`,
+			);
+			const isOptional = (peer: string) =>
+				isRecord(meta) &&
+				isRecord(meta[peer]) &&
+				meta[peer].optional === true;
+			return namesIn(peerDependencies)
+				.filter((peer) => !isOptional(peer) && !declared.includes(peer))
+				.map((peer) => `${name} needs ${peer}`);
+		});
+		expect(missing).toEqual([]);
+	});
+
 	// Both packages that bundle the internals, checked here rather than one each, because the
 	// invariant is about the internals staying unpublishable and not about either consumer.
 	it.each([
