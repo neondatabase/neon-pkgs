@@ -32,6 +32,7 @@
       // Same reason for the private internals, which are bundled into this package:
       // classic resolution ignores their `exports` map. tsdown resolves them itself.
       "@neon-internals/cli-core/*": ["node_modules/@neon-internals/cli-core/dist/*"],
+      "@neon-internals/dev-runtime/*": ["node_modules/@neon-internals/dev-runtime/dist/*"],
       "@neon-internals/env-core/*": ["node_modules/@neon-internals/env-core/dist/*"]
     },
     "resolveJsonModule": true,

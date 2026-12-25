@@ -84,6 +84,12 @@ flag_management:
         - name: tools
           paths:
               - packages/tools/
+        - name: verify
+          paths:
+              - packages/verify/
+        - name: vite
+          paths:
+              - packages/vite/
         - name: vite-plugin-db
           paths:
               - packages/vite-plugin-db/

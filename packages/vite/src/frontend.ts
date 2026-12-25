@@ -1,0 +1,107 @@
+/**
+ * `@neon/vite/frontend`: the runtime of the Function that the build writes for `web`. The
+ * generated module imports it, so nothing else has to.
+ */
+import { gunzipSync } from "node:zlib";
+
+export interface FrontendFile {
+	/** The `Content-Type`. */
+	type: string;
+	etag: string;
+	/** The name changes with the content, so a browser can keep the file forever. */
+	immutable?: boolean;
+	/** `body` is compressed. */
+	gzip?: boolean;
+	/** Base64. */
+	body: string;
+}
+
+export interface Frontend {
+	/** By path, such as `/index.html`. */
+	files: Record<string, FrontendFile>;
+	/** Answers a page request for an unknown path with `/index.html`. */
+	singlePage: boolean;
+}
+
+/** Returns a request handler that serves the files of a built frontend. */
+export function serveFrontend({
+	files,
+	singlePage,
+}: Frontend): (request: Request) => Response {
+	const decode = once((file) => Buffer.from(file.body, "base64"));
+	const unzip = once((file) => gunzipSync(Buffer.from(file.body, "base64")));
+	const find = (path: string): FrontendFile | undefined => {
+		for (const name of [path, `${path.replace(/\/$/, "")}/index.html`]) {
+			if (Object.hasOwn(files, name)) return files[name];
+		}
+	};
+
+	return (request) => {
+		if (request.method !== "GET" && request.method !== "HEAD") {
+			return new Response(null, {
+				status: 405,
+				headers: { allow: "GET, HEAD" },
+			});
+		}
+		const path = decodePath(new URL(request.url).pathname);
+		if (path === undefined) return new Response(null, { status: 400 });
+
+		const isPage =
+			request.headers.get("accept")?.includes("text/html") === true &&
+			!/\.\w+$/.test(path);
+		const file =
+			find(path) ??
+			(singlePage && isPage ? files["/index.html"] : undefined);
+		if (!file) {
+			return new Response("Not found", {
+				status: 404,
+				headers: { vary: "accept" },
+			});
+		}
+
+		const etag = `"${file.etag}"`;
+		const headers = new Headers({
+			"cache-control": file.immutable
+				? "public, max-age=31536000, immutable"
+				: "no-cache",
+			"content-type": file.type,
+			etag,
+			vary: "accept, accept-encoding",
+			"x-content-type-options": "nosniff",
+		});
+		const known =
+			request.headers.get("if-none-match")?.split(/\s*,\s*/) ?? [];
+		if (known.some((tag) => tag.replace(/^W\//, "") === etag)) {
+			return new Response(null, { status: 304, headers });
+		}
+
+		let body = decode(file);
+		if (file.gzip) {
+			if (/\bgzip\b/.test(request.headers.get("accept-encoding") ?? "")) {
+				headers.set("content-encoding", "gzip");
+			} else body = unzip(file);
+		}
+		headers.set("content-length", String(body.size));
+		return new Response(request.method === "HEAD" ? null : body, {
+			headers,
+		});
+	};
+}
+
+/** Reads a file on its first request only. A `Response` copies bytes and shares a `Blob`. */
+function once(read: (file: FrontendFile) => Uint8Array) {
+	const known = new Map<FrontendFile, Blob>();
+	return (file: FrontendFile) => {
+		const blob = known.get(file) ?? new Blob([Uint8Array.from(read(file))]);
+		known.set(file, blob);
+		return blob;
+	};
+}
+
+function decodePath(path: string): string | undefined {
+	try {
+		return decodeURIComponent(path);
+	} catch {
+		return undefined;
+	}
+}

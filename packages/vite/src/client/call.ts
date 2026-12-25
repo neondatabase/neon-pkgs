@@ -1,0 +1,164 @@
+import { endpoints, problem } from "virtual:neon/endpoints";
+import type { EndpointName, Input, Result } from "./endpoints.js";
+import { knownUrl } from "./function-url.js";
+
+export interface CallOptions {
+	/** Added to the headers of the request. */
+	headers?: Record<string, string>;
+	signal?: AbortSignal;
+}
+
+/** The API answered with an error status. */
+export class CallError extends Error {
+	override readonly name = "CallError";
+	constructor(
+		/** The endpoint, such as `projects.create`. */
+		readonly endpoint: string,
+		readonly status: number,
+		/** The parsed JSON of the response, or its text. */
+		readonly body: unknown,
+	) {
+		super(`${endpoint} answered ${status}`);
+	}
+}
+
+/** An input that fits each endpoint in `Name`, for a name that is only known at runtime. */
+type InputOfEvery<Name extends EndpointName> = (
+	Name extends EndpointName
+		? (input: Input<Name>) => void
+		: never
+) extends (input: infer Every) => void
+	? Every
+	: never;
+
+/** What follows the name of the endpoint. */
+export type CallArguments<Name extends EndpointName> =
+	unknown extends InputOfEvery<Name>
+		? [input?: undefined, options?: CallOptions]
+		: [input: InputOfEvery<Name>, options?: CallOptions];
+
+export interface AnyInput {
+	params?: Record<string, unknown>;
+	query?: Record<string, unknown>;
+	payload?: unknown;
+	headers?: Record<string, unknown>;
+}
+
+/**
+ * Calls an endpoint of the registered API, with cookies, and returns its JSON.
+ *
+ * @throws {CallError} when the API answers with an error status.
+ */
+export function call<Name extends EndpointName>(
+	name: Name,
+	...args: CallArguments<Name>
+): Promise<Result<Name>>;
+export function call(
+	name: string,
+	input?: AnyInput,
+	options?: CallOptions,
+): Promise<unknown> {
+	return send(name, input, options);
+}
+
+/** `call` without its types. */
+export async function send(
+	name: string,
+	input: AnyInput = {},
+	{ headers: extraHeaders, signal }: CallOptions = {},
+): Promise<unknown> {
+	if (problem !== undefined) throw new Error(`call: ${problem}`);
+	const endpoint = endpoints[name];
+	if (!endpoint)
+		throw new TypeError(`call: the API has no endpoint "${name}"`);
+	if ("unsupported" in endpoint) {
+		throw new TypeError(
+			`call: ${name} ${endpoint.unsupported}. Use fetch with functionUrl instead.`,
+		);
+	}
+
+	const api = knownUrl("api");
+	if (api === undefined) {
+		throw new TypeError(
+			'call: requests go to the Function "api", and neon.ts has none',
+		);
+	}
+	const url = new URL(api + pathOf(endpoint.path, input.params ?? {}));
+	const headers = new Headers();
+	for (const [key, value] of Object.entries(input.headers ?? {})) {
+		if (value !== undefined) headers.set(key, String(value));
+	}
+	addSearch(url.searchParams, input.query);
+
+	let body: BodyInit | undefined;
+	const { payload } = input;
+	if (payload !== undefined) {
+		if (payload instanceof FormData) body = payload;
+		else if (endpoint.payload === undefined)
+			addSearch(url.searchParams, payload);
+		else {
+			const { contentType, encoding } = endpoint.payload;
+			headers.set("content-type", contentType);
+			if (encoding === "Json") body = JSON.stringify(payload);
+			else if (typeof payload === "string") body = payload;
+			else {
+				body = new URLSearchParams();
+				addSearch(body, payload);
+			}
+		}
+	}
+	for (const [key, value] of Object.entries(extraHeaders ?? {})) {
+		headers.set(key, value);
+	}
+
+	const response = await fetch(url, {
+		body,
+		credentials: "include",
+		headers,
+		method: endpoint.method,
+		signal,
+	});
+	const result = await readBody(response);
+	if (!response.ok) throw new CallError(name, response.status, result);
+	return result;
+}
+
+function pathOf(path: string, params: Record<string, unknown>): string {
+	return path.replace(
+		/(\/?):(\w+)(?:\([^)]*\))?(\?)?/g,
+		(_, slash: string, key: string, optional: string | undefined) => {
+			const value = params[key];
+			if (value === undefined && optional) return "";
+			const text = String(value ?? "");
+			// The URL parser would resolve `.` and `..` to another path.
+			if (text === "" || text === "." || text === "..") {
+				throw new TypeError(
+					`call: ${JSON.stringify(text)} is not a valid "${key}"`,
+				);
+			}
+			return slash + encodeURIComponent(text);
+		},
+	);
+}
+
+function addSearch(search: URLSearchParams, values: unknown): void {
+	for (const [key, value] of Object.entries(values ?? {})) {
+		for (const item of Array.isArray(value) ? value : [value]) {
+			if (item !== undefined) search.append(key, String(item));
+		}
+	}
+}
+
+/** The JSON of a response, or its text. */
+export async function readBody(response: Response): Promise<unknown> {
+	const type = response.headers.get("content-type") ?? "";
+	const origin = globalThis.location?.origin;
+	if (response.url.startsWith(`${origin}/`) && type.startsWith("text/html")) {
+		throw new Error(
+			`${response.url} answered with a page (status ${response.status}). ${origin} has to forward /api/* to the Function "api" of the Neon branch.`,
+		);
+	}
+	const text = await response.text();
+	if (text === "") return undefined;
+	return /[/+]json\b/.test(type) ? JSON.parse(text) : text;
+}

@@ -1,11 +1,6 @@
 import { createServer, type Server } from "node:http";
 import { type AddressInfo, connect, type Socket } from "node:net";
 import { upgradeWebSocket as honoUpgradeWebSocket } from "@neon/functions/hono";
-import { Hono } from "hono";
-import { cors } from "hono/cors";
-import { secureHeaders } from "hono/secure-headers";
-import { afterEach, describe, expect, it, vi } from "vitest";
-
 import {
 	acceptKey,
 	createUpgradeListener,
@@ -14,7 +9,11 @@ import {
 	type UpgradeHandler,
 	type UpgradeWebSocketOptions,
 	type WebSocketUpgrade,
-} from "./websocket.js";
+} from "@neon-internals/dev-runtime/websocket";
+import { Hono } from "hono";
+import { cors } from "hono/cors";
+import { secureHeaders } from "hono/secure-headers";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 const WS_BRIDGE_KEY = Symbol.for("neon.websocket.bridge");
 
@@ -335,7 +334,7 @@ describe("event constructors below the supported Node floor", () => {
 		host.CloseEvent = undefined;
 		vi.resetModules();
 		try {
-			const fresh = await import("./websocket.js");
+			const fresh = await import("@neon-internals/dev-runtime/websocket");
 			const event = new fresh.CloseEventCtor("close", {
 				code: 4001,
 				reason: "bye",

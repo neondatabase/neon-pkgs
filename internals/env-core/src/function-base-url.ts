@@ -6,10 +6,7 @@
  */
 
 import { ErrorCode, PlatformError } from "@neon/config/v1";
-import {
-	NEON_DEV_FUNCTION_PORTS,
-	NEON_ENV_VAR_KEYS,
-} from "@neon-internals/env-core/env";
+import { NEON_DEV_FUNCTION_PORTS, NEON_ENV_VAR_KEYS } from "./env.js";
 
 /** The variables {@link functionBaseUrl} reads. `process.env` satisfies it. */
 export type FunctionBaseUrlEnv = Readonly<Record<string, string | undefined>>;

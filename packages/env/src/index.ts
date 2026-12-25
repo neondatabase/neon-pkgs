@@ -39,7 +39,7 @@ export {
 export {
 	type FunctionBaseUrlEnv,
 	functionBaseUrl,
-} from "./lib/function-base-url.js";
+} from "@neon-internals/env-core/function-base-url";
 export type {
 	FunctionSlugOf,
 	NeonFunctionEnv,

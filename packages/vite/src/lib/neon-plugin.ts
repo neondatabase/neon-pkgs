@@ -1,0 +1,165 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { join, resolve } from "node:path";
+import type { Plugin, ResolvedConfig } from "vite";
+import { browserModules } from "./browser-modules.js";
+import { type BrowserUrls, buildUrls } from "./build-urls.js";
+import { writeFrontendFunction } from "./frontend-function.js";
+import { type DevFunctions, openDevFunctions } from "./open-dev-functions.js";
+import {
+	FRONTEND_FUNCTION,
+	hasFrontend,
+	loadProject,
+	type Project,
+	readFile,
+} from "./project.js";
+import { allowedHostsOf } from "./public-server.js";
+import { readHttps } from "./read-https.js";
+
+export interface NeonOptions {
+	/**
+	 * The module that exports the Effect `HttpApi` of the Function `api`, relative to
+	 * `neon.ts`. `call` needs it. Default `shared/api.ts`.
+	 */
+	api?: string;
+}
+
+/** The Functions of the server that is restarting. The new server takes over their ports. */
+const restarting = new AsyncLocalStorage<DevFunctions>();
+
+/**
+ * Serves every Function in the closest `neon.ts` on its own localhost port, gives the browser
+ * their URLs, and keeps server code out of the browser. When `neon.ts` declares a `web`
+ * Function, the build also writes it, to serve the frontend.
+ */
+export function neon({ api = "shared/api.ts" }: NeonOptions = {}): Plugin[] {
+	let config: ResolvedConfig;
+	let project: Project;
+	let functionUrls: () => Promise<BrowserUrls>;
+	let onOpen: (origins: Record<string, string>) => void;
+	const byEnvironment = new WeakMap<object, DevFunctions>();
+	const modules = () =>
+		browserModules({
+			api: () => ({ name: api, path: resolve(project.dir, api) }),
+			functionUrls: () => functionUrls(),
+			isApiForwarded: () => !hasFrontend(project),
+			projectDir: () => project.dir,
+			serverPaths: () => [
+				project.configPath,
+				...project.functions.map(({ source }) => source),
+			],
+		});
+
+	const main: Plugin = {
+		name: "neon",
+
+		config: () => ({
+			// The client imports virtual modules, which only this plugin can resolve.
+			optimizeDeps: { exclude: ["@neon/vite"] },
+			ssr: { noExternal: ["@neon/vite"] },
+			// Vite builds workers without the plugins of the page.
+			worker: { plugins: () => [modules()] },
+		}),
+
+		async configResolved(resolved) {
+			config = resolved;
+			project = await loadProject(config.root);
+			// Pages and workers load the module separately.
+			let urls: BrowserUrls | undefined;
+			functionUrls = async () => {
+				urls ??= buildUrls(project, (message) =>
+					config.logger.info(message),
+				);
+				return urls;
+			};
+			if (config.command === "serve" && !config.server.middlewareMode) {
+				// A module can load before the ports are open, when the server restarts.
+				const opened = new Promise<Record<string, string>>(
+					(resolve) => {
+						onOpen = resolve;
+					},
+				);
+				functionUrls = async () => ({
+					functions: await opened,
+					apiByOrigin: {},
+				});
+			}
+		},
+
+		async configureServer(server) {
+			// Middleware mode has no origin of its own. Vitest runs Vite this way.
+			if (!server.httpServer) return;
+
+			const functions = await openDevFunctions(project, {
+				allowedHosts: allowedHostsOf(config.server),
+				logger: config.logger,
+				previous: restarting.getStore(),
+				tls: await readHttps(config.server.https),
+			});
+			onOpen(functions.origins);
+			byEnvironment.set(server.environments.client, functions);
+
+			const listen = server.listen.bind(server);
+			server.listen = async (...args) => {
+				const listening = await listen(...args);
+				const urls = listening.resolvedUrls;
+				const url = urls?.local[0] ?? urls?.network[0];
+				if (url === undefined) throw new Error("Vite reported no URL");
+				await functions.start(new URL(url).origin);
+				return listening;
+			};
+
+			const printUrls = server.printUrls.bind(server);
+			server.printUrls = () => {
+				printUrls();
+				for (const [slug, origin] of Object.entries(
+					functions.origins,
+				)) {
+					config.logger.info(`[neon] ${slug} is on ${origin}`);
+				}
+			};
+
+			const restart = server.restart.bind(server);
+			server.restart = (...args) =>
+				restarting.run(functions, () => restart(...args));
+
+			const { files } = project;
+			const paths = Object.keys(files);
+			server.watcher.add(paths);
+			server.watcher.on("all", (_, path) => {
+				// The watcher also reports files that were written just before the server started.
+				if (paths.includes(path) && readFile(path) !== files[path]) {
+					void server.restart();
+				}
+			});
+		},
+
+		async closeBundle() {
+			await byEnvironment.get(this.environment)?.close();
+		},
+
+		writeBundle: {
+			order: "post",
+			sequential: true,
+			async handler({ dir }, bundle) {
+				if (this.environment.config.consumer !== "client") return;
+				const web = project.functions.find(
+					({ slug }) => slug === FRONTEND_FUNCTION,
+				);
+				if (!web) return;
+				await writeFrontendFunction({
+					directory: dir ?? join(config.root, config.build.outDir),
+					target: web.source,
+					hashed: hashedFiles(Object.keys(bundle)),
+					singlePage: config.appType === "spa",
+				});
+			},
+		},
+	};
+	return [main, modules()];
+}
+
+/** The build gives these files a new name when their content changes. */
+const hashedFiles = (fileNames: string[]) =>
+	new Set(
+		fileNames.filter((name) => /[-.][\w-]{8,}\.\w+(\.map)?$/.test(name)),
+	);

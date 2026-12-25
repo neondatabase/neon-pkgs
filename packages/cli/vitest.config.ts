@@ -17,7 +17,7 @@ export default defineConfig({
 			// race with a recursive `pnpm build`. `packages/env/vitest.config.ts` does the same
 			// for `@neon/config`, for the same reason.
 			{
-				find: /^@neon-internals\/(cli-core|env-core)\/(.+)$/,
+				find: /^@neon-internals\/(cli-core|dev-runtime|env-core)\/(.+)$/,
 				replacement: resolve(here, "../../internals/$1/src/$2.ts"),
 			},
 		],
