@@ -3,7 +3,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { ensureCliUv } from "@neon/config-runtime";
 import prompts from "prompts";
 import { recordScaffoldedTemplate } from "../analytics.js";
-import { canPrompt } from "../env.js";
+import { canPrompt, experimentalEnabled } from "../env.js";
 import { resolveEnvFilePath } from "../env_file.js";
 import { didYouMean, REDACTED_INVALID_VALUE } from "../errors.js";
 import {
@@ -45,6 +45,8 @@ import {
 	FUNCTION_SLUG_PATTERN,
 } from "../utils/function_slug.js";
 import {
+	dependsOn,
+	formatScriptCommand,
 	installArgs,
 	type PackageManager,
 	resolvePackageManager,
@@ -52,6 +54,7 @@ import {
 } from "../utils/package_manager.js";
 import { writer } from "../writer.js";
 import {
+	commandFrom,
 	ensureConfigPackages,
 	installCommandFrom,
 	missingDependencies,
@@ -426,6 +429,14 @@ export const scaffoldFromTemplate = async (
 	}
 
 	const cli = getCliName();
+	// The plugin serves the functions of the closest neon.ts, so not those of --config.
+	const ownDev =
+		experimentalEnabled() &&
+		!options.config &&
+		dependsOn(projectRoot, "@neon/vite")
+			? formatScriptCommand(pm, projectRoot, "dev")
+			: undefined;
+	const dev = ownDev ?? `${cli} dev`;
 	const functions = plan.functions.map((fn) => ({
 		slug: fn.slug,
 		name: fn.name,
@@ -462,11 +473,9 @@ export const scaffoldFromTemplate = async (
 	const names = environment.join(", ");
 	if (variables && register && !template.python) {
 		nextSteps.push(
-			`Set ${variables} in ${envFile} (\`${cli} dev\` loads it automatically).`,
+			`Set ${variables} in ${envFile} (\`${dev}\` loads it automatically).`,
 		);
-		next.push(
-			`Set ${names} in ${envFile} (${cli} dev loads it automatically)`,
-		);
+		next.push(`Set ${names} in ${envFile} (${dev} loads it automatically)`);
 	} else if (variables && register) {
 		// The deploy below passes it with --env.
 		nextSteps.push(`Set ${variables} in ${envFile}.`);
@@ -511,10 +520,13 @@ export const scaffoldFromTemplate = async (
 	} else if (register) {
 		const flag = options.config ? ` --config ${options.config}` : "";
 		const envFlag = variables ? ` --env ${envFile}` : "";
+		const runDev = ownDev
+			? commandFrom(projectRoot, ownDev)
+			: `${cli} dev${flag}`;
 		nextSteps.push(
-			`Next: \`${cli} dev${flag}\` to run it locally, \`${cli} config apply${flag}${envFlag}\` to deploy.`,
+			`Next: \`${runDev}\` to run it locally, \`${cli} config apply${flag}${envFlag}\` to deploy.`,
 		);
-		next.push(`${cli} dev${flag}`, `${cli} config apply${flag}${envFlag}`);
+		next.push(runDev, `${cli} config apply${flag}${envFlag}`);
 	} else if (template.python) {
 		// Declaring it in neon.ts records its entrypoint for every later deploy. `functions
 		// add` resolves --source against neon.ts's directory, so the hint does too.

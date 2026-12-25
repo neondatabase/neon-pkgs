@@ -8,6 +8,14 @@ import { getCliName } from "../utils/cli_name.js";
 export const INIT_SUBTITLE =
 	"Set up coding agents and this directory for Neon.";
 
+export const APP_MESSAGE = "This directory is empty. What do you want to do?";
+export const APP_CREATE_TITLE = "Create a full-stack app";
+export const APP_CREATE_DESCRIPTION =
+	"Copy a starter app into this directory, then install it and link a project.";
+export const APP_SKIP_TITLE = "Only set up Neon here";
+export const APP_SKIP_DESCRIPTION =
+	"Set up coding agents, link a project, and add neon.ts, without app files.";
+
 export const MODE_MESSAGE = "How would you like to set up Neon?";
 export const MODE_RECOMMENDED_TITLE = "Recommended setup";
 export const MODE_RECOMMENDED_DESCRIPTION =
@@ -230,6 +238,11 @@ export const offlinePinNext = (input: {
 export const skippedLinkNext = (): string[] => [
 	"To connect this directory to a Neon project:",
 	`${getCliName()} link`,
+];
+
+export const createAppNext = (command: string): string[] => [
+	"To add a full-stack app to this directory:",
+	command,
 ];
 
 export const newConfigNext = (input: {

@@ -4,14 +4,20 @@ import {
 	lstatSync,
 	mkdirSync,
 	readdirSync,
+	readFileSync,
+	readlinkSync,
 	rmSync,
 	statSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { gunzipSync } from "fflate";
 import YAML from "yaml";
+import { experimentalEnabled } from "../env.js";
+import { isNetworkError } from "../errors.js";
+import { log } from "../log.js";
 import { githubRequestHeaders } from "../utils/github_headers.js";
 
 /**
@@ -63,14 +69,22 @@ export type BootstrapTemplate = {
 	services?: string[];
 	/** Neon features this template needs (defaults to ["database"]). */
 	requires: NeonFeature[];
-	source: {
-		owner: string;
-		repo: string;
-		/** Branch (or tag) the template is pulled from. */
-		ref: string;
-		/** Subdirectory within the repo to copy (no leading/trailing slash). */
-		subdir: string;
-	};
+	source: GithubSource | LocalSource;
+};
+
+type GithubSource = {
+	owner: string;
+	repo: string;
+	/** Branch (or tag) the template is pulled from. */
+	ref: string;
+	/** Subdirectory within the repo to copy (no leading/trailing slash). */
+	subdir: string;
+};
+
+/** Only a `file:` manifest can name one. */
+type LocalSource = {
+	/** Absolute path of the directory to copy. */
+	path: string;
 };
 
 /**
@@ -191,7 +205,11 @@ function manifestUrls(): string[] {
 	return [NEON_MANIFEST_URL, GITHUB_RAW_MANIFEST_URL];
 }
 
-export function parseManifest(text: string): BootstrapTemplate[] {
+/** `localDir` is the directory of a `file:` manifest; `source.path` resolves against it. */
+export function parseManifest(
+	text: string,
+	localDir?: string,
+): BootstrapTemplate[] {
 	const data: unknown = YAML.parse(text);
 	if (!isRecord(data) || !Array.isArray(data.templates)) {
 		throw new Error(
@@ -205,14 +223,12 @@ export function parseManifest(text: string): BootstrapTemplate[] {
 			typeof item.id !== "string" ||
 			typeof item.title !== "string" ||
 			typeof item.description !== "string" ||
-			!isRecord(item.source) ||
-			typeof item.source.owner !== "string" ||
-			typeof item.source.repo !== "string" ||
-			typeof item.source.ref !== "string" ||
-			typeof item.source.subdir !== "string"
+			!isRecord(item.source)
 		) {
 			continue;
 		}
+		const source = parseSource(item.source, localDir);
+		if (source === undefined) continue;
 		// Parse requires — accept a string array, default to ["database"].
 		const requires: NeonFeature[] =
 			Array.isArray(item.requires) &&
@@ -228,16 +244,40 @@ export function parseManifest(text: string): BootstrapTemplate[] {
 			...(tools ? { tools } : {}),
 			...(services ? { services } : {}),
 			requires,
-			source: {
-				owner: item.source.owner,
-				repo: item.source.repo,
-				ref: item.source.ref,
-				subdir: item.source.subdir,
-			},
+			source,
 		});
 	}
 	return templates;
 }
+
+const parseSource = (
+	source: Record<string, unknown>,
+	localDir: string | undefined,
+): BootstrapTemplate["source"] | undefined => {
+	if (localDir !== undefined && typeof source.path === "string") {
+		return { path: resolve(localDir, source.path) };
+	}
+	const { owner, repo, ref, subdir } = source;
+	return typeof owner === "string" &&
+		typeof repo === "string" &&
+		typeof ref === "string" &&
+		typeof subdir === "string"
+		? { owner, repo, ref, subdir }
+		: undefined;
+};
+
+const readManifest = async (url: string): Promise<BootstrapTemplate[]> => {
+	if (experimentalEnabled() && url.startsWith("file:")) {
+		const path = fileURLToPath(url);
+		return parseManifest(readFileSync(path, "utf8"), dirname(path));
+	}
+	const res = await fetch(url, {
+		headers: githubRequestHeaders(url),
+		signal: AbortSignal.timeout(10_000),
+	});
+	if (!res.ok) throw new Error(`HTTP ${res.status}`);
+	return parseManifest(await res.text());
+};
 
 /**
  * Fetch the template manifest, trying each source in {@link manifestUrls} in
@@ -248,12 +288,7 @@ export function parseManifest(text: string): BootstrapTemplate[] {
 export async function fetchTemplates(): Promise<BootstrapTemplate[]> {
 	for (const url of manifestUrls()) {
 		try {
-			const res = await fetch(url, {
-				headers: githubRequestHeaders(url),
-				signal: AbortSignal.timeout(10_000),
-			});
-			if (!res.ok) throw new Error(`HTTP ${res.status}`);
-			const templates = parseManifest(await res.text());
+			const templates = await readManifest(url);
 			if (templates.length > 0) return templates;
 		} catch {
 			// Try the next source.
@@ -261,6 +296,70 @@ export async function fetchTemplates(): Promise<BootstrapTemplate[]> {
 	}
 	return FALLBACK_TEMPLATES;
 }
+
+const EXPERIMENTAL_TEMPLATE_IDS = ["app", "app-external"];
+
+export const isExperimentalTemplate = (id: string): boolean =>
+	experimentalEnabled() && EXPERIMENTAL_TEMPLATE_IDS.includes(id);
+
+/**
+ * These templates have no public source, so falling back to the public list, as
+ * {@link fetchTemplates} does, would report a broken manifest as an unknown template.
+ */
+export const fetchExperimentalTemplate = async (
+	id: string,
+): Promise<BootstrapTemplate> => {
+	const url = process.env.NEON_BOOTSTRAP_MANIFEST_URL;
+	if (!url) {
+		throw new BootstrapInputError(
+			`Template "${id}" has no public source yet. Set NEON_BOOTSTRAP_MANIFEST_URL to a manifest that lists it.`,
+			"TEMPLATE_SOURCE_UNAVAILABLE",
+		);
+	}
+	let templates: BootstrapTemplate[];
+	try {
+		templates = await readManifest(url);
+	} catch (error) {
+		throw new BootstrapInputError(
+			`Can't read the manifest set in NEON_BOOTSTRAP_MANIFEST_URL: ${manifestFailure(error)}.`,
+			"TEMPLATE_SOURCE_UNAVAILABLE",
+		);
+	}
+	const template = findTemplate(templates, id);
+	if (!template) {
+		throw new BootstrapInputError(
+			`The manifest set in NEON_BOOTSTRAP_MANIFEST_URL does not list template "${id}".`,
+			"TEMPLATE_SOURCE_UNAVAILABLE",
+		);
+	}
+	return template;
+};
+
+/** {@link fetchExperimentalTemplate} for callers that offer the template only when it exists. */
+export const findExperimentalTemplate = async (
+	id: string,
+): Promise<BootstrapTemplate | undefined> => {
+	if (!process.env.NEON_BOOTSTRAP_MANIFEST_URL) return undefined;
+	try {
+		const template = await fetchExperimentalTemplate(id);
+		await downloadTemplate(template);
+		return template;
+	} catch (error) {
+		log.debug("Template %s is not available: %s", id, error);
+		return undefined;
+	}
+};
+
+/**
+ * A file error's message contains the path, which must not reach error telemetry, and
+ * `fetch failed` would be reported as the Neon API being unreachable.
+ */
+const manifestFailure = (error: unknown): string => {
+	const code = errnoCode(error);
+	if (code !== undefined) return code;
+	if (isNetworkError(error)) return "the server did not respond";
+	return error instanceof Error ? error.message : String(error);
+};
 
 // ---------------------------------------------------------------------------
 // Tar parsing
@@ -475,6 +574,66 @@ export const downloadGithubTarball = async (
 	}
 };
 
+/** Installed files, and the links and secrets of whoever ran the template in place. */
+const LOCAL_TEMPLATE_SKIP =
+	/^(?:\.git|node_modules|\.neon|\.env(?:\.(?!example$).*)?)$/;
+
+const readLocalTemplate = (root: string): TemplateFile[] => {
+	const files: TemplateFile[] = [];
+	const walk = (dir: string): void => {
+		for (const entry of readdirSync(join(root, dir), {
+			withFileTypes: true,
+		})) {
+			if (LOCAL_TEMPLATE_SKIP.test(entry.name)) continue;
+			const path = join(dir, entry.name);
+			const source = join(root, path);
+			if (entry.isDirectory()) {
+				walk(path);
+			} else if (entry.isSymbolicLink()) {
+				const target = readlinkSync(source);
+				if (
+					isAbsolute(target) ||
+					!resolve(dirname(source), target).startsWith(root + sep)
+				) {
+					throw new BootstrapInputError(
+						"The template has a link that is absolute or leads outside its directory.",
+						"TEMPLATE_SOURCE_UNAVAILABLE",
+					);
+				}
+				files.push({ kind: "symlink", path, target });
+			} else if (entry.isFile()) {
+				files.push({
+					kind: "file",
+					path,
+					bytes: readFileSync(source),
+					executable: (statSync(source).mode & 0o111) !== 0,
+				});
+			}
+		}
+	};
+	try {
+		walk("");
+	} catch (error) {
+		if (error instanceof BootstrapInputError) throw error;
+		throw new BootstrapInputError(
+			`Can't read the template directory: ${manifestFailure(error)}.`,
+			"TEMPLATE_SOURCE_UNAVAILABLE",
+		);
+	}
+	if (files.length === 0) {
+		throw new BootstrapInputError(
+			"The template directory is empty.",
+			"TEMPLATE_SOURCE_UNAVAILABLE",
+		);
+	}
+	return files;
+};
+
+export const templateDirName = (template: BootstrapTemplate): string =>
+	("path" in template.source
+		? basename(template.source.path)
+		: template.source.subdir.split("/").pop()) || template.id;
+
 /**
  * Download a template and resolve it to the exact set of files to write. The
  * entire subtree is captured in one tarball request, so the copy is atomically
@@ -484,6 +643,9 @@ export const downloadGithubTarball = async (
 export const downloadTemplate = async (
 	template: BootstrapTemplate,
 ): Promise<TemplateFile[]> => {
+	if ("path" in template.source) {
+		return readLocalTemplate(template.source.path);
+	}
 	const { owner, repo, ref, subdir } = template.source;
 	const tar = await downloadGithubTarball(owner, repo, ref);
 	const files = selectTemplateFiles(parseTar(tar), subdir);
@@ -513,9 +675,14 @@ export class BootstrapInputError extends Error {
  * Ensure `dir` is safe to scaffold into: it must be missing, or an empty
  * directory (a lone `.git` is ignored so you can scaffold into a freshly
  * `git init`ed folder). `force` allows scaffolding into a non-empty directory,
- * overwriting colliding files. Throws a {@link BootstrapInputError} otherwise.
+ * overwriting colliding files. Throws a {@link BootstrapInputError} otherwise, which ends
+ * with `advice`.
  */
-export const ensureTargetUsable = (dir: string, force: boolean): void => {
+export const ensureTargetUsable = (
+	dir: string,
+	force: boolean,
+	advice = "Use --force to scaffold into it anyway (colliding files will be overwritten), or choose an empty directory.",
+): void => {
 	if (!existsSync(dir)) return;
 	if (!statSync(dir).isDirectory()) {
 		throw new BootstrapInputError(
@@ -526,7 +693,7 @@ export const ensureTargetUsable = (dir: string, force: boolean): void => {
 	const contents = readdirSync(dir).filter((name) => name !== ".git");
 	if (contents.length > 0 && !force) {
 		throw new BootstrapInputError(
-			`Target directory ${dir} is not empty. Use --force to scaffold into it anyway (colliding files will be overwritten), or choose an empty directory.`,
+			`Target directory ${dir} is not empty. ${advice}`,
 			"TARGET_NOT_EMPTY",
 		);
 	}
@@ -578,6 +745,8 @@ const writeSymlink = (
 export type ScaffoldOptions = {
 	/** Called for non-fatal warnings (e.g. a symlink that fell back to a file). */
 	onWarn?: (message: string) => void;
+	/** Runs on the downloaded files before the first one is written. */
+	prepare?: (files: TemplateFile[]) => TemplateFile[];
 };
 
 /**
@@ -592,7 +761,8 @@ export const scaffoldTemplate = async (
 	targetDir: string,
 	options: ScaffoldOptions = {},
 ): Promise<number> => {
-	const files = await downloadTemplate(template);
+	const downloaded = await downloadTemplate(template);
+	const files = options.prepare?.(downloaded) ?? downloaded;
 
 	mkdirSync(targetDir, { recursive: true });
 	for (const file of files) {

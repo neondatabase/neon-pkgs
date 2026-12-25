@@ -1,5 +1,6 @@
 import type yargs from "yargs";
 import { Parser } from "yargs/helpers";
+import { experimentalEnabled } from "../env.js";
 import { getCliName } from "../utils/cli_name.js";
 
 type CommandModule = {
@@ -295,6 +296,16 @@ export const commandManifest: CommandEntry[] = [
 			"Scaffold a new project from a Neon starter template, then install agent tooling and link a Neon project",
 		load: () => import("./bootstrap.js"),
 	},
+	...(experimentalEnabled()
+		? [
+				{
+					command: "verify",
+					describe:
+						"Run the project's type check and tests, or rehearse its pending migrations",
+					load: () => import("./verify.js"),
+				},
+			]
+		: []),
 ];
 
 const COMPLETION_COMMAND = "completion";

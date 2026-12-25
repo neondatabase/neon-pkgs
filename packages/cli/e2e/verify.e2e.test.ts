@@ -1,0 +1,465 @@
+import {
+	mkdirSync,
+	mkdtempSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { apiRequest } from "@neon/e2e-harness";
+import pg from "pg";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+	createProject,
+	deleteProject,
+	runCli,
+	runCliJson,
+	spawnCli,
+	uniqueProjectName,
+	waitForProjectReady,
+} from "./helpers.js";
+
+const FLAG = { NEON_EXPERIMENTAL: "1" };
+
+type Branch = { id: string; name: string };
+
+describe.sequential("e2e — neon verify against the real API", () => {
+	let projectId: string;
+	let parent: Branch;
+	let connectionString: string;
+	let cwd: string;
+
+	beforeAll(async () => {
+		projectId = await createProject({
+			name: uniqueProjectName("cli-verify"),
+		});
+		const branches = await listBranches();
+		[parent] = branches;
+		const uri = await runCli(
+			["connection-string", parent.id, "--project-id", projectId],
+			{ json: false },
+		);
+		connectionString = uri.stdout.trim();
+		await query(
+			"CREATE TABLE tasks (id int PRIMARY KEY, status text NOT NULL)",
+		);
+		await query(
+			"INSERT INTO tasks SELECT n, n::text FROM generate_series(1, 200000) n",
+		);
+		cwd = mkdtempSync(join(tmpdir(), "neon-verify-e2e-"));
+	});
+
+	afterAll(async () => {
+		if (cwd) rmSync(cwd, { recursive: true, force: true });
+		if (projectId) await deleteProject(projectId);
+	});
+
+	const query = async (sql: string) => {
+		const client = new pg.Client({ connectionString });
+		await client.connect();
+		try {
+			return (await client.query(sql)).rows;
+		} finally {
+			await client.end();
+		}
+	};
+
+	const listBranches = () =>
+		runCliJson<Branch[]>(["branches", "list", "--project-id", projectId]);
+
+	const migration = (name: string, sql: string) => {
+		const dir = join(cwd, name);
+		mkdirSync(dir);
+		writeFileSync(join(dir, `${name}.sql`), sql);
+		return [
+			"verify",
+			"--migrations",
+			name,
+			"--project-id",
+			projectId,
+			"--branch",
+			parent.id,
+		];
+	};
+
+	/** The parent and every other branch are as they were. */
+	const expectUntouched = async (before: Branch[]) => {
+		expect((await listBranches()).map(({ id }) => id).sort()).toEqual(
+			before.map(({ id }) => id).sort(),
+		);
+		expect(
+			await query(
+				"SELECT data_type FROM information_schema.columns WHERE table_name = 'tasks' ORDER BY ordinal_position",
+			),
+		).toEqual([{ data_type: "integer" }, { data_type: "text" }]);
+	};
+
+	it("passes a migration that blocks writes briefly", async () => {
+		const before = await listBranches();
+		const { code, stdout, stderr } = await runCli(
+			migration("add_column", "ALTER TABLE tasks ADD COLUMN due date"),
+			{ cwd, env: FLAG, json: false },
+		);
+		expect(stdout, stderr).toBe("add_column  ok\n");
+		expect(code).toBe(0);
+		await expectUntouched(before);
+	});
+
+	it("fails a migration that blocks writes longer than the limit, from a protected branch", async () => {
+		const before = await listBranches();
+		await protect(true);
+		try {
+			const { code, stdout } = await runCli(
+				[
+					...migration(
+						"rewrite",
+						"ALTER TABLE tasks ALTER COLUMN status TYPE int USING status::int",
+					),
+					"--max-blocked",
+					"1ms",
+				],
+				{ cwd, env: FLAG },
+			);
+			expect(JSON.parse(stdout)).toMatchObject({
+				status: "fail",
+				checks: [
+					{
+						name: "rewrite",
+						status: "fail",
+						blocked: [
+							{ table: "tasks", blocked_ms: expect.any(Number) },
+						],
+					},
+				],
+			});
+			expect(code).toBe(1);
+		} finally {
+			await protect(false);
+		}
+		await expectUntouched(before);
+	});
+
+	it("fails a migration that breaks the deployed version until it is accepted by name", async () => {
+		const before = await listBranches();
+		const args = migration(
+			"0001_expand",
+			"CREATE TABLE notes (id int PRIMARY KEY, body text NOT NULL); ALTER TABLE tasks ADD COLUMN draft text;",
+		);
+		const write = (name: string, sql: string) =>
+			writeFileSync(join(cwd, "0001_expand", `${name}.sql`), sql);
+		// Only code that is not deployed yet can use "draft".
+		write("0002_draft", "ALTER TABLE tasks RENAME COLUMN draft TO body");
+		write("0003_state", "ALTER TABLE tasks RENAME COLUMN status TO state");
+		write("0004_drop", "ALTER TABLE tasks DROP COLUMN state");
+		const options = { cwd, env: FLAG };
+
+		const failed = await runCli(args, options);
+		const change = {
+			change: "renamed",
+			table: "tasks",
+			column: "status",
+			to: "state",
+		};
+		expect(JSON.parse(failed.stdout), failed.stderr).toMatchObject({
+			status: "fail",
+			checks: [
+				{ name: "0001_expand", status: "ok", breaking: [] },
+				{ name: "0002_draft", status: "ok", breaking: [] },
+				{
+					name: "0003_state",
+					status: "fail",
+					breaking: [change],
+					reason: expect.stringContaining(
+						"--accept-breaking=0003_state",
+					),
+				},
+				{ name: "0004_drop", status: "ok", breaking: [] },
+			],
+		});
+		expect(failed.code).toBe(1);
+
+		const accept = (name: string) =>
+			runCli([...args, "--accept-breaking", name], {
+				...options,
+				json: false,
+			});
+		const other = await accept("0004_drop");
+		expect(other.stdout).toContain(
+			'0003_state   FAIL  renames column "status" of "tasks" to "state"\n',
+		);
+		expect(other.code).toBe(1);
+		const accepted = await accept("0003_state");
+		expect(accepted.stdout, accepted.stderr).toBe(
+			`0001_expand  ok
+0002_draft   ok
+0003_state   ok  renames column "status" of "tasks" to "state" (accepted)
+0004_drop    ok
+`,
+		);
+		expect(accepted.code).toBe(0);
+
+		const unknown = await accept("0003");
+		expect(unknown.stderr).toContain(
+			"Not a migration of this project: 0003\n",
+		);
+		expect(unknown.stderr).not.toContain("Created branch");
+		expect(unknown.code).toBe(1);
+		await expectUntouched(before);
+	});
+
+	it("names the statement that took a lock and the one that made it last", async () => {
+		const before = await listBranches();
+		const { code, stdout, stderr } = await runCli(
+			migration(
+				"backfill",
+				"ALTER TABLE tasks ADD COLUMN due date;\nSELECT pg_sleep(2);",
+			),
+			{ cwd, env: FLAG, json: false },
+		);
+		expect(stdout, stderr).toMatch(
+			/^backfill {2}FAIL {2}blocked writes to "tasks" for 2(\.\d)? s\n +ALTER TABLE tasks ADD COLUMN due date;\n +The lock was held while a later statement ran for 2(\.\d)? s:\n +SELECT pg_sleep\(2\);\n$/,
+		);
+		expect(code).toBe(1);
+		await expectUntouched(before);
+	});
+
+	it("deletes only the branch it created when interrupted", async () => {
+		const before = await listBranches();
+		const child = spawnCli(migration("slow", "SELECT pg_sleep(60)"), {
+			cwd,
+			env: FLAG,
+		});
+		let stderr = "";
+		child.stderr.on("data", (chunk) => {
+			stderr += String(chunk);
+			if (stderr.includes("Created branch") && !child.killed) {
+				child.kill("SIGINT");
+			}
+		});
+		const code = await new Promise((resolve) => child.on("close", resolve));
+		expect(stderr).toMatch(
+			/^Created branch (verify-\w+) .*\nDeleted branch \1\.\nERROR: Interrupted\.\n$/,
+		);
+		expect(code).toBe(130);
+		await expectUntouched(before);
+	});
+
+	it("runs the tests on a migrated temporary branch, without a way to reach the linked one", async () => {
+		const before = await listBranches();
+		const app = join(cwd, "on-temporary");
+		mkdirSync(join(app, "drizzle/meta"), { recursive: true });
+		symlinkSync(
+			resolve(import.meta.dirname, "../node_modules"),
+			join(app, "node_modules"),
+		);
+		writeFileSync(join(app, "package.json"), '{ "type": "module" }');
+		writeFileSync(
+			join(app, "tsconfig.json"),
+			'{ "compilerOptions": { "strict": true, "types": [] }, "include": ["index.ts"] }',
+		);
+		writeFileSync(join(app, "index.ts"), "export const one: number = 1;");
+		writeFileSync(
+			join(app, "drizzle.config.ts"),
+			'export default { dialect: "postgresql" };',
+		);
+		writeFileSync(
+			join(app, "drizzle/meta/_journal.json"),
+			JSON.stringify({ entries: [{ tag: "0000_due", when: 1 }] }),
+		);
+		const sql = (statement: string) =>
+			writeFileSync(join(app, "drizzle/0000_due.sql"), statement);
+		sql("ALTER TABLE tasks ADD COLUMN due date");
+		writeFileSync(
+			join(app, ".env.local"),
+			`DATABASE_URL="${connectionString}"\nOTHER_URL="${connectionString}"\nNEON_BRANCH_ID=${parent.id}\nNEON_AUTH_BASE_URL=https://auth.example\nNEON_API_KEY=napi_in_the_file\nMY_OWN=kept\n`,
+		);
+		const test = (last: string) =>
+			writeFileSync(
+				join(app, "app.test.js"),
+				`import pg from "pg";
+import { expect, test } from "vitest";
+test("on the copy", async () => {
+	process.loadEnvFile(".env.local"); // As a test setup does. It fills in what is unset.
+	const env = process.env;
+	expect(env.NEON_BRANCH_ID).not.toBe("${parent.id}");
+	expect([env.OTHER_URL, env.NEON_AUTH_BASE_URL, env.MY_OWN]).toEqual(["", "", "kept"]);
+	expect(process.env.NEON_API_KEY).toBe("");
+	const { password } = new URL(env.DATABASE_URL);
+	expect(password).not.toBe("${new URL(connectionString).password}");
+	const client = new pg.Client({ connectionString: env.DATABASE_URL });
+	await client.connect();
+	const { rows } = await client.query("SELECT current_setting('neon.branch_id') AS id");
+	expect(rows[0].id).toBe(env.NEON_BRANCH_ID);
+	await client.query("INSERT INTO tasks (id, status, due) VALUES (0, 'new', now())");
+	const applied = await client.query("SELECT created_at FROM drizzle.__drizzle_migrations");
+	expect(applied.rows).toEqual([{ created_at: "1" }]);
+	await client.end();
+	${last}
+});
+`,
+			);
+		const args = [
+			"verify",
+			"--temporary-branch",
+			"--project-id",
+			projectId,
+			"--branch",
+			parent.id,
+		];
+		const options = {
+			cwd: app,
+			contextFile: join(app, ".neon"),
+			env: FLAG,
+		};
+
+		test("");
+		await protect(true);
+		try {
+			const passed = await runCli(args, { ...options, json: false });
+			expect(passed.stdout, passed.stderr).toBe(
+				"0000_due    ok\ntype check  ok\ntests       ok\n",
+			);
+			expect(passed.stderr).toContain(
+				"Left empty for the tests, because they reach more than this branch: ",
+			);
+			expect(passed.code).toBe(0);
+		} finally {
+			await protect(false);
+		}
+		await expectUntouched(before);
+
+		test('throw new Error("no");');
+		const failed = await runCli(args, options);
+		expect(JSON.parse(failed.stdout), failed.stderr).toMatchObject({
+			status: "fail",
+			checks: [
+				{ name: "0000_due", status: "ok" },
+				{ name: "type check", status: "ok" },
+				{ name: "tests", status: "fail" },
+			],
+		});
+		expect(failed.code).toBe(1);
+		await expectUntouched(before);
+
+		// SIGTERM reaches only the CLI, so it has to stop the tests itself.
+		test(
+			'console.log("PIDS", process.ppid, process.pid); await new Promise((done) => setTimeout(done, 20_000));',
+		);
+		const child = spawnCli(args, options);
+		let stderr = "";
+		child.stderr.on("data", (chunk) => {
+			stderr += String(chunk);
+			if (stderr.includes("PIDS") && !child.killed) child.kill("SIGTERM");
+		});
+		const code = await new Promise((done) => child.on("close", done));
+		expect(stderr).toMatch(
+			/Deleted branch verify-\w+\.\nERROR: Interrupted/,
+		);
+		expect(code).toBe(143);
+		const [, ...pids] = /PIDS (\d+) (\d+)/.exec(stderr) ?? [];
+		expect(pids).toHaveLength(2);
+		await vi.waitFor(() => {
+			for (const pid of pids) {
+				expect(() => process.kill(Number(pid), 0)).toThrow();
+			}
+		});
+		await expectUntouched(before);
+
+		sql("ALTER TABLE missing ADD COLUMN due date");
+		const unapplied = await runCli(args, options);
+		expect(JSON.parse(unapplied.stdout)).toMatchObject({
+			status: "fail",
+			checks: [
+				{ name: "0000_due", status: "fail" },
+				{ name: "type check", status: "inconclusive" },
+				{ name: "tests", status: "inconclusive" },
+			],
+		});
+		await expectUntouched(before);
+	});
+
+	it("runs the type check and tests with only the linked branch's environment", async () => {
+		const app = join(cwd, "app");
+		mkdirSync(app);
+		// Supplies typescript and vitest.
+		symlinkSync(
+			resolve(import.meta.dirname, "../node_modules"),
+			join(app, "node_modules"),
+		);
+		writeFileSync(join(app, "package.json"), '{ "type": "module" }');
+		writeFileSync(
+			join(app, "tsconfig.json"),
+			'{ "compilerOptions": { "strict": true, "types": [] }, "include": ["index.ts"] }',
+		);
+		writeFileSync(join(app, "index.ts"), "export const one: number = 1;");
+		writeFileSync(
+			join(app, ".env.local"),
+			"NEON_AUTH_BASE_URL=https://another-branch.example\nMY_OWN=kept\n",
+		);
+		writeFileSync(
+			join(app, "app.test.js"),
+			`import { expect, test } from "vitest";
+test("env", () => {
+	const { NEON_BRANCH_ID, NEON_AUTH_BASE_URL, NEON_API_KEY, MY_OWN } = process.env;
+	expect({ NEON_BRANCH_ID, NEON_AUTH_BASE_URL, NEON_API_KEY, MY_OWN }).toEqual({
+		NEON_BRANCH_ID: "${parent.id}",
+		MY_OWN: "kept",
+	});
+});
+`,
+		);
+		const args = [
+			"verify",
+			"--project-id",
+			projectId,
+			"--branch",
+			parent.id,
+		];
+		const options = {
+			cwd: app,
+			contextFile: join(app, ".neon"),
+			env: FLAG,
+		};
+
+		const passed = await runCli(args, options);
+		expect(JSON.parse(passed.stdout), passed.stderr).toEqual({
+			status: "ok",
+			checks: [
+				{ name: "type check", status: "ok" },
+				{ name: "tests", status: "ok" },
+			],
+		});
+		expect(passed.code).toBe(0);
+
+		await protect(true);
+		try {
+			const refused = await runCli(args, options);
+			expect(refused.stderr).toContain(
+				`Branch ${parent.name} (${parent.id}) is protected`,
+			);
+			expect(refused.stderr).toContain("neon checkout <name>");
+			expect(refused.stdout).toBe("");
+			expect(refused.code).toBe(1);
+		} finally {
+			await protect(false);
+		}
+
+		writeFileSync(join(app, "index.ts"), 'export const one: number = "1";');
+		rmSync(join(app, "app.test.js"));
+		const failed = await runCli(args, options);
+		expect(JSON.parse(failed.stdout)).toMatchObject({
+			status: "fail",
+			checks: [{ status: "fail" }, { status: "fail" }],
+		});
+		expect(failed.code).toBe(1);
+	});
+
+	const protect = async (value: boolean) => {
+		await apiRequest(`/projects/${projectId}/branches/${parent.id}`, {
+			method: "PATCH",
+			body: { branch: { protected: value } },
+		});
+		await waitForProjectReady(projectId);
+	};
+});

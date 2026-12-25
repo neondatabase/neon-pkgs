@@ -62,6 +62,8 @@ const LOCKFILES: ReadonlyArray<readonly [file: string, pm: PackageManager]> = [
 	["npm-shrinkwrap.json", "npm"],
 ];
 
+export const LOCKFILE_NAMES = LOCKFILES.map(([file]) => file);
+
 /**
  * The package manager `dir` is already bound to: its `packageManager` pin, or pnpm for a
  * pnpm workspace or a `node_modules` in pnpm's layout, which npm must never run against.
@@ -548,6 +550,25 @@ export const formatInstallCommand = (
 	packages?: string[],
 	options?: AddOptions,
 ): string => `${pm} ${installArgs(pm, packages, options).join(" ")}`;
+
+/** The command for a script of the project in `dir`, such as `npm run setup`, when it has that script. */
+export const formatScriptCommand = (
+	pm: PackageManager,
+	dir: string,
+	script: string,
+): string | undefined => {
+	const scripts = readManifest(dir)?.scripts;
+	return isRecord(scripts) && typeof scripts[script] === "string"
+		? `${pm} run ${script}`
+		: undefined;
+};
+
+export const dependsOn = (dir: string, name: string): boolean => {
+	const manifest = readManifest(dir);
+	return [manifest?.dependencies, manifest?.devDependencies].some(
+		(section) => isRecord(section) && section[name] !== undefined,
+	);
+};
 
 export const commandEnv = (
 	overlay: NodeJS.ProcessEnv | undefined,

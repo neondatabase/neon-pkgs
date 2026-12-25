@@ -336,6 +336,9 @@ importers:
       fflate:
         specifier: ^0.8.3
         version: 0.8.3
+      jiti:
+        specifier: ^2.7.0
+        version: 2.7.0
       jsonc-parser:
         specifier: 3.3.1
         version: 3.3.1
@@ -412,6 +415,9 @@ importers:
       '@neon/functions':
         specifier: workspace:*
         version: link:../functions
+      '@neon/verify':
+        specifier: workspace:*
+        version: link:../verify
       '@rollup/plugin-commonjs':
         specifier: 25.0.8
         version: 25.0.8(rollup@3.29.4)

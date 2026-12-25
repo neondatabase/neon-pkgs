@@ -466,10 +466,12 @@ describe("FALLBACK_TEMPLATES", () => {
 			expect((t.services ?? []).length).toBeGreaterThan(0);
 			expect(Array.isArray(t.requires)).toBe(true);
 			expect(t.requires.length).toBeGreaterThan(0);
-			expect(typeof t.source.owner).toBe("string");
-			expect(typeof t.source.repo).toBe("string");
-			expect(typeof t.source.ref).toBe("string");
-			expect(typeof t.source.subdir).toBe("string");
+			expect(t.source).toEqual({
+				owner: expect.any(String),
+				repo: expect.any(String),
+				ref: expect.any(String),
+				subdir: expect.any(String),
+			});
 		}
 	});
 });

@@ -111,6 +111,8 @@ export type DevEnvContext = {
 	policy?: Config | null;
 	/** Role for the Postgres URLs (`env pull --role-name`). Omit to let `fetchEnv` auto-pick. */
 	roleName?: string;
+	/** Database for the Postgres URLs. Omit to let `fetchEnv` auto-pick. */
+	databaseName?: string;
 	/**
 	 * This request is talking to Claimable Neon. Skip credential minting.
 	 * neon.ts is still the source of truth when it only declares Postgres, Auth,
@@ -1127,6 +1129,7 @@ const fetchAndProject = async (
 		...apiOptions(ctx),
 		...(ctx.env ? { env: ctx.env } : {}),
 		...(ctx.roleName ? { roleName: ctx.roleName } : {}),
+		...(ctx.databaseName ? { databaseName: ctx.databaseName } : {}),
 		...(opts.keys ? { keys: opts.keys } : {}),
 		...(opts.revokeSuperseded === false ? { revokeSuperseded: false } : {}),
 		...(opts.resolvedBranch ? { resolvedBranch: opts.resolvedBranch } : {}),
