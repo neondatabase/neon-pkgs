@@ -106,9 +106,8 @@ test("the domains that neon.ts gives a branch are checked on every branch", () =
 test("a fact that was not passed stops the deploy when domains can depend on it", () => {
 	const byParent: Config = {
 		...app({}),
-		branch: ({ parentId }) => {
-			const site =
-				parentId === "br-main-1" ? "example.com" : "example.org";
+		branch: (branch) => {
+			const site = "parentId" in branch ? "example.com" : "example.org";
 			return {
 				functions: {
 					web: { customDomains: [site] },
@@ -123,15 +122,23 @@ test("a fact that was not passed stops the deploy when domains can depend on it"
 		"`resolveAppOrigin` does not know `parentId`, and the custom domains",
 	);
 	expect(check({ parentId: "br-main-1" })).toBe("https://example.com");
-	// The key alone says that the branch has no parent.
+	// It has no parent, and `neon deploy` leaves the key out then.
 	expect(check({ parentId: undefined })).toBe("https://example.org");
 
-	const ifExpiring: Config = {
+	const byExpiration: Config = {
 		...byParent,
-		branch: ({ expiresAt }) =>
-			expiresAt ? { functions: { web: { customDomains: [] } } } : {},
+		branch: ({ expiresAt }) => ({
+			functions: {
+				web: {
+					customDomains:
+						expiresAt === "2027-01-31T00:00:00Z"
+							? ["preview.example.com"]
+							: ["example.com"],
+				},
+			},
+		}),
 	};
-	expect(() => resolveAppOrigin(ifExpiring, { branch: preview })).toThrow(
+	expect(() => resolveAppOrigin(byExpiration, { branch: preview })).toThrow(
 		"`expiresAt`",
 	);
 });

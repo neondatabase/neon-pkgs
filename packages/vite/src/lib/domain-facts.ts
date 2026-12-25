@@ -31,6 +31,10 @@ export function assertDomainFacts(
 						read.add(fact);
 						return Reflect.has(facts, fact);
 					},
+					getOwnPropertyDescriptor(facts, fact) {
+						read.add(fact);
+						return Reflect.getOwnPropertyDescriptor(facts, fact);
+					},
 				},
 			);
 			if (setsDomains(config, target)) canSetDomains = true;

@@ -37,7 +37,13 @@ export function resolveAppOrigin(
 			`APP_ORIGIN is ${JSON.stringify(origin)}. It has to be a scheme and host without a path, such as https://app.example.com.`,
 		);
 	}
-	const { preview } = resolveConfig(config, { ...branch, exists: true });
+	const { parentId, expiresAt, ...facts } = branch;
+	const { preview } = resolveConfig(config, {
+		...facts,
+		exists: true,
+		...(parentId && { parentId }),
+		...(expiresAt && { expiresAt }),
+	});
 	const functions = preview?.functions ?? [];
 	const web = functions.find(({ slug }) => slug === FRONTEND_FUNCTION);
 	const api = functions.find(({ slug }) => slug === "api");

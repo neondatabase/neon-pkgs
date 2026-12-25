@@ -281,6 +281,10 @@ test.each([
 		"parentId",
 		'(branch) => domains("example.com", "parentId" in branch ? "api-preview.example.com" : "api.example.com")',
 	],
+	[
+		"expiresAt",
+		'(branch) => domains("example.com", Object.hasOwn(branch, "expiresAt") ? "api-preview.example.com" : "api.example.com")',
+	],
 	// Only the default branch gets domains without a read, and the build can't tell which one it is.
 	[
 		"parentId",
