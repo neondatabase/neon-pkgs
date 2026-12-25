@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import { promisify } from "node:util";
-import { gzip } from "node:zlib";
+import { brotliCompress } from "node:zlib";
 import { lookup } from "mrmime";
 import type { FrontendFile } from "../frontend.js";
 
@@ -67,9 +67,10 @@ async function describeFile(
 			.digest("base64url")
 			.slice(0, 22),
 		...(immutable ? { immutable } : {}),
-		...(compress ? { gzip: true } : {}),
-		body: (compress ? await promisify(gzip)(content) : content).toString(
-			"base64",
-		),
+		...(compress ? { brotli: true } : {}),
+		body: (compress
+			? await promisify(brotliCompress)(content)
+			: content
+		).toString("base64"),
 	};
 }

@@ -2,7 +2,7 @@
  * `@neon/vite/frontend`: the runtime of the Function that the build writes for `web`. The
  * generated module imports it, so nothing else has to.
  */
-import { gunzipSync } from "node:zlib";
+import { brotliDecompressSync, gzipSync } from "node:zlib";
 
 export interface FrontendFile {
 	/** The `Content-Type`. */
@@ -10,8 +10,8 @@ export interface FrontendFile {
 	etag: string;
 	/** The name changes with the content, so a browser can keep the file forever. */
 	immutable?: boolean;
-	/** `body` is compressed. */
-	gzip?: boolean;
+	/** `body` is compressed with brotli. */
+	brotli?: boolean;
 	/** Base64. */
 	body: string;
 }
@@ -29,7 +29,8 @@ export function serveFrontend({
 	singlePage,
 }: Frontend): (request: Request) => Response {
 	const decode = once((file) => Buffer.from(file.body, "base64"));
-	const unzip = once((file) => gunzipSync(Buffer.from(file.body, "base64")));
+	const plain = once(decompress);
+	const gzip = once((file) => gzipSync(decompress(file)));
 	const find = (path: string): FrontendFile | undefined => {
 		for (const name of [path, `${path.replace(/\/$/, "")}/index.html`]) {
 			if (Object.hasOwn(files, name)) return files[name];
@@ -59,7 +60,8 @@ export function serveFrontend({
 			});
 		}
 
-		const etag = `"${file.etag}"`;
+		// Weak, because the encodings of a file share it.
+		const etag = `W/"${file.etag}"`;
 		const headers = new Headers({
 			"cache-control": file.immutable
 				? "public, max-age=31536000, immutable"
@@ -71,21 +73,38 @@ export function serveFrontend({
 		});
 		const known =
 			request.headers.get("if-none-match")?.split(/\s*,\s*/) ?? [];
-		if (known.some((tag) => tag.replace(/^W\//, "") === etag)) {
+		if (known.some((tag) => tag.replace(/^(W\/)?/, "W/") === etag)) {
 			return new Response(null, { status: 304, headers });
 		}
 
 		let body = decode(file);
-		if (file.gzip) {
-			if (/\bgzip\b/.test(request.headers.get("accept-encoding") ?? "")) {
+		if (file.brotli) {
+			const accepted = acceptedEncodings(request);
+			if (accepted.includes("br")) {
+				headers.set("content-encoding", "br");
+			} else if (accepted.includes("gzip")) {
 				headers.set("content-encoding", "gzip");
-			} else body = unzip(file);
+				body = gzip(file);
+			} else body = plain(file);
 		}
 		headers.set("content-length", String(body.size));
 		return new Response(request.method === "HEAD" ? null : body, {
 			headers,
 		});
 	};
+}
+
+function decompress(file: FrontendFile): Buffer {
+	return brotliDecompressSync(Buffer.from(file.body, "base64"));
+}
+
+/** Leaves out an encoding with the weight 0, which the client refuses. */
+function acceptedEncodings(request: Request): string[] {
+	return (request.headers.get("accept-encoding") ?? "")
+		.toLowerCase()
+		.split(",")
+		.filter((entry) => !/;\s*q=0(\.0*)?\s*$/.test(entry))
+		.map((entry) => entry.replace(/;.*/, "").trim());
 }
 
 /** Reads a file on its first request only. A `Response` copies bytes and shares a `Blob`. */

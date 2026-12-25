@@ -8,6 +8,7 @@ import {
 } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import { neon } from "@neon/vite";
 import { build } from "vite";
 import { expect, test } from "vitest";
@@ -116,24 +117,47 @@ test("the web Function compresses, revalidates and answers HEAD", async () => {
 	const { names, script } = await buildApp(root);
 	const get = await loadFrontend(root);
 	const path = `/assets/${names.find((name) => name.endsWith(".js"))}`;
+	const plain = (body: Buffer) => body;
 
-	expect(await get(path).text()).toBe(script);
-	const zipped = get(path, { "accept-encoding": "gzip, br" });
-	expect(zipped.headers.get("content-encoding")).toBe("gzip");
-	expect(zipped.headers.get("vary")).toContain("accept-encoding");
-	const size = Number(zipped.headers.get("content-length"));
-	expect(size).toBeLessThan(script.length);
-	const stream = zipped.body?.pipeThrough(new DecompressionStream("gzip"));
-	expect(await new Response(stream).text()).toBe(script);
+	const etags = new Set<string | null>();
+	for (const [accepted, encoding, decode] of [
+		["gzip, deflate, br, zstd", "br", brotliDecompressSync],
+		["gzip;q=1.0, BR;q=0.5", "br", brotliDecompressSync],
+		["gzip", "gzip", gunzipSync],
+		["br;q=0, gzip", "gzip", gunzipSync],
+		["br; q=0.000, gzip;q=0", null, plain],
+		["identity", null, plain],
+		["", null, plain],
+	] as const) {
+		const headers = { "accept-encoding": accepted };
+		const response = get(path, headers);
+		const body = Buffer.from(await response.arrayBuffer());
+		expect(response.headers.get("content-encoding")).toBe(encoding);
+		expect(response.headers.get("vary")).toContain("accept-encoding");
+		expect(decode(body).toString()).toBe(script);
+		if (encoding) expect(body.length).toBeLessThan(script.length);
 
-	const etag = zipped.headers.get("etag") ?? "";
-	expect(get(path, { "if-none-match": `W/${etag}` }).status).toBe(304);
-	const head = get(path, {}, "HEAD");
-	expect([head.status, head.headers.get("content-length")]).toEqual([
-		200,
-		String(Buffer.byteLength(script)),
-	]);
-	expect(await head.text()).toBe("");
+		const head = get(path, headers, "HEAD");
+		expect(head.status).toBe(200);
+		expect(await head.text()).toBe("");
+		for (const { headers } of [response, head]) {
+			expect(headers.get("content-length")).toBe(String(body.length));
+		}
+		expect(head.headers.get("content-encoding")).toBe(encoding);
+		etags.add(response.headers.get("etag"));
+	}
+
+	// Only a weak tag may stand for the same file in several encodings.
+	const [etag, ...others] = etags;
+	expect(etag).toMatch(/^W\/"[\w-]+"$/);
+	expect(others).toEqual([]);
+	for (const known of [`${etag}`, `"other", ${etag?.slice(2)}`]) {
+		const response = get(path, { "if-none-match": known });
+		expect(response.status).toBe(304);
+		expect(response.headers.get("etag")).toBe(etag);
+		expect(response.headers.get("vary")).toContain("accept-encoding");
+	}
+	expect(get(path, { "if-none-match": 'W/"other"' }).status).toBe(200);
 });
 
 test("without web in neon.ts the build is only static files", async () => {
