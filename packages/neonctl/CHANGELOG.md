@@ -1,5 +1,12 @@
 # neonctl
 
+## 9.24.0
+
+### Patch Changes
+
+- Updated dependencies [ec379e0]
+  - neon@9.24.0
+
 ## 9.23.0
 
 ### Patch Changes
