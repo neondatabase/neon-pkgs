@@ -163,6 +163,17 @@ test("the web Function compresses, revalidates and answers HEAD", async () => {
 	expect(get(path, { "if-none-match": 'W/"other"' }).status).toBe(200);
 });
 
+test("the web Function reads a long If-None-Match without extra work", async () => {
+	const root = await copyFixture();
+	await buildApp(root);
+	const get = await loadFrontend(root);
+	const etag = get("/").headers.get("etag");
+	const known = `"${" ".repeat(100_000)}" , ${etag}`;
+	const start = performance.now();
+	expect(get("/", { "if-none-match": known }).status).toBe(304);
+	expect(performance.now() - start).toBeLessThan(1000);
+});
+
 test("without web in neon.ts the build is only static files", async () => {
 	const root = await copyFixture();
 	await removeWeb(root);

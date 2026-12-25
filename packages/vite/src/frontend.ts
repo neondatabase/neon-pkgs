@@ -71,9 +71,8 @@ export function serveFrontend({
 			vary: "accept, accept-encoding",
 			"x-content-type-options": "nosniff",
 		});
-		const known =
-			request.headers.get("if-none-match")?.split(/\s*,\s*/) ?? [];
-		if (known.some((tag) => tag.replace(/^(W\/)?/, "W/") === etag)) {
+		const known = request.headers.get("if-none-match")?.split(",") ?? [];
+		if (known.some((tag) => tag.trim().replace(/^(W\/)?/, "W/") === etag)) {
 			return new Response(null, { status: 304, headers });
 		}
 
