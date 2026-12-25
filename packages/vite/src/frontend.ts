@@ -77,16 +77,11 @@ export function serveFrontend({
 			return new Response(null, { status: 304, headers });
 		}
 
-		let body = decode(file);
-		if (file.brotli) {
-			const accepted = acceptedEncodings(request);
-			if (accepted.includes("br")) {
-				headers.set("content-encoding", "br");
-			} else if (accepted.includes("gzip")) {
-				headers.set("content-encoding", "gzip");
-				body = gzip(file);
-			} else body = plain(file);
-		}
+		const encoding = file.brotli ? preferredEncoding(request) : undefined;
+		if (encoding) headers.set("content-encoding", encoding);
+		const stored = !file.brotli || encoding === "br";
+		const read = stored ? decode : encoding === "gzip" ? gzip : plain;
+		const body = read(file);
 		headers.set("content-length", String(body.size));
 		return new Response(request.method === "HEAD" ? null : body, {
 			headers,
@@ -98,13 +93,17 @@ function decompress(file: FrontendFile): Buffer {
 	return brotliDecompressSync(Buffer.from(file.body, "base64"));
 }
 
-/** Leaves out an encoding with the weight 0, which the client refuses. */
-function acceptedEncodings(request: Request): string[] {
-	return (request.headers.get("accept-encoding") ?? "")
-		.toLowerCase()
-		.split(",")
-		.filter((entry) => !/;\s*q=0(\.0*)?\s*$/.test(entry))
-		.map((entry) => entry.replace(/;.*/, "").trim());
+/** Returns nothing when the client wants the plain file. */
+function preferredEncoding(request: Request): "br" | "gzip" | undefined {
+	const weights = new Map<string, number>();
+	const accepted = request.headers.get("accept-encoding") ?? "";
+	for (const entry of accepted.toLowerCase().split(",")) {
+		const [name = "", weight = "q=1"] = entry.split(";");
+		weights.set(name.trim(), Number(weight.replace("q=", "")));
+	}
+	const weigh = (name: string) => weights.get(name) ?? weights.get("*") ?? 0;
+	if (weigh("br") > 0 && weigh("br") >= weigh("gzip")) return "br";
+	return weigh("gzip") > 0 ? "gzip" : undefined;
 }
 
 /** Reads a file on its first request only. A `Response` copies bytes and shares a `Blob`. */

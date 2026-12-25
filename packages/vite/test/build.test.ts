@@ -122,11 +122,13 @@ test("the web Function compresses, revalidates and answers HEAD", async () => {
 	const etags = new Set<string | null>();
 	for (const [accepted, encoding, decode] of [
 		["gzip, deflate, br, zstd", "br", brotliDecompressSync],
-		["gzip;q=1.0, BR;q=0.5", "br", brotliDecompressSync],
+		["gzip;q=0.5, BR;q=1.0", "br", brotliDecompressSync],
+		["*", "br", brotliDecompressSync],
 		["gzip", "gzip", gunzipSync],
-		["br;q=0, gzip", "gzip", gunzipSync],
-		["br; q=0.000, gzip;q=0", null, plain],
-		["identity", null, plain],
+		["br;q=0.5, gzip", "gzip", gunzipSync],
+		["br; q=0.000, *", "gzip", gunzipSync],
+		["br;q=0, gzip;q=0", null, plain],
+		["identity;q=1, *;q=0", null, plain],
 		["", null, plain],
 	] as const) {
 		const headers = { "accept-encoding": accepted };
