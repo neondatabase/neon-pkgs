@@ -63,7 +63,7 @@
 		"@neon/config": "workspace:*",
 		"@neon/config-runtime": "workspace:*",
 		"esbuild": "^0.28.1",
-		"hono": "^4.12.25",
+		"hono": "^4.13.26",
 		"host-validation-middleware": "^0.1.4",
 		"mrmime": "^2.0.1",
 		"parse-domain": "^8.4.2"

@@ -63,7 +63,7 @@
 		"@vitest/coverage-v8": "catalog:",
 		"console-fail-test": "catalog:",
 		"effect": "4.1.2",
-		"hono": "^4.12.25",
+		"hono": "^4.13.26",
 		"tsdown": "catalog:",
 		"typescript": "catalog:",
 		"vitest": "catalog:"
