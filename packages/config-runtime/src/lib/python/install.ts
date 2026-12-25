@@ -24,6 +24,9 @@ export const RUNTIME_PYTHON = "/usr/bin/python3.14";
 /** Where the bundle is mounted in the VM. */
 export const RUNTIME_ROOT = "/opt/function";
 
+const WHEEL_DOCS =
+	"https://neon.com/docs/compute/functions/python#dependencies-with-compiled-code";
+
 /**
  * Packages that publish only C source, which can't be built for Linux arm64 here, and what
  * to use instead. Keyed by normalized name.
@@ -318,7 +321,9 @@ async function pipInstall(
 		[
 			`Function "${slug}": installing its dependencies for Linux arm64 and Python ${TARGET_PYTHON_VERSION} failed.`,
 			output,
-			...(hints.length > 0 ? ["", ...hints] : []),
+			"",
+			...hints,
+			`If you need a compatible wheel for deployment, see ${WHEEL_DOCS}`,
 		].join("\n"),
 	);
 }
@@ -501,10 +506,10 @@ export async function checkInstalledWheels(
 		problems.push(
 			[
 				isProject
-					? `- The project ${described} builds native code (${tags.join(", ") || "no tag"}), which can't be built for Linux arm64 here.`
+					? `- The project ${described} builds native code (${tags.join(", ") || "no tag"}). Move it into a separate dependency.`
 					: built
-						? `- ${described} has no wheel for Linux arm64 and Python ${TARGET_PYTHON_VERSION}. It was built from source on this machine, and the result isn't pure Python (${tags.join(", ") || "no tag"}).`
-						: `- ${described} isn't a Linux arm64 or pure-Python wheel (${tags.join(", ") || "no tag"}).`,
+						? `- ${described} was built from source on this machine (${tags.join(", ") || "no tag"}).`
+						: `- ${described} has an incompatible wheel (${tags.join(", ") || "no tag"}).`,
 				replacement === undefined
 					? undefined
 					: `  Use ${replacement} instead.`,
@@ -517,8 +522,11 @@ export async function checkInstalledWheels(
 		throw new PlatformError(
 			ErrorCode.InvalidConfig,
 			[
-				`Function "${slug}": these packages can't run on Neon, which needs Linux arm64 wheels or pure Python:`,
+				`Function "${slug}" requires pure Python or manylinux wheels for Linux arm64 (aarch64) and Python ${TARGET_PYTHON_VERSION}.`,
 				...problems,
+				"",
+				"To use a prebuilt manylinux wheel, run `uv add --no-sync <path-to-wheel.whl>` in the function's directory.",
+				WHEEL_DOCS,
 			].join("\n"),
 		);
 	}

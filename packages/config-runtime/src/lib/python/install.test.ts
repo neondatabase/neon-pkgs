@@ -108,29 +108,37 @@ describe("checkInstalledWheels", () => {
 		]);
 	});
 
-	test("rejects every wheel the runtime can't load, naming each", async () => {
+	test("names every incompatible wheel and explains how to supply a prebuilt wheel", async () => {
 		const site = join(root, "site");
 		distInfo(site, "psycopg2", "2.9.11", ["cp314-cp314-linux_aarch64"], {
 			"uv_build.json": "{}",
 		});
+		distInfo(site, "local", "1.0", ["cp314-cp314-linux_aarch64"]);
 		distInfo(site, "macos-only", "1.0", ["cp314-cp314-macosx_15_0_arm64"]);
 		distInfo(site, "x86", "1.0", ["cp314-cp314-manylinux_2_17_x86_64"]);
 		distInfo(site, "musl", "1.0", ["cp314-cp314-musllinux_1_2_aarch64"]);
 		distInfo(site, "fine", "1.0", ["py3-none-any"]);
 		const message = await failure(checkInstalledWheels("api", site));
-		expect(message).toContain("these packages can't run on Neon");
 		expect(message).toContain(
-			"- psycopg2 2.9.11 has no wheel for Linux arm64 and Python 3.14. It was built from source on this machine, and the result isn't pure Python (cp314-cp314-linux_aarch64).",
+			"manylinux wheels for Linux arm64 (aarch64) and Python 3.14",
+		);
+		expect(message).toContain(
+			"- psycopg2 2.9.11 was built from source on this machine (cp314-cp314-linux_aarch64).",
 		);
 		expect(message).toContain(
 			"  Use psycopg (which uses the runtime's libpq) or psycopg2-binary instead.",
 		);
 		expect(message).toContain(
-			"- macos-only 1.0 isn't a Linux arm64 or pure-Python wheel",
+			"- local 1.0 has an incompatible wheel (cp314-cp314-linux_aarch64).",
 		);
+		expect(message).toContain("- macos-only 1.0");
 		expect(message).toContain("- x86 1.0");
 		expect(message).toContain("- musl 1.0");
 		expect(message).not.toContain("fine");
+		expect(message).toContain("uv add --no-sync <path-to-wheel.whl>");
+		expect(message).toContain(
+			"https://neon.com/docs/compute/functions/python#dependencies-with-compiled-code",
+		);
 	});
 
 	test.each([
@@ -570,6 +578,7 @@ describe.skipIf(uv === undefined)(
 				"The lockfile at `uv.lock` needs to be updated, but `--locked` was provided.",
 			);
 			expect(message).not.toContain("Using CPython");
+			expect(message).not.toContain("#dependencies-with-compiled-code");
 		}, 120_000);
 
 		test("installs workspace and path dependencies as real packages", async () => {
@@ -676,6 +685,10 @@ describe.skipIf(uv === undefined)(
 			);
 			expect(message).toContain(
 				"psycopg2 can't be built for Linux arm64 here. Use psycopg (which uses the runtime's libpq) or psycopg2-binary instead.",
+			);
+			expect(message).not.toContain("uv add --no-sync");
+			expect(message).toContain(
+				"https://neon.com/docs/compute/functions/python#dependencies-with-compiled-code",
 			);
 		}, 120_000);
 	},
