@@ -143,6 +143,21 @@ test("a fact that was not passed stops the deploy when domains can depend on it"
 	);
 });
 
+test("a fact that is known to be missing does not hide one that was not passed", () => {
+	const config: Config = {
+		...app({}),
+		branch: (branch) => {
+			if ("parentId" in branch) return {};
+			const site = branch.expiresAt ? "example.com" : "example.org";
+			return { functions: { web: { customDomains: [site] } } };
+		},
+	};
+	const root = { ...main, parentId: undefined };
+	expect(() => resolveAppOrigin(config, { branch: root })).toThrow(
+		"does not know `expiresAt`, and",
+	);
+});
+
 test("a fact that domains can't depend on need not be passed", () => {
 	const config: Config = {
 		...app({}),

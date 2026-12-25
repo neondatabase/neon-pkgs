@@ -93,11 +93,13 @@ function customDomains(
 	const branches = BRANCH_KINDS.map((kind) => ({
 		id,
 		name: name ?? "",
+		exists: true,
 		...kind,
 	}));
 	assertDomainFacts(
 		config,
 		branches,
+		["parentId", "expiresAt"],
 		"The build",
 		(facts) =>
 			`Choose the domains by \`name\`, and read ${facts} only for names without custom domains.`,
@@ -106,9 +108,7 @@ function customDomains(
 	for (const branch of branches) {
 		let functions: { slug: string; customDomains?: string[] }[] = [];
 		try {
-			functions =
-				resolveConfig(config, { ...branch, exists: true }).preview
-					?.functions ?? [];
+			functions = resolveConfig(config, branch).preview?.functions ?? [];
 		} catch {
 			// `neon.ts` can refuse a branch. If it refuses this one, the deploy says so.
 		}

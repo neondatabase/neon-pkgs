@@ -1,50 +1,53 @@
 import type { BranchTarget, Config } from "@neon/config";
 import { FRONTEND_FUNCTION } from "./project.js";
 
-const PARENT = { parentId: "br-parent" };
-const EXPIRATION = { expiresAt: "2100-01-01T00:00:00Z" };
-const GUESSES = [{}, PARENT, EXPIRATION, { ...PARENT, ...EXPIRATION }];
+const EXAMPLES = {
+	parentId: "br-parent",
+	expiresAt: "2100-01-01T00:00:00Z",
+};
 
 /**
- * Throws when the domains of `web` and `api` can depend on a fact that `branches`, every kind of
- * branch that this can be, does not have. A policy can compare a fact with any value, which no
+ * Throws when the domains of `web` and `api` can depend on a fact in `unknown`, for `branches`,
+ * every kind of branch that this can be. A policy can compare a fact with any value, which no
  * guess finds, so a read is enough when the policy also sets one of these domains.
  */
 export function assertDomainFacts(
 	config: Config,
-	branches: Omit<BranchTarget, "exists">[],
+	branches: BranchTarget[],
+	unknown: (keyof typeof EXAMPLES)[],
 	caller: string,
 	remedy: (facts: string) => string,
 ): void {
+	const guesses = unknown.reduce(
+		(targets, fact) =>
+			targets.flatMap((target) => [
+				target,
+				{ ...target, [fact]: EXAMPLES[fact] },
+			]),
+		branches,
+	);
 	const read = new Set<string | symbol>();
 	let canSetDomains = false;
-	for (const branch of branches) {
-		for (const guess of GUESSES) {
-			const target = new Proxy(
-				{ ...guess, ...branch, exists: true },
-				{
-					get(facts, fact) {
-						read.add(fact);
-						return Reflect.get(facts, fact);
-					},
-					has(facts, fact) {
-						read.add(fact);
-						return Reflect.has(facts, fact);
-					},
-					getOwnPropertyDescriptor(facts, fact) {
-						read.add(fact);
-						return Reflect.getOwnPropertyDescriptor(facts, fact);
-					},
-				},
-			);
-			if (setsDomains(config, target)) canSetDomains = true;
-		}
+	for (const guess of guesses) {
+		const target = new Proxy(guess, {
+			get(facts, fact) {
+				read.add(fact);
+				return Reflect.get(facts, fact);
+			},
+			has(facts, fact) {
+				read.add(fact);
+				return Reflect.has(facts, fact);
+			},
+			getOwnPropertyDescriptor(facts, fact) {
+				read.add(fact);
+				return Reflect.getOwnPropertyDescriptor(facts, fact);
+			},
+		});
+		if (setsDomains(config, target)) canSetDomains = true;
 	}
-	const unknown = ["parentId", "expiresAt"].filter(
-		(fact) => read.has(fact) && !branches.every((branch) => fact in branch),
-	);
-	if (!canSetDomains || unknown.length === 0) return;
-	const facts = unknown.map((fact) => `\`${fact}\``).join(" and ");
+	const needed = unknown.filter((fact) => read.has(fact));
+	if (!canSetDomains || needed.length === 0) return;
+	const facts = needed.map((fact) => `\`${fact}\``).join(" and ");
 	throw new Error(
 		`${caller} does not know ${facts}, and the custom domains that the \`branch\` function in neon.ts gives "web" and "api" can depend on that. ${remedy(facts)}`,
 	);

@@ -38,12 +38,13 @@ export function resolveAppOrigin(
 		);
 	}
 	const { parentId, expiresAt, ...facts } = branch;
-	const { preview } = resolveConfig(config, {
+	const target = {
 		...facts,
 		exists: true,
 		...(parentId && { parentId }),
 		...(expiresAt && { expiresAt }),
-	});
+	};
+	const { preview } = resolveConfig(config, target);
 	const functions = preview?.functions ?? [];
 	const web = functions.find(({ slug }) => slug === FRONTEND_FUNCTION);
 	const api = functions.find(({ slug }) => slug === "api");
@@ -56,7 +57,10 @@ export function resolveAppOrigin(
 
 	assertDomainFacts(
 		config,
-		[branch],
+		[target],
+		(["parentId", "expiresAt"] as const).filter(
+			(fact) => !(fact in branch),
+		),
 		"`resolveAppOrigin`",
 		(facts) =>
 			`Choose the domains by \`name\`, or pass ${facts} in \`branch\`, as \`undefined\` when the branch has none.`,
