@@ -102,7 +102,7 @@ function customDomains(
 		["parentId", "expiresAt"],
 		"The build",
 		(facts) =>
-			`Choose the domains by \`name\`, and read ${facts} only for names without custom domains. Destructuring in the parameters, such as \`({ name, parentId })\`, reads it for every name.`,
+			`Choose the domains by \`name\`, and read ${facts} only for names without custom domains. Destructuring in the parameters, such as \`({ name, parentId })\`, counts as a read for every name.`,
 	);
 	const apiByOrigin: Record<string, string> = {};
 	for (const branch of branches) {
