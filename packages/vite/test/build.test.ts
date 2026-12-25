@@ -129,6 +129,7 @@ test("the web Function compresses, revalidates and answers HEAD", async () => {
 		["br; q=0.000, *", "gzip", gunzipSync],
 		["br;q=0, gzip;q=0", null, plain],
 		["identity;q=1, *;q=0", null, plain],
+		["identity, br;q=0.5", null, plain],
 		["", null, plain],
 	] as const) {
 		const headers = { "accept-encoding": accepted };

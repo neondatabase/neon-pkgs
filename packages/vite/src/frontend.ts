@@ -102,8 +102,10 @@ function preferredEncoding(request: Request): "br" | "gzip" | undefined {
 		weights.set(name.trim(), Number(weight.replace("q=", "")));
 	}
 	const weigh = (name: string) => weights.get(name) ?? weights.get("*") ?? 0;
-	if (weigh("br") > 0 && weigh("br") >= weigh("gzip")) return "br";
-	return weigh("gzip") > 0 ? "gzip" : undefined;
+	const [best] = (["br", "gzip", "identity"] as const)
+		.filter((name) => weigh(name) > 0)
+		.sort((a, b) => weigh(b) - weigh(a));
+	return best === "identity" ? undefined : best;
 }
 
 /** Reads a file on its first request only. A `Response` copies bytes and shares a `Blob`. */
