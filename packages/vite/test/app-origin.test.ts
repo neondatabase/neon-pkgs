@@ -103,6 +103,61 @@ test("the domains that neon.ts gives a branch are checked on every branch", () =
 	).toThrow("different sites");
 });
 
+test("a fact that was not passed stops the deploy when domains can depend on it", () => {
+	const byParent: Config = {
+		...app({}),
+		branch: ({ parentId }) => {
+			const site =
+				parentId === "br-main-1" ? "example.com" : "example.org";
+			return {
+				functions: {
+					web: { customDomains: [site] },
+					api: { customDomains: [`api.${site}`] },
+				},
+			};
+		},
+	};
+	const check = (facts: { parentId?: string }) =>
+		resolveAppOrigin(byParent, { branch: { ...preview, ...facts } });
+	expect(() => check({})).toThrow(
+		"`resolveAppOrigin` does not know `parentId`, which the `branch` function in neon.ts reads",
+	);
+	expect(check({ parentId: "br-main-1" })).toBe("https://example.com");
+	// The key alone says that the branch has no parent.
+	expect(check({ parentId: undefined })).toBe("https://example.org");
+
+	const ifExpiring: Config = {
+		...byParent,
+		branch: ({ expiresAt }) =>
+			expiresAt ? { functions: { web: { customDomains: [] } } } : {},
+	};
+	expect(() => resolveAppOrigin(ifExpiring, { branch: preview })).toThrow(
+		"`expiresAt`",
+	);
+});
+
+test("a fact that domains can't depend on need not be passed", () => {
+	const config: Config = {
+		...app({}),
+		branch: ({ parentId }) => ({
+			postgres: {
+				computeSettings: { autoscalingLimitMaxCu: parentId ? 1 : 2 },
+			},
+		}),
+	};
+	expect(resolveAppOrigin(config, { branch: main })).toBe(webUrl);
+	const elsewhere: Config = {
+		...app({}, false),
+		branch: ({ parentId }) => ({
+			functions: {
+				api: { customDomains: parentId ? ["api.example.com"] : [] },
+			},
+		}),
+	};
+	const origin = "https://example.com";
+	expect(resolveAppOrigin(elsewhere, { branch: main, origin })).toBe(origin);
+});
+
 test("web can be on any of its domains", () => {
 	const domains = ["example.com", "www.example.com"];
 	const config = defineConfig({

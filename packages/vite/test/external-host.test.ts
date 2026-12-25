@@ -51,6 +51,33 @@ async function hosted(config: string) {
 	return root;
 }
 
+/** The app with `web`, and a `branch` function that can call `domains(web, api)`. */
+async function hostedBy(policy: string) {
+	const root = await hosted(`branch: ${policy},`);
+	const path = join(root, "neon.ts");
+	const source = await readFile(path, "utf8");
+	await writeFile(
+		path,
+		`${source}\nfunction domains(web: string, api: string) {\n	return { functions: { web: { customDomains: [web] }, api: { customDomains: [api] } } };\n}\n`,
+	);
+	return root;
+}
+
+/** Gives `web` and `api` custom domains that only the default branch has. */
+async function addStaticDomains(root: string) {
+	for (const [name, domain] of [
+		["Web", "example.com"],
+		["API", "api.example.com"],
+	]) {
+		await edit(
+			root,
+			"neon.ts",
+			`name: "${name}",`,
+			`name: "${name}", customDomains: ["${domain}"],`,
+		);
+	}
+}
+
 /** Builds, and returns what the page script exports for a page on `origin`. */
 async function buildWith(root: string, variables: Record<string, string> = {}) {
 	const { lines, logger } = collectLogs();
@@ -113,9 +140,9 @@ test("on another host, api is on the page's origin and every other Function on i
 		"neon.ts",
 		"defineConfig({",
 		`defineConfig({
-	branch: ({ name, isDefault }) => {
+	branch: ({ name, isDefault, parentId }) => {
 		if (!name) throw new Error("no name");
-		return { functions: { api: { customDomains: [isDefault ? "a.example.com" : "b.example.com"] } } };
+		return { functions: { api: { customDomains: [isDefault || parentId ? "a.example.com" : "b.example.com"] } } };
 	},`,
 	);
 	const { on, log } = await buildWith(root, host);
@@ -193,8 +220,8 @@ test("a host that answers with its page instead of forwarding is one clear error
 test.each<[kind: string, policy: string, others?: Record<string, string>]>([
 	["static domains", 'domains("example.com", "api.example.com")'],
 	[
-		"a policy by facts that the build does not know",
-		'({ isDefault, isProtected, parentId, expiresAt }) => !isDefault && isProtected && parentId && expiresAt ? domains("example.com", "api.example.com") : domains("dev.example.org", "api.example.org")',
+		"a policy by facts of which the build covers every value",
+		'({ isDefault, isProtected }) => !isDefault && isProtected ? domains("example.com", "api.example.com") : domains("dev.example.org", "api.example.org")',
 		{ "https://dev.example.org": "https://api.example.org" },
 	],
 	[
@@ -203,28 +230,8 @@ test.each<[kind: string, policy: string, others?: Record<string, string>]>([
 	],
 ])("next to web, api is on the custom domain only for a page on one: %s", async (kind, policy, others = {}) => {
 	const isStatic = kind === "static domains";
-	const root = await hosted(isStatic ? "" : `branch: ${policy},`);
-	if (isStatic) {
-		await edit(
-			root,
-			"neon.ts",
-			'name: "Web",',
-			'name: "Web", customDomains: ["example.com"],',
-		);
-		await edit(
-			root,
-			"neon.ts",
-			'name: "API",',
-			'name: "API", customDomains: ["api.example.com"],',
-		);
-	} else {
-		const path = join(root, "neon.ts");
-		const source = await readFile(path, "utf8");
-		await writeFile(
-			path,
-			`${source}\nfunction domains(web: string, api: string) {\n	return { functions: { web: { customDomains: [web] }, api: { customDomains: [api] } } };\n}\n`,
-		);
-	}
+	const root = await (isStatic ? hosted("") : hostedBy(policy));
+	if (isStatic) await addStaticDomains(root);
 	const { on } = await buildWith(root);
 	const apiOf = (origin: string) => on(origin).functionUrl("api");
 	expect(apiOf("https://example.com")).toBe("https://api.example.com");
@@ -255,6 +262,42 @@ test("a policy that does not settle where api is for a page stops the build", as
 		);
 		await expect(buildWith(root)).rejects.toThrow(
 			/"web" the domain dev\.example\.com .* Choose both domains by the same condition/,
+		);
+	}
+});
+
+test.each([
+	[
+		"parentId",
+		'({ parentId }) => domains("example.com", parentId === "br-main-1" ? "api-preview.example.com" : "api.example.com")',
+	],
+	[
+		"expiresAt",
+		'(branch) => domains("example.com", branch.expiresAt === "2027-01-31T00:00:00Z" ? "api-preview.example.com" : "api.example.com")',
+	],
+	[
+		"parentId",
+		'({ parentId }) => parentId ? domains("example.com", "api.example.com") : {}',
+	],
+])("a build does not guess %s when domains can depend on it: %s", async (fact, policy) => {
+	const root = await hostedBy(policy);
+	await expect(buildWith(root)).rejects.toThrow(
+		`The build does not know \`${fact}\`, which the \`branch\` function in neon.ts reads`,
+	);
+});
+
+test("a policy can read any fact for something other than domains", async () => {
+	const compute =
+		'({ postgres: { computeSettings: { autoscalingLimitMaxCu: branch.parentId === "br-main-1" || branch.expiresAt ? 1 : 2 } } })';
+	const withStaticDomains = await hostedBy(`(branch) => ${compute}`);
+	await addStaticDomains(withStaticDomains);
+	const withDomainsByName = await hostedBy(
+		`(branch) => branch.name === "dev" ? domains("example.com", "api.example.com") : ${compute}`,
+	);
+	for (const root of [withStaticDomains, withDomainsByName]) {
+		const { on } = await buildWith(root);
+		expect(on("https://example.com").functionUrl("api")).toBe(
+			"https://api.example.com",
 		);
 	}
 });

@@ -1,6 +1,7 @@
 import { resolveConfig } from "@neon/config";
 import { NEON_ENV_VAR_KEYS } from "@neon-internals/env-core/env";
 import { functionBaseUrl } from "@neon-internals/env-core/function-base-url";
+import { assertDomainFacts } from "./domain-facts.js";
 import {
 	branchIdentity,
 	FRONTEND_FUNCTION,
@@ -68,18 +69,9 @@ function readBranch(project: Project): Record<string, string | undefined> {
 	return { [ID]: process.env[ID], [SUFFIX]: process.env[SUFFIX] };
 }
 
-/** Every kind of branch, by the facts that `neon.ts` can read and the build does not know. */
+/** Every kind of branch, by the facts that the build does not know and can cover. */
 const BRANCH_KINDS = [true, false].flatMap((isDefault) =>
-	[true, false].flatMap((isProtected) =>
-		[{}, { parentId: "br-parent" }].flatMap((parent) =>
-			[{}, { expiresAt: "2100-01-01T00:00:00Z" }].map((expiry) => ({
-				isDefault,
-				isProtected,
-				...parent,
-				...expiry,
-			})),
-		),
-	),
+	[true, false].map((isProtected) => ({ isDefault, isProtected })),
 );
 
 /**
@@ -100,10 +92,19 @@ function customDomains(
 	}
 	const apiByOrigin: Record<string, string> = {};
 	for (const kind of BRANCH_KINDS) {
-		const branch = { id, name: name ?? "", exists: true, ...kind };
+		const branch = { id, name: name ?? "", ...kind };
+		assertDomainFacts(
+			config,
+			branch,
+			"The build",
+			(facts) =>
+				`Choose the domains by \`name\`, and read ${facts} only for a branch without custom domains.`,
+		);
 		let functions: { slug: string; customDomains?: string[] }[] = [];
 		try {
-			functions = resolveConfig(config, branch).preview?.functions ?? [];
+			functions =
+				resolveConfig(config, { ...branch, exists: true }).preview
+					?.functions ?? [];
 		} catch {
 			// `neon.ts` can refuse a branch. If it refuses this one, the deploy says so.
 		}

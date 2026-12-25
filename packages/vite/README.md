@@ -161,7 +161,18 @@ The host has to forward `/api/*` to `https://<NEON_BRANCH_ID>-api<NEON_FUNCTION_
 
 Give `web` and `api` custom domains of one site, such as `example.com` and `api.example.com`. A page on `example.com` calls `api.example.com`. The same page on the Neon URL of `web` calls the Neon URL of `api`.
 
-The `branch` function in `neon.ts` can give each branch its own domains. Choose the ones of `web` and `api` by the same condition, such as the name. With a `branch` function, the build also needs `NEON_BRANCH`, which `neon env pull` writes. It does not know the ID of the parent or the expiration date.
+The `branch` function in `neon.ts` can give each branch its own domains. Choose the ones of `web` and `api` by the same condition, such as the name. With a `branch` function, the build also needs `NEON_BRANCH`, which `neon env pull` writes.
+
+A build does not know the parent or the expiration date of its branch. It stops when the `branch` function reads `parentId` or `expiresAt` and sets a domain of `web` or `api` for the same branch, even if only another setting uses the value:
+
+```ts
+branch: (branch) =>
+  branch.name === "main"
+    ? { functions: { web: { customDomains: ["example.com"] }, api: { customDomains: ["api.example.com"] } } }
+    : { postgres: { computeSettings: { autoscalingLimitMaxCu: branch.parentId ? 1 : 2 } } },
+```
+
+It can't see domains that only one specific value of these facts gives, such as `parentId === "br-cool-lab-a1b2c3d4" ? domains : {}`. The page then calls the Neon URL of its own `api`, and nobody can sign in on the custom domain.
 
 ### Before a deploy
 
@@ -177,7 +188,7 @@ process.env.APP_ORIGIN = resolveAppOrigin(config, {
 });
 ```
 
-`neon branches get <branch> --output json` prints these as `id`, `name`, `default` and `protected`.
+`neon branches get <branch> --output json` prints these as `id`, `name`, `default` and `protected`. When the domains depend on `parentId` or `expiresAt`, pass `parent_id` and `expires_at` too, as `undefined` when they are missing. `resolveAppOrigin` throws when one was not passed, by the same rule as [a build](#custom-domains).
 
 - With `web`, it returns the custom domain or the URL of `web`, which it makes from `NEON_FUNCTION_HOST_SUFFIX`. It throws when `origin` is somewhere else, when only `web` has a custom domain, and when the two domains are different sites by the [public suffix list](https://publicsuffix.org), such as `one.co.uk` and `two.co.uk`.
 - Without `web`, it returns `origin`, and throws when that is missing.

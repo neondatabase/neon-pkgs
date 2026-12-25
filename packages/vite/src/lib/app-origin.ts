@@ -2,17 +2,21 @@ import { type Config, resolveConfig } from "@neon/config";
 import { NEON_ENV_VAR_KEYS } from "@neon-internals/env-core/env";
 import { functionBaseUrl } from "@neon-internals/env-core/function-base-url";
 import { parseDomain } from "parse-domain";
+import { assertDomainFacts } from "./domain-facts.js";
 import { FRONTEND_FUNCTION } from "./project.js";
 
 export interface AppOriginOptions {
-	/** The branch to deploy to, with everything that `neon.ts` chooses domains by. */
+	/**
+	 * The branch to deploy to, with everything that `neon.ts` chooses domains by. Pass
+	 * `undefined` for a parent or an expiration that the branch does not have.
+	 */
 	branch: {
 		id: string;
 		name: string;
 		isDefault: boolean;
 		isProtected: boolean;
-		parentId?: string;
-		expiresAt?: string;
+		parentId?: string | undefined;
+		expiresAt?: string | undefined;
 	};
 	/** The origin of the frontend, from `APP_ORIGIN`. Default: where `web` is. */
 	origin?: string;
@@ -44,6 +48,13 @@ export function resolveAppOrigin(
 		);
 	}
 
+	assertDomainFacts(
+		config,
+		branch,
+		"`resolveAppOrigin`",
+		(facts) =>
+			`Choose the domains by \`name\`, or pass ${facts} in \`branch\`, as \`undefined\` when the branch has none.`,
+	);
 	const domains = web.customDomains ?? [];
 	const { id: ID, functionHostSuffix: SUFFIX } = NEON_ENV_VAR_KEYS.branch;
 	const [first, ...others] = domains.map((domain) => `https://${domain}`);
