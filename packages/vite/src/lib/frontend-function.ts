@@ -2,12 +2,14 @@ import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import { promisify } from "node:util";
-import { gzip } from "node:zlib";
+import { brotliCompress, constants } from "node:zlib";
 import { lookup } from "mrmime";
 import type { FrontendFile } from "../frontend.js";
 
 /** Smaller files can grow when they are compressed. */
 const MIN_COMPRESSED_SIZE = 1024;
+/** The highest level, 11, takes about three times as long for files that are 2% smaller. */
+const BROTLI = { params: { [constants.BROTLI_PARAM_QUALITY]: 10 } };
 const COMPRESSIBLE = /^text\/|[/+](?:javascript|json|xml|wasm)\b|^font\/[ot]tf/;
 
 /**
@@ -67,9 +69,10 @@ async function describeFile(
 			.digest("base64url")
 			.slice(0, 22),
 		...(immutable ? { immutable } : {}),
-		...(compress ? { gzip: true } : {}),
-		body: (compress ? await promisify(gzip)(content) : content).toString(
-			"base64",
-		),
+		...(compress ? { brotli: true } : {}),
+		body: (compress
+			? await promisify(brotliCompress)(content, BROTLI)
+			: content
+		).toString("base64"),
 	};
 }
