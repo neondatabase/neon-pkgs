@@ -50,7 +50,7 @@ export function resolveAppOrigin(
 
 	assertDomainFacts(
 		config,
-		branch,
+		[branch],
 		"`resolveAppOrigin`",
 		(facts) =>
 			`Choose the domains by \`name\`, or pass ${facts} in \`branch\`, as \`undefined\` when the branch has none.`,

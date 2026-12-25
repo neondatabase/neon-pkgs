@@ -120,7 +120,7 @@ test("a fact that was not passed stops the deploy when domains can depend on it"
 	const check = (facts: { parentId?: string }) =>
 		resolveAppOrigin(byParent, { branch: { ...preview, ...facts } });
 	expect(() => check({})).toThrow(
-		"`resolveAppOrigin` does not know `parentId`, which the `branch` function in neon.ts reads",
+		"`resolveAppOrigin` does not know `parentId`, and the custom domains",
 	);
 	expect(check({ parentId: "br-main-1" })).toBe("https://example.com");
 	// The key alone says that the branch has no parent.

@@ -51,7 +51,6 @@ async function hosted(config: string) {
 	return root;
 }
 
-/** The app with `web`, and a `branch` function that can call `domains(web, api)`. */
 async function hostedBy(policy: string) {
 	const root = await hosted(`branch: ${policy},`);
 	const path = join(root, "neon.ts");
@@ -63,7 +62,6 @@ async function hostedBy(policy: string) {
 	return root;
 }
 
-/** Gives `web` and `api` custom domains that only the default branch has. */
 async function addStaticDomains(root: string) {
 	for (const [name, domain] of [
 		["Web", "example.com"],
@@ -279,10 +277,19 @@ test.each([
 		"parentId",
 		'({ parentId }) => parentId ? domains("example.com", "api.example.com") : {}',
 	],
+	[
+		"parentId",
+		'(branch) => domains("example.com", "parentId" in branch ? "api-preview.example.com" : "api.example.com")',
+	],
+	// Only the default branch gets domains without a read, and the build can't tell which one it is.
+	[
+		"parentId",
+		'(branch) => branch.isDefault ? domains(branch.name + ".example.com", "api.example.com") : branch.parentId === "br-main-1" ? domains(branch.name + ".example.com", "api-preview.example.com") : {}',
+	],
 ])("a build does not guess %s when domains can depend on it: %s", async (fact, policy) => {
 	const root = await hostedBy(policy);
 	await expect(buildWith(root)).rejects.toThrow(
-		`The build does not know \`${fact}\`, which the \`branch\` function in neon.ts reads`,
+		`The build does not know \`${fact}\`, and the custom domains`,
 	);
 });
 

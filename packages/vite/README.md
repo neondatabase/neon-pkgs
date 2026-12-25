@@ -163,7 +163,7 @@ Give `web` and `api` custom domains of one site, such as `example.com` and `api.
 
 The `branch` function in `neon.ts` can give each branch its own domains. Choose the ones of `web` and `api` by the same condition, such as the name. With a `branch` function, the build also needs `NEON_BRANCH`, which `neon env pull` writes.
 
-A build does not know the parent or the expiration date of its branch. It stops when the `branch` function reads `parentId` or `expiresAt` and sets a domain of `web` or `api` for the same branch, even if only another setting uses the value:
+A build does not know the parent or the expiration date of its branch. It stops when, for the same `name`, the `branch` function can read `parentId` or `expiresAt` and can set a domain of `web` or `api`, even if only another setting uses the value. This one is fine:
 
 ```ts
 branch: (branch) =>
@@ -172,7 +172,7 @@ branch: (branch) =>
     : { postgres: { computeSettings: { autoscalingLimitMaxCu: branch.parentId ? 1 : 2 } } },
 ```
 
-It can't see domains that only one specific value of these facts gives, such as `parentId === "br-cool-lab-a1b2c3d4" ? domains : {}`. The page then calls the Neon URL of its own `api`, and nobody can sign in on the custom domain.
+It can't see domains that only one specific value of these facts gives, such as `parentId === "br-cool-lab-a1b2c3d4" ? domains : {}`. A page on such a domain calls the Neon URL of its own `api`, so nobody can sign in there. Don't combine such a condition with `customDomains` on the Functions themselves, because the build takes the domain of `api` from there.
 
 ### Before a deploy
 

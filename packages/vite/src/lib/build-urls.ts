@@ -90,16 +90,20 @@ function customDomains(
 			`neon.ts has a \`branch\` function, which can choose custom domains by name. Set ${NAME} to the name of the branch.`,
 		);
 	}
+	const branches = BRANCH_KINDS.map((kind) => ({
+		id,
+		name: name ?? "",
+		...kind,
+	}));
+	assertDomainFacts(
+		config,
+		branches,
+		"The build",
+		(facts) =>
+			`Choose the domains by \`name\`, and read ${facts} only for names without custom domains.`,
+	);
 	const apiByOrigin: Record<string, string> = {};
-	for (const kind of BRANCH_KINDS) {
-		const branch = { id, name: name ?? "", ...kind };
-		assertDomainFacts(
-			config,
-			branch,
-			"The build",
-			(facts) =>
-				`Choose the domains by \`name\`, and read ${facts} only for a branch without custom domains.`,
-		);
+	for (const branch of branches) {
 		let functions: { slug: string; customDomains?: string[] }[] = [];
 		try {
 			functions =
