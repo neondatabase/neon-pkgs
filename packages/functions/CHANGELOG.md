@@ -1,5 +1,13 @@
 # @neondatabase/functions
 
+## 0.12.1
+
+### Patch Changes
+
+- 7b70839: `attachDatabasePool` keeps the process running when a client loses its connection while it is checked out, for example during a transaction. The query still rejects.
+
+  Your app can now get an extra report for such a drop, in addition to the rejected query: the error also goes to `onUnexpectedError`, or to `console.error` if you don't pass one. There is no extra report for `pool.query()`, or when your code listens for `error` on that client.
+
 ## 0.12.0
 
 ### Minor Changes
