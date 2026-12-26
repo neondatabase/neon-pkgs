@@ -34,6 +34,7 @@ export type BranchListing = {
 export const listAllProjectBranchesWithAnnotations = async (
 	apiClient: CommonProps["apiClient"],
 	projectId: string,
+	signal?: AbortSignal,
 ): Promise<BranchListing> => {
 	const branches: Branch[] = [];
 	const annotations: BranchAnnotations = {};
@@ -43,6 +44,7 @@ export const listAllProjectBranchesWithAnnotations = async (
 			projectId,
 			limit: BRANCHES_LIST_LIMIT,
 			cursor,
+			...(signal ? { signal } : {}),
 		});
 		branches.push(...data.branches);
 		Object.assign(annotations, data.annotations);
@@ -57,8 +59,9 @@ export const listAllProjectBranchesWithAnnotations = async (
 export const listAllProjectBranches = async (
 	apiClient: CommonProps["apiClient"],
 	projectId: string,
+	signal?: AbortSignal,
 ): Promise<Branch[]> =>
-	(await listAllProjectBranchesWithAnnotations(apiClient, projectId))
+	(await listAllProjectBranchesWithAnnotations(apiClient, projectId, signal))
 		.branches;
 
 export const branchIdResolve = async ({
@@ -66,12 +69,14 @@ export const branchIdResolve = async ({
 	apiClient,
 	projectId,
 	branches: listed,
+	signal,
 }: {
 	branch: string | number;
 	apiClient: CommonProps["apiClient"];
 	projectId: string;
 	/** A listing this invocation already fetched; resolving by name reuses it. */
 	branches?: Branch[];
+	signal?: AbortSignal;
 }) => {
 	branch = branch.toString();
 	if (looksLikeBranchId(branch)) {
@@ -79,7 +84,7 @@ export const branchIdResolve = async ({
 	}
 
 	const branches =
-		listed ?? (await listAllProjectBranches(apiClient, projectId));
+		listed ?? (await listAllProjectBranches(apiClient, projectId, signal));
 	const branchData = branches.find((b: Branch) => b.name === branch);
 	if (!branchData) {
 		throw new Error(
@@ -91,7 +96,10 @@ export const branchIdResolve = async ({
 	return branchData.id;
 };
 
-const getBranchIdFromProps = async (props: BranchScopeProps) => {
+const getBranchIdFromProps = async (
+	props: BranchScopeProps,
+	signal?: AbortSignal,
+) => {
 	const branch =
 		"branch" in props && typeof props.branch === "string"
 			? props.branch
@@ -102,12 +110,14 @@ const getBranchIdFromProps = async (props: BranchScopeProps) => {
 			branch,
 			apiClient: props.apiClient,
 			projectId: props.projectId,
+			signal,
 		});
 	}
 
 	const branches = await listAllProjectBranches(
 		props.apiClient,
 		props.projectId,
+		signal,
 	);
 	const defaultBranch = branches.find((b: Branch) => b.default);
 
@@ -118,8 +128,11 @@ const getBranchIdFromProps = async (props: BranchScopeProps) => {
 	throw new Error("No default branch found");
 };
 
-export const branchIdFromProps = async (props: BranchScopeProps) => {
-	(props as any).branchId = await getBranchIdFromProps(props);
+export const branchIdFromProps = async (
+	props: BranchScopeProps,
+	signal?: AbortSignal,
+) => {
+	(props as any).branchId = await getBranchIdFromProps(props, signal);
 	return (props as any).branchId;
 };
 
@@ -296,8 +309,9 @@ export const resolveSingleDatabase = async (props: {
 	);
 };
 
-export const fillSingleProject = async (
+export const resolveSingleProject = async (
 	props: CommonProps & { projectId?: string; orgId?: string },
+	signal?: AbortSignal,
 ) => {
 	// The offline `--current-branch` probe needs no project at all and runs with no
 	// API client (auth was skipped), so resolving a single project here would both
@@ -327,7 +341,9 @@ export const fillSingleProject = async (
 	let orgId = props.orgId;
 	if (!orgId) {
 		const { data: orgsData } =
-			await props.apiClient.getCurrentUserOrganizations();
+			await props.apiClient.getCurrentUserOrganizations({
+				signal,
+			});
 		if (orgsData.organizations.length === 1) {
 			orgId = orgsData.organizations[0].id;
 		}
@@ -341,10 +357,10 @@ export const fillSingleProject = async (
 	}
 
 	try {
-		const { data } = await props.apiClient.listProjects({
-			limit: 2,
-			org_id: orgId,
-		});
+		const { data } = await props.apiClient.listProjects(
+			{ limit: 2, org_id: orgId },
+			{ signal },
+		);
 		if (data.projects.length === 0) {
 			throw new Error("No projects found");
 		}
@@ -391,6 +407,11 @@ export const fillSingleProject = async (
 		throw error;
 	}
 };
+
+// Yargs passes its own second argument to middleware.
+export const fillSingleProject = (
+	props: Parameters<typeof resolveSingleProject>[0],
+) => resolveSingleProject(props);
 
 export const fillSingleOrg = async (props: OrgScopeProps) => {
 	if (props.orgId) {

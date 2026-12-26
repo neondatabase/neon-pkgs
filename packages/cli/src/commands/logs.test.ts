@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, describe, expect } from "vitest";
-import { test } from "../test_utils/fixtures";
+import { type RecordedRequest, test } from "../test_utils/fixtures";
 import {
 	assertReachableLogsPage,
 	escapeLogSingleLine,
@@ -41,6 +41,12 @@ const MALFORMED_BRANCH = ["--branch", "br-malformed-logs-123456"] as const;
 const AUTH_LOGS_BRANCH = ["--branch", "br-auth-logs-123456"] as const;
 const BAD_SOURCE_BRANCH = ["--branch", "br-badsource-logs-123456"] as const;
 const PROJECT = ["--project-id", "test-project-123456"] as const;
+const WAIT_SCOPE = [...PROJECT, "--branch", "br-wait-logs-123456"] as const;
+
+const logQueryRequests = (requests: RecordedRequest[]) =>
+	requests.filter(
+		({ method, path }) => method === "POST" && path.endsWith("/logs/query"),
+	);
 
 describe("logs", () => {
 	test("table cells neutralize terminal control sequences", () => {
@@ -180,14 +186,178 @@ describe("logs", () => {
 		testCliCommand,
 	}) => {
 		const sink = join(TEST_TMP, "query-defaults.json");
+		const requests: RecordedRequest[] = [];
 		process.env.NEONCTL_TEST_LOGS_QUERY_SINK = sink;
 
 		await testCliCommand(["logs", "query", ...SCOPE], {
 			mockDir: "single_org",
+			onRequest: (request) => requests.push(request),
 		});
 
+		expect(logQueryRequests(requests)).toHaveLength(1);
 		expect(JSON.parse(readFileSync(sink, "utf8"))).toEqual({ limit: 100 });
 	});
+
+	test("wait returns one literal match from the first poll", async ({
+		testCliCommand,
+	}) => {
+		const requests: RecordedRequest[] = [];
+		const substring = 'ready [v1].* "quoted" \\path';
+		const invokedAfter = Date.now();
+		const { stdout } = await testCliCommand(
+			[
+				"logs",
+				"query",
+				...WAIT_SCOPE,
+				"--wait-for",
+				substring,
+				"--source",
+				"functions",
+				"--service-name",
+				"immediate",
+				"--severity-text",
+				"INFO",
+				"--limit",
+				"1",
+				"--sort-order",
+				"asc",
+			],
+			{
+				mockDir: "single_org",
+				output: "json",
+				snapshot: false,
+				stderr: "",
+				onRequest: (request) => requests.push(request),
+			},
+		);
+		const pages = logQueryRequests(requests);
+		expect(pages).toHaveLength(1);
+		expect(pages[0].body).toEqual({
+			start_time: expect.any(String),
+			body_contains: substring,
+			source: "function",
+			service_name: "immediate",
+			severity_text: "INFO",
+			limit: 1,
+			sort_order: "asc",
+		});
+		expect(
+			Date.parse((pages[0].body as { start_time: string }).start_time),
+		).toBeGreaterThanOrEqual(invokedAfter);
+		expect(JSON.parse(stdout)).toEqual({
+			logs: [expect.objectContaining({ message: `first ${substring}` })],
+			next_cursor: "",
+			is_truncated: false,
+		});
+	});
+
+	test("wait can find a late-arriving record in the original window", async ({
+		testCliCommand,
+	}) => {
+		const requests: RecordedRequest[] = [];
+		const { stdout } = await testCliCommand(
+			[
+				"logs",
+				"query",
+				...WAIT_SCOPE,
+				"--wait-for",
+				"ready",
+				"--service-name",
+				"delayed",
+			],
+			{
+				mockDir: "single_org",
+				output: "json",
+				snapshot: false,
+				stderr: "",
+				onRequest: (request) => requests.push(request),
+			},
+		);
+		const pages = logQueryRequests(requests);
+		expect(pages).toHaveLength(2);
+		expect(pages[1].body).toEqual(pages[0].body);
+		expect(JSON.parse(stdout).logs).toEqual([
+			expect.objectContaining({ message: "later ready" }),
+		]);
+	});
+
+	for (const service of ["historical", "stalled"]) {
+		test(`wait times out with empty stdout when logs are ${service}`, {
+			timeout: 20_000,
+		}, async ({ testCliCommand }) => {
+			// The CLI deadline includes the child process startup and scope lookup.
+			const timeoutSeconds = 8;
+			const requests: RecordedRequest[] = [];
+			await testCliCommand(
+				[
+					"logs",
+					"query",
+					...WAIT_SCOPE,
+					"--wait-for",
+					"ready",
+					"--service-name",
+					service,
+					"--timeout",
+					String(timeoutSeconds),
+				],
+				{
+					mockDir: "single_org",
+					output: "json",
+					snapshot: false,
+					code: 1,
+					stdout: "",
+					stderr: `ERROR: Timed out after ${timeoutSeconds}s waiting for a log matching --wait-for. Check the branch and filters or increase --timeout.`,
+					onRequest: (request) => requests.push(request),
+				},
+			);
+			expect(logQueryRequests(requests).length).toBeGreaterThan(0);
+		});
+	}
+
+	for (const [flags, message] of [
+		[
+			["--wait-for", ""],
+			"--wait-for requires one non-empty literal substring",
+		],
+		[
+			["--wait-for", "ready", "--timeout", "0"],
+			"--timeout must be a whole number",
+		],
+		[["--timeout", "2"], "timeout -> wait-for"],
+		[["--wait-for", "ready", "--since", "1s"], "wait-for and since"],
+		[
+			["--wait-for", "ready", "--start-time", "2025-01-01T00:00:00Z"],
+			"wait-for and start-time",
+		],
+		[
+			["--wait-for", "ready", "--end-time", "2025-01-01T00:00:00Z"],
+			"wait-for and end-time",
+		],
+		[["--wait-for", "ready", "--cursor", "next"], "wait-for and cursor"],
+		[
+			["--wait-for", "ready", "--search", "boot"],
+			"wait-for and body-contains",
+		],
+		[
+			["--wait-for", "ready", "--logql", '{entity_type="function"}'],
+			"wait-for and logql",
+		],
+	] as const) {
+		test(`query rejects invalid wait options ${flags.join(" ")}`, async ({
+			testCliCommand,
+		}) => {
+			const requests: RecordedRequest[] = [];
+			await testCliCommand(["logs", "query", ...WAIT_SCOPE, ...flags], {
+				mockDir: "single_org",
+				snapshot: false,
+				code: 1,
+				stdout: "",
+				stderr: expect.stringContaining(message),
+				onRequest: (request) => requests.push(request),
+			});
+			expect(requests).toEqual([]);
+		});
+	}
 
 	test("query rejects an invalid or out-of-range limit", async ({
 		testCliCommand,
