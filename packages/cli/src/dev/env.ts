@@ -19,6 +19,7 @@ import {
 	pullConfig,
 } from "@neon/config-runtime";
 import { NEON_ENV_VAR_KEYS } from "@neon-internals/env-core/env";
+import { withoutOriginsFunction } from "@neon-internals/env-core/realtime-origins";
 import {
 	type CredentialOutcome,
 	fetchEnvReusingSecrets,
@@ -1038,10 +1039,11 @@ export const resolveDevEnv = async (
 /**
  * Functions, triggers, and search are omitted because `plan` treats undeployed ones as
  * resources to create, and local env does not depend on whether any is deployed. Reading
- * search state would also wake the branch's compute.
+ * search state would also wake the branch's compute. Realtime's allowed origins don't affect
+ * the env either.
  */
 const withoutEnvIndependentResources = (config: Config): Config => {
-	const next: Config = { ...config };
+	const next: Config = { ...withoutOriginsFunction(config) };
 	if (next.functions !== undefined) delete next.functions;
 	if (next.triggers !== undefined) delete next.triggers;
 	if (next.search !== undefined) delete next.search;

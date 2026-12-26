@@ -15,6 +15,7 @@ import {
 	configInputUnknownKeyHints,
 	envFilesSchema,
 	formatZodIssues,
+	realtimeAllowedOriginsSchema,
 } from "./schema.js";
 import type {
 	AuthInput,
@@ -31,6 +32,7 @@ import type {
 	FunctionTriggerDef,
 	FunctionTuning,
 	PreviewInput,
+	RealtimeAllowedOriginsFn,
 	RealtimeConfig,
 	RealtimeInput,
 	ResolvedBranchConfig,
@@ -126,6 +128,21 @@ type PreviewAutocomplete<Preview> = (Preview extends { functions: infer F }
 		? { buckets: { [Name in keyof B]: BucketDef } }
 		: unknown);
 
+/**
+ * The type of the `preview` field. TypeScript first checks the field, and types the parameter of
+ * `realtime.allowedOrigins: (branch) => …`, while `Preview` is still `undefined`. The first case
+ * is for that step: `undefined & PreviewInput` is `never`, which makes `branch` an implicit
+ * `any`. It accepts only a `preview` with that function, so written-out type arguments that
+ * leave `Preview` undefined still can't pass another one.
+ */
+type PreviewField<Preview> = [Preview] extends [undefined]
+	?
+			| (PreviewInput & {
+					realtime: { allowedOrigins: RealtimeAllowedOriginsFn };
+			  })
+			| undefined
+	: Preview & PreviewInput & PreviewAutocomplete<Preview>;
+
 type FunctionsAutocomplete<Functions> =
 	Functions extends Record<string, unknown>
 		? { [Slug in keyof Functions]: FunctionDef }
@@ -202,7 +219,7 @@ export function defineConfig<
 	// `& PreviewInput` restores top-level member hints (realtime/aiGateway/functions/buckets);
 	// `& PreviewAutocomplete<Preview>` restores hints *inside* each function/bucket slug
 	// object (see `PreviewAutocomplete`), which the bare index signature otherwise hides.
-	preview?: Preview & PreviewInput & PreviewAutocomplete<Preview>;
+	preview?: PreviewField<Preview>;
 	branch?: BranchTuningFn<Preview, Functions>;
 	envFiles?: readonly string[] | EnvFilesFn;
 	// Experimental (unstable) features — currently just lifecycle hooks. Static — carried
@@ -275,7 +292,7 @@ export function resolveConfig(
 					? "enabled"
 					: "disabled",
 	};
-	const realtime = resolveRealtime(realtimeInput);
+	const realtime = resolveRealtime(realtimeInput, branch);
 	if (realtime) resolved.realtime = realtime;
 	if (typeof config.auth === "object") {
 		// Programmatic plan, apply and createBranch callers can pass an object without defineConfig.
@@ -387,16 +404,59 @@ function isRealtimeEnabled(input: RealtimeInput | undefined): boolean {
 	return true;
 }
 
-/** Copy the options from an object-form {@link RealtimeInput}. */
+/** Copy the options from an object-form {@link RealtimeInput}, resolved for `branch`. */
 function resolveRealtime(
 	input: RealtimeInput | undefined,
+	branch: BranchTarget,
 ): RealtimeConfig | undefined {
 	if (typeof input !== "object") return undefined;
+	const { allowedOrigins } = input;
+	if (allowedOrigins === undefined) return {};
 	return {
-		...(input.allowedOrigins !== undefined
-			? { allowedOrigins: [...input.allowedOrigins] }
-			: {}),
+		allowedOrigins:
+			typeof allowedOrigins === "function"
+				? evaluateAllowedOrigins(allowedOrigins, branch)
+				: [...allowedOrigins],
 	};
+}
+
+function evaluateAllowedOrigins(
+	allowedOrigins: RealtimeAllowedOriginsFn,
+	branch: BranchTarget,
+): string[] {
+	const path = "preview.realtime.allowedOrigins";
+	let raw: unknown;
+	try {
+		raw = allowedOrigins(Object.freeze({ ...branch }));
+	} catch (cause) {
+		throw new ConfigValidationError([
+			`${path} threw while evaluating branch "${branch.name}".`,
+			cause instanceof Error ? cause.message : String(cause),
+		]);
+	}
+	if (!Array.isArray(raw)) {
+		// Its own rejection would end the process before the error below is reported.
+		if (raw instanceof Promise) raw.catch(() => {});
+		throw new ConfigValidationError([
+			`${path} for branch "${branch.name}": the function must return an array of origins, such as ["https://app.example.com"], got ${
+				raw instanceof Promise
+					? "a Promise. It can't be async"
+					: raw === undefined || raw === null
+						? raw
+						: `a ${typeof raw}`
+			}`,
+		]);
+	}
+	const parsed = realtimeAllowedOriginsSchema.safeParse(raw);
+	if (!parsed.success) {
+		throw new ConfigValidationError(
+			parsed.error.issues.map(
+				(issue) =>
+					`${path}${issue.path.map((index) => `[${String(index)}]`).join("")} for branch "${branch.name}": ${issue.message}`,
+			),
+		);
+	}
+	return parsed.data;
 }
 
 /** Whether a {@link DataApiInput} is enabled (present object/`true` unless `enabled: false`). */

@@ -10,6 +10,7 @@ import {
 	AUTH_WEBHOOK_EVENTS,
 	COMPUTE_UNITS,
 	type FunctionBundlerInput,
+	type RealtimeAllowedOriginsFn,
 } from "./types.js";
 
 /** Autoscaling max from the compute size table; larger sizes are fixed-size only. */
@@ -319,19 +320,35 @@ const realtimeAllowedOriginSchema = z
 		}
 	});
 
-/** Realtime object form (`{ allowedOrigins?: string[] }`). */
+/** A list of allowed origins: the static form, and what the function form must return. */
+export const realtimeAllowedOriginsSchema = z
+	.array(realtimeAllowedOriginSchema)
+	.max(16)
+	.refine((origins) => !(origins.length > 1 && origins.includes("*")), {
+		message: '"*" cannot be combined with other allowed origins',
+	});
+
+/** Realtime settings for one branch (`{ allowedOrigins?: string[] }`). */
 export const realtimeConfigSchema = z.strictObject({
+	allowedOrigins: realtimeAllowedOriginsSchema.optional(),
+});
+
+const realtimeConfigInputSchema = z.strictObject({
 	allowedOrigins: z
-		.array(realtimeAllowedOriginSchema)
-		.max(16)
-		.refine((origins) => !(origins.length > 1 && origins.includes("*")), {
-			message: '"*" cannot be combined with other allowed origins',
-		})
+		.union([
+			realtimeAllowedOriginsSchema,
+			z.custom<RealtimeAllowedOriginsFn>(
+				(value) => typeof value === "function",
+			),
+		])
 		.optional(),
 });
 
 /** Realtime as written in a policy: a boolean or its settings object. */
-export const realtimeInputSchema = z.union([z.boolean(), realtimeConfigSchema]);
+export const realtimeInputSchema = z.union([
+	z.boolean(),
+	realtimeConfigInputSchema,
+]);
 
 /**
  * Reusable Data API runtime settings (camelCase mirror of the Neon API `DataAPISettings`).

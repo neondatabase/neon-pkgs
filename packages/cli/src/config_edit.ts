@@ -391,6 +391,38 @@ const realtimeValue = (
 		? `{ allowedOrigins: ${JSON.stringify(edit.allowedOrigins)} }`
 		: String(edit.enabled);
 
+/** Whether an entry is `key: [ … ]` and nothing after the closing bracket. */
+const isArrayLiteral = (
+	{ source, kinds }: Parsed,
+	{ keyed, valueStart, valueEnd }: ObjectEntry,
+): boolean => {
+	if (!keyed || source[valueStart] !== "[") return false;
+	let depth = 0;
+	for (let i = valueStart; i < valueEnd; i++) {
+		if (!isCodeAt(kinds, i)) continue;
+		if ("[({".includes(source[i])) depth++;
+		else if ("])}".includes(source[i]) && --depth === 0) {
+			return i + 1 === valueEnd;
+		}
+	}
+	return false;
+};
+
+/**
+ * Whether the `preview.realtime` object holds anything but an array literal. Its
+ * `allowedOrigins` can then be a function, which `--allowed-origin` must not replace.
+ */
+export const hasComputedOrigins = (source: string): boolean => {
+	const parsed = parse(source);
+	const preview = findEntry(parsed.root, "preview");
+	const realtime = preview && objectOf(parsed, preview);
+	const settings = realtime && findEntry(realtime, "realtime");
+	const object = settings && objectOf(parsed, settings);
+	return (
+		object?.entries.some((entry) => !isArrayLiteral(parsed, entry)) ?? false
+	);
+};
+
 /** Set the complete Realtime desired state while preserving an existing settings object. */
 const setRealtime = (
 	parsed: Parsed,

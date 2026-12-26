@@ -101,6 +101,22 @@ describe("resolveFunctionsFromConfig", () => {
 		expect(resolved?.functions.map((fn) => fn.slug)).toEqual(["hello"]);
 	});
 
+	it("doesn't call allowedOrigins, which would get a made-up branch", async () => {
+		writeWorkspace(
+			cwd,
+			`export default {
+        functions: { hello: { name: 'Hello', source: './hello.ts' } },
+        preview: { realtime: { allowedOrigins: (branch) => { throw new Error(branch.name); } } },
+      };\n`,
+			["hello.ts"],
+		);
+		const resolved = await resolveFunctionsFromConfig(cwd);
+		expect(resolved?.functions.map((fn) => fn.slug)).toEqual(["hello"]);
+		await expect(
+			findConfigFunctionBySource(cwd, join(cwd, "hello.ts")),
+		).resolves.toMatchObject({ slug: "hello" });
+	});
+
 	it("returns an empty list when neon.ts declares no functions", async () => {
 		writeWorkspace(cwd, "export default {};\n", []);
 		const resolved = await resolveFunctionsFromConfig(cwd);

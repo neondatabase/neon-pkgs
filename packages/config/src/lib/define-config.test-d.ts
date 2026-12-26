@@ -4,7 +4,13 @@ import {
 	defineConfig,
 	type NeonAuthRequiredHint,
 } from "./define-config.js";
-import type { BranchTarget, DataApiInput } from "./types.js";
+import type {
+	BranchTarget,
+	Config,
+	DataApiInput,
+	RealtimeConfig,
+	ResolvedBranchConfig,
+} from "./types.js";
 
 // Type-level tests for the Neon-Auth Data API cross-field guard. Run via
 // `pnpm --filter @neon/config test:types` (Vitest typecheck mode) and additionally
@@ -381,6 +387,91 @@ describe("declared function env", () => {
 				},
 			},
 		});
+	});
+});
+
+describe("preview.realtime.allowedOrigins (types)", () => {
+	test("accepts a function of the branch returning a list, with branch inferred", () => {
+		const config = defineConfig({
+			preview: {
+				realtime: {
+					allowedOrigins: (branch) => {
+						expectTypeOf(branch).toEqualTypeOf<BranchTarget>();
+						return branch.name === "main"
+							? ["https://app.example.com"]
+							: ["*"];
+					},
+				},
+			},
+		});
+		expectTypeOf(config).toExtend<Config>();
+		expectTypeOf(config.preview).toEqualTypeOf<
+			| {
+					readonly realtime: {
+						readonly allowedOrigins: (
+							branch: BranchTarget,
+						) => string[];
+					};
+			  }
+			| undefined
+		>();
+	});
+
+	test("infers branch beside the deprecated preview keys", () => {
+		defineConfig({
+			preview: {
+				realtime: {
+					allowedOrigins: (branch) => [`https://${branch.name}.dev`],
+				},
+				functions: { hello: { name: "Hello", source: "./hello.ts" } },
+				buckets: { uploads: { access: "private" } },
+			},
+			branch: () => ({ functions: { hello: {} } }),
+		});
+	});
+
+	test("written-out type arguments can't leave out Preview and still pass one", () => {
+		defineConfig<true>({ auth: true });
+		defineConfig<true>({
+			auth: true,
+			// @ts-expect-error the returned Config would say there is no preview.
+			preview: { realtime: true },
+		});
+	});
+
+	test("rejects a function that is async or can return something else", () => {
+		defineConfig({
+			preview: {
+				// @ts-expect-error the function can't be async.
+				realtime: { allowedOrigins: async () => ["*"] },
+			},
+		});
+		defineConfig({
+			preview: {
+				// @ts-expect-error the function must return a list.
+				realtime: { allowedOrigins: () => "*" },
+			},
+		});
+		defineConfig({
+			preview: {
+				realtime: {
+					// @ts-expect-error every branch needs a list.
+					allowedOrigins: (branch) =>
+						branch.isDefault
+							? ["https://app.example.com"]
+							: undefined,
+				},
+			},
+		});
+	});
+
+	test("resolved Realtime settings hold an array, never a function", () => {
+		expectTypeOf<
+			NonNullable<ResolvedBranchConfig["realtime"]>["allowedOrigins"]
+		>().toEqualTypeOf<readonly string[] | undefined>();
+		expectTypeOf<RealtimeConfig["allowedOrigins"]>().toEqualTypeOf<
+			readonly string[] | undefined
+		>();
 	});
 });
 

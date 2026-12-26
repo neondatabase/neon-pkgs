@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+	type BranchTarget,
 	type DeployFunctionInput,
 	defineConfig,
 	ErrorCode,
@@ -573,6 +574,64 @@ describe("pushConfig", () => {
 				"br-main",
 			),
 		).resolves.toMatchObject({ enabled: false });
+	});
+
+	test("allowedOrigins as a function gets the branch's facts and plans, applies, and conflicts as its list", async () => {
+		const seen: BranchTarget[] = [];
+		const config = defineConfig({
+			preview: {
+				realtime: {
+					allowedOrigins: (branch) => {
+						seen.push(branch);
+						return branch.isDefault
+							? ["https://app.example.com"]
+							: ["*"];
+					},
+				},
+			},
+		});
+		const { api, projectId } = seededFake();
+		const options = { api, projectId, branchId: "br-main" };
+
+		const planned = await pushConfig(config, { ...options, dryRun: true });
+		expect(planned.applied).toContainEqual({
+			kind: "service",
+			action: "create",
+			identifier: "realtime",
+			details: { allowedOrigins: ["https://app.example.com"] },
+		});
+		expect(seen[0]).toMatchObject({
+			name: "main",
+			id: "br-main",
+			exists: true,
+			isDefault: true,
+			isProtected: false,
+		});
+
+		await pushConfig(config, options);
+		const again = await pushConfig(config, options);
+		expect(again.applied.map((change) => change.action)).toEqual(["noop"]);
+
+		const next = defineConfig({
+			preview: {
+				realtime: { allowedOrigins: () => ["https://new.example.com"] },
+			},
+		});
+		await expect(pushConfig(next, options)).rejects.toMatchObject({
+			conflicts: [
+				{
+					field: "preview.realtime.allowedOrigins",
+					current: ["https://app.example.com"],
+					desired: ["https://new.example.com"],
+				},
+			],
+		});
+		await pushConfig(next, { ...options, updateExisting: true });
+		await expect(
+			api.getProjectBranchRealtime(projectId, "br-main"),
+		).resolves.toMatchObject({
+			allowedOrigins: ["https://new.example.com"],
+		});
 	});
 
 	describe("search", () => {
