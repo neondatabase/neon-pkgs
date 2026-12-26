@@ -1,5 +1,16 @@
 # @neon/auth
 
+## 0.10.0
+
+### Minor Changes
+
+- 3cf2480: Add `@neon/auth/effect`, which protects the endpoints of an Effect `HttpApi` with the Neon Auth session cookie or a bearer token. `effect` is an optional peer dependency.
+
+### Patch Changes
+
+- dfd30cb: Fix redirects from auth links that go through your app, such as email verification and password reset links under `/api/auth`. The browser now goes to the `callbackURL` and keeps the session cookie, instead of showing the wrong page or a 404. `authClient.verifyEmail` with a `callbackURL` on another origin now rejects unless that origin allows it with CORS; open the link instead or leave out `callbackURL`.
+- 905a426: Fix `auth.verifyEmail` and `auth.magicLink.verify` in server functions when they get a `callbackURL`. A valid token now succeeds and keeps the session cookie, and an invalid or expired one returns its error. `callbackURL` does not navigate, so redirect the user yourself. The same applies to `authClient.verifyEmail` and `authClient.magicLink.verify` in Node.js.
+
 ## 0.9.0
 
 ### Minor Changes
