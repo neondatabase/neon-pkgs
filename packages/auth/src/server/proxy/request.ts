@@ -50,6 +50,9 @@ export const handleAuthRequest = async (
 			method: request.method,
 			headers: headers,
 			body: body,
+			// The browser has to follow a redirect itself, to keep its cookies and to
+			// end up at the callback URL.
+			redirect: "manual",
 		});
 
 		const host = safeAuthHost(baseUrl);
