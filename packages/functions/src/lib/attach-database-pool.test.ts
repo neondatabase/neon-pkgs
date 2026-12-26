@@ -174,6 +174,32 @@ describe("attachDatabasePool", () => {
 		);
 	});
 
+	it("uses `on` of the pool for `error` only", () => {
+		// A pool of @neondatabase/serverless stops using HTTP for any other event.
+		const pool = new EventEmitter();
+		const on = vi.spyOn(pool, "on");
+		attachDatabasePool(pool);
+
+		expect(on.mock.calls.map(([event]) => event)).toEqual(["error"]);
+	});
+
+	it("adds one listener to a client of a pool without a release event", () => {
+		const pool = new EventEmitter();
+		const client = new EventEmitter();
+		attachDatabasePool(pool);
+		pool.emit("acquire", client);
+		pool.emit("acquire", client);
+
+		expect(client.listenerCount("error")).toBe(1);
+	});
+
+	it("accepts a pool that has only `on`", () => {
+		const on = vi.fn();
+		attachDatabasePool({ on });
+
+		expect(on).toHaveBeenCalledTimes(1);
+	});
+
 	it("throws a TypeError when the argument is not a pool", () => {
 		// @ts-expect-error Invalid inputs are possible from JavaScript.
 		expect(() => attachDatabasePool(null)).toThrow(TypeError);

@@ -5,7 +5,7 @@ Runtime helpers for [Neon Functions](https://neon.com):
 - **`waitUntil`** — defer background work past a response.
 - **`upgradeWebSocket`** — serve WebSockets from a `fetch` handler, or from a
   [Hono](https://hono.dev) route via `@neon/functions/hono`.
-- **`attachDatabasePool`** — keep a module-scope `pg.Pool` from killing the isolate when Postgres drops an idle client.
+- **`attachDatabasePool`** — keep a module-scope `pg.Pool` from killing the isolate when Postgres drops a client.
 - **`toFunction`**: serve an Effect `HttpApi` via `@neon/functions/effect`.
 - **`parseTriggerDelivery`** — parse a Function Trigger delivery (`@neon/functions/triggers`), including schedule and `storage_object_created`. `parseTriggerInvocation` and Hono `parseTrigger(c)` remain schedule-only.
 
@@ -351,6 +351,11 @@ and under `neon dev`.
 Expected idle disconnects (`ECONNRESET`, `EPIPE`, `ETIMEDOUT`, Postgres `57P01`, and
 node-postgres's `Connection terminated unexpectedly`) are silent. Anything else is
 logged with `console.error`.
+
+The process also keeps running when a checked-out client loses its connection, for example
+during a transaction. Its running or next query rejects. The error also goes to
+`onUnexpectedError` or `console.error`, whatever its code, unless something else listens for
+`error` on that client. Release the client as usual, and the pool discards it.
 
 To send unexpected errors to your own reporter instead of `console.error`, pass it on
 the first call, next to `new Pool`:
