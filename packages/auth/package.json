@@ -67,6 +67,10 @@
 			"types": "./dist/next/server/index.d.ts",
 			"default": "./dist/next/server/index.js"
 		},
+		"./effect": {
+			"types": "./dist/effect/index.d.ts",
+			"default": "./dist/effect/index.js"
+		},
 		"./server": {
 			"types": "./dist/server/index.d.ts",
 			"default": "./dist/server/index.js"
@@ -95,6 +99,7 @@
 		"@types/node": "catalog:",
 		"@types/semver": "7.7.1",
 		"@vitest/coverage-v8": "catalog:",
+		"effect": "4.1.2",
 		"kysely": "0.28.17",
 		"msw": "2.6.8",
 		"next": "16.2.11",
@@ -117,11 +122,15 @@
 		"zod": "^4.5.4"
 	},
 	"peerDependencies": {
+		"effect": "*",
 		"react": ">=18.0.0",
 		"react-dom": ">=18.0.0",
 		"next": ">=16.0.0"
 	},
 	"peerDependenciesMeta": {
+		"effect": {
+			"optional": true
+		},
 		"react": {
 			"optional": true
 		},

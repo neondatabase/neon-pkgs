@@ -377,6 +377,60 @@ their framework's cookie/header APIs. The bundled Next.js adapter is the
 reference implementation; see [`BUILDING-AN-ADAPTER.md`](./BUILDING-AN-ADAPTER.md)
 for a walkthrough.
 
+### Effect
+
+`@neon/auth/effect` adds Neon Auth to an [Effect](https://effect.website) `HttpApi`. It needs `effect` 4.1 or later, an optional peer.
+
+```typescript
+import { Auth, Authenticated, CurrentUser } from '@neon/auth/effect';
+import { Effect, Layer, Schema } from 'effect';
+import { HttpRouter, HttpServer } from 'effect/http';
+import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiGroup } from 'effect/http-api';
+
+const api = HttpApi.make('app').add(
+  HttpApiGroup.make('me')
+    .add(HttpApiEndpoint.get('email', '/me', { success: Schema.String }))
+    .middleware(Authenticated)
+);
+
+const me = HttpApiBuilder.group(api, 'me', (handlers) =>
+  handlers.handle('email', () => Effect.map(CurrentUser, (user) => user.email))
+);
+
+const app = Layer.merge(HttpApiBuilder.layer(api).pipe(Layer.provide(me)), Auth.routes).pipe(
+  Layer.provide(Auth.layer({ origins: ['https://app.example.com'] })),
+  Layer.provide(HttpServer.layerServices)
+);
+
+export const { handler } = HttpRouter.toWebHandler(app);
+```
+
+| Export | What it does |
+| --- | --- |
+| `Authenticated` | Middleware for endpoints that need a user. Answers 401 without one, 403 for a write from an origin that is not allowed, 412 for another user, and 503 when Neon Auth cannot be reached |
+| `CurrentUser` | The user in a handler: `id`, `email`, `name` and `emailVerified`, which is missing when a bearer token does not carry it |
+| `WrongUser` | The error that answers 412 |
+| `Auth.layer({ origins })` | Backs `Authenticated` with the session cookie. Reads `NEON_AUTH_BASE_URL` and `NEON_AUTH_COOKIE_SECRET` |
+| `Auth.routes` | Serves the Neon Auth API under `/api/auth`, with `Cache-Control: no-store` |
+| `Authenticated.layerToken` | Backs `Authenticated` with a bearer token. Reads `NEON_AUTH_BASE_URL` and `NEON_AUTH_JWKS_URL` |
+
+Anyone can sign up with an email that is not theirs, so check that `emailVerified` is `true` before you use `email` for access, such as an invitation.
+
+`origins` lists the exact origins whose pages may write with the session cookie. Any other `POST`, `PUT`, `PATCH` or `DELETE` answers 403 and logs the origin, so include the one you develop on. When a page is on a different origin than the API, merge CORS headers into `app` as well:
+
+```typescript
+HttpRouter.cors({
+  allowedOrigins: origins,
+  credentials: true,
+});
+```
+
+The page and the API have to be on the same site, such as `app.example.com` and `api.example.com`, because browsers keep the cookie from other sites.
+
+The browser sends the cookie only to the host of the API. Other Functions accept a token instead. The page gets one from `GET /api/auth/token`, sends it as `Authorization: Bearer <token>`, and asks again when it expires after 15 minutes.
+
+A request can carry the ID of the user it was made for in `x-expected-user-id`. It answers 412 with `{ "_tag": "WrongUser" }` when somebody else is signed in, for example through a second tab.
+
 ## UI Components
 
 Pre-built sign-in, sign-up, settings, and user menu components come from [Better Auth UI](https://better-auth-ui.com) 1.7: `@better-auth-ui/core` and `@better-auth-ui/react` provide the data layer, and `npx shadcn add` copies the components into your app. `@neon/auth` works with them directly: pass `createAuthClient()` as `authClient`, with no adapter. The deprecated `@neondatabase/auth-ui` is not needed.
