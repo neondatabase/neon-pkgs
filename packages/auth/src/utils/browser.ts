@@ -10,10 +10,13 @@ export const isBrowser = (): boolean => {
  * Checks if the code is running on a server.
  *
  * `!isBrowser()` is also true in React Native, which has a `window` but no `document`, and
- * in a web worker, which has a `location` but no `window`.
+ * in a web worker, which has a `location` but no `window`. Deno can have a `location` too.
  */
 export const isServer = (): boolean => {
-	return globalThis.window === undefined && globalThis.location === undefined;
+	return (
+		"Deno" in globalThis ||
+		(globalThis.window === undefined && globalThis.location === undefined)
+	);
 };
 
 /**

@@ -68,6 +68,10 @@ describe.each([
 	["no callbackURL", {}],
 	["a relative callbackURL", { callbackURL: "/dashboard" }],
 	["an absolute callbackURL", { callbackURL: `${APP_ORIGIN}/dashboard` }],
+	[
+		"a callbackURL that has an error parameter",
+		{ callbackURL: "/dashboard?error=previous" },
+	],
 ])("with %s", (_, callback) => {
 	test("auth.verifyEmail succeeds and signs the user in", async () => {
 		const token = await verificationToken();
@@ -137,4 +141,12 @@ describe.each([
 			status: 401,
 		});
 	});
+});
+
+test("a client in Node.js returns the redirect of another endpoint", async () => {
+	const client = createAuthClient(auth.authUrl);
+	const request = client.$fetch("/reset-password/invalid", {
+		query: { callbackURL: `${APP_ORIGIN}/reset` },
+	});
+	await expect(request).rejects.toMatchObject({ error: { status: 302 } });
 });

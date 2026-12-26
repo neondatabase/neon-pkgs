@@ -442,6 +442,7 @@ The `auth` provides access to all Neon Auth APIs:
 - **User**: `updateUser()`, `changePassword()`, `deleteUser()`, `sendVerificationEmail()`
 - **Organization**: `organization.create()`, `organization.list()`, `organization.inviteMember()`, `organization.removeMember()`, etc.
 - **Admin**: `admin.listUsers()`, `admin.banUser()`, `admin.setRole()`, `admin.createUser()`, etc.
+- **Email links**: `verifyEmail()`, `magicLink.verify()`. They return the result and set the session cookie. A `callbackURL` does not navigate, so call `redirect()` with a path of your app
 - **Email OTP**: `emailOtp.sendVerificationOtp()`, `emailOtp.verifyEmail()`
 - **OAuth provider**: `oauth2.publicClient()`, `oauth2.consent()`, `oauth2.getConsents()`, etc.
 - **Phone Number**: `phoneNumber.sendOtp()`, `phoneNumber.verify()`, `phoneNumber.requestPasswordReset()`, `phoneNumber.resetPassword()`
