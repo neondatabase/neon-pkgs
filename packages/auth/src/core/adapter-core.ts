@@ -10,6 +10,7 @@ import {
 } from "better-auth/client/plugins";
 import { anonymousTokenClient } from "../plugins/anonymous-token";
 import type { BetterAuthInstance } from "../types";
+import { isServer } from "../utils/browser";
 import { createAdapterClientInfoInjector } from "../utils/client-info";
 import type { NeonAuthAdapterName } from "./adapter-name";
 import { createHttpResponseError } from "./better-auth-helpers";
@@ -19,6 +20,7 @@ import {
 	deriveBetterAuthMethodFromUrl,
 	initBroadcastChannel,
 } from "./better-auth-methods";
+import { fetchLinkResult } from "./link-result";
 
 export interface NeonAuthAdapterCoreAuthOptions
 	extends Omit<BetterAuthClientOptions, "plugins"> {}
@@ -89,13 +91,14 @@ export abstract class NeonAuthAdapterCore {
 				},
 				customFetchImpl: async (url, init) => {
 					const headers = injectClientInfo(init?.headers);
+					const send = isServer() ? fetchLinkResult : fetch;
 					const betterAuthMethod = deriveBetterAuthMethodFromUrl(
 						url.toString(),
 					);
 					// Skip deduplication if X-Force-Fetch header is present
 					if (headers.has(FORCE_FETCH_HEADER)) {
 						headers.delete(FORCE_FETCH_HEADER);
-						const response = await fetch(url, { ...init, headers });
+						const response = await send(url, { ...init, headers });
 						if (betterAuthMethod) {
 							await BETTER_AUTH_METHODS_HOOKS[
 								betterAuthMethod
@@ -129,7 +132,7 @@ export abstract class NeonAuthAdapterCore {
 					const response =
 						await BETTER_AUTH_METHODS_IN_FLIGHT_REQUESTS.deduplicate(
 							key,
-							() => fetch(url, { ...init, headers }),
+							() => send(url, { ...init, headers }),
 						);
 					if (betterAuthMethod) {
 						await BETTER_AUTH_METHODS_HOOKS[
