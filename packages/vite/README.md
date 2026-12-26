@@ -68,6 +68,8 @@ const reply = await fetch(`${functionUrl("chat")}/messages`, { method: "POST" })
 | Build, `neon.ts` has a Function `web` | Its URL on the Neon branch | The same. For a page on a [custom domain](#custom-domains) of `web`, the custom domain of `api` |
 | Build, [another host](#on-another-host) serves the pages | Its URL on the Neon branch | The origin of the page |
 
+The examples here use `await` at the top level of a module. With its default `build.target`, Vite 6 refuses that in a build, so put the code in an `async` function there.
+
 `api` is the Function with the session cookie, which browsers send only to the site of the page. Every other Function takes a [token](#asuser), which works from any site.
 
 ## `call`
@@ -141,7 +143,13 @@ const reply = await ana.fetch(`${functionUrl("chat")}/messages`, { method: "POST
 | `fetch` | `fetch` for a Function other than `api`. It sends the header and a bearer token, and refuses any other URL |
 | `token` | The token that `fetch` sends, for a client that takes no `fetch`. Ask for it before each request |
 
-The Functions have to do their part, in your own code:
+The Functions have to do their part. For an Effect `HttpApi`, [`@neon/auth/effect`](https://github.com/neondatabase/neon-pkgs/tree/main/packages/auth#effect) from `@neon/auth` 0.10 does it. Its middleware `Authenticated` answers 401 and 412:
+
+- In `api`, provide `Auth.layer({ origins })` and merge `Auth.routes`, which serves the token.
+- In every other Function, provide `Authenticated.layerToken`.
+- In both, merge `HttpRouter.cors`, with `credentials: true` in `api`.
+
+Without it, do this in your own code:
 
 - `api` compares `x-expected-user-id` with the user who is signed in, and answers 412 for another one. `onSessionEnd` runs once after that, or after a 401. The request still fails.
 
