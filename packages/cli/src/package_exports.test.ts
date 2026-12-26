@@ -119,7 +119,7 @@ describe("the built package", () => {
 		expect(leaking).toEqual([]);
 	});
 
-	it("compiles the private @neon/verify in", () => {
+	it("compiles @neon/verify in", () => {
 		const importsVerify =
 			/^\s*(?:import|export)\b[^'"`]*?from\s*["']@neon\/verify|\bimport\s*\(\s*["']@neon\/verify/m;
 		const leaking = emittedFiles().filter((path) =>

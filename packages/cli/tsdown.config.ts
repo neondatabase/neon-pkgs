@@ -5,7 +5,7 @@ import { defineConfig } from "tsdown";
  * which have to be compiled in — they are never published, so a bare specifier surviving into
  * `dist` cannot resolve for anyone who installed from npm.
  *
- * `@neon/verify` is private as well, so it is compiled in for the same reason.
+ * `@neon/verify` is compiled in too, because only an experimental command uses it.
  *
  * `@sentry/*` is compiled in too. The `engines` range of `@sentry/core` excludes Node 22.0–22.11
  * and 23.0–23.1, which the CLI supports, and as an installed dependency it made npm print

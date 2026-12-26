@@ -2,9 +2,28 @@
 
 Vite plugin for a frontend that calls [Neon Functions](https://neon.com/docs/compute/functions/overview). It serves the Functions in `neon.ts` during development, gives the browser their URLs, and types calls to an [Effect](https://effect.website) `HttpApi` without shipping Effect.
 
-This package is not published yet.
+This package is new, and its API can change before 1.0.
 
 > **Requirements:** Node.js >= 20.19 and Vite 6, 7 or 8. `call` also needs `effect` `^4.1.0`, an optional peer.
+
+```sh
+npm install @neon/config
+npm install --save-dev @neon/vite vite
+```
+
+Declare the Functions in `neon.ts`, and add the plugin:
+
+```ts
+// neon.ts
+import { defineConfig } from "@neon/config/v1";
+
+export default defineConfig({
+  functions: {
+    api: { name: "API", source: "functions/api.ts" },
+    chat: { name: "Chat", source: "functions/chat.ts" },
+  },
+});
+```
 
 ```ts
 // vite.config.ts
@@ -57,6 +76,9 @@ const reply = await fetch(`${functionUrl("chat")}/messages`, { method: "POST" })
 
 ```ts
 // shared/api.ts
+import { Schema } from "effect";
+import { HttpApi, HttpApiEndpoint, HttpApiGroup } from "effect/http-api";
+
 export const api = HttpApi.make("app").add(
   HttpApiGroup.make("projects").add(
     HttpApiEndpoint.post("create", "/api/projects", {
@@ -119,10 +141,20 @@ const reply = await ana.fetch(`${functionUrl("chat")}/messages`, { method: "POST
 | `fetch` | `fetch` for a Function other than `api`. It sends the header and a bearer token, and refuses any other URL |
 | `token` | The token that `fetch` sends, for a client that takes no `fetch`. Ask for it before each request |
 
-`api` has to do its part:
+The Functions have to do their part, in your own code:
 
-- It compares `x-expected-user-id` with the user who is signed in, and answers 412 with `{ "_tag": "WrongUser" }` for another one. `onSessionEnd` runs once after that, or after a 401. The request still fails.
-- It serves `GET /api/auth/token`, which answers `{ "token": "<JWT>" }`. Requests share the token until a minute before it expires.
+- `api` compares `x-expected-user-id` with the user who is signed in, and answers 412 for another one. `onSessionEnd` runs once after that, or after a 401. The request still fails.
+
+  ```ts
+  const expected = request.headers.get("x-expected-user-id");
+  if (expected !== null && expected !== user.id) {
+    return Response.json({ _tag: "WrongUser" }, { status: 412 });
+  }
+  ```
+
+- `api` serves `GET /api/auth/token`, which answers `{ "token": "<JWT>" }`. The token needs the claims `iat`, `exp` and `sub`, the ID of the user. Requests share it until a minute before it expires.
+- Every other Function verifies the bearer token.
+- A page on another origin needs CORS on every answer, also the 412 and also in development. Allow the origin `APP_ORIGIN` and the headers `content-type` and `x-expected-user-id`, plus credentials for `api` and the header `authorization` for the others.
 
 ## Build
 
@@ -177,7 +209,9 @@ process.env.APP_ORIGIN = resolveAppOrigin(config, {
 });
 ```
 
-`neon branches get <branch> --output json` prints these as `id`, `name`, `default` and `protected`.
+A deployed Function has `APP_ORIGIN` only when `neon.ts` sets it, with `env: { APP_ORIGIN: { value: process.env.APP_ORIGIN, required: true } }`.
+
+`neon branches get <branch> --output json` prints the fields of `branch` as `id`, `name`, `default` and `protected`.
 
 - With `web`, it returns the custom domain or the URL of `web`, which it makes from `NEON_FUNCTION_HOST_SUFFIX`. It throws when `origin` is somewhere else, when only `web` has a custom domain, and when the two domains are different sites by the [public suffix list](https://publicsuffix.org), such as `one.co.uk` and `two.co.uk`.
 - Without `web`, it returns `origin`, and throws when that is missing.

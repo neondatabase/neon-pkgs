@@ -1,7 +1,6 @@
 {
 	"name": "@neon/verify",
 	"version": "0.0.0",
-	"private": true,
 	"description": "Postgres test helpers for races, statement counts, migration locks and buffers read.",
 	"keywords": [
 		"neon",
@@ -14,6 +13,10 @@
 		"type": "git",
 		"url": "git+https://github.com/neondatabase/neon-pkgs.git",
 		"directory": "packages/verify"
+	},
+	"homepage": "https://github.com/neondatabase/neon-pkgs/tree/main/packages/verify#readme",
+	"bugs": {
+		"url": "https://github.com/neondatabase/neon-pkgs/issues"
 	},
 	"license": "Apache-2.0",
 	"author": {
