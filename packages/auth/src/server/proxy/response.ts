@@ -37,7 +37,7 @@ export const handleAuthResponse = async (
 ) => {
 	const responseHeaders = prepareResponseHeaders(response, cookieConfig);
 	const location = response.headers.get("location");
-	if (location) {
+	if (location && response.status >= 300 && response.status < 400) {
 		responseHeaders.set("location", getAppLocation(location, baseUrl));
 	}
 

@@ -108,3 +108,14 @@ test("leaves a redirect to a page of Neon Auth as it is", async () => {
 		`${baseUrl}/error?error=state_mismatch`,
 	);
 });
+
+test("adds no location to a response that is not a redirect", async () => {
+	const baseUrl = await neonAuth((_, response) => {
+		response.writeHead(200, { location: "/dashboard" }).end("{}");
+	});
+	const response = await open(baseUrl, "sign-in/email");
+	expect([response.status, response.headers.get("location")]).toEqual([
+		200,
+		null,
+	]);
+});
