@@ -10,6 +10,7 @@ import {
 	resolveConfig,
 	resolveFunctionEnv,
 } from "@neon/config";
+import { withoutOriginsFunction } from "@neon-internals/env-core/realtime-origins";
 import { log } from "../log.js";
 import { loadProjectConfig } from "../project.js";
 
@@ -212,7 +213,7 @@ const loadNeonConfig = async (
 			...(contextFile ? { contextFile } : {}),
 		});
 		return {
-			config,
+			config: withoutOriginsFunction(config),
 			configDir: dirname(resolvedPath),
 			configPath: resolvedPath,
 		};

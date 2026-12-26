@@ -183,6 +183,17 @@ describe("configInputSchema", () => {
 		}
 	});
 
+	test("accepts a function for allowed origins without calling it", () => {
+		const allowedOrigins = () => {
+			throw new Error("called");
+		};
+		expect(
+			configInputSchema.safeParse({
+				preview: { realtime: { allowedOrigins } },
+			}).success,
+		).toBe(true);
+	});
+
 	test("rejects Realtime at the top level", () => {
 		expect(configInputSchema.safeParse({ realtime: true }).success).toBe(
 			false,

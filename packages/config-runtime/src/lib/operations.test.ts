@@ -1,4 +1,5 @@
 import {
+	type BranchTarget,
 	type CreateBranchInput,
 	defineConfig,
 	ErrorCode,
@@ -678,6 +679,107 @@ describe("createBranch", () => {
 			}),
 		).rejects.toThrow('"TOKEN" for function "fn1" is required and unset');
 		expect(await api.listBranches(projectId)).toHaveLength(before);
+	});
+
+	describe("allowedOrigins as a function", () => {
+		const withProductionOrigins = () => {
+			const seeded = seededFake();
+			seeded.api.seedRealtime(seeded.projectId, "br-main", {
+				enabled: true,
+				pending: false,
+				allowedOrigins: ["https://app.example.com"],
+			});
+			return seeded;
+		};
+
+		test("replaces the list a new branch inherits, without updateExisting", async () => {
+			const { api, projectId } = withProductionOrigins();
+			const seen: BranchTarget[] = [];
+			const { branchId, result } = await createBranch(
+				defineConfig({
+					preview: {
+						realtime: {
+							allowedOrigins: (branch) => {
+								seen.push(branch);
+								return [`https://${branch.name}.example.com`];
+							},
+						},
+					},
+				}),
+				{ api, projectId, branchName: "pr-7" },
+			);
+
+			await expect(
+				api.getProjectBranchRealtime(projectId, branchId),
+			).resolves.toMatchObject({
+				enabled: true,
+				allowedOrigins: ["https://pr-7.example.com"],
+			});
+			expect(result.applied).toContainEqual(
+				expect.objectContaining({
+					identifier: "realtime",
+					action: "update",
+				}),
+			);
+			await expect(
+				api.getProjectBranchRealtime(projectId, "br-main"),
+			).resolves.toMatchObject({
+				allowedOrigins: ["https://app.example.com"],
+			});
+			// Before the branch exists, only its name is known.
+			expect(seen[0]).toEqual({ name: "pr-7", exists: false });
+			expect(seen[1]).toMatchObject({
+				name: "pr-7",
+				id: branchId,
+				exists: false,
+				parentId: "br-main",
+				isDefault: false,
+			});
+		});
+
+		test("creates no branch when the function returns an invalid list", async () => {
+			const { api, projectId } = withProductionOrigins();
+			await expect(
+				createBranch(
+					defineConfig({
+						preview: {
+							realtime: {
+								allowedOrigins: (branch) => [
+									`${branch.name}.example.com`,
+								],
+							},
+						},
+					}),
+					{ api, projectId, branchName: "pr-7" },
+				),
+			).rejects.toThrow(
+				'preview.realtime.allowedOrigins[0] for branch "pr-7": expected "*" or an http(s) origin',
+			);
+			expect(await api.listBranches(projectId)).toHaveLength(1);
+		});
+
+		test("names the created branch when the function fails only once it exists", async () => {
+			const { api, projectId } = withProductionOrigins();
+			const error: unknown = await createBranch(
+				defineConfig({
+					preview: {
+						realtime: {
+							allowedOrigins: (branch) =>
+								branch.id === undefined ? ["*"] : ["nonsense"],
+						},
+					},
+				}),
+				{ api, projectId, branchName: "pr-7" },
+			).catch((err: unknown) => err);
+
+			expect(isPartialBranchCreateError(error)).toBe(true);
+			expect(error).toMatchObject({
+				branchName: "pr-7",
+				reason: expect.stringContaining(
+					'preview.realtime.allowedOrigins[0] for branch "pr-7"',
+				),
+			});
+		});
 	});
 
 	test("applies creation-time tuning gated on !branch.exists", async () => {

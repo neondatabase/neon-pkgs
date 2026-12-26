@@ -721,12 +721,23 @@ describe("NeonEnv namespace presence (types)", () => {
 		const configured = defineConfig({
 			preview: { realtime: { allowedOrigins: ["*"] } },
 		});
+		const perBranch = defineConfig({
+			preview: {
+				realtime: {
+					allowedOrigins: (branch) =>
+						branch.isDefault ? ["https://app.example.com"] : ["*"],
+				},
+			},
+		});
 		const disabled = defineConfig({ preview: { realtime: false } });
 		expectTypeOf<
 			NamespacePresence<typeof enabled>["realtime"]
 		>().toEqualTypeOf<true>();
 		expectTypeOf<
 			NeonEnv<typeof configured>["realtime"]
+		>().toEqualTypeOf<NeonRealtimeEnv>();
+		expectTypeOf<
+			NeonEnv<typeof perBranch>["realtime"]
 		>().toEqualTypeOf<NeonRealtimeEnv>();
 		expectTypeOf<
 			NamespacePresence<typeof disabled>["realtime"]

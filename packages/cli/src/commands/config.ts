@@ -5,7 +5,15 @@ import {
 	statSync,
 	writeFileSync,
 } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import {
+	basename,
+	dirname,
+	isAbsolute,
+	join,
+	relative,
+	resolve,
+	sep,
+} from "node:path";
 import {
 	type BranchTarget,
 	createNeonApiFromOptions,
@@ -48,10 +56,15 @@ import {
 	asRelativeModulePath,
 	type ConfigEdit,
 	editNeonConfig,
+	hasComputedOrigins,
 	TYPESCRIPT_EXTENSION,
 } from "../config_edit.js";
 import { type NeonConfigView, toNeonConfigView } from "../config_format.js";
-import { declaredNeonServices, declaresSearch } from "../config_services.js";
+import {
+	declaredNeonServices,
+	declaresSearch,
+	realtimeOriginsPolicy,
+} from "../config_services.js";
 import { callsDefineConfig } from "../config_source.js";
 import {
 	type DataApiTemplateChoice,
@@ -1229,6 +1242,24 @@ const planFunctionAdd = async (
 };
 
 /**
+ * `--allowed-origin` replaces the list in neon.ts, which would delete a function that chooses
+ * it per branch. The text doesn't show whether a name or a call is one, so the file is loaded.
+ */
+const assertNoOriginsFunction = async (
+	path: string,
+	origins: readonly string[],
+): Promise<void> => {
+	const { config } = await loadProjectConfig({
+		path,
+		unsetFunctionEnv: "omit",
+	});
+	if (realtimeOriginsPolicy(config) === undefined) return;
+	throw new Error(
+		`preview.realtime.allowedOrigins in ${basename(path)} is a function of the branch, so --allowed-origin can't change it. Edit the function to return ${JSON.stringify(origins)} for the branches that need it.`,
+	);
+};
+
+/**
  * Declare a service, feature, function, or bucket in the project's `neon.ts` with a text edit that
  * leaves the rest of the file alone, creating the file (and installing the config packages)
  * when the project has none. Local only, like `config init`.
@@ -1282,10 +1313,18 @@ export const addCmd = async (props: ConfigAddProps): Promise<void> => {
 		const problem = pythonFunctionsConfigProblem(dirname(configPath));
 		if (problem) throw new Error(problem);
 	}
-	const { source, changes } = editNeonConfig(
-		existing ? readFileSync(existing, "utf8") : renderNeonConfig([]),
-		plan.edit,
-	);
+	const current = existing
+		? readFileSync(existing, "utf8")
+		: renderNeonConfig([]);
+	if (
+		existing &&
+		props.target.kind === "realtime" &&
+		props.target.allowedOrigins !== undefined &&
+		hasComputedOrigins(current)
+	) {
+		await assertNoOriginsFunction(existing, props.target.allowedOrigins);
+	}
+	const { source, changes } = editNeonConfig(current, plan.edit);
 
 	if (changes.length === 0) {
 		if (
@@ -1499,7 +1538,7 @@ export const builder = (argv: yargs.Argv) =>
 						(yargs) =>
 							addSharedOptions(yargs).option("allowed-origin", {
 								describe:
-									'Allowed browser origin (repeatable). "*" allows every origin',
+									'Allowed browser origin (repeatable), for every branch. "*" allows every origin',
 								type: "array",
 								string: true,
 							}),

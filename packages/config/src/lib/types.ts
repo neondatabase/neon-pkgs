@@ -301,15 +301,36 @@ export interface RealtimeConfig {
 	allowedOrigins?: readonly string[];
 }
 
+/** Signature of the function form of {@link RealtimeConfigInput.allowedOrigins}. */
+export type RealtimeAllowedOriginsFn = (
+	branch: BranchTarget,
+) => readonly string[];
+
+/** {@link RealtimeConfig} as written in a policy, where the list can depend on the branch. */
+export interface RealtimeConfigInput {
+	/**
+	 * Browser origins allowed to connect, or a function of the branch that returns them.
+	 * `[]` or `["*"]` allows every origin.
+	 *
+	 * The function receives the same {@link BranchTarget} as `branch`. It must return a list
+	 * for every branch and can't be async. It runs when the policy is planned, applied, or
+	 * used to create a branch, possibly more than once.
+	 *
+	 * @example (branch) => branch.name === "main" ? ["https://app.example.com"] : ["*"]
+	 */
+	allowedOrigins?: readonly string[] | RealtimeAllowedOriginsFn;
+}
+
 /**
  * How Realtime is managed by a policy.
  *
  * - `true` — enable Realtime without changing allowed origins.
- * - `{ allowedOrigins?: [...] }` — enable Realtime and optionally configure origins.
+ * - `{ allowedOrigins?: [...] | (branch) => [...] }` — enable Realtime and optionally
+ *   configure origins.
  * - `false` — disable Realtime.
  * - omitted (`undefined`) — leave Realtime unmanaged.
  */
-export type RealtimeInput = boolean | RealtimeConfig;
+export type RealtimeInput = boolean | RealtimeConfigInput;
 
 /**
  * Resolve a **static** service toggle (`true` / `false` / `{ enabled?: boolean }` / object /

@@ -391,6 +391,23 @@ const realtimeValue = (
 		? `{ allowedOrigins: ${JSON.stringify(edit.allowedOrigins)} }`
 		: String(edit.enabled);
 
+/**
+ * Whether `preview.realtime.allowedOrigins` is written as anything but an array literal. Such
+ * a value can be a function, which `--allowed-origin` must not replace.
+ */
+export const hasComputedOrigins = (source: string): boolean => {
+	const parsed = parse(source);
+	const preview = findEntry(parsed.root, "preview");
+	const realtime = preview && objectOf(parsed, preview);
+	const settings = realtime && findEntry(realtime, "realtime");
+	const object = settings && objectOf(parsed, settings);
+	const origins = object && findEntry(object, "allowedOrigins");
+	return (
+		origins !== undefined &&
+		!(origins.keyed && source[origins.valueStart] === "[")
+	);
+};
+
 /** Set the complete Realtime desired state while preserving an existing settings object. */
 const setRealtime = (
 	parsed: Parsed,

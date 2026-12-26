@@ -79,7 +79,9 @@ import type {
 	PreviewInput,
 	PreviewTuning,
 	PushResult,
+	RealtimeAllowedOriginsFn,
 	RealtimeConfig,
+	RealtimeConfigInput,
 	RealtimeInput,
 	RemotePreviewState,
 	RemoteServiceState,
@@ -141,7 +143,9 @@ describe("config type-export surface", () => {
 		expectTypeOf<PreviewInput>().not.toBeAny();
 		expectTypeOf<PreviewTuning>().not.toBeAny();
 		expectTypeOf<PushResult>().not.toBeAny();
+		expectTypeOf<RealtimeAllowedOriginsFn>().not.toBeAny();
 		expectTypeOf<RealtimeConfig>().not.toBeAny();
+		expectTypeOf<RealtimeConfigInput>().not.toBeAny();
 		expectTypeOf<RealtimeInput>().not.toBeAny();
 		expectTypeOf<ResolvedBranchConfig>().not.toBeAny();
 		expectTypeOf<ResolvedBucketConfig>().not.toBeAny();

@@ -201,6 +201,10 @@ test.each<[kind: string, policy: string, others?: Record<string, string>]>([
 		"a policy by name that refuses some branches",
 		'({ name, isDefault, isProtected }) => { if (isDefault && !isProtected) throw new Error("no"); return domains(name === "dev" ? "example.com" : "wrong.example.com", "api.example.com"); }',
 	],
+	[
+		"an allowedOrigins function, which a build does not call",
+		'() => domains("example.com", "api.example.com"), preview: { realtime: { allowedOrigins: () => { throw new Error("called"); } } }',
+	],
 ])("next to web, api is on the custom domain only for a page on one: %s", async (kind, policy, others = {}) => {
 	const isStatic = kind === "static domains";
 	const root = await hosted(isStatic ? "" : `branch: ${policy},`);

@@ -14,6 +14,8 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type {
+	BranchTarget,
+	ConfigureRealtimeInput,
 	CreateCredentialInput,
 	GetConnectionUriInput,
 	NeonApi,
@@ -158,6 +160,16 @@ class FakeNeonApi implements NeonApi {
 	async deleteProjectBranchDataApi(): Promise<void> {}
 	async getProjectBranchRealtime(): Promise<NeonRealtimeSnapshot> {
 		return this.realtime;
+	}
+	async enableProjectBranchRealtime(
+		_projectId: string,
+		_branchId: string,
+		input?: ConfigureRealtimeInput,
+	): Promise<void> {
+		this.realtime = { ...this.realtime, enabled: true, ...input };
+	}
+	async disableProjectBranchRealtime(): Promise<void> {
+		throw new Error("not implemented");
 	}
 	async getProjectBranchRealtimeSecret(): Promise<NeonRealtimeSecret> {
 		return { secret: REALTIME_SECRET, pending: false };
@@ -490,6 +502,65 @@ describe("claim create env pull", () => {
 		expect(env.NEON_REALTIME_URL).toBe("https://realtime.fake.neon.tech/");
 		expect(env.NEON_REALTIME_SECRET).toBe(REALTIME_SECRET);
 		expect(service.wasDeleted()).toBe(false);
+	});
+
+	describe("with a function that chooses Realtime's allowed origins", () => {
+		const createWith = async (
+			allowedOrigins: (branch: BranchTarget) => readonly string[],
+		) => {
+			const service = await startService();
+			const api = new FakeNeonApi();
+			api.realtime = {
+				enabled: true,
+				pending: false,
+				allowedOrigins: [],
+			};
+			const { cwd, configDir, contextFile } = workspace();
+			const stdout = vi
+				.spyOn(process.stdout, "write")
+				.mockImplementation(() => true);
+			cleanups.push(() => stdout.mockRestore());
+			const created = create({
+				_: ["claim", "create"],
+				output: "json",
+				configDir,
+				contextFile,
+				claimableHost: service.origin,
+				apiKey: "",
+				envPull: false,
+				cwd,
+				services: ["realtime"],
+				originsPolicy: { preview: { realtime: { allowedOrigins } } },
+				runtimeApi: api,
+				apiClient: fakeApiClient as never,
+			});
+			return { service, api, contextFile, created };
+		};
+
+		it("sets the list on the created branch, whose facts are known", async () => {
+			const { service, api, created } = await createWith((branch) => [
+				`https://${branch.name}.${branch.id}.${branch.isDefault}.dev`,
+			]);
+			await created;
+			expect(service.identityBodies).toEqual([
+				expect.not.objectContaining({ realtime: expect.anything() }),
+			]);
+			expect(api.realtime.allowedOrigins).toEqual([
+				`https://${BRANCH_NAME}.${BRANCH_ID}.true.dev`,
+			]);
+			expect(service.wasDeleted()).toBe(false);
+		});
+
+		it("deletes the project when the function returns an invalid list", async () => {
+			const { service, contextFile, created } = await createWith(() => [
+				"nonsense",
+			]);
+			await expect(created).rejects.toThrow(
+				'preview.realtime.allowedOrigins[0] for branch "main"',
+			);
+			expect(service.wasDeleted()).toBe(true);
+			expect(existsSync(contextFile)).toBe(false);
+		});
 	});
 
 	it("skips the dotenv file when --no-env-pull", async () => {

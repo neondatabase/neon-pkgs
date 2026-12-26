@@ -29,6 +29,7 @@ import {
 	type ResolvedPreviewConfig,
 	resolveConfig,
 } from "@neon/config/v1";
+import { withoutOriginsFunction } from "./realtime-origins.js";
 import { defaultConnectionRole, NEON_DEFAULT_OWNER_ROLE } from "./roles.js";
 
 /**
@@ -1181,7 +1182,7 @@ export async function resolveBranchPolicy(
 	resolved?: NeonBranchSnapshot,
 ): Promise<BranchPolicy> {
 	const branch = resolved ?? (await listAndResolveBranch(options, api));
-	const desired = resolveConfig(config, {
+	const desired = resolveConfig(withoutOriginsFunction(config), {
 		name: branch.name,
 		id: branch.id,
 		exists: true,

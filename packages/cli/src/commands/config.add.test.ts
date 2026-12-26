@@ -319,6 +319,69 @@ describe("config add", () => {
 		);
 	});
 
+	const withOrigins = (origins: string, before = "") =>
+		`${before}export default {\n  preview: {\n    realtime: {\n      ${origins},\n    },\n  },\n};\n`;
+	const addOrigin = {
+		kind: "realtime",
+		allowedOrigins: ["https://app.example.com"],
+	} as const;
+
+	test.for([
+		[
+			"an arrow function",
+			withOrigins(
+				'allowedOrigins: (branch) => branch.isDefault ? ["https://a.dev"] : ["*"]',
+			),
+		],
+		["a method", withOrigins('allowedOrigins(branch) { return ["*"]; }')],
+		[
+			"a name",
+			withOrigins(
+				"allowedOrigins: originsOf",
+				'const originsOf = (branch) => ["*"];\n',
+			),
+		],
+	])("add realtime --allowed-origin keeps %s that chooses the origins", async ([
+		,
+		source,
+	]) => {
+		writeFileSync(join(workspace, "neon.mjs"), source);
+
+		await expect(
+			addCmd({ cwd: workspace, config: "neon.mjs", target: addOrigin }),
+		).rejects.toThrow(
+			'preview.realtime.allowedOrigins in neon.mjs is a function of the branch, so --allowed-origin can\'t change it. Edit the function to return ["https://app.example.com"] for the branches that need it.',
+		);
+		expect(read("neon.mjs")).toBe(source);
+	});
+
+	test("add realtime --allowed-origin still replaces an array given by name", async () => {
+		const names = 'const origins = ["https://old.example.com"];\n';
+		writeFileSync(
+			join(workspace, "neon.mjs"),
+			withOrigins("allowedOrigins: origins", names),
+		);
+
+		await addCmd({ cwd: workspace, config: "neon.mjs", target: addOrigin });
+
+		expect(read("neon.mjs")).toBe(
+			withOrigins('allowedOrigins: ["https://app.example.com"]', names),
+		);
+	});
+
+	test("add realtime without origins leaves a function alone", async () => {
+		const source = withOrigins('allowedOrigins: () => ["*"]');
+		writeFileSync(join(workspace, "neon.mjs"), source);
+
+		await addCmd({
+			cwd: workspace,
+			config: "neon.mjs",
+			target: { kind: "realtime" },
+		});
+
+		expect(read("neon.mjs")).toBe(source);
+	});
+
 	test("add realtime rejects an invalid allowed origin before writing", async ({
 		testCliCommand,
 	}) => {

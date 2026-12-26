@@ -10,6 +10,7 @@ import {
 	resolveConfig,
 } from "@neon/config";
 import { NEON_ENV_VAR_KEYS, policyEnvKeys } from "@neon-internals/env-core/env";
+import { withoutOriginsFunction } from "@neon-internals/env-core/realtime-origins";
 
 /** The Function that serves the built frontend. Vite serves the frontend in development. */
 export const FRONTEND_FUNCTION = "web";
@@ -38,9 +39,11 @@ export interface Project {
 export async function loadProject(root: string): Promise<Project> {
 	const dir = findProjectDir(root);
 	const dotenv = readDotenv(dir);
-	const { config, resolvedPath } = await withEnvironment(dotenv, () =>
+	const loaded = await withEnvironment(dotenv, () =>
 		loadConfigFromFile({ cwd: root }),
 	);
+	const { resolvedPath } = loaded;
+	const config = withoutOriginsFunction(loaded.config);
 	const { preview } = resolveConfig(config, { name: "local", exists: false });
 	return {
 		dir,
