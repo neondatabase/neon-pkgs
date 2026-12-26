@@ -40,9 +40,9 @@ test("reports a client that drops while it is checked out, once", async () => {
 });
 
 test("leaves the error to a listener of the app", async () => {
-	const client = await pool.connect();
 	const own = vi.fn();
-	client.once("error", own);
+	pool.once("connect", (client) => client.once("error", own));
+	const client = await pool.connect();
 	await drop(client);
 	client.release();
 
@@ -65,6 +65,17 @@ test("rejects the running query, and reports only what pool.query does not", asy
 	await ended;
 	client.release();
 	expect(onUnexpectedError).toHaveBeenCalledTimes(1);
+});
+
+test("leaves a closed socket during pool.query to its caller", async () => {
+	pool.once("acquire", (client) => {
+		const { stream } = Reflect.get(client, "connection");
+		setTimeout(() => stream.destroy(), 100);
+	});
+	await expect(pool.query("select pg_sleep(10)")).rejects.toThrow(
+		"Connection terminated unexpectedly",
+	);
+	expect(onUnexpectedError).not.toHaveBeenCalled();
 });
 
 test("stays silent for a client that drops after its release", async () => {

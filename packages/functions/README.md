@@ -352,9 +352,10 @@ Expected idle disconnects (`ECONNRESET`, `EPIPE`, `ETIMEDOUT`, Postgres `57P01`,
 node-postgres's `Connection terminated unexpectedly`) are silent. Anything else is
 logged with `console.error`.
 
-A client that is checked out, for example during a transaction, is covered too. Its running
-or next query rejects. The error is also logged, whatever its code, unless something else
-listens for `error` on that client.
+The process also keeps running when a checked-out client loses its connection, for example
+during a transaction. Its running or next query rejects. The error also goes to
+`onUnexpectedError` or `console.error`, whatever its code, unless something else listens for
+`error` on that client. Release the client as usual, and the pool discards it.
 
 To send unexpected errors to your own reporter instead of `console.error`, pass it on
 the first call, next to `new Pool`:

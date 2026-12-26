@@ -31,26 +31,32 @@ export type AttachDatabasePoolOptions = {
 type ErrorListener = (this: DatabaseClient, err: Error) => void;
 
 type DatabaseClient = {
-	on(event: "error", listener: ErrorListener): unknown;
+	prependListener(event: "error", listener: ErrorListener): unknown;
 	off(event: "error", listener: ErrorListener): unknown;
 	listenerCount(event: "error"): number;
 };
 
-/** What a pool emits besides `error`, when it is a node-postgres one. */
-type ClientEvents = {
-	on(event: "acquire", listener: (client: DatabaseClient) => void): unknown;
-	on(
-		event: "release",
-		listener: (err: unknown, client: DatabaseClient) => void,
-	): unknown;
+type ClientListener = (client: DatabaseClient) => void;
+type ReleaseListener = (err: unknown, client?: DatabaseClient) => void;
+
+/** A node-postgres pool. It emits these events with the client. */
+type ClientPool = {
+	prependListener(event: "acquire", listener: ClientListener): unknown;
+	prependListener(event: "release", listener: ReleaseListener): unknown;
 };
 
-function isDatabasePool(value: unknown): value is DatabasePool & ClientEvents {
+function isDatabasePool(value: unknown): value is DatabasePool {
 	return (
 		typeof value === "object" &&
 		value !== null &&
 		"on" in value &&
 		typeof value.on === "function"
+	);
+}
+
+function isClientPool(pool: DatabasePool): pool is DatabasePool & ClientPool {
+	return (
+		"prependListener" in pool && typeof pool.prependListener === "function"
 	);
 }
 
@@ -79,7 +85,7 @@ function isPromise(value: unknown): value is Promise<unknown> {
 	);
 }
 
-function requireDatabasePool(pool: unknown): DatabasePool & ClientEvents {
+function requireDatabasePool(pool: unknown): DatabasePool {
 	if (isDatabasePool(pool)) {
 		return pool;
 	}
@@ -161,6 +167,9 @@ export function attachDatabasePool(
 		reportUnexpectedError(UNEXPECTED_POOL_ERROR, err, onUnexpectedError);
 	});
 
+	attached.add(databasePool);
+	if (!isClientPool(databasePool)) return;
+
 	const dropped = new WeakSet<DatabaseClient>();
 	const onClientError: ErrorListener = function (err) {
 		// A dropped connection emits a second error when its socket closes.
@@ -170,9 +179,13 @@ export function attachDatabasePool(
 		if (this.listenerCount("error") > 1) return;
 		reportUnexpectedError(CHECKED_OUT_CLIENT_ERROR, err, onUnexpectedError);
 	};
-	databasePool.on("acquire", (client) => client.on("error", onClientError));
-	databasePool.on("release", (_err, client) =>
-		client.off("error", onClientError),
-	);
-	attached.add(databasePool);
+	// Not `on`: with that, a pool of @neondatabase/serverless stops sending queries over HTTP.
+	databasePool.prependListener("acquire", (client) => {
+		client.off("error", onClientError); // pg-pool before 3.6 has no `release` event.
+		// First, so that a `once` listener of the app still counts.
+		client.prependListener("error", onClientError);
+	});
+	databasePool.prependListener("release", (_err, client) => {
+		client?.off("error", onClientError);
+	});
 }
