@@ -152,3 +152,13 @@ test("signing out ends the session", async () => {
 	expect(signOut.status).toBe(200);
 	expect((await get("/me", { cookie: sessionToken })).status).toBe(401);
 });
+
+test("the Auth routes return a redirect to the browser", async () => {
+	const response = await get(
+		"/api/auth/reset-password/invalid?callbackURL=/reset",
+	);
+	expect([response.status, response.headers.get("location")]).toEqual([
+		302,
+		"/reset?error=INVALID_TOKEN",
+	]);
+});

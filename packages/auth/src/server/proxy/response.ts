@@ -21,6 +21,7 @@ const RESPONSE_HEADERS_ALLOWLIST = [
 /**
  * Handles responses from upstream Neon Auth server
  * - Proxies allowed headers to client
+ * - Passes redirects on to the client
  * - Mints session data cookie if session token is present
  *
  * @param response - Response from upstream Neon Auth server
@@ -35,6 +36,10 @@ export const handleAuthResponse = async (
 	log?: ResolvedNeonAuthLogging,
 ) => {
 	const responseHeaders = prepareResponseHeaders(response, cookieConfig);
+	const location = response.headers.get("location");
+	if (location && response.status >= 300 && response.status < 400) {
+		responseHeaders.set("location", getAppLocation(location, baseUrl));
+	}
 
 	// Mint session data cookie from upstream response
 	const sessionDataCookie = await mintSessionDataFromResponse(
@@ -99,4 +104,24 @@ const prepareResponseHeaders = (
 		}
 	}
 	return headers;
+};
+
+/**
+ * Neon Auth resolves some relative callback URLs, such as the one of a password reset
+ * link, against its own host. The page is in the app, so return only its path, which the
+ * browser resolves against the URL of the app.
+ */
+const getAppLocation = (location: string, baseUrl: string) => {
+	if (!URL.canParse(location)) return location;
+	const target = new URL(location);
+	const auth = new URL(baseUrl);
+	if (
+		target.origin !== auth.origin ||
+		target.pathname.startsWith(`${auth.pathname}/`)
+	) {
+		return location;
+	}
+	// A browser reads a path that starts with `//` as a host.
+	const path = target.pathname.replace(/^\/+/, "/");
+	return `${path}${target.search}${target.hash}`;
 };
