@@ -1,5 +1,11 @@
 # @neondatabase/config
 
+## 1.20.0
+
+### Minor Changes
+
+- 85919da: `preview.realtime.allowedOrigins` in `neon.ts` can be a function of the branch that returns the list, such as `(branch) => branch.isDefault ? ["https://app.example.com"] : ["*"]`. With a function, `neon checkout` gives a new branch its own list instead of its parent's.
+
 ## 1.19.0
 
 ### Minor Changes

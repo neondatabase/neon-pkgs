@@ -1,5 +1,19 @@
 # neon
 
+## 9.25.0
+
+### Minor Changes
+
+- 85919da: `preview.realtime.allowedOrigins` in `neon.ts` can be a function of the branch that returns the list, such as `(branch) => branch.isDefault ? ["https://app.example.com"] : ["*"]`. With a function, `neon checkout` gives a new branch its own list instead of its parent's.
+
+### Patch Changes
+
+- b6438fc: `neon dev` no longer stops with `Cannot find package 'hono'` when the CLI was installed with `npm install --legacy-peer-deps`.
+- f78d4e4: `neon dev` answers a request with a backslash in its path with 400, instead of passing it to the Function with a slash. This updates `hono` and `@hono/node-server` to versions that fix published security advisories.
+- Updated dependencies [85919da]
+  - @neon/config@1.20.0
+  - @neon/config-runtime@1.18.1
+
 ## 9.24.0
 
 ### Minor Changes
