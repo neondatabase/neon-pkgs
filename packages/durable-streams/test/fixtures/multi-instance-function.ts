@@ -1,5 +1,5 @@
 // Test-only consumer. Bundled twice against separately installed npm tarballs.
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { createDurableStreams } from "@neon/durable-streams";
 import { createNeonRealtimeNotifier } from "@neon/durable-streams/neon";
 import { createS3ChunkStorage } from "@neon/durable-streams/s3";
@@ -83,7 +83,7 @@ process.once("SIGINT", () => {
 		await pool.end();
 	});
 });
-export default {
+const app = {
 	async fetch(request: Request) {
 		const path = new URL(request.url).pathname;
 		if (path === "/_health" || path === "/_maintain") {
@@ -115,5 +115,16 @@ export default {
 			);
 		}
 		return streams.fetch(request);
+	},
+};
+
+/** One deployment can run in several processes, and Neon can start another at any time. */
+const processId = randomUUID();
+export default {
+	async fetch(request: Request) {
+		const { body, headers, status } = await app.fetch(request);
+		const response = new Response(body, { headers, status });
+		response.headers.set("x-fixture-process", processId);
+		return response;
 	},
 };
