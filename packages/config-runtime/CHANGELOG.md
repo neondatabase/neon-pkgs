@@ -1,5 +1,12 @@
 # @neondatabase/config-runtime
 
+## 1.18.1
+
+### Patch Changes
+
+- Updated dependencies [85919da]
+  - @neon/config@1.20.0
+
 ## 1.18.0
 
 ### Minor Changes
