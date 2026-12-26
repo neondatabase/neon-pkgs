@@ -151,7 +151,7 @@ test("a client in Node.js gets the result of another link with a callbackURL", a
 	expect(error).toBeNull();
 	const open = (token: string) =>
 		createAuthClient(auth.authUrl).$fetch(`/reset-password/${token}`, {
-			query: { callbackURL: `${APP_ORIGIN}/reset` },
+			query: { callbackURL: `${APP_ORIGIN}/reset?error=previous` },
 		});
 	expect(await open(auth.mailedToken(email))).toEqual({
 		data: null,

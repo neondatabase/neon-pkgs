@@ -26,11 +26,14 @@ export async function fetchLinkResult(
 	const location = response.headers.get("location");
 	if (!location || response.status !== 302) return response;
 
-	// Neon Auth adds its error after the parameters that the callback already has.
-	const errors = (target: string) =>
+	// The callback can have an `error` parameter of its own, which Neon Auth keeps or
+	// replaces when the link fails.
+	const errorsOf = (target: string) =>
 		new URL(target, url).searchParams.getAll("error");
-	const own = isMagicLink || !callbackURL ? 0 : errors(callbackURL).length;
-	const code = errors(location).at(own);
+	const errors = errorsOf(location);
+	const own = isMagicLink || !callbackURL ? [] : errorsOf(callbackURL);
+	const code =
+		errors.join() === own.join() ? undefined : errors[errors.length - 1];
 
 	const headers = new Headers(response.headers);
 	headers.delete("location");
