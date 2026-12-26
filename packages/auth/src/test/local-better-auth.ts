@@ -2,9 +2,11 @@ import { createServer } from "node:http";
 import { oauthProvider } from "@better-auth/oauth-provider";
 import { betterAuth } from "better-auth";
 import { memoryAdapter } from "better-auth/adapters/memory";
+import { createEmailVerificationToken } from "better-auth/api";
 import { admin } from "better-auth/plugins/admin";
 import { emailOTP } from "better-auth/plugins/email-otp";
 import { jwt } from "better-auth/plugins/jwt";
+import { magicLink } from "better-auth/plugins/magic-link";
 import { organization } from "better-auth/plugins/organization";
 import { phoneNumber } from "better-auth/plugins/phone-number";
 import { NEON_AUTH_JWKS_PATH } from "../server/endpoints";
@@ -17,12 +19,21 @@ export interface ReceivedRequest {
 	status: number;
 }
 
+/** The app whose pages are allowed as a `callbackURL`. */
+export const APP_ORIGIN = "https://app.example.com";
+
+const SECRET = "test-secret-at-least-32-characters-long!";
+
 export interface LocalBetterAuth {
 	/** Base URL to hand to `createAuthClient` or `createAuthServer`. */
 	authUrl: string;
 	origin: string;
 	received: ReceivedRequest[];
 	last: () => ReceivedRequest;
+	/** The token of the last link that was mailed to an address. */
+	mailedToken: (email: string) => string;
+	/** A verification token that has expired. */
+	expiredToken: (email: string) => Promise<string>;
 	close: () => Promise<void>;
 }
 
@@ -32,6 +43,7 @@ export interface LocalBetterAuth {
  */
 export async function startLocalBetterAuth(): Promise<LocalBetterAuth> {
 	const received: ReceivedRequest[] = [];
+	const mailed = new Map<string, string>();
 	let origin = "";
 	let handler: (request: Request) => Promise<Response> = async () =>
 		new Response(null, { status: 503 });
@@ -63,7 +75,10 @@ export async function startLocalBetterAuth(): Promise<LocalBetterAuth> {
 					: undefined,
 			status: response.status,
 		});
-		res.writeHead(response.status, Object.fromEntries(response.headers));
+		res.writeHead(response.status, {
+			...Object.fromEntries(response.headers),
+			"set-cookie": response.headers.getSetCookie(),
+		});
 		res.end(Buffer.from(await response.arrayBuffer()));
 	});
 	await new Promise<void>((resolve) =>
@@ -77,7 +92,7 @@ export async function startLocalBetterAuth(): Promise<LocalBetterAuth> {
 
 	const auth = betterAuth({
 		baseURL: origin,
-		secret: "test-secret-at-least-32-characters-long!",
+		secret: SECRET,
 		database: memoryAdapter(
 			Object.fromEntries(
 				[
@@ -96,11 +111,24 @@ export async function startLocalBetterAuth(): Promise<LocalBetterAuth> {
 				].map((model) => [model, []]),
 			),
 		),
-		trustedOrigins: [origin],
+		trustedOrigins: [origin, APP_ORIGIN],
+		advanced: { cookiePrefix: "neon-auth", useSecureCookies: true },
 		emailAndPassword: { enabled: true },
+		emailVerification: {
+			sendOnSignUp: true,
+			autoSignInAfterVerification: true,
+			sendVerificationEmail: async ({ user, token }) => {
+				mailed.set(user.email, token);
+			},
+		},
 		plugins: [
 			admin(),
 			organization(),
+			magicLink({
+				sendMagicLink: async ({ email, token }) => {
+					mailed.set(email, token);
+				},
+			}),
 			emailOTP({ sendVerificationOTP: async () => {} }),
 			phoneNumber({ sendOTP: async () => {} }),
 			jwt({ jwks: { jwksPath: NEON_AUTH_JWKS_PATH } }),
@@ -121,6 +149,13 @@ export async function startLocalBetterAuth(): Promise<LocalBetterAuth> {
 				);
 			return request;
 		},
+		mailedToken: (email) => {
+			const token = mailed.get(email);
+			if (!token) throw new Error(`no link was mailed to ${email}`);
+			return token;
+		},
+		expiredToken: (email) =>
+			createEmailVerificationToken(SECRET, email, undefined, -60),
 		close: () =>
 			new Promise<void>((resolve, reject) => {
 				server.closeAllConnections();
