@@ -29,7 +29,6 @@ export async function fetchLinkResult(
 	if (!location || response.status < 300 || response.status >= 400) {
 		return response;
 	}
-	await response.body?.cancel();
 
 	const headers = new Headers(response.headers);
 	headers.delete("location");
