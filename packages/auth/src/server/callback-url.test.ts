@@ -69,7 +69,7 @@ describe.each([
 	["an absolute callbackURL", { callbackURL: `${APP_ORIGIN}/dashboard` }],
 	[
 		"a callbackURL that has an error parameter",
-		{ callbackURL: "/dashboard?error=previous" },
+		{ callbackURL: "/dashboard?error=INVALID_TOKEN" },
 	],
 ])("with %s", (_, callback) => {
 	test("auth.verifyEmail succeeds and signs the user in", async () => {
@@ -151,7 +151,7 @@ test("a client in Node.js gets the result of another link with a callbackURL", a
 	expect(error).toBeNull();
 	const open = (token: string) =>
 		createAuthClient(auth.authUrl).$fetch(`/reset-password/${token}`, {
-			query: { callbackURL: `${APP_ORIGIN}/reset?error=previous` },
+			query: { callbackURL: `${APP_ORIGIN}/reset?error=INVALID_TOKEN` },
 		});
 	expect(await open(auth.mailedToken(email))).toEqual({
 		data: null,

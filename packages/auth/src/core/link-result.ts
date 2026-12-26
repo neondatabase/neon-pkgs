@@ -10,13 +10,17 @@ export async function fetchLinkResult(
 	init?: RequestInit,
 ): Promise<Response> {
 	const url = new URL(input instanceof Request ? input.url : input);
+	const { searchParams } = url;
 	const isMagicLink = url.pathname.endsWith("/magic-link/verify");
-	const callbackURL = url.searchParams.get("callbackURL");
-	if (!isMagicLink && callbackURL === null) return fetch(input, init);
+	const callbackURL = searchParams.get("callbackURL");
 	if (isMagicLink) {
 		// With a callback, Neon Auth puts a one-time code for the browser into its URL
 		// and sets no session cookie.
-		for (const name of MAGIC_LINK_CALLBACKS) url.searchParams.delete(name);
+		for (const name of MAGIC_LINK_CALLBACKS) searchParams.delete(name);
+	} else if (callbackURL !== null) {
+		searchParams.set("callbackURL", withoutError(callbackURL));
+	} else {
+		return fetch(input, init);
 	}
 
 	const response = await fetch(
@@ -26,19 +30,11 @@ export async function fetchLinkResult(
 	const location = response.headers.get("location");
 	if (!location || response.status !== 302) return response;
 
-	// The callback can have an `error` parameter of its own, which Neon Auth keeps or
-	// replaces when the link fails.
-	const errorsOf = (target: string) =>
-		new URL(target, url).searchParams.getAll("error");
-	const errors = errorsOf(location);
-	const own = isMagicLink || !callbackURL ? [] : errorsOf(callbackURL);
-	const code =
-		errors.join() === own.join() ? undefined : errors[errors.length - 1];
-
+	const code = new URL(location, url).searchParams.get("error");
 	const headers = new Headers(response.headers);
 	headers.delete("location");
 	headers.delete("content-length");
-	if (code === undefined) {
+	if (code === null) {
 		const isVerifyEmail = url.pathname.endsWith("/verify-email");
 		return Response.json(
 			isVerifyEmail ? { status: true, user: null } : null,
@@ -51,6 +47,20 @@ export async function fetchLinkResult(
 		{ status: 401, statusText: "Unauthorized", headers },
 	);
 }
+
+/** An `error` that the callback already has would look like an error of the link. */
+function withoutError(callbackURL: string) {
+	const url = URL.canParse(callbackURL, PLACEHOLDER)
+		? new URL(callbackURL, PLACEHOLDER)
+		: undefined;
+	if (!url?.searchParams.has("error")) return callbackURL;
+	url.searchParams.delete("error");
+	return url.origin === PLACEHOLDER
+		? url.href.slice(PLACEHOLDER.length)
+		: url.href;
+}
+
+const PLACEHOLDER = "http://app.invalid";
 
 const MAGIC_LINK_CALLBACKS = [
 	"callbackURL",
