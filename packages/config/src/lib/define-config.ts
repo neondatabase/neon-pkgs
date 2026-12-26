@@ -490,7 +490,7 @@ function resolveFunctionConfig(
 	const runtime = resolveFunctionRuntime(slug, def, tuning, branch);
 	return {
 		slug,
-		name: def.name,
+		name: def.name ?? slug,
 		source: def.source,
 		...splitFunctionEnv(def.env),
 		runtime,
