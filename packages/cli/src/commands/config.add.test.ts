@@ -355,7 +355,7 @@ describe("config add", () => {
 		await expect(
 			addCmd({ cwd: workspace, config: "neon.mjs", target: addOrigin }),
 		).rejects.toThrow(
-			'preview.realtime.allowedOrigins in neon.mjs is a function of the branch, so --allowed-origin can\'t change it. Edit the function to return ["https://app.example.com"] for the branches that need it.',
+			"preview.realtime.allowedOrigins in neon.mjs is a function of the branch, so --allowed-origin can't change it. Edit the function to return the new origins for the branches that need them.",
 		);
 		expect(read("neon.mjs")).toBe(source);
 	});

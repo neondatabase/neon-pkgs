@@ -1240,7 +1240,6 @@ const planFunctionAdd = async (
 const assertNoOriginsFunction = async (
 	path: string,
 	shownPath: string,
-	origins: readonly string[],
 ): Promise<void> => {
 	const { config } = await loadProjectConfig({
 		path,
@@ -1248,7 +1247,7 @@ const assertNoOriginsFunction = async (
 	});
 	if (realtimeOriginsPolicy(config) === undefined) return;
 	throw new Error(
-		`preview.realtime.allowedOrigins in ${shownPath} is a function of the branch, so --allowed-origin can't change it. Edit the function to return ${JSON.stringify(origins)} for the branches that need it.`,
+		`preview.realtime.allowedOrigins in ${shownPath} is a function of the branch, so --allowed-origin can't change it. Edit the function to return the new origins for the branches that need them.`,
 	);
 };
 
@@ -1315,11 +1314,7 @@ export const addCmd = async (props: ConfigAddProps): Promise<void> => {
 		props.target.allowedOrigins !== undefined &&
 		hasComputedOrigins(current)
 	) {
-		await assertNoOriginsFunction(
-			existing,
-			shown(existing),
-			props.target.allowedOrigins,
-		);
+		await assertNoOriginsFunction(existing, shown(existing));
 	}
 	const { source, changes } = editNeonConfig(current, plan.edit);
 
