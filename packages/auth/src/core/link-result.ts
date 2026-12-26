@@ -2,9 +2,8 @@
  * `fetch` for a request to Neon Auth that no browser is behind.
  *
  * With a `callbackURL`, Neon Auth answers the endpoint of an email link with a redirect
- * that sends the browser to the next page. A server has no use for that page, so
- * `verify-email` and `magic-link/verify` return their result or error as JSON, with the
- * session cookies. Any other endpoint returns its redirect.
+ * that sends the browser to the next page. A server has no use for that page, so this
+ * returns the result or the error of the link as JSON, with the session cookies.
  */
 export async function fetchLinkResult(
 	input: string | URL | Request,
@@ -25,8 +24,7 @@ export async function fetchLinkResult(
 		{ ...init, redirect: "manual" },
 	);
 	const location = response.headers.get("location");
-	const isLink = isMagicLink || url.pathname.endsWith("/verify-email");
-	if (!isLink || !location || response.status !== 302) return response;
+	if (!location || response.status !== 302) return response;
 
 	// Neon Auth adds its error after the parameters that the callback already has.
 	const errors = (target: string) =>
@@ -38,7 +36,11 @@ export async function fetchLinkResult(
 	headers.delete("location");
 	headers.delete("content-length");
 	if (code === undefined) {
-		return Response.json({ status: true, user: null }, { headers });
+		const isVerifyEmail = url.pathname.endsWith("/verify-email");
+		return Response.json(
+			isVerifyEmail ? { status: true, user: null } : null,
+			{ headers },
+		);
 	}
 	const words = code.replaceAll("_", " ").toLowerCase();
 	return Response.json(

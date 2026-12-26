@@ -39,8 +39,7 @@ const server = () =>
 let users = 0;
 const newEmail = () => `user-${++users}@example.com`;
 
-/** Signs up a user and returns the token of the verification link. */
-async function verificationToken() {
+async function signUp() {
 	const email = newEmail();
 	const { error } = await server().signUp.email({
 		email,
@@ -49,7 +48,7 @@ async function verificationToken() {
 	});
 	expect(error).toBeNull();
 	cookies.clear();
-	return auth.mailedToken(email);
+	return email;
 }
 
 async function magicLinkToken() {
@@ -74,7 +73,7 @@ describe.each([
 	],
 ])("with %s", (_, callback) => {
 	test("auth.verifyEmail succeeds and signs the user in", async () => {
-		const token = await verificationToken();
+		const token = auth.mailedToken(await signUp());
 		const result = await server().verifyEmail({
 			query: { token, ...callback },
 		});
@@ -134,7 +133,7 @@ describe.each([
 				{ query: { token, ...callback } },
 				{ headers: { origin: APP_ORIGIN } },
 			);
-		const { data } = await verify(await verificationToken());
+		const { data } = await verify(auth.mailedToken(await signUp()));
 		expect(data).toEqual({ status: true, user: null });
 		await expect(verify("invalid")).rejects.toMatchObject({
 			code: "bad_jwt",
@@ -143,10 +142,20 @@ describe.each([
 	});
 });
 
-test("a client in Node.js returns the redirect of another endpoint", async () => {
-	const client = createAuthClient(auth.authUrl);
-	const request = client.$fetch("/reset-password/invalid", {
-		query: { callbackURL: `${APP_ORIGIN}/reset` },
+test("a client in Node.js gets the result of another link with a callbackURL", async () => {
+	const email = await signUp();
+	const { error } = await server().requestPasswordReset({
+		email,
+		redirectTo: "/reset",
 	});
-	await expect(request).rejects.toMatchObject({ error: { status: 302 } });
+	expect(error).toBeNull();
+	const open = (token: string) =>
+		createAuthClient(auth.authUrl).$fetch(`/reset-password/${token}`, {
+			query: { callbackURL: `${APP_ORIGIN}/reset` },
+		});
+	expect(await open(auth.mailedToken(email))).toEqual({
+		data: null,
+		error: null,
+	});
+	await expect(open("invalid")).rejects.toMatchObject({ code: "bad_jwt" });
 });

@@ -113,7 +113,12 @@ export async function startLocalBetterAuth(): Promise<LocalBetterAuth> {
 		),
 		trustedOrigins: [origin, APP_ORIGIN],
 		advanced: { cookiePrefix: "neon-auth", useSecureCookies: true },
-		emailAndPassword: { enabled: true },
+		emailAndPassword: {
+			enabled: true,
+			sendResetPassword: async ({ user, token }) => {
+				mailed.set(user.email, token);
+			},
+		},
 		emailVerification: {
 			sendOnSignUp: true,
 			autoSignInAfterVerification: true,
