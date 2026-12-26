@@ -22,7 +22,7 @@ catalog:
     "@types/node": ^20.19.0
     "@vitest/coverage-v8": ^3.0.9
     console-fail-test: 0.5.0
-    ws: ^8.21.2
+    ws: ^8.23.0
     base64-js: ^1.5.1
 
 # The pinned upstream Durable Streams suite imports Vitest 4 at runtime.
