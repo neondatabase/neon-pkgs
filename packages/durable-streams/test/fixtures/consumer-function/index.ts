@@ -10,6 +10,7 @@ import {
 	parseTriggerDelivery,
 } from "@neon/functions/triggers";
 import pg from "pg";
+import { coalesce } from "./coalesce.js";
 
 function required(name: string): string {
 	const value = process.env[name];
@@ -130,34 +131,19 @@ const batch = (name: string, fallback: number) => {
 };
 const cronChunks = batch("DS_CRON_MAX_CHUNKS", 64);
 const cronSubscriptions = batch("DS_CRON_SUBSCRIPTION_WORK", 64);
-let hintWork: Promise<void> | undefined;
-let hintRequested = false;
-function hintMaintenance(): void {
-	hintRequested = true;
-	if (hintWork) return;
-	hintWork = (async () => {
-		for (let pass = 0; pass < 2; pass++) {
-			hintRequested = false;
-			await streams.maintain({
-				maxChunks: 2,
-				maxSubscriptionWork: 16,
-				timeBudgetMs: 1000,
-			});
-			if (!hintRequested) break;
-		}
-	})()
-		.catch(() =>
-			console.error(
-				"Opportunistic maintenance failed; scheduled recovery remains pending",
-			),
-		)
-		.finally(() => {
-			hintWork = undefined;
+const hintMaintenance = coalesce(async () => {
+	try {
+		await streams.maintain({
+			maxChunks: 2,
+			maxSubscriptionWork: 16,
+			timeBudgetMs: 1000,
 		});
-	// Only the invocation starting this coalesced pass retains it. Attaching the
-	// same promise to every append would consume unnecessary invocation slots.
-	waitUntil(hintWork);
-}
+	} catch {
+		console.error(
+			"Opportunistic maintenance failed; scheduled recovery remains pending",
+		);
+	}
+}, waitUntil);
 
 process.once("SIGINT", () => {
 	void streams.close().finally(async () => {
