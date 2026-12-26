@@ -1,7 +1,6 @@
 {
 	"name": "@neon/vite",
 	"version": "0.0.0",
-	"private": true,
 	"description": "Vite plugin that serves the Neon Functions in neon.ts during development and calls them from the browser.",
 	"keywords": [
 		"neon",
@@ -14,6 +13,10 @@
 		"type": "git",
 		"url": "git+https://github.com/neondatabase/neon-pkgs.git",
 		"directory": "packages/vite"
+	},
+	"homepage": "https://github.com/neondatabase/neon-pkgs/tree/main/packages/vite#readme",
+	"bugs": {
+		"url": "https://github.com/neondatabase/neon-pkgs/issues"
 	},
 	"license": "Apache-2.0",
 	"author": {

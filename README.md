@@ -32,6 +32,8 @@ Apps and starters that work with these packages live in [`neondatabase/examples`
 | `@neon/effect` | Effect v4 bindings for the `@neon/sdk` ergonomic client: Effects, paginated Streams, tagged errors and request cancellation on interruption. |
 | `@neon/functions` | Runtime helpers for Neon Functions: `waitUntil`, `upgradeWebSocket` (fetch handler or Hono route via `@neon/functions/hono`), `attachDatabasePool`, and `parseTriggerInvocation` (`@neon/functions/triggers`). |
 | `neon-functions` (PyPI) | Runtime helpers for Python Neon Functions: `wait_until` and `parse_trigger_delivery`. Lives in [`python/neon-functions`](./python/neon-functions). |
+| [`@neon/vite`](./packages/vite) | Vite plugin that serves the Neon Functions in `neon.ts` during development and calls them from the browser. |
+| [`@neon/verify`](./packages/verify) | Postgres test helpers for races, statement counts, migration locks and buffers read. |
 | `@neon/object-storage` | Neon Storage credential adapter for using short-lived resource tokens with the AWS S3 SDK. |
 | [`@neon/durable-streams`](./packages/durable-streams) | Embeddable Durable Streams HTTP server using Neon Postgres, Object Storage, and Realtime. |
 | `@neon/ai-sdk-provider` | Community [Vercel AI SDK](https://ai-sdk.dev) provider for the Neon AI Gateway. |

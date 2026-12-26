@@ -2,9 +2,13 @@
 
 Postgres test helpers for races, statement counts, migration locks and buffers read. They run inside your own tests, against any Postgres database, through a [node-postgres](https://node-postgres.com) pool.
 
-This package is not published yet.
+This package is new, and its API can change before 1.0.
 
-> **Requirements:** Node.js >= 20.19 and `pg` >= 8.16.3.
+> **Requirements:** Node.js >= 20.19 and `pg` `^8.16.3`.
+
+```sh
+npm install --save-dev @neon/verify pg
+```
 
 | Helper | Returns |
 | --- | --- |
