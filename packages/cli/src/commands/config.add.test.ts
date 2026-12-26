@@ -341,6 +341,11 @@ describe("config add", () => {
 				'const originsOf = (branch) => ["*"];\n',
 			),
 		],
+		["an indexed array", withOrigins('allowedOrigins: [() => ["*"]][0]')],
+		[
+			"a getter",
+			withOrigins('get allowedOrigins() { return () => ["*"]; }'),
+		],
 	])("add realtime --allowed-origin keeps %s that chooses the origins", async ([
 		,
 		source,

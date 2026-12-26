@@ -129,13 +129,18 @@ type PreviewAutocomplete<Preview> = (Preview extends { functions: infer F }
 		: unknown);
 
 /**
- * The type of the `preview` field. TypeScript types the parameter of a function inside the
- * literal (`realtime.allowedOrigins: (branch) => …`) before it has inferred `Preview`, which is
- * still `undefined` then. Without the first case the field is `undefined & PreviewInput`, so
- * `never`, and `branch` is an implicit `any`.
+ * The type of the `preview` field. TypeScript first checks the field, and types the parameter of
+ * `realtime.allowedOrigins: (branch) => …`, while `Preview` is still `undefined`. The first case
+ * is for that step: `undefined & PreviewInput` is `never`, which makes `branch` an implicit
+ * `any`. It accepts only a `preview` with that function, so written-out type arguments that
+ * leave `Preview` undefined still can't pass another one.
  */
 type PreviewField<Preview> = [Preview] extends [undefined]
-	? PreviewInput | undefined
+	?
+			| (PreviewInput & {
+					realtime: { allowedOrigins: RealtimeAllowedOriginsFn };
+			  })
+			| undefined
 	: Preview & PreviewInput & PreviewAutocomplete<Preview>;
 
 type FunctionsAutocomplete<Functions> =
@@ -415,7 +420,6 @@ function resolveRealtime(
 	};
 }
 
-/** Run the function form of `allowedOrigins` and validate its result like a static list. */
 function evaluateAllowedOrigins(
 	allowedOrigins: RealtimeAllowedOriginsFn,
 	branch: BranchTarget,

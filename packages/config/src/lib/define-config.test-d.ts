@@ -405,6 +405,16 @@ describe("preview.realtime.allowedOrigins (types)", () => {
 			},
 		});
 		expectTypeOf(config).toExtend<Config>();
+		expectTypeOf(config.preview).toEqualTypeOf<
+			| {
+					readonly realtime: {
+						readonly allowedOrigins: (
+							branch: BranchTarget,
+						) => string[];
+					};
+			  }
+			| undefined
+		>();
 	});
 
 	test("infers branch beside the deprecated preview keys", () => {
@@ -417,6 +427,15 @@ describe("preview.realtime.allowedOrigins (types)", () => {
 				buckets: { uploads: { access: "private" } },
 			},
 			branch: () => ({ functions: { hello: {} } }),
+		});
+	});
+
+	test("written-out type arguments can't leave out Preview and still pass one", () => {
+		defineConfig<true>({ auth: true });
+		defineConfig<true>({
+			auth: true,
+			// @ts-expect-error the returned Config would say there is no preview.
+			preview: { realtime: true },
 		});
 	});
 
