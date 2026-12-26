@@ -353,6 +353,38 @@ export default defineConfig({
 - Create your search indexes in a migration that runs after `apply`, such as a `hooks.deploy.after` hook.
 - `pullConfig` and `inspect` report `search: true` when both extensions are installed, only with `search: true` in their options, since reading them wakes the compute. `neon config status --search` and `config init --from-branch` read them. When that read fails, `--from-branch` leaves `search` out and warns.
 
+### Realtime (`preview.realtime`)
+
+`preview.realtime` turns on Neon Realtime. `true` leaves the branch's allowed origins as they are, and `false` turns Realtime off. `allowedOrigins` sets which browser origins can connect, as one list for every branch:
+
+```ts
+export default defineConfig({
+  preview: {
+    realtime: { allowedOrigins: ["https://app.example.com"] },
+  },
+});
+```
+
+To choose the list per branch, pass a function. It receives the same frozen `BranchTarget` as the `branch` closure and returns the list:
+
+```ts
+export default defineConfig({
+  preview: {
+    realtime: {
+      allowedOrigins: (branch) =>
+        branch.name === "main" ? ["https://app.example.com"] : ["*"],
+    },
+  },
+});
+```
+
+- A list has at most 16 entries: `http` or `https` origins without a path, or `"*"` alone. `[]` and `["*"]` allow every origin.
+- The function must return a list for every branch. `undefined` is an error, because a new branch starts with its parent's list and would silently keep it. An async function is an error too. Errors name the branch.
+- `plan`, `apply`, and `createBranch` (`neon config plan`, `neon deploy`, `neon checkout`) call it, possibly more than once per command. Before a new branch exists, only `name` and `exists: false` are set. `neon dev`, `neon env pull`, and `parseEnv` never call it.
+- A new branch made with `neon checkout` or `createBranch` gets its own list right away. On any other branch that already has Realtime, including one made in the Console or with `neon branches create`, a different list is an override (`updateExisting`, `--update-existing`, or `confirm`).
+- `neon config add realtime --allowed-origin` doesn't replace a function. Edit the function instead.
+- A Neon CLI or `@neon/config` that predates the function form stops with `preview.realtime: Invalid input` before it changes anything. Update both.
+
 ### Env files (`envFiles`)
 
 `envFiles` lists the dotenv files the Neon CLI writes the branch's env vars into, for a monorepo with `neon.ts` at the root and an env file per app:
