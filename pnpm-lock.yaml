@@ -111,8 +111,8 @@ importers:
   internals/dev-runtime:
     dependencies:
       '@hono/node-server':
-        specifier: 2.0.4
-        version: 2.0.4(hono@4.12.25)
+        specifier: 2.1.6
+        version: 2.1.6(hono@4.13.26)
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
@@ -292,8 +292,8 @@ importers:
         specifier: 0.10.1
         version: 0.10.1
       '@hono/node-server':
-        specifier: 2.0.4
-        version: 2.0.4(hono@4.12.25)
+        specifier: 2.1.6
+        version: 2.1.6(hono@4.13.26)
       '@iarna/toml':
         specifier: 2.2.5
         version: 2.2.5
@@ -340,8 +340,8 @@ importers:
         specifier: ^0.8.3
         version: 0.8.3
       hono:
-        specifier: ^4.12.25
-        version: 4.12.25
+        specifier: ^4.13.26
+        version: 4.13.26
       jiti:
         specifier: ^2.7.0
         version: 2.7.0
@@ -802,8 +802,8 @@ importers:
         specifier: 4.1.2
         version: 4.1.2
       hono:
-        specifier: ^4.12.25
-        version: 4.12.25
+        specifier: ^4.13.26
+        version: 4.13.26
       tsdown:
         specifier: 'catalog:'
         version: 0.14.1(@arethetypeswrong/core@0.18.3)(typescript@5.9.3)
@@ -985,8 +985,8 @@ importers:
         specifier: 5.1.0
         version: 5.1.0
       hono:
-        specifier: 4.12.25
-        version: 4.12.25
+        specifier: 4.13.26
+        version: 4.13.26
       rolldown:
         specifier: 1.2.8
         version: 1.2.8
@@ -1083,8 +1083,8 @@ importers:
         specifier: ^4.9.0
         version: 4.10.2
       hono:
-        specifier: 4.12.25
-        version: 4.12.25
+        specifier: 4.13.26
+        version: 4.13.26
       json-schema-to-typescript:
         specifier: ^16.0.0
         version: 16.0.0
@@ -1364,8 +1364,8 @@ importers:
   packages/vite:
     dependencies:
       '@hono/node-server':
-        specifier: 2.0.4
-        version: 2.0.4(hono@4.12.25)
+        specifier: 2.1.6
+        version: 2.1.6(hono@4.13.26)
       '@neon/config':
         specifier: workspace:*
         version: link:../config
@@ -1376,8 +1376,8 @@ importers:
         specifier: ^0.28.1
         version: 0.28.2
       hono:
-        specifier: ^4.12.25
-        version: 4.12.25
+        specifier: ^4.13.26
+        version: 4.13.26
       host-validation-middleware:
         specifier: ^0.1.4
         version: 0.1.4
@@ -2852,17 +2852,11 @@ packages:
   '@hey-api/types@0.1.4':
     resolution: {integrity: sha512-thWfawrDIP7wSI9ioT13I5soaaqB5vAPIiZmgD8PbeEVKNrkonc0N/Sjj97ezl7oQgusZmaNphGdMKipPO6IBg==}
 
-  '@hono/node-server@2.0.4':
-    resolution: {integrity: sha512-Ut3y0dMMPWy6bZ2kVfx25EOVbZlm15dhF4mOsezMlhpNHy+4MkU1qN9Y6lnruYi4wPmFzimGX2X7LF/FwHli4A==}
+  '@hono/node-server@2.1.6':
+    resolution: {integrity: sha512-p/KH9MnfNcsm3sR6x4lNgm5j+QN4Et8srKredl9DZfXiyZ1UQ3aQ2YVpFLbqktYN5JI+DB+VZFKM2PqE5hLKjQ==}
     engines: {node: '>=20'}
     peerDependencies:
-      hono: ^4
-
-  '@hono/node-server@2.1.0':
-    resolution: {integrity: sha512-XovyyCCnBzW+zKu+z/zq8hwNs4KOR5rEMAOxo2f40Q5xoOI37IMm6MIg2COOUtUApo0i6850MTBKH2u4QLGIqg==}
-    engines: {node: '>=20'}
-    peerDependencies:
-      hono: ^4
+      hono: ^4 || ^5.0.0-0
 
   '@hpke/common@1.11.0':
     resolution: {integrity: sha512-ZV551VgT4+pjTN1xlM1Zu9CrvLcff1sV1F2iFQJgg3gVNLy/hiOgLOjK3cz5LZYMKYkt54xe7ityu0rTYVSDGw==}
@@ -5691,8 +5685,8 @@ packages:
   highlight.js@10.7.3:
     resolution: {integrity: sha512-tzcUFauisWKNHaRkN4Wjl/ZA07gENAjFl3J/c480dprkGTg5EQstgaNFqBfUqCq54kZRIEcreTsAgF/m2quD7A==}
 
-  hono@4.12.25:
-    resolution: {integrity: sha512-2NFaIyNVgJmBs/ecmtGzlmluTFs5cHEWGTdu0t1HBwYzoGXOL5nUQBRMXsXWla5i4KkG//QMzVP88m1+I3fdAQ==}
+  hono@4.13.26:
+    resolution: {integrity: sha512-VHFrQfA69ha3J0bpxZ0P0GgoKVv6vMH6kmhYC5jmWfRrDt3z5GspR7UrCSyDAc63reI9VvsfdWvPUXjzNU3xYQ==}
     engines: {node: '>=16.9.0'}
 
   hookable@5.5.3:
@@ -9455,13 +9449,9 @@ snapshots:
 
   '@hey-api/types@0.1.4': {}
 
-  '@hono/node-server@2.0.4(hono@4.12.25)':
+  '@hono/node-server@2.1.6(hono@4.13.26)':
     dependencies:
-      hono: 4.12.25
-
-  '@hono/node-server@2.1.0(hono@4.12.25)':
-    dependencies:
-      hono: 4.12.25
+      hono: 4.13.26
 
   '@hpke/common@1.11.0': {}
 
@@ -9781,7 +9771,7 @@ snapshots:
 
   '@modelcontextprotocol/sdk@1.30.0(zod@4.5.4)':
     dependencies:
-      '@hono/node-server': 2.1.0(hono@4.12.25)
+      '@hono/node-server': 2.1.6(hono@4.13.26)
       ajv: 8.20.0
       ajv-formats: 3.0.1(ajv@8.20.0)
       content-type: 1.0.5
@@ -9791,7 +9781,7 @@ snapshots:
       eventsource-parser: 3.1.0
       express: 5.2.1
       express-rate-limit: 8.6.1(express@5.2.1)
-      hono: 4.12.25
+      hono: 4.13.26
       jose: 6.2.5
       json-schema-typed: 8.0.2
       pkce-challenge: 5.0.1
@@ -12279,7 +12269,7 @@ snapshots:
 
   highlight.js@10.7.3: {}
 
-  hono@4.12.25: {}
+  hono@4.13.26: {}
 
   hookable@5.5.3: {}
 
