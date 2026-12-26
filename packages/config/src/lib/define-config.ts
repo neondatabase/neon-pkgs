@@ -438,10 +438,12 @@ function evaluateAllowedOrigins(
 		// Its own rejection would end the process before the error below is reported.
 		if (raw instanceof Promise) raw.catch(() => {});
 		throw new ConfigValidationError([
-			`${path} for branch "${branch.name}": the function must return an array of origins, got ${
+			`${path} for branch "${branch.name}": the function must return an array of origins, such as ["https://app.example.com"], got ${
 				raw instanceof Promise
 					? "a Promise. It can't be async"
-					: `${raw === undefined || raw === null ? raw : `a ${typeof raw}`}. Return ["*"] to allow every origin`
+					: raw === undefined || raw === null
+						? raw
+						: `a ${typeof raw}`
 			}`,
 		]);
 	}

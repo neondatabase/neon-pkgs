@@ -293,15 +293,15 @@ describe("preview.realtime.allowedOrigins as a function", () => {
 		],
 		[
 			undefined,
-			'preview.realtime.allowedOrigins for branch "main": the function must return an array of origins, got undefined. Return ["*"] to allow every origin',
+			'preview.realtime.allowedOrigins for branch "main": the function must return an array of origins, such as ["https://app.example.com"], got undefined',
 		],
 		[
 			"https://app.example.com",
-			'preview.realtime.allowedOrigins for branch "main": the function must return an array of origins, got a string. Return ["*"] to allow every origin',
+			'preview.realtime.allowedOrigins for branch "main": the function must return an array of origins, such as ["https://app.example.com"], got a string',
 		],
 		[
 			null,
-			'preview.realtime.allowedOrigins for branch "main": the function must return an array of origins, got null. Return ["*"] to allow every origin',
+			'preview.realtime.allowedOrigins for branch "main": the function must return an array of origins, such as ["https://app.example.com"], got null',
 		],
 	])("rejects a returned %j, naming the branch", (value, issue) => {
 		try {
@@ -324,7 +324,7 @@ describe("preview.realtime.allowedOrigins as a function", () => {
 				Promise.reject(new Error("lookup failed")),
 			]) {
 				expect(() => resolveConfig(returning(value), main)).toThrow(
-					'preview.realtime.allowedOrigins for branch "main": the function must return an array of origins, got a Promise. It can\'t be async',
+					'preview.realtime.allowedOrigins for branch "main": the function must return an array of origins, such as ["https://app.example.com"], got a Promise. It can\'t be async',
 				);
 			}
 			await new Promise((resolve) => setTimeout(resolve, 0));

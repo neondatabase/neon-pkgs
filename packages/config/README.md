@@ -372,7 +372,7 @@ export default defineConfig({
   preview: {
     realtime: {
       allowedOrigins: (branch) =>
-        branch.name === "main" ? ["https://app.example.com"] : ["*"],
+        branch.isDefault ? ["https://app.example.com"] : ["*"],
     },
   },
 });

@@ -316,7 +316,7 @@ export interface RealtimeConfigInput {
 	 * for every branch and can't be async. It runs when the policy is planned, applied, or
 	 * used to create a branch, possibly more than once.
 	 *
-	 * @example (branch) => branch.name === "main" ? ["https://app.example.com"] : ["*"]
+	 * @example (branch) => branch.isDefault ? ["https://app.example.com"] : ["*"]
 	 */
 	allowedOrigins?: readonly string[] | RealtimeAllowedOriginsFn;
 }
