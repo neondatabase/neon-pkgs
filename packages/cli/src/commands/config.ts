@@ -5,15 +5,7 @@ import {
 	statSync,
 	writeFileSync,
 } from "node:fs";
-import {
-	basename,
-	dirname,
-	isAbsolute,
-	join,
-	relative,
-	resolve,
-	sep,
-} from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
 	type BranchTarget,
 	createNeonApiFromOptions,
@@ -1247,6 +1239,7 @@ const planFunctionAdd = async (
  */
 const assertNoOriginsFunction = async (
 	path: string,
+	shownPath: string,
 	origins: readonly string[],
 ): Promise<void> => {
 	const { config } = await loadProjectConfig({
@@ -1255,7 +1248,7 @@ const assertNoOriginsFunction = async (
 	});
 	if (realtimeOriginsPolicy(config) === undefined) return;
 	throw new Error(
-		`preview.realtime.allowedOrigins in ${basename(path)} is a function of the branch, so --allowed-origin can't change it. Edit the function to return ${JSON.stringify(origins)} for the branches that need it.`,
+		`preview.realtime.allowedOrigins in ${shownPath} is a function of the branch, so --allowed-origin can't change it. Edit the function to return ${JSON.stringify(origins)} for the branches that need it.`,
 	);
 };
 
@@ -1322,7 +1315,11 @@ export const addCmd = async (props: ConfigAddProps): Promise<void> => {
 		props.target.allowedOrigins !== undefined &&
 		hasComputedOrigins(current)
 	) {
-		await assertNoOriginsFunction(existing, props.target.allowedOrigins);
+		await assertNoOriginsFunction(
+			existing,
+			shown(existing),
+			props.target.allowedOrigins,
+		);
 	}
 	const { source, changes } = editNeonConfig(current, plan.edit);
 
