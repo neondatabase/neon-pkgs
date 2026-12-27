@@ -23,6 +23,7 @@ import {
 	BETTER_AUTH_METHODS_HOOKS,
 } from "./better-auth-methods";
 import { SESSION_CACHE_TTL_MS } from "./constants";
+import type { CachedSessionData } from "./session-cache-manager";
 
 /**
  * Test harness that exposes the customFetchImpl from the abstract
@@ -304,23 +305,32 @@ describe("NeonAuthAdapterCore two-factor client", () => {
 		);
 	});
 
-	test("an expiry-driven refresh with the same token emits no token refresh", async () => {
+	test("an expiry refresh with a different token emits TOKEN_REFRESHED", async () => {
 		vi.useFakeTimers();
 		const postSpy = vi.spyOn(getGlobalBroadcastChannel(), "post");
-		BETTER_AUTH_METHODS_CACHE.setCachedSession(sessionData("older-token"));
 		BETTER_AUTH_METHODS_CACHE.setCachedSession(
+			sessionData("current-token"),
+		);
+		await BETTER_AUTH_METHODS_HOOKS.getSession.onSuccess(
 			sessionData("current-token"),
 		);
 		postSpy.mockClear();
 
 		vi.advanceTimersByTime(SESSION_CACHE_TTL_MS + 1);
 		await BETTER_AUTH_METHODS_HOOKS.getSession.onSuccess(
-			sessionData("current-token"),
+			sessionData("refreshed-token"),
 		);
 
-		expect(postSpy).not.toHaveBeenCalledWith(
+		expect(postSpy).toHaveBeenCalledWith(
 			expect.objectContaining({
-				data: expect.objectContaining({ trigger: "TOKEN_REFRESHED" }),
+				data: expect.objectContaining({
+					trigger: "TOKEN_REFRESHED",
+					sessionData: expect.objectContaining({
+						session: expect.objectContaining({
+							token: "refreshed-token",
+						}),
+					}),
+				}),
 			}),
 		);
 	});
@@ -340,6 +350,20 @@ describe("NeonAuthAdapterCore two-factor client", () => {
 				data: expect.objectContaining({ trigger: "TOKEN_REFRESHED" }),
 			}),
 		);
+	});
+
+	test("refresh detection tolerates a missing previous user", async () => {
+		const malformedSession = sessionData() as unknown as CachedSessionData;
+		(malformedSession as { user?: CachedSessionData["user"] }).user =
+			undefined;
+		BETTER_AUTH_METHODS_CACHE.setCachedSession(malformedSession);
+		await BETTER_AUTH_METHODS_HOOKS.twoFactor.onSuccess({ status: true });
+
+		expect(() =>
+			BETTER_AUTH_METHODS_HOOKS.getSession.onSuccess(
+				sessionData("refreshed-token"),
+			),
+		).not.toThrow();
 	});
 });
 

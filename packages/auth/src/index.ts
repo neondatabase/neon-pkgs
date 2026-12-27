@@ -1,8 +1,8 @@
 // NeonAuth factory and types
 
-export type { TwoFactorChallengeError } from "./adapters/supabase/auth-interface";
 // Auth error classes + type guards. Documented in llms.txt as the public
 // surface for `instanceof AuthApiError` / `instanceof AuthError` narrowing.
+export type { TwoFactorChallengeError } from "./adapters/supabase/auth-interface";
 export {
 	AuthApiError,
 	AuthError,

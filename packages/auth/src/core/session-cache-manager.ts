@@ -27,7 +27,6 @@ export type CachedSessionData = {
 export class SessionCacheManager {
 	private cache = new TokenCache<CachedSessionData>();
 	private lastSessionData: CachedSessionData | null = null;
-	private retainedForRefresh = false;
 	private invalidated = false;
 
 	/**
@@ -53,7 +52,6 @@ export class SessionCacheManager {
 		}
 
 		this.lastSessionData = this.cache.get();
-		this.retainedForRefresh = false;
 
 		this.cache.set(data, data.session.token);
 	}
@@ -72,7 +70,6 @@ export class SessionCacheManager {
 	clearSessionCache(): void {
 		this.cache.clear();
 		this.lastSessionData = null;
-		this.retainedForRefresh = false;
 		this.invalidated = false;
 	}
 
@@ -83,7 +80,6 @@ export class SessionCacheManager {
 		const currentSessionData = this.cache.get();
 		if (currentSessionData) {
 			this.lastSessionData = currentSessionData;
-			this.retainedForRefresh = true;
 		}
 		this.cache.clear();
 		this.invalidated = false;
@@ -94,14 +90,11 @@ export class SessionCacheManager {
 	 * Returns true if tokens differ (token was refreshed), false otherwise.
 	 */
 	wasTokenRefreshed(data: CachedSessionData): boolean {
-		if (!this.retainedForRefresh && !this.cache.get()) {
-			this.lastSessionData = null;
-		}
 		if (!this.lastSessionData?.session?.token || !data?.session?.token) {
 			return false;
 		}
 		return (
-			this.lastSessionData.user.id === data.user.id &&
+			this.lastSessionData.user?.id === data.user?.id &&
 			this.lastSessionData.session.token !== data.session.token
 		);
 	}

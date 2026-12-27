@@ -191,11 +191,18 @@ No configuration needed - works automatically.
 ## Error Handling
 
 ```typescript
-import { AuthError, AuthApiError } from '@neon/auth';
+import {
+  AuthError,
+  AuthApiError,
+  isTwoFactorChallengeError,
+} from '@neon/auth';
 
 try {
   await auth.signInWithPassword({ email, password });
 } catch (error) {
+  if (isTwoFactorChallengeError(error)) {
+    console.log(error.twoFactorMethods); // Available methods, such as totp or otp
+  }
   if (error instanceof AuthApiError) {
     console.log(error.status);  // HTTP status code
     console.log(error.message); // Error message
