@@ -1,4 +1,7 @@
-import { createAuthClient } from "better-auth/client";
+import {
+	createAuthClient,
+	getGlobalBroadcastChannel,
+} from "better-auth/client";
 import {
 	afterEach,
 	beforeEach,
@@ -19,6 +22,7 @@ import {
 	BETTER_AUTH_METHODS_CACHE,
 	BETTER_AUTH_METHODS_HOOKS,
 } from "./better-auth-methods";
+import { SESSION_CACHE_TTL_MS } from "./constants";
 
 /**
  * Test harness that exposes the customFetchImpl from the abstract
@@ -89,6 +93,8 @@ describe("NeonAuthAdapterCore two-factor client", () => {
 	afterEach(() => {
 		globalThis.fetch = originalFetch;
 		BETTER_AUTH_METHODS_CACHE.clearSessionCache();
+		vi.useRealTimers();
+		vi.restoreAllMocks();
 	});
 
 	test("registers the two-factor plugin", () => {
@@ -277,15 +283,63 @@ describe("NeonAuthAdapterCore two-factor client", () => {
 	});
 
 	test("a two-factor refresh retains the previous token for refresh detection", async () => {
+		const postSpy = vi.spyOn(getGlobalBroadcastChannel(), "post");
 		BETTER_AUTH_METHODS_CACHE.setCachedSession(sessionData());
 
 		await BETTER_AUTH_METHODS_HOOKS.twoFactor.onSuccess({ status: true });
 		const rotatedSession = sessionData("rotated-token");
 		expect(BETTER_AUTH_METHODS_CACHE.getCachedSession()).toBeNull();
-		expect(
-			BETTER_AUTH_METHODS_CACHE.wasTokenRefreshed(rotatedSession),
-		).toBe(true);
 		await BETTER_AUTH_METHODS_HOOKS.getSession.onSuccess(rotatedSession);
+		expect(postSpy).toHaveBeenCalledWith(
+			expect.objectContaining({
+				data: expect.objectContaining({
+					trigger: "TOKEN_REFRESHED",
+					sessionData: expect.objectContaining({
+						session: expect.objectContaining({
+							token: "rotated-token",
+						}),
+					}),
+				}),
+			}),
+		);
+	});
+
+	test("an expiry-driven refresh with the same token emits no token refresh", async () => {
+		vi.useFakeTimers();
+		const postSpy = vi.spyOn(getGlobalBroadcastChannel(), "post");
+		BETTER_AUTH_METHODS_CACHE.setCachedSession(sessionData("older-token"));
+		BETTER_AUTH_METHODS_CACHE.setCachedSession(
+			sessionData("current-token"),
+		);
+		postSpy.mockClear();
+
+		vi.advanceTimersByTime(SESSION_CACHE_TTL_MS + 1);
+		await BETTER_AUTH_METHODS_HOOKS.getSession.onSuccess(
+			sessionData("current-token"),
+		);
+
+		expect(postSpy).not.toHaveBeenCalledWith(
+			expect.objectContaining({
+				data: expect.objectContaining({ trigger: "TOKEN_REFRESHED" }),
+			}),
+		);
+	});
+
+	test("a two-factor refresh for a different user emits no token refresh", async () => {
+		const postSpy = vi.spyOn(getGlobalBroadcastChannel(), "post");
+		BETTER_AUTH_METHODS_CACHE.setCachedSession(sessionData("user-a-token"));
+		await BETTER_AUTH_METHODS_HOOKS.twoFactor.onSuccess({ status: true });
+		const userBSession = sessionData("user-b-token");
+		userBSession.session.userId = "u2";
+		userBSession.user.id = "u2";
+
+		await BETTER_AUTH_METHODS_HOOKS.getSession.onSuccess(userBSession);
+
+		expect(postSpy).not.toHaveBeenCalledWith(
+			expect.objectContaining({
+				data: expect.objectContaining({ trigger: "TOKEN_REFRESHED" }),
+			}),
+		);
 	});
 });
 

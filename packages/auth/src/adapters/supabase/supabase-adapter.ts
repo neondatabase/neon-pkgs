@@ -37,6 +37,7 @@ import type { CachedSessionData } from "../../core/session-cache-manager";
 import {
 	isAuthError,
 	type SupabaseAuthClientInterface,
+	type TwoFactorChallengeError,
 } from "./auth-interface";
 import { AuthErrorCode, createAuthError } from "./errors/definitions";
 
@@ -384,7 +385,7 @@ class SupabaseAuthAdapterImpl
 						throw Object.assign(
 							createAuthError(AuthErrorCode.TwoFactorChallenge),
 							{ twoFactorMethods: challenge.twoFactorMethods },
-						);
+						) as TwoFactorChallengeError;
 					}
 
 					const sessionResult = await this.getSession();
