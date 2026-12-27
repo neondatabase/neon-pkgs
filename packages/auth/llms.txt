@@ -197,12 +197,15 @@ import {
   isTwoFactorChallengeError,
 } from '@neon/auth';
 
+// A 2FA challenge is returned, not thrown
+const { error: signInError } = await auth.signInWithPassword({ email, password });
+if (isTwoFactorChallengeError(signInError)) {
+  console.log(signInError.twoFactorMethods); // Available methods, such as totp or otp
+}
+
 try {
   await auth.signInWithPassword({ email, password });
 } catch (error) {
-  if (isTwoFactorChallengeError(error)) {
-    console.log(error.twoFactorMethods); // Available methods, such as totp or otp
-  }
   if (error instanceof AuthApiError) {
     console.log(error.status);  // HTTP status code
     console.log(error.message); // Error message
