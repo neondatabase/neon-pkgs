@@ -8,8 +8,13 @@ import { expectTypeOf } from "vitest";
 
 const client = createAuthClient("https://auth.example.com");
 expectTypeOf(client.oauth2).not.toBeAny();
-expectTypeOf(client.oauth2).toHaveProperty("consent");
-expectTypeOf(client.oauth2).toHaveProperty("publicClient");
+expectTypeOf(client.oauth2.consent).not.toBeAny();
+expectTypeOf(client.oauth2.continue).not.toBeAny();
+expectTypeOf(client.oauth2.publicClient).not.toBeAny();
+
+client.oauth2.consent({ accept: true });
+client.oauth2.continue({ selected: true });
+client.oauth2.publicClient({ query: { client_id: "client-id" } });
 
 const server = createAuthServer({
 	baseUrl: "https://auth.example.com",
