@@ -7,6 +7,7 @@ import { jwt } from "better-auth/plugins/jwt";
 import { magicLink } from "better-auth/plugins/magic-link";
 import { organization } from "better-auth/plugins/organization";
 import { phoneNumber } from "better-auth/plugins/phone-number";
+import { twoFactor } from "better-auth/plugins/two-factor";
 import { describe, expect, test } from "vitest";
 import {
 	API_ENDPOINTS,
@@ -57,6 +58,7 @@ const auth = betterAuth({
 		emailOTP({ sendVerificationOTP: noop }),
 		magicLink({ sendMagicLink: noop }),
 		phoneNumber(),
+		twoFactor({ otpOptions: { sendOTP: noop } }),
 		jwt({ jwks: { jwksPath: NEON_AUTH_JWKS_PATH } }),
 		oauthProvider({ loginPage: "/login", consentPage: "/consent" }),
 	],

@@ -27,12 +27,136 @@ class TestAdapter extends NeonAuthAdapterCore {
 		};
 		return fetchOptions.customFetchImpl;
 	}
+
+	getPlugins() {
+		return this.betterAuthOptions.plugins;
+	}
+}
+
+class TwoFactorClientAdapter extends NeonAuthAdapterCore {
+	private readonly client = createAuthClient(this.betterAuthOptions);
+
+	getBetterAuthInstance(): BetterAuthInstance {
+		return this.client as unknown as BetterAuthInstance;
+	}
 }
 
 const TEST_URL = "https://auth.example.com/api/auth/sign-in/email";
 const OAUTH_TOKEN_URL = "https://auth.example.com/api/auth/oauth2/token";
 const OAUTH_CONTINUE_URL = "https://auth.example.com/api/auth/oauth2/continue";
 const NON_OAUTH_NOT_FOUND_URL = "https://auth.example.com/api/auth/get-thing";
+
+describe("NeonAuthAdapterCore two-factor client", () => {
+	const originalFetch = globalThis.fetch;
+
+	afterEach(() => {
+		globalThis.fetch = originalFetch;
+		BETTER_AUTH_METHODS_CACHE.clearSessionCache();
+	});
+
+	test("registers the two-factor plugin", () => {
+		const adapter = new TestAdapter({
+			baseURL: "https://auth.example.com",
+		});
+
+		expect(adapter.getPlugins().map((plugin) => plugin.id)).toContain(
+			"two-factor",
+		);
+	});
+
+	test("sendOtp with no body uses POST", async () => {
+		const fetchMock = vi.fn(
+			async (_input: string | URL | Request, _init?: RequestInit) =>
+				Response.json({ status: true }),
+		);
+		globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch;
+		const client = new TwoFactorClientAdapter({
+			baseURL: "https://auth.example.com",
+		}).getBetterAuthInstance();
+
+		await client.twoFactor.sendOtp();
+
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		expect(String(fetchMock.mock.calls[0]?.[0])).toContain(
+			"/two-factor/send-otp",
+		);
+		expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method: "POST" });
+	});
+
+	test("calls onTwoFactorRedirect for a challenged sign-in", async () => {
+		const onTwoFactorRedirect = vi.fn();
+		globalThis.fetch = vi.fn(async () =>
+			Response.json({
+				twoFactorRedirect: true,
+				twoFactorMethods: ["totp", "otp"],
+			}),
+		) as unknown as typeof globalThis.fetch;
+		const client = new TwoFactorClientAdapter({
+			baseURL: "https://auth.example.com",
+			twoFactor: { onTwoFactorRedirect },
+		}).getBetterAuthInstance();
+
+		await client.signIn.email({
+			email: "user@example.com",
+			password: "pw-12345678",
+		});
+
+		expect(onTwoFactorRedirect).toHaveBeenCalledWith({
+			twoFactorMethods: ["totp", "otp"],
+		});
+	});
+
+	test("verifyTotp refreshes getSession instead of serving the challenged cache", async () => {
+		const now = new Date();
+		const sessionData = {
+			session: {
+				id: "pre-challenge",
+				userId: "u1",
+				token: "old-token",
+				expiresAt: new Date(now.getTime() + 3_600_000),
+				createdAt: now,
+				updatedAt: now,
+			},
+			user: {
+				id: "u1",
+				email: "user@example.com",
+				name: "User",
+				emailVerified: true,
+				createdAt: now,
+				updatedAt: now,
+			},
+		};
+		BETTER_AUTH_METHODS_CACHE.setCachedSession(sessionData);
+		const fetchMock = vi.fn(async (input: string | URL | Request) => {
+			const url = String(input instanceof Request ? input.url : input);
+			if (url.includes("/two-factor/verify-totp")) {
+				return Response.json({
+					token: "new-token",
+					user: sessionData.user,
+				});
+			}
+			return Response.json({
+				...sessionData,
+				session: { ...sessionData.session, token: "new-token" },
+			});
+		});
+		globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch;
+		const client = new TwoFactorClientAdapter({
+			baseURL: "https://auth.example.com",
+		}).getBetterAuthInstance();
+
+		await client.twoFactor.verifyTotp({ code: "123456" });
+		await client.getSession();
+
+		expect(
+			fetchMock.mock.calls.some(([input]) =>
+				String(input instanceof Request ? input.url : input).includes(
+					"/get-session",
+				),
+			),
+		).toBe(true);
+	});
+});
 
 describe("NeonAuthAdapterCore customFetchImpl error normalization", () => {
 	const originalFetch = globalThis.fetch;

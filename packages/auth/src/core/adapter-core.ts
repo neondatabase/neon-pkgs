@@ -7,6 +7,7 @@ import {
 	magicLinkClient,
 	organizationClient,
 	phoneNumberClient,
+	twoFactorClient,
 } from "better-auth/client/plugins";
 import { anonymousTokenClient } from "../plugins/anonymous-token";
 import type { BetterAuthInstance } from "../types";
@@ -23,7 +24,10 @@ import {
 import { fetchLinkResult } from "./link-result";
 
 export interface NeonAuthAdapterCoreAuthOptions
-	extends Omit<BetterAuthClientOptions, "plugins"> {}
+	extends Omit<BetterAuthClientOptions, "plugins"> {
+	/** Configure the two-factor challenge redirect used after password sign-in. */
+	twoFactor?: Parameters<typeof twoFactorClient>[0];
+}
 
 export const FORCE_FETCH_HEADER = "X-Force-Fetch";
 
@@ -45,8 +49,10 @@ const supportedBetterAuthClientPlugins: (
 	| ReturnType<typeof oauthProviderClient>
 )[] = [...coreBetterAuthClientPlugins, oauthProviderClient()];
 
-export type SupportedBetterAuthClientPlugins =
-	typeof supportedBetterAuthClientPlugins;
+export type SupportedBetterAuthClientPlugins = Array<
+	| (typeof supportedBetterAuthClientPlugins)[number]
+	| ReturnType<typeof twoFactorClient>
+>;
 
 export abstract class NeonAuthAdapterCore {
 	protected betterAuthOptions: BetterAuthClientOptions & {
@@ -63,6 +69,7 @@ export abstract class NeonAuthAdapterCore {
 
 	//#region Constructor
 	constructor(betterAuthClientOptions: NeonAuthAdapterCoreAuthOptions) {
+		const { twoFactor, ...clientOptions } = betterAuthClientOptions;
 		const Adapter = new.target as {
 			readonly adapterName?: NeonAuthAdapterName;
 		};
@@ -74,10 +81,13 @@ export abstract class NeonAuthAdapterCore {
 		const userOnRequest = betterAuthClientOptions.fetchOptions?.onRequest;
 
 		this.betterAuthOptions = {
-			...betterAuthClientOptions,
-			plugins: supportedBetterAuthClientPlugins,
+			...clientOptions,
+			plugins: [
+				...supportedBetterAuthClientPlugins,
+				twoFactorClient(twoFactor),
+			],
 			fetchOptions: {
-				...betterAuthClientOptions.fetchOptions,
+				...clientOptions.fetchOptions,
 				throw: false,
 				onRequest: (request) => {
 					const url = request.url;

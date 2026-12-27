@@ -83,6 +83,7 @@ export const BETTER_AUTH_ENDPOINTS = {
 	token: "/token",
 	anonymousSignIn: "/sign-in/anonymous",
 	anonymousToken: "/token/anonymous",
+	twoFactor: "/two-factor/",
 } as const;
 
 const GET_SESSION_PATH_TAIL = new RegExp(
@@ -340,6 +341,14 @@ export const BETTER_AUTH_METHODS_HOOKS: Record<string, MethodHook> = {
 			}
 		},
 	},
+	twoFactorVerify: {
+		onRequest: () => {},
+		onSuccess: () => {
+			// Verification creates the authenticated session. Its session signal
+			// must reach the server instead of being satisfied by the pre-challenge cache.
+			BETTER_AUTH_METHODS_CACHE.clearSessionCache();
+		},
+	},
 };
 
 /**
@@ -447,6 +456,13 @@ export function deriveBetterAuthMethodFromUrl(
 	}
 	if (url.includes(BETTER_AUTH_ENDPOINTS.signIn)) {
 		return "signIn";
+	}
+	if (
+		url.includes(`${BETTER_AUTH_ENDPOINTS.twoFactor}verify-totp`) ||
+		url.includes(`${BETTER_AUTH_ENDPOINTS.twoFactor}verify-otp`) ||
+		url.includes(`${BETTER_AUTH_ENDPOINTS.twoFactor}verify-backup-code`)
+	) {
+		return "twoFactorVerify";
 	}
 	if (url.includes(BETTER_AUTH_ENDPOINTS.signUp)) {
 		return "signUp";

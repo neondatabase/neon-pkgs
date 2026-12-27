@@ -100,6 +100,38 @@ await auth.signIn.social({
 });
 ```
 
+### Two-factor authentication
+
+Configure where challenged sign-ins should go, then use the typed `twoFactor`
+methods to enroll and verify users:
+
+```typescript
+import { createAuthClient } from '@neon/auth';
+import { BetterAuthVanillaAdapter } from '@neon/auth/vanilla/adapters';
+
+const auth = createAuthClient('https://your-auth-server.com', {
+  adapter: BetterAuthVanillaAdapter({
+    twoFactor: {
+      onTwoFactorRedirect: ({ twoFactorMethods }) => {
+        window.location.assign(`/two-factor?methods=${twoFactorMethods?.join(',') ?? ''}`);
+      },
+    },
+  }),
+});
+
+// Enroll TOTP while signed in.
+const { data } = await auth.twoFactor.enable({ password: 'secure-password' });
+await auth.twoFactor.verifyTotp({ code: '123456' });
+
+// Complete a challenged sign-in with TOTP, email OTP, or a backup code.
+await auth.twoFactor.verifyTotp({ code: '123456', trustDevice: true });
+```
+
+The namespace also exposes `getTotpUri`, `sendOtp`, `verifyOtp`,
+`verifyBackupCode`, `generateBackupCodes`, and `disable`. The server helpers
+returned by `createNeonAuth()` and `createAuthServer()` expose the same methods
+for server actions.
+
 ## Using Adapters
 
 You can optionally specify an adapter to change the API style. This is useful for migrations or if you prefer a different API.
