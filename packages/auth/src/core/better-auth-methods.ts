@@ -204,6 +204,12 @@ export const BETTER_AUTH_METHODS_HOOKS: Record<string, MethodHook> = {
 		},
 		onRequest: () => {},
 		onSuccess: (responseData) => {
+			if (isTwoFactorRedirectResponse(responseData)) {
+				// A challenge has no authenticated session. Do not expose a session
+				// cached for a previous sign-in while the challenge is pending.
+				BETTER_AUTH_METHODS_CACHE.clearSessionCache();
+				return;
+			}
 			if (isSessionResponseData(responseData)) {
 				const sessionData = {
 					session: responseData.session,
@@ -341,11 +347,11 @@ export const BETTER_AUTH_METHODS_HOOKS: Record<string, MethodHook> = {
 			}
 		},
 	},
-	twoFactorVerify: {
+	twoFactor: {
 		onRequest: () => {},
 		onSuccess: () => {
-			// Verification creates the authenticated session. Its session signal
-			// must reach the server instead of being satisfied by the pre-challenge cache.
+			// Two-factor endpoints can rotate or delete the active session. Their
+			// session signal must reach the server instead of using the old cache.
 			BETTER_AUTH_METHODS_CACHE.clearSessionCache();
 		},
 	},
@@ -439,6 +445,17 @@ function isSessionResponseData(
 	);
 }
 
+function isTwoFactorRedirectResponse(
+	responseData: unknown,
+): responseData is { twoFactorRedirect: true } {
+	return Boolean(
+		responseData &&
+			typeof responseData === "object" &&
+			"twoFactorRedirect" in responseData &&
+			responseData.twoFactorRedirect === true,
+	);
+}
+
 export function deriveBetterAuthMethodFromUrl(
 	url: string,
 ): keyof typeof BETTER_AUTH_METHODS_HOOKS | undefined {
@@ -457,12 +474,8 @@ export function deriveBetterAuthMethodFromUrl(
 	if (url.includes(BETTER_AUTH_ENDPOINTS.signIn)) {
 		return "signIn";
 	}
-	if (
-		url.includes(`${BETTER_AUTH_ENDPOINTS.twoFactor}verify-totp`) ||
-		url.includes(`${BETTER_AUTH_ENDPOINTS.twoFactor}verify-otp`) ||
-		url.includes(`${BETTER_AUTH_ENDPOINTS.twoFactor}verify-backup-code`)
-	) {
-		return "twoFactorVerify";
+	if (url.includes(BETTER_AUTH_ENDPOINTS.twoFactor)) {
+		return "twoFactor";
 	}
 	if (url.includes(BETTER_AUTH_ENDPOINTS.signUp)) {
 		return "signUp";

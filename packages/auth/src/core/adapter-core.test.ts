@@ -1,5 +1,13 @@
 import { createAuthClient } from "better-auth/client";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import {
+	afterEach,
+	beforeEach,
+	describe,
+	expect,
+	expectTypeOf,
+	test,
+	vi,
+} from "vitest";
 import {
 	AuthApiError,
 	type AuthError,
@@ -39,12 +47,38 @@ class TwoFactorClientAdapter extends NeonAuthAdapterCore {
 	getBetterAuthInstance(): BetterAuthInstance {
 		return this.client as unknown as BetterAuthInstance;
 	}
+
+	getVanillaClient() {
+		return this.client;
+	}
 }
 
 const TEST_URL = "https://auth.example.com/api/auth/sign-in/email";
 const OAUTH_TOKEN_URL = "https://auth.example.com/api/auth/oauth2/token";
 const OAUTH_CONTINUE_URL = "https://auth.example.com/api/auth/oauth2/continue";
 const NON_OAUTH_NOT_FOUND_URL = "https://auth.example.com/api/auth/get-thing";
+
+const sessionData = (token = "old-token") => {
+	const now = new Date();
+	return {
+		session: {
+			id: `session-${token}`,
+			userId: "u1",
+			token,
+			expiresAt: new Date(now.getTime() + 3_600_000),
+			createdAt: now,
+			updatedAt: now,
+		},
+		user: {
+			id: "u1",
+			email: "user@example.com",
+			name: "User",
+			emailVerified: true,
+			createdAt: now,
+			updatedAt: now,
+		},
+	};
+};
 
 describe("NeonAuthAdapterCore two-factor client", () => {
 	const originalFetch = globalThis.fetch;
@@ -62,6 +96,19 @@ describe("NeonAuthAdapterCore two-factor client", () => {
 		expect(adapter.getPlugins().map((plugin) => plugin.id)).toContain(
 			"two-factor",
 		);
+	});
+
+	test("types every two-factor client method", () => {
+		expectTypeOf<keyof BetterAuthInstance["twoFactor"]>().toEqualTypeOf<
+			| "enable"
+			| "getTotpUri"
+			| "verifyTotp"
+			| "sendOtp"
+			| "verifyOtp"
+			| "verifyBackupCode"
+			| "generateBackupCodes"
+			| "disable"
+		>();
 	});
 
 	test("sendOtp with no body uses POST", async () => {
@@ -106,44 +153,48 @@ describe("NeonAuthAdapterCore two-factor client", () => {
 		});
 	});
 
-	test("verifyTotp refreshes getSession instead of serving the challenged cache", async () => {
-		const now = new Date();
-		const sessionData = {
-			session: {
-				id: "pre-challenge",
-				userId: "u1",
-				token: "old-token",
-				expiresAt: new Date(now.getTime() + 3_600_000),
-				createdAt: now,
-				updatedAt: now,
-			},
-			user: {
-				id: "u1",
-				email: "user@example.com",
-				name: "User",
-				emailVerified: true,
-				createdAt: now,
-				updatedAt: now,
-			},
-		};
-		BETTER_AUTH_METHODS_CACHE.setCachedSession(sessionData);
+	test("a challenged sign-in clears a previously cached user's session", async () => {
+		BETTER_AUTH_METHODS_CACHE.setCachedSession(sessionData());
 		const fetchMock = vi.fn(async (input: string | URL | Request) => {
 			const url = String(input instanceof Request ? input.url : input);
-			if (url.includes("/two-factor/verify-totp")) {
+			if (url.includes("/sign-in/email")) {
 				return Response.json({
-					token: "new-token",
-					user: sessionData.user,
+					twoFactorRedirect: true,
+					twoFactorMethods: ["totp"],
 				});
 			}
-			return Response.json({
-				...sessionData,
-				session: { ...sessionData.session, token: "new-token" },
-			});
+			return Response.json(null);
 		});
 		globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch;
 		const client = new TwoFactorClientAdapter({
 			baseURL: "https://auth.example.com",
 		}).getBetterAuthInstance();
+
+		await client.signIn.email({
+			email: "other@example.com",
+			password: "pw-12345678",
+		});
+
+		expect(BETTER_AUTH_METHODS_CACHE.getCachedSession()).toBeNull();
+	});
+
+	test("verifyTotp refreshes getSession instead of serving the challenged cache", async () => {
+		const oldSession = sessionData();
+		BETTER_AUTH_METHODS_CACHE.setCachedSession(oldSession);
+		const fetchMock = vi.fn(async (input: string | URL | Request) => {
+			const url = String(input instanceof Request ? input.url : input);
+			if (url.includes("/two-factor/verify-totp")) {
+				return Response.json({
+					token: "new-token",
+					user: oldSession.user,
+				});
+			}
+			return Response.json(sessionData("new-token"));
+		});
+		globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch;
+		const client = new TwoFactorClientAdapter({
+			baseURL: "https://auth.example.com",
+		}).getVanillaClient();
 
 		await client.twoFactor.verifyTotp({ code: "123456" });
 		await client.getSession();
@@ -155,6 +206,70 @@ describe("NeonAuthAdapterCore two-factor client", () => {
 				),
 			),
 		).toBe(true);
+	});
+
+	test.each([
+		[
+			"disable",
+			(client: BetterAuthInstance) =>
+				client.twoFactor.disable({ password: "pw-12345678" }),
+		],
+		[
+			'enable({ method: "otp" })',
+			(client: BetterAuthInstance) =>
+				client.twoFactor.enable({
+					password: "pw-12345678",
+					method: "otp",
+				}),
+		],
+	] as const)("%s refreshes the rotated session", async (_name, mutate) => {
+		BETTER_AUTH_METHODS_CACHE.setCachedSession(sessionData());
+		const fetchMock = vi.fn(async (input: string | URL | Request) => {
+			const url = String(input instanceof Request ? input.url : input);
+			if (url.includes("/two-factor/")) {
+				return Response.json({ status: true });
+			}
+			return Response.json(sessionData("rotated-token"));
+		});
+		globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch;
+		const client = new TwoFactorClientAdapter({
+			baseURL: "https://auth.example.com",
+		}).getBetterAuthInstance();
+
+		await mutate(client);
+		await client.getSession();
+
+		expect(
+			fetchMock.mock.calls.some(([input]) =>
+				String(input instanceof Request ? input.url : input).includes(
+					"/get-session",
+				),
+			),
+		).toBe(true);
+	});
+
+	test("verifyTotp updates the subscribed useSession store", async () => {
+		let token = "old-token";
+		const fetchMock = vi.fn(async (input: string | URL | Request) => {
+			const url = String(input instanceof Request ? input.url : input);
+			if (url.includes("/two-factor/verify-totp")) {
+				token = "new-token";
+				return Response.json({ token, user: sessionData(token).user });
+			}
+			return Response.json(sessionData(token));
+		});
+		globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch;
+		const client = new TwoFactorClientAdapter({
+			baseURL: "https://auth.example.com",
+		}).getVanillaClient();
+		const unsubscribe = client.useSession.subscribe(() => {});
+		await new Promise((resolve) => setTimeout(resolve, 20));
+
+		await client.twoFactor.verifyTotp({ code: "123456" });
+		await new Promise((resolve) => setTimeout(resolve, 20));
+
+		expect(client.useSession.get().data?.session.token).toBe("new-token");
+		unsubscribe();
 	});
 });
 

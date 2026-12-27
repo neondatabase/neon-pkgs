@@ -20,6 +20,7 @@ export const AuthErrorCode = {
 	// Verification (400, 422)
 	EmailNotConfirmed: "email_not_confirmed",
 	PhoneNotConfirmed: "phone_not_confirmed",
+	TwoFactorChallenge: "two_factor_challenge",
 
 	// Validation (400)
 	ValidationFailed: "validation_failed",
@@ -148,6 +149,13 @@ export const ERROR_DEFINITIONS: Record<AuthErrorCode, ErrorDefinition> = {
 		message: "Phone verification required",
 		description:
 			"The user must verify their phone number before signing in",
+	},
+	[AuthErrorCode.TwoFactorChallenge]: {
+		code: AuthErrorCode.TwoFactorChallenge,
+		status: 400,
+		message: "Two-factor authentication required",
+		description:
+			"Complete a configured two-factor challenge before requesting a session",
 	},
 
 	// Validation (400)

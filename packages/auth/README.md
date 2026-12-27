@@ -119,9 +119,20 @@ const auth = createAuthClient('https://your-auth-server.com', {
   }),
 });
 
+const signIn = await auth.signIn.email({
+  email: 'user@example.com',
+  password: 'secure-password',
+});
+if (signIn.data?.twoFactorRedirect) {
+  // Show the challenge UI for one of signIn.data.twoFactorMethods.
+}
+
 // Enroll TOTP while signed in.
 const { data } = await auth.twoFactor.enable({ password: 'secure-password' });
 await auth.twoFactor.verifyTotp({ code: '123456' });
+
+// Or enable email OTP without TOTP enrollment.
+await auth.twoFactor.enable({ password: 'secure-password', method: 'otp' });
 
 // Complete a challenged sign-in with TOTP, email OTP, or a backup code.
 await auth.twoFactor.verifyTotp({ code: '123456', trustDevice: true });
