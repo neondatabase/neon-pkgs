@@ -376,11 +376,15 @@ class SupabaseAuthAdapterImpl
 					if (result.error) {
 						throw normalizeBetterAuthError(result.error);
 					}
-					if (
-						(result.data as { twoFactorRedirect?: boolean } | null)
-							?.twoFactorRedirect
-					) {
-						throw createAuthError(AuthErrorCode.TwoFactorChallenge);
+					const challenge = result.data as {
+						twoFactorRedirect?: boolean;
+						twoFactorMethods?: string[];
+					} | null;
+					if (challenge?.twoFactorRedirect) {
+						throw Object.assign(
+							createAuthError(AuthErrorCode.TwoFactorChallenge),
+							{ twoFactorMethods: challenge.twoFactorMethods },
+						);
 					}
 
 					const sessionResult = await this.getSession();

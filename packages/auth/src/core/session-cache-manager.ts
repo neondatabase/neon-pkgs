@@ -51,8 +51,12 @@ export class SessionCacheManager {
 			return;
 		}
 
-		// Store current cache data as lastSessionData before updating
-		this.lastSessionData = this.cache.get();
+		// Preserve an explicitly retained previous session when the cache entry
+		// was cleared to force a network refresh.
+		const currentSessionData = this.cache.get();
+		if (currentSessionData) {
+			this.lastSessionData = currentSessionData;
+		}
 
 		this.cache.set(data, data.session.token);
 	}
@@ -71,6 +75,18 @@ export class SessionCacheManager {
 	clearSessionCache(): void {
 		this.cache.clear();
 		this.lastSessionData = null;
+		this.invalidated = false;
+	}
+
+	/**
+	 * Clear the cached entry while retaining it for token-refresh detection.
+	 */
+	clearCachedSession(): void {
+		const currentSessionData = this.cache.get();
+		if (currentSessionData) {
+			this.lastSessionData = currentSessionData;
+		}
+		this.cache.clear();
 		this.invalidated = false;
 	}
 

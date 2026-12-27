@@ -352,7 +352,7 @@ export const BETTER_AUTH_METHODS_HOOKS: Record<string, MethodHook> = {
 		onSuccess: () => {
 			// Two-factor endpoints can rotate or delete the active session. Their
 			// session signal must reach the server instead of using the old cache.
-			BETTER_AUTH_METHODS_CACHE.clearSessionCache();
+			BETTER_AUTH_METHODS_CACHE.clearCachedSession();
 		},
 	},
 };

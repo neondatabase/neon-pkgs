@@ -15,7 +15,10 @@ import {
 import type { BetterAuthInstance } from "../types";
 import { FORCE_FETCH_HEADER, NeonAuthAdapterCore } from "./adapter-core";
 import type { AuthHttpError } from "./better-auth-helpers";
-import { BETTER_AUTH_METHODS_CACHE } from "./better-auth-methods";
+import {
+	BETTER_AUTH_METHODS_CACHE,
+	BETTER_AUTH_METHODS_HOOKS,
+} from "./better-auth-methods";
 
 /**
  * Test harness that exposes the customFetchImpl from the abstract
@@ -263,13 +266,26 @@ describe("NeonAuthAdapterCore two-factor client", () => {
 			baseURL: "https://auth.example.com",
 		}).getVanillaClient();
 		const unsubscribe = client.useSession.subscribe(() => {});
-		await new Promise((resolve) => setTimeout(resolve, 20));
 
 		await client.twoFactor.verifyTotp({ code: "123456" });
-		await new Promise((resolve) => setTimeout(resolve, 20));
-
-		expect(client.useSession.get().data?.session.token).toBe("new-token");
+		await vi.waitFor(() =>
+			expect(client.useSession.get().data?.session.token).toBe(
+				"new-token",
+			),
+		);
 		unsubscribe();
+	});
+
+	test("a two-factor refresh retains the previous token for refresh detection", async () => {
+		BETTER_AUTH_METHODS_CACHE.setCachedSession(sessionData());
+
+		await BETTER_AUTH_METHODS_HOOKS.twoFactor.onSuccess({ status: true });
+		const rotatedSession = sessionData("rotated-token");
+		expect(BETTER_AUTH_METHODS_CACHE.getCachedSession()).toBeNull();
+		expect(
+			BETTER_AUTH_METHODS_CACHE.wasTokenRefreshed(rotatedSession),
+		).toBe(true);
+		await BETTER_AUTH_METHODS_HOOKS.getSession.onSuccess(rotatedSession);
 	});
 });
 

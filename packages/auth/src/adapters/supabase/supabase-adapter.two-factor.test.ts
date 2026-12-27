@@ -35,6 +35,7 @@ describe("SupabaseAuthAdapter two-factor challenges", () => {
 			code: "two_factor_challenge",
 			status: 400,
 			message: "Two-factor authentication required",
+			twoFactorMethods: ["totp", "otp"],
 		});
 		expect(fetchMock).toHaveBeenCalledTimes(1);
 		expect(String(fetchMock.mock.calls[0]?.[0])).toContain(

@@ -7,9 +7,14 @@ describe("deriveBetterAuthMethodFromUrl", () => {
 		["https://a.example.com/api/auth/get-session", "getSession"],
 		["https://a.example.com/api/auth/token/anonymous", "anonymousToken"],
 		["https://a.example.com/api/auth/sign-in/email", "signIn"],
+		[
+			"https://a.example.com/api/auth/sign-in/email?x=/two-factor/",
+			"signIn",
+		],
 		["https://a.example.com/api/auth/two-factor/enable", "twoFactor"],
 		["https://a.example.com/api/auth/two-factor/disable", "twoFactor"],
 		["https://a.example.com/api/auth/two-factor/send-otp", "twoFactor"],
+		["https://a.example.com/api/auth/two-factor/verify-totp", "twoFactor"],
 	])("%s -> %s", (url, expected) => {
 		expect(deriveBetterAuthMethodFromUrl(url)).toBe(expected);
 	});
