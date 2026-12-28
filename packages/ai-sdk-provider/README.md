@@ -76,7 +76,7 @@ These rules apply on the Anthropic Messages and Chat Completions routes. The Res
 | Models | Dropped |
 | --- | --- |
 | Claude 4.7 and newer (`claude-opus-4-7`, `claude-opus-4-8`, `claude-opus-5`, `claude-sonnet-5`, `claude-fable-5`, `claude-fable-5-1`, `claude-fable-5-2`, `claude-haiku-5-5`, `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-opus-5-6`, `claude-sonnet-5-6`) | `temperature`, `topP` |
-| All Claude | `frequencyPenalty`, `presencePenalty`, `seed`, `reasoningEffort`, and `topP` when you set both `temperature` and `topP` (Anthropic accepts only one) |
+| All Claude | `frequencyPenalty`, `presencePenalty`, `seed`, `reasoningEffort`, `providerOptions.anthropic.thinking.blockBinding`, and `topP` when you set both `temperature` and `topP` (Anthropic accepts only one) |
 | `gpt-oss` | `frequencyPenalty`, `presencePenalty`, `seed`, `stopSequences` |
 | Qwen, Gemma | `frequencyPenalty`, `presencePenalty`, `seed` |
 | `glm-5-2`, `glm-5-3`, `glm-5-3-flash`, `glm-5-4`, `kimi-k3`, `kimi-k3-1-pro`, `kimi-k3-1-pro-fast` | `frequencyPenalty`, `presencePenalty` |
@@ -90,6 +90,16 @@ These rules apply on the Anthropic Messages and Chat Completions routes. The Res
 | `gpt-5-5`, `gpt-5-5-pro`, `gpt-5-6-luna`, `gpt-5-6-sol`, `gpt-5-6-terra`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-6-1-sol`, `gpt-6-1-terra`, `gpt-6-2-astra`, `gpt-6-2-sol`, `gpt-6-3-astra` (reported only; Responses strips these upstream) | `temperature`, `topP` |
 
 On the Responses API, the gateway accepts `temperature` and `topP` only when reasoning effort is `none`, so the `gpt-*` rows describe each model's default effort. `gpt-6-astra`, `gpt-6-1-sol`, `gpt-6-2-astra`, `gpt-6-2-sol`, `gpt-6-3-astra`, and `gpt-5-5-pro` don't accept effort `none`, so they never accept either parameter. The upstream OpenAI model drops both for every `gpt-5*` and `gpt-6*` id, even when reasoning effort is `none`.
+
+**Claude 5.6 ties its reasoning to the conversation before it.** If you change the system prompt or an earlier message between requests, the next request can fail with `Invalid signature in thinking block`. Remove the reasoning parts from the earlier messages first:
+
+```ts
+const history = messages.map((message) =>
+  message.role === "assistant" && Array.isArray(message.content)
+    ? { ...message, content: message.content.filter((part) => part.type !== "reasoning") }
+    : message,
+);
+```
 
 **`temperature` on a Claude 5 model therefore has no effect.** That is the gateway's behaviour, not a provider choice; sending it returns `does not support the temperature parameter`. Steer those models with Anthropic's own effort control instead — note that this is `effort`, not the OpenAI-style `reasoningEffort`, which every Claude id drops:
 

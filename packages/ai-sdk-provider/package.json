@@ -64,7 +64,7 @@
 		"provenance": false
 	},
 	"dependencies": {
-		"@ai-sdk/anthropic": "^3.0.149",
+		"@ai-sdk/anthropic": "^3.0.82",
 		"@ai-sdk/openai": "^3.0.69",
 		"@ai-sdk/openai-compatible": "^2.0.48",
 		"@ai-sdk/provider": "^3.0.10",
