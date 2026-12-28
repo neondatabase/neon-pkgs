@@ -81,7 +81,7 @@ const childEnv = (extra: Record<string, string>) => ({
 const run = (args: string[], extra: Record<string, string> = {}) => {
 	const { status, stdout, stderr } = spawnSync(
 		process.execPath,
-		[CLI, ...args, "--no-analytics"],
+		[CLI, "--no-analytics", ...args],
 		{ cwd, encoding: "utf8", env: childEnv({ CI: "true", ...extra }) },
 	);
 	return { code: status, stdout, stderr };
@@ -582,6 +582,10 @@ describe("neon verify with NEON_EXPERIMENTAL=1", { timeout: 60_000 }, () => {
 		[["--migrations"], "--migrations needs a directory."],
 		[
 			["--migration", "--", "npm", "test"],
+			"--migration runs no command. Pass --temporary-branch",
+		],
+		[
+			["--migration", "--", "npm", "test", "-h"],
 			"--migration runs no command. Pass --temporary-branch",
 		],
 		[

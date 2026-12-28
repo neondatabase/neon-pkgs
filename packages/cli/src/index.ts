@@ -294,7 +294,11 @@ async function handleError(
 	err: unknown,
 	canRetry: boolean,
 ): Promise<boolean> {
-	if (process.argv.some((arg) => arg === "--help" || arg === "-h")) {
+	// What follows `--` belongs to the command that runs there, such as `npm test -h`.
+	const doubleDash = process.argv.indexOf("--");
+	const own =
+		doubleDash === -1 ? process.argv : process.argv.slice(0, doubleDash);
+	if (own.some((arg) => arg === "--help" || arg === "-h")) {
 		await showHelp(builder);
 		process.exit(0);
 	}

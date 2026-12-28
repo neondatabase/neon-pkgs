@@ -1,7 +1,7 @@
-import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
+import { execa } from "execa";
 import which from "which";
 import { log } from "../log.js";
 import { commandEnv } from "../utils/package_manager.js";
@@ -151,12 +151,13 @@ const run = (
 		// A test runner that is stopped can leave its workers behind, so they form a group. Such a
 		// group can't read from the terminal.
 		const detached = signal !== undefined && process.platform !== "win32";
-		const child = spawn(executable, args, {
+		const child = execa(executable, args, {
 			cwd,
 			env,
+			// `env` is complete, and leaves out the API key that this process can have.
+			extendEnv: false,
+			reject: false,
 			detached,
-			// npm and the other package managers are .cmd files on Windows, which need a shell.
-			shell: process.platform === "win32" && executable !== "node",
 			// stdout carries the report, which `--output json` consumers parse.
 			stdio: [detached ? "ignore" : "inherit", 2, 2],
 		});

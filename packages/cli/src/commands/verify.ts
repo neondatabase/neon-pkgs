@@ -29,7 +29,6 @@ type VerifyProps = CommonProps & {
 	databaseName?: string;
 	roleName?: string;
 	configDir?: string;
-	/** What follows `--`. */
 	"--"?: string[];
 };
 
