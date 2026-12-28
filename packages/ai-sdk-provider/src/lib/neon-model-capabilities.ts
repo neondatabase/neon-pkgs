@@ -343,8 +343,7 @@ export function getNeonModelCapabilities(
 		return { family: "other", ...PERMISSIVE, supportsPenalties: false };
 	}
 
-	// Accepts `temperature` only as 1 and `top_p` only as 0.99, and answers any
-	// other value with `This model accepts 'temperature' only with the value 1`.
+	// Accepts `temperature` only as 1 and `top_p` only as 0.99.
 	// Exact id: other Amazon models are unmeasured.
 	if (canonicalId(id) === "amazon-ergo-1-0") {
 		return {
