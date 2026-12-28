@@ -5,6 +5,7 @@ import {
 	closeAnalytics,
 	initAnalyticsClientMiddleware,
 	isAnalyticsActive,
+	recordCommand,
 	recordCommandSuccessExtras,
 	sendError,
 	takeCommandSuccessExtras,
@@ -29,13 +30,14 @@ import {
 	envProjectId,
 } from "./context.js";
 import {
+	errorCodeOf,
 	isNetworkError,
-	matchErrorCode,
 	NETWORK_ERROR_MESSAGE,
 } from "./errors.js";
 import {
 	failOnUsageError,
 	isBareParentCommand,
+	matchedCommands,
 	showHelp,
 	showUsageErrorHelp,
 	UsageError,
@@ -236,6 +238,9 @@ const makeBuilder = (): yargs.Argv => {
 			fillInArgs(args);
 		}, true)
 		.middleware(resolveApiKeyFromEnv, true)
+		.middleware(() => {
+			recordCommand(() => matchedCommands(builder));
+		}, true)
 		.middleware(initAnalyticsClientMiddleware, true)
 		.help(false)
 		.group("help", "Global options:")
@@ -311,7 +316,7 @@ async function handleError(
 		});
 		if (rewritten !== undefined) {
 			const error = new Error(rewritten);
-			sendError(error, matchErrorCode(error.message));
+			sendError(error, errorCodeOf(error));
 			log.error(error.message);
 			return false;
 		}
@@ -405,7 +410,7 @@ async function handleError(
 	} else {
 		const error =
 			err instanceof Error ? err : new Error(msg || "Unknown error");
-		const code = matchErrorCode(error.message);
+		const code = errorCodeOf(error);
 		sendError(error, code);
 		// The completion summary already reported this failure.
 		if (code !== "NEON_INIT_FAILED") {
