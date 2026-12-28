@@ -164,6 +164,7 @@ type AnalyticsEventArgs = {
 	prompt?: string;
 	terms?: string;
 	query?: string;
+	template?: string;
 	url?: string;
 	referrer?: unknown;
 };
@@ -178,6 +179,8 @@ type AnalyticsEventProperties = EventContext & {
 		output: string | undefined;
 	};
 	input_form?: InputForm;
+	/** Set on `functions add` when it installs a template, so a failure shows that too. */
+	from_template?: true;
 	githubEnvVars: ReturnType<typeof getGithubEnvVars>;
 };
 
@@ -781,6 +784,9 @@ export const getAnalyticsEventProperties = (
 			output: args.output,
 		},
 		...(form ? { input_form: form } : {}),
+		...(args._[1] === "add" && args.template !== undefined
+			? { from_template: true }
+			: {}),
 		githubEnvVars,
 	};
 };

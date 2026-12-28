@@ -285,6 +285,16 @@ describe("functions new", () => {
 			expect(takeCommandSuccessExtras()).toEqual({ template: "hello" });
 		});
 
+		it("records a template that functions add installed", async () => {
+			await run({
+				template: "hello",
+				registry: official(),
+				add: { vite: false },
+			});
+
+			expect(takeCommandSuccessExtras()).toEqual({ template: "hello" });
+		});
+
 		it("records the template when only the dependency install failed", async () => {
 			const result = await run({
 				template: "mailer",

@@ -20,7 +20,7 @@ import {
 import { renderNeonConfig } from "../config_template.js";
 import { canPrompt, experimentalEnabled } from "../env.js";
 import { didYouMean } from "../errors.js";
-import type { LoadedFeature } from "../functions/feature.js";
+import type { Feature } from "../functions/feature.js";
 import type { RegistryIndexEntry } from "../functions/registry.js";
 import {
 	openRegistry,
@@ -89,14 +89,15 @@ export const addTemplate = async (props: AddTemplateProps): Promise<void> => {
 	const vite = experimentalEnabled() && dependsOn(projectRoot, "@neon/vite");
 	const own = vite ? await openViteRegistry() : undefined;
 	const entry = own?.entries.find((candidate) => candidate.id === id);
-	const feature = entry && (await own?.loadFeature(entry));
-	if (own && feature) {
+	const feature = entry && (await own?.readFeature(entry));
+	if (own && entry && feature) {
 		if (props.slug ?? props.operation ?? props.allOperations) {
 			throw new Error(
 				`${id} is more than one function, so it takes no slug and no operation. Run \`${getCliName()} functions add --template ${id}\`.`,
 			);
 		}
-		const result = await addFeature(feature, {
+		const files = await own.loadFeatureFiles(entry, feature);
+		const result = await addFeature(feature, files, {
 			configPath,
 			projectRoot,
 			install: props.install,
@@ -161,10 +162,10 @@ const plainRegistry = async (
 	if (!vite && experimentalEnabled()) {
 		const other = await openViteRegistry();
 		const entry = other?.entries.find((candidate) => candidate.id === id);
-		const loaded = entry && (await other?.loadFeature(entry));
-		if (loaded) {
+		const feature = entry && (await other?.readFeature(entry));
+		if (feature) {
 			throw new Error(
-				`${id} needs a project with @neon/vite. In this one, use \`${getCliName()} functions add --template ${loaded.feature.plain}\`.`,
+				`${id} needs a project with @neon/vite. In this one, use \`${getCliName()} functions add --template ${feature.plain}\`.`,
 			);
 		}
 	}
@@ -235,7 +236,7 @@ const missingImports = (
 };
 
 type AddedFeature = {
-	feature: LoadedFeature["feature"];
+	feature: Feature;
 	configPath: string;
 	changes: string[];
 	packageManager: PackageManager;
@@ -249,7 +250,8 @@ const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
 /** Everything that can be refused is checked before the first change. */
 const addFeature = async (
-	{ feature, files }: LoadedFeature,
+	feature: Feature,
+	files: ReadonlyMap<string, string>,
 	{
 		configPath,
 		projectRoot,
@@ -355,7 +357,7 @@ const addFeature = async (
 };
 
 const planBuckets = (
-	{ id, buckets }: LoadedFeature["feature"],
+	{ id, buckets }: Feature,
 	configPath: string,
 ): { source?: string; changes: string[]; steps: string[] } => {
 	const file = displayPath(configPath, process.cwd());
@@ -377,8 +379,15 @@ const planBuckets = (
 	} catch (error) {
 		if (!(error instanceof ConfigEditError)) throw error;
 		// Such as a config that a function returns. The user can still declare it.
-		const entries = buckets.map((name) => `${name}: {}`).join(", ");
-		return { changes: [], steps: [`${file}: buckets: { ${entries} }`] };
+		const entries = buckets
+			.map((name) => `${name}: { access: "private" }`)
+			.join(", ");
+		return {
+			changes: [],
+			steps: [
+				`${file}: buckets: { ${entries} }. The files are only safe in a private bucket.`,
+			],
+		};
 	}
 	return changes.length > 0
 		? { source, changes, steps: [] }

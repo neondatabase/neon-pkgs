@@ -2,7 +2,7 @@ import { readFileSync, realpathSync, statSync } from "node:fs";
 import { posix, resolve, sep } from "node:path";
 import type { TemplateFile } from "../init/bootstrap.js";
 import { log } from "../log.js";
-import { type LoadedFeature, parseFeature } from "./feature.js";
+import { type Feature, parseFeature } from "./feature.js";
 import {
 	allowGithubTemplateSources,
 	allowPythonTemplates,
@@ -555,9 +555,11 @@ const FEATURE_FILE = "feature.json";
 /** Templates that use the sign-in and the services of a `@neon/vite` project. */
 export type ViteRegistry = Registry & {
 	/** Undefined for an entry that is one Function, which `load` reads. */
-	loadFeature: (
+	readFeature: (entry: RegistryIndexEntry) => Promise<Feature | undefined>;
+	loadFeatureFiles: (
 		entry: RegistryIndexEntry,
-	) => Promise<LoadedFeature | undefined>;
+		feature: Feature,
+	) => Promise<Map<string, string>>;
 };
 
 /** Undefined when the registry has no such templates. */
@@ -603,22 +605,19 @@ export const openViteRegistry = async (
 	return {
 		...registry,
 		official: isDefault && !env[GITHUB_RAW_ENV],
-		loadFeature: async ({ id, path }) => {
-			if (!path || posix.basename(path) !== FEATURE_FILE) {
-				return undefined;
-			}
-			const feature = parseFeature(
-				await readFiles(path, MAX_JSON_BYTES),
-				id,
-			);
-			const files = await readSources(id, feature.files, (file) =>
-				readFiles(
-					posix.join(posix.dirname(path), file),
-					MAX_FILE_BYTES,
+		readFeature: async ({ id, path }) =>
+			path && posix.basename(path) === FEATURE_FILE
+				? parseFeature(await read(path, MAX_JSON_BYTES), id)
+				: undefined,
+		loadFeatureFiles: async ({ id, path = "" }, { files }) =>
+			new Map(
+				await readSources(id, files, (file) =>
+					readFiles(
+						posix.join(posix.dirname(path), file),
+						MAX_FILE_BYTES,
+					),
 				),
-			);
-			return { feature, files: new Map(files) };
-		},
+			),
 	};
 };
 

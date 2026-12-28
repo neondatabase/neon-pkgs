@@ -201,11 +201,13 @@ export const listTemplates = async (
 	};
 	const configPath = projectConfigPath(location);
 	const root = configPath ? dirname(configPath) : projectDir(location);
-	const own =
+	const [registry, own] = await Promise.all([
+		openRegistry(),
 		experimentalEnabled() && dependsOn(root, "@neon/vite")
-			? await openViteRegistry()
-			: undefined;
-	writeTemplates(props, templateEntries(await openRegistry(), own));
+			? openViteRegistry()
+			: undefined,
+	]);
+	writeTemplates(props, templateEntries(registry, own));
 };
 
 const unknownTemplate = (id: string, registry: Registry): Error => {

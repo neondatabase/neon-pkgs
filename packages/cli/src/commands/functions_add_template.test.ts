@@ -512,7 +512,7 @@ describe("a template with files for several places", {
 			installed: false,
 			next_steps: [
 				"npm install -E tiny-photos@1.2.3",
-				"neon.ts: buckets: { photos: {} }",
+				'neon.ts: buckets: { photos: { access: "private" } }. The files are only safe in a private bucket.',
 				'server/index.ts: export * from "./photos";',
 				"npm run db:generate -- --name photos",
 				"npm run setup",

@@ -22,8 +22,6 @@ export type Feature = {
 	scripts: string[][];
 };
 
-export type LoadedFeature = { feature: Feature; files: Map<string, string> };
-
 const TEXTS = ["id", "title", "description", "plain"] as const;
 const LISTS = ["dependencies", "buckets", "files", "steps"] as const;
 const KEYS = new Set<string>([...TEXTS, ...LISTS, "scripts"]);
@@ -64,7 +62,13 @@ export const parseFeature = (text: string, id: string): Feature => {
 	}
 	if (!isFeature(data)) throw invalid("a field is missing or malformed");
 	if (data.id !== id) throw invalid("bad or mismatched id");
-	const path = data.files.find((file) => !isContainedRelativePath(file));
+	// Only source files. One such as .npmrc would change how the packages are installed.
+	const path = data.files.find(
+		(file) =>
+			!isContainedRelativePath(file) ||
+			!file.includes("/") ||
+			file.split("/").some((part) => part.startsWith(".")),
+	);
 	if (path !== undefined) throw invalid(`unsafe path ${path}`);
 	const pin = data.dependencies.find((name) => !PINNED_PACKAGE.test(name));
 	if (pin !== undefined) throw invalid(`${pin} is not an exact version`);
