@@ -29,10 +29,12 @@ export const NEON_MODELS_DEV_IDS = [
 	"claude-opus-4-8",
 	"claude-opus-5",
 	"claude-opus-5-5",
+	"claude-opus-5-6",
 	"claude-sonnet-4-5",
 	"claude-sonnet-4-6",
 	"claude-sonnet-5",
 	"claude-sonnet-5-5",
+	"claude-sonnet-5-6",
 	// OpenAI (native Responses API)
 	"gpt-5-1",
 	"gpt-5-2",
@@ -62,7 +64,6 @@ export const NEON_MODELS_DEV_IDS = [
 	"gemini-3-1-pro",
 	"gemini-3-5-flash",
 	"gemini-3-5-flash-lite",
-	"gemini-3-6-flash",
 	"gemini-3-7-flash",
 	"gemini-3-8-flash",
 	"gemini-3-flash",
@@ -105,6 +106,7 @@ export type NeonCatalogModelId = (typeof NEON_MODELS_DEV_IDS)[number];
 /** Includes retired ids so existing code can still look up stored models. */
 export type NeonKnownModelId =
 	| NeonCatalogModelId
+	| "gemini-3-6-flash"
 	| "gpt-5"
 	| "gpt-5-mini"
 	| "gpt-5-nano";
