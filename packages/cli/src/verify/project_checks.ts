@@ -143,45 +143,47 @@ const installedBinary = (
 	return path === undefined ? undefined : join(dirname(manifestPath), path);
 };
 
-const run = (
+const run = async (
 	[executable = "", ...args]: readonly string[],
 	{ cwd, env, signal }: RunOptions,
-): Promise<number | NodeJS.Signals> =>
-	new Promise((resolve, reject) => {
-		// A test runner that is stopped can leave its workers behind, so they form a group. Such a
-		// group can't read from the terminal.
-		const detached = signal !== undefined && process.platform !== "win32";
-		const child = execa(executable, args, {
-			cwd,
-			env,
-			// `env` is complete, and leaves out the API key that this process can have.
-			extendEnv: false,
-			reject: false,
-			detached,
-			// stdout carries the report, which `--output json` consumers parse.
-			stdio: [detached ? "ignore" : "inherit", 2, 2],
-		});
-		let killing: NodeJS.Timeout | undefined;
-		const kill = (name: NodeJS.Signals) => {
-			if (!detached || child.pid === undefined) return child.kill(name);
-			try {
-				process.kill(-child.pid, name);
-			} catch {
-				// Nothing of the group is left.
-			}
-		};
-		const stop = () => {
-			kill("SIGTERM");
-			killing = setTimeout(() => kill("SIGKILL"), KILL_AFTER_MS);
-		};
-		signal?.addEventListener("abort", stop, { once: true });
-		child.on("error", reject);
-		child.on("close", (code, killedBy) => {
-			clearTimeout(killing);
-			signal?.removeEventListener("abort", stop);
-			if (!signal?.aborted) return resolve(code ?? killedBy ?? 1);
-			// Nothing of the project still runs when the caller goes on.
-			kill("SIGKILL");
-			reject(signal.reason);
-		});
+): Promise<number | string> => {
+	// A test runner that is stopped can leave its workers behind, so they form a group. Such a
+	// group can't read from the terminal.
+	const detached = signal !== undefined && process.platform !== "win32";
+	const child = execa(executable, args, {
+		cwd,
+		env,
+		// `env` is complete, and leaves out the API key that this process can have.
+		extendEnv: false,
+		reject: false,
+		detached,
+		// stdout carries the report, which `--output json` consumers parse.
+		stdio: [detached ? "ignore" : "inherit", 2, 2],
 	});
+	let killing: NodeJS.Timeout | undefined;
+	const kill = (name: NodeJS.Signals) => {
+		if (!detached || child.pid === undefined) return child.kill(name);
+		try {
+			process.kill(-child.pid, name);
+		} catch {
+			// Nothing of the group is left.
+		}
+	};
+	const stop = () => {
+		kill("SIGTERM");
+		killing = setTimeout(() => kill("SIGKILL"), KILL_AFTER_MS);
+	};
+	signal?.addEventListener("abort", stop, { once: true });
+	const result = await child;
+	clearTimeout(killing);
+	signal?.removeEventListener("abort", stop);
+	if (signal?.aborted) {
+		// Nothing of the project still runs when the caller goes on.
+		kill("SIGKILL");
+		throw signal.reason;
+	}
+	const exit = result.exitCode ?? result.signal;
+	if (exit !== undefined) return exit;
+	log.info("%s", result.originalMessage);
+	throw new Error("Could not start the project's checks.");
+};
