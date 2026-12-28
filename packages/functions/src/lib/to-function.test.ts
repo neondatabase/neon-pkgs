@@ -269,6 +269,10 @@ test("the type error names the groups without handlers", () => {
 		Handlers<HttpApiGroup.Service<"other", "tasks" | "notes">>
 	>().toEqualTypeOf<Notes | Tasks>();
 	expectTypeOf<Handlers<never>>().toEqualTypeOf<Notes | Tasks>();
+	// Code that wraps the function without naming its types.
+	expectTypeOf<Parameters<typeof toFunction>[1]>().toExtend<
+		Layer.Layer<never, unknown, unknown>
+	>();
 });
 
 test("complete handlers type-check in every form", () => {
