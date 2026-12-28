@@ -2,7 +2,11 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "module": "ESNext",
-    "moduleResolution": "Bundler"
+    "moduleResolution": "Bundler",
+    "paths": {
+      "@neon/realtime/client": ["./src/client.ts"],
+      "@neon/realtime/server": ["./src/server.ts"]
+    }
   },
-  "include": ["src", "vitest.config.ts", "vitest.conformance.config.ts", "tsdown.config.ts"]
+  "include": ["src", "test", "vitest.config.ts", "vitest.conformance.config.ts", "tsdown.config.ts"]
 }

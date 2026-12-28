@@ -1,0 +1,47 @@
+import type { SealedLiveQuery } from "@neon/realtime/client";
+import {
+	createRealtimeClient,
+	realtimeCollectionOptions,
+} from "@neon/realtime-tanstack";
+import { createCollection } from "@tanstack/db";
+
+interface Note {
+	id: string;
+	body: string;
+	created_at: string;
+}
+
+async function post<Result>(path: string, body?: Note): Promise<Result> {
+	const response = await fetch(path, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(body),
+	});
+	if (!response.ok) throw new Error(`${path} answered ${response.status}`);
+	return response.json();
+}
+
+// The endpoint returns `realtime.seal({ query })` from `@neon/realtime/server`.
+const sealNotes = () => post<SealedLiveQuery<Note>>("/api/notes/live");
+
+// `url` is NEON_REALTIME_URL. Use one client for the whole app.
+export async function createNotes(url: string) {
+	return createCollection(
+		realtimeCollectionOptions({
+			id: "notes",
+			client: createRealtimeClient({ url }),
+			query: await sealNotes(),
+			refreshQuery: sealNotes,
+			getKey: (note) => note.id,
+			onInsert: async ({ transaction, collection }) => {
+				const note = transaction.mutations[0].modified;
+				// insert into notes … returning pg_current_xact_id()::text as txid
+				const { txid } = await post<{ txid: string }>(
+					"/api/notes",
+					note,
+				);
+				await collection.utils.awaitTxId(txid, 10_000);
+			},
+		}),
+	);
+}

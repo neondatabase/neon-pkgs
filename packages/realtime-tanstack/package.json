@@ -39,7 +39,8 @@
     "README.md",
     "THIRD_PARTY_NOTICES.md",
     "dist/",
-    "package.json"
+    "package.json",
+    "skills/"
   ],
   "scripts": {
     "build": "tsc --noEmit && tsdown",

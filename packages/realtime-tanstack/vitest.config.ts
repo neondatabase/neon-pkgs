@@ -1,6 +1,12 @@
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
+	resolve: {
+		alias: {
+			"@neon/realtime-tanstack": new URL("src/index.ts", import.meta.url)
+				.pathname,
+		},
+	},
 	test: {
 		clearMocks: true,
 		mockReset: true,

@@ -67,7 +67,8 @@
     "dist/",
     "package.json",
     "schema/",
-    "!schema/*.fixtures.json"
+    "!schema/*.fixtures.json",
+    "skills/"
   ],
   "scripts": {
     "build": "npm run generate:check && tsc --noEmit && tsdown",

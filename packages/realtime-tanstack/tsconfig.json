@@ -2,7 +2,8 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "module": "ESNext",
-    "moduleResolution": "Bundler"
+    "moduleResolution": "Bundler",
+    "paths": { "@neon/realtime-tanstack": ["./src/index.ts"] }
   },
-  "include": ["src", "vitest.config.ts", "tsdown.config.ts"]
+  "include": ["src", "test", "vitest.config.ts", "tsdown.config.ts"]
 }
