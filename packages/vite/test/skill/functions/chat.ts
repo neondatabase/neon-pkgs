@@ -1,6 +1,6 @@
 const cors = {
 	"access-control-allow-origin": process.env.APP_ORIGIN ?? "",
-	"access-control-allow-headers": "authorization, content-type",
+	"access-control-allow-headers": "content-type",
 };
 
 export default async (request: Request) => {

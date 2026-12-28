@@ -29,7 +29,7 @@ export default defineConfig({ plugins: [neon()] });
 ```ts
 const cors = {
 	"access-control-allow-origin": process.env.APP_ORIGIN ?? "",
-	"access-control-allow-headers": "authorization, content-type",
+	"access-control-allow-headers": "content-type",
 };
 
 export default async (request: Request) => {
@@ -60,7 +60,6 @@ export async function send(text: string) {
 `vite` also starts the Functions, so the app needs no second dev command and no variable with a Function's URL. The options, `call` for an Effect `HttpApi`, `asUser` and deployment are in the [README](../../README.md).
 
 - In development every Function is on another origin than the page, `api` too, and the plugin adds no CORS headers. For `api`, also allow credentials, because `call` sends cookies.
-- The plugin sets `APP_ORIGIN` in development only. For a deployed Function, set it in the `env` of that Function in `neon.ts`.
-- `call` reaches only the Function with the slug `api`. Use `fetch` with `functionUrl` for every other one.
+- The plugin sets `APP_ORIGIN` in development only. For a deployed Function, add `env: { APP_ORIGIN: { value: process.env.APP_ORIGIN, required: true } }` in `neon.ts`.
 - A build contains the URLs of one branch. Build again for each branch, and before `neon deploy` when `neon.ts` has a Function `web`.
 - A handler that returns `undefined` for a `Schema.optional` key sends `null`. Use `Schema.optionalKey`.

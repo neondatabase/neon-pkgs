@@ -31,7 +31,5 @@ export const raceForLastSeat = (pool: Pool) =>
 With one seat left, the sorted result is `[201, 409]`.
 
 - Test concurrency with `race`. Calls in a `Promise.all` can run one after another, so that test can pass while the bug is there.
-- `hold` has to take a lock that every call waits for.
-- An `InconclusiveError` is neither a pass nor a failure. Change what its message names, and don't catch it.
-- Pass `countQueries` the pool that the code under test uses. Statements on another pool are not counted.
-- `rehearseMigration` commits. Give it the direct connection string of a disposable branch, and set `transaction` to what the project's migration tool does.
+- Don't catch `InconclusiveError`. It means that nothing was measured.
+- `rehearseMigration` commits. Pass a pool with a direct connection to a disposable branch that holds realistic data, and set `transaction` to what the project's migration tool does.

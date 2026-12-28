@@ -17,7 +17,7 @@ Set up Next.js with [NEXT-JS.md](../../NEXT-JS.md), and everything else with the
 
 ## Failed requests
 
-The browser client throws, although the type of its result has an `error`:
+The browser client throws, although the type of its result has an `error`. In this example, `./client` exports `createAuthClient(url)`, and `url` is `NEON_AUTH_BASE_URL`:
 
 ```ts
 import { isAuthApiError } from "@neon/auth";
@@ -36,5 +36,5 @@ export async function signIn(email: string, password: string) {
 }
 ```
 
-- The functions of `createNeonAuth()` and the client with `SupabaseAuthAdapter()` return `{ data, error }` instead, so check `error` there.
-- `code` is not the code from the Better Auth docs. The browser client has that one in `error.error.code` (type `AuthHttpError`). A sign-up with a known email has the `code` `validation_failed` and the Better Auth code `USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL`.
+- The functions of `createNeonAuth()` and the client with `SupabaseAuthAdapter()` from `@neon/auth/vanilla/adapters` return `{ data, error }` instead, so check `error` there.
+- `code` is not the code from the Better Auth docs. The browser client has that one in `error.error.code` (type `AuthHttpError`): a sign-up with a known email has `validation_failed` and `USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL`.
