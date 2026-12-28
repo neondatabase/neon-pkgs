@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { type Branch, type NeonClient, NeonClientError } from "@neon/sdk";
-import { createProjectBranch, type Operation } from "@neon/sdk/raw";
+import {
+	type Branch,
+	type NeonClient,
+	NeonClientError,
+	type Operation,
+} from "@neon/sdk";
 import * as z from "zod";
 import {
 	bindTool,
@@ -51,6 +55,22 @@ const discardTemporaryBranch = async (
 	}
 };
 
+function assertCreatedBranch(
+	body: unknown,
+): asserts body is { branch: Branch; operations: Operation[] } {
+	if (
+		typeof body !== "object" ||
+		body === null ||
+		!("branch" in body) ||
+		!("operations" in body) ||
+		!Array.isArray(body.operations)
+	) {
+		throw new NeonClientError(
+			"The Neon API answered a branch creation without its branch or operations.",
+		);
+	}
+}
+
 /**
  * Creates a branch with a 0.25 CU read-write compute and runs `use` on it once
  * it is ready. If waiting for readiness or `use` fails, the branch is deleted and
@@ -63,22 +83,25 @@ export const withTemporaryBranch = async <T>(
 	signal: AbortSignal | undefined,
 	use: (branch: Branch) => Promise<T>,
 ): Promise<T> => {
-	const created = await createProjectBranch({
-		client: neonClient.client,
-		path: { project_id: projectId },
-		body: {
-			...(name === undefined ? {} : { branch: { name } }),
-			endpoints: [
-				{
-					type: "read_write",
-					autoscaling_limit_min_cu: 0.25,
-					autoscaling_limit_max_cu: 0.25,
-				},
-			],
+	// `branches.create` does not return the operations that cleanup has to wait for.
+	const created = await neonClient.request(
+		{
+			method: "POST",
+			path: `/projects/${encodeURIComponent(projectId)}/branches`,
+			body: {
+				...(name === undefined ? {} : { branch: { name } }),
+				endpoints: [
+					{
+						type: "read_write",
+						autoscaling_limit_min_cu: 0.25,
+						autoscaling_limit_max_cu: 0.25,
+					},
+				],
+			},
 		},
-		throwOnError: true,
-		signal,
-	});
+		{ signal },
+	);
+	assertCreatedBranch(created);
 	try {
 		await neonClient.operations.waitFor(
 			{ operations: created.operations },
