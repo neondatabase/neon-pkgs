@@ -4,8 +4,9 @@ import {
 	type SealedLiveQuery,
 	type SealedSubset,
 } from "@neon/realtime/server";
-import { and, eq, gte, sql } from "drizzle-orm";
+import { and, count, eq, gte, sql } from "drizzle-orm";
 import {
+	alias,
 	bigint,
 	boolean,
 	char,
@@ -105,6 +106,72 @@ afterEach(() => {
 });
 
 describe("concrete Drizzle query adapter", () => {
+	it("rejects directly selected number-mode bigint values before sealing", async () => {
+		const notes = pgTable("number_notes", {
+			id: bigint("id", { mode: "number" }).primaryKey(),
+		});
+		const realtime = createRealtime({
+			secret: SECRET,
+			db: "app",
+			adapter: drizzleAdapter(),
+		});
+		const aliased = alias(notes, "aliased_notes");
+		const subquery = db.select().from(notes).as("selected_notes");
+		for (const query of [
+			db.select().from(notes),
+			db.select({ id: notes.id }).from(notes),
+			db.select({ id: aliased.id }).from(aliased),
+			db.select().from(subquery),
+		]) {
+			await expect(realtime.seal({ query })).rejects.toThrow(
+				/selected field "id" uses unsupported bigint.*mode: "number"/,
+			);
+		}
+	});
+
+	it("accepts bigint-mode values and does not reject unselected number-mode columns", () => {
+		const notes = pgTable("bigint_notes", {
+			id: bigint("id", { mode: "bigint" }).primaryKey(),
+			sequence: bigint("sequence", { mode: "number" }),
+		});
+		const query = db
+			.select({ id: notes.id })
+			.from(notes)
+			.where(eq(notes.sequence, 1));
+
+		expect(() => drizzleAdapter().prepare(query)).not.toThrow();
+	});
+
+	it("supports an SQL integer cast for number-valued counts without a Drizzle decoder", () => {
+		const query = db
+			.select({
+				total: sql<number>`cast(count(*) as integer)`.as("total"),
+			})
+			.from(messages);
+
+		expect(drizzleAdapter().prepare(query).sql).toContain(
+			'cast(count(*) as integer) as "total"',
+		);
+	});
+
+	it("does not execute or generically reject expression result decoders", () => {
+		const mapFromDriverValue = vi.fn(Number);
+		const query = db
+			.select({
+				id: sql<number>`${messages.id}`
+					.mapWith(mapFromDriverValue)
+					.as("id"),
+			})
+			.from(messages);
+		const aggregate = db
+			.select({ total: count().as("total") })
+			.from(messages);
+
+		expect(() => drizzleAdapter().prepare(query)).not.toThrow();
+		expect(() => drizzleAdapter().prepare(aggregate)).not.toThrow();
+		expect(mapFromDriverValue).not.toHaveBeenCalled();
+	});
+
 	it("builds typed subset callbacks over the parent's selected output", async () => {
 		const adapter = drizzleAdapter();
 		const prepare = vi.fn(adapter.prepare);
@@ -385,7 +452,7 @@ describe("concrete Drizzle query adapter", () => {
 		const grouped = db
 			.select({
 				body: messages.body,
-				count: sql<number>`count(*)`.as("count"),
+				count: sql<number>`cast(count(*) as integer)`.as("count"),
 			})
 			.from(messages)
 			.groupBy(messages.body)

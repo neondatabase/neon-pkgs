@@ -3,6 +3,9 @@
 Drizzle ORM adapter for [`@neon/realtime`](../realtime). It turns a concrete
 Drizzle PostgreSQL select into the parameterized SQL accepted by the Realtime
 backend SDK while preserving Drizzle's inferred result-row type.
+It does not execute Drizzle's result decoders; see the
+[result decoding contract](#match-drizzle-result-values-in-the-browser) for
+unsupported bigint number mode and Drizzle count conversions.
 
 > **Status:** Realtime is experimental. Its APIs may change before a stable
 > release.
@@ -135,8 +138,57 @@ The preset keeps PostgreSQL `date` as a string and interprets zone-less
 values use the core node-postgres-compatible defaults.
 
 Realtime deliberately selects one parser per PostgreSQL OID. It does not
-carry Drizzle's per-column modes to the browser. Applications using `date({
-mode: "date" })`, string-mode timestamps, `bigint` number/BigInt modes, numeric
-number/BigInt modes, or custom column decoders must register the corresponding
-OID override themselves and ensure SSR-hydrated values use the same
-representation.
+execute Drizzle's result decoders, including column `mapFromDriverValue()`
+methods and SQL `.mapWith()` callbacks. Drizzle's inferred TypeScript row type
+does not configure or validate the Realtime client's runtime values. Applications
+must align the client's parsers, optimistic values and SSR-hydrated values with
+the selected types. OID overrides affect every value of that PostgreSQL type on
+the client, not one selected column.
+
+### Bigint columns and counts
+
+Directly selected `bigint({ mode: "number" })` columns are unsupported and the
+adapter rejects them before sealing. Drizzle normally converts their `int8`
+results to `number`; Realtime does not run that conversion. This check covers
+direct column selections, not columns wrapped in arbitrary SQL expressions.
+
+Drizzle's `count()` and `countDistinct()` also infer `number` through
+`.mapWith(Number)`, while PostgreSQL returns `int8`. Their number decoding is
+unsupported and is not reliably detected by the adapter. A TypeScript annotation
+such as ``sql<number>`count(*)` `` does not change the PostgreSQL result type or
+perform a runtime conversion.
+
+The core client decodes `int8` as a string. The client factory from
+`@neon/realtime-tanstack` instead decodes it as `bigint`. With that factory, use
+bigint-mode columns and stringify bigint collection keys, since TanStack DB
+accepts only string or number keys:
+
+```ts
+import { bigint } from "drizzle-orm/pg-core";
+
+const notes = pgTable("notes", {
+  id: bigint("id", { mode: "bigint" }).primaryKey(),
+});
+// Realtime row: { id: bigint }; TanStack getKey: (row) => String(row.id)
+```
+
+For a number-valued count, change the SQL result to `integer` explicitly, only
+when the count fits PostgreSQL's signed 32-bit integer range:
+
+```ts
+import { sql } from "drizzle-orm";
+
+const query = db.select({
+  total: sql<number>`cast(count(*) as integer)`.as("total"),
+}).from(messages);
+```
+
+Both client presets decode PostgreSQL `integer` as `number`. The cast fails in
+PostgreSQL if the count exceeds that range; it does not silently lose precision.
+For larger counts with the TanStack preset, use an explicitly bigint-typed SQL
+expression such as ``sql<bigint>`count(*)`.as("total")``.
+
+Other column modes, including `date({ mode: "date" })`, string-mode timestamps,
+numeric number/BigInt modes and custom decoders, still require corresponding
+client parser configuration. The `drizzleParsers` preset is a partial set of OID
+overrides, not an implementation of arbitrary Drizzle result decoding.

@@ -4,7 +4,7 @@ import {
 	type RealtimeAdapter,
 } from "@neon/realtime/server";
 import {
-	assertResultNamesMatchSelection,
+	assertCompatibleSelection,
 	type ConcretePgSelectQuery,
 } from "./compat.js";
 import {
@@ -29,7 +29,7 @@ export function drizzleAdapter(): RealtimeAdapter<
 		subsets: Object.freeze({ create: createDrizzleSubsetContext }),
 		prepare(query: ConcretePgSelectQuery) {
 			const compiled = query.toSQL();
-			assertResultNamesMatchSelection(query);
+			assertCompatibleSelection(query);
 			return Object.freeze({
 				sql: compiled.sql,
 				parameters: Object.freeze(

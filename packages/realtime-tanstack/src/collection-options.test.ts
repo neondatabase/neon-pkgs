@@ -7,6 +7,7 @@ import type {
 	MaterializedLiveQuerySubscription,
 	OnDemandLiveQueryOptions,
 	OnDemandLiveQuerySubscription,
+	PostgreSQLParsers,
 	QuerySealer,
 	RawLiveQueryOptions,
 	RawLiveQueryRow,
@@ -25,6 +26,7 @@ import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import {
 	type RealtimeCollectionUtils,
 	realtimeCollectionOptions,
+	tanstackParsers,
 } from "./index.js";
 
 interface MessageRow {
@@ -41,6 +43,35 @@ afterEach(async () => {
 });
 
 describe("Realtime TanStack DB collection", () => {
+	it.each([
+		{ oid: 20, text: "9223372036854775807", value: 9223372036854775807n },
+		{ oid: 23, text: "2147483647", value: 2147483647 },
+	])("loads OID $oid values with the documented parser and string key", async ({
+		oid,
+		text,
+		value,
+	}) => {
+		const wire = wireClient(tanstackParsers);
+		const collection = createCollection(
+			realtimeCollectionOptions({
+				id: "integer-representations",
+				client: wire.client,
+				query: query<{ id: bigint | number; title: string }>("integer"),
+				getKey: (row) => String(row.id),
+			}),
+		);
+		cleanups.push(async () => {
+			await collection.cleanup();
+			wire.client.close();
+		});
+		const preload = collection.preload();
+		wire.baseline(oid, text);
+		await preload;
+
+		expect(collection.status).toBe("ready");
+		expect(collection.get(text)).toMatchObject({ id: value });
+	});
+
 	it("ignores moves in its unordered keyed collection without deleting rows", async () => {
 		const client = new TestClient<MessageRow>();
 		const collection = createTestCollection(client);
@@ -910,7 +941,7 @@ function identity<T>(value: T): T {
 }
 
 /** Fake transport only: subscriptions, decoding, and reconciliation are real. */
-function wireClient() {
+function wireClient(parsers?: PostgreSQLParsers) {
 	const listeners = new Map<
 		string,
 		(event: { readonly data: unknown }) => void
@@ -931,6 +962,7 @@ function wireClient() {
 	vi.stubGlobal("WebSocket", FakeWebSocket);
 	const client = createRealtimeClient({
 		url: "ws://live.test",
+		parsers,
 	});
 	const receive = (message: object) => {
 		listeners.get("message")?.({ data: JSON.stringify(message) });
@@ -938,7 +970,7 @@ function wireClient() {
 	return {
 		client,
 		receive,
-		baseline: () => {
+		baseline: (idTypeOid = 23, id = "1") => {
 			receive({ type: "ready" });
 			receive({
 				type: "subscribed",
@@ -947,7 +979,12 @@ function wireClient() {
 				epoch: "1",
 				first_sequence: "1",
 				columns: [
-					{ name: "id", type_oid: 23, typmod: -1, codec: "pg_text" },
+					{
+						name: "id",
+						type_oid: idTypeOid,
+						typmod: -1,
+						codec: "pg_text",
+					},
 					{
 						name: "title",
 						type_oid: 25,
@@ -971,7 +1008,7 @@ function wireClient() {
 				type: "baseline_sync_batch",
 				...target,
 				index: 0,
-				rows: [{ row_key: "a".repeat(64), values: ["1", "before"] }],
+				rows: [{ row_key: "a".repeat(64), values: [id, "before"] }],
 			});
 			receive({ type: "baseline_sync_end", ...target, batch_count: 1 });
 		},
@@ -1227,10 +1264,10 @@ class SilentWebSocket {
 	}
 }
 
-function query(
+function query<Row = MessageRow>(
 	queryId: string,
 	secondsFromNow = 3_000,
-): SealedLiveQuery<MessageRow> {
+): SealedLiveQuery<Row> {
 	return {
 		capability: compactJwe(queryId),
 		queryFingerprint: "11".repeat(32),
