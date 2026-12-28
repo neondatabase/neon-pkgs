@@ -268,8 +268,7 @@ export type NativeTraceResult = {
 	warnings: string[];
 };
 
-export const bytes = (n: number): string =>
-	`${(n / (1024 * 1024)).toFixed(1)} MiB`;
+const bytes = (n: number): string => `${(n / (1024 * 1024)).toFixed(1)} MiB`;
 
 const invalid = (message: string, cause?: unknown): PlatformError =>
 	new PlatformError(

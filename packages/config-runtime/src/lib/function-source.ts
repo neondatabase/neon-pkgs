@@ -11,7 +11,6 @@ import {
 	type ResolvedFunctionConfig,
 } from "@neon/config";
 import { unixMode } from "./function-zip.js";
-import { bytes, DEFAULT_ARCHIVE_LIMITS } from "./native-packages.js";
 import { fileHandleMode } from "./python/unix-modes.js";
 
 export type UnbundledVia = "none" | "no-bundle";
@@ -125,21 +124,33 @@ export async function bundleAsIs(
 	return { [name]: await readBundleFile(fn.source) };
 }
 
+// Node's error for a file over 2 GiB gives its size but not its name.
+const nameTooLargeFile =
+	(path: string) =>
+	(cause: unknown): never => {
+		if (
+			cause instanceof RangeError &&
+			"code" in cause &&
+			cause.code === "ERR_FS_FILE_TOO_LARGE"
+		) {
+			throw new PlatformError(
+				ErrorCode.InvalidConfig,
+				`${path} is over 2 GiB, too large to read. A deployed function may hold 1 GiB uncompressed. ` +
+					"Move the file out of the function's source directory.",
+				{ cause },
+			);
+		}
+		throw cause;
+	};
+
 async function readBundleFile(path: string): Promise<Uint8Array> {
 	// One handle for the bytes and the mode, so both describe the same file even if the
 	// path is replaced while the bundle is read.
 	const handle = await open(path, "r");
 	try {
-		// Before reading: Node cannot read a file over 2 GiB, and its error names no file.
-		const { size } = await handle.stat();
-		if (size > DEFAULT_ARCHIVE_LIMITS.maxTotalBytes) {
-			throw new PlatformError(
-				ErrorCode.InvalidConfig,
-				`${path} is ${bytes(size)}, more than a whole function archive may hold uncompressed ` +
-					`(${bytes(DEFAULT_ARCHIVE_LIMITS.maxTotalBytes)}). Move it out of the function's source directory.`,
-			);
-		}
-		const data = new Uint8Array(await handle.readFile());
+		const data = new Uint8Array(
+			await handle.readFile().catch(nameTooLargeFile(path)),
+		);
 		// Keep the public file map byte-only. The mode follows these bytes, not the
 		// path, so replacing a file cannot inherit its executable permission.
 		Object.defineProperty(data, unixMode, {
