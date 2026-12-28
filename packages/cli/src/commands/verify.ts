@@ -50,7 +50,7 @@ export const builder = (argv: yargs.Argv) =>
 			},
 			"temporary-branch": {
 				describe:
-					"Run everything on a temporary child of the linked branch: apply and check the pending migrations as --migration does, then run the type check and tests, or the command after --, there with only its credentials",
+					"Run everything on a temporary child of the linked branch: apply and check the pending migrations as --migration does, then run the type check and tests, or the command after --, with only the credentials of that branch",
 				type: "boolean",
 				default: false,
 			},
