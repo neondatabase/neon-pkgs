@@ -408,6 +408,22 @@ describe("getNeonModelCapabilities", () => {
 		);
 	});
 
+	it("drops sampling and penalties for amazon-ergo-1-0, and keeps seed, stop, and reasoningEffort", () => {
+		for (const id of ["amazon-ergo-1-0", "databricks-amazon-ergo-1-0"]) {
+			expect({ id, ...getNeonModelCapabilities(id) }).toEqual({
+				id,
+				family: "other",
+				supportsTemperature: false,
+				supportsTopP: false,
+				temperatureTopPMutuallyExclusive: false,
+				supportsPenalties: false,
+				supportsSeed: true,
+				supportsStopSequences: true,
+				supportsReasoningEffort: true,
+			});
+		}
+	});
+
 	it("flags an unrecognised Claude id so the warning can hedge", () => {
 		// The id shape from Anthropic's own docs, which `(string & {})` accepts.
 		expect(

@@ -99,6 +99,8 @@ export const NEON_MODELS_DEV_IDS = [
 	"deepseek-v4-1-flash-1017",
 	"deepseek-v4-1-flash-1017-fast",
 	"deepseek-v4-1-flash-1214-fast",
+	// Amazon (unified MLflow endpoint)
+	"amazon-ergo-1-0",
 ] as const;
 
 export type NeonCatalogModelId = (typeof NEON_MODELS_DEV_IDS)[number];
