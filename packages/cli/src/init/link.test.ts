@@ -164,10 +164,15 @@ describe("runAuthenticatedLink", () => {
 		await runAuthenticatedLink(props());
 
 		expect(oauth.rotations()).toBe(1);
-		expect(api.seenTokens()).toHaveLength(3);
-		expect(api.seenTokens()[0]).toBe(rejected);
-		expect(api.seenTokens()[1]).not.toBe(rejected);
-		expect(api.seenTokens()[2]).toBe(api.seenTokens()[1]);
+		const [, , refreshed] = api.seenTokens();
+		expect(refreshed).not.toBe(rejected);
+		// The rejected token is sent twice before the refresh.
+		expect(api.seenTokens()).toEqual([
+			rejected,
+			rejected,
+			refreshed,
+			refreshed,
+		]);
 		expect(JSON.parse(readFileSync(join(root, ".neon"), "utf8"))).toEqual({
 			orgId: "org-1",
 			projectId: "project-1",
@@ -183,7 +188,7 @@ describe("runAuthenticatedLink", () => {
 			"Authentication failed.",
 		);
 		expect(oauth.rotations()).toBe(1);
-		expect(api.seenTokens()).toHaveLength(2);
+		expect(api.seenTokens()).toHaveLength(4);
 	});
 
 	test("a project the signed-in account cannot see names the account and the commands that switch it", async () => {
