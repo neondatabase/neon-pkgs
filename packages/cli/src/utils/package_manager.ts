@@ -719,6 +719,8 @@ export const runCommandWithDetail = (
 		shell?: boolean;
 		/** Ends the child. The result still waits until it is gone. */
 		signal?: AbortSignal;
+		/** Sends all output of the child to stderr, for a command that prints JSON. */
+		toStderr?: boolean;
 	} = {},
 ): Promise<CommandResult> =>
 	new Promise((resolvePromise) => {
@@ -729,7 +731,7 @@ export const runCommandWithDetail = (
 			cwd,
 			stdio: [
 				"inherit",
-				pipeUnlessTerminal(process.stdout),
+				options.toStderr ? "pipe" : pipeUnlessTerminal(process.stdout),
 				pipeUnlessTerminal(process.stderr),
 			],
 			shell: options.shell ?? process.platform === "win32",
@@ -752,7 +754,12 @@ export const runCommandWithDetail = (
 				}
 			});
 		};
-		if (child.stdout) forward(child.stdout, process.stdout);
+		if (child.stdout) {
+			forward(
+				child.stdout,
+				options.toStderr ? process.stderr : process.stdout,
+			);
+		}
 		if (child.stderr) forward(child.stderr, process.stderr);
 		// Callers may `process.exit` right after a failure, which drops writes still queued
 		// for a pipe. An empty write's callback runs once everything before it is flushed.

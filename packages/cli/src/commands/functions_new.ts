@@ -3,6 +3,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { ensureCliUv } from "@neon/config-runtime";
 import prompts from "prompts";
 import { recordScaffoldedTemplate } from "../analytics.js";
+import { classify, isCodeAt } from "../config_source.js";
 import { canPrompt, experimentalEnabled } from "../env.js";
 import { resolveEnvFilePath } from "../env_file.js";
 import { didYouMean, REDACTED_INVALID_VALUE } from "../errors.js";
@@ -29,6 +30,7 @@ import {
 import {
 	describeRegistrySources,
 	openRegistry,
+	openViteRegistry,
 	type Registry,
 } from "../functions/source.js";
 import {
@@ -178,8 +180,32 @@ const writeTemplates = (
 		},
 	);
 
-export const listTemplates = async (props: OutputProps): Promise<void> => {
-	writeTemplates(props, (await openRegistry()).entries);
+/** `own` has the versions for a `@neon/vite` project, which replace the plain ones. */
+export const templateEntries = (
+	registry: Registry,
+	own: Registry | undefined,
+): RegistryIndexEntry[] => {
+	const ids = new Set(own?.entries.map((entry) => entry.id));
+	return [
+		...(own?.entries ?? []),
+		...registry.entries.filter((entry) => !ids.has(entry.id)),
+	];
+};
+
+export const listTemplates = async (
+	props: OutputProps & { contextFile?: string },
+): Promise<void> => {
+	const location = {
+		cwd: process.cwd(),
+		...(props.contextFile ? { contextFile: props.contextFile } : {}),
+	};
+	const configPath = projectConfigPath(location);
+	const root = configPath ? dirname(configPath) : projectDir(location);
+	const own =
+		experimentalEnabled() && dependsOn(root, "@neon/vite")
+			? await openViteRegistry()
+			: undefined;
+	writeTemplates(props, templateEntries(await openRegistry(), own));
 };
 
 const unknownTemplate = (id: string, registry: Registry): Error => {
@@ -253,6 +279,16 @@ export const assertSlug = (slug: string | undefined): void => {
 	throw new Error(
 		`"${slug}" is not a valid function slug: use 1-20 lowercase letters and digits, no hyphens.` +
 			(suggestion ? ` Try "${suggestion}".` : ""),
+	);
+};
+
+/** The variables that the code of a `neon.ts` reads as `process.env.NAME`. */
+const environmentRead = (source: string): Set<string> => {
+	const kinds = classify(source);
+	return new Set(
+		[...source.matchAll(/\bprocess\.env\.(\w+)/g)].flatMap((match) =>
+			isCodeAt(kinds, match.index) && match[1] ? [match[1]] : [],
+		),
 	);
 };
 
@@ -372,13 +408,11 @@ export const scaffoldFromTemplate = async (
 	}
 
 	// The project sets what its neon.ts reads already, such as the address of the app.
-	const neonTs =
+	const known =
 		options.add?.vite && existsSync(configPath)
-			? readFileSync(configPath, "utf8")
-			: "";
-	const toSet = template.environment.filter(
-		({ name }) => !new RegExp(`\\bprocess\\.env\\.${name}\\b`).test(neonTs),
-	);
+			? environmentRead(readFileSync(configPath, "utf8"))
+			: new Set<string>();
+	const toSet = template.environment.filter(({ name }) => !known.has(name));
 	const envExample = planEnvExample(projectRoot, toSet);
 	if (
 		registration?.source !== undefined &&
@@ -476,9 +510,10 @@ export const scaffoldFromTemplate = async (
 			? formatScriptCommand(pm, projectRoot, "dev")
 			: undefined;
 	const dev = ownDev ?? `${cli} dev`;
-	const ownDeploy = options.add?.vite
-		? formatScriptCommand(pm, projectRoot, "deploy")
-		: undefined;
+	const ownDeploy =
+		options.add?.vite && !options.config
+			? formatScriptCommand(pm, projectRoot, "deploy")
+			: undefined;
 	const functions = plan.functions.map((fn) => ({
 		slug: fn.slug,
 		name: fn.name,

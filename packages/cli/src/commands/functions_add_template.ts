@@ -1,12 +1,14 @@
 import {
 	existsSync,
 	mkdirSync,
+	readdirSync,
 	readFileSync,
 	realpathSync,
+	rmdirSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, posix, resolve } from "node:path";
 import { recordScaffoldedTemplate } from "../analytics.js";
 import {
 	ConfigEditError,
@@ -17,13 +19,19 @@ import { renderNeonConfig } from "../config_template.js";
 import { canPrompt, experimentalEnabled } from "../env.js";
 import { didYouMean } from "../errors.js";
 import type { LoadedFeature } from "../functions/feature.js";
-import { openRegistry, openViteRegistry } from "../functions/source.js";
+import type { RegistryIndexEntry } from "../functions/registry.js";
+import {
+	openRegistry,
+	openViteRegistry,
+	type Registry,
+} from "../functions/source.js";
 import { formatInitDone, printInitDone } from "../init/chrome.js";
 import { log } from "../log.js";
 import { projectConfigPath, projectDir } from "../project.js";
 import { getCliName } from "../utils/cli_name.js";
 import {
 	dependsOn,
+	formatInstallCommand,
 	installArgs,
 	LOCKFILE_NAMES,
 	type PackageManager,
@@ -41,6 +49,7 @@ import {
 	printNewFunction,
 	scaffoldFromTemplate,
 	structured,
+	templateEntries,
 } from "./functions_new.js";
 
 export type AddTemplateProps = OutputProps & {
@@ -68,55 +77,38 @@ export const addTemplate = async (props: AddTemplateProps): Promise<void> => {
 			join(projectDir(location), "neon.ts"));
 	const projectRoot = dirname(configPath);
 
-	const viteRegistry = experimentalEnabled()
-		? await openViteRegistry()
-		: undefined;
+	// Keeps the output of the package manager out of the JSON on stdout.
+	const run: typeof runCommandWithDetail = (cmd, args, cwd, env, options) =>
+		runCommandWithDetail(cmd, args, cwd, env, {
+			...options,
+			toStderr: structured(props),
+		});
+
 	const vite = experimentalEnabled() && dependsOn(projectRoot, "@neon/vite");
-	const viteEntry = viteRegistry?.entries.find((entry) => entry.id === id);
-	const loaded = viteEntry && (await viteRegistry?.loadFeature(viteEntry));
-	if (loaded) {
-		if (!vite) {
+	const own = vite ? await openViteRegistry() : undefined;
+	const entry = own?.entries.find((candidate) => candidate.id === id);
+	const feature = entry && (await own?.loadFeature(entry));
+	if (own && feature) {
+		if (props.slug ?? props.operation ?? props.allOperations) {
 			throw new Error(
-				`${id} needs a project with @neon/vite. In this one, use \`${getCliName()} functions add --template ${loaded.feature.plain}\`.`,
+				`${id} is more than one function, so it takes no slug and no operation. Run \`${getCliName()} functions add --template ${id}\`.`,
 			);
 		}
-		if (props.slug !== undefined) {
-			throw new Error(
-				`${id} is more than one function, so it takes no slug. Run \`${getCliName()} functions add --template ${id}\`.`,
-			);
-		}
-		const result = await addFeature(loaded, {
+		const result = await addFeature(feature, {
 			configPath,
 			projectRoot,
 			install: props.install,
+			run,
 		});
-		if (viteRegistry?.official) recordScaffoldedTemplate(id);
+		if (own.official) recordScaffoldedTemplate(id);
 		printFeature(props, result);
 		return;
 	}
 
-	const own = vite && viteEntry ? viteRegistry : undefined;
-	const registry = own ?? (await openRegistry());
-	if (!registry.entries.some((entry) => entry.id === id)) {
-		throw unknownTemplate(id, [
-			...registry.entries,
-			...((vite && viteRegistry?.entries) || []),
-		]);
-	}
-	if (own && viteEntry) {
-		const { sources } = await own.load(viteEntry);
-		const missing = missingImports(projectRoot, sources);
-		if (missing.length > 0) {
-			throw new Error(
-				`${id} imports ${missing.join(" and ")}, which this project doesn't have. Nothing was changed. \`${getCliName()} functions new ${id}\` installs the plain template.`,
-			);
-		}
-	} else if (vite) {
-		log.info(
-			"%s has no version for @neon/vite, so this is the plain template. It doesn't use the sign-in of the app.",
-			id,
-		);
-	}
+	const registry =
+		own && entry
+			? await checkedRegistry(own, entry, projectRoot)
+			: await plainRegistry(id, vite, own);
 	const result = await scaffoldFromTemplate({
 		template: id,
 		slug: props.slug,
@@ -127,9 +119,54 @@ export const addTemplate = async (props: AddTemplateProps): Promise<void> => {
 		contextFile: props.contextFile,
 		registry,
 		interactive: props.yes !== true && canPrompt(props),
+		run,
 		add: { vite },
 	});
 	printNewFunction(props, result);
+};
+
+/** `own`, once the project has everything that the template imports. */
+const checkedRegistry = async (
+	own: Registry,
+	entry: RegistryIndexEntry,
+	projectRoot: string,
+): Promise<Registry> => {
+	const loaded = await own.load(entry);
+	const missing = missingImports(projectRoot, loaded.sources);
+	if (missing.length > 0) {
+		throw new Error(
+			`${entry.id} imports ${missing.join(" and ")}, which this project doesn't have. Nothing was changed. \`${getCliName()} functions new ${entry.id}\` installs the plain template.`,
+		);
+	}
+	return { ...own, load: async () => loaded };
+};
+
+const plainRegistry = async (
+	id: string,
+	vite: boolean,
+	own: Registry | undefined,
+): Promise<Registry> => {
+	const registry = await openRegistry();
+	if (registry.entries.some((entry) => entry.id === id)) {
+		if (vite) {
+			log.info(
+				"%s has no version for @neon/vite, so this is the plain template. It doesn't use the sign-in of the app.",
+				id,
+			);
+		}
+		return registry;
+	}
+	if (!vite && experimentalEnabled()) {
+		const other = await openViteRegistry();
+		const entry = other?.entries.find((candidate) => candidate.id === id);
+		const loaded = entry && (await other?.loadFeature(entry));
+		if (loaded) {
+			throw new Error(
+				`${id} needs a project with @neon/vite. In this one, use \`${getCliName()} functions add --template ${loaded.feature.plain}\`.`,
+			);
+		}
+	}
+	throw unknownTemplate(id, templateEntries(registry, own));
 };
 
 const MAX_CLOSE_MATCHES = 5;
@@ -159,7 +196,7 @@ const unknownTemplate = (
 	id: string,
 	entries: readonly { id: string }[],
 ): Error => {
-	const ids = [...new Set(entries.map((entry) => entry.id))];
+	const ids = entries.map((entry) => entry.id);
 	const matches = closeMatches(id, ids);
 	const hint =
 		matches.length > 0
@@ -170,7 +207,7 @@ const unknownTemplate = (
 	);
 };
 
-/** What `files` import with `@/` that neither they nor the project have. */
+/** The files of the project that `files` import, and that neither of them has. */
 const missingImports = (
 	projectRoot: string,
 	files: ReadonlyMap<string, string>,
@@ -178,20 +215,21 @@ const missingImports = (
 	const own = new Set(
 		[...files.keys()].map((path) => path.replace(/\.tsx?$/, "")),
 	);
-	const imports = [...files.values()].flatMap((source) =>
-		[...source.matchAll(/ from "@\/([^"]+)"/g)].map(
-			([, path = ""]) => path,
+	const imported = [...files].flatMap(([file, source]) =>
+		[...source.matchAll(/ from "(@|\.{1,2})\/([^"]+)"/g)].map(
+			([, base = "", path = ""]) =>
+				base === "@"
+					? path
+					: posix.join(posix.dirname(file), base, path),
 		),
 	);
-	return [...new Set(imports)]
-		.filter(
-			(path) =>
-				!own.has(path) &&
-				![".ts", ".tsx", "/index.ts", "/index.tsx"].some((end) =>
-					existsSync(join(projectRoot, path + end)),
-				),
-		)
-		.map((path) => `@/${path}`);
+	return [...new Set(imported)].filter(
+		(path) =>
+			!own.has(path) &&
+			![".ts", ".tsx", "/index.ts", "/index.tsx"].some((end) =>
+				existsSync(join(projectRoot, path + end)),
+			),
+	);
 };
 
 type AddedFeature = {
@@ -214,7 +252,13 @@ const addFeature = async (
 		configPath,
 		projectRoot,
 		install,
-	}: { configPath: string; projectRoot: string; install: boolean },
+		run,
+	}: {
+		configPath: string;
+		projectRoot: string;
+		install: boolean;
+		run: typeof runCommandWithDetail;
+	},
 ): Promise<AddedFeature> => {
 	const { id } = feature;
 	const dependencies = undeclaredPackages(projectRoot, feature.dependencies);
@@ -239,13 +283,16 @@ const addFeature = async (
 	const stop = new AbortController();
 	const interrupt = () => stop.abort();
 	for (const name of STOP_SIGNALS) process.on(name, interrupt);
+	let cleanUp = "";
 	try {
 		for (const [path, contents] of files) undo.create(path, contents);
 		if (config.source !== undefined) {
 			writeFileSync(configPath, config.source);
 		}
 		if (install && dependencies.length > 0) {
-			const result = await runCommandWithDetail(
+			// npm takes back what it unpacked when it fails, but not when it is stopped.
+			cleanUp = ` \`${commandFrom(projectRoot, formatInstallCommand(pm))}\` cleans up node_modules.`;
+			const result = await run(
 				pm,
 				installArgs(pm, dependencies, {
 					exact: true,
@@ -265,7 +312,9 @@ const addFeature = async (
 	} catch (error) {
 		undo.restore();
 		const why = error instanceof Error ? error.message : String(error);
-		throw new Error(`${why} The files of the project are as they were.`);
+		throw new Error(
+			`${why} The files of the project are as they were.${cleanUp}`,
+		);
 	} finally {
 		for (const name of STOP_SIGNALS) process.off(name, interrupt);
 	}
@@ -355,21 +404,35 @@ const restorePoint = (projectRoot: string, configPath: string) => {
 		contents: existsSync(path) ? readFileSync(path) : undefined,
 	}));
 	const created: string[] = [];
+	const folders: string[] = [];
 	return {
 		create: (path: string, contents: string) => {
 			const target = join(projectRoot, path);
-			const folder = mkdirSync(dirname(target), { recursive: true });
-			if (folder !== undefined) created.push(folder);
+			for (
+				let folder = dirname(target);
+				!existsSync(folder);
+				folder = dirname(folder)
+			) {
+				folders.push(folder);
+			}
+			mkdirSync(dirname(target), { recursive: true });
 			writeFileSync(target, contents, { flag: "wx" });
 			created.push(target);
 		},
 		restore: () => {
-			for (const path of created) {
-				rmSync(path, { recursive: true, force: true });
+			for (const path of created) rmSync(path, { force: true });
+			// The deepest first. One that someone else has used since then stays.
+			for (const folder of folders.sort((a, b) => b.length - a.length)) {
+				if (existsSync(folder) && readdirSync(folder).length === 0) {
+					rmdirSync(folder);
+				}
 			}
 			for (const { path, contents } of before) {
 				if (contents === undefined) rmSync(path, { force: true });
-				else if (!contents.equals(readFileSync(path))) {
+				else if (
+					!existsSync(path) ||
+					!contents.equals(readFileSync(path))
+				) {
 					writeFileSync(path, contents);
 				}
 			}

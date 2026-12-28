@@ -127,6 +127,7 @@ const viteProject = (neonTs = NEON_TS) => {
 	);
 	write("neon.ts", neonTs);
 	write("server/auth.ts", "export const tokenAuth = (run) => run;\n");
+	write("server/db/index.ts", "export const db = {};\n");
 };
 
 /** Every file of the project with its contents, without `node_modules`. */
@@ -343,16 +344,34 @@ describe("in a project with @neon/vite", { timeout: 60_000 }, () => {
 		);
 	});
 
+	test("lists its templates before the plain ones", async () => {
+		const ids = async (extra?: Record<string, string>) => {
+			const list = ["functions", "templates", "list", "-o", "json"];
+			const { stdout } = await neon(list, extra);
+			return JSON.parse(stdout).map(({ id }: { id: string }) => id);
+		};
+		const plain = await ids(FLAG);
+		viteProject();
+		expect(await ids()).toEqual(plain);
+		expect(await ids(FLAG)).toEqual([
+			"hello",
+			"photo-upload",
+			...plain.filter((id: string) => id !== "hello"),
+		]);
+	});
+
 	test("refuses a template whose imports the project doesn't have", async () => {
 		viteProject();
 		rmSync(join(project, "server"), { recursive: true });
 		const before = contents();
 		const one = await add(["--template", "hello"], FLAG);
 		expect(one.stderr).toBe(
-			"ERROR: hello imports @/server/auth, which this project doesn't have. Nothing was changed. `neon functions new hello` installs the plain template.\n",
+			"ERROR: hello imports server/auth, which this project doesn't have. Nothing was changed. `neon functions new hello` installs the plain template.\n",
 		);
 		const feature = await add(["--template", "photo-upload"], FLAG);
-		expect(feature.stderr).toContain("imports @/server/auth");
+		expect(feature.stderr).toContain(
+			"imports server/auth and server/db, which",
+		);
 		expect(contents()).toEqual(before);
 	});
 });
@@ -393,6 +412,18 @@ describe("a template with files for several places", {
   3. npm run setup`);
 	});
 
+	test("prints only JSON on stdout, also while it installs", async () => {
+		viteProject();
+		const { stdout, stderr } = await addPhotos(["-o", "json"]);
+		expect(JSON.parse(stdout)).toMatchObject({
+			template: "photo-upload",
+			config: { path: "neon.ts", changes: ["added buckets.photos"] },
+			dependencies: ["tiny-photos@1.2.3"],
+			installed: true,
+		});
+		expect(stderr).toContain("packages in");
+	});
+
 	test("puts everything back when the packages can't be installed", async () => {
 		viteProject();
 		write(
@@ -407,7 +438,7 @@ describe("a template with files for several places", {
 		);
 		expect(code).toBe(1);
 		expect(stderr).toContain(
-			"ERROR: Could not install the packages of photo-upload with npm (E404). The files of the project are as they were.\n",
+			"ERROR: Could not install the packages of photo-upload with npm (E404). The files of the project are as they were. `npm install` cleans up node_modules.\n",
 		);
 		expect(contents()).toEqual(before);
 	});
@@ -423,14 +454,19 @@ describe("a template with files for several places", {
 					if (!url?.startsWith("/slow/")) return;
 					npmRegistry.off("request", stop);
 					expect(contents()).not.toEqual(before);
+					write("web/other.ts", "someone else's\n");
 					child.kill("SIGTERM");
 				}),
 		);
 		expect(code).toBe(1);
 		expect(stderr).toContain(
-			"ERROR: Interrupted. The files of the project are as they were.\n",
+			"ERROR: Interrupted. The files of the project are as they were. `npm install` cleans up node_modules.\n",
 		);
-		expect(contents()).toEqual(before);
+		expect(contents()).toEqual({
+			...before,
+			web: "",
+			"web/other.ts": "someone else's\n",
+		});
 	});
 
 	test("changes nothing when a file exists", async () => {
@@ -492,7 +528,9 @@ describe("a template with files for several places", {
 		});
 		expect(Object.keys(contents())).toEqual(["package.json"]);
 		viteProject();
-		const slug = await add(["photos", "--template", "photo-upload"], FLAG);
-		expect(slug.stderr).toContain("so it takes no slug");
+		for (const args of [["photos"], ["--operation", "read"]]) {
+			const { stderr } = await addPhotos(args);
+			expect(stderr).toContain("so it takes no slug and no operation");
+		}
 	});
 });

@@ -586,8 +586,14 @@ export const declaredBucket = (
 	const object = buckets && objectOf(parsed, buckets);
 	const entry = object && findEntry(object, name);
 	if (!entry) return undefined;
-	const text = source.slice(entry.start, entry.end).replace(/\s/g, "");
-	return /:\{(access:["']private["'],?)?\}$/.test(text) ? "private" : "other";
+	const bucket = entryObject(source, parsed.kinds, entry);
+	return bucket?.entries.every(
+		({ key, valueStart, valueEnd }) =>
+			key === "access" &&
+			/^["']private["']$/.test(source.slice(valueStart, valueEnd)),
+	)
+		? "private"
+		: "other";
 };
 
 const renderTrigger = (
