@@ -10,7 +10,7 @@ import {
 	rmSync,
 	writeFileSync,
 } from "node:fs";
-import { dirname, join, posix, resolve } from "node:path";
+import { dirname, join, posix, relative, resolve } from "node:path";
 import { recordScaffoldedTemplate } from "../analytics.js";
 import {
 	ConfigEditError,
@@ -43,7 +43,7 @@ import {
 	undeclaredPackages,
 } from "../utils/package_manager.js";
 import { writer } from "../writer.js";
-import { commandFrom, installCommandFrom } from "./config.js";
+import { commandFrom, shellQuote } from "./config.js";
 import { displayPath } from "./env_output.js";
 import {
 	assertSlug,
@@ -93,7 +93,7 @@ export const addTemplate = async (props: AddTemplateProps): Promise<void> => {
 	if (own && entry && feature) {
 		if (props.slug ?? props.operation ?? props.allOperations) {
 			throw new Error(
-				`${id} is more than one function, so it takes no slug and no operation. Run \`${getCliName()} functions add --template ${id}\`.`,
+				`${id} adds files to the app, not a function, so it takes no slug, --operation or --all-operations. Run \`${getCliName()} functions add --template ${id}\`.`,
 			);
 		}
 		const files = await own.loadFeatureFiles(entry, feature);
@@ -238,6 +238,8 @@ const missingImports = (
 type AddedFeature = {
 	feature: Feature;
 	configPath: string;
+	action: "created" | "updated";
+	/** Empty when neon.ts has the buckets already, or can't be edited. */
 	changes: string[];
 	packageManager: PackageManager;
 	/** The packages that the project did not have. */
@@ -280,9 +282,11 @@ const addFeature = async (
 			`${id} imports ${missing.join(" and ")}, which this project doesn't have. Nothing was changed.`,
 		);
 	}
+	const created = !existsSync(configPath);
 	const config = planBuckets(feature, configPath);
 
 	const pm = resolvePackageManager(projectRoot);
+	const folder = relative(process.cwd(), projectRoot);
 	const undo = restorePoint(projectRoot, configPath);
 	const stop = new AbortController();
 	const interrupt = () => stop.abort();
@@ -326,31 +330,32 @@ const addFeature = async (
 	return {
 		feature,
 		configPath,
+		action: created ? "created" : "updated",
 		changes: config.changes,
 		packageManager: pm,
 		dependencies,
 		installed: install,
 		steps: [
+			// The paths and the commands below are for the folder of neon.ts.
+			...(folder === "" ? [] : [`cd ${shellQuote(folder)}`]),
 			...(install || dependencies.length === 0
 				? []
 				: [
-						installCommandFrom(projectRoot, pm, dependencies, {
+						formatInstallCommand(pm, dependencies, {
 							exact: true,
+							dir: projectRoot,
 						}),
 					]),
 			...config.steps,
 			...feature.steps,
 			...feature.scripts.map(([script = "", ...args]) =>
-				commandFrom(
-					projectRoot,
-					[
-						pm,
-						"run",
-						script,
-						...(pm === "npm" && args.length > 0 ? ["--"] : []),
-						...args,
-					].join(" "),
-				),
+				[
+					pm,
+					"run",
+					script,
+					...(pm === "npm" && args.length > 0 ? ["--"] : []),
+					...args,
+				].join(" "),
 			),
 		],
 	};
@@ -367,9 +372,11 @@ const planBuckets = (
 	const changes: string[] = [];
 	try {
 		for (const name of buckets) {
-			if (declaredBucket(source, name) === "other") {
+			const declared = declaredBucket(source, name);
+			if (declared === "private") continue;
+			if (declared === "other") {
 				throw new Error(
-					`${file} already declares buckets.${name}, and ${id} needs a private bucket with that name. Nothing was changed.`,
+					`buckets.${name} in ${file} is not declared as private, and ${id} stores private files in it. Rename that bucket, then run this again. Nothing was changed.`,
 				);
 			}
 			const edit = editNeonConfig(source, { kind: "bucket", name });
@@ -385,7 +392,7 @@ const planBuckets = (
 		return {
 			changes: [],
 			steps: [
-				`${file}: buckets: { ${entries} }. The files are only safe in a private bucket.`,
+				`${file}: add ${entries} to buckets. The files are only safe in a private bucket.`,
 			],
 		};
 	}
@@ -473,7 +480,10 @@ const printFeature = (props: OutputProps, result: AddedFeature): void => {
 			{
 				template: feature.id,
 				files: feature.files,
-				config: changes.length > 0 ? { path: config, changes } : null,
+				config:
+					changes.length > 0
+						? { path: config, action: result.action }
+						: null,
 				dependencies: result.dependencies,
 				installed: result.installed,
 				next_steps: steps,
@@ -494,7 +504,7 @@ const printFeature = (props: OutputProps, result: AddedFeature): void => {
 					label: "Config",
 					value:
 						changes.length > 0
-							? `${config} updated: ${changes.join(", ")}`
+							? `${config} ${result.action}: ${changes.join(", ")}`
 							: "not changed",
 				},
 				...(result.dependencies.length > 0

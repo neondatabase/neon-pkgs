@@ -582,7 +582,11 @@ export const declaredBucket = (
 	name: string,
 ): "private" | "other" | undefined => {
 	const parsed = parse(source);
-	const buckets = findEntry(parsed.root, "buckets");
+	const preview = findEntry(parsed.root, "preview");
+	const beta = preview && objectOf(parsed, preview);
+	const buckets =
+		findEntry(parsed.root, "buckets") ??
+		(beta && findEntry(beta, "buckets"));
 	const object = buckets && objectOf(parsed, buckets);
 	const entry = object && findEntry(object, name);
 	if (!entry) return undefined;

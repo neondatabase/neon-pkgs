@@ -147,7 +147,10 @@ const contents = (directory = project): Record<string, string> =>
 const neon = (
 	args: string[],
 	extra: Record<string, string> = {},
-	onStart?: (child: ChildProcess) => void,
+	{
+		cwd = project,
+		onStart,
+	}: { cwd?: string; onStart?: (child: ChildProcess) => void } = {},
 ) =>
 	new Promise<{ code: number | null; stdout: string; stderr: string }>(
 		(resolve, reject) => {
@@ -155,7 +158,7 @@ const neon = (
 				process.execPath,
 				[CLI, ...args, "--no-analytics"],
 				{
-					cwd: project,
+					cwd,
 					stdio: ["ignore", "pipe", "pipe"],
 					env: {
 						PATH: process.env.PATH ?? "",
@@ -257,7 +260,7 @@ describe("neon functions add --template", { timeout: 60_000 }, () => {
 		const neither = await add([]);
 		expect(neither.code).toBe(1);
 		expect(neither.stderr).toMatch(
-			/^neon functions add \[slug\][\s\S]*\nERROR: Not enough non-option arguments: got 0, need at least 1\n$/,
+			/^neon functions add \[slug\][\s\S]*\nERROR: Pass a slug, or --template <id> to install a template\n$/,
 		);
 	});
 
@@ -417,11 +420,26 @@ describe("a template with files for several places", {
 		const { stdout, stderr } = await addPhotos(["-o", "json"]);
 		expect(JSON.parse(stdout)).toMatchObject({
 			template: "photo-upload",
-			config: { path: "neon.ts", changes: ["added buckets.photos"] },
+			config: { path: "neon.ts", action: "updated" },
 			dependencies: ["tiny-photos@1.2.3"],
 			installed: true,
 		});
 		expect(stderr).toContain("packages in");
+	});
+
+	test("starts the edits in the folder of neon.ts", async () => {
+		viteProject();
+		write(".neon", "{}\n");
+		mkdirSync(join(project, "web"));
+		const { stdout } = await neon(
+			["functions", "add", "--template", "photo-upload", "--no-install"],
+			FLAG,
+			{ cwd: join(project, "web") },
+		);
+		expect(stdout.slice(stdout.indexOf("Next:"))).toMatch(
+			/^Next:\n {2}1\. cd \.\.\n {2}2\. npm install -E tiny-photos@1\.2\.3\n {2}3\. server/,
+		);
+		expect(existsSync(join(project, "web/photos.ts"))).toBe(true);
 	});
 
 	test("puts everything back when the packages can't be installed", async () => {
@@ -449,14 +467,16 @@ describe("a template with files for several places", {
 		const { code, stderr } = await neon(
 			["functions", "add", "--template", "photo-upload"],
 			{ ...FLAG, npm_config_registry: `${npmUrl}/slow` },
-			(child) =>
-				npmRegistry.on("request", function stop({ url }) {
-					if (!url?.startsWith("/slow/")) return;
-					npmRegistry.off("request", stop);
-					expect(contents()).not.toEqual(before);
-					write("web/other.ts", "someone else's\n");
-					child.kill("SIGTERM");
-				}),
+			{
+				onStart: (child) =>
+					npmRegistry.on("request", function stop({ url }) {
+						if (!url?.startsWith("/slow/")) return;
+						npmRegistry.off("request", stop);
+						expect(contents()).not.toEqual(before);
+						write("web/other.ts", "someone else's\n");
+						child.kill("SIGTERM");
+					}),
+			},
 		);
 		expect(code).toBe(1);
 		expect(stderr).toContain(
@@ -490,7 +510,7 @@ describe("a template with files for several places", {
 		const before = contents();
 		const refused = await addPhotos(["--no-install"]);
 		expect(refused.stderr).toBe(
-			"ERROR: neon.ts already declares buckets.photos, and photo-upload needs a private bucket with that name. Nothing was changed.\n",
+			"ERROR: buckets.photos in neon.ts is not declared as private, and photo-upload stores private files in it. Rename that bucket, then run this again. Nothing was changed.\n",
 		);
 		expect(contents()).toEqual(before);
 
@@ -512,7 +532,7 @@ describe("a template with files for several places", {
 			installed: false,
 			next_steps: [
 				"npm install -E tiny-photos@1.2.3",
-				'neon.ts: buckets: { photos: { access: "private" } }. The files are only safe in a private bucket.',
+				'neon.ts: add photos: { access: "private" } to buckets. The files are only safe in a private bucket.',
 				'server/index.ts: export * from "./photos";',
 				"npm run db:generate -- --name photos",
 				"npm run setup",
@@ -530,7 +550,9 @@ describe("a template with files for several places", {
 		viteProject();
 		for (const args of [["photos"], ["--operation", "read"]]) {
 			const { stderr } = await addPhotos(args);
-			expect(stderr).toContain("so it takes no slug and no operation");
+			expect(stderr).toContain(
+				"so it takes no slug, --operation or --all-operations",
+			);
 		}
 	});
 });

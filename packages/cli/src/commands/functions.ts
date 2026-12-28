@@ -250,12 +250,24 @@ export const builder = (argv: yargs.Argv) =>
 			"Add a function to neon.ts from a template, a handler file, or an existing Node or Python project",
 			(yargs) =>
 				functionAddOptions(yargs)
+					.positional("slug", {
+						describe:
+							"Function slug: 1-20 lowercase letters and digits. Optional with --template",
+						type: "string",
+					})
 					.options({
 						"project-id": { hidden: true },
 						branch: { hidden: true },
+						install: {
+							describe:
+								"Install the packages of the --template, and @neon/config and @neon/env when creating neon.ts (a Python function needs neither). " +
+								"On by default; use --no-install to just print the command.",
+							type: "boolean",
+							default: true,
+						},
 						template: {
 							describe:
-								"Function Registry template to install (see `functions templates list`), with its packages unless --no-install is set. Never overwrites a file. The slug defaults to the template's ID",
+								"Function Registry template to install; `functions templates list` shows them. Never overwrites a file. Without a slug, uses the template's ID without hyphens",
 							type: "string",
 							requiresArg: true,
 						},
@@ -285,7 +297,7 @@ export const builder = (argv: yargs.Argv) =>
 					.check(async ({ slug, template }) => {
 						if (slug === undefined && template === undefined) {
 							throw new UsageError(
-								"Not enough non-option arguments: got 0, need at least 1",
+								"Pass a slug, or --template <id> to install a template",
 								await yargs.getHelp(),
 							);
 						}

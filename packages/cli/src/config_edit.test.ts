@@ -674,6 +674,12 @@ describe("declaredBucket", () => {
 		expect(declaredBucket(declare(bucket), "photos")).toBe(expected);
 	});
 
+	it("reads buckets under preview", () => {
+		const source =
+			'export default { preview: { buckets: { photos: { access: "public_read" } } } };';
+		expect(declaredBucket(source, "photos")).toBe("other");
+	});
+
 	it("finds no bucket that is not declared", () => {
 		expect(declaredBucket(declare("{}"), "files")).toBeUndefined();
 		expect(declaredBucket("export default {};", "files")).toBeUndefined();
