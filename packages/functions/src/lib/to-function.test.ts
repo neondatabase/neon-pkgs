@@ -269,6 +269,14 @@ test("the type error names the groups without handlers", () => {
 		Handlers<HttpApiGroup.Service<"other", "tasks" | "notes">>
 	>().toEqualTypeOf<Notes | Tasks>();
 	expectTypeOf<Handlers<never>>().toEqualTypeOf<Notes | Tasks>();
+	// An argument that isn't a layer gets an error that asks for one.
+	expectTypeOf<
+		Parameters<
+			typeof toFunction<"tasks-api", Groups, never, readonly unknown[]>
+		>[1]
+	>().toEqualTypeOf<
+		Layer.Layer<HttpApiGroup.ToService<"tasks-api", Groups>, unknown, never>
+	>();
 	// Code that wraps the function without naming its types.
 	expectTypeOf<Parameters<typeof toFunction>[1]>().toExtend<
 		Layer.Layer<never, unknown, unknown>

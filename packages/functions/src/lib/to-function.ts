@@ -36,9 +36,12 @@ type MissingHandlers<Group, Handlers> =
 				Group,
 				Handlers,
 				never,
-				unknown extends Handlers
-					? never
-					: `No handlers for the group "${Name}" of the API "${Id}"`
+				IfCovered<
+					never,
+					Handlers,
+					`No handlers for the group "${Name}" of the API "${Id}"`,
+					never
+				>
 			>
 		: never;
 
@@ -47,8 +50,8 @@ type MissingHandlers<Group, Handlers> =
  *
  * In a generic function, TypeScript can't decide between the two and checks a layer against both.
  * `undecided` makes the second one accept the layer there. Otherwise its key is `never`, which
- * leaves only the message. `Handlers` is `unknown` in `Parameters<typeof toFunction>`, which has
- * to stay a layer.
+ * leaves only the message. What isn't a layer is compared with the layer type too, and so is the
+ * `unknown` in `Parameters<typeof toFunction>`.
  */
 type HandlersFor<Needed, Handlers, R> = IfCovered<
 	Needed,
@@ -59,7 +62,7 @@ type HandlersFor<Needed, Handlers, R> = IfCovered<
 			Needed,
 			Handlers,
 			"undecided",
-			unknown extends Handlers ? "undecided" : never
+			IfCovered<never, Handlers, never, "undecided">
 	  >]
 >;
 
