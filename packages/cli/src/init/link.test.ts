@@ -166,7 +166,6 @@ describe("runAuthenticatedLink", () => {
 		expect(oauth.rotations()).toBe(1);
 		const [, , refreshed] = api.seenTokens();
 		expect(refreshed).not.toBe(rejected);
-		// The rejected token is sent twice before the refresh.
 		expect(api.seenTokens()).toEqual([
 			rejected,
 			rejected,

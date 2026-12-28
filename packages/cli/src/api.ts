@@ -13,6 +13,7 @@
 // the one place HTTP errors are shaped.
 
 import { Readable } from "node:stream";
+import { setTimeout as delay } from "node:timers/promises";
 import * as raw from "@neon/sdk/raw";
 
 import { type Client, createClient, createConfig } from "@neon/sdk/raw";
@@ -544,10 +545,9 @@ const REJECTED_TOKEN_DELAY_MS = 1000;
  * the key is wrong or revoked. The same rule as `createNeonClient`'s in `@neon/sdk`, so
  * keep it out of {@link cliFetch}, which that client sends through.
  */
-async function resendRejectedToken<T extends { response?: Response }>(
-	authorization: string | null,
-	send: () => Promise<T>,
-): Promise<T> {
+async function resendRejectedToken<
+	T extends { response?: Response; request?: Request },
+>(authorization: string | null, send: () => Promise<T>): Promise<T> {
 	const first = await send();
 	if (
 		first.response?.status !== 401 ||
@@ -557,9 +557,9 @@ async function resendRejectedToken<T extends { response?: Response }>(
 	}
 	log.debug("The Neon API rejected the token; sending the request again");
 	if (!first.response.bodyUsed) await first.response.body?.cancel();
-	await new Promise((resolve) =>
-		setTimeout(resolve, REJECTED_TOKEN_DELAY_MS),
-	);
+	await delay(REJECTED_TOKEN_DELAY_MS, undefined, {
+		signal: first.request?.signal,
+	});
 	return send();
 }
 
