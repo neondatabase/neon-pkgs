@@ -747,7 +747,7 @@ describe("organization spending-limit CLI", () => {
 		expect(requests.map((req) => req.method)).toEqual(["POST"]);
 	});
 
-	it("retries disable with replacement stored OAuth credentials following a 401", async () => {
+	it("retries disable with replacement stored OAuth credentials when the token is rejected twice", async () => {
 		await writeFile(
 			join(configDir, "credentials.json"),
 			JSON.stringify({
@@ -759,7 +759,7 @@ describe("organization spending-limit CLI", () => {
 		errorStatus = 401;
 		error = { code: "UNAUTHORIZED", message: "Unauthorized" };
 		replaceRejectedToken = true;
-		failuresRemaining = 1;
+		failuresRemaining = 2;
 		const result = await runCli(
 			[
 				"org",
@@ -777,6 +777,7 @@ describe("organization spending-limit CLI", () => {
 		expect(
 			requests.map((req) => [req.method, req.authorization, req.rawBody]),
 		).toEqual([
+			["POST", "Bearer rejected-access-token", ""],
 			["POST", "Bearer rejected-access-token", ""],
 			["POST", "Bearer replacement-access-token", ""],
 		]);
