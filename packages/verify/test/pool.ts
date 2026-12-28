@@ -6,6 +6,8 @@ import { onTestFinished } from "vitest";
 
 /** Set by test/postgres.ts. A variable, because `bun test` has no `inject`. */
 export const connectionString = process.env.TEST_POSTGRES_URL ?? "";
+// pg would connect to the server in PGHOST instead.
+if (!connectionString) throw new Error("TEST_POSTGRES_URL is not set.");
 
 /**
  * A pool on a database of its own, so tests can run in parallel. `roundTripMs` puts a network

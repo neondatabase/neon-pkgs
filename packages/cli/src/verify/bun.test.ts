@@ -1,13 +1,14 @@
 import {
 	mkdirSync,
 	mkdtempSync,
+	realpathSync,
 	rmSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { variablesUnderBun } from "./bun.js";
 import { runProjectChecks } from "./project_checks.js";
 
@@ -93,7 +94,7 @@ test("Bun reports the variables that a test gets, and what is set or empty wins"
 	write("bunfig.toml", 'preload = ["./preload.ts"]');
 	write("preload.ts", 'throw new Error("ran");');
 	const set = { SET: "parent", EMPTY: "" };
-	const seen = await variablesUnderBun(cwd, set);
+	const { seen } = await variablesUnderBun(cwd, set, undefined);
 	const expected = {
 		...set,
 		A: "file",
@@ -126,11 +127,38 @@ test("in a process that it starts", () => {
 	});
 });
 
+test("the Bun of the command is asked, and one that the CLI can't find loads no file", async () => {
+	write(".env", "NEON_API_KEY=file\nREPORTS_URL=file\n");
+	const bun = join(cwd, "tools/bun");
+	mkdirSync(join(cwd, "tools"));
+	symlinkSync(realpathSync(join(cwd, "node_modules/bun/bin/bun.exe")), bun);
+	rmSync(join(cwd, "node_modules/bun"));
+	vi.stubEnv("PATH", dirname(process.execPath));
+	try {
+		const named = await variablesUnderBun(cwd, {}, [bun, "test"]);
+		expect(named).toMatchObject({
+			seen: { REPORTS_URL: "file" },
+			needed: { NEON_API_KEY: "" },
+		});
+		const other = await variablesUnderBun(cwd, {}, ["npx", "bun", "test"]);
+		expect(other.seen).toEqual({});
+		write(
+			"env.test.ts",
+			'import { expect, test } from "bun:test"; test("it", () => expect(process.env.REPORTS_URL).toBeUndefined());',
+		);
+		expect(
+			await runProjectChecks(cwd, other.needed, [bun, "test"]),
+		).toMatchObject([{ status: "ok" }]);
+	} finally {
+		vi.unstubAllEnvs();
+	}
+});
+
 test("nothing runs when Bun can't say which variables it loads", async () => {
 	rmSync(join(cwd, "node_modules/bun"));
 	write("node_modules/bun/package.json", '{ "bin": { "bun": "broken.js" } }');
 	write("node_modules/bun/broken.js", "");
-	await expect(variablesUnderBun(cwd, {})).rejects.toThrow(
+	await expect(variablesUnderBun(cwd, {}, undefined)).rejects.toThrow(
 		"Could not ask Bun which variables it loads",
 	);
 });

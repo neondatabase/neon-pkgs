@@ -60,7 +60,6 @@ export const runProjectChecks = async (
 	];
 };
 
-/** Vitest where it is installed. */
 const runsBunTest = (cwd: string): boolean =>
 	installedBinary(cwd, "vitest", "vitest") === undefined && hasBunTests(cwd);
 

@@ -126,6 +126,32 @@ test("a pool too small for every call is inconclusive and names the size it need
 	);
 });
 
+test("a busy pool is not too small when the other call uses its own", async () => {
+	const pool = await testPool(seats, { max: 2 });
+	const { Pool: PgPool } = await import("pg");
+	const app = new PgPool({ ...pool.options, max: 1 });
+	const take = "UPDATE workspaces SET seats = seats + 1 WHERE id = 1";
+	try {
+		await race(pool, {
+			hold: (client) =>
+				client.query(
+					"SELECT 1 FROM workspaces WHERE id = 1 FOR UPDATE",
+				),
+			calls: [
+				() => app.query(take),
+				() => {
+					void pool.query("SELECT pg_sleep(0.3)");
+					return pool.query(take);
+				},
+			],
+		});
+		const { rows } = await pool.query("SELECT seats FROM workspaces");
+		expect(rows).toEqual([{ seats: 3 }]);
+	} finally {
+		await app.end();
+	}
+});
+
 test("a call that fails after the release rejects with its own error", async () => {
 	const pool = await testPool(
 		`${seats} ALTER TABLE workspaces ADD CHECK (seats >= 0)`,

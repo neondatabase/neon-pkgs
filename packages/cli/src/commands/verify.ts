@@ -253,17 +253,16 @@ const checkProject = async (
 		delete process.env[key];
 	}
 	// Bun loads these files again. It keeps an empty variable.
-	const underBun = mayRunBun(cwd, props["--"])
-		? await variablesUnderBun(cwd, vars)
-		: {};
-	const emptied = [
-		...staleBranchKeys(underBun, vars, branch.branchId),
-		...(underBun.NEON_API_KEY ? ["NEON_API_KEY"] : []),
-	].map((key) => [key, ""]);
+	const bun = mayRunBun(cwd, props["--"])
+		? await variablesUnderBun(cwd, vars, props["--"])
+		: undefined;
+	const emptied = staleBranchKeys(bun?.seen ?? {}, vars, branch.branchId).map(
+		(key) => [key, ""],
+	);
 	announceTargetBranch(props, branch, "Running checks against");
 	return runProjectChecks(
 		cwd,
-		{ ...Object.fromEntries(emptied), ...vars },
+		{ ...Object.fromEntries(emptied), ...bun?.needed, ...vars },
 		props["--"],
 	);
 };
@@ -351,14 +350,15 @@ const checkOnTemporaryBranch = async (
 		return withConnection(vars, connection);
 	};
 	const vars = await untilAborted(signal, prepare());
-	const underBun = mayRunBun(cwd, props["--"])
-		? await untilAborted(signal, variablesUnderBun(cwd, vars))
-		: {};
-	// `vars` has replaced these, and what they were tells which other variables to empty.
-	for (const key of Object.keys(vars)) delete underBun[key];
+	const bun = mayRunBun(cwd, props["--"])
+		? await untilAborted(signal, variablesUnderBun(cwd, vars, props["--"]))
+		: undefined;
 	const project = {
 		...readTestEnvFiles(cwd),
-		...underBun,
+		// Not those of `vars`: what they replace tells which other variables to empty.
+		...Object.fromEntries(
+			Object.entries(bun?.seen ?? {}).filter(([key]) => !(key in vars)),
+		),
 		...process.env,
 	};
 	const isolated = isolatedVars(project, vars, {
@@ -375,5 +375,10 @@ const checkOnTemporaryBranch = async (
 			isolated.emptied.join(", "),
 		);
 	}
-	return runProjectChecks(cwd, isolated.vars, props["--"], signal);
+	return runProjectChecks(
+		cwd,
+		{ ...isolated.vars, ...bun?.needed },
+		props["--"],
+		signal,
+	);
 };
