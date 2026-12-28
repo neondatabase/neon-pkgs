@@ -86,7 +86,7 @@ These rules apply on the Anthropic Messages and Chat Completions routes. The Res
 | `gemini-3-7-flash`, `gemini-3-8-flash`, `gemini-4-argon`, `gemini-4-carbon`, `gemini-4-neon` | `temperature`, `topP`, `frequencyPenalty`, `presencePenalty` |
 | `gemini-4-hydrogen`, `gemini-helium`, `gemini-nano-banana-2-1` | `temperature`, `topP`, `frequencyPenalty`, `presencePenalty`, `reasoningEffort` |
 | `gemini-nano-banana-3` | `temperature`, `topP`, `frequencyPenalty`, `presencePenalty`, `seed`, `reasoningEffort` |
-| Every other Gemini | nothing |
+| Every other Gemini in the catalog | nothing |
 | `gpt-5-5`, `gpt-5-5-pro`, `gpt-5-6-luna`, `gpt-5-6-sol`, `gpt-5-6-terra`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-6-1-sol`, `gpt-6-1-terra`, `gpt-6-2-astra`, `gpt-6-2-sol`, `gpt-6-3-astra` (reported only; Responses strips these upstream) | `temperature`, `topP` |
 
 On the Responses API, the gateway accepts `temperature` and `topP` only when reasoning effort is `none`, so the `gpt-*` rows describe each model's default effort. `gpt-6-astra`, `gpt-6-1-sol`, `gpt-6-2-astra`, `gpt-6-2-sol`, `gpt-6-3-astra`, and `gpt-5-5-pro` don't accept effort `none`, so they never accept either parameter. The upstream OpenAI model drops both for every `gpt-5*` and `gpt-6*` id, even when reasoning effort is `none`.
