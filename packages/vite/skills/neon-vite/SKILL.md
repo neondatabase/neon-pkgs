@@ -1,6 +1,6 @@
 ---
 name: neon-vite
-description: Use when a Vite app calls Neon Functions through @neon/vite, or when editing its neon.ts, its vite.config.ts, call, functionUrl or the CORS headers of its Functions.
+description: Use when a Vite app calls Neon Functions through @neon/vite, when setting up its neon.ts and vite.config.ts, when using call or functionUrl from @neon/vite/client, or when a request to a Function works with curl and fails in the page.
 ---
 
 # @neon/vite
