@@ -24,6 +24,21 @@ type ServicesOf<R> = Exclude<
 	Provided
 >;
 
+type MissingHandlers<Group> =
+	Group extends HttpApiGroup.Service<infer Id, infer Name>
+		? `No handlers for the group "${Name}" of the API "${Id}"`
+		: never;
+
+/**
+ * Handlers for the groups in `Needed`, or a message that names the groups without any.
+ *
+ * `Implemented` is inferred from the second layer type. The first one accepts a choice between
+ * two layers that provide different services on top of the handlers.
+ */
+type HandlersFor<Needed, Implemented, R> = [Needed] extends [Implemented]
+	? Layer.Layer<Needed, unknown, R> | Layer.Layer<Implemented, unknown, R>
+	: MissingHandlers<Exclude<Needed, Implemented>>;
+
 /**
  * Turns an Effect `HttpApi` into a request handler that a Neon Function can export.
  *
@@ -37,9 +52,10 @@ export function toFunction<
 	Id extends string,
 	Groups extends HttpApiGroup.Constraint,
 	R,
+	Implemented = HttpApiGroup.ToService<Id, Groups>,
 >(
 	api: HttpApi.HttpApi<Id, Groups>,
-	handlers: Layer.Layer<HttpApiGroup.ToService<Id, Groups>, unknown, R>,
+	handlers: HandlersFor<HttpApiGroup.ToService<Id, Groups>, Implemented, R>,
 	...[services]: [ServicesOf<R>] extends [never]
 		? [services?: Layer.Layer<never, unknown>]
 		: [services: Layer.Layer<ServicesOf<R>, unknown>]

@@ -6,9 +6,10 @@ import {
 	HttpApiEndpoint,
 	HttpApiError,
 	HttpApiGroup,
+	HttpApiMiddleware,
 } from "effect/http-api";
-import { expect, test, vi } from "vitest";
-import { toFunction } from "../effect.js";
+import { expect, expectTypeOf, test, vi } from "vitest";
+import { type EffectFunction, toFunction } from "../effect.js";
 
 const Task = Schema.Struct({ id: Schema.Int, due: Schema.Date });
 class Locked extends Schema.TaggedError<Locked>()(
@@ -235,4 +236,94 @@ test("handlers that use a service need it to type-check", () => {
 	// @ts-expect-error this layer does not provide Store
 	const wrong = () => toFunction(api, tasks, Layer.empty);
 	expect([missing, wrong]).toHaveLength(2);
+});
+
+const notes = HttpApiGroup.make("notes").add(
+	HttpApiEndpoint.get("list", "/notes"),
+);
+const both = api.add(notes);
+const listNotes = HttpApiBuilder.group(both, "notes", (handlers) =>
+	handlers.handle("list", () => Effect.void),
+);
+
+test("the type error names the groups without handlers", () => {
+	const services = storeLayer(() => false);
+	// @ts-expect-error notes has no handlers
+	const missing = () => toFunction(both, tasks, services);
+	const other = HttpApi.make("other").add(notes);
+	// @ts-expect-error these are the handlers of another API
+	const foreign = () => toFunction(other, listNotes);
+	expect([missing, foreign]).toHaveLength(2);
+
+	type Groups =
+		typeof both extends HttpApi.HttpApi<string, infer G> ? G : never;
+	type Handlers<Implemented> = Parameters<
+		typeof toFunction<"tasks-api", Groups, never, Implemented>
+	>[1];
+	type Notes = 'No handlers for the group "notes" of the API "tasks-api"';
+	type Tasks = 'No handlers for the group "tasks" of the API "tasks-api"';
+	expectTypeOf<
+		Handlers<HttpApiGroup.Service<"tasks-api", "tasks">>
+	>().toEqualTypeOf<Notes>();
+	expectTypeOf<
+		Handlers<HttpApiGroup.Service<"other", "tasks" | "notes">>
+	>().toEqualTypeOf<Notes | Tasks>();
+	expectTypeOf<Handlers<never>>().toEqualTypeOf<Notes | Tasks>();
+});
+
+test("complete handlers type-check in every form", () => {
+	class Mail extends Context.Service<Mail, { readonly sent: number }>()(
+		"Mail",
+	) {}
+	const mail = Layer.succeed(Mail, { sent: 0 });
+	const store = storeLayer(() => false);
+	const all = Layer.mergeAll(tasks, listNotes);
+
+	const wrapped = <Id extends string, Groups extends HttpApiGroup.Constraint>(
+		definition: HttpApi.HttpApi<Id, Groups>,
+		handlers: Layer.Layer<
+			HttpApiGroup.ToService<Id, Groups>,
+			unknown,
+			HttpRouter.Request<"Requires", Store>
+		>,
+	): EffectFunction => toFunction(definition, handlers, store);
+
+	const addNotes = <
+		Id extends string,
+		Groups extends HttpApiGroup.Constraint,
+	>(
+		definition: HttpApi.HttpApi<Id, Groups>,
+	) => definition.add(notes);
+
+	class Audit extends HttpApiMiddleware.Service<Audit>()("Audit") {}
+	const audited = both.middleware(Audit);
+	const auditedNotes = HttpApiBuilder.group(audited, "notes", (handlers) =>
+		handlers.handle("list", () => Effect.void),
+	);
+	const audit = Layer.succeed(Audit, (app) => app);
+
+	const functions = (either: boolean) => [
+		toFunction(HttpApi.make("empty"), Layer.empty),
+		toFunction(both, all, store),
+		// More than this API needs, as when two Functions share their handlers.
+		toFunction(api, all, store),
+		toFunction(
+			both,
+			either ? Layer.merge(all, mail) : Layer.merge(all, store),
+			store,
+		),
+		toFunction(addNotes(api), all, store),
+		toFunction(
+			api.addHttpApi(HttpApi.make("tasks-api").add(notes)),
+			all,
+			store,
+		),
+		toFunction(
+			audited,
+			Layer.mergeAll(tasks, auditedNotes),
+			Layer.merge(audit, store),
+		),
+		wrapped(both, all),
+	];
+	expect(functions(true)).toHaveLength(8);
 });
