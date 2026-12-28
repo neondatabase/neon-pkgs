@@ -106,7 +106,7 @@ afterEach(() => {
 });
 
 describe("concrete Drizzle query adapter", () => {
-	it("rejects directly selected number-mode bigint values before sealing", async () => {
+	it("seals number-mode bigint selections without requiring a parser declaration", async () => {
 		const notes = pgTable("number_notes", {
 			id: bigint("id", { mode: "number" }).primaryKey(),
 		});
@@ -123,9 +123,9 @@ describe("concrete Drizzle query adapter", () => {
 			db.select({ id: aliased.id }).from(aliased),
 			db.select().from(subquery),
 		]) {
-			await expect(realtime.seal({ query })).rejects.toThrow(
-				/selected field "id" uses unsupported bigint.*mode: "number"/,
-			);
+			await expect(realtime.seal({ query })).resolves.toMatchObject({
+				capability: expect.any(String),
+			});
 		}
 	});
 

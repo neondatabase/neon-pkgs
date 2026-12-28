@@ -19,6 +19,8 @@ import type {
 } from "@neon/realtime/client";
 import {
 	createRealtimeClient,
+	defineParsers,
+	pgTypeOids,
 	QueryRefreshController,
 } from "@neon/realtime/client";
 import { collectionOptions, createCollection, DbClient } from "@tanstack/db";
@@ -36,6 +38,16 @@ interface MessageRow {
 
 const cleanups: Array<() => Promise<void>> = [];
 
+function parseSafeInt8Number(value: string): number {
+	const number = Number(value);
+	if (!Number.isSafeInteger(number)) {
+		throw new RangeError(
+			"int8 value exceeds JavaScript's safe integer range",
+		);
+	}
+	return number;
+}
+
 afterEach(async () => {
 	for (const cleanup of cleanups.splice(0)) await cleanup();
 	vi.restoreAllMocks();
@@ -43,6 +55,68 @@ afterEach(async () => {
 });
 
 describe("Realtime TanStack DB collection", () => {
+	it.each([
+		"1",
+		String(Number.MAX_SAFE_INTEGER),
+		String(Number.MIN_SAFE_INTEGER),
+	])("loads int8 number keys and counts using a matching parser (%s)", async (id) => {
+		const wire = wireClient(
+			defineParsers({
+				...tanstackParsers,
+				[pgTypeOids.int8]: parseSafeInt8Number,
+			}),
+		);
+		const collection = createCollection(
+			realtimeCollectionOptions({
+				id: "number-representations",
+				client: wire.client,
+				query: query<{ id: number; title: string; total: number }>(
+					"numbers",
+				),
+				getKey: (row) => row.id,
+			}),
+		);
+		cleanups.push(async () => {
+			await collection.cleanup();
+			wire.client.close();
+		});
+		const preload = collection.preload();
+		wire.baseline(pgTypeOids.int8, id, "42");
+		await preload;
+
+		expect(collection.status).toBe("ready");
+		expect(collection.get(Number(id))).toMatchObject({
+			id: Number(id),
+			total: 42,
+		});
+	});
+
+	it.each([
+		"9007199254740992",
+		"9007199254740993",
+		"-9007199254740992",
+	])("reports an unsafe int8 through the real client instead of rounding it (%s)", async (id) => {
+		const wire = wireClient(
+			defineParsers({
+				...tanstackParsers,
+				[pgTypeOids.int8]: parseSafeInt8Number,
+			}),
+		);
+		const subscription = wire.client.subscribe(
+			query<{ id: number; title: string }>("unsafe-number"),
+		);
+		cleanups.push(async () => wire.client.close());
+		wire.baseline(pgTypeOids.int8, id);
+
+		await eventually(() => {
+			expect(subscription.getState()).toMatchObject({
+				status: "error",
+				error: { code: "parser_error" },
+			});
+		});
+		expect(subscription.getSnapshot().data ?? []).toEqual([]);
+	});
+
 	it.each([
 		{ oid: 20, text: "9223372036854775807", value: 9223372036854775807n },
 		{ oid: 23, text: "2147483647", value: 2147483647 },
@@ -970,7 +1044,7 @@ function wireClient(parsers?: PostgreSQLParsers) {
 	return {
 		client,
 		receive,
-		baseline: (idTypeOid = 23, id = "1") => {
+		baseline: (idTypeOid = 23, id = "1", total?: string) => {
 			receive({ type: "ready" });
 			receive({
 				type: "subscribed",
@@ -991,6 +1065,16 @@ function wireClient(parsers?: PostgreSQLParsers) {
 						typmod: -1,
 						codec: "pg_text",
 					},
+					...(total === undefined
+						? []
+						: [
+								{
+									name: "total",
+									type_oid: 20,
+									typmod: -1,
+									codec: "pg_text",
+								},
+							]),
 				],
 			});
 			const target = {
@@ -1008,7 +1092,16 @@ function wireClient(parsers?: PostgreSQLParsers) {
 				type: "baseline_sync_batch",
 				...target,
 				index: 0,
-				rows: [{ row_key: "a".repeat(64), values: [id, "before"] }],
+				rows: [
+					{
+						row_key: "a".repeat(64),
+						values: [
+							id,
+							"before",
+							...(total === undefined ? [] : [total]),
+						],
+					},
+				],
 			});
 			receive({ type: "baseline_sync_end", ...target, batch_count: 1 });
 		},

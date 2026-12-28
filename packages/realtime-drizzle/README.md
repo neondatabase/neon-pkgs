@@ -5,7 +5,7 @@ Drizzle PostgreSQL select into the parameterized SQL accepted by the Realtime
 backend SDK while preserving Drizzle's inferred result-row type.
 It does not execute Drizzle's result decoders; see the
 [result decoding contract](#match-drizzle-result-values-in-the-browser) for
-unsupported bigint number mode and Drizzle count conversions.
+configuring bigint columns and counts.
 
 > **Status:** Realtime is experimental. Its APIs may change before a stable
 > release.
@@ -147,21 +147,45 @@ the client, not one selected column.
 
 ### Bigint columns and counts
 
-Directly selected `bigint({ mode: "number" })` columns are unsupported and the
-adapter rejects them before sealing. Drizzle normally converts their `int8`
-results to `number`; Realtime does not run that conversion. This check covers
-direct column selections, not columns wrapped in arbitrary SQL expressions.
+`bigint({ mode: "number" })`, Drizzle's `count()` and `countDistinct()` infer
+`number`, but PostgreSQL returns `int8`. Drizzle normally applies its result
+decoder to convert that value to a number; Realtime does not run that conversion.
+The adapter accepts these queries, but applications must configure a matching
+Realtime parser. A TypeScript annotation such as ``sql<number>`count(*)` `` does
+not change the PostgreSQL result type or perform a runtime conversion.
 
-Drizzle's `count()` and `countDistinct()` also infer `number` through
-`.mapWith(Number)`, while PostgreSQL returns `int8`. Their number decoding is
-unsupported and is not reliably detected by the adapter. A TypeScript annotation
-such as ``sql<number>`count(*)` `` does not change the PostgreSQL result type or
-perform a runtime conversion.
+For number-mode bigint columns and Drizzle counts, override the client's `int8`
+parser. This application-owned example rejects values outside JavaScript's safe
+integer range rather than silently losing precision:
 
-The core client decodes `int8` as a string. The client factory from
-`@neon/realtime-tanstack` instead decodes it as `bigint`. With that factory, use
-bigint-mode columns and stringify bigint collection keys, since TanStack DB
-accepts only string or number keys:
+```ts
+import { pgTypeOids } from "@neon/realtime/client";
+import { createRealtimeClient } from "@neon/realtime-tanstack";
+
+const client = createRealtimeClient({
+  url: realtimeUrl,
+  parsers: {
+    [pgTypeOids.int8]: (value) => {
+      const number = Number(value);
+      if (!Number.isSafeInteger(number)) {
+        throw new RangeError("int8 value exceeds JavaScript's safe integer range");
+      }
+      return number;
+    },
+  },
+});
+```
+
+This override also works with the core `createRealtimeClient`. It affects all
+`int8` values on that client, including counts and known `int8` array elements;
+it cannot also preserve bigint-mode columns as bigint. Keep the schema, selected
+row types, optimistic values and hydrated data consistent with that choice.
+
+Without an override, the core client decodes `int8` as a string, while the
+client factory from `@neon/realtime-tanstack` decodes it as `bigint`. To keep
+that precision-preserving TanStack default, use bigint-mode columns and
+stringify bigint collection keys, since TanStack DB accepts only string or
+number keys:
 
 ```ts
 import { bigint } from "drizzle-orm/pg-core";
@@ -172,8 +196,9 @@ const notes = pgTable("notes", {
 // Realtime row: { id: bigint }; TanStack getKey: (row) => String(row.id)
 ```
 
-For a number-valued count, change the SQL result to `integer` explicitly, only
-when the count fits PostgreSQL's signed 32-bit integer range:
+Another option for number-valued counts is to change the SQL result to
+`integer` explicitly, only when the count fits PostgreSQL's signed 32-bit
+integer range:
 
 ```ts
 import { sql } from "drizzle-orm";

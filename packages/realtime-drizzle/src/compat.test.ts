@@ -6,7 +6,7 @@ import { drizzle } from "drizzle-orm/pg-proxy";
 import { describe, expect, it } from "vitest";
 
 import {
-	assertCompatibleSelection,
+	assertResultNamesMatchSelection,
 	SUPPORTED_DRIZZLE_VERSION,
 } from "./compat.js";
 
@@ -48,7 +48,7 @@ describe("Drizzle Realtime compatibility boundary", () => {
 			.select({ id: accounts.id, name: accounts.name })
 			.from(accounts);
 
-		expect(() => assertCompatibleSelection(query)).not.toThrow();
+		expect(() => assertResultNamesMatchSelection(query)).not.toThrow();
 	});
 
 	it("requires explicit SQL aliases for renamed result fields", () => {
@@ -60,15 +60,15 @@ describe("Drizzle Realtime compatibility boundary", () => {
 			})
 			.from(accounts);
 
-		expect(() => assertCompatibleSelection(renamed)).toThrow(
+		expect(() => assertResultNamesMatchSelection(renamed)).toThrow(
 			"use an explicit SQL alias matching the selection key",
 		);
-		expect(() => assertCompatibleSelection(aliased)).not.toThrow();
+		expect(() => assertResultNamesMatchSelection(aliased)).not.toThrow();
 	});
 
 	it("fails clearly when the expected private surface is absent", () => {
 		expect(() =>
-			assertCompatibleSelection({
+			assertResultNamesMatchSelection({
 				toSQL: () => ({ sql: "select 1", params: [] }),
 				_: { result: [] },
 			}),

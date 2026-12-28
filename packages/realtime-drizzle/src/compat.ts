@@ -1,5 +1,5 @@
 import { is, SQL } from "drizzle-orm";
-import { PgBigInt53, PgColumn } from "drizzle-orm/pg-core";
+import { PgColumn } from "drizzle-orm/pg-core";
 
 /** Exact Drizzle release exercised by the adapter compatibility tests. */
 export const SUPPORTED_DRIZZLE_VERSION = "0.45.2";
@@ -13,10 +13,10 @@ export interface ConcretePgSelectQuery {
  * Ensure PostgreSQL's result names preserve the keys in Drizzle's inferred row
  * type. The proxy returns database result names, not Drizzle's client-side
  * selection mapping, so renamed fields must use an explicit SQL alias.
- * Reject directly selected number-mode bigint columns whose Drizzle decoder
- * would otherwise hide an incompatible Realtime result representation.
  */
-export function assertCompatibleSelection(query: ConcretePgSelectQuery): void {
+export function assertResultNamesMatchSelection(
+	query: ConcretePgSelectQuery,
+): void {
 	const internal = query as ConcretePgSelectQuery & {
 		readonly config?: {
 			readonly fields?: Readonly<Record<string, unknown>>;
@@ -32,11 +32,6 @@ export function assertCompatibleSelection(query: ConcretePgSelectQuery): void {
 
 	const names = new Set<string>();
 	for (const [key, field] of Object.entries(fields)) {
-		if (is(field, PgBigInt53)) {
-			throw new Error(
-				`Drizzle Live selected field ${JSON.stringify(key)} uses unsupported bigint({ mode: "number" }); Realtime does not apply Drizzle result decoders. Use mode: "bigint" with a Realtime int8 parser that returns bigint`,
-			);
-		}
 		const resultName = postgresResultName(field);
 		if (resultName === undefined) {
 			throw new Error(

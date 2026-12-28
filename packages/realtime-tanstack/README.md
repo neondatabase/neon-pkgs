@@ -190,24 +190,27 @@ The Drizzle adapter compiles SQL and parameters; it does not apply Drizzle's
 result decoders or `.mapWith()` callbacks. It preserves the inferred row type,
 so TypeScript alone cannot catch incompatible client parsers.
 
-Directly selected `bigint({ mode: "number" })` columns are unsupported and are
-rejected before sealing. Use `mode: "bigint"` with this package's default client
-and `getKey: (row) => String(row.id)` for bigint keys. TanStack DB accepts string
-or number keys, not bigint keys. Optimistic rows must still contain bigint IDs;
+Use `mode: "bigint"` with this package's default client and
+`getKey: (row) => String(row.id)` for bigint keys. TanStack DB accepts string or
+number keys, not bigint keys. Optimistic rows must still contain bigint IDs;
 stringifying the key does not convert the row itself.
 
 Drizzle's `count()` and `countDistinct()` also promise a number through a
 Drizzle-side conversion that Realtime does not execute. PostgreSQL returns
-`int8`, so this client decodes the result as `bigint`. These expression decoders
-are not reliably rejected by the adapter. Use an explicitly bigint-typed SQL
+`int8`, so this client decodes the result as `bigint` by default. For
+`bigint({ mode: "number" })` and Drizzle counts, configure an `int8` parser that
+returns numbers and rejects values outside JavaScript's safe integer range. The
+adapter accepts these queries without a parser declaration; the application is
+responsible for matching its client parser to its selected types.
+
+Alternatively, keep the default parser and use an explicitly bigint-typed SQL
 count, or cast the SQL count to `integer` if it fits PostgreSQL's signed 32-bit
 range; `sql<number>` by itself performs no conversion. See the
 [Drizzle bigint and count examples](../realtime-drizzle/README.md#bigint-columns-and-counts).
 
 Parser overrides are client-wide by PostgreSQL type. They cannot automatically
-honor different Drizzle modes for two `int8` results on the same client. The
-adapter's early validation covers direct number-mode bigint columns, not every
-possible decoder or SQL expression.
+honor different Drizzle modes for two `int8` results on the same client. Changing
+the parser does not change the schema or the query's inferred TypeScript type.
 
 ## Restarts and expired queries
 
