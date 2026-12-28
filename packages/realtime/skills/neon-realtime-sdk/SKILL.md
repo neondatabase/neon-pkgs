@@ -1,6 +1,6 @@
 ---
 name: neon-realtime-sdk
-description: Use when writing or fixing code that imports @neon/realtime, such as createRealtime, rawSql, createRealtimeClient or subscribe, or when live rows stop updating or a subscription reports "upstream rejected".
+description: Use when writing or fixing code that imports @neon/realtime or @neon/realtime-react, such as createRealtime, rawSql, createRealtimeClient or subscribe, or when live rows stop updating or a subscription reports "upstream rejected".
 ---
 
 # @neon/realtime
@@ -32,7 +32,7 @@ export const sealNotes = (userId: string) =>
 	});
 ```
 
-In the browser. With TanStack DB, load the skill `@neon/realtime-tanstack#neon-realtime-tanstack` for this part. With React, use `@neon/realtime-react`.
+In the browser. With TanStack DB, load the skill `@neon/realtime-tanstack#neon-realtime-tanstack` for this part. With React, use `useLiveQuery` from `@neon/realtime-react` and pass it `refreshQuery`, which replaces `autoRenew()`.
 
 ```ts
 import {
