@@ -81,9 +81,9 @@ describe("@neon/auth dependency shape", () => {
 	});
 
 	it.each([
-		["better-auth", "~1.7.16"],
-		["@better-auth/core", "~1.7.16"],
-		["@better-auth/oauth-provider", "~1.7.16"],
+		["better-auth", "~1.7.31"],
+		["@better-auth/core", "~1.7.31"],
+		["@better-auth/oauth-provider", "~1.7.31"],
 		["better-call", "~1.4.5"],
 		["@better-auth/utils", "^0.5.1"],
 		["@better-fetch/fetch", "1.3.3"],
