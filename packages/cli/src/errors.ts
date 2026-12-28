@@ -39,12 +39,16 @@ export type ErrorCode =
 	| "AMBIGUOUS_BRANCH_ROLE"
 	| "FUNCTION_BUILD_UNFINISHED"
 	| "SEARCH_CONFIG_OUTDATED"
+	| "INVALID_ARGUMENT"
+	| "RESOURCE_NOT_FOUND"
+	| "AMBIGUOUS_RESOURCE"
+	| `PLATFORM_${string}`
 	| "UNKNOWN_ERROR";
 
 // First match wins: a skills CLI failure caused by a missing git is GIT_NOT_FOUND.
 const ERROR_MATCHERS = [
-	[/^Unknown command: (.*)$/, "UNKNOWN_COMMAND"],
-	[/^Missing required argument: (.*)$/, "MISSING_ARGUMENT"],
+	[/^Unknown commands?: (.*)$/, "UNKNOWN_COMMAND"],
+	[/^Missing required arguments?: (.*)$/, "MISSING_ARGUMENT"],
 	[/^Pass a question: /, "MISSING_ARGUMENT"],
 	[/^Failed to open web browser. (.*)$/, "AUTH_BROWSER_FAILED"],
 	[/^Setup did not finish\.$/, "NEON_INIT_FAILED"],
@@ -110,6 +114,31 @@ const ERROR_MATCHERS = [
 		/^The project's @neon\/config predates `search`/,
 		"SEARCH_CONFIG_OUTDATED",
 	],
+	[/^No (?:Neon )?project linked\b/, "PROJECT_NOT_LINKED"],
+	[
+		/^(?:Branch|Database|Trigger|Credential)\b.* not found\b/,
+		"RESOURCE_NOT_FOUND",
+	],
+	[
+		/^No (?:default branch|projects|organizations|databases|roles|owner|\S* ?endpoint) found\b/,
+		"RESOURCE_NOT_FOUND",
+	],
+	[
+		/^(?:Multiple (?:organizations|projects|databases|roles)|More than one role) found\b/,
+		"AMBIGUOUS_RESOURCE",
+	],
+	[
+		/^Invalid (?:path|header|"key=value" pair|profile name|function slug|domain URI|--\S+)(?=[ .])/,
+		"INVALID_ARGUMENT",
+	],
+	[
+		/^(?:Pass either |Missing API path\.|Unsupported method )/,
+		"INVALID_ARGUMENT",
+	],
+	[
+		/^Unknown (?:agent|skill|plugin|template|function template|operation|MCP category):? /,
+		"INVALID_ARGUMENT",
+	],
 ] as const;
 
 export const matchErrorCode = (message?: string): ErrorCode => {
@@ -123,6 +152,21 @@ export const matchErrorCode = (message?: string): ErrorCode => {
 		}
 	}
 	return "UNKNOWN_ERROR";
+};
+
+const OWN_CODE = /^(?:INVALID_ARGUMENT|PLATFORM_[A-Z_]+)$/;
+
+const hasOwnCode = (err: object): err is { code: ErrorCode } =>
+	"code" in err && typeof err.code === "string" && OWN_CODE.test(err.code);
+
+/**
+ * The code of a failure: from its message, else the one the error carries. `UsageError` and
+ * `@neon/config`'s `PlatformError` do; the latter is matched by its code, because importing the
+ * class would load `@neon/config` for every command.
+ */
+export const errorCodeOf = (err: Error): ErrorCode => {
+	const matched = matchErrorCode(err.message);
+	return matched === "UNKNOWN_ERROR" && hasOwnCode(err) ? err.code : matched;
 };
 
 /**

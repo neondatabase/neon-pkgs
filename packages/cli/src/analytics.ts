@@ -168,6 +168,16 @@ type AnalyticsEventArgs = {
 	referrer?: unknown;
 };
 
+let runningCommand: string | undefined;
+
+/**
+ * Names the command for `CLI Error`. Takes the matched command names, never `args._`, which on a
+ * usage error still holds words the user typed.
+ */
+export const recordCommand = (names: readonly string[]) => {
+	runningCommand = names.join(" ") || undefined;
+};
+
 type InputForm = "positional" | "flag";
 
 type EventContext = ReturnType<typeof captureInvocation>["shared"];
@@ -582,7 +592,7 @@ const redactStack = (err: Error): string | undefined => {
 export const getErrorAnalyticsEventProperties = (
 	err: Error,
 	errCode: ErrorCode,
-	context?: EventContext,
+	context?: Partial<EventContext> & { command?: string },
 ) => {
 	const apiError = isNeonApiError(err) ? err : undefined;
 	const requestId = apiError?.headers?.["x-neon-ret-request-id"];
@@ -606,11 +616,10 @@ export const sendError = (err: Error, errCode: ErrorCode) => {
 	if (requestId) {
 		log.debug("Failed request ID: %s", requestId);
 	}
-	const properties = getErrorAnalyticsEventProperties(
-		err,
-		errCode,
-		invocation?.shared,
-	);
+	const properties = getErrorAnalyticsEventProperties(err, errCode, {
+		...invocation?.shared,
+		...(runningCommand ? { command: runningCommand } : {}),
+	});
 	enqueue((analytics, { userId }) => {
 		analytics.track({
 			event: "CLI Error",

@@ -12,8 +12,9 @@ import type { AuthContext } from "./auth_context.js";
 import { formatCheckoutPolicyFailure } from "./commands/checkout.js";
 import { projectAccessMessage } from "./commands/link.js";
 import { parseEnvPullKeys } from "./env_services.js";
-import { isNetworkError, matchErrorCode } from "./errors.js";
+import { errorCodeOf, isNetworkError, matchErrorCode } from "./errors.js";
 import { searchConfigProblem } from "./functions/scaffold.js";
+import { UsageError } from "./help.js";
 import { pluginsGitError } from "./plugins/plan.js";
 import { missingNpxMessage } from "./utils/package_manager.js";
 
@@ -182,6 +183,44 @@ describe("matchErrorCode", () => {
 				"FUNCTION_BUILD_UNFINISHED",
 			],
 			[searchConfigProblemFor("1.16.0"), "SEARCH_CONFIG_OUTDATED"],
+			["Unknown commands: foo, bar", "UNKNOWN_COMMAND"],
+			["Missing required arguments: name, src", "MISSING_ARGUMENT"],
+			[
+				"No project linked at the repository root (.neon).",
+				"PROJECT_NOT_LINKED",
+			],
+			[
+				"Branch dev not found.\nAvailable branches: main, staging",
+				"RESOURCE_NOT_FOUND",
+			],
+			["Database not found: app", "RESOURCE_NOT_FOUND"],
+			["No default branch found", "RESOURCE_NOT_FOUND"],
+			["No projects found", "RESOURCE_NOT_FOUND"],
+			// The endpoint type is empty when the user gave none.
+			["No  endpoint found for the branch: br-dev", "RESOURCE_NOT_FOUND"],
+			[
+				"No read_only endpoint found for the branch: br-dev",
+				"RESOURCE_NOT_FOUND",
+			],
+			[
+				"Multiple projects found, please provide one with the --project-id option (or NEON_PROJECT_ID)",
+				"AMBIGUOUS_RESOURCE",
+			],
+			[
+				"More than one role found in branch br-dev. Please specify the owner name. Roles: a, b",
+				"AMBIGUOUS_RESOURCE",
+			],
+			[
+				'Invalid path "projects". API paths must start with "/".',
+				"INVALID_ARGUMENT",
+			],
+			["Invalid --lsn value: x.", "INVALID_ARGUMENT"],
+			["Pass either --list or --describe, not both.", "INVALID_ARGUMENT"],
+			// Files the CLI downloaded, not something the user passed.
+			[
+				"Invalid function registry: templates[0] repeats an id.",
+				"UNKNOWN_ERROR",
+			],
 		];
 		for (const [message, code] of cases) {
 			expect(matchErrorCode(message), message).toBe(code);
@@ -191,6 +230,30 @@ describe("matchErrorCode", () => {
 	it("falls back to UNKNOWN_ERROR for unmatched / empty messages", () => {
 		expect(matchErrorCode("something else entirely")).toBe("UNKNOWN_ERROR");
 		expect(matchErrorCode(undefined)).toBe("UNKNOWN_ERROR");
+	});
+});
+
+describe("errorCodeOf", () => {
+	it("uses the code a usage or platform error carries when its message has none", () => {
+		expect(errorCodeOf(new UsageError("Invalid values:", "help"))).toBe(
+			"INVALID_ARGUMENT",
+		);
+		expect(
+			errorCodeOf(new PlatformError(ErrorCode.PushConflict, "conflict")),
+		).toBe("PLATFORM_PUSH_CONFLICT");
+	});
+
+	it("prefers the message's code", () => {
+		expect(
+			errorCodeOf(new UsageError("Unknown command: foo", "help")),
+		).toBe("UNKNOWN_COMMAND");
+	});
+
+	it("ignores other codes, such as Node's", () => {
+		const error = Object.assign(new Error("EACCES: permission denied"), {
+			code: "EACCES",
+		});
+		expect(errorCodeOf(error)).toBe("UNKNOWN_ERROR");
 	});
 });
 
