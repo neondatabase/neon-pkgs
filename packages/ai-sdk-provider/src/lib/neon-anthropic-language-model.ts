@@ -4,7 +4,6 @@ import type {
 	LanguageModelV3CallOptions,
 	LanguageModelV3GenerateResult,
 	LanguageModelV3StreamResult,
-	SharedV3ProviderOptions,
 	SharedV3Warning,
 } from "@ai-sdk/provider";
 import {
@@ -12,8 +11,9 @@ import {
 	mergeStreamStartWarnings,
 } from "./neon-capabilities.js";
 
-const BLOCK_BINDING_DETAILS =
-	"The request was sent without it. The gateway rejects it. If a request fails because a thinking block is bound to a different conversation, remove the reasoning parts from earlier messages.";
+type AnthropicConfig = ConstructorParameters<
+	typeof AnthropicMessagesLanguageModel
+>[1];
 
 /**
  * `@ai-sdk/anthropic` 3.0.149 and later send `thinking.block_binding` for Claude
@@ -23,7 +23,7 @@ const BLOCK_BINDING_DETAILS =
 function omitBlockBinding(
 	body: Record<string, unknown>,
 ): Record<string, unknown> {
-	const { thinking } = body;
+	const { thinking, ...others } = body;
 	if (
 		typeof thinking !== "object" ||
 		thinking === null ||
@@ -32,33 +32,29 @@ function omitBlockBinding(
 		return body;
 	}
 	const { block_binding: _, ...rest } = thinking;
-	return { ...body, thinking: rest };
+	return Object.keys(rest).length > 0
+		? { ...others, thinking: rest }
+		: others;
 }
 
-/** Drops an explicit `thinking.blockBinding` and warns about it. */
-function withoutBlockBinding(
-	anthropic: SharedV3ProviderOptions[string] | undefined,
-	warnings: SharedV3Warning[],
-): SharedV3ProviderOptions[string] | undefined {
-	const thinking = anthropic?.thinking;
-	if (
-		typeof thinking !== "object" ||
-		thinking === null ||
-		Array.isArray(thinking) ||
-		!("blockBinding" in thinking)
-	) {
-		return anthropic;
-	}
-	warnings.push({
-		type: "unsupported",
-		feature: "thinking.blockBinding",
-		details: BLOCK_BINDING_DETAILS,
+function blockBindingWarnings(
+	providerOptions: LanguageModelV3CallOptions["providerOptions"],
+): SharedV3Warning[] {
+	return ["anthropic", "neon"].flatMap((key) => {
+		const thinking = providerOptions?.[key]?.thinking;
+		return typeof thinking === "object" &&
+			thinking !== null &&
+			"blockBinding" in thinking
+			? [
+					{
+						type: "unsupported" as const,
+						feature: `providerOptions.${key}.thinking.blockBinding`,
+						details:
+							"The request was sent without it, because the gateway rejects it. If a thinking block is bound to a different conversation, remove the reasoning parts from earlier messages.",
+					},
+				]
+			: [];
 	});
-	const { thinking: _, ...options } = anthropic ?? {};
-	const { blockBinding: __, ...rest } = thinking;
-	return Object.keys(rest).length > 0
-		? { ...options, thinking: rest }
-		: options;
 }
 
 /**
@@ -83,18 +79,17 @@ export class NeonAnthropicLanguageModel
 	extends AnthropicMessagesLanguageModel
 	implements LanguageModelV3
 {
-	constructor(
-		...[modelId, config]: ConstructorParameters<
-			typeof AnthropicMessagesLanguageModel
-		>
-	) {
-		super(modelId, {
-			...config,
-			transformRequestBody: (body, betas) =>
-				omitBlockBinding(
-					config.transformRequestBody?.(body, betas) ?? body,
-				),
+	constructor(modelId: string, config: AnthropicConfig) {
+		// Inherits instead of spreading, so header getters stay live.
+		const gatewayConfig: AnthropicConfig = Object.create(config, {
+			transformRequestBody: {
+				value: (body: Record<string, unknown>, betas: Set<string>) =>
+					omitBlockBinding(
+						config.transformRequestBody?.(body, betas) ?? body,
+					),
+			},
 		});
+		super(modelId, gatewayConfig);
 	}
 
 	private withGatewayCompat(options: LanguageModelV3CallOptions): {
@@ -105,21 +100,18 @@ export class NeonAnthropicLanguageModel
 			this.modelId,
 			options,
 		);
-		const anthropic = withoutBlockBinding(
-			adjusted.providerOptions?.anthropic,
-			warnings,
-		);
+		warnings.push(...blockBindingWarnings(options.providerOptions));
+		const anthropic = adjusted.providerOptions?.anthropic;
 		// Respect an explicit user setting.
-		const toolStreaming =
-			anthropic != null && "toolStreaming" in anthropic
-				? anthropic.toolStreaming
-				: false;
+		if (anthropic != null && "toolStreaming" in anthropic) {
+			return { options: adjusted, warnings };
+		}
 		return {
 			options: {
 				...adjusted,
 				providerOptions: {
 					...adjusted.providerOptions,
-					anthropic: { ...anthropic, toolStreaming },
+					anthropic: { ...anthropic, toolStreaming: false },
 				},
 			},
 			warnings,

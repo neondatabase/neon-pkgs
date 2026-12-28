@@ -143,19 +143,22 @@ describe("NeonAnthropicLanguageModel", () => {
 
 	it("drops an explicit blockBinding and warns about it", async () => {
 		const blockBinding = { prefixMismatchBehavior: "drop_block" };
-		const only = await sentBodyFor("claude-opus-4-6", {
-			providerOptions: { anthropic: { thinking: { blockBinding } } },
-		});
-		const withType = await sentBodyFor("claude-sonnet-5-6", {
-			providerOptions: {
-				anthropic: { thinking: { type: "adaptive", blockBinding } },
-			},
-		});
+		for (const key of ["anthropic", "neon"]) {
+			const only = await sentBodyFor("claude-haiku-4-5", {
+				providerOptions: { [key]: { thinking: { blockBinding } } },
+			});
+			const withType = await sentBodyFor("claude-sonnet-5-6", {
+				providerOptions: {
+					[key]: { thinking: { type: "adaptive", blockBinding } },
+				},
+			});
 
-		expect(only.body).not.toHaveProperty("thinking");
-		expect(withType.body.thinking).toEqual({ type: "adaptive" });
-		expect(only.warnings).toContain("thinking.blockBinding");
-		expect(withType.warnings).toContain("thinking.blockBinding");
+			expect(only.body).not.toHaveProperty("thinking");
+			expect(withType.body.thinking).toEqual({ type: "adaptive" });
+			const feature = `providerOptions.${key}.thinking.blockBinding`;
+			expect(only.warnings).toContain(feature);
+			expect(withType.warnings).toContain(feature);
+		}
 	});
 
 	it("omits block_binding when the model is constructed directly", async () => {
@@ -164,15 +167,20 @@ describe("NeonAnthropicLanguageModel", () => {
 			contentType: "text/event-stream",
 		});
 		try {
+			let token = "first";
 			const model = new NeonAnthropicLanguageModel("claude-opus-5-6", {
 				provider: "neon.anthropic",
 				baseURL: `${gateway.baseURL}/anthropic/v1`,
-				headers: {},
+				get headers() {
+					return { "x-token": token };
+				},
 				transformRequestBody: (body) => ({
 					...body,
 					service_tier: "auto",
 				}),
 			});
+			await streamText({ model, prompt: "hi" }).consumeStream();
+			token = "rotated";
 			await streamText({ model, prompt: "hi" }).consumeStream();
 
 			expect(gateway.requests[0]?.body).toMatchObject({
@@ -182,6 +190,10 @@ describe("NeonAnthropicLanguageModel", () => {
 			expect(JSON.stringify(gateway.requests[0]?.body)).not.toContain(
 				"block_binding",
 			);
+			expect(gateway.requests.map((r) => r.headers["x-token"])).toEqual([
+				"first",
+				"rotated",
+			]);
 		} finally {
 			await gateway.close();
 		}
