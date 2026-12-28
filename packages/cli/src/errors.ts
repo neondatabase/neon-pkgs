@@ -1,3 +1,5 @@
+import type { ErrorCode as PlatformErrorCode } from "@neon/config";
+
 /** An error whose cause is known as a bounded code (`ERESOLVE`, `ENOENT`, `exit code 1`). */
 export class DetailedError extends Error {
 	readonly detail: string;
@@ -39,12 +41,16 @@ export type ErrorCode =
 	| "AMBIGUOUS_BRANCH_ROLE"
 	| "FUNCTION_BUILD_UNFINISHED"
 	| "SEARCH_CONFIG_OUTDATED"
+	| "INVALID_ARGUMENT"
+	| "RESOURCE_NOT_FOUND"
+	| "AMBIGUOUS_RESOURCE"
+	| PlatformErrorCode
 	| "UNKNOWN_ERROR";
 
 // First match wins: a skills CLI failure caused by a missing git is GIT_NOT_FOUND.
 const ERROR_MATCHERS = [
-	[/^Unknown command: (.*)$/, "UNKNOWN_COMMAND"],
-	[/^Missing required argument: (.*)$/, "MISSING_ARGUMENT"],
+	[/^Unknown commands?: (.*)$/, "UNKNOWN_COMMAND"],
+	[/^Missing required arguments?: (.*)$/, "MISSING_ARGUMENT"],
 	[/^Pass a question: /, "MISSING_ARGUMENT"],
 	[/^Failed to open web browser. (.*)$/, "AUTH_BROWSER_FAILED"],
 	[/^Setup did not finish\.$/, "NEON_INIT_FAILED"],
@@ -110,6 +116,31 @@ const ERROR_MATCHERS = [
 		/^The project's @neon\/config predates `search`/,
 		"SEARCH_CONFIG_OUTDATED",
 	],
+	[/^No (?:Neon )?project linked\b/, "PROJECT_NOT_LINKED"],
+	[
+		/^(?:(?:Branch|Trigger|Credential) \S+ not found\b|Database not found: )/,
+		"RESOURCE_NOT_FOUND",
+	],
+	[
+		/^No (?:default branch|projects|organizations|databases|roles|owner|\S* ?endpoint) found\b/,
+		"RESOURCE_NOT_FOUND",
+	],
+	[
+		/^(?:Multiple (?:organizations|projects|databases|roles)|More than one role) found\b/,
+		"AMBIGUOUS_RESOURCE",
+	],
+	[
+		/^Invalid (?:path|header|"key=value" pair|profile name|function slug|domain URI|--\S+)(?=[ .])/,
+		"INVALID_ARGUMENT",
+	],
+	[
+		/^(?:Pass either |Missing API path\.|Unsupported method )/,
+		"INVALID_ARGUMENT",
+	],
+	[
+		/^Unknown (?:agent|skill|plugin|template|function template|operation|MCP category):? /,
+		"INVALID_ARGUMENT",
+	],
 ] as const;
 
 export const matchErrorCode = (message?: string): ErrorCode => {
@@ -123,6 +154,52 @@ export const matchErrorCode = (message?: string): ErrorCode => {
 		}
 	}
 	return "UNKNOWN_ERROR";
+};
+
+/**
+ * The codes an error may bring itself: `UsageError`'s, and those of `@neon/config`'s
+ * `PlatformError`. Listed here because importing them would load `@neon/config` for every
+ * command, and closed because a `neon.ts` can throw an error with any `code`.
+ */
+const OWN_CODES = {
+	INVALID_ARGUMENT: true,
+	PLATFORM_INVALID_CONFIG: true,
+	PLATFORM_ENV_NOT_INJECTED: true,
+	PLATFORM_MISSING_CONTEXT: true,
+	PLATFORM_PUSH_CONFLICT: true,
+	PLATFORM_PUSH_ABORTED: true,
+	PLATFORM_CONFIG_LOAD_FAILED: true,
+	PLATFORM_MISSING_API_KEY: true,
+	PLATFORM_AMBIGUOUS_BRANCH_AUTH: true,
+	PLATFORM_BRANCH_NOT_FOUND: true,
+	PLATFORM_FEATURE_UNAVAILABLE: true,
+	PLATFORM_MISSING_PARENT_BRANCH: true,
+	PLATFORM_PARTIAL_BRANCH_CREATE: true,
+	PLATFORM_UNAUTHORIZED: true,
+	PLATFORM_FORBIDDEN: true,
+	PLATFORM_NOT_FOUND: true,
+	PLATFORM_CONFLICT: true,
+	PLATFORM_RATE_LIMITED: true,
+	PLATFORM_LOCKED: true,
+	PLATFORM_SERVER_ERROR: true,
+	PLATFORM_NETWORK_ERROR: true,
+	PLATFORM_INTERNAL_ERROR: true,
+} satisfies Record<PlatformErrorCode | "INVALID_ARGUMENT", true>;
+
+const hasOwnCode = (err: object): err is { code: keyof typeof OWN_CODES } =>
+	"code" in err &&
+	typeof err.code === "string" &&
+	Object.keys(OWN_CODES).includes(err.code);
+
+/**
+ * The code of a failure: from its message, else the one the error carries. An unexpected error
+ * keeps `UNKNOWN_ERROR` whatever its message says, because `sendError` reports those to Sentry.
+ */
+export const errorCodeOf = (err: Error): ErrorCode => {
+	const matched = matchErrorCode(err.message);
+	const code =
+		matched === "UNKNOWN_ERROR" && hasOwnCode(err) ? err.code : matched;
+	return isUnexpectedError(err) ? "UNKNOWN_ERROR" : code;
 };
 
 /**

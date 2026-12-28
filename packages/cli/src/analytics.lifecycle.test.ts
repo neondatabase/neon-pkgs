@@ -417,6 +417,30 @@ describe("CLI Error payload", () => {
 	});
 });
 
+describe("CLI Error command", () => {
+	it("names the matched command and leaves it out when none matched", async () => {
+		const { analytics, args } = await setup("http://127.0.0.1:1");
+		analytics.initAnalyticsClientMiddleware(args);
+
+		analytics.sendError(
+			new Error("Unknown command: foo"),
+			"UNKNOWN_COMMAND",
+		);
+		analytics.recordCommand(() => ["branches", "get"]);
+		analytics.recordCommand(() => {
+			throw new Error("yargs changed");
+		});
+		analytics.sendError(new Error("boom"), "UNKNOWN_ERROR");
+		await analytics.closeAnalytics();
+
+		const errors = events.filter((event) => event.event === "CLI Error");
+		expect(errors.map(({ properties }) => properties?.command)).toEqual([
+			undefined,
+			"branches get",
+		]);
+	});
+});
+
 describe("referrer attribution lifecycle", () => {
 	it("attaches referrer to CLI Started, cli_init_start, cli_init_end, and cli_command_success", async () => {
 		const api = await listen((req, res) => {
