@@ -1,5 +1,14 @@
 # neon
 
+## 9.25.1
+
+### Patch Changes
+
+- f3618e5: Update `semver` and `diff` to versions that fix published security advisories.
+- f2ff6ec: A prebuilt function (`--no-bundle`, or `bundler: "none"`) whose source has a file over 2 GiB fails with an error that names the file. Before, it failed with `File size (...) is greater than 2 GiB`.
+- Updated dependencies [f2ff6ec]
+  - @neon/config-runtime@1.18.2
+
 ## 9.25.0
 
 ### Minor Changes
