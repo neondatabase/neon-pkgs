@@ -8,7 +8,11 @@ import { expectTypeOf } from "vitest";
 
 const vanilla = createAuthClient("https://auth.example.com");
 expectTypeOf(vanilla.signIn.emailOtp).not.toBeAny();
+expectTypeOf(vanilla.signIn.emailOtp).returns.not.toBeAny();
+expectTypeOf(vanilla.signIn.emailOtp).returns.not.toBeUnknown();
 expectTypeOf(vanilla.emailOtp.sendVerificationOtp).not.toBeAny();
+expectTypeOf(vanilla.emailOtp.sendVerificationOtp).returns.not.toBeAny();
+expectTypeOf(vanilla.emailOtp.sendVerificationOtp).returns.not.toBeUnknown();
 vanilla.signIn.emailOtp({ email: "user@example.com", otp: "123456" });
 vanilla.emailOtp.sendVerificationOtp({
 	email: "user@example.com",
@@ -24,15 +28,25 @@ const react = createAuthClient("https://auth.example.com", {
 	adapter: BetterAuthReactAdapter(),
 });
 expectTypeOf(react.signIn.emailOtp).not.toBeAny();
+expectTypeOf(react.signIn.emailOtp).returns.not.toBeAny();
+expectTypeOf(react.signIn.emailOtp).returns.not.toBeUnknown();
 expectTypeOf(react.emailOtp.sendVerificationOtp).not.toBeAny();
+expectTypeOf(react.emailOtp.sendVerificationOtp).returns.not.toBeAny();
+expectTypeOf(react.emailOtp.sendVerificationOtp).returns.not.toBeUnknown();
 react.signIn.emailOtp({ email: "user@example.com", otp: "123456" });
 react.emailOtp.sendVerificationOtp({
 	email: "user@example.com",
 	type: "sign-in",
 });
 expectTypeOf(react.oauth2.continue).not.toBeAny();
+expectTypeOf(react.oauth2.continue).returns.not.toBeAny();
+expectTypeOf(react.oauth2.continue).returns.not.toBeUnknown();
 expectTypeOf(react.oauth2.publicClient).not.toBeAny();
+expectTypeOf(react.oauth2.publicClient).returns.not.toBeAny();
+expectTypeOf(react.oauth2.publicClient).returns.not.toBeUnknown();
 expectTypeOf(react.oauth2.consent).not.toBeAny();
+expectTypeOf(react.oauth2.consent).returns.not.toBeAny();
+expectTypeOf(react.oauth2.consent).returns.not.toBeUnknown();
 react.token().then(({ data }) => {
 	expectTypeOf(data).toEqualTypeOf<{ token: string } | null>();
 });
