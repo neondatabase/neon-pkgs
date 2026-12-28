@@ -1,5 +1,11 @@
 # @neon/ai-sdk-provider
 
+## 1.11.0
+
+### Minor Changes
+
+- 3470514: `neon()` suggests `claude-opus-5-6` and `claude-sonnet-5-6`, and no longer suggests the retired `gemini-3-6-flash`. `NeonKnownModelId` still includes `gemini-3-6-flash`, so code that uses it as a key compiles.
+
 ## 1.10.0
 
 ### Minor Changes
