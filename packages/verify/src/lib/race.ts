@@ -33,6 +33,10 @@ export async function race<T>(
 	const running: Promise<T>[] = [];
 	let contended = 0;
 	let finishedEarly = false;
+	/** `hold` and the calls before this one keep every connection until the release. */
+	const isStarved = () =>
+		pool.waitingCount > 0 && pool.options.max <= contended + 1;
+	let starved = false;
 	let failure: unknown;
 	let released = false;
 	try {
@@ -52,9 +56,10 @@ export async function race<T>(
 				holder,
 				waiting,
 				timeoutMs,
-				() => settled.length > 0,
+				() => settled.length > 0 || isStarved(),
 			);
 			finishedEarly = settled.length > 0;
+			starved = isStarved();
 			if (reached === undefined || finishedEarly) break;
 			waiting = reached;
 			contended++;
@@ -77,7 +82,9 @@ export async function race<T>(
 		throw new InconclusiveError(
 			finishedEarly
 				? "A call finished without waiting on the locks taken by `hold`, so the calls did not race. Lock a row or table that every call needs."
-				: `${contended} of ${calls.length} calls waited on the locks taken by \`hold\` within ${timeoutMs} ms. Lock a row or table that every call needs, and give the pool at least ${calls.length + 1} connections.`,
+				: starved
+					? `The pool has ${pool.options.max} connections, and this race needs at least ${calls.length + 1}: one for \`hold\` and one for each call.`
+					: `${contended} of ${calls.length} calls waited on the locks taken by \`hold\` within ${timeoutMs} ms. Lock a row or table that every call needs, and give the pool at least ${calls.length + 1} connections.`,
 			rejected ? { cause: rejected.reason } : undefined,
 		);
 	}

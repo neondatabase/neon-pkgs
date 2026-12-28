@@ -118,10 +118,11 @@ test("a pool too small for every call is inconclusive and names the size it need
 		hold: (client) =>
 			client.query("SELECT 1 FROM workspaces WHERE id = 1 FOR UPDATE"),
 		calls: [update, update],
-		timeoutMs: 200,
+		// Far more than the test may take, because there is nothing to wait for.
+		timeoutMs: 120_000,
 	});
 	await expect(racing).rejects.toThrow(
-		"1 of 2 calls waited on the locks taken by `hold` within 200 ms. Lock a row or table that every call needs, and give the pool at least 3 connections.",
+		"The pool has 2 connections, and this race needs at least 3: one for `hold` and one for each call.",
 	);
 });
 

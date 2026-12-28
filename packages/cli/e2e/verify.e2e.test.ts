@@ -6,7 +6,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { apiRequest } from "@neon/e2e-harness";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -473,6 +473,131 @@ process.exit(process.argv.includes("--fail") ? 3 : 0);`,
 		);
 		expect(unapplied.code).toBe(1);
 		await expectUntouched(before);
+	});
+
+	it("no test under Bun finds a way to the linked branch in the files that Bun loads", async () => {
+		const before = await listBranches();
+		// `.neon` is one level up, so the CLI itself reads none of the files that Bun loads here.
+		const app = join(cwd, "bun-project/app");
+		const write = (path: string, contents: string) => {
+			mkdirSync(dirname(join(app, path)), { recursive: true });
+			writeFileSync(join(app, path), contents);
+		};
+		for (const name of ["bun", "pg", "typescript"]) {
+			mkdirSync(join(app, "node_modules"), { recursive: true });
+			symlinkSync(
+				resolve(import.meta.dirname, "../node_modules", name),
+				join(app, "node_modules", name),
+			);
+		}
+		write(
+			"package.json",
+			'{ "packageManager": "bun@1.4.4", "scripts": { "test": "bun test" } }',
+		);
+		write("tsconfig.json", '{ "files": ["index.ts"] }');
+		write("index.ts", "export const one: number = 1;");
+		write("drizzle.config.ts", 'export default { dialect: "postgresql" };');
+		write("drizzle/0000_due.sql", "ALTER TABLE tasks ADD COLUMN due date");
+		write(
+			"drizzle/meta/_journal.json",
+			JSON.stringify({ entries: [{ tag: "0000_due", when: 1 }] }),
+		);
+		const url = new URL(connectionString);
+		const [endpoint, ...domain] = url.hostname.split(".");
+		const reference = (name: string) => `\${${name}}`;
+		write(
+			".env",
+			`DATABASE_URL="${url}"\nREPORTS_URL="${url}"\nCOLON_URL: ${url}\nNEON_API_KEY=napi_in_the_file\n`,
+		);
+		// In parts, so that no line of the file names the branch and its host together.
+		write(
+			".env.test",
+			`ENDPOINT=${endpoint}\nSPLIT_URL=postgresql://${url.username}:${url.password}@${reference("ENDPOINT")}.${domain.join(".")}${url.pathname}?sslmode=require\nMY_OWN=kept\n`,
+		);
+		write(".env.test.local", `LOCAL_URL='${url}'\n`);
+		write(
+			"app.test.ts",
+			`import { spawnSync } from "node:child_process";
+import { expect, test } from "bun:test";
+import pg from "pg";
+const print = "console.log(JSON.stringify(process.env))";
+const child = JSON.parse(spawnSync(process.execPath, ["-e", print], { encoding: "utf8" }).stdout);
+test("every connection string leads to the temporary branch", async () => {
+	const { NEON_BRANCH_ID } = process.env;
+	expect(NEON_BRANCH_ID).not.toBe("${parent.id}");
+	const urls = [process.env, child].flatMap((env) => Object.values(env).filter((value) => value?.startsWith("postgres")));
+	expect(urls.length).toBeGreaterThan(0);
+	for (const connectionString of new Set(urls)) {
+		const client = new pg.Client({ connectionString });
+		await client.connect();
+		const { rows } = await client.query("SELECT current_setting('neon.branch_id') AS id");
+		expect(rows).toEqual([{ id: NEON_BRANCH_ID }]);
+		await client.query("INSERT INTO tasks (id, status, due) VALUES (-1, 'new', now()) ON CONFLICT DO NOTHING");
+		await client.end();
+	}
+	for (const env of [process.env, child]) {
+		const { REPORTS_URL, COLON_URL, SPLIT_URL, LOCAL_URL, NEON_API_KEY, MY_OWN } = env;
+		expect({ REPORTS_URL, COLON_URL, SPLIT_URL, LOCAL_URL, NEON_API_KEY, MY_OWN }).toEqual({
+			REPORTS_URL: "", COLON_URL: "", SPLIT_URL: "", LOCAL_URL: "", NEON_API_KEY: "", MY_OWN: "kept",
+		});
+	}
+}, 30_000);`,
+		);
+		const verify = (...args: string[]) =>
+			runCli(
+				[
+					"verify",
+					"--project-id",
+					projectId,
+					"--branch",
+					parent.id,
+					...args,
+				],
+				{
+					cwd: app,
+					contextFile: join(cwd, "bun-project/.neon"),
+					env: FLAG,
+					json: false,
+				},
+			);
+
+		const passed = await verify("--temporary-branch");
+		expect(passed.stdout, passed.stderr).toBe(
+			"0000_due    ok\ntype check  ok\ntests       ok\n",
+		);
+		expect(passed.stderr).toMatch(/Left empty for the tests.*SPLIT_URL/);
+		expect(passed.code).toBe(0);
+		for (const command of [
+			["npm", "test"],
+			["node_modules/bun/bin/bun.exe", "test"],
+		]) {
+			const { stdout, stderr } = await verify(
+				"--temporary-branch",
+				"--",
+				...command,
+			);
+			expect(stdout, stderr).toMatch(/^0000_due .* ok\n.* ok\n$/);
+		}
+		expect(await query("SELECT id FROM tasks WHERE id = -1")).toEqual([]);
+		await expectUntouched(before);
+
+		// On the linked branch, only what belongs to another one is empty.
+		write(
+			".env",
+			"NEON_AUTH_BASE_URL=https://another-branch.example\nNEON_API_KEY=napi_in_the_file\nMY_OWN=kept\n",
+		);
+		write(
+			"app.test.ts",
+			`import { expect, test } from "bun:test";
+test("env", () => {
+	const { NEON_BRANCH_ID, NEON_AUTH_BASE_URL, NEON_API_KEY, MY_OWN } = process.env;
+	expect([NEON_BRANCH_ID, NEON_AUTH_BASE_URL, NEON_API_KEY, MY_OWN]).toEqual(["${parent.id}", "", "", "kept"]);
+});`,
+		);
+		const linked = await verify();
+		expect(linked.stdout, linked.stderr).toBe(
+			"type check  ok\ntests       ok\n",
+		);
 	});
 
 	it("runs the type check and tests with only the linked branch's environment", async () => {

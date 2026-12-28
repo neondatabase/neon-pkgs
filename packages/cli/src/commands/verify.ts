@@ -108,7 +108,7 @@ export const builder = (argv: yargs.Argv) =>
 		)
 		.example(
 			"$0 verify --temporary-branch -- npm run check",
-			"Check the migrations, then run a script of the project instead of tsc and vitest",
+			"Check the migrations, then run a script of the project instead of the type check and tests",
 		)
 		.epilogue(
 			helpEpilogue(
@@ -236,6 +236,8 @@ const checkProject = async (
 		staleBranchKeys,
 		resolveNeonEnvVars,
 		runProjectChecks,
+		mayRunBun,
+		variablesUnderBun,
 	} = await loadProjectChecks();
 	const cwd = process.cwd();
 	const shellEnv = captureShellEnv();
@@ -250,19 +252,38 @@ const checkProject = async (
 	for (const key of staleBranchKeys(process.env, vars, branch.branchId)) {
 		delete process.env[key];
 	}
+	// Bun loads these files again. It keeps an empty variable.
+	const underBun = mayRunBun(cwd, props["--"])
+		? await variablesUnderBun(cwd, vars)
+		: {};
+	const emptied = [
+		...staleBranchKeys(underBun, vars, branch.branchId),
+		...(underBun.NEON_API_KEY ? ["NEON_API_KEY"] : []),
+	].map((key) => [key, ""]);
 	announceTargetBranch(props, branch, "Running checks against");
-	return runProjectChecks(cwd, vars, props["--"]);
+	return runProjectChecks(
+		cwd,
+		{ ...Object.fromEntries(emptied), ...vars },
+		props["--"],
+	);
 };
 
 const loadProjectChecks = async () => {
-	const [dev, { staleBranchKeys }, { resolveNeonEnvVars }, checks] =
+	const [dev, { staleBranchKeys }, { resolveNeonEnvVars }, checks, bun] =
 		await Promise.all([
 			import("./dev.js"),
 			import("./env.js"),
 			import("../dev/env.js"),
 			import("../verify/project_checks.js"),
+			import("../verify/bun.js"),
 		]);
-	return { ...dev, staleBranchKeys, resolveNeonEnvVars, ...checks };
+	return {
+		...dev,
+		staleBranchKeys,
+		resolveNeonEnvVars,
+		...checks,
+		variablesUnderBun: bun.variablesUnderBun,
+	};
 };
 
 const checkOnTemporaryBranch = async (
@@ -278,6 +299,8 @@ const checkOnTemporaryBranch = async (
 			staleBranchKeys,
 			resolveNeonEnvVars,
 			runProjectChecks,
+			mayRunBun,
+			variablesUnderBun,
 		},
 		{ isolatedVars, readTestEnvFiles, withConnection },
 		{ untilAborted },
@@ -328,7 +351,16 @@ const checkOnTemporaryBranch = async (
 		return withConnection(vars, connection);
 	};
 	const vars = await untilAborted(signal, prepare());
-	const project = { ...readTestEnvFiles(cwd), ...process.env };
+	const underBun = mayRunBun(cwd, props["--"])
+		? await untilAborted(signal, variablesUnderBun(cwd, vars))
+		: {};
+	// `vars` has replaced these, and what they were tells which other variables to empty.
+	for (const key of Object.keys(vars)) delete underBun[key];
+	const project = {
+		...readTestEnvFiles(cwd),
+		...underBun,
+		...process.env,
+	};
 	const isolated = isolatedVars(project, vars, {
 		stale: staleBranchKeys(project, vars, branchId),
 		credentials: [
