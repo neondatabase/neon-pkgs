@@ -426,7 +426,10 @@ describe("CLI Error command", () => {
 			new Error("Unknown command: foo"),
 			"UNKNOWN_COMMAND",
 		);
-		analytics.recordCommand(["branches", "get"]);
+		analytics.recordCommand(() => ["branches", "get"]);
+		analytics.recordCommand(() => {
+			throw new Error("yargs changed");
+		});
 		analytics.sendError(new Error("boom"), "UNKNOWN_ERROR");
 		await analytics.closeAnalytics();
 

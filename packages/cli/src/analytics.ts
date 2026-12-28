@@ -171,11 +171,16 @@ type AnalyticsEventArgs = {
 let runningCommand: string | undefined;
 
 /**
- * Names the command for `CLI Error`. Takes the matched command names, never `args._`, which on a
- * usage error still holds words the user typed.
+ * Names the command for `CLI Error`. `readNames` returns the matched command names, never
+ * `args._`, which on a usage error still holds words the user typed.
  */
-export const recordCommand = (names: readonly string[]) => {
-	runningCommand = names.join(" ") || undefined;
+export const recordCommand = (readNames: () => readonly string[]) => {
+	// Telemetry must never fail a command.
+	try {
+		runningCommand = readNames().join(" ") || undefined;
+	} catch (err) {
+		log.debug("Could not read the matched command: %s", err);
+	}
 };
 
 type InputForm = "positional" | "flag";

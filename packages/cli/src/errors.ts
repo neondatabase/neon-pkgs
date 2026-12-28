@@ -1,3 +1,5 @@
+import type { ErrorCode as PlatformErrorCode } from "@neon/config";
+
 /** An error whose cause is known as a bounded code (`ERESOLVE`, `ENOENT`, `exit code 1`). */
 export class DetailedError extends Error {
 	readonly detail: string;
@@ -42,7 +44,7 @@ export type ErrorCode =
 	| "INVALID_ARGUMENT"
 	| "RESOURCE_NOT_FOUND"
 	| "AMBIGUOUS_RESOURCE"
-	| `PLATFORM_${string}`
+	| PlatformErrorCode
 	| "UNKNOWN_ERROR";
 
 // First match wins: a skills CLI failure caused by a missing git is GIT_NOT_FOUND.
@@ -116,7 +118,7 @@ const ERROR_MATCHERS = [
 	],
 	[/^No (?:Neon )?project linked\b/, "PROJECT_NOT_LINKED"],
 	[
-		/^(?:Branch|Database|Trigger|Credential)\b.* not found\b/,
+		/^(?:(?:Branch|Trigger|Credential) \S+ not found\b|Database not found: )/,
 		"RESOURCE_NOT_FOUND",
 	],
 	[
@@ -154,18 +156,50 @@ export const matchErrorCode = (message?: string): ErrorCode => {
 	return "UNKNOWN_ERROR";
 };
 
-const OWN_CODE = /^(?:INVALID_ARGUMENT|PLATFORM_[A-Z_]+)$/;
+/**
+ * The codes an error may bring itself: `UsageError`'s, and those of `@neon/config`'s
+ * `PlatformError`. Listed here because importing them would load `@neon/config` for every
+ * command, and closed because a `neon.ts` can throw an error with any `code`.
+ */
+const OWN_CODES = {
+	INVALID_ARGUMENT: true,
+	PLATFORM_INVALID_CONFIG: true,
+	PLATFORM_ENV_NOT_INJECTED: true,
+	PLATFORM_MISSING_CONTEXT: true,
+	PLATFORM_PUSH_CONFLICT: true,
+	PLATFORM_PUSH_ABORTED: true,
+	PLATFORM_CONFIG_LOAD_FAILED: true,
+	PLATFORM_MISSING_API_KEY: true,
+	PLATFORM_AMBIGUOUS_BRANCH_AUTH: true,
+	PLATFORM_BRANCH_NOT_FOUND: true,
+	PLATFORM_FEATURE_UNAVAILABLE: true,
+	PLATFORM_MISSING_PARENT_BRANCH: true,
+	PLATFORM_PARTIAL_BRANCH_CREATE: true,
+	PLATFORM_UNAUTHORIZED: true,
+	PLATFORM_FORBIDDEN: true,
+	PLATFORM_NOT_FOUND: true,
+	PLATFORM_CONFLICT: true,
+	PLATFORM_RATE_LIMITED: true,
+	PLATFORM_LOCKED: true,
+	PLATFORM_SERVER_ERROR: true,
+	PLATFORM_NETWORK_ERROR: true,
+	PLATFORM_INTERNAL_ERROR: true,
+} satisfies Record<PlatformErrorCode | "INVALID_ARGUMENT", true>;
 
-const hasOwnCode = (err: object): err is { code: ErrorCode } =>
-	"code" in err && typeof err.code === "string" && OWN_CODE.test(err.code);
+const hasOwnCode = (err: object): err is { code: keyof typeof OWN_CODES } =>
+	"code" in err &&
+	typeof err.code === "string" &&
+	Object.keys(OWN_CODES).includes(err.code);
 
 /**
- * The code of a failure: from its message, else the one the error carries. `UsageError` and
- * `@neon/config`'s `PlatformError` do; the latter is matched by its code, because importing the
- * class would load `@neon/config` for every command.
+ * The code of a failure: from its message, else the one the error carries. An unexpected error
+ * keeps `UNKNOWN_ERROR` whatever its message says, because `sendError` reports those to Sentry.
  */
 export const errorCodeOf = (err: Error): ErrorCode => {
-	const matched = matchErrorCode(err.message);
+	const { message } = err;
+	const matched = isUnexpectedError(err)
+		? "UNKNOWN_ERROR"
+		: matchErrorCode(message);
 	return matched === "UNKNOWN_ERROR" && hasOwnCode(err) ? err.code : matched;
 };
 

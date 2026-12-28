@@ -193,6 +193,14 @@ describe("matchErrorCode", () => {
 				"Branch dev not found.\nAvailable branches: main, staging",
 				"RESOURCE_NOT_FOUND",
 			],
+			[
+				formatCheckoutPolicyFailure({
+					branchName: "dev",
+					branchId: "br-dev",
+					failure: "module not found",
+				}),
+				"UNKNOWN_ERROR",
+			],
 			["Database not found: app", "RESOURCE_NOT_FOUND"],
 			["No default branch found", "RESOURCE_NOT_FOUND"],
 			["No projects found", "RESOURCE_NOT_FOUND"],
@@ -247,6 +255,21 @@ describe("errorCodeOf", () => {
 		expect(
 			errorCodeOf(new UsageError("Unknown command: foo", "help")),
 		).toBe("UNKNOWN_COMMAND");
+	});
+
+	it("keeps an unexpected error unknown, so it is still reported to Sentry", () => {
+		expect(errorCodeOf(new TypeError("Invalid header value"))).toBe(
+			"UNKNOWN_ERROR",
+		);
+	});
+
+	it("knows every code of @neon/config and no other", () => {
+		for (const code of Object.values(ErrorCode)) {
+			expect(errorCodeOf(new PlatformError(code, "failed"))).toBe(code);
+		}
+		expect(
+			errorCodeOf(new PlatformError("PLATFORM_FROM_NEON_TS", "failed")),
+		).toBe("UNKNOWN_ERROR");
 	});
 
 	it("ignores other codes, such as Node's", () => {

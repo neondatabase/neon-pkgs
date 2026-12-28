@@ -239,7 +239,7 @@ const makeBuilder = (): yargs.Argv => {
 		}, true)
 		.middleware(resolveApiKeyFromEnv, true)
 		.middleware(() => {
-			recordCommand(matchedCommands(builder));
+			recordCommand(() => matchedCommands(builder));
 		}, true)
 		.middleware(initAnalyticsClientMiddleware, true)
 		.help(false)
