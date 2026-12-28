@@ -7,7 +7,7 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-test("the example in the skill loads its rows and confirms an insert", async () => {
+test("the example in the skill loads its rows and confirms two inserted ones", async () => {
 	const realtime = createRealtime({
 		secret: `nrt_live_1${Buffer.alloc(32).toString("base64url")}`,
 		db: "neondb",
@@ -15,7 +15,7 @@ test("the example in the skill loads its rows and confirms an insert", async () 
 	const inserted = vi.fn();
 	vi.stubGlobal("fetch", async (path: string, init: { body?: string }) => {
 		if (path === "/api/notes/live") {
-			const query = rawSql("select id, body, created_at from notes");
+			const query = rawSql("select id, body from notes");
 			return Response.json(await realtime.seal({ query }));
 		}
 		inserted(JSON.parse(init.body ?? ""));
@@ -26,17 +26,17 @@ test("the example in the skill loads its rows and confirms an insert", async () 
 	const client = connect("wss://realtime.example.com");
 	const notes = await createNotes(client);
 	await notes.preload();
-	const created_at = "2026-12-28 15:33:23.093073+00";
-	expect(notes.get("a")).toMatchObject({ body: "hi", created_at });
+	expect(notes.get("a")).toMatchObject({ body: "hi" });
 
-	const note = { id: "b", body: "new", created_at };
-	const insert = notes.insert(note);
-	await vi.waitFor(() => expect(inserted).toHaveBeenCalledWith(note));
-	OneNoteSocket.latest?.answer({
-		type: "progress",
-		mvcc: { xmin: "43", xmax: "43", xip: [] },
-	});
+	const added = [
+		{ id: "b", body: "one" },
+		{ id: "c", body: "two" },
+	];
+	const insert = notes.insert(added);
+	await vi.waitFor(() => expect(inserted).toHaveBeenCalledWith(added));
+	OneNoteSocket.latest?.commit("42", added);
 	await insert.when("settled");
+	expect([...notes.keys()].sort()).toEqual(["a", "b", "c"]);
 	await notes.cleanup();
 	client.close();
 });
@@ -84,7 +84,6 @@ class OneNoteSocket {
 			columns: [
 				{ ...column, name: "id", type_oid: 25 },
 				{ ...column, name: "body", type_oid: 25 },
-				{ ...column, name: "created_at", type_oid: 1184 },
 			],
 		});
 		this.answer({
@@ -97,17 +96,34 @@ class OneNoteSocket {
 			type: "baseline_sync_batch",
 			...target,
 			index: 0,
-			rows: [
-				{
-					row_key: "a".repeat(64),
-					values: ["a", "hi", "2026-12-28 15:33:23.093073+00"],
-				},
-			],
+			rows: [{ row_key: "a".repeat(64), values: ["a", "hi"] }],
 		});
 		this.answer({ type: "baseline_sync_end", ...target, batch_count: 1 });
 	}
 
-	answer(message: object) {
+	commit(txid: string, notes: { id: string; body: string }[]) {
+		this.answer({ type: "open", publication_id: txid });
+		this.answer({
+			type: "keyed_results",
+			publication_id: txid,
+			index: 0,
+			txids: [txid],
+			targets: [{ live_id: "1", epoch: "1", sequence: "1" }],
+			changes: notes.map(({ id, body }) => ({
+				op: "upsert",
+				row_key: id.repeat(64),
+				values: [id, body],
+			})),
+		});
+		this.answer({
+			type: "commit",
+			publication_id: txid,
+			body_count: 1,
+			frontier: { lsn: "0/10" },
+		});
+	}
+
+	private answer(message: object) {
 		this.receive({ data: JSON.stringify(message) });
 	}
 }

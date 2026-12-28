@@ -21,7 +21,7 @@ test("the example in the skill shows the rows of its sealed query", async () => 
 	const client = connect("wss://realtime.example.com");
 	const stop = watchNotes(client, show, fail);
 	await vi.waitFor(() =>
-		expect(show).toHaveBeenLastCalledWith([{ id: 1, body: "hi" }]),
+		expect(show).toHaveBeenLastCalledWith([{ id: "a", body: "hi" }]),
 	);
 	expect(fail).not.toHaveBeenCalled();
 	stop();
@@ -68,7 +68,7 @@ class OneNoteSocket {
 			epoch: "1",
 			first_sequence: "1",
 			columns: [
-				{ ...column, name: "id", type_oid: 23 },
+				{ ...column, name: "id", type_oid: 25 },
 				{ ...column, name: "body", type_oid: 25 },
 			],
 		});
@@ -82,7 +82,7 @@ class OneNoteSocket {
 			type: "baseline_sync_batch",
 			...target,
 			index: 0,
-			rows: [{ row_key: "a".repeat(64), values: ["1", "hi"] }],
+			rows: [{ row_key: "a".repeat(64), values: ["a", "hi"] }],
 		});
 		this.answer({ type: "baseline_sync_end", ...target, batch_count: 1 });
 	}

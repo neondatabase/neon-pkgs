@@ -1,7 +1,7 @@
 import { createRealtime, rawSql } from "@neon/realtime/server";
 
 export interface Note {
-	id: number;
+	id: string;
 	body: string;
 }
 

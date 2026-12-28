@@ -8,13 +8,12 @@ import { createCollection } from "@tanstack/db";
 interface Note {
 	id: string;
 	body: string;
-	created_at: string;
 }
 
 // `url` is NEON_REALTIME_URL. Create one client and share it in the whole app.
 export const connect = (url: string) => createRealtimeClient({ url });
 
-async function post<Result>(path: string, body?: Note): Promise<Result> {
+async function post<Result>(path: string, body?: Note[]): Promise<Result> {
 	const response = await fetch(path, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
@@ -35,11 +34,14 @@ export async function createNotes(client: RealtimeClient) {
 			refreshQuery: sealNotes,
 			getKey: (note) => note.id,
 			onInsert: async ({ transaction, collection }) => {
-				const note = transaction.mutations[0].modified;
-				// insert into notes … returning pg_current_xact_id()::text as txid
+				const notes = transaction.mutations.map(
+					({ modified }) => modified,
+				);
+				// Inserts them in one transaction and answers with its
+				// `select pg_current_xact_id()::text as txid`.
 				const { txid } = await post<{ txid: string }>(
 					"/api/notes",
-					note,
+					notes,
 				);
 				await collection.utils.awaitTxId(txid, 10_000);
 			},

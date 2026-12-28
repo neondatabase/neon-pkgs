@@ -1,12 +1,15 @@
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
 	resolve: {
 		alias: {
-			"@neon/realtime/client": new URL("src/client.ts", import.meta.url)
-				.pathname,
-			"@neon/realtime/server": new URL("src/server.ts", import.meta.url)
-				.pathname,
+			"@neon/realtime/client": fileURLToPath(
+				new URL("src/client.ts", import.meta.url),
+			),
+			"@neon/realtime/server": fileURLToPath(
+				new URL("src/server.ts", import.meta.url),
+			),
 		},
 	},
 	test: {

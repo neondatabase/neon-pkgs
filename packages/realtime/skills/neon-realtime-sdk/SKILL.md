@@ -5,7 +5,7 @@ description: Use when writing or fixing code that imports @neon/realtime, such a
 
 # @neon/realtime
 
-`neon env pull --service realtime` writes `NEON_REALTIME_SECRET` and `NEON_REALTIME_URL`.
+`neon env pull --service postgres,realtime` writes the variables below.
 
 On the server:
 
@@ -13,7 +13,7 @@ On the server:
 import { createRealtime, rawSql } from "@neon/realtime/server";
 
 export interface Note {
-	id: number;
+	id: string;
 	body: string;
 }
 
