@@ -6,9 +6,9 @@ import { createAuthClient } from "@neon/auth";
 import { BetterAuthReactAdapter } from "@neon/auth/react/adapters";
 import { expectTypeOf } from "vitest";
 
-// Fix fetch options so generic ReturnType inference preserves the data payload.
+// Resolve the {data, error} payload of a Better Auth method instantiated with { throw: false }.
 type Payload<F extends (...a: never[]) => unknown> =
-	Awaited<ReturnType<F>> extends { data: infer D } ? D : never;
+	Awaited<ReturnType<F>> extends { data: infer D } ? D : unknown;
 
 const vanilla = createAuthClient("https://auth.example.com");
 expectTypeOf(vanilla.signIn.emailOtp).not.toBeAny();
