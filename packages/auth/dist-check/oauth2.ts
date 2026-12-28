@@ -23,6 +23,9 @@ expectTypeOf<
 >().not.toBeUnknown();
 expectTypeOf<
 	NonNullable<Payload<typeof client.oauth2.consent<{ throw: false }>>>
+>().not.toBeNever();
+expectTypeOf<
+	NonNullable<Payload<typeof client.oauth2.consent<{ throw: false }>>>
 >().toHaveProperty("redirect");
 expectTypeOf(() =>
 	client.oauth2.consent({ accept: true }),
@@ -39,6 +42,9 @@ expectTypeOf<
 expectTypeOf<
 	Payload<typeof client.oauth2.continue<{ throw: false }>>
 >().not.toBeUnknown();
+expectTypeOf<
+	NonNullable<Payload<typeof client.oauth2.continue<{ throw: false }>>>
+>().not.toBeNever();
 expectTypeOf(() =>
 	client.oauth2.continue({ selected: true }),
 ).returns.resolves.not.toBeAny();
@@ -54,6 +60,9 @@ expectTypeOf<
 expectTypeOf<
 	Payload<typeof client.oauth2.publicClient<{ throw: false }>>
 >().not.toBeUnknown();
+expectTypeOf<
+	NonNullable<Payload<typeof client.oauth2.publicClient<{ throw: false }>>>
+>().not.toBeNever();
 expectTypeOf(() =>
 	client.oauth2.publicClient({ query: { client_id: "client-id" } }),
 ).returns.resolves.not.toBeAny();
@@ -84,6 +93,9 @@ expectTypeOf<
 >().not.toBeUnknown();
 expectTypeOf<
 	NonNullable<Payload<typeof server.oauth2.consent<{ throw: false }>>>
+>().not.toBeNever();
+expectTypeOf<
+	NonNullable<Payload<typeof server.oauth2.consent<{ throw: false }>>>
 >().toHaveProperty("redirect");
 expectTypeOf(() =>
 	server.oauth2.consent({ accept: true }),
@@ -100,6 +112,9 @@ expectTypeOf<
 expectTypeOf<
 	Payload<typeof server.oauth2.continue<{ throw: false }>>
 >().not.toBeUnknown();
+expectTypeOf<
+	NonNullable<Payload<typeof server.oauth2.continue<{ throw: false }>>>
+>().not.toBeNever();
 expectTypeOf(() =>
 	server.oauth2.continue({ selected: true }),
 ).returns.resolves.not.toBeAny();
@@ -115,6 +130,11 @@ expectTypeOf<
 expectTypeOf<
 	Payload<typeof server.oauth2.publicClientPrelogin<{ throw: false }>>
 >().not.toBeUnknown();
+expectTypeOf<
+	NonNullable<
+		Payload<typeof server.oauth2.publicClientPrelogin<{ throw: false }>>
+	>
+>().not.toBeNever();
 expectTypeOf(() =>
 	server.oauth2.publicClientPrelogin({
 		client_id: "client-id",
@@ -136,6 +156,9 @@ expectTypeOf<
 expectTypeOf<
 	Payload<typeof server.oauth2.updateConsent<{ throw: false }>>
 >().not.toBeUnknown();
+expectTypeOf<
+	NonNullable<Payload<typeof server.oauth2.updateConsent<{ throw: false }>>>
+>().not.toBeNever();
 expectTypeOf(() =>
 	server.oauth2.updateConsent({ id: "consent-id", update: { scopes: [] } }),
 ).returns.resolves.not.toBeAny();
@@ -151,6 +174,9 @@ expectTypeOf<
 expectTypeOf<
 	Payload<typeof server.oauth2.deleteConsent<{ throw: false }>>
 >().not.toBeUnknown();
+expectTypeOf<
+	NonNullable<Payload<typeof server.oauth2.deleteConsent<{ throw: false }>>>
+>().not.toBeNever();
 expectTypeOf(() =>
 	server.oauth2.deleteConsent({ id: "consent-id" }),
 ).returns.resolves.not.toBeAny();
@@ -166,6 +192,9 @@ expectTypeOf<
 expectTypeOf<
 	Payload<typeof server.oauth2.publicClient<{ throw: false }>>
 >().not.toBeUnknown();
+expectTypeOf<
+	NonNullable<Payload<typeof server.oauth2.publicClient<{ throw: false }>>>
+>().not.toBeNever();
 expectTypeOf(() =>
 	server.oauth2.publicClient({ query: { client_id: "client-id" } }),
 ).returns.resolves.not.toBeAny();
@@ -181,6 +210,9 @@ expectTypeOf<
 expectTypeOf<
 	Payload<typeof server.oauth2.getConsent<{ throw: false }>>
 >().not.toBeUnknown();
+expectTypeOf<
+	NonNullable<Payload<typeof server.oauth2.getConsent<{ throw: false }>>>
+>().not.toBeNever();
 expectTypeOf(() =>
 	server.oauth2.getConsent({ query: { id: "consent-id" } }),
 ).returns.resolves.not.toBeAny();
@@ -196,6 +228,9 @@ expectTypeOf<
 expectTypeOf<
 	Payload<typeof server.oauth2.getConsents<{ throw: false }>>
 >().not.toBeUnknown();
+expectTypeOf<
+	NonNullable<Payload<typeof server.oauth2.getConsents<{ throw: false }>>>
+>().not.toBeNever();
 expectTypeOf(() => server.oauth2.getConsents()).returns.resolves.not.toBeAny();
 expectTypeOf(() =>
 	server.oauth2.getConsents(),

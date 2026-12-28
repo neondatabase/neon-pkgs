@@ -22,6 +22,9 @@ expectTypeOf<
 >().not.toBeUnknown();
 expectTypeOf<
 	NonNullable<Payload<typeof client.signIn.emailOtp<{ throw: false }>>>
+>().not.toBeNever();
+expectTypeOf<
+	NonNullable<Payload<typeof client.signIn.emailOtp<{ throw: false }>>>
 >().toHaveProperty("user");
 expectTypeOf(() =>
 	client.signIn.emailOtp({ email: "user@example.com", otp: "123456" }),
@@ -38,6 +41,11 @@ expectTypeOf<
 expectTypeOf<
 	Payload<typeof client.emailOtp.sendVerificationOtp<{ throw: false }>>
 >().not.toBeUnknown();
+expectTypeOf<
+	NonNullable<
+		Payload<typeof client.emailOtp.sendVerificationOtp<{ throw: false }>>
+	>
+>().not.toBeNever();
 expectTypeOf<
 	NonNullable<
 		Payload<typeof client.emailOtp.sendVerificationOtp<{ throw: false }>>
@@ -69,6 +77,9 @@ expectTypeOf<
 expectTypeOf<
 	Payload<typeof client.oauth2.continue<{ throw: false }>>
 >().not.toBeUnknown();
+expectTypeOf<
+	NonNullable<Payload<typeof client.oauth2.continue<{ throw: false }>>>
+>().not.toBeNever();
 expectTypeOf(() =>
 	client.oauth2.continue({ selected: true }),
 ).returns.resolves.not.toBeAny();
@@ -84,6 +95,9 @@ expectTypeOf<
 expectTypeOf<
 	Payload<typeof client.oauth2.publicClient<{ throw: false }>>
 >().not.toBeUnknown();
+expectTypeOf<
+	NonNullable<Payload<typeof client.oauth2.publicClient<{ throw: false }>>>
+>().not.toBeNever();
 expectTypeOf(() =>
 	client.oauth2.publicClient({ query: { client_id: "client-id" } }),
 ).returns.resolves.not.toBeAny();
@@ -99,6 +113,9 @@ expectTypeOf<
 expectTypeOf<
 	Payload<typeof client.oauth2.consent<{ throw: false }>>
 >().not.toBeUnknown();
+expectTypeOf<
+	NonNullable<Payload<typeof client.oauth2.consent<{ throw: false }>>>
+>().not.toBeNever();
 expectTypeOf<
 	NonNullable<Payload<typeof client.oauth2.consent<{ throw: false }>>>
 >().toHaveProperty("redirect");
@@ -129,6 +146,9 @@ expectTypeOf<
 >().not.toBeUnknown();
 expectTypeOf<
 	NonNullable<Payload<typeof server.signIn.emailOtp<{ throw: false }>>>
+>().not.toBeNever();
+expectTypeOf<
+	NonNullable<Payload<typeof server.signIn.emailOtp<{ throw: false }>>>
 >().toHaveProperty("user");
 expectTypeOf(() =>
 	server.signIn.emailOtp({ email: "user@example.com", otp: "123456" }),
@@ -145,6 +165,11 @@ expectTypeOf<
 expectTypeOf<
 	Payload<typeof server.emailOtp.sendVerificationOtp<{ throw: false }>>
 >().not.toBeUnknown();
+expectTypeOf<
+	NonNullable<
+		Payload<typeof server.emailOtp.sendVerificationOtp<{ throw: false }>>
+	>
+>().not.toBeNever();
 expectTypeOf<
 	NonNullable<
 		Payload<typeof server.emailOtp.sendVerificationOtp<{ throw: false }>>
@@ -176,6 +201,9 @@ expectTypeOf<
 expectTypeOf<
 	Payload<typeof server.oauth2.continue<{ throw: false }>>
 >().not.toBeUnknown();
+expectTypeOf<
+	NonNullable<Payload<typeof server.oauth2.continue<{ throw: false }>>>
+>().not.toBeNever();
 expectTypeOf(() =>
 	server.oauth2.continue({ selected: true }),
 ).returns.resolves.not.toBeAny();
@@ -191,6 +219,9 @@ expectTypeOf<
 expectTypeOf<
 	Payload<typeof server.oauth2.publicClient<{ throw: false }>>
 >().not.toBeUnknown();
+expectTypeOf<
+	NonNullable<Payload<typeof server.oauth2.publicClient<{ throw: false }>>>
+>().not.toBeNever();
 expectTypeOf(() =>
 	server.oauth2.publicClient({ query: { client_id: "client-id" } }),
 ).returns.resolves.not.toBeAny();
@@ -206,6 +237,9 @@ expectTypeOf<
 expectTypeOf<
 	Payload<typeof server.oauth2.consent<{ throw: false }>>
 >().not.toBeUnknown();
+expectTypeOf<
+	NonNullable<Payload<typeof server.oauth2.consent<{ throw: false }>>>
+>().not.toBeNever();
 expectTypeOf<
 	NonNullable<Payload<typeof server.oauth2.consent<{ throw: false }>>>
 >().toHaveProperty("redirect");
