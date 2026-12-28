@@ -196,11 +196,10 @@ const hasOwnCode = (err: object): err is { code: keyof typeof OWN_CODES } =>
  * keeps `UNKNOWN_ERROR` whatever its message says, because `sendError` reports those to Sentry.
  */
 export const errorCodeOf = (err: Error): ErrorCode => {
-	const { message } = err;
-	const matched = isUnexpectedError(err)
-		? "UNKNOWN_ERROR"
-		: matchErrorCode(message);
-	return matched === "UNKNOWN_ERROR" && hasOwnCode(err) ? err.code : matched;
+	const matched = matchErrorCode(err.message);
+	const code =
+		matched === "UNKNOWN_ERROR" && hasOwnCode(err) ? err.code : matched;
+	return isUnexpectedError(err) ? "UNKNOWN_ERROR" : code;
 };
 
 /**

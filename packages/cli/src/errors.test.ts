@@ -261,6 +261,13 @@ describe("errorCodeOf", () => {
 		expect(errorCodeOf(new TypeError("Invalid header value"))).toBe(
 			"UNKNOWN_ERROR",
 		);
+		expect(
+			errorCodeOf(
+				Object.assign(new TypeError("boom"), {
+					code: "INVALID_ARGUMENT",
+				}),
+			),
+		).toBe("UNKNOWN_ERROR");
 	});
 
 	it("knows every code of @neon/config and no other", () => {
