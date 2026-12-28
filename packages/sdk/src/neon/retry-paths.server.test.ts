@@ -394,6 +394,18 @@ describe("a 401 to an OAuth token", () => {
 		expect(Date.now() - started).toBeGreaterThanOrEqual(990);
 	});
 
+	it("waits the second even when `Retry-After` asks for less", async () => {
+		fail(page, 1, 401, "0");
+		const neon = createNeonClient({ apiKey: "oauth-token", baseUrl });
+		const started = Date.now();
+
+		const { error } = await neon.projects.list().page();
+
+		expect(error).toBeUndefined();
+		expect(received).toEqual([page, page]);
+		expect(Date.now() - started).toBeGreaterThanOrEqual(990);
+	});
+
 	it("sends a mutation again, since the API did not act on it", async () => {
 		rejectToken(create, 1);
 		const neon = createNeonClient({ apiKey: "oauth-token", baseUrl });

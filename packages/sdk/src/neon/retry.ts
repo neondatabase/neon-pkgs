@@ -158,12 +158,15 @@ export async function withRetries<T extends RawOutcome>(
 		if (!result.error || !retryable || attempt >= retries) return result;
 		if (deadline.source()) return result;
 
+		const retryAfterMs = parseRetryAfterMs(
+			result.response?.headers.get("retry-after"),
+			Date.now(),
+		);
 		const wait = nextRetryDelayMs(
 			attempt,
-			parseRetryAfterMs(
-				result.response?.headers.get("retry-after"),
-				Date.now(),
-			) ?? (rejectedToken ? REJECTED_TOKEN_WAIT_MS : undefined),
+			rejectedToken
+				? Math.max(REJECTED_TOKEN_WAIT_MS, retryAfterMs ?? 0)
+				: retryAfterMs,
 			deadline.remainingMs(),
 		);
 		if (wait === undefined) return result;
