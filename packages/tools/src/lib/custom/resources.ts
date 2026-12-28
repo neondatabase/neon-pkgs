@@ -1,4 +1,4 @@
-import { NeonApiError, type NeonClient } from "@neon/sdk";
+import { NeonApiError, type NeonClient, NeonClientError } from "@neon/sdk";
 import * as z from "zod";
 import {
 	bindTool,
@@ -189,7 +189,14 @@ const searchResources = async (
 				},
 				{ signal },
 			);
-			return searchProjects(sharedProjectsSchema.parse(shared).projects);
+			const parsed = sharedProjectsSchema.safeParse(shared);
+			if (!parsed.success) {
+				throw new NeonClientError(
+					"The Neon API answered the shared project list without its projects.",
+					{ cause: parsed.error },
+				);
+			}
+			return searchProjects(parsed.data.projects);
 		})),
 	);
 	return { results };

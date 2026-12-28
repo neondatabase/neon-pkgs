@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
 	type Branch,
+	NeonAbortError,
 	type NeonClient,
 	NeonClientError,
 	type Operation,
@@ -55,6 +56,7 @@ const discardTemporaryBranch = async (
 	}
 };
 
+/** Only the id is checked: `waitFor` checks the operations, once cleanup knows the branch. */
 function assertCreatedBranch(
 	body: unknown,
 ): asserts body is { branch: Branch; operations: Operation[] } {
@@ -62,11 +64,14 @@ function assertCreatedBranch(
 		typeof body !== "object" ||
 		body === null ||
 		!("branch" in body) ||
-		!("operations" in body) ||
-		!Array.isArray(body.operations)
+		typeof body.branch !== "object" ||
+		body.branch === null ||
+		!("id" in body.branch) ||
+		typeof body.branch.id !== "string" ||
+		body.branch.id === ""
 	) {
 		throw new NeonClientError(
-			"The Neon API answered a branch creation without its branch or operations.",
+			"The Neon API answered a branch creation without the branch's id.",
 		);
 	}
 }
@@ -83,26 +88,34 @@ export const withTemporaryBranch = async <T>(
 	signal: AbortSignal | undefined,
 	use: (branch: Branch) => Promise<T>,
 ): Promise<T> => {
-	// `branches.create` does not return the operations that cleanup has to wait for.
-	const created = await neonClient.request(
-		{
-			method: "POST",
-			path: `/projects/${encodeURIComponent(projectId)}/branches`,
-			body: {
-				...(name === undefined ? {} : { branch: { name } }),
-				endpoints: [
-					{
-						type: "read_write",
-						autoscaling_limit_min_cu: 0.25,
-						autoscaling_limit_max_cu: 0.25,
-					},
-				],
-			},
+	const cancelled = () => {
+		if (signal?.aborted) {
+			throw new NeonAbortError("The call was aborted by its signal.", {
+				cause: signal.reason,
+			});
+		}
+	};
+	cancelled();
+	// `branches.create` does not return the operations that cleanup has to wait for. The
+	// signal is left out because a cancelled request can still create the branch, whose id
+	// would then be lost.
+	const created = await neonClient.request({
+		method: "POST",
+		path: `/projects/${encodeURIComponent(projectId)}/branches`,
+		body: {
+			...(name === undefined ? {} : { branch: { name } }),
+			endpoints: [
+				{
+					type: "read_write",
+					autoscaling_limit_min_cu: 0.25,
+					autoscaling_limit_max_cu: 0.25,
+				},
+			],
 		},
-		{ signal },
-	);
+	});
 	assertCreatedBranch(created);
 	try {
+		cancelled();
 		await neonClient.operations.waitFor(
 			{ operations: created.operations },
 			{ signal },
