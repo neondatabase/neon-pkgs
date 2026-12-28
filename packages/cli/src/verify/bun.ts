@@ -1,8 +1,9 @@
-import { readdirSync } from "node:fs";
+import { type Dirent, readdirSync } from "node:fs";
 import { devNull } from "node:os";
 import { basename, join } from "node:path";
 import { execa } from "execa";
-import semver from "semver";
+import coerce from "semver/functions/coerce.js";
+import lt from "semver/functions/lt.js";
 import which from "which";
 import {
 	commandEnv,
@@ -25,32 +26,71 @@ const isBunProject = (cwd: string): boolean =>
 export const hasBunTests = (cwd: string): boolean =>
 	isBunProject(cwd) && hasTestFile(cwd);
 
-const hasTestFile = (directory: string): boolean =>
-	readdirSync(directory, { withFileTypes: true }).some((entry) =>
+const hasTestFile = (directory: string): boolean => {
+	let entries: Dirent[];
+	try {
+		entries = readdirSync(directory, { withFileTypes: true });
+	} catch {
+		return false; // Bun can't read it either. The error would name the path in telemetry.
+	}
+	return entries.some((entry) =>
 		entry.isDirectory()
 			? entry.name !== "node_modules" &&
 				!entry.name.startsWith(".") &&
 				hasTestFile(join(directory, entry.name))
 			: TEST_FILE.test(entry.name),
 	);
+};
 
-/** Whether `command`, or the tests without one, is known to run with Bun. */
-const usesBun = (
+/** The Bun that runs `command`, or the tests without one, where something says that Bun does. */
+const bunFor = (
 	cwd: string,
 	command: readonly string[] | undefined,
-): boolean => command === undefined || namesBun(command) || isBunProject(cwd);
-
-const namesBun = ([executable = ""]: readonly string[]): boolean =>
-	/^bun(?:\.exe)?$/i.test(basename(executable));
+): string | undefined => {
+	const [executable = ""] = command ?? [];
+	if (/^bun(?:\.exe)?$/i.test(basename(executable))) return executable;
+	return command === undefined || isBunProject(cwd)
+		? findBun(cwd)
+		: undefined;
+};
 
 /** The first version that takes `--no-env-file` from BUN_OPTIONS. */
 const NO_ENV_FILE_SINCE = "1.3.3";
+
+/** Before a branch is created for the checks. */
+export const assertBunVersion = async (
+	cwd: string,
+	command: readonly string[] | undefined,
+): Promise<void> => {
+	const bun = bunFor(cwd, command);
+	if (bun === undefined) return;
+	const { stdout } = await execa(bun, ["--version"], {
+		cwd,
+		reject: false,
+	});
+	const version = coerce(stdout)?.version;
+	if (version === undefined) throw new Error(NO_ANSWER);
+	if (lt(version, NO_ENV_FILE_SINCE)) {
+		throw new Error(
+			`This project's Bun is ${version}, and the checks need ${NO_ENV_FILE_SINCE} or later. An older one loads .env files that can lead the tests to another branch. Run \`bun upgrade\`, or update the \`bun\` package if the project installs it.`,
+		);
+	}
+};
+
+const NO_ANSWER =
+	"Could not run Bun for the checks. Check that `bun --version` works in this directory.";
 
 /**
  * Keeps every Bun below the checks from loading dotenv files, in any directory and for any
  * NODE_ENV. A variable in one that nobody looked at could lead to another branch.
  */
-export const WITHOUT_ENV_FILES = { BUN_OPTIONS: "--no-env-file" };
+export const withoutEnvFiles = (
+	options = process.env.BUN_OPTIONS ?? "",
+): { BUN_OPTIONS: string } => ({
+	// Bun ignores --no-env-file next to an --env-file.
+	BUN_OPTIONS:
+		`${options.replace(/--env-file(?:=|\s+)\S+/g, "")} --no-env-file`.trim(),
+});
 
 export type BunFiles = {
 	/** The variables that only the files set, as a test would see them. Never a Neon API key. */
@@ -69,18 +109,15 @@ export const readBunFiles = async (
 	neonEnv: Record<string, string>,
 	command: readonly string[] | undefined,
 ): Promise<BunFiles> => {
-	const bun =
-		command !== undefined && namesBun(command) ? command[0] : findBun(cwd);
-	if (bun === undefined || !usesBun(cwd, command)) {
-		return { added: {}, raw: {} };
-	}
+	const bun = bunFor(cwd, command);
+	if (bun === undefined) return { added: {}, raw: {} };
 	const present = commandEnv(neonEnv);
 	const bare = { PATH: process.env.PATH };
 	const [seen, alone, launched] = await Promise.all([
 		variablesOf(bun, cwd, { ...present, BUN_OPTIONS: "" }),
 		variablesOf(bun, cwd, bare),
 		// Not from a file: what a launcher script of Bun sets, such as NODE_PATH.
-		variablesOf(bun, cwd, { ...bare, ...WITHOUT_ENV_FILES }),
+		variablesOf(bun, cwd, { ...bare, ...withoutEnvFiles("") }),
 	]);
 	const names = Object.keys(alone).filter(
 		(key) => alone[key] !== launched[key],
@@ -110,7 +147,7 @@ const variablesOf = async (
 			// Without bunfig.toml, whose preloads are code of the project.
 			`--config=${devNull}`,
 			"-e",
-			"process.stdout.write(JSON.stringify([Bun.version, process.env]))",
+			"process.stdout.write(JSON.stringify(process.env))",
 		],
 		{
 			cwd,
@@ -120,22 +157,11 @@ const variablesOf = async (
 			stdin: "ignore",
 		},
 	);
-	const [version, { BUN_OPTIONS: _, ...variables }] = parseAnswer(stdout);
-	if (semver.lt(version, NO_ENV_FILE_SINCE)) {
-		throw new Error(
-			`The checks need Bun ${NO_ENV_FILE_SINCE} or later. An older one loads .env files that can lead the tests to another branch.`,
-		);
-	}
-	return variables;
-};
-
-const parseAnswer = (stdout: string): [string, Record<string, string>] => {
 	try {
-		return JSON.parse(stdout);
+		const { BUN_OPTIONS: _, ...variables } = JSON.parse(stdout);
+		return variables;
 	} catch {
 		// Without the cause, which quotes what Bun printed.
-		throw new Error(
-			"Could not ask Bun which variables it loads from the .env files, so nothing was run.",
-		);
+		throw new Error(NO_ANSWER);
 	}
 };

@@ -40,16 +40,28 @@ export async function book(workshopId: number) {
 }
 ```
 
-The tests write rows, so give them a database of their own. On Neon that is a branch, which starts with the tables and rows of its parent:
+It needs this table:
+
+```sql
+CREATE TABLE workshops (id serial PRIMARY KEY, seats int NOT NULL);
+```
+
+The tests write rows, so give them a database of their own. On Neon that is a branch, which starts with the tables and rows of its parent. In a project that is linked with `neon link`:
 
 ```sh
 neon branches create --name test --no-secrets
 neon env pull --branch test --file .env.test.local
 ```
 
-Vitest and Bun stop a test after 5 seconds. A race against a remote database can take longer, and so can the wait for the error that says why the calls did not race. So both examples allow 30.
+`.env.test.local` holds credentials, so keep it out of Git.
+
+Vitest and Bun stop a test after 5 seconds. A race against a remote database, or its error, can take longer, so both examples allow 30 seconds.
 
 ### With Vitest
+
+```sh
+npm install --save-dev vitest
+```
 
 ```ts
 // vitest.config.ts
@@ -82,6 +94,11 @@ Run it with `npx vitest run`.
 
 ### With Bun
 
+```sh
+bun add pg
+bun add --dev @neon/verify @types/bun
+```
+
 Bun loads `.env.test.local` itself, so it needs no configuration.
 
 ```ts
@@ -107,17 +124,7 @@ Run it with `bun test`.
 
 ## `race`
 
-```ts
-import { race } from "@neon/verify";
-
-test("the last seat goes to one person", async () => {
-  const statuses = await race(pool, {
-    hold: (client) => client.query("SELECT 1 FROM workspaces WHERE id = $1 FOR UPDATE", [id]),
-    calls: [() => join("ana"), () => join("ben")],
-  });
-  expect(statuses.sort()).toEqual([201, 409]);
-});
-```
+The [complete example](#a-complete-example) uses it.
 
 `hold` takes a lock that every call needs. `race` starts the calls one after another, each once the one before it is blocked, then releases the lock. A call that reads stale data before it reaches the lock fails this test on every run.
 

@@ -9,7 +9,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { readBunFiles, WITHOUT_ENV_FILES } from "./bun.js";
+import { assertBunVersion, readBunFiles, withoutEnvFiles } from "./bun.js";
 import { runProjectChecks } from "./project_checks.js";
 
 let cwd: string;
@@ -138,6 +138,7 @@ test("no Bun loads a file by itself, wherever and however it starts", async () =
 import { expect, test } from "bun:test";
 test("it", () => {
 	expect(process.env.FROM_FILE).toBeUndefined();
+	expect(process.env.PRELOADED).toBe("yes");
 	for (const cwd of [".", "other"]) for (const NODE_ENV of ["test", "production", ""]) {
 		const env = { ...process.env, NODE_ENV };
 		const { stdout } = spawnSync(process.execPath, ["-e", ${JSON.stringify(PRINT)}], { cwd, env, encoding: "utf8" });
@@ -145,8 +146,10 @@ test("it", () => {
 	}
 });`,
 	);
+	write("setup.ts", 'process.env.PRELOADED = "yes";');
+	const options = `--env-file=.env --preload=${join(cwd, "setup.ts")} --env-file other/.env`;
 	expect(
-		await runProjectChecks(cwd, WITHOUT_ENV_FILES, undefined),
+		await runProjectChecks(cwd, withoutEnvFiles(options), undefined),
 	).toContainEqual({ name: "tests", status: "ok" });
 });
 
@@ -154,7 +157,10 @@ test("nothing runs when Bun gives no answer", async () => {
 	rmSync(join(cwd, "node_modules/bun"));
 	write("node_modules/bun/package.json", '{ "bin": { "bun": "broken.js" } }');
 	write("node_modules/bun/broken.js", "");
-	await expect(readBunFiles(cwd, {}, undefined)).rejects.toThrow(
-		"Could not ask Bun which variables it loads",
-	);
+	for (const ask of [
+		readBunFiles(cwd, {}, undefined),
+		assertBunVersion(cwd, undefined),
+	]) {
+		await expect(ask).rejects.toThrow("Could not run Bun for the checks.");
+	}
 });

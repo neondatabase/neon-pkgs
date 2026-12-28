@@ -75,7 +75,7 @@ const runBunTest = async (options: RunOptions): Promise<Check> => {
 		return {
 			name: "tests",
 			status: "inconclusive",
-			reason: `bun is not on the PATH.\n${OWN_COMMAND}`,
+			reason: `This project uses Bun, but bun is not installed in it or on the PATH.\n${OWN_COMMAND}`,
 		};
 	}
 	options.signal?.throwIfAborted();

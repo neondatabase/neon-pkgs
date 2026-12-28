@@ -160,13 +160,17 @@ export const handler = async (props: VerifyProps): Promise<void> => {
 		);
 		assertCommandExists(props["--"]);
 	}
+	if (props.temporaryBranch || !rehearses(props)) {
+		const { assertBunVersion, mayRunBun } = await loadProjectChecks();
+		const cwd = process.cwd();
+		if (mayRunBun(cwd, props["--"])) {
+			await assertBunVersion(cwd, props["--"]);
+		}
+	}
 	const branch = await resolveBranchRef(props);
-	const checks =
-		props.migration ||
-		props.temporaryBranch ||
-		props.migrations !== undefined
-			? await rehearse(props, branch)
-			: await checkProject(props, branch);
+	const checks = rehearses(props)
+		? await rehearse(props, branch)
+		: await checkProject(props, branch);
 
 	const report = reportOf(checks);
 	if (props.output === "json" || props.output === "yaml") {
@@ -180,6 +184,13 @@ export const handler = async (props: VerifyProps): Promise<void> => {
 	}
 	process.exitCode = EXIT_CODES[report.status];
 };
+
+const rehearses = ({
+	migration,
+	temporaryBranch,
+	migrations,
+}: VerifyProps): boolean =>
+	migration || temporaryBranch || migrations !== undefined;
 
 const rehearse = async (
 	props: VerifyProps,
@@ -238,7 +249,7 @@ const checkProject = async (
 		runProjectChecks,
 		mayRunBun,
 		readBunFiles,
-		WITHOUT_ENV_FILES,
+		withoutEnvFiles,
 	} = await loadProjectChecks();
 	const cwd = process.cwd();
 	const shellEnv = captureShellEnv();
@@ -263,7 +274,7 @@ const checkProject = async (
 	announceTargetBranch(props, branch, "Running checks against");
 	return runProjectChecks(
 		cwd,
-		{ ...added, ...vars, ...(bun && WITHOUT_ENV_FILES) },
+		{ ...added, ...vars, ...(bun && withoutEnvFiles()) },
 		props["--"],
 	);
 };
@@ -301,7 +312,7 @@ const checkOnTemporaryBranch = async (
 			runProjectChecks,
 			mayRunBun,
 			readBunFiles,
-			WITHOUT_ENV_FILES,
+			withoutEnvFiles,
 		},
 		{ isolatedVars, readTestEnvFiles, withConnection },
 		{ untilAborted },
@@ -375,7 +386,7 @@ const checkOnTemporaryBranch = async (
 	}
 	return runProjectChecks(
 		cwd,
-		{ ...bun?.added, ...isolated.vars, ...(bun && WITHOUT_ENV_FILES) },
+		{ ...bun?.added, ...isolated.vars, ...withoutEnvFiles() },
 		props["--"],
 		signal,
 	);

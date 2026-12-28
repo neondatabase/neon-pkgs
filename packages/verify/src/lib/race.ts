@@ -15,6 +15,8 @@ export interface RaceOptions<T> {
 	timeoutMs?: number;
 }
 
+const STARVED_AFTER_MS = 500;
+
 /**
  * Runs `calls` while `hold` keeps its locks, releases the locks once every call waits on
  * them, and returns what each call returned, in order. Rejects with a call's own error when
@@ -33,15 +35,21 @@ export async function race<T>(
 	const running: Promise<T>[] = [];
 	let contended = 0;
 	let finishedEarly = false;
-	let starved = false;
 	let queued = 0;
-	const clients = new Set<PoolClient>();
-	const watch = (client: PoolClient) => clients.add(client);
-	pool.on("acquire", watch);
-	/** Whether `hold` and blocked calls keep every connection of the pool until the release. */
-	const isStarved = (blocked: readonly number[]) =>
-		pool.waitingCount > queued &&
-		pool.options.max <= 1 + [...clients].filter(isOneOf(blocked)).length;
+	let starvedSince: number | undefined;
+	/**
+	 * Whether this call waits for a connection that `hold` and the calls before it keep until the
+	 * release. Something else can use the pool for a moment, so it has to last.
+	 */
+	const isStarved = () => {
+		if (pool.waitingCount <= queued || pool.options.max > contended + 1) {
+			starvedSince = undefined;
+			return false;
+		}
+		starvedSince ??= performance.now();
+		return performance.now() - starvedSince >= STARVED_AFTER_MS;
+	};
+	let starved = false;
 	let failure: unknown;
 	let released = false;
 	try {
@@ -62,8 +70,8 @@ export async function race<T>(
 				holder,
 				waiting,
 				timeoutMs,
-				(blocked) => {
-					starved = blocked.length === waiting && isStarved(blocked);
+				() => {
+					starved = isStarved();
 					return settled.length > 0 || starved;
 				},
 			);
@@ -75,7 +83,6 @@ export async function race<T>(
 	} catch (error) {
 		failure = error;
 	} finally {
-		pool.off("acquire", watch);
 		try {
 			await holder.query("ROLLBACK");
 			released = true;
@@ -111,31 +118,24 @@ async function waitForMore(
 	holder: PoolClient,
 	before: number,
 	timeoutMs: number,
-	stop: (blocked: readonly number[]) => boolean,
+	stop: () => boolean,
 ): Promise<number | undefined> {
 	const deadline = performance.now() + timeoutMs;
 	let last = before;
-	let blocked: number[];
 	do {
-		blocked = await blockedSessions(holder);
-		const waiting = blocked.length;
+		const waiting = await countWaiting(holder);
 		if (waiting > before && waiting === last) return waiting;
 		last = waiting;
 		await delay(20);
-	} while (!stop(blocked) && performance.now() < deadline);
+	} while (!stop() && performance.now() < deadline);
 	return undefined;
 }
 
-const isOneOf = (pids: readonly number[]) => (client: PoolClient) =>
-	"processID" in client &&
-	typeof client.processID === "number" &&
-	pids.includes(client.processID);
-
-/** The IDs of the sessions waiting on the holder, or queued behind another waiter. */
-async function blockedSessions(holder: PoolClient): Promise<number[]> {
+/** Sessions waiting on the holder, including those queued behind another waiter. */
+async function countWaiting(holder: PoolClient): Promise<number> {
 	// Inside a transaction, pg_stat_activity otherwise returns its first snapshot forever.
 	await holder.query("SELECT pg_stat_clear_snapshot()");
-	const { rows } = await holder.query<{ pid: number }>(`
+	const { rows } = await holder.query<{ waiting: number }>(`
 		WITH RECURSIVE blocked(pid) AS (
 			SELECT pg_backend_pid()
 			UNION
@@ -144,7 +144,7 @@ async function blockedSessions(holder: PoolClient): Promise<number[]> {
 			JOIN blocked ON blocked.pid = ANY(pg_blocking_pids(activity.pid))
 			WHERE activity.datname = current_database()
 		)
-		SELECT pid FROM blocked WHERE pid <> pg_backend_pid()
+		SELECT (count(*) - 1)::int AS waiting FROM blocked
 	`);
-	return rows.map(({ pid }) => pid);
+	return rows[0]?.waiting ?? 0;
 }
