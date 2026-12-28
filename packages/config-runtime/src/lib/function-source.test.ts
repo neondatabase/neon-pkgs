@@ -4,6 +4,7 @@ import {
 	mkdtempSync,
 	rmSync,
 	symlinkSync,
+	truncateSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -130,6 +131,25 @@ describe("bundleAsIs", () => {
 				["browser/data.txt", 0o644],
 			]),
 		);
+	});
+
+	test.each([
+		["just over the archive limit", 1024 ** 3 + 1, "1024.0 MiB"],
+		["over what Node reads into memory", 3 * 1024 ** 3, "3072.0 MiB"],
+	])("names a file %s instead of reading it", async (_, size, shown) => {
+		const source = buildDir({
+			"index.mjs": "export default {};",
+			"data/model.bin": "",
+		});
+		// Sparse, so it takes no disk space.
+		truncateSync(join(source, "data/model.bin"), size);
+
+		await expect(bundleAsIs(noneFn(source))).rejects.toMatchObject({
+			name: "PlatformError",
+			message: expect.stringContaining(
+				`${join(source, "data/model.bin")} is ${shown}`,
+			),
+		});
 	});
 
 	test("an entry replaced in the file map does not inherit the file's mode", async () => {

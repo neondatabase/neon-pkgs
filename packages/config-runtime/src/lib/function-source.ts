@@ -11,6 +11,7 @@ import {
 	type ResolvedFunctionConfig,
 } from "@neon/config";
 import { unixMode } from "./function-zip.js";
+import { bytes, DEFAULT_ARCHIVE_LIMITS } from "./native-packages.js";
 import { fileHandleMode } from "./python/unix-modes.js";
 
 export type UnbundledVia = "none" | "no-bundle";
@@ -129,6 +130,15 @@ async function readBundleFile(path: string): Promise<Uint8Array> {
 	// path is replaced while the bundle is read.
 	const handle = await open(path, "r");
 	try {
+		// Before reading: Node cannot read a file over 2 GiB, and its error names no file.
+		const { size } = await handle.stat();
+		if (size > DEFAULT_ARCHIVE_LIMITS.maxTotalBytes) {
+			throw new PlatformError(
+				ErrorCode.InvalidConfig,
+				`${path} is ${bytes(size)}, more than a whole function archive may hold uncompressed ` +
+					`(${bytes(DEFAULT_ARCHIVE_LIMITS.maxTotalBytes)}). Move it out of the function's source directory.`,
+			);
+		}
 		const data = new Uint8Array(await handle.readFile());
 		// Keep the public file map byte-only. The mode follows these bytes, not the
 		// path, so replacing a file cannot inherit its executable permission.
