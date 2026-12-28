@@ -237,7 +237,8 @@ const checkProject = async (
 		resolveNeonEnvVars,
 		runProjectChecks,
 		mayRunBun,
-		variablesUnderBun,
+		readBunFiles,
+		WITHOUT_ENV_FILES,
 	} = await loadProjectChecks();
 	const cwd = process.cwd();
 	const shellEnv = captureShellEnv();
@@ -252,17 +253,17 @@ const checkProject = async (
 	for (const key of staleBranchKeys(process.env, vars, branch.branchId)) {
 		delete process.env[key];
 	}
-	// Bun loads these files again. It keeps an empty variable.
 	const bun = mayRunBun(cwd, props["--"])
-		? await variablesUnderBun(cwd, vars, props["--"])
+		? await readBunFiles(cwd, vars, props["--"])
 		: undefined;
-	const emptied = staleBranchKeys(bun?.seen ?? {}, vars, branch.branchId).map(
-		(key) => [key, ""],
-	);
+	const added = { ...bun?.added };
+	for (const key of staleBranchKeys(added, vars, branch.branchId)) {
+		delete added[key];
+	}
 	announceTargetBranch(props, branch, "Running checks against");
 	return runProjectChecks(
 		cwd,
-		{ ...Object.fromEntries(emptied), ...bun?.needed, ...vars },
+		{ ...added, ...vars, ...(bun && WITHOUT_ENV_FILES) },
 		props["--"],
 	);
 };
@@ -281,7 +282,7 @@ const loadProjectChecks = async () => {
 		staleBranchKeys,
 		resolveNeonEnvVars,
 		...checks,
-		variablesUnderBun: bun.variablesUnderBun,
+		...bun,
 	};
 };
 
@@ -299,7 +300,8 @@ const checkOnTemporaryBranch = async (
 			resolveNeonEnvVars,
 			runProjectChecks,
 			mayRunBun,
-			variablesUnderBun,
+			readBunFiles,
+			WITHOUT_ENV_FILES,
 		},
 		{ isolatedVars, readTestEnvFiles, withConnection },
 		{ untilAborted },
@@ -351,22 +353,18 @@ const checkOnTemporaryBranch = async (
 	};
 	const vars = await untilAborted(signal, prepare());
 	const bun = mayRunBun(cwd, props["--"])
-		? await untilAborted(signal, variablesUnderBun(cwd, vars, props["--"]))
+		? await untilAborted(signal, readBunFiles(cwd, vars, props["--"]))
 		: undefined;
-	const project = {
-		...readTestEnvFiles(cwd),
-		// Not those of `vars`: what they replace tells which other variables to empty.
-		...Object.fromEntries(
-			Object.entries(bun?.seen ?? {}).filter(([key]) => !(key in vars)),
-		),
-		...process.env,
-	};
+	const testFiles = readTestEnvFiles(cwd);
+	const project = { ...testFiles, ...bun?.added, ...process.env };
 	const isolated = isolatedVars(project, vars, {
 		stale: staleBranchKeys(project, vars, branchId),
+		files: [testFiles, bun?.raw ?? {}],
 		credentials: [
 			inheritedPassword,
 			props.apiKey,
 			project.NEON_API_KEY ?? "",
+			bun?.raw.NEON_API_KEY ?? "",
 		],
 	});
 	if (isolated.emptied.length > 0) {
@@ -377,7 +375,7 @@ const checkOnTemporaryBranch = async (
 	}
 	return runProjectChecks(
 		cwd,
-		{ ...isolated.vars, ...bun?.needed },
+		{ ...bun?.added, ...isolated.vars, ...(bun && WITHOUT_ENV_FILES) },
 		props["--"],
 		signal,
 	);

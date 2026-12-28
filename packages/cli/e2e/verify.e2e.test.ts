@@ -515,17 +515,21 @@ process.exit(process.argv.includes("--fail") ? 3 : 0);`,
 			`ENDPOINT=${endpoint}\nSPLIT_URL=postgresql://${url.username}:${url.password}@${reference("ENDPOINT")}.${domain.join(".")}${url.pathname}?sslmode=require\nMY_OWN=kept\n`,
 		);
 		write(".env.test.local", `LOCAL_URL='${url}'\n`);
+		write(".env.production", `ELSEWHERE_URL="${url}"\n`);
+		write("other/.env", `ELSEWHERE_URL="${url}"\n`);
 		write(
 			"app.test.ts",
 			`import { spawnSync } from "node:child_process";
 import { expect, test } from "bun:test";
 import pg from "pg";
 const print = "console.log(JSON.stringify(process.env))";
-const child = JSON.parse(spawnSync(process.execPath, ["-e", print], { encoding: "utf8" }).stdout);
+const child = (cwd: string, NODE_ENV: string) =>
+	JSON.parse(spawnSync(process.execPath, ["-e", print], { cwd, env: { ...process.env, NODE_ENV }, encoding: "utf8" }).stdout);
+const environments = [process.env, child(".", "test"), child(".", "production"), child("other", "test")];
 test("every connection string leads to the temporary branch", async () => {
 	const { NEON_BRANCH_ID } = process.env;
 	expect(NEON_BRANCH_ID).not.toBe("${parent.id}");
-	const urls = [process.env, child].flatMap((env) => Object.values(env).filter((value) => value?.startsWith("postgres")));
+	const urls = environments.flatMap((env) => Object.values(env).filter((value) => value?.startsWith("postgres")));
 	expect(urls.length).toBeGreaterThan(0);
 	for (const connectionString of new Set(urls)) {
 		const client = new pg.Client({ connectionString });
@@ -535,10 +539,11 @@ test("every connection string leads to the temporary branch", async () => {
 		await client.query("INSERT INTO tasks (id, status, due) VALUES (-1, 'new', now()) ON CONFLICT DO NOTHING");
 		await client.end();
 	}
-	for (const env of [process.env, child]) {
+	for (const env of environments) {
 		const { REPORTS_URL, COLON_URL, SPLIT_URL, LOCAL_URL, NEON_API_KEY, MY_OWN } = env;
-		expect({ REPORTS_URL, COLON_URL, SPLIT_URL, LOCAL_URL, NEON_API_KEY, MY_OWN }).toEqual({
-			REPORTS_URL: "", COLON_URL: "", SPLIT_URL: "", LOCAL_URL: "", NEON_API_KEY: "", MY_OWN: "kept",
+		expect(env).not.toHaveProperty("ELSEWHERE_URL");
+		expect({ REPORTS_URL, COLON_URL, SPLIT_URL, LOCAL_URL, MY_OWN, KEY: NEON_API_KEY || "" }).toEqual({
+			REPORTS_URL: "", COLON_URL: "", SPLIT_URL: "", LOCAL_URL: "", MY_OWN: "kept", KEY: "",
 		});
 	}
 }, 30_000);`,
@@ -581,7 +586,7 @@ test("every connection string leads to the temporary branch", async () => {
 		expect(await query("SELECT id FROM tasks WHERE id = -1")).toEqual([]);
 		await expectUntouched(before);
 
-		// On the linked branch, only what belongs to another one is empty.
+		// On the linked branch, only what belongs to another one is left out.
 		write(
 			".env",
 			"NEON_AUTH_BASE_URL=https://another-branch.example\nNEON_API_KEY=napi_in_the_file\nMY_OWN=kept\n",
@@ -591,7 +596,7 @@ test("every connection string leads to the temporary branch", async () => {
 			`import { expect, test } from "bun:test";
 test("env", () => {
 	const { NEON_BRANCH_ID, NEON_AUTH_BASE_URL, NEON_API_KEY, MY_OWN } = process.env;
-	expect([NEON_BRANCH_ID, NEON_AUTH_BASE_URL, NEON_API_KEY, MY_OWN]).toEqual(["${parent.id}", "", "", "kept"]);
+	expect([NEON_BRANCH_ID, NEON_AUTH_BASE_URL, NEON_API_KEY, MY_OWN]).toEqual(["${parent.id}", undefined, undefined, "kept"]);
 });`,
 		);
 		const linked = await verify();

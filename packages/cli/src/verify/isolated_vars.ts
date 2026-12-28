@@ -48,12 +48,21 @@ const passwordIn = (value: string): string[] =>
 export const isolatedVars = (
 	project: NodeJS.Dict<string>,
 	vars: Record<string, string>,
-	other: { stale: readonly string[]; credentials: readonly string[] },
+	other: {
+		stale: readonly string[];
+		credentials: readonly string[];
+		/** Dotenv files, for a credential in them that `project` has another value of. */
+		files?: readonly NodeJS.Dict<string>[];
+	},
 ): { vars: Record<string, string>; emptied: string[] } => {
 	const own = Object.values(vars).join("\n");
 	const credentials = [...Object.keys(vars), ...other.stale]
-		.filter((key) => !DESCRIPTIVE.has(key) && project[key] !== vars[key])
-		.flatMap((key) => project[key] || [])
+		.filter((key) => !DESCRIPTIVE.has(key))
+		.flatMap((key) =>
+			[project, ...(other.files ?? [])].flatMap((source) =>
+				source[key] !== vars[key] ? source[key] || [] : [],
+			),
+		)
 		.flatMap((value) => [value, ...passwordIn(value)])
 		.concat(other.credentials)
 		.filter(Boolean);

@@ -8,8 +8,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { variablesUnderBun } from "./bun.js";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { readBunFiles, WITHOUT_ENV_FILES } from "./bun.js";
 import { runProjectChecks } from "./project_checks.js";
 
 let cwd: string;
@@ -83,8 +83,10 @@ describe("the tests of a project", () => {
 	});
 });
 
-test("Bun reports the variables that a test gets, and what is set or empty wins", async () => {
-	write(".env", 'A=file\nCOLON: file\nFROM_SHELL="file"\n');
+const PRINT = "console.log(JSON.stringify(process.env))";
+
+test("reads what Bun would load for a test, and leaves out what is set", async () => {
+	write(".env", "A=file\nCOLON: file\nNEON_API_KEY=file\nNODE_ENV=file\n");
 	write(".env.local", "LOCAL=file\n");
 	write(
 		".env.test",
@@ -93,72 +95,66 @@ test("Bun reports the variables that a test gets, and what is set or empty wins"
 	write(".env.test.local", "HOST=two\n");
 	write("bunfig.toml", 'preload = ["./preload.ts"]');
 	write("preload.ts", 'throw new Error("ran");');
+	write("bun.lock", "");
 	const set = { SET: "parent", EMPTY: "" };
-	const { seen } = await variablesUnderBun(cwd, set, undefined);
-	const expected = {
-		...set,
-		A: "file",
-		COLON: "file",
-		FROM_SHELL: "file",
-		HOST: "two",
-		URL: "x@two.y",
-		COPY: "parent",
-	};
-	expect(seen).toMatchObject(expected);
-	expect(seen).not.toHaveProperty("LOCAL");
+	const own = { A: "file", COLON: "file", HOST: "two", URL: "x@two.y" };
+	for (const command of [undefined, ["npm", "test"], ["bun", "test"]]) {
+		expect(await readBunFiles(cwd, set, command)).toEqual({
+			added: { ...own, COPY: "parent" },
+			raw: expect.objectContaining({
+				...own,
+				SET: "file",
+				COPY: "file",
+				NEON_API_KEY: "file",
+			}),
+		});
+	}
+});
 
-	rmSync(join(cwd, "bunfig.toml"));
+test("asks the Bun that the command names, and none in a project without Bun", async () => {
+	write(".env", "A=file\n");
+	const bun = realpathSync(join(cwd, "node_modules/bun/bin/bun.exe"));
+	rmSync(join(cwd, "node_modules/bun"));
+	mkdirSync(join(cwd, "tools"));
+	symlinkSync(bun, join(cwd, "tools/bun"));
+	const { added } = await readBunFiles(cwd, {}, ["./tools/bun", "test"]);
+	expect(added).toEqual({ A: "file" });
+	expect(await readBunFiles(cwd, {}, ["npm", "test"])).toEqual({
+		added: {},
+		raw: {},
+	});
+});
+
+test("no Bun loads a file by itself, wherever and however it starts", async () => {
+	for (const folder of [".", "other"]) {
+		for (const name of [".env", ".env.test", ".env.production"]) {
+			write(join(folder, name), "FROM_FILE=file\n");
+		}
+	}
 	write("bun.lock", "");
 	write(
 		"env.test.ts",
 		`import { spawnSync } from "node:child_process";
 import { expect, test } from "bun:test";
-const expected = ${JSON.stringify(expected)};
-test("in the test", () => expect(process.env).toMatchObject(expected));
-test("in a process that it starts", () => {
-	const print = "console.log(JSON.stringify(process.env))";
-	const { stdout } = spawnSync(process.execPath, ["-e", print], { encoding: "utf8" });
-	expect(JSON.parse(stdout)).toMatchObject(expected);
+test("it", () => {
+	expect(process.env.FROM_FILE).toBeUndefined();
+	for (const cwd of [".", "other"]) for (const NODE_ENV of ["test", "production", ""]) {
+		const env = { ...process.env, NODE_ENV };
+		const { stdout } = spawnSync(process.execPath, ["-e", ${JSON.stringify(PRINT)}], { cwd, env, encoding: "utf8" });
+		expect(JSON.parse(stdout)).not.toHaveProperty("FROM_FILE");
+	}
 });`,
 	);
-	expect(await runProjectChecks(cwd, set, undefined)).toContainEqual({
-		name: "tests",
-		status: "ok",
-	});
+	expect(
+		await runProjectChecks(cwd, WITHOUT_ENV_FILES, undefined),
+	).toContainEqual({ name: "tests", status: "ok" });
 });
 
-test("the Bun of the command is asked, and one that the CLI can't find loads no file", async () => {
-	write(".env", "NEON_API_KEY=file\nREPORTS_URL=file\n");
-	const bun = join(cwd, "tools/bun");
-	mkdirSync(join(cwd, "tools"));
-	symlinkSync(realpathSync(join(cwd, "node_modules/bun/bin/bun.exe")), bun);
-	rmSync(join(cwd, "node_modules/bun"));
-	vi.stubEnv("PATH", dirname(process.execPath));
-	try {
-		const named = await variablesUnderBun(cwd, {}, [bun, "test"]);
-		expect(named).toMatchObject({
-			seen: { REPORTS_URL: "file" },
-			needed: { NEON_API_KEY: "" },
-		});
-		const other = await variablesUnderBun(cwd, {}, ["npx", "bun", "test"]);
-		expect(other.seen).toEqual({});
-		write(
-			"env.test.ts",
-			'import { expect, test } from "bun:test"; test("it", () => expect(process.env.REPORTS_URL).toBeUndefined());',
-		);
-		expect(
-			await runProjectChecks(cwd, other.needed, [bun, "test"]),
-		).toMatchObject([{ status: "ok" }]);
-	} finally {
-		vi.unstubAllEnvs();
-	}
-});
-
-test("nothing runs when Bun can't say which variables it loads", async () => {
+test("nothing runs when Bun gives no answer", async () => {
 	rmSync(join(cwd, "node_modules/bun"));
 	write("node_modules/bun/package.json", '{ "bin": { "bun": "broken.js" } }');
 	write("node_modules/bun/broken.js", "");
-	await expect(variablesUnderBun(cwd, {}, undefined)).rejects.toThrow(
+	await expect(readBunFiles(cwd, {}, undefined)).rejects.toThrow(
 		"Could not ask Bun which variables it loads",
 	);
 });

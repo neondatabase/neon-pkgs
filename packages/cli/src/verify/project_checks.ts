@@ -63,7 +63,7 @@ export const runProjectChecks = async (
 const runsBunTest = (cwd: string): boolean =>
 	installedBinary(cwd, "vitest", "vitest") === undefined && hasBunTests(cwd);
 
-/** Whether Bun can load dotenv files for the checks. A command such as `npm test` can start it. */
+/** Whether a Bun can be among the checks. A command such as `npm test` can start one. */
 export const mayRunBun = (
 	cwd: string,
 	command: readonly string[] | undefined,

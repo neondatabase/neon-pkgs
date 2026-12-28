@@ -34,12 +34,13 @@ export async function race<T>(
 	let contended = 0;
 	let finishedEarly = false;
 	let starved = false;
+	let queued = 0;
 	const clients = new Set<PoolClient>();
 	const watch = (client: PoolClient) => clients.add(client);
 	pool.on("acquire", watch);
 	/** Whether `hold` and blocked calls keep every connection of the pool until the release. */
 	const isStarved = (blocked: readonly number[]) =>
-		pool.waitingCount > 0 &&
+		pool.waitingCount > queued &&
 		pool.options.max <= 1 + [...clients].filter(isOneOf(blocked)).length;
 	let failure: unknown;
 	let released = false;
@@ -50,6 +51,7 @@ export async function race<T>(
 		// One at a time, because a session does not say which call opened it: two waiting
 		// sessions could belong to the same call.
 		for (const call of calls) {
+			queued = pool.waitingCount;
 			const promise = (async () => call())();
 			running.push(promise);
 			promise.then(
