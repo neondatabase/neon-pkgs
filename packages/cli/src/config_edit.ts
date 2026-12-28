@@ -576,6 +576,20 @@ const addNamed = (
 	};
 };
 
+/** How neon.ts declares the bucket `name`. `"other"` is public, or not a literal to read. */
+export const declaredBucket = (
+	source: string,
+	name: string,
+): "private" | "other" | undefined => {
+	const parsed = parse(source);
+	const buckets = findEntry(parsed.root, "buckets");
+	const object = buckets && objectOf(parsed, buckets);
+	const entry = object && findEntry(object, name);
+	if (!entry) return undefined;
+	const text = source.slice(entry.start, entry.end).replace(/\s/g, "");
+	return /:\{(access:["']private["'],?)?\}$/.test(text) ? "private" : "other";
+};
+
 const renderTrigger = (
 	trigger: Extract<ConfigEdit, { kind: "trigger" }>,
 ): string => {

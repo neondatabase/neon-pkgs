@@ -111,7 +111,7 @@ const isRepoRoot = (dir: string): boolean => existsSync(join(dir, ".git"));
 /**
  * The repository `dir` belongs to, or undefined when it belongs to none.
  */
-const repoRoot = (dir: string): string | undefined => {
+export const repoRoot = (dir: string): string | undefined => {
 	let current = dir;
 	for (;;) {
 		if (isRepoRoot(current)) return current;
@@ -570,6 +570,13 @@ export const dependsOn = (dir: string, name: string): boolean => {
 	);
 };
 
+/** The `name@version` pins whose package `dir` does not declare in any version. */
+export const undeclaredPackages = (
+	dir: string,
+	pins: readonly string[],
+): string[] =>
+	pins.filter((pin) => !dependsOn(dir, pin.slice(0, pin.lastIndexOf("@"))));
+
 export const commandEnv = (
 	overlay: NodeJS.ProcessEnv | undefined,
 	base: NodeJS.ProcessEnv = process.env,
@@ -707,8 +714,12 @@ export const runCommandWithDetail = (
 	args: string[],
 	cwd: string,
 	env?: NodeJS.ProcessEnv,
-	/** `shell: false` for a native executable whose path may hold spaces, such as uv. */
-	options: { shell?: boolean } = {},
+	options: {
+		/** `false` for a native executable whose path may hold spaces, such as uv. */
+		shell?: boolean;
+		/** Ends the child. The result still waits until it is gone. */
+		signal?: AbortSignal;
+	} = {},
 ): Promise<CommandResult> =>
 	new Promise((resolvePromise) => {
 		const pipeUnlessTerminal = (stream: NodeJS.WriteStream) =>
@@ -724,6 +735,7 @@ export const runCommandWithDetail = (
 			shell: options.shell ?? process.platform === "win32",
 			env: commandEnv(env),
 		});
+		options.signal?.addEventListener("abort", () => child.kill());
 		let output = "";
 		// Pause the child while our pipe is full, as inherited stdio would block it.
 		const forward = (

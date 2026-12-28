@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { ensureCliUv } from "@neon/config-runtime";
 import prompts from "prompts";
@@ -51,6 +51,7 @@ import {
 	type PackageManager,
 	resolvePackageManager,
 	runCommandWithDetail,
+	undeclaredPackages,
 } from "../utils/package_manager.js";
 import { writer } from "../writer.js";
 import {
@@ -79,7 +80,7 @@ const NEW_FUNCTION_FIELDS = [
 	"next_steps",
 ] as const;
 
-type OutputProps = Pick<BranchScopeProps, "output">;
+export type OutputProps = Pick<BranchScopeProps, "output">;
 
 export type ScaffoldFromTemplateOptions = {
 	template: string;
@@ -96,6 +97,11 @@ export type ScaffoldFromTemplateOptions = {
 	registry?: Registry;
 	interactive: boolean;
 	run?: typeof runCommandWithDetail;
+	/** Set by `functions add --template`, which never overwrites a file and has fewer flags. */
+	add?: {
+		/** A `@neon/vite` project, which has its own commands to run and deploy. */
+		vite: boolean;
+	};
 };
 
 export type ScaffoldedFunction = Pick<
@@ -136,14 +142,20 @@ export type ScaffoldFromTemplateResult =
 export type NewFunctionProps = OutputProps &
 	Omit<
 		ScaffoldFromTemplateOptions,
-		"template" | "operations" | "cwd" | "registry" | "interactive" | "run"
+		| "template"
+		| "operations"
+		| "cwd"
+		| "registry"
+		| "interactive"
+		| "run"
+		| "add"
 	> & {
 		template?: string;
 		operation?: string[];
 		yes?: boolean;
 	};
 
-const structured = (props: OutputProps) =>
+export const structured = (props: OutputProps) =>
 	props.output === "json" || props.output === "yaml";
 
 const providerOf = (item: { provider?: string }): string =>
@@ -235,7 +247,7 @@ const lockPythonProject = async (
 	return (await run(uv, ["lock"], dir, undefined, { shell: false })).ok;
 };
 
-const assertSlug = (slug: string | undefined): void => {
+export const assertSlug = (slug: string | undefined): void => {
 	if (slug === undefined || FUNCTION_SLUG_PATTERN.test(slug)) return;
 	const suggestion = deriveFunctionSlug(slug);
 	throw new Error(
@@ -298,6 +310,11 @@ export const scaffoldFromTemplate = async (
 	const collisions = collidingFiles(targetDir, plan.files);
 	if (collisions.length > 0 && options.force !== true) {
 		const list = collisions.join(", ");
+		if (options.add) {
+			throw new Error(
+				`${directory} already has different ${list}. Nothing was changed. Pass another slug.`,
+			);
+		}
 		if (!interactive || options.force === false) {
 			throw new Error(
 				`${directory} already has different ${list}. Pass --force to overwrite, or --dir to scaffold elsewhere.`,
@@ -315,7 +332,11 @@ export const scaffoldFromTemplate = async (
 	if (register && template.python) {
 		const problem = pythonFunctionsConfigProblem(projectRoot);
 		if (problem) {
-			throw new Error(`${problem} Or pass --no-add-to-config.`);
+			throw new Error(
+				options.add
+					? problem
+					: `${problem} Or pass --no-add-to-config.`,
+			);
 		}
 	}
 	const envForm = supportsDeclaredEnv(configVersion)
@@ -336,6 +357,13 @@ export const scaffoldFromTemplate = async (
 		!options.force
 	) {
 		const declared = `${displayPath(configPath, cwd)} already declares ${registration.alreadyDeclared.join(", ")}.`;
+		if (options.add) {
+			throw new Error(
+				plan.layout === "separate"
+					? `${declared} The template sets these slugs. Nothing was changed.`
+					: `${declared} Nothing was changed. Pass another slug.`,
+			);
+		}
 		throw new Error(
 			plan.layout === "separate"
 				? `${declared} The template sets these slugs, so --slug cannot change them. Remove them from neon.ts, pass --force to keep the declarations and overwrite the files, or pass --no-add-to-config.`
@@ -343,7 +371,15 @@ export const scaffoldFromTemplate = async (
 		);
 	}
 
-	const envExample = planEnvExample(projectRoot, template.environment);
+	// The project sets what its neon.ts reads already, such as the address of the app.
+	const neonTs =
+		options.add?.vite && existsSync(configPath)
+			? readFileSync(configPath, "utf8")
+			: "";
+	const toSet = template.environment.filter(
+		({ name }) => !new RegExp(`\\bprocess\\.env\\.${name}\\b`).test(neonTs),
+	);
+	const envExample = planEnvExample(projectRoot, toSet);
 	if (
 		registration?.source !== undefined &&
 		envForm === "process-env" &&
@@ -362,7 +398,10 @@ export const scaffoldFromTemplate = async (
 	if (envExample.contents !== undefined) {
 		writeFileSync(envExample.path, envExample.contents);
 	}
-	const { dependencies } = template;
+	// The app already runs on its own versions, and an exact pin would replace them.
+	const dependencies = options.add?.vite
+		? undeclaredPackages(projectRoot, template.dependencies)
+		: template.dependencies;
 	const pm = resolvePackageManager(projectRoot);
 	const installHint = (packages: readonly string[], exact = false) =>
 		installCommandFrom(projectRoot, pm, packages, { exact });
@@ -437,6 +476,9 @@ export const scaffoldFromTemplate = async (
 			? formatScriptCommand(pm, projectRoot, "dev")
 			: undefined;
 	const dev = ownDev ?? `${cli} dev`;
+	const ownDeploy = options.add?.vite
+		? formatScriptCommand(pm, projectRoot, "deploy")
+		: undefined;
 	const functions = plan.functions.map((fn) => ({
 		slug: fn.slug,
 		name: fn.name,
@@ -465,8 +507,8 @@ export const scaffoldFromTemplate = async (
 		);
 		next.push(installHint(dependencies, true));
 	}
-	const environment = template.environment.map(({ name }) => name);
-	const variables = template.environment
+	const environment = toSet.map(({ name }) => name);
+	const variables = toSet
 		.map((variable) => `${variable.name} (${variable.description})`)
 		.join(", ");
 	const envFile = displayPath(resolveEnvFilePath(location), cwd);
@@ -523,10 +565,13 @@ export const scaffoldFromTemplate = async (
 		const runDev = ownDev
 			? commandFrom(projectRoot, ownDev)
 			: `${cli} dev${flag}`;
+		const deploy = ownDeploy
+			? commandFrom(projectRoot, ownDeploy)
+			: `${cli} config apply${flag}${envFlag}`;
 		nextSteps.push(
-			`Next: \`${runDev}\` to run it locally, \`${cli} config apply${flag}${envFlag}\` to deploy.`,
+			`Next: \`${runDev}\` to run it locally, \`${deploy}\` to deploy.`,
 		);
-		next.push(runDev, `${cli} config apply${flag}${envFlag}`);
+		next.push(runDev, deploy);
 	} else if (template.python) {
 		// Declaring it in neon.ts records its entrypoint for every later deploy. `functions
 		// add` resolves --source against neon.ts's directory, so the hint does too.
@@ -730,6 +775,13 @@ export const handleNew = async (props: NewFunctionProps): Promise<void> => {
 		registry,
 		interactive,
 	});
+	printNewFunction(props, result);
+};
+
+export const printNewFunction = (
+	props: OutputProps,
+	result: ScaffoldFromTemplateResult,
+): void => {
 	if (result.cancelled) {
 		log.info("Cancelled; no files were changed.");
 		return;

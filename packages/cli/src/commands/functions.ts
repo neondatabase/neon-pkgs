@@ -30,6 +30,7 @@ import {
 	type NeonFunction,
 	type NeonFunctionDeployment,
 } from "../functions_api.js";
+import { UsageError } from "../help.js";
 import { log } from "../log.js";
 import type { BranchScopeProps } from "../types.js";
 import { getCliName } from "../utils/cli_name.js";
@@ -42,8 +43,8 @@ import {
 import { zipBundle } from "../utils/zip.js";
 import { writer } from "../writer.js";
 import {
-	functionAddBuilder,
 	functionAddHandler,
+	functionAddOptions,
 } from "./config_add_options.js";
 import { DEPLOY_COMMANDS_EPILOGUE } from "./deploy_help.js";
 import { handleNew, listTemplates } from "./functions_new.js";
@@ -245,14 +246,64 @@ export const builder = (argv: yargs.Argv) =>
 			(args) => handleNew(args as any),
 		)
 		.command(
-			"add <slug>",
-			"Add a function to neon.ts from a handler file or an existing Node or Python project (the same as `config add function`)",
+			"add [slug]",
+			"Add a function to neon.ts from a template, a handler file, or an existing Node or Python project",
 			(yargs) =>
-				functionAddBuilder(yargs).options({
-					"project-id": { hidden: true },
-					branch: { hidden: true },
-				}),
-			(args) => functionAddHandler(args as any),
+				functionAddOptions(yargs)
+					.options({
+						"project-id": { hidden: true },
+						branch: { hidden: true },
+						template: {
+							describe:
+								"Function Registry template to install (see `functions templates list`), with its packages unless --no-install is set. Never overwrites a file. The slug defaults to the template's ID",
+							type: "string",
+							requiresArg: true,
+						},
+						operation: {
+							describe:
+								"With --template: an operation to include (repeatable). Defaults to the recommended ones",
+							type: "string",
+							array: true,
+							requiresArg: true,
+							implies: "template",
+						},
+						"all-operations": {
+							describe:
+								"With --template: include every operation",
+							type: "boolean",
+							implies: "template",
+						},
+					})
+					.conflicts("template", [
+						"name",
+						"source",
+						"runtime",
+						"entrypoint",
+						"framework",
+						"build",
+					])
+					.check(async ({ slug, template }) => {
+						if (slug === undefined && template === undefined) {
+							throw new UsageError(
+								"Not enough non-option arguments: got 0, need at least 1",
+								await yargs.getHelp(),
+							);
+						}
+						return true;
+					})
+					.example(
+						"$0 functions add hello --template basic",
+						"Installs the template basic in functions/hello and declares it",
+					),
+			async (args) => {
+				if (args.template === undefined) {
+					return functionAddHandler(args as any);
+				}
+				const { addTemplate } = await import(
+					"./functions_add_template.js"
+				);
+				return addTemplate(args as any);
+			},
 		)
 		.command("templates", "Browse Function Registry templates", (yargs) =>
 			yargs.command(

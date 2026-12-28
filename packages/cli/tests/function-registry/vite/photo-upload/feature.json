@@ -1,0 +1,11 @@
+{
+	"id": "photo-upload",
+	"title": "Photo upload",
+	"description": "Private photos for each user.",
+	"plain": "uploads",
+	"dependencies": ["tiny-photos@1.2.3"],
+	"buckets": ["photos"],
+	"files": ["server/photos.ts", "web/photos.ts"],
+	"steps": ["server/index.ts: export * from \"./photos\";"],
+	"scripts": [["db:generate", "--name", "photos"], ["setup"]]
+}

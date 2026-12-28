@@ -2,6 +2,7 @@ import { readFileSync, realpathSync, statSync } from "node:fs";
 import { posix, resolve, sep } from "node:path";
 import type { TemplateFile } from "../init/bootstrap.js";
 import { log } from "../log.js";
+import { type LoadedFeature, parseFeature } from "./feature.js";
 import {
 	allowGithubTemplateSources,
 	allowPythonTemplates,
@@ -543,6 +544,80 @@ const mergeRegistries = (
 				);
 			}
 			return owner.load(entry);
+		},
+	};
+};
+
+/** The folder with the templates for `@neon/vite` projects. Released CLIs never read it. */
+const VITE_DIR = "vite";
+const FEATURE_FILE = "feature.json";
+
+/** Templates that use the sign-in and the services of a `@neon/vite` project. */
+export type ViteRegistry = Registry & {
+	/** Undefined for an entry that is one Function, which `load` reads. */
+	loadFeature: (
+		entry: RegistryIndexEntry,
+	) => Promise<LoadedFeature | undefined>;
+};
+
+/** Undefined when the registry has no such templates. */
+export const openViteRegistry = async (
+	env: NodeJS.ProcessEnv = process.env,
+): Promise<ViteRegistry | undefined> => {
+	const source = resolveRegistrySource(env);
+	const github: GithubContext = {
+		env,
+		rawBase: () => resolveGithubRawBase(env),
+	};
+	const isDefault =
+		source.kind === "url" && source.url.href === DEFAULT_REGISTRY_URL;
+	const inVite =
+		(read: ReadText): ReadText =>
+		(path, limit) =>
+			read(posix.join(VITE_DIR, path), limit);
+	const read = inVite(
+		isDefault
+			? githubReader(
+					NEON_REGISTRY_GITHUB,
+					github.rawBase,
+					LOCAL_COPY_HINT,
+				)
+			: readerFor(source),
+	);
+	const readFiles = isDefault
+		? inVite(archiveReader(NEON_REGISTRY_GITHUB, github))
+		: read;
+	let registry: Registry;
+	try {
+		registry = await openRegistryAt(source, github, {
+			read,
+			readFiles,
+			remoteSources: false,
+		});
+	} catch (error) {
+		if (error instanceof RegistryError && error.status === 404) {
+			return undefined;
+		}
+		throw error;
+	}
+	return {
+		...registry,
+		official: isDefault && !env[GITHUB_RAW_ENV],
+		loadFeature: async ({ id, path }) => {
+			if (!path || posix.basename(path) !== FEATURE_FILE) {
+				return undefined;
+			}
+			const feature = parseFeature(
+				await readFiles(path, MAX_JSON_BYTES),
+				id,
+			);
+			const files = await readSources(id, feature.files, (file) =>
+				readFiles(
+					posix.join(posix.dirname(path), file),
+					MAX_FILE_BYTES,
+				),
+			);
+			return { feature, files: new Map(files) };
 		},
 	};
 };

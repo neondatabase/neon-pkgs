@@ -57,6 +57,10 @@ export const addProps = (
  * can ask about a directory source has a flag, so it also runs without a terminal.
  */
 export const functionAddBuilder = (yargs: yargs.Argv) =>
+	functionAddOptions(yargs).demandOption("slug");
+
+/** `functions add` can take the slug from its `--template`. */
+export const functionAddOptions = (yargs: yargs.Argv) =>
 	addSharedOptions(yargs)
 		.example(
 			"$0 config add function sendemail",
@@ -77,7 +81,6 @@ export const functionAddBuilder = (yargs: yargs.Argv) =>
 		.positional("slug", {
 			describe: "Function slug: 1-20 lowercase letters and digits",
 			type: "string",
-			demandOption: true,
 		})
 		.options({
 			name: {
