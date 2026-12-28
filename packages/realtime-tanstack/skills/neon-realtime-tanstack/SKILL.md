@@ -35,6 +35,7 @@ async function post<Result>(path: string, body?: Note[]): Promise<Result> {
 
 const sealNotes = () => post<SealedLiveQuery<Note>>("/api/notes/live");
 
+// Call it once, and share the collection too.
 export async function createNotes(client: RealtimeClient) {
 	return createCollection(
 		realtimeCollectionOptions({
