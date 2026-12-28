@@ -21,13 +21,14 @@ export const branch = {
 /** Copies the fixture into this package, where its imports resolve. */
 export async function copyFixture(
 	variables: Record<string, string> = { ...branch, GREETING: "Ana" },
+	fixture = "fixture",
 ) {
 	const root = await mkdtemp(join(import.meta.dirname, "tmp-"));
 	// A build that fails can still be writing a file, so the directory may not be empty at first.
 	onTestFinished(() =>
 		rm(root, { force: true, maxRetries: 10, recursive: true }),
 	);
-	await cp(join(import.meta.dirname, "fixture"), root, { recursive: true });
+	await cp(join(import.meta.dirname, fixture), root, { recursive: true });
 	await writeDotenv(root, variables);
 	await writeFile(
 		join(root, ".neon"),

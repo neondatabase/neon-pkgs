@@ -1,4 +1,7 @@
 {
 	"extends": "../../tsconfig.base.json",
+	"compilerOptions": {
+		"paths": { "@neon/verify": ["./src/index.ts"] }
+	},
 	"include": ["src", "test", "vitest.config.ts", "tsdown.config.ts"]
 }

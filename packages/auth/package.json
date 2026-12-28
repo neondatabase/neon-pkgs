@@ -82,7 +82,8 @@
 		"package.json",
 		"llms.txt",
 		"BUILDING-AN-ADAPTER.md",
-		"NEXT-JS.md"
+		"NEXT-JS.md",
+		"skills/"
 	],
 	"scripts": {
 		"build": "tsc --noEmit && tsdown && tsc -p dist-check/tsconfig.json",

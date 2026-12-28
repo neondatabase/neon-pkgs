@@ -13,7 +13,8 @@
 		// the default set instead of extending it.
 		"lib": ["ES2023", "DOM", "DOM.Iterable"],
 		"paths": {
-			"@/*": ["./src/*"]
+			"@/*": ["./src/*"],
+			"@neon/auth": ["./src/index.ts"]
 		}
 	},
 	"include": [

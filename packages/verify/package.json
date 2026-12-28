@@ -37,7 +37,8 @@
 	"files": [
 		"README.md",
 		"dist/",
-		"package.json"
+		"package.json",
+		"skills/"
 	],
 	"scripts": {
 		"build": "tsc --noEmit && tsdown",
