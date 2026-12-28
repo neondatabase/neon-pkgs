@@ -30,7 +30,10 @@ import {
 	withUserAgentSuffix,
 } from "@ai-sdk/provider-utils";
 import { z } from "zod/v4";
-import { NeonAnthropicLanguageModel } from "./neon-anthropic-language-model.js";
+import {
+	NeonAnthropicLanguageModel,
+	omitBlockBinding,
+} from "./neon-anthropic-language-model.js";
 import { NeonChatLanguageModel } from "./neon-chat-language-model.js";
 import type { NeonChatModelId } from "./neon-chat-options.js";
 import {
@@ -250,6 +253,7 @@ export function createNeon(options: NeonProviderSettings = {}): NeonProvider {
 				authenticatedFetch,
 				"anthropic",
 			),
+			transformRequestBody: omitBlockBinding,
 			generateId,
 		});
 

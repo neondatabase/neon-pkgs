@@ -12,6 +12,26 @@ import {
 } from "./neon-capabilities.js";
 
 /**
+ * `@ai-sdk/anthropic` 3.0.149 and later send `thinking.block_binding` for Claude
+ * 5.6 by default, with no option to turn it off. The gateway answers `Extra
+ * inputs are not permitted`.
+ */
+export function omitBlockBinding(
+	body: Record<string, unknown>,
+): Record<string, unknown> {
+	const { thinking } = body;
+	if (
+		typeof thinking !== "object" ||
+		thinking === null ||
+		!("block_binding" in thinking)
+	) {
+		return body;
+	}
+	const { block_binding: _, ...rest } = thinking;
+	return { ...body, thinking: rest };
+}
+
+/**
  * Language model for Anthropic models served via the Neon AI Gateway's native
  * Messages API (`/anthropic/v1/messages`). Unlocks streaming
  * structured output and native reasoning for Claude.

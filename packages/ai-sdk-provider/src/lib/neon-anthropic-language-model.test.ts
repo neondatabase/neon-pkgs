@@ -126,6 +126,17 @@ describe("NeonAnthropicLanguageModel", () => {
 		expect(warnings).not.toContain("temperature");
 	});
 
+	it("omits block_binding, which the gateway rejects", async () => {
+		for (const id of ["claude-opus-5-6", "claude-sonnet-5-6"]) {
+			const { body } = await sentBodyFor(id, {});
+
+			expect({ id, thinking: body.thinking }).toEqual({
+				id,
+				thinking: { type: "adaptive" },
+			});
+		}
+	});
+
 	it("disables eager tool-input streaming, which the gateway rejects", async () => {
 		const body = await streamedToolBody("claude-opus-4-6");
 
