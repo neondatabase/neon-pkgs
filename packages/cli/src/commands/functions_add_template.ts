@@ -1,6 +1,8 @@
 import {
+	closeSync,
 	existsSync,
 	mkdirSync,
+	openSync,
 	readdirSync,
 	readFileSync,
 	realpathSync,
@@ -416,8 +418,13 @@ const restorePoint = (projectRoot: string, configPath: string) => {
 				folders.push(folder);
 			}
 			mkdirSync(dirname(target), { recursive: true });
-			writeFileSync(target, contents, { flag: "wx" });
-			created.push(target);
+			const file = openSync(target, "wx");
+			created.push(target); // Also one that is only written in part.
+			try {
+				writeFileSync(file, contents);
+			} finally {
+				closeSync(file);
+			}
 		},
 		restore: () => {
 			for (const path of created) rmSync(path, { force: true });

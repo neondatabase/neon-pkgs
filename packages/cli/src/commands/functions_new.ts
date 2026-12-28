@@ -425,7 +425,14 @@ export const scaffoldFromTemplate = async (
 		);
 	}
 
-	writeScaffold(targetDir, plan.files);
+	writeScaffold(
+		targetDir,
+		options.add
+			? plan.files.filter(
+					({ path }) => !existsSync(join(targetDir, path)),
+				)
+			: plan.files,
+	);
 	if (registration?.source !== undefined) {
 		writeFileSync(configPath, registration.source);
 	}
