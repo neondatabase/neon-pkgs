@@ -29,6 +29,8 @@ type VerifyProps = CommonProps & {
 	databaseName?: string;
 	roleName?: string;
 	configDir?: string;
+	/** What follows `--`. */
+	"--"?: string[];
 };
 
 export const command = "verify";
@@ -39,7 +41,7 @@ const DURATION = /^(\d+)(ms|s)$/;
 
 export const builder = (argv: yargs.Argv) =>
 	argv
-		.usage("$0 verify [options]")
+		.usage("$0 verify [options] [-- command]")
 		.options({
 			migration: {
 				describe:
@@ -49,7 +51,7 @@ export const builder = (argv: yargs.Argv) =>
 			},
 			"temporary-branch": {
 				describe:
-					"Run everything on a temporary child of the linked branch: apply and check the pending migrations as --migration does, then run the type check and tests there with only its credentials",
+					"Run everything on a temporary child of the linked branch: apply and check the pending migrations as --migration does, then run the type check and tests, or the command after --, there with only its credentials",
 				type: "boolean",
 				default: false,
 			},
@@ -105,6 +107,10 @@ export const builder = (argv: yargs.Argv) =>
 			"$0 verify --temporary-branch",
 			"Check the migrations, types and tests before a deploy",
 		)
+		.example(
+			"$0 verify --temporary-branch -- npm run check",
+			"Check the migrations, then run a script of the project instead of tsc and vitest",
+		)
 		.epilogue(
 			helpEpilogue(
 				"Exits 0 when every check passed, 1 when one failed or the command could not run, and 2 when none failed and at least one was inconclusive.",
@@ -129,6 +135,15 @@ export const builder = (argv: yargs.Argv) =>
 					"--accept-breaking needs --migration or --temporary-branch.",
 				);
 			}
+			if (
+				args["--"] !== undefined &&
+				!args["temporary-branch"] &&
+				(args.migration || args.migrations !== undefined)
+			) {
+				throw new Error(
+					"--migration runs no command. Pass --temporary-branch to run one on the migrated branch.",
+				);
+			}
 			return true;
 		})
 		.strict()
@@ -139,6 +154,12 @@ export const handler = async (props: VerifyProps): Promise<void> => {
 		throw new Error(
 			`No linked branch. Run \`${getCliName()} link\`, or pass --branch.`,
 		);
+	}
+	if (props["--"] !== undefined) {
+		const { assertCommandExists } = await import(
+			"../verify/project_checks.js"
+		);
+		assertCommandExists(props["--"]);
 	}
 	const branch = await resolveBranchRef(props);
 	const checks =
@@ -231,7 +252,7 @@ const checkProject = async (
 		delete process.env[key];
 	}
 	announceTargetBranch(props, branch, "Running checks against");
-	return runProjectChecks(cwd, vars);
+	return runProjectChecks(cwd, vars, props["--"]);
 };
 
 const loadProjectChecks = async () => {
@@ -323,5 +344,5 @@ const checkOnTemporaryBranch = async (
 			isolated.emptied.join(", "),
 		);
 	}
-	return runProjectChecks(cwd, isolated.vars, signal);
+	return runProjectChecks(cwd, isolated.vars, props["--"], signal);
 };

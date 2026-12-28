@@ -580,6 +580,14 @@ describe("neon verify with NEON_EXPERIMENTAL=1", { timeout: 60_000 }, () => {
 			"--max-blocked needs a duration such as 500ms or 2s.",
 		],
 		[["--migrations"], "--migrations needs a directory."],
+		[
+			["--migration", "--", "npm", "test"],
+			"--migration runs no command. Pass --temporary-branch",
+		],
+		[
+			["--branch", "main", "--project-id", "p", "--", "no-such-tool"],
+			"The command after -- is not on the PATH.",
+		],
 	])("rejects %j", (args, message) => {
 		const { code, stderr } = run(["verify", ...args], {
 			...FLAG,
