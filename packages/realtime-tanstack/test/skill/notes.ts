@@ -1,4 +1,4 @@
-import type { SealedLiveQuery } from "@neon/realtime/client";
+import type { RealtimeClient, SealedLiveQuery } from "@neon/realtime/client";
 import {
 	createRealtimeClient,
 	realtimeCollectionOptions,
@@ -11,6 +11,9 @@ interface Note {
 	created_at: string;
 }
 
+// `url` is NEON_REALTIME_URL. Create one client and share it in the whole app.
+export const connect = (url: string) => createRealtimeClient({ url });
+
 async function post<Result>(path: string, body?: Note): Promise<Result> {
 	const response = await fetch(path, {
 		method: "POST",
@@ -21,15 +24,13 @@ async function post<Result>(path: string, body?: Note): Promise<Result> {
 	return response.json();
 }
 
-// The endpoint returns `realtime.seal({ query })` from `@neon/realtime/server`.
 const sealNotes = () => post<SealedLiveQuery<Note>>("/api/notes/live");
 
-// `url` is NEON_REALTIME_URL. Use one client for the whole app.
-export async function createNotes(url: string) {
+export async function createNotes(client: RealtimeClient) {
 	return createCollection(
 		realtimeCollectionOptions({
 			id: "notes",
-			client: createRealtimeClient({ url }),
+			client,
 			query: await sealNotes(),
 			refreshQuery: sealNotes,
 			getKey: (note) => note.id,

@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { createRealtime, rawSql } from "@neon/realtime/server";
 import { afterEach, expect, test, vi } from "vitest";
-import { createNotes } from "./skill/notes";
+import { connect, createNotes } from "./skill/notes";
 
 afterEach(() => {
 	vi.unstubAllGlobals();
@@ -23,7 +23,8 @@ test("the example in the skill loads its rows and confirms an insert", async () 
 	});
 	vi.stubGlobal("WebSocket", OneNoteSocket);
 
-	const notes = await createNotes("wss://realtime.example.com");
+	const client = connect("wss://realtime.example.com");
+	const notes = await createNotes(client);
 	await notes.preload();
 	const created_at = "2026-12-28 15:33:23.093073+00";
 	expect(notes.get("a")).toMatchObject({ body: "hi", created_at });
@@ -37,6 +38,7 @@ test("the example in the skill loads its rows and confirms an insert", async () 
 	});
 	await insert.when("settled");
 	await notes.cleanup();
+	client.close();
 });
 
 test("the skill shows the file that is tested here", async () => {

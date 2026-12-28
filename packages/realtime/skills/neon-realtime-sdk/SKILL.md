@@ -5,7 +5,7 @@ description: Use when writing or fixing code that imports @neon/realtime, such a
 
 # @neon/realtime
 
-An app with TanStack DB uses the client of `@neon/realtime-tanstack` and its skill instead of the client below.
+`neon env pull --service realtime` writes `NEON_REALTIME_SECRET` and `NEON_REALTIME_URL`.
 
 On the server:
 
@@ -31,14 +31,18 @@ export const sealNotes = (userId: string) =>
 	});
 ```
 
-In the browser:
+In the browser. With TanStack DB, load the skill `@neon/realtime-tanstack#neon-realtime-tanstack` for this part. With React, use `@neon/realtime-react`.
 
 ```ts
 import {
 	createRealtimeClient,
+	type RealtimeClient,
 	type SealedLiveQuery,
 } from "@neon/realtime/client";
 import type { Note } from "./server";
+
+// `url` is NEON_REALTIME_URL. Create one client and share it in the whole app.
+export const connect = (url: string) => createRealtimeClient({ url });
 
 async function seal({ signal }: { signal?: AbortSignal } = {}) {
 	const response = await fetch("/api/notes/live", { method: "POST", signal });
@@ -47,25 +51,23 @@ async function seal({ signal }: { signal?: AbortSignal } = {}) {
 	return query;
 }
 
-// `url` is NEON_REALTIME_URL. Use one client for the whole app.
 export function watchNotes(
-	url: string,
+	client: RealtimeClient,
 	show: (notes: readonly Note[]) => void,
 	fail: (error: Error) => void,
 ) {
-	const client = createRealtimeClient({ url });
 	const subscription = client.subscribe({ sealer: { seal } });
 	subscription.autoRenew();
 	subscription.onChange(({ data, error }) => {
 		if (error) fail(error);
 		else if (data) show(data);
 	});
-	return () => client.close();
+	return () => subscription.unsubscribe();
 }
 ```
 
-- A sealed query expires after about a minute. Without `autoRenew()` the subscription then has the status `stale`, no error, and rows that no longer change. A `sealer` alone does not renew.
+- A sealed query expires after about a minute. Without `autoRenew()` the subscription then has the status `stale`, no error, and rows that no longer change.
 - `upstream rejected` hides the database error. `createRealtime({ debugMode: true })` shows it. Use that in development only.
-- A live query can't use `now()`. Pass the time as a parameter, with `pgParam.timestamptz(date)`, because a bare `Date` is refused.
+- A live query can't use `now()`. Pass the time as a parameter, with `pgParam.timestamptz(date)`.
 - A live query can't read a table with row-level security. Select the rows of the user in the `where` clause.
 - [PostgreSQL result values](../../README.md#postgresql-result-values) in the README says which JavaScript type each column has.

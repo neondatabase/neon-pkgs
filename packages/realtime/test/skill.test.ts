@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { afterEach, expect, test, vi } from "vitest";
-import { watchNotes } from "./skill/client";
+import { connect, watchNotes } from "./skill/client";
 
 afterEach(() => {
 	vi.unstubAllGlobals();
@@ -18,12 +18,14 @@ test("the example in the skill shows the rows of its sealed query", async () => 
 
 	const show = vi.fn();
 	const fail = vi.fn();
-	const stop = watchNotes("wss://realtime.example.com", show, fail);
+	const client = connect("wss://realtime.example.com");
+	const stop = watchNotes(client, show, fail);
 	await vi.waitFor(() =>
 		expect(show).toHaveBeenLastCalledWith([{ id: 1, body: "hi" }]),
 	);
 	expect(fail).not.toHaveBeenCalled();
 	stop();
+	client.close();
 });
 
 test("the skill shows the files that are tested here", async () => {

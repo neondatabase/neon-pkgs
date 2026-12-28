@@ -5,10 +5,10 @@ description: Use when writing or fixing a TanStack DB collection that uses @neon
 
 # @neon/realtime-tanstack
 
-The server seals the query with `@neon/realtime/server`. The skill in `@neon/realtime` shows how.
+`/api/notes/live` seals the query as the skill `@neon/realtime#neon-realtime-sdk` shows.
 
 ```ts
-import type { SealedLiveQuery } from "@neon/realtime/client";
+import type { RealtimeClient, SealedLiveQuery } from "@neon/realtime/client";
 import {
 	createRealtimeClient,
 	realtimeCollectionOptions,
@@ -21,6 +21,9 @@ interface Note {
 	created_at: string;
 }
 
+// `url` is NEON_REALTIME_URL. Create one client and share it in the whole app.
+export const connect = (url: string) => createRealtimeClient({ url });
+
 async function post<Result>(path: string, body?: Note): Promise<Result> {
 	const response = await fetch(path, {
 		method: "POST",
@@ -31,15 +34,13 @@ async function post<Result>(path: string, body?: Note): Promise<Result> {
 	return response.json();
 }
 
-// The endpoint returns `realtime.seal({ query })` from `@neon/realtime/server`.
 const sealNotes = () => post<SealedLiveQuery<Note>>("/api/notes/live");
 
-// `url` is NEON_REALTIME_URL. Use one client for the whole app.
-export async function createNotes(url: string) {
+export async function createNotes(client: RealtimeClient) {
 	return createCollection(
 		realtimeCollectionOptions({
 			id: "notes",
-			client: createRealtimeClient({ url }),
+			client,
 			query: await sealNotes(),
 			refreshQuery: sealNotes,
 			getKey: (note) => note.id,
@@ -58,7 +59,7 @@ export async function createNotes(url: string) {
 ```
 
 - Without `refreshQuery`, the collection stops updating when its query expires, after about a minute. Its `status` stays `ready`, and only `collection.health.failureReason` says so.
-- `awaitTxId` waits forever without a timeout. Take the `txid` from the transaction that writes, and skip the call when the write changed no row.
+- Without a timeout, `awaitTxId` never settles when the transaction doesn't reach the query. Take the `txid` from the transaction that writes, and skip the call when the write changed no row.
 - Import `createRealtimeClient` from this package. The one in `@neon/realtime/client` returns other JavaScript types.
 - A `timestamptz`, `timestamp` or `date` is text, so an optimistic row needs a string there. The other types are in the README under [PostgreSQL-compatible value representations](../../README.md#postgresql-compatible-value-representations).
 - The collection ignores the `order by` of the SQL. Sort in the TanStack DB query.
