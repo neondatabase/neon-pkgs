@@ -50,7 +50,7 @@ function blockBindingWarnings(
 						type: "unsupported" as const,
 						feature: `providerOptions.${key}.thinking.blockBinding`,
 						details:
-							"The request was sent without it, because the gateway rejects it. If a thinking block is bound to a different conversation, remove the reasoning parts from earlier messages.",
+							"The gateway rejects it, so the request was sent without it. If a later request fails with `Invalid signature in thinking block`, remove the reasoning parts from earlier assistant messages.",
 					},
 				]
 			: [];

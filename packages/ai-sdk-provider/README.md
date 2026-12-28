@@ -101,16 +101,6 @@ await generateText({
 });
 ```
 
-**Claude 5.6 ties its reasoning to the conversation before it.** If you change the system prompt or an earlier message between requests, the next request can fail with `Invalid signature in thinking block`. Remove the reasoning parts from the earlier messages first:
-
-```ts
-const history = messages.map((message) =>
-  message.role === "assistant" && Array.isArray(message.content)
-    ? { ...message, content: message.content.filter((part) => part.type !== "reasoning") }
-    : message,
-);
-```
-
 Query the rules directly rather than hardcoding them:
 
 ```typescript
@@ -309,6 +299,15 @@ So `store` is only refused on the Responses route; the same option is ignored el
 - The gateway does not offer an image model endpoint, so `generateImage()` throws `NoSuchModelError`. Generate images with a Gemini image model through `generateText` or `streamText`, or with the Responses API's built-in `image_generation` tool through `neon.tools.imageGeneration()`. See [Image generation](#image-generation).
 - Results from provider-executed tools (`neon.tools.imageGeneration`, and the other Responses built-ins) are not replayed to the gateway on a later step — see [Edit a generated image](#edit-a-generated-image).
 - The Responses route is stateless, so the provider sends `store: false` and refuses `store: true`, `store: null`, `previousResponseId`, or `conversation` — see [Errors](#errors).
+- **Claude 5.6 ties its reasoning to the conversation before it.** If you change the system prompt or an earlier message between requests, the next request can fail with `Invalid signature in thinking block`. Remove the reasoning parts from the earlier messages first:
+
+  ```ts
+  const history = messages.map((message) =>
+    message.role === "assistant" && Array.isArray(message.content)
+      ? { ...message, content: message.content.filter((part) => part.type !== "reasoning") }
+      : message,
+  );
+  ```
 
 ## End-to-end tests
 
