@@ -18,9 +18,11 @@ test("failed requests behave as the skill says", async () => {
 		await auth.signUp.email(user);
 		expect(await signIn(email, TEST_PASSWORD)).toMatchObject({ email });
 		expect(await signIn(email, "wrong-password")).toBeUndefined();
-		await expect(auth.signUp.email(user)).rejects.toMatchObject({
-			code: "validation_failed",
-			error: { code: "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL" },
+		await expect(
+			auth.signIn.email({ email, password: "wrong-password" }),
+		).rejects.toMatchObject({
+			code: "invalid_credentials",
+			error: { code: "INVALID_EMAIL_OR_PASSWORD" },
 		});
 
 		const supabase = createAuthClient(authBaseUrl(), {

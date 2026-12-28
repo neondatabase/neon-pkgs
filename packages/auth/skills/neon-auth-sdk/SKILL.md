@@ -10,7 +10,7 @@ description: Use when writing or fixing sign-up, sign-in, session or user code t
 | Browser | `createAuthClient(url)` from `@neon/auth` |
 | Browser, with the `useSession` hook | The same, with `{ adapter: BetterAuthReactAdapter() }` from `@neon/auth/react/adapters` |
 | Next.js, client component | `createAuthClient()` from `@neon/auth/next`, without a URL |
-| Next.js, server | `createNeonAuth()` from `@neon/auth/next/server` |
+| Next.js, server | `createNeonAuth(config)` from `@neon/auth/next/server` |
 | Effect `HttpApi` | `@neon/auth/effect` |
 
 Set up Next.js with [NEXT-JS.md](../../NEXT-JS.md), and everything else with the [README](../../README.md). Neon hosts the auth server, so an app never calls `betterAuth()`.
@@ -36,5 +36,5 @@ export async function signIn(email: string, password: string) {
 }
 ```
 
-- The functions of `createNeonAuth()` and the client with `SupabaseAuthAdapter()` from `@neon/auth/vanilla/adapters` return `{ data, error }` instead, so check `error` there.
-- `code` is not the code from the Better Auth docs. The browser client has that one in `error.error.code` (type `AuthHttpError`): a sign-up with a known email has `validation_failed` and `USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL`.
+- The functions of `createNeonAuth(config)` and the client with `SupabaseAuthAdapter()` from `@neon/auth/vanilla/adapters` return `{ data, error }` instead, so check `error` there.
+- `code` is not the code from the Better Auth docs. The browser client has that one in `error.error.code` (type `AuthHttpError`): a wrong password has `invalid_credentials` and `INVALID_EMAIL_OR_PASSWORD`.
