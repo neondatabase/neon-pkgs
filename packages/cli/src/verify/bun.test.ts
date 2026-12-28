@@ -147,12 +147,16 @@ test("it", () => {
 });`,
 	);
 	write("setup.ts", 'process.env.PRELOADED = "yes";');
-	const preload = `--preload=${join(cwd, "setup.ts")} --`;
+	const preload = `--preload=${join(cwd, "setup.ts")}`;
 	expect(
 		await runProjectChecks(cwd, withoutEnvFiles(preload), undefined),
 	).toContainEqual({ name: "tests", status: "ok" });
 	expect(withoutEnvFiles(`--env-file=.env ${preload}`)).toEqual({
 		BUN_OPTIONS: "--no-env-file",
+	});
+	// What follows a `--` is no option.
+	expect(withoutEnvFiles("--smol --")).toEqual({
+		BUN_OPTIONS: "--no-env-file --smol --",
 	});
 });
 
