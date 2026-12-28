@@ -24,20 +24,41 @@ type ServicesOf<R> = Exclude<
 	Provided
 >;
 
-type MissingHandlers<Group> =
+type IfCovered<Groups, Handlers, Yes, No> = [Handlers] extends [
+	Layer.Layer<Groups, unknown, unknown>,
+]
+	? Yes
+	: No;
+
+type MissingHandlers<Group, Handlers> =
 	Group extends HttpApiGroup.Service<infer Id, infer Name>
-		? `No handlers for the group "${Name}" of the API "${Id}"`
+		? IfCovered<
+				Group,
+				Handlers,
+				never,
+				`No handlers for the group "${Name}" of the API "${Id}"`
+			>
 		: never;
 
 /**
- * Handlers for the groups in `Needed`, or a message that names the groups without any.
+ * `Handlers` when they cover the groups in `Needed`, or a message that names the missing ones.
  *
- * `Implemented` is inferred from the second layer type. The first one accepts a choice between
- * two layers that provide different services on top of the handlers.
+ * In a generic function, TypeScript can't decide between the two and checks a layer against both.
+ * `undecided` makes the second one accept the layer there. Otherwise its key is `never`, which
+ * leaves only the message.
  */
-type HandlersFor<Needed, Implemented, R> = [Needed] extends [Implemented]
-	? Layer.Layer<Needed, unknown, R> | Layer.Layer<Implemented, unknown, R>
-	: MissingHandlers<Exclude<Needed, Implemented>>;
+type HandlersFor<Needed, Handlers, R> = IfCovered<
+	Needed,
+	Handlers,
+	Layer.Layer<Needed, unknown, R> | Handlers,
+	| MissingHandlers<Needed, Handlers>
+	| { undecided: Layer.Layer<Needed, unknown, R> }[IfCovered<
+			Needed,
+			Handlers,
+			"undecided",
+			never
+	  >]
+>;
 
 /**
  * Turns an Effect `HttpApi` into a request handler that a Neon Function can export.
@@ -52,10 +73,10 @@ export function toFunction<
 	Id extends string,
 	Groups extends HttpApiGroup.Constraint,
 	R,
-	Implemented = HttpApiGroup.ToService<Id, Groups>,
+	Handlers = Layer.Layer<HttpApiGroup.ToService<Id, Groups>, unknown, R>,
 >(
 	api: HttpApi.HttpApi<Id, Groups>,
-	handlers: HandlersFor<HttpApiGroup.ToService<Id, Groups>, Implemented, R>,
+	handlers: HandlersFor<HttpApiGroup.ToService<Id, Groups>, Handlers, R>,
 	...[services]: [ServicesOf<R>] extends [never]
 		? [services?: Layer.Layer<never, unknown>]
 		: [services: Layer.Layer<ServicesOf<R>, unknown>]

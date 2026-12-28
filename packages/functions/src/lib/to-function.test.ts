@@ -258,7 +258,7 @@ test("the type error names the groups without handlers", () => {
 	type Groups =
 		typeof both extends HttpApi.HttpApi<string, infer G> ? G : never;
 	type Handlers<Implemented> = Parameters<
-		typeof toFunction<"tasks-api", Groups, never, Implemented>
+		typeof toFunction<"tasks-api", Groups, never, Layer.Layer<Implemented>>
 	>[1];
 	type Notes = 'No handlers for the group "notes" of the API "tasks-api"';
 	type Tasks = 'No handlers for the group "tasks" of the API "tasks-api"';
@@ -288,6 +288,15 @@ test("complete handlers type-check in every form", () => {
 		>,
 	): EffectFunction => toFunction(definition, handlers, store);
 
+	const subset = <Group extends typeof notes>(
+		definition: HttpApi.HttpApi<"tasks-api", Group>,
+	) => toFunction(definition, all, store);
+
+	const untyped = <Id extends string, Groups extends HttpApiGroup.Constraint>(
+		definition: HttpApi.HttpApi<Id, Groups>,
+		handlers: Layer.Layer<HttpApiGroup.Service<string, string>>,
+	) => toFunction(definition, handlers);
+
 	const addNotes = <
 		Id extends string,
 		Groups extends HttpApiGroup.Constraint,
@@ -299,6 +308,12 @@ test("complete handlers type-check in every form", () => {
 	const audited = both.middleware(Audit);
 	const auditedNotes = HttpApiBuilder.group(audited, "notes", (handlers) =>
 		handlers.handle("list", () => Effect.void),
+	);
+	const auditedTasks = HttpApiBuilder.group(audited, "tasks", (handlers) =>
+		handlers
+			.handle("find", () => Effect.fail(new HttpApiError.NotFound()))
+			.handle("fail", () => Effect.void)
+			.handle("lock", () => Effect.void),
 	);
 	const audit = Layer.succeed(Audit, (app) => app);
 
@@ -318,12 +333,10 @@ test("complete handlers type-check in every form", () => {
 			all,
 			store,
 		),
-		toFunction(
-			audited,
-			Layer.mergeAll(tasks, auditedNotes),
-			Layer.merge(audit, store),
-		),
+		toFunction(audited, Layer.mergeAll(auditedTasks, auditedNotes), audit),
 		wrapped(both, all),
+		subset(HttpApi.make("tasks-api").add(notes)),
+		untyped,
 	];
-	expect(functions(true)).toHaveLength(8);
+	expect(functions(true)).toHaveLength(10);
 });
