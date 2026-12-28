@@ -274,7 +274,11 @@ const checkProject = async (
 	announceTargetBranch(props, branch, "Running checks against");
 	return runProjectChecks(
 		cwd,
-		{ ...added, ...vars, ...(bun && withoutEnvFiles()) },
+		{
+			...added,
+			...vars,
+			...(bun && withoutEnvFiles(shellEnv.BUN_OPTIONS)),
+		},
 		props["--"],
 	);
 };
@@ -386,7 +390,13 @@ const checkOnTemporaryBranch = async (
 	}
 	return runProjectChecks(
 		cwd,
-		{ ...bun?.added, ...isolated.vars, ...withoutEnvFiles() },
+		{
+			...bun?.added,
+			...isolated.vars,
+			...withoutEnvFiles(
+				isolated.vars.BUN_OPTIONS ?? shellEnv.BUN_OPTIONS,
+			),
+		},
 		props["--"],
 		signal,
 	);

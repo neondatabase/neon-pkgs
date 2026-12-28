@@ -82,14 +82,14 @@ const NO_ANSWER =
 
 /**
  * Keeps every Bun below the checks from loading dotenv files, in any directory and for any
- * NODE_ENV. A variable in one that nobody looked at could lead to another branch.
+ * NODE_ENV. A variable in one that nobody looked at could lead to another branch. `options` are
+ * the BUN_OPTIONS of the shell. They go last, because a `--` in them ends the options, and not
+ * at all with an `--env-file`, which Bun prefers.
  */
-export const withoutEnvFiles = (
-	options = process.env.BUN_OPTIONS ?? "",
-): { BUN_OPTIONS: string } => ({
-	// Bun ignores --no-env-file next to an --env-file.
-	BUN_OPTIONS:
-		`${options.replace(/--env-file(?:=|\s+)\S+/g, "")} --no-env-file`.trim(),
+export const withoutEnvFiles = (options = ""): { BUN_OPTIONS: string } => ({
+	BUN_OPTIONS: options.includes("--env-file")
+		? "--no-env-file"
+		: `--no-env-file ${options}`.trim(),
 });
 
 export type BunFiles = {
@@ -117,7 +117,7 @@ export const readBunFiles = async (
 		variablesOf(bun, cwd, { ...present, BUN_OPTIONS: "" }),
 		variablesOf(bun, cwd, bare),
 		// Not from a file: what a launcher script of Bun sets, such as NODE_PATH.
-		variablesOf(bun, cwd, { ...bare, ...withoutEnvFiles("") }),
+		variablesOf(bun, cwd, { ...bare, ...withoutEnvFiles() }),
 	]);
 	const names = Object.keys(alone).filter(
 		(key) => alone[key] !== launched[key],

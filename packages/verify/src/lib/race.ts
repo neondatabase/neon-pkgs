@@ -60,6 +60,7 @@ export async function race<T>(
 		// sessions could belong to the same call.
 		for (const call of calls) {
 			queued = pool.waitingCount;
+			starvedSince = undefined;
 			const promise = (async () => call())();
 			running.push(promise);
 			promise.then(
