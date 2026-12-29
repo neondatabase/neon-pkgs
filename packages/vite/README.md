@@ -178,7 +178,7 @@ functions: {
 }
 ```
 
-`web` serves every file of the build, including images, fonts and `public/`. It compresses text, lets browsers keep hashed files, and answers page requests for unknown paths with `index.html`. Build before `neon deploy`, because the deploy uploads that file.
+`web` serves every file of the build, including images, fonts and `public/`. It compresses text, lets browsers keep hashed files, and answers page requests for unknown paths with `index.html`. An unknown path that ends in an extension, such as `/assets/old.js`, answers 404. So does the request of a script or an image. `vite` does the same in development. Build before `neon deploy`, because the deploy uploads that file.
 
 The build fails when browser code imports `neon.ts`, the source of a Function or a file under `server/` or `functions/`, or imports the API definition without `import type`.
 

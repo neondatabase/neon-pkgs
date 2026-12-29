@@ -1,9 +1,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { join, resolve } from "node:path";
-import type { Plugin, ResolvedConfig } from "vite";
+import type { Connect, Plugin, ResolvedConfig } from "vite";
 import { browserModules } from "./browser-modules.js";
 import { type BrowserUrls, buildUrls } from "./build-urls.js";
 import { writeFrontendFunction } from "./frontend-function.js";
+import { isPageRequest } from "./is-page-request.js";
 import { type DevFunctions, openDevFunctions } from "./open-dev-functions.js";
 import {
 	FRONTEND_FUNCTION,
@@ -131,6 +132,12 @@ export function neon({ api = "shared/api.ts" }: NeonOptions = {}): Plugin[] {
 					void server.restart();
 				}
 			});
+
+			if (config.appType !== "spa" || !hasFrontend(project)) return;
+			// Vite adds this after its own fallback to the page.
+			return () => {
+				server.middlewares.use(refuseMissingFiles(config.base));
+			};
 		},
 
 		async closeBundle() {
@@ -157,6 +164,30 @@ export function neon({ api = "shared/api.ts" }: NeonOptions = {}): Plugin[] {
 	};
 	return [main, modules()];
 }
+
+/** Vite answers more requests with the page than the Function `web` does after a deploy. */
+const refuseMissingFiles =
+	(base: string): Connect.NextHandleFunction =>
+	(request, response, next) => {
+		const [path = ""] = (request.originalUrl ?? "").split("?");
+		const isFallback =
+			request.url === "/index.html" &&
+			path !== base &&
+			path !== `${base}index.html`;
+		const destination = request.headers["sec-fetch-dest"];
+		if (
+			!isFallback ||
+			isPageRequest(decodeURIComponent(path), {
+				accept: request.headers.accept,
+				destination: destination?.toString(),
+			})
+		) {
+			next();
+			return;
+		}
+		response.statusCode = 404;
+		response.end("Not found");
+	};
 
 /** The build gives these files a new name when their content changes. */
 const hashedFiles = (fileNames: string[]) =>
