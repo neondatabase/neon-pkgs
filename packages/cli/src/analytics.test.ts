@@ -449,6 +449,24 @@ describe("command success extras", () => {
 		});
 	});
 
+	it("says whether link was asked to create the branch", () => {
+		for (const create of [true, false]) {
+			expect(
+				getAnalyticsEventProperties({ _: ["link"], create }),
+			).toMatchObject({ create_branch: create });
+		}
+		expect(
+			getAnalyticsEventProperties({ _: ["checkout"], create: true }),
+		).not.toHaveProperty("create_branch");
+	});
+
+	it("sends the ID of a branch and never its name", () => {
+		const branchId = (value: string) =>
+			commandSuccessProperties({ _: ["link"], branchId: value }).branchId;
+		expect(branchId("br-cool-lab-a1b2c3d4")).toBe("br-cool-lab-a1b2c3d4");
+		expect(branchId("my-feature")).toBeUndefined();
+	});
+
 	it("builds the success event from recorded extras", () => {
 		recordCommandSuccessExtras({
 			template: "hono",

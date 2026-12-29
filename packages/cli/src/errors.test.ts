@@ -223,6 +223,14 @@ describe("matchErrorCode", () => {
 				"INVALID_ARGUMENT",
 			],
 			["Invalid --lsn value: x.", "INVALID_ARGUMENT"],
+			[
+				"--create needs the name of the branch, such as",
+				"INVALID_ARGUMENT",
+			],
+			[
+				"--create can't be used with --clear, because",
+				"INVALID_ARGUMENT",
+			],
 			["Pass either --list or --describe, not both.", "INVALID_ARGUMENT"],
 			// Files the CLI downloaded, not something the user passed.
 			[
