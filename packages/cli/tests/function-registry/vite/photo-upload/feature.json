@@ -2,7 +2,6 @@
 	"id": "photo-upload",
 	"title": "Photo upload",
 	"description": "Private photos for each user.",
-	"plain": "uploads",
 	"dependencies": ["tiny-photos@1.2.3"],
 	"buckets": ["photos"],
 	"files": ["server/photos.ts", "web/photos.ts"],

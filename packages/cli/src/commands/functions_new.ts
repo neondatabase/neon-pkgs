@@ -41,7 +41,6 @@ import {
 } from "../init/chrome.js";
 import { log } from "../log.js";
 import { projectConfigPath, projectDir } from "../project.js";
-import type { BranchScopeProps } from "../types.js";
 import { getCliName } from "../utils/cli_name.js";
 import {
 	deriveFunctionSlug,
@@ -59,6 +58,7 @@ import {
 import { writer } from "../writer.js";
 import {
 	type AddedToConfig,
+	assertFunctionSlug,
 	commandFrom,
 	ensureConfigPackages,
 	installCommandFrom,
@@ -69,7 +69,9 @@ import { displayPath } from "./env_output.js";
 import {
 	addFeature,
 	missingImports,
+	type OutputProps,
 	printFeature,
+	structured,
 } from "./functions_feature.js";
 
 const TEMPLATE_FIELDS = ["id", "title", "provider", "description"] as const;
@@ -89,8 +91,6 @@ const NEW_FUNCTION_FIELDS = [
 	"env_example",
 	"next_steps",
 ] as const;
-
-export type OutputProps = Pick<BranchScopeProps, "output">;
 
 export type ScaffoldFromTemplateOptions = {
 	template: string;
@@ -160,9 +160,6 @@ export type NewFunctionProps = OutputProps &
 		operation?: string[];
 	};
 
-export const structured = (props: OutputProps) =>
-	props.output === "json" || props.output === "yaml";
-
 const providerOf = (item: { provider?: string }): string =>
 	item.provider ?? "Neon";
 
@@ -225,7 +222,11 @@ export const listTemplates = async (
 const isNearly = (slug: string, id: string): boolean => {
 	const plain = id.replace(/-/g, "");
 	const letters = (word: string) => [...word].sort().join("");
-	return editDistance(slug, plain) <= 1 || letters(slug) === letters(plain);
+	const differing = [...slug].filter((letter, at) => letter !== plain[at]);
+	return (
+		editDistance(slug, plain) <= 1 ||
+		(differing.length === 2 && letters(slug) === letters(plain))
+	);
 };
 
 const unknownTemplate = (
@@ -310,19 +311,10 @@ const environmentRead = (source: string): Set<string> => {
 	);
 };
 
-const assertSlug = (slug: string | undefined): void => {
-	if (slug === undefined || FUNCTION_SLUG_PATTERN.test(slug)) return;
-	const suggestion = deriveFunctionSlug(slug);
-	throw new Error(
-		`"${slug}" is not a valid function slug: use 1-20 lowercase letters and digits, no hyphens.` +
-			(suggestion ? ` Try "${suggestion}".` : ""),
-	);
-};
-
 export const scaffoldFromTemplate = async (
 	options: ScaffoldFromTemplateOptions,
 ): Promise<ScaffoldFromTemplateResult> => {
-	assertSlug(options.slug);
+	if (options.slug !== undefined) assertFunctionSlug(options.slug);
 	const registry = options.registry ?? (await openRegistry());
 	const entry = registry.entries.find(({ id }) => id === options.template);
 	if (!entry) throw unknownTemplate(options.template, registry);
@@ -427,10 +419,7 @@ export const scaffoldFromTemplate = async (
 		);
 	}
 
-	const vite =
-		experimentalEnabled() &&
-		!options.config &&
-		dependsOn(projectRoot, "@neon/vite");
+	const vite = experimentalEnabled() && dependsOn(projectRoot, "@neon/vite");
 	// The app sets what its neon.ts reads already, such as its own address.
 	const known =
 		vite && existsSync(configPath)
@@ -486,8 +475,9 @@ export const scaffoldFromTemplate = async (
 				)) === true;
 		}
 	}
+	let hasConfigPackages = true;
 	if (configPackages.length > 0) {
-		await ensureConfigPackages(projectRoot, {
+		hasConfigPackages = await ensureConfigPackages(projectRoot, {
 			install,
 			packageManager: pm,
 			...(options.run ? { run: options.run } : {}),
@@ -527,12 +517,12 @@ export const scaffoldFromTemplate = async (
 
 	const cli = getCliName();
 	// The plugin serves the functions of the closest neon.ts, so not those of --config.
-	const ownDev = vite
-		? formatScriptCommand(pm, projectRoot, "dev")
-		: undefined;
-	const ownDeploy = vite
-		? formatScriptCommand(pm, projectRoot, "deploy")
-		: undefined;
+	const script = (name: string) =>
+		vite && !options.config
+			? formatScriptCommand(pm, projectRoot, name)
+			: undefined;
+	const ownDev = script("dev");
+	const ownDeploy = script("deploy");
 	const dev = ownDev ?? `${cli} dev`;
 	const functions = plan.functions.map((fn) => ({
 		slug: fn.slug,
@@ -688,8 +678,7 @@ export const scaffoldFromTemplate = async (
 					: "failed"
 			: packages.length === 0 || !install
 				? "skipped"
-				: missingConfig.length > 0 ||
-						(dependencies.length > 0 && !installed)
+				: !hasConfigPackages || (dependencies.length > 0 && !installed)
 					? "failed"
 					: "installed",
 		environment,
@@ -791,7 +780,7 @@ const pickTemplate = async (
 	return typeof answer.value === "string" ? answer.value : undefined;
 };
 
-/** These say that the argument is the slug of your own code, so no template is looked up. */
+/** The argument is the slug of your own code when one of these is set. */
 export const OWN_CODE = [
 	"source",
 	"runtime",
@@ -800,7 +789,7 @@ export const OWN_CODE = [
 	"build",
 ] as const;
 
-/** These need a template, so the argument is never a slug when one of them is set. */
+/** Without `--template`, the argument is a template ID when one of these is set. */
 export const TEMPLATE_FLAGS = [
 	"template",
 	"operation",
@@ -820,7 +809,7 @@ export const handleNew = async (props: NewFunctionProps): Promise<void> => {
 		throw new Error("Pass the slug once, as the argument or with --slug.");
 	}
 	const slug = props.slug ?? (isSlug ? templateOrSlug : undefined);
-	assertSlug(slug);
+	if (slug !== undefined) assertFunctionSlug(slug);
 	if (config !== undefined && !existsSync(resolve(config))) {
 		throw new Error(`--config ${config} does not exist.`);
 	}
@@ -846,6 +835,7 @@ export const handleNew = async (props: NewFunctionProps): Promise<void> => {
 		const added = await functionAddHandler({
 			...props,
 			slug: own,
+			yes: !interactive,
 			install,
 			run,
 		});
@@ -884,6 +874,7 @@ export const handleNew = async (props: NewFunctionProps): Promise<void> => {
 	if (!entries.some((entry) => entry.id === name)) {
 		if (
 			canBeOwn &&
+			!registry.partial &&
 			FUNCTION_SLUG_PATTERN.test(name) &&
 			!entries.some((entry) => isNearly(name, entry.id))
 		) {
@@ -906,7 +897,12 @@ export const handleNew = async (props: NewFunctionProps): Promise<void> => {
 	const entry = own?.entries.find((candidate) => candidate.id === name);
 	const feature = entry && (await own?.readFeature(entry));
 	if (own && entry && feature) {
-		if (!canBeOwn && (templateOrSlug !== undefined || slug !== undefined)) {
+		if (
+			[slug, props.name].some((value) => value !== undefined) ||
+			TEMPLATE_FLAGS.some(
+				(flag) => flag !== "template" && props[flag] !== undefined,
+			)
+		) {
 			throw new Error(
 				`${name} adds files to the app, not a function, so it takes no slug and no flags of a template.`,
 			);
@@ -983,7 +979,7 @@ const printNewFunction = (
 					? { path: result.config.path, action: result.config.action }
 					: null,
 				dependencies: result.dependencies,
-				installed: result.installed,
+				installed: result.install === "installed",
 				environment: result.environment,
 				env_example: result.envExample ?? null,
 				next_steps: result.nextSteps,
@@ -996,7 +992,7 @@ const printNewFunction = (
 	printInitDone(formatNewFunctionDone(result));
 };
 
-/** The same keys as for a template, with `template: null`. A person has read the steps already. */
+/** A person has read the steps already, so this is only for JSON and YAML. */
 const printOwnFunction = (
 	props: OutputProps,
 	{ edit, configPath, created, install, nextSteps }: AddedToConfig,

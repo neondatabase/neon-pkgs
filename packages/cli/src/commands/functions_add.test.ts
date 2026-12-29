@@ -195,6 +195,7 @@ describe("neon functions add and new", { timeout: 60_000 }, () => {
 		["help", ["--help"], 0],
 		["a template", ["notes", "--no-install"], 0],
 		["a template under a slug", ["ideas", "--template", "notes"], 0],
+		["a template with --slug", ["notes", "--slug", "ideas"], 0],
 		["a function of your own", ["ideas", "-o", "json"], 0],
 		["your own file", ["ideas", "--source", "src/ideas.ts"], 0],
 		["no argument", [], 1],
@@ -230,6 +231,11 @@ describe("neon functions add and new", { timeout: 60_000 }, () => {
 			config: { path: "neon.ts", action: "updated" },
 		});
 		expect(read("neon.ts")).toContain('source: "./functions/ideas.ts"');
+	});
+
+	test("takes a name with the letters of a template ID", async () => {
+		expect((await add(["stone"])).code).toBe(0);
+		expect(existsSync(join(project, "functions/stone.ts"))).toBe(true);
 	});
 
 	test.each([
@@ -547,7 +553,9 @@ describe("a template with files for several places", {
 		viteProject();
 		for (const args of [
 			["--slug", "photos"],
+			["--name", "Photos"],
 			["--operation", "read"],
+			["--no-add-to-config"],
 		]) {
 			const { stderr } = await addPhotos(args);
 			expect(stderr).toContain("adds files to the app, not a function");

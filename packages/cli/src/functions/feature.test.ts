@@ -5,7 +5,6 @@ const FEATURE = {
 	id: "photos",
 	title: "Photos",
 	description: "Photos.",
-	plain: "uploads",
 	dependencies: ["@scope/a@1.2.3", "b@1.0.0-rc.1"],
 	buckets: ["photos"],
 	files: ["server/photos.ts"],

@@ -770,14 +770,14 @@ export const commandFrom = (dir: string, command: string): string => {
 	return `cd ${shellQuote(target)} && ${command}`;
 };
 
-/** Install the config packages the project is missing, or say how to. */
+/** Install the config packages the project is missing, or say how to. False when it still lacks them. */
 export const ensureConfigPackages = async (
 	cwd: string,
 	props: Pick<
 		ConfigInitProps,
 		"install" | "run" | "packageManager" | "requireInstall" | "silent"
 	>,
-): Promise<void> => {
+): Promise<boolean> => {
 	const run = props.run ?? runCommandWithDetail;
 	const missing = missingDependencies(cwd);
 	if (missing.length === 0) {
@@ -787,7 +787,7 @@ export const ensureConfigPackages = async (
 				REQUIRED_PACKAGES.join(" and "),
 			);
 		}
-		return;
+		return true;
 	}
 
 	const pm = props.packageManager ?? resolvePackageManager(cwd);
@@ -800,7 +800,7 @@ export const ensureConfigPackages = async (
 				installHint,
 			);
 		}
-		return;
+		return false;
 	}
 
 	// Without a manifest in cwd, package managers install into the nearest
@@ -847,6 +847,7 @@ export const ensureConfigPackages = async (
 			retry,
 		);
 	}
+	return result.ok;
 };
 
 /**
@@ -1106,7 +1107,7 @@ const functionNext = (
 		: `Next: \`${cli} dev\` to run it locally, \`${cli} config apply\` to deploy.`;
 };
 
-const assertFunctionSlug = (slug: string): void => {
+export const assertFunctionSlug = (slug: string): void => {
 	if (FUNCTION_SLUG_PATTERN.test(slug)) return;
 	const suggestion = deriveFunctionSlug(slug);
 	throw new Error(
@@ -1416,18 +1417,18 @@ export const addToConfig = async (
 							resolvePackageManager(projectRoot),
 						)
 					: props.install !== false;
-			await ensureConfigPackages(projectRoot, {
+			const ready = await ensureConfigPackages(projectRoot, {
 				...props,
 				install: wanted,
 			});
 			const missing = missingDependencies(projectRoot);
-			if (missing.length > 0) {
+			if (!ready && missing.length > 0) {
 				const pm = resolvePackageManager(projectRoot);
 				nextSteps.unshift(
 					`Install the Neon config packages: \`${installCommandFrom(projectRoot, pm, missing)}\``,
 				);
 			}
-			if (wanted) install = missing.length > 0 ? "failed" : "installed";
+			if (wanted) install = ready ? "installed" : "failed";
 		}
 	}
 	log.info("%s", plan.next);

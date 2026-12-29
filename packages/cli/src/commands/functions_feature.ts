@@ -8,6 +8,7 @@ import {
 import { renderNeonConfig } from "../config_template.js";
 import type { Feature } from "../functions/feature.js";
 import { formatInitDone, printInitDone } from "../init/chrome.js";
+import type { CommonProps } from "../types.js";
 import {
 	formatInstallCommand,
 	installArgs,
@@ -19,7 +20,11 @@ import {
 import { writer } from "../writer.js";
 import { shellQuote } from "./config.js";
 import { displayPath } from "./env_output.js";
-import { type OutputProps, structured } from "./functions_new.js";
+
+export type OutputProps = Pick<CommonProps, "output">;
+
+export const structured = (props: OutputProps) =>
+	props.output === "json" || props.output === "yaml";
 
 /** The files of the project that `files` import, and that neither of them has. */
 export const missingImports = (

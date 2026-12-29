@@ -8,8 +8,6 @@ export type Feature = {
 	id: string;
 	title: string;
 	description: string;
-	/** The template for a project without `@neon/vite`. */
-	plain: string;
 	/** Exact `name@version` pins. */
 	dependencies: string[];
 	/** Private buckets, which are declared in neon.ts. */
@@ -22,7 +20,7 @@ export type Feature = {
 	scripts: string[][];
 };
 
-const TEXTS = ["id", "title", "description", "plain"] as const;
+const TEXTS = ["id", "title", "description"] as const;
 const LISTS = ["dependencies", "buckets", "files", "steps"] as const;
 const KEYS = new Set<string>([...TEXTS, ...LISTS, "scripts"]);
 

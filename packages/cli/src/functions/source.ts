@@ -354,6 +354,8 @@ export type Registry = {
 	load: (entry: RegistryIndexEntry) => Promise<LoadedTemplate>;
 	/** False when NEON_FUNCTION_REGISTRY_DIR, NEON_FUNCTION_REGISTRY_URL, NEON_FUNCTION_REGISTRY_GITHUB, or an explicit source replaced a default registry. */
 	official: boolean;
+	/** One of the default registries can't be reached, so `entries` can lack a template. */
+	partial?: boolean;
 };
 
 export const templateSourcePaths = (template: FunctionTemplate): string[] =>
@@ -510,12 +512,17 @@ export const openRegistry = async (
 			neon.reason.message,
 		);
 	}
-	return mergeRegistries(
+	const merged = mergeRegistries(
 		results.flatMap((result) =>
 			result.status === "fulfilled" ? [result.value] : [],
 		),
 		official,
 	);
+	const partial = results.some(
+		(result) =>
+			result.status === "rejected" && result.reason.status !== 404,
+	);
+	return partial ? { ...merged, partial } : merged;
 };
 
 const mergeRegistries = (
