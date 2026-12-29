@@ -225,7 +225,7 @@ export const builder = (argv: yargs.Argv) =>
 						branch: { hidden: true },
 						template: {
 							describe:
-								"Function Registry template to install (listed below)",
+								"ID of the Function Registry template to install",
 							type: "string",
 							requiresArg: true,
 						},
