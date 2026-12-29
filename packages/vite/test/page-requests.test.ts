@@ -49,6 +49,10 @@ const requests: [path: string, headers: Headers, answer: Answer][] = [
 	["/assets/old%2Ejs?v=1", any, 404],
 	["/missing.html", navigation, 404],
 	["/robots.txt", any, "file"],
+
+	// A route can end like a file.
+	["/users/ana.smith", navigation, 404],
+	["/users/ana.smith/", navigation, "page"],
 ];
 
 const describeAnswer = (status: number | undefined, body: string) => {
@@ -98,6 +102,9 @@ test("the web Function and Vite's dev server answer the same requests with the p
 			dev: answer,
 		})),
 	);
+
+	const refused = await send(`${origin}/users/ana.smith`, navigation);
+	expect(refused.body).toContain("end the path with a slash");
 
 	// A cache may keep the page for one of these requests and must not use it for the other.
 	for (const headers of [any, from("empty")]) {

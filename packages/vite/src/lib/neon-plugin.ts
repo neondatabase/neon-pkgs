@@ -186,7 +186,13 @@ const refuseMissingFiles =
 			return;
 		}
 		response.statusCode = 404;
-		response.end("Not found");
+		response.setHeader("content-type", "text/plain; charset=utf-8");
+		// Only the extension keeps the page from somebody who opens this path in a browser.
+		response.end(
+			request.headers.accept?.includes("text/html")
+				? "Not found. This path ends in an extension, so @neon/vite takes it for a missing file, as the deployed Function web does. If it is a page, end the path with a slash."
+				: "Not found",
+		);
 	};
 
 /** The build gives these files a new name when their content changes. */
