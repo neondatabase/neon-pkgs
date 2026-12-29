@@ -97,8 +97,9 @@ export function neon({ api = "shared/api.ts" }: NeonOptions = {}): Plugin[] {
 			});
 			onOpen(functions.origins);
 			if (project.usesProcessEnv) {
+				const { NEON_BRANCH, NEON_BRANCH_ID } = process.env;
 				config.logger.info(
-					`[neon] NEON_ENV_SOURCE is "process", so the Functions use branch ${process.env.NEON_BRANCH_ID} from the environment.`,
+					`[neon] NEON_ENV_SOURCE is "process", so the Functions use branch ${NEON_BRANCH} (${NEON_BRANCH_ID}) from the environment.`,
 				);
 			}
 			byEnvironment.set(server.environments.client, functions);

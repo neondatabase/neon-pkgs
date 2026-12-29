@@ -349,7 +349,7 @@ test("NEON_ENV_SOURCE=process uses only the environment, whatever the files and 
 		origin,
 		ports: expect.any(String),
 	});
-	expect(lines.join("\n")).toContain("use branch br-other-1 from");
+	expect(lines.join("\n")).toContain("use branch other (br-other-1) from");
 });
 
 test("NEON_ENV_SOURCE=process never fills a gap from a dotenv file", async () => {
@@ -367,6 +367,17 @@ test("NEON_ENV_SOURCE=process never fills a gap from a dotenv file", async () =>
 	await expect(start(root)).rejects.toThrow(
 		'the environment has no value for "GREETING" of the Function "api" in neon.ts.',
 	);
+});
+
+test("without a dotenv file, variables of a branch that is not linked are refused unless NEON_ENV_SOURCE asks for them", async () => {
+	const root = await copyFixture();
+	await rm(join(root, ".env.local"));
+	stubEnvironment({ ...otherBranch, GREETING: "Ben" });
+	await expect(start(root)).rejects.toThrow(
+		/in your environment belong to branch other, and the linked branch is dev.* set NEON_ENV_SOURCE=process/,
+	);
+	stubEnvironment({ NEON_ENV_SOURCE: "process" });
+	await start(root);
 });
 
 test("NEON_ENV_SOURCE has one value, and only the environment can set it", async () => {

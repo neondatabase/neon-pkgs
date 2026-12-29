@@ -56,15 +56,15 @@ A Function named `web` is the built frontend, so Vite takes its place. Python Fu
 
 ### Variables from the environment
 
-A container, a CI job or a script can run the app with the variables of another branch, although `.env.local` and `.neon` are for the linked one. Set them all in the environment, with `NEON_ENV_SOURCE=process`:
+A script or a CI job can run the app with the variables of another branch, although `.env.local` and `.neon` are for the linked one. Set them all in the environment, with `NEON_ENV_SOURCE=process`:
 
 ```sh
 neon env pull --branch preview --file .env.preview
-# Add your own variables to .env.preview, then:
+# Add your own variables to .env.preview, in single quotes, then:
 (set -a; . ./.env.preview; NEON_ENV_SOURCE=process npx vite)
 ```
 
-The plugin then ignores `.env`, `.env.local` and `.neon`, in development and in a build. Startup stops, and names the variable, when the environment lacks one that `neon.ts` needs. Set `NEON_ENV_SOURCE` itself outside of the dotenv files.
+The plugin then ignores `.env`, `.env.local` and `.neon`, in development and in a build. Startup stops, and names the variable, when the environment lacks one that `neon.ts` needs. `NEON_ENV_SOURCE` in `.env` or `.env.local` stops startup too.
 
 Only the plugin ignores the files. Vite reads them for `VITE_*`. A `vite.config.ts` that calls `loadEnv` or `process.loadEnvFile()` can still take a value from them, and so can Bun, which loads them on its own.
 

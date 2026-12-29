@@ -27,6 +27,7 @@ type Variables = Record<string, string>;
  * dotenv files and `.neon` say.
  */
 const ENV_SOURCE = "NEON_ENV_SOURCE";
+const USE_ENVIRONMENT = `To use only the environment, set ${ENV_SOURCE}=process.`;
 
 export interface Project {
 	/** The directory of `neon.ts`, `.neon` and the dotenv files. */
@@ -106,8 +107,10 @@ function readVariables(
 	{ dir, dotenv, link, usesProcessEnv }: Project,
 	keys: readonly string[],
 ): Variables {
-	const source: Record<string, string | undefined> =
-		Object.keys(dotenv).length > 0 ? dotenv : process.env;
+	const hasDotenv = Object.keys(dotenv).length > 0;
+	const source: Record<string, string | undefined> = hasDotenv
+		? dotenv
+		: process.env;
 
 	const missing = keys.filter((key) => !source[key]);
 	if (missing.length > 0) {
@@ -123,7 +126,7 @@ function readVariables(
 	const { NEON_BRANCH: name, NEON_BRANCH_ID: id } = source;
 	if (link.branch && link.branch !== name && link.branch !== id) {
 		throw new Error(
-			`The Neon variables in ${dir} belong to branch ${name || id}, and the linked branch is ${link.branch}. Run \`neon env pull\`.`,
+			`The Neon variables in ${hasDotenv ? dir : "your environment"} belong to branch ${name || id}, and the linked branch is ${link.branch}. Run \`neon env pull\`.${hasDotenv ? "" : ` ${USE_ENVIRONMENT}`}`,
 		);
 	}
 	const overridden = keys.filter(
@@ -131,7 +134,7 @@ function readVariables(
 	);
 	if (overridden.length > 0) {
 		throw new Error(
-			`Your environment overrides ${overridden.join(", ")} with a value that is not the linked branch's. Unset it, or run \`neon env pull\` when the environment is right. To use only the environment, set ${ENV_SOURCE}=process.`,
+			`Your environment overrides ${overridden.join(", ")} with a value that is not the linked branch's. Unset it, or run \`neon env pull\` when the environment is right. ${USE_ENVIRONMENT}`,
 		);
 	}
 	return Object.fromEntries(keys.map((key) => [key, source[key] ?? ""]));
