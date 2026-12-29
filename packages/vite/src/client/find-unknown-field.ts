@@ -17,12 +17,14 @@ export function findUnknownField(
 	payload: unknown,
 	shapes: Shape[],
 ): (string | number)[] | undefined {
-	/** The alternatives of a union. */
-	const membersOf = (index: number): Shape[] => {
-		const shape = shapes[index] ?? "any";
-		return typeof shape === "object" && "anyOf" in shape
-			? shape.anyOf.flatMap(membersOf)
-			: [shape];
+	/** The alternatives of a union, each once. */
+	const membersOf = (indexes: number[], members = new Set<Shape>()) => {
+		for (const index of indexes) {
+			const shape = shapes[index] ?? "any";
+			if (hasKey(shape, "anyOf")) membersOf(shape.anyOf, members);
+			else members.add(shape);
+		}
+		return members;
 	};
 
 	const find = (
@@ -30,7 +32,7 @@ export function findUnknownField(
 		indexes: number[],
 	): (string | number)[] | undefined => {
 		if (typeof value !== "object" || value === null) return;
-		const members = indexes.flatMap(membersOf);
+		const members = [...membersOf(indexes)];
 		if (members.includes("any")) return;
 		if (Array.isArray(value)) {
 			const lists = members.filter((shape) => hasKey(shape, "items"));

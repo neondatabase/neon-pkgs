@@ -9,6 +9,26 @@ class Item extends Schema.Class<Item>("Item")({
 	due: Schema.optionalKey(Schema.Date),
 }) {}
 
+test("a deep value of a recursive union is checked in little time", () => {
+	type Node = { readonly kind: string; readonly children: readonly Node[] };
+	const node = (kind: string) =>
+		Schema.Struct({
+			kind: Schema.Literal(kind),
+			children: Schema.Array(
+				Schema.suspend((): Schema.Codec<Node> => Node),
+			),
+		});
+	const Node: Schema.Codec<Node> = Schema.Union(
+		["a", "b", "c", "d"].map(node),
+	);
+	let value: object = { kind: "a", children: [], extra: 1 };
+	for (let depth = 0; depth < 30; depth++) {
+		value = { kind: "b", children: [value] };
+	}
+	const shapes = shapesOf(Schema.toEncoded(Schema.toCodecJson(Node)).ast);
+	expect(findUnknownField(value, shapes)?.at(-1)).toBe("extra");
+});
+
 test.each<
 	[
 		string,
