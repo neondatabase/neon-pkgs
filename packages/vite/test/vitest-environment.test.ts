@@ -133,7 +133,9 @@ test("NEON_ENV_SOURCE=process never fills a gap of the tests from .env.local", a
 	expect(output).toContain(
 		"the environment does not set DATABASE_URL_UNPOOLED, NEON_BRANCH, NEON_BRANCH_ID, NEON_FUNCTION_HOST_SUFFIX.",
 	);
-	expect(output).not.toMatch(/the test uses|environment overrides|secret|pass@/);
+	expect(output).not.toMatch(
+		/the test uses|environment overrides|secret|pass@/,
+	);
 	expect(code).toBe(1);
 });
 
