@@ -1,12 +1,12 @@
 import { spawn } from "node:child_process";
 import { SourceMap, type SourceMapPayload } from "node:module";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 /** A chunk of the build, as far as this reads it. */
 interface Chunk {
 	fileName: string;
-	dynamicImports: string[];
+	moduleIds: string[];
 	map?: unknown;
 }
 
@@ -16,7 +16,9 @@ for (const url of process.argv.slice(1)) {
 	try {
 		await import(url);
 	} catch (error) {
-		process.send(String(error?.stack ?? error), () => process.exit());
+		const isMissing = error instanceof ReferenceError;
+		const stack = String(error?.stack ?? error);
+		process.send({ isMissing, stack }, () => process.exit());
 		await new Promise(() => {});
 	}
 }
@@ -24,46 +26,70 @@ process.exit();
 `;
 
 /**
- * Loads the modules that the server of Start needs for every page. One that fails, such as with
- * `window` at its top, would make every page answer 500 after a deploy that reports success.
+ * Loads the modules that the server of Start needs for every page, which are the ones of its
+ * `entries`. With `window` at the top of one, every page would answer 500 after a deploy that
+ * reports success. Any other error is a warning, because the deployed Function can have variables
+ * that the build doesn't.
  */
 export async function checkServer({
 	chunks,
 	directory,
-	entry,
+	entries,
 	root,
+	warn,
 }: {
 	chunks: readonly Chunk[];
 	directory: string;
-	entry: Chunk;
+	entries: readonly string[];
 	root: string;
+	warn: (message: string) => void;
 }): Promise<void> {
-	const urls = [entry.fileName, ...entry.dynamicImports].map(
-		(name) => pathToFileURL(join(directory, name)).href,
+	const urls = chunks
+		.filter(({ moduleIds }) => entries.some((id) => moduleIds.includes(id)))
+		.map(({ fileName }) => pathToFileURL(join(directory, fileName)).href);
+	const failure = urls.length > 0 ? await load(urls) : undefined;
+	if (!failure) return;
+	const [message] = failure.stack.split(/\n\s+at /);
+	const place = placeOf(failure.stack, chunks, directory);
+	const module = place
+		? relative(root, place).split(sep).join("/")
+		: "A module that every page loads";
+	if (failure.isMissing) {
+		throw new Error(
+			`${module} fails on the server: ${message}. Every page loads it, so every page would answer 500. What only a browser has, such as \`window\`, belongs in an effect or an event handler.`,
+		);
+	}
+	warn(
+		`${module} fails when the build loads the server: ${message}. If it does after the deploy too, every page answers 500.`,
 	);
-	const stack = await new Promise<string | undefined>((done, reject) => {
+}
+
+interface Failure {
+	/** Whether a name isn't defined, such as `window`. */
+	isMissing: boolean;
+	stack: string;
+}
+
+const load = (urls: readonly string[]) =>
+	new Promise<Failure | undefined>((done, reject) => {
 		const child = spawn(
 			process.execPath,
 			["--input-type=module", "--eval", LOAD, ...urls],
 			{ stdio: ["ignore", "ignore", "ignore", "ipc"], timeout: 10_000 },
 		);
-		child.once("message", (sent) => done(String(sent)));
+		child.once("message", (sent) => {
+			if (isFailure(sent)) done(sent);
+		});
 		child.once("error", reject);
-		child.once("exit", (code) =>
-			done(
-				code === 0
-					? undefined
-					: "Error: It ended the process, or took longer than 10 seconds",
-			),
-		);
+		child.once("exit", (code) => {
+			const stack =
+				"It ended the process, or took longer than 10 seconds";
+			done(code === 0 ? undefined : { isMissing: false, stack });
+		});
 	});
-	if (stack === undefined) return;
-	const [message] = stack.split(/\n\s+at /);
-	const place = placeOf(stack, chunks, directory);
-	throw new Error(
-		`${place ? relative(root, place) : "A module"} fails on the server: ${message}. Every page loads it, so every page would answer 500. What only a browser has, such as \`window\`, belongs in an effect or an event handler.`,
-	);
-}
+
+const isFailure = (sent: unknown): sent is Failure =>
+	typeof sent === "object" && sent !== null && "stack" in sent;
 
 /** The file, line and column of the source where an error was thrown, the app's own first. */
 function placeOf(
@@ -73,7 +99,7 @@ function placeOf(
 ): string | undefined {
 	const places: string[] = [];
 	for (const [, url = "", line, column] of stack.matchAll(
-		/(file:\/\/[^\s()]+?):(\d+):(\d+)/g,
+		/(file:\/\/.+?):(\d+):(\d+)/g,
 	)) {
 		const file = fileURLToPath(url);
 		const chunk = chunks.find(

@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { once } from "node:events";
 import {
 	cp,
@@ -8,11 +9,12 @@ import {
 	writeFile,
 } from "node:fs/promises";
 import { type IncomingMessage, request } from "node:http";
+import { connect } from "node:http2";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { pathToFileURL } from "node:url";
 import { gunzipSync } from "node:zlib";
-import { neon } from "@neon/vite";
+import { type NeonOptions, neon } from "@neon/vite";
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import react from "@vitejs/plugin-react";
 import { createBuilder, createServer, type InlineConfig } from "vite";
@@ -44,18 +46,25 @@ async function copyFixture() {
 	return root;
 }
 
-const viteConfig = (root: string): InlineConfig => ({
+const viteConfig = (root: string, options?: NeonOptions): InlineConfig => ({
 	cacheDir: join(root, "node_modules/.vite"),
 	configFile: false,
 	logLevel: "silent",
-	plugins: [tanstackStart({ srcDirectory: "web" }), react(), neon()],
+	plugins: [tanstackStart({ srcDirectory: "web" }), react(), neon(options)],
 	root,
 });
 
-const build = async (root: string, config: InlineConfig = {}) => {
+const build = async (
+	root: string,
+	config: InlineConfig = {},
+	options?: NeonOptions,
+) => {
 	// Vitest sets another one.
 	vi.stubEnv("NODE_ENV", "production");
-	const builder = await createBuilder({ ...viteConfig(root), ...config });
+	const builder = await createBuilder({
+		...viteConfig(root, options),
+		...config,
+	});
 	await builder.buildApp().finally(() => vi.unstubAllEnvs());
 };
 
@@ -65,16 +74,24 @@ const importWeb = async (root: string): Promise<Web> =>
 	(await import(pathToFileURL(join(root, "dist/web.mjs")).href)).default;
 
 type Headers = Record<string, string>;
-const open = (web: Web, path: string, headers: Headers = {}, method = "GET") =>
-	web(new Request(`https://app.example.com${path}`, { headers, method }));
+const open = async (
+	web: Web,
+	path: string,
+	headers: Headers = {},
+	method = "GET",
+) => web(new Request(`https://app.example.com${path}`, { headers, method }));
 
-async function startApp(root: string) {
-	const server = await createServer(viteConfig(root));
+async function listen(config: InlineConfig) {
+	const server = await createServer(config);
 	onTestFinished(() => server.close());
 	await server.listen();
 	const url = server.resolvedUrls?.local[0];
 	if (url === undefined) throw new Error("Vite is not listening");
-	const { origin } = new URL(url);
+	return new URL(url).origin;
+}
+
+async function startApp(root: string, options?: NeonOptions) {
+	const origin = await listen(viteConfig(root, options));
 	return async (path: string, headers: Headers = {}, method = "GET") => {
 		// `fetch` always sends `Accept`.
 		const sent = request(`${origin}${path}`, {
@@ -253,11 +270,90 @@ test("call works in a loader on the server, without the cookies of the visitor",
 	expect(body).toContain("Note 1, cookie: none");
 });
 
-test("on another host, server functions work, and the server calls api on Neon", async () => {
-	const root = await copyFixture();
+/** Another host serves the pages. */
+async function removeWeb(root: string) {
 	const config = join(root, "neon.ts");
 	const source = await readFile(config, "utf8");
 	await writeFile(config, source.replace(/^\s*web: .*\n/m, ""));
+}
+
+/** What a host runs. */
+const importServer = async (root: string): Promise<Web> => {
+	const file = pathToFileURL(join(root, "dist/server/server.js")).href;
+	const { default: server } = await import(file);
+	return (request) => server.fetch(request);
+};
+
+const signedIn = {
+	...navigation,
+	"accept-language": "de",
+	authorization: "Bearer ana",
+	cookie: "session=ana",
+};
+
+test("a page with a Function web renders without the session of the visitor", async () => {
+	const root = await copyFixture();
+	const expected = expect.stringContaining("Sent: accept-language<");
+	// Cookies of localhost reach every port.
+	const dev = await startApp(root);
+	expect((await dev("/visitor", signedIn)).body).toEqual(expected);
+	// A proxy in front of both Functions sends the cookie to web too.
+	await build(root);
+	const page = await open(await importWeb(root), "/visitor", signedIn);
+	expect(await page.text()).toEqual(expected);
+});
+
+test("with anonymousPages, another host renders without it too", async () => {
+	const options = { anonymousPages: true };
+	const root = await copyFixture();
+	await removeWeb(root);
+	await writeFile(
+		join(root, "web/server.ts"),
+		`import handler, { createServerEntry } from "@tanstack/react-start/server-entry";
+export default createServerEntry({
+	async fetch(request: Request) {
+		const response = await handler.fetch(request);
+		response.headers.set("x-entry", "own");
+		return response;
+	},
+});
+`,
+	);
+	const dev = await startApp(root, options);
+	const expected = expect.stringContaining("Sent: accept-language<");
+	expect((await dev("/visitor", signedIn)).body).toEqual(expected);
+	await build(root, {}, options);
+	const page = await open(await importServer(root), "/visitor", signedIn);
+	expect(page.headers.get("x-entry")).toBe("own");
+	expect(await page.text()).toEqual(expected);
+
+	const route = join(root, "web/routes/extra.tsx");
+	await writeFile(
+		route,
+		`import { createFileRoute } from "@tanstack/react-router";
+export const Route = createFileRoute("/extra")({
+	server: { handlers: { GET: () => new Response() } },
+});
+`,
+	);
+	await expect(build(root, {}, options)).rejects.toThrow(
+		"web/routes/extra.tsx has a server route",
+	);
+	await writeFile(
+		route,
+		`import { createFileRoute } from "@tanstack/react-router";
+const wide = window.innerWidth > 600;
+export const Route = createFileRoute("/extra")({ loader: () => wide });
+`,
+	);
+	await expect(build(root, {}, options)).rejects.toThrow(
+		"web/routes/extra.tsx:2:14 fails on the server",
+	);
+});
+
+test("on another host, server functions work, and the server calls api on Neon", async () => {
+	const root = await copyFixture();
+	await removeWeb(root);
 	await writeFile(
 		join(root, "web/routes/extra.tsx"),
 		`import { createFileRoute } from "@tanstack/react-router";
@@ -270,6 +366,10 @@ export const Route = createFileRoute("/extra")({ loader: () => hello() });
 	expect(await readdir(join(root, "dist"))).toEqual(["client", "server"]);
 	expect(await scripts(root, "server")).toContain(API);
 	expect(await scripts(root, "client")).not.toContain(API);
+	const page = await open(await importServer(root), "/visitor", signedIn);
+	expect(await page.text()).toContain(
+		"Sent: accept-language,authorization,cookie<",
+	);
 });
 
 test("with a Function web, the build and the dev server refuse endpoints of Start", async () => {
@@ -362,6 +462,15 @@ export const Route = createFileRoute("/extra")({ loader: () => wide });
 		"web/wide.ts:3:21 fails on the server: ReferenceError: window is not defined. Every page loads it",
 	);
 
+	// The deployed Function can have a variable that the build doesn't.
+	await writeFile(
+		join(root, "web/wide.ts"),
+		'if (!process.env.LABEL) throw new Error("No LABEL");\nexport const wide = 1;\n',
+	);
+	await build(root);
+	const dist = join(root, "dist/server");
+	expect(await readdir(dist)).toContain("server.js.map");
+
 	// In a component, only the first HTML of its own page is empty.
 	await writeFile(
 		route,
@@ -389,21 +498,81 @@ export const Route = createFileRoute("/${name}")({ component: () => <h1>${compon
 	// Longer than one part of the page, so a part ends within a character.
 	const long = "\u00e4\u20ac".repeat(4000);
 	await page("long", long);
+	await writeFile(
+		join(root, "web/routes/late.tsx"),
+		`import { createFileRoute } from "@tanstack/react-router";
+import { Suspense } from "react";
+const Width = () => <b>{window.innerWidth}</b>;
+export const Route = createFileRoute("/late")({
+	component: () => <main><p>{"text ".repeat(6000)}</p><Suspense><Width /></Suspense></main>,
+});
+`,
+	);
 	const errors = vi.spyOn(console, "error").mockImplementation(() => {});
 	onTestFinished(() => errors.mockRestore());
 	const dev = await startApp(root);
 
-	const browser = await dev("/browser", navigation);
+	const curl = { accept: "*/*" };
+	const browser = await dev("/browser", curl);
 	expect(browser.status).toBe(500);
 	expect(browser.body).toContain(
 		"<p>The server could not render this page: window is not defined.</p>",
 	);
-	const misplaced = await dev("/misplaced", navigation);
+	const misplaced = await dev("/misplaced", curl);
 	expect(misplaced.status).toBe(500);
 	expect(misplaced.body).toContain(
 		"Only a page below the route /users/$name has its data",
 	);
-	const fine = await dev("/long", navigation);
+	// The failure can be far into the page.
+	const late = await dev("/late", curl);
+	expect(late.status).toBe(500);
+	expect(late.body).toContain("window is not defined.</p>");
+	// A browser gets the page as React sends it.
+	expect((await dev("/browser", navigation)).status).toBe(200);
+	const fine = await dev("/long", curl);
 	expect(fine.status).toBe(200);
 	expect(fine.body).toContain(`<h1>${long}</h1>`);
+});
+
+test("over HTTPS, the dev server renders the same pages", async () => {
+	const root = await copyFixture();
+	await writeFile(
+		join(root, "web/routes/browser.tsx"),
+		`import { createFileRoute } from "@tanstack/react-router";
+export const Route = createFileRoute("/browser")({
+	component: () => <h1>{window.innerWidth}</h1>,
+	headers: () => ({ "x-page": "browser" }),
+});
+`,
+	);
+	const [key, cert] = [join(root, "key.pem"), join(root, "cert.pem")];
+	execFileSync(
+		"openssl",
+		`req -x509 -newkey rsa:2048 -keyout ${key} -out ${cert} -subj /CN=localhost -days 1 -nodes`.split(
+			" ",
+		),
+		{ stdio: "ignore" },
+	);
+	const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+	onTestFinished(() => errors.mockRestore());
+	const https = { key, cert };
+	const origin = await listen({ ...viteConfig(root), server: { https } });
+	const client = connect(origin, { ca: await readFile(cert) });
+	onTestFinished(() => client.close());
+	const get = async (path: string, headers: Headers = {}) => {
+		const stream = client.request({ ":path": path, ...headers });
+		const [[head], body] = await Promise.all([
+			once(stream, "response"),
+			text(stream),
+		]);
+		return { head, body };
+	};
+
+	const notes = await get("/notes/1", signedIn);
+	expect(notes.body).toContain("Note 1, cookie: none");
+	const visitor = await get("/visitor", signedIn);
+	expect(visitor.body).toContain("Sent: accept-language<");
+	const failed = await get("/browser");
+	expect(failed.head).toMatchObject({ ":status": 500, "x-page": "browser" });
+	expect(failed.body).toContain("window is not defined.</p>");
 });
