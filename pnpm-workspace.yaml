@@ -10,7 +10,10 @@ packages:
 # no linux-x64 prebuild, so it must run its `install` (node-gyp) step to
 # compile `pty.node`; without this the psql-conformance tab-completion spec
 # cannot load it on Linux CI. Allow just that package to build.
+# bun's install step puts the binary of the platform in place. The tests of
+# @neon/verify and `neon verify` run it.
 onlyBuiltDependencies:
+    - bun
     - node-pty
 
 catalog:

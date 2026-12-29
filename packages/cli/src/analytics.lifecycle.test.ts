@@ -323,6 +323,28 @@ describe("analytics account lookup", () => {
 		}
 	});
 
+	it("keeps the timeout while a rejected token waits to be sent again", async () => {
+		let requests = 0;
+		const api = await listen((_req, res) => {
+			requests += 1;
+			res.writeHead(401, { "content-type": "application/json" });
+			res.end(JSON.stringify({ message: "Unauthorized" }));
+		});
+		try {
+			const { analytics, args } = await setup(api.url);
+
+			analytics.analyticsMiddleware(args);
+			await vi.waitFor(() => expect(requests).toBe(1));
+			const started = Date.now();
+			await analytics.closeAnalytics({ timeout: 300 });
+
+			expect(Date.now() - started).toBeLessThan(500);
+			expect(requests).toBe(1);
+		} finally {
+			await api.close();
+		}
+	});
+
 	it("keeps each retry attempt's attribution when an earlier lookup finishes last", async () => {
 		let releaseFirst: (() => void) | undefined;
 		let secondDone = false;

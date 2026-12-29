@@ -43,7 +43,8 @@
 		"build": "tsc --noEmit && tsdown",
 		"prepare": "npm run build",
 		"test": "vitest",
-		"test:ci": "vitest run",
+		"test:bun": "bun test --timeout 30000",
+		"test:ci": "pnpm test:bun && vitest run",
 		"tsc": "tsc"
 	},
 	"dependencies": {
@@ -55,6 +56,7 @@
 	"devDependencies": {
 		"@types/node": "catalog:",
 		"@vitest/coverage-v8": "catalog:",
+		"bun": "1.4.4",
 		"console-fail-test": "catalog:",
 		"embedded-postgres": "17.12.0-beta.19",
 		"pg": "8.23.1",

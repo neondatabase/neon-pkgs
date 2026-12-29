@@ -2,7 +2,12 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { connect, createServer, type Socket } from "node:net";
 import { Pool, type PoolConfig } from "pg";
-import { inject, onTestFinished } from "vitest";
+import { onTestFinished } from "vitest";
+
+/** Set by test/postgres.ts. A variable, because `bun test` has no `inject`. */
+export const connectionString = process.env.TEST_POSTGRES_URL ?? "";
+// pg would connect to the server in PGHOST instead.
+if (!connectionString) throw new Error("TEST_POSTGRES_URL is not set.");
 
 /**
  * A pool on a database of its own, so tests can run in parallel. `roundTripMs` puts a network
@@ -13,10 +18,10 @@ export async function testPool(
 	{ roundTripMs, ...options }: PoolConfig & { roundTripMs?: number } = {},
 ) {
 	const database = `test_${randomUUID().replaceAll("-", "")}`;
-	const admin = new Pool({ connectionString: inject("postgresUrl"), max: 1 });
+	const admin = new Pool({ connectionString, max: 1 });
 	await admin.query(`CREATE DATABASE ${database}`);
 	await admin.end();
-	const url = new URL(inject("postgresUrl"));
+	const url = new URL(connectionString);
 	url.pathname = database;
 	const near = url.href;
 	if (roundTripMs !== undefined) url.port = await slowPort(url, roundTripMs);

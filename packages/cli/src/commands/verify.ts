@@ -29,6 +29,7 @@ type VerifyProps = CommonProps & {
 	databaseName?: string;
 	roleName?: string;
 	configDir?: string;
+	"--"?: string[];
 };
 
 export const command = "verify";
@@ -39,7 +40,7 @@ const DURATION = /^(\d+)(ms|s)$/;
 
 export const builder = (argv: yargs.Argv) =>
 	argv
-		.usage("$0 verify [options]")
+		.usage("$0 verify [options] [-- command]")
 		.options({
 			migration: {
 				describe:
@@ -49,7 +50,7 @@ export const builder = (argv: yargs.Argv) =>
 			},
 			"temporary-branch": {
 				describe:
-					"Run everything on a temporary child of the linked branch: apply and check the pending migrations as --migration does, then run the type check and tests there with only its credentials",
+					"Run everything on a temporary child of the linked branch: apply and check the pending migrations as --migration does, then run the type check and tests, or the command after --, with only the credentials of that branch",
 				type: "boolean",
 				default: false,
 			},
@@ -105,6 +106,10 @@ export const builder = (argv: yargs.Argv) =>
 			"$0 verify --temporary-branch",
 			"Check the migrations, types and tests before a deploy",
 		)
+		.example(
+			"$0 verify --temporary-branch -- npm run check",
+			"Check the migrations, then run a script of the project instead of the type check and tests",
+		)
 		.epilogue(
 			helpEpilogue(
 				"Exits 0 when every check passed, 1 when one failed or the command could not run, and 2 when none failed and at least one was inconclusive.",
@@ -129,6 +134,15 @@ export const builder = (argv: yargs.Argv) =>
 					"--accept-breaking needs --migration or --temporary-branch.",
 				);
 			}
+			if (
+				args["--"] !== undefined &&
+				!args["temporary-branch"] &&
+				(args.migration || args.migrations !== undefined)
+			) {
+				throw new Error(
+					"--migration runs no command. Pass --temporary-branch to run one on the migrated branch.",
+				);
+			}
 			return true;
 		})
 		.strict()
@@ -140,13 +154,23 @@ export const handler = async (props: VerifyProps): Promise<void> => {
 			`No linked branch. Run \`${getCliName()} link\`, or pass --branch.`,
 		);
 	}
+	if (props["--"] !== undefined) {
+		const { assertCommandExists } = await import(
+			"../verify/project_checks.js"
+		);
+		assertCommandExists(props["--"]);
+	}
+	if (props.temporaryBranch || !rehearses(props)) {
+		const { assertBunVersion, mayRunBun } = await loadProjectChecks();
+		const cwd = process.cwd();
+		if (mayRunBun(cwd, props["--"])) {
+			await assertBunVersion(cwd, props["--"]);
+		}
+	}
 	const branch = await resolveBranchRef(props);
-	const checks =
-		props.migration ||
-		props.temporaryBranch ||
-		props.migrations !== undefined
-			? await rehearse(props, branch)
-			: await checkProject(props, branch);
+	const checks = rehearses(props)
+		? await rehearse(props, branch)
+		: await checkProject(props, branch);
 
 	const report = reportOf(checks);
 	if (props.output === "json" || props.output === "yaml") {
@@ -160,6 +184,13 @@ export const handler = async (props: VerifyProps): Promise<void> => {
 	}
 	process.exitCode = EXIT_CODES[report.status];
 };
+
+const rehearses = ({
+	migration,
+	temporaryBranch,
+	migrations,
+}: VerifyProps): boolean =>
+	migration || temporaryBranch || migrations !== undefined;
 
 const rehearse = async (
 	props: VerifyProps,
@@ -216,6 +247,9 @@ const checkProject = async (
 		staleBranchKeys,
 		resolveNeonEnvVars,
 		runProjectChecks,
+		mayRunBun,
+		readBunFiles,
+		withoutEnvFiles,
 	} = await loadProjectChecks();
 	const cwd = process.cwd();
 	const shellEnv = captureShellEnv();
@@ -230,19 +264,41 @@ const checkProject = async (
 	for (const key of staleBranchKeys(process.env, vars, branch.branchId)) {
 		delete process.env[key];
 	}
+	const bun = mayRunBun(cwd, props["--"])
+		? await readBunFiles(cwd, vars, props["--"])
+		: undefined;
+	const added = { ...bun?.added };
+	for (const key of staleBranchKeys(added, vars, branch.branchId)) {
+		delete added[key];
+	}
 	announceTargetBranch(props, branch, "Running checks against");
-	return runProjectChecks(cwd, vars);
+	return runProjectChecks(
+		cwd,
+		{
+			...added,
+			...vars,
+			...(bun && withoutEnvFiles(shellEnv.BUN_OPTIONS)),
+		},
+		props["--"],
+	);
 };
 
 const loadProjectChecks = async () => {
-	const [dev, { staleBranchKeys }, { resolveNeonEnvVars }, checks] =
+	const [dev, { staleBranchKeys }, { resolveNeonEnvVars }, checks, bun] =
 		await Promise.all([
 			import("./dev.js"),
 			import("./env.js"),
 			import("../dev/env.js"),
 			import("../verify/project_checks.js"),
+			import("../verify/bun.js"),
 		]);
-	return { ...dev, staleBranchKeys, resolveNeonEnvVars, ...checks };
+	return {
+		...dev,
+		staleBranchKeys,
+		resolveNeonEnvVars,
+		...checks,
+		...bun,
+	};
 };
 
 const checkOnTemporaryBranch = async (
@@ -258,6 +314,9 @@ const checkOnTemporaryBranch = async (
 			staleBranchKeys,
 			resolveNeonEnvVars,
 			runProjectChecks,
+			mayRunBun,
+			readBunFiles,
+			withoutEnvFiles,
 		},
 		{ isolatedVars, readTestEnvFiles, withConnection },
 		{ untilAborted },
@@ -308,13 +367,19 @@ const checkOnTemporaryBranch = async (
 		return withConnection(vars, connection);
 	};
 	const vars = await untilAborted(signal, prepare());
-	const project = { ...readTestEnvFiles(cwd), ...process.env };
+	const bun = mayRunBun(cwd, props["--"])
+		? await untilAborted(signal, readBunFiles(cwd, vars, props["--"]))
+		: undefined;
+	const testFiles = readTestEnvFiles(cwd);
+	const project = { ...testFiles, ...bun?.added, ...process.env };
 	const isolated = isolatedVars(project, vars, {
 		stale: staleBranchKeys(project, vars, branchId),
+		files: [testFiles, bun?.raw ?? {}],
 		credentials: [
 			inheritedPassword,
 			props.apiKey,
 			project.NEON_API_KEY ?? "",
+			bun?.raw.NEON_API_KEY ?? "",
 		],
 	});
 	if (isolated.emptied.length > 0) {
@@ -323,5 +388,16 @@ const checkOnTemporaryBranch = async (
 			isolated.emptied.join(", "),
 		);
 	}
-	return runProjectChecks(cwd, isolated.vars, signal);
+	return runProjectChecks(
+		cwd,
+		{
+			...bun?.added,
+			...isolated.vars,
+			...withoutEnvFiles(
+				isolated.vars.BUN_OPTIONS ?? shellEnv.BUN_OPTIONS,
+			),
+		},
+		props["--"],
+		signal,
+	);
 };

@@ -1,5 +1,12 @@
 # @neon/vite
 
+## 0.1.2
+
+### Patch Changes
+
+- @neon/config@1.20.1
+- @neon/config-runtime@1.18.3
+
 ## 0.1.1
 
 ### Patch Changes

@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { type Branch, type NeonClient, NeonClientError } from "@neon/sdk";
-import { createProjectBranch, type Operation } from "@neon/sdk/raw";
+import {
+	type Branch,
+	NeonAbortError,
+	type NeonClient,
+	NeonClientError,
+	type Operation,
+} from "@neon/sdk";
 import * as z from "zod";
 import {
 	bindTool,
@@ -51,6 +56,26 @@ const discardTemporaryBranch = async (
 	}
 };
 
+/** Only the id is checked: `waitFor` checks the operations, once cleanup knows the branch. */
+function assertCreatedBranch(
+	body: unknown,
+): asserts body is { branch: Branch; operations: Operation[] } {
+	if (
+		typeof body !== "object" ||
+		body === null ||
+		!("branch" in body) ||
+		typeof body.branch !== "object" ||
+		body.branch === null ||
+		!("id" in body.branch) ||
+		typeof body.branch.id !== "string" ||
+		body.branch.id === ""
+	) {
+		throw new NeonClientError(
+			"The Neon API answered a branch creation without the branch's id.",
+		);
+	}
+}
+
 /**
  * Creates a branch with a 0.25 CU read-write compute and runs `use` on it once
  * it is ready. If waiting for readiness or `use` fails, the branch is deleted and
@@ -63,9 +88,20 @@ export const withTemporaryBranch = async <T>(
 	signal: AbortSignal | undefined,
 	use: (branch: Branch) => Promise<T>,
 ): Promise<T> => {
-	const created = await createProjectBranch({
-		client: neonClient.client,
-		path: { project_id: projectId },
+	const cancelled = () => {
+		if (signal?.aborted) {
+			throw new NeonAbortError("The call was aborted by its signal.", {
+				cause: signal.reason,
+			});
+		}
+	};
+	cancelled();
+	// `branches.create` does not return the operations that cleanup has to wait for. The
+	// signal is left out because a cancelled request can still create the branch, whose id
+	// would then be lost.
+	const created = await neonClient.request({
+		method: "POST",
+		path: `/projects/${encodeURIComponent(projectId)}/branches`,
 		body: {
 			...(name === undefined ? {} : { branch: { name } }),
 			endpoints: [
@@ -76,10 +112,10 @@ export const withTemporaryBranch = async <T>(
 				},
 			],
 		},
-		throwOnError: true,
-		signal,
 	});
+	assertCreatedBranch(created);
 	try {
+		cancelled();
 		await neonClient.operations.waitFor(
 			{ operations: created.operations },
 			{ signal },

@@ -4,15 +4,8 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import EmbeddedPostgres from "embedded-postgres";
-import type { TestProject } from "vitest/node";
 
-declare module "vitest" {
-	interface ProvidedContext {
-		postgresUrl: string;
-	}
-}
-
-export default async function setup(project: TestProject) {
+export default async function setup() {
 	const databaseDir = await mkdtemp(join(tmpdir(), "neon-verify-"));
 	const password = randomUUID();
 	const port = await freePort();
@@ -28,10 +21,7 @@ export default async function setup(project: TestProject) {
 	});
 	await postgres.initialise();
 	await postgres.start();
-	project.provide(
-		"postgresUrl",
-		`postgres://postgres:${password}@127.0.0.1:${port}/postgres`,
-	);
+	process.env.TEST_POSTGRES_URL = `postgres://postgres:${password}@127.0.0.1:${port}/postgres`;
 	return async () => {
 		await postgres.stop();
 		await rm(databaseDir, { force: true, recursive: true });
