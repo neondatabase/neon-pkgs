@@ -35,6 +35,12 @@ export default defineConfig({ plugins: [neon()] });
 
 The plugin reads the closest `neon.ts`. Link a branch and pull its variables first, with `neon link` and `neon env pull`.
 
+If your app has a command that prepares a new branch, name it. Errors about missing variables then say to run it instead of `neon env pull`:
+
+```ts
+neon({ setup: "npm run setup" });
+```
+
 ## Development
 
 `vite` starts every Function in `neon.ts` in its own process, on its own localhost port:

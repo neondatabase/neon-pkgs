@@ -4,6 +4,7 @@ import { rm, writeFile } from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { join } from "node:path";
+import { type NeonOptions, neon } from "@neon/vite";
 import { createServer } from "vite";
 import { expect, onTestFinished, test, vi } from "vitest";
 import {
@@ -283,8 +284,9 @@ test("HTTPS in Vite serves the Functions over HTTPS with the same certificate", 
 	expect(JSON.parse(body)).toMatchObject({ origin });
 });
 
-const start = async (root: string) => {
-	const server = await createServer(viteConfig(root));
+const start = async (root: string, options: NeonOptions = {}) => {
+	const plugins = [neon(options)];
+	const server = await createServer(viteConfig(root, { plugins }));
 	await server.close();
 };
 
@@ -293,6 +295,7 @@ test("missing, foreign and overridden variables stop startup by name", async () 
 	await expect(start(unlinked)).rejects.toThrow(
 		/^DATABASE_URL, .* not set in .*Run `neon env pull`/,
 	);
+	await expect(start(unlinked)).rejects.toThrow("set up the app first");
 	await rm(join(unlinked, ".neon"));
 	await expect(start(unlinked)).rejects.toThrow("Run `neon link`");
 
@@ -311,6 +314,30 @@ test("missing, foreign and overridden variables stop startup by name", async () 
 	vi.unstubAllEnvs();
 	expect(failure).toContain("Your environment overrides DATABASE_URL");
 	expect(failure).not.toMatch(/secret|pass/);
+});
+
+test("the errors of an app that is not set up name its setup command", async () => {
+	const setup = "npm run setup";
+	const root = await copyFixture({ GREETING: "Ana" });
+	const missing = await start(root, { setup }).catch(String);
+	expect(missing).toMatch(
+		/DATABASE_URL, .* not set in .*Run `npm run setup`/,
+	);
+	expect(missing).not.toContain("env pull");
+
+	// Setup writes such a variable, and it can also be one that somebody has to fill in.
+	await writeDotenv(root, branch);
+	await expect(start(root, { setup })).rejects.toThrow(
+		/"GREETING" for function "api" is required and unset[\s\S]*If you have not run `npm run setup` yet, run it first/,
+	);
+
+	await writeDotenv(root, { ...branch, NEON_BRANCH: "main" });
+	await expect(start(root, { setup })).rejects.toThrow(
+		/belong to branch main.* Run `neon env pull`/,
+	);
+	await rm(join(root, ".neon"));
+	await rm(join(root, ".env.local"));
+	await expect(start(root, { setup })).rejects.toThrow("Run `neon link`");
 });
 
 test("a project without neon.ts does not start", async () => {

@@ -21,6 +21,11 @@ export interface NeonOptions {
 	 * `neon.ts`. `call` needs it. Default `shared/api.ts`.
 	 */
 	api?: string;
+	/**
+	 * The command that prepares a branch and writes its variables, such as `npm run setup`. The
+	 * errors about a missing variable name it. Default `neon env pull`.
+	 */
+	setup?: string;
 }
 
 /** The Functions of the server that is restarting. The new server takes over their ports. */
@@ -31,7 +36,10 @@ const restarting = new AsyncLocalStorage<DevFunctions>();
  * their URLs, and keeps server code out of the browser. When `neon.ts` declares a `web`
  * Function, the build also writes it, to serve the frontend.
  */
-export function neon({ api = "shared/api.ts" }: NeonOptions = {}): Plugin[] {
+export function neon({
+	api = "shared/api.ts",
+	setup,
+}: NeonOptions = {}): Plugin[] {
 	let config: ResolvedConfig;
 	let project: Project;
 	let functionUrls: () => Promise<BrowserUrls>;
@@ -62,7 +70,7 @@ export function neon({ api = "shared/api.ts" }: NeonOptions = {}): Plugin[] {
 
 		async configResolved(resolved) {
 			config = resolved;
-			project = await loadProject(config.root);
+			project = await loadProject(config.root, { setup });
 			// Pages and workers load the module separately.
 			let urls: BrowserUrls | undefined;
 			functionUrls = async () => {

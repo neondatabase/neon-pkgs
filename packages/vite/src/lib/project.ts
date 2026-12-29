@@ -5,6 +5,7 @@ import {
 	assertFunctionEnv,
 	authoredFunctions,
 	type Config,
+	ConfigValidationError,
 	loadConfigFromFile,
 	type ResolvedFunctionConfig,
 	resolveConfig,
@@ -33,10 +34,15 @@ export interface Project {
 	files: Record<string, string | undefined>;
 	/** The project and branch in `.neon`. */
 	link: { branch?: string };
+	/** The command that prepares a branch, from the options of the plugin. */
+	setup: string | undefined;
 }
 
 /** Finds the closest `neon.ts` at or above `root` and evaluates it with the dotenv files loaded. */
-export async function loadProject(root: string): Promise<Project> {
+export async function loadProject(
+	root: string,
+	{ setup }: Partial<Pick<Project, "setup">> = {},
+): Promise<Project> {
 	const dir = findProjectDir(root);
 	const dotenv = readDotenv(dir);
 	const loaded = await withEnvironment(dotenv, () =>
@@ -60,6 +66,7 @@ export async function loadProject(root: string): Promise<Project> {
 			),
 		),
 		link: readLink(dir),
+		setup,
 	};
 }
 
@@ -88,7 +95,7 @@ export const branchIdentity = (project: Project): Variables =>
  * different value in the environment.
  */
 function readVariables(
-	{ dir, dotenv, link }: Project,
+	{ dir, dotenv, link, setup }: Project,
 	keys: readonly string[],
 ): Variables {
 	const source: Record<string, string | undefined> =
@@ -98,7 +105,11 @@ function readVariables(
 	if (missing.length > 0) {
 		throw new Error(
 			link.branch
-				? `${missing.join(", ")} not set in ${dir}. Run \`neon env pull\`.`
+				? `${missing.join(", ")} not set in ${dir}. ${
+						setup
+							? `Run \`${setup}\`.`
+							: "Run `neon env pull`. If that does not set them, set up the app first, as its README says."
+					}`
 				: `No Neon branch is linked in ${dir}. Run \`neon link\`.`,
 		);
 	}
@@ -121,17 +132,24 @@ function readVariables(
 
 /** Fails when a variable that a served Function requires is unset. */
 export function assertServedEnvironment(
-	config: Config,
+	{ config, setup }: Project,
 	served: readonly ResolvedFunctionConfig[],
 ): void {
 	const slugs = new Set(served.map(({ slug }) => slug));
 	const functions = Object.entries(authoredFunctions(config) ?? {}).filter(
 		([slug]) => slugs.has(slug),
 	);
-	assertFunctionEnv(
-		{ functions: Object.fromEntries(functions) },
-		"development",
-	);
+	try {
+		assertFunctionEnv(
+			{ functions: Object.fromEntries(functions) },
+			"development",
+		);
+	} catch (error) {
+		if (!setup || !(error instanceof ConfigValidationError)) throw error;
+		throw new Error(
+			`${error.message}\nIf you have not run \`${setup}\` yet, run it first.`,
+		);
+	}
 }
 
 let evaluating: Promise<unknown> = Promise.resolve();
