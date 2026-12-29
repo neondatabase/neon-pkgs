@@ -218,6 +218,19 @@ describe("getErrorAnalyticsEventProperties", () => {
 		);
 	});
 
+	it("drops a function name that was rejected, and the one suggested for it", () => {
+		const { message, stack } = getErrorAnalyticsEventProperties(
+			new Error(
+				'"acme "crm"" is not a valid function slug: use 1-20 lowercase letters and digits, no hyphens. Try "acmecrm".',
+			),
+			"INVALID_ARGUMENT",
+		);
+		expect(message).toBe(
+			'"<redacted>" is not a valid function slug: use 1-20 lowercase letters and digits, no hyphens.',
+		);
+		expect(stack).not.toContain("acme");
+	});
+
 	it("preserves the existing raw error diagnostics", () => {
 		const error = new Error("Could not connect to the database");
 		const properties = getErrorAnalyticsEventProperties(

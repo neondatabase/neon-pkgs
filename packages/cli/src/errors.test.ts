@@ -232,6 +232,15 @@ describe("matchErrorCode", () => {
 				"INVALID_ARGUMENT",
 			],
 			["Pass either --list or --describe, not both.", "INVALID_ARGUMENT"],
+			[
+				'"my-api" is not a valid function slug: use 1-20 lowercase letters and digits, no hyphens. Try "myapi".',
+				"INVALID_ARGUMENT",
+			],
+			["--operation and --force need a --template.", "INVALID_ARGUMENT"],
+			[
+				"Pass a name, such as `neon functions add hello`, or --template <id>.",
+				"MISSING_ARGUMENT",
+			],
 			// Files the CLI downloaded, not something the user passed.
 			[
 				"Invalid function registry: templates[0] repeats an id.",

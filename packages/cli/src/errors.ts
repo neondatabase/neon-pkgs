@@ -52,7 +52,11 @@ const ERROR_MATCHERS = [
 	[/^Unknown commands?: (.*)$/, "UNKNOWN_COMMAND"],
 	[/^Missing required arguments?: (.*)$/, "MISSING_ARGUMENT"],
 	[/^--create (?:needs|can't be used with) /, "INVALID_ARGUMENT"],
-	[/^Pass a question: /, "MISSING_ARGUMENT"],
+	[/^Pass a (?:question: |name, such as )/, "MISSING_ARGUMENT"],
+	[
+		/ is not a valid function slug: | need a --template\.$/,
+		"INVALID_ARGUMENT",
+	],
 	[/^Failed to open web browser. (.*)$/, "AUTH_BROWSER_FAILED"],
 	[/^Setup did not finish\.$/, "NEON_INIT_FAILED"],
 	[/^No interactive terminal\./, "NON_INTERACTIVE"],

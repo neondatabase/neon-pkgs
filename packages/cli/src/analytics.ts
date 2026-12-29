@@ -564,9 +564,15 @@ const POSTGRES_DIAGNOSTICS =
 const redactPostgresDiagnostics = (text: string): string =>
 	text.replace(POSTGRES_DIAGNOSTICS, "$1 said: <redacted>.");
 
+const redactFunctionNames = (text: string): string =>
+	text.replace(
+		/".*?" (is not a valid function slug: [^\n]*?)(?: Try "[a-z0-9]+"\.)?(?=\n|$)/gs,
+		'"<redacted>" $1',
+	);
+
 /**
- * Error text as telemetry may send it: no credential token ids, no profile names, no Postgres
- * diagnostics. Stored names go first, because a typed name such as `with` would otherwise break
+ * Error text as telemetry may send it: no credential token ids, no profile names, no rejected
+ * function names, no Postgres diagnostics. Stored names go first, because a typed name such as `with` would otherwise break
  * the text they match on.
  */
 export const redactErrorText = (text: string): string => {
@@ -576,7 +582,9 @@ export const redactErrorText = (text: string): string => {
 	);
 	return redactProfileNames(
 		redactStoredProfileNames(
-			redactCredentialTokenIds(redactPostgresDiagnostics(text)),
+			redactCredentialTokenIds(
+				redactFunctionNames(redactPostgresDiagnostics(text)),
+			),
 		),
 		typed,
 	);
