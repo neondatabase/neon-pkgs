@@ -152,7 +152,7 @@ You can optionally specify an adapter to change the API style. This is useful fo
 Use this adapter if you're migrating from Supabase or prefer the Supabase API style:
 
 ```typescript
-import { createAuthClient } from '@neon/auth';
+import { createAuthClient, isTwoFactorChallengeError } from '@neon/auth';
 import { SupabaseAuthAdapter } from '@neon/auth/vanilla/adapters';
 
 const auth = createAuthClient('https://your-auth-server.com', {
@@ -168,10 +168,17 @@ await auth.signUp({
   },
 });
 
-await auth.signInWithPassword({
+const { error } = await auth.signInWithPassword({
   email: 'user@example.com',
   password: 'secure-password',
 });
+
+// With two-factor authentication enabled, sign-in returns a challenge error.
+// Complete it with the underlying Better Auth client.
+if (isTwoFactorChallengeError(error)) {
+  const twoFactor = auth.getBetterAuthInstance().twoFactor;
+  await twoFactor.verifyTotp({ code: '123456' }); // or sendOtp() + verifyOtp(), or verifyBackupCode()
+}
 
 const { data: session } = await auth.getSession();
 await auth.signOut();

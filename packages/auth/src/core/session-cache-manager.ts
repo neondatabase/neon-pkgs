@@ -28,6 +28,7 @@ export class SessionCacheManager {
 	private cache = new TokenCache<CachedSessionData>();
 	private lastSessionData: CachedSessionData | null = null;
 	private invalidated = false;
+	private pendingSignIn = false;
 
 	/**
 	 * Get cached session if valid and not expired.
@@ -74,6 +75,16 @@ export class SessionCacheManager {
 	}
 
 	/**
+	 * Forget a verified two-factor sign-in that has not been delivered yet.
+	 * Kept apart from clearSessionCache because session stores clear the cache
+	 * whenever they hold no session, which is exactly the state between a
+	 * verify and the session fetch that delivers SIGNED_IN.
+	 */
+	clearPendingSignIn(): void {
+		this.pendingSignIn = false;
+	}
+
+	/**
 	 * Clear the cached entry while retaining it for token-refresh detection.
 	 */
 	clearCachedSession(): void {
@@ -83,6 +94,46 @@ export class SessionCacheManager {
 		}
 		this.cache.clear();
 		this.invalidated = false;
+	}
+
+	/**
+	 * Record that a completed two-factor verification signed a user in, unless
+	 * that user already holds the known session (an enrollment verify).
+	 * Verify responses carry no session object, so SIGNED_IN waits for the
+	 * session fetch that follows.
+	 */
+	recordTwoFactorVerified(userId: string | undefined): void {
+		const known = this.cache.get() ?? this.lastSessionData;
+		if (!known?.user?.id || known.user.id !== userId) {
+			this.pendingSignIn = true;
+		}
+	}
+
+	/**
+	 * Store a fetched session and report the auth event it implies.
+	 * A different user than the known session is a sign-in, never a refresh,
+	 * and the previous user's session is dropped rather than kept for
+	 * comparison.
+	 */
+	applyFetchedSession(
+		data: CachedSessionData,
+	): "SIGN_IN" | "TOKEN_REFRESH" | null {
+		const known = this.cache.get() ?? this.lastSessionData;
+		const switchedUser = Boolean(
+			known?.user?.id && known.user.id !== data.user?.id,
+		);
+		if (this.pendingSignIn || switchedUser) {
+			if (this.invalidated) {
+				return null;
+			}
+			this.clearSessionCache();
+			this.pendingSignIn = false;
+			this.setCachedSession(data);
+			return "SIGN_IN";
+		}
+		const refreshed = this.wasTokenRefreshed(data);
+		this.setCachedSession(data);
+		return refreshed ? "TOKEN_REFRESH" : null;
 	}
 
 	/**

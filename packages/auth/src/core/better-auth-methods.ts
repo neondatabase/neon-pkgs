@@ -66,7 +66,7 @@ type MethodHook = {
 	) => Promise<Response> | null | Response;
 	// biome-ignore lint/suspicious/noConfusingVoidType: hook implementations are bare `() => {}` (void-returning) functions; `undefined` in the union isn't assignable from those the way `void` is.
 	onRequest: (request: RequestContext) => void | RequestContext;
-	onSuccess: (responseData: unknown) => void | Promise<void>;
+	onSuccess: (responseData: unknown, url?: string) => void | Promise<void>;
 	/** Runs once the upstream fetch resolves, for 2xx and error statuses alike. */
 	onResponse?: (
 		input: string | URL | globalThis.Request,
@@ -208,6 +208,7 @@ export const BETTER_AUTH_METHODS_HOOKS: Record<string, MethodHook> = {
 				// A challenge has no authenticated session. Do not expose a session
 				// cached for a previous sign-in while the challenge is pending.
 				BETTER_AUTH_METHODS_CACHE.clearSessionCache();
+				BETTER_AUTH_METHODS_CACHE.clearPendingSignIn();
 				return;
 			}
 			if (isSessionResponseData(responseData)) {
@@ -223,10 +224,12 @@ export const BETTER_AUTH_METHODS_HOOKS: Record<string, MethodHook> = {
 	signOut: {
 		onRequest: () => {
 			BETTER_AUTH_METHODS_CACHE.invalidateSessionCache();
+			BETTER_AUTH_METHODS_CACHE.clearPendingSignIn();
 			BETTER_AUTH_METHODS_IN_FLIGHT_REQUESTS.clearAll();
 		},
 		onSuccess: () => {
 			BETTER_AUTH_METHODS_CACHE.clearSessionCache();
+			BETTER_AUTH_METHODS_CACHE.clearPendingSignIn();
 			emitAuthEvent({ type: "SIGN_OUT" });
 		},
 	},
@@ -275,12 +278,10 @@ export const BETTER_AUTH_METHODS_HOOKS: Record<string, MethodHook> = {
 					session: responseData.session,
 					user: responseData.user,
 				};
-				const wasRefreshed =
-					BETTER_AUTH_METHODS_CACHE.wasTokenRefreshed(sessionData);
-				BETTER_AUTH_METHODS_CACHE.setCachedSession(sessionData);
-
-				if (wasRefreshed) {
-					emitAuthEvent({ type: "TOKEN_REFRESH", data: sessionData });
+				const change =
+					BETTER_AUTH_METHODS_CACHE.applyFetchedSession(sessionData);
+				if (change) {
+					emitAuthEvent({ type: change, data: sessionData });
 				}
 			}
 		},
@@ -349,7 +350,15 @@ export const BETTER_AUTH_METHODS_HOOKS: Record<string, MethodHook> = {
 	},
 	twoFactor: {
 		onRequest: () => {},
-		onSuccess: () => {
+		onSuccess: (responseData, url) => {
+			if (
+				url?.includes(TWO_FACTOR_VERIFY_PATH) &&
+				isTwoFactorVerifiedResponse(responseData)
+			) {
+				BETTER_AUTH_METHODS_CACHE.recordTwoFactorVerified(
+					responseData.user.id,
+				);
+			}
 			// Two-factor endpoints can rotate or delete the active session. Their
 			// session signal must reach the server instead of using the old cache.
 			BETTER_AUTH_METHODS_CACHE.clearCachedSession();
@@ -445,6 +454,21 @@ function isSessionResponseData(
 	);
 }
 
+const TWO_FACTOR_VERIFY_PATH = "/two-factor/verify-";
+
+function isTwoFactorVerifiedResponse(
+	responseData: unknown,
+): responseData is { token: string; user: { id: string } } {
+	if (!responseData || typeof responseData !== "object") {
+		return false;
+	}
+	const { token, user } = responseData as {
+		token?: unknown;
+		user?: { id?: unknown } | null;
+	};
+	return typeof token === "string" && typeof user?.id === "string";
+}
+
 function isTwoFactorRedirectResponse(
 	responseData: unknown,
 ): responseData is { twoFactorRedirect: true } {
@@ -527,6 +551,9 @@ export function initBroadcastChannel() {
 			trigger === "getSession"
 		) {
 			BETTER_AUTH_METHODS_CACHE.clearSessionCache();
+		}
+		if (trigger === "signout") {
+			BETTER_AUTH_METHODS_CACHE.clearPendingSignIn();
 		}
 	});
 }

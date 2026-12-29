@@ -88,12 +88,45 @@ const sessionData = (token = "old-token") => {
 	};
 };
 
+const userSession = (userId: string, token: string): CachedSessionData => {
+	const data = sessionData(token);
+	data.session.userId = userId;
+	data.user.id = userId;
+	return data;
+};
+
+type PostSpy = { mock: { calls: unknown[][] } };
+
+const neonEvents = (spy: PostSpy) =>
+	spy.mock.calls
+		.map(
+			([message]) =>
+				(
+					message as {
+						data?: { trigger?: string; sessionData?: unknown };
+					}
+				).data,
+		)
+		.filter(
+			(data): data is { trigger: string; sessionData: unknown } =>
+				data !== undefined && "sessionData" in data,
+		);
+
+const emittedTriggers = (spy: PostSpy) =>
+	neonEvents(spy).map((data) => data.trigger);
+
+const emitted = (spy: PostSpy, trigger: string) =>
+	neonEvents(spy)
+		.filter((data) => data.trigger === trigger)
+		.map((data) => data.sessionData);
+
 describe("NeonAuthAdapterCore two-factor client", () => {
 	const originalFetch = globalThis.fetch;
 
 	afterEach(() => {
 		globalThis.fetch = originalFetch;
 		BETTER_AUTH_METHODS_CACHE.clearSessionCache();
+		BETTER_AUTH_METHODS_CACHE.clearPendingSignIn();
 		vi.useRealTimers();
 		vi.restoreAllMocks();
 	});
@@ -335,21 +368,142 @@ describe("NeonAuthAdapterCore two-factor client", () => {
 		);
 	});
 
-	test("a two-factor refresh for a different user emits no token refresh", async () => {
+	test.each([
+		["a getSession for another user", async () => {}],
+		[
+			"a two-factor mutation followed by a getSession for another user",
+			async () => {
+				await BETTER_AUTH_METHODS_HOOKS.twoFactor.onSuccess({
+					status: true,
+				});
+			},
+		],
+	] as const)("an account switch through %s emits SIGNED_IN for the new user", async (_name, beforeSwitch) => {
 		const postSpy = vi.spyOn(getGlobalBroadcastChannel(), "post");
-		BETTER_AUTH_METHODS_CACHE.setCachedSession(sessionData("user-a-token"));
-		await BETTER_AUTH_METHODS_HOOKS.twoFactor.onSuccess({ status: true });
-		const userBSession = sessionData("user-b-token");
-		userBSession.session.userId = "u2";
-		userBSession.user.id = "u2";
-
-		await BETTER_AUTH_METHODS_HOOKS.getSession.onSuccess(userBSession);
-
-		expect(postSpy).not.toHaveBeenCalledWith(
-			expect.objectContaining({
-				data: expect.objectContaining({ trigger: "TOKEN_REFRESHED" }),
-			}),
+		BETTER_AUTH_METHODS_CACHE.setCachedSession(
+			userSession("u1", "user-a-token"),
 		);
+		await beforeSwitch();
+
+		await BETTER_AUTH_METHODS_HOOKS.getSession.onSuccess(
+			userSession("u2", "user-b-token"),
+		);
+
+		expect(emittedTriggers(postSpy)).toEqual(["SIGNED_IN"]);
+		expect(emitted(postSpy, "SIGNED_IN")[0]).toMatchObject({
+			user: { id: "u2" },
+			session: { token: "user-b-token" },
+		});
+		expect(BETTER_AUTH_METHODS_CACHE.getCachedSession()?.user.id).toBe(
+			"u2",
+		);
+
+		postSpy.mockClear();
+		BETTER_AUTH_METHODS_CACHE.clearCachedSession();
+		await BETTER_AUTH_METHODS_HOOKS.getSession.onSuccess(
+			userSession("u2", "user-b-rotated"),
+		);
+		expect(emittedTriggers(postSpy)).toEqual(["TOKEN_REFRESHED"]);
+	});
+
+	test("verifying a challenged sign-in emits SIGNED_IN once with the new session", async () => {
+		const postSpy = vi.spyOn(getGlobalBroadcastChannel(), "post");
+		BETTER_AUTH_METHODS_CACHE.setCachedSession(
+			userSession("u1", "previous-user-token"),
+		);
+		const signedIn = userSession("u2", "verified-token");
+		const fetchMock = vi.fn(async (input: string | URL | Request) => {
+			const url = String(input instanceof Request ? input.url : input);
+			if (url.includes("/sign-in/email")) {
+				return Response.json({
+					twoFactorRedirect: true,
+					twoFactorMethods: ["totp"],
+				});
+			}
+			if (url.includes("/two-factor/verify-totp")) {
+				return Response.json({
+					token: "verified-token",
+					user: signedIn.user,
+				});
+			}
+			return Response.json(signedIn);
+		});
+		globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch;
+		const client = new TwoFactorClientAdapter({
+			baseURL: "https://auth.example.com",
+		}).getVanillaClient();
+
+		await client.signIn.email({
+			email: "other@example.com",
+			password: "pw-12345678",
+		});
+		expect(emittedTriggers(postSpy)).toEqual([]);
+
+		await client.twoFactor.verifyTotp({ code: "123456" });
+		await client.getSession();
+		await client.getSession();
+
+		expect(emittedTriggers(postSpy)).toEqual(["SIGNED_IN"]);
+		expect(emitted(postSpy, "SIGNED_IN")[0]).toMatchObject({
+			user: { id: "u2" },
+			session: { token: "verified-token" },
+		});
+	});
+
+	test("an enrollment verify by the signed-in user emits no SIGNED_IN", async () => {
+		const postSpy = vi.spyOn(getGlobalBroadcastChannel(), "post");
+		const current = userSession("u1", "current-token");
+		BETTER_AUTH_METHODS_CACHE.setCachedSession(current);
+		const fetchMock = vi.fn(async (input: string | URL | Request) => {
+			const url = String(input instanceof Request ? input.url : input);
+			if (url.includes("/two-factor/verify-totp")) {
+				return Response.json({
+					token: "current-token",
+					user: current.user,
+				});
+			}
+			return Response.json(current);
+		});
+		globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch;
+		const client = new TwoFactorClientAdapter({
+			baseURL: "https://auth.example.com",
+		}).getVanillaClient();
+
+		await client.twoFactor.verifyTotp({ code: "123456" });
+		await client.getSession();
+
+		expect(emittedTriggers(postSpy)).toEqual([]);
+	});
+
+	test("a pending two-factor sign-in survives a session store clearing the cache", async () => {
+		const postSpy = vi.spyOn(getGlobalBroadcastChannel(), "post");
+		await BETTER_AUTH_METHODS_HOOKS.twoFactor.onSuccess(
+			{ token: "verified-token", user: userSession("u2", "x").user },
+			"https://auth.example.com/api/auth/two-factor/verify-totp",
+		);
+		BETTER_AUTH_METHODS_CACHE.clearSessionCache();
+
+		await BETTER_AUTH_METHODS_HOOKS.getSession.onSuccess(
+			userSession("u2", "verified-token"),
+		);
+
+		expect(emittedTriggers(postSpy)).toEqual(["SIGNED_IN"]);
+	});
+
+	test("a pending two-factor sign-in does not survive a sign-out", async () => {
+		const postSpy = vi.spyOn(getGlobalBroadcastChannel(), "post");
+		await BETTER_AUTH_METHODS_HOOKS.twoFactor.onSuccess(
+			{ token: "verified-token", user: userSession("u2", "x").user },
+			"https://auth.example.com/api/auth/two-factor/verify-otp",
+		);
+		await BETTER_AUTH_METHODS_HOOKS.signOut.onSuccess(null);
+		postSpy.mockClear();
+
+		await BETTER_AUTH_METHODS_HOOKS.getSession.onSuccess(
+			userSession("u2", "later-token"),
+		);
+
+		expect(emittedTriggers(postSpy)).toEqual([]);
 	});
 
 	test("refresh detection tolerates a missing previous user", async () => {

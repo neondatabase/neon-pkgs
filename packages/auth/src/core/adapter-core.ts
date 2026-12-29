@@ -185,6 +185,7 @@ export abstract class NeonAuthAdapterCore {
 					if (method) {
 						BETTER_AUTH_METHODS_HOOKS[method].onSuccess(
 							responseData,
+							url,
 						);
 					}
 
