@@ -14,15 +14,15 @@ runs:
     # Protected runners use the Databricks JFrog mirror because
     # registry.npmjs.org resets TLS. Configure it before pnpm installs itself.
     # The caller must grant `id-token: write`.
-    # Requested directly rather than with jfrog/setup-jfrog-cli, which also downloads the
-    # JFrog CLI from releases.jfrog.io. No job uses the CLI, and each fails without that host.
+    # Not jfrog/setup-jfrog-cli: it also downloads the JFrog CLI from releases.jfrog.io, which
+    # no job needs.
     - name: Get JFrog token with OIDC
       id: jfrog
       shell: bash
       run: |
         id_token=$(curl -fsSL --retry 3 \
           -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-          "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=jfrog-github" | jq -er .value)
+          "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=jfrog-github" | jq -er '.value | select(. != "")')
         echo "::add-mask::$id_token"
         token=$(jq -n --arg id_token "$id_token" '{
             grant_type: "urn:ietf:params:oauth:grant-type:token-exchange",
@@ -30,7 +30,7 @@ runs:
             subject_token: $id_token,
             provider_name: "github-actions"
           }' | curl -fsSL --retry 3 -H "Content-Type: application/json" --data @- \
-            https://databricks.jfrog.io/access/api/v1/oidc/token | jq -er .access_token)
+            https://databricks.jfrog.io/access/api/v1/oidc/token | jq -er '.access_token | select(. != "")')
         echo "::add-mask::$token"
         echo "token=$token" >> "$GITHUB_OUTPUT"
     - name: Configure npm registry (Databricks JFrog mirror)
