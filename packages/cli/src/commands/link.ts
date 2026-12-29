@@ -52,7 +52,7 @@ import { writer } from "../writer.js";
 import { initCmd } from "./config.js";
 import { autoPullEnvAfterPin } from "./env.js";
 import { formatLinkSummary, type LinkSummaryView } from "./link_output.js";
-import { REGIONS } from "./projects.js";
+import { REGIONS_URL } from "./projects.js";
 
 const PROJECTS_LIST_LIMIT = 100;
 
@@ -1202,7 +1202,7 @@ const runInteractive = async (
 
 	const projectName =
 		inputs.projectName ?? (await promptProjectName(action.suggestedName));
-	const regionId = inputs.regionId ?? (await promptRegion(props));
+	const regionId = inputs.regionId ?? (await promptRegion(props, orgId));
 	const created = await createProject(props, {
 		orgId,
 		name: projectName,
@@ -1343,8 +1343,21 @@ const promptProjectName = async (
 	return String(name).trim();
 };
 
-const promptRegion = async (props: LinkProps): Promise<string> => {
-	const regions = await fetchRegions(props);
+const promptRegion = async (
+	props: LinkProps,
+	orgId: string,
+): Promise<string> => {
+	const regions = await fetchRegions(props, orgId);
+	if (regions.length === 0) {
+		const { regionId } = await prompts({
+			onState: onPromptState,
+			type: "text",
+			name: "regionId",
+			message: `Region ID for the new project (${REGIONS_URL}):`,
+			initial: "aws-us-east-2",
+		});
+		return String(regionId).trim();
+	}
 	const defaultIndex = Math.max(
 		0,
 		regions.findIndex((r) => r.default),
@@ -1602,37 +1615,29 @@ const resolveYesInputs = async (
 	);
 };
 
-const fetchRegions = async (props: CommonProps): Promise<RegionResponse[]> => {
+// Organization API keys are not allowed to list regions, so a failure here must not stop the link.
+const fetchRegions = async (
+	props: CommonProps,
+	orgId: string,
+): Promise<RegionResponse[]> => {
 	try {
-		const { data } = await props.apiClient.getActiveRegions();
-		if (data.regions && data.regions.length > 0) {
-			return data.regions;
-		}
+		const { data } = await props.apiClient.getActiveRegions({
+			org_id: orgId,
+		});
+		return data.regions ?? [];
 	} catch (err) {
-		if (isNeonApiError(err)) {
-			log.debug(
-				"getActiveRegions failed (%s), falling back to the static region list.",
-				err.status ?? err.code ?? err.message,
-			);
-		} else {
-			const message = err instanceof Error ? err.message : String(err);
-			log.debug(
-				"getActiveRegions failed (%s), falling back to the static region list.",
-				message,
-			);
-		}
+		const reason = isNeonApiError(err)
+			? (err.status ?? err.code ?? err.message)
+			: err instanceof Error
+				? err.message
+				: String(err);
+		log.debug(
+			"getActiveRegions failed (%s), asking for the region ID.",
+			reason,
+		);
+		return [];
 	}
-	return staticRegionsFallback();
 };
-
-const staticRegionsFallback = (): RegionResponse[] =>
-	REGIONS.map((id) => ({
-		region_id: id,
-		name: id,
-		default: id === "aws-us-east-2",
-		geo_lat: "",
-		geo_long: "",
-	}));
 
 type CreatedProject = {
 	project: { id: string; name?: string; region_id?: string };
