@@ -196,3 +196,6 @@ react.token().then(({ data }) => {
 });
 react.getSession();
 react.signOut();
+
+// @ts-expect-error - only `createClient` from `@neon/neon-js` takes `allowAnonymous`.
+createAuthClient("https://auth.example.com", { allowAnonymous: true });

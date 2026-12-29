@@ -31,6 +31,12 @@ import {
 export type CreateClientAuthConfig<T extends NeonAuthAdapter> = {
 	/** The auth service URL */
 	url: string;
+	/**
+	 * When true, automatically uses an anonymous token when no user session exists.
+	 * This enables RLS-based data access for users with the anonymous role.
+	 * @default false
+	 */
+	allowAnonymous?: boolean;
 } & NeonAuthConfig<T>;
 
 /**

@@ -358,7 +358,7 @@ class SupabaseAuthAdapterImpl
 				},
 				error: createAuthError(
 					AuthErrorCode.AnonymousProviderDisabled,
-					`Anonymous sign-in is not supported. To allow unauthenticated access with an anonymous JWT, use the allowAnonymous option in your Auth configuration instead.`,
+					"Anonymous sign-in is not supported. For an anonymous JWT, call getJWTToken(true) instead. The createClient function of @neon/neon-js sends one with its requests when you set auth.allowAnonymous.",
 				),
 			};
 		};
