@@ -96,12 +96,15 @@ export function assertTestEnvironment(
 	);
 	const isLinkedBranch = used[id] !== undefined && used[id] === dotenv[id];
 	if (overridden.length > 0 && (isLinkedBranch || keys.some(isFromFiles)))
-		throw overrideError(overridden);
+		throw overrideError(
+			overridden,
+			" To test on another database, unset the variable and set it in .env.test.local.",
+		);
 }
 
-const overrideError = (keys: string[]) =>
+const overrideError = (keys: string[], hint = "") =>
 	new Error(
-		`Your environment overrides ${keys.join(", ")} with a value that is not the linked branch's. Unset it, or run \`neon env pull\` when the environment is right.`,
+		`Your environment overrides ${keys.join(", ")} with a value that is not the linked branch's. Unset it, or run \`neon env pull\` when the environment is right.${hint}`,
 	);
 
 /** The variables that the URLs of the linked branch are made of. */
