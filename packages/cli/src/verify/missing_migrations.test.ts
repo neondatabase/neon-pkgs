@@ -13,6 +13,7 @@ import { pendingMigrations } from "./migrations.js";
 import {
 	missingMigrations,
 	removedFromCheckout,
+	removedReason,
 	withoutOtherJournals,
 } from "./missing_migrations.js";
 
@@ -115,14 +116,19 @@ describe("with a repository", () => {
 
 	afterEach(() => rmSync(root, { recursive: true, force: true }));
 
+	const removed = (...times: number[]) => {
+		const found = removedFromCheckout(
+			dir,
+			times.map((time) => at(time)),
+		);
+		return found && [found.commit, ...found.names.values()];
+	};
+
 	test("names what a commit removed, and a commit that has it", () => {
 		const added = commit("db", [1001, 1002]);
 		commit("db", [1001]);
 		commit("db", [1001, 1009]);
-		expect(removedFromCheckout(dir, [at(1002)])).toEqual({
-			names: ["m1002"],
-			commit: added,
-		});
+		expect(removed(1002)).toEqual([added, "m1002"]);
 	});
 
 	test("names both when they were removed one after the other", () => {
@@ -130,19 +136,13 @@ describe("with a repository", () => {
 		const both = commit("db", [1001, 1002, 1003]);
 		commit("db", [1001, 1002]);
 		commit("db", [1001]);
-		expect(removedFromCheckout(dir, [at(1002), at(1003)])).toEqual({
-			names: ["m1002", "m1003"],
-			commit: both,
-		});
+		expect(removed(1002, 1003)).toEqual([both, "m1002", "m1003"]);
 	});
 
 	test("finds one whose removal is not committed", () => {
 		const added = commit("db", [1001, 1002]);
 		journal("db", [1001]);
-		expect(removedFromCheckout(dir, [at(1002)])).toEqual({
-			names: ["m1002"],
-			commit: added,
-		});
+		expect(removed(1002)).toEqual([added, "m1002"]);
 	});
 
 	test("finds one that a merge removed", () => {
@@ -154,27 +154,58 @@ describe("with a repository", () => {
 		git("checkout", "-q", "main");
 		git("merge", "-q", "--no-commit", "--no-ff", "other");
 		commit("db", [1001]);
-		expect(removedFromCheckout(dir, [at(1002)])).toEqual({
-			names: ["m1002"],
-			commit: added,
-		});
+		expect(removed(1002)).toEqual([added, "m1002"]);
+	});
+
+	test("finds one next to a newer one that it never had", () => {
+		const added = commit("db", [1001, 1002]);
+		commit("db", [1001]);
+		expect(removed(1002, 1003)).toEqual([added, "m1002"]);
+	});
+
+	test("takes one that a new migration replaced for squashed", () => {
+		commit("db", [1001, 1002, 1003]);
+		journal("db", [1001, 1009]);
+		expect(removed(1002, 1003)).toBeUndefined();
+		commit("db", [1001, 1009]);
+		expect(removed(1002, 1003)).toBeUndefined();
+	});
+
+	test("says to keep uncommitted work, and to delete only other files", () => {
+		commit("db", [1001, 1002]);
+		commit("db", [1001]);
+		const found = removedFromCheckout(dir, [at(1002)]);
+		if (!found) throw new Error("not found");
+		const reason = (...names: string[]) =>
+			removedReason(
+				root,
+				dir,
+				found,
+				names.map((name) => ({ name, statements: [] })),
+			);
+		expect(reason()).not.toMatch(/stash|delete/);
+		journal("db", [1001, 1009]);
+		expect(reason("m1002")).toContain("Commit or stash your changes in db");
+		expect(reason("m1002")).not.toContain("delete");
+		expect(reason("m1009")).toContain("Then delete the files of m1009,");
 	});
 
 	test("doesn't know one that is only on another branch, or outside a repository", () => {
 		git("checkout", "-qb", "colleague");
 		commit("db", [1001, 1002]);
 		git("checkout", "-q", "main");
-		expect(removedFromCheckout(dir, [at(1002)])).toBeUndefined();
+		expect(removed(1002)).toBeUndefined();
 		rmSync(join(root, ".git"), { recursive: true });
-		expect(removedFromCheckout(dir, [at(1002)])).toBeUndefined();
+		expect(removed(1002)).toBeUndefined();
 		expect(withoutOtherJournals(dir, [at(1002)])).toEqual([at(1002)]);
 	});
 
 	test("leaves out what another journal of the repository has", () => {
-		commit("apps/admin/drizzle", [1002]);
+		journal("apps/admin/drizzle", [1002]);
 		expect(withoutOtherJournals(dir, [at(1002), at(1003)])).toEqual([
 			at(1003),
 		]);
+		commit("apps/admin/drizzle", [1002]);
 		rmSync(join(root, "apps"), { recursive: true });
 		expect(withoutOtherJournals(dir, [at(1002)])).toEqual([at(1002)]);
 	});

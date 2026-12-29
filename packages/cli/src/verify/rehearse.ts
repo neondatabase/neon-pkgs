@@ -135,10 +135,11 @@ const checkMissing = (
 	if (unexplained.length === 0) return undefined;
 	const cwd = process.cwd();
 	const removed = removedFromCheckout(dir, unexplained);
-	if (removed === undefined) {
-		log.warning(unknownWarning(cwd, dir, unexplained));
-		return undefined;
-	}
+	const unknown = unexplained.filter(
+		({ createdAt }) => !removed?.names.has(createdAt),
+	);
+	if (unknown.length > 0) log.warning(unknownWarning(cwd, dir, unknown));
+	if (removed === undefined) return undefined;
 	return [
 		{
 			name: "removed migration",
