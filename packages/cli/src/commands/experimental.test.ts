@@ -81,7 +81,7 @@ const childEnv = (extra: Record<string, string>) => ({
 const run = (args: string[], extra: Record<string, string> = {}) => {
 	const { status, stdout, stderr } = spawnSync(
 		process.execPath,
-		[CLI, ...args, "--no-analytics"],
+		[CLI, "--no-analytics", ...args],
 		{ cwd, encoding: "utf8", env: childEnv({ CI: "true", ...extra }) },
 	);
 	return { code: status, stdout, stderr };
@@ -580,6 +580,18 @@ describe("neon verify with NEON_EXPERIMENTAL=1", { timeout: 60_000 }, () => {
 			"--max-blocked needs a duration such as 500ms or 2s.",
 		],
 		[["--migrations"], "--migrations needs a directory."],
+		[
+			["--migration", "--", "npm", "test"],
+			"--migration runs no command. Pass --temporary-branch",
+		],
+		[
+			["--migration", "--", "npm", "test", "-h"],
+			"--migration runs no command. Pass --temporary-branch",
+		],
+		[
+			["--branch", "main", "--project-id", "p", "--", "no-such-tool"],
+			"The command after -- is not on the PATH.",
+		],
 	])("rejects %j", (args, message) => {
 		const { code, stderr } = run(["verify", ...args], {
 			...FLAG,

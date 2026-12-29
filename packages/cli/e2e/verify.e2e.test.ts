@@ -379,6 +379,102 @@ test("on the copy", async () => {
 		await expectUntouched(before);
 	});
 
+	it("runs the command after -- on the migrated branch instead of tsc and vitest", async () => {
+		const before = await listBranches();
+		const app = join(cwd, "own-command");
+		mkdirSync(join(app, "drizzle/meta"), { recursive: true });
+		symlinkSync(
+			resolve(import.meta.dirname, "../node_modules"),
+			join(app, "node_modules"),
+		);
+		writeFileSync(
+			join(app, "package.json"),
+			JSON.stringify({
+				type: "module",
+				scripts: { check: "node generate.js && tsc && node read.js" },
+			}),
+		);
+		writeFileSync(
+			join(app, "tsconfig.json"),
+			'{ "compilerOptions": { "strict": true, "noEmit": true, "types": [] } , "include": ["*.ts"] }',
+		);
+		// As in Next.js, tsc fails until another tool has written the types.
+		writeFileSync(
+			join(app, "page.ts"),
+			"export const page: PageProps = 1;",
+		);
+		writeFileSync(
+			join(app, "generate.js"),
+			`import { writeFileSync } from "node:fs";
+writeFileSync("generated.d.ts", "type PageProps = number;");`,
+		);
+		writeFileSync(
+			join(app, "read.js"),
+			`import pg from "pg";
+const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
+await client.connect();
+await client.query("SELECT due FROM tasks LIMIT 1");
+await client.end();
+process.exit(process.argv.includes("--fail") ? 3 : 0);`,
+		);
+		writeFileSync(
+			join(app, "drizzle.config.ts"),
+			'export default { dialect: "postgresql" };',
+		);
+		writeFileSync(
+			join(app, "drizzle/meta/_journal.json"),
+			JSON.stringify({ entries: [{ tag: "0000_due", when: 1 }] }),
+		);
+		const sql = (statement: string) =>
+			writeFileSync(join(app, "drizzle/0000_due.sql"), statement);
+		sql("ALTER TABLE tasks ADD COLUMN due date");
+		const verify = (...args: string[]) =>
+			runCli(
+				[
+					"verify",
+					"--temporary-branch",
+					"--project-id",
+					projectId,
+					"--branch",
+					parent.id,
+					...args,
+				],
+				{
+					cwd: app,
+					contextFile: join(app, ".neon"),
+					env: FLAG,
+					json: false,
+				},
+			);
+
+		const guessed = await verify();
+		expect(guessed.stdout, guessed.stderr).toContain(
+			"type check  FAIL  `tsc --noEmit` exited with 2\n",
+		);
+		expect(guessed.stdout).toContain("pass a command after --");
+		expect(guessed.code).toBe(1);
+
+		const passed = await verify("--", "npm", "run", "check");
+		expect(passed.stdout, passed.stderr).toBe(
+			"0000_due       ok\nnpm run check  ok\n",
+		);
+		expect(passed.code).toBe(0);
+
+		const failed = await verify("--", "node", "read.js", "--fail");
+		expect(failed.stdout, failed.stderr).toBe(
+			"0000_due             ok\nnode read.js --fail  FAIL  exited with 3\n",
+		);
+		expect(failed.code).toBe(1);
+
+		sql("ALTER TABLE missing ADD COLUMN due date");
+		const unapplied = await verify("--", "node", "read.js");
+		expect(unapplied.stdout).toContain(
+			"node read.js  inconclusive  not run, because a migration was not applied\n",
+		);
+		expect(unapplied.code).toBe(1);
+		await expectUntouched(before);
+	});
+
 	it("runs the type check and tests with only the linked branch's environment", async () => {
 		const app = join(cwd, "app");
 		mkdirSync(app);

@@ -28,6 +28,7 @@ export type RehearseProps = CommonProps & {
 	migrations?: string;
 	databaseName?: string;
 	roleName?: string;
+	"--"?: string[];
 };
 
 type Limits = {
@@ -94,6 +95,7 @@ export const rehearsePendingMigrations = async (
 				...(migrated
 					? await next(migrated, signal)
 					: skippedProjectChecks(
+							props["--"],
 							"not run, because a migration was not applied",
 						)),
 			];
