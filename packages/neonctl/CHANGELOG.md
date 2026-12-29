@@ -1,5 +1,15 @@
 # neonctl
 
+## 9.26.0
+
+### Patch Changes
+
+- Updated dependencies [8580c63]
+- Updated dependencies [d3804db]
+- Updated dependencies [ebbb92e]
+- Updated dependencies [d71ce81]
+  - neon@9.26.0
+
 ## 9.25.2
 
 ### Patch Changes
