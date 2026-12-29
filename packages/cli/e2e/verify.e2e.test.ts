@@ -1,6 +1,9 @@
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
 	mkdirSync,
 	mkdtempSync,
+	readFileSync,
 	rmSync,
 	symlinkSync,
 	writeFileSync,
@@ -206,6 +209,127 @@ describe.sequential("e2e — neon verify against the real API", () => {
 		expect(unknown.stderr).not.toContain("Created branch");
 		expect(unknown.code).toBe(1);
 		await expectUntouched(before);
+	});
+
+	describe.sequential("a migration that the branch has applied and the folder lacks", () => {
+		const ADD_RANK = "ALTER TABLE tasks ADD COLUMN rank int";
+		let app: string;
+
+		const git = (...args: string[]) =>
+			execFileSync("git", args, { cwd: app, encoding: "utf8" }).trim();
+		const commit = (message: string) => {
+			git("add", "-A");
+			git("commit", "-qm", message);
+			return git("rev-parse", "--short", "HEAD");
+		};
+		/** The folder as drizzle-kit writes it, with one entry a minute. */
+		const generate = (migrations: [string, string][]) => {
+			const dir = join(app, "drizzle");
+			rmSync(dir, { recursive: true, force: true });
+			mkdirSync(join(dir, "meta"), { recursive: true });
+			const entries = migrations.map(([tag, sql], idx) => {
+				writeFileSync(join(dir, `${tag}.sql`), sql);
+				writeFileSync(
+					join(dir, "meta", `000${idx}_snapshot.json`),
+					"{}",
+				);
+				return { idx, when: Date.UTC(2026, 0, 2, 10, idx), tag };
+			});
+			writeFileSync(
+				join(dir, "meta", "_journal.json"),
+				JSON.stringify({ entries }),
+			);
+			return entries.map(({ when, tag }) => ({
+				when,
+				hash: createHash("sha256")
+					.update(readFileSync(join(dir, `${tag}.sql`)))
+					.digest("hex"),
+			}));
+		};
+		const verify = (...args: string[]) =>
+			runCli(
+				[
+					"verify",
+					...args,
+					"--project-id",
+					projectId,
+					"--branch",
+					parent.id,
+				],
+				{ cwd: app, env: FLAG, json: false },
+			);
+
+		beforeAll(async () => {
+			app = join(cwd, "reverted");
+			mkdirSync(app);
+			writeFileSync(
+				join(app, "drizzle.config.ts"),
+				'export default { out: "drizzle" };',
+			);
+			git("init", "-q", "-b", "main");
+			git("config", "user.name", "test");
+			git("config", "user.email", "test@example.com");
+			git("config", "commit.gpgsign", "false");
+			git("config", "core.hooksPath", "/dev/null");
+			generate([["0000_init", "SELECT 1"]]);
+			commit("init");
+			const applied = generate([
+				["0000_init", "SELECT 1"],
+				["0001_add_rank", ADD_RANK],
+			]);
+			await query("CREATE SCHEMA drizzle");
+			await query(
+				"CREATE TABLE drizzle.__drizzle_migrations (id serial PRIMARY KEY, hash text NOT NULL, created_at bigint)",
+			);
+			for (const { hash, when } of applied) {
+				await query(
+					`INSERT INTO drizzle.__drizzle_migrations (hash, created_at) VALUES ('${hash}', ${when})`,
+				);
+			}
+		});
+
+		afterAll(async () => {
+			await query("DROP SCHEMA IF EXISTS drizzle CASCADE");
+		});
+
+		it("warns when this checkout never had it", async () => {
+			generate([["0000_init", "SELECT 1"]]);
+			const { code, stdout, stderr } = await verify("--migration");
+			expect(stdout, stderr).toBe("No pending migrations.\n");
+			expect(code).toBe(0);
+			expect(stderr).toContain(
+				"WARNING: The branch has applied a migration that isn't in drizzle/, generated at 2026-01-02 10:01 UTC. If somebody else deployed it, pull their changes.",
+			);
+		});
+
+		it("fails when this checkout removed it, before it runs the tests", async () => {
+			generate([
+				["0000_init", "SELECT 1"],
+				["0001_add_rank", ADD_RANK],
+			]);
+			const added = commit("add a rank");
+			const restore = `git checkout ${added} -- drizzle/0001_add_rank.sql drizzle/meta/0001_snapshot.json drizzle/meta/_journal.json`;
+			git("revert", "--no-edit", "HEAD");
+			const before = await listBranches();
+			const { code, stdout } = await verify("--temporary-branch");
+			expect(
+				stdout,
+			).toBe(`removed migration  FAIL          The branch has applied 0001_add_rank, which was removed from drizzle/.
+                                 Restore it:
+                                 ${restore}
+                                 To roll back a deploy, revert the code and keep the migrations.
+type check         inconclusive  not run, because a migration was removed
+tests              inconclusive  not run, because a migration was removed
+`);
+			expect(code).toBe(1);
+			await expectUntouched(before);
+
+			execFileSync("sh", ["-c", restore], { cwd: app });
+			const restored = await verify("--migration");
+			expect(restored.stdout).toBe("No pending migrations.\n");
+			expect(restored.stderr).not.toContain("WARNING");
+			expect(restored.code).toBe(0);
+		});
 	});
 
 	it("names the statement that took a lock and the one that made it last", async () => {

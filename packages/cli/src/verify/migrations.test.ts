@@ -37,6 +37,7 @@ export default { out, migrations: { table: "applied", schema: "public" } };
 			"CREATE TABLE a (id int);--> statement-breakpoint\nCREATE TABLE b (id int);\n",
 		);
 		expect(await readMigrations(cwd, undefined)).toEqual({
+			dir: join(cwd, "db/migrations"),
 			oneTransaction: true,
 			appliedTable: { schema: "public", table: "applied" },
 			migrations: [
@@ -74,6 +75,7 @@ export default { out, migrations: { table: "applied", schema: "public" } };
 		write("sql/001_a.sql", "SELECT 1;\n");
 		write("sql/README.md", "notes");
 		expect(await readMigrations(cwd, "sql")).toEqual({
+			dir: join(cwd, "sql"),
 			oneTransaction: false,
 			migrations: [
 				{ name: "001_a", statements: ["SELECT 1;"] },
