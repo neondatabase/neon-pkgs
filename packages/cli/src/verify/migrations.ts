@@ -22,15 +22,17 @@ export type MigrationSource = {
 	/** The table Drizzle records applied migrations in. Without one, every file is pending. */
 	appliedTable?: { schema: string; table: string };
 	dir: string;
+	lacksJournal?: true;
 };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
 	typeof value === "object" && value !== null;
 
-/** `dir` is `--migrations`. */
+/** `dir` is `--migrations`. With `optional`, a project without migrations has an empty list. */
 export const readMigrations = async (
 	cwd: string,
 	dir: string | undefined,
+	optional = false,
 ): Promise<MigrationSource> => {
 	if (dir !== undefined) {
 		const path = resolve(cwd, dir);
@@ -39,22 +41,60 @@ export const readMigrations = async (
 			: readSqlFiles(path);
 	}
 	if (!existsSync(join(cwd, DRIZZLE_CONFIG))) {
+		if (optional) {
+			log.info(
+				"No %s in this directory, so no migrations were checked. To check them, pass --migrations <dir> with the pending .sql files.",
+				DRIZZLE_CONFIG,
+			);
+			return { dir: cwd, migrations: [], oneTransaction: true };
+		}
 		throw new Error(
 			`No ${DRIZZLE_CONFIG} in this directory. Pass --migrations <dir> with the pending .sql files.`,
 		);
 	}
 	const config = await loadDrizzleConfig(cwd);
 	const path = outputDir(cwd, config);
-	if (!existsSync(journalPath(path))) {
-		throw new Error(
-			`${DRIZZLE_CONFIG} names a directory without migrations. Generate them with drizzle-kit, or pass --migrations <dir>.`,
-		);
-	}
-	return readDrizzleMigrations(
-		path,
-		isRecord(config.migrations) ? config.migrations : {},
+	const table = isRecord(config.migrations) ? config.migrations : {};
+	if (existsSync(journalPath(path)))
+		return readDrizzleMigrations(path, table);
+	if (!optional || hasSqlFile(path)) throw withoutMigrations();
+	return {
+		dir: path,
+		migrations: [],
+		oneTransaction: true,
+		appliedTable: appliedTableOf(table),
+		lacksJournal: true,
+	};
+};
+
+const hasSqlFile = (dir: string): boolean =>
+	existsSync(dir) &&
+	readdirSync(dir, { recursive: true }).some((name) =>
+		String(name).endsWith(".sql"),
+	);
+
+const withoutMigrations = (): Error =>
+	new Error(
+		`${DRIZZLE_CONFIG} names a directory without meta/_journal.json, so its migrations can't be checked. Generate them with drizzle-kit, or pass --migrations <dir>.`,
+	);
+
+/** A project that uses `drizzle-kit push` has no migrations. One that applied some has lost them. */
+export const assertJournal = (
+	{ lacksJournal }: MigrationSource,
+	applied: readonly AppliedMigration[],
+): void => {
+	if (!lacksJournal) return;
+	if (applied.length > 0) throw withoutMigrations();
+	log.info(
+		"%s names a directory without migrations, so none were checked.",
+		DRIZZLE_CONFIG,
 	);
 };
+
+const appliedTableOf = ({ schema, table }: Record<string, unknown>) => ({
+	schema: typeof schema === "string" ? schema : "drizzle",
+	table: typeof table === "string" ? table : "__drizzle_migrations",
+});
 
 /** The cause can hold paths and values of the project, so only stderr gets it, not telemetry. */
 const explained = (message: string, cause: unknown): Error => {
@@ -135,13 +175,7 @@ const readDrizzleMigrations = (
 			};
 		}),
 		oneTransaction: true,
-		appliedTable: {
-			schema: typeof table.schema === "string" ? table.schema : "drizzle",
-			table:
-				typeof table.table === "string"
-					? table.table
-					: "__drizzle_migrations",
-		},
+		appliedTable: appliedTableOf(table),
 	};
 };
 

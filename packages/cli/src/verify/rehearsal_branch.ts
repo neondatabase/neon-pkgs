@@ -82,7 +82,13 @@ const createChild = async (
 			},
 			endpoints: [{ type: "read_write" }],
 		}),
-	);
+	).catch((error: unknown) => {
+		log.info(
+			"Could not create a temporary branch from %s, so nothing was run. If the API key can't create one, or the project is at its limit of branches, pass --in-place with a development branch instead.",
+			parent.branchName,
+		);
+		throw error;
+	});
 	const { branch } = data;
 	if (
 		branch.id === parent.branchId ||

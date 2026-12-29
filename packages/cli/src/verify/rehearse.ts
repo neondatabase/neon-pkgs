@@ -15,6 +15,7 @@ import type { ResolvedBranchRef } from "../utils/enrichers.js";
 import { resolveConnectionUri } from "../utils/inspect_db.js";
 import {
 	type AppliedMigration,
+	assertJournal,
 	type MigrationSource,
 	pendingMigrations,
 	readApplied,
@@ -66,7 +67,11 @@ export const rehearsePendingMigrations = async (
 	limits: Limits,
 	next?: (branch: MigratedBranch, signal: AbortSignal) => Promise<Check[]>,
 ): Promise<Check[]> => {
-	const source = await readMigrations(process.cwd(), props.migrations);
+	const source = await readMigrations(
+		process.cwd(),
+		props.migrations,
+		next !== undefined,
+	);
 	assertNamed(source.migrations, limits.acceptBreaking);
 	if (source.migrations.length === 0 && !next) return [];
 	return withChildBranch(props, parent, async (branchId, signal) => {
@@ -86,6 +91,7 @@ export const rehearsePendingMigrations = async (
 		const migrate = async () => {
 			await assertConnectedTo(pool, branchId);
 			const recorded = await postgresSaid(readApplied(pool, source));
+			assertJournal(source, recorded);
 			const pending = pendingMigrations(source, recorded);
 			const removed = checkMissing(source, recorded, pending);
 			if (removed) return { checks: removed, skipped: "was removed" };

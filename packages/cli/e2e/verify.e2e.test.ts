@@ -77,6 +77,7 @@ describe.sequential("e2e — neon verify against the real API", () => {
 		writeFileSync(join(dir, `${name}.sql`), sql);
 		return [
 			"verify",
+			"--migration",
 			"--migrations",
 			name,
 			"--project-id",
@@ -311,7 +312,7 @@ describe.sequential("e2e — neon verify against the real API", () => {
 			const restore = `git checkout ${added} -- drizzle/0001_add_rank.sql drizzle/meta/0001_snapshot.json drizzle/meta/_journal.json`;
 			git("revert", "--no-edit", "HEAD");
 			const before = await listBranches();
-			const { code, stdout } = await verify("--temporary-branch");
+			const { code, stdout } = await verify();
 			expect(
 				stdout,
 			).toBe(`removed migration  FAIL          The branch has applied 0001_add_rank, which was removed from drizzle/.
@@ -407,8 +408,8 @@ test("on the copy", async () => {
 	process.loadEnvFile(".env.local"); // As a test setup does. It fills in what is unset.
 	const env = process.env;
 	expect(env.NEON_BRANCH_ID).not.toBe("${parent.id}");
-	expect([env.OTHER_URL, env.NEON_AUTH_BASE_URL, env.MY_OWN]).toEqual(["", "", "kept"]);
-	expect(process.env.NEON_API_KEY).toBe("");
+	expect([env.OTHER_URL, env.NEON_AUTH_BASE_URL, env.MY_OWN]).toEqual(["postgresql://blocked-by-neon-verify.invalid", "https://blocked-by-neon-verify.invalid", "kept"]);
+	expect(process.env.NEON_API_KEY).toBe("blocked-by-neon-verify");
 	const { password } = new URL(env.DATABASE_URL);
 	expect(password).not.toBe("${new URL(connectionString).password}");
 	const client = new pg.Client({ connectionString: env.DATABASE_URL });
@@ -425,7 +426,6 @@ test("on the copy", async () => {
 			);
 		const args = [
 			"verify",
-			"--temporary-branch",
 			"--project-id",
 			projectId,
 			"--branch",
@@ -445,7 +445,7 @@ test("on the copy", async () => {
 				"0000_due    ok\ntype check  ok\ntests       ok\n",
 			);
 			expect(passed.stderr).toContain(
-				"Left empty for the tests, because they reach more than this branch: ",
+				"Blocked for the tests, because they reach more than this branch: ",
 			);
 			expect(passed.code).toBe(0);
 		} finally {
@@ -556,7 +556,6 @@ process.exit(process.argv.includes("--fail") ? 3 : 0);`,
 			runCli(
 				[
 					"verify",
-					"--temporary-branch",
 					"--project-id",
 					projectId,
 					"--branch",
@@ -653,7 +652,7 @@ const environments = [process.env, child(".", "test"), child(".", "production"),
 test("every connection string leads to the temporary branch", async () => {
 	const { NEON_BRANCH_ID } = process.env;
 	expect(NEON_BRANCH_ID).not.toBe("${parent.id}");
-	const urls = environments.flatMap((env) => Object.values(env).filter((value) => value?.startsWith("postgres")));
+	const urls = environments.flatMap((env) => Object.values(env).filter((value) => value?.startsWith("postgres") && !value.includes("blocked-by-neon-verify")));
 	expect(urls.length).toBeGreaterThan(0);
 	for (const connectionString of new Set(urls)) {
 		const client = new pg.Client({ connectionString });
@@ -665,10 +664,11 @@ test("every connection string leads to the temporary branch", async () => {
 	}
 	for (const env of environments) {
 		const { REPORTS_URL, COLON_URL, SPLIT_URL, LOCAL_URL, NEON_API_KEY, MY_OWN } = env;
-		expect(env).not.toHaveProperty("ELSEWHERE_URL");
-		expect({ REPORTS_URL, COLON_URL, SPLIT_URL, LOCAL_URL, MY_OWN, KEY: NEON_API_KEY || "" }).toEqual({
-			REPORTS_URL: "", COLON_URL: "", SPLIT_URL: "", LOCAL_URL: "", MY_OWN: "kept", KEY: "",
-		});
+		expect(env.ELSEWHERE_URL).toContain("blocked-by-neon-verify");
+		for (const value of [REPORTS_URL, COLON_URL, SPLIT_URL, LOCAL_URL, NEON_API_KEY]) {
+			expect(value).toContain("blocked-by-neon-verify");
+		}
+		expect(MY_OWN).toBe("kept");
 	}
 }, 30_000);`,
 		);
@@ -690,27 +690,23 @@ test("every connection string leads to the temporary branch", async () => {
 				},
 			);
 
-		const passed = await verify("--temporary-branch");
+		const passed = await verify();
 		expect(passed.stdout, passed.stderr).toBe(
 			"0000_due    ok\ntype check  ok\ntests       ok\n",
 		);
-		expect(passed.stderr).toMatch(/Left empty for the tests.*SPLIT_URL/);
+		expect(passed.stderr).toMatch(/Blocked for the tests.*SPLIT_URL/);
 		expect(passed.code).toBe(0);
 		for (const command of [
 			["npm", "test"],
 			["node_modules/bun/bin/bun.exe", "test"],
 		]) {
-			const { stdout, stderr } = await verify(
-				"--temporary-branch",
-				"--",
-				...command,
-			);
+			const { stdout, stderr } = await verify("--", ...command);
 			expect(stdout, stderr).toMatch(/^0000_due .* ok\n.* ok\n$/);
 		}
 		expect(await query("SELECT id FROM tasks WHERE id = -1")).toEqual([]);
 		await expectUntouched(before);
 
-		// On the linked branch, only what belongs to another one is left out.
+		// In place, only what belongs to another branch is left out.
 		write(
 			".env",
 			"NEON_AUTH_BASE_URL=https://another-branch.example\nNEON_API_KEY=napi_in_the_file\nMY_OWN=kept\n",
@@ -720,10 +716,10 @@ test("every connection string leads to the temporary branch", async () => {
 			`import { expect, test } from "bun:test";
 test("env", () => {
 	const { NEON_BRANCH_ID, NEON_AUTH_BASE_URL, NEON_API_KEY, MY_OWN } = process.env;
-	expect([NEON_BRANCH_ID, NEON_AUTH_BASE_URL, NEON_API_KEY, MY_OWN]).toEqual(["${parent.id}", undefined, undefined, "kept"]);
+	expect([NEON_BRANCH_ID, NEON_AUTH_BASE_URL, NEON_API_KEY, MY_OWN]).toEqual(["${parent.id}", "https://blocked-by-neon-verify.invalid", "blocked-by-neon-verify", "kept"]);
 });`,
 		);
-		const linked = await verify();
+		const linked = await verify("--in-place", "--force");
 		expect(linked.stdout, linked.stderr).toBe(
 			"type check  ok\ntests       ok\n",
 		);
@@ -754,6 +750,8 @@ test("env", () => {
 	const { NEON_BRANCH_ID, NEON_AUTH_BASE_URL, NEON_API_KEY, MY_OWN } = process.env;
 	expect({ NEON_BRANCH_ID, NEON_AUTH_BASE_URL, NEON_API_KEY, MY_OWN }).toEqual({
 		NEON_BRANCH_ID: "${parent.id}",
+		NEON_AUTH_BASE_URL: "https://blocked-by-neon-verify.invalid",
+		NEON_API_KEY: "blocked-by-neon-verify",
 		MY_OWN: "kept",
 	});
 });
@@ -761,6 +759,8 @@ test("env", () => {
 		);
 		const args = [
 			"verify",
+			"--in-place",
+			"--force",
 			"--project-id",
 			projectId,
 			"--branch",
@@ -781,19 +781,6 @@ test("env", () => {
 			],
 		});
 		expect(passed.code).toBe(0);
-
-		await protect(true);
-		try {
-			const refused = await runCli(args, options);
-			expect(refused.stderr).toContain(
-				`Branch ${parent.name} (${parent.id}) is protected`,
-			);
-			expect(refused.stderr).toContain("neon checkout <name>");
-			expect(refused.stdout).toBe("");
-			expect(refused.code).toBe(1);
-		} finally {
-			await protect(false);
-		}
 
 		writeFileSync(join(app, "index.ts"), 'export const one: number = "1";');
 		rmSync(join(app, "app.test.js"));
