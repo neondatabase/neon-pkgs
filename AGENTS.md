@@ -487,7 +487,7 @@ so "reach into an internal" is not a thing it can do.
 
 #### Which commands read `neon.ts`
 
-Only the dev workflow commands load or edit `neon.ts`: `init`, `bootstrap`, `claim create`, `link`, `checkout`, `git sync`, `dev`, `deploy`, `config init`, `config add`, `config plan`, `config apply`, `env pull`, and `functions new`. The API client commands work like the REST API: they act on the resource their arguments name and take the default org, project, and branch from `.neon` (`src/context.ts`).
+Only the dev workflow commands load or edit `neon.ts`: `init`, `bootstrap`, `claim create`, `link`, `checkout`, `git sync`, `dev`, `deploy`, `config init`, `config add`, `config plan`, `config apply`, `env pull`, and `functions add`. The API client commands work like the REST API: they act on the resource their arguments name and take the default org, project, and branch from `.neon` (`src/context.ts`).
 
 - An API client command never evaluates `neon.ts` (including its `branch` callback), fills a missing flag from it, or warns when it can't be loaded.
 - When the user wants what `neon.ts` declares, point to the dev workflow command in help and errors. `neon functions deploy api --src ./api` deploys from its flags; `neon deploy` applies all of `neon.ts`, including every function it declares.

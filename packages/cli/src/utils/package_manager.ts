@@ -576,6 +576,13 @@ export const dependsOn = (dir: string, name: string): boolean => {
 	);
 };
 
+/** The `name@version` pins whose package `dir` does not declare in any version. */
+export const undeclaredPackages = (
+	dir: string,
+	pins: readonly string[],
+): string[] =>
+	pins.filter((pin) => !dependsOn(dir, pin.slice(0, pin.lastIndexOf("@"))));
+
 export const commandEnv = (
 	overlay: NodeJS.ProcessEnv | undefined,
 	base: NodeJS.ProcessEnv = process.env,
@@ -713,8 +720,11 @@ export const runCommandWithDetail = (
 	args: string[],
 	cwd: string,
 	env?: NodeJS.ProcessEnv,
-	/** `shell: false` for a native executable whose path may hold spaces, such as uv. */
-	options: { shell?: boolean } = {},
+	/**
+	 * `shell: false` for a native executable whose path may hold spaces, such as uv.
+	 * `toStderr` keeps the child's output out of a stdout that holds JSON.
+	 */
+	options: { shell?: boolean; toStderr?: boolean } = {},
 ): Promise<CommandResult> =>
 	new Promise((resolvePromise) => {
 		const pipeUnlessTerminal = (stream: NodeJS.WriteStream) =>
@@ -724,7 +734,9 @@ export const runCommandWithDetail = (
 			cwd,
 			stdio: [
 				"inherit",
-				pipeUnlessTerminal(process.stdout),
+				options.toStderr
+					? process.stderr
+					: pipeUnlessTerminal(process.stdout),
 				pipeUnlessTerminal(process.stderr),
 			],
 			shell: options.shell ?? process.platform === "win32",

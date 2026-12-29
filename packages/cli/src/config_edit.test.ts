@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
 	type ConfigEdit,
+	declaredBucket,
 	editNeonConfig,
 	mergeNeonConfigs,
 } from "./config_edit.js";
@@ -654,5 +655,33 @@ export default defineConfig({
 		expect(() => mergeNeonConfigs(template, seeded)).toThrow(
 			"Both neon.ts files declare buckets.files, in different ways.",
 		);
+	});
+});
+
+describe("declaredBucket", () => {
+	const declare = (bucket: string) =>
+		`export default { buckets: { other: { access: "public_read" }, photos: ${bucket} } };`;
+
+	it.each([
+		["{}", "private"],
+		['{ access: "private" }', "private"],
+		["{ 'access': 'private', }", "private"],
+		['{ access: "public_read" }', "other"],
+		['open ? { access: "public_read" } : {}', "other"],
+		["{ access }", "other"],
+		["shared", "other"],
+	])("reads %s as %s", (bucket, expected) => {
+		expect(declaredBucket(declare(bucket), "photos")).toBe(expected);
+	});
+
+	it("reads buckets under preview", () => {
+		const source =
+			'export default { preview: { buckets: { photos: { access: "public_read" } } } };';
+		expect(declaredBucket(source, "photos")).toBe("other");
+	});
+
+	it("finds no bucket that is not declared", () => {
+		expect(declaredBucket(declare("{}"), "files")).toBeUndefined();
+		expect(declaredBucket("export default {};", "files")).toBeUndefined();
 	});
 });

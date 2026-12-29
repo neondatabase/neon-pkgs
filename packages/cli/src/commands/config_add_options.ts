@@ -8,8 +8,7 @@ import type { ConfigAddProps, ConfigAddTarget } from "./config.js";
 
 /**
  * The flags of `neon config add`'s sub-commands, apart from `config.ts` so that
- * `neon functions add`, the same command as `config add function`, can share them without
- * loading the rest of `neon config`.
+ * `neon functions add` can share them without loading the rest of `neon config`.
  */
 
 /**
@@ -41,20 +40,57 @@ export const addSharedOptions = (yargs: yargs.Argv) =>
 
 /** The `config add` props for a sub-command's parsed flags. */
 export const addProps = (
-	args: { config?: string; install: boolean; contextFile?: string },
+	args: Pick<ConfigAddProps, "config" | "install" | "run" | "contextFile">,
 	target: ConfigAddTarget,
 ): ConfigAddProps => ({
 	target,
 	install: args.install,
+	...(args.run !== undefined ? { run: args.run } : {}),
 	...(args.config !== undefined ? { config: args.config } : {}),
 	...(args.contextFile !== undefined
 		? { contextFile: args.contextFile }
 		: {}),
 });
 
+/** What describes a function of your own, for `config add function` and `functions add`. */
+export const ownFunctionFlags = {
+	name: {
+		describe: "Display name. Defaults to the slug",
+		type: "string",
+	},
+	source: {
+		describe:
+			"Handler file or source directory, relative to neon.ts. A file defaults to functions/<slug>.ts and is created when missing. " +
+			"A directory is a Node project (with index.ts, index.js or index.mjs) or a Python uv project (with pyproject.toml)",
+		type: "string",
+	},
+	runtime: {
+		describe:
+			"Runtime of a directory source. Without it a terminal asks, proposing what the directory looks like",
+		type: "string",
+		choices: ["nodejs24", "python314"] as const,
+	},
+	entrypoint: {
+		describe:
+			"Python: the ASGI app as module:attr. Without it the CLI looks for the app and a terminal asks to confirm",
+		type: "string",
+	},
+	framework: {
+		describe:
+			"Python: the app's framework, which proposes the build command (django: collectstatic). Without it the CLI recognises it and a terminal asks to confirm",
+		type: "string",
+		choices: FRAMEWORKS,
+	},
+	build: {
+		describe:
+			"Python: a shell command run before each deploy, written to neon.ts. --no-build writes none",
+		type: "string",
+	},
+} as const;
+
 /**
- * `config add function` and `functions add`, which are the same command. Every question it
- * can ask about a directory source has a flag, so it also runs without a terminal.
+ * `config add function`. Every question it can ask about a directory source has a flag, so it
+ * also runs without a terminal.
  */
 export const functionAddBuilder = (yargs: yargs.Argv) =>
 	addSharedOptions(yargs)
@@ -67,11 +103,11 @@ export const functionAddBuilder = (yargs: yargs.Argv) =>
 			"Declares an existing handler",
 		)
 		.example(
-			"$0 functions add api --source ./api",
+			"$0 config add function api --source ./api",
 			"Declares the Python project in ./api, asking to confirm its app and build",
 		)
 		.example(
-			"$0 functions add site --source ./site -y",
+			"$0 config add function site --source ./site -y",
 			"Takes what the CLI finds (for Django: mysite.asgi:application and collectstatic)",
 		)
 		.positional("slug", {
@@ -80,38 +116,7 @@ export const functionAddBuilder = (yargs: yargs.Argv) =>
 			demandOption: true,
 		})
 		.options({
-			name: {
-				describe: "Display name. Defaults to the slug",
-				type: "string",
-			},
-			source: {
-				describe:
-					"Handler file or source directory, relative to neon.ts. A file defaults to functions/<slug>.ts and is created when missing. " +
-					"A directory is a Node project (with index.ts, index.js or index.mjs) or a Python uv project (with pyproject.toml)",
-				type: "string",
-			},
-			runtime: {
-				describe:
-					"Runtime of a directory source. Without it a terminal asks, proposing what the directory looks like",
-				type: "string",
-				choices: ["nodejs24", "python314"] as const,
-			},
-			entrypoint: {
-				describe:
-					"Python: the ASGI app as module:attr. Without it the CLI looks for the app and a terminal asks to confirm",
-				type: "string",
-			},
-			framework: {
-				describe:
-					"Python: the app's framework, which proposes the build command (django: collectstatic). Without it the CLI recognises it and a terminal asks to confirm",
-				type: "string",
-				choices: FRAMEWORKS,
-			},
-			build: {
-				describe:
-					"Python: a shell command run before each deploy, written to neon.ts. --no-build writes none",
-				type: "string",
-			},
+			...ownFunctionFlags,
 			yes: {
 				alias: ["y", "default"],
 				describe:
@@ -120,19 +125,18 @@ export const functionAddBuilder = (yargs: yargs.Argv) =>
 			},
 		});
 
-export const functionAddHandler = async (args: {
-	slug: string;
-	name?: string | undefined;
-	source?: string | undefined;
-	runtime?: "nodejs24" | "python314" | undefined;
-	entrypoint?: string | undefined;
-	framework?: FrameworkChoice | undefined;
-	build?: string | boolean | undefined;
-	yes?: boolean | undefined;
-	config?: string;
-	install: boolean;
-	contextFile?: string;
-}) => {
+export const functionAddHandler = async (
+	args: {
+		slug: string;
+		name?: string | undefined;
+		source?: string | undefined;
+		runtime?: "nodejs24" | "python314" | undefined;
+		entrypoint?: string | undefined;
+		framework?: FrameworkChoice | undefined;
+		build?: string | boolean | undefined;
+		yes?: boolean | undefined;
+	} & Pick<ConfigAddProps, "config" | "install" | "run" | "contextFile">,
+) => {
 	const python: PythonAddFlags = {
 		...(args.entrypoint !== undefined
 			? { entrypoint: args.entrypoint }
@@ -155,8 +159,8 @@ export const functionAddHandler = async (args: {
 		);
 	}
 	// Loaded here, not at the top, so `neon functions` doesn't load all of `neon config`.
-	const { addCmd } = await import("./config.js");
-	return addCmd({
+	const { addToConfig } = await import("./config.js");
+	return addToConfig({
 		...addProps(args, {
 			kind: "function",
 			slug: args.slug,
