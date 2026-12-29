@@ -4,6 +4,8 @@ import {
 	mkdtempSync,
 	readFileSync,
 	rmSync,
+	statSync,
+	utimesSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -115,6 +117,52 @@ describe.sequential("e2e — neon env pull against the real API", () => {
 		expect(result.code, result.stderr).toBe(0);
 		const env = readEnvFile(join(cwd, ".env.role"));
 		expect(new URL(env.DATABASE_URL).username).toBe("cli_e2e_app");
+	});
+
+	it("doesn't write a file whose content stays the same", async () => {
+		const dir = mkdtempSync(join(cwd, "unchanged-"));
+		const file = join(dir, ".env.local");
+		writeFileSync(
+			join(dir, "neon.ts"),
+			"export default { branch: () => ({}) };",
+		);
+		writeFileSync(file, "# mine\nPORT=3000 # the web app\n\n");
+		const run = async (...args: string[]) => {
+			const { code, stderr } = await runCli(args, {
+				cwd: dir,
+				contextFile: join(dir, ".neon"),
+				json: false,
+			});
+			expect(code, stderr).toBe(0);
+			expect(stderr).toMatch(
+				/Pulled \d+ Neon variables into \S*\.env\.local/,
+			);
+		};
+		await run("link", "--project-id", projectId, "--branch", branchId);
+		const content = readFileSync(file, "utf8");
+		expect(content).toMatch(/^# mine\nPORT=3000 # the web app\n/);
+		expect(content).toMatch(/^DATABASE_URL=/m);
+
+		const lastYear = new Date("2025-01-01T00:00:00Z");
+		utimesSync(file, lastYear, lastYear);
+		for (const args of [
+			["env", "pull"],
+			["deploy"],
+			["checkout", branchId],
+			["link", "--branch", branchId],
+		]) {
+			await run(...args);
+			expect(statSync(file).mtime, args.join(" ")).toEqual(lastYear);
+		}
+
+		writeFileSync(
+			file,
+			content.replace(/^DATABASE_URL=.*$/m, "DATABASE_URL=old"),
+		);
+		utimesSync(file, lastYear, lastYear);
+		await run("deploy");
+		expect(statSync(file).mtime).not.toEqual(lastYear);
+		expect(readFileSync(file, "utf8")).toBe(content);
 	});
 
 	describe.sequential("the pull bundled into link and checkout", () => {
