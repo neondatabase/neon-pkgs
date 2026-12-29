@@ -146,7 +146,7 @@ class SupabaseAuthAdapterImpl
 					BETTER_AUTH_METHODS_CACHE.clearSessionCache();
 				}
 				if (trigger === "SIGNED_OUT") {
-					BETTER_AUTH_METHODS_CACHE.clearPendingSignIn();
+					BETTER_AUTH_METHODS_CACHE.recordIdentityChange();
 				}
 
 				// Map to Supabase format for onAuthStateChange callbacks

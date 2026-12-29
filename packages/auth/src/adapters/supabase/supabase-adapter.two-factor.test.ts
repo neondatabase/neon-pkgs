@@ -156,6 +156,33 @@ describe("SupabaseAuthAdapter two-factor challenges", () => {
 		];
 		expect(signedIn).toEqual(["SIGNED_IN:u2"]);
 	});
+
+	test("a fetch in flight when another tab signs out cannot bring the session back", async () => {
+		const userA = sessionFor("u1", "user-a-token");
+		BETTER_AUTH_METHODS_CACHE.setCachedSession(userA);
+		BETTER_AUTH_METHODS_CACHE.clearCachedSession();
+		let resolveStaleFetch: (response: Response) => void = () => {};
+		let sessionFetches = 0;
+		globalThis.fetch = vi.fn(async () => {
+			sessionFetches += 1;
+			return new Promise<Response>((resolve) => {
+				resolveStaleFetch = resolve;
+			});
+		}) as unknown as typeof globalThis.fetch;
+		const adapter = SupabaseAuthAdapter()(
+			"https://auth.example.com/api/auth",
+		);
+		const client = adapter.getBetterAuthInstance();
+		const before = sessionFetches;
+
+		const staleFetch = client.getSession();
+		await vi.waitFor(() => expect(sessionFetches).toBe(before + 1));
+		deliverFromOtherTab("SIGNED_OUT", null);
+		resolveStaleFetch(Response.json(userA));
+		await staleFetch;
+
+		expect(BETTER_AUTH_METHODS_CACHE.getCachedSession()).toBeNull();
+	});
 });
 
 function sessionFor(userId: string, token: string): CachedSessionData {
@@ -181,7 +208,10 @@ function sessionFor(userId: string, token: string): CachedSessionData {
 }
 
 /** Delivers a message the way a storage event from another tab does. */
-function deliverFromOtherTab(trigger: string, sessionData: CachedSessionData) {
+function deliverFromOtherTab(
+	trigger: string,
+	sessionData: CachedSessionData | null,
+) {
 	const channel = getGlobalBroadcastChannel() as unknown as {
 		listeners: Set<(message: unknown) => void>;
 	};

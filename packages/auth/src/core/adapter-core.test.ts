@@ -112,6 +112,16 @@ const neonEvents = (spy: PostSpy) =>
 				data !== undefined && "sessionData" in data,
 		);
 
+/** Delivers a message the way a storage event from another tab does. */
+const deliverFromOtherTab = (data: Record<string, unknown>) => {
+	const channel = getGlobalBroadcastChannel() as unknown as {
+		listeners: Set<(message: unknown) => void>;
+	};
+	for (const listener of channel.listeners) {
+		listener({ event: "session", data, clientId: "another-tab" });
+	}
+};
+
 const emittedTriggers = (spy: PostSpy) =>
 	neonEvents(spy).map((data) => data.trigger);
 
@@ -783,6 +793,33 @@ describe("NeonAuthAdapterCore two-factor client", () => {
 		expect(BETTER_AUTH_METHODS_CACHE.getCachedSession()).toBeNull();
 	});
 
+	test("a fetch in flight when another tab signs out cannot bring the session back", async () => {
+		const postSpy = vi.spyOn(getGlobalBroadcastChannel(), "post");
+		const userA = userSession("u1", "user-a-token");
+		BETTER_AUTH_METHODS_CACHE.setCachedSession(userA);
+		BETTER_AUTH_METHODS_CACHE.clearCachedSession();
+		let resolveStaleFetch: (response: Response) => void = () => {};
+		let sessionFetches = 0;
+		globalThis.fetch = vi.fn(async () => {
+			sessionFetches += 1;
+			return new Promise<Response>((resolve) => {
+				resolveStaleFetch = resolve;
+			});
+		}) as unknown as typeof globalThis.fetch;
+		const client = new TwoFactorClientAdapter({
+			baseURL: "https://auth.example.com",
+		}).getVanillaClient();
+
+		const staleFetch = client.getSession();
+		await vi.waitFor(() => expect(sessionFetches).toBe(1));
+		deliverFromOtherTab({ trigger: "signout" });
+		resolveStaleFetch(Response.json(userA));
+		await staleFetch;
+
+		expect(emittedTriggers(postSpy)).toEqual([]);
+		expect(BETTER_AUTH_METHODS_CACHE.getCachedSession()).toBeNull();
+	});
+
 	test("an enrollment verify by the signed-in user emits no SIGNED_IN", async () => {
 		const postSpy = vi.spyOn(getGlobalBroadcastChannel(), "post");
 		const current = userSession("u1", "current-token");
@@ -891,6 +928,8 @@ describe("NeonAuthAdapterCore two-factor client", () => {
 		expect(() =>
 			BETTER_AUTH_METHODS_HOOKS.getSession.onSuccess(
 				sessionData("refreshed-token"),
+				undefined,
+				BETTER_AUTH_METHODS_CACHE.currentGeneration(),
 			),
 		).not.toThrow();
 	});

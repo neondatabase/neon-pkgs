@@ -568,7 +568,7 @@ export function initBroadcastChannel() {
 			BETTER_AUTH_METHODS_CACHE.clearSessionCache();
 		}
 		if (trigger === "signout") {
-			BETTER_AUTH_METHODS_CACHE.clearPendingSignIn();
+			BETTER_AUTH_METHODS_CACHE.recordIdentityChange();
 		}
 	});
 }

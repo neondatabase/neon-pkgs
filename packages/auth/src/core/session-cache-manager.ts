@@ -35,9 +35,10 @@ export class SessionCacheManager {
 	 */
 	private pendingSignInUserId: string | undefined;
 	/**
-	 * Bumped at every identity change this tab makes: a sign-in (including
-	 * one that ends in a two-factor challenge), a sign-up, a sign-out, and a
-	 * verify that records a pending sign-in.
+	 * Bumped at every identity change this tab makes or hears of: a sign-in
+	 * (including one that ends in a two-factor challenge), a sign-up, a
+	 * sign-out here or in another tab, and a verify that records a pending
+	 * sign-in.
 	 */
 	private generation = 0;
 	/**
@@ -130,7 +131,8 @@ export class SessionCacheManager {
 	}
 
 	/**
-	 * Record an explicit sign-in, sign-up, challenge or sign-out in this tab.
+	 * Record an explicit sign-in, sign-up, challenge or sign-out in this tab,
+	 * or a sign-out in another tab.
 	 * It supersedes a pending two-factor sign-in, and a session fetch started
 	 * before it can no longer change or restore the user.
 	 */
