@@ -63,37 +63,27 @@ const MENTIONS_ENDPOINT = /createServerFn|\bserver\b/;
 
 function findEndpoint(program: unknown): string | undefined {
 	const names = new Set<string>();
-	/** What each name stands for, in every scope of the file. */
-	const variables = new Map<string, unknown[]>();
 	const servers: unknown[] = [];
 	walk(program, (node) => {
 		if (node.type === "Identifier") names.add(nameOf(node));
-		if (node.type === "VariableDeclarator") {
-			const name = nameOf(node.id);
-			variables.set(name, [...(variables.get(name) ?? []), node.init]);
-		}
-		if (node.type === "Property" && nameOf(node.key) === "server") {
-			servers.push(node.value);
-		}
+		if (node.type !== "Property") return;
+		names.add(nameOf(node.key));
+		if (nameOf(node.key) === "server") servers.push(node.value);
 	});
 	if (names.has("createServerFn")) return "a server function";
 	const isRoute = [...names].some((name) =>
 		/^create(File|Root)Route/.test(name),
 	);
-	// The options can be in a cast, a call or a variable, so only their names count.
-	const hasHandlers = (value: unknown): boolean => {
-		let found = false;
-		walk(value, (node) => {
-			if (node.type === "Property" && nameOf(node.key) === "handlers") {
-				found = true;
-			}
-			if (node.type !== "Identifier") return;
-			const values = variables.get(nameOf(node)) ?? [];
-			// Without the entry, a variable that names itself ends here.
-			variables.delete(nameOf(node));
-			if (values.some(hasHandlers)) found = true;
-		});
-		return found;
+	const hasHandlers = (server: unknown): boolean => {
+		if (!isNode(server) || server.type === "Literal") return false;
+		const parts = Object.values(server.properties ?? {}).filter(isNode);
+		const isWritten =
+			server.type === "ObjectExpression" &&
+			parts.every(({ type }) => type === "Property");
+		// Otherwise the value comes from elsewhere in the file, such as a variable or a call.
+		return isWritten
+			? parts.some(({ key }) => nameOf(key) === "handlers")
+			: names.has("handlers");
 	};
 	return isRoute && servers.some(hasHandlers) ? "a server route" : undefined;
 }
@@ -106,8 +96,11 @@ function walk(value: unknown, visit: (node: Node) => void): void {
 	for (const child of Object.values(value)) walk(child, visit);
 }
 
-const isNode = (value: object): value is Node =>
-	"type" in value && typeof value.type === "string";
+const isNode = (value: unknown): value is Node =>
+	typeof value === "object" &&
+	value !== null &&
+	"type" in value &&
+	typeof value.type === "string";
 
 /** The name of an identifier, or the text of a quoted one. */
 function nameOf(node: unknown): string {

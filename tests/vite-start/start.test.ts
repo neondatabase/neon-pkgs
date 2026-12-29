@@ -297,6 +297,8 @@ ${page}export const hello = start.createServerFn().handler(() => "hello");
 		`const handlers = {}, server = { handlers };\n${withServer("server")}`,
 		`const server = { handlers: {} };
 ${withServer("server, loader: () => { const server = 1; return server; }")}`,
+		`function make() { return { handlers: {} }; }\n${withServer("server: make()")}`,
+		`let server;\nserver = { handlers: {} };\n${withServer("server")}`,
 		options("options"),
 		options("{ ...options }"),
 		options(`{ ${handlers} } satisfies object`),
