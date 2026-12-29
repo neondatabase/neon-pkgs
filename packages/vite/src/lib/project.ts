@@ -48,7 +48,8 @@ export interface Project {
 export async function loadProject(root: string): Promise<Project> {
 	const dir = findProjectDir(root);
 	const usesProcessEnv = isEnvironmentComplete();
-	const dotenv = usesProcessEnv ? {} : readDotenv(dir);
+	const inFiles = readDotenv(dir);
+	const dotenv = usesProcessEnv ? {} : inFiles;
 	const loaded = await withEnvironment(dotenv, () =>
 		loadConfigFromFile({ cwd: root }),
 	);
@@ -227,8 +228,8 @@ function readDotenv(dir: string): Variables {
 	for (const path of dotenvFiles(dir)) {
 		Object.assign(variables, parseEnv(readFile(path) ?? ""));
 	}
-	// A file can't say that no file is read. It would also reach other projects in this process
-	// while `neon.ts` is evaluated.
+	// Bun and `process.loadEnvFile()` copy a file into the environment, so one in the repository
+	// could turn the checks off for everybody.
 	if (variables[ENV_SOURCE] !== undefined) {
 		throw new Error(
 			`A dotenv file in ${dir} sets ${ENV_SOURCE}, which only works in the environment. Remove it from the file.`,

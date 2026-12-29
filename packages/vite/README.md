@@ -64,7 +64,9 @@ neon env pull --branch preview --file .env.preview
 (set -a; . ./.env.preview; NEON_ENV_SOURCE=process npx vite)
 ```
 
-The plugin then ignores `.env`, `.env.local` and `.neon`, in development and in a build. Startup stops, and names the variable, when the environment lacks one that `neon.ts` needs. Vite itself still reads the dotenv files, for `VITE_*` and for a `vite.config.ts` that calls `loadEnv`.
+The plugin then ignores `.env`, `.env.local` and `.neon`, in development and in a build. Startup stops, and names the variable, when the environment lacks one that `neon.ts` needs. Set `NEON_ENV_SOURCE` itself outside of the dotenv files.
+
+Only the plugin ignores the files. Vite reads them for `VITE_*`. A `vite.config.ts` that calls `loadEnv` or `process.loadEnvFile()` can still take a value from them, and so can Bun, which loads them on its own.
 
 ## `functionUrl`
 

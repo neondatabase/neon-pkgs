@@ -378,9 +378,12 @@ test("NEON_ENV_SOURCE has one value, and only the environment can set it", async
 
 	const inFile = { ...branch, GREETING: "Ana", NEON_ENV_SOURCE: "process" };
 	await writeDotenv(root, inFile);
-	await expect(start(root)).rejects.toThrow(
-		/A dotenv file in .* sets NEON_ENV_SOURCE/,
-	);
+	for (const NEON_ENV_SOURCE of ["", "process"]) {
+		stubEnvironment({ NEON_ENV_SOURCE });
+		await expect(start(root)).rejects.toThrow(
+			/A dotenv file in .* sets NEON_ENV_SOURCE/,
+		);
+	}
 });
 
 test("a project without neon.ts does not start", async () => {
