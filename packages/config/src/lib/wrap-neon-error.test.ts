@@ -137,7 +137,7 @@ describe("wrapNeonError — HTTP status mapping", () => {
 		expect(p.message).toContain("the API key has access to it");
 	});
 
-	test("404 in a region without Realtime names the region, not the project's access", () => {
+	test("404 for Realtime names the region without calling it the cause", () => {
 		const answer = axiosLike(404, {
 			message: "Realtime is not available for this project",
 			request_id: "req-1",
@@ -151,6 +151,7 @@ describe("wrapNeonError — HTTP status mapping", () => {
 		expect(p.message).toContain(
 			"Realtime isn't available for project 'proj-x', which is in aws-sa-east-1.",
 		);
+		expect(p.message).toContain("if this project's region doesn't");
 		expect(p.message).toContain("req-1");
 		expect(p.message).not.toContain("API key");
 		expect((wrapNeonError(answer, CTX) as PlatformError).message).toContain(

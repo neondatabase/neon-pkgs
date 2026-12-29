@@ -419,17 +419,9 @@ async function handleError(
 		// The completion summary already reported this failure.
 		if (code !== "NEON_INIT_FAILED") {
 			log.error(error.message);
-			await showRegionsWithRealtime(error.message);
 		}
 		return false;
 	}
-}
-
-async function showRegionsWithRealtime(message: string): Promise<void> {
-	if (!message.includes("Realtime isn't available for project")) return;
-	const { regionsWith } = await import("./utils/product_regions.js");
-	const regions = await regionsWith("Realtime");
-	if (regions) log.info("Regions with Realtime: %s", regions.join(", "));
 }
 
 void (async () => {

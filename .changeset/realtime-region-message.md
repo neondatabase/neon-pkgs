@@ -3,4 +3,4 @@
 "@neon/config": patch
 ---
 
-When `neon.ts` turns on Realtime in a project whose region doesn't have it, the error names the region and says to create a project in one that has it, instead of asking you to check the project and the API key. The CLI also lists the regions with Realtime.
+When Realtime isn't available for a project, the error of `neon deploy`, `neon env pull` and other commands names the project's region, says what to do and links to the availability by region, instead of asking you to check the project and the API key.
