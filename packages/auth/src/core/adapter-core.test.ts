@@ -548,6 +548,49 @@ describe("NeonAuthAdapterCore two-factor client", () => {
 		);
 	});
 
+	test("a direct sign-in replaces a pending two-factor sign-in", async () => {
+		const postSpy = vi.spyOn(getGlobalBroadcastChannel(), "post");
+		await BETTER_AUTH_METHODS_HOOKS.twoFactor.onSuccess(
+			{ token: "b-token", user: userSession("u2", "b-token").user },
+			"https://auth.example.com/api/auth/two-factor/verify-totp",
+		);
+		await BETTER_AUTH_METHODS_HOOKS.signIn.onSuccess(
+			userSession("u3", "c-token"),
+		);
+		postSpy.mockClear();
+		BETTER_AUTH_METHODS_CACHE.clearCachedSession();
+
+		await BETTER_AUTH_METHODS_HOOKS.getSession.onSuccess(
+			userSession("u3", "c-rotated"),
+		);
+
+		expect(emittedTriggers(postSpy)).toEqual(["TOKEN_REFRESHED"]);
+		expect(BETTER_AUTH_METHODS_CACHE.getCachedSession()?.user.id).toBe(
+			"u3",
+		);
+	});
+
+	test("a session adopted from another tab replaces a pending two-factor sign-in", async () => {
+		vi.useFakeTimers();
+		await BETTER_AUTH_METHODS_HOOKS.twoFactor.onSuccess(
+			{ token: "b-token", user: userSession("u2", "b-token").user },
+			"https://auth.example.com/api/auth/two-factor/verify-totp",
+		);
+		// The Supabase adapter's cross-tab handler adopts a broadcast session this way.
+		BETTER_AUTH_METHODS_CACHE.setCachedSession(
+			userSession("u3", "c-token"),
+		);
+		vi.advanceTimersByTime(SESSION_CACHE_TTL_MS + 1);
+
+		await BETTER_AUTH_METHODS_HOOKS.getSession.onSuccess(
+			userSession("u3", "c-token"),
+		);
+
+		expect(BETTER_AUTH_METHODS_CACHE.getCachedSession()?.user.id).toBe(
+			"u3",
+		);
+	});
+
 	test("an enrollment verify by the signed-in user emits no SIGNED_IN", async () => {
 		const postSpy = vi.spyOn(getGlobalBroadcastChannel(), "post");
 		const current = userSession("u1", "current-token");

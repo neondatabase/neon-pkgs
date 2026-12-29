@@ -65,6 +65,9 @@ export class SessionCacheManager {
 		// Store current cache data as lastSessionData before updating
 		this.lastSessionData = this.cache.get();
 		this.knownUserId = data.user?.id;
+		// Adopting any session ends a pending two-factor sign-in; otherwise a
+		// verify whose session fetch never lands would block every later one.
+		this.pendingSignInUserId = undefined;
 
 		this.cache.set(data, data.session.token);
 	}
