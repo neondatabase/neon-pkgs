@@ -662,6 +662,8 @@ function postgresTextArray(values: string[]): string {
 
 class RealNeonApi implements NeonApi {
 	private readonly client: ApiClient;
+	/** The region of each project that was read, for errors about it. */
+	private readonly regions = new Map<string, string>();
 
 	constructor(
 		private readonly neon: SdkNeonClient,
@@ -683,13 +685,13 @@ class RealNeonApi implements NeonApi {
 		try {
 			return options.mutating ? await this.retry(fn) : await fn();
 		} catch (err) {
-			const wrapped = wrapNeonError(
-				err,
-				options.projectId
-					? { op, projectId: options.projectId }
-					: { op },
-			);
-			throw wrapped;
+			const { projectId } = options;
+			const regionId = projectId && this.regions.get(projectId);
+			throw wrapNeonError(err, {
+				op,
+				...(projectId ? { projectId } : {}),
+				...(regionId ? { regionId } : {}),
+			});
 		}
 	}
 
@@ -735,6 +737,7 @@ class RealNeonApi implements NeonApi {
 						path: { project_id: projectId },
 					}),
 				);
+				this.regions.set(projectId, body.project.region_id);
 				return projectToSnapshot(body.project);
 			},
 			{ projectId },

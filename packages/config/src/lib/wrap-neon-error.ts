@@ -10,6 +10,8 @@ export interface NeonErrorContext {
 	op: string;
 	/** Optional project id when the operation is project-scoped. */
 	projectId?: string;
+	/** The project's region, when an earlier call has read it. */
+	regionId?: string;
 }
 
 /**
@@ -84,6 +86,18 @@ export function wrapNeonError(
 				{ cause: err, details: httpDetails(context, httpInfo) },
 			);
 		case 404:
+			if (REALTIME_UNAVAILABLE.test(httpInfo.neonMessage ?? "")) {
+				return new PlatformError(
+					ErrorCode.NotFound,
+					[
+						`Realtime isn't available for project '${context.projectId}'${context.regionId ? `, which is in ${context.regionId}` : ""}.`,
+						apiSummaryWithRequestId,
+						"If you don't need Realtime, remove it from neon.ts. Otherwise create a project in a region that has it, such as with `neon link`, because a project can't change its region:",
+						"https://neon.com/docs/introduction/regions#product-availability",
+					].join(" "),
+					{ cause: err, details: httpDetails(context, httpInfo) },
+				);
+			}
 			return new PlatformError(
 				ErrorCode.NotFound,
 				[
@@ -146,6 +160,9 @@ export function wrapNeonError(
 		{ cause: err, details: httpDetails(context, httpInfo) },
 	);
 }
+
+/** The API's answer in a region without Realtime. It names neither the region nor the others. */
+const REALTIME_UNAVAILABLE = /^realtime is not available for this project$/i;
 
 interface HttpInfo {
 	status: number;
