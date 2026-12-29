@@ -751,7 +751,7 @@ export const takeCommandSuccessExtras = (): CommandSuccessExtras => {
 export const commandSuccessProperties = (
 	args: AnalyticsEventArgs & {
 		projectId?: string;
-		branchId?: string;
+		branchId?: unknown;
 		accountId?: string;
 		authMethod?: string;
 		authData?: string;
@@ -759,8 +759,12 @@ export const commandSuccessProperties = (
 ) => ({
 	...getAnalyticsEventProperties(args),
 	projectId: args.projectId,
-	// `--branch-id` also takes a name, which people choose themselves.
-	branchId: args.branchId?.match(BRANCH_ID)?.[0],
+	// `--branch-id` also takes a name, which people choose themselves. For a command that
+	// doesn't declare it, yargs can parse it as a boolean, a number or an array.
+	branchId:
+		typeof args.branchId === "string" && BRANCH_ID.test(args.branchId)
+			? args.branchId
+			: undefined,
 	accountId: args.accountId,
 	authMethod: args.authMethod,
 	authData: args.authData,
