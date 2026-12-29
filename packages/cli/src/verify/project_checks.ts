@@ -1,17 +1,18 @@
-import { existsSync, readFileSync } from "node:fs";
-import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { execa } from "execa";
 import which from "which";
 import { log } from "../log.js";
 import { commandEnv } from "../utils/package_manager.js";
+import { findBun, hasBunTests } from "./bun.js";
+import { installedBinary } from "./installed_binary.js";
 import type { Check } from "./report.js";
 
 const OWN_COMMAND =
 	"To run the project's own checks instead, pass a command after --, such as `-- npm run check`.";
 
 /**
- * Runs `command`, or the project's own `tsc` and `vitest` without one, with `neonEnv`. Their
+ * Runs `command`, or the project's own `tsc` and tests without one, with `neonEnv`. Their
  * output goes to stderr. `signal` stops the one that runs.
  */
 export const runProjectChecks = async (
@@ -47,14 +48,45 @@ export const runProjectChecks = async (
 					status: "inconclusive",
 					reason: `There is no tsconfig.json in this directory.\n${OWN_COMMAND}`,
 				},
-		await runTool(options, {
-			name: "tests",
-			packageName: "vitest",
-			binary: "vitest",
-			args: ["run"],
-			onFailure: "",
-		}),
+		runsBunTest(cwd)
+			? await runBunTest(options)
+			: await runTool(options, {
+					name: "tests",
+					packageName: "vitest",
+					binary: "vitest",
+					args: ["run"],
+					onFailure: "",
+				}),
 	];
+};
+
+const runsBunTest = (cwd: string): boolean =>
+	installedBinary(cwd, "vitest", "vitest") === undefined && hasBunTests(cwd);
+
+/** Whether a Bun can be among the checks. A command such as `npm test` can start one. */
+export const mayRunBun = (
+	cwd: string,
+	command: readonly string[] | undefined,
+): boolean => command !== undefined || runsBunTest(cwd);
+
+const runBunTest = async (options: RunOptions): Promise<Check> => {
+	const bun = findBun(options.cwd);
+	if (bun === undefined) {
+		return {
+			name: "tests",
+			status: "inconclusive",
+			reason: `This project uses Bun, but bun is not installed in it or on the PATH.\n${OWN_COMMAND}`,
+		};
+	}
+	options.signal?.throwIfAborted();
+	const exit = await run([bun, "test"], options);
+	return exit === 0
+		? { name: "tests", status: "ok" }
+		: {
+				name: "tests",
+				status: "fail",
+				reason: `\`bun test\` exited with ${exit}`,
+			};
 };
 
 /** The same checks when there is nothing to run them against. */
@@ -111,6 +143,7 @@ const runTool = async (
 		};
 	}
 	signal?.throwIfAborted();
+	// Not through npx: `npx --no tsc --noEmit` keeps `--noEmit` for itself, and tsc writes files.
 	// Not process.execPath, which is the CLI itself in the standalone binary.
 	const exit = await run(["node", script, ...args], options);
 	return exit === 0
@@ -120,27 +153,6 @@ const runTool = async (
 				status: "fail",
 				reason: `\`${[binary, ...args].join(" ")}\` exited with ${exit}${onFailure}`,
 			};
-};
-
-/** Run directly, because `npx --no tsc --noEmit` keeps `--noEmit` for itself and tsc writes files. */
-const installedBinary = (
-	cwd: string,
-	packageName: string,
-	binary: string,
-): string | undefined => {
-	let manifestPath: string;
-	try {
-		manifestPath = createRequire(join(cwd, "package.json")).resolve(
-			`${packageName}/package.json`,
-		);
-	} catch {
-		return undefined;
-	}
-	const { bin }: { bin?: Record<string, string> } = JSON.parse(
-		readFileSync(manifestPath, "utf8"),
-	);
-	const path = bin?.[binary];
-	return path === undefined ? undefined : join(dirname(manifestPath), path);
 };
 
 const run = async (
