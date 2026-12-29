@@ -156,6 +156,30 @@ test("the environment wins over a .neon file that was uploaded, and not over a d
 	);
 });
 
+test("NEON_ENV_SOURCE=process builds for the branch in the environment, not the one in the files", async () => {
+	const root = await hosted(
+		"branch: ({ name }) => ({ functions: { web: { customDomains: [name + '.example.com'] }, api: { customDomains: ['api-' + name + '.example.com'] } } }),",
+	);
+	const complete = {
+		...host,
+		NEON_BRANCH: "other",
+		NEON_ENV_SOURCE: "process",
+	};
+	const { on } = await buildWith(root, complete);
+	expect(on(app).functionUrl("chat")).toBe(onNeon("chat"));
+	expect(on("https://other.example.com").functionUrl("api")).toBe(
+		"https://api-other.example.com",
+	);
+	await expect(
+		buildWith(root, { ...complete, NEON_FUNCTION_HOST_SUFFIX: "" }),
+	).rejects.toThrow(
+		"the environment does not set NEON_FUNCTION_HOST_SUFFIX.",
+	);
+	await expect(
+		buildWith(root, { ...complete, NEON_BRANCH: "" }),
+	).rejects.toThrow("Set NEON_BRANCH to the name");
+});
+
 test("an endpoint that the host would not forward fails the build", async () => {
 	const root = await checkout();
 	await edit(root, "shared/api.ts", '"/api/projects/watch/all"', '"/watch"');

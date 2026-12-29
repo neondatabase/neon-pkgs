@@ -58,7 +58,9 @@ export function buildUrls(
  * a deploy can upload the one of whoever started it.
  */
 function readBranch(project: Project): Record<string, string | undefined> {
-	if (project.dotenv[ID]) return branchIdentity(project);
+	if (project.usesProcessEnv || project.dotenv[ID]) {
+		return branchIdentity(project);
+	}
 	const missing = [ID, SUFFIX].filter((name) => !process.env[name]);
 	if (missing.length > 0) {
 		throw new Error(
