@@ -1,4 +1,10 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	lstatSync,
+	mkdirSync,
+	readFileSync,
+	writeFileSync,
+} from "node:fs";
 import { dirname, join, posix, relative } from "node:path";
 import {
 	ConfigEditError,
@@ -86,7 +92,7 @@ export const addFeature = async (
 	const { id } = feature;
 	const dependencies = undeclaredPackages(projectRoot, feature.dependencies);
 	const existing = feature.files.filter((file) =>
-		existsSync(join(projectRoot, file)),
+		lstatSync(join(projectRoot, file), { throwIfNoEntry: false }),
 	);
 	if (existing.length > 0) {
 		throw new Error(

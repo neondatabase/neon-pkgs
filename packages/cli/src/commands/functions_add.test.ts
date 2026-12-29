@@ -291,7 +291,10 @@ describe("neon functions add and new", { timeout: 60_000 }, () => {
 			[["a", "--template", "hello", "--slug", "b"], "Pass the slug once"],
 			[["mailer", "--name", "Mail"], "--name is for one function"],
 			[["a", "--source", "a.ts", "--dir", "b"], "mutually exclusive"],
-			[["hello", "--config", "other.ts"], "other.ts does not exist"],
+			[
+				["hello", "--config", "other.ts"],
+				"passed as --config does not exist",
+			],
 		] satisfies [string[], string][]) {
 			const { code, stderr } = await add(args);
 			expect(code).toBe(1);

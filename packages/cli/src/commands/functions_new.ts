@@ -811,7 +811,7 @@ export const handleNew = async (props: NewFunctionProps): Promise<void> => {
 	const slug = props.slug ?? (isSlug ? templateOrSlug : undefined);
 	if (slug !== undefined) assertFunctionSlug(slug);
 	if (config !== undefined && !existsSync(resolve(config))) {
-		throw new Error(`--config ${config} does not exist.`);
+		throw new Error("The file passed as --config does not exist.");
 	}
 	// Keeps the output of the package manager out of the JSON on stdout.
 	const run: typeof runCommandWithDetail = (cmd, args, cwd, env, options) =>

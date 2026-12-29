@@ -30,7 +30,7 @@ const PINNED_PACKAGE =
 const SCRIPT_WORD = /^[A-Za-z0-9:_-]+$/;
 
 const isText = (value: unknown): value is string =>
-	typeof value === "string" && value !== "";
+	typeof value === "string" && /^\P{Cc}+$/u.test(value);
 const isTexts = (value: unknown): value is string[] =>
 	Array.isArray(value) && value.every(isText);
 
