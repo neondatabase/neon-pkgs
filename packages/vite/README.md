@@ -262,7 +262,7 @@ export const Route = createFileRoute("/projects/$id")({
 neon({ anonymousPages: true });
 ```
 
-Add the plugin that Start documents for the host. The server requests `api` at its Neon URL, and the browser on the origin of the page.
+The build stops when its server starts with another module than the entry of Start, because that one would keep the cookie. Add the plugin that Start documents for the host. The server requests `api` at its Neon URL, and the browser on the origin of the page.
 
 ### On another host
 

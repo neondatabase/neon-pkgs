@@ -10,6 +10,7 @@ const FAILED = /<!--\$!--><template data-msg="([^"]*)"[^>]*><\/template>/;
  */
 export function reportFailedRender(response: ServerResponse): void {
 	const { end, write, writeHead } = response;
+	const stop = () => Object.assign(response, { end, write, writeHead });
 	const parts: Buffer[] = [];
 	let sendHead = (failed?: number) => {
 		if (failed) response.statusCode = failed;
@@ -23,6 +24,11 @@ export function reportFailedRender(response: ServerResponse): void {
 		if (sent) queueMicrotask(() => sent());
 	};
 	response.writeHead = (status: number, ...head: unknown[]) => {
+		const type = response.getHeader("content-type");
+		if (!JSON.stringify([type, head]).includes("text/html")) {
+			stop();
+			return Reflect.apply(writeHead, response, [status, ...head]);
+		}
 		// The text belongs to the first status.
 		const headers = head.filter((part) => typeof part !== "string");
 		sendHead = (failed) =>
@@ -39,7 +45,7 @@ export function reportFailedRender(response: ServerResponse): void {
 	};
 	response.end = (...args: unknown[]) => {
 		keep(args);
-		Object.assign(response, { end, write, writeHead });
+		stop();
 		const page = Buffer.concat(parts);
 		const html = page.toString();
 		const [template, message = ""] = FAILED.exec(html) ?? [];

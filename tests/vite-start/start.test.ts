@@ -319,13 +319,37 @@ export default createServerEntry({
 });
 `,
 	);
+	const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+	onTestFinished(() => errors.mockRestore());
+	const broken = join(root, "web/routes/broken.tsx");
+	await writeFile(
+		broken,
+		`import { createFileRoute } from "@tanstack/react-router";
+export const Route = createFileRoute("/broken")({ component: () => <h1>{window.innerWidth}</h1> });
+`,
+	);
 	const dev = await startApp(root, options);
+	expect(await dev("/broken")).toMatchObject({
+		status: 500,
+		body: expect.stringContaining("window is not defined.</p>"),
+	});
 	const expected = expect.stringContaining("Sent: accept-language<");
 	expect((await dev("/visitor", signedIn)).body).toEqual(expected);
 	await build(root, {}, options);
 	const page = await open(await importServer(root), "/visitor", signedIn);
 	expect(page.headers.get("x-entry")).toBe("own");
 	expect(await page.text()).toEqual(expected);
+
+	// A server that starts with another module would skip the removal.
+	await writeFile(
+		join(root, "web/other.ts"),
+		'export { default } from "@tanstack/react-start/server-entry";\n',
+	);
+	const input = join(root, "web/other.ts");
+	const environments = { ssr: { build: { rolldownOptions: { input } } } };
+	await expect(build(root, { environments }, options)).rejects.toThrow(
+		"does not start with the server entry of TanStack Start",
+	);
 
 	const route = join(root, "web/routes/extra.tsx");
 	await writeFile(

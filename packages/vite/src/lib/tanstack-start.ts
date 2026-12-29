@@ -1,5 +1,11 @@
 import { relative } from "node:path";
-import type { Plugin, PluginOption, ResolvedConfig, ViteDevServer } from "vite";
+import type {
+	Connect,
+	Plugin,
+	PluginOption,
+	ResolvedConfig,
+	ViteDevServer,
+} from "vite";
 import { asksForPage } from "./is-page-request.js";
 import { reportFailedRender } from "./report-failed-render.js";
 
@@ -35,28 +41,24 @@ export const startEntries = ({ resolve }: ResolvedConfig): string[] =>
  * `localhost`. A host may keep the HTML for everybody, so a page must not depend on who asks.
  */
 export function renderAnonymously(isAnonymous: () => boolean): Plugin {
-	let entry: string | undefined;
+	let entry = "";
+	const original = () => `${entry}?neon-original`;
 	return {
 		name: "neon:start-anonymous",
 		enforce: "pre",
 		configResolved({ resolve }) {
-			entry = resolve.alias.find(
-				({ find }) => find === "virtual:tanstack-start-server-entry",
-			)?.replacement;
-		},
-		buildStart() {
-			if (entry === undefined && isAnonymous()) {
-				throw new Error(
-					"@neon/vite does not find the server entry of TanStack Start, so pages could render with the session of a visitor. Install a version of @tanstack/react-start that @neon/vite supports.",
-				);
-			}
+			entry =
+				resolve.alias.find(
+					({ find }) =>
+						find === "virtual:tanstack-start-server-entry",
+				)?.replacement ?? "";
 		},
 		load(id) {
 			if (id !== entry || !isAnonymous()) return;
 			// It keeps the ID of the entry, because hosts find the built file by its name.
-			const original = JSON.stringify(`${entry}?neon-original`);
-			return `import server from ${original};
-export * from ${original};
+			const path = JSON.stringify(original());
+			return `import server from ${path};
+export * from ${path};
 
 export default {
 	...server,
@@ -68,6 +70,18 @@ export default {
 	},
 };
 `;
+		},
+		generateBundle(_, bundle) {
+			if (this.environment.name !== "ssr" || !isAnonymous()) return;
+			const isUsed = Object.values(bundle).some(
+				(file) =>
+					file.type === "chunk" &&
+					file.moduleIds.includes(original()),
+			);
+			if (isUsed) return;
+			this.error(
+				"The server of this build does not start with the server entry of TanStack Start, so its pages could contain the session of a visitor. Remove `input` from the options of the environment `ssr`, and put your own code into `server.ts` next to the router.",
+			);
 		},
 	};
 }
@@ -214,8 +228,16 @@ export function refuseMissingPages(server: ViteDevServer): void {
 				rawHeaders[i + 1] = "text/html";
 			}
 		}
-		// A browser shows the error itself, and gets the page as it streams.
-		if (destination === undefined) reportFailedRender(response);
 		next();
 	});
 }
+
+/** A browser shows the error of a component itself, and gets the page as it streams. */
+export const reportFailedRenders: Connect.NextHandleFunction = (
+	{ headers },
+	response,
+	next,
+) => {
+	if (headers["sec-fetch-dest"] === undefined) reportFailedRender(response);
+	next();
+};

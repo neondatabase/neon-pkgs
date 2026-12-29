@@ -27,6 +27,7 @@ import {
 	refuseMissingPages,
 	refuseStartEndpoints,
 	renderAnonymously,
+	reportFailedRenders,
 	startEntries,
 	usesStart,
 	willUseStart,
@@ -279,12 +280,14 @@ export function neon({
 	const start: Plugin = {
 		name: "neon:start",
 		configureServer: {
-			// Start answers every request that reaches it.
+			// Start, or the plugin of a host, answers every request that reaches it.
 			order: "pre",
 			handler: (server) => {
-				if (!server.httpServer || !isStart() || !hasFrontend(project))
-					return;
-				return () => refuseMissingPages(server);
+				if (!server.httpServer || !isAnonymous()) return;
+				server.middlewares.use(reportFailedRenders);
+				if (hasFrontend(project)) {
+					return () => refuseMissingPages(server);
+				}
 			},
 		},
 	};
