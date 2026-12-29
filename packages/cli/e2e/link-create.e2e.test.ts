@@ -128,6 +128,7 @@ describe.sequential("e2e: neon link --branch <name> --create", () => {
 		// Neon refuses a name this long.
 		for (const args of [
 			["--branch", "x".repeat(300)],
+			["--branch", "fourth", "--org-id", "org-other-lab-12345678"],
 			// These describe another project.
 			[
 				"--branch",

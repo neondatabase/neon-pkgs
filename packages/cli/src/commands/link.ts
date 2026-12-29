@@ -336,11 +336,9 @@ const linkAndCreateBranch = async (props: LinkProps): Promise<void> => {
 		(describesNewProject ? undefined : existing.projectId);
 
 	// In the project that is linked already, the current pin stays until the branch exists.
-	const isLinked =
-		projectId !== undefined &&
-		projectId === existing.projectId &&
-		(inputs.orgId === undefined || inputs.orgId === existing.orgId);
-	if (!isLinked) {
+	if (projectId && projectId === existing.projectId) {
+		if (inputs.orgId) await resolveOrgForProject(props, inputs, projectId);
+	} else {
 		const result = await runLink({
 			...props,
 			...(projectId ? { projectId } : {}),

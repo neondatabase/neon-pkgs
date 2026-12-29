@@ -437,14 +437,14 @@ neon link --branch main          # alias: --branch-id
 # Create a new project and link it (pins the new project's default branch)
 neon link --org-id org-abc123 --project-name my-app --region-id aws-us-east-2
 
-# Same, with a new branch checked out instead of the default branch
+# Same payload, one JSON blob
+neon link --params '{"orgId":"org-abc123","projectName":"my-app","regionId":"aws-us-east-2"}'
+
+# Create a new project and check out a new branch instead of the default branch
 neon link --org-id org-abc123 --project-name my-app --region-id aws-us-east-2 --branch dev --create
 
 # Create a branch in an existing project and check it out
 neon link --project-id polished-snowflake-12345678 --branch dev --create
-
-# Same payload, one JSON blob
-neon link --params '{"orgId":"org-abc123","projectName":"my-app","regionId":"aws-us-east-2"}'
 
 # Forget the current context
 neon link --clear
