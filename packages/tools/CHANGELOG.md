@@ -1,5 +1,14 @@
 # @neon/tools
 
+## 4.0.2
+
+### Patch Changes
+
+- 6163211: `resources.search`, `migrations.prepare` and `queryTuning.prepare` now retry their shared-projects and branch-creation requests: on `423`, `429` and `503`, and once when an OAuth token is rejected.
+- Updated dependencies [6163211]
+  - @neon/sdk@8.0.2
+  - @neon/effect@0.6.2
+
 ## 4.0.1
 
 ### Patch Changes
