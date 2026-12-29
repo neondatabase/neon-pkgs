@@ -295,7 +295,9 @@ test("missing, foreign and overridden variables stop startup by name", async () 
 	await expect(start(unlinked)).rejects.toThrow(
 		/^DATABASE_URL, .* not set in .*Run `neon env pull`/,
 	);
-	await expect(start(unlinked)).rejects.toThrow("set up the app first");
+	await expect(start(unlinked)).rejects.toThrow(
+		"Run the app's setup command if it has one, or `neon deploy`.",
+	);
 	await rm(join(unlinked, ".neon"));
 	await expect(start(unlinked)).rejects.toThrow("Run `neon link`");
 
@@ -317,9 +319,9 @@ test("missing, foreign and overridden variables stop startup by name", async () 
 });
 
 test("the errors of an app that is not set up name its setup command", async () => {
-	const setup = "npm run setup";
+	const setupCommand = "npm run setup";
 	const root = await copyFixture({ GREETING: "Ana" });
-	const missing = await start(root, { setup }).catch(String);
+	const missing = await start(root, { setupCommand }).catch(String);
 	expect(missing).toMatch(
 		/DATABASE_URL, .* not set in .*Run `npm run setup`/,
 	);
@@ -327,17 +329,19 @@ test("the errors of an app that is not set up name its setup command", async () 
 
 	// Setup writes such a variable, and it can also be one that somebody has to fill in.
 	await writeDotenv(root, branch);
-	await expect(start(root, { setup })).rejects.toThrow(
+	await expect(start(root, { setupCommand })).rejects.toThrow(
 		/"GREETING" for function "api" is required and unset[\s\S]*If you have not run `npm run setup` yet, run it first/,
 	);
 
 	await writeDotenv(root, { ...branch, NEON_BRANCH: "main" });
-	await expect(start(root, { setup })).rejects.toThrow(
+	await expect(start(root, { setupCommand })).rejects.toThrow(
 		/belong to branch main.* Run `neon env pull`/,
 	);
 	await rm(join(root, ".neon"));
 	await rm(join(root, ".env.local"));
-	await expect(start(root, { setup })).rejects.toThrow("Run `neon link`");
+	await expect(start(root, { setupCommand })).rejects.toThrow(
+		"Run `neon link`",
+	);
 });
 
 test("a project without neon.ts does not start", async () => {

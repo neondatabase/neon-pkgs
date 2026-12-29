@@ -35,13 +35,13 @@ export interface Project {
 	/** The project and branch in `.neon`. */
 	link: { branch?: string };
 	/** The command that prepares a branch, from the options of the plugin. */
-	setup: string | undefined;
+	setupCommand: string | undefined;
 }
 
 /** Finds the closest `neon.ts` at or above `root` and evaluates it with the dotenv files loaded. */
 export async function loadProject(
 	root: string,
-	{ setup }: Partial<Pick<Project, "setup">> = {},
+	{ setupCommand }: Partial<Pick<Project, "setupCommand">> = {},
 ): Promise<Project> {
 	const dir = findProjectDir(root);
 	const dotenv = readDotenv(dir);
@@ -66,7 +66,7 @@ export async function loadProject(
 			),
 		),
 		link: readLink(dir),
-		setup,
+		setupCommand,
 	};
 }
 
@@ -95,7 +95,7 @@ export const branchIdentity = (project: Project): Variables =>
  * different value in the environment.
  */
 function readVariables(
-	{ dir, dotenv, link, setup }: Project,
+	{ dir, dotenv, link, setupCommand }: Project,
 	keys: readonly string[],
 ): Variables {
 	const source: Record<string, string | undefined> =
@@ -106,9 +106,9 @@ function readVariables(
 		throw new Error(
 			link.branch
 				? `${missing.join(", ")} not set in ${dir}. ${
-						setup
-							? `Run \`${setup}\`.`
-							: "Run `neon env pull`. If that does not set them, set up the app first, as its README says."
+						setupCommand
+							? `Run \`${setupCommand}\`.`
+							: "Run `neon env pull`. If that does not set them, a service in neon.ts may not be deployed on this branch yet. Run the app's setup command if it has one, or `neon deploy`."
 					}`
 				: `No Neon branch is linked in ${dir}. Run \`neon link\`.`,
 		);
@@ -132,7 +132,7 @@ function readVariables(
 
 /** Fails when a variable that a served Function requires is unset. */
 export function assertServedEnvironment(
-	{ config, setup }: Project,
+	{ config, setupCommand }: Project,
 	served: readonly ResolvedFunctionConfig[],
 ): void {
 	const slugs = new Set(served.map(({ slug }) => slug));
@@ -145,9 +145,10 @@ export function assertServedEnvironment(
 			"development",
 		);
 	} catch (error) {
-		if (!setup || !(error instanceof ConfigValidationError)) throw error;
+		if (!setupCommand || !(error instanceof ConfigValidationError))
+			throw error;
 		throw new Error(
-			`${error.message}\nIf you have not run \`${setup}\` yet, run it first.`,
+			`${error.message}\nIf you have not run \`${setupCommand}\` yet, run it first.`,
 		);
 	}
 }

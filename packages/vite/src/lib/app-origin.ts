@@ -40,7 +40,7 @@ export function resolveAppOrigin(
 	if (!web) {
 		if (origin !== undefined) return origin;
 		throw new Error(
-			"APP_ORIGIN is not set. Another host serves the frontend of this app, and the Functions need its address. Set it in .env.local, such as APP_ORIGIN=https://app.example.com.",
+			"APP_ORIGIN is not set, or not passed as `origin`. Another host serves the frontend of this app, and the Functions need its address. Set it in .env.local or in the environment of the deploy, such as APP_ORIGIN=https://app.example.com.",
 		);
 	}
 

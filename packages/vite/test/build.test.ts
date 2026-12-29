@@ -76,7 +76,7 @@ test("a build refuses variables of a branch that is no longer linked", async () 
 test("a build without variables names the setup command", async () => {
 	const root = await copyFixture();
 	await rm(join(root, ".env.local"));
-	const plugins = [neon({ setup: "npm run setup" })];
+	const plugins = [neon({ setupCommand: "npm run setup" })];
 	await expect(build(viteConfig(root, { plugins }))).rejects.toThrow(
 		"On your computer, run `neon link` and `npm run setup` in",
 	);

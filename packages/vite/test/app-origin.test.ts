@@ -138,7 +138,7 @@ test("an APP_ORIGIN that web is not on stops the deploy, with every other proble
 test("a frontend on another host needs APP_ORIGIN, and no custom domain", () => {
 	const config = app({}, false);
 	expect(() => resolveAppOrigin(config, { branch: main })).toThrow(
-		/^APP_ORIGIN is not set.* in \.env\.local, such as APP_ORIGIN=https:/,
+		/^APP_ORIGIN is not set.* in \.env\.local .*such as APP_ORIGIN=https:/,
 	);
 	const origin = "https://example.com";
 	vi.stubEnv("NEON_FUNCTION_HOST_SUFFIX", undefined);
