@@ -1,6 +1,6 @@
 {
 	"name": "@neon/vite",
-	"version": "0.1.1",
+	"version": "0.1.2",
 	"description": "Vite plugin that serves the Neon Functions in neon.ts during development and calls them from the browser.",
 	"keywords": [
 		"neon",

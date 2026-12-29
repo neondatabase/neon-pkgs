@@ -1,5 +1,4 @@
-import { NeonApiError, type NeonClient } from "@neon/sdk";
-import { listSharedProjects } from "@neon/sdk/raw";
+import { NeonApiError, type NeonClient, NeonClientError } from "@neon/sdk";
 import * as z from "zod";
 import {
 	bindTool,
@@ -23,6 +22,10 @@ export const searchResourcesInputSchema = z.strictObject({
 		.describe(
 			"Part of a name or id, or a compute endpoint host from a connection string.",
 		),
+});
+
+const sharedProjectsSchema = z.looseObject({
+	projects: z.array(z.looseObject({ id: z.string(), name: z.string() })),
 });
 
 type SearchResult = {
@@ -178,13 +181,22 @@ const searchResources = async (
 	}
 	results.push(
 		...(await skipIfRefused(async () => {
-			const shared = await listSharedProjects({
-				client: neon.client,
-				query: { limit: PROJECTS_PER_ORGANIZATION },
-				throwOnError: true,
-				signal,
-			});
-			return searchProjects(shared.projects);
+			const shared = await neon.request(
+				{
+					method: "GET",
+					path: "/projects/shared",
+					query: { limit: PROJECTS_PER_ORGANIZATION },
+				},
+				{ signal },
+			);
+			const parsed = sharedProjectsSchema.safeParse(shared);
+			if (!parsed.success) {
+				throw new NeonClientError(
+					"The Neon API answered the shared project list without its projects.",
+					{ cause: parsed.error },
+				);
+			}
+			return searchProjects(parsed.data.projects);
 		})),
 	);
 	return { results };
