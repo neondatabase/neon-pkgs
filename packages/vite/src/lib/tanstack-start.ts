@@ -63,12 +63,14 @@ const MENTIONS_ENDPOINT = /createServerFn|\bserver\b/;
 
 function findEndpoint(program: unknown): string | undefined {
 	const names = new Set<string>();
-	const variables = new Map<string, unknown>();
+	/** What each name stands for, in every scope of the file. */
+	const variables = new Map<string, unknown[]>();
 	const servers: unknown[] = [];
 	walk(program, (node) => {
 		if (node.type === "Identifier") names.add(nameOf(node));
 		if (node.type === "VariableDeclarator") {
-			variables.set(nameOf(node.id), node.init);
+			const name = nameOf(node.id);
+			variables.set(name, [...(variables.get(name) ?? []), node.init]);
 		}
 		if (node.type === "Property" && nameOf(node.key) === "server") {
 			servers.push(node.value);
@@ -86,10 +88,10 @@ function findEndpoint(program: unknown): string | undefined {
 				found = true;
 			}
 			if (node.type !== "Identifier") return;
-			const variable = variables.get(nameOf(node));
+			const values = variables.get(nameOf(node)) ?? [];
 			// Without the entry, a variable that names itself ends here.
 			variables.delete(nameOf(node));
-			if (variable && hasHandlers(variable)) found = true;
+			if (values.some(hasHandlers)) found = true;
 		});
 		return found;
 	};
