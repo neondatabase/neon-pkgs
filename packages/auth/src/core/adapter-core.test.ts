@@ -406,6 +406,24 @@ describe("NeonAuthAdapterCore two-factor client", () => {
 		expect(emittedTriggers(postSpy)).toEqual(["TOKEN_REFRESHED"]);
 	});
 
+	test("an account switch after the session cache expired emits SIGNED_IN for the new user", async () => {
+		vi.useFakeTimers();
+		const postSpy = vi.spyOn(getGlobalBroadcastChannel(), "post");
+		BETTER_AUTH_METHODS_CACHE.setCachedSession(
+			userSession("u1", "a-token"),
+		);
+		vi.advanceTimersByTime(SESSION_CACHE_TTL_MS + 1);
+
+		await BETTER_AUTH_METHODS_HOOKS.getSession.onSuccess(
+			userSession("u2", "b-token"),
+		);
+
+		expect(emittedTriggers(postSpy)).toEqual(["SIGNED_IN"]);
+		expect(BETTER_AUTH_METHODS_CACHE.getCachedSession()?.user.id).toBe(
+			"u2",
+		);
+	});
+
 	test("verifying a challenged sign-in emits SIGNED_IN once with the new session", async () => {
 		const postSpy = vi.spyOn(getGlobalBroadcastChannel(), "post");
 		BETTER_AUTH_METHODS_CACHE.setCachedSession(
