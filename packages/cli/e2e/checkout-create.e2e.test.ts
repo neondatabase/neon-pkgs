@@ -141,6 +141,8 @@ export default defineConfig({
 		["a variable is set", [], { NEON_E2E_FIRST: "one" }, false],
 		["--env is passed", ["--env", "part.env"], {}, false],
 		["--env has none of them", ["--env", "empty.env"], {}, true],
+		// `--env "$FILE"` in a script where FILE is unset.
+		["--env is empty", ["--env", ""], {}, true],
 	] satisfies [
 		string,
 		string[],

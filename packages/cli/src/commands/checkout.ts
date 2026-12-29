@@ -509,7 +509,7 @@ const createCheckoutBranch = async (
 		...(props.apiKey ? { apiKey: props.apiKey } : {}),
 		...(props.apiHost ? { apiHost: props.apiHost } : {}),
 		...(props.color !== undefined ? { color: props.color } : {}),
-		...(props.env ? { env: props.env } : {}),
+		...(props.env !== undefined ? { env: props.env } : {}),
 	});
 	if (fromPolicy) {
 		return {
