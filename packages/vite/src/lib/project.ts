@@ -102,14 +102,22 @@ export function assertTestEnvironment(
 	const { dir, dotenv, usesProcessEnv } = project;
 	if (usesProcessEnv) {
 		const files = readDotenv(dir);
-		const missing = branchKeys(project).filter(
+		const fromFiles = branchKeys(project).filter(
 			(key) =>
-				process.env[key] === undefined &&
 				used[key] &&
-				used[key] === files[key],
+				used[key] === files[key] &&
+				used[key] !== process.env[key],
+		);
+		const missing = fromFiles.filter(
+			(key) => process.env[key] === undefined,
 		);
 		if (missing.length > 0)
 			throw incompleteEnvironment(`does not set ${missing.join(", ")}`);
+		if (fromFiles.length > 0) {
+			throw new Error(
+				`${ENV_SOURCE} is "process", but test.env takes ${fromFiles.join(", ")} from a dotenv file. Let the environment win there, as Vite's loadEnv does, or unset ${ENV_SOURCE}.`,
+			);
+		}
 		return;
 	}
 	const { id } = NEON_ENV_VAR_KEYS.branch;

@@ -152,6 +152,21 @@ test("NEON_ENV_SOURCE=process never fills a gap of the tests from .env.local", a
 	expect(code).toBe(1);
 });
 
+test("NEON_ENV_SOURCE=process refuses a file that wins over the environment", async () => {
+	const root = await testApp(
+		'{ DATABASE_URL: loadEnv("test", import.meta.dirname, "").FILE_URL }',
+	);
+	const files = { ...branch, FILE_URL: branch.DATABASE_URL };
+	await writeDotenv(root, files);
+	const variables = { ...otherBranch, ...useEnvironment };
+	const { code, output } = await runTests(root, variables);
+	expect(output).toContain(
+		'NEON_ENV_SOURCE is "process", but test.env takes DATABASE_URL from a dotenv file.',
+	);
+	expect(output).not.toMatch(/the test uses|secret|pass@/);
+	expect(code).toBe(1);
+});
+
 test.each<[string, Record<string, string>]>([
 	["neon verify", otherBranch],
 	[
