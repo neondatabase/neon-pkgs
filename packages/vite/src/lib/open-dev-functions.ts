@@ -43,7 +43,7 @@ export async function openDevFunctions(
 		);
 		return false;
 	});
-	assertServedEnvironment(project.config, served);
+	assertServedEnvironment(project, served);
 	await previous?.close();
 
 	const origins: Record<string, string> = {};
