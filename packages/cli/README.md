@@ -1248,7 +1248,7 @@ neon functions add api --source ./api           # your own file or project
 neon functions add hello --template <id> --operation <id> --operation <id>
 ```
 
-The argument is always the name of the function, 1-20 lowercase letters and digits. A terminal asks for it when it is missing. The question about a template is skipped with `--template`, and with `--source` or another flag that describes your own code. With `--template` and no terminal it defaults to the template ID without its hyphens.
+The argument is always the name of the function, 1-20 lowercase letters and digits. When it is missing, a terminal asks for it; without a terminal, `--template` defaults it to the template ID without its hyphens. `--template`, `--source` and the other flags for your own code skip the question about a template.
 
 `--yes` answers every question with its default: an empty handler, the template's recommended operations, what the CLI finds in your `--source`, and yes to installing packages (the template's, plus `@neon/config` and `@neon/env` when it creates `neon.ts`). CI, a run without a terminal and `-o json` do the same. `--no-install` skips the install and prints its command. When an install fails, the files stay and the command exits with 1. A file is never overwritten without `--force`, or your answer in a terminal.
 

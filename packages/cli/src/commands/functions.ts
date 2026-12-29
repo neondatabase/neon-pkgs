@@ -232,7 +232,7 @@ export const builder = (argv: yargs.Argv) =>
 						...ownFunctionFlags,
 						name: {
 							describe:
-								"Display name. Defaults to the title of the template, or else to the slug",
+								"Display name. Defaults to the title of the template, or else to the name of the function",
 							type: "string",
 						},
 						operation: {
@@ -254,7 +254,7 @@ export const builder = (argv: yargs.Argv) =>
 						},
 						dir: {
 							describe:
-								"With --template: destination directory (defaults to functions/<slug> next to neon.ts)",
+								"With --template: destination directory (defaults to functions/<function> next to neon.ts)",
 							type: "string",
 						},
 						force: {

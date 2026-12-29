@@ -222,7 +222,7 @@ describe("neon functions add and new", { timeout: 60_000 }, () => {
 		);
 		expect(code).toBe(0);
 		expect(stderr).toBe(
-			"Adding an empty handler. To install a template instead, run: neon functions add notes --template <id>\nCreated functions/notes.ts.\nCreated neon.ts: added functions.notes.\nInstall the Neon config packages to use neon.ts: npm install @neon/config @neon/env\nNext: `neon dev` to run it locally, `neon config apply` to deploy.\n",
+			"Adding an empty handler called notes. If you wanted a template, remove notes from neon.ts, then run: neon functions add notes --template <id>\nCreated functions/notes.ts.\nCreated neon.ts: added functions.notes.\nInstall the Neon config packages to use neon.ts: npm install @neon/config @neon/env\nNext: `neon dev` to run it locally, `neon config apply` to deploy.\n",
 		);
 		expect(JSON.parse(stdout)).toMatchObject({
 			template: null,
@@ -243,9 +243,9 @@ describe("neon functions add and new", { timeout: 60_000 }, () => {
 
 	test.each([
 		[["hello", "--slug", "ideas"], "Unknown argument: slug"],
-		[["hello", "--all-operations"], "need a --template"],
-		[["hello", "--no-add-to-config"], "need a --template"],
-		[["--yes"], "Pass a name"],
+		[["hello", "--all-operations"], "need a template"],
+		[["hello", "--no-add-to-config"], "need a template"],
+		[["--yes"], "Pass the function's name"],
 		[
 			["a", "--source", "a.ts", "--template", "hello"],
 			"mutually exclusive",
@@ -259,7 +259,7 @@ describe("neon functions add and new", { timeout: 60_000 }, () => {
 		],
 		[
 			["send-mail"],
-			"If this is a template, run: neon functions add sendmail --template send-mail\n",
+			"If this is a template, run: neon functions add sendmail --template send-mail (without",
 		],
 	])("%j creates nothing", async (args, message) => {
 		const before = contents();
@@ -331,18 +331,18 @@ describe("neon functions add in a terminal", { timeout: 60_000 }, () => {
 		const empty = await ask(
 			["ideas"],
 			[
-				["Start from", ENTER],
+				["start from?", ENTER],
 				["Install @neon/config", "n"],
 			],
 		);
 		expect(empty.code).toBe(0);
-		expect(empty.screen).not.toContain("To install a template instead");
+		expect(empty.screen).not.toContain("If you wanted a template");
 		expect(read("functions/ideas.ts")).toContain("export default");
 
 		const template = await ask(
 			["greet"],
 			[
-				["Start from", `${DOWN}${ENTER}`],
+				["start from?", `${DOWN}${ENTER}`],
 				["Which template", ENTER],
 			],
 		);
@@ -354,7 +354,7 @@ describe("neon functions add in a terminal", { timeout: 60_000 }, () => {
 		const { code } = await ask(
 			["--no-install"],
 			[
-				["Start from", `${DOWN}${ENTER}`],
+				["start from?", `${DOWN}${ENTER}`],
 				["Which template", ENTER],
 				["Name of the function", ENTER],
 			],
@@ -375,12 +375,12 @@ describe("neon functions add in a terminal", { timeout: 60_000 }, () => {
 		]) {
 			const { code, screen } = await ask([...args, "--no-install"], []);
 			expect(code).toBe(0);
-			expect(screen).not.toContain("Start from");
+			expect(screen).not.toContain("start from?");
 		}
 		const forced = await ask(["d", "--force"], []);
-		expect(forced.screen).toContain("need a --template");
+		expect(forced.screen).toContain("need a template");
 		const before = contents();
-		const { screen } = await ask(["c"], [["Start from", "\u0003"]]);
+		const { screen } = await ask(["c"], [["start from?", "\u0003"]]);
 		expect(screen).toContain("Cancelled; nothing was written.");
 		expect(contents()).toEqual(before);
 	});

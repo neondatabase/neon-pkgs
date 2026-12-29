@@ -236,9 +236,12 @@ describe("matchErrorCode", () => {
 				'"my-api" is not a valid function slug: use 1-20 lowercase letters and digits, no hyphens. Try "myapi".',
 				"INVALID_ARGUMENT",
 			],
-			["--operation and --force need a --template.", "INVALID_ARGUMENT"],
 			[
-				"Pass a name, such as `neon functions add hello`, or --template <id>.",
+				"--dir and --force need a template: neon functions add hello --template <id>",
+				"INVALID_ARGUMENT",
+			],
+			[
+				"Pass the function's name as the argument, such as `neon functions add hello`.",
 				"MISSING_ARGUMENT",
 			],
 			// Files the CLI downloaded, not something the user passed.

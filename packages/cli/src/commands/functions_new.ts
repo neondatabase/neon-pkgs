@@ -788,7 +788,7 @@ const addFunction = async (props: NewFunctionProps): Promise<void> => {
 	if (slug !== undefined && !FUNCTION_SLUG_PATTERN.test(slug)) {
 		if (id === undefined && /^[a-z0-9]+(-[a-z0-9]+)+$/.test(slug)) {
 			log.info(
-				"If this is a template, run: %s functions add %s --template %s",
+				"If this is a template, run: %s functions add %s --template %s (without --template you get an empty handler)",
 				getCliName(),
 				deriveFunctionSlug(slug),
 				slug,
@@ -801,12 +801,12 @@ const addFunction = async (props: NewFunctionProps): Promise<void> => {
 	}
 	if (id === undefined && isTemplate) {
 		throw new Error(
-			"--operation, --all-operations, --dir, --force and --no-add-to-config need a --template.",
+			`--operation, --all-operations, --dir, --force and --no-add-to-config need a template: ${getCliName()} functions add ${slug ?? "<name>"} --template <id>`,
 		);
 	}
 	if (id === undefined && slug === undefined && !interactive) {
 		throw new Error(
-			`Pass a name, such as \`${getCliName()} functions add hello\`, or --template <id>.`,
+			`Pass the function's name as the argument, such as \`${getCliName()} functions add hello\`, or --template <id>. \`${getCliName()} functions add --help\` lists the IDs.`,
 		);
 	}
 	// Keeps the output of the package manager out of the JSON on stdout.
@@ -838,7 +838,7 @@ const addFunction = async (props: NewFunctionProps): Promise<void> => {
 		(interactive &&
 			!isOwnCode &&
 			(await terminalPrompter.select(
-				"Start from",
+				`What should ${slug ?? "the function"} start from?`,
 				[
 					{ title: "Empty handler", value: "empty" },
 					{ title: "From a template", value: "template" },
@@ -848,7 +848,9 @@ const addFunction = async (props: NewFunctionProps): Promise<void> => {
 	if (!fromTemplate) {
 		if (!interactive && !isOwnCode) {
 			log.info(
-				"Adding an empty handler. To install a template instead, run: %s functions add %s --template <id>",
+				"Adding an empty handler called %s. If you wanted a template, remove %s from neon.ts, then run: %s functions add %s --template <id>",
+				slug,
+				slug,
 				getCliName(),
 				slug,
 			);
