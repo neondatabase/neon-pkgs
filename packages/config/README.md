@@ -123,6 +123,8 @@ env: {
 | `"default-branch"` | fails before any change | left out | runs without it | `string \| undefined` |
 | `false` | left out | left out | runs without it | `string \| undefined` |
 
+`neon checkout <name> --create` also deploys the Functions to the branch it creates. When a variable with `required: true` is unset, no `--env` is passed and no variable has its value from the environment, it creates the branch without the Functions and prints a warning.
+
 An undefined or empty value (`KEY=` in a `.env` file) counts as unset. For a fallback, put it in `value`: `process.env.SAMPLE_RATE ?? "1"`.
 
 `"default-branch"` means the project's default branch, the one Neon marks as default (`branch.isDefault` in the `branch` closure). It does not look at branch names or protection. A branch that `neon checkout --create` makes is never the default branch.
