@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { defaultDir, ensureConfigDir } from "../config.js";
+import { join, resolve } from "node:path";
+import { hideBin, Parser } from "yargs/helpers";
+import { defaultDir } from "../config.js";
 import { getCliName } from "../utils/cli_name.js";
 import { helpWidth } from "../utils/help_text.js";
 import { writeJsonFile } from "../utils/json_file.js";
@@ -17,39 +18,43 @@ const LIMIT_MS = 2000;
 
 type Cache = { source: string; fetchedAt: number; ids: string[] };
 
-export const isHelpRequested = (): boolean =>
-	process.argv.some((arg) => arg === "--help" || arg === "-h");
-
 /**
- * The templates for `functions add --help`. The registry changes without a CLI release, so they
- * come from there once a day, and help never waits longer than {@link LIMIT_MS} for it.
+ * The templates for `functions add --help`, or nothing when help wasn't asked for. The registry
+ * changes without a CLI release, so they come from there once a day, and help never waits longer
+ * than {@link LIMIT_MS} for it.
  */
-export const templatesHelp = async (): Promise<string> => {
-	const path = join(defaultDir, CACHE_FILE);
-	const source = [REGISTRY_DIR_ENV, REGISTRY_URL_ENV, GITHUB_RAW_ENV]
-		.map((name) => process.env[name] ?? "")
-		.join(" ");
+export const templatesHelp = async (): Promise<string | undefined> => {
+	const args = Parser(hideBin(process.argv), {
+		boolean: ["help"],
+		string: ["config-dir"],
+		alias: { help: ["h"] },
+	});
+	if (!args.help) return undefined;
+	const path = join(args["config-dir"] || defaultDir, CACHE_FILE);
+	const {
+		[REGISTRY_DIR_ENV]: dir,
+		[REGISTRY_URL_ENV]: url,
+		[GITHUB_RAW_ENV]: raw = "",
+	} = process.env;
+	const custom = dir ? resolve(dir) : (url ?? "");
+	const source = `${custom} ${raw}`;
 	const cached = readCache(path);
 	let ids = cached?.source === source ? cached.ids : undefined;
-	if (
-		ids === undefined ||
-		Date.now() - (cached?.fetchedAt ?? 0) > CACHE_TTL_MS
-	) {
+	if (!ids || Date.now() - (cached?.fetchedAt ?? 0) > CACHE_TTL_MS) {
 		const registry = await Promise.race([
 			openRegistry().catch(() => undefined),
 			new Promise<undefined>((resolve) =>
 				setTimeout(resolve, LIMIT_MS, undefined),
 			),
 		]);
-		if (registry) {
-			ids = registry.entries.map(({ id }) => id).sort();
-			// The default is two registries. A list with only one of them would last a day.
-			if (registry.sources.length > 1 || source.trim() !== "") {
-				const cache: Cache = { source, fetchedAt: Date.now(), ids };
-				ensureConfigDir({ _: [], $0: "", "config-dir": defaultDir });
-				writeJsonFile(path, cache, "template list");
-			}
+		const found = registry?.entries.map(({ id }) => id).sort();
+		// By default there are two registries, and one of them can be unavailable.
+		if (found && (custom || registry?.sources.length === 2)) {
+			const cache: Cache = { source, fetchedAt: Date.now(), ids: found };
+			writeJsonFile(path, cache, "template list");
+			ids = found;
 		}
+		ids ??= found;
 	}
 	const more = `\`${getCliName()} functions templates list\` describes them, as does https://neon.com/functions/templates`;
 	return ids

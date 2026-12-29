@@ -22,7 +22,7 @@ import {
 	registerCustomDomain,
 } from "../custom_domains_api.js";
 import { REDACTED_INVALID_VALUE } from "../errors.js";
-import { isHelpRequested, templatesHelp } from "../functions/templates_help.js";
+import { templatesHelp } from "../functions/templates_help.js";
 import {
 	createDeployment,
 	deleteFunction,
@@ -187,9 +187,8 @@ export const builder = (argv: yargs.Argv) =>
 			["add [function]", "new"],
 			"Add a function and declare it in neon.ts: an empty handler, a template, or your own code. `add` and `new` are the same command",
 			async (yargs) => {
-				if (isHelpRequested()) {
-					yargs.epilogue(await templatesHelp());
-				}
+				const templates = await templatesHelp();
+				if (templates) yargs.epilogue(templates);
 				return yargs
 					.strict()
 					.conflicts(
@@ -202,7 +201,7 @@ export const builder = (argv: yargs.Argv) =>
 					)
 					.positional("function", {
 						describe:
-							"Name of the function: 1-20 lowercase letters and digits. A terminal asks for it when omitted. With --template it defaults to the template ID without hyphens",
+							"Name of the function: 1-20 lowercase letters and digits. A terminal asks for it when omitted. With --template it defaults to the template ID without hyphens. A template that sets the names of its functions uses it for the directory only",
 						type: "string",
 					})
 					.example(

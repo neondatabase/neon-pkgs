@@ -125,7 +125,6 @@ describe("functions new", () => {
 		expect(result).toMatchObject({
 			environment: ["MAILER_API_KEY"],
 			dependencies: ["mailer-sdk@1.2.3"],
-			installed: false,
 		});
 		expect(result.cancelled === false && result.nextSteps[0]).toMatch(
 			/Install the template's dependencies: `.* -E mailer-sdk@1\.2\.3`/,

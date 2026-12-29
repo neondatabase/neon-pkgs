@@ -377,6 +377,8 @@ describe("neon functions add in a terminal", { timeout: 60_000 }, () => {
 			expect(code).toBe(0);
 			expect(screen).not.toContain("Start from");
 		}
+		const forced = await ask(["d", "--force"], []);
+		expect(forced.screen).toContain("need a --template");
 		const before = contents();
 		const { screen } = await ask(["c"], [["Start from", "\u0003"]]);
 		expect(screen).toContain("Cancelled; nothing was written.");
@@ -386,10 +388,7 @@ describe("neon functions add in a terminal", { timeout: 60_000 }, () => {
 
 describe("the templates in --help", { timeout: 60_000 }, () => {
 	const help = async (home: string, extra?: Record<string, string>) => {
-		const { code, stdout } = await add(["--help"], {
-			CI: "",
-			HOME: home,
-			XDG_CONFIG_HOME: join(home, ".config"),
+		const { code, stdout } = await add(["--help", "--config-dir", home], {
 			...extra,
 		});
 		expect(code).toBe(0);
@@ -398,6 +397,7 @@ describe("the templates in --help", { timeout: 60_000 }, () => {
 
 	test("come from the registry, then from the cache", async () => {
 		const home = join(root, "help");
+		mkdirSync(home);
 		const registry = createServer((request, response) => {
 			const path = join(FIXTURE_REGISTRY_DIR, request.url ?? "");
 			response.end(existsSync(path) ? readFileSync(path) : "");
@@ -419,6 +419,11 @@ describe("the templates in --help", { timeout: 60_000 }, () => {
 		);
 		registry.closeAllConnections();
 		registry.close();
+		expect(await help(home, source)).toBe(first);
+		// An old list is better than none.
+		const cache = join(home, "function-templates.json");
+		const list = JSON.parse(readFileSync(cache, "utf8"));
+		writeFileSync(cache, JSON.stringify({ ...list, fetchedAt: 0 }));
 		expect(await help(home, source)).toBe(first);
 		// Another registry has other templates.
 		expect(await help(home, UNREACHABLE)).not.toContain("hello");

@@ -139,7 +139,6 @@ export type ScaffoldFromTemplateResult =
 			dependencies: string[];
 			packages: string[];
 			packageManager: PackageManager;
-			installed: boolean;
 			install: "installed" | "failed" | "skipped";
 			environment: string[];
 			envExample?: { path: string; added: string[] };
@@ -150,7 +149,13 @@ export type ScaffoldFromTemplateResult =
 export type NewFunctionProps = OutputProps &
 	Omit<
 		ScaffoldFromTemplateOptions,
-		"template" | "operations" | "cwd" | "registry" | "interactive" | "run"
+		| "template"
+		| "slug"
+		| "operations"
+		| "cwd"
+		| "registry"
+		| "interactive"
+		| "run"
 	> &
 	Omit<
 		Parameters<typeof functionAddHandler>[0],
@@ -655,7 +660,6 @@ export const scaffoldFromTemplate = async (
 		dependencies: [...dependencies],
 		packages,
 		packageManager: pm,
-		installed,
 		install: template.python
 			? !install
 				? "skipped"
@@ -795,17 +799,15 @@ const addFunction = async (props: NewFunctionProps): Promise<void> => {
 	if (props.config !== undefined && !existsSync(resolve(props.config))) {
 		throw new Error("The file passed as --config does not exist.");
 	}
-	if (!interactive && id === undefined) {
-		if (isTemplate) {
-			throw new Error(
-				"--operation, --all-operations, --dir, --force and --no-add-to-config need a --template.",
-			);
-		}
-		if (slug === undefined) {
-			throw new Error(
-				`Pass a name, such as \`${getCliName()} functions add hello\`, or --template <id>.`,
-			);
-		}
+	if (id === undefined && isTemplate) {
+		throw new Error(
+			"--operation, --all-operations, --dir, --force and --no-add-to-config need a --template.",
+		);
+	}
+	if (id === undefined && slug === undefined && !interactive) {
+		throw new Error(
+			`Pass a name, such as \`${getCliName()} functions add hello\`, or --template <id>.`,
+		);
 	}
 	// Keeps the output of the package manager out of the JSON on stdout.
 	const run: typeof runCommandWithDetail = (cmd, args, cwd, env, options) =>
@@ -833,7 +835,6 @@ const addFunction = async (props: NewFunctionProps): Promise<void> => {
 
 	const fromTemplate =
 		id !== undefined ||
-		isTemplate ||
 		(interactive &&
 			!isOwnCode &&
 			(await terminalPrompter.select(
