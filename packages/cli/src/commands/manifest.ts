@@ -301,7 +301,7 @@ export const commandManifest: CommandEntry[] = [
 				{
 					command: "verify",
 					describe:
-						"Run the project's type check and tests, or rehearse its pending migrations",
+						"Check the project's migrations, types and tests on a temporary branch",
 					load: () => import("./verify.js"),
 				},
 			]
