@@ -28,9 +28,16 @@ export function refuseStartEndpoints(isStart: () => boolean): Plugin {
 		enforce: "pre",
 		transform(code, id) {
 			const [path = ""] = id.split("?");
-			if (!isStart() || !/\.[cm]?[jt]sx?$/.test(path)) return;
+			const [, lang] = /\.[cm]?([jt]sx?)$/.exec(path) ?? [];
+			if (!isStart() || !lang) return;
 			if (id.startsWith("\0") || path.includes("node_modules")) return;
-			const found = findEndpoint(code);
+			if (!/createServerFn|\bserver\b/.test(code)) return;
+			// Start needs Vite 8, whose parser takes the language. The types are of an older one.
+			const program: unknown = Reflect.apply(this.parse, this, [
+				code,
+				{ lang: lang === "js" ? "jsx" : lang },
+			]);
+			const found = findEndpoint(program);
 			if (!found) return;
 			this.error(
 				`${relative(this.environment.config.root, path)} has ${found}, which would be a second API without the session of \`api\`. Add an endpoint to the API of the Function \`api\` instead, and request it with \`call\` from @neon/vite/client. That works in a loader too, also on the server.`,
@@ -39,23 +46,74 @@ export function refuseStartEndpoints(isStart: () => boolean): Plugin {
 	};
 }
 
-const SERVER_FUNCTION =
-	/\bimport\s*\{[^}]*\bcreateServerFn\b[^}]*\}\s*from\s*["']@tanstack\/|\.createServerFn\s*\(/;
-const SERVER_ROUTE =
-	/\bcreate(?:Root|File)Route\w*\b[\s\S]*?\bserver\s*:\s*\{\s*(?:middleware\s*:[\s\S]*?,\s*)?handlers\s*:/;
-
-function findEndpoint(source: string): string | undefined {
-	const code = source.replace(QUOTED_OR_COMMENT, keepQuoted);
-	if (SERVER_FUNCTION.test(code)) return "a server function";
-	if (SERVER_ROUTE.test(source.replace(QUOTED_OR_COMMENT, '""')))
-		return "a server route";
-	return undefined;
+function findEndpoint(node: unknown): string | undefined {
+	if (Array.isArray(node)) return first(node, findEndpoint);
+	if (!isNode(node)) return undefined;
+	const names = [node.imported, node.local, node.property].map(nameOf);
+	const isNamed =
+		node.type === "ImportSpecifier" ||
+		node.type === "ExportSpecifier" ||
+		node.type === "MemberExpression";
+	if (isNamed && names.includes("createServerFn")) return "a server function";
+	if (node.type === "CallExpression" && isRouteFactory(node.callee)) {
+		if (first(listOf(node.arguments), serverOf)) return "a server route";
+	}
+	return first(Object.values(node), findEndpoint);
 }
 
-const QUOTED_OR_COMMENT =
-	/("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g;
+/** `createRootRoute`, or what `createFileRoute("/path")` returns. */
+const isRouteFactory = (callee: unknown): boolean =>
+	isNode(callee) &&
+	(callee.type === "CallExpression"
+		? isRouteFactory(callee.callee)
+		: /^create(File|Root)Route/.test(nameOf(callee) ?? ""));
 
-const keepQuoted = (_: string, quoted: string | undefined) => quoted ?? "";
+/** The `server` option of a route, unless it plainly has no handlers. */
+function serverOf(options: unknown): unknown {
+	const server = propertiesOf(options).find(
+		({ key }) => nameOf(key) === "server",
+	)?.value;
+	const isPlain =
+		isNode(server) &&
+		server.type === "ObjectExpression" &&
+		propertiesOf(server).every(({ key }) => {
+			const name = nameOf(key);
+			return name !== undefined && name !== "handlers";
+		});
+	return isPlain ? undefined : server;
+}
+
+type Node = Record<string, unknown> & { type: string };
+
+const isNode = (value: unknown): value is Node =>
+	typeof value === "object" &&
+	value !== null &&
+	"type" in value &&
+	typeof value.type === "string";
+
+const listOf = (value: unknown): unknown[] =>
+	Array.isArray(value) ? value : [];
+
+const propertiesOf = (value: unknown): Node[] =>
+	isNode(value) ? listOf(value.properties).filter(isNode) : [];
+
+/** The name of an identifier, or the text of a quoted one. */
+const nameOf = (node: unknown): string | undefined => {
+	if (!isNode(node)) return undefined;
+	const name = node.name ?? node.value;
+	return typeof name === "string" ? name : undefined;
+};
+
+function first<T>(
+	values: unknown[],
+	find: (value: unknown) => T,
+): T | undefined {
+	for (const value of values) {
+		const found = find(value);
+		if (found) return found;
+	}
+	return undefined;
+}
 
 /**
  * Start renders a page for every request in development. This answers the ones that the

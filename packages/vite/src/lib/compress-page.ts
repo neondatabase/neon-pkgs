@@ -13,7 +13,8 @@ export function compressPage(
 	const headers = new Headers(page.headers);
 	const { body, status, statusText } = page;
 	const isHtml = headers.get("content-type")?.startsWith("text/html");
-	if (!body || !encoding || !isHtml) {
+	const isPlain = !headers.has("content-encoding");
+	if (!body || !encoding || !isHtml || !isPlain) {
 		return new Response(body, { headers, status, statusText });
 	}
 	const compressed =

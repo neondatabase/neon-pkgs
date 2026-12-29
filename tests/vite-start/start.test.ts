@@ -241,26 +241,43 @@ test("the build and the dev server refuse endpoints of Start", async () => {
 	const page = `import { createFileRoute } from "@tanstack/react-router";
 export const Route = createFileRoute("/extra")({ component: () => <h1>Extra</h1> });
 `;
-	const refused = {
-		"a server function": `import { createServerFn as fn } from "@tanstack/react-start";
+	const withServer = (option: string) =>
+		page.replace("component:", `${option}, component:`);
+	const refused: [name: string, code: string][] = [
+		[
+			"a server function",
+			`import { createServerFn as fn } from "@tanstack/react-start";
 ${page}export const hello = fn().handler(() => "hello");
 `,
-		"a server route": page.replace(
-			"component:",
-			"server: { handlers: { GET: () => new Response() } }, component:",
-		),
-	};
-	for (const [name, code] of Object.entries(refused)) {
+		],
+		...[
+			"server: { handlers: { GET: () => new Response() } }",
+			"server: { handlers }",
+			"server: { handlers() { return {}; } }",
+			"server",
+		].map((option): [string, string] => [
+			"a server route",
+			`const handlers = {}, server = { handlers };\n${withServer(option)}`,
+		]),
+	];
+	for (const [name, code] of refused) {
 		await writeFile(route, code);
 		await expect(build(root)).rejects.toThrow(
 			`web/routes/extra.tsx has ${name}`,
 		);
 	}
-	// Only the code counts.
+	const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+	onTestFinished(() => errors.mockRestore());
+	const dev = await startApp(root);
+	expect((await dev("/extra", navigation)).status).toBe(500);
+	expect(errors.mock.calls.join()).toContain("extra.tsx has a server route");
+
+	// Text and other objects are fine.
 	await writeFile(
 		route,
-		`${page}// import { createServerFn } from "@tanstack/react-start";
-export const text = "server: { handlers: {} }";
+		`${withServer("server: { middleware: [] }")}// import { createServerFn } from "@tanstack/react-start";
+export const text = \`import { createServerFn } from "@tanstack/react-start";\`;
+export const mine = { server: { handlers: [] } };
 `,
 	);
 	await build(root);
