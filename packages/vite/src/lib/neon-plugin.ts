@@ -6,6 +6,7 @@ import { type BrowserUrls, buildUrls } from "./build-urls.js";
 import { writeFrontendFunction } from "./frontend-function.js";
 import { type DevFunctions, openDevFunctions } from "./open-dev-functions.js";
 import {
+	assertTestEnvironment,
 	FRONTEND_FUNCTION,
 	hasFrontend,
 	loadProject,
@@ -87,7 +88,17 @@ export function neon({ api = "shared/api.ts" }: NeonOptions = {}): Plugin[] {
 
 		async configureServer(server) {
 			// Middleware mode has no origin of its own. Vitest runs Vite this way.
-			if (!server.httpServer) return;
+			if (!server.httpServer) {
+				if (process.env.VITEST) {
+					const { test }: { test?: { env?: NodeJS.Dict<string> } } =
+						config;
+					assertTestEnvironment(project, {
+						...process.env,
+						...test?.env,
+					});
+				}
+				return;
+			}
 
 			const functions = await openDevFunctions(project, {
 				allowedHosts: allowedHostsOf(config.server),

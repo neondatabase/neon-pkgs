@@ -68,6 +68,25 @@ The plugin then ignores `.env`, `.env.local` and `.neon`, in development and in 
 
 Only the plugin ignores the files. Vite reads them for `VITE_*`. A `vite.config.ts` that calls `loadEnv` or `process.loadEnvFile()` can still take a value from them, and so can Bun, which loads them on its own.
 
+### Tests
+
+Tests that write to the linked branch need the variables of `.env.local`, for example with `loadEnv` in `vite.config.ts`:
+
+```ts
+import { neon } from "@neon/vite";
+import { loadEnv } from "vite";
+import { defineConfig } from "vitest/config";
+
+export default defineConfig({
+  plugins: [neon()],
+  test: { env: loadEnv("test", import.meta.dirname, "") },
+});
+```
+
+Vitest then stops before the first test when the shell overrides some of the branch's variables, such as an exported `DATABASE_URL`. The tests would write to two databases. They run when the environment has every variable of another branch, as with `neon verify --temporary-branch`, and in CI without a `.env.local`. To use another database on purpose, unset the variable in the shell and set it in `.env.test.local`.
+
+With `NEON_ENV_SOURCE=process`, the tests run on whatever the environment says. They stop when it lacks one of the branch's variables and they would take that one from `.env.local`. Your own variables are not checked, so set them in the environment too.
+
 ## `functionUrl`
 
 ```ts
