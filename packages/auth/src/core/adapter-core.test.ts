@@ -468,6 +468,86 @@ describe("NeonAuthAdapterCore two-factor client", () => {
 		});
 	});
 
+	test("a session fetch for another user that resolves after a verify is discarded", async () => {
+		const postSpy = vi.spyOn(getGlobalBroadcastChannel(), "post");
+		const userA = userSession("u1", "user-a-token");
+		const userB = userSession("u2", "user-b-token");
+		let resolveStaleFetch: (response: Response) => void = () => {};
+		let sessionFetches = 0;
+		const fetchMock = vi.fn(async (input: string | URL | Request) => {
+			const url = String(input instanceof Request ? input.url : input);
+			if (url.includes("/sign-in/email")) {
+				return Response.json({
+					twoFactorRedirect: true,
+					twoFactorMethods: ["totp"],
+				});
+			}
+			if (url.includes("/two-factor/verify-totp")) {
+				return Response.json({
+					token: "user-b-token",
+					user: userB.user,
+				});
+			}
+			sessionFetches += 1;
+			if (sessionFetches === 1) {
+				return new Promise<Response>((resolve) => {
+					resolveStaleFetch = resolve;
+				});
+			}
+			return Response.json(userB);
+		});
+		globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch;
+		const client = new TwoFactorClientAdapter({
+			baseURL: "https://auth.example.com",
+		}).getVanillaClient();
+
+		const staleFetch = client.getSession();
+		await vi.waitFor(() => expect(sessionFetches).toBe(1));
+		await client.signIn.email({
+			email: "b@example.com",
+			password: "pw-12345678",
+		});
+		await client.twoFactor.verifyTotp({ code: "123456" });
+		resolveStaleFetch(Response.json(userA));
+		await staleFetch;
+		expect(BETTER_AUTH_METHODS_CACHE.getCachedSession()).toBeNull();
+
+		await client.getSession();
+
+		expect(emittedTriggers(postSpy)).toEqual(["SIGNED_IN"]);
+		expect(emitted(postSpy, "SIGNED_IN")[0]).toMatchObject({
+			user: { id: "u2" },
+		});
+		expect(BETTER_AUTH_METHODS_CACHE.getCachedSession()?.user.id).toBe(
+			"u2",
+		);
+	});
+
+	test("a stale session for the known user cannot overwrite a pending sign-in for another user", async () => {
+		const postSpy = vi.spyOn(getGlobalBroadcastChannel(), "post");
+		BETTER_AUTH_METHODS_CACHE.setCachedSession(
+			userSession("u1", "a-token"),
+		);
+		await BETTER_AUTH_METHODS_HOOKS.twoFactor.onSuccess(
+			{ token: "b-token", user: userSession("u2", "b-token").user },
+			"https://auth.example.com/api/auth/two-factor/verify-totp",
+		);
+
+		await BETTER_AUTH_METHODS_HOOKS.getSession.onSuccess(
+			userSession("u1", "a-rotated"),
+		);
+		expect(emittedTriggers(postSpy)).toEqual([]);
+		expect(BETTER_AUTH_METHODS_CACHE.getCachedSession()).toBeNull();
+
+		await BETTER_AUTH_METHODS_HOOKS.getSession.onSuccess(
+			userSession("u2", "b-token"),
+		);
+		expect(emittedTriggers(postSpy)).toEqual(["SIGNED_IN"]);
+		expect(BETTER_AUTH_METHODS_CACHE.getCachedSession()?.user.id).toBe(
+			"u2",
+		);
+	});
+
 	test("an enrollment verify by the signed-in user emits no SIGNED_IN", async () => {
 		const postSpy = vi.spyOn(getGlobalBroadcastChannel(), "post");
 		const current = userSession("u1", "current-token");

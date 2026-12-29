@@ -28,7 +28,11 @@ export class SessionCacheManager {
 	private cache = new TokenCache<CachedSessionData>();
 	private lastSessionData: CachedSessionData | null = null;
 	private invalidated = false;
-	private pendingSignIn = false;
+	/**
+	 * The user a verified two-factor challenge signed in, until a fetched
+	 * session for that user delivers SIGNED_IN.
+	 */
+	private pendingSignInUserId: string | undefined;
 	/**
 	 * The user of the last session this tab knew about. Unlike the cache it
 	 * does not expire with the session token, so a slow enrollment still
@@ -90,7 +94,7 @@ export class SessionCacheManager {
 	 * verify and the session fetch that delivers SIGNED_IN.
 	 */
 	clearPendingSignIn(): void {
-		this.pendingSignIn = false;
+		this.pendingSignInUserId = undefined;
 	}
 
 	/**
@@ -111,30 +115,36 @@ export class SessionCacheManager {
 	 * Verify responses carry no session object, so SIGNED_IN waits for the
 	 * session fetch that follows.
 	 */
-	recordTwoFactorVerified(userId: string | undefined): void {
-		if (!this.knownUserId || this.knownUserId !== userId) {
-			this.pendingSignIn = true;
+	recordTwoFactorVerified(userId: string): void {
+		if (this.knownUserId !== userId) {
+			this.pendingSignInUserId = userId;
 		}
 	}
 
 	/**
 	 * Store a fetched session and report the auth event it implies.
-	 * A different user than the known session is a sign-in, never a refresh,
-	 * and the previous user's session is dropped rather than kept for
-	 * comparison.
+	 * While a verified sign-in is pending, only that user's session is
+	 * accepted: a session for anyone else comes from a fetch that started
+	 * before the verify, so it is neither cached nor announced. Otherwise a
+	 * different user than the known one is a sign-in, never a refresh, and
+	 * the previous user's session is dropped rather than kept for comparison.
 	 */
 	applyFetchedSession(
 		data: CachedSessionData,
 	): "SIGN_IN" | "TOKEN_REFRESH" | null {
+		const pendingUserId = this.pendingSignInUserId;
+		if (pendingUserId !== undefined && data.user?.id !== pendingUserId) {
+			return null;
+		}
 		const switchedUser = Boolean(
 			this.knownUserId && this.knownUserId !== data.user?.id,
 		);
-		if (this.pendingSignIn || switchedUser) {
+		if (pendingUserId !== undefined || switchedUser) {
 			if (this.invalidated) {
 				return null;
 			}
 			this.clearSessionCache();
-			this.pendingSignIn = false;
+			this.pendingSignInUserId = undefined;
 			this.setCachedSession(data);
 			return "SIGN_IN";
 		}
