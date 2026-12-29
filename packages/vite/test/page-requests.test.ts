@@ -104,4 +104,8 @@ test("the web Function and Vite's dev server answer the same requests with the p
 		const vary = deployed("/projects/1", headers).headers.get("vary");
 		expect(vary).toContain("accept, sec-fetch-dest");
 	}
+	// A file is the same for all of them, so a prefetched script can be used.
+	for (const path of ["/", "/robots.txt"]) {
+		expect(deployed(path, any).headers.get("vary")).toBe("accept-encoding");
+	}
 });

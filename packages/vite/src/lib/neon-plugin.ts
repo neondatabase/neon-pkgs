@@ -169,7 +169,7 @@ export function neon({ api = "shared/api.ts" }: NeonOptions = {}): Plugin[] {
 const refuseMissingFiles =
 	(base: string): Connect.NextHandleFunction =>
 	(request, response, next) => {
-		const [path = ""] = (request.originalUrl ?? "").split("?");
+		const [path = ""] = (request.originalUrl ?? "").split(/[?#]/);
 		const isFallback =
 			request.url === "/index.html" &&
 			path !== base &&
