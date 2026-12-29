@@ -1,5 +1,12 @@
 # @neondatabase/env
 
+## 2.2.3
+
+### Patch Changes
+
+- Updated dependencies [d71ce81]
+  - @neon/config@1.20.2
+
 ## 2.2.2
 
 ### Patch Changes
