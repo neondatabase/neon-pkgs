@@ -167,7 +167,6 @@ type AnalyticsEventArgs = {
 	prompt?: string;
 	terms?: string;
 	query?: string;
-	template?: string;
 	url?: string;
 	referrer?: unknown;
 	create?: boolean;
@@ -200,8 +199,6 @@ type AnalyticsEventProperties = EventContext & {
 	/** Whether `link` was asked to create the branch. Left out for other commands. */
 	create_branch?: boolean;
 	input_form?: InputForm;
-	/** Set on `functions add` when it installs a template, so a failure shows that too. */
-	from_template?: true;
 	githubEnvVars: ReturnType<typeof getGithubEnvVars>;
 };
 
@@ -812,9 +809,6 @@ export const getAnalyticsEventProperties = (
 			output: args.output,
 		},
 		...(form ? { input_form: form } : {}),
-		...(args._[1] === "add" && args.template !== undefined
-			? { from_template: true }
-			: {}),
 		githubEnvVars,
 	};
 };

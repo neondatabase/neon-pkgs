@@ -30,7 +30,6 @@ import {
 	type NeonFunction,
 	type NeonFunctionDeployment,
 } from "../functions_api.js";
-import { UsageError } from "../help.js";
 import { log } from "../log.js";
 import type { BranchScopeProps } from "../types.js";
 import { getCliName } from "../utils/cli_name.js";
@@ -42,12 +41,14 @@ import {
 } from "../utils/function_slug.js";
 import { zipBundle } from "../utils/zip.js";
 import { writer } from "../writer.js";
-import {
-	functionAddHandler,
-	functionAddOptions,
-} from "./config_add_options.js";
+import { ownFunctionOptions } from "./config_add_options.js";
 import { DEPLOY_COMMANDS_EPILOGUE } from "./deploy_help.js";
-import { handleNew, listTemplates } from "./functions_new.js";
+import {
+	handleNew,
+	listTemplates,
+	OWN_CODE,
+	TEMPLATE_FLAGS,
+} from "./functions_new.js";
 
 const FUNCTION_FIELDS = [
 	"slug",
@@ -182,22 +183,51 @@ export const builder = (argv: yargs.Argv) =>
 		})
 		.middleware(fillSingleProject as any)
 		.command(
-			"new [template]",
-			"Create a function from a Function Registry template",
+			["new [template-or-slug]", "add"],
+			"Add a function from a template, or one of your own, and declare it in neon.ts. `new` and `add` are the same command",
 			(yargs) =>
-				yargs
-					.strict()
-					.positional("template", {
+				OWN_CODE.reduce(
+					(command, flag) => command.conflicts(flag, TEMPLATE_FLAGS),
+					ownFunctionOptions(yargs.strict()),
+				)
+					.positional("template-or-slug", {
 						describe:
-							"Template ID. Omit it in a terminal to pick one; `neon functions templates list` shows them all.",
+							"Template ID (`functions templates list` shows them), or else the slug of a function of your own. Omit it in a terminal to pick a template",
 						type: "string",
 					})
+					.example(
+						"$0 functions new receive-webhooks",
+						"Installs the template with this ID",
+					)
+					.example(
+						"$0 functions new hello",
+						"No template has this ID: creates functions/hello.ts",
+					)
+					.example(
+						"$0 functions new hello --template basic",
+						"Installs the template basic as the function hello",
+					)
+					.example(
+						"$0 functions new api --source ./api",
+						"Declares your own file or project, without looking for a template",
+					)
 					.options({
 						"project-id": { hidden: true },
 						branch: { hidden: true },
+						template: {
+							describe:
+								"Template to install. The argument is then the slug",
+							type: "string",
+							requiresArg: true,
+						},
 						slug: {
 							describe:
-								"Function slug, also used as the directory name. A separate template keeps its own slugs and uses this only for the directory. Defaults to the template ID",
+								"Function slug, also used as the directory name. A separate template keeps its own slugs and uses this only for the directory. Defaults to the template ID without hyphens",
+							type: "string",
+						},
+						name: {
+							describe:
+								"Display name. Defaults to the title of the template, or else to the slug",
 							type: "string",
 						},
 						operation: {
@@ -214,7 +244,7 @@ export const builder = (argv: yargs.Argv) =>
 						yes: {
 							alias: ["y", "default"],
 							describe:
-								"Skip prompts: use the recommended operations and install dependencies",
+								"Skip prompts: use the recommended operations or what the CLI finds in your source, and install dependencies",
 							type: "boolean",
 						},
 						dir: {
@@ -229,7 +259,7 @@ export const builder = (argv: yargs.Argv) =>
 						},
 						install: {
 							describe:
-								"Install the template's dependencies, plus @neon/config and @neon/env when neon.ts is created. A TTY asks when omitted, --yes installs, and anything else leaves the install command in Next.",
+								"Install the template's dependencies, plus @neon/config and @neon/env when neon.ts is created. A TTY asks when omitted, --yes installs, and anything else prints the install command. A failed install exits with 1.",
 							type: "boolean",
 						},
 						"add-to-config": {
@@ -239,83 +269,11 @@ export const builder = (argv: yargs.Argv) =>
 						},
 						config: {
 							describe:
-								"Path to the neon.ts to edit (defaults to the neon.ts next to .neon, or in cwd without one; created there when missing)",
+								"Path to an existing neon.ts to edit (defaults to the neon.ts next to .neon, or in cwd without one; created there when missing)",
 							type: "string",
 						},
 					}),
 			(args) => handleNew(args as any),
-		)
-		.command(
-			"add [slug]",
-			"Add a function to neon.ts from a template, a handler file, or an existing Node or Python project",
-			(yargs) =>
-				functionAddOptions(yargs)
-					.positional("slug", {
-						describe:
-							"Function slug: 1-20 lowercase letters and digits. Optional with --template",
-						type: "string",
-					})
-					.options({
-						"project-id": { hidden: true },
-						branch: { hidden: true },
-						install: {
-							describe:
-								"Install the packages of the --template, and @neon/config and @neon/env when creating neon.ts (a Python function needs neither). " +
-								"On by default; use --no-install to just print the command.",
-							type: "boolean",
-							default: true,
-						},
-						template: {
-							describe:
-								"Function Registry template to install; `functions templates list` shows them. Never overwrites a file. Without a slug, uses the template's ID without hyphens",
-							type: "string",
-							requiresArg: true,
-						},
-						operation: {
-							describe:
-								"With --template: an operation to include (repeatable). Defaults to the recommended ones",
-							type: "string",
-							array: true,
-							requiresArg: true,
-							implies: "template",
-						},
-						"all-operations": {
-							describe:
-								"With --template: include every operation",
-							type: "boolean",
-							implies: "template",
-						},
-					})
-					.conflicts("template", [
-						"name",
-						"source",
-						"runtime",
-						"entrypoint",
-						"framework",
-						"build",
-					])
-					.check(async ({ slug, template }) => {
-						if (slug === undefined && template === undefined) {
-							throw new UsageError(
-								"Pass a slug, or --template <id> to install a template",
-								await yargs.getHelp(),
-							);
-						}
-						return true;
-					})
-					.example(
-						"$0 functions add hello --template basic",
-						"Installs the template basic in functions/hello and declares it",
-					),
-			async (args) => {
-				if (args.template === undefined) {
-					return functionAddHandler(args as any);
-				}
-				const { addTemplate } = await import(
-					"./functions_add_template.js"
-				);
-				return addTemplate(args as any);
-			},
 		)
 		.command("templates", "Browse Function Registry templates", (yargs) =>
 			yargs.command(

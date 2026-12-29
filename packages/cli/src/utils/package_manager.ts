@@ -117,7 +117,7 @@ const isRepoRoot = (dir: string): boolean => existsSync(join(dir, ".git"));
 /**
  * The repository `dir` belongs to, or undefined when it belongs to none.
  */
-export const repoRoot = (dir: string): string | undefined => {
+const repoRoot = (dir: string): string | undefined => {
 	let current = dir;
 	for (;;) {
 		if (isRepoRoot(current)) return current;
@@ -720,14 +720,11 @@ export const runCommandWithDetail = (
 	args: string[],
 	cwd: string,
 	env?: NodeJS.ProcessEnv,
-	options: {
-		/** `false` for a native executable whose path may hold spaces, such as uv. */
-		shell?: boolean;
-		/** Ends the child. The result still waits until it is gone. */
-		signal?: AbortSignal;
-		/** Sends all output of the child to stderr, for a command that prints JSON. */
-		toStderr?: boolean;
-	} = {},
+	/**
+	 * `shell: false` for a native executable whose path may hold spaces, such as uv.
+	 * `toStderr` keeps the child's output out of a stdout that holds JSON.
+	 */
+	options: { shell?: boolean; toStderr?: boolean } = {},
 ): Promise<CommandResult> =>
 	new Promise((resolvePromise) => {
 		const pipeUnlessTerminal = (stream: NodeJS.WriteStream) =>
@@ -737,13 +734,14 @@ export const runCommandWithDetail = (
 			cwd,
 			stdio: [
 				"inherit",
-				options.toStderr ? "pipe" : pipeUnlessTerminal(process.stdout),
+				options.toStderr
+					? process.stderr
+					: pipeUnlessTerminal(process.stdout),
 				pipeUnlessTerminal(process.stderr),
 			],
 			shell: options.shell ?? process.platform === "win32",
 			env: commandEnv(env),
 		});
-		options.signal?.addEventListener("abort", () => child.kill());
 		let output = "";
 		// Pause the child while our pipe is full, as inherited stdio would block it.
 		const forward = (
@@ -760,12 +758,7 @@ export const runCommandWithDetail = (
 				}
 			});
 		};
-		if (child.stdout) {
-			forward(
-				child.stdout,
-				options.toStderr ? process.stderr : process.stdout,
-			);
-		}
+		if (child.stdout) forward(child.stdout, process.stdout);
 		if (child.stderr) forward(child.stderr, process.stderr);
 		// Callers may `process.exit` right after a failure, which drops writes still queued
 		// for a pipe. An empty write's callback runs once everything before it is flushed.

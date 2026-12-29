@@ -6,7 +6,7 @@ import { recordScaffoldedTemplate } from "../analytics.js";
 import { classify, isCodeAt } from "../config_source.js";
 import { canPrompt, experimentalEnabled } from "../env.js";
 import { resolveEnvFilePath } from "../env_file.js";
-import { didYouMean, REDACTED_INVALID_VALUE } from "../errors.js";
+import { didYouMean, editDistance, REDACTED_INVALID_VALUE } from "../errors.js";
 import {
 	type FunctionTemplateOperation,
 	type RegistryIndexEntry,
@@ -32,6 +32,7 @@ import {
 	openRegistry,
 	openViteRegistry,
 	type Registry,
+	RegistryError,
 } from "../functions/source.js";
 import {
 	formatInitDone,
@@ -57,12 +58,19 @@ import {
 } from "../utils/package_manager.js";
 import { writer } from "../writer.js";
 import {
+	type AddedToConfig,
 	commandFrom,
 	ensureConfigPackages,
 	installCommandFrom,
 	missingDependencies,
 } from "./config.js";
+import { functionAddHandler } from "./config_add_options.js";
 import { displayPath } from "./env_output.js";
+import {
+	addFeature,
+	missingImports,
+	printFeature,
+} from "./functions_feature.js";
 
 const TEMPLATE_FIELDS = ["id", "title", "provider", "description"] as const;
 
@@ -87,6 +95,8 @@ export type OutputProps = Pick<BranchScopeProps, "output">;
 export type ScaffoldFromTemplateOptions = {
 	template: string;
 	slug?: string;
+	/** Display name, for a template that makes one function. */
+	name?: string;
 	operations?: string[];
 	allOperations?: boolean;
 	dir?: string;
@@ -99,11 +109,6 @@ export type ScaffoldFromTemplateOptions = {
 	registry?: Registry;
 	interactive: boolean;
 	run?: typeof runCommandWithDetail;
-	/** Set by `functions add --template`, which never overwrites a file and has fewer flags. */
-	add?: {
-		/** A `@neon/vite` project, which has its own commands to run and deploy. */
-		vite: boolean;
-	};
 };
 
 export type ScaffoldedFunction = Pick<
@@ -144,17 +149,15 @@ export type ScaffoldFromTemplateResult =
 export type NewFunctionProps = OutputProps &
 	Omit<
 		ScaffoldFromTemplateOptions,
-		| "template"
-		| "operations"
-		| "cwd"
-		| "registry"
-		| "interactive"
-		| "run"
-		| "add"
+		"template" | "operations" | "cwd" | "registry" | "interactive" | "run"
+	> &
+	Omit<
+		Parameters<typeof functionAddHandler>[0],
+		"slug" | "install" | "run"
 	> & {
+		templateOrSlug?: string;
 		template?: string;
 		operation?: string[];
-		yes?: boolean;
 	};
 
 export const structured = (props: OutputProps) =>
@@ -180,42 +183,64 @@ const writeTemplates = (
 		},
 	);
 
-/** `own` has the versions for a `@neon/vite` project, which replace the plain ones. */
-export const templateEntries = (
-	registry: Registry,
-	own: Registry | undefined,
-): RegistryIndexEntry[] => {
+/** The templates for a project: those for `@neon/vite` replace the plain ones with the same ID. */
+const openTemplates = async (location: {
+	config?: string;
+	contextFile?: string;
+}) => {
+	const context = {
+		cwd: process.cwd(),
+		...(location.contextFile ? { contextFile: location.contextFile } : {}),
+	};
+	const configPath = location.config
+		? resolve(location.config)
+		: (projectConfigPath(context) ?? join(projectDir(context), "neon.ts"));
+	const projectRoot = dirname(configPath);
+	const vite = experimentalEnabled() && dependsOn(projectRoot, "@neon/vite");
+	const [registry, own] = await Promise.all([
+		openRegistry(),
+		vite ? openViteRegistry() : undefined,
+	]);
 	const ids = new Set(own?.entries.map((entry) => entry.id));
-	return [
-		...(own?.entries ?? []),
-		...registry.entries.filter((entry) => !ids.has(entry.id)),
-	];
+	return {
+		configPath,
+		projectRoot,
+		vite,
+		registry,
+		own,
+		entries: [
+			...(own?.entries ?? []),
+			...registry.entries.filter((entry) => !ids.has(entry.id)),
+		],
+	};
 };
 
 export const listTemplates = async (
 	props: OutputProps & { contextFile?: string },
 ): Promise<void> => {
-	const location = {
-		cwd: process.cwd(),
-		...(props.contextFile ? { contextFile: props.contextFile } : {}),
-	};
-	const configPath = projectConfigPath(location);
-	const root = configPath ? dirname(configPath) : projectDir(location);
-	const [registry, own] = await Promise.all([
-		openRegistry(),
-		experimentalEnabled() && dependsOn(root, "@neon/vite")
-			? openViteRegistry()
-			: undefined,
-	]);
-	writeTemplates(props, templateEntries(registry, own));
+	writeTemplates(props, (await openTemplates(props)).entries);
 };
 
-const unknownTemplate = (id: string, registry: Registry): Error => {
-	const ids = registry.entries.map((entry) => entry.id);
+/** One letter off, two letters swapped, or only without the hyphens. */
+const isNearly = (slug: string, id: string): boolean => {
+	const plain = id.replace(/-/g, "");
+	const letters = (word: string) => [...word].sort().join("");
+	return editDistance(slug, plain) <= 1 || letters(slug) === letters(plain);
+};
+
+const unknownTemplate = (
+	id: string,
+	{ sources, entries }: Pick<Registry, "sources" | "entries">,
+	hint = "",
+): Error => {
+	const ids = entries.map((entry) => entry.id);
 	return new Error(
-		`Unknown function template ${REDACTED_INVALID_VALUE} in ${describeRegistrySources(registry.sources)}.${didYouMean([id], ids)} Available templates: ${ids.join(", ")}.`,
+		`Unknown function template ${REDACTED_INVALID_VALUE} in ${describeRegistrySources(sources)}.${didYouMean([id], ids)}${hint} Available templates: ${ids.join(", ")}.`,
 	);
 };
+
+const ownFunctionHint = () =>
+	`For a function of your own, pass its slug (1-20 lowercase letters and digits) and its file: \`${getCliName()} functions add <slug> --source functions/<slug>.ts\`.`;
 
 const pickOperations = async (
 	operations: readonly FunctionTemplateOperation[],
@@ -275,15 +300,6 @@ const lockPythonProject = async (
 	return (await run(uv, ["lock"], dir, undefined, { shell: false })).ok;
 };
 
-export const assertSlug = (slug: string | undefined): void => {
-	if (slug === undefined || FUNCTION_SLUG_PATTERN.test(slug)) return;
-	const suggestion = deriveFunctionSlug(slug);
-	throw new Error(
-		`"${slug}" is not a valid function slug: use 1-20 lowercase letters and digits, no hyphens.` +
-			(suggestion ? ` Try "${suggestion}".` : ""),
-	);
-};
-
 /** The variables that the code of a `neon.ts` reads as `process.env.NAME`. */
 const environmentRead = (source: string): Set<string> => {
 	const kinds = classify(source);
@@ -291,6 +307,15 @@ const environmentRead = (source: string): Set<string> => {
 		[...source.matchAll(/\bprocess\.env\.(\w+)/g)].flatMap((match) =>
 			isCodeAt(kinds, match.index) && match[1] ? [match[1]] : [],
 		),
+	);
+};
+
+const assertSlug = (slug: string | undefined): void => {
+	if (slug === undefined || FUNCTION_SLUG_PATTERN.test(slug)) return;
+	const suggestion = deriveFunctionSlug(slug);
+	throw new Error(
+		`"${slug}" is not a valid function slug: use 1-20 lowercase letters and digits, no hyphens.` +
+			(suggestion ? ` Try "${suggestion}".` : ""),
 	);
 };
 
@@ -329,6 +354,15 @@ export const scaffoldFromTemplate = async (
 
 	const slug = options.slug ?? deriveFunctionSlug(template.id);
 	const plan = planScaffold(loaded, operations, slug);
+	if (options.name !== undefined) {
+		const [only, ...others] = plan.functions;
+		if (!only || others.length > 0) {
+			throw new Error(
+				"--name is for one function, and this template makes several.",
+			);
+		}
+		plan.functions = [{ ...only, name: options.name }];
+	}
 	const edits = templateConfigEdits(plan.needs);
 
 	const location = {
@@ -348,11 +382,6 @@ export const scaffoldFromTemplate = async (
 	const collisions = collidingFiles(targetDir, plan.files);
 	if (collisions.length > 0 && options.force !== true) {
 		const list = collisions.join(", ");
-		if (options.add) {
-			throw new Error(
-				`${directory} already has different ${list}. Nothing was changed. Pass another slug.`,
-			);
-		}
 		if (!interactive || options.force === false) {
 			throw new Error(
 				`${directory} already has different ${list}. Pass --force to overwrite, or --dir to scaffold elsewhere.`,
@@ -370,11 +399,7 @@ export const scaffoldFromTemplate = async (
 	if (register && template.python) {
 		const problem = pythonFunctionsConfigProblem(projectRoot);
 		if (problem) {
-			throw new Error(
-				options.add
-					? problem
-					: `${problem} Or pass --no-add-to-config.`,
-			);
+			throw new Error(`${problem} Or pass --no-add-to-config.`);
 		}
 	}
 	const envForm = supportsDeclaredEnv(configVersion)
@@ -395,13 +420,6 @@ export const scaffoldFromTemplate = async (
 		!options.force
 	) {
 		const declared = `${displayPath(configPath, cwd)} already declares ${registration.alreadyDeclared.join(", ")}.`;
-		if (options.add) {
-			throw new Error(
-				plan.layout === "separate"
-					? `${declared} The template sets these slugs. Nothing was changed.`
-					: `${declared} Nothing was changed. Pass another slug.`,
-			);
-		}
 		throw new Error(
 			plan.layout === "separate"
 				? `${declared} The template sets these slugs, so --slug cannot change them. Remove them from neon.ts, pass --force to keep the declarations and overwrite the files, or pass --no-add-to-config.`
@@ -409,9 +427,13 @@ export const scaffoldFromTemplate = async (
 		);
 	}
 
-	// The project sets what its neon.ts reads already, such as the address of the app.
+	const vite =
+		experimentalEnabled() &&
+		!options.config &&
+		dependsOn(projectRoot, "@neon/vite");
+	// The app sets what its neon.ts reads already, such as its own address.
 	const known =
-		options.add?.vite && existsSync(configPath)
+		vite && existsSync(configPath)
 			? environmentRead(readFileSync(configPath, "utf8"))
 			: new Set<string>();
 	const toSet = template.environment.filter(({ name }) => !known.has(name));
@@ -427,14 +449,7 @@ export const scaffoldFromTemplate = async (
 		);
 	}
 
-	writeScaffold(
-		targetDir,
-		options.add
-			? plan.files.filter(
-					({ path }) => !existsSync(join(targetDir, path)),
-				)
-			: plan.files,
-	);
+	writeScaffold(targetDir, plan.files);
 	if (registration?.source !== undefined) {
 		writeFileSync(configPath, registration.source);
 	}
@@ -442,7 +457,7 @@ export const scaffoldFromTemplate = async (
 		writeFileSync(envExample.path, envExample.contents);
 	}
 	// The app already runs on its own versions, and an exact pin would replace them.
-	const dependencies = options.add?.vite
+	const dependencies = vite
 		? undeclaredPackages(projectRoot, template.dependencies)
 		: template.dependencies;
 	const pm = resolvePackageManager(projectRoot);
@@ -512,17 +527,13 @@ export const scaffoldFromTemplate = async (
 
 	const cli = getCliName();
 	// The plugin serves the functions of the closest neon.ts, so not those of --config.
-	const ownDev =
-		experimentalEnabled() &&
-		!options.config &&
-		dependsOn(projectRoot, "@neon/vite")
-			? formatScriptCommand(pm, projectRoot, "dev")
-			: undefined;
+	const ownDev = vite
+		? formatScriptCommand(pm, projectRoot, "dev")
+		: undefined;
+	const ownDeploy = vite
+		? formatScriptCommand(pm, projectRoot, "deploy")
+		: undefined;
 	const dev = ownDev ?? `${cli} dev`;
-	const ownDeploy =
-		options.add?.vite && !options.config
-			? formatScriptCommand(pm, projectRoot, "deploy")
-			: undefined;
 	const functions = plan.functions.map((fn) => ({
 		slug: fn.slug,
 		name: fn.name,
@@ -780,49 +791,176 @@ const pickTemplate = async (
 	return typeof answer.value === "string" ? answer.value : undefined;
 };
 
+/** These say that the argument is the slug of your own code, so no template is looked up. */
+export const OWN_CODE = [
+	"source",
+	"runtime",
+	"entrypoint",
+	"framework",
+	"build",
+] as const;
+
+/** These need a template, so the argument is never a slug when one of them is set. */
+export const TEMPLATE_FLAGS = [
+	"template",
+	"operation",
+	"allOperations",
+	"dir",
+	"force",
+	"addToConfig",
+] as const;
+
+/** `neon functions new` and `neon functions add`, which are the same command. */
 export const handleNew = async (props: NewFunctionProps): Promise<void> => {
+	const { templateOrSlug, config } = props;
 	const interactive = props.yes !== true && canPrompt(props);
-	assertSlug(props.slug);
-	const registry = await openRegistry();
-	let template = props.template;
-	if (template === undefined) {
+	const isOwnCode = OWN_CODE.some((flag) => props[flag] !== undefined);
+	const isSlug = isOwnCode || props.template !== undefined;
+	if (isSlug && templateOrSlug !== undefined && props.slug !== undefined) {
+		throw new Error("Pass the slug once, as the argument or with --slug.");
+	}
+	const slug = props.slug ?? (isSlug ? templateOrSlug : undefined);
+	assertSlug(slug);
+	if (config !== undefined && !existsSync(resolve(config))) {
+		throw new Error(`--config ${config} does not exist.`);
+	}
+	// Keeps the output of the package manager out of the JSON on stdout.
+	const run: typeof runCommandWithDetail = (cmd, args, cwd, env, options) =>
+		runCommandWithDetail(cmd, args, cwd, env, {
+			...options,
+			toStderr: structured(props),
+		});
+	const install = async (
+		packages: readonly string[],
+		pm: PackageManager,
+	): Promise<boolean> =>
+		props.install ??
+		(props.yes === true ||
+			(interactive &&
+				packages.length > 0 &&
+				(await confirm(
+					`Install ${packages.join(", ")} with ${pm}?`,
+					true,
+				)) === true));
+	const addOwn = async (own: string) => {
+		const added = await functionAddHandler({
+			...props,
+			slug: own,
+			install,
+			run,
+		});
+		if (added) printOwnFunction(props, added);
+	};
+	if (isOwnCode) {
+		if (slug === undefined) throw new Error(ownFunctionHint());
+		return addOwn(slug);
+	}
+
+	let id = props.template ?? templateOrSlug;
+	const canBeOwn =
+		id !== undefined &&
+		props.slug === undefined &&
+		TEMPLATE_FLAGS.every((flag) => props[flag] === undefined);
+	const templates = await openTemplates(props).catch((error: unknown) => {
+		if (!canBeOwn || !(error instanceof RegistryError)) throw error;
+		throw new RegistryError(`${error.message} ${ownFunctionHint()}`);
+	});
+	const { configPath, projectRoot, vite, registry, own, entries } = templates;
+	if (id === undefined) {
 		if (!interactive) {
 			throw new Error(
-				`No template selected. Re-run in an interactive terminal to pick one, or pass a template ID. Available templates: ${registry.entries
+				`No template selected. Re-run in an interactive terminal to pick one, or pass a template ID. Available templates: ${entries
 					.map((entry) => entry.id)
 					.join(", ")}.`,
 			);
 		}
-		template = await pickTemplate(registry.entries);
-		if (template === undefined) {
+		id = await pickTemplate(entries);
+		if (id === undefined) {
 			log.info("Cancelled; no files were changed.");
 			return;
 		}
 	}
+	const name = id;
+	if (!entries.some((entry) => entry.id === name)) {
+		if (
+			canBeOwn &&
+			FUNCTION_SLUG_PATTERN.test(name) &&
+			!entries.some((entry) => isNearly(name, entry.id))
+		) {
+			log.info(
+				"There is no template %s, so this adds a function of your own.",
+				name,
+			);
+			return addOwn(name);
+		}
+		throw unknownTemplate(
+			name,
+			{ ...registry, entries },
+			canBeOwn ? ` ${ownFunctionHint()}` : "",
+		);
+	}
+
 	if (!structured(props)) {
+		log.info('Fetching template "%s" from the Function Registry…', name);
+	}
+	const entry = own?.entries.find((candidate) => candidate.id === name);
+	const feature = entry && (await own?.readFeature(entry));
+	if (own && entry && feature) {
+		if (!canBeOwn && (templateOrSlug !== undefined || slug !== undefined)) {
+			throw new Error(
+				`${name} adds files to the app, not a function, so it takes no slug and no flags of a template.`,
+			);
+		}
+		const files = await own.loadFeatureFiles(entry, feature);
+		const result = await addFeature(feature, files, {
+			configPath,
+			projectRoot,
+			install,
+			run,
+		});
+		if (own.official) recordScaffoldedTemplate(name);
+		printFeature(props, result);
+		return;
+	}
+	if (vite && !entry) {
 		log.info(
-			'Fetching template "%s" from the Function Registry…',
-			template,
+			"%s has no version for @neon/vite, so this is the plain template. It doesn't use the sign-in of the app.",
+			name,
 		);
 	}
 	const result = await scaffoldFromTemplate({
-		template,
-		slug: props.slug,
+		...props,
+		template: name,
+		slug,
 		operations: props.operation,
-		allOperations: props.allOperations,
-		dir: props.dir,
-		force: props.force,
 		install: props.install ?? (props.yes === true ? true : undefined),
-		addToConfig: props.addToConfig,
-		config: props.config,
-		contextFile: props.contextFile,
-		registry,
+		registry:
+			own && entry
+				? await withImports(own, entry, projectRoot)
+				: registry,
 		interactive,
+		run,
 	});
 	printNewFunction(props, result);
 };
 
-export const printNewFunction = (
+/** `own`, once the project has everything that the template imports. */
+const withImports = async (
+	own: Registry,
+	entry: RegistryIndexEntry,
+	projectRoot: string,
+): Promise<Registry> => {
+	const loaded = await own.load(entry);
+	const missing = missingImports(projectRoot, loaded.sources);
+	if (missing.length > 0) {
+		throw new Error(
+			`${entry.id} imports ${missing.join(" and ")}, which this project doesn't have. Nothing was changed.`,
+		);
+	}
+	return { ...own, load: async () => loaded };
+};
+
+const printNewFunction = (
 	props: OutputProps,
 	result: ScaffoldFromTemplateResult,
 ): void => {
@@ -830,7 +968,7 @@ export const printNewFunction = (
 		log.info("Cancelled; no files were changed.");
 		return;
 	}
-
+	if (result.install === "failed") process.exitCode = 1;
 	if (structured(props)) {
 		writer(props).end(
 			{
@@ -856,4 +994,38 @@ export const printNewFunction = (
 	}
 
 	printInitDone(formatNewFunctionDone(result));
+};
+
+/** The same keys as for a template, with `template: null`. A person has read the steps already. */
+const printOwnFunction = (
+	props: OutputProps,
+	{ edit, configPath, created, install, nextSteps }: AddedToConfig,
+): void => {
+	if (install === "failed") process.exitCode = 1;
+	if (!structured(props) || edit.kind !== "function") return;
+	const source = displayPath(
+		resolve(dirname(configPath), edit.source),
+		process.cwd(),
+	);
+	writer(props).end(
+		{
+			template: null,
+			runtime: edit.python ? "python314" : "nodejs24",
+			layout: null,
+			operations: [],
+			routes: null,
+			functions: [{ slug: edit.slug, name: edit.name, source }],
+			directory: dirname(source),
+			config: {
+				path: displayPath(configPath, process.cwd()),
+				action: created ? "created" : "updated",
+			},
+			dependencies: [],
+			installed: install === "installed",
+			environment: [],
+			env_example: null,
+			next_steps: nextSteps,
+		},
+		{ fields: NEW_FUNCTION_FIELDS },
+	);
 };

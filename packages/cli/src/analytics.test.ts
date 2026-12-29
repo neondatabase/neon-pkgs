@@ -288,26 +288,6 @@ describe("getAnalyticsEventProperties", () => {
 		}
 	});
 
-	it("tells functions add with a template apart, without the ID that was typed", () => {
-		const added = getAnalyticsEventProperties({
-			_: ["functions", "add"],
-			template: "typed-id",
-		});
-		expect(added).toMatchObject({
-			command: "functions add",
-			from_template: true,
-		});
-		expect(JSON.stringify(added)).not.toContain("typed-id");
-		for (const args of [
-			{ _: ["functions", "add"] },
-			{ _: ["functions", "new"], template: "typed-id" },
-		]) {
-			expect(getAnalyticsEventProperties(args)).not.toHaveProperty(
-				"from_template",
-			);
-		}
-	});
-
 	it("does not append prompt on a command that is not ask", () => {
 		expect(
 			getAnalyticsEventProperties({

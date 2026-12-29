@@ -331,7 +331,7 @@ const closestChoice = (
 	return closest && closest[1] <= 2 ? closest[0] : undefined;
 };
 
-const editDistance = (left: string, right: string): number => {
+export const editDistance = (left: string, right: string): number => {
 	let previous = Array.from(
 		{ length: right.length + 1 },
 		(_, index) => index,
