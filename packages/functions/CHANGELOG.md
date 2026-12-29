@@ -1,5 +1,11 @@
 # @neondatabase/functions
 
+## 0.12.2
+
+### Patch Changes
+
+- 73db8ff: The type error of `toFunction` names the API groups that have no handlers, such as `No handlers for the group "tasks" of the API "app"`.
+
 ## 0.12.1
 
 ### Patch Changes
