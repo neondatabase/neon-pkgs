@@ -98,7 +98,7 @@ export function assertTestEnvironment(
 	if (overridden.length > 0 && (isLinkedBranch || keys.some(isFromFiles)))
 		throw overrideError(
 			overridden,
-			" To test on another database, unset the variable and set it in .env.test.local.",
+			" To test on another database, unset the variable and set it only for the tests, in test.env or in a .env.test.local that they load.",
 		);
 }
 

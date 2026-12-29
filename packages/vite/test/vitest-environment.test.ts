@@ -63,7 +63,7 @@ test("a variable of the shell that would replace one of the linked branch stops 
 	const { DATABASE_URL, NEON_BRANCH_ID } = otherBranch;
 	const { code, output } = await runTests(root, { DATABASE_URL });
 	expect(output).toContain(
-		"Your environment overrides DATABASE_URL with a value that is not the linked branch's. Unset it, or run `neon env pull` when the environment is right. To test on another database, unset the variable and set it in .env.test.local.",
+		"Your environment overrides DATABASE_URL with a value that is not the linked branch's. Unset it, or run `neon env pull` when the environment is right. To test on another database, unset the variable and set it only for the tests, in test.env or in a .env.test.local that they load.",
 	);
 	expect(output).not.toMatch(/the test uses|secret|pass@/);
 	expect(code).toBe(1);
