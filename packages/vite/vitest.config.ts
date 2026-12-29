@@ -7,6 +7,9 @@ export default defineConfig({
 			include: ["src"],
 			reporter: ["html", "lcov"],
 		},
+		// Functions take the first free port from 8787 up. Another file would take the one that a
+		// test has just closed.
+		fileParallelism: false,
 		include: ["test/**/*.test.ts"],
 		setupFiles: ["console-fail-test/setup"],
 		testTimeout: 60_000,
