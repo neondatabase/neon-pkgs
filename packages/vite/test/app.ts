@@ -50,6 +50,8 @@ export const viteConfig = (
 ): InlineConfig => ({
 	configFile: false,
 	// Vite restarts for a dotenv file it sees appear, and the fixture was written just now.
+	// Tests run in parallel, and the default is one directory for the package.
+	cacheDir: join(root, "node_modules/.vite"),
 	envDir: join(root, "shared"),
 	logLevel: "silent",
 	plugins: [neon()],

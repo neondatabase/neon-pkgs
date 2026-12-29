@@ -2,6 +2,8 @@ import { mkdir, rm } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import * as esbuild from "esbuild";
+import type { Shape } from "../client/find-unknown-field.js";
+import { type Ast, shapesOf } from "./shapes-of.js";
 
 export type Endpoint =
 	| {
@@ -11,6 +13,8 @@ export type Endpoint =
 			payload?: {
 				contentType: string;
 				encoding: "FormUrlEncoded" | "Json" | "Multipart" | "Text";
+				/** Only in development, for a payload in JSON. */
+				shapes?: Shape[];
 			};
 	  }
 	| { path: string; unsupported: string };
@@ -29,6 +33,7 @@ export interface EndpointManifest {
 export async function readEndpoints(
 	projectDir: string,
 	apiPath: string,
+	{ withShapes }: { withShapes: boolean },
 ): Promise<EndpointManifest> {
 	// Inside node_modules, the packages left out of the bundle resolve from the project.
 	const outDir = join(projectDir, "node_modules/.neon-vite");
@@ -49,11 +54,26 @@ export async function readEndpoints(
 				resolveDir: projectDir,
 			},
 		});
-		const module: { default: EndpointManifest["endpoints"] } = await import(
+		const module: { default: Record<string, Evaluated> } = await import(
 			pathToFileURL(outfile).href
 		);
+		const describe = ({ readAst, ...endpoint }: Evaluated): Endpoint =>
+			readAst && withShapes && "payload" in endpoint && endpoint.payload
+				? {
+						...endpoint,
+						payload: {
+							...endpoint.payload,
+							shapes: shapesOf(readAst()),
+						},
+					}
+				: endpoint;
 		return {
-			endpoints: module.default,
+			endpoints: Object.fromEntries(
+				Object.entries(module.default).map(([name, endpoint]) => [
+					name,
+					describe(endpoint),
+				]),
+			),
 			files: Object.keys(metafile.inputs)
 				.filter((path) => path !== "<stdin>")
 				.map((path) => resolve(projectDir, path)),
@@ -63,7 +83,11 @@ export async function readEndpoints(
 	}
 }
 
+/** `readAst` returns the schema of a payload in JSON. */
+type Evaluated = Endpoint & { readAst?: () => Ast };
+
 const describeApi = (apiPath: string) => `
+import { Schema } from "effect";
 import { HttpApi, HttpApiSchema } from "effect/http-api";
 import * as definition from ${JSON.stringify(apiPath)};
 
@@ -92,6 +116,9 @@ function describe({ method, path, payload }, successes) {
 	if (!first || method === "GET" || method === "HEAD" || method === "OPTIONS") return { method, path };
 	const { _tag: encoding, contentType } = first.encoding;
 	if (encoding === "Stream" || encoding === "Uint8Array") return { path, unsupported: "takes bytes or a stream" };
-	return { method, path, payload: { contentType, encoding } };
+	const readAst = encoding === "Json"
+		? () => Schema.toEncoded(Schema.toCodecJson(Schema.Union(first.schemas))).ast
+		: undefined;
+	return { method, path, readAst, payload: { contentType, encoding } };
 }
 `;
