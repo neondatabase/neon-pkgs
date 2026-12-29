@@ -68,11 +68,41 @@ export const readFile = (path: string): string | undefined =>
 
 /** Every variable of the linked branch that `neon.ts` implies. */
 export const branchVariables = (project: Project): Variables =>
-	readVariables(
-		project,
-		policyEnvKeys(
-			resolveConfig(project.config, { name: "local", exists: false }),
-		),
+	readVariables(project, branchKeys(project));
+
+const branchKeys = ({ config }: Project): string[] =>
+	policyEnvKeys(resolveConfig(config, { name: "local", exists: false }));
+
+/**
+ * Fails when tests would run on two branches: some of the variables in `used`, which the tests
+ * get, are from the dotenv files, and the environment replaces others. `neon verify` sets every
+ * variable of a temporary branch, and an empty one for a service that the branch lacks.
+ */
+export function assertTestEnvironment(
+	project: Project,
+	used: NodeJS.Dict<string>,
+): void {
+	const { dotenv } = project;
+	const { id } = NEON_ENV_VAR_KEYS.branch;
+	// The files are not there, as in CI, or the tests don't load them.
+	if (!dotenv[id] || used[id] === undefined) return;
+	const keys = branchKeys(project).filter((key) => dotenv[key]);
+	const isOtherBranch = used[id] !== dotenv[id];
+	if (isOtherBranch && keys.every((key) => process.env[key] !== undefined))
+		return;
+	// A value that only the tests have is on purpose, from `.env.test.local` or `vite.config.ts`.
+	const overridden = keys.filter(
+		(key) =>
+			used[key] &&
+			used[key] !== dotenv[key] &&
+			used[key] === process.env[key],
+	);
+	if (overridden.length > 0) throw overrideError(overridden);
+}
+
+const overrideError = (keys: string[]) =>
+	new Error(
+		`Your environment overrides ${keys.join(", ")} with a value that is not the linked branch's. Unset it, or run \`neon env pull\` when the environment is right.`,
 	);
 
 /** The variables that the URLs of the linked branch are made of. */
@@ -111,11 +141,7 @@ function readVariables(
 	const overridden = keys.filter(
 		(key) => process.env[key] && process.env[key] !== source[key],
 	);
-	if (overridden.length > 0) {
-		throw new Error(
-			`Your environment overrides ${overridden.join(", ")} with a value that is not the linked branch's. Unset it, or run \`neon env pull\` when the environment is right.`,
-		);
-	}
+	if (overridden.length > 0) throw overrideError(overridden);
 	return Object.fromEntries(keys.map((key) => [key, source[key] ?? ""]));
 }
 

@@ -52,6 +52,19 @@ The plugin reads the closest `neon.ts`. Link a branch and pull its variables fir
 
 Startup stops, and names the variable, when one is missing, belongs to a branch other than the linked one, or is overridden by a different value in your shell.
 
+### Tests
+
+Tests that write to the linked branch need the variables of `.env.local`, for example with `loadEnv` in `vite.config.ts`:
+
+```ts
+export default defineConfig({
+  plugins: [neon()],
+  test: { env: loadEnv("test", import.meta.dirname, "") },
+});
+```
+
+Vitest then stops before the first test when the shell overrides some of the branch's variables, such as an exported `DATABASE_URL`. The tests would write to two databases. They run when the environment has every variable of another branch, as with `neon verify --temporary-branch`, and in CI without a `.env.local`. To use another database on purpose, set it in `.env.test.local`.
+
 A Function named `web` is the built frontend, so Vite takes its place. Python Functions are skipped with a warning.
 
 ## `functionUrl`
