@@ -353,13 +353,14 @@ const linkAndCreateBranch = async (props: LinkProps): Promise<void> => {
 
 	const { handler: checkout } = await import("./checkout.js");
 	const linked = readContextFile(contextFile);
+	const orgId = inputs.orgId ?? linked.orgId;
 	// For the pull after a checkout, `config` is the path of a neon.ts.
 	const { config: _offerConfig, ...rest } = props;
 	try {
 		await checkout({
 			...rest,
 			projectId: linked.projectId,
-			...(linked.orgId ? { orgId: linked.orgId } : {}),
+			...(orgId ? { orgId } : {}),
 			id: name,
 			create: true,
 		});
