@@ -61,6 +61,7 @@ describe.sequential("e2e: neon checkout --create with variables of Functions", (
 			env: {
 				NEON_E2E_FIRST: { value: process.env.NEON_E2E_FIRST, required: true },
 				NEON_E2E_SECOND: { value: process.env.NEON_E2E_SECOND, required: true },
+				NEON_E2E_HOOK: { value: process.env.NEON_E2E_HOOK_LIVE ?? "none", required: true },
 				NEON_E2E_RATE: { value: process.env.NEON_E2E_RATE ?? "1", required: true },
 				NEON_E2E_DEFAULT: { value: process.env.NEON_E2E_DEFAULT, required: "default-branch" },
 				NEON_E2E_LOG: "info",
@@ -112,6 +113,7 @@ export default defineConfig({
 				NEON_E2E_FIRST: "",
 				NEON_E2E_DEFAULT: "set",
 				NEON_E2E_LOG: "debug",
+				NEON_E2E_OTHER: "1",
 			},
 		],
 	] satisfies [
@@ -139,6 +141,12 @@ export default defineConfig({
 
 	it.each([
 		["a variable is set", [], { NEON_E2E_FIRST: "one" }, false],
+		[
+			"a variable is set under another name",
+			[],
+			{ NEON_E2E_HOOK_LIVE: "whsec_0123456789" },
+			true,
+		],
 		["--env is passed", ["--env", "part.env"], {}, false],
 		["--env has none of them", ["--env", "empty.env"], {}, true],
 		// `--env "$FILE"` in a script where FILE is unset.

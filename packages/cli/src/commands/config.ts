@@ -2429,6 +2429,10 @@ const unpreparedVariables = (
 	config: Config,
 	{ branchName, env: envFile }: { branchName: string; env?: string },
 ): string[] => {
+	// Under another name, a short value such as a fallback of "1" would match by accident.
+	const isFromOutside = (key: string, value: string) =>
+		value === process.env[key] ||
+		(value.length >= 8 && Object.values(process.env).includes(value));
 	const prepared =
 		envFile !== undefined ||
 		Object.values(authoredFunctions(config)).some(({ env }) =>
@@ -2437,7 +2441,7 @@ const unpreparedVariables = (
 					typeof entry === "string"
 						? entry
 						: entry.required === true && entry.value;
-				return Boolean(value) && value === process.env[key];
+				return value ? isFromOutside(key, value) : false;
 			}),
 		);
 	if (prepared) return [];
@@ -2508,7 +2512,7 @@ export const createBranchFromPolicyOnCheckout = async (props: {
 	const warnFunctionsLeftOut = (branchName: string) => {
 		if (unset.length === 0) return;
 		log.warning(
-			"Branch %s was created without a deploy of the Functions in neon.ts (%s), because these variables are unset: %s. Functions that it has from its parent branch keep running. To deploy yours, set the variables and run `%s deploy`.",
+			"Branch %s was created without a deploy of the Functions in neon.ts (%s), because these variables are unset: %s. Functions that it has from its parent branch keep running, with the variables of that branch. To deploy yours, set the variables and run `%s deploy`.",
 			branchName,
 			Object.keys(authoredFunctions(config)).join(", "),
 			unset.join(", "),
