@@ -134,7 +134,7 @@ const checkMissing = (
 		missing.length === 0 ? missing : withoutOtherJournals(dir, missing);
 	if (unexplained.length === 0) return undefined;
 	const cwd = process.cwd();
-	const removed = removedFromCheckout(dir, unexplained);
+	const removed = removedFromCheckout(dir, unexplained, pending);
 	const unknown = unexplained.filter(
 		({ createdAt }) => !removed?.names.has(createdAt),
 	);

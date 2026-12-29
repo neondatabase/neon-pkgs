@@ -44,7 +44,7 @@ export type Removed = {
 	commit: string;
 	/** Their files, when a checkout of these from `commit` restores them and overwrites nothing. */
 	files?: string[];
-	/** Names in the folder that `commit` doesn't have, generated without them. */
+	/** Pending migrations that `commit` doesn't have, generated without them. */
 	generatedWithout: string[];
 };
 
@@ -56,6 +56,7 @@ export type Removed = {
 export const removedFromCheckout = (
 	dir: string,
 	missing: readonly AppliedMigration[],
+	pending: readonly SourceMigration[] = [],
 ): Removed | undefined => {
 	const newestFirst = [...missing].sort((a, b) => b.createdAt - a.createdAt);
 	for (const { createdAt } of newestFirst) {
@@ -73,18 +74,17 @@ export const removedFromCheckout = (
 			`${name}.sql`,
 			`meta/${name.split("_")[0]}_snapshot.json`,
 		]);
-		const generatedWithout = [...folder]
-			.filter(([time]) => !before.has(time))
-			.map(([, name]) => name);
 		// The commit's journal replaces the one in the folder, so it can't differ in anything else.
 		const isExact =
-			generatedWithout.length === 0 &&
 			before.size === folder.size + names.size &&
+			[...folder].every(([time, name]) => before.get(time) === name) &&
 			!files.some((file) => existsSync(join(dir, file)));
 		return {
 			names,
 			commit: git(["rev-parse", "--short", commit], dir) ?? commit,
-			generatedWithout,
+			generatedWithout: pending
+				.filter(({ createdAt = 0 }) => !before.has(createdAt))
+				.map(({ name }) => name),
 			...(isExact ? { files: [...files, JOURNAL] } : {}),
 		};
 	}
@@ -201,32 +201,37 @@ const namesByTime = (journal: string | undefined): Map<number, string> => {
 	}
 };
 
+const folderName = (cwd: string, dir: string): string =>
+	`${relative(cwd, dir) || "."}/`;
+
+const PARTS = "its .sql file, its snapshot and its entry in meta/_journal.json";
+const PARTS_OF_SEVERAL =
+	"their .sql files, their snapshots and their entries in meta/_journal.json";
+
+const partsOf = ({ length }: readonly unknown[]): string =>
+	length === 1 ? PARTS : PARTS_OF_SEVERAL;
+
 export const removedReason = (
 	cwd: string,
 	dir: string,
 	{ names, commit, files, generatedWithout }: Removed,
 ): string => {
-	const folder = relative(cwd, dir) || ".";
 	const tags = [...names.values()];
-	const [was, it, its, s] =
-		tags.length === 1
-			? ["was", "it", "its", ""]
-			: ["were", "them", "their", "s"];
-	const paths = files?.map((file) =>
-		quoteFlagValue(relative(cwd, join(dir, file))),
-	);
+	const [was, it] = tags.length === 1 ? ["was", "it"] : ["were", "them"];
+	const restore = files
+		? [
+				`Restore ${it}:`,
+				`git checkout ${commit} -- ${files.map((file) => quoteFlagValue(relative(cwd, join(dir, file)))).join(" ")}`,
+			]
+		: generatedWithout.length === 0
+			? [`Restore ${partsOf(tags)} as of commit ${commit}.`]
+			: [
+					`Delete ${generatedWithout.join(", ")}, generated without ${it}: ${partsOf(generatedWithout)}.`,
+					`Then restore the same of ${tags.join(", ")} as of commit ${commit}, and generate your change again.`,
+				];
 	return [
-		`The branch has applied ${tags.join(", ")}, which ${was} removed from ${folder}.`,
-		...(paths
-			? [`Restore ${it}:`, `git checkout ${commit} -- ${paths.join(" ")}`]
-			: [
-					`Restore ${its} .sql file${s}, snapshot${s} and entr${s ? "ies" : "y"} in meta/_journal.json as of commit ${commit}.`,
-				]),
-		...(generatedWithout.length === 0
-			? []
-			: [
-					`${generatedWithout.join(", ")} ${generatedWithout.length === 1 ? "was" : "were"} generated without ${it}, so generate again after that.`,
-				]),
+		`The branch has applied ${tags.join(", ")}, which ${was} removed from ${folderName(cwd, dir)}.`,
+		...restore,
 		"To roll back a deploy, revert the code and keep the migrations.",
 	].join("\n");
 };
@@ -236,11 +241,14 @@ export const unknownWarning = (
 	dir: string,
 	missing: readonly AppliedMigration[],
 ): string => {
-	const folder = relative(cwd, dir) || ".";
 	const times = missing
 		.map(({ createdAt }) =>
 			new Date(createdAt).toISOString().slice(0, 16).replace("T", " "),
 		)
 		.join(", ");
-	return `The branch has applied ${missing.length === 1 ? "a migration that isn't" : `${missing.length} migrations that aren't`} in ${folder}, generated at ${times} UTC. If somebody else deployed it, pull their changes. If it was removed here, restore its .sql file, its snapshot and its entry in meta/_journal.json.`;
+	const [what, it, was] =
+		missing.length === 1
+			? ["a migration that isn't", "it", "it was"]
+			: [`${missing.length} migrations that aren't`, "them", "they were"];
+	return `The branch has applied ${what} in ${folderName(cwd, dir)}, generated at ${times} UTC. If somebody else deployed ${it}, pull their changes. If ${was} removed here, restore ${partsOf(missing)}.`;
 };

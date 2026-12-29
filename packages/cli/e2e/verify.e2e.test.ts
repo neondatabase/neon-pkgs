@@ -298,7 +298,7 @@ describe.sequential("e2e — neon verify against the real API", () => {
 			expect(stdout, stderr).toBe("No pending migrations.\n");
 			expect(code).toBe(0);
 			expect(stderr).toContain(
-				"WARNING: The branch has applied a migration that isn't in drizzle, generated at 2026-01-02 10:01 UTC. If somebody else deployed it, pull their changes.",
+				"WARNING: The branch has applied a migration that isn't in drizzle/, generated at 2026-01-02 10:01 UTC. If somebody else deployed it, pull their changes.",
 			);
 		});
 
@@ -314,7 +314,7 @@ describe.sequential("e2e — neon verify against the real API", () => {
 			const { code, stdout } = await verify("--temporary-branch");
 			expect(
 				stdout,
-			).toBe(`removed migration  FAIL          The branch has applied 0001_add_rank, which was removed from drizzle.
+			).toBe(`removed migration  FAIL          The branch has applied 0001_add_rank, which was removed from drizzle/.
                                  Restore it:
                                  ${restore}
                                  To roll back a deploy, revert the code and keep the migrations.

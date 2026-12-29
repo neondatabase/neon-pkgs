@@ -201,8 +201,16 @@ describe("with a repository", () => {
 	test("prints a command only when it overwrites nothing", () => {
 		const added = commit("db", [1001, 1002]);
 		commit("db", [1001]);
-		const reason = () => {
-			const found = removedFromCheckout(dir, [at(1002)]);
+		const reason = (...pending: number[]) => {
+			const found = removedFromCheckout(
+				dir,
+				[at(1002)],
+				pending.map((time) => ({
+					...at(time),
+					name: `m${time}`,
+					statements: [],
+				})),
+			);
 			if (!found) throw new Error("not found");
 			return removedReason(root, dir, found);
 		};
@@ -212,13 +220,27 @@ describe("with a repository", () => {
 		expect(git("diff", added)).toBe("");
 
 		journal("db", [1001, 1009]);
-		expect(reason()).toContain(
-			`Restore its .sql file, snapshot and entry in meta/_journal.json as of commit ${added}.\nm1009 was generated without it, so generate again after that.`,
+		expect(reason(1009)).toBe(
+			`The branch has applied m1002, which was removed from db/.
+Delete m1009, generated without it: its .sql file, its snapshot and its entry in meta/_journal.json.
+Then restore the same of m1002 as of commit ${added}, and generate your change again.
+To roll back a deploy, revert the code and keep the migrations.`,
 		);
-		expect(reason()).not.toContain("git checkout");
+		// The branch has applied m1009 too, so it stays.
+		expect(reason()).toContain(
+			`Restore its .sql file, its snapshot and its entry in meta/_journal.json as of commit ${added}.`,
+		);
+		expect(reason()).not.toMatch(/Delete|git checkout/);
 
 		journal("db", [1001]);
 		writeFileSync(join(dir, "m1002.sql"), "mine");
+		expect(reason()).not.toContain("git checkout");
+		rmSync(join(dir, "m1002.sql"));
+		expect(reason()).toContain("git checkout");
+		writeFileSync(
+			join(dir, "meta", "_journal.json"),
+			JSON.stringify({ entries: [{ when: 1001, tag: "renamed" }] }),
+		);
 		expect(reason()).not.toContain("git checkout");
 	});
 
