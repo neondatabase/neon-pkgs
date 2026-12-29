@@ -28,6 +28,7 @@ export const templatesHelp = async (): Promise<string | undefined> => {
 		boolean: ["help"],
 		string: ["config-dir"],
 		alias: { help: ["h"] },
+		configuration: { "duplicate-arguments-array": false },
 	});
 	if (!args.help) return undefined;
 	const path = join(args["config-dir"] || defaultDir, CACHE_FILE);
