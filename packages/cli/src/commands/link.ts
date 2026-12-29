@@ -64,6 +64,8 @@ export type LinkProps = CommonProps & {
 	projectName?: string;
 	regionId?: string;
 	branch?: string;
+	/** `--branch` names a branch to create, so the link itself pins another one. */
+	create?: boolean;
 	params?: string;
 	yes: boolean;
 	clear: boolean;
@@ -137,6 +139,13 @@ export const builder = (argv: yargs.Argv) =>
 					"Branch name or ID to pin in the context (resolved to its name before writing).",
 				type: "string",
 			},
+			create: {
+				describe:
+					"Create the branch named by --branch if it does not exist, then check it out as " +
+					"`checkout --create` does. Also works with --project-name, for a new project with a branch of your own.",
+				type: "boolean",
+				default: false,
+			},
 			params: {
 				describe:
 					'JSON object with link parameters, e.g. \'{"orgId":"...","projectId":"..."}\' or \'{"orgId":"...","projectName":"...","regionId":"..."}\'. Flags take precedence over fields in --params.',
@@ -197,6 +206,10 @@ export const builder = (argv: yargs.Argv) =>
 				"Create a new project and link it",
 			],
 			[
+				"$0 link --org-id org-… --project-name my-app --region-id aws-us-east-2 --branch dev --create",
+				"Same, with a new branch dev checked out instead of the default branch",
+			],
+			[
 				"$0 link --branch-id br-…",
 				"Pin a branch in the already-linked project",
 			],
@@ -238,6 +251,8 @@ export const runLink = async (
 	}
 
 	const inputs = parseInputs(props);
+	// It does not exist yet. `linkAndCreateBranch` creates it once the project is linked.
+	if (props.create) inputs.branch = undefined;
 	validateInputs(inputs);
 	const existing = readContextFile(props.contextFile);
 
@@ -300,7 +315,81 @@ const nestedAppTarget = (props: LinkProps): LinkProps => {
 	return { ...props, contextFile: resolve(app.dir, CONTEXT_FILE) };
 };
 
-export const handler = (props: LinkProps) => runLink(nestedAppTarget(props));
+export const handler = async (props: LinkProps): Promise<void> => {
+	const target = nestedAppTarget(props);
+	await (props.create ? linkAndCreateBranch(target) : runLink(target));
+};
+
+const linkAndCreateBranch = async (props: LinkProps): Promise<void> => {
+	const { contextFile } = props;
+	const inputs = parseInputs(props);
+	const name = branchNameToCreate(props, inputs);
+	const existing = readContextFile(contextFile);
+	const describesNewProject = Boolean(inputs.projectName || inputs.regionId);
+	const projectId =
+		inputs.projectId ??
+		(describesNewProject ? undefined : existing.projectId);
+
+	// In the project that is linked already, the current pin stays until the branch exists.
+	let linked: LinkResult = { created: false };
+	if (!projectId || projectId !== existing.projectId || inputs.orgId) {
+		const result = await runLink({
+			...props,
+			...(projectId ? { projectId } : {}),
+			// The checkout pulls the variables of the new branch.
+			deferEnvPull: true,
+		});
+		if (!result) return;
+		linked = result;
+	}
+
+	const { handler: checkout } = await import("./checkout.js");
+	const { projectId: linkedProject, orgId } = readContextFile(contextFile);
+	// For the pull after a checkout, `config` is the path of a neon.ts.
+	const { config: _offerConfig, ...rest } = props;
+	try {
+		await checkout({
+			...rest,
+			projectId: linkedProject,
+			...(orgId ? { orgId } : {}),
+			id: name,
+			create: true,
+		});
+	} catch (error) {
+		const pinned = contextBranch(readContextFile(contextFile));
+		if (linked.created && pinned !== name) {
+			log.info(
+				"Project %s was created and is linked, on its branch %s. Continue with `%s checkout %s --create`. Another `%s link` would create a second project.",
+				linkedProject,
+				pinned,
+				getCliName(),
+				quoteFlagValue(name),
+				getCliName(),
+			);
+		}
+		throw error;
+	}
+};
+
+const branchNameToCreate = (props: LinkProps, { branch }: Inputs): string => {
+	const name = branch?.trim();
+	if (!name) {
+		throw new Error(
+			`--create needs the name of the branch, such as \`${getCliName()} link --branch dev --create\`.`,
+		);
+	}
+	if (looksLikeBranchId(name)) {
+		throw new Error(
+			"--create needs a name for the new branch. Neon assigns the ID.",
+		);
+	}
+	if (props.clear || !props.checks) {
+		throw new Error(
+			`--create can't be used with ${props.clear ? "--clear" : "--no-checks"}, because it needs the Neon API.`,
+		);
+	}
+	return name;
+};
 
 // ----------------------------------------------------------------------------
 // Input parsing & validation
@@ -392,6 +481,8 @@ const orgNeedsProjectError = (
 
 const sessionRetryFlags = (props: LinkProps): string => {
 	const flags: string[] = [];
+	const { branch } = props.create ? parseInputs(props) : {};
+	if (branch) flags.push(`--branch ${quoteFlagValue(branch)} --create`);
 	if (props.contextFile) {
 		flags.push(`--context-file ${quoteFlagValue(props.contextFile)}`);
 	}
@@ -811,7 +902,7 @@ const resolveBranchFromList = async (
 		}
 		return resolution(only);
 	}
-	if (props.yes) {
+	if (props.yes || props.create) {
 		const def = branches.find((b: Branch) => b.default);
 		if (!def) {
 			return failWithBranchCandidates(
@@ -1646,7 +1737,7 @@ const maybeOfferConfigInit = async (
 	// The neon.ts (and its deps) now exist — pull env again so the local .env
 	// reflects the policy, matching how `link` pulls when a project already ships
 	// a neon.ts. Only meaningful when a branch was pinned (same guard as finalize).
-	if (summary.branch && summary.projectId) {
+	if (summary.branch && summary.projectId && !props.deferEnvPull) {
 		const { config: _offerConfig, ...rest } = props;
 		await autoPullEnvAfterPin(
 			{
