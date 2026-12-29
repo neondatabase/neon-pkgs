@@ -173,6 +173,27 @@ describe.sequential("e2e — the branch neon verify writes to", () => {
 		return runCli(["verify", ...args], optionsWith({ MARK: mark }));
 	};
 
+	/** A run whose tests have written and then wait, until Ctrl-C. */
+	const startAndWait = (mark: string) => {
+		rmSync(join(app, "wrote"), { force: true });
+		const child = spawnCli(
+			["verify"],
+			optionsWith({ MARK: mark, STOP: "1" }),
+		);
+		let stderr = "";
+		child.stderr.on("data", (chunk) => {
+			stderr += String(chunk);
+		});
+		const closed = new Promise((done) => child.on("close", done));
+		return {
+			written: vi.waitFor(() => expect(hasWritten()).toBe(true), 60_000),
+			interrupt: async () => {
+				child.kill("SIGINT");
+				return { code: await closed, stderr };
+			},
+		};
+	};
+
 	const update = async ({ id }: Branch, branch: { protected: boolean }) => {
 		await apiRequest(`/projects/${projectId}/branches/${id}`, {
 			method: "PATCH",
@@ -236,18 +257,9 @@ describe.sequential("e2e — the branch neon verify writes to", () => {
 
 	it("leaves main as it was after Ctrl-C", async () => {
 		link("main");
-		rmSync(join(app, "wrote"), { force: true });
-		const child = spawnCli(
-			["verify"],
-			optionsWith({ MARK: "interrupted", STOP: "1" }),
-		);
-		let stderr = "";
-		child.stderr.on("data", (chunk) => {
-			stderr += String(chunk);
-		});
-		await vi.waitFor(() => expect(hasWritten()).toBe(true), 60_000);
-		child.kill("SIGINT");
-		const code = await new Promise((done) => child.on("close", done));
+		const run = startAndWait("interrupted");
+		await run.written;
+		const { code, stderr } = await run.interrupt();
 		expect(stderr).toMatch(
 			/Deleted branch verify-\w+\.\nERROR: Interrupted/,
 		);
@@ -315,11 +327,22 @@ describe.sequential("e2e — the branch neon verify writes to", () => {
 			policy.replace("defineConfig({", "defineConfig({ auth: true,"),
 		);
 		try {
-			const passed = await verify("auth");
-			expect(passed.stdout, passed.stderr).toBe(
-				"type check  ok\ntests       ok\n",
+			const run = startAndWait("auth");
+			await run.written;
+			const child = (await listBranches()).find(({ name }) =>
+				name.startsWith("verify-"),
 			);
-			expect(passed.stderr).toContain(
+			expect(
+				await runCliJson([
+					...webhook,
+					"get",
+					"--project-id",
+					projectId,
+					"--branch",
+					child?.id ?? "",
+				]),
+			).toMatchObject({ enabled: false });
+			expect((await run.interrupt()).stderr).toContain(
 				"Turned off the Neon Auth webhook on the temporary branch.",
 			);
 			expect(
