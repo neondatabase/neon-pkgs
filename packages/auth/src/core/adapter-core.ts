@@ -16,10 +16,12 @@ import { createAdapterClientInfoInjector } from "../utils/client-info";
 import type { NeonAuthAdapterName } from "./adapter-name";
 import { createHttpResponseError } from "./better-auth-helpers";
 import {
+	BETTER_AUTH_METHODS_CACHE,
 	BETTER_AUTH_METHODS_HOOKS,
 	BETTER_AUTH_METHODS_IN_FLIGHT_REQUESTS,
 	deriveBetterAuthMethodFromUrl,
 	initBroadcastChannel,
+	SESSION_FETCH_GENERATIONS,
 } from "./better-auth-methods";
 import { fetchLinkResult } from "./link-result";
 
@@ -105,9 +107,17 @@ export abstract class NeonAuthAdapterCore {
 					const betterAuthMethod = deriveBetterAuthMethodFromUrl(
 						url.toString(),
 					);
+					const recordFetchGeneration = (generation: number) => {
+						if (betterAuthMethod === "getSession" && init) {
+							SESSION_FETCH_GENERATIONS.set(init, generation);
+						}
+					};
 					// Skip deduplication if X-Force-Fetch header is present
 					if (headers.has(FORCE_FETCH_HEADER)) {
 						headers.delete(FORCE_FETCH_HEADER);
+						recordFetchGeneration(
+							BETTER_AUTH_METHODS_CACHE.currentGeneration(),
+						);
 						const response = await send(url, { ...init, headers });
 						if (betterAuthMethod) {
 							await BETTER_AUTH_METHODS_HOOKS[
@@ -130,6 +140,9 @@ export abstract class NeonAuthAdapterCore {
 							betterAuthMethod
 						].beforeFetch?.(url, init);
 						if (response) {
+							recordFetchGeneration(
+								BETTER_AUTH_METHODS_CACHE.currentGeneration(),
+							);
 							return response;
 						}
 					}
@@ -139,11 +152,24 @@ export abstract class NeonAuthAdapterCore {
 					const body = init?.body || "";
 					const key = `${method}:${url}:${body}`;
 
-					const response =
+					// A caller that joins an in-flight request inherits the
+					// generation that request started at, not its own.
+					const { response, generation } =
 						await BETTER_AUTH_METHODS_IN_FLIGHT_REQUESTS.deduplicate(
 							key,
-							() => send(url, { ...init, headers }),
+							async () => {
+								const startedAt =
+									BETTER_AUTH_METHODS_CACHE.currentGeneration();
+								return {
+									response: await send(url, {
+										...init,
+										headers,
+									}),
+									generation: startedAt,
+								};
+							},
 						);
+					recordFetchGeneration(generation);
 					if (betterAuthMethod) {
 						await BETTER_AUTH_METHODS_HOOKS[
 							betterAuthMethod
@@ -186,6 +212,7 @@ export abstract class NeonAuthAdapterCore {
 						BETTER_AUTH_METHODS_HOOKS[method].onSuccess(
 							responseData,
 							url,
+							SESSION_FETCH_GENERATIONS.get(ctx.request),
 						);
 					}
 

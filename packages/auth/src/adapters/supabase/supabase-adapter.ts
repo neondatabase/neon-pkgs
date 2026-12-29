@@ -131,9 +131,17 @@ class SupabaseAuthAdapterImpl
 					.sessionData as CachedSessionData | null;
 				const trigger = message.data.trigger as NeonAuthChangeEvent;
 
-				// Update cache with session data (already in Better Auth format)
+				// Update cache with session data (already in Better Auth format).
+				// A dropped session is stale for a pending sign-in, so this tab's
+				// subscribers are not told about it either.
 				if (sessionData) {
-					BETTER_AUTH_METHODS_CACHE.setCachedSession(sessionData);
+					if (
+						!BETTER_AUTH_METHODS_CACHE.adoptBroadcastSession(
+							sessionData,
+						)
+					) {
+						return;
+					}
 				} else {
 					BETTER_AUTH_METHODS_CACHE.clearSessionCache();
 				}

@@ -29,10 +29,15 @@ export class SessionCacheManager {
 	private lastSessionData: CachedSessionData | null = null;
 	private invalidated = false;
 	/**
-	 * The user a verified two-factor challenge signed in, until a fetched
-	 * session for that user delivers SIGNED_IN.
+	 * The user a verified two-factor challenge signed in, until a session that
+	 * reflects the server after that verify delivers SIGNED_IN, or an explicit
+	 * auth operation in this tab supersedes it.
 	 */
 	private pendingSignInUserId: string | undefined;
+	/** Bumped at every verify that records a pending sign-in. */
+	private generation = 0;
+	/** The generation of the verify that recorded the pending sign-in. */
+	private pendingGeneration = 0;
 	/**
 	 * The user of the last session this tab knew about. Unlike the cache it
 	 * does not expire with the session token, so a slow enrollment still
@@ -65,9 +70,6 @@ export class SessionCacheManager {
 		// Store current cache data as lastSessionData before updating
 		this.lastSessionData = this.cache.get();
 		this.knownUserId = data.user?.id;
-		// Adopting any session ends a pending two-factor sign-in; otherwise a
-		// verify whose session fetch never lands would block every later one.
-		this.pendingSignInUserId = undefined;
 
 		this.cache.set(data, data.session.token);
 	}
@@ -121,28 +123,69 @@ export class SessionCacheManager {
 	recordTwoFactorVerified(userId: string): void {
 		if (this.knownUserId !== userId) {
 			this.pendingSignInUserId = userId;
+			this.generation += 1;
+			this.pendingGeneration = this.generation;
 		}
 	}
 
 	/**
+	 * The generation a session fetch records when it starts. A fetch whose
+	 * generation is at least the pending verify's started after that verify,
+	 * so its response reflects the server after it.
+	 */
+	currentGeneration(): number {
+		return this.generation;
+	}
+
+	/**
+	 * Adopt a session another tab broadcast. A broadcast has no start time, so
+	 * while a sign-in is pending only the pending user's session is adopted;
+	 * any other is stale and dropped. Returns whether the session was adopted.
+	 */
+	adoptBroadcastSession(data: CachedSessionData): boolean {
+		if (
+			this.pendingSignInUserId !== undefined &&
+			data.user?.id !== this.pendingSignInUserId
+		) {
+			return false;
+		}
+		this.setCachedSession(data);
+		return true;
+	}
+
+	/**
 	 * Store a fetched session and report the auth event it implies.
-	 * While a verified sign-in is pending, only that user's session is
-	 * accepted: a session for anyone else comes from a fetch that started
-	 * before the verify, so it is neither cached nor announced. Otherwise a
-	 * different user than the known one is a sign-in, never a refresh, and
-	 * the previous user's session is dropped rather than kept for comparison.
+	 *
+	 * While a verified sign-in is pending, a fetch started after the verify
+	 * (`fetchGeneration` at least the pending one) reflects the server and is
+	 * accepted for whichever user it returns. A fetch started before it, or
+	 * one with no recorded start, is accepted only for the pending user;
+	 * anything else is stale and neither cached nor announced. The pending
+	 * user's session is a sign-in, and so is any user other than the known
+	 * one, which also drops the previous user's session.
 	 */
 	applyFetchedSession(
 		data: CachedSessionData,
+		fetchGeneration?: number,
 	): "SIGN_IN" | "TOKEN_REFRESH" | null {
 		const pendingUserId = this.pendingSignInUserId;
-		if (pendingUserId !== undefined && data.user?.id !== pendingUserId) {
-			return null;
+		let signIn: boolean;
+		if (pendingUserId === undefined) {
+			signIn = Boolean(
+				this.knownUserId && data.user?.id !== this.knownUserId,
+			);
+		} else if (data.user?.id === pendingUserId) {
+			signIn = true;
+		} else {
+			const fresh =
+				fetchGeneration !== undefined &&
+				fetchGeneration >= this.pendingGeneration;
+			if (!fresh) {
+				return null;
+			}
+			signIn = data.user?.id !== this.knownUserId;
 		}
-		const switchedUser = Boolean(
-			this.knownUserId && this.knownUserId !== data.user?.id,
-		);
-		if (pendingUserId !== undefined || switchedUser) {
+		if (signIn) {
 			if (this.invalidated) {
 				return null;
 			}
@@ -151,6 +194,7 @@ export class SessionCacheManager {
 			this.setCachedSession(data);
 			return "SIGN_IN";
 		}
+		this.pendingSignInUserId = undefined;
 		const refreshed = this.wasTokenRefreshed(data);
 		this.setCachedSession(data);
 		return refreshed ? "TOKEN_REFRESH" : null;

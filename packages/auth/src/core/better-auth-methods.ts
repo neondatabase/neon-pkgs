@@ -39,6 +39,12 @@ export const BETTER_AUTH_METHODS_IN_FLIGHT_REQUESTS =
 
 export const BETTER_AUTH_METHODS_CACHE = new SessionCacheManager();
 
+/**
+ * The session-cache generation each get-session request started at, keyed
+ * by the request context that the fetch and its success hook share.
+ */
+export const SESSION_FETCH_GENERATIONS = new WeakMap<object, number>();
+
 export const BETTER_AUTH_ANONYMOUS_TOKEN_CACHE =
 	new AnonymousTokenCacheManager();
 
@@ -66,7 +72,11 @@ type MethodHook = {
 	) => Promise<Response> | null | Response;
 	// biome-ignore lint/suspicious/noConfusingVoidType: hook implementations are bare `() => {}` (void-returning) functions; `undefined` in the union isn't assignable from those the way `void` is.
 	onRequest: (request: RequestContext) => void | RequestContext;
-	onSuccess: (responseData: unknown, url?: string) => void | Promise<void>;
+	onSuccess: (
+		responseData: unknown,
+		url?: string,
+		fetchGeneration?: number,
+	) => void | Promise<void>;
 	/** Runs once the upstream fetch resolves, for 2xx and error statuses alike. */
 	onResponse?: (
 		input: string | URL | globalThis.Request,
@@ -180,6 +190,7 @@ export const BETTER_AUTH_METHODS_HOOKS: Record<string, MethodHook> = {
 	signUp: {
 		onRequest: () => {},
 		onSuccess: (responseData) => {
+			BETTER_AUTH_METHODS_CACHE.clearPendingSignIn();
 			if (isSessionResponseData(responseData)) {
 				const sessionData = {
 					session: responseData.session,
@@ -211,6 +222,7 @@ export const BETTER_AUTH_METHODS_HOOKS: Record<string, MethodHook> = {
 				BETTER_AUTH_METHODS_CACHE.clearPendingSignIn();
 				return;
 			}
+			BETTER_AUTH_METHODS_CACHE.clearPendingSignIn();
 			if (isSessionResponseData(responseData)) {
 				const sessionData = {
 					session: responseData.session,
@@ -236,6 +248,7 @@ export const BETTER_AUTH_METHODS_HOOKS: Record<string, MethodHook> = {
 	updateUser: {
 		onRequest: () => {},
 		onSuccess: (responseData) => {
+			BETTER_AUTH_METHODS_CACHE.clearPendingSignIn();
 			if (isSessionResponseData(responseData)) {
 				const sessionData = {
 					session: responseData.session,
@@ -272,14 +285,16 @@ export const BETTER_AUTH_METHODS_HOOKS: Record<string, MethodHook> = {
 			});
 		},
 		onRequest: forwardSessionVerifier,
-		onSuccess: (responseData) => {
+		onSuccess: (responseData, _url, fetchGeneration) => {
 			if (isSessionResponseData(responseData)) {
 				const sessionData = {
 					session: responseData.session,
 					user: responseData.user,
 				};
-				const change =
-					BETTER_AUTH_METHODS_CACHE.applyFetchedSession(sessionData);
+				const change = BETTER_AUTH_METHODS_CACHE.applyFetchedSession(
+					sessionData,
+					fetchGeneration,
+				);
 				if (change) {
 					emitAuthEvent({ type: change, data: sessionData });
 				}

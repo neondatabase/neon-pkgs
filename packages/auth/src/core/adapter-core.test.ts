@@ -570,22 +570,44 @@ describe("NeonAuthAdapterCore two-factor client", () => {
 		);
 	});
 
-	test("a session adopted from another tab replaces a pending two-factor sign-in", async () => {
-		vi.useFakeTimers();
-		await BETTER_AUTH_METHODS_HOOKS.twoFactor.onSuccess(
-			{ token: "b-token", user: userSession("u2", "b-token").user },
-			"https://auth.example.com/api/auth/two-factor/verify-totp",
-		);
-		// The Supabase adapter's cross-tab handler adopts a broadcast session this way.
-		BETTER_AUTH_METHODS_CACHE.setCachedSession(
-			userSession("u3", "c-token"),
-		);
-		vi.advanceTimersByTime(SESSION_CACHE_TTL_MS + 1);
+	test("a session fetch started after the verify is accepted for whichever user the server returns", async () => {
+		const postSpy = vi.spyOn(getGlobalBroadcastChannel(), "post");
+		const userB = userSession("u2", "user-b-token");
+		const userC = userSession("u3", "user-c-token");
+		const fetchMock = vi.fn(async (input: string | URL | Request) => {
+			const url = String(input instanceof Request ? input.url : input);
+			if (url.includes("/sign-in/email")) {
+				return Response.json({
+					twoFactorRedirect: true,
+					twoFactorMethods: ["totp"],
+				});
+			}
+			if (url.includes("/two-factor/verify-totp")) {
+				return Response.json({
+					token: "user-b-token",
+					user: userB.user,
+				});
+			}
+			return Response.json(userC);
+		});
+		globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch;
+		const client = new TwoFactorClientAdapter({
+			baseURL: "https://auth.example.com",
+		}).getVanillaClient();
 
-		await BETTER_AUTH_METHODS_HOOKS.getSession.onSuccess(
-			userSession("u3", "c-token"),
-		);
+		await client.signIn.email({
+			email: "b@example.com",
+			password: "pw-12345678",
+		});
+		await client.twoFactor.verifyTotp({ code: "123456" });
+		const session = await client.getSession();
+		await client.getSession();
 
+		expect(session.data?.user.id).toBe("u3");
+		expect(emittedTriggers(postSpy)).toEqual(["SIGNED_IN"]);
+		expect(emitted(postSpy, "SIGNED_IN")[0]).toMatchObject({
+			user: { id: "u3" },
+		});
 		expect(BETTER_AUTH_METHODS_CACHE.getCachedSession()?.user.id).toBe(
 			"u3",
 		);
