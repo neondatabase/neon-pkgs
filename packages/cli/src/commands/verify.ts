@@ -101,6 +101,15 @@ export const builder = (argv: yargs.Argv) =>
 			branch: {
 				describe: "Branch ID or name (default: the linked branch)",
 				type: "string",
+				// Before .neon fills in the linked branch, which an unset variable did not mean.
+				coerce: (value: string): string => {
+					if (value === "") {
+						throw new Error(
+							"--branch needs the name or ID of a branch.",
+						);
+					}
+					return value;
+				},
 			},
 			"database-name": {
 				describe:
@@ -128,7 +137,7 @@ export const builder = (argv: yargs.Argv) =>
 		)
 		.epilogue(
 			helpEpilogue(
-				"The checks get the variables of the branch they run on, and any other variable that leads to another Neon branch is empty. A test or script that opens a connection of its own, such as with a connection string in its code or with the Neon CLI, still reaches the branch that it names.\n\n Exits 0 when every check passed, 1 when one failed or the command could not run, and 2 when none failed and at least one was inconclusive.",
+				"The checks get the variables of the branch they run on, and a variable that leads to another Neon branch gets a value that can't connect. Tests that don't use these variables still reach the branch they name, such as with a connection string in the code, a dotenv file loaded with override, a runner that reads .env or .dev.vars itself, or the Neon CLI.\n\n Exits 0 when every check passed, 1 when one failed or the command could not run, and 2 when none failed and at least one was inconclusive.",
 			),
 		)
 		.check((args) => {
@@ -351,7 +360,11 @@ const loadPolicy = async (props: VerifyProps, branch: ResolvedBranchRef) => {
 			: [branch];
 	const listed = await Promise.all(
 		branches.map((ref) => listedEnvFiles(props, policy, ref, false)),
-	);
+	).catch((error: unknown) => {
+		// Its text names the branch, and error telemetry would send it.
+		log.info("%s", error instanceof Error ? error.message : String(error));
+		throw new Error("Can't evaluate envFiles in neon.ts for every branch.");
+	});
 	return {
 		config: policy.config,
 		envFiles: listed.flatMap((files) =>
@@ -407,16 +420,25 @@ const checkOnTemporaryBranch = async (
 			skipUndeployed: true,
 		});
 		if (vars.NEON_AUTH_BASE_URL !== undefined) {
-			// Tests sign in from localhost, which the settings copied from the linked branch can refuse.
-			await getNeonClient(props)
-				.auth.allowLocalhost.update({
-					projectId: props.projectId,
-					branchId,
+			const { auth } = getNeonClient(props);
+			const target = { projectId: props.projectId, branchId };
+			const adjust = async () => {
+				// Tests sign in from localhost, which the settings copied from the linked branch can refuse.
+				await auth.allowLocalhost.update({
+					...target,
 					allow_localhost: true,
-				})
-				.catch((error: unknown) => {
-					throw fromSdkError(error, props.apiHost);
 				});
+				// Also copied, and it calls the app that runs on the linked branch.
+				if ((await auth.webhooks.get(target)).enabled) {
+					await auth.webhooks.update({ ...target, enabled: false });
+					log.info(
+						"Turned off the Neon Auth webhook on the temporary branch.",
+					);
+				}
+			};
+			await adjust().catch((error: unknown) => {
+				throw fromSdkError(error, props.apiHost);
+			});
 		}
 		return {
 			vars: withConnection(vars, connection),
@@ -498,10 +520,10 @@ const runIsolated = async (
 				.filter((key) => key.startsWith("napi_")),
 		],
 	});
-	if (isolated.emptied.length > 0) {
+	if (isolated.blocked.length > 0) {
 		log.info(
-			"Left empty for the tests, because they reach more than this branch: %s",
-			isolated.emptied.join(", "),
+			"Blocked for the tests, because they reach more than this branch: %s",
+			isolated.blocked.join(", "),
 		);
 	}
 	return runProjectChecks(

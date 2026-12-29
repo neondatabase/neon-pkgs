@@ -68,10 +68,10 @@ test("a URL that only a tool without .env.local puts together is found", () => {
 		`URL=postgres://u:p@\${PREFIX}-a1b2c3d4.us-east-2.aws.neon.tech/neondb\n`,
 	);
 	writeFileSync(join(root, ".env.local"), "URL=postgres://localhost/app\n");
-	const { emptied } = isolatedVars(
+	const { blocked } = isolatedVars(
 		{},
 		{},
 		{ stale: [], credentials: [], loads: dotenvLoads(root) },
 	);
-	expect(emptied).toEqual(["URL"]);
+	expect(blocked).toEqual(["URL"]);
 });

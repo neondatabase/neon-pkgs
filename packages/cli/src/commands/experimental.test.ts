@@ -586,6 +586,10 @@ describe("neon verify with NEON_EXPERIMENTAL=1", { timeout: 60_000 }, () => {
 			"--max-blocked needs a duration such as 500ms or 2s.",
 		],
 		[["--migrations"], "--migrations needs a directory."],
+		[
+			["--in-place", "--force", "--branch", ""],
+			"--branch needs the name or ID of a branch.",
+		],
 		[["--migration", "--", "npm", "test"], "--migration runs no command."],
 		[
 			["--migration", "--", "npm", "test", "-h"],

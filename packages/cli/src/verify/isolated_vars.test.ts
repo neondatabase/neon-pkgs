@@ -43,15 +43,15 @@ test("tests get the variables of the temporary branch, and nothing of another on
 	).toEqual({
 		vars: {
 			...vars,
-			NEON_DATA_API_URL: "",
-			PRISMA_URL: "",
-			SIGNING_KEY: "",
-			PGPASSWORD: "",
-			OLD_PASSWORD: "",
-			NEON_API_KEY: "",
-			API_URL: "",
+			NEON_DATA_API_URL: "https://blocked-by-neon-verify.invalid",
+			PRISMA_URL: "postgres://blocked-by-neon-verify.invalid",
+			SIGNING_KEY: "blocked-by-neon-verify",
+			PGPASSWORD: "blocked-by-neon-verify",
+			OLD_PASSWORD: "blocked-by-neon-verify",
+			NEON_API_KEY: "blocked-by-neon-verify",
+			API_URL: "https://blocked-by-neon-verify.invalid",
 		},
-		emptied: [
+		blocked: [
 			"NEON_DATA_API_URL",
 			"PRISMA_URL",
 			"SIGNING_KEY",
@@ -87,7 +87,7 @@ test("a credential that only a file has is one too, also under another name", ()
 					},
 				],
 			},
-		).emptied,
+		).blocked,
 	).toEqual(["OPENAI_API_KEY", "DB_PASS"]);
 });
 
@@ -101,7 +101,7 @@ test("a variable that already names the temporary branch stays", () => {
 		}),
 	).toEqual({
 		vars,
-		emptied: [],
+		blocked: [],
 	});
 });
 
@@ -133,7 +133,7 @@ test("the password of a local database is not a credential of the linked branch"
 		isolatedVars(project, vars, {
 			stale: [],
 			credentials: ["inherited-password", "napi_key", ""],
-		}).emptied,
+		}).blocked,
 	).toEqual([]);
 });
 
@@ -161,23 +161,24 @@ test("a variable that is put together from parts is one that reaches another bra
 		FALLBACK: `postgres://u:x@\${UNSET:-${parentHost}}.us-east-2.aws.neon.tech/neondb`,
 		OPTION: `postgres://u:x@us-east-2.aws.neon.tech/neondb?options=endpoint%3D${parentHost}`,
 		UPPER: url(parentHost).toUpperCase(),
+		ENCODED: encodeURIComponent(url(parentHost)),
 	};
-	expect(isolate(parts).emptied).toEqual(Object.keys(parts));
-	expect(isolate({}, [parts]).emptied).toEqual(Object.keys(parts));
+	expect(isolate(parts).blocked).toEqual(Object.keys(parts));
+	expect(isolate({}, [parts]).blocked).toEqual(Object.keys(parts));
 });
 
 test("a file that the tests may load can't add a variable, or replace a safe one", () => {
-	const { vars, emptied } = isolate(
+	const { vars, blocked } = isolate(
 		{ REPORTS_URL: "postgres://localhost/test" },
 		[
 			{ REPORTS_URL: url(parentHost), PROD_URL: url(parentHost) },
 			{ DEBUG: "1" },
 		],
 	);
-	expect(emptied).toEqual(["PROD_URL"]);
+	expect(blocked).toEqual(["PROD_URL"]);
 	expect(vars).toMatchObject({
 		REPORTS_URL: "postgres://localhost/test",
-		PROD_URL: "",
+		PROD_URL: "postgres://blocked-by-neon-verify.invalid",
 	});
 	expect(vars).not.toHaveProperty("DEBUG");
 });
@@ -190,8 +191,8 @@ test("the branch's own connections stay, also with the password that its parent 
 		REPLICA_URL: url(replica),
 		PGPASSWORD: "shared",
 	};
-	expect(isolate(project, [], [replica]).emptied).toEqual([]);
-	expect(isolate(project).emptied).toEqual(["REPLICA_URL"]);
+	expect(isolate(project, [], [replica]).blocked).toEqual([]);
+	expect(isolate(project).blocked).toEqual(["REPLICA_URL"]);
 });
 
 test("references count within one load, whatever another directory sets", () => {
@@ -201,17 +202,17 @@ test("references count within one load, whatever another directory sets", () => 
 		REPORTS_URL: `postgres://u:x@\${DB_HOST}-\${DB_SUFFIX}.us-east-2.aws.neon.tech/neondb`,
 	};
 	const sibling = { DB_HOST: "localhost", DB_SUFFIX: "" };
-	expect(isolate({}, [app, sibling]).emptied).toEqual(["REPORTS_URL"]);
-	expect(isolate(sibling, [app]).emptied).toEqual(["REPORTS_URL"]);
+	expect(isolate({}, [app, sibling]).blocked).toEqual(["REPORTS_URL"]);
+	expect(isolate(sibling, [app]).blocked).toEqual(["REPORTS_URL"]);
 });
 
 test("a placeholder for a credential empties nothing else", () => {
 	const loads = [{ DATABASE_URL: url(parentHost).replace("shared", "test") }];
-	expect(isolate({ NODE_ENV: "test" }, loads).emptied).toEqual([]);
+	expect(isolate({ NODE_ENV: "test" }, loads).blocked).toEqual([]);
 });
 
 test("a local database that another package uses is no credential", () => {
 	const local = "postgres://localhost:5432/app";
 	const project = { LOCAL_URL: local, COPY_URL: `${local}_test` };
-	expect(isolate(project, [{ DATABASE_URL: local }]).emptied).toEqual([]);
+	expect(isolate(project, [{ DATABASE_URL: local }]).blocked).toEqual([]);
 });

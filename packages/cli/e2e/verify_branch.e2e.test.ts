@@ -2,6 +2,7 @@ import {
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
+	readFileSync,
 	rmSync,
 	symlinkSync,
 	writeFileSync,
@@ -24,17 +25,20 @@ import {
 type Branch = { id: string; name: string };
 
 /** The tests of the app write through every connection string they can find. */
-const APP_TEST = `import { writeFileSync } from "node:fs";
+const APP_TEST = `import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { parseEnv } from "node:util";
 import pg from "pg";
 import { expect, test } from "vitest";
 const { loadEnv } = await import(createRequire(import.meta.resolve("vitest")).resolve("vite"));
 process.loadEnvFile("config/test.vars");
+// dotenv-expand takes an empty variable for an unset one since version 12.
+for (const [key, value] of Object.entries(parseEnv(readFileSync(".env.local", "utf8")))) process.env[key] ||= value;
 const load = (mode, directory) => loadEnv(mode, directory, "");
 const environments = [process.env, load("test", "."), load("production", "."), load("test", "packages/api")];
 test("writes", async () => {
 	const { NEON_BRANCH_ID, MARK, STOP, MY_OWN, NEON_API_KEY } = process.env;
-	const urls = new Set(environments.flatMap((env) => Object.values(env)).filter((value) => value?.startsWith("postgres") && !value.includes("\${")));
+	const urls = new Set(environments.flatMap((env) => Object.values(env)).filter((value) => value?.startsWith("postgres") && !value.includes("\${") && !value.includes("blocked-by-neon-verify")));
 	expect(urls.size).toBeGreaterThan(0);
 	const reached = new Set();
 	for (const connectionString of urls) {
@@ -49,7 +53,7 @@ test("writes", async () => {
 	if (STOP) await new Promise((done) => setTimeout(done, 60_000));
 	expect([...reached]).toEqual([NEON_BRANCH_ID]);
 	expect(MY_OWN).toBe("kept");
-	expect(NEON_API_KEY || "").toBe("");
+	expect(NEON_API_KEY).toBe("blocked-by-neon-verify");
 	expect(MARK).not.toBe("fails");
 }, 90_000);`;
 
@@ -288,6 +292,43 @@ describe.sequential("e2e — the branch neon verify writes to", () => {
 			rmSync(join(app, "drizzle"), { recursive: true });
 			rmSync(join(app, "drizzle.config.ts"));
 		}
+	});
+
+	it("turns off the Auth webhook on the temporary branch only", async () => {
+		link("main");
+		const onMain = ["--project-id", projectId, "--branch", main.id];
+		const webhook = ["neon-auth", "config", "webhook"];
+		const policy = readFileSync(join(app, "neon.ts"), "utf8");
+		await runCliJson(["neon-auth", "enable", ...onMain]);
+		await runCliJson([
+			...webhook,
+			"update",
+			"--enabled",
+			"--url",
+			"https://example.com/hook",
+			"--enabled-events",
+			"user.created",
+			...onMain,
+		]);
+		write(
+			"neon.ts",
+			policy.replace("defineConfig({", "defineConfig({ auth: true,"),
+		);
+		try {
+			const passed = await verify("auth");
+			expect(passed.stdout, passed.stderr).toBe(
+				"type check  ok\ntests       ok\n",
+			);
+			expect(passed.stderr).toContain(
+				"Turned off the Neon Auth webhook on the temporary branch.",
+			);
+			expect(
+				await runCliJson([...webhook, "get", ...onMain]),
+			).toMatchObject({ enabled: true });
+		} finally {
+			write("neon.ts", policy);
+		}
+		await expectMain(["real"]);
 	});
 
 	it("refuses to run in place on the default branch, however it is named", async () => {

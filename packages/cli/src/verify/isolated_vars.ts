@@ -4,9 +4,21 @@ const ID = "((?:ep|br)-[a-z]+-[a-z]+-(?:[a-z0-9]{8}|[0-9]{6,}))";
 /** Where the ID of a compute or branch leads to it: as a whole value, in a host, or as an option. */
 const NEON_IDS = [
 	`^${ID}(?:-pooler)?$`,
-	`(?<![a-z0-9])${ID}(?=(?:-[a-z0-9-]+)?\\.[a-z0-9.-]+\\.neon\\.(?:tech|build)\\b)`,
-	`endpoint(?:=|%3d)${ID}`,
+	`(?:(?<![a-z0-9])|(?<=%[0-9a-f]{2}))${ID}(?=(?:-[a-z0-9-]+)?\\.[a-z0-9.-]+\\.neon\\.(?:tech|build)\\b)`,
+	`(?:endpoint|project)(?:=|%3d)${ID}`,
 ].map((pattern) => new RegExp(pattern, "gi"));
+
+/**
+ * What a variable that leads to another branch is set to. Not unset or empty, because a test setup
+ * that loads the dotenv files again fills in what is unset, and dotenv-expand what is empty.
+ * `.invalid` never resolves, so the error of a connection names the reason.
+ */
+const blocked = (value: string): string => {
+	const [scheme] = /^[a-z][a-z0-9+.-]*:\/\//i.exec(value) ?? [];
+	return scheme
+		? `${scheme}blocked-by-neon-verify.invalid`
+		: "blocked-by-neon-verify";
+};
 
 /** A shorter one, such as "test" or "postgres", can be part of a value about something else. */
 const MIN_CREDENTIAL_LENGTH = 10;
@@ -60,11 +72,10 @@ const expand = (value: string, vars: Variables, depth = 5): string => {
 };
 
 /**
- * `vars` of the branch that the tests run on, and an empty value for each of the project's
- * variables that reaches another branch: the `stale` ones, which Neon sets, and any other that
- * names another compute or branch, or repeats one of `credentials` or a credential that `vars`
- * replaces. Empty instead of unset, because a test setup that loads the dotenv files again only
- * fills in what is unset. `project` is what the tests would get. When only another one of `loads`
+ * `vars` of the branch that the tests run on, and a {@link blocked} value for each of the
+ * project's variables that reaches another branch: the `stale` ones, which Neon sets, and any
+ * other that names another compute or branch, or repeats one of `credentials` or a credential
+ * that `vars` replaces. `project` is what the tests would get. When only another one of `loads`
  * leads elsewhere, its variable keeps the value from `project`.
  */
 export const isolatedVars = (
@@ -78,7 +89,7 @@ export const isolatedVars = (
 		/** The computes of the branch, which can have more than the one in `vars`. */
 		computes?: readonly string[];
 	},
-): { vars: Record<string, string>; emptied: string[] } => {
+): { vars: Record<string, string>; blocked: string[] } => {
 	const { stale, loads = [], computes = [] } = other;
 	const values = Object.values(vars).join("\n");
 	const own = new Set([...Object.values(vars).flatMap(idsIn), ...computes]);
@@ -116,21 +127,22 @@ export const isolatedVars = (
 				credentials.some((credential) => text.includes(credential)),
 		);
 	const changed = new Map<string, string>();
+	const names = new Set<string>();
 	for (const source of [project, ...loads]) {
 		for (const [key, value] of Object.entries(source)) {
 			if (vars[key] !== undefined || !value) continue;
 			if (!leadsElsewhere(key, value, source)) continue;
 			const used = project[key];
-			changed.set(
-				key,
-				used && !leadsElsewhere(key, used, project) ? used : "",
-			);
+			if (used && !leadsElsewhere(key, used, project)) {
+				changed.set(key, used);
+				continue;
+			}
+			changed.set(key, blocked(used || value));
+			names.add(key);
 		}
 	}
 	return {
 		vars: { ...Object.fromEntries(changed), ...vars },
-		emptied: [...changed].flatMap(([key, value]) =>
-			value === "" ? [key] : [],
-		),
+		blocked: [...names],
 	};
 };

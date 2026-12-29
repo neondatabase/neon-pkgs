@@ -87,7 +87,7 @@ const dotenvFiles = (directory: string): string[] => {
 
 /** Such as `.env.test` or `app.env`, but not one that only documents the names. */
 const isDotenvFile = (name: string): boolean =>
-	/^\.env(?:\..+)?$|\.env$/.test(name) &&
+	/^\.env(?:[._-].+)?$|\.env$/.test(name) &&
 	!/\.(?:example|sample|template)$/.test(name);
 
 /** Also takes `KEY: value` and names such as `my.key`, as dotenv does. */
