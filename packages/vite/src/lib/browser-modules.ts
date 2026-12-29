@@ -74,8 +74,10 @@ export function browserModules({
 				if (problem) this.error(`The browser loads ${problem}`);
 			}
 			if (id === `\0${FUNCTIONS_MODULE}`) {
-				const { functions, apiByOrigin } = await functionUrls();
-				return `export const functions = ${JSON.stringify(functions)}, apiByOrigin = ${JSON.stringify(apiByOrigin)};`;
+				const { functions, apiByOrigin, apiOnServer } =
+					await functionUrls();
+				const isServer = this.environment.config.consumer === "server";
+				return `export const functions = ${JSON.stringify(functions)}, apiByOrigin = ${JSON.stringify(apiByOrigin)}, apiOnServer = ${isServer ? JSON.stringify(apiOnServer) : undefined};`;
 			}
 			if (id === `\0${ENDPOINTS_MODULE}`) {
 				const checksFields = this.environment.mode === "dev";

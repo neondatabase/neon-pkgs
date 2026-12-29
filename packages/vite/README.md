@@ -207,7 +207,7 @@ Without it, do this in your own code:
 
 ## Build
 
-`vite build` writes static files. The URLs of one Neon branch are part of them, so each branch needs its own build. It uses the variables that `neon env pull` wrote for the linked branch. A dotenv file that sets `NEON_BRANCH_ID` has to agree with `.neon` and the environment. Without one, or with [`NEON_ENV_SOURCE=process`](#variables-from-the-environment), the environment decides, whatever `.neon` says.
+`vite build` writes static files, or a server for an app with [TanStack Start](#tanstack-start). The URLs of one Neon branch are part of them, so each branch needs its own build. It uses the variables that `neon env pull` wrote for the linked branch. A dotenv file that sets `NEON_BRANCH_ID` has to agree with `.neon` and the environment. Without one, or with [`NEON_ENV_SOURCE=process`](#variables-from-the-environment), the environment decides, whatever `.neon` says.
 
 When `neon.ts` declares a Function named `web`, it also writes that Function to its `source`:
 
@@ -222,6 +222,36 @@ functions: {
 `web` serves every file of the build, including images, fonts and `public/`. It compresses text, lets browsers keep hashed files, and answers page requests for unknown paths with `index.html`. An unknown path that ends in an extension, such as `/assets/old.js`, answers 404. So does a route such as `/users/ana.smith`, unless it ends with a slash. The scripts, images and `fetch` calls of a page get 404 for every unknown path, unless they ask for `text/html`. `vite` does the same in development. Build before `neon deploy`, because the deploy uploads that file.
 
 The build fails when browser code imports `neon.ts`, the source of a Function or a file under `server/` or `functions/`, or imports the API definition without `import type`.
+
+### TanStack Start
+
+A [TanStack Start](https://tanstack.com/start) app needs no option. Put `neon()` after its plugin:
+
+```ts
+// vite.config.ts
+import { neon } from "@neon/vite";
+import { tanstackStart } from "@tanstack/react-start/plugin/vite";
+import react from "@vitejs/plugin-react";
+import { defineConfig } from "vite";
+
+export default defineConfig({ plugins: [tanstackStart(), react(), neon()] });
+```
+
+The Function `web` then serves the files and renders the pages. As in a [single-page app](#build), the scripts, images and `fetch` calls of a page get 404 for a path without a file, in development too. A route can end like a file, such as `/users/ana.smith`. A rendered page is compressed while it streams. It has `Cache-Control: no-store`, unless its route sets the header:
+
+```tsx
+import { call } from "@neon/vite/client";
+
+export const Route = createFileRoute("/projects/$id")({
+  loader: ({ params }) => call("published.project", { params }),
+  headers: () => ({ "cache-control": "public, max-age=60" }),
+  component: Project,
+});
+```
+
+- `call` works in a loader, on the server and in the browser. On the server it requests `api` without the cookies of the visitor, so a rendered page is the same for everybody. Render what depends on the user in the browser, with `ssr: false` on the route.
+- The build and the development server refuse `createServerFn` and routes with `server.handlers`. They would be a second API next to `api`, without its session. Add an endpoint to the API, and request it with `call`.
+- [On another host](#on-another-host), add the plugin that Start documents for it. The server requests `api` at its Neon URL, and the browser on the origin of the page.
 
 ### On another host
 

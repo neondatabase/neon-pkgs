@@ -16,6 +16,12 @@ import {
 } from "./project.js";
 import { allowedHostsOf } from "./public-server.js";
 import { readHttps } from "./read-https.js";
+import {
+	refuseMissingPages,
+	refuseStartEndpoints,
+	usesStart,
+	willUseStart,
+} from "./tanstack-start.js";
 
 export interface NeonOptions {
 	/**
@@ -45,7 +51,10 @@ export function neon({
 	let config: ResolvedConfig;
 	let project: Project;
 	let functionUrls: () => Promise<BrowserUrls>;
-	let onOpen: (origins: Record<string, string>) => void;
+	let onOpen: (functions: DevFunctions) => void;
+	const isStart = () => usesStart(config.plugins);
+	/** The browser files of a Start app, whose server is built after them. */
+	let browserFiles: { directory: string; hashed: Set<string> } | undefined;
 	const byEnvironment = new WeakMap<object, DevFunctions>();
 	const modules = () =>
 		browserModules({
@@ -62,12 +71,19 @@ export function neon({
 	const main: Plugin = {
 		name: "neon",
 
-		config: () => ({
+		config: async ({ plugins, root = process.cwd() }, { command }) => ({
 			// The client imports virtual modules, which only this plugin can resolve.
 			optimizeDeps: { exclude: ["@neon/vite"] },
 			ssr: { noExternal: ["@neon/vite"] },
 			// Vite builds workers without the plugins of the page.
 			worker: { plugins: () => [modules()] },
+			// With its packages in the build, the server of Start contains their production code.
+			// `neon deploy` would add the code of React for development too.
+			...(command === "build" &&
+			(await willUseStart(plugins)) &&
+			hasFrontend(await loadProject(resolve(root), { setupCommand }))
+				? { environments: { ssr: { resolve: { noExternal: true } } } }
+				: {}),
 		}),
 
 		async configResolved(resolved) {
@@ -76,22 +92,28 @@ export function neon({
 			// Pages and workers load the module separately.
 			let urls: BrowserUrls | undefined;
 			functionUrls = async () => {
-				urls ??= buildUrls(project, (message) =>
-					config.logger.info(message),
+				urls ??= buildUrls(
+					project,
+					(message) => config.logger.info(message),
+					{ withServer: isStart() },
 				);
 				return urls;
 			};
 			if (config.command === "serve" && !config.server.middlewareMode) {
 				// A module can load before the ports are open, when the server restarts.
-				const opened = new Promise<Record<string, string>>(
-					(resolve) => {
-						onOpen = resolve;
-					},
-				);
-				functionUrls = async () => ({
-					functions: await opened,
-					apiByOrigin: {},
+				const opened = new Promise<DevFunctions>((resolve) => {
+					onOpen = resolve;
 				});
+				functionUrls = async () => {
+					const { origins, serverOrigins } = await opened;
+					return {
+						functions: origins,
+						apiByOrigin: {},
+						...(isStart()
+							? { apiOnServer: serverOrigins.api }
+							: {}),
+					};
+				};
 			}
 		},
 
@@ -115,7 +137,7 @@ export function neon({
 				previous: restarting.getStore(),
 				tls: await readHttps(config.server.https),
 			});
-			onOpen(functions.origins);
+			onOpen(functions);
 			if (project.usesProcessEnv) {
 				const { NEON_BRANCH, NEON_BRANCH_ID } = process.env;
 				config.logger.info(
@@ -173,21 +195,51 @@ export function neon({
 			order: "post",
 			sequential: true,
 			async handler({ dir }, bundle) {
-				if (this.environment.config.consumer !== "client") return;
 				const web = project.functions.find(
 					({ slug }) => slug === FRONTEND_FUNCTION,
 				);
 				if (!web) return;
+				const directory = dir ?? join(config.root, config.build.outDir);
+				if (this.environment.config.consumer !== "client") {
+					const entry = Object.values(bundle).find(
+						(file) => file.type === "chunk" && file.isEntry,
+					);
+					if (!browserFiles || !entry) return;
+					await writeFrontendFunction({
+						...browserFiles,
+						server: join(directory, entry.fileName),
+						singlePage: false,
+						target: web.source,
+					});
+					return;
+				}
+				const hashed = hashedFiles(Object.keys(bundle));
+				if (isStart()) {
+					browserFiles = { directory, hashed };
+					return;
+				}
 				await writeFrontendFunction({
-					directory: dir ?? join(config.root, config.build.outDir),
+					directory,
 					target: web.source,
-					hashed: hashedFiles(Object.keys(bundle)),
+					hashed,
 					singlePage: config.appType === "spa",
 				});
 			},
 		},
 	};
-	return [main, modules()];
+	const start: Plugin = {
+		name: "neon:start",
+		configureServer: {
+			// Start answers every request that reaches it.
+			order: "pre",
+			handler: (server) => {
+				if (!server.httpServer || !isStart() || !hasFrontend(project))
+					return;
+				return () => refuseMissingPages(server);
+			},
+		},
+	};
+	return [main, start, modules(), refuseStartEndpoints(isStart)];
 }
 
 /** Vite answers more requests with the page than the Function `web` does after a deploy. */

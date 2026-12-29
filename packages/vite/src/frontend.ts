@@ -3,7 +3,8 @@
  * generated module imports it, so nothing else has to.
  */
 import { brotliDecompressSync, gzipSync } from "node:zlib";
-import { isPageRequest } from "./lib/is-page-request.js";
+import { compressPage } from "./lib/compress-page.js";
+import { asksForPage, isPageRequest } from "./lib/is-page-request.js";
 
 export interface FrontendFile {
 	/** The `Content-Type`. */
@@ -24,11 +25,26 @@ export interface Frontend {
 	singlePage: boolean;
 }
 
+/** A frontend whose pages a server renders. */
+export interface RenderedFrontend extends Pick<Frontend, "files"> {
+	/** Answers every page request without a file. */
+	render: (request: Request) => Response | Promise<Response>;
+}
+
 /** Returns a request handler that serves the files of a built frontend. */
+export function serveFrontend(
+	frontend: Frontend,
+): (request: Request) => Response;
+export function serveFrontend(
+	frontend: RenderedFrontend,
+): (request: Request) => Response | Promise<Response>;
 export function serveFrontend({
 	files,
-	singlePage,
-}: Frontend): (request: Request) => Response {
+	singlePage = false,
+	render,
+}: Pick<Frontend, "files"> & Partial<Frontend & RenderedFrontend>): (
+	request: Request,
+) => Response | Promise<Response> {
 	const decode = once((file) => Buffer.from(file.body, "base64"));
 	const plain = once(decompress);
 	const gzip = once((file) => gzipSync(decompress(file)));
@@ -48,15 +64,20 @@ export function serveFrontend({
 		const path = decodePath(new URL(request.url).pathname);
 		if (path === undefined) return new Response(null, { status: 400 });
 
-		const isPage = () =>
-			isPageRequest(path, {
-				accept: request.headers.get("accept") ?? undefined,
-				destination: request.headers.get("sec-fetch-dest") ?? undefined,
-			});
+		const asked = {
+			accept: request.headers.get("accept") ?? undefined,
+			destination: request.headers.get("sec-fetch-dest") ?? undefined,
+		};
 		const found = find(path);
+		// The server knows its routes, so one of them can end like a file, such as /users/ana.smith.
+		if (!found && render && (path === "/" || asksForPage(asked))) {
+			return renderPage(request, render);
+		}
 		const file =
 			found ??
-			(singlePage && isPage() ? files["/index.html"] : undefined);
+			(singlePage && isPageRequest(path, asked)
+				? files["/index.html"]
+				: undefined);
 		if (!file) {
 			return new Response("Not found", {
 				status: 404,
@@ -92,6 +113,24 @@ export function serveFrontend({
 			headers,
 		});
 	};
+}
+
+async function renderPage(
+	request: Request,
+	render: RenderedFrontend["render"],
+): Promise<Response> {
+	// `asksForPage` has decided. A renderer can have a rule of its own for this header.
+	const headers = new Headers(request.headers);
+	headers.set("accept", "text/html");
+	const page = await render(new Request(request, { headers }));
+	const answer = compressPage(page, preferredEncoding(request));
+	answer.headers.append("vary", "accept, sec-fetch-dest, accept-encoding");
+	answer.headers.set("x-content-type-options", "nosniff");
+	// The content can change with every request, so only a page that says so is kept.
+	if (!answer.headers.has("cache-control")) {
+		answer.headers.set("cache-control", "no-store");
+	}
+	return answer;
 }
 
 function decompress(file: FrontendFile): Buffer {
