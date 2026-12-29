@@ -70,7 +70,10 @@ export type OrganizationSpendingLimitDeleteParams = OrganizationParams;
 export type OrganizationApiKeyListParams = OrganizationParams;
 export interface OrganizationApiKeyCreateParams extends OrganizationParams {
 	keyName: string;
-	/** Restrict the key to one project in the organization. */
+	/**
+	 * Restrict the key to one project. It doesn't inherit the creator's organization
+	 * admin permissions to change the IP allowlist, public access or VPC access.
+	 */
 	projectId?: string;
 }
 export interface OrganizationApiKeyRevokeParams extends OrganizationParams {

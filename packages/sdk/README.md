@@ -343,6 +343,15 @@ Legend: **[P]** returns `Paginated<T>` — `page()`/`all()` resolve to the resou
 | `transfer({ fromOrgId?, toOrgId, projectIds })` | **→void** | `fromOrgId` defaults to client `orgId` |
 | `transferFromUser({ toOrgId, projectIds })` | **→void** | personal account → org |
 
+When you call `neon.projects.update` with a project-scoped API key, omit `allowed_ips`,
+`block_public_connections`, and `block_vpc_connections` from `settings`. If you include
+any of these fields, the entire update fails with `404 Not Found` even if the value
+hasn't changed.
+
+To set these fields on an organization-owned project, use an organization-wide API key,
+an organization admin's personal API key, or an OAuth token with project write access
+on behalf of an organization admin.
+
 ```ts
 // Provision a project and get a pooled connection string in one call
 const { data } = await neon.projects.createAndConnect(

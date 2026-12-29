@@ -608,7 +608,13 @@ export class Projects<DThrow extends boolean> {
 		return finalize(out, shouldThrow);
 	}
 
-	/** @apiCall PATCH /projects/{project_id} */
+	/**
+	 * On organization-owned projects, `settings.allowed_ips`, `settings.block_public_connections`
+	 * and `settings.block_vpc_connections` require organization admin access. With a project-scoped
+	 * key, omit these fields even if unchanged or the entire update fails with HTTP 404.
+	 *
+	 * @apiCall PATCH /projects/{project_id}
+	 */
 	update(params: ProjectUpdateParams): Promise<Outcome<Project, DThrow>>;
 	update<Throw extends boolean = DThrow>(
 		params: ProjectUpdateParams,
