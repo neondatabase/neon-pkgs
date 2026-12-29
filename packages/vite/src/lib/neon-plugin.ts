@@ -1,11 +1,13 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { join, resolve } from "node:path";
-import type { Plugin, ResolvedConfig } from "vite";
+import type { Connect, Plugin, ResolvedConfig } from "vite";
 import { browserModules } from "./browser-modules.js";
 import { type BrowserUrls, buildUrls } from "./build-urls.js";
 import { writeFrontendFunction } from "./frontend-function.js";
+import { isPageRequest } from "./is-page-request.js";
 import { type DevFunctions, openDevFunctions } from "./open-dev-functions.js";
 import {
+	assertTestEnvironment,
 	FRONTEND_FUNCTION,
 	hasFrontend,
 	loadProject,
@@ -21,6 +23,11 @@ export interface NeonOptions {
 	 * `neon.ts`. `call` needs it. Default `shared/api.ts`.
 	 */
 	api?: string;
+	/**
+	 * The command that prepares a branch and writes its variables, such as `npm run setup`. The
+	 * errors about a missing variable name it. Default `neon env pull`.
+	 */
+	setupCommand?: string;
 }
 
 /** The Functions of the server that is restarting. The new server takes over their ports. */
@@ -31,7 +38,10 @@ const restarting = new AsyncLocalStorage<DevFunctions>();
  * their URLs, and keeps server code out of the browser. When `neon.ts` declares a `web`
  * Function, the build also writes it, to serve the frontend.
  */
-export function neon({ api = "shared/api.ts" }: NeonOptions = {}): Plugin[] {
+export function neon({
+	api = "shared/api.ts",
+	setupCommand,
+}: NeonOptions = {}): Plugin[] {
 	let config: ResolvedConfig;
 	let project: Project;
 	let functionUrls: () => Promise<BrowserUrls>;
@@ -62,7 +72,7 @@ export function neon({ api = "shared/api.ts" }: NeonOptions = {}): Plugin[] {
 
 		async configResolved(resolved) {
 			config = resolved;
-			project = await loadProject(config.root);
+			project = await loadProject(config.root, { setupCommand });
 			// Pages and workers load the module separately.
 			let urls: BrowserUrls | undefined;
 			functionUrls = async () => {
@@ -87,7 +97,17 @@ export function neon({ api = "shared/api.ts" }: NeonOptions = {}): Plugin[] {
 
 		async configureServer(server) {
 			// Middleware mode has no origin of its own. Vitest runs Vite this way.
-			if (!server.httpServer) return;
+			if (!server.httpServer) {
+				if (process.env.VITEST) {
+					const { test }: { test?: { env?: NodeJS.Dict<string> } } =
+						config;
+					assertTestEnvironment(project, {
+						...process.env,
+						...test?.env,
+					});
+				}
+				return;
+			}
 
 			const functions = await openDevFunctions(project, {
 				allowedHosts: allowedHostsOf(config.server),
@@ -137,6 +157,12 @@ export function neon({ api = "shared/api.ts" }: NeonOptions = {}): Plugin[] {
 					void server.restart();
 				}
 			});
+
+			if (config.appType !== "spa" || !hasFrontend(project)) return;
+			// Vite adds this after its own fallback to the page.
+			return () => {
+				server.middlewares.use(refuseMissingFiles(config.base));
+			};
 		},
 
 		async closeBundle() {
@@ -163,6 +189,36 @@ export function neon({ api = "shared/api.ts" }: NeonOptions = {}): Plugin[] {
 	};
 	return [main, modules()];
 }
+
+/** Vite answers more requests with the page than the Function `web` does after a deploy. */
+const refuseMissingFiles =
+	(base: string): Connect.NextHandleFunction =>
+	(request, response, next) => {
+		const [path = ""] = (request.originalUrl ?? "").split(/[?#]/);
+		const isFallback =
+			request.url === "/index.html" &&
+			path !== base &&
+			path !== `${base}index.html`;
+		const destination = request.headers["sec-fetch-dest"];
+		if (
+			!isFallback ||
+			isPageRequest(decodeURIComponent(path), {
+				accept: request.headers.accept,
+				destination: destination?.toString(),
+			})
+		) {
+			next();
+			return;
+		}
+		response.statusCode = 404;
+		response.setHeader("content-type", "text/plain; charset=utf-8");
+		// Only the extension keeps the page from somebody who opens this path in a browser.
+		response.end(
+			request.headers.accept?.includes("text/html")
+				? "Not found. This path ends in an extension, so @neon/vite takes it for a missing file, as the deployed Function web does. If it is a page, end the path with a slash."
+				: "Not found",
+		);
+	};
 
 /** The build gives these files a new name when their content changes. */
 const hashedFiles = (fileNames: string[]) =>

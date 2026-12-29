@@ -3,6 +3,7 @@
  * generated module imports it, so nothing else has to.
  */
 import { brotliDecompressSync, gzipSync } from "node:zlib";
+import { isPageRequest } from "./lib/is-page-request.js";
 
 export interface FrontendFile {
 	/** The `Content-Type`. */
@@ -47,16 +48,19 @@ export function serveFrontend({
 		const path = decodePath(new URL(request.url).pathname);
 		if (path === undefined) return new Response(null, { status: 400 });
 
-		const isPage =
-			request.headers.get("accept")?.includes("text/html") === true &&
-			!/\.\w+$/.test(path);
+		const isPage = () =>
+			isPageRequest(path, {
+				accept: request.headers.get("accept") ?? undefined,
+				destination: request.headers.get("sec-fetch-dest") ?? undefined,
+			});
+		const found = find(path);
 		const file =
-			find(path) ??
-			(singlePage && isPage ? files["/index.html"] : undefined);
+			found ??
+			(singlePage && isPage() ? files["/index.html"] : undefined);
 		if (!file) {
 			return new Response("Not found", {
 				status: 404,
-				headers: { vary: "accept" },
+				headers: { vary: "accept, sec-fetch-dest" },
 			});
 		}
 
@@ -68,7 +72,9 @@ export function serveFrontend({
 				: "no-cache",
 			"content-type": file.type,
 			etag,
-			vary: "accept, accept-encoding",
+			vary: found
+				? "accept-encoding"
+				: "accept, sec-fetch-dest, accept-encoding",
 			"x-content-type-options": "nosniff",
 		});
 		const known = request.headers.get("if-none-match")?.split(",") ?? [];

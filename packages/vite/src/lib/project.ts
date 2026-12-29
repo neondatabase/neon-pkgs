@@ -5,6 +5,7 @@ import {
 	assertFunctionEnv,
 	authoredFunctions,
 	type Config,
+	ConfigValidationError,
 	loadConfigFromFile,
 	missingFunctionEnv,
 	type ResolvedFunctionConfig,
@@ -43,10 +44,15 @@ export interface Project {
 	files: Record<string, string | undefined>;
 	/** The project and branch in `.neon`. */
 	link: { branch?: string };
+	/** The command that prepares a branch, from the options of the plugin. */
+	setupCommand: string | undefined;
 }
 
 /** Finds the closest `neon.ts` at or above `root` and evaluates it with its variables loaded. */
-export async function loadProject(root: string): Promise<Project> {
+export async function loadProject(
+	root: string,
+	{ setupCommand }: Partial<Pick<Project, "setupCommand">> = {},
+): Promise<Project> {
 	const dir = findProjectDir(root);
 	const usesProcessEnv = isEnvironmentComplete();
 	const inFiles = readDotenv(dir);
@@ -76,6 +82,7 @@ export async function loadProject(root: string): Promise<Project> {
 			].map((path) => [path, readFile(path)]),
 		),
 		link: usesProcessEnv ? {} : readLink(dir),
+		setupCommand,
 	};
 }
 
@@ -84,11 +91,67 @@ export const readFile = (path: string): string | undefined =>
 
 /** Every variable of the branch that `neon.ts` implies. */
 export const branchVariables = (project: Project): Variables =>
-	readVariables(
-		project,
-		policyEnvKeys(
-			resolveConfig(project.config, { name: "local", exists: false }),
-		),
+	readVariables(project, branchKeys(project));
+
+const branchKeys = ({ config }: Project): string[] =>
+	policyEnvKeys(resolveConfig(config, { name: "local", exists: false }));
+
+/**
+ * Fails when tests would run on two branches: some of the variables in `used`, which the tests
+ * get, are from the dotenv files, and the environment replaces others. `neon verify` sets every
+ * variable of a temporary branch, so none is from the files then. With `NEON_ENV_SOURCE=process`
+ * any value of the environment is meant, and only one from the files is refused.
+ */
+export function assertTestEnvironment(
+	project: Project,
+	used: NodeJS.Dict<string>,
+): void {
+	const { dir, dotenv, usesProcessEnv } = project;
+	if (usesProcessEnv) {
+		const files = readDotenv(dir);
+		const fromFiles = branchKeys(project).filter(
+			(key) =>
+				used[key] &&
+				used[key] === files[key] &&
+				used[key] !== process.env[key],
+		);
+		const missing = fromFiles.filter(
+			(key) => process.env[key] === undefined,
+		);
+		if (missing.length > 0)
+			throw incompleteEnvironment(`does not set ${missing.join(", ")}`);
+		if (fromFiles.length > 0) {
+			throw new Error(
+				`${ENV_SOURCE} is "process", but test.env takes ${fromFiles.join(", ")} from a dotenv file. Let the environment win there, as Vite's loadEnv does, or unset ${ENV_SOURCE}.`,
+			);
+		}
+		return;
+	}
+	const { id } = NEON_ENV_VAR_KEYS.branch;
+	const keys = branchKeys(project).filter((key) => dotenv[key]);
+	const isFromFiles = (key: string) =>
+		used[key] === dotenv[key] && process.env[key] !== dotenv[key];
+	// A value that only the tests have is on purpose, from `.env.test.local` or `vite.config.ts`.
+	const overridden = keys.filter(
+		(key) =>
+			used[key] &&
+			used[key] !== dotenv[key] &&
+			used[key] === process.env[key],
+	);
+	const isLinkedBranch = used[id] !== undefined && used[id] === dotenv[id];
+	if (overridden.length > 0 && (isLinkedBranch || keys.some(isFromFiles)))
+		throw overrideError(
+			overridden,
+			// The option refuses an environment that lacks one of them.
+			branchKeys(project).every((key) => process.env[key] !== undefined)
+				? USE_ENVIRONMENT
+				: "To test on another database, set it in test.env or in a loaded .env.test.local instead.",
+		);
+}
+
+const overrideError = (keys: string[], hint: string) =>
+	new Error(
+		`Your environment overrides ${keys.join(", ")} with a value that is not the linked branch's. Unset it, or run \`neon env pull\` when the environment is right. ${hint}`,
 	);
 
 /** The variables that the URLs of the branch are made of. */
@@ -104,7 +167,7 @@ export const branchIdentity = (project: Project): Variables =>
  * different value in the environment.
  */
 function readVariables(
-	{ dir, dotenv, link, usesProcessEnv }: Project,
+	{ dir, dotenv, link, setupCommand, usesProcessEnv }: Project,
 	keys: readonly string[],
 ): Variables {
 	const hasDotenv = Object.keys(dotenv).length > 0;
@@ -119,7 +182,11 @@ function readVariables(
 		}
 		throw new Error(
 			link.branch
-				? `${missing.join(", ")} not set in ${dir}. Run \`neon env pull\`.`
+				? `${missing.join(", ")} not set in ${dir}. ${
+						setupCommand
+							? `Run \`${setupCommand}\`.`
+							: "Run `neon env pull`. If that does not set them, a service in neon.ts may not be deployed on this branch yet. Run the app's setup command if it has one, or `neon deploy`."
+					}`
 				: `No Neon branch is linked in ${dir}. Run \`neon link\`.`,
 		);
 	}
@@ -132,17 +199,13 @@ function readVariables(
 	const overridden = keys.filter(
 		(key) => process.env[key] && process.env[key] !== source[key],
 	);
-	if (overridden.length > 0) {
-		throw new Error(
-			`Your environment overrides ${overridden.join(", ")} with a value that is not the linked branch's. Unset it, or run \`neon env pull\` when the environment is right. ${USE_ENVIRONMENT}`,
-		);
-	}
+	if (overridden.length > 0) throw overrideError(overridden, USE_ENVIRONMENT);
 	return Object.fromEntries(keys.map((key) => [key, source[key] ?? ""]));
 }
 
 /** Fails when a variable that a served Function requires is unset. */
 export function assertServedEnvironment(
-	{ config, usesProcessEnv }: Project,
+	{ config, setupCommand, usesProcessEnv }: Project,
 	served: readonly ResolvedFunctionConfig[],
 ): void {
 	const slugs = new Set(served.map(({ slug }) => slug));
@@ -151,7 +214,15 @@ export function assertServedEnvironment(
 	);
 	const servedConfig = { functions: Object.fromEntries(functions) };
 	if (!usesProcessEnv) {
-		assertFunctionEnv(servedConfig, "development");
+		try {
+			assertFunctionEnv(servedConfig, "development");
+		} catch (error) {
+			if (!setupCommand || !(error instanceof ConfigValidationError))
+				throw error;
+			throw new Error(
+				`${error.message}\nIf you have not run \`${setupCommand}\` yet, run it first.`,
+			);
+		}
 		return;
 	}
 	// `assertFunctionEnv` would advise setting them in `.env.local`. `neon.ts` can read a

@@ -81,7 +81,8 @@ export type NeonAuth<T extends NeonAuthAdapter> = {
  *
  * @example SupabaseAuthAdapter - Supabase-compatible API
  * ```typescript
- * import { createAuthClient, SupabaseAuthAdapter } from '@neon/auth';
+ * import { createAuthClient } from '@neon/auth';
+ * import { SupabaseAuthAdapter } from '@neon/auth/vanilla/adapters';
  *
  * const auth = createAuthClient('https://auth.example.com', {
  *   adapter: SupabaseAuthAdapter(),
@@ -94,7 +95,8 @@ export type NeonAuth<T extends NeonAuthAdapter> = {
  *
  * @example BetterAuthVanillaAdapter - Direct Better Auth API
  * ```typescript
- * import { createAuthClient, BetterAuthVanillaAdapter } from '@neon/auth';
+ * import { createAuthClient } from '@neon/auth';
+ * import { BetterAuthVanillaAdapter } from '@neon/auth/vanilla/adapters';
  *
  * const auth = createAuthClient('https://auth.example.com', {
  *   adapter: BetterAuthVanillaAdapter(),
@@ -108,7 +110,8 @@ export type NeonAuth<T extends NeonAuthAdapter> = {
  *
  * @example BetterAuthReactAdapter - Better Auth with React hooks
  * ```typescript
- * import { createAuthClient, BetterAuthReactAdapter } from '@neon/auth';
+ * import { createAuthClient } from '@neon/auth';
+ * import { BetterAuthReactAdapter } from '@neon/auth/react/adapters';
  *
  * const auth = createAuthClient('https://auth.example.com', {
  *   adapter: BetterAuthReactAdapter(),
@@ -116,7 +119,7 @@ export type NeonAuth<T extends NeonAuthAdapter> = {
  *
  * // Direct Better Auth API with React hooks
  * await auth.signIn.email({ email, password });
- * const session = auth.useSession(); // React hook
+ * const session = auth.useSession(); // React hook, for use in a component
  * ```
  */
 export function createInternalNeonAuth<

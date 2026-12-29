@@ -109,7 +109,8 @@ You can optionally specify an adapter to change the API style. This is useful fo
 Use this adapter if you're migrating from Supabase or prefer the Supabase API style:
 
 ```typescript
-import { createAuthClient, SupabaseAuthAdapter } from '@neon/auth';
+import { createAuthClient } from '@neon/auth';
+import { SupabaseAuthAdapter } from '@neon/auth/vanilla/adapters';
 
 const auth = createAuthClient('https://your-auth-server.com', {
   adapter: SupabaseAuthAdapter(),
