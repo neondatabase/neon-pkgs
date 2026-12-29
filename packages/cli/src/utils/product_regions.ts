@@ -27,22 +27,26 @@ export const parseProductRegions = (
 	markdown: string,
 	product: string,
 ): string[] | undefined => {
-	const rows = markdown
-		.split("\n")
-		.filter((line) => line.startsWith("|"))
-		.map((line) =>
-			line
-				.split("|")
-				.slice(1, -1)
-				.map((cell) => cell.trim()),
-		);
-	const column = rows
-		.find((row) => row[0] === "Region" && row.includes(product))
-		?.indexOf(product);
+	const lines = markdown.split("\n").map(cellsOf);
+	const header = lines.findIndex(
+		(cells) => cells?.[0] === "Region" && cells.includes(product),
+	);
+	const column = lines[header]?.indexOf(product);
 	if (column === undefined) return undefined;
-	const regions = rows.flatMap((row) => {
-		const id = /^`([a-z0-9-]+)`/.exec(row[0] ?? "")?.[1];
-		return id !== undefined && row[column] === "✅" ? [id] : [];
-	});
+	const regions: string[] = [];
+	for (const cells of lines.slice(header + 1)) {
+		if (cells === undefined) break;
+		const id = /^`([a-z0-9-]+)`/.exec(cells[0] ?? "")?.[1];
+		if (id !== undefined && cells[column] === "✅") regions.push(id);
+	}
 	return regions.length > 0 ? regions : undefined;
 };
+
+/** Undefined for a line that is no table row. */
+const cellsOf = (line: string): string[] | undefined =>
+	line.startsWith("|")
+		? line
+				.split("|")
+				.slice(1, -1)
+				.map((cell) => cell.trim())
+		: undefined;

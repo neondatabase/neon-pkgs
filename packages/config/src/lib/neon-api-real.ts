@@ -662,7 +662,7 @@ function postgresTextArray(values: string[]): string {
 
 class RealNeonApi implements NeonApi {
 	private readonly client: ApiClient;
-	/** The region of each project that was read, for errors about it. */
+	/** Of each project that was read, so that an error can name it without another request. */
 	private readonly regions = new Map<string, string>();
 
 	constructor(

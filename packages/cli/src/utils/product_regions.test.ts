@@ -13,6 +13,10 @@ const PAGE = `## Regions
 | \`aws-us-east-2\` (Ohio) | ✅ | ✅ | ✅ |
 | \`aws-us-west-2\` (Oregon) | ✅ | ✅ | — |
 | \`aws-eu-central-1\` (Frankfurt) | ✅ | — | ✅ |
+
+| Region | Zone | Free | Paid |
+| :- | :-: | :-: | :-: |
+| \`aws-us-west-2\` (Oregon) | a | ✅ | ✅ |
 `;
 
 describe("parseProductRegions", () => {
@@ -25,7 +29,7 @@ describe("parseProductRegions", () => {
 		]);
 	});
 
-	test("finds the table when another one starts with Region", () => {
+	test("reads only its own table", () => {
 		expect(parseProductRegions(PAGE, "Realtime")).toEqual([
 			"aws-us-east-2",
 			"aws-eu-central-1",
