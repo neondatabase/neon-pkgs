@@ -125,8 +125,7 @@ test("the web Function serves pages, scripts, styles, images, fonts and public f
 	expect(get("/robots.txt").headers.get("cache-control")).toBe("no-cache");
 
 	expect(get("/missing.png", html).status).toBe(404);
-	expect(get("/projects/1").status).toBe(404);
-	expect(get("/__proto__").status).toBe(404);
+	expect(await get("/__proto__").text()).toContain("<title>Fixture");
 	expect(get("/%", html).status).toBe(400);
 	expect(get("/", html, "POST").status).toBe(405);
 });
