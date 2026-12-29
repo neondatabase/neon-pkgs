@@ -475,6 +475,48 @@ describe("NeonAuthAdapterCore two-factor client", () => {
 		expect(emittedTriggers(postSpy)).toEqual([]);
 	});
 
+	test("an enrollment verify after the session cache expired emits no SIGNED_IN", async () => {
+		vi.useFakeTimers();
+		const postSpy = vi.spyOn(getGlobalBroadcastChannel(), "post");
+		BETTER_AUTH_METHODS_CACHE.setCachedSession(
+			userSession("u1", "current"),
+		);
+		await BETTER_AUTH_METHODS_HOOKS.twoFactor.onSuccess(
+			{ totpURI: "otpauth://totp/x", backupCodes: [] },
+			"https://auth.example.com/api/auth/two-factor/enable",
+		);
+		await BETTER_AUTH_METHODS_HOOKS.getSession.onSuccess(
+			userSession("u1", "current"),
+		);
+		vi.advanceTimersByTime(SESSION_CACHE_TTL_MS + 1);
+		postSpy.mockClear();
+
+		await BETTER_AUTH_METHODS_HOOKS.twoFactor.onSuccess(
+			{ token: "current", user: userSession("u1", "current").user },
+			"https://auth.example.com/api/auth/two-factor/verify-totp",
+		);
+		await BETTER_AUTH_METHODS_HOOKS.getSession.onSuccess(
+			userSession("u1", "current"),
+		);
+
+		expect(emittedTriggers(postSpy)).not.toContain("SIGNED_IN");
+	});
+
+	test("a different user's session resolving during sign-out is neither cached nor announced", async () => {
+		const postSpy = vi.spyOn(getGlobalBroadcastChannel(), "post");
+		BETTER_AUTH_METHODS_CACHE.setCachedSession(
+			userSession("u1", "a-token"),
+		);
+		BETTER_AUTH_METHODS_HOOKS.signOut.onRequest({} as never);
+
+		await BETTER_AUTH_METHODS_HOOKS.getSession.onSuccess(
+			userSession("u2", "b-token"),
+		);
+
+		expect(emittedTriggers(postSpy)).toEqual([]);
+		expect(BETTER_AUTH_METHODS_CACHE.getCachedSession()).toBeNull();
+	});
+
 	test("a pending two-factor sign-in survives a session store clearing the cache", async () => {
 		const postSpy = vi.spyOn(getGlobalBroadcastChannel(), "post");
 		await BETTER_AUTH_METHODS_HOOKS.twoFactor.onSuccess(

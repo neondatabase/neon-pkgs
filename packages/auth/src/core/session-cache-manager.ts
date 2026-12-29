@@ -29,6 +29,12 @@ export class SessionCacheManager {
 	private lastSessionData: CachedSessionData | null = null;
 	private invalidated = false;
 	private pendingSignIn = false;
+	/**
+	 * The user of the last session this tab knew about. Unlike the cache it
+	 * does not expire with the session token, so a slow enrollment still
+	 * counts as the same user.
+	 */
+	private knownUserId: string | undefined;
 
 	/**
 	 * Get cached session if valid and not expired.
@@ -52,7 +58,9 @@ export class SessionCacheManager {
 			return;
 		}
 
+		// Store current cache data as lastSessionData before updating
 		this.lastSessionData = this.cache.get();
+		this.knownUserId = data.user?.id;
 
 		this.cache.set(data, data.session.token);
 	}
@@ -71,6 +79,7 @@ export class SessionCacheManager {
 	clearSessionCache(): void {
 		this.cache.clear();
 		this.lastSessionData = null;
+		this.knownUserId = undefined;
 		this.invalidated = false;
 	}
 
@@ -103,8 +112,7 @@ export class SessionCacheManager {
 	 * session fetch that follows.
 	 */
 	recordTwoFactorVerified(userId: string | undefined): void {
-		const known = this.cache.get() ?? this.lastSessionData;
-		if (!known?.user?.id || known.user.id !== userId) {
+		if (!this.knownUserId || this.knownUserId !== userId) {
 			this.pendingSignIn = true;
 		}
 	}
@@ -118,9 +126,8 @@ export class SessionCacheManager {
 	applyFetchedSession(
 		data: CachedSessionData,
 	): "SIGN_IN" | "TOKEN_REFRESH" | null {
-		const known = this.cache.get() ?? this.lastSessionData;
 		const switchedUser = Boolean(
-			known?.user?.id && known.user.id !== data.user?.id,
+			this.knownUserId && this.knownUserId !== data.user?.id,
 		);
 		if (this.pendingSignIn || switchedUser) {
 			if (this.invalidated) {
