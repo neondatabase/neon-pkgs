@@ -190,7 +190,7 @@ export const BETTER_AUTH_METHODS_HOOKS: Record<string, MethodHook> = {
 	signUp: {
 		onRequest: () => {},
 		onSuccess: (responseData) => {
-			BETTER_AUTH_METHODS_CACHE.clearPendingSignIn();
+			BETTER_AUTH_METHODS_CACHE.recordExplicitSignIn();
 			if (isSessionResponseData(responseData)) {
 				const sessionData = {
 					session: responseData.session,
@@ -222,7 +222,7 @@ export const BETTER_AUTH_METHODS_HOOKS: Record<string, MethodHook> = {
 				BETTER_AUTH_METHODS_CACHE.clearPendingSignIn();
 				return;
 			}
-			BETTER_AUTH_METHODS_CACHE.clearPendingSignIn();
+			BETTER_AUTH_METHODS_CACHE.recordExplicitSignIn();
 			if (isSessionResponseData(responseData)) {
 				const sessionData = {
 					session: responseData.session,

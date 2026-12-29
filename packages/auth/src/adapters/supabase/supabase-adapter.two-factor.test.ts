@@ -103,6 +103,59 @@ describe("SupabaseAuthAdapter two-factor challenges", () => {
 			"u2",
 		);
 	});
+
+	test("the pending user's session from another tab is announced once", async () => {
+		const userB = sessionFor("u2", "user-b-token");
+		const fetchMock = vi.fn(async (input: string | URL | Request) => {
+			const url = String(input instanceof Request ? input.url : input);
+			if (url.includes("/sign-in/email")) {
+				return Response.json({
+					twoFactorRedirect: true,
+					twoFactorMethods: ["totp"],
+				});
+			}
+			if (url.includes("/two-factor/verify-totp")) {
+				return Response.json({
+					token: "user-b-token",
+					user: userB.user,
+				});
+			}
+			return Response.json(userB);
+		});
+		globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch;
+		const adapter = SupabaseAuthAdapter()(
+			"https://auth.example.com/api/auth",
+		);
+		const changes: string[] = [];
+		adapter.onAuthStateChange((event, session) => {
+			changes.push(`${event}:${session?.user.id ?? "none"}`);
+		});
+		const client = adapter.getBetterAuthInstance();
+		await client.signIn.email({
+			email: "b@example.com",
+			password: "pw-12345678",
+		});
+		await client.twoFactor.verifyTotp({ code: "123456" });
+		changes.length = 0;
+		const postSpy = vi.spyOn(getGlobalBroadcastChannel(), "post");
+
+		deliverFromOtherTab("SIGNED_IN", userB);
+		const { data } = await adapter.getSession();
+
+		expect(data.session?.user.id).toBe("u2");
+		const signedIn = [
+			...changes.filter((change) => change.startsWith("SIGNED_IN")),
+			...postSpy.mock.calls
+				.map(
+					([message]) =>
+						(message as { data?: { trigger?: string } }).data,
+				)
+				.filter(
+					(d) => d && "sessionData" in d && d.trigger === "SIGNED_IN",
+				),
+		];
+		expect(signedIn).toEqual(["SIGNED_IN:u2"]);
+	});
 });
 
 function sessionFor(userId: string, token: string): CachedSessionData {

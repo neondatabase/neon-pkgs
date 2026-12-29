@@ -34,10 +34,11 @@ export class SessionCacheManager {
 	 * auth operation in this tab supersedes it.
 	 */
 	private pendingSignInUserId: string | undefined;
-	/** Bumped at every verify that records a pending sign-in. */
+	/**
+	 * Bumped at every identity change this tab makes: an explicit sign-in or
+	 * sign-up, and a verify that records a pending sign-in.
+	 */
 	private generation = 0;
-	/** The generation of the verify that recorded the pending sign-in. */
-	private pendingGeneration = 0;
 	/**
 	 * The user of the last session this tab knew about. Unlike the cache it
 	 * does not expire with the session token, so a slow enrollment still
@@ -124,14 +125,23 @@ export class SessionCacheManager {
 		if (this.knownUserId !== userId) {
 			this.pendingSignInUserId = userId;
 			this.generation += 1;
-			this.pendingGeneration = this.generation;
 		}
 	}
 
 	/**
-	 * The generation a session fetch records when it starts. A fetch whose
-	 * generation is at least the pending verify's started after that verify,
-	 * so its response reflects the server after it.
+	 * Record an explicit sign-in or sign-up in this tab. It supersedes a
+	 * pending two-factor sign-in, and a session fetch started before it can
+	 * no longer change the user.
+	 */
+	recordExplicitSignIn(): void {
+		this.pendingSignInUserId = undefined;
+		this.generation += 1;
+	}
+
+	/**
+	 * The generation a session fetch records when it starts. A fetch that
+	 * started at the current generation began after the latest identity
+	 * change, so its response reflects the server after it.
 	 */
 	currentGeneration(): number {
 		return this.generation;
@@ -140,50 +150,55 @@ export class SessionCacheManager {
 	/**
 	 * Adopt a session another tab broadcast. A broadcast has no start time, so
 	 * while a sign-in is pending only the pending user's session is adopted;
-	 * any other is stale and dropped. Returns whether the session was adopted.
+	 * any other is stale and dropped. Adopting the pending user's session ends
+	 * the pending sign-in, because the other tab has announced it. Returns
+	 * whether the session was adopted.
 	 */
 	adoptBroadcastSession(data: CachedSessionData): boolean {
-		if (
-			this.pendingSignInUserId !== undefined &&
-			data.user?.id !== this.pendingSignInUserId
-		) {
+		const pendingUserId = this.pendingSignInUserId;
+		if (pendingUserId !== undefined && data.user?.id !== pendingUserId) {
 			return false;
 		}
 		this.setCachedSession(data);
+		if (pendingUserId !== undefined) {
+			this.pendingSignInUserId = undefined;
+		}
 		return true;
 	}
 
 	/**
 	 * Store a fetched session and report the auth event it implies.
 	 *
-	 * While a verified sign-in is pending, a fetch started after the verify
-	 * (`fetchGeneration` at least the pending one) reflects the server and is
-	 * accepted for whichever user it returns. A fetch started before it, or
-	 * one with no recorded start, is accepted only for the pending user;
-	 * anything else is stale and neither cached nor announced. The pending
-	 * user's session is a sign-in, and so is any user other than the known
-	 * one, which also drops the previous user's session.
+	 * A fetch is fresh when it started at the current generation, after the
+	 * latest identity change this tab made; one with no recorded start is not.
+	 * The pending two-factor user's session is always a sign-in. Any other
+	 * user than the pending or known one is accepted only from a fresh fetch,
+	 * as a sign-in that drops the previous user's session; from a stale fetch
+	 * it is neither cached nor announced. While a sign-in is pending, a stale
+	 * session for the known user is dropped too.
 	 */
 	applyFetchedSession(
 		data: CachedSessionData,
 		fetchGeneration?: number,
 	): "SIGN_IN" | "TOKEN_REFRESH" | null {
 		const pendingUserId = this.pendingSignInUserId;
+		const fresh = fetchGeneration === this.generation;
+		const userId = data.user?.id;
 		let signIn: boolean;
-		if (pendingUserId === undefined) {
-			signIn = Boolean(
-				this.knownUserId && data.user?.id !== this.knownUserId,
-			);
-		} else if (data.user?.id === pendingUserId) {
+		if (pendingUserId !== undefined && userId === pendingUserId) {
 			signIn = true;
-		} else {
-			const fresh =
-				fetchGeneration !== undefined &&
-				fetchGeneration >= this.pendingGeneration;
+		} else if (pendingUserId !== undefined) {
 			if (!fresh) {
 				return null;
 			}
-			signIn = data.user?.id !== this.knownUserId;
+			signIn = userId !== this.knownUserId;
+		} else if (this.knownUserId && userId !== this.knownUserId) {
+			if (!fresh) {
+				return null;
+			}
+			signIn = true;
+		} else {
+			signIn = false;
 		}
 		if (signIn) {
 			if (this.invalidated) {

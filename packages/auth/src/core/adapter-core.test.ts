@@ -21,6 +21,7 @@ import type { AuthHttpError } from "./better-auth-helpers";
 import {
 	BETTER_AUTH_METHODS_CACHE,
 	BETTER_AUTH_METHODS_HOOKS,
+	BETTER_AUTH_METHODS_IN_FLIGHT_REQUESTS,
 } from "./better-auth-methods";
 import { SESSION_CACHE_TTL_MS } from "./constants";
 import type { CachedSessionData } from "./session-cache-manager";
@@ -387,6 +388,8 @@ describe("NeonAuthAdapterCore two-factor client", () => {
 
 		await BETTER_AUTH_METHODS_HOOKS.getSession.onSuccess(
 			userSession("u2", "user-b-token"),
+			undefined,
+			BETTER_AUTH_METHODS_CACHE.currentGeneration(),
 		);
 
 		expect(emittedTriggers(postSpy)).toEqual(["SIGNED_IN"]);
@@ -416,6 +419,8 @@ describe("NeonAuthAdapterCore two-factor client", () => {
 
 		await BETTER_AUTH_METHODS_HOOKS.getSession.onSuccess(
 			userSession("u2", "b-token"),
+			undefined,
+			BETTER_AUTH_METHODS_CACHE.currentGeneration(),
 		);
 
 		expect(emittedTriggers(postSpy)).toEqual(["SIGNED_IN"]);
@@ -608,6 +613,108 @@ describe("NeonAuthAdapterCore two-factor client", () => {
 		expect(emitted(postSpy, "SIGNED_IN")[0]).toMatchObject({
 			user: { id: "u3" },
 		});
+		expect(BETTER_AUTH_METHODS_CACHE.getCachedSession()?.user.id).toBe(
+			"u3",
+		);
+	});
+
+	test("a getSession that joins a fetch started before the verify inherits its staleness", async () => {
+		const postSpy = vi.spyOn(getGlobalBroadcastChannel(), "post");
+		const userA = userSession("u1", "user-a-token");
+		const userB = userSession("u2", "user-b-token");
+		let resolveStaleFetch: (response: Response) => void = () => {};
+		let sessionFetches = 0;
+		const fetchMock = vi.fn(async (input: string | URL | Request) => {
+			const url = String(input instanceof Request ? input.url : input);
+			if (url.includes("/sign-in/email")) {
+				return Response.json({
+					twoFactorRedirect: true,
+					twoFactorMethods: ["totp"],
+				});
+			}
+			if (url.includes("/two-factor/verify-totp")) {
+				return Response.json({
+					token: "user-b-token",
+					user: userB.user,
+				});
+			}
+			sessionFetches += 1;
+			if (sessionFetches === 1) {
+				return new Promise<Response>((resolve) => {
+					resolveStaleFetch = resolve;
+				});
+			}
+			return Response.json(userB);
+		});
+		globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch;
+		const client = new TwoFactorClientAdapter({
+			baseURL: "https://auth.example.com",
+		}).getVanillaClient();
+
+		const staleFetch = client.getSession();
+		await vi.waitFor(() => expect(sessionFetches).toBe(1));
+		await client.signIn.email({
+			email: "b@example.com",
+			password: "pw-12345678",
+		});
+		await client.twoFactor.verifyTotp({ code: "123456" });
+		const dedupe = vi.spyOn(
+			BETTER_AUTH_METHODS_IN_FLIGHT_REQUESTS,
+			"deduplicate",
+		);
+		const joinedFetch = client.getSession();
+		await vi.waitFor(() =>
+			expect(
+				dedupe.mock.calls.filter(([key]) =>
+					key.includes("/get-session"),
+				),
+			).toHaveLength(1),
+		);
+		resolveStaleFetch(Response.json(userA));
+		await Promise.all([staleFetch, joinedFetch]);
+
+		expect(sessionFetches).toBe(1);
+		expect(emittedTriggers(postSpy)).toEqual([]);
+		expect(BETTER_AUTH_METHODS_CACHE.getCachedSession()).toBeNull();
+	});
+
+	test("a stale fetch for the previous user cannot overwrite a direct sign-in", async () => {
+		const postSpy = vi.spyOn(getGlobalBroadcastChannel(), "post");
+		const userA = userSession("u1", "user-a-token");
+		const userC = userSession("u3", "user-c-token");
+		BETTER_AUTH_METHODS_CACHE.setCachedSession(userA);
+		BETTER_AUTH_METHODS_CACHE.clearCachedSession();
+		let resolveStaleFetch: (response: Response) => void = () => {};
+		let sessionFetches = 0;
+		const fetchMock = vi.fn(async (input: string | URL | Request) => {
+			const url = String(input instanceof Request ? input.url : input);
+			if (url.includes("/sign-in/email")) {
+				return Response.json(userC);
+			}
+			sessionFetches += 1;
+			if (sessionFetches === 1) {
+				return new Promise<Response>((resolve) => {
+					resolveStaleFetch = resolve;
+				});
+			}
+			return Response.json(userC);
+		});
+		globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch;
+		const client = new TwoFactorClientAdapter({
+			baseURL: "https://auth.example.com",
+		}).getVanillaClient();
+
+		const staleFetch = client.getSession();
+		await vi.waitFor(() => expect(sessionFetches).toBe(1));
+		await client.signIn.email({
+			email: "c@example.com",
+			password: "pw-12345678",
+		});
+		postSpy.mockClear();
+		resolveStaleFetch(Response.json(userA));
+		await staleFetch;
+
+		expect(emittedTriggers(postSpy)).toEqual([]);
 		expect(BETTER_AUTH_METHODS_CACHE.getCachedSession()?.user.id).toBe(
 			"u3",
 		);
