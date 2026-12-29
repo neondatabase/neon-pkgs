@@ -10,7 +10,7 @@ import {
 } from "better-auth/client/plugins";
 import { anonymousTokenClient } from "../plugins/anonymous-token";
 import type { BetterAuthInstance } from "../types";
-import { isServer } from "../utils/browser";
+import { isBrowserPage } from "../utils/browser";
 import { createAdapterClientInfoInjector } from "../utils/client-info";
 import type { NeonAuthAdapterName } from "./adapter-name";
 import { createHttpResponseError } from "./better-auth-helpers";
@@ -91,7 +91,7 @@ export abstract class NeonAuthAdapterCore {
 				},
 				customFetchImpl: async (url, init) => {
 					const headers = injectClientInfo(init?.headers);
-					const send = isServer() ? fetchLinkResult : fetch;
+					const send = isBrowserPage() ? fetch : fetchLinkResult;
 					const betterAuthMethod = deriveBetterAuthMethodFromUrl(
 						url.toString(),
 					);
