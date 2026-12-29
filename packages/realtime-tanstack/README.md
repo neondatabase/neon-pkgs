@@ -235,6 +235,7 @@ const todos = createCollection(realtimeCollectionOptions({
   id: "todos",
   client,
   query,
+  refreshQuery: sealTodos,
   getKey: (todo) => todo.id,
   onUpdate: async ({ transaction, collection }) => {
     const todo = transaction.mutations[0].modified;
@@ -246,7 +247,13 @@ const todos = createCollection(realtimeCollectionOptions({
     if (!response.ok) throw new Error("Could not update todo");
 
     const { txid } = (await response.json()) as { txid: string };
-    await collection.utils.awaitTxId(txid);
+    try {
+      await collection.utils.awaitTxId(txid, 10_000);
+    } catch (error) {
+      // The write is saved, so the mutation must not fail. The row shows its
+      // previous value until the live update arrives.
+      console.warn("Todo saved, but its live update has not arrived", error);
+    }
   },
 }));
 ```

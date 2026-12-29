@@ -146,7 +146,9 @@ until the subscription has applied the mutation's PostgreSQL transaction:
 ```tsx
 import { startTransition, useOptimistic } from "react";
 
-const { data = [], utils } = useLiveQuery(sealedQuery);
+const { data = [], utils } = useLiveQuery(sealedQuery, {
+  refreshQuery: sealTodos,
+});
 const [optimisticTodos, setOptimisticTodo] = useOptimistic(
   data,
   (todos, update: { id: string; completed: boolean }) =>
@@ -161,7 +163,13 @@ function setCompleted(id: string, completed: boolean) {
   startTransition(async () => {
     setOptimisticTodo({ id, completed });
     const { txid } = await updateTodo(id, { completed });
-    await utils.awaitTxId(txid);
+    try {
+      await utils.awaitTxId(txid, 10_000);
+    } catch (error) {
+      // The todo is saved. The list shows its previous value until the live
+      // update arrives.
+      console.warn("Todo saved, but its live update has not arrived", error);
+    }
   });
 }
 ```
@@ -172,12 +180,13 @@ over newer authoritative rows. `awaitTxId()` also handles the race where the
 live batch arrives before the mutation response.
 
 `awaitTxId()` does not determine whether a transaction committed, so pass only
-the ID of a transaction known to have committed. Use a timeout when the
-application needs a bounded wait.
+the ID of a transaction known to have committed. Without a timeout, the wait
+has no limit.
 
 When the mutation endpoint does not return a transaction ID, `awaitRows()` can
 keep the optimistic Action pending until the complete materialized result
-matches the desired state:
+matches the desired state. Call it in place of `awaitTxId()` in the example
+above, inside the same `try`, because it also rejects when the time is up:
 
 ```tsx
 await utils.awaitRows(
