@@ -437,11 +437,11 @@ importers:
         specifier: 11.2.0
         version: 11.2.0
       '@tanstack/eslint-plugin-oracles':
-        specifier: https://pkg.pr.new/TanStack/oracles/@tanstack/eslint-plugin-oracles@fee6439
-        version: https://pkg.pr.new/TanStack/oracles/@tanstack/eslint-plugin-oracles@fee6439(eslint@9.39.5(jiti@2.7.0))
+        specifier: 0.0.1
+        version: 0.0.1(eslint@9.39.5(jiti@2.7.0))
       '@tanstack/oracles':
-        specifier: https://pkg.pr.new/TanStack/oracles/@tanstack/oracles@fee6439
-        version: https://pkg.pr.new/TanStack/oracles/@tanstack/oracles@fee6439(fast-check@4.10.2)(vitest@4.1.12)
+        specifier: 0.0.8
+        version: 0.0.8(fast-check@4.10.2)(vitest@4.1.12)
       '@testcontainers/postgresql':
         specifier: ^11.14.0
         version: 11.14.0
@@ -3938,16 +3938,14 @@ packages:
     peerDependencies:
       typescript: '>=4.7'
 
-  '@tanstack/eslint-plugin-oracles@https://pkg.pr.new/TanStack/oracles/@tanstack/eslint-plugin-oracles@fee6439':
-    resolution: {integrity: sha512-hlu6ltH02G6UAQ+I5zSekMvsGFljGhHUdlmHjsR/InWB+nJUpPqvu5t86+rhhfZ+LDuAHnsj9sAEC7Yk0YxsmQ==, tarball: https://pkg.pr.new/TanStack/oracles/@tanstack/eslint-plugin-oracles@fee6439}
-    version: 0.0.0
+  '@tanstack/eslint-plugin-oracles@0.0.1':
+    resolution: {integrity: sha512-bhBDnQpqvoqpG6uS8DTE2Q8b6MjhRUF1u1BPDxm0kxOvQVeyOBPdG+Id2Hxm+4Sb9pcgWz5l2cruRdU7rkL4Mw==}
     engines: {node: '>=20'}
     peerDependencies:
       eslint: ^9.0.0 || ^10.0.0
 
-  '@tanstack/oracles@https://pkg.pr.new/TanStack/oracles/@tanstack/oracles@fee6439':
-    resolution: {integrity: sha512-LAtR/+/ohXRhFh4e8KlT4QIieYiWYbTFnSb0huBQVvf8SANND6x3Jtvk7d/aoh1IBJ0JuwMGvmH09ee3oHSE6A==, tarball: https://pkg.pr.new/TanStack/oracles/@tanstack/oracles@fee6439}
-    version: 0.0.0
+  '@tanstack/oracles@0.0.8':
+    resolution: {integrity: sha512-T4qeNCMoXS3Avjkqxu4fRPrNvLZqcVXMw9sI4N+bC2Y0iFw2MGH7RPNktZChDvEhhVWTD7xmFP01/7LATlOmdw==}
     engines: {node: '>=20'}
     hasBin: true
     peerDependencies:
@@ -10381,14 +10379,13 @@ snapshots:
       '@tanstack/pacer-lite': 0.2.2
       typescript: 5.9.3
 
-  '@tanstack/eslint-plugin-oracles@https://pkg.pr.new/TanStack/oracles/@tanstack/eslint-plugin-oracles@fee6439(eslint@9.39.5(jiti@2.7.0))':
+  '@tanstack/eslint-plugin-oracles@0.0.1(eslint@9.39.5(jiti@2.7.0))':
     dependencies:
       eslint: 9.39.5(jiti@2.7.0)
 
-  '@tanstack/oracles@https://pkg.pr.new/TanStack/oracles/@tanstack/oracles@fee6439(fast-check@4.10.2)(vitest@4.1.12)':
+  '@tanstack/oracles@0.0.8(fast-check@4.10.2)(vitest@4.1.12)':
     dependencies:
       fast-check: 4.10.2
-      typescript-for-tanstack-oracles: typescript@5.9.3
       vitest: 4.1.12(@opentelemetry/api@1.9.0)(@types/node@20.19.17)(@vitest/coverage-v8@4.1.12)(jsdom@29.1.1(@noble/hashes@2.4.0))(msw@2.6.8(@types/node@20.19.17)(typescript@5.9.3))(vite@8.3.8(@types/node@20.19.17)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.39.0)(tsx@4.22.3)(yaml@2.9.0))
 
   '@tanstack/pacer-lite@0.2.2': {}
