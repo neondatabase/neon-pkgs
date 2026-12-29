@@ -119,7 +119,7 @@ export type NeonAuth<T extends NeonAuthAdapter> = {
  *
  * // Direct Better Auth API with React hooks
  * await auth.signIn.email({ email, password });
- * const session = auth.useSession(); // React hook
+ * const session = auth.useSession(); // React hook, for use in a component
  * ```
  */
 export function createInternalNeonAuth<

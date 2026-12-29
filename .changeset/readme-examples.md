@@ -5,4 +5,4 @@
 "@neon/realtime-tanstack": patch
 ---
 
-Correct documentation examples: the imports of the `@neon/auth` adapters, and code that waits for a live update, which now has a timeout and treats the write as saved.
+Correct documentation examples: import the `@neon/auth` adapters from the paths that export them, and wait for a live update with a timeout, without reporting a saved write as failed.
