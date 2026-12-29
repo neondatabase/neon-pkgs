@@ -30,27 +30,32 @@ export const dotenvLoads = (
 		const files = directories.get(dirname(path)) ?? new Map();
 		directories.set(dirname(path), files.set(basename(path), variables));
 	}
-	return [...directories.values()].flatMap((files) => {
-		const modes = new Set(
-			[...files.keys()].map(
-				(name) => /^\.env\.(.+?)(?:\.local)?$/.exec(name)?.[1] ?? "",
+	return [...directories.values()].flatMap((files) => [
+		...files.values(),
+		...(files.size > 1 ? together(files) : []),
+	]);
+};
+
+const together = (files: Map<string, Variables>): Variables[] => {
+	const modes = new Set(
+		[...files.keys()].map(
+			(name) => /^\.env\.(.+?)(?:\.local)?$/.exec(name)?.[1] ?? "",
+		),
+	);
+	return [...modes].flatMap((mode) =>
+		[
+			// As Vite, and as Next.js, which leaves .env.local out in tests. The last one wins.
+			["", ".local", `.${mode}`, `.${mode}.local`],
+			mode === "test"
+				? ["", `.${mode}`, `.${mode}.local`]
+				: ["", `.${mode}`, ".local", `.${mode}.local`],
+		].map((suffixes) =>
+			Object.assign(
+				{},
+				...suffixes.map((suffix) => files.get(`.env${suffix}`)),
 			),
-		);
-		const together = [...modes].flatMap((mode) =>
-			[
-				// As Vite, as Next.js, and as Next.js in tests. The last one wins.
-				["", ".local", `.${mode}`, `.${mode}.local`],
-				["", `.${mode}`, ".local", `.${mode}.local`],
-				["", `.${mode}`, `.${mode}.local`],
-			].map((suffixes) =>
-				Object.assign(
-					{},
-					...suffixes.map((suffix) => files.get(`.env${suffix}`)),
-				),
-			),
-		);
-		return [...files.values(), ...together];
-	});
+		),
+	);
 };
 
 const read = (path: string): Variables | undefined => {

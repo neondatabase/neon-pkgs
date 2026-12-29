@@ -7,6 +7,7 @@ import { announceTargetBranch } from "../utils/branch_notice.js";
 import { commandLine, getCliName, quoteFlagValue } from "../utils/cli_name.js";
 import {
 	fillSingleProject,
+	listAllProjectBranches,
 	type ResolvedBranchRef,
 	resolveBranchRef,
 } from "../utils/enrichers.js";
@@ -329,7 +330,7 @@ const loadProjectChecks = async () => {
 	};
 };
 
-/** The project's neon.ts, and the files that `neon env pull` writes for `branch` because of it. */
+/** The project's neon.ts, and the files that `neon env pull` writes because of it, for any branch. */
 const loadPolicy = async (props: VerifyProps, branch: ResolvedBranchRef) => {
 	const [{ loadNeonConfig }, { listedEnvFiles }] = await Promise.all([
 		import("../dev/env.js"),
@@ -338,11 +339,30 @@ const loadPolicy = async (props: VerifyProps, branch: ResolvedBranchRef) => {
 	const { contextFile } = props;
 	const policy = await loadNeonConfig({ cwd: process.cwd(), contextFile });
 	if (policy === null) return { config: null, envFiles: [] };
-	const listed = await listedEnvFiles(props, policy, branch, true);
+	const branches =
+		typeof policy.config.envFiles === "function"
+			? (
+					await listAllProjectBranches(
+						props.apiClient,
+						props.projectId,
+					)
+				).map((listed) => ({
+					branchId: listed.id,
+					branchName: listed.name,
+					usedDefault: false,
+					isDefault: listed.default,
+					isProtected: listed.protected,
+				}))
+			: [branch];
+	const listed = await Promise.all(
+		branches.map((ref) => listedEnvFiles(props, policy, ref, false)),
+	);
 	return {
 		config: policy.config,
-		envFiles: (listed?.entries ?? []).map((entry) =>
-			resolve(dirname(policy.resolvedPath), entry),
+		envFiles: listed.flatMap((files) =>
+			(files?.entries ?? []).map((entry) =>
+				resolve(dirname(policy.resolvedPath), entry),
+			),
 		),
 	};
 };

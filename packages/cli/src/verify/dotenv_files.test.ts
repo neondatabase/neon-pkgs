@@ -44,6 +44,7 @@ test("gives what each file, and those of a directory together, would set", () =>
 	writeFileSync(join(root, ".env"), "A=base\nB=base\n");
 	writeFileSync(join(root, ".env.local"), "A=local\n");
 	writeFileSync(join(root, ".env.test"), "A=test\nC=test\n");
+	writeFileSync(join(root, ".env.staging"), "C=staging\n");
 	writeFileSync(join(root, "test.vars"), "D=listed\n");
 	const loads = dotenvLoads(root, [join(root, "test.vars")]);
 	for (const load of [
@@ -52,7 +53,7 @@ test("gives what each file, and those of a directory together, would set", () =>
 		{ A: "test", C: "test" },
 		{ D: "listed" },
 		{ A: "test", B: "base", C: "test" },
-		{ A: "local", B: "base", C: "test" },
+		{ A: "local", B: "base", C: "staging" },
 	]) {
 		expect(loads).toContainEqual(load);
 	}

@@ -110,7 +110,7 @@ describe.sequential("e2e — the branch neon verify writes to", () => {
 		write("packages/api/.env", `NESTED_URL="${mainUrl}"\n`);
 		write(
 			"neon.ts",
-			'import { defineConfig } from "@neon/config/v1";\nexport default defineConfig({ envFiles: ["config/test.vars"] });',
+			'import { defineConfig } from "@neon/config/v1";\nexport default defineConfig({ envFiles: ({ isDefault }) => [isDefault ? "config/test.vars" : "config/dev.vars"] });',
 		);
 		write("config/test.vars", `LISTED_URL="${mainUrl}"\n`);
 	});
