@@ -4,6 +4,7 @@ import {
 	readdir,
 	readFile,
 	rename,
+	rm,
 	writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
@@ -69,6 +70,15 @@ test("a build refuses variables of a branch that is no longer linked", async () 
 	await writeFile(join(root, ".neon"), JSON.stringify({ branch: "other" }));
 	await expect(buildApp(root)).rejects.toThrow(
 		"belong to branch dev, and the linked branch is other",
+	);
+});
+
+test("a build without variables names the setup command", async () => {
+	const root = await copyFixture();
+	await rm(join(root, ".env.local"));
+	const plugins = [neon({ setup: "npm run setup" })];
+	await expect(build(viteConfig(root, { plugins }))).rejects.toThrow(
+		"On your computer, run `neon link` and `npm run setup` in",
 	);
 });
 
