@@ -789,7 +789,8 @@ export const getApiClient = ({
 			call(() => raw.getCurrentUserOrganizations({ client })),
 		getAuthDetails: (options: { signal?: AbortSignal } = {}) =>
 			call(() => raw.getAuthDetails({ client, signal: options.signal })),
-		getActiveRegions: () => call(() => raw.getActiveRegions({ client })),
+		getActiveRegions: (query: { org_id: string }) =>
+			call(() => raw.getActiveRegions({ client, query })),
 
 		// ─── API keys ────────────────────────────────────────────────────────
 		// Account keys reach everything the account can. Org keys can additionally be
