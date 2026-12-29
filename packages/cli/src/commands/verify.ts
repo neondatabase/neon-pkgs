@@ -137,7 +137,7 @@ export const builder = (argv: yargs.Argv) =>
 		)
 		.epilogue(
 			helpEpilogue(
-				"The checks get the variables of the branch they run on, and a variable that leads to another Neon branch gets a value that can't connect. Tests that don't use these variables still reach the branch they name, such as with a connection string in the code, a dotenv file loaded with override, a runner that reads .env or .dev.vars itself, or the Neon CLI.\n\n Exits 0 when every check passed, 1 when one failed or the command could not run, and 2 when none failed and at least one was inconclusive.",
+				"The checks get the variables of the branch they run on, and a variable found to lead to another Neon branch gets a value that can't connect. Tests that don't use these variables still reach the branch they name, such as with a connection string in the code, a dotenv file loaded with override, a runner that reads .env or .dev.vars itself, or the Neon CLI.\n\n Exits 0 when every check passed, 1 when one failed or the command could not run, and 2 when none failed and at least one was inconclusive.",
 			),
 		)
 		.check((args) => {

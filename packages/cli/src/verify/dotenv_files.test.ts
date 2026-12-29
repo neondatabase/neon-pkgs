@@ -17,6 +17,7 @@ test("reads every dotenv file of the project, in each notation, and no other", (
 		".config/.env": "G=8\n",
 		"config/app.env": "H=9\n",
 		".env.example": "NO=3\n",
+		".env-sample": "NO=5\n",
 		"clone/.git/HEAD": "",
 		"clone/.env": "NO=4\n",
 	};
