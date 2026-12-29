@@ -1,6 +1,7 @@
 import { Schema } from "effect";
 import { expect, test } from "vitest";
 import { findUnknownField } from "../src/client/find-unknown-field.js";
+import { shapesOf } from "../src/lib/shapes-of.js";
 
 const Row = Schema.Struct({ a: Schema.String });
 class Item extends Schema.Class<Item>("Item")({
@@ -44,6 +45,17 @@ test.each<
 	],
 
 	[
+		"fields with a pattern",
+		Schema.StructWithRest(Row, [
+			Schema.Record(
+				Schema.String.check(Schema.isPattern(/^x/)),
+				Schema.String,
+			),
+		]),
+		{ a: "a", xx: "b" },
+		undefined,
+	],
+	[
 		"a record",
 		Schema.Record(Schema.String, Schema.Unknown),
 		{ any: { any: 1 } },
@@ -77,7 +89,7 @@ test.each<
 ])("a payload with %s", (_, schema, payload, path) => {
 	const codec = Schema.toCodecJson(schema);
 	expect(
-		findUnknownField(payload, Schema.toJsonSchemaDocument(codec)),
+		findUnknownField(payload, shapesOf(Schema.toEncoded(codec).ast)),
 	).toEqual(path);
 
 	// The API takes the payload, and says the same when it is told to be strict.

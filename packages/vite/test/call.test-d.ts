@@ -99,6 +99,17 @@ test("a value with a field that the endpoint does not take is an error", () => {
 	expectTypeOf<
 		UnknownField<Payload<{ shape: { side: 1; color: 1 } }>, Taken>
 	>().toEqualTypeOf<"color">();
+	type Small = { id: string };
+	expectTypeOf<
+		UnknownField<Payload<Small | (Small & { size: 1 })>, Taken>
+	>().toEqualTypeOf<never>();
+	expectTypeOf<
+		UnknownField<Payload<(Small & { size: 1 }) | null>, Taken>
+	>().toEqualTypeOf<"size">();
+	type Folder = { name: string; folders: readonly Folder[] };
+	expectTypeOf<UnknownField<Folder, Folder>>().toEqualTypeOf<never>();
+	type Colored = { name: string; folders: Colored[]; color: 1 };
+	expectTypeOf<UnknownField<Colored, Folder>>().toEqualTypeOf<"color">();
 	class Row {
 		id = "a";
 		labels = { a: "a", 1: "b" };

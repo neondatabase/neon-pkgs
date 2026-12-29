@@ -88,7 +88,7 @@ export function browserModules({
 				const { endpoints, files } = await readEndpoints(
 					projectDir(),
 					path,
-					{ withSchemas: checksFields },
+					{ withShapes: checksFields },
 				);
 				for (const file of files) this.addWatchFile(file);
 				for (const [endpoint, { path }] of Object.entries(endpoints)) {

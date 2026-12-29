@@ -108,10 +108,10 @@ export async function send(
 			headers.set("content-type", contentType);
 			if (encoding === "Json") {
 				body = JSON.stringify(payload);
-				if (checksFields && endpoint.payload.schema) {
+				if (checksFields && endpoint.payload.shapes) {
 					const path = findUnknownField(
 						JSON.parse(body),
-						endpoint.payload.schema,
+						endpoint.payload.shapes,
 					);
 					if (path) throw unknownField(name, path);
 				}
