@@ -114,7 +114,7 @@ project.due; // string
 
 - The input holds the parts that the endpoint declares: `params`, `query`, `payload` and `headers`.
 - Input and result have the types of the JSON. A date is a string, and a branded ID is a plain string.
-- A field that the endpoint doesn't take is a type error, also for a variable: `Type 'number' is not assignable to type 'NotTakenByTheEndpoint<"priority">'`. The API would drop it without an error. Add the field to the endpoint, or pass only the fields that it takes.
+- A field that the endpoint doesn't take is a type error, also for a variable. The error names every such field, as `NotTakenByTheEndpoint<"priority">`. The API would drop it without an error. Add the field to the endpoint, or pass only the fields that it takes.
 - An optional field that the endpoint doesn't take passes the type check, such as one in `Partial<Task>`. In development, `call` throws when the JSON payload has it. A build sends it.
 - Cookies are sent. A third argument takes `headers` and `signal`.
 - An error status throws a `CallError` with `endpoint`, `status` and `body`.

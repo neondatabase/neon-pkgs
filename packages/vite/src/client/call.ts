@@ -2,7 +2,7 @@ import { checksFields, endpoints, problem } from "virtual:neon/endpoints";
 import type { EndpointName, Input, Result } from "./endpoints.js";
 import { findUnknownField } from "./find-unknown-field.js";
 import { knownUrl } from "./function-url.js";
-import type { UnknownFields } from "./unknown-fields.js";
+import type { KnownFields } from "./unknown-fields.js";
 
 export interface CallOptions {
 	/** Added to the headers of the request. */
@@ -25,7 +25,7 @@ export class CallError extends Error {
 }
 
 /** An input that fits each endpoint in `Name`, for a name that is only known at runtime. */
-export type InputOfEvery<Name extends EndpointName> = (
+type InputOfEvery<Name extends EndpointName> = (
 	Name extends EndpointName
 		? (input: Input<Name>) => void
 		: never
@@ -34,16 +34,13 @@ export type InputOfEvery<Name extends EndpointName> = (
 	: never;
 
 /** What follows the name of the endpoint. `Given` is the type of the value that is passed. */
-export type CallArguments<
-	Name extends EndpointName,
-	Given = InputOfEvery<Name>,
-> =
+export type CallArguments<Name extends EndpointName, Given = unknown> =
 	unknown extends InputOfEvery<Name>
 		? [input?: undefined, options?: CallOptions]
 		: [
 				input: InputOfEvery<Name> &
 					Given &
-					UnknownFields<Given, InputOfEvery<Name>>,
+					KnownFields<Given, InputOfEvery<Name>>,
 				options?: CallOptions,
 			];
 
@@ -59,7 +56,7 @@ export interface AnyInput {
  *
  * @throws {CallError} when the API answers with an error status.
  */
-export function call<Name extends EndpointName, Given = InputOfEvery<Name>>(
+export function call<Name extends EndpointName, Given = unknown>(
 	name: Name,
 	...args: CallArguments<Name, Given>
 ): Promise<Result<Name>>;

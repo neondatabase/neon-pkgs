@@ -1,33 +1,65 @@
 /**
- * Refuses the fields of `Given` that `Taken` doesn't have. TypeScript does that itself only for a
- * literal, and the API drops such a field without an error. A field that `Given` can lack is
- * allowed, such as one in the changes of a row. The development server checks its value.
+ * Refuses a value with a field that the endpoint doesn't take. TypeScript does that itself only
+ * for a literal, and the API drops such a field without an error. A field that the value can lack
+ * is allowed, such as one in the changes of a row. The development server checks its value.
+ *
+ * In a generic function, TypeScript can't decide yet and checks the value against both outcomes.
+ * `undecided` makes the second one accept it there. Otherwise its key is `never`.
  */
-export type UnknownFields<Given, Taken> = unknown extends Taken
+export type KnownFields<Given, Taken> = [UnknownField<Given, Taken>] extends [
+	never,
+]
 	? unknown
-	: Given extends readonly (infer Item)[]
-		? Taken extends readonly (infer TakenItem)[]
-			? readonly UnknownFields<Item, TakenItem>[]
-			: unknown
-		: Given extends object
-			? {
-					[K in keyof Given]: K extends KeyOf<Taken>
-						? UnknownFields<Given[K], ValueOf<Taken, K>>
-						: Record<never, never> extends Pick<Given, K>
-							? unknown
-							: NotTakenByTheEndpoint<K>;
-				}
-			: unknown;
+	:
+			| NotTakenByTheEndpoint<UnknownField<Given, Taken>>
+			| { undecided: unknown }[[UnknownField<Given, Taken>] extends [
+					never,
+			  ]
+					? "undecided"
+					: never];
 
-/** No value has this type. An error shows its name and the field. */
-interface NotTakenByTheEndpoint<Field> {
-	readonly "~field": Field;
+/** No value has this type. An error shows its name and the fields. */
+interface NotTakenByTheEndpoint<Fields> {
+	readonly "~fields": Fields;
 	readonly "~never": never;
 }
 
-type KeyOf<T> = T extends unknown ? keyof T : never;
-type ValueOf<T, K> = T extends unknown
-	? K extends keyof T
-		? T[K]
+/** The names of the fields that are certainly in `Given` and that `Taken` doesn't have. */
+export type UnknownField<Given, Taken> = unknown extends Given | Taken
+	? never
+	: [Extract<Taken, object>] extends [never]
+		? never
+		: Given extends readonly (infer Item)[]
+			? UnknownField<Item, ItemOf<Taken>>
+			: Given extends object
+				? {
+						[K in keyof Given & (string | number)]-?: IsSent<
+							Given,
+							K
+						> extends true
+							? `${K}` extends KeyOf<Taken>
+								? UnknownField<Given[K], ValueOf<Taken, `${K}`>>
+								: K
+							: never;
+					}[keyof Given & (string | number)]
+				: never;
+
+/** JSON leaves out a method, and a field that can be missing is not certain. */
+type IsSent<Given, K extends keyof Given> =
+	Record<never, never> extends Pick<Given, K>
+		? false
+		: Given[K] extends ((...args: never) => unknown) | undefined
+			? false
+			: true;
+
+type ItemOf<T> = T extends readonly (infer Item)[] ? Item : never;
+type KeyOf<T> = T extends object ? `${keyof T & (string | number)}` : never;
+type ValueOf<T, Key extends string> = T extends object
+	? {
+			[K in keyof T & (string | number) as `${K}`]: T[K];
+		} extends infer Fields
+		? Key extends keyof Fields
+			? Fields[Key]
+			: never
 		: never
 	: never;

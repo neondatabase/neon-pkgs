@@ -1,7 +1,7 @@
 import type { Input, Result, UserClient, Wire } from "@neon/vite/client";
 import type { DateTime } from "effect";
 import { expectTypeOf, test } from "vitest";
-import type { UnknownFields } from "../src/client/unknown-fields.js";
+import type { UnknownField } from "../src/client/unknown-fields.js";
 import { call } from "./fixture/web/main";
 
 declare const client: UserClient;
@@ -85,15 +85,26 @@ test("a value with a field that the endpoint does not take is an error", () => {
 		client.call("projects.create", { payload: rows });
 	};
 	expectTypeOf(wrong).toBeFunction();
-	type Input = { payload: { id: string; priority: number }[] };
-	expectTypeOf<
-		UnknownFields<Input, { payload: readonly { id: string }[] }>
-	>().toEqualTypeOf<{
+	type Taken = {
 		payload: readonly {
-			id: unknown;
-			priority: UnknownFields<{ priority: 1 }, object>["priority"];
+			id: string;
+			labels: Record<string, string>;
+			shape: { side: number } | { radius: number };
 		}[];
-	}>();
+	};
+	type Payload<Row> = { payload: Row[] };
+	expectTypeOf<
+		UnknownField<Payload<{ id: string; size: 1; role: "a" }>, Taken>
+	>().toEqualTypeOf<"size" | "role">();
+	expectTypeOf<
+		UnknownField<Payload<{ shape: { side: 1; color: 1 } }>, Taken>
+	>().toEqualTypeOf<"color">();
+	class Row {
+		id = "a";
+		labels = { a: "a", 1: "b" };
+		save() {}
+	}
+	expectTypeOf<UnknownField<Payload<Row>, Taken>>().toEqualTypeOf<never>();
 });
 
 test("a value that the endpoint takes keeps its type", () => {
@@ -121,6 +132,18 @@ test("a value that the endpoint takes keeps its type", () => {
 	) => Promise<unknown>;
 	const wrap = <Client extends { call: Call }>(client: Client): Client =>
 		client;
+	const forward: UserClient["call"] = (name, ...args) => call(name, ...args);
+	const save = <Id extends string, Row extends { id: string; name: string }>(
+		id: Id,
+		row: Row,
+	) => {
+		call("projects.remove", { params: { id } });
+		call("projects.create", {
+			payload: [{ ...row, id, due: "2027-01-31" }],
+		});
+	};
+	expectTypeOf(forward).toBeFunction();
+	expectTypeOf(save).toBeFunction();
 	const stub: UserClient["call"] = async (name, ...args) =>
 		JSON.parse(`${name}${args[0]}`);
 	expectTypeOf(() => wrap(client)).returns.toEqualTypeOf<UserClient>();

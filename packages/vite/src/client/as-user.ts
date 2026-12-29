@@ -3,7 +3,6 @@ import {
 	type CallArguments,
 	CallError,
 	type CallOptions,
-	type InputOfEvery,
 	readBody,
 	send,
 } from "./call.js";
@@ -21,7 +20,7 @@ export interface AsUserOptions {
 /** Sends requests that the API refuses when they no longer come from the same user. */
 export interface UserClient {
 	/** `call`, as this user. */
-	call: <Name extends EndpointName, Given = InputOfEvery<Name>>(
+	call: <Name extends EndpointName, Given = unknown>(
 		name: Name,
 		...args: CallArguments<Name, Given>
 	) => Promise<Result<Name>>;
@@ -57,7 +56,7 @@ export function asUser(
 			end();
 	};
 
-	function call<Name extends EndpointName, Given = InputOfEvery<Name>>(
+	function call<Name extends EndpointName, Given = unknown>(
 		name: Name,
 		...args: CallArguments<Name, Given>
 	): Promise<Result<Name>>;
