@@ -332,3 +332,67 @@ export const mine = { server: "https://example.com", handlers: [] };
 	);
 	await build(root);
 });
+
+test("the build stops at a module that would break every page", async () => {
+	const root = await copyFixture();
+	const route = join(root, "web/routes/extra.tsx");
+	await writeFile(
+		join(root, "web/wide.ts"),
+		"export const label = 1;\n\nexport const wide = window.innerWidth > 600;\n",
+	);
+	await writeFile(
+		route,
+		`import { createFileRoute } from "@tanstack/react-router";
+import { wide } from "../wide";
+export const Route = createFileRoute("/extra")({ loader: () => wide });
+`,
+	);
+	await expect(build(root)).rejects.toThrow(
+		"web/wide.ts:3:21 fails on the server: ReferenceError: window is not defined. Every page loads it",
+	);
+
+	// In a component, only the first HTML of its own page is empty.
+	await writeFile(
+		route,
+		`import { createFileRoute } from "@tanstack/react-router";
+export const Route = createFileRoute("/extra")({ component: () => <h1>{window.innerWidth}</h1> });
+`,
+	);
+	await build(root);
+	expect((await open(await importWeb(root), "/", navigation)).status).toBe(
+		200,
+	);
+});
+
+test("in development, a page that the server can't render says why", async () => {
+	const root = await copyFixture();
+	const page = (name: string, component: string) =>
+		writeFile(
+			join(root, `web/routes/${name}.tsx`),
+			`import { createFileRoute, getRouteApi } from "@tanstack/react-router";
+export const Route = createFileRoute("/${name}")({ component: () => <h1>${component}</h1> });
+`,
+		);
+	await page("browser", "{window.innerWidth}");
+	await page("misplaced", '{getRouteApi("/users/$name").useLoaderData()}');
+	// Longer than one part of the page, so a part ends within a character.
+	const long = "\u00e4\u20ac".repeat(4000);
+	await page("long", long);
+	const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+	onTestFinished(() => errors.mockRestore());
+	const dev = await startApp(root);
+
+	const browser = await dev("/browser", navigation);
+	expect(browser.status).toBe(500);
+	expect(browser.body).toContain(
+		"<p>The server could not render this page: window is not defined.</p>",
+	);
+	const misplaced = await dev("/misplaced", navigation);
+	expect(misplaced.status).toBe(500);
+	expect(misplaced.body).toContain(
+		"Only a page below the route /users/$name has its data",
+	);
+	const fine = await dev("/long", navigation);
+	expect(fine.status).toBe(200);
+	expect(fine.body).toContain(`<h1>${long}</h1>`);
+});

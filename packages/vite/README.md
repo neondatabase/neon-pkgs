@@ -252,7 +252,8 @@ export const Route = createFileRoute("/projects/$id")({
 
 - `call` works in a loader, on the server and in the browser. On the server it requests `api` without the cookies of the visitor, so what it returns is the same for everybody. Render what depends on the user in the browser, with `ssr: false` on the route.
 - With a Function `web`, the build and the development server refuse `createServerFn` and routes with `server.handlers`, because browsers send the session cookie only to `api`. Add an endpoint there, and request it with `call`. In development the page answers 500, and the terminal names the file. Options that a route imports from another file are not checked.
-- [On another host](#on-another-host), both work. Add the plugin that Start documents for the host. The server requests `api` at its Neon URL, and the browser on the origin of the page.
+- With a Function `web`, the build also loads the server once. It stops and names the line when a module that every page needs fails there, such as with `window` at its top. A component that fails leaves the first HTML of its page empty, and the browser tries again. In development, that page answers 500 with the error in its HTML.
+- [On another host](#on-another-host), server functions work. Add the plugin that Start documents for the host. The server requests `api` at its Neon URL, and the browser on the origin of the page.
 
 ### On another host
 

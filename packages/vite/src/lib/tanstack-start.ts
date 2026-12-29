@@ -1,6 +1,7 @@
 import { relative } from "node:path";
 import type { Plugin, PluginOption, ViteDevServer } from "vite";
 import { asksForPage } from "./is-page-request.js";
+import { reportFailedRender } from "./report-failed-render.js";
 
 /** Whether TanStack Start renders the pages. Its build has a server and no `index.html`. */
 export const usesStart = (plugins: readonly { name: string }[]): boolean =>
@@ -137,6 +138,7 @@ export function refuseMissingPages(server: ViteDevServer): void {
 		}
 		// The rule above has decided. Start has one of its own for this header.
 		request.headers.accept = "text/html";
+		reportFailedRender(response);
 		next();
 	});
 }

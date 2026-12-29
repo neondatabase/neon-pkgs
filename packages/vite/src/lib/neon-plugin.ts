@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 import type { Connect, Plugin, ResolvedConfig } from "vite";
 import { browserModules } from "./browser-modules.js";
 import { type BrowserUrls, buildUrls } from "./build-urls.js";
+import { checkServer } from "./check-server.js";
 import { writeFrontendFunction } from "./frontend-function.js";
 import { isPageRequest } from "./is-page-request.js";
 import { type DevFunctions, openDevFunctions } from "./open-dev-functions.js";
@@ -86,8 +87,12 @@ export function neon({
 						environments: {
 							ssr: {
 								resolve: { noExternal: true },
-								// The warning is about files that browsers load.
-								build: { chunkSizeWarningLimit: Infinity },
+								build: {
+									// The warning is about files that browsers load.
+									chunkSizeWarningLimit: Infinity,
+									// `checkServer` names the line of an error.
+									sourcemap: "hidden",
+								},
 							},
 						},
 					}
@@ -209,10 +214,17 @@ export function neon({
 				if (!web) return;
 				const directory = dir ?? join(config.root, config.build.outDir);
 				if (this.environment.config.consumer !== "client") {
-					const entry = Object.values(bundle).find(
-						(file) => file.type === "chunk" && file.isEntry,
+					const chunks = Object.values(bundle).filter(
+						(file) => file.type === "chunk",
 					);
+					const entry = chunks.find(({ isEntry }) => isEntry);
 					if (!browserFiles || !entry) return;
+					await checkServer({
+						chunks,
+						directory,
+						entry,
+						root: config.root,
+					});
 					await writeFrontendFunction({
 						...browserFiles,
 						server: { directory, entry: entry.fileName },
