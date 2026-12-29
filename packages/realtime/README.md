@@ -729,7 +729,12 @@ wait until that transaction has been applied to this subscription:
 
 ```ts
 const { txid } = await updateMessage(messageId, { body: "Updated" });
-await subscription.awaitTxId(txid);
+try {
+  await subscription.awaitTxId(txid, 10_000);
+} catch (error) {
+  // The message is saved. Only this subscription has not received it yet.
+  console.warn("Message saved, but its live update has not arrived", error);
+}
 ```
 
 The subscription remembers recently applied transaction IDs, so this is safe
