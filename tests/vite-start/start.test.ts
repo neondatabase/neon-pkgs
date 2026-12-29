@@ -299,6 +299,8 @@ ${page}export const hello = start.createServerFn().handler(() => "hello");
 ${withServer("server, loader: () => { const server = 1; return server; }")}`,
 		`function make() { return { handlers: {} }; }\n${withServer("server: make()")}`,
 		`let server;\nserver = { handlers: {} };\n${withServer("server")}`,
+		`const server: any = {};\nserver.handlers = {};\n${withServer("server")}`,
+		`const { server } = { server: { handlers: {} } };\n${withServer("server")}`,
 		options("options"),
 		options("{ ...options }"),
 		options(`{ ${handlers} } satisfies object`),
@@ -329,6 +331,15 @@ ${withServer("server, loader: () => { const server = 1; return server; }")}`,
 export const text = \`import { createServerFn } from "@tanstack/react-start";\`;
 export const mine = { server: "https://example.com", handlers: [] };
 `,
+	);
+	await build(root);
+
+	// So is a page whose data has that name.
+	await writeFile(
+		route,
+		`const handlers = 2, region = "east";
+const pick = (value: string) => value;
+${page.replace("component:", "loader: () => ({ server: pick(region), count: handlers }), component:")}`,
 	);
 	await build(root);
 });

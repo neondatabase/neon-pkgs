@@ -1,7 +1,7 @@
 import { relative } from "node:path";
 import type { Plugin, PluginOption, ViteDevServer } from "vite";
 import { asksForPage } from "./is-page-request.js";
-import { reportFailedRender } from "./report-failed-render.js";
+import { reportFailedRenders } from "./report-failed-render.js";
 
 /** Whether TanStack Start renders the pages. Its build has a server and no `index.html`. */
 export const usesStart = (plugins: readonly { name: string }[]): boolean =>
@@ -64,27 +64,46 @@ const MENTIONS_ENDPOINT = /createServerFn|\bserver\b/;
 
 function findEndpoint(program: unknown): string | undefined {
 	const names = new Set<string>();
+	/** What each name can stand for, in every scope of the file. */
+	const values = new Map<string, unknown[]>();
 	const servers: unknown[] = [];
+	const record = (target: unknown, value: unknown) =>
+		walk(target, (node) => {
+			if (node.type !== "Identifier") return;
+			const name = nameOf(node);
+			values.set(name, [...(values.get(name) ?? []), value]);
+		});
 	walk(program, (node) => {
 		if (node.type === "Identifier") names.add(nameOf(node));
-		if (node.type !== "Property") return;
-		names.add(nameOf(node.key));
-		if (nameOf(node.key) === "server") servers.push(node.value);
+		if (node.type === "VariableDeclarator") record(node.id, node.init);
+		if (node.type === "FunctionDeclaration") record(node.id, node.body);
+		if (node.type === "AssignmentExpression") {
+			const { left, right } = node;
+			// `server.handlers = …` sets the option like a property does.
+			const key = isNode(left) ? left.property : undefined;
+			record(left, key ? { type: "Property", key, value: right } : right);
+		}
+		if (node.type === "Property" && nameOf(node.key) === "server") {
+			servers.push(node.value);
+		}
 	});
 	if (names.has("createServerFn")) return "a server function";
 	const isRoute = [...names].some((name) =>
 		/^create(File|Root)Route/.test(name),
 	);
-	const hasHandlers = (server: unknown): boolean => {
-		if (!isNode(server) || server.type === "Literal") return false;
-		const parts = Object.values(server.properties ?? {}).filter(isNode);
-		const isWritten =
-			server.type === "ObjectExpression" &&
-			parts.every(({ type }) => type === "Property");
-		// Otherwise the value comes from elsewhere in the file, such as a variable or a call.
-		return isWritten
-			? parts.some(({ key }) => nameOf(key) === "handlers")
-			: names.has("handlers");
+	const hasHandlers = (value: unknown): boolean => {
+		let found = false;
+		walk(value, (node) => {
+			if (node.type === "Property" && nameOf(node.key) === "handlers") {
+				found = true;
+			}
+			if (node.type !== "Identifier") return;
+			const known = values.get(nameOf(node)) ?? [];
+			// Without the entry, a name that stands for itself ends here.
+			values.delete(nameOf(node));
+			if (known.some(hasHandlers)) found = true;
+		});
+		return found;
 	};
 	return isRoute && servers.some(hasHandlers) ? "a server route" : undefined;
 }
@@ -116,6 +135,7 @@ function nameOf(node: unknown): string {
  */
 export function refuseMissingPages(server: ViteDevServer): void {
 	const { base } = server.config;
+	const render = reportFailedRenders(server);
 	server.middlewares.use((request, response, next) => {
 		const [path = ""] = (request.originalUrl ?? "").split(/[?#]/);
 		if (request.method !== "GET" && request.method !== "HEAD") {
@@ -138,7 +158,6 @@ export function refuseMissingPages(server: ViteDevServer): void {
 		}
 		// The rule above has decided. Start has one of its own for this header.
 		request.headers.accept = "text/html";
-		reportFailedRender(response);
-		next();
+		render(response, next);
 	});
 }

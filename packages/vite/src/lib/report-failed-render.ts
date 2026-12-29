@@ -1,64 +1,63 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { ServerResponse } from "node:http";
+import type { ViteDevServer } from "vite";
 
-/** What React leaves for a component that failed on the server. The browser tries again. */
-const FAILED = /<!--\$!--><template data-msg="([^"]*)"[^>]*(?:><\/template>)?/;
+/** What Start logs when React gives up on a component. */
+const LOGGED = /^Error in renderTo\w+:$/;
+
+const rendering = new AsyncLocalStorage<{ error?: unknown }>();
 
 /**
- * React answers a page with a failed component as if nothing had happened, with the message in an
- * attribute. In development, this answers 500 and shows the message in the HTML. The browser
- * replaces it when the component works there.
+ * React answers a page with a failed component as if nothing had happened, and Start only logs
+ * the error. In development, this returns a function that makes such a page answer 500, with the
+ * reason in a comment at its end. The browser still shows the page when it works there.
  */
-export function reportFailedRender(response: ServerResponse): void {
-	const { end, write, writeHead } = response;
-	let sendHead: ((status?: number) => void) | undefined;
-	// The status is only known with the first part of the page.
-	let start = Buffer.alloc(0);
-	const send = (status?: number) => {
-		sendHead?.(status);
-		sendHead = undefined;
-		return Reflect.apply(write, response, [start]);
+export function reportFailedRenders(
+	server: ViteDevServer,
+): (response: ServerResponse, next: () => void) => void {
+	const log = console.error;
+	const listen = (...args: unknown[]) => {
+		const page = rendering.getStore();
+		if (page && LOGGED.test(String(args[0]))) page.error ??= args[1];
+		log(...args);
 	};
-	response.writeHead = (status: number, ...rest: unknown[]) => {
-		sendHead = (changed = status) =>
-			Reflect.apply(writeHead, response, [changed, ...rest]);
-		return response;
-	};
-	response.write = (part: unknown, ...rest: unknown[]) => {
-		if (!sendHead || !(part instanceof Uint8Array)) {
-			sendHead?.();
-			sendHead = undefined;
-			return Reflect.apply(write, response, [part, ...rest]);
-		}
-		start = Buffer.concat([start, part]);
-		// With one character for each byte, because a part can end within a character.
-		const found = FAILED.exec(start.toString("latin1"));
-		if (!found) return send();
-		// The stack in the template can go on in the next part.
-		if (!found[0].endsWith("</template>")) return true;
-		const after = found.index + found[0].length;
-		const message = Buffer.from(found[1] ?? "", "latin1").toString();
-		start = Buffer.concat([
-			start.subarray(0, after),
-			Buffer.from(explain(message)),
-			start.subarray(after),
-		]);
-		return send(500);
-	};
-	response.end = (...rest: unknown[]) => {
-		if (start.length > 0 && sendHead) send();
-		sendHead?.();
-		sendHead = undefined;
-		return Reflect.apply(end, response, rest);
+	console.error = listen;
+	server.httpServer?.once("close", () => {
+		if (console.error === listen) console.error = log;
+	});
+
+	return (response, next) => {
+		const page: { error?: unknown } = {};
+		const { end, writeHead } = response;
+		let hasLength = false;
+		response.writeHead = (status: number, ...rest: unknown[]) => {
+			hasLength = /content-length/i.test(JSON.stringify(rest));
+			const isFailed = page.error !== undefined && status === 200;
+			return Reflect.apply(writeHead, response, [
+				isFailed ? 500 : status,
+				...rest,
+			]);
+		};
+		response.end = (...rest: unknown[]) => {
+			if (
+				page.error !== undefined &&
+				response.headersSent &&
+				!hasLength
+			) {
+				response.write(explain(page.error));
+			}
+			return Reflect.apply(end, response, rest);
+		};
+		rendering.run(page, next);
 	};
 }
 
-/** `message` is HTML already. */
-function explain(message: string): string {
-	const [reason = ""] = message.split("\n\n").slice(-1);
-	const [, route] =
-		/active match from &quot;(\/.*?)&quot;/.exec(message) ?? [];
+function explain(error: unknown): string {
+	const reason = error instanceof Error ? error.message : String(error);
+	const [, route] = /active match from "(\/.*?)"/.exec(reason) ?? [];
 	const hint = route
 		? ` Only a page below the route ${route} has its data, such as a file in routes${route}/.`
 		: "";
-	return `<p>The server could not render this page: ${reason}.${hint}</p>`;
+	const text = `The server could not render this page: ${reason}.${hint}`;
+	return `\n<!-- ${text.replace(/--|>/g, " ")} -->\n`;
 }
