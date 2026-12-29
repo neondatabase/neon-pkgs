@@ -1,5 +1,11 @@
 # @neon/sdk
 
+## 8.0.2
+
+### Patch Changes
+
+- 6163211: `createNeonClient` with an OAuth access token sends a request answered 401 once more after a second, because the Neon API can reject a valid token for a moment. API keys (`napi_…`) and `retries: 0` still get the 401 at once.
+
 ## 8.0.1
 
 ### Patch Changes
