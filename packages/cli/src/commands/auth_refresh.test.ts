@@ -341,6 +341,24 @@ describe("concurrent invocations", () => {
 });
 
 describe("a 401 from the Neon API", () => {
+	it("keeps the session when the token is accepted a moment later", async () => {
+		const before = seedCredentials();
+		api.rejectNext();
+
+		const result = await runCli();
+
+		expect({ code: result.code, stderr: result.stderr }).toEqual({
+			code: 0,
+			stderr: "",
+		});
+		expect(api.seenTokens()).toEqual([
+			before.access_token,
+			before.access_token,
+		]);
+		expect(oauth.refreshAttempts()).toBe(0);
+		expect(readStored()).toEqual(before);
+	});
+
 	it("is recovered by refreshing, not by deleting the credentials", async () => {
 		const before = seedCredentials();
 		api.reject(before.access_token as string);
