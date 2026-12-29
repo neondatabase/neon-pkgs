@@ -35,10 +35,11 @@ export class SessionCacheManager {
 	 */
 	private pendingSignInUserId: string | undefined;
 	/**
-	 * Bumped at every identity change this tab makes or hears of: a sign-in
-	 * (including one that ends in a two-factor challenge), a sign-up, a
-	 * sign-out here or in another tab, and a verify that records a pending
-	 * sign-in.
+	 * Bumped at every identity change this tab makes or hears of: caching a
+	 * session for another user than the known one, a sign-in (including one
+	 * that ends in a two-factor challenge), a sign-up, a sign-out here or in
+	 * another tab, another tab reporting a session change, and a verify that
+	 * records a pending sign-in.
 	 */
 	private generation = 0;
 	/**
@@ -72,6 +73,11 @@ export class SessionCacheManager {
 
 		// Store current cache data as lastSessionData before updating
 		this.lastSessionData = this.cache.get();
+		// Caching another user than the known one is an identity change, so a
+		// fetch started before it can no longer change the user.
+		if (data.user?.id !== this.knownUserId) {
+			this.generation += 1;
+		}
 		this.knownUserId = data.user?.id;
 
 		this.cache.set(data, data.session.token);
@@ -138,6 +144,15 @@ export class SessionCacheManager {
 	 */
 	recordIdentityChange(): void {
 		this.pendingSignInUserId = undefined;
+		this.generation += 1;
+	}
+
+	/**
+	 * Record that another tab changed its session without sending it. Fetches
+	 * started before this may describe a session that is gone; unlike an
+	 * explicit operation here, it leaves a pending sign-in in place.
+	 */
+	recordExternalSessionChange(): void {
 		this.generation += 1;
 	}
 

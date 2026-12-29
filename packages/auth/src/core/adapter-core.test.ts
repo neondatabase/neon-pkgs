@@ -820,6 +820,41 @@ describe("NeonAuthAdapterCore two-factor client", () => {
 		expect(BETTER_AUTH_METHODS_CACHE.getCachedSession()).toBeNull();
 	});
 
+	test("after another tab changes the session, a fetch for the old user still in flight cannot win", async () => {
+		const postSpy = vi.spyOn(getGlobalBroadcastChannel(), "post");
+		const userA = userSession("u1", "user-a-token");
+		const userB = userSession("u2", "user-b-token");
+		BETTER_AUTH_METHODS_CACHE.setCachedSession(userA);
+		BETTER_AUTH_METHODS_CACHE.clearCachedSession();
+		let resolveStaleFetch: (response: Response) => void = () => {};
+		let sessionFetches = 0;
+		globalThis.fetch = vi.fn(async () => {
+			sessionFetches += 1;
+			if (sessionFetches === 1) {
+				return new Promise<Response>((resolve) => {
+					resolveStaleFetch = resolve;
+				});
+			}
+			return Response.json(userB);
+		}) as unknown as typeof globalThis.fetch;
+		const client = new TwoFactorClientAdapter({
+			baseURL: "https://auth.example.com",
+		}).getVanillaClient();
+
+		const staleFetch = client.getSession();
+		await vi.waitFor(() => expect(sessionFetches).toBe(1));
+		deliverFromOtherTab({ trigger: "getSession" });
+		const refetched = await client.getSession();
+		resolveStaleFetch(Response.json(userA));
+		await staleFetch;
+
+		expect(refetched.data?.user.id).toBe("u2");
+		expect(emitted(postSpy, "SIGNED_IN")).toEqual([]);
+		expect(BETTER_AUTH_METHODS_CACHE.getCachedSession()?.user.id).toBe(
+			"u2",
+		);
+	});
+
 	test("an enrollment verify by the signed-in user emits no SIGNED_IN", async () => {
 		const postSpy = vi.spyOn(getGlobalBroadcastChannel(), "post");
 		const current = userSession("u1", "current-token");

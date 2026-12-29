@@ -183,6 +183,51 @@ describe("SupabaseAuthAdapter two-factor challenges", () => {
 
 		expect(BETTER_AUTH_METHODS_CACHE.getCachedSession()).toBeNull();
 	});
+
+	test("another tab's session for a new user wins over a fetch for the old user still in flight", async () => {
+		const userA = sessionFor("u1", "user-a-token");
+		const userB = sessionFor("u2", "user-b-token");
+		BETTER_AUTH_METHODS_CACHE.setCachedSession(userA);
+		BETTER_AUTH_METHODS_CACHE.clearCachedSession();
+		let resolveStaleFetch: (response: Response) => void = () => {};
+		let sessionFetches = 0;
+		globalThis.fetch = vi.fn(async () => {
+			sessionFetches += 1;
+			return new Promise<Response>((resolve) => {
+				resolveStaleFetch = resolve;
+			});
+		}) as unknown as typeof globalThis.fetch;
+		const adapter = SupabaseAuthAdapter()(
+			"https://auth.example.com/api/auth",
+		);
+		const changes: string[] = [];
+		adapter.onAuthStateChange((event, session) => {
+			changes.push(`${event}:${session?.user.id ?? "none"}`);
+		});
+		const client = adapter.getBetterAuthInstance();
+		const before = sessionFetches;
+		const staleFetch = client.getSession();
+		await vi.waitFor(() => expect(sessionFetches).toBe(before + 1));
+		changes.length = 0;
+		const postSpy = vi.spyOn(getGlobalBroadcastChannel(), "post");
+
+		deliverFromOtherTab("SIGNED_IN", userB);
+		resolveStaleFetch(Response.json(userA));
+		await staleFetch;
+
+		expect(BETTER_AUTH_METHODS_CACHE.getCachedSession()?.user.id).toBe(
+			"u2",
+		);
+		expect(changes).toEqual(["SIGNED_IN:u2"]);
+		expect(
+			postSpy.mock.calls
+				.map(
+					([message]) =>
+						(message as { data?: { trigger?: string } }).data,
+				)
+				.filter((d) => d && "sessionData" in d),
+		).toEqual([]);
+	});
 });
 
 function sessionFor(userId: string, token: string): CachedSessionData {
