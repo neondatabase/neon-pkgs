@@ -115,6 +115,20 @@ test("the tests run in CI, where only the environment has the variables", async 
 	expect(code).toBe(0);
 });
 
+test("the same for an app that loads the file into the environment", async () => {
+	const root = await testApp("{}");
+	const path = join(root, "vite.config.ts");
+	await writeFile(
+		path,
+		`${config("{}")}\nprocess.loadEnvFile(".env.local");\n`,
+	);
+	const { DATABASE_URL } = otherBranch;
+	const { code, output } = await runTests(root, { DATABASE_URL });
+	expect(output).toContain("overrides DATABASE_URL with");
+	expect(code).toBe(1);
+	expect((await runTests(root)).output).toContain(branch.DATABASE_URL);
+});
+
 test("a test database in .env.test.local or vite.config.ts is on purpose", async () => {
 	const root = await testApp();
 	const { DATABASE_URL } = otherBranch;
