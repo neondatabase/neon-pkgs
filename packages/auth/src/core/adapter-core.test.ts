@@ -855,6 +855,58 @@ describe("NeonAuthAdapterCore two-factor client", () => {
 		);
 	});
 
+	test.each([
+		"getSession",
+		"updateUser",
+	])("a fetch for the old user that resolves right after another tab's %s trigger is not cached", async (trigger) => {
+		const postSpy = vi.spyOn(getGlobalBroadcastChannel(), "post");
+		BETTER_AUTH_METHODS_CACHE.setCachedSession(
+			userSession("u1", "a-token"),
+		);
+		BETTER_AUTH_METHODS_CACHE.clearCachedSession();
+		let resolveStaleFetch: (response: Response) => void = () => {};
+		let sessionFetches = 0;
+		globalThis.fetch = vi.fn(async () => {
+			sessionFetches += 1;
+			return new Promise<Response>((resolve) => {
+				resolveStaleFetch = resolve;
+			});
+		}) as unknown as typeof globalThis.fetch;
+		const client = new TwoFactorClientAdapter({
+			baseURL: "https://auth.example.com",
+		}).getVanillaClient();
+
+		const staleFetch = client.getSession();
+		await vi.waitFor(() => expect(sessionFetches).toBe(1));
+		deliverFromOtherTab({ trigger });
+		resolveStaleFetch(Response.json(userSession("u1", "a-token")));
+		await staleFetch;
+
+		expect(emittedTriggers(postSpy)).toEqual([]);
+		expect(BETTER_AUTH_METHODS_CACHE.getCachedSession()).toBeNull();
+	});
+
+	test("a two-factor call that finishes during sign-out keeps the sign-out guard", async () => {
+		const postSpy = vi.spyOn(getGlobalBroadcastChannel(), "post");
+		BETTER_AUTH_METHODS_CACHE.setCachedSession(
+			userSession("u1", "a-token"),
+		);
+		BETTER_AUTH_METHODS_HOOKS.signOut.onRequest({} as never);
+
+		await BETTER_AUTH_METHODS_HOOKS.twoFactor.onSuccess(
+			{ status: true },
+			"https://auth.example.com/api/auth/two-factor/disable",
+		);
+		await BETTER_AUTH_METHODS_HOOKS.getSession.onSuccess(
+			userSession("u1", "a-rotated"),
+			undefined,
+			BETTER_AUTH_METHODS_CACHE.currentGeneration(),
+		);
+
+		expect(emittedTriggers(postSpy)).toEqual([]);
+		expect(BETTER_AUTH_METHODS_CACHE.getCachedSession()).toBeNull();
+	});
+
 	test("an enrollment verify by the signed-in user emits no SIGNED_IN", async () => {
 		const postSpy = vi.spyOn(getGlobalBroadcastChannel(), "post");
 		const current = userSession("u1", "current-token");

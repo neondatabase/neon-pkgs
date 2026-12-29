@@ -113,6 +113,8 @@ export class SessionCacheManager {
 
 	/**
 	 * Clear the cached entry while retaining it for token-refresh detection.
+	 * Leaves the sign-out guard alone: only a completed sign-out or a full
+	 * clear lifts it.
 	 */
 	clearCachedSession(): void {
 		const currentSessionData = this.cache.get();
@@ -120,7 +122,6 @@ export class SessionCacheManager {
 			this.lastSessionData = currentSessionData;
 		}
 		this.cache.clear();
-		this.invalidated = false;
 	}
 
 	/**
@@ -229,6 +230,9 @@ export class SessionCacheManager {
 			this.pendingSignInUserId = undefined;
 			this.setCachedSession(data);
 			return "SIGN_IN";
+		}
+		if (this.invalidated) {
+			return null;
 		}
 		this.pendingSignInUserId = undefined;
 		const refreshed = this.wasTokenRefreshed(data);
