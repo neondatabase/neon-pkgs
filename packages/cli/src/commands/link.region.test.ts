@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -13,34 +13,35 @@ describe("link interactive region choice", () => {
 	const originalStdinIsTTY = process.stdin.isTTY;
 	const originalStdoutIsTTY = process.stdout.isTTY;
 
+	let dir: string;
+
 	beforeEach(() => {
+		dir = mkdtempSync(join(tmpdir(), "neonctl-link-region-"));
 		vi.stubEnv("CI", "false");
 		process.stdin.isTTY = true;
 		process.stdout.isTTY = true;
 	});
 
 	afterEach(() => {
+		rmSync(dir, { recursive: true, force: true });
 		vi.unstubAllEnvs();
 		vi.restoreAllMocks();
 		process.stdin.isTTY = originalStdinIsTTY;
 		process.stdout.isTTY = originalStdoutIsTTY;
 	});
 
-	const tmpContext = () =>
-		join(mkdtempSync(join(tmpdir(), "neonctl-link-region-")), ".neon");
-
-	/** Answers the prompts of a new project and returns the question about its region. */
 	const askedRegion = async (
 		server: Server,
-		contextFile: string,
+		regionId: string,
 	): Promise<PromptObject | undefined> => {
+		const contextFile = join(dir, ".neon");
 		const apiHost = `http://localhost:${(server.address() as AddressInfo).port}`;
 		let region: PromptObject | undefined;
 		const answer = async (question: PromptObject) => {
 			if (question.name === "selection") return "__create_new__";
 			if (question.name === "name") return "test_project";
 			region = question;
-			return "aws-us-east-2";
+			return regionId;
 		};
 		vi.spyOn(prompts.prompts, "select").mockImplementation(answer as never);
 		vi.spyOn(prompts.prompts, "text").mockImplementation(answer as never);
@@ -56,7 +57,7 @@ describe("link interactive region choice", () => {
 			checks: true,
 			envPull: false,
 			config: false,
-			cwd: join(contextFile, ".."),
+			cwd: dir,
 		});
 		return region;
 	};
@@ -66,7 +67,7 @@ describe("link interactive region choice", () => {
 	}) => {
 		const question = await askedRegion(
 			await runMockServer("main"),
-			tmpContext(),
+			"aws-us-east-1",
 		);
 		const choices = question?.choices as { value: string }[];
 		expect(choices.map((choice) => choice.value)).toEqual([
@@ -80,9 +81,12 @@ describe("link interactive region choice", () => {
 	test("asks for the region ID when the API key cannot list regions", async ({
 		runMockServer,
 	}) => {
+		const created: unknown[] = [];
 		const question = await askedRegion(
-			await runMockServer("org-key"),
-			tmpContext(),
+			await runMockServer("org-key", (request) => {
+				if (request.method === "POST") created.push(request.body);
+			}),
+			"aws-sa-east-1",
 		);
 		expect(question).toMatchObject({
 			type: "text",
@@ -91,5 +95,8 @@ describe("link interactive region choice", () => {
 				"https://neon.com/docs/introduction/regions",
 			),
 		});
+		expect(created).toMatchObject([
+			{ project: { region_id: "aws-sa-east-1" } },
+		]);
 	});
 });
