@@ -29,6 +29,7 @@ import { createRequire } from "node:module";
 import pg from "pg";
 import { expect, test } from "vitest";
 const { loadEnv } = await import(createRequire(import.meta.resolve("vitest")).resolve("vite"));
+process.loadEnvFile("config/test.vars");
 const load = (mode, directory) => loadEnv(mode, directory, "");
 const environments = [process.env, load("test", "."), load("production", "."), load("test", "packages/api")];
 test("writes", async () => {
@@ -107,6 +108,11 @@ describe.sequential("e2e — the branch neon verify writes to", () => {
 		);
 		write(".env.production", `ELSEWHERE_URL="${mainUrl}"\n`);
 		write("packages/api/.env", `NESTED_URL="${mainUrl}"\n`);
+		write(
+			"neon.ts",
+			'import { defineConfig } from "@neon/config/v1";\nexport default defineConfig({ envFiles: ["config/test.vars"] });',
+		);
+		write("config/test.vars", `LISTED_URL="${mainUrl}"\n`);
 	});
 
 	afterAll(async () => {
@@ -304,6 +310,7 @@ describe.sequential("e2e — the branch neon verify writes to", () => {
 			await expectMain(["real"]);
 		}
 		// Copied from a directory that isn't linked, the command still names the project.
+		link("main");
 		const elsewhere = await runCli(["verify", "--in-place"], {
 			...optionsWith({}),
 			cwd: tmpdir(),

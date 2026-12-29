@@ -1,3 +1,4 @@
+import { dirname, resolve } from "node:path";
 import type yargs from "yargs";
 import { currentContextFile, readContextFile } from "../context.js";
 import { log } from "../log.js";
@@ -216,7 +217,7 @@ const rehearse = async (
 			props.migration
 				? undefined
 				: (migrated, signal) =>
-						checkOnTemporaryBranch(props, migrated, signal),
+						checkOnTemporaryBranch(props, branch, migrated, signal),
 		);
 	} catch (error) {
 		if (!(error instanceof Interrupted)) throw error;
@@ -289,9 +290,11 @@ const checkInPlace = async (
 	const cwd = process.cwd();
 	const shellEnv = captureShellEnv();
 	loadDevEnvFiles(props, cwd);
+	const policy = await loadPolicy(props, branch);
 	const [{ vars, credential }, { data }] = await Promise.all([
 		resolveNeonEnvVars({
 			...devEnvContext(props, branchId, cwd, shellEnv),
+			policy: policy.config,
 			// A deploy may follow this command, so neon.ts can be ahead of the branch.
 			skipUndeployed: true,
 		}),
@@ -303,6 +306,7 @@ const checkInPlace = async (
 		branchId,
 		vars,
 		shellEnv,
+		envFiles: policy.envFiles,
 		computes: data.endpoints.map(({ id }) => id),
 	});
 };
@@ -325,8 +329,27 @@ const loadProjectChecks = async () => {
 	};
 };
 
+/** The project's neon.ts, and the files that `neon env pull` writes for `branch` because of it. */
+const loadPolicy = async (props: VerifyProps, branch: ResolvedBranchRef) => {
+	const [{ loadNeonConfig }, { listedEnvFiles }] = await Promise.all([
+		import("../dev/env.js"),
+		import("./env.js"),
+	]);
+	const { contextFile } = props;
+	const policy = await loadNeonConfig({ cwd: process.cwd(), contextFile });
+	if (policy === null) return { config: null, envFiles: [] };
+	const listed = await listedEnvFiles(props, policy, branch, true);
+	return {
+		config: policy.config,
+		envFiles: (listed?.entries ?? []).map((entry) =>
+			resolve(dirname(policy.resolvedPath), entry),
+		),
+	};
+};
+
 const checkOnTemporaryBranch = async (
 	props: VerifyProps,
+	linked: ResolvedBranchRef,
 	branch: MigratedBranch,
 	signal: AbortSignal,
 ): Promise<Check[]> => {
@@ -358,8 +381,10 @@ const checkOnTemporaryBranch = async (
 					).data.databases;
 		// With a neondb it needs no choice, and then the Data API is read from that database.
 		const mustChoose = databases.every(({ name }) => name !== "neondb");
+		const policy = await loadPolicy(props, linked);
 		const { vars } = await resolveNeonEnvVars({
 			...devEnvContext(props, branchId, cwd, shellEnv),
+			policy: policy.config,
 			...(props.roleName ? { roleName: props.roleName } : {}),
 			...(databaseName && mustChoose ? { databaseName } : {}),
 			// Nothing of the linked branch is reused, or revoked because this branch replaces it.
@@ -378,12 +403,15 @@ const checkOnTemporaryBranch = async (
 					throw fromSdkError(error, props.apiHost);
 				});
 		}
-		return withConnection(vars, connection);
+		return {
+			vars: withConnection(vars, connection),
+			envFiles: policy.envFiles,
+		};
 	};
-	const vars = await untilAborted(signal, prepare());
+	const prepared = await untilAborted(signal, prepare());
 	return runIsolated(props, {
 		branchId,
-		vars,
+		...prepared,
 		shellEnv,
 		credentials: [inheritedPassword],
 		signal,
@@ -397,6 +425,7 @@ const runIsolated = async (
 		branchId: string;
 		vars: Record<string, string>;
 		shellEnv: NodeJS.ProcessEnv;
+		envFiles: string[];
 		credentials?: string[];
 		computes?: string[];
 		signal?: AbortSignal;
@@ -430,7 +459,7 @@ const runIsolated = async (
 		? untilAborted(signal, reading)
 		: reading);
 	const loads = [
-		...dotenvLoads(gitRepoRoot(cwd) ?? cwd),
+		...dotenvLoads(gitRepoRoot(cwd) ?? cwd, branch.envFiles),
 		...(bun ? [bun.raw] : []),
 	];
 	const project = {

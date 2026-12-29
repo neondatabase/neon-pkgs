@@ -569,8 +569,8 @@ export const pull = async (
  * The function form reads the branch's listing facts (`isDefault`, …), which the id-only
  * ref `link` and `checkout` pass does not carry, so only then is the branch looked up.
  */
-const listedEnvFiles = async (
-	props: EnvPullProps,
+export const listedEnvFiles = async (
+	props: Pick<EnvPullProps, "apiClient" | "projectId">,
 	policy: LoadedConfig,
 	branch: ResolvedBranchRef,
 	passedRef: boolean,

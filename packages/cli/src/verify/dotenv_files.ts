@@ -17,10 +17,14 @@ export const readTestEnvFiles = (cwd: string): Variables =>
 /**
  * What a tool below the checks can load from the dotenv files of a project: each file on its own,
  * and those of a directory together, for each mode that has a file, such as `production`.
+ * `listed` are files with any name.
  */
-export const dotenvLoads = (root: string): Variables[] => {
+export const dotenvLoads = (
+	root: string,
+	listed: readonly string[] = [],
+): Variables[] => {
 	const directories = new Map<string, Map<string, Variables>>();
-	for (const path of dotenvFiles(root)) {
+	for (const path of new Set([...dotenvFiles(root), ...listed])) {
 		const variables = read(path);
 		if (variables === undefined) continue;
 		const files = directories.get(dirname(path)) ?? new Map();
@@ -34,9 +38,10 @@ export const dotenvLoads = (root: string): Variables[] => {
 		);
 		const together = [...modes].flatMap((mode) =>
 			[
-				// In the order of Vite and in that of Next.js. The last one wins.
+				// As Vite, as Next.js, and as Next.js in tests. The last one wins.
 				["", ".local", `.${mode}`, `.${mode}.local`],
 				["", `.${mode}`, ".local", `.${mode}.local`],
+				["", `.${mode}`, `.${mode}.local`],
 			].map((suffixes) =>
 				Object.assign(
 					{},

@@ -209,3 +209,9 @@ test("a placeholder for a credential empties nothing else", () => {
 	const loads = [{ DATABASE_URL: url(parentHost).replace("shared", "test") }];
 	expect(isolate({ NODE_ENV: "test" }, loads).emptied).toEqual([]);
 });
+
+test("a local database that another package uses is no credential", () => {
+	const local = "postgres://localhost:5432/app";
+	const project = { LOCAL_URL: local, COPY_URL: `${local}_test` };
+	expect(isolate(project, [{ DATABASE_URL: local }]).emptied).toEqual([]);
+});

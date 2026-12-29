@@ -92,7 +92,9 @@ export const isolatedVars = (
 				// The same connection can be written differently, such as with another sslmode.
 				return value &&
 					value !== vars[key] &&
-					(idsIn(value).length === 0 || namesAnother(value))
+					(URL.canParse(value)
+						? namesAnother(value)
+						: idsIn(value).length === 0 || namesAnother(value))
 					? [value, ...passwordIn(value)]
 					: [];
 			}),
