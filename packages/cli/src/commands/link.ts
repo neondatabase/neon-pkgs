@@ -359,7 +359,7 @@ const linkAndCreateBranch = async (props: LinkProps): Promise<void> => {
 	try {
 		await checkout({
 			...rest,
-			projectId: linked.projectId,
+			projectId: projectId ?? linked.projectId,
 			...(orgId ? { orgId } : {}),
 			id: name,
 			create: true,
