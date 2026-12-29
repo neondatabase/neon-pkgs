@@ -18,101 +18,77 @@ export async function willUseStart(
 	return false;
 }
 
+/** Which Function answers what: `web` renders the pages, and `api` has the session. */
+interface Pages {
+	inWeb: boolean;
+	hasApi: boolean;
+}
+
 /**
- * Refuses the endpoints of Start in the app's own code. They would be a second API next to the
- * Function `api`, without its sessions, types and tests.
+ * Refuses the endpoints of Start in the app's own code when the Function `web` would serve
+ * them. Options that a route imports from another file are not checked.
  */
-export function refuseStartEndpoints(isStart: () => boolean): Plugin {
+export function refuseStartEndpoints(pages: () => Pages): Plugin {
 	return {
-		name: "neon:one-api",
+		name: "neon:start-endpoints",
 		enforce: "pre",
-		transform(code, id) {
-			const [path = ""] = id.split("?");
-			const [, lang] = /\.[cm]?([jt]sx?)$/.exec(path) ?? [];
-			if (!isStart() || !lang) return;
-			if (id.startsWith("\0") || path.includes("node_modules")) return;
-			if (!/createServerFn|\bserver\b/.test(code)) return;
-			// Start needs Vite 8, whose parser takes the language. The types are of an older one.
-			const program: unknown = Reflect.apply(this.parse, this, [
-				code,
-				{ lang: lang === "js" ? "jsx" : lang },
-			]);
-			const found = findEndpoint(program);
-			if (!found) return;
-			this.error(
-				`${relative(this.environment.config.root, path)} has ${found}, which would be a second API without the session of \`api\`. Add an endpoint to the API of the Function \`api\` instead, and request it with \`call\` from @neon/vite/client. That works in a loader too, also on the server.`,
-			);
+		transform: {
+			filter: { code: MENTIONS_ENDPOINT },
+			handler(code, id) {
+				const [path = ""] = id.split("?");
+				const [, lang] = /\.[cm]?([jt]sx?)$/.exec(path) ?? [];
+				if (!lang || !pages().inWeb) return;
+				if (id.startsWith("\0") || path.includes("node_modules"))
+					return;
+				if (!MENTIONS_ENDPOINT.test(code)) return;
+				// Start needs Vite 8, whose parser takes the language. The types are of an older one.
+				const program: unknown = Reflect.apply(this.parse, this, [
+					code,
+					{ lang: lang === "js" ? "jsx" : lang },
+				]);
+				const found = findEndpoint(program);
+				if (!found) return;
+				const api = pages().hasApi
+					? "Add an endpoint to `api`"
+					: "Declare a Function `api` in neon.ts, add an endpoint to it";
+				this.error(
+					`${relative(this.environment.config.root, path)} has ${found}. The Function \`web\` can't serve it, because browsers send the session cookie only to \`api\`. ${api} and request it with \`call\` from @neon/vite/client, which also works in a loader.`,
+				);
+			},
 		},
 	};
 }
 
-function findEndpoint(node: unknown): string | undefined {
-	if (Array.isArray(node)) return first(node, findEndpoint);
-	if (!isNode(node)) return undefined;
-	const names = [node.imported, node.local, node.property].map(nameOf);
-	const isNamed =
-		node.type === "ImportSpecifier" ||
-		node.type === "ExportSpecifier" ||
-		node.type === "MemberExpression";
-	if (isNamed && names.includes("createServerFn")) return "a server function";
-	if (node.type === "CallExpression" && isRouteFactory(node.callee)) {
-		if (first(listOf(node.arguments), serverOf)) return "a server route";
-	}
-	return first(Object.values(node), findEndpoint);
+const MENTIONS_ENDPOINT = /createServerFn|\bserver\b/;
+
+function findEndpoint(program: unknown): string | undefined {
+	const names = new Set<string>();
+	const keys = new Set<string>();
+	const visit = (node: unknown): void => {
+		if (typeof node !== "object" || node === null) return;
+		if ("type" in node && node.type === "Identifier")
+			names.add(nameOf(node));
+		if ("type" in node && node.type === "Property" && "key" in node) {
+			keys.add(nameOf(node.key));
+		}
+		for (const child of Object.values(node)) visit(child);
+	};
+	visit(program);
+	if (names.has("createServerFn")) return "a server function";
+	// The options can be in a variable, a cast or a call, so their place says little.
+	const isRoute = [...names].some((name) =>
+		/^create(File|Root)Route/.test(name),
+	);
+	return isRoute && keys.has("server") && keys.has("handlers")
+		? "a server route"
+		: undefined;
 }
-
-/** `createRootRoute`, or what `createFileRoute("/path")` returns. */
-const isRouteFactory = (callee: unknown): boolean =>
-	isNode(callee) &&
-	(callee.type === "CallExpression"
-		? isRouteFactory(callee.callee)
-		: /^create(File|Root)Route/.test(nameOf(callee) ?? ""));
-
-/** The `server` option of a route, unless it plainly has no handlers. */
-function serverOf(options: unknown): unknown {
-	const server = propertiesOf(options).find(
-		({ key }) => nameOf(key) === "server",
-	)?.value;
-	const isPlain =
-		isNode(server) &&
-		server.type === "ObjectExpression" &&
-		propertiesOf(server).every(({ key }) => {
-			const name = nameOf(key);
-			return name !== undefined && name !== "handlers";
-		});
-	return isPlain ? undefined : server;
-}
-
-type Node = Record<string, unknown> & { type: string };
-
-const isNode = (value: unknown): value is Node =>
-	typeof value === "object" &&
-	value !== null &&
-	"type" in value &&
-	typeof value.type === "string";
-
-const listOf = (value: unknown): unknown[] =>
-	Array.isArray(value) ? value : [];
-
-const propertiesOf = (value: unknown): Node[] =>
-	isNode(value) ? listOf(value.properties).filter(isNode) : [];
 
 /** The name of an identifier, or the text of a quoted one. */
-const nameOf = (node: unknown): string | undefined => {
-	if (!isNode(node)) return undefined;
-	const name = node.name ?? node.value;
-	return typeof name === "string" ? name : undefined;
-};
-
-function first<T>(
-	values: unknown[],
-	find: (value: unknown) => T,
-): T | undefined {
-	for (const value of values) {
-		const found = find(value);
-		if (found) return found;
-	}
-	return undefined;
+function nameOf(node: unknown): string {
+	if (typeof node !== "object" || node === null) return "";
+	if ("name" in node) return String(node.name);
+	return "value" in node ? String(node.value) : "";
 }
 
 /**

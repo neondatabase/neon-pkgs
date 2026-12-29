@@ -30,6 +30,13 @@ export async function writeFrontendFunction({
 	singlePage: boolean;
 	target: string;
 }): Promise<void> {
+	const isServerCode = (path: string) =>
+		server !== undefined && isInside(dirname(server), path);
+	if (isServerCode(directory)) {
+		throw new Error(
+			`The build wrote the server and the files for browsers to ${directory}. Give them separate directories, because everybody can read the second one.`,
+		);
+	}
 	const files: Record<string, FrontendFile> = {};
 	const entries = await readdir(directory, {
 		recursive: true,
@@ -37,7 +44,7 @@ export async function writeFrontendFunction({
 	});
 	for (const entry of entries) {
 		const path = join(entry.parentPath, entry.name);
-		if (!entry.isFile() || path === target) continue;
+		if (!entry.isFile() || path === target || isServerCode(path)) continue;
 		const name = relative(directory, path).split(sep).join("/");
 		files[`/${name}`] = await describeFile(name, path, hashed.has(name));
 	}
@@ -62,6 +69,9 @@ export default serveFrontend(${JSON.stringify({ files, singlePage })});
 `,
 	);
 }
+
+const isInside = (directory: string, path: string) =>
+	path === directory || path.startsWith(`${directory}${sep}`);
 
 const importPath = (from: string, to: string) =>
 	`./${relative(from, to).split(sep).join("/")}`;

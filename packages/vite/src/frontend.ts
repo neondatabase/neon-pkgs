@@ -126,8 +126,9 @@ async function renderPage(
 	const answer = compressPage(page, preferredEncoding(request));
 	answer.headers.append("vary", "accept, sec-fetch-dest, accept-encoding");
 	answer.headers.set("x-content-type-options", "nosniff");
-	// The content can change with every request, so only a page that says so is kept.
-	if (!answer.headers.has("cache-control")) {
+	// The content can change with every request, so only a page that says so is kept. A failed
+	// one has the header of its route too.
+	if (page.status >= 500 || !answer.headers.has("cache-control")) {
 		answer.headers.set("cache-control", "no-store");
 	}
 	return answer;

@@ -225,7 +225,7 @@ The build fails when browser code imports `neon.ts`, the source of a Function or
 
 ### TanStack Start
 
-A [TanStack Start](https://tanstack.com/start) app needs no option. Put `neon()` after its plugin:
+A [TanStack Start](https://tanstack.com/start) app needs no option. Add `neon()` to its plugins:
 
 ```ts
 // vite.config.ts
@@ -237,10 +237,11 @@ import { defineConfig } from "vite";
 export default defineConfig({ plugins: [tanstackStart(), react(), neon()] });
 ```
 
-The Function `web` then serves the files and renders the pages. As in a [single-page app](#build), the scripts, images and `fetch` calls of a page get 404 for a path without a file, in development too. A route can end like a file, such as `/users/ana.smith`. A rendered page is compressed while it streams. It has `Cache-Control: no-store`, unless its route sets the header:
+The Function `web` then serves the files and renders the pages. As in a [single-page app](#build), the scripts, images and `fetch` calls of a page get 404 for a path without a file, in development too. A route can end like a file, such as `/users/ana.smith`. A rendered page is compressed while it streams. It has `Cache-Control: no-store`, unless its route sets the header and rendering succeeds:
 
 ```tsx
 import { call } from "@neon/vite/client";
+import { createFileRoute } from "@tanstack/react-router";
 
 export const Route = createFileRoute("/projects/$id")({
   loader: ({ params }) => call("published.project", { params }),
@@ -249,9 +250,9 @@ export const Route = createFileRoute("/projects/$id")({
 });
 ```
 
-- `call` works in a loader, on the server and in the browser. On the server it requests `api` without the cookies of the visitor, so a rendered page is the same for everybody. Render what depends on the user in the browser, with `ssr: false` on the route.
-- The build and the development server refuse `createServerFn` and routes with `server.handlers`. They would be a second API next to `api`, without its session. Add an endpoint to the API, and request it with `call`.
-- [On another host](#on-another-host), add the plugin that Start documents for it. The server requests `api` at its Neon URL, and the browser on the origin of the page.
+- `call` works in a loader, on the server and in the browser. On the server it requests `api` without the cookies of the visitor, so what it returns is the same for everybody. Render what depends on the user in the browser, with `ssr: false` on the route.
+- With a Function `web`, the build and the development server refuse `createServerFn` and routes with `server.handlers`, because browsers send the session cookie only to `api`. Add an endpoint there, and request it with `call`. In development the page answers 500, and the terminal names the file. Options that a route imports from another file are not checked.
+- [On another host](#on-another-host), both work. Add the plugin that Start documents for the host. The server requests `api` at its Neon URL, and the browser on the origin of the page.
 
 ### On another host
 

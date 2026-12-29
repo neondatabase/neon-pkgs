@@ -239,7 +239,11 @@ export function neon({
 			},
 		},
 	};
-	return [main, start, modules(), refuseStartEndpoints(isStart)];
+	const startEndpoints = refuseStartEndpoints(() => ({
+		inWeb: isStart() && hasFrontend(project),
+		hasApi: project.functions.some(({ slug }) => slug === "api"),
+	}));
+	return [main, start, modules(), startEndpoints];
 }
 
 /** Vite answers more requests with the page than the Function `web` does after a deploy. */

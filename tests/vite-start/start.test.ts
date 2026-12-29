@@ -52,10 +52,10 @@ const viteConfig = (root: string): InlineConfig => ({
 	root,
 });
 
-const build = async (root: string) => {
+const build = async (root: string, config: InlineConfig = {}) => {
 	// Vitest sets another one.
 	vi.stubEnv("NODE_ENV", "production");
-	const builder = await createBuilder(viteConfig(root));
+	const builder = await createBuilder({ ...viteConfig(root), ...config });
 	await builder.buildApp().finally(() => vi.unstubAllEnvs());
 };
 
@@ -214,6 +214,20 @@ test("a rendered page is compressed as it streams, and kept only when its route 
 	expect(server).not.toContain("react-dom-server.node.development");
 });
 
+test("the files for browsers never include the server, and a failed page is not kept", async () => {
+	const root = await copyFixture();
+	await build(root, {
+		environments: { client: { build: { outDir: "dist" } } },
+	});
+	const web = await importWeb(root);
+	expect((await open(web, "/robots.txt")).status).toBe(200);
+	expect((await open(web, "/server/server.js")).status).toBe(404);
+
+	const failed = await open(web, "/failed", navigation);
+	expect(failed.status).toBe(500);
+	expect(failed.headers.get("cache-control")).toBe("no-store");
+});
+
 test("call works in a loader on the server, without the cookies of the visitor", async () => {
 	const root = await copyFixture();
 	const dev = await startApp(root);
@@ -224,18 +238,26 @@ test("call works in a loader on the server, without the cookies of the visitor",
 	expect(body).toContain("Note 1, cookie: none");
 });
 
-test("on another host, the server calls api on Neon and the page its own origin", async () => {
+test("on another host, server functions work, and the server calls api on Neon", async () => {
 	const root = await copyFixture();
 	const config = join(root, "neon.ts");
 	const source = await readFile(config, "utf8");
 	await writeFile(config, source.replace(/^\s*web: .*\n/m, ""));
+	await writeFile(
+		join(root, "web/routes/extra.tsx"),
+		`import { createFileRoute } from "@tanstack/react-router";
+import { createServerFn } from "@tanstack/react-start";
+const hello = createServerFn().handler(() => "hello");
+export const Route = createFileRoute("/extra")({ loader: () => hello() });
+`,
+	);
 	await build(root);
 	expect(await readdir(join(root, "dist"))).toEqual(["client", "server"]);
 	expect(await scripts(root, "server")).toContain(API);
 	expect(await scripts(root, "client")).not.toContain(API);
 });
 
-test("the build and the dev server refuse endpoints of Start", async () => {
+test("with a Function web, the build and the dev server refuse endpoints of Start", async () => {
 	const root = await copyFixture();
 	const route = join(root, "web/routes/extra.tsx");
 	const page = `import { createFileRoute } from "@tanstack/react-router";
@@ -244,22 +266,31 @@ export const Route = createFileRoute("/extra")({ component: () => <h1>Extra</h1>
 	const withServer = (option: string) =>
 		page.replace("component:", `${option}, component:`);
 	const refused: [name: string, code: string][] = [
-		[
-			"a server function",
-			`import { createServerFn as fn } from "@tanstack/react-start";
+		`import { createServerFn as fn } from "@tanstack/react-start";
 ${page}export const hello = fn().handler(() => "hello");
 `,
-		],
-		...[
-			"server: { handlers: { GET: () => new Response() } }",
-			"server: { handlers }",
-			"server: { handlers() { return {}; } }",
-			"server",
-		].map((option): [string, string] => [
-			"a server route",
-			`const handlers = {}, server = { handlers };\n${withServer(option)}`,
-		]),
-	];
+		`import * as start from "@tanstack/react-start";
+${page}export const hello = start.createServerFn().handler(() => "hello");
+`,
+	].map((code) => ["a server function", code]);
+	const handlers = "server: { handlers: { GET: () => new Response() } }";
+	const options = (written: string) =>
+		`const options = { ${handlers} };\n${page.replace(/\{ component.*\}/, written)}`;
+	for (const code of [
+		withServer(handlers),
+		withServer("server: { handlers() { return {}; } }"),
+		`const handlers = {}, server = { handlers };\n${withServer("server")}`,
+		options("options"),
+		options("{ ...options }"),
+		options(`{ ${handlers} } satisfies object`),
+		options(`{ ${handlers} } as any`),
+		options(`((all: object) => all)({ ${handlers} })`),
+		withServer(handlers)
+			.replace("{ createFileRoute }", "{ createFileRoute as route }")
+			.replace("= createFileRoute(", "= route("),
+	]) {
+		refused.push(["a server route", code]);
+	}
 	for (const [name, code] of refused) {
 		await writeFile(route, code);
 		await expect(build(root)).rejects.toThrow(
@@ -277,7 +308,7 @@ ${page}export const hello = fn().handler(() => "hello");
 		route,
 		`${withServer("server: { middleware: [] }")}// import { createServerFn } from "@tanstack/react-start";
 export const text = \`import { createServerFn } from "@tanstack/react-start";\`;
-export const mine = { server: { handlers: [] } };
+export const mine = { server: "https://example.com" };
 `,
 	);
 	await build(root);
