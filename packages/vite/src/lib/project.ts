@@ -5,6 +5,7 @@ import {
 	assertFunctionEnv,
 	authoredFunctions,
 	type Config,
+	ConfigValidationError,
 	loadConfigFromFile,
 	missingFunctionEnv,
 	type ResolvedFunctionConfig,
@@ -43,10 +44,15 @@ export interface Project {
 	files: Record<string, string | undefined>;
 	/** The project and branch in `.neon`. */
 	link: { branch?: string };
+	/** The command that prepares a branch, from the options of the plugin. */
+	setupCommand: string | undefined;
 }
 
 /** Finds the closest `neon.ts` at or above `root` and evaluates it with its variables loaded. */
-export async function loadProject(root: string): Promise<Project> {
+export async function loadProject(
+	root: string,
+	{ setupCommand }: Partial<Pick<Project, "setupCommand">> = {},
+): Promise<Project> {
 	const dir = findProjectDir(root);
 	const usesProcessEnv = isEnvironmentComplete();
 	const inFiles = readDotenv(dir);
@@ -76,6 +82,7 @@ export async function loadProject(root: string): Promise<Project> {
 			].map((path) => [path, readFile(path)]),
 		),
 		link: usesProcessEnv ? {} : readLink(dir),
+		setupCommand,
 	};
 }
 
@@ -160,7 +167,7 @@ export const branchIdentity = (project: Project): Variables =>
  * different value in the environment.
  */
 function readVariables(
-	{ dir, dotenv, link, usesProcessEnv }: Project,
+	{ dir, dotenv, link, setupCommand, usesProcessEnv }: Project,
 	keys: readonly string[],
 ): Variables {
 	const hasDotenv = Object.keys(dotenv).length > 0;
@@ -175,7 +182,11 @@ function readVariables(
 		}
 		throw new Error(
 			link.branch
-				? `${missing.join(", ")} not set in ${dir}. Run \`neon env pull\`.`
+				? `${missing.join(", ")} not set in ${dir}. ${
+						setupCommand
+							? `Run \`${setupCommand}\`.`
+							: "Run `neon env pull`. If that does not set them, a service in neon.ts may not be deployed on this branch yet. Run the app's setup command if it has one, or `neon deploy`."
+					}`
 				: `No Neon branch is linked in ${dir}. Run \`neon link\`.`,
 		);
 	}
@@ -194,7 +205,7 @@ function readVariables(
 
 /** Fails when a variable that a served Function requires is unset. */
 export function assertServedEnvironment(
-	{ config, usesProcessEnv }: Project,
+	{ config, setupCommand, usesProcessEnv }: Project,
 	served: readonly ResolvedFunctionConfig[],
 ): void {
 	const slugs = new Set(served.map(({ slug }) => slug));
@@ -203,7 +214,15 @@ export function assertServedEnvironment(
 	);
 	const servedConfig = { functions: Object.fromEntries(functions) };
 	if (!usesProcessEnv) {
-		assertFunctionEnv(servedConfig, "development");
+		try {
+			assertFunctionEnv(servedConfig, "development");
+		} catch (error) {
+			if (!setupCommand || !(error instanceof ConfigValidationError))
+				throw error;
+			throw new Error(
+				`${error.message}\nIf you have not run \`${setupCommand}\` yet, run it first.`,
+			);
+		}
 		return;
 	}
 	// `assertFunctionEnv` would advise setting them in `.env.local`. `neon.ts` can read a

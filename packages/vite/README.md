@@ -35,6 +35,12 @@ export default defineConfig({ plugins: [neon()] });
 
 The plugin reads the closest `neon.ts`. Link a branch and pull its variables first, with `neon link` and `neon env pull`.
 
+If your app has a command that prepares a branch and writes its variables, name it. Errors about missing variables then say to run it instead of `neon env pull`. It has to be safe to run again, because the error also appears when only `.env.local` is missing:
+
+```ts
+neon({ setupCommand: "npm run setup" });
+```
+
 ## Development
 
 `vite` starts every Function in `neon.ts` in its own process, on its own localhost port:

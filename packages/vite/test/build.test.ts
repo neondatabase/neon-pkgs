@@ -4,6 +4,7 @@ import {
 	readdir,
 	readFile,
 	rename,
+	rm,
 	writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
@@ -11,7 +12,7 @@ import { pathToFileURL } from "node:url";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import { neon } from "@neon/vite";
 import { build } from "vite";
-import { expect, test } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import { branch, copyFixture, viteConfig } from "./app";
 
 const deployed = (slug: string) =>
@@ -70,6 +71,24 @@ test("a build refuses variables of a branch that is no longer linked", async () 
 	await expect(buildApp(root)).rejects.toThrow(
 		"belong to branch dev, and the linked branch is other",
 	);
+});
+
+test("a build without variables names the setup command", async () => {
+	const root = await copyFixture();
+	await rm(join(root, ".env.local"));
+	const plugins = [neon({ setupCommand: "npm run setup" })];
+	await expect(build(viteConfig(root, { plugins }))).rejects.toThrow(
+		"On your computer, run `neon link` and `npm run setup` in",
+	);
+
+	// The environment is meant to have them.
+	vi.stubEnv("NEON_ENV_SOURCE", "process");
+	onTestFinished(() => void vi.unstubAllEnvs());
+	const failure = await build(viteConfig(root, { plugins })).catch(String);
+	expect(failure).toContain(
+		"the environment does not set NEON_BRANCH_ID, NEON_FUNCTION_HOST_SUFFIX.",
+	);
+	expect(failure).not.toContain("npm run setup");
 });
 
 test("the web Function serves pages, scripts, styles, images, fonts and public files", async () => {

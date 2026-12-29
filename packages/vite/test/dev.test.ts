@@ -4,6 +4,7 @@ import { rm, writeFile } from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { join } from "node:path";
+import { type NeonOptions, neon } from "@neon/vite";
 import { createServer } from "vite";
 import { expect, onTestFinished, test, vi } from "vitest";
 import {
@@ -283,8 +284,9 @@ test("HTTPS in Vite serves the Functions over HTTPS with the same certificate", 
 	expect(JSON.parse(body)).toMatchObject({ origin });
 });
 
-const start = async (root: string) => {
-	const server = await createServer(viteConfig(root));
+const start = async (root: string, options: NeonOptions = {}) => {
+	const plugins = [neon(options)];
+	const server = await createServer(viteConfig(root, { plugins }));
 	await server.close();
 };
 
@@ -292,6 +294,9 @@ test("missing, foreign and overridden variables stop startup by name", async () 
 	const unlinked = await copyFixture({ GREETING: "Ana" });
 	await expect(start(unlinked)).rejects.toThrow(
 		/^DATABASE_URL, .* not set in .*Run `neon env pull`/,
+	);
+	await expect(start(unlinked)).rejects.toThrow(
+		"Run the app's setup command if it has one, or `neon deploy`.",
 	);
 	await rm(join(unlinked, ".neon"));
 	await expect(start(unlinked)).rejects.toThrow("Run `neon link`");
@@ -311,6 +316,32 @@ test("missing, foreign and overridden variables stop startup by name", async () 
 	vi.unstubAllEnvs();
 	expect(failure).toContain("Your environment overrides DATABASE_URL");
 	expect(failure).not.toMatch(/secret|pass/);
+});
+
+test("the errors of an app that is not set up name its setup command", async () => {
+	const setupCommand = "npm run setup";
+	const root = await copyFixture({ GREETING: "Ana" });
+	const missing = await start(root, { setupCommand }).catch(String);
+	expect(missing).toMatch(
+		/DATABASE_URL, .* not set in .*Run `npm run setup`/,
+	);
+	expect(missing).not.toContain("env pull");
+
+	// Setup writes such a variable, and it can also be one that somebody has to fill in.
+	await writeDotenv(root, branch);
+	await expect(start(root, { setupCommand })).rejects.toThrow(
+		/"GREETING" for function "api" is required and unset[\s\S]*If you have not run `npm run setup` yet, run it first/,
+	);
+
+	await writeDotenv(root, { ...branch, NEON_BRANCH: "main" });
+	await expect(start(root, { setupCommand })).rejects.toThrow(
+		/belong to branch main.* Run `neon env pull`/,
+	);
+	await rm(join(root, ".neon"));
+	await rm(join(root, ".env.local"));
+	await expect(start(root, { setupCommand })).rejects.toThrow(
+		"Run `neon link`",
+	);
 });
 
 /** Every variable of a branch other than the one in `.neon` and `.env.local`. */
@@ -367,6 +398,21 @@ test("NEON_ENV_SOURCE=process never fills a gap from a dotenv file", async () =>
 	await expect(start(root)).rejects.toThrow(
 		'the environment has no value for "GREETING" of the Function "api" in neon.ts.',
 	);
+});
+
+test("NEON_ENV_SOURCE=process never points to the setup command", async () => {
+	const setupCommand = "npm run setup";
+	const root = await copyFixture({});
+	const { DATABASE_URL, ...rest } = otherBranch;
+	stubEnvironment({ ...rest, GREETING: "Ben", NEON_ENV_SOURCE: "process" });
+	const missing = await start(root, { setupCommand }).catch(String);
+	expect(missing).toContain("the environment does not set DATABASE_URL.");
+	expect(missing).not.toMatch(/setup|env pull/);
+
+	stubEnvironment({ DATABASE_URL, GREETING: "" });
+	const required = await start(root, { setupCommand }).catch(String);
+	expect(required).toContain('has no value for "GREETING"');
+	expect(required).not.toMatch(/setup|env pull/);
 });
 
 test("without a dotenv file, variables of a branch that is not linked are refused unless NEON_ENV_SOURCE asks for them", async () => {
