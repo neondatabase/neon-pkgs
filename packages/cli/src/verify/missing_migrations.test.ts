@@ -1,7 +1,9 @@
 import { execFileSync } from "node:child_process";
 import {
+	existsSync,
 	mkdirSync,
 	mkdtempSync,
+	readdirSync,
 	realpathSync,
 	rmSync,
 	writeFileSync,
@@ -87,10 +89,28 @@ describe("with a repository", () => {
 
 	const git = (...args: string[]) =>
 		execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+	/** The folder as drizzle-kit writes it. */
 	const journal = (folder: string, times: number[]) => {
-		mkdirSync(join(root, folder, "meta"), { recursive: true });
+		const path = join(root, folder);
+		mkdirSync(join(path, "meta"), { recursive: true });
+		for (const file of readdirSync(path)) {
+			if (
+				/^m\d+\.sql$/.test(file) &&
+				!times.includes(Number(file.slice(1, -4)))
+			) {
+				rmSync(join(path, file));
+				rmSync(
+					join(path, "meta", `${file.slice(0, -4)}_snapshot.json`),
+				);
+			}
+		}
+		for (const time of times) {
+			const sql = join(path, `m${time}.sql`);
+			if (!existsSync(sql)) writeFileSync(sql, `SELECT ${time}`);
+			writeFileSync(join(path, "meta", `m${time}_snapshot.json`), "{}");
+		}
 		writeFileSync(
-			join(root, folder, "meta", "_journal.json"),
+			join(path, "meta", "_journal.json"),
 			JSON.stringify({
 				entries: times.map((when) => ({ when, tag: `m${when}` })),
 			}),
@@ -171,23 +191,35 @@ describe("with a repository", () => {
 		expect(removed(1002, 1003)).toBeUndefined();
 	});
 
-	test("says to keep uncommitted work, and to delete only other files", () => {
+	test("takes one whose SQL moved into an older migration for squashed", () => {
+		commit("db", [1001, 1002, 1003]);
+		writeFileSync(join(dir, "m1002.sql"), "SELECT 1002; SELECT 1003");
 		commit("db", [1001, 1002]);
+		expect(removed(1003)).toBeUndefined();
+	});
+
+	test("prints a command only when it overwrites nothing", () => {
+		const added = commit("db", [1001, 1002]);
 		commit("db", [1001]);
-		const found = removedFromCheckout(dir, [at(1002)]);
-		if (!found) throw new Error("not found");
-		const reason = (...names: string[]) =>
-			removedReason(
-				root,
-				dir,
-				found,
-				names.map((name) => ({ name, statements: [] })),
-			);
-		expect(reason()).not.toMatch(/stash|delete/);
+		const reason = () => {
+			const found = removedFromCheckout(dir, [at(1002)]);
+			if (!found) throw new Error("not found");
+			return removedReason(root, dir, found);
+		};
+		const command = `git checkout ${added} -- db/m1002.sql db/meta/m1002_snapshot.json db/meta/_journal.json`;
+		expect(reason()).toContain(command);
+		execFileSync("sh", ["-c", command], { cwd: root });
+		expect(git("diff", added)).toBe("");
+
 		journal("db", [1001, 1009]);
-		expect(reason("m1002")).toContain("Commit or stash your changes in db");
-		expect(reason("m1002")).not.toContain("delete");
-		expect(reason("m1009")).toContain("Then delete the files of m1009,");
+		expect(reason()).toContain(
+			`Restore its .sql file, snapshot and entry in meta/_journal.json as of commit ${added}.\nm1009 was generated without it, so generate again after that.`,
+		);
+		expect(reason()).not.toContain("git checkout");
+
+		journal("db", [1001]);
+		writeFileSync(join(dir, "m1002.sql"), "mine");
+		expect(reason()).not.toContain("git checkout");
 	});
 
 	test("doesn't know one that is only on another branch, or outside a repository", () => {

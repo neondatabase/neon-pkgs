@@ -144,7 +144,7 @@ const checkMissing = (
 		{
 			name: "removed migration",
 			status: "fail",
-			reason: removedReason(cwd, dir, removed, pending),
+			reason: removedReason(cwd, dir, removed),
 		},
 		...pending.map(
 			({ name }): Check => ({

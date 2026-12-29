@@ -229,6 +229,10 @@ describe.sequential("e2e — neon verify against the real API", () => {
 			mkdirSync(join(dir, "meta"), { recursive: true });
 			const entries = migrations.map(([tag, sql], idx) => {
 				writeFileSync(join(dir, `${tag}.sql`), sql);
+				writeFileSync(
+					join(dir, "meta", `000${idx}_snapshot.json`),
+					"{}",
+				);
 				return { idx, when: Date.UTC(2026, 0, 2, 10, idx), tag };
 			});
 			writeFileSync(
@@ -304,13 +308,15 @@ describe.sequential("e2e — neon verify against the real API", () => {
 				["0001_add_rank", ADD_RANK],
 			]);
 			const added = commit("add a rank");
+			const restore = `git checkout ${added} -- drizzle/0001_add_rank.sql drizzle/meta/0001_snapshot.json drizzle/meta/_journal.json`;
 			git("revert", "--no-edit", "HEAD");
 			const before = await listBranches();
 			const { code, stdout } = await verify("--temporary-branch");
 			expect(
 				stdout,
-			).toBe(`removed migration  FAIL          The branch has applied 0001_add_rank, which was removed from drizzle. Restore it:
-                                 git checkout ${added} -- drizzle
+			).toBe(`removed migration  FAIL          The branch has applied 0001_add_rank, which was removed from drizzle.
+                                 Restore it:
+                                 ${restore}
                                  To roll back a deploy, revert the code and keep the migrations.
 type check         inconclusive  not run, because a migration was removed
 tests              inconclusive  not run, because a migration was removed
@@ -318,7 +324,7 @@ tests              inconclusive  not run, because a migration was removed
 			expect(code).toBe(1);
 			await expectUntouched(before);
 
-			git("checkout", added, "--", "drizzle");
+			execFileSync("sh", ["-c", restore], { cwd: app });
 			const restored = await verify("--migration");
 			expect(restored.stdout).toBe("No pending migrations.\n");
 			expect(restored.stderr).not.toContain("WARNING");

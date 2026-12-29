@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { quoteFlagValue } from "../utils/cli_name.js";
 import { git, gitRepoRoot } from "../utils/git.js";
@@ -42,63 +42,100 @@ export type Removed = {
 	names: Map<number, string>;
 	/** A commit whose folder has them. */
 	commit: string;
+	/** Their files, when a checkout of these from `commit` restores them and overwrites nothing. */
+	files?: string[];
+	/** Names in the folder that `commit` doesn't have, generated without them. */
+	generatedWithout: string[];
 };
 
 /**
  * Those of `missing` that this checkout had and removed. Undefined when its history doesn't show
- * that: somebody else can have applied them, a shallow clone can't tell, and what a new migration
- * replaced in the same change was squashed.
+ * that: somebody else can have applied them, a shallow clone can't tell, and they were squashed
+ * when the same change added or rewrote another migration.
  */
 export const removedFromCheckout = (
 	dir: string,
 	missing: readonly AppliedMigration[],
 ): Removed | undefined => {
-	const inCommit = (commit: string) =>
-		namesByTime(git(["show", `${commit}:./${JOURNAL}`], dir));
-	const inFolder = () => namesByTime(read(join(dir, JOURNAL)));
-	for (const { createdAt } of [...missing].sort(
-		(a, b) => b.createdAt - a.createdAt,
-	)) {
-		const [change] = (
-			git(
-				[
-					"log",
-					"--format=%h",
-					// Without it, git leaves out the side of a merge that the merge didn't keep.
-					"--full-history",
-					`-S${createdAt}`,
-					"--",
-					JOURNAL,
-				],
-				dir,
-			) ?? ""
-		).split("\n");
-		if (!change) continue;
-		const [removal] = [
-			// Not committed yet, removed by that commit, or added by it and removed in a merge.
-			{ commit: "HEAD", after: inFolder },
-			{ commit: `${change}^`, after: () => inCommit(change) },
-			{ commit: change, after: () => inCommit("HEAD") },
-		].filter(({ commit }) => inCommit(commit).has(createdAt));
-		if (removal === undefined) continue;
-		const before = inCommit(removal.commit);
-		if ([...removal.after().keys()].some((time) => !before.has(time))) {
-			continue;
-		}
+	const newestFirst = [...missing].sort((a, b) => b.createdAt - a.createdAt);
+	for (const { createdAt } of newestFirst) {
+		const commit = lastCommitWith(dir, createdAt);
+		if (commit === undefined) continue;
+		const before = namesInCommit(dir, commit);
+		const folder = namesByTime(read(join(dir, JOURNAL)));
+		const names = new Map(
+			missing.flatMap((row) => {
+				const name = before.get(row.createdAt);
+				return name === undefined ? [] : [[row.createdAt, name]];
+			}),
+		);
+		const files = [...names.values()].flatMap((name) => [
+			`${name}.sql`,
+			`meta/${name.split("_")[0]}_snapshot.json`,
+		]);
+		const generatedWithout = [...folder]
+			.filter(([time]) => !before.has(time))
+			.map(([, name]) => name);
+		const overwrites =
+			generatedWithout.length > 0 ||
+			files.some((file) => existsSync(join(dir, file)));
 		return {
-			names: new Map(
-				missing.flatMap((row) => {
-					const name = before.get(row.createdAt);
-					return name === undefined ? [] : [[row.createdAt, name]];
-				}),
-			),
-			commit:
-				git(["rev-parse", "--short", removal.commit], dir) ??
-				removal.commit,
+			names,
+			commit: git(["rev-parse", "--short", commit], dir) ?? commit,
+			generatedWithout,
+			...(overwrites ? {} : { files: [...files, JOURNAL] }),
 		};
 	}
 	return undefined;
 };
+
+/** Undefined also when the change that removed it squashed it. */
+const lastCommitWith = (dir: string, time: number): string | undefined => {
+	const log = git(
+		[
+			"log",
+			"--format=%h",
+			// Without it, git leaves out the side of a merge that the merge didn't keep.
+			"--full-history",
+			`-S${time}`,
+			"--",
+			JOURNAL,
+		],
+		dir,
+	);
+	const change = log?.split("\n")[0];
+	if (!change) return undefined;
+	const removal = [
+		// Not committed yet, removed by that commit, or added by it and removed in a merge.
+		{ commit: "HEAD" },
+		{ commit: `${change}^`, after: change },
+		{ commit: change, after: "HEAD" },
+	].find(({ commit }) => namesInCommit(dir, commit).has(time));
+	if (removal === undefined) return undefined;
+	const { commit, after } = removal;
+	const before = namesInCommit(dir, commit);
+	const left =
+		after === undefined
+			? namesByTime(read(join(dir, JOURNAL)))
+			: namesInCommit(dir, after);
+	const added = [...left.keys()].some((time) => !before.has(time));
+	const rewritten = git(
+		[
+			"diff",
+			"--name-only",
+			"--diff-filter=M",
+			commit,
+			...(after === undefined ? [] : [after]),
+			"--",
+			"*.sql",
+		],
+		dir,
+	);
+	return added || rewritten ? undefined : commit;
+};
+
+const namesInCommit = (dir: string, commit: string): Map<number, string> =>
+	namesByTime(git(["show", `${commit}:./${JOURNAL}`], dir));
 
 /** Without those that another journal of the repository has, whose app uses the same table. */
 export const withoutOtherJournals = (
@@ -154,26 +191,28 @@ const namesByTime = (journal: string | undefined): Map<number, string> => {
 export const removedReason = (
 	cwd: string,
 	dir: string,
-	{ names, commit }: Removed,
-	pending: readonly SourceMigration[],
+	{ names, commit, files, generatedWithout }: Removed,
 ): string => {
 	const folder = relative(cwd, dir) || ".";
 	const tags = [...names.values()];
-	const [was, it] = tags.length === 1 ? ["was", "it"] : ["were", "them"];
-	// The command below overwrites those with the same name.
-	const others = pending.filter(({ name }) => !tags.includes(name));
+	const [was, it, its, s] =
+		tags.length === 1
+			? ["was", "it", "its", ""]
+			: ["were", "them", "their", "s"];
+	const paths = files?.map((file) =>
+		quoteFlagValue(relative(cwd, join(dir, file))),
+	);
 	return [
-		`The branch has applied ${tags.join(", ")}, which ${was} removed from ${folder}. Restore ${it}:`,
-		...(git(["status", "--porcelain", "--", "."], dir)
-			? [
-					`Commit or stash your changes in ${folder} first, because this overwrites them.`,
-				]
-			: []),
-		`git checkout ${commit} -- ${quoteFlagValue(folder)}`,
-		...(others.length === 0
+		`The branch has applied ${tags.join(", ")}, which ${was} removed from ${folder}.`,
+		...(paths
+			? [`Restore ${it}:`, `git checkout ${commit} -- ${paths.join(" ")}`]
+			: [
+					`Restore ${its} .sql file${s}, snapshot${s} and entr${s ? "ies" : "y"} in meta/_journal.json as of commit ${commit}.`,
+				]),
+		...(generatedWithout.length === 0
 			? []
 			: [
-					`Then delete the files of ${others.map(({ name }) => name).join(", ")}, generated without ${it}, and generate again.`,
+					`${generatedWithout.join(", ")} ${generatedWithout.length === 1 ? "was" : "were"} generated without ${it}, so generate again after that.`,
 				]),
 		"To roll back a deploy, revert the code and keep the migrations.",
 	].join("\n");
