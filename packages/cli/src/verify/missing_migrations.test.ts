@@ -222,6 +222,33 @@ describe("with a repository", () => {
 		expect(reason()).not.toContain("git checkout");
 	});
 
+	test("prints no command that would bring back only a part", () => {
+		commit("db", [1001, 1002, 1003]);
+		commit("db", [1001]);
+		const found = removedFromCheckout(dir, [at(1002)]);
+		expect(found?.names).toEqual(new Map([[1002, "m1002"]]));
+		expect(found?.files).toBeUndefined();
+	});
+
+	test.each([
+		"*",
+		"../x",
+		"a'; b; '",
+		"a\nb",
+		":(top)x",
+	])("doesn't print the name %j", (tag) => {
+		const path = join(dir, "meta", "_journal.json");
+		const entries = [{ when: 1001, tag: "m1001" }];
+		writeFileSync(
+			path,
+			JSON.stringify({ entries: [...entries, { when: 1002, tag }] }),
+		);
+		git("commit", "-qam", "add");
+		writeFileSync(path, JSON.stringify({ entries }));
+		git("commit", "-qam", "remove");
+		expect(removed(1002)).toBeUndefined();
+	});
+
 	test("doesn't know one that is only on another branch, or outside a repository", () => {
 		git("checkout", "-qb", "colleague");
 		commit("db", [1001, 1002]);

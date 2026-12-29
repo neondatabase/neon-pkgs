@@ -76,14 +76,16 @@ export const removedFromCheckout = (
 		const generatedWithout = [...folder]
 			.filter(([time]) => !before.has(time))
 			.map(([, name]) => name);
-		const overwrites =
-			generatedWithout.length > 0 ||
-			files.some((file) => existsSync(join(dir, file)));
+		// The commit's journal replaces the one in the folder, so it can't differ in anything else.
+		const isExact =
+			generatedWithout.length === 0 &&
+			before.size === folder.size + names.size &&
+			!files.some((file) => existsSync(join(dir, file)));
 		return {
 			names,
 			commit: git(["rev-parse", "--short", commit], dir) ?? commit,
 			generatedWithout,
-			...(overwrites ? {} : { files: [...files, JOURNAL] }),
+			...(isExact ? { files: [...files, JOURNAL] } : {}),
 		};
 	}
 	return undefined;
@@ -177,11 +179,22 @@ const read = (path: string): string | undefined => {
 	}
 };
 
+/** The names end up in a printed command, so one that is more than a file name is left out. */
+const FILE_NAME = /^\w[\w.-]*$/;
+
 const namesByTime = (journal: string | undefined): Map<number, string> => {
 	try {
-		const { entries }: { entries: { when: number; tag: string }[] } =
+		const { entries }: { entries: { when: unknown; tag: unknown }[] } =
 			JSON.parse(journal ?? '{ "entries": [] }');
-		return new Map(entries.map(({ when, tag }) => [when, tag]));
+		return new Map(
+			entries.flatMap(({ when, tag }) =>
+				typeof when === "number" &&
+				typeof tag === "string" &&
+				FILE_NAME.test(tag)
+					? [[when, tag]]
+					: [],
+			),
+		);
 	} catch {
 		// Another tool's file with this name, or one with merge conflicts.
 		return new Map();
