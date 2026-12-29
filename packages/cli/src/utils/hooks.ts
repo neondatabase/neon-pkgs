@@ -38,8 +38,6 @@ export const loadHookConfig = async (
 		const { config } = await loadProjectConfig({
 			cwd,
 			...(contextFile ? { contextFile } : {}),
-			// Only a deploy needs the variables of the Functions.
-			unsetFunctionEnv: "omit",
 		});
 		return config;
 	} catch (err) {

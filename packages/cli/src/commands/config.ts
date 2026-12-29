@@ -2420,32 +2420,36 @@ const logPolicyResult = (
 	if (followup) log.info("%s", followup);
 };
 
-/** The variables that a deploy of the Functions to the new branch `name` needs and that are unset. */
-const unsetVariables = (
-	{ config, omittedFunctionEnv }: LoadedConfig,
-	name: string,
-): string[] => [
-	...new Set([
-		...omittedFunctionEnv,
-		...missingFunctionEnv(config, { name, exists: false }).map(
-			({ key }) => key,
-		),
-	]),
-];
+/**
+ * The unset variables because of which the new branch `branchName` gets no Functions. None once
+ * a deploy was prepared, with `--env` or with a variable in the environment: then a missing one
+ * is an error, so that one forgotten secret in CI doesn't skip the deploy.
+ */
+const unpreparedVariables = (
+	config: Config,
+	{ branchName, env: envFile }: { branchName: string; env?: string },
+): string[] => {
+	const prepared =
+		envFile !== undefined ||
+		Object.values(authoredFunctions(config)).some(({ env }) =>
+			Object.entries(env ?? {}).some(([key, entry]) => {
+				const value =
+					typeof entry === "string"
+						? entry
+						: entry.required === true && entry.value;
+				return Boolean(value) && value === process.env[key];
+			}),
+		);
+	if (prepared) return [];
+	const target = { name: branchName, exists: false };
+	return [
+		...new Set(missingFunctionEnv(config, target).map(({ key }) => key)),
+	];
+};
 
-/** Whether somebody has set variables for the Functions, in a file or in the environment. */
-const hasVariables = (config: Config, envFile: string | undefined): boolean =>
-	envFile !== undefined ||
-	Object.values(config.functions ?? config.preview?.functions ?? {}).some(
-		({ env }) =>
-			Object.entries(env ?? {}).some(
-				([key, value]) =>
-					(typeof value === "string" || value.required !== false) &&
-					Boolean(process.env[key]),
-			),
-	);
+const authoredFunctions = (config: Config) =>
+	config.functions ?? config.preview?.functions ?? {};
 
-/** The policy without its Functions, and without the triggers that need them. */
 const withoutFunctions = (config: Config): Config => {
 	const { functions: _, triggers: __, preview, ...rest } = config;
 	if (preview === undefined) return rest;
@@ -2465,9 +2469,8 @@ const withoutFunctions = (config: Config): Config => {
  * effect on the very first `checkout` — a bare create + `apply` always saw `exists: true` and
  * skipped that block.
  *
- * Applying the policy includes a deploy of its Functions. While none of their variables is set,
- * nobody has prepared one, so the branch is created without it. Once `env` is passed or a
- * variable is set, a missing one is an error before the branch is created, as in `deploy`.
+ * Applying the policy includes a deploy of its Functions, which {@link unpreparedVariables} can
+ * leave out.
  *
  * A branch that was created but whose policy failed to apply is reported through
  * `policyFailure` rather than thrown: the branch is real, so `checkout` still needs to pin it
@@ -2488,41 +2491,26 @@ export const createBranchFromPolicyOnCheckout = async (props: {
 	env?: string;
 }): Promise<{ branchId: string; policyFailure?: string } | null> => {
 	loadEnvFileIfGiven(props.env);
-	const location = {
-		...(props.cwd ? { cwd: props.cwd } : {}),
-		...(props.contextFile ? { contextFile: props.contextFile } : {}),
-	};
 	let config: Config;
 	let configPath: string;
-	let unset: string[];
 	try {
-		const loaded = await loadProjectConfig({
-			...location,
-			unsetFunctionEnv: "omit",
-		});
-		config = loaded.config;
-		configPath = loaded.resolvedPath;
-		unset = unsetVariables(loaded, props.branchName);
-		if (unset.length > 0 && hasVariables(config, props.env)) {
-			unset = [];
-			// Throws for a variable that was omitted. The create below throws for the others.
-			({ config } = await loadProjectConfig(location));
-		}
+		({ config, resolvedPath: configPath } = await loadProjectConfig({
+			...(props.cwd ? { cwd: props.cwd } : {}),
+			...(props.contextFile ? { contextFile: props.contextFile } : {}),
+		}));
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err);
 		if (/Could not find a Neon config file/i.test(message)) return null;
 		throw err;
 	}
 
-	const slugs = Object.keys(
-		config.functions ?? config.preview?.functions ?? {},
-	);
+	const unset = unpreparedVariables(config, props);
 	const warnFunctionsLeftOut = (branchName: string) => {
 		if (unset.length === 0) return;
 		log.warning(
 			"Branch %s was created without a deploy of the Functions in neon.ts (%s), because these variables are unset: %s. Functions that it has from its parent branch keep running. To deploy yours, set the variables and run `%s deploy`.",
 			branchName,
-			slugs.join(", "),
+			Object.keys(authoredFunctions(config)).join(", "),
 			unset.join(", "),
 			getCliName(),
 		);

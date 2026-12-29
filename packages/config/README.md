@@ -123,7 +123,7 @@ env: {
 | `"default-branch"` | fails before any change | left out | runs without it | `string \| undefined` |
 | `false` | left out | left out | runs without it | `string \| undefined` |
 
-`neon checkout <name> --create` deploys the Functions to the branch it creates. It leaves them out with a warning while none of the required variables is set and no `--env` is passed.
+`neon checkout <name> --create` deploys the Functions to the branch it creates. It leaves them out with a warning while none of the variables with `required: true` is set and no `--env` is passed.
 
 An undefined or empty value (`KEY=` in a `.env` file) counts as unset. For a fallback, put it in `value`: `process.env.SAMPLE_RATE ?? "1"`.
 
