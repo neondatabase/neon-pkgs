@@ -63,7 +63,7 @@ test("a variable of the shell that would replace one of the linked branch stops 
 	const { DATABASE_URL, NEON_BRANCH_ID } = otherBranch;
 	const { code, output } = await runTests(root, { DATABASE_URL });
 	expect(output).toContain(
-		"Your environment overrides DATABASE_URL with a value that is not the linked branch's. Unset it, or run `neon env pull` when the environment is right. To test on another database, unset the variable and set it only for the tests, in test.env or in a .env.test.local that they load.",
+		"Your environment overrides DATABASE_URL with a value that is not the linked branch's. Unset it, or run `neon env pull` when the environment is right. To test on another database, set it in test.env or in a loaded .env.test.local instead.",
 	);
 	expect(output).not.toMatch(/the test uses|secret|pass@/);
 	expect(code).toBe(1);
@@ -103,6 +103,72 @@ test.each<[string, Record<string, string>, string]>([
 	const { code, output } = await runTests(await testApp(), variables);
 	expect(output).toContain(`the test uses`);
 	expect(output).toContain(database);
+	expect(code).toBe(0);
+});
+
+const useEnvironment = { NEON_ENV_SOURCE: "process" };
+
+test("a complete environment with another database names NEON_ENV_SOURCE, which allows it", async () => {
+	const root = await testApp();
+	const complete = { ...branch, DATABASE_URL: otherBranch.DATABASE_URL };
+	const refused = await runTests(root, complete);
+	expect(refused.output).toContain(
+		"when the environment is right. To use only the environment, set NEON_ENV_SOURCE=process.",
+	);
+	expect(refused.output).not.toContain(".env.test.local");
+	expect(refused.code).toBe(1);
+
+	const allowed = await runTests(root, { ...complete, ...useEnvironment });
+	expect(allowed.output).toContain(
+		`the test uses ${branch.NEON_BRANCH_ID} ${otherBranch.DATABASE_URL}`,
+	);
+	expect(allowed.code).toBe(0);
+});
+
+test("NEON_ENV_SOURCE=process never fills a gap of the tests from .env.local", async () => {
+	const root = await testApp();
+	const { DATABASE_URL } = otherBranch;
+	const variables = { DATABASE_URL, ...useEnvironment };
+	const { code, output } = await runTests(root, variables);
+	expect(output).toContain(
+		"the environment does not set DATABASE_URL_UNPOOLED, NEON_BRANCH, NEON_BRANCH_ID, NEON_FUNCTION_HOST_SUFFIX.",
+	);
+	expect(output).not.toMatch(/the test uses|environment overrides|secret|pass@/);
+	expect(code).toBe(1);
+});
+
+test.each<[string, Record<string, string>]>([
+	["neon verify", otherBranch],
+	[
+		"neon verify, for a branch without one of the services",
+		{ ...otherBranch, DATABASE_URL_UNPOOLED: "" },
+	],
+])("NEON_ENV_SOURCE=process works with the variables of %s", async (_, variables) => {
+	const { code, output } = await runTests(await testApp(), {
+		...variables,
+		...useEnvironment,
+	});
+	expect(output).toContain(otherBranch.DATABASE_URL);
+	expect(code).toBe(0);
+});
+
+test("NEON_ENV_SOURCE=process works in CI, and with a test database in .env.test.local", async () => {
+	const ci = await testApp();
+	await rm(join(ci, ".env.local"));
+	const { DATABASE_URL, ...rest } = otherBranch;
+	const variables = { DATABASE_URL, ...useEnvironment };
+	expect((await runTests(ci, variables)).output).toContain(DATABASE_URL);
+
+	const root = await testApp();
+	await writeFile(
+		join(root, ".env.test.local"),
+		`DATABASE_URL="${DATABASE_URL}"\n`,
+	);
+	const { code, output } = await runTests(root, {
+		...rest,
+		...useEnvironment,
+	});
+	expect(output).toContain(DATABASE_URL);
 	expect(code).toBe(0);
 });
 
