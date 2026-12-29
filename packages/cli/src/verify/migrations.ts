@@ -10,7 +10,10 @@ import { splitStatements } from "../psql/scanner/sql.js";
 const DRIZZLE_CONFIG = "drizzle.config.ts";
 
 /** `createdAt` and `hash` are what Drizzle records of a migration. */
-type SourceMigration = Migration & { createdAt?: number; hash?: string };
+export type SourceMigration = Migration & { createdAt?: number; hash?: string };
+
+/** A row of Drizzle's table. */
+export type AppliedMigration = { createdAt: number; hash: string };
 
 export type MigrationSource = {
 	migrations: SourceMigration[];
@@ -18,6 +21,7 @@ export type MigrationSource = {
 	oneTransaction: boolean;
 	/** The table Drizzle records applied migrations in. Without one, every file is pending. */
 	appliedTable?: { schema: string; table: string };
+	dir: string;
 };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -108,6 +112,7 @@ const readDrizzleMigrations = (
 		throw new Error('meta/_journal.json has no "entries" list.');
 	}
 	return {
+		dir,
 		migrations: journal.entries.map((entry: unknown) => {
 			if (
 				!isRecord(entry) ||
@@ -161,6 +166,7 @@ const readSqlFiles = (path: string): MigrationSource => {
 		throw new Error("No .sql files in the --migrations directory.");
 	}
 	return {
+		dir: path,
 		migrations: files.map((name) => ({
 			name: name.slice(0, -".sql".length),
 			statements: splitStatements(readSql(join(path, name)))
@@ -171,25 +177,34 @@ const readSqlFiles = (path: string): MigrationSource => {
 	};
 };
 
-/** Drizzle applies the entries newer than the last one it recorded. */
-export const pendingMigrations = async (
+export const readApplied = async (
 	pool: Pool,
-	{ migrations, appliedTable }: MigrationSource,
-): Promise<SourceMigration[]> => {
-	if (appliedTable === undefined) return migrations;
+	{ appliedTable }: MigrationSource,
+): Promise<AppliedMigration[]> => {
+	if (appliedTable === undefined) return [];
 	const name = qualified(appliedTable);
 	const { rows: found } = await pool.query<{ exists: boolean }>(
 		"SELECT to_regclass($1) IS NOT NULL AS exists",
 		[name],
 	);
-	if (!found[0]?.exists) return migrations;
-	const { rows } = await pool.query<{ last: string | null }>(
-		`SELECT max(created_at)::text AS last FROM ${name}`,
+	if (!found[0]?.exists) return [];
+	const { rows } = await pool.query<{ created_at: string; hash: string }>(
+		`SELECT created_at::text, hash FROM ${name} WHERE created_at IS NOT NULL`,
 	);
-	const last = rows[0]?.last;
-	return last === null || last === undefined
-		? migrations
-		: migrations.filter(({ createdAt = 0 }) => createdAt > Number(last));
+	return rows.map(({ created_at, hash }) => ({
+		createdAt: Number(created_at),
+		hash,
+	}));
+};
+
+/** Drizzle applies the entries newer than the last one it recorded. */
+export const pendingMigrations = (
+	{ migrations }: MigrationSource,
+	applied: readonly AppliedMigration[],
+): SourceMigration[] => {
+	if (applied.length === 0) return migrations;
+	const last = Math.max(...applied.map(({ createdAt }) => createdAt));
+	return migrations.filter(({ createdAt = 0 }) => createdAt > last);
 };
 
 const qualified = ({ schema, table }: { schema: string; table: string }) =>

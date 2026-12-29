@@ -1,0 +1,181 @@
+import { execFileSync } from "node:child_process";
+import {
+	mkdirSync,
+	mkdtempSync,
+	realpathSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { pendingMigrations } from "./migrations.js";
+import {
+	missingMigrations,
+	removedFromCheckout,
+	withoutOtherJournals,
+} from "./missing_migrations.js";
+
+/** A migration generated at `time` whose file has the hash `hash`. */
+const at = (time: number, hash = `hash-${time}`) => ({
+	createdAt: time,
+	hash,
+});
+
+describe("missingMigrations", () => {
+	const missing = (
+		folder: ReturnType<typeof at>[],
+		applied: ReturnType<typeof at>[],
+	) => {
+		const migrations = folder.map((one) => ({
+			...one,
+			name: `m${one.createdAt}`,
+			statements: [],
+		}));
+		const pending = pendingMigrations(
+			{ dir: "", oneTransaction: true, migrations },
+			applied,
+		);
+		return missingMigrations({ migrations, pending }, applied).map(
+			({ createdAt }) => createdAt,
+		);
+	};
+
+	test.each([
+		["nothing applied yet", [at(1), at(2)], [], []],
+		["everything applied", [at(1), at(2)], [at(1), at(2)], []],
+		["a pending one", [at(1), at(2)], [at(1)], []],
+		["the newest removed", [at(1)], [at(1), at(2)], [2]],
+		["the two newest removed", [at(1)], [at(1), at(2), at(3)], [2, 3]],
+		[
+			"removed, and generated again",
+			[at(1), at(9, "hash-2")],
+			[at(1), at(2)],
+			[2],
+		],
+		["another line ending", [at(1), at(2, "crlf")], [at(1), at(2)], []],
+		[
+			"the same file with an earlier time",
+			[at(1), at(2, "hash-3")],
+			[at(1), at(3)],
+			[],
+		],
+		["all squashed, not applied", [at(9)], [at(1), at(2)], []],
+		[
+			"all squashed, recorded as applied",
+			[at(9)],
+			[at(1), at(2), at(9)],
+			[],
+		],
+		[
+			"all squashed, under the last time",
+			[at(2, "squashed")],
+			[at(1), at(2)],
+			[],
+		],
+		["some squashed", [at(1), at(9)], [at(1), at(2), at(3), at(9)], []],
+		["the table of another folder", [at(1), at(3)], [at(2), at(4)], []],
+	])("%s", (_, folder, applied, expected) => {
+		expect(missing(folder, applied)).toEqual(expected);
+	});
+});
+
+describe("with a repository", () => {
+	let root: string;
+	let dir: string;
+
+	const git = (...args: string[]) =>
+		execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+	const journal = (folder: string, times: number[]) => {
+		mkdirSync(join(root, folder, "meta"), { recursive: true });
+		writeFileSync(
+			join(root, folder, "meta", "_journal.json"),
+			JSON.stringify({
+				entries: times.map((when) => ({ when, tag: `m${when}` })),
+			}),
+		);
+	};
+	const commit = (folder: string, times: number[]) => {
+		journal(folder, times);
+		git("add", "-A");
+		git("commit", "-qm", `${folder} ${times.join(" ")}`);
+		return git("rev-parse", "--short", "HEAD");
+	};
+
+	beforeEach(() => {
+		root = realpathSync(mkdtempSync(join(tmpdir(), "neon-missing-")));
+		dir = join(root, "db");
+		git("init", "-q", "-b", "main");
+		git("config", "user.name", "test");
+		git("config", "user.email", "test@example.com");
+		git("config", "commit.gpgsign", "false");
+		git("config", "core.hooksPath", "/dev/null");
+		commit("db", [1001]);
+	});
+
+	afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+	test("names what a commit removed, and a commit that has it", () => {
+		const added = commit("db", [1001, 1002]);
+		commit("db", [1001]);
+		commit("db", [1001, 1009]);
+		expect(removedFromCheckout(dir, [at(1002)])).toEqual({
+			names: ["m1002"],
+			commit: added,
+		});
+	});
+
+	test("names both when they were removed one after the other", () => {
+		commit("db", [1001, 1002]);
+		const both = commit("db", [1001, 1002, 1003]);
+		commit("db", [1001, 1002]);
+		commit("db", [1001]);
+		expect(removedFromCheckout(dir, [at(1002), at(1003)])).toEqual({
+			names: ["m1002", "m1003"],
+			commit: both,
+		});
+	});
+
+	test("finds one whose removal is not committed", () => {
+		const added = commit("db", [1001, 1002]);
+		journal("db", [1001]);
+		expect(removedFromCheckout(dir, [at(1002)])).toEqual({
+			names: ["m1002"],
+			commit: added,
+		});
+	});
+
+	test("finds one that a merge removed", () => {
+		const added = commit("db", [1001, 1002]);
+		git("checkout", "-qb", "other", "HEAD^");
+		writeFileSync(join(root, "other.txt"), "");
+		git("add", "-A");
+		git("commit", "-qm", "other");
+		git("checkout", "-q", "main");
+		git("merge", "-q", "--no-commit", "--no-ff", "other");
+		commit("db", [1001]);
+		expect(removedFromCheckout(dir, [at(1002)])).toEqual({
+			names: ["m1002"],
+			commit: added,
+		});
+	});
+
+	test("doesn't know one that is only on another branch, or outside a repository", () => {
+		git("checkout", "-qb", "colleague");
+		commit("db", [1001, 1002]);
+		git("checkout", "-q", "main");
+		expect(removedFromCheckout(dir, [at(1002)])).toBeUndefined();
+		rmSync(join(root, ".git"), { recursive: true });
+		expect(removedFromCheckout(dir, [at(1002)])).toBeUndefined();
+		expect(withoutOtherJournals(dir, [at(1002)])).toEqual([at(1002)]);
+	});
+
+	test("leaves out what another journal of the repository has", () => {
+		commit("apps/admin/drizzle", [1002]);
+		expect(withoutOtherJournals(dir, [at(1002), at(1003)])).toEqual([
+			at(1003),
+		]);
+		rmSync(join(root, "apps"), { recursive: true });
+		expect(withoutOtherJournals(dir, [at(1002)])).toEqual([at(1002)]);
+	});
+});
