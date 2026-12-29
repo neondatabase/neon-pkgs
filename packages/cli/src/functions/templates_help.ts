@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { hideBin, Parser } from "yargs/helpers";
@@ -27,7 +28,7 @@ export const templatesHelp = async (): Promise<string | undefined> => {
 	const args = Parser(hideBin(process.argv), {
 		boolean: ["help"],
 		string: ["config-dir"],
-		alias: { help: ["h"] },
+		alias: { help: ["h"], "config-dir": ["configDir"] },
 		configuration: { "duplicate-arguments-array": false },
 	});
 	if (!args.help) return undefined;
@@ -38,7 +39,10 @@ export const templatesHelp = async (): Promise<string | undefined> => {
 		[GITHUB_RAW_ENV]: raw = "",
 	} = process.env;
 	const custom = dir ? resolve(dir) : (url ?? "");
-	const source = `${custom} ${raw}`;
+	// A hash, because the URL of a registry can contain credentials.
+	const source = createHash("sha256")
+		.update(`${custom} ${raw}`)
+		.digest("hex");
 	const cached = readCache(path);
 	let ids = cached?.source === source ? cached.ids : undefined;
 	if (!ids || Date.now() - (cached?.fetchedAt ?? 0) > CACHE_TTL_MS) {
@@ -48,7 +52,10 @@ export const templatesHelp = async (): Promise<string | undefined> => {
 				setTimeout(resolve, LIMIT_MS, undefined),
 			),
 		]);
-		const found = registry?.entries.map(({ id }) => id).sort();
+		const found = registry?.entries
+			.map(({ id }) => id)
+			.filter(isTemplateId)
+			.sort();
 		// By default there are two registries, and one of them can be unavailable.
 		if (found && (custom || registry?.sources.length === 2)) {
 			const cache: Cache = { source, fetchedAt: Date.now(), ids: found };
@@ -63,9 +70,20 @@ export const templatesHelp = async (): Promise<string | undefined> => {
 		: `Templates for --template: ${more}`;
 };
 
+const isTemplateId = (id: unknown): id is string =>
+	typeof id === "string" && /^[a-z0-9-]+$/.test(id);
+
 const readCache = (path: string): Cache | undefined => {
 	try {
-		return JSON.parse(readFileSync(path, "utf8"));
+		const { source, fetchedAt, ids } = JSON.parse(
+			readFileSync(path, "utf8"),
+		);
+		return typeof source === "string" &&
+			typeof fetchedAt === "number" &&
+			Array.isArray(ids) &&
+			ids.every(isTemplateId)
+			? { source, fetchedAt, ids }
+			: undefined;
 	} catch {
 		return undefined;
 	}

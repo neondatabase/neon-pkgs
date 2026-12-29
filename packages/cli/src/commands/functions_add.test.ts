@@ -425,6 +425,9 @@ describe("the templates in --help", { timeout: 60_000 }, () => {
 		const list = JSON.parse(readFileSync(cache, "utf8"));
 		writeFileSync(cache, JSON.stringify({ ...list, fetchedAt: 0 }));
 		expect(await help(home, source)).toBe(first);
+		writeFileSync(cache, JSON.stringify({ ...list, ids: ["\u001b[2J"] }));
+		expect(await help(home, source)).not.toContain("\u001b");
+		writeFileSync(cache, JSON.stringify(list));
 		// Another registry has other templates.
 		expect(await help(home, UNREACHABLE)).not.toContain("hello");
 	});
