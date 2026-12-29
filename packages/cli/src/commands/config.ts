@@ -770,14 +770,14 @@ export const commandFrom = (dir: string, command: string): string => {
 	return `cd ${shellQuote(target)} && ${command}`;
 };
 
-/** Install the config packages the project is missing, or say how to. */
+/** Install the config packages the project is missing, or say how to. False when it still lacks them. */
 export const ensureConfigPackages = async (
 	cwd: string,
 	props: Pick<
 		ConfigInitProps,
 		"install" | "run" | "packageManager" | "requireInstall" | "silent"
 	>,
-): Promise<void> => {
+): Promise<boolean> => {
 	const run = props.run ?? runCommandWithDetail;
 	const missing = missingDependencies(cwd);
 	if (missing.length === 0) {
@@ -787,7 +787,7 @@ export const ensureConfigPackages = async (
 				REQUIRED_PACKAGES.join(" and "),
 			);
 		}
-		return;
+		return true;
 	}
 
 	const pm = props.packageManager ?? resolvePackageManager(cwd);
@@ -800,7 +800,7 @@ export const ensureConfigPackages = async (
 				installHint,
 			);
 		}
-		return;
+		return false;
 	}
 
 	// Without a manifest in cwd, package managers install into the nearest
@@ -847,6 +847,7 @@ export const ensureConfigPackages = async (
 			retry,
 		);
 	}
+	return result.ok;
 };
 
 /**
@@ -963,7 +964,12 @@ export type ConfigAddProps = {
 	/** Edit this file instead of the project's neon.ts. */
 	config?: string;
 	/** Only used when `config add` has to create neon.ts; see {@link ConfigInitProps}. */
-	install?: boolean;
+	install?:
+		| boolean
+		| ((
+				packages: readonly string[],
+				pm: PackageManager,
+		  ) => Promise<boolean>);
 	run?: typeof runCommandWithDetail;
 	packageManager?: PackageManager;
 	/** Take what the CLI finds without asking (`--yes`). */
@@ -977,6 +983,15 @@ export type ConfigAddProps = {
 	inspectPython?: PythonInspector;
 };
 
+/** Undefined when nothing was added. */
+export type AddedToConfig = {
+	edit: ConfigEdit;
+	configPath: string;
+	created: boolean;
+	install: "installed" | "skipped" | "failed";
+	nextSteps: string[];
+};
+
 const SCRIPT_EXTENSION = /\.(?:ts|mts|cts|js|mjs|cjs)$/;
 
 type PlannedAdd = {
@@ -988,7 +1003,7 @@ type PlannedAdd = {
 	next: string;
 };
 
-const shellQuote = (value: string): string =>
+export const shellQuote = (value: string): string =>
 	/^[\w@%+=:,./-]+$/.test(value)
 		? value
 		: `'${value.replace(/'/g, "'\\''")}'`;
@@ -1092,7 +1107,7 @@ const functionNext = (
 		: `Next: \`${cli} dev\` to run it locally, \`${cli} config apply\` to deploy.`;
 };
 
-const assertFunctionSlug = (slug: string): void => {
+export const assertFunctionSlug = (slug: string): void => {
 	if (FUNCTION_SLUG_PATTERN.test(slug)) return;
 	const suggestion = deriveFunctionSlug(slug);
 	throw new Error(
@@ -1257,7 +1272,9 @@ const assertNoOriginsFunction = async (
  * leaves the rest of the file alone, creating the file (and installing the config packages)
  * when the project has none. Local only, like `config init`.
  */
-export const addCmd = async (props: ConfigAddProps): Promise<void> => {
+export const addToConfig = async (
+	props: ConfigAddProps,
+): Promise<AddedToConfig | undefined> => {
 	const cwd = props.cwd ?? process.cwd();
 	const location = {
 		cwd,
@@ -1382,6 +1399,9 @@ export const addCmd = async (props: ConfigAddProps): Promise<void> => {
 		log.warning("%s", warning);
 	for (const note of plan.python?.notes ?? []) log.info("%s", note);
 
+	const projectRoot = dirname(configPath);
+	let install: AddedToConfig["install"] = "skipped";
+	const nextSteps = [plan.next];
 	if (!existing) {
 		if (plan.python) {
 			// The CLI loads neon.ts with its own @neon/config, so a Python-only repository
@@ -1390,10 +1410,39 @@ export const addCmd = async (props: ConfigAddProps): Promise<void> => {
 				"neon.ts needs no packages installed: the CLI brings its own @neon/config.",
 			);
 		} else {
-			await ensureConfigPackages(dirname(configPath), props);
+			const wanted =
+				typeof props.install === "function"
+					? await props.install(
+							missingDependencies(projectRoot),
+							resolvePackageManager(projectRoot),
+						)
+					: props.install !== false;
+			const ready = await ensureConfigPackages(projectRoot, {
+				...props,
+				install: wanted,
+			});
+			const missing = missingDependencies(projectRoot);
+			if (!ready && missing.length > 0) {
+				const pm = resolvePackageManager(projectRoot);
+				nextSteps.unshift(
+					`Install the Neon config packages: \`${installCommandFrom(projectRoot, pm, missing)}\``,
+				);
+			}
+			if (wanted) install = ready ? "installed" : "failed";
 		}
 	}
 	log.info("%s", plan.next);
+	return {
+		edit: plan.edit,
+		configPath,
+		created: !existing,
+		install,
+		nextSteps,
+	};
+};
+
+export const addCmd = async (props: ConfigAddProps): Promise<void> => {
+	await addToConfig(props);
 };
 
 export const command = "config";
@@ -1552,7 +1601,9 @@ export const builder = (argv: yargs.Argv) =>
 						"function <slug>",
 						"Declare a Neon Function: a new handler file, or an existing Node or Python project",
 						functionAddBuilder,
-						functionAddHandler,
+						async (args) => {
+							await functionAddHandler(args);
+						},
 					)
 					.command(
 						"bucket <name>",

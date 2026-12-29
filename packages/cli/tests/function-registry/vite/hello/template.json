@@ -1,0 +1,10 @@
+{
+	"id": "hello",
+	"title": "Hello",
+	"description": "Greets the signed-in user.",
+	"layout": "router",
+	"environment": [
+		{ "name": "APP_ORIGIN", "description": "The address of the app." },
+		{ "name": "GREETING", "description": "What to say." }
+	]
+}

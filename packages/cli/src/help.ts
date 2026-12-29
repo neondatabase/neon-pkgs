@@ -249,6 +249,7 @@ const formatHelp = (help: string) => {
 			});
 		}
 		result.push(ui.toString());
+		if (lines[0]) result.push("");
 	}
 
 	return [...result, ...lines];
