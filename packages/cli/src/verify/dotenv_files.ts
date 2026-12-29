@@ -1,9 +1,11 @@
 import { type Dirent, existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { readEnvFile } from "../env_file.js";
 
+type Variables = Record<string, string>;
+
 /** What a test setup such as Vite's `loadEnv` adds to `.env` and `.env.local`. */
-export const readTestEnvFiles = (cwd: string): Record<string, string> =>
+export const readTestEnvFiles = (cwd: string): Variables =>
 	Object.assign(
 		{},
 		...[".env.test", ".env.test.local"]
@@ -12,15 +14,47 @@ export const readTestEnvFiles = (cwd: string): Record<string, string> =>
 			.map(readEnvFile),
 	);
 
-/** The variables of each dotenv file of a project, which any tool below the checks can load. */
-export const readDotenvFiles = (root: string): Record<string, string>[] =>
-	dotenvFiles(root).flatMap((path) => {
-		try {
-			return [{ ...looseEntries(path), ...readEnvFile(path) }];
-		} catch {
-			return []; // The tests can't read it either.
-		}
+/**
+ * What a tool below the checks can load from the dotenv files of a project: each file on its own,
+ * and those of a directory together, for each mode that has a file, such as `production`.
+ */
+export const dotenvLoads = (root: string): Variables[] => {
+	const directories = new Map<string, Map<string, Variables>>();
+	for (const path of dotenvFiles(root)) {
+		const variables = read(path);
+		if (variables === undefined) continue;
+		const files = directories.get(dirname(path)) ?? new Map();
+		directories.set(dirname(path), files.set(basename(path), variables));
+	}
+	return [...directories.values()].flatMap((files) => {
+		const modes = new Set(
+			[...files.keys()].map(
+				(name) => /^\.env\.(.+?)(?:\.local)?$/.exec(name)?.[1] ?? "",
+			),
+		);
+		const together = [...modes].flatMap((mode) =>
+			[
+				// In the order of Vite and in that of Next.js. The last one wins.
+				["", ".local", `.${mode}`, `.${mode}.local`],
+				["", `.${mode}`, ".local", `.${mode}.local`],
+			].map((suffixes) =>
+				Object.assign(
+					{},
+					...suffixes.map((suffix) => files.get(`.env${suffix}`)),
+				),
+			),
+		);
+		return [...files.values(), ...together];
 	});
+};
+
+const read = (path: string): Variables | undefined => {
+	try {
+		return { ...looseEntries(path), ...readEnvFile(path) };
+	} catch {
+		return undefined; // The tests can't read it either.
+	}
+};
 
 const dotenvFiles = (directory: string): string[] => {
 	let entries: Dirent[];
@@ -31,11 +65,9 @@ const dotenvFiles = (directory: string): string[] => {
 	}
 	return entries.flatMap((entry) => {
 		const path = join(directory, entry.name);
-		if (!entry.isDirectory()) {
-			return /^\.env(?:\..+)?$/.test(entry.name) ? [path] : [];
-		}
+		if (!entry.isDirectory()) return isDotenvFile(entry.name) ? [path] : [];
 		return entry.name === "node_modules" ||
-			entry.name.startsWith(".") ||
+			entry.name === ".git" ||
 			// Another repository, such as a clone in a folder of clones.
 			existsSync(join(path, ".git"))
 			? []
@@ -43,8 +75,13 @@ const dotenvFiles = (directory: string): string[] => {
 	});
 };
 
+/** Such as `.env.test` or `app.env`, but not one that only documents the names. */
+const isDotenvFile = (name: string): boolean =>
+	/^\.env(?:\..+)?$|\.env$/.test(name) &&
+	!/\.(?:example|sample|template)$/.test(name);
+
 /** Also takes `KEY: value` and names such as `my.key`, as dotenv does. */
-const looseEntries = (path: string): Record<string, string> =>
+const looseEntries = (path: string): Variables =>
 	Object.fromEntries(
 		[
 			...readFileSync(path, "utf8").matchAll(

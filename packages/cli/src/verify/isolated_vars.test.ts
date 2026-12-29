@@ -20,6 +20,7 @@ test("tests get the variables of the temporary branch, and nothing of another on
 		API_URL:
 			"https://br-cool-lab-a1b2c3d4-api.compute.c-2.us-east-2.aws.neon.tech",
 		// About neither.
+		NODE_PATH: "/code/ep-data-model-frontend/lib",
 		PATH: "/opt/ep-test-tools-v2/bin:/usr/bin",
 		DEMO_ORIGIN: "https://ep-demo-app-42.example.org",
 		APP_ORIGIN: "https://br-parent-web.example.com",
@@ -79,7 +80,7 @@ test("a credential that only a file has is one too, also under another name", ()
 			{
 				stale: [],
 				credentials: [],
-				files: [
+				loads: [
 					{
 						NEON_AI_GATEWAY_TOKEN: "file-token",
 						DATABASE_URL: url(parentHost, "file-password"),
@@ -140,7 +141,7 @@ const url = (host: string, more = "") =>
 	`postgres://u:shared@${host}.us-east-2.aws.neon.tech/neondb${more}`;
 const isolate = (
 	project: Record<string, string>,
-	files: Record<string, string>[] = [],
+	loads: Record<string, string>[] = [],
 	computes: string[] = [],
 ) =>
 	isolatedVars(
@@ -149,7 +150,7 @@ const isolate = (
 			DATABASE_URL: url(childHost),
 			NEON_BRANCH_ID: "br-calm-sea-e5f6a7b9",
 		},
-		{ stale: [], credentials: [], files, computes },
+		{ stale: [], credentials: [], loads, computes },
 	);
 
 test("a variable that is put together from parts is one that reaches another branch", () => {
@@ -157,7 +158,7 @@ test("a variable that is put together from parts is one that reaches another bra
 		HOST_ID: parentHost,
 		SPLIT: `postgres://u:x@\${HOST_ID}.us-east-2.aws.neon.tech/neondb`,
 		BARE: "postgres://u:x@$HOST_ID.us-east-2.aws.neon.tech/neondb",
-		FALLBACK: `postgres://u:x@\${UNSET:-${parentHost}}.example/neondb`,
+		FALLBACK: `postgres://u:x@\${UNSET:-${parentHost}}.us-east-2.aws.neon.tech/neondb`,
 		OPTION: `postgres://u:x@us-east-2.aws.neon.tech/neondb?options=endpoint%3D${parentHost}`,
 		UPPER: url(parentHost).toUpperCase(),
 	};
@@ -191,4 +192,20 @@ test("the branch's own connections stay, also with the password that its parent 
 	};
 	expect(isolate(project, [], [replica]).emptied).toEqual([]);
 	expect(isolate(project).emptied).toEqual(["REPLICA_URL"]);
+});
+
+test("references count within one load, whatever another directory sets", () => {
+	const app = {
+		DB_HOST: "ep-cool-lab",
+		DB_SUFFIX: "a1b2c3d4",
+		REPORTS_URL: `postgres://u:x@\${DB_HOST}-\${DB_SUFFIX}.us-east-2.aws.neon.tech/neondb`,
+	};
+	const sibling = { DB_HOST: "localhost", DB_SUFFIX: "" };
+	expect(isolate({}, [app, sibling]).emptied).toEqual(["REPORTS_URL"]);
+	expect(isolate(sibling, [app]).emptied).toEqual(["REPORTS_URL"]);
+});
+
+test("a placeholder for a credential empties nothing else", () => {
+	const loads = [{ DATABASE_URL: url(parentHost).replace("shared", "test") }];
+	expect(isolate({ NODE_ENV: "test" }, loads).emptied).toEqual([]);
 });

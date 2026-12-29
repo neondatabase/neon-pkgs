@@ -57,7 +57,7 @@ export const readMigrations = async (
 	const table = isRecord(config.migrations) ? config.migrations : {};
 	if (existsSync(journalPath(path)))
 		return readDrizzleMigrations(path, table);
-	if (!optional) throw withoutMigrations();
+	if (!optional || hasSqlFile(path)) throw withoutMigrations();
 	return {
 		dir: path,
 		migrations: [],
@@ -67,9 +67,15 @@ export const readMigrations = async (
 	};
 };
 
+const hasSqlFile = (dir: string): boolean =>
+	existsSync(dir) &&
+	readdirSync(dir, { recursive: true }).some((name) =>
+		String(name).endsWith(".sql"),
+	);
+
 const withoutMigrations = (): Error =>
 	new Error(
-		`${DRIZZLE_CONFIG} names a directory without migrations. Generate them with drizzle-kit, or pass --migrations <dir>.`,
+		`${DRIZZLE_CONFIG} names a directory without meta/_journal.json, so its migrations can't be checked. Generate them with drizzle-kit, or pass --migrations <dir>.`,
 	);
 
 /** A project that uses `drizzle-kit push` has no migrations. One that applied some has lost them. */

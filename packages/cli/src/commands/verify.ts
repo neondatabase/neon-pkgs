@@ -1,5 +1,5 @@
 import type yargs from "yargs";
-import { readContextFile } from "../context.js";
+import { currentContextFile, readContextFile } from "../context.js";
 import { log } from "../log.js";
 import type { CommonProps } from "../types.js";
 import { announceTargetBranch } from "../utils/branch_notice.js";
@@ -236,12 +236,15 @@ const assertMayWrite = async (
 	const isProtected = branch.protected !== false;
 	const isDefault = branch.default !== false;
 	if (!isProtected && (!isDefault || props.force)) return;
-	const isLinkedProject =
-		readContextFile(props.contextFile).projectId === props.projectId;
+	// What the printed commands find by themselves, also when --context-file named another one.
+	const linked = readContextFile(currentContextFile()).projectId;
 	const command = (options: string) =>
 		[
 			commandLine(`verify${options}`, [
-				["--project-id", isLinkedProject ? undefined : props.projectId],
+				[
+					"--project-id",
+					linked === props.projectId ? undefined : props.projectId,
+				],
 				["--branch", branch.name],
 			]),
 			...(isProtected || options === "" ? [] : ["--force"]),
@@ -409,7 +412,7 @@ const runIsolated = async (
 			withoutEnvFiles,
 		},
 		{ isolatedVars },
-		{ readDotenvFiles, readTestEnvFiles },
+		{ dotenvLoads, readTestEnvFiles },
 		{ gitRepoRoot },
 		{ untilAborted },
 	] = await Promise.all([
@@ -426,8 +429,8 @@ const runIsolated = async (
 	const bun = await (reading && signal
 		? untilAborted(signal, reading)
 		: reading);
-	const files = [
-		...readDotenvFiles(gitRepoRoot(cwd) ?? cwd),
+	const loads = [
+		...dotenvLoads(gitRepoRoot(cwd) ?? cwd),
 		...(bun ? [bun.raw] : []),
 	];
 	const project = {
@@ -437,16 +440,18 @@ const runIsolated = async (
 	};
 	const isolated = isolatedVars(project, vars, {
 		stale: staleBranchKeys(
-			Object.assign({}, ...files, project),
+			Object.assign({}, ...loads, project),
 			vars,
 			branchId,
 		),
-		files,
+		loads,
 		computes,
 		credentials: [
 			...(branch.credentials ?? []),
 			props.apiKey,
-			...[project, ...files].flatMap((file) => file.NEON_API_KEY ?? []),
+			...[project, ...loads]
+				.flatMap(({ NEON_API_KEY }) => NEON_API_KEY ?? [])
+				.filter((key) => key.startsWith("napi_")),
 		],
 	});
 	if (isolated.emptied.length > 0) {

@@ -303,6 +303,14 @@ describe.sequential("e2e — the branch neon verify writes to", () => {
 			expect(refused.code).toBe(1);
 			await expectMain(["real"]);
 		}
+		// Copied from a directory that isn't linked, the command still names the project.
+		const elsewhere = await runCli(["verify", "--in-place"], {
+			...optionsWith({}),
+			cwd: tmpdir(),
+		});
+		expect(elsewhere.stderr).toContain(
+			`neon verify --in-place --project-id ${projectId} --branch main --force\n`,
+		);
 	});
 
 	it("runs in place on another branch, and on main only with --force", async () => {
