@@ -135,3 +135,60 @@ test("the password of a local database is not a credential of the linked branch"
 		}).emptied,
 	).toEqual([]);
 });
+
+const url = (host: string, more = "") =>
+	`postgres://u:shared@${host}.us-east-2.aws.neon.tech/neondb${more}`;
+const isolate = (
+	project: Record<string, string>,
+	files: Record<string, string>[] = [],
+	computes: string[] = [],
+) =>
+	isolatedVars(
+		project,
+		{
+			DATABASE_URL: url(childHost),
+			NEON_BRANCH_ID: "br-calm-sea-e5f6a7b9",
+		},
+		{ stale: [], credentials: [], files, computes },
+	);
+
+test("a variable that is put together from parts is one that reaches another branch", () => {
+	const parts = {
+		HOST_ID: parentHost,
+		SPLIT: `postgres://u:x@\${HOST_ID}.us-east-2.aws.neon.tech/neondb`,
+		BARE: "postgres://u:x@$HOST_ID.us-east-2.aws.neon.tech/neondb",
+		FALLBACK: `postgres://u:x@\${UNSET:-${parentHost}}.example/neondb`,
+		OPTION: `postgres://u:x@us-east-2.aws.neon.tech/neondb?options=endpoint%3D${parentHost}`,
+		UPPER: url(parentHost).toUpperCase(),
+	};
+	expect(isolate(parts).emptied).toEqual(Object.keys(parts));
+	expect(isolate({}, [parts]).emptied).toEqual(Object.keys(parts));
+});
+
+test("a file that the tests may load can't add a variable, or replace a safe one", () => {
+	const { vars, emptied } = isolate(
+		{ REPORTS_URL: "postgres://localhost/test" },
+		[
+			{ REPORTS_URL: url(parentHost), PROD_URL: url(parentHost) },
+			{ DEBUG: "1" },
+		],
+	);
+	expect(emptied).toEqual(["PROD_URL"]);
+	expect(vars).toMatchObject({
+		REPORTS_URL: "postgres://localhost/test",
+		PROD_URL: "",
+	});
+	expect(vars).not.toHaveProperty("DEBUG");
+});
+
+test("the branch's own connections stay, also with the password that its parent has", () => {
+	const replica = "ep-warm-hill-c9d8e7f6";
+	const project = {
+		DATABASE_URL: url(parentHost),
+		DIRECT_URL: url(childHost, "?sslmode=verify-full"),
+		REPLICA_URL: url(replica),
+		PGPASSWORD: "shared",
+	};
+	expect(isolate(project, [], [replica]).emptied).toEqual([]);
+	expect(isolate(project).emptied).toEqual(["REPLICA_URL"]);
+});
