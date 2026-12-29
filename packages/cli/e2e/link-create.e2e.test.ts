@@ -162,7 +162,7 @@ describe.sequential("e2e: neon link --branch <name> --create", () => {
 		expect(stderr).toContain(
 			"was created and is linked, on its branch main.",
 		);
-		expect(stderr).toMatch(/Continue with `neon checkout x+ --create --/);
+		expect(stderr).toMatch(/then run `neon checkout x+ --create --/);
 		expect(stderr).toContain(`--context-file ${join(cwd, ".neon")}`);
 		expect(context().branch).toBe("main");
 	});
@@ -198,6 +198,7 @@ describe.sequential("e2e: neon link --branch <name> --create", () => {
 				["--org-id", orgId, "--branch", "dev"],
 				`neon link -y --org-id ${orgId}`,
 			],
+			[["--branch", "dev"], "neon link -y --branch dev --create"],
 		] satisfies [string[], string][]) {
 			const { code, stderr } = await link(...args, "--create");
 			expect(code).toBe(1);

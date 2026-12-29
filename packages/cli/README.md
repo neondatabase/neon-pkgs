@@ -453,7 +453,7 @@ neon link --clear
 neon link --no-checks --org-id org-abc123 --project-id polished-snowflake-12345678 --branch main
 ```
 
-`--create` links the project first and then does what [`neon checkout <name> --create`](#checkout) does: the branch starts from the parent in `neon.ts` or the default branch, `neon.ts` is applied to it, and its variables are pulled. A branch with that name is checked out unchanged. In a terminal, `neon link --branch dev --create` still asks for the organization and the project. When the project was created but the branch wasn't, the output names the `neon checkout` command to continue with.
+`--create` links the project first and then does what [`neon checkout <name> --create`](#checkout) does: the branch starts from the parent in `neon.ts` or the default branch, `neon.ts` is applied to it, and its variables are pulled. A branch with that name is checked out unchanged. In a linked folder, `neon link --branch dev --create` creates the branch in the linked project without asking. In any other folder it asks for the project, and for the organization when there are several; without a terminal, add `-y` or pass `--project-id`. When the project was created but the branch wasn't, the output names the `neon checkout` command to continue with.
 
 Every supplied identifier is checked before anything is written, with actionable errors — e.g. `Project '…' was not found, or the Neon account signed in to profile "DEFAULT" cannot access it` (followed by the commands that switch account or credential), `Organization '…' not found, or your API key doesn't have access to it`, `Project '…' belongs to organization 'A', not 'B'`, or `Branch '…' not found in project '…'. Available branches: …`.
 

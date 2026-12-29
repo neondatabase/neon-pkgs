@@ -106,6 +106,18 @@ const nonInteractiveLinkHelp = (): string =>
 		.map((command) => `  ${command}`)
 		.join("\n");
 
+const nonInteractiveCreateHelp = (props: LinkProps): string => {
+	const link = `  ${getCliName()} link`;
+	const flags = sessionRetryFlags(props);
+	return [
+		`${link} -y${flags}`,
+		`  ${getCliName()} orgs list --output json`,
+		`  ${getCliName()} projects list --org-id <org-id> --output json`,
+		`${link} --project-id <project-id>${flags}`,
+		`${link} --org-id <org-id> --project-name <name> --region-id aws-us-east-2${flags}`,
+	].join("\n");
+};
+
 const orgScopedKeyHint =
 	"Organization-scoped API keys cannot list orgs; pass --org-id.";
 
@@ -141,8 +153,9 @@ export const builder = (argv: yargs.Argv) =>
 			},
 			create: {
 				describe:
-					"Create the branch named by --branch if it does not exist, then check it out as " +
-					"`checkout --create` does. Also works with --project-name, for a new project with a branch of your own.",
+					"Create the branch named by --branch if it does not exist, then check it out. " +
+					"New branches start from the parent set in neon.ts, else the project's default branch. " +
+					"An existing branch is checked out unchanged. Works with an existing project and with --project-name.",
 				type: "boolean",
 				default: false,
 			},
@@ -278,7 +291,9 @@ export const runLink = async (
 				"Missing inputs and no interactive terminal for prompts.",
 				"",
 				"Use:",
-				nonInteractiveLinkHelp(),
+				props.create
+					? nonInteractiveCreateHelp(props)
+					: nonInteractiveLinkHelp(),
 				orgScopedKeyHint,
 			].join("\n"),
 		);
@@ -371,7 +386,7 @@ const linkAndCreateBranch = async (props: LinkProps): Promise<void> => {
 			contextBranch(readContextFile(contextFile)) === branch
 		) {
 			log.info(
-				"Project %s was created and is linked, on its branch %s. Continue with `%s checkout %s --create%s`. Another `%s link` would create a second project.",
+				"Project %s was created and is linked, on its branch %s. Fix the error below, then run `%s checkout %s --create%s`. The same `%s link` command would create a second project.",
 				createdProjectId,
 				branch,
 				getCliName(),
@@ -393,12 +408,17 @@ const branchNameToCreate = (props: LinkProps, { branch }: Inputs): string => {
 	}
 	if (looksLikeBranchId(name)) {
 		throw new Error(
-			"--create needs a name for the new branch. Neon assigns the ID.",
+			"--create needs a name for the new branch, not an ID. To pin an existing branch by its ID, leave out --create.",
 		);
 	}
-	if (props.clear || !props.checks) {
+	if (props.clear) {
 		throw new Error(
-			`--create can't be used with ${props.clear ? "--clear" : "--no-checks"}, because it needs the Neon API.`,
+			"--create can't be used with --clear, which removes the link.",
+		);
+	}
+	if (!props.checks) {
+		throw new Error(
+			"--create can't be used with --no-checks, which makes no API calls.",
 		);
 	}
 	return name;
