@@ -294,7 +294,7 @@ describe.sequential("e2e — neon verify against the real API", () => {
 			expect(stdout, stderr).toBe("No pending migrations.\n");
 			expect(code).toBe(0);
 			expect(stderr).toContain(
-				"WARNING: The branch has applied a migration that drizzle doesn't have, generated at 2026-01-02 10:01 UTC. If somebody else deployed it, pull their changes.",
+				"WARNING: The branch has applied a migration that isn't in drizzle, generated at 2026-01-02 10:01 UTC. If somebody else deployed it, pull their changes.",
 			);
 		});
 

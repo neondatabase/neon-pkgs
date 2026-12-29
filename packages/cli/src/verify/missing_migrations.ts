@@ -154,5 +154,5 @@ export const unknownWarning = (
 			new Date(createdAt).toISOString().slice(0, 16).replace("T", " "),
 		)
 		.join(", ");
-	return `The branch has applied ${missing.length === 1 ? "a migration" : `${missing.length} migrations`} that ${folder} doesn't have, generated at ${times} UTC. If somebody else deployed it, pull their changes. If it was removed here, restore its .sql file, its snapshot and its entry in meta/_journal.json.`;
+	return `The branch has applied ${missing.length === 1 ? "a migration that isn't" : `${missing.length} migrations that aren't`} in ${folder}, generated at ${times} UTC. If somebody else deployed it, pull their changes. If it was removed here, restore its .sql file, its snapshot and its entry in meta/_journal.json.`;
 };
