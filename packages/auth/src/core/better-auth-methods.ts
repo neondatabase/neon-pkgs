@@ -190,7 +190,7 @@ export const BETTER_AUTH_METHODS_HOOKS: Record<string, MethodHook> = {
 	signUp: {
 		onRequest: () => {},
 		onSuccess: (responseData) => {
-			BETTER_AUTH_METHODS_CACHE.recordExplicitSignIn();
+			BETTER_AUTH_METHODS_CACHE.recordIdentityChange();
 			if (isSessionResponseData(responseData)) {
 				const sessionData = {
 					session: responseData.session,
@@ -219,10 +219,10 @@ export const BETTER_AUTH_METHODS_HOOKS: Record<string, MethodHook> = {
 				// A challenge has no authenticated session. Do not expose a session
 				// cached for a previous sign-in while the challenge is pending.
 				BETTER_AUTH_METHODS_CACHE.clearSessionCache();
-				BETTER_AUTH_METHODS_CACHE.clearPendingSignIn();
+				BETTER_AUTH_METHODS_CACHE.recordIdentityChange();
 				return;
 			}
-			BETTER_AUTH_METHODS_CACHE.recordExplicitSignIn();
+			BETTER_AUTH_METHODS_CACHE.recordIdentityChange();
 			if (isSessionResponseData(responseData)) {
 				const sessionData = {
 					session: responseData.session,
@@ -236,12 +236,12 @@ export const BETTER_AUTH_METHODS_HOOKS: Record<string, MethodHook> = {
 	signOut: {
 		onRequest: () => {
 			BETTER_AUTH_METHODS_CACHE.invalidateSessionCache();
-			BETTER_AUTH_METHODS_CACHE.clearPendingSignIn();
+			BETTER_AUTH_METHODS_CACHE.recordIdentityChange();
 			BETTER_AUTH_METHODS_IN_FLIGHT_REQUESTS.clearAll();
 		},
 		onSuccess: () => {
 			BETTER_AUTH_METHODS_CACHE.clearSessionCache();
-			BETTER_AUTH_METHODS_CACHE.clearPendingSignIn();
+			BETTER_AUTH_METHODS_CACHE.recordIdentityChange();
 			emitAuthEvent({ type: "SIGN_OUT" });
 		},
 	},

@@ -35,8 +35,9 @@ export class SessionCacheManager {
 	 */
 	private pendingSignInUserId: string | undefined;
 	/**
-	 * Bumped at every identity change this tab makes: an explicit sign-in or
-	 * sign-up, and a verify that records a pending sign-in.
+	 * Bumped at every identity change this tab makes: a sign-in (including
+	 * one that ends in a two-factor challenge), a sign-up, a sign-out, and a
+	 * verify that records a pending sign-in.
 	 */
 	private generation = 0;
 	/**
@@ -129,11 +130,11 @@ export class SessionCacheManager {
 	}
 
 	/**
-	 * Record an explicit sign-in or sign-up in this tab. It supersedes a
-	 * pending two-factor sign-in, and a session fetch started before it can
-	 * no longer change the user.
+	 * Record an explicit sign-in, sign-up, challenge or sign-out in this tab.
+	 * It supersedes a pending two-factor sign-in, and a session fetch started
+	 * before it can no longer change or restore the user.
 	 */
-	recordExplicitSignIn(): void {
+	recordIdentityChange(): void {
 		this.pendingSignInUserId = undefined;
 		this.generation += 1;
 	}
@@ -175,7 +176,8 @@ export class SessionCacheManager {
 	 * user than the pending or known one is accepted only from a fresh fetch,
 	 * as a sign-in that drops the previous user's session; from a stale fetch
 	 * it is neither cached nor announced. While a sign-in is pending, a stale
-	 * session for the known user is dropped too.
+	 * session for the known user is dropped too, and so is any stale session
+	 * when no user is known, such as after a challenge or sign-out.
 	 */
 	applyFetchedSession(
 		data: CachedSessionData,
@@ -197,6 +199,8 @@ export class SessionCacheManager {
 				return null;
 			}
 			signIn = true;
+		} else if (!this.knownUserId && !fresh) {
+			return null;
 		} else {
 			signIn = false;
 		}

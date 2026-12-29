@@ -150,7 +150,12 @@ export abstract class NeonAuthAdapterCore {
 					// Create body-aware deduplication key
 					const method = init?.method || "GET";
 					const body = init?.body || "";
-					const key = `${method}:${url}:${body}`;
+					// A get-session started after an identity change must not join
+					// one started before it, so its key carries the generation.
+					const key =
+						betterAuthMethod === "getSession"
+							? `${method}:${url}:${body}:${BETTER_AUTH_METHODS_CACHE.currentGeneration()}`
+							: `${method}:${url}:${body}`;
 
 					// A caller that joins an in-flight request inherits the
 					// generation that request started at, not its own.
