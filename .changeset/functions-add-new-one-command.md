@@ -7,13 +7,13 @@
 What changes for `neon functions add`:
 
 - A slug that is also a template ID (`basic`, `python`, `mastra`, `sentry`, ...) installs that template. Pass `--source functions/<slug>.ts` for a function of your own.
-- A slug that is one letter off a template ID, such as `sentri`, fails. `--source` works here too.
+- A slug that is nearly a template ID fails: one letter off (`sentri`), two letters swapped, or the ID without its hyphens (`exportcsv`). `--source` works here too.
 - It needs a connection to the Function Registry, unless `--source` or another flag describes your own code.
 - When it creates `neon.ts`, it no longer installs `@neon/config` and `@neon/env` without asking. A terminal asks, and `--install` or `--yes` installs.
 
 What changes for `neon functions new`:
 
-- A name that no template has, such as `hello`, adds a function of your own instead of failing. A name that is one letter off a template ID, or has a hyphen, still fails.
+- A name that no template has, such as `hello`, adds a function of your own instead of failing. A name that is nearly a template ID, or that can't be a slug, still fails.
 - `--config` needs a file that exists.
 
 Both exit with 1 when an install fails. The files stay, and the output has the command to retry.

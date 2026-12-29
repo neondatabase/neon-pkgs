@@ -859,7 +859,7 @@ export const handleNew = async (props: NewFunctionProps): Promise<void> => {
 	if (id === undefined) {
 		if (!interactive) {
 			throw new Error(
-				`No template selected. Re-run in an interactive terminal to pick one, or pass a template ID. Available templates: ${entries
+				`No template selected. Re-run in an interactive terminal to pick one, or pass a template ID or the slug of a function of your own. Available templates: ${entries
 					.map((entry) => entry.id)
 					.join(", ")}.`,
 			);

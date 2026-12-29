@@ -242,7 +242,6 @@ export const builder = (argv: yargs.Argv) =>
 							type: "boolean",
 						},
 						yes: {
-							alias: ["y", "default"],
 							describe:
 								"Skip prompts: use the recommended operations or what the CLI finds in your source, and install dependencies",
 							type: "boolean",
