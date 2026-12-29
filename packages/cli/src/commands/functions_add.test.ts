@@ -1,5 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import {
+	chmodSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
@@ -11,6 +12,8 @@ import {
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { spawn as spawnPty } from "node-pty";
+import stripAnsi from "strip-ansi";
 import {
 	afterAll,
 	beforeAll,
@@ -19,10 +22,15 @@ import {
 	expect,
 	test,
 } from "vitest";
+import { inColumns } from "../functions/templates_help";
 import { FIXTURE_REGISTRY_DIR } from "../test_utils/registry";
 
 const CLI = join(process.cwd(), "dist/cli.js");
 const FLAG = { NEON_EXPERIMENTAL: "1" };
+const UNREACHABLE = {
+	NEON_FUNCTION_REGISTRY_DIR: "",
+	NEON_FUNCTION_REGISTRY_URL: "http://127.0.0.1:9/registry.json",
+};
 
 const root = mkdtempSync(join(tmpdir(), "neon-functions-add-"));
 let npmRegistry: Server;
@@ -143,6 +151,19 @@ const contents = (directory = project): Record<string, string> =>
 			}),
 	);
 
+const environment = (): Record<string, string> => ({
+	PATH: process.env.PATH ?? "",
+	HOME: root,
+	USERPROFILE: root,
+	XDG_CONFIG_HOME: join(root, ".config"),
+	NO_COLOR: "1",
+	NO_UPDATE_NOTIFIER: "1",
+	NEON_FUNCTION_REGISTRY_DIR: FIXTURE_REGISTRY_DIR,
+	npm_config_registry: npmUrl,
+	npm_config_cache: join(root, "npm-cache"),
+	npm_config_audit: "false",
+});
+
 const neon = (
 	args: string[],
 	extra: Record<string, string> = {},
@@ -156,20 +177,7 @@ const neon = (
 				{
 					cwd,
 					stdio: ["ignore", "pipe", "pipe"],
-					env: {
-						PATH: process.env.PATH ?? "",
-						HOME: root,
-						USERPROFILE: root,
-						XDG_CONFIG_HOME: join(root, ".config"),
-						CI: "true",
-						NO_COLOR: "1",
-						NO_UPDATE_NOTIFIER: "1",
-						NEON_FUNCTION_REGISTRY_DIR: FIXTURE_REGISTRY_DIR,
-						npm_config_registry: npmUrl,
-						npm_config_cache: join(root, "npm-cache"),
-						npm_config_audit: "false",
-						...extra,
-					},
+					env: { ...environment(), CI: "true", ...extra },
 				},
 			);
 			let stdout = "";
@@ -192,14 +200,10 @@ const restart = () => {
 
 describe("neon functions add and new", { timeout: 60_000 }, () => {
 	test.each([
-		["help", ["--help"], 0],
-		["a template", ["notes", "--no-install"], 0],
-		["a template under a slug", ["ideas", "--template", "notes"], 0],
-		["a template with --slug", ["notes", "--slug", "ideas"], 0],
-		["a function of your own", ["ideas", "-o", "json"], 0],
-		["your own file", ["ideas", "--source", "src/ideas.ts"], 0],
-		["no argument", [], 1],
-		["nearly a template", ["helo"], 1],
+		["an empty handler", ["ideas", "--no-install", "-o", "json"], 0],
+		["a template", ["ideas", "--template", "notes", "--no-install"], 0],
+		["your own file", ["ideas", "--source", "a.ts", "--no-install"], 0],
+		["no name", [], 1],
 	])("do the same for %s", async (_, args, code) => {
 		const results = [];
 		for (const name of ["add", "new"]) {
@@ -211,114 +215,250 @@ describe("neon functions add and new", { timeout: 60_000 }, () => {
 		expect(results[0]?.code).toBe(code);
 	});
 
-	test("the argument is a template, or else the slug of a function of your own", async () => {
-		const template = await add(["notes"]);
-		expect(template.stdout).toContain("Notes API (Neon)");
-		expect(read("neon.ts")).toContain(
-			'source: "./functions/notes/index.ts"',
+	test("the argument is a name, also when a template has that ID", async () => {
+		const { code, stdout, stderr } = await add(
+			["notes", "--no-install", "-o", "json"],
+			UNREACHABLE,
 		);
-
-		const { code, stdout, stderr } = await add(["ideas", "-o", "json"]);
 		expect(code).toBe(0);
-		expect(stderr).toContain(
-			"There is no template ideas, so this adds a function of your own.\nCreated functions/ideas.ts.\n",
+		expect(stderr).toBe(
+			"Adding an empty handler. To install a template instead, run: neon functions add notes --template <id>\nCreated functions/notes.ts.\nCreated neon.ts: added functions.notes.\nInstall the Neon config packages to use neon.ts: npm install @neon/config @neon/env\nNext: `neon dev` to run it locally, `neon config apply` to deploy.\n",
 		);
 		expect(JSON.parse(stdout)).toMatchObject({
 			template: null,
-			functions: [
-				{ slug: "ideas", name: "ideas", source: "functions/ideas.ts" },
-			],
-			config: { path: "neon.ts", action: "updated" },
+			functions: [{ slug: "notes", source: "functions/notes.ts" }],
+			config: { path: "neon.ts", action: "created" },
 		});
-		expect(read("neon.ts")).toContain('source: "./functions/ideas.ts"');
+		expect(read("neon.ts")).toContain('source: "./functions/notes.ts"');
 	});
 
-	test("takes a name with the letters of a template ID", async () => {
-		expect((await add(["stone"])).code).toBe(0);
-		expect(existsSync(join(project, "functions/stone.ts"))).toBe(true);
+	test("--template installs under the name, or under its own ID", async () => {
+		const named = ["ideas", "--template", "hello", "--name", "My ideas"];
+		expect((await add([...named, "--no-install"])).code).toBe(0);
+		expect(read("neon.ts")).toContain('name: "My ideas"');
+		expect(read("functions/ideas/index.ts")).toBeTruthy();
+		await add(["--template", "hello", "--no-install"]);
+		expect(read("functions/hello/index.ts")).toBeTruthy();
 	});
 
 	test.each([
-		"helo",
-		"hlelo",
-		"note",
-		"my-api",
-	])("%s is no template and creates nothing", async (name) => {
+		[["hello", "--slug", "ideas"], "Unknown argument: slug"],
+		[["hello", "--all-operations"], "need a --template"],
+		[["hello", "--no-add-to-config"], "need a --template"],
+		[["--yes"], "Pass a name"],
+		[
+			["a", "--source", "a.ts", "--template", "hello"],
+			"mutually exclusive",
+		],
+		[["a", "--source", "a.ts", "--dir", "b"], "mutually exclusive"],
+		[["a", "--config", "other.ts"], "passed as --config does not exist"],
+		[["a", "--template", "helo"], "Did you mean hello?"],
+		[
+			["--template", "mailer", "--name", "Mail"],
+			"--name is for one function",
+		],
+		[
+			["send-mail"],
+			"If this is a template, run: neon functions add sendmail --template send-mail\n",
+		],
+	])("%j creates nothing", async (args, message) => {
 		const before = contents();
-		const { code, stderr } = await add([name]);
+		const { code, stderr } = await add(args);
 		expect(code).toBe(1);
-		expect(stderr).toContain("Available templates: hello, notes,");
-		expect(stderr).toContain(
-			"`neon functions add <slug> --source functions/<slug>.ts`",
-		);
+		expect(stderr).toContain(message);
 		expect(contents()).toEqual(before);
 	});
 
-	test("never takes the argument for a slug next to a flag of a template", async () => {
-		for (const flag of [["--slug", "a"], ["--force"], ["--dir", "a"]]) {
-			const { code, stderr } = await add(["ideas", ...flag]);
-			expect(code).toBe(1);
-			expect(stderr).toContain("Unknown function template");
-			expect(stderr).not.toContain("--source");
-		}
-	});
-
-	test("without a connection, only --source adds a function of your own", async () => {
-		const offline = {
-			NEON_FUNCTION_REGISTRY_DIR: "",
-			NEON_FUNCTION_REGISTRY_URL: "http://127.0.0.1:9/registry.json",
-		};
-		const before = contents();
-		const { code, stderr } = await add(["ideas"], offline);
-		expect(code).toBe(1);
-		expect(stderr).toContain(
-			"`neon functions add <slug> --source functions/<slug>.ts`",
-		);
-		expect(contents()).toEqual(before);
-		const own = await add(
-			["ideas", "--source", "functions/ideas.ts"],
-			offline,
-		);
-		expect(own.code).toBe(0);
-		expect(read("functions/ideas.ts")).toContain("export default");
-	});
-
-	test("takes one slug, a name, and the flags of one kind", async () => {
-		await add(["ideas", "--template", "hello", "--name", "My ideas"]);
-		expect(read("neon.ts")).toContain('name: "My ideas"');
-		expect(read("functions/ideas/index.ts")).toBeTruthy();
-		for (const [args, message] of [
-			[["a", "--template", "hello", "--slug", "b"], "Pass the slug once"],
-			[["mailer", "--name", "Mail"], "--name is for one function"],
-			[["a", "--source", "a.ts", "--dir", "b"], "mutually exclusive"],
-			[
-				["hello", "--config", "other.ts"],
-				"passed as --config does not exist",
-			],
-		] satisfies [string[], string][]) {
-			const { code, stderr } = await add(args);
-			expect(code).toBe(1);
-			expect(stderr).toContain(message);
-		}
-	});
-
-	test("installs only when asked, and exits with 1 when that fails", async () => {
-		for (const args of [["mailer"], ["ideas"]]) {
+	test("installs without a question, and exits with 1 when that fails", async () => {
+		for (const args of [["ideas"], ["ideas", "--template", "mailer"]]) {
 			restart();
-			const skipped = await add([...args, "-o", "json"]);
+			const skipped = await add([...args, "--no-install", "-o", "json"]);
 			expect(skipped.code).toBe(0);
 			expect(JSON.parse(skipped.stdout).next_steps[0]).toContain(
 				"npm install",
 			);
 			restart();
 			// The registry of this test has none of these packages.
-			const failed = await add([...args, "-y", "-o", "json"]);
+			const failed = await add([...args, "-o", "json"]);
 			expect(failed.code).toBe(1);
 			expect(JSON.parse(failed.stdout)).toMatchObject({
 				installed: false,
 				config: { action: "created" },
 			});
 		}
+	});
+});
+
+describe("neon functions add in a terminal", { timeout: 60_000 }, () => {
+	const DOWN = "\u001b[B";
+	const ENTER = "\r";
+
+	/** Answers each question once its text is on the screen, and returns the whole screen. */
+	const ask = (args: string[], answers: [question: string, keys: string][]) =>
+		new Promise<{ code: number; screen: string }>((resolve) => {
+			const pending = [...answers];
+			let screen = "";
+			const terminal = spawnPty(
+				process.execPath,
+				[CLI, "functions", "add", ...args, "--no-analytics"],
+				{ cwd: project, cols: 120, rows: 40, env: environment() },
+			);
+			terminal.onData((data) => {
+				screen += stripAnsi(data);
+				const next = pending[0];
+				if (next && screen.includes(next[0])) {
+					pending.shift();
+					terminal.write(next[1]);
+				}
+			});
+			terminal.onExit(({ exitCode }) => {
+				expect(pending).toEqual([]);
+				resolve({ code: exitCode, screen });
+			});
+		});
+
+	beforeAll(() => {
+		const helper = join(
+			process.cwd(),
+			"node_modules/node-pty/prebuilds",
+			`${process.platform}-${process.arch}`,
+			"spawn-helper",
+		);
+		if (existsSync(helper)) chmodSync(helper, 0o755);
+	});
+
+	test("asks for an empty handler or a template", async () => {
+		const empty = await ask(
+			["ideas"],
+			[
+				["Start from", ENTER],
+				["Install @neon/config", "n"],
+			],
+		);
+		expect(empty.code).toBe(0);
+		expect(empty.screen).not.toContain("To install a template instead");
+		expect(read("functions/ideas.ts")).toContain("export default");
+
+		const template = await ask(
+			["greet"],
+			[
+				["Start from", `${DOWN}${ENTER}`],
+				["Which template", ENTER],
+			],
+		);
+		expect(template.code).toBe(0);
+		expect(read("functions/greet/index.ts")).toBeTruthy();
+	});
+
+	test("asks for a missing name, and suggests the one of the template", async () => {
+		const { code } = await ask(
+			["--no-install"],
+			[
+				["Start from", `${DOWN}${ENTER}`],
+				["Which template", ENTER],
+				["Name of the function", ENTER],
+			],
+		);
+		expect(code).toBe(0);
+		expect(read("functions/hello/index.ts")).toBeTruthy();
+		await ask(
+			["--source", "src/api.ts", "--no-install"],
+			[["Name of the function", `api${ENTER}`]],
+		);
+		expect(read("neon.ts")).toContain('source: "./src/api.ts"');
+	});
+
+	test("asks nothing with --yes or -o json, and writes nothing after Ctrl+C", async () => {
+		for (const args of [
+			["a", "--yes"],
+			["b", "-o", "json"],
+		]) {
+			const { code, screen } = await ask([...args, "--no-install"], []);
+			expect(code).toBe(0);
+			expect(screen).not.toContain("Start from");
+		}
+		const before = contents();
+		const { screen } = await ask(["c"], [["Start from", "\u0003"]]);
+		expect(screen).toContain("Cancelled; nothing was written.");
+		expect(contents()).toEqual(before);
+	});
+});
+
+describe("the templates in --help", { timeout: 60_000 }, () => {
+	const help = async (home: string, extra?: Record<string, string>) => {
+		const { code, stdout } = await add(["--help"], {
+			CI: "",
+			HOME: home,
+			XDG_CONFIG_HOME: join(home, ".config"),
+			...extra,
+		});
+		expect(code).toBe(0);
+		return stdout.slice(stdout.indexOf("Templates for --template:"));
+	};
+
+	test("come from the registry, then from the cache", async () => {
+		const home = join(root, "help");
+		const registry = createServer((request, response) => {
+			const path = join(FIXTURE_REGISTRY_DIR, request.url ?? "");
+			response.end(existsSync(path) ? readFileSync(path) : "");
+		});
+		await new Promise<void>((resolve) =>
+			registry.listen(0, "127.0.0.1", resolve),
+		);
+		const address = registry.address();
+		if (address === null || typeof address === "string") {
+			throw new Error("The registry has no port.");
+		}
+		const source = {
+			NEON_FUNCTION_REGISTRY_DIR: "",
+			NEON_FUNCTION_REGISTRY_URL: `http://127.0.0.1:${address.port}/registry.json`,
+		};
+		const first = await help(home, source);
+		expect(first).toMatch(
+			/^Templates for --template:\n {2}digest +hello +/,
+		);
+		registry.closeAllConnections();
+		registry.close();
+		expect(await help(home, source)).toBe(first);
+		// Another registry has other templates.
+		expect(await help(home, UNREACHABLE)).not.toContain("hello");
+	});
+
+	test("are a link when the registry doesn't answer in time", async () => {
+		const silent = createServer(() => {});
+		await new Promise<void>((resolve) =>
+			silent.listen(0, "127.0.0.1", resolve),
+		);
+		const address = silent.address();
+		if (address === null || typeof address === "string") {
+			throw new Error("The registry has no port.");
+		}
+		const started = Date.now();
+		expect(
+			await help(join(root, "silent"), {
+				NEON_FUNCTION_REGISTRY_DIR: "",
+				NEON_FUNCTION_REGISTRY_URL: `http://127.0.0.1:${address.port}/registry.json`,
+			}),
+		).toBe(
+			"Templates for --template: `neon functions templates list` describes them, as does https://neon.com/functions/templates\n",
+		);
+		expect(Date.now() - started).toBeLessThan(5_000);
+		silent.closeAllConnections();
+		silent.close();
+	});
+
+	test("are the same for `functions new`", async () => {
+		const args = ["functions", "new", "--help"];
+		expect(await neon(args, UNREACHABLE)).toEqual(
+			await add(["--help"], UNREACHABLE),
+		);
+	});
+
+	test("fill the columns from top to bottom", () => {
+		expect(inColumns(["a", "bb", "c", "d", "e"], 12)).toBe(
+			"  a   d\n  bb  e\n  c",
+		);
+		expect(inColumns(["long-name", "b"], 5)).toBe("  long-name\n  b");
 	});
 });
 
@@ -340,8 +480,10 @@ describe("in a project with @neon/vite", { timeout: 60_000 }, () => {
 				"utf8",
 			),
 		);
-		const help = await add(["--help"]);
-		expect(await add(["--help"], FLAG)).toEqual(help);
+		const help = await add(["--help"], UNREACHABLE);
+		expect(await add(["--help"], { ...FLAG, ...UNREACHABLE })).toEqual(
+			help,
+		);
 		expect(help.stdout).not.toContain("vite");
 	});
 
@@ -372,7 +514,10 @@ describe("in a project with @neon/vite", { timeout: 60_000 }, () => {
 		write("package.json", JSON.stringify(manifest));
 		const before = read("package.json");
 		for (const template of ["mailer", "photo-upload"]) {
-			const { code, stdout } = await add([template, "-y"], FLAG);
+			const { code, stdout } = await add(
+				["--template", template, "-y"],
+				FLAG,
+			);
 			expect(code).toBe(0);
 			expect(stdout).not.toContain("Dependencies");
 		}
@@ -427,7 +572,7 @@ describe("a template with files for several places", {
 	timeout: 60_000,
 }, () => {
 	const addPhotos = (args: string[] = ["-y"]) =>
-		add(["photo-upload", ...args], FLAG);
+		add(["--template", "photo-upload", ...args], FLAG);
 
 	test("copies files, installs packages, declares the bucket and prints the edits", async () => {
 		viteProject();
@@ -490,7 +635,7 @@ describe("a template with files for several places", {
 		viteProject();
 		const before = contents();
 		const { code, stderr } = await add(
-			["photo-upload", "-y"],
+			["--template", "photo-upload", "-y"],
 			// This registry has no packages.
 			{ ...FLAG, npm_config_registry: `${npmUrl}/missing` },
 		);
@@ -552,10 +697,12 @@ describe("a template with files for several places", {
 		});
 	});
 
-	test("takes no slug and no flags of a template", async () => {
+	test("needs no name, and takes no flags of a function", async () => {
 		viteProject();
+		const named = await addPhotos(["photos", "--no-install"]);
+		expect(named.code).toBe(0);
+		expect(named.stderr).toContain("so the name photos isn't used.\n");
 		for (const args of [
-			["--slug", "photos"],
 			["--name", "Photos"],
 			["--operation", "read"],
 			["--no-add-to-config"],

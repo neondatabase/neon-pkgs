@@ -836,7 +836,7 @@ Next: `neon dev` to run it locally, `neon config apply` to deploy.
 
 - **`search`** is refused, with the file left as it was, when the project's own `@neon/config` predates the key, since `neon.ts` would stop loading. Upgrade it first.
 - **Functions** take a slug of 1-20 lowercase letters and digits, the same rule `plan` enforces. The handler file is written first and an existing file is never overwritten, so pointing `--source` at code you already have works. A `.js` `neon.ts` gets a `.js` handler.
-- **A source directory** (`--source ./api`) is a Node project, with an `index.ts`, `index.js` or `index.mjs`, or a Python one, with a `pyproject.toml`. [`neon functions add`](#add-a-function-functions-new-functions-add) takes the same flags. A terminal asks which runtime, proposing what the directory looks like; `--runtime` answers it.
+- **A source directory** (`--source ./api`) is a Node project, with an `index.ts`, `index.js` or `index.mjs`, or a Python one, with a `pyproject.toml`. [`neon functions add`](#add-a-function-functions-add-functions-new) takes the same flags. A terminal asks which runtime, proposing what the directory looks like; `--runtime` answers it.
 - **A Python project** is read once, here, without running any of it: the CLI finds its ASGI app (`[tool.fastapi] entrypoint`, a Django project's `asgi.py`, or FastAPI's `main.py`/`app.py`/`api.py` convention) and the framework that creates it, then asks you to confirm the framework, the `entrypoint` and a `build` command (Django proposes `python manage.py collectstatic --noinput`; choose None to have no build, or Something else to type one). What you confirm is written to `neon.ts`, and deploys use exactly that, never looking at the project again. An app of `main:app` (the `app` in `main.py`) isn't written, because `neon.ts` defaults to it. `neon dev` can't run Python functions yet, so the next step it prints is the deploy. `--entrypoint`, `--framework` and `--build` (or `--no-build`) answer the questions, and `-y` takes what was found. A Flask app gets told how to wrap it with a2wsgi. Reading the project uses the CLI's own uv and Python 3.14, downloaded into its cache the first time; `NEON_UV` points it at a uv you provide. When the project has its own `@neon/config` from before Python functions, which can't load one, the command refuses and says to upgrade it.
 
 ```
@@ -1234,26 +1234,27 @@ neon snapshots schedule set --branch main --schedule '[{"frequency":"weekly","da
 
 All sub-commands honor the [global options](#global-options), including `--output json|yaml|table`.
 
-## Add a function (`functions new`, `functions add`)
+## Add a function (`functions add`, `functions new`)
 
-`neon functions new` and `neon functions add` are the same command. It installs a template from the Neon Function Registry or adds a function of your own, and declares it in `neon.ts` (creating the file when missing).
+`neon functions add <name>` adds a function and declares it in `neon.ts` (creating the file when missing). It starts from an empty handler, from a template of the Neon Function Registry, or from your own code. `neon functions new` is the same command.
 
 ```bash
 neon functions templates list
-neon functions new                              # a terminal asks for a template
-neon functions new receive-webhooks             # the template with this ID, in functions/receivewebhooks/
-neon functions new hello                        # no template has this ID: a new handler, functions/hello.ts
-neon functions new hello --template basic       # the template basic as the function hello
-neon functions new basic --slug hello           # the same
-neon functions new api --source ./api           # your own file or project
-neon functions new <template> --operation <id> --operation <id> --install
+neon functions add hello                        # a terminal asks: an empty handler, or a template
+neon functions add hello --yes                  # the empty handler functions/hello.ts, no questions
+neon functions add hello --template basic       # the template basic as the function hello
+neon functions add --template receive-webhooks  # as the function receivewebhooks
+neon functions add api --source ./api           # your own file or project
+neon functions add hello --template <id> --operation <id> --operation <id>
 ```
 
-The argument is a template ID, or else the slug of a function of your own. The output says which one it was, and `template` is `null` with `-o json`. A name that is nearly a template ID (one letter off, two letters swapped, or without its hyphens) or that can't be a slug stops with the IDs, so a typo doesn't create an empty function. Without a connection to the registry the command stops too, because it can't tell the two apart. `--source` (like `--runtime`, `--entrypoint`, `--framework` and `--build`) always means your own code and needs no connection. Use it in scripts, because a later template could get the name.
+The argument is always the name of the function, 1-20 lowercase letters and digits. A terminal asks for it when it is missing. With `--template` and no terminal it defaults to the template ID without its hyphens.
 
-Without an argument, a terminal asks which template to use; anything else exits with the available IDs. Like `bootstrap`, it asks once whether to install the packages (the template's, plus `@neon/config` and `@neon/env` when it creates `neon.ts`): `--yes` installs, `--no-install` skips, and a run without a terminal prints the install command. When an install fails, the files stay and the command exits with 1. A file is never overwritten without `--force`, or your answer in a terminal.
+`--yes` answers every question with its default: an empty handler, the template's recommended operations, what the CLI finds in your `--source`, and yes to installing packages (the template's, plus `@neon/config` and `@neon/env` when it creates `neon.ts`). CI, a run without a terminal and `-o json` do the same. `--no-install` skips the install and prints its command. When an install fails, the files stay and the command exits with 1. A file is never overwritten without `--force`, or your answer in a terminal.
 
-A template's `layout` decides what you get. `router` writes one module per operation plus a generated `index.ts` that dispatches on the URL path, and declares one function. `separate` declares each operation as its own function under the slug the template gives it. Without `--operation` or `--all-operations`, a TTY asks which operations to include and anything else uses the template's recommended ones.
+`neon functions add --help` lists the template IDs. It reads them from the registry at most once a day and waits up to two seconds for them.
+
+A template's `layout` decides what you get. `router` writes one module per operation plus a generated `index.ts` that dispatches on the URL path, and declares one function. `separate` declares each operation as its own function under the slug the template gives it. Without `--operation` or `--all-operations`, a terminal asks which operations to include and anything else uses the template's recommended ones.
 
 A Python template sets `"runtime": "python314"`, its app as `"entrypoint"` (`module:attr`), and the `"files"` of its uv project under `functions/`, which must include `pyproject.toml`. Those files are copied as they are into `functions/<slug>/`, and the function is declared with `runtime: "python314"` and the template's `entrypoint` (left out when it is `main:app`, the default), so deploys need nothing more. Its dependencies are in its `pyproject.toml`, so its install step locks them with the CLI's own uv (`uv lock`, asked once like an npm install; `--yes` locks, `--no-install` leaves `uv lock --directory functions/<slug>` under `Next:`). Creating `neon.ts` for it installs no npm packages. With `--no-add-to-config`, `Next:` shows the `neon functions add` command that declares it. A Python template ships no `neon.ts` of its own: only a `.ts` module can.
 
@@ -1275,7 +1276,7 @@ export default defineConfig({
 });
 ```
 
-For each selected function, `neon functions new` merges that file into the project's `neon.ts`. A service any of them turns on (`auth`, `dataApi`, `aiGateway`, `preview.realtime`) is turned on, including one set to `false`; a template never turns a service off. Buckets and triggers are added by name, and one that `neon.ts` already declares is kept as it is and named under `Next:`. Each trigger is bound to the function its module is scaffolded as; in a `router` template it posts to the operation's route, so the trigger leaves out `functionPath`. The file is read as data and never run, so it can only hold literal values, and it is validated like any `neon.ts`. With `--no-add-to-config`, `Next:` lists what to declare by hand.
+For each selected function, `neon functions add` merges that file into the project's `neon.ts`. A service any of them turns on (`auth`, `dataApi`, `aiGateway`, `preview.realtime`) is turned on, including one set to `false`; a template never turns a service off. Buckets and triggers are added by name, and one that `neon.ts` already declares is kept as it is and named under `Next:`. Each trigger is bound to the function its module is scaffolded as; in a `router` template it posts to the operation's route, so the trigger leaves out `functionPath`. The file is read as data and never run, so it can only hold literal values, and it is validated like any `neon.ts`. With `--no-add-to-config`, `Next:` lists what to declare by hand.
 
 Nothing is written until every check passes: a file that already exists with different contents needs `--force`, and a slug `neon.ts` already declares needs `--slug`, `--force`, or `--no-add-to-config`. A `separate` template sets its own slugs, so `--slug` only changes its directory; remove the existing declarations from `neon.ts`, or use `--force` or `--no-add-to-config`.
 

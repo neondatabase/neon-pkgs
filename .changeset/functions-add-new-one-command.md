@@ -2,18 +2,24 @@
 "neon": major
 ---
 
-**Breaking:** `neon functions add` and `neon functions new` are now one command with two names. The argument is a template ID, or else the slug of a function of your own, and `--template <id>` installs a template under another slug: `neon functions add hello --template basic`.
+**Breaking:** `neon functions new <template>` no longer installs a template: the argument is now always the name of the function, and `--template` picks the template.
 
-What changes for `neon functions add`:
+```sh
+# before
+neon functions new basic
+neon functions new basic --slug hello
+# after
+neon functions add basic --template basic
+neon functions add hello --template basic
+```
 
-- A slug that is also a template ID (`basic`, `python`, `mastra`, `sentry`, ...) installs that template. Pass `--source functions/<slug>.ts` for a function of your own.
-- A slug that is nearly a template ID fails: one letter off (`sentri`), two letters swapped, or the ID without its hyphens (`exportcsv`). `--source` works here too.
-- It needs a connection to the Function Registry, unless `--source` or another flag describes your own code.
-- When it creates `neon.ts`, it no longer installs `@neon/config` and `@neon/env` without asking. A terminal asks, and `--install` or `--yes` installs.
+`neon functions add` and `neon functions new` are now one command with two names. In a terminal it asks whether to start from an empty handler or from a template. `--yes`, CI, a run without a terminal and `-o json` add an empty handler unless `--template` or `--source` is given, so `neon functions new basic` in a script now creates an empty function called `basic`.
 
-What changes for `neon functions new`:
+Also breaking:
 
-- A name that no template has, such as `hello`, adds a function of your own instead of failing. A name that is nearly a template ID, or that can't be a slug, still fails.
-- `--config` needs a file that exists.
+- `--slug` is gone. Pass the name as the argument.
+- `functions new` without a terminal now installs the packages. `--no-install` skips that.
+- The command exits with 1 when an install fails. The files stay, and the output has the command to retry.
+- `functions new --config` needs a file that exists.
 
-Both exit with 1 when an install fails. The files stay, and the output has the command to retry.
+`neon functions add --help` lists the templates.

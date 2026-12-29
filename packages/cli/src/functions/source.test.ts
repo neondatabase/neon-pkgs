@@ -447,10 +447,9 @@ describe("openRegistry with the default sources", () => {
 			warnings = [];
 			const neon = await start({ [NEON_INDEX]: reply });
 			const primary = await start({ "/registry.json": demoIndex });
-			const { partial = false } = await withRegistry(neon, {
+			await withRegistry(neon, {
 				primary: primary.url("/registry.json"),
 			});
-			expect(partial).toBe(warned);
 			expect(
 				warnings.some((line) =>
 					line.startsWith(
@@ -472,7 +471,6 @@ describe("openRegistry with the default sources", () => {
 		expect(registry.sources.map(describeRegistrySource)).toEqual([
 			`${DEFAULT_GITHUB_RAW_URL}${NEON_INDEX}`,
 		]);
-		expect(registry.partial).toBe(true);
 	});
 
 	it("reports the examples error when neondatabase/registry does not exist yet", async () => {

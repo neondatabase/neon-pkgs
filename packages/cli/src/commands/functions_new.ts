@@ -6,7 +6,8 @@ import { recordScaffoldedTemplate } from "../analytics.js";
 import { classify, isCodeAt } from "../config_source.js";
 import { canPrompt, experimentalEnabled } from "../env.js";
 import { resolveEnvFilePath } from "../env_file.js";
-import { didYouMean, editDistance, REDACTED_INVALID_VALUE } from "../errors.js";
+import { didYouMean, REDACTED_INVALID_VALUE } from "../errors.js";
+import { PromptCancelled, terminalPrompter } from "../functions/add_python.js";
 import {
 	type FunctionTemplateOperation,
 	type RegistryIndexEntry,
@@ -32,7 +33,6 @@ import {
 	openRegistry,
 	openViteRegistry,
 	type Registry,
-	RegistryError,
 } from "../functions/source.js";
 import {
 	formatInitDone,
@@ -44,6 +44,7 @@ import { projectConfigPath, projectDir } from "../project.js";
 import { getCliName } from "../utils/cli_name.js";
 import {
 	deriveFunctionSlug,
+	FUNCTION_SLUG_HELP,
 	FUNCTION_SLUG_PATTERN,
 } from "../utils/function_slug.js";
 import {
@@ -155,7 +156,7 @@ export type NewFunctionProps = OutputProps &
 		Parameters<typeof functionAddHandler>[0],
 		"slug" | "install" | "run"
 	> & {
-		templateOrSlug?: string;
+		function?: string;
 		template?: string;
 		operation?: string[];
 	};
@@ -218,30 +219,15 @@ export const listTemplates = async (
 	writeTemplates(props, (await openTemplates(props)).entries);
 };
 
-/** One letter off, two letters swapped, or only without the hyphens. */
-const isNearly = (slug: string, id: string): boolean => {
-	const plain = id.replace(/-/g, "");
-	const letters = (word: string) => [...word].sort().join("");
-	const differing = [...slug].filter((letter, at) => letter !== plain[at]);
-	return (
-		editDistance(slug, plain) <= 1 ||
-		(differing.length === 2 && letters(slug) === letters(plain))
-	);
-};
-
 const unknownTemplate = (
 	id: string,
 	{ sources, entries }: Pick<Registry, "sources" | "entries">,
-	hint = "",
 ): Error => {
 	const ids = entries.map((entry) => entry.id);
 	return new Error(
-		`Unknown function template ${REDACTED_INVALID_VALUE} in ${describeRegistrySources(sources)}.${didYouMean([id], ids)}${hint} Available templates: ${ids.join(", ")}.`,
+		`Unknown function template ${REDACTED_INVALID_VALUE} in ${describeRegistrySources(sources)}.${didYouMean([id], ids)} Available templates: ${ids.join(", ")}.`,
 	);
 };
-
-const ownFunctionHint = () =>
-	`For a function of your own, pass its slug (1-20 lowercase letters and digits) and its file: \`${getCliName()} functions add <slug> --source functions/<slug>.ts\`.`;
 
 const pickOperations = async (
 	operations: readonly FunctionTemplateOperation[],
@@ -414,8 +400,8 @@ export const scaffoldFromTemplate = async (
 		const declared = `${displayPath(configPath, cwd)} already declares ${registration.alreadyDeclared.join(", ")}.`;
 		throw new Error(
 			plan.layout === "separate"
-				? `${declared} The template sets these slugs, so --slug cannot change them. Remove them from neon.ts, pass --force to keep the declarations and overwrite the files, or pass --no-add-to-config.`
-				: `${declared} Pass --slug to pick another one, --force to keep the declaration and overwrite the files, or --no-add-to-config.`,
+				? `${declared} The template sets these slugs, so another name doesn't change them. Remove them from neon.ts, pass --force to keep the declarations and overwrite the files, or pass --no-add-to-config.`
+				: `${declared} Pass another name, --force to keep the declaration and overwrite the files, or --no-add-to-config.`,
 		);
 	}
 
@@ -763,24 +749,7 @@ export const formatNewFunctionDone = (result: ScaffoldedTemplate): string => {
 	});
 };
 
-const pickTemplate = async (
-	entries: readonly RegistryIndexEntry[],
-): Promise<string | undefined> => {
-	const answer = await prompts({
-		type: "select",
-		name: "value",
-		message: "Which template would you like to use?",
-		choices: entries.map((entry) => ({
-			title: `${entry.title} (${providerOf(entry)})`,
-			description: entry.description,
-			value: entry.id,
-		})),
-		initial: 0,
-	});
-	return typeof answer.value === "string" ? answer.value : undefined;
-};
-
-/** The argument is the slug of your own code when one of these is set. */
+/** These describe your own code, so there is no template to ask for. */
 export const OWN_CODE = [
 	"source",
 	"runtime",
@@ -789,9 +758,7 @@ export const OWN_CODE = [
 	"build",
 ] as const;
 
-/** Without `--template`, the argument is a template ID when one of these is set. */
 export const TEMPLATE_FLAGS = [
-	"template",
 	"operation",
 	"allOperations",
 	"dir",
@@ -799,19 +766,46 @@ export const TEMPLATE_FLAGS = [
 	"addToConfig",
 ] as const;
 
-/** `neon functions new` and `neon functions add`, which are the same command. */
+/** `neon functions add` and `neon functions new`, which are the same command. */
 export const handleNew = async (props: NewFunctionProps): Promise<void> => {
-	const { templateOrSlug, config } = props;
+	try {
+		await addFunction(props);
+	} catch (error) {
+		if (!(error instanceof PromptCancelled)) throw error;
+		log.info("%s", error.message);
+	}
+};
+
+const addFunction = async (props: NewFunctionProps): Promise<void> => {
 	const interactive = props.yes !== true && canPrompt(props);
 	const isOwnCode = OWN_CODE.some((flag) => props[flag] !== undefined);
-	const isSlug = isOwnCode || props.template !== undefined;
-	if (isSlug && templateOrSlug !== undefined && props.slug !== undefined) {
-		throw new Error("Pass the slug once, as the argument or with --slug.");
+	const isTemplate = TEMPLATE_FLAGS.some((flag) => props[flag] !== undefined);
+	let { function: slug, template: id } = props;
+	if (slug !== undefined && !FUNCTION_SLUG_PATTERN.test(slug)) {
+		if (id === undefined && /^[a-z0-9]+(-[a-z0-9]+)+$/.test(slug)) {
+			log.info(
+				"If this is a template, run: %s functions add %s --template %s",
+				getCliName(),
+				deriveFunctionSlug(slug),
+				slug,
+			);
+		}
+		assertFunctionSlug(slug);
 	}
-	const slug = props.slug ?? (isSlug ? templateOrSlug : undefined);
-	if (slug !== undefined) assertFunctionSlug(slug);
-	if (config !== undefined && !existsSync(resolve(config))) {
+	if (props.config !== undefined && !existsSync(resolve(props.config))) {
 		throw new Error("The file passed as --config does not exist.");
+	}
+	if (!interactive && id === undefined) {
+		if (isTemplate) {
+			throw new Error(
+				"--operation, --all-operations, --dir, --force and --no-add-to-config need a --template.",
+			);
+		}
+		if (slug === undefined) {
+			throw new Error(
+				`Pass a name, such as \`${getCliName()} functions add hello\`, or --template <id>.`,
+			);
+		}
 	}
 	// Keeps the output of the package manager out of the JSON on stdout.
 	const run: typeof runCommandWithDetail = (cmd, args, cwd, env, options) =>
@@ -824,87 +818,77 @@ export const handleNew = async (props: NewFunctionProps): Promise<void> => {
 		pm: PackageManager,
 	): Promise<boolean> =>
 		props.install ??
-		(props.yes === true ||
-			(interactive &&
-				packages.length > 0 &&
+		(!interactive ||
+			(packages.length > 0 &&
 				(await confirm(
 					`Install ${packages.join(", ")} with ${pm}?`,
 					true,
 				)) === true));
-	const addOwn = async (own: string) => {
+	const askName = (suggestion: string) =>
+		terminalPrompter.text(
+			"Name of the function",
+			suggestion,
+			(value) => FUNCTION_SLUG_PATTERN.test(value) || FUNCTION_SLUG_HELP,
+		);
+
+	const fromTemplate =
+		id !== undefined ||
+		isTemplate ||
+		(interactive &&
+			!isOwnCode &&
+			(await terminalPrompter.select(
+				"Start from",
+				[
+					{ title: "Empty handler", value: "empty" },
+					{ title: "From a template", value: "template" },
+				],
+				"empty",
+			)) === "template");
+	if (!fromTemplate) {
+		if (!interactive && !isOwnCode) {
+			log.info(
+				"Adding an empty handler. To install a template instead, run: %s functions add %s --template <id>",
+				getCliName(),
+				slug,
+			);
+		}
 		const added = await functionAddHandler({
 			...props,
-			slug: own,
+			slug: slug ?? (await askName("hello")),
 			yes: !interactive,
 			install,
 			run,
 		});
 		if (added) printOwnFunction(props, added);
-	};
-	if (isOwnCode) {
-		if (slug === undefined) throw new Error(ownFunctionHint());
-		return addOwn(slug);
+		return;
 	}
 
-	let id = props.template ?? templateOrSlug;
-	const canBeOwn =
-		id !== undefined &&
-		props.slug === undefined &&
-		TEMPLATE_FLAGS.every((flag) => props[flag] === undefined);
-	const templates = await openTemplates(props).catch((error: unknown) => {
-		if (!canBeOwn || !(error instanceof RegistryError)) throw error;
-		throw new RegistryError(`${error.message} ${ownFunctionHint()}`);
-	});
-	const { configPath, projectRoot, vite, registry, own, entries } = templates;
-	if (id === undefined) {
-		if (!interactive) {
+	const { configPath, projectRoot, vite, registry, own, entries } =
+		await openTemplates(props);
+	id ??= await terminalPrompter.select(
+		"Which template would you like to use?",
+		entries.map((entry) => ({
+			title: `${entry.title} (${providerOf(entry)})`,
+			description: entry.description,
+			value: entry.id,
+		})),
+		entries[0]?.id ?? "",
+	);
+	const entry = entries.find((candidate) => candidate.id === id);
+	if (!entry) throw unknownTemplate(id, { ...registry, entries });
+	const isOwn = own?.entries.includes(entry);
+	const feature = isOwn ? await own?.readFeature(entry) : undefined;
+	if (own && feature) {
+		if (isTemplate || props.name !== undefined) {
 			throw new Error(
-				`No template selected. Re-run in an interactive terminal to pick one, or pass a template ID or the slug of a function of your own. Available templates: ${entries
-					.map((entry) => entry.id)
-					.join(", ")}.`,
+				`${id} adds files to the app, not a function, so it takes no flags of a function.`,
 			);
 		}
-		id = await pickTemplate(entries);
-		if (id === undefined) {
-			log.info("Cancelled; no files were changed.");
-			return;
-		}
-	}
-	const name = id;
-	if (!entries.some((entry) => entry.id === name)) {
-		if (
-			canBeOwn &&
-			!registry.partial &&
-			FUNCTION_SLUG_PATTERN.test(name) &&
-			!entries.some((entry) => isNearly(name, entry.id))
-		) {
+		if (slug !== undefined) {
 			log.info(
-				"There is no template %s, so this adds a function of your own.",
-				name,
-			);
-			return addOwn(name);
-		}
-		throw unknownTemplate(
-			name,
-			{ ...registry, entries },
-			canBeOwn ? ` ${ownFunctionHint()}` : "",
-		);
-	}
-
-	if (!structured(props)) {
-		log.info('Fetching template "%s" from the Function Registry…', name);
-	}
-	const entry = own?.entries.find((candidate) => candidate.id === name);
-	const feature = entry && (await own?.readFeature(entry));
-	if (own && entry && feature) {
-		if (
-			[slug, props.name].some((value) => value !== undefined) ||
-			TEMPLATE_FLAGS.some(
-				(flag) => flag !== "template" && props[flag] !== undefined,
-			)
-		) {
-			throw new Error(
-				`${name} adds files to the app, not a function, so it takes no slug and no flags of a template.`,
+				"%s adds files to the app, not a function, so the name %s isn't used.",
+				id,
+				slug,
 			);
 		}
 		const files = await own.loadFeatureFiles(entry, feature);
@@ -914,24 +898,28 @@ export const handleNew = async (props: NewFunctionProps): Promise<void> => {
 			install,
 			run,
 		});
-		if (own.official) recordScaffoldedTemplate(name);
+		if (own.official) recordScaffoldedTemplate(id);
 		printFeature(props, result);
 		return;
 	}
-	if (vite && !entry) {
+	if (interactive) slug ??= await askName(deriveFunctionSlug(id));
+	if (!structured(props)) {
+		log.info('Fetching template "%s" from the Function Registry…', id);
+	}
+	if (vite && !isOwn) {
 		log.info(
 			"%s has no version for @neon/vite, so this is the plain template. It doesn't use the sign-in of the app.",
-			name,
+			id,
 		);
 	}
 	const result = await scaffoldFromTemplate({
 		...props,
-		template: name,
+		template: id,
 		slug,
 		operations: props.operation,
-		install: props.install ?? (props.yes === true ? true : undefined),
+		install: props.install ?? (interactive ? undefined : true),
 		registry:
-			own && entry
+			own && isOwn
 				? await withImports(own, entry, projectRoot)
 				: registry,
 		interactive,
