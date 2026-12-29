@@ -265,7 +265,12 @@ restore is left un-finalized if the call is cancelled around it.
 been. `requestTimeoutMs` covers one request and all of its retries; readiness polling keeps
 its own budget in `wait.timeoutMs`, so setting one does not silently cap the other.
 
-`retries` interacts with it: a `Retry-After` is never shortened, because retrying earlier
+For `423 Locked` without a usable `Retry-After`, the SDK waits 1–2 seconds before
+the first retry and 2–4 seconds before the second. If you configure more retries,
+the upper bound doubles up to 10 seconds. Each delay falls between half that bound
+and the bound. If the delay would reach the request deadline, you get the `423` immediately.
+
+The SDK never shortens a `Retry-After`, because retrying earlier
 than the server asked is worse than not retrying. If honouring it would take longer than
 10s or than the remaining deadline, the SDK stops retrying and hands you the real
 `423`/`429`/`503` instead of waiting or reporting a timeout that hides the status.
