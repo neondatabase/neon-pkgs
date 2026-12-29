@@ -440,12 +440,20 @@ neon link --org-id org-abc123 --project-name my-app --region-id aws-us-east-2
 # Same payload, one JSON blob
 neon link --params '{"orgId":"org-abc123","projectName":"my-app","regionId":"aws-us-east-2"}'
 
+# Create a new project and check out a new branch instead of the default branch
+neon link --org-id org-abc123 --project-name my-app --region-id aws-us-east-2 --branch dev --create
+
+# Create a branch in an existing project and check it out
+neon link --project-id polished-snowflake-12345678 --branch dev --create
+
 # Forget the current context
 neon link --clear
 
 # Offline write — no API calls, no verification (see --no-checks below)
 neon link --no-checks --org-id org-abc123 --project-id polished-snowflake-12345678 --branch main
 ```
+
+`--create` links the project first and then does what [`neon checkout <name> --create`](#checkout) does: the branch starts from the parent in `neon.ts` or the default branch, `neon.ts` is applied to it, and its variables are pulled. A branch with that name is checked out unchanged. In a linked folder, `neon link --branch dev --create` creates the branch in the linked project without asking. In any other folder it asks for the project, and for the organization when there are several; without a terminal, add `-y` or pass `--project-id`. When the project was created but the branch wasn't, the output names the `neon checkout` command to continue with.
 
 Every supplied identifier is checked before anything is written, with actionable errors — e.g. `Project '…' was not found, or the Neon account signed in to profile "DEFAULT" cannot access it` (followed by the commands that switch account or credential), `Organization '…' not found, or your API key doesn't have access to it`, `Project '…' belongs to organization 'A', not 'B'`, or `Branch '…' not found in project '…'. Available branches: …`.
 
@@ -459,6 +467,7 @@ neon orgs list --output json
 neon projects list --org-id <org-id> --output json
 neon link --project-id <project-id> [--branch <name> | -y]
 neon link --org-id <org-id> --project-name <name> --region-id aws-us-east-2
+neon link --org-id <org-id> --project-name <name> --region-id aws-us-east-2 --branch <new-name> --create
 ```
 
 Organization-scoped API keys cannot list user organizations (`orgs list`) or call the regions endpoint:

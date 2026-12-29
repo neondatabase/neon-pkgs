@@ -34,6 +34,9 @@ const WRITE_KEY = "3SQXn5ejjXWLEJ8xU2PRYhAotLtTaeeV";
 const hasCurrentBranchArgv = (): boolean =>
 	process.argv.includes("--current-branch");
 
+// As in utils/formats.ts, which would be one more module to load for every command.
+const BRANCH_ID = /^br-[a-z0-9]+-[a-z0-9]+-[a-z0-9]+$/;
+
 const ANONYMOUS = "anonymous";
 
 export type AnalyticsIdentity = { userId: string; anonymousId?: string };
@@ -166,6 +169,7 @@ type AnalyticsEventArgs = {
 	query?: string;
 	url?: string;
 	referrer?: unknown;
+	create?: boolean;
 };
 
 let runningCommand: string | undefined;
@@ -192,6 +196,8 @@ type AnalyticsEventProperties = EventContext & {
 	flags: {
 		output: string | undefined;
 	};
+	/** Whether `link` was asked to create the branch. Left out for other commands. */
+	create_branch?: boolean;
 	input_form?: InputForm;
 	githubEnvVars: ReturnType<typeof getGithubEnvVars>;
 };
@@ -745,7 +751,7 @@ export const takeCommandSuccessExtras = (): CommandSuccessExtras => {
 export const commandSuccessProperties = (
 	args: AnalyticsEventArgs & {
 		projectId?: string;
-		branchId?: string;
+		branchId?: unknown;
 		accountId?: string;
 		authMethod?: string;
 		authData?: string;
@@ -753,7 +759,12 @@ export const commandSuccessProperties = (
 ) => ({
 	...getAnalyticsEventProperties(args),
 	projectId: args.projectId,
-	branchId: args.branchId,
+	// `--branch-id` also takes a name, which people choose themselves. For a command that
+	// doesn't declare it, yargs can parse it as a boolean, a number or an array.
+	branchId:
+		typeof args.branchId === "string" && BRANCH_ID.test(args.branchId)
+			? args.branchId
+			: undefined,
 	accountId: args.accountId,
 	authMethod: args.authMethod,
 	authData: args.authData,
@@ -791,6 +802,9 @@ export const getAnalyticsEventProperties = (
 	return {
 		...shared,
 		command: analyticsCommand(args),
+		...(args._[0] === "link"
+			? { create_branch: args.create === true }
+			: {}),
 		flags: {
 			output: args.output,
 		},
