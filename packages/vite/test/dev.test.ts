@@ -313,6 +313,90 @@ test("missing, foreign and overridden variables stop startup by name", async () 
 	expect(failure).not.toMatch(/secret|pass/);
 });
 
+/** Every variable of a branch other than the one in `.neon` and `.env.local`. */
+const otherBranch = {
+	DATABASE_URL: "postgres://user:secret@other.example.com/neondb",
+	DATABASE_URL_UNPOOLED: "postgres://user:secret@other-direct.example.com/db",
+	NEON_BRANCH: "other",
+	NEON_BRANCH_ID: "br-other-1",
+	NEON_FUNCTION_HOST_SUFFIX: ".compute.c-3.us-east-1.aws.neon.tech",
+};
+
+function stubEnvironment(variables: Record<string, string>) {
+	for (const [key, value] of Object.entries(variables)) {
+		vi.stubEnv(key, value);
+	}
+	onTestFinished(() => void vi.unstubAllEnvs());
+}
+
+test("NEON_ENV_SOURCE=process uses only the environment, whatever the files and the link say", async () => {
+	const root = await copyFixture({
+		...branch,
+		GREETING: "Ana",
+		FILE_ONLY: "x",
+	});
+	stubEnvironment({
+		...otherBranch,
+		GREETING: "Ben",
+		NEON_ENV_SOURCE: "process",
+	});
+	const { lines, logger } = collectLogs();
+	const { client, origin } = await startApp(root, { customLogger: logger });
+	expect(await json(`${client.functionUrl("api")}/environment`)).toEqual({
+		branch: otherBranch.NEON_BRANCH_ID,
+		database: otherBranch.DATABASE_URL,
+		greeting: "hello, Ben",
+		origin,
+		ports: expect.any(String),
+	});
+	expect(lines.join("\n")).toContain("use branch other (br-other-1) from");
+});
+
+test("NEON_ENV_SOURCE=process never fills a gap from a dotenv file", async () => {
+	const root = await copyFixture();
+	const { DATABASE_URL, NEON_BRANCH_ID, ...rest } = otherBranch;
+	stubEnvironment({ ...rest, GREETING: "Ben", NEON_ENV_SOURCE: "process" });
+	const failure = await start(root).catch(String);
+	expect(failure).toContain(
+		"the environment does not set DATABASE_URL, NEON_BRANCH_ID.",
+	);
+	expect(failure).not.toMatch(/secret|pass/);
+
+	// `neon.ts` requires GREETING, and `.env.local` has it.
+	stubEnvironment({ DATABASE_URL, NEON_BRANCH_ID, GREETING: "" });
+	await expect(start(root)).rejects.toThrow(
+		'the environment has no value for "GREETING" of the Function "api" in neon.ts.',
+	);
+});
+
+test("without a dotenv file, variables of a branch that is not linked are refused unless NEON_ENV_SOURCE asks for them", async () => {
+	const root = await copyFixture();
+	await rm(join(root, ".env.local"));
+	stubEnvironment({ ...otherBranch, GREETING: "Ben" });
+	await expect(start(root)).rejects.toThrow(
+		/in your environment belong to branch other, and the linked branch is dev.* set NEON_ENV_SOURCE=process/,
+	);
+	stubEnvironment({ NEON_ENV_SOURCE: "process" });
+	await start(root);
+});
+
+test("NEON_ENV_SOURCE has one value, and only the environment can set it", async () => {
+	const root = await copyFixture();
+	stubEnvironment({ NEON_ENV_SOURCE: "1" });
+	await expect(start(root)).rejects.toThrow('NEON_ENV_SOURCE is "1"');
+	stubEnvironment({ NEON_ENV_SOURCE: "" });
+	await start(root);
+
+	const inFile = { ...branch, GREETING: "Ana", NEON_ENV_SOURCE: "process" };
+	await writeDotenv(root, inFile);
+	for (const NEON_ENV_SOURCE of ["", "process"]) {
+		stubEnvironment({ NEON_ENV_SOURCE });
+		await expect(start(root)).rejects.toThrow(
+			/A dotenv file in .* sets NEON_ENV_SOURCE/,
+		);
+	}
+});
+
 test("a project without neon.ts does not start", async () => {
 	const root = await copyFixture();
 	await rm(join(root, "neon.ts"));

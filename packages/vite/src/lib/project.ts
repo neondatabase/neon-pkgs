@@ -6,6 +6,7 @@ import {
 	authoredFunctions,
 	type Config,
 	loadConfigFromFile,
+	missingFunctionEnv,
 	type ResolvedFunctionConfig,
 	resolveConfig,
 } from "@neon/config";
@@ -21,12 +22,21 @@ export const hasFrontend = ({ functions }: Project): boolean =>
 
 type Variables = Record<string, string>;
 
+/**
+ * `process` in the environment means that the environment holds every variable, whatever the
+ * dotenv files and `.neon` say.
+ */
+const ENV_SOURCE = "NEON_ENV_SOURCE";
+const USE_ENVIRONMENT = `To use only the environment, set ${ENV_SOURCE}=process.`;
+
 export interface Project {
 	/** The directory of `neon.ts`, `.neon` and the dotenv files. */
 	dir: string;
 	configPath: string;
 	config: Config;
 	functions: ResolvedFunctionConfig[];
+	/** Whether `NEON_ENV_SOURCE` is `process`. `dotenv` and `link` are empty then. */
+	usesProcessEnv: boolean;
 	/** What `.env` and `.env.local` set. */
 	dotenv: Variables;
 	/** The content of every file that this was read from, by path. */
@@ -35,10 +45,12 @@ export interface Project {
 	link: { branch?: string };
 }
 
-/** Finds the closest `neon.ts` at or above `root` and evaluates it with the dotenv files loaded. */
+/** Finds the closest `neon.ts` at or above `root` and evaluates it with its variables loaded. */
 export async function loadProject(root: string): Promise<Project> {
 	const dir = findProjectDir(root);
-	const dotenv = readDotenv(dir);
+	const usesProcessEnv = isEnvironmentComplete();
+	const inFiles = readDotenv(dir);
+	const dotenv = usesProcessEnv ? {} : inFiles;
 	const loaded = await withEnvironment(dotenv, () =>
 		loadConfigFromFile({ cwd: root }),
 	);
@@ -53,20 +65,24 @@ export async function loadProject(root: string): Promise<Project> {
 			...fn,
 			source: resolve(dir, fn.source),
 		})),
+		usesProcessEnv,
 		dotenv,
 		files: Object.fromEntries(
-			[resolvedPath, join(dir, ".neon"), ...dotenvFiles(dir)].map(
-				(path) => [path, readFile(path)],
-			),
+			[
+				resolvedPath,
+				...(usesProcessEnv
+					? []
+					: [join(dir, ".neon"), ...dotenvFiles(dir)]),
+			].map((path) => [path, readFile(path)]),
 		),
-		link: readLink(dir),
+		link: usesProcessEnv ? {} : readLink(dir),
 	};
 }
 
 export const readFile = (path: string): string | undefined =>
 	existsSync(path) ? readFileSync(path, "utf8") : undefined;
 
-/** Every variable of the linked branch that `neon.ts` implies. */
+/** Every variable of the branch that `neon.ts` implies. */
 export const branchVariables = (project: Project): Variables =>
 	readVariables(
 		project,
@@ -75,7 +91,7 @@ export const branchVariables = (project: Project): Variables =>
 		),
 	);
 
-/** The variables that the URLs of the linked branch are made of. */
+/** The variables that the URLs of the branch are made of. */
 export const branchIdentity = (project: Project): Variables =>
 	readVariables(project, [
 		NEON_ENV_VAR_KEYS.branch.id,
@@ -88,14 +104,19 @@ export const branchIdentity = (project: Project): Variables =>
  * different value in the environment.
  */
 function readVariables(
-	{ dir, dotenv, link }: Project,
+	{ dir, dotenv, link, usesProcessEnv }: Project,
 	keys: readonly string[],
 ): Variables {
-	const source: Record<string, string | undefined> =
-		Object.keys(dotenv).length > 0 ? dotenv : process.env;
+	const hasDotenv = Object.keys(dotenv).length > 0;
+	const source: Record<string, string | undefined> = hasDotenv
+		? dotenv
+		: process.env;
 
 	const missing = keys.filter((key) => !source[key]);
 	if (missing.length > 0) {
+		if (usesProcessEnv) {
+			throw incompleteEnvironment(`does not set ${missing.join(", ")}`);
+		}
 		throw new Error(
 			link.branch
 				? `${missing.join(", ")} not set in ${dir}. Run \`neon env pull\`.`
@@ -105,7 +126,7 @@ function readVariables(
 	const { NEON_BRANCH: name, NEON_BRANCH_ID: id } = source;
 	if (link.branch && link.branch !== name && link.branch !== id) {
 		throw new Error(
-			`The Neon variables in ${dir} belong to branch ${name || id}, and the linked branch is ${link.branch}. Run \`neon env pull\`.`,
+			`The Neon variables in ${hasDotenv ? dir : "your environment"} belong to branch ${name || id}, and the linked branch is ${link.branch}. Run \`neon env pull\`.${hasDotenv ? "" : ` ${USE_ENVIRONMENT}`}`,
 		);
 	}
 	const overridden = keys.filter(
@@ -113,7 +134,7 @@ function readVariables(
 	);
 	if (overridden.length > 0) {
 		throw new Error(
-			`Your environment overrides ${overridden.join(", ")} with a value that is not the linked branch's. Unset it, or run \`neon env pull\` when the environment is right.`,
+			`Your environment overrides ${overridden.join(", ")} with a value that is not the linked branch's. Unset it, or run \`neon env pull\` when the environment is right. ${USE_ENVIRONMENT}`,
 		);
 	}
 	return Object.fromEntries(keys.map((key) => [key, source[key] ?? ""]));
@@ -121,16 +142,41 @@ function readVariables(
 
 /** Fails when a variable that a served Function requires is unset. */
 export function assertServedEnvironment(
-	config: Config,
+	{ config, usesProcessEnv }: Project,
 	served: readonly ResolvedFunctionConfig[],
 ): void {
 	const slugs = new Set(served.map(({ slug }) => slug));
 	const functions = Object.entries(authoredFunctions(config) ?? {}).filter(
 		([slug]) => slugs.has(slug),
 	);
-	assertFunctionEnv(
-		{ functions: Object.fromEntries(functions) },
-		"development",
+	const servedConfig = { functions: Object.fromEntries(functions) };
+	if (!usesProcessEnv) {
+		assertFunctionEnv(servedConfig, "development");
+		return;
+	}
+	// `assertFunctionEnv` would advise setting them in `.env.local`. `neon.ts` can read a
+	// variable of another name for a key, so the message can't name the variable.
+	const missing = missingFunctionEnv(servedConfig, "development").map(
+		({ key, slug }) => `"${key}" of the Function "${slug}"`,
+	);
+	if (missing.length > 0) {
+		throw incompleteEnvironment(
+			`has no value for ${missing.join(", ")} in neon.ts`,
+		);
+	}
+}
+
+const incompleteEnvironment = (problem: string) =>
+	new Error(
+		`${ENV_SOURCE} is "process", so .env, .env.local and .neon are not used, and the environment ${problem}. Set every variable there, or unset ${ENV_SOURCE}.`,
+	);
+
+function isEnvironmentComplete(): boolean {
+	const source = process.env[ENV_SOURCE];
+	if (!source) return false;
+	if (source === "process") return true;
+	throw new Error(
+		`${ENV_SOURCE} is ${JSON.stringify(source)}. Set it to "process" to read the Neon variables only from the environment, or unset it.`,
 	);
 }
 
@@ -184,6 +230,13 @@ function readDotenv(dir: string): Variables {
 	const variables: Variables = {};
 	for (const path of dotenvFiles(dir)) {
 		Object.assign(variables, parseEnv(readFile(path) ?? ""));
+	}
+	// Bun and `process.loadEnvFile()` copy a file into the environment, so one in the repository
+	// could turn the checks off for everybody.
+	if (variables[ENV_SOURCE] !== undefined) {
+		throw new Error(
+			`A dotenv file in ${dir} sets ${ENV_SOURCE}, which only works in the environment. Remove it from the file.`,
+		);
 	}
 	return variables;
 }

@@ -40,6 +40,7 @@ const environment = HttpRouter.add(
 		HttpServerResponse.jsonUnsafe({
 			branch: process.env.NEON_BRANCH_ID,
 			database: process.env.DATABASE_URL,
+			fileOnly: process.env.FILE_ONLY,
 			greeting: `${greeting}, ${process.env.GREETING}`,
 			origin: process.env.APP_ORIGIN,
 			ports: process.env.NEON_DEV_FUNCTION_PORTS,
