@@ -1,12 +1,15 @@
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
 	mkdirSync,
 	mkdtempSync,
+	readFileSync,
 	rmSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { apiRequest } from "@neon/e2e-harness";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -208,6 +211,127 @@ describe.sequential("e2e — neon verify against the real API", () => {
 		await expectUntouched(before);
 	});
 
+	describe.sequential("a migration that the branch has applied and the folder lacks", () => {
+		const ADD_RANK = "ALTER TABLE tasks ADD COLUMN rank int";
+		let app: string;
+
+		const git = (...args: string[]) =>
+			execFileSync("git", args, { cwd: app, encoding: "utf8" }).trim();
+		const commit = (message: string) => {
+			git("add", "-A");
+			git("commit", "-qm", message);
+			return git("rev-parse", "--short", "HEAD");
+		};
+		/** The folder as drizzle-kit writes it, with one entry a minute. */
+		const generate = (migrations: [string, string][]) => {
+			const dir = join(app, "drizzle");
+			rmSync(dir, { recursive: true, force: true });
+			mkdirSync(join(dir, "meta"), { recursive: true });
+			const entries = migrations.map(([tag, sql], idx) => {
+				writeFileSync(join(dir, `${tag}.sql`), sql);
+				writeFileSync(
+					join(dir, "meta", `000${idx}_snapshot.json`),
+					"{}",
+				);
+				return { idx, when: Date.UTC(2026, 0, 2, 10, idx), tag };
+			});
+			writeFileSync(
+				join(dir, "meta", "_journal.json"),
+				JSON.stringify({ entries }),
+			);
+			return entries.map(({ when, tag }) => ({
+				when,
+				hash: createHash("sha256")
+					.update(readFileSync(join(dir, `${tag}.sql`)))
+					.digest("hex"),
+			}));
+		};
+		const verify = (...args: string[]) =>
+			runCli(
+				[
+					"verify",
+					...args,
+					"--project-id",
+					projectId,
+					"--branch",
+					parent.id,
+				],
+				{ cwd: app, env: FLAG, json: false },
+			);
+
+		beforeAll(async () => {
+			app = join(cwd, "reverted");
+			mkdirSync(app);
+			writeFileSync(
+				join(app, "drizzle.config.ts"),
+				'export default { out: "drizzle" };',
+			);
+			git("init", "-q", "-b", "main");
+			git("config", "user.name", "test");
+			git("config", "user.email", "test@example.com");
+			git("config", "commit.gpgsign", "false");
+			git("config", "core.hooksPath", "/dev/null");
+			generate([["0000_init", "SELECT 1"]]);
+			commit("init");
+			const applied = generate([
+				["0000_init", "SELECT 1"],
+				["0001_add_rank", ADD_RANK],
+			]);
+			await query("CREATE SCHEMA drizzle");
+			await query(
+				"CREATE TABLE drizzle.__drizzle_migrations (id serial PRIMARY KEY, hash text NOT NULL, created_at bigint)",
+			);
+			for (const { hash, when } of applied) {
+				await query(
+					`INSERT INTO drizzle.__drizzle_migrations (hash, created_at) VALUES ('${hash}', ${when})`,
+				);
+			}
+		});
+
+		afterAll(async () => {
+			await query("DROP SCHEMA IF EXISTS drizzle CASCADE");
+		});
+
+		it("warns when this checkout never had it", async () => {
+			generate([["0000_init", "SELECT 1"]]);
+			const { code, stdout, stderr } = await verify("--migration");
+			expect(stdout, stderr).toBe("No pending migrations.\n");
+			expect(code).toBe(0);
+			expect(stderr).toContain(
+				"WARNING: The branch has applied a migration that isn't in drizzle/, generated at 2026-01-02 10:01 UTC. If somebody else deployed it, pull their changes.",
+			);
+		});
+
+		it("fails when this checkout removed it, before it runs the tests", async () => {
+			generate([
+				["0000_init", "SELECT 1"],
+				["0001_add_rank", ADD_RANK],
+			]);
+			const added = commit("add a rank");
+			const restore = `git checkout ${added} -- drizzle/0001_add_rank.sql drizzle/meta/0001_snapshot.json drizzle/meta/_journal.json`;
+			git("revert", "--no-edit", "HEAD");
+			const before = await listBranches();
+			const { code, stdout } = await verify("--temporary-branch");
+			expect(
+				stdout,
+			).toBe(`removed migration  FAIL          The branch has applied 0001_add_rank, which was removed from drizzle/.
+                                 Restore it:
+                                 ${restore}
+                                 To roll back a deploy, revert the code and keep the migrations.
+type check         inconclusive  not run, because a migration was removed
+tests              inconclusive  not run, because a migration was removed
+`);
+			expect(code).toBe(1);
+			await expectUntouched(before);
+
+			execFileSync("sh", ["-c", restore], { cwd: app });
+			const restored = await verify("--migration");
+			expect(restored.stdout).toBe("No pending migrations.\n");
+			expect(restored.stderr).not.toContain("WARNING");
+			expect(restored.code).toBe(0);
+		});
+	});
+
 	it("names the statement that took a lock and the one that made it last", async () => {
 		const before = await listBranches();
 		const { code, stdout, stderr } = await runCli(
@@ -377,6 +501,232 @@ test("on the copy", async () => {
 			],
 		});
 		await expectUntouched(before);
+	});
+
+	it("runs the command after -- on the migrated branch instead of tsc and vitest", async () => {
+		const before = await listBranches();
+		const app = join(cwd, "own-command");
+		mkdirSync(join(app, "drizzle/meta"), { recursive: true });
+		symlinkSync(
+			resolve(import.meta.dirname, "../node_modules"),
+			join(app, "node_modules"),
+		);
+		writeFileSync(
+			join(app, "package.json"),
+			JSON.stringify({
+				type: "module",
+				scripts: { check: "node generate.js && tsc && node read.js" },
+			}),
+		);
+		writeFileSync(
+			join(app, "tsconfig.json"),
+			'{ "compilerOptions": { "strict": true, "noEmit": true, "types": [] } , "include": ["*.ts"] }',
+		);
+		// As in Next.js, tsc fails until another tool has written the types.
+		writeFileSync(
+			join(app, "page.ts"),
+			"export const page: PageProps = 1;",
+		);
+		writeFileSync(
+			join(app, "generate.js"),
+			`import { writeFileSync } from "node:fs";
+writeFileSync("generated.d.ts", "type PageProps = number;");`,
+		);
+		writeFileSync(
+			join(app, "read.js"),
+			`import pg from "pg";
+const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
+await client.connect();
+await client.query("SELECT due FROM tasks LIMIT 1");
+await client.end();
+process.exit(process.argv.includes("--fail") ? 3 : 0);`,
+		);
+		writeFileSync(
+			join(app, "drizzle.config.ts"),
+			'export default { dialect: "postgresql" };',
+		);
+		writeFileSync(
+			join(app, "drizzle/meta/_journal.json"),
+			JSON.stringify({ entries: [{ tag: "0000_due", when: 1 }] }),
+		);
+		const sql = (statement: string) =>
+			writeFileSync(join(app, "drizzle/0000_due.sql"), statement);
+		sql("ALTER TABLE tasks ADD COLUMN due date");
+		const verify = (...args: string[]) =>
+			runCli(
+				[
+					"verify",
+					"--temporary-branch",
+					"--project-id",
+					projectId,
+					"--branch",
+					parent.id,
+					...args,
+				],
+				{
+					cwd: app,
+					contextFile: join(app, ".neon"),
+					env: FLAG,
+					json: false,
+				},
+			);
+
+		const guessed = await verify();
+		expect(guessed.stdout, guessed.stderr).toContain(
+			"type check  FAIL  `tsc --noEmit` exited with 2\n",
+		);
+		expect(guessed.stdout).toContain("pass a command after --");
+		expect(guessed.code).toBe(1);
+
+		const passed = await verify("--", "npm", "run", "check");
+		expect(passed.stdout, passed.stderr).toBe(
+			"0000_due       ok\nnpm run check  ok\n",
+		);
+		expect(passed.code).toBe(0);
+
+		const failed = await verify("--", "node", "read.js", "--fail");
+		expect(failed.stdout, failed.stderr).toBe(
+			"0000_due             ok\nnode read.js --fail  FAIL  exited with 3\n",
+		);
+		expect(failed.code).toBe(1);
+
+		sql("ALTER TABLE missing ADD COLUMN due date");
+		const unapplied = await verify("--", "node", "read.js");
+		expect(unapplied.stdout).toContain(
+			"node read.js  inconclusive  not run, because a migration was not applied\n",
+		);
+		expect(unapplied.code).toBe(1);
+		await expectUntouched(before);
+	});
+
+	it("no test under Bun finds a way to the linked branch in the files that Bun loads", async () => {
+		const before = await listBranches();
+		// `.neon` is one level up, so the CLI itself reads none of the files that Bun loads here.
+		const app = join(cwd, "bun-project/app");
+		const write = (path: string, contents: string) => {
+			mkdirSync(dirname(join(app, path)), { recursive: true });
+			writeFileSync(join(app, path), contents);
+		};
+		for (const name of ["bun", "pg", "typescript"]) {
+			mkdirSync(join(app, "node_modules"), { recursive: true });
+			symlinkSync(
+				resolve(import.meta.dirname, "../node_modules", name),
+				join(app, "node_modules", name),
+			);
+		}
+		write(
+			"package.json",
+			'{ "packageManager": "bun@1.4.4", "scripts": { "test": "bun test" } }',
+		);
+		write("tsconfig.json", '{ "files": ["index.ts"] }');
+		write("index.ts", "export const one: number = 1;");
+		write("drizzle.config.ts", 'export default { dialect: "postgresql" };');
+		write("drizzle/0000_due.sql", "ALTER TABLE tasks ADD COLUMN due date");
+		write(
+			"drizzle/meta/_journal.json",
+			JSON.stringify({ entries: [{ tag: "0000_due", when: 1 }] }),
+		);
+		const url = new URL(connectionString);
+		const [endpoint, ...domain] = url.hostname.split(".");
+		const reference = (name: string) => `\${${name}}`;
+		write(
+			".env",
+			`DATABASE_URL="${url}"\nREPORTS_URL="${url}"\nCOLON_URL: ${url}\nNEON_API_KEY=napi_in_the_file\n`,
+		);
+		// In parts, so that no line of the file names the branch and its host together.
+		write(
+			".env.test",
+			`ENDPOINT=${endpoint}\nSPLIT_URL=postgresql://${url.username}:${url.password}@${reference("ENDPOINT")}.${domain.join(".")}${url.pathname}?sslmode=require\nMY_OWN=kept\n`,
+		);
+		write(".env.test.local", `LOCAL_URL='${url}'\n`);
+		write(".env.production", `ELSEWHERE_URL="${url}"\n`);
+		write("other/.env", `ELSEWHERE_URL="${url}"\n`);
+		write(
+			"app.test.ts",
+			`import { spawnSync } from "node:child_process";
+import { expect, test } from "bun:test";
+import pg from "pg";
+const print = "console.log(JSON.stringify(process.env))";
+const child = (cwd: string, NODE_ENV: string) =>
+	JSON.parse(spawnSync(process.execPath, ["-e", print], { cwd, env: { ...process.env, NODE_ENV }, encoding: "utf8" }).stdout);
+const environments = [process.env, child(".", "test"), child(".", "production"), child("other", "test")];
+test("every connection string leads to the temporary branch", async () => {
+	const { NEON_BRANCH_ID } = process.env;
+	expect(NEON_BRANCH_ID).not.toBe("${parent.id}");
+	const urls = environments.flatMap((env) => Object.values(env).filter((value) => value?.startsWith("postgres")));
+	expect(urls.length).toBeGreaterThan(0);
+	for (const connectionString of new Set(urls)) {
+		const client = new pg.Client({ connectionString });
+		await client.connect();
+		const { rows } = await client.query("SELECT current_setting('neon.branch_id') AS id");
+		expect(rows).toEqual([{ id: NEON_BRANCH_ID }]);
+		await client.query("INSERT INTO tasks (id, status, due) VALUES (-1, 'new', now()) ON CONFLICT DO NOTHING");
+		await client.end();
+	}
+	for (const env of environments) {
+		const { REPORTS_URL, COLON_URL, SPLIT_URL, LOCAL_URL, NEON_API_KEY, MY_OWN } = env;
+		expect(env).not.toHaveProperty("ELSEWHERE_URL");
+		expect({ REPORTS_URL, COLON_URL, SPLIT_URL, LOCAL_URL, MY_OWN, KEY: NEON_API_KEY || "" }).toEqual({
+			REPORTS_URL: "", COLON_URL: "", SPLIT_URL: "", LOCAL_URL: "", MY_OWN: "kept", KEY: "",
+		});
+	}
+}, 30_000);`,
+		);
+		const verify = (...args: string[]) =>
+			runCli(
+				[
+					"verify",
+					"--project-id",
+					projectId,
+					"--branch",
+					parent.id,
+					...args,
+				],
+				{
+					cwd: app,
+					contextFile: join(cwd, "bun-project/.neon"),
+					env: FLAG,
+					json: false,
+				},
+			);
+
+		const passed = await verify("--temporary-branch");
+		expect(passed.stdout, passed.stderr).toBe(
+			"0000_due    ok\ntype check  ok\ntests       ok\n",
+		);
+		expect(passed.stderr).toMatch(/Left empty for the tests.*SPLIT_URL/);
+		expect(passed.code).toBe(0);
+		for (const command of [
+			["npm", "test"],
+			["node_modules/bun/bin/bun.exe", "test"],
+		]) {
+			const { stdout, stderr } = await verify(
+				"--temporary-branch",
+				"--",
+				...command,
+			);
+			expect(stdout, stderr).toMatch(/^0000_due .* ok\n.* ok\n$/);
+		}
+		expect(await query("SELECT id FROM tasks WHERE id = -1")).toEqual([]);
+		await expectUntouched(before);
+
+		// On the linked branch, only what belongs to another one is left out.
+		write(
+			".env",
+			"NEON_AUTH_BASE_URL=https://another-branch.example\nNEON_API_KEY=napi_in_the_file\nMY_OWN=kept\n",
+		);
+		write(
+			"app.test.ts",
+			`import { expect, test } from "bun:test";
+test("env", () => {
+	const { NEON_BRANCH_ID, NEON_AUTH_BASE_URL, NEON_API_KEY, MY_OWN } = process.env;
+	expect([NEON_BRANCH_ID, NEON_AUTH_BASE_URL, NEON_API_KEY, MY_OWN]).toEqual(["${parent.id}", undefined, undefined, "kept"]);
+});`,
+		);
+		const linked = await verify();
+		expect(linked.stdout, linked.stderr).toBe(
+			"type check  ok\ntests       ok\n",
+		);
 	});
 
 	it("runs the type check and tests with only the linked branch's environment", async () => {

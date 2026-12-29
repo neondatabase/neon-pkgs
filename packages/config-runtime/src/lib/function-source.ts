@@ -124,12 +124,33 @@ export async function bundleAsIs(
 	return { [name]: await readBundleFile(fn.source) };
 }
 
+// Node's error for a file over 2 GiB gives its size but not its name.
+const nameTooLargeFile =
+	(path: string) =>
+	(cause: unknown): never => {
+		if (
+			cause instanceof RangeError &&
+			"code" in cause &&
+			cause.code === "ERR_FS_FILE_TOO_LARGE"
+		) {
+			throw new PlatformError(
+				ErrorCode.InvalidConfig,
+				`${path} is over 2 GiB, too large to read. A deployed function may hold 1 GiB uncompressed. ` +
+					"Move the file out of the function's source directory.",
+				{ cause },
+			);
+		}
+		throw cause;
+	};
+
 async function readBundleFile(path: string): Promise<Uint8Array> {
 	// One handle for the bytes and the mode, so both describe the same file even if the
 	// path is replaced while the bundle is read.
 	const handle = await open(path, "r");
 	try {
-		const data = new Uint8Array(await handle.readFile());
+		const data = new Uint8Array(
+			await handle.readFile().catch(nameTooLargeFile(path)),
+		);
 		// Keep the public file map byte-only. The mode follows these bytes, not the
 		// path, so replacing a file cannot inherit its executable permission.
 		Object.defineProperty(data, unixMode, {

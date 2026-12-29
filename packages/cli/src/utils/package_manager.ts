@@ -64,17 +64,23 @@ const LOCKFILES: ReadonlyArray<readonly [file: string, pm: PackageManager]> = [
 
 export const LOCKFILE_NAMES = LOCKFILES.map(([file]) => file);
 
+/** The `packageManager` of the package.json in `dir`. */
+export const pinnedPackageManager = (
+	dir: string,
+): PackageManager | undefined => {
+	const pinned = readManifest(dir)?.packageManager;
+	if (typeof pinned !== "string") return undefined;
+	const name = pinned.split("@")[0];
+	return PACKAGE_MANAGERS.find((candidate) => candidate === name);
+};
+
 /**
  * The package manager `dir` is already bound to: its `packageManager` pin, or pnpm for a
  * pnpm workspace or a `node_modules` in pnpm's layout, which npm must never run against.
  */
 const boundPackageManager = (dir: string): PackageManager | undefined => {
-	const pinned = readManifest(dir)?.packageManager;
-	if (typeof pinned === "string") {
-		const name = pinned.split("@")[0];
-		const pm = PACKAGE_MANAGERS.find((candidate) => candidate === name);
-		if (pm !== undefined) return pm;
-	}
+	const pinned = pinnedPackageManager(dir);
+	if (pinned !== undefined) return pinned;
 	return existsSync(join(dir, "pnpm-workspace.yaml")) ||
 		existsSync(join(dir, "node_modules", ".pnpm"))
 		? "pnpm"

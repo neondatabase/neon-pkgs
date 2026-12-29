@@ -1,5 +1,12 @@
 # @neon/effect
 
+## 0.6.2
+
+### Patch Changes
+
+- Updated dependencies [6163211]
+  - @neon/sdk@8.0.2
+
 ## 0.6.1
 
 ### Patch Changes

@@ -15,6 +15,8 @@ export interface RaceOptions<T> {
 	timeoutMs?: number;
 }
 
+const STARVED_AFTER_MS = 500;
+
 /**
  * Runs `calls` while `hold` keeps its locks, releases the locks once every call waits on
  * them, and returns what each call returned, in order. Rejects with a call's own error when
@@ -33,6 +35,21 @@ export async function race<T>(
 	const running: Promise<T>[] = [];
 	let contended = 0;
 	let finishedEarly = false;
+	let queued = 0;
+	let starvedSince: number | undefined;
+	/**
+	 * Whether this call waits for a connection that `hold` and the calls before it keep until the
+	 * release. Something else can use the pool for a moment, so it has to last.
+	 */
+	const isStarved = () => {
+		if (pool.waitingCount <= queued || pool.options.max > contended + 1) {
+			starvedSince = undefined;
+			return false;
+		}
+		starvedSince ??= performance.now();
+		return performance.now() - starvedSince >= STARVED_AFTER_MS;
+	};
+	let starved = false;
 	let failure: unknown;
 	let released = false;
 	try {
@@ -42,6 +59,8 @@ export async function race<T>(
 		// One at a time, because a session does not say which call opened it: two waiting
 		// sessions could belong to the same call.
 		for (const call of calls) {
+			queued = pool.waitingCount;
+			starvedSince = undefined;
 			const promise = (async () => call())();
 			running.push(promise);
 			promise.then(
@@ -52,7 +71,10 @@ export async function race<T>(
 				holder,
 				waiting,
 				timeoutMs,
-				() => settled.length > 0,
+				() => {
+					starved = isStarved();
+					return settled.length > 0 || starved;
+				},
 			);
 			finishedEarly = settled.length > 0;
 			if (reached === undefined || finishedEarly) break;
@@ -77,7 +99,9 @@ export async function race<T>(
 		throw new InconclusiveError(
 			finishedEarly
 				? "A call finished without waiting on the locks taken by `hold`, so the calls did not race. Lock a row or table that every call needs."
-				: `${contended} of ${calls.length} calls waited on the locks taken by \`hold\` within ${timeoutMs} ms. Lock a row or table that every call needs, and give the pool at least ${calls.length + 1} connections.`,
+				: starved
+					? `The pool has ${pool.options.max} connections, and this race needs at least ${calls.length + 1}: one for \`hold\` and one for each call.`
+					: `${contended} of ${calls.length} calls waited on the locks taken by \`hold\` within ${timeoutMs} ms. Lock a row or table that every call needs, and give the pool at least ${calls.length + 1} connections.`,
 			rejected ? { cause: rejected.reason } : undefined,
 		);
 	}

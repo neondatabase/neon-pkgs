@@ -323,6 +323,28 @@ describe("analytics account lookup", () => {
 		}
 	});
 
+	it("keeps the timeout while a rejected token waits to be sent again", async () => {
+		let requests = 0;
+		const api = await listen((_req, res) => {
+			requests += 1;
+			res.writeHead(401, { "content-type": "application/json" });
+			res.end(JSON.stringify({ message: "Unauthorized" }));
+		});
+		try {
+			const { analytics, args } = await setup(api.url);
+
+			analytics.analyticsMiddleware(args);
+			await vi.waitFor(() => expect(requests).toBe(1));
+			const started = Date.now();
+			await analytics.closeAnalytics({ timeout: 300 });
+
+			expect(Date.now() - started).toBeLessThan(500);
+			expect(requests).toBe(1);
+		} finally {
+			await api.close();
+		}
+	});
+
 	it("keeps each retry attempt's attribution when an earlier lookup finishes last", async () => {
 		let releaseFirst: (() => void) | undefined;
 		let secondDone = false;
@@ -414,6 +436,30 @@ describe("CLI Error payload", () => {
 			/^Error: Unknown profile "<redacted profile>"\. Known profiles: <redacted profiles>\./,
 		);
 		expect(JSON.stringify(events)).not.toMatch(/acme-prod|\bbob\b/);
+	});
+});
+
+describe("CLI Error command", () => {
+	it("names the matched command and leaves it out when none matched", async () => {
+		const { analytics, args } = await setup("http://127.0.0.1:1");
+		analytics.initAnalyticsClientMiddleware(args);
+
+		analytics.sendError(
+			new Error("Unknown command: foo"),
+			"UNKNOWN_COMMAND",
+		);
+		analytics.recordCommand(() => ["branches", "get"]);
+		analytics.recordCommand(() => {
+			throw new Error("yargs changed");
+		});
+		analytics.sendError(new Error("boom"), "UNKNOWN_ERROR");
+		await analytics.closeAnalytics();
+
+		const errors = events.filter((event) => event.event === "CLI Error");
+		expect(errors.map(({ properties }) => properties?.command)).toEqual([
+			undefined,
+			"branches get",
+		]);
 	});
 });
 

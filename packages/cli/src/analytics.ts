@@ -34,6 +34,9 @@ const WRITE_KEY = "3SQXn5ejjXWLEJ8xU2PRYhAotLtTaeeV";
 const hasCurrentBranchArgv = (): boolean =>
 	process.argv.includes("--current-branch");
 
+// As in utils/formats.ts, which would be one more module to load for every command.
+const BRANCH_ID = /^br-[a-z0-9]+-[a-z0-9]+-[a-z0-9]+$/;
+
 const ANONYMOUS = "anonymous";
 
 export type AnalyticsIdentity = { userId: string; anonymousId?: string };
@@ -167,6 +170,22 @@ type AnalyticsEventArgs = {
 	template?: string;
 	url?: string;
 	referrer?: unknown;
+	create?: boolean;
+};
+
+let runningCommand: string | undefined;
+
+/**
+ * Names the command for `CLI Error`. `readNames` returns the matched command names, never
+ * `args._`, which on a usage error still holds words the user typed.
+ */
+export const recordCommand = (readNames: () => readonly string[]) => {
+	// Telemetry must never fail a command.
+	try {
+		runningCommand = readNames().join(" ") || undefined;
+	} catch (err) {
+		log.debug("Could not read the matched command: %s", err);
+	}
 };
 
 type InputForm = "positional" | "flag";
@@ -178,6 +197,8 @@ type AnalyticsEventProperties = EventContext & {
 	flags: {
 		output: string | undefined;
 	};
+	/** Whether `link` was asked to create the branch. Left out for other commands. */
+	create_branch?: boolean;
 	input_form?: InputForm;
 	/** Set on `functions add` when it installs a template, so a failure shows that too. */
 	from_template?: true;
@@ -585,7 +606,7 @@ const redactStack = (err: Error): string | undefined => {
 export const getErrorAnalyticsEventProperties = (
 	err: Error,
 	errCode: ErrorCode,
-	context?: EventContext,
+	context?: Partial<EventContext> & { command?: string },
 ) => {
 	const apiError = isNeonApiError(err) ? err : undefined;
 	const requestId = apiError?.headers?.["x-neon-ret-request-id"];
@@ -609,11 +630,10 @@ export const sendError = (err: Error, errCode: ErrorCode) => {
 	if (requestId) {
 		log.debug("Failed request ID: %s", requestId);
 	}
-	const properties = getErrorAnalyticsEventProperties(
-		err,
-		errCode,
-		invocation?.shared,
-	);
+	const properties = getErrorAnalyticsEventProperties(err, errCode, {
+		...invocation?.shared,
+		...(runningCommand ? { command: runningCommand } : {}),
+	});
 	enqueue((analytics, { userId }) => {
 		analytics.track({
 			event: "CLI Error",
@@ -734,7 +754,7 @@ export const takeCommandSuccessExtras = (): CommandSuccessExtras => {
 export const commandSuccessProperties = (
 	args: AnalyticsEventArgs & {
 		projectId?: string;
-		branchId?: string;
+		branchId?: unknown;
 		accountId?: string;
 		authMethod?: string;
 		authData?: string;
@@ -742,7 +762,12 @@ export const commandSuccessProperties = (
 ) => ({
 	...getAnalyticsEventProperties(args),
 	projectId: args.projectId,
-	branchId: args.branchId,
+	// `--branch-id` also takes a name, which people choose themselves. For a command that
+	// doesn't declare it, yargs can parse it as a boolean, a number or an array.
+	branchId:
+		typeof args.branchId === "string" && BRANCH_ID.test(args.branchId)
+			? args.branchId
+			: undefined,
 	accountId: args.accountId,
 	authMethod: args.authMethod,
 	authData: args.authData,
@@ -780,6 +805,9 @@ export const getAnalyticsEventProperties = (
 	return {
 		...shared,
 		command: analyticsCommand(args),
+		...(args._[0] === "link"
+			? { create_branch: args.create === true }
+			: {}),
 		flags: {
 			output: args.output,
 		},

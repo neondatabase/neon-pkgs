@@ -118,11 +118,38 @@ test("a pool too small for every call is inconclusive and names the size it need
 		hold: (client) =>
 			client.query("SELECT 1 FROM workspaces WHERE id = 1 FOR UPDATE"),
 		calls: [update, update],
-		timeoutMs: 200,
+		// Far more than the test may take, because there is nothing to wait for.
+		timeoutMs: 120_000,
 	});
 	await expect(racing).rejects.toThrow(
-		"1 of 2 calls waited on the locks taken by `hold` within 200 ms. Lock a row or table that every call needs, and give the pool at least 3 connections.",
+		"The pool has 2 connections, and this race needs at least 3: one for `hold` and one for each call.",
 	);
+});
+
+test("a busy pool is not too small when the other call uses its own", async () => {
+	const pool = await testPool(seats, { max: 2 });
+	const { Pool: PgPool } = await import("pg");
+	const app = new PgPool({ ...pool.options, max: 1 });
+	const take = "UPDATE workspaces SET seats = seats + 1 WHERE id = 1";
+	try {
+		await race(pool, {
+			hold: (client) =>
+				client.query(
+					"SELECT 1 FROM workspaces WHERE id = 1 FOR UPDATE",
+				),
+			calls: [
+				() => app.query(take),
+				() => {
+					void pool.query("SELECT pg_sleep(0.3)");
+					return pool.query(take);
+				},
+			],
+		});
+		const { rows } = await pool.query("SELECT seats FROM workspaces");
+		expect(rows).toEqual([{ seats: 3 }]);
+	} finally {
+		await app.end();
+	}
 });
 
 test("a call that fails after the release rejects with its own error", async () => {

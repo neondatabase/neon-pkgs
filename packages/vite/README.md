@@ -54,6 +54,20 @@ Startup stops, and names the variable, when one is missing, belongs to a branch 
 
 A Function named `web` is the built frontend, so Vite takes its place. Python Functions are skipped with a warning.
 
+### Variables from the environment
+
+A script or a CI job can run the app with the variables of another branch, although `.env.local` and `.neon` are for the linked one. Set them all in the environment, with `NEON_ENV_SOURCE=process`:
+
+```sh
+neon env pull --branch preview --file .env.preview
+# Add your own variables to .env.preview, in single quotes, then:
+(set -a; . ./.env.preview; NEON_ENV_SOURCE=process npx vite)
+```
+
+The plugin then ignores `.env`, `.env.local` and `.neon`, in development and in a build. Startup stops, and names the variable, when the environment lacks one that `neon.ts` needs. `NEON_ENV_SOURCE` in `.env` or `.env.local` stops startup too.
+
+Only the plugin ignores the files. Vite reads them for `VITE_*`. A `vite.config.ts` that calls `loadEnv` or `process.loadEnvFile()` can still take a value from them, and so can Bun, which loads them on its own.
+
 ## `functionUrl`
 
 ```ts
@@ -114,6 +128,8 @@ project.due; // string
 
 - The input holds the parts that the endpoint declares: `params`, `query`, `payload` and `headers`.
 - Input and result have the types of the JSON. A date is a string, and a branded ID is a plain string.
+- A field that the endpoint doesn't take is a type error, also for a variable. The error names every such field, as `NotTakenByTheEndpoint<"priority">`. The API would drop it without an error. Add the field to the endpoint, or pass only the fields that it takes.
+- An optional field that the endpoint doesn't take passes the type check, such as one in `Partial<Task>`. In development, `call` throws when the JSON payload has it. A build sends it.
 - Cookies are sent. A third argument takes `headers` and `signal`.
 - An error status throws a `CallError` with `endpoint`, `status` and `body`.
 - An endpoint that streams or answers with bytes is left out. Use `fetch` with `functionUrl`.
@@ -166,7 +182,7 @@ Without it, do this in your own code:
 
 ## Build
 
-`vite build` writes static files. The URLs of one Neon branch are part of them, so each branch needs its own build. It uses the variables that `neon env pull` wrote for the linked branch. A dotenv file that sets `NEON_BRANCH_ID` has to agree with `.neon` and the environment. Without one, the environment decides, whatever `.neon` says.
+`vite build` writes static files. The URLs of one Neon branch are part of them, so each branch needs its own build. It uses the variables that `neon env pull` wrote for the linked branch. A dotenv file that sets `NEON_BRANCH_ID` has to agree with `.neon` and the environment. Without one, or with [`NEON_ENV_SOURCE=process`](#variables-from-the-environment), the environment decides, whatever `.neon` says.
 
 When `neon.ts` declares a Function named `web`, it also writes that Function to its `source`:
 

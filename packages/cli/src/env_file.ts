@@ -162,19 +162,22 @@ export type MergeEnvOptions = {
  * Keys present in both are updated in place; keys only in `updates` are appended. A non-existent file is
  * treated as empty. When `managedKeys` is given, any owned key on disk that is absent from
  * `updates` is removed. Returns the keys written and the (managed) keys removed.
+ *
+ * A file whose content stays the same is not written: dev servers such as Vite watch it, and
+ * restart and reload every open page on each write.
  */
 export const mergeEnvFile = (
 	path: string,
 	updates: Record<string, string>,
 	options: MergeEnvOptions = {},
 ): { written: string[]; removed: string[] } => {
-	const original = existsSync(path) ? readFileSync(path, "utf8") : "";
+	const original = existsSync(path) ? readFileSync(path, "utf8") : undefined;
 	const { content, written, removed } = mergeEnvContent(
-		original,
+		original ?? "",
 		updates,
 		options,
 	);
-	writeFileSync(path, content);
+	if (content !== original) writeFileSync(path, content);
 	return { written, removed };
 };
 

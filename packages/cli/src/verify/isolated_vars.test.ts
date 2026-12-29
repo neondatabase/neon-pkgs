@@ -62,6 +62,34 @@ test("tests get the variables of the temporary branch, and nothing of another on
 	});
 });
 
+test("a credential that only a file has is one too, also under another name", () => {
+	const url = (host: string, password: string) =>
+		`postgres://u:${password}@${host}.us-east-2.aws.neon.tech/neondb`;
+	expect(
+		isolatedVars(
+			{
+				OPENAI_API_KEY: "file-token",
+				DB_PASS: "file-password",
+				OWN: "x",
+			},
+			{
+				NEON_AI_GATEWAY_TOKEN: "child-token",
+				DATABASE_URL: url(childHost, "p"),
+			},
+			{
+				stale: [],
+				credentials: [],
+				files: [
+					{
+						NEON_AI_GATEWAY_TOKEN: "file-token",
+						DATABASE_URL: url(parentHost, "file-password"),
+					},
+				],
+			},
+		).emptied,
+	).toEqual(["OPENAI_API_KEY", "DB_PASS"]);
+});
+
 test("a variable that already names the temporary branch stays", () => {
 	const url = `postgres://u:p@${childHost}.us-east-2.aws.neon.tech/neondb`;
 	const vars = { DATABASE_URL: url };

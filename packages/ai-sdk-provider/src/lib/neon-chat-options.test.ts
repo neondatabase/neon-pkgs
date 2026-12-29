@@ -4,6 +4,7 @@ import { NEON_MODELS_DEV_IDS } from "./neon-chat-options.js";
 
 it("keeps retired ids usable as migration keys outside the current catalog", () => {
 	const replacements: Partial<Record<NeonKnownModelId, NeonKnownModelId>> = {
+		"gemini-3-6-flash": "gemini-3-8-flash",
 		"gpt-5": "gpt-5-4",
 		"gpt-5-mini": "gpt-5-4-mini",
 		"gpt-5-nano": "gpt-5-4-nano",

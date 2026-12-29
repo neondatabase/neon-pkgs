@@ -4,10 +4,11 @@ Postgres test helpers for races, statement counts, migration locks and buffers r
 
 This package is new, and its API can change before 1.0.
 
-> **Requirements:** Node.js >= 20.19 and `pg` `^8.16.3`.
+> **Requirements:** Node.js >= 20.19 or Bun, and `pg` `^8.16.3`.
 
 ```sh
-npm install --save-dev @neon/verify pg
+npm install pg
+npm install --save-dev @neon/verify
 ```
 
 | Helper | Returns |
@@ -19,19 +20,111 @@ npm install --save-dev @neon/verify pg
 
 A helper that cannot measure what it promises throws `InconclusiveError`. Its message says what to change.
 
-## `race`
+## A complete example
+
+`book` takes a seat in a workshop. The test gives the last seat to two people at once.
 
 ```ts
+// book.ts
+import { Pool } from "pg";
+
+export const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+
+/** Returns whether there was a seat left. */
+export async function book(workshopId: number) {
+  const { rowCount } = await pool.query(
+    "UPDATE workshops SET seats = seats - 1 WHERE id = $1 AND seats > 0",
+    [workshopId],
+  );
+  return rowCount === 1;
+}
+```
+
+It needs this table:
+
+```sql
+CREATE TABLE workshops (id serial PRIMARY KEY, seats int NOT NULL);
+```
+
+The tests write rows, so give them a database of their own. On Neon that is a branch, which starts with the tables and rows of its parent. In a project that is linked with `neon link`:
+
+```sh
+neon branches create --name test --no-secrets
+neon env pull --branch test --file .env.test.local
+```
+
+`.env.test.local` holds credentials, so keep it out of Git.
+
+Vitest and Bun stop a test after 5 seconds. A race against a remote database, or its error, can take longer, so both examples allow 30 seconds.
+
+### With Vitest
+
+```sh
+npm install --save-dev vitest
+```
+
+```ts
+// vitest.config.ts
+import { existsSync } from "node:fs";
+import { defineConfig } from "vitest/config";
+
+if (existsSync(".env.test.local")) process.loadEnvFile(".env.test.local");
+
+export default defineConfig({ test: { testTimeout: 30_000 } });
+```
+
+```ts
+// book.test.ts
 import { race } from "@neon/verify";
+import { expect, test } from "vitest";
+import { book, pool } from "./book";
 
 test("the last seat goes to one person", async () => {
-  const statuses = await race(pool, {
-    hold: (client) => client.query("SELECT 1 FROM workspaces WHERE id = $1 FOR UPDATE", [id]),
-    calls: [() => join("ana"), () => join("ben")],
+  const { rows } = await pool.query("INSERT INTO workshops (seats) VALUES (1) RETURNING id");
+  const { id } = rows[0];
+  const booked = await race(pool, {
+    hold: (client) => client.query("SELECT 1 FROM workshops WHERE id = $1 FOR UPDATE", [id]),
+    calls: [() => book(id), () => book(id)],
   });
-  expect(statuses.sort()).toEqual([201, 409]);
+  expect(booked.sort()).toEqual([false, true]);
 });
 ```
+
+Run it with `npx vitest run`.
+
+### With Bun
+
+```sh
+bun add pg
+bun add --dev @neon/verify @types/bun
+```
+
+Bun loads `.env.test.local` itself, so it needs no configuration.
+
+```ts
+// book.test.ts
+import { race } from "@neon/verify";
+import { expect, setDefaultTimeout, test } from "bun:test";
+import { book, pool } from "./book";
+
+setDefaultTimeout(30_000);
+
+test("the last seat goes to one person", async () => {
+  const { rows } = await pool.query("INSERT INTO workshops (seats) VALUES (1) RETURNING id");
+  const { id } = rows[0];
+  const booked = await race(pool, {
+    hold: (client) => client.query("SELECT 1 FROM workshops WHERE id = $1 FOR UPDATE", [id]),
+    calls: [() => book(id), () => book(id)],
+  });
+  expect(booked.sort()).toEqual([false, true]);
+});
+```
+
+Run it with `bun test`.
+
+## `race`
+
+The [complete example](#a-complete-example) uses it.
 
 `hold` takes a lock that every call needs. `race` starts the calls one after another, each once the one before it is blocked, then releases the lock. A call that reads stale data before it reaches the lock fails this test on every run.
 
