@@ -9,6 +9,7 @@ import {
 	fillSingleProject,
 	listAllProjectBranches,
 	type ResolvedBranchRef,
+	refOfListed,
 	resolveBranchRef,
 } from "../utils/enrichers.js";
 import { helpEpilogue } from "../utils/help_text.js";
@@ -346,13 +347,7 @@ const loadPolicy = async (props: VerifyProps, branch: ResolvedBranchRef) => {
 						props.apiClient,
 						props.projectId,
 					)
-				).map((listed) => ({
-					branchId: listed.id,
-					branchName: listed.name,
-					usedDefault: false,
-					isDefault: listed.default,
-					isProtected: listed.protected,
-				}))
+				).map(refOfListed)
 			: [branch];
 	const listed = await Promise.all(
 		branches.map((ref) => listedEnvFiles(props, policy, ref, false)),
