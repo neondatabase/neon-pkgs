@@ -110,7 +110,9 @@ function readVariables(
 
 	const missing = keys.filter((key) => !source[key]);
 	if (missing.length > 0) {
-		if (usesProcessEnv) throw incompleteEnvironment(missing);
+		if (usesProcessEnv) {
+			throw incompleteEnvironment(`does not set ${missing.join(", ")}`);
+		}
 		throw new Error(
 			link.branch
 				? `${missing.join(", ")} not set in ${dir}. Run \`neon env pull\`.`
@@ -144,18 +146,25 @@ export function assertServedEnvironment(
 		([slug]) => slugs.has(slug),
 	);
 	const servedConfig = { functions: Object.fromEntries(functions) };
-	if (usesProcessEnv) {
-		// `assertFunctionEnv` would advise setting them in `.env.local`.
-		const missing = missingFunctionEnv(servedConfig, "development");
-		if (missing.length > 0)
-			throw incompleteEnvironment(missing.map(({ key }) => key));
+	if (!usesProcessEnv) {
+		assertFunctionEnv(servedConfig, "development");
+		return;
 	}
-	assertFunctionEnv(servedConfig, "development");
+	// `assertFunctionEnv` would advise setting them in `.env.local`. `neon.ts` can read a
+	// variable of another name for a key, so the message can't name the variable.
+	const missing = missingFunctionEnv(servedConfig, "development").map(
+		({ key, slug }) => `"${key}" of the Function "${slug}"`,
+	);
+	if (missing.length > 0) {
+		throw incompleteEnvironment(
+			`has no value for ${missing.join(", ")} in neon.ts`,
+		);
+	}
 }
 
-const incompleteEnvironment = (missing: readonly string[]) =>
+const incompleteEnvironment = (problem: string) =>
 	new Error(
-		`${ENV_SOURCE} is "process", so .env, .env.local and .neon are not used, and the environment does not set ${[...new Set(missing)].join(", ")}. Set every variable there, or unset ${ENV_SOURCE}.`,
+		`${ENV_SOURCE} is "process", so .env, .env.local and .neon are not used, and the environment ${problem}. Set every variable there, or unset ${ENV_SOURCE}.`,
 	);
 
 function isEnvironmentComplete(): boolean {

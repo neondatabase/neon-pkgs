@@ -342,7 +342,6 @@ test("NEON_ENV_SOURCE=process uses only the environment, whatever the files and 
 	});
 	const { lines, logger } = collectLogs();
 	const { client, origin } = await startApp(root, { customLogger: logger });
-	// Without `fileOnly`.
 	expect(await json(`${client.functionUrl("api")}/environment`)).toEqual({
 		branch: otherBranch.NEON_BRANCH_ID,
 		database: otherBranch.DATABASE_URL,
@@ -366,7 +365,7 @@ test("NEON_ENV_SOURCE=process never fills a gap from a dotenv file", async () =>
 	// `neon.ts` requires GREETING, and `.env.local` has it.
 	stubEnvironment({ DATABASE_URL, NEON_BRANCH_ID, GREETING: "" });
 	await expect(start(root)).rejects.toThrow(
-		"the environment does not set GREETING.",
+		'the environment has no value for "GREETING" of the Function "api" in neon.ts.',
 	);
 });
 
