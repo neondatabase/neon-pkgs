@@ -140,8 +140,11 @@ describe.sequential("e2e — neon env pull against the real API", () => {
 		};
 		await run("link", "--project-id", projectId, "--branch", branchId);
 		const content = readFileSync(file, "utf8");
-		expect(content).toMatch(/^# mine\nPORT=3000 # the web app\n/);
-		expect(content).toMatch(/^DATABASE_URL=/m);
+		// Booleans, because a failed assertion prints its values, and these hold a password.
+		expect(content.startsWith("# mine\nPORT=3000 # the web app\n")).toBe(
+			true,
+		);
+		expect(/^DATABASE_URL=/m.test(content)).toBe(true);
 
 		const lastYear = new Date("2025-01-01T00:00:00Z");
 		utimesSync(file, lastYear, lastYear);
@@ -162,7 +165,7 @@ describe.sequential("e2e — neon env pull against the real API", () => {
 		utimesSync(file, lastYear, lastYear);
 		await run("deploy");
 		expect(statSync(file).mtime).not.toEqual(lastYear);
-		expect(readFileSync(file, "utf8")).toBe(content);
+		expect(readFileSync(file, "utf8") === content).toBe(true);
 	});
 
 	describe.sequential("the pull bundled into link and checkout", () => {
