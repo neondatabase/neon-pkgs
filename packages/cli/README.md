@@ -516,6 +516,8 @@ Branch **id vs name** is detected automatically (a `br-…` value is treated as 
 - **id** — matched strictly by id. A non-existent id is a hard "not found" error (ids are server-assigned, so checkout never creates one, including with `--create`).
 - **name** — matched by name. If the name doesn't exist, pass `--create` to create it (equivalent to `neon branch create --name <name>`: branched from the project's default branch with a read-write compute, or from `neon.ts` when that file is present), then check it out. When the name already exists, `--create` checks out that branch unchanged and prints a `WARNING:` line saying nothing was created; the exit code stays 0. Without `--create`, an interactive terminal offers to create the branch; in CI or with no TTY the error names `--create`.
 
+Creating a branch from `neon.ts` applies the whole file to it, and that includes a deploy of its Functions. While none of the variables that they require is set, `--create` leaves the Functions out: the branch gets its settings and services, and a `WARNING:` line names the variables. Set them and run `neon deploy` when you need the Functions on that branch. Once you pass `--env`, or one of the variables is set in the environment, a missing one is an error and no branch is created, as in `neon deploy`.
+
 The project is resolved through the standard neon chain, each entry winning over the next:
 
 1. `--project-id <id>` flag

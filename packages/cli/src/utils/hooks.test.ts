@@ -121,6 +121,22 @@ describe("loadHookConfig", () => {
 		expect(config?.experimental?.hooks?.checkout?.after).toBe("true");
 	});
 
+	test("loads the hooks while a variable of a Function is unset", async () => {
+		// By its path, because the temporary directory has no node_modules.
+		const { href } = new URL("../../../config/dist/v1.js", import.meta.url);
+		writeFileSync(
+			join(cwd, "neon.ts"),
+			`import { defineConfig } from ${JSON.stringify(href)};
+export default defineConfig({
+	functions: { api: { name: "API", source: "api.ts", env: { KEY: process.env.NEON_TEST_UNSET! } } },
+	experimental: { hooks: { create: { before: "true" } } },
+});
+`,
+		);
+		const config = await loadHookConfig(cwd);
+		expect(config?.experimental?.hooks?.create?.before).toBe("true");
+	});
+
 	// Checking out an *existing* branch must keep working even with a broken neon.ts sitting
 	// in the repo — exactly as it did before hooks existed. A broken policy still surfaces
 	// loudly the moment something that actually depends on it runs (--create, deploy).

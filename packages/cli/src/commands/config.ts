@@ -14,6 +14,7 @@ import {
 	type HookBranch,
 	isPlatformError,
 	type LoadedConfig,
+	missingFunctionEnv,
 	packagesToStage,
 	previewGaWarningForConfig,
 	resolveConfig,
@@ -2419,6 +2420,39 @@ const logPolicyResult = (
 	if (followup) log.info("%s", followup);
 };
 
+/** The variables that a deploy of the Functions to the new branch `name` needs and that are unset. */
+const unsetVariables = (
+	{ config, omittedFunctionEnv }: LoadedConfig,
+	name: string,
+): string[] => [
+	...new Set([
+		...omittedFunctionEnv,
+		...missingFunctionEnv(config, { name, exists: false }).map(
+			({ key }) => key,
+		),
+	]),
+];
+
+/** Whether somebody has set variables for the Functions, in a file or in the environment. */
+const hasVariables = (config: Config, envFile: string | undefined): boolean =>
+	envFile !== undefined ||
+	Object.values(config.functions ?? config.preview?.functions ?? {}).some(
+		({ env }) =>
+			Object.entries(env ?? {}).some(
+				([key, value]) =>
+					(typeof value === "string" || value.required !== false) &&
+					Boolean(process.env[key]),
+			),
+	);
+
+/** The policy without its Functions, and without the triggers that need them. */
+const withoutFunctions = (config: Config): Config => {
+	const { functions: _, triggers: __, preview, ...rest } = config;
+	if (preview === undefined) return rest;
+	const { functions: ___, ...others } = preview;
+	return Object.keys(others).length > 0 ? { ...rest, preview: others } : rest;
+};
+
 /**
  * Create a branch **from** the local `neon.ts` policy. Returns `null` when there is no
  * `neon.ts` on the path from cwd up to the repo root, so `neonctl checkout` can fall back to a
@@ -2430,6 +2464,10 @@ const logPolicyResult = (
  * a policy keyed on `!branch.exists` (the common "only configure new branches" shape) take
  * effect on the very first `checkout` — a bare create + `apply` always saw `exists: true` and
  * skipped that block.
+ *
+ * Applying the policy includes a deploy of its Functions. While none of their variables is set,
+ * nobody has prepared one, so the branch is created without it. Once `env` is passed or a
+ * variable is set, a missing one is an error before the branch is created, as in `deploy`.
  *
  * A branch that was created but whose policy failed to apply is reported through
  * `policyFailure` rather than thrown: the branch is real, so `checkout` still needs to pin it
@@ -2450,22 +2488,49 @@ export const createBranchFromPolicyOnCheckout = async (props: {
 	env?: string;
 }): Promise<{ branchId: string; policyFailure?: string } | null> => {
 	loadEnvFileIfGiven(props.env);
+	const location = {
+		...(props.cwd ? { cwd: props.cwd } : {}),
+		...(props.contextFile ? { contextFile: props.contextFile } : {}),
+	};
 	let config: Config;
 	let configPath: string;
+	let unset: string[];
 	try {
-		({ config, resolvedPath: configPath } = await loadProjectConfig({
-			...(props.cwd ? { cwd: props.cwd } : {}),
-			...(props.contextFile ? { contextFile: props.contextFile } : {}),
-		}));
+		const loaded = await loadProjectConfig({
+			...location,
+			unsetFunctionEnv: "omit",
+		});
+		config = loaded.config;
+		configPath = loaded.resolvedPath;
+		unset = unsetVariables(loaded, props.branchName);
+		if (unset.length > 0 && hasVariables(config, props.env)) {
+			unset = [];
+			// Throws for a variable that was omitted. The create below throws for the others.
+			({ config } = await loadProjectConfig(location));
+		}
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err);
 		if (/Could not find a Neon config file/i.test(message)) return null;
 		throw err;
 	}
 
+	const slugs = Object.keys(
+		config.functions ?? config.preview?.functions ?? {},
+	);
+	const warnFunctionsLeftOut = (branchName: string) => {
+		if (unset.length === 0) return;
+		log.warning(
+			"Branch %s was created without a deploy of the Functions in neon.ts (%s), because these variables are unset: %s. Functions that it has from its parent branch keep running. To deploy yours, set the variables and run `%s deploy`.",
+			branchName,
+			slugs.join(", "),
+			unset.join(", "),
+			getCliName(),
+		);
+	};
+
 	try {
 		const { branchId, branchName, result } = await createBranchFromPolicy(
-			config,
+			unset.length > 0 ? withoutFunctions(config) : config,
 			{
 				projectId: props.projectId,
 				branchName: props.branchName,
@@ -2486,6 +2551,7 @@ export const createBranchFromPolicyOnCheckout = async (props: {
 			branchId,
 		);
 		logPolicyResult(result, { color: props.color !== false });
+		warnFunctionsLeftOut(branchName);
 		await warnDeprecatedPreviewOnCreate(config, {
 			projectId: props.projectId,
 			branchId,
@@ -2505,6 +2571,7 @@ export const createBranchFromPolicyOnCheckout = async (props: {
 				err.branchName,
 				err.branchId,
 			);
+			warnFunctionsLeftOut(err.branchName);
 			await warnDeprecatedPreviewOnCreate(config, {
 				projectId: props.projectId,
 				branchId: err.branchId,
