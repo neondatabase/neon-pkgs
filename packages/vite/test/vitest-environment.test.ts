@@ -72,6 +72,14 @@ test("a variable of the shell that would replace one of the linked branch stops 
 	const partly = await runTests(root, { NEON_BRANCH_ID });
 	expect(partly.output).toContain("overrides NEON_BRANCH_ID with");
 	expect(partly.code).toBe(1);
+
+	// An app can load only what its tests need.
+	const databases = await testApp(
+		'(({ DATABASE_URL, DATABASE_URL_UNPOOLED }) => ({ DATABASE_URL, DATABASE_URL_UNPOOLED }))(loadEnv("test", import.meta.dirname, ""))',
+	);
+	const selected = await runTests(databases, { DATABASE_URL });
+	expect(selected.output).toContain("overrides DATABASE_URL with");
+	expect(selected.code).toBe(1);
 });
 
 test.each<[string, Record<string, string>, string]>([
@@ -124,8 +132,11 @@ test("a test database in .env.test.local or vite.config.ts is on purpose", async
 
 test("tests that do not load .env.local can use any database", async () => {
 	const root = await testApp("{}");
-	const { DATABASE_URL } = otherBranch;
-	const { code, output } = await runTests(root, { DATABASE_URL });
-	expect(output).toContain(`the test uses undefined ${DATABASE_URL}`);
+	const { DATABASE_URL, NEON_BRANCH_ID } = otherBranch;
+	const { code, output } = await runTests(root, {
+		DATABASE_URL,
+		NEON_BRANCH_ID,
+	});
+	expect(output).toContain(`the test uses ${NEON_BRANCH_ID} ${DATABASE_URL}`);
 	expect(code).toBe(0);
 });

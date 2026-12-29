@@ -57,6 +57,10 @@ Startup stops, and names the variable, when one is missing, belongs to a branch 
 Tests that write to the linked branch need the variables of `.env.local`, for example with `loadEnv` in `vite.config.ts`:
 
 ```ts
+import { neon } from "@neon/vite";
+import { loadEnv } from "vite";
+import { defineConfig } from "vitest/config";
+
 export default defineConfig({
   plugins: [neon()],
   test: { env: loadEnv("test", import.meta.dirname, "") },

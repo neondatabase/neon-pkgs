@@ -76,7 +76,7 @@ const branchKeys = ({ config }: Project): string[] =>
 /**
  * Fails when tests would run on two branches: some of the variables in `used`, which the tests
  * get, are from the dotenv files, and the environment replaces others. `neon verify` sets every
- * variable of a temporary branch, and an empty one for a service that the branch lacks.
+ * variable of a temporary branch, so none is from the files then.
  */
 export function assertTestEnvironment(
 	project: Project,
@@ -84,12 +84,9 @@ export function assertTestEnvironment(
 ): void {
 	const { dotenv } = project;
 	const { id } = NEON_ENV_VAR_KEYS.branch;
-	// The files are not there, as in CI, or the tests don't load them.
-	if (!dotenv[id] || used[id] === undefined) return;
 	const keys = branchKeys(project).filter((key) => dotenv[key]);
-	const isOtherBranch = used[id] !== dotenv[id];
-	if (isOtherBranch && keys.every((key) => process.env[key] !== undefined))
-		return;
+	const isFromFiles = (key: string) =>
+		used[key] === dotenv[key] && process.env[key] !== dotenv[key];
 	// A value that only the tests have is on purpose, from `.env.test.local` or `vite.config.ts`.
 	const overridden = keys.filter(
 		(key) =>
@@ -97,7 +94,9 @@ export function assertTestEnvironment(
 			used[key] !== dotenv[key] &&
 			used[key] === process.env[key],
 	);
-	if (overridden.length > 0) throw overrideError(overridden);
+	const isLinkedBranch = used[id] !== undefined && used[id] === dotenv[id];
+	if (overridden.length > 0 && (isLinkedBranch || keys.some(isFromFiles)))
+		throw overrideError(overridden);
 }
 
 const overrideError = (keys: string[]) =>
