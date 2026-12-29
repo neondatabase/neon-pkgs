@@ -2,4 +2,4 @@
 "neon": patch
 ---
 
-`neon checkout <name> --create` now works before the variables that your Functions declare with `required: true` are set. It creates the branch with the settings and services of `neon.ts`, leaves the Functions out, and names the variables to set for `neon deploy`. With `--env`, or when some of the variables are set, a missing one is still an error.
+`neon checkout <name> --create` now creates the branch when none of the variables that your Functions require is set. It applies the rest of `neon.ts`, leaves out the Functions and their triggers, and names the variables in a warning. With `--env`, or with some of the variables set, a missing one is still an error.

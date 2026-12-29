@@ -98,6 +98,8 @@ export const builder = (argv: yargs.Argv) =>
 				describe:
 					"Create the named branch if it does not exist, then check it out. " +
 					"New branches start from the parent set in neon.ts, else the project's default branch. " +
+					"neon.ts is applied to a new branch, including its Functions. While none of the variables they require is set, " +
+					"and without --env, they are left out with a warning. " +
 					"An existing branch is checked out unchanged.",
 				type: "boolean",
 				default: false,

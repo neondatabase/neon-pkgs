@@ -128,7 +128,7 @@ export default defineConfig({
 		);
 		expect(code, stderr).toBe(0);
 		expect(stderr).toContain(
-			`WARNING: Branch ${name} was created without a deploy of the Functions in neon.ts (api), because these variables are unset: NEON_E2E_FIRST, NEON_E2E_SECOND.`,
+			`WARNING: The Functions in neon.ts (api) and their triggers were not deployed to branch ${name}, because these variables are unset: NEON_E2E_FIRST, NEON_E2E_SECOND.`,
 		);
 		expect(pinned()).toBe(name);
 		const branch = (await branches()).find((one) => one.name === name);

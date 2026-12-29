@@ -2512,9 +2512,9 @@ export const createBranchFromPolicyOnCheckout = async (props: {
 	const warnFunctionsLeftOut = (branchName: string) => {
 		if (unset.length === 0) return;
 		log.warning(
-			"Branch %s was created without a deploy of the Functions in neon.ts (%s), because these variables are unset: %s. Functions that it has from its parent branch keep running, with the variables of that branch. To deploy yours, set the variables and run `%s deploy`.",
-			branchName,
+			"The Functions in neon.ts (%s) and their triggers were not deployed to branch %s, because these variables are unset: %s. To deploy them, set the variables and run `%s deploy`, with `--env <file>` if they are in a file. Functions inherited from the parent branch keep running with the parent's variables.",
 			Object.keys(authoredFunctions(config)).join(", "),
+			branchName,
 			unset.join(", "),
 			getCliName(),
 		);
