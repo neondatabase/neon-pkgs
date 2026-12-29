@@ -230,6 +230,10 @@ describe("neon functions add and new", { timeout: 60_000 }, () => {
 			config: { path: "neon.ts", action: "created" },
 		});
 		expect(read("neon.ts")).toContain('source: "./functions/notes.ts"');
+		const other = await add(["b", "--config", "neon.ts"], UNREACHABLE);
+		expect(other.stderr).toContain(
+			"neon functions add b --template <id> --config neon.ts\n",
+		);
 		const again = await add(["notes"], UNREACHABLE);
 		expect(again.code).toBe(1);
 		expect(again.stderr).not.toContain("remove notes");

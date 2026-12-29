@@ -64,6 +64,7 @@ import {
 	ensureConfigPackages,
 	installCommandFrom,
 	missingDependencies,
+	shellQuote,
 } from "./config.js";
 import { functionAddHandler } from "./config_add_options.js";
 import { displayPath } from "./env_output.js";
@@ -857,12 +858,13 @@ const addFunction = async (props: NewFunctionProps): Promise<void> => {
 		if (!added) return;
 		if (!interactive && !isOwnCode) {
 			log.info(
-				"%s has no template. If you wanted one, remove %s from %s, then run: %s functions add %s --template <id>",
+				"%s has no template. If you wanted one, remove %s from %s, then run: %s functions add %s --template <id>%s",
 				slug,
 				slug,
 				displayPath(added.configPath, process.cwd()),
 				getCliName(),
 				slug,
+				props.config ? ` --config ${shellQuote(props.config)}` : "",
 			);
 		}
 		printOwnFunction(props, added);
