@@ -3,6 +3,7 @@ import {
 	type CallArguments,
 	CallError,
 	type CallOptions,
+	type InputOfEvery,
 	readBody,
 	send,
 } from "./call.js";
@@ -20,9 +21,9 @@ export interface AsUserOptions {
 /** Sends requests that the API refuses when they no longer come from the same user. */
 export interface UserClient {
 	/** `call`, as this user. */
-	call: <Name extends EndpointName>(
+	call: <Name extends EndpointName, Given = InputOfEvery<Name>>(
 		name: Name,
-		...args: CallArguments<Name>
+		...args: CallArguments<Name, Given>
 	) => Promise<Result<Name>>;
 	/** `fetch` for a Function other than `api`, with a token instead of the session cookie. */
 	fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
@@ -56,9 +57,9 @@ export function asUser(
 			end();
 	};
 
-	function call<Name extends EndpointName>(
+	function call<Name extends EndpointName, Given = InputOfEvery<Name>>(
 		name: Name,
-		...args: CallArguments<Name>
+		...args: CallArguments<Name, Given>
 	): Promise<Result<Name>>;
 	async function call(
 		name: string,

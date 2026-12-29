@@ -78,14 +78,17 @@ export function browserModules({
 				return `export const functions = ${JSON.stringify(functions)}, apiByOrigin = ${JSON.stringify(apiByOrigin)};`;
 			}
 			if (id === `\0${ENDPOINTS_MODULE}`) {
+				const checksFields = this.environment.mode === "dev";
+				const constants = `export const checksFields = ${checksFields}`;
 				const { name, path } = api();
 				if (!existsSync(path)) {
 					const problem = `there is no API definition at ${name}. Create it, or set the \`api\` option of the neon() plugin.`;
-					return `export const endpoints = {}, problem = ${JSON.stringify(problem)};`;
+					return `${constants}, endpoints = {}, problem = ${JSON.stringify(problem)};`;
 				}
 				const { endpoints, files } = await readEndpoints(
 					projectDir(),
 					path,
+					{ withSchemas: checksFields },
 				);
 				for (const file of files) this.addWatchFile(file);
 				for (const [endpoint, { path }] of Object.entries(endpoints)) {
@@ -95,7 +98,7 @@ export function browserModules({
 						);
 					}
 				}
-				return `export const endpoints = ${JSON.stringify(endpoints)}, problem = undefined;`;
+				return `${constants}, endpoints = ${JSON.stringify(endpoints)}, problem = undefined;`;
 			}
 		},
 	};

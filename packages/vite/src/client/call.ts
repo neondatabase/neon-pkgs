@@ -1,6 +1,8 @@
-import { endpoints, problem } from "virtual:neon/endpoints";
+import { checksFields, endpoints, problem } from "virtual:neon/endpoints";
 import type { EndpointName, Input, Result } from "./endpoints.js";
+import { findUnknownField } from "./find-unknown-field.js";
 import { knownUrl } from "./function-url.js";
+import type { UnknownFields } from "./unknown-fields.js";
 
 export interface CallOptions {
 	/** Added to the headers of the request. */
@@ -23,7 +25,7 @@ export class CallError extends Error {
 }
 
 /** An input that fits each endpoint in `Name`, for a name that is only known at runtime. */
-type InputOfEvery<Name extends EndpointName> = (
+export type InputOfEvery<Name extends EndpointName> = (
 	Name extends EndpointName
 		? (input: Input<Name>) => void
 		: never
@@ -31,11 +33,19 @@ type InputOfEvery<Name extends EndpointName> = (
 	? Every
 	: never;
 
-/** What follows the name of the endpoint. */
-export type CallArguments<Name extends EndpointName> =
+/** What follows the name of the endpoint. `Given` is the type of the value that is passed. */
+export type CallArguments<
+	Name extends EndpointName,
+	Given = InputOfEvery<Name>,
+> =
 	unknown extends InputOfEvery<Name>
 		? [input?: undefined, options?: CallOptions]
-		: [input: InputOfEvery<Name>, options?: CallOptions];
+		: [
+				input: InputOfEvery<Name> &
+					Given &
+					UnknownFields<Given, InputOfEvery<Name>>,
+				options?: CallOptions,
+			];
 
 export interface AnyInput {
 	params?: Record<string, unknown>;
@@ -49,9 +59,9 @@ export interface AnyInput {
  *
  * @throws {CallError} when the API answers with an error status.
  */
-export function call<Name extends EndpointName>(
+export function call<Name extends EndpointName, Given = InputOfEvery<Name>>(
 	name: Name,
-	...args: CallArguments<Name>
+	...args: CallArguments<Name, Given>
 ): Promise<Result<Name>>;
 export function call(
 	name: string,
@@ -99,8 +109,16 @@ export async function send(
 		else {
 			const { contentType, encoding } = endpoint.payload;
 			headers.set("content-type", contentType);
-			if (encoding === "Json") body = JSON.stringify(payload);
-			else if (typeof payload === "string") body = payload;
+			if (encoding === "Json") {
+				body = JSON.stringify(payload);
+				if (checksFields && endpoint.payload.schema) {
+					const path = findUnknownField(
+						JSON.parse(body),
+						endpoint.payload.schema,
+					);
+					if (path) throw unknownField(name, path);
+				}
+			} else if (typeof payload === "string") body = payload;
 			else {
 				body = new URLSearchParams();
 				addSearch(body, payload);
@@ -121,6 +139,15 @@ export async function send(
 	const result = await readBody(response);
 	if (!response.ok) throw new CallError(name, response.status, result);
 	return result;
+}
+
+function unknownField(name: string, path: (string | number)[]): TypeError {
+	const place = path.map((key) =>
+		typeof key === "number" ? `[${key}]` : `.${key}`,
+	);
+	return new TypeError(
+		`call: ${name} does not take ${JSON.stringify(path.at(-1))}, at payload${place.join("")}. Add it to the payload of the endpoint, or leave it out.`,
+	);
 }
 
 function pathOf(path: string, params: Record<string, unknown>): string {

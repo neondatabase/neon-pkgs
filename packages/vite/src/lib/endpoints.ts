@@ -2,6 +2,7 @@ import { mkdir, rm } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import * as esbuild from "esbuild";
+import type { PayloadSchema } from "../client/find-unknown-field.js";
 
 export type Endpoint =
 	| {
@@ -11,6 +12,8 @@ export type Endpoint =
 			payload?: {
 				contentType: string;
 				encoding: "FormUrlEncoded" | "Json" | "Multipart" | "Text";
+				/** Only in development, for a payload in JSON. */
+				schema?: PayloadSchema;
 			};
 	  }
 	| { path: string; unsupported: string };
@@ -29,6 +32,7 @@ export interface EndpointManifest {
 export async function readEndpoints(
 	projectDir: string,
 	apiPath: string,
+	{ withSchemas }: { withSchemas: boolean },
 ): Promise<EndpointManifest> {
 	// Inside node_modules, the packages left out of the bundle resolve from the project.
 	const outDir = join(projectDir, "node_modules/.neon-vite");
@@ -45,7 +49,10 @@ export async function readEndpoints(
 			packages: "external",
 			platform: "node",
 			stdin: {
-				contents: describeApi(`./${relative(projectDir, apiPath)}`),
+				contents: describeApi(
+					`./${relative(projectDir, apiPath)}`,
+					withSchemas,
+				),
 				resolveDir: projectDir,
 			},
 		});
@@ -63,7 +70,8 @@ export async function readEndpoints(
 	}
 }
 
-const describeApi = (apiPath: string) => `
+const describeApi = (apiPath: string, withSchemas: boolean) => `
+import { Schema } from "effect";
 import { HttpApi, HttpApiSchema } from "effect/http-api";
 import * as definition from ${JSON.stringify(apiPath)};
 
@@ -92,6 +100,9 @@ function describe({ method, path, payload }, successes) {
 	if (!first || method === "GET" || method === "HEAD" || method === "OPTIONS") return { method, path };
 	const { _tag: encoding, contentType } = first.encoding;
 	if (encoding === "Stream" || encoding === "Uint8Array") return { path, unsupported: "takes bytes or a stream" };
-	return { method, path, payload: { contentType, encoding } };
+	const schema = ${withSchemas} && encoding === "Json"
+		? Schema.toJsonSchemaDocument(Schema.toCodecJson(Schema.Union(first.schemas)))
+		: undefined;
+	return { method, path, payload: { contentType, encoding, schema } };
 }
 `;
