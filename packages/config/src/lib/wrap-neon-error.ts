@@ -92,8 +92,8 @@ export function wrapNeonError(
 					[
 						`Realtime isn't available for project '${context.projectId}'${context.regionId ? `, which is in ${context.regionId}` : ""}.`,
 						apiSummaryWithRequestId,
-						"If you don't need Realtime, remove it from neon.ts. Otherwise create a project in a region that has it, such as with `neon link`, because a project can't change its region:",
-						"https://neon.com/docs/introduction/regions#product-availability",
+						"If you don't need Realtime, remove it from neon.ts. Otherwise use `neon link` to create a project in a region that has it, because a project can't change its region. The new project starts without your data.",
+						"Availability by region: https://neon.com/docs/introduction/regions#product-availability",
 					].join(" "),
 					{ cause: err, details: httpDetails(context, httpInfo) },
 				);
