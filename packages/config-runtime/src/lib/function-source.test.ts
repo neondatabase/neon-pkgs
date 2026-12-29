@@ -4,6 +4,7 @@ import {
 	mkdtempSync,
 	rmSync,
 	symlinkSync,
+	truncateSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -130,6 +131,21 @@ describe("bundleAsIs", () => {
 				["browser/data.txt", 0o644],
 			]),
 		);
+	});
+
+	test("names a file too large to read", async () => {
+		const source = buildDir({
+			"index.mjs": "export default {};",
+			"data/model.bin": "",
+		});
+		const large = join(source, "data/model.bin");
+		// Sparse, so it takes no disk space.
+		truncateSync(large, 3 * 1024 ** 3);
+
+		await expect(bundleAsIs(noneFn(source))).rejects.toMatchObject({
+			name: "PlatformError",
+			message: expect.stringContaining(`${large} is over 2 GiB`),
+		});
 	});
 
 	test("an entry replaced in the file map does not inherit the file's mode", async () => {

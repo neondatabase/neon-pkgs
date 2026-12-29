@@ -6,6 +6,8 @@ type Branch = { id: string; name: string; project_id: string };
 export type NeonApiServer = {
 	url: string;
 	reject: (accessToken: string) => void;
+	/** Answers the next request 401 whatever its token, then accepts the token again. */
+	rejectNext: () => void;
 	rejectAll: (value: boolean) => void;
 	failUserLookup: (value: boolean) => void;
 	addBranch: (branch: Branch) => void;
@@ -28,6 +30,7 @@ export const startNeonApiServer = async (
 	const deleted: string[] = [];
 	const seen: string[] = [];
 	let rejectAll = false;
+	let rejectNext = false;
 	let failUserLookup = false;
 	let ssoStepUpUrl: string | undefined;
 
@@ -54,6 +57,10 @@ export const startNeonApiServer = async (
 			return json(res, 404, { message: "Not Found" });
 		}
 
+		if (rejectNext) {
+			rejectNext = false;
+			return json(res, 401, { message: "Unauthorized" });
+		}
 		if (rejectAll || token === "" || rejected.has(token)) {
 			return json(res, 401, { message: "Unauthorized" });
 		}
@@ -110,6 +117,9 @@ export const startNeonApiServer = async (
 		url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
 		reject: (accessToken: string) => {
 			rejected.add(accessToken);
+		},
+		rejectNext: () => {
+			rejectNext = true;
 		},
 		rejectAll: (value: boolean) => {
 			rejectAll = value;

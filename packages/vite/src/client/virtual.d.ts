@@ -11,4 +11,6 @@ declare module "virtual:neon/endpoints" {
 		import("../lib/endpoints.js").Endpoint
 	>;
 	export const problem: string | undefined;
+	/** False in a build, which leaves out the code for it. */
+	export const checksFields: boolean;
 }

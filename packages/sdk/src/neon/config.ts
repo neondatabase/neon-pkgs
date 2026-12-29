@@ -37,6 +37,8 @@ export interface NeonConfig<Throw extends boolean = false> {
 	 * Number of automatic retries on always-safe statuses (423/429/503), and on a
 	 * `GET` whose connection dropped before a response. Default 2. Covers each list page
 	 * and each readiness poll; a poll's retries count against `wait.timeoutMs`.
+	 * A 401 to an OAuth token is retried once, after a second; a 401 to an API key
+	 * (`napi_…`) is not retried.
 	 * `0` disables retries. Non-integer, negative, `NaN`, or `Infinity` throws a
 	 * `"client"`-kind error at construction.
 	 */

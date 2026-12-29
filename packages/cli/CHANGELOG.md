@@ -1,5 +1,39 @@
 # neon
 
+## 9.26.0
+
+### Minor Changes
+
+- ebbb92e: `neon link --branch <name> --create` links a project and checks out a new branch in one step, also for a project that the same command creates with `--project-name` and `--region-id`.
+
+### Patch Changes
+
+- 8580c63: `neon checkout <name> --create` now creates the branch when none of the variables that your Functions require is set. It applies the rest of `neon.ts`, leaves out the Functions and their triggers, and names the variables in a warning. With `--env`, or with some of the variables set, a missing one is still an error.
+- d3804db: `neon env pull`, `deploy`, `link`, `checkout` and the other commands that pull variables no longer write a `.env` file whose content stays the same. A dev server that watches the file, such as Vite, keeps running, and open pages keep their state.
+- d71ce81: When Realtime isn't available for a project, the error of `neon deploy`, `neon env pull` and other commands names the project's region, says what to do and links to the availability by region, instead of asking you to check the project and the API key.
+- Updated dependencies [d71ce81]
+  - @neon/config@1.20.2
+  - @neon/config-runtime@1.18.4
+
+## 9.25.2
+
+### Patch Changes
+
+- f635bb4: A signed-in command whose request is answered 401 sends it once more after a second, because the Neon API can reject a valid token for a moment. Before, the CLI refreshed the login on the first 401. A 401 to an API key (`napi_…`) is still reported at once.
+- Updated dependencies [6163211]
+  - @neon/sdk@8.0.2
+  - @neon/config@1.20.1
+  - @neon/config-runtime@1.18.3
+
+## 9.25.1
+
+### Patch Changes
+
+- f3618e5: Update `semver` and `diff` to versions that fix published security advisories.
+- f2ff6ec: A prebuilt function (`--no-bundle`, or `bundler: "none"`) whose source has a file over 2 GiB fails with an error that names the file. Before, it failed with `File size (...) is greater than 2 GiB`.
+- Updated dependencies [f2ff6ec]
+  - @neon/config-runtime@1.18.2
+
 ## 9.25.0
 
 ### Minor Changes

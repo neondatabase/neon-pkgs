@@ -1,5 +1,24 @@
 # @neondatabase/config-runtime
 
+## 1.18.4
+
+### Patch Changes
+
+- Updated dependencies [d71ce81]
+  - @neon/config@1.20.2
+
+## 1.18.3
+
+### Patch Changes
+
+- @neon/config@1.20.1
+
+## 1.18.2
+
+### Patch Changes
+
+- f2ff6ec: A prebuilt function (`--no-bundle`, or `bundler: "none"`) whose source has a file over 2 GiB fails with an error that names the file. Before, it failed with `File size (...) is greater than 2 GiB`.
+
 ## 1.18.1
 
 ### Patch Changes

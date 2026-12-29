@@ -14,6 +14,7 @@ import {
 	type HookBranch,
 	isPlatformError,
 	type LoadedConfig,
+	missingFunctionEnv,
 	packagesToStage,
 	previewGaWarningForConfig,
 	resolveConfig,
@@ -2420,6 +2421,47 @@ const logPolicyResult = (
 };
 
 /**
+ * The unset variables because of which the new branch `branchName` gets no Functions. None once
+ * a deploy was prepared, with `--env` or with a variable in the environment: then a missing one
+ * is an error, so that one forgotten secret in CI doesn't skip the deploy.
+ */
+const unpreparedVariables = (
+	config: Config,
+	{ branchName, env: envFile }: { branchName: string; env?: string },
+): string[] => {
+	// Under another name, a short value such as a fallback of "1" would match by accident.
+	const isFromOutside = (key: string, value: string) =>
+		value === process.env[key] ||
+		(value.length >= 8 && Object.values(process.env).includes(value));
+	const prepared =
+		envFile !== undefined ||
+		Object.values(authoredFunctions(config)).some(({ env }) =>
+			Object.entries(env ?? {}).some(([key, entry]) => {
+				const value =
+					typeof entry === "string"
+						? entry
+						: entry.required === true && entry.value;
+				return value ? isFromOutside(key, value) : false;
+			}),
+		);
+	if (prepared) return [];
+	const target = { name: branchName, exists: false };
+	return [
+		...new Set(missingFunctionEnv(config, target).map(({ key }) => key)),
+	];
+};
+
+const authoredFunctions = (config: Config) =>
+	config.functions ?? config.preview?.functions ?? {};
+
+const withoutFunctions = (config: Config): Config => {
+	const { functions: _, triggers: __, preview, ...rest } = config;
+	if (preview === undefined) return rest;
+	const { functions: ___, ...others } = preview;
+	return Object.keys(others).length > 0 ? { ...rest, preview: others } : rest;
+};
+
+/**
  * Create a branch **from** the local `neon.ts` policy. Returns `null` when there is no
  * `neon.ts` on the path from cwd up to the repo root, so `neonctl checkout` can fall back to a
  * bare branch create.
@@ -2430,6 +2472,9 @@ const logPolicyResult = (
  * a policy keyed on `!branch.exists` (the common "only configure new branches" shape) take
  * effect on the very first `checkout` — a bare create + `apply` always saw `exists: true` and
  * skipped that block.
+ *
+ * Applying the policy includes a deploy of its Functions, which {@link unpreparedVariables} can
+ * leave out.
  *
  * A branch that was created but whose policy failed to apply is reported through
  * `policyFailure` rather than thrown: the branch is real, so `checkout` still needs to pin it
@@ -2463,9 +2508,21 @@ export const createBranchFromPolicyOnCheckout = async (props: {
 		throw err;
 	}
 
+	const unset = unpreparedVariables(config, props);
+	const warnFunctionsLeftOut = (branchName: string) => {
+		if (unset.length === 0) return;
+		log.warning(
+			"The Functions in neon.ts (%s) and their triggers were not deployed to branch %s, because these variables are unset: %s. To deploy them, set the variables and run `%s deploy`, with `--env <file>` if they are in a file. Functions inherited from the parent branch keep running with the parent's variables.",
+			Object.keys(authoredFunctions(config)).join(", "),
+			branchName,
+			unset.join(", "),
+			getCliName(),
+		);
+	};
+
 	try {
 		const { branchId, branchName, result } = await createBranchFromPolicy(
-			config,
+			unset.length > 0 ? withoutFunctions(config) : config,
 			{
 				projectId: props.projectId,
 				branchName: props.branchName,
@@ -2486,6 +2543,7 @@ export const createBranchFromPolicyOnCheckout = async (props: {
 			branchId,
 		);
 		logPolicyResult(result, { color: props.color !== false });
+		warnFunctionsLeftOut(branchName);
 		await warnDeprecatedPreviewOnCreate(config, {
 			projectId: props.projectId,
 			branchId,
@@ -2505,6 +2563,7 @@ export const createBranchFromPolicyOnCheckout = async (props: {
 				err.branchName,
 				err.branchId,
 			);
+			warnFunctionsLeftOut(err.branchName);
 			await warnDeprecatedPreviewOnCreate(config, {
 				projectId: props.projectId,
 				branchId: err.branchId,

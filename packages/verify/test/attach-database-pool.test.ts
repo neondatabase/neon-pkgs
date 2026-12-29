@@ -1,9 +1,9 @@
 // Here and not in `@neon/functions`, because this package starts a Postgres.
 import { Pool, type PoolClient } from "pg";
-import { afterEach, beforeEach, expect, inject, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { attachDatabasePool } from "../../functions/src/index.js";
+import { connectionString } from "./pool.js";
 
-const connectionString = inject("postgresUrl");
 const onUnexpectedError = vi.fn<(err: Error) => void>();
 let admin: Pool;
 let pool: Pool;

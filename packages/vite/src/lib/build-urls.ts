@@ -58,11 +58,13 @@ export function buildUrls(
  * a deploy can upload the one of whoever started it.
  */
 function readBranch(project: Project): Record<string, string | undefined> {
-	if (project.dotenv[ID]) return branchIdentity(project);
+	if (project.usesProcessEnv || project.dotenv[ID]) {
+		return branchIdentity(project);
+	}
 	const missing = [ID, SUFFIX].filter((name) => !process.env[name]);
 	if (missing.length > 0) {
 		throw new Error(
-			`The build does not know which Neon branch the pages call, because ${missing.join(" and ")} ${missing.length > 1 ? "are" : "is"} not set. On your computer, run \`neon link\` and \`neon env pull\` in ${project.dir}. On another host, set ${ID} and ${SUFFIX} to the values that \`neon env pull\` writes for the branch.`,
+			`The build does not know which Neon branch the pages call, because ${missing.join(" and ")} ${missing.length > 1 ? "are" : "is"} not set. On your computer, run \`neon link\` and \`${project.setupCommand ?? "neon env pull"}\` in ${project.dir}. On another host, set ${ID} and ${SUFFIX} to the values that \`neon env pull\` writes for the branch.`,
 		);
 	}
 	return { [ID]: process.env[ID], [SUFFIX]: process.env[SUFFIX] };

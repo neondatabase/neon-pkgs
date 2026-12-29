@@ -81,7 +81,7 @@ const childEnv = (extra: Record<string, string>) => ({
 const run = (args: string[], extra: Record<string, string> = {}) => {
 	const { status, stdout, stderr } = spawnSync(
 		process.execPath,
-		[CLI, ...args, "--no-analytics"],
+		[CLI, "--no-analytics", ...args],
 		{ cwd, encoding: "utf8", env: childEnv({ CI: "true", ...extra }) },
 	);
 	return { code: status, stdout, stderr };
@@ -574,12 +574,43 @@ describe("neon verify with NEON_EXPERIMENTAL=1", { timeout: 60_000 }, () => {
 		}
 	});
 
+	test("the help leaves out the name of the default", () => {
+		const { stdout } = run(["verify", "--help"], FLAG);
+		expect(stdout).toContain("--in-place");
+		expect(stdout).not.toContain("--temporary-branch");
+	});
+
 	test.each([
 		[
 			["--migration", "--max-blocked", "5"],
 			"--max-blocked needs a duration such as 500ms or 2s.",
 		],
 		[["--migrations"], "--migrations needs a directory."],
+		[
+			["--in-place", "--force", "--branch", ""],
+			"--branch needs the name or ID of a branch.",
+		],
+		[["--migration", "--", "npm", "test"], "--migration runs no command."],
+		[
+			["--migration", "--", "npm", "test", "-h"],
+			"--migration runs no command.",
+		],
+		[["--force"], "--force needs --in-place."],
+		...[
+			["--temporary-branch"],
+			["--migration"],
+			["--migrations", "sql"],
+			["--accept-breaking", "0001"],
+			["--database-name", "app"],
+			["--role-name", "app"],
+		].map((option): [string[], string] => [
+			["--in-place", ...option],
+			`it can't be used with ${option[0]}.`,
+		]),
+		[
+			["--branch", "main", "--project-id", "p", "--", "no-such-tool"],
+			"The command after -- is not on the PATH.",
+		],
 	])("rejects %j", (args, message) => {
 		const { code, stderr } = run(["verify", ...args], {
 			...FLAG,

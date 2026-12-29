@@ -35,6 +35,12 @@ export default defineConfig({ plugins: [neon()] });
 
 The plugin reads the closest `neon.ts`. Link a branch and pull its variables first, with `neon link` and `neon env pull`.
 
+If your app has a command that prepares a branch and writes its variables, name it. Errors about missing variables then say to run it instead of `neon env pull`. It has to be safe to run again, because the error also appears when only `.env.local` is missing:
+
+```ts
+neon({ setupCommand: "npm run setup" });
+```
+
 ## Development
 
 `vite` starts every Function in `neon.ts` in its own process, on its own localhost port:
@@ -53,6 +59,39 @@ The plugin reads the closest `neon.ts`. Link a branch and pull its variables fir
 Startup stops, and names the variable, when one is missing, belongs to a branch other than the linked one, or is overridden by a different value in your shell.
 
 A Function named `web` is the built frontend, so Vite takes its place. Python Functions are skipped with a warning.
+
+### Variables from the environment
+
+A script or a CI job can run the app with the variables of another branch, although `.env.local` and `.neon` are for the linked one. Set them all in the environment, with `NEON_ENV_SOURCE=process`:
+
+```sh
+neon env pull --branch preview --file .env.preview
+# Add your own variables to .env.preview, in single quotes, then:
+(set -a; . ./.env.preview; NEON_ENV_SOURCE=process npx vite)
+```
+
+The plugin then ignores `.env`, `.env.local` and `.neon`, in development and in a build. Startup stops, and names the variable, when the environment lacks one that `neon.ts` needs. `NEON_ENV_SOURCE` in `.env` or `.env.local` stops startup too.
+
+Only the plugin ignores the files. Vite reads them for `VITE_*`. A `vite.config.ts` that calls `loadEnv` or `process.loadEnvFile()` can still take a value from them, and so can Bun, which loads them on its own.
+
+### Tests
+
+Tests that write to the linked branch need the variables of `.env.local`, for example with `loadEnv` in `vite.config.ts`:
+
+```ts
+import { neon } from "@neon/vite";
+import { loadEnv } from "vite";
+import { defineConfig } from "vitest/config";
+
+export default defineConfig({
+  plugins: [neon()],
+  test: { env: loadEnv("test", import.meta.dirname, "") },
+});
+```
+
+Vitest then stops before the first test when the shell overrides some of the branch's variables, such as an exported `DATABASE_URL`. The tests would write to two databases. They run when the environment has every variable of another branch, as with `neon verify`, and in CI without a `.env.local`. To use another database on purpose, unset the variable in the shell and set it in `.env.test.local`.
+
+With `NEON_ENV_SOURCE=process`, the tests run on whatever the environment says. They stop when it lacks one of the branch's variables and they would take that one from `.env.local`. Your own variables are not checked, so set them in the environment too.
 
 ## `functionUrl`
 
@@ -114,6 +153,8 @@ project.due; // string
 
 - The input holds the parts that the endpoint declares: `params`, `query`, `payload` and `headers`.
 - Input and result have the types of the JSON. A date is a string, and a branded ID is a plain string.
+- A field that the endpoint doesn't take is a type error, also for a variable. The error names every such field, as `NotTakenByTheEndpoint<"priority">`. The API would drop it without an error. Add the field to the endpoint, or pass only the fields that it takes.
+- An optional field that the endpoint doesn't take passes the type check, such as one in `Partial<Task>`. In development, `call` throws when the JSON payload has it. A build sends it.
 - Cookies are sent. A third argument takes `headers` and `signal`.
 - An error status throws a `CallError` with `endpoint`, `status` and `body`.
 - An endpoint that streams or answers with bytes is left out. Use `fetch` with `functionUrl`.
@@ -166,7 +207,7 @@ Without it, do this in your own code:
 
 ## Build
 
-`vite build` writes static files. The URLs of one Neon branch are part of them, so each branch needs its own build. It uses the variables that `neon env pull` wrote for the linked branch. A dotenv file that sets `NEON_BRANCH_ID` has to agree with `.neon` and the environment. Without one, the environment decides, whatever `.neon` says.
+`vite build` writes static files. The URLs of one Neon branch are part of them, so each branch needs its own build. It uses the variables that `neon env pull` wrote for the linked branch. A dotenv file that sets `NEON_BRANCH_ID` has to agree with `.neon` and the environment. Without one, or with [`NEON_ENV_SOURCE=process`](#variables-from-the-environment), the environment decides, whatever `.neon` says.
 
 When `neon.ts` declares a Function named `web`, it also writes that Function to its `source`:
 
@@ -178,7 +219,7 @@ functions: {
 }
 ```
 
-`web` serves every file of the build, including images, fonts and `public/`. It compresses text, lets browsers keep hashed files, and answers page requests for unknown paths with `index.html`. Build before `neon deploy`, because the deploy uploads that file.
+`web` serves every file of the build, including images, fonts and `public/`. It compresses text, lets browsers keep hashed files, and answers page requests for unknown paths with `index.html`. An unknown path that ends in an extension, such as `/assets/old.js`, answers 404. So does a route such as `/users/ana.smith`, unless it ends with a slash. The scripts, images and `fetch` calls of a page get 404 for every unknown path, unless they ask for `text/html`. `vite` does the same in development. Build before `neon deploy`, because the deploy uploads that file.
 
 The build fails when browser code imports `neon.ts`, the source of a Function or a file under `server/` or `functions/`, or imports the API definition without `import type`.
 

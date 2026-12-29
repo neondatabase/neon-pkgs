@@ -24,6 +24,48 @@ type ServicesOf<R> = Exclude<
 	Provided
 >;
 
+type IfCovered<Groups, Handlers, Yes, No> = [Handlers] extends [
+	Layer.Layer<Groups, unknown, unknown>,
+]
+	? Yes
+	: No;
+
+type MissingHandlers<Group, Handlers> =
+	Group extends HttpApiGroup.Service<infer Id, infer Name>
+		? IfCovered<
+				Group,
+				Handlers,
+				never,
+				IfCovered<
+					never,
+					Handlers,
+					`No handlers for the group "${Name}" of the API "${Id}"`,
+					never
+				>
+			>
+		: never;
+
+/**
+ * `Handlers` when they cover the groups in `Needed`, or a message that names the missing ones.
+ *
+ * In a generic function, TypeScript can't decide between the two and checks a layer against both.
+ * `undecided` makes the second one accept the layer there. Otherwise its key is `never`, which
+ * leaves only the message. What isn't a layer is compared with the layer type too, and so is the
+ * `unknown` in `Parameters<typeof toFunction>`.
+ */
+type HandlersFor<Needed, Handlers, R> = IfCovered<
+	Needed,
+	Handlers,
+	Layer.Layer<Needed, unknown, R> & Handlers,
+	| MissingHandlers<Needed, Handlers>
+	| { undecided: Layer.Layer<Needed, unknown, R> }[IfCovered<
+			Needed,
+			Handlers,
+			"undecided",
+			IfCovered<never, Handlers, never, "undecided">
+	  >]
+>;
+
 /**
  * Turns an Effect `HttpApi` into a request handler that a Neon Function can export.
  *
@@ -37,9 +79,10 @@ export function toFunction<
 	Id extends string,
 	Groups extends HttpApiGroup.Constraint,
 	R,
+	Handlers = Layer.Layer<HttpApiGroup.ToService<Id, Groups>, unknown, R>,
 >(
 	api: HttpApi.HttpApi<Id, Groups>,
-	handlers: Layer.Layer<HttpApiGroup.ToService<Id, Groups>, unknown, R>,
+	handlers: HandlersFor<HttpApiGroup.ToService<Id, Groups>, Handlers, R>,
 	...[services]: [ServicesOf<R>] extends [never]
 		? [services?: Layer.Layer<never, unknown>]
 		: [services: Layer.Layer<ServicesOf<R>, unknown>]

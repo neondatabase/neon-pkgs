@@ -13,6 +13,7 @@
 // the one place HTTP errors are shaped.
 
 import { Readable } from "node:stream";
+import { setTimeout as delay } from "node:timers/promises";
 import * as raw from "@neon/sdk/raw";
 
 import { type Client, createClient, createConfig } from "@neon/sdk/raw";
@@ -536,6 +537,32 @@ export const retryOnLock = async <T>(fn: () => Promise<T>): Promise<T> => {
 	throw errOut;
 };
 
+const REJECTED_TOKEN_DELAY_MS = 1000;
+
+/**
+ * Send again, once, when the API answers 401 to an OAuth token: it can reject a valid one
+ * for a moment, and did not act on the request. A 401 to a Neon API key (`napi_…`) means
+ * the key is wrong or revoked. The same rule as `createNeonClient`'s in `@neon/sdk`, so
+ * keep it out of {@link cliFetch}, which that client sends through.
+ */
+async function resendRejectedToken<
+	T extends { response?: Response; request?: Request },
+>(authorization: string | null, send: () => Promise<T>): Promise<T> {
+	const first = await send();
+	if (
+		first.response?.status !== 401 ||
+		!/^Bearer (?!napi_)/.test(authorization ?? "")
+	) {
+		return first;
+	}
+	log.debug("The Neon API rejected the token; sending the request again");
+	if (!first.response.bodyUsed) await first.response.body?.cancel();
+	await delay(REJECTED_TOKEN_DELAY_MS, undefined, {
+		signal: first.request?.signal,
+	});
+	return send();
+}
+
 function buildUrl(
 	apiHost: string,
 	path: string,
@@ -633,7 +660,7 @@ export const getApiClient = ({
 	): Promise<ApiResponse<T>> {
 		let result: RawResult<T>;
 		try {
-			result = await run();
+			result = await resendRejectedToken(`Bearer ${apiKey}`, run);
 		} catch (err) {
 			throw networkError(err);
 		}
@@ -710,11 +737,16 @@ export const getApiClient = ({
 				: makeTimedFetch(validateRequestTimeout(params.timeoutMs));
 		let response: Response;
 		try {
-			response = await send(url, {
-				method: params.method,
-				headers,
-				...(payload !== undefined ? { body: payload } : {}),
-			});
+			({ response } = await resendRejectedToken(
+				new Headers(headers).get("Authorization"),
+				async () => ({
+					response: await send(url, {
+						method: params.method,
+						headers,
+						...(payload !== undefined ? { body: payload } : {}),
+					}),
+				}),
+			));
 		} catch (err) {
 			throw networkError(err);
 		}
@@ -757,7 +789,8 @@ export const getApiClient = ({
 			call(() => raw.getCurrentUserOrganizations({ client })),
 		getAuthDetails: (options: { signal?: AbortSignal } = {}) =>
 			call(() => raw.getAuthDetails({ client, signal: options.signal })),
-		getActiveRegions: () => call(() => raw.getActiveRegions({ client })),
+		getActiveRegions: (query: { org_id: string }) =>
+			call(() => raw.getActiveRegions({ client, query })),
 
 		// ─── API keys ────────────────────────────────────────────────────────
 		// Account keys reach everything the account can. Org keys can additionally be

@@ -14,11 +14,22 @@ import type { CommonProps } from "../types.js";
 import type { ResolvedBranchRef } from "../utils/enrichers.js";
 import { resolveConnectionUri } from "../utils/inspect_db.js";
 import {
+	type AppliedMigration,
+	assertJournal,
 	type MigrationSource,
 	pendingMigrations,
+	readApplied,
 	readMigrations,
 	recordMigrations,
+	type SourceMigration,
 } from "./migrations.js";
+import {
+	missingMigrations,
+	removedFromCheckout,
+	removedReason,
+	unknownWarning,
+	withoutOtherJournals,
+} from "./missing_migrations.js";
 import { skippedProjectChecks } from "./project_checks.js";
 import { untilAborted, withChildBranch } from "./rehearsal_branch.js";
 import { breakingReason, type Check } from "./report.js";
@@ -28,6 +39,7 @@ export type RehearseProps = CommonProps & {
 	migrations?: string;
 	databaseName?: string;
 	roleName?: string;
+	"--"?: string[];
 };
 
 type Limits = {
@@ -55,7 +67,11 @@ export const rehearsePendingMigrations = async (
 	limits: Limits,
 	next?: (branch: MigratedBranch, signal: AbortSignal) => Promise<Check[]>,
 ): Promise<Check[]> => {
-	const source = await readMigrations(process.cwd(), props.migrations);
+	const source = await readMigrations(
+		process.cwd(),
+		props.migrations,
+		next !== undefined,
+	);
 	assertNamed(source.migrations, limits.acceptBreaking);
 	if (source.migrations.length === 0 && !next) return [];
 	return withChildBranch(props, parent, async (branchId, signal) => {
@@ -74,33 +90,76 @@ export const rehearsePendingMigrations = async (
 		pool.on("error", () => {});
 		const migrate = async () => {
 			await assertConnectedTo(pool, branchId);
-			const pending = await postgresSaid(pendingMigrations(pool, source));
+			const recorded = await postgresSaid(readApplied(pool, source));
+			assertJournal(source, recorded);
+			const pending = pendingMigrations(source, recorded);
+			const removed = checkMissing(source, recorded, pending);
+			if (removed) return { checks: removed, skipped: "was removed" };
 			const result = await rehearse(pool, source, pending, limits);
-			if (!next || !result.applied) return result;
+			if (!next || !result.applied) {
+				return { checks: result.checks, skipped: "was not applied" };
+			}
 			await postgresSaid(recordMigrations(pool, source, pending));
 			const connection = new URL(connectionUri);
 			const inheritedPassword = decodeURIComponent(connection.password);
 			connection.password = await postgresSaid(changePassword(pool));
 			return {
-				...result,
+				checks: result.checks,
 				migrated: { branchId, connection, inheritedPassword },
 			};
 		};
 		try {
-			const { checks, migrated } = await untilAborted(signal, migrate());
+			const { checks, migrated, skipped } = await untilAborted(
+				signal,
+				migrate(),
+			);
 			if (!next) return checks;
 			return [
 				...checks,
 				...(migrated
 					? await next(migrated, signal)
 					: skippedProjectChecks(
-							"not run, because a migration was not applied",
+							props["--"],
+							`not run, because a migration ${skipped}`,
 						)),
 			];
 		} finally {
 			void pool.end();
 		}
 	});
+};
+
+/** Fails when this checkout removed a migration that the branch has applied, and otherwise warns. */
+const checkMissing = (
+	{ dir, migrations }: MigrationSource,
+	applied: readonly AppliedMigration[],
+	pending: readonly SourceMigration[],
+): Check[] | undefined => {
+	const missing = missingMigrations({ migrations, pending }, applied);
+	const unexplained =
+		missing.length === 0 ? missing : withoutOtherJournals(dir, missing);
+	if (unexplained.length === 0) return undefined;
+	const cwd = process.cwd();
+	const removed = removedFromCheckout(dir, unexplained, pending);
+	const unknown = unexplained.filter(
+		({ createdAt }) => !removed?.names.has(createdAt),
+	);
+	if (unknown.length > 0) log.warning(unknownWarning(cwd, dir, unknown));
+	if (removed === undefined) return undefined;
+	return [
+		{
+			name: "removed migration",
+			status: "fail",
+			reason: removedReason(cwd, dir, removed),
+		},
+		...pending.map(
+			({ name }): Check => ({
+				name,
+				status: "inconclusive",
+				reason: "not measured, because a migration before it was removed",
+			}),
+		),
+	];
 };
 
 const changePassword = async (pool: pg.Pool): Promise<string> => {
