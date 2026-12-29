@@ -85,7 +85,7 @@ export default defineConfig({
 
 Vitest then stops before the first test when the shell overrides some of the branch's variables, such as an exported `DATABASE_URL`. The tests would write to two databases. They run when the environment has every variable of another branch, as with `neon verify --temporary-branch`, and in CI without a `.env.local`. To use another database on purpose, unset the variable in the shell and set it in `.env.test.local`.
 
-With `NEON_ENV_SOURCE=process`, the tests run on whatever the environment says. They stop when the environment lacks a variable that they would take from `.env.local`.
+With `NEON_ENV_SOURCE=process`, the tests run on whatever the environment says. They stop when it lacks one of the branch's variables and they would take that one from `.env.local`. Your own variables are not checked, so set them in the environment too.
 
 ## `functionUrl`
 

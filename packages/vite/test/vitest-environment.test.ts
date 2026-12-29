@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { text } from "node:stream/consumers";
 import { expect, test } from "vitest";
-import { branch, copyFixture } from "./app";
+import { branch, copyFixture, writeDotenv } from "./app";
 
 const config = (env: string) => `import { neon } from "@neon/vite";
 import { loadEnv } from "vite";
@@ -72,6 +72,19 @@ test("a variable of the shell that would replace one of the linked branch stops 
 	const partly = await runTests(root, { NEON_BRANCH_ID });
 	expect(partly.output).toContain("overrides NEON_BRANCH_ID with");
 	expect(partly.code).toBe(1);
+
+	// `.env.local` can lack some too, and NEON_ENV_SOURCE needs them all.
+	const incomplete = await testApp();
+	await writeDotenv(incomplete, {
+		DATABASE_URL: branch.DATABASE_URL,
+		NEON_BRANCH_ID: branch.NEON_BRANCH_ID,
+	});
+	const both = await runTests(incomplete, {
+		DATABASE_URL,
+		NEON_BRANCH_ID: branch.NEON_BRANCH_ID,
+	});
+	expect(both.output).toContain("overrides DATABASE_URL with");
+	expect(both.output).not.toContain("NEON_ENV_SOURCE");
 
 	// An app can load only what its tests need.
 	const databases = await testApp(

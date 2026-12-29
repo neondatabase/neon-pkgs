@@ -127,8 +127,8 @@ export function assertTestEnvironment(
 	if (overridden.length > 0 && (isLinkedBranch || keys.some(isFromFiles)))
 		throw overrideError(
 			overridden,
-			// The option refuses an environment that lacks one of the others.
-			keys.every((key) => process.env[key] !== undefined)
+			// The option refuses an environment that lacks one of them.
+			branchKeys(project).every((key) => process.env[key] !== undefined)
 				? USE_ENVIRONMENT
 				: "To test on another database, set it in test.env or in a loaded .env.test.local instead.",
 		);
