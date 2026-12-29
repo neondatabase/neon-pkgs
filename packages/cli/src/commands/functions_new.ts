@@ -801,7 +801,7 @@ const addFunction = async (props: NewFunctionProps): Promise<void> => {
 	}
 	if (id === undefined && isTemplate) {
 		throw new Error(
-			`--operation, --all-operations, --dir, --force and --no-add-to-config need a template: ${getCliName()} functions add ${slug ?? "<name>"} --template <id>`,
+			`--operation, --all-operations, --dir, --force and --no-add-to-config need a template: ${getCliName()} functions add <name> --template <id>`,
 		);
 	}
 	if (id === undefined && slug === undefined && !interactive) {
@@ -846,23 +846,26 @@ const addFunction = async (props: NewFunctionProps): Promise<void> => {
 				"empty",
 			)) === "template");
 	if (!fromTemplate) {
-		if (!interactive && !isOwnCode) {
-			log.info(
-				"Adding an empty handler called %s. If you wanted a template, remove %s from neon.ts, then run: %s functions add %s --template <id>",
-				slug,
-				slug,
-				getCliName(),
-				slug,
-			);
-		}
+		slug ??= await askName("hello");
 		const added = await functionAddHandler({
 			...props,
-			slug: slug ?? (await askName("hello")),
+			slug,
 			yes: !interactive,
 			install,
 			run,
 		});
-		if (added) printOwnFunction(props, added);
+		if (!added) return;
+		if (!interactive && !isOwnCode) {
+			log.info(
+				"%s has no template. If you wanted one, remove %s from %s, then run: %s functions add %s --template <id>",
+				slug,
+				slug,
+				displayPath(added.configPath, process.cwd()),
+				getCliName(),
+				slug,
+			);
+		}
+		printOwnFunction(props, added);
 		return;
 	}
 

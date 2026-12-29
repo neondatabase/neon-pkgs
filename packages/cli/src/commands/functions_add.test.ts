@@ -222,7 +222,7 @@ describe("neon functions add and new", { timeout: 60_000 }, () => {
 		);
 		expect(code).toBe(0);
 		expect(stderr).toBe(
-			"Adding an empty handler called notes. If you wanted a template, remove notes from neon.ts, then run: neon functions add notes --template <id>\nCreated functions/notes.ts.\nCreated neon.ts: added functions.notes.\nInstall the Neon config packages to use neon.ts: npm install @neon/config @neon/env\nNext: `neon dev` to run it locally, `neon config apply` to deploy.\n",
+			"Created functions/notes.ts.\nCreated neon.ts: added functions.notes.\nInstall the Neon config packages to use neon.ts: npm install @neon/config @neon/env\nNext: `neon dev` to run it locally, `neon config apply` to deploy.\nnotes has no template. If you wanted one, remove notes from neon.ts, then run: neon functions add notes --template <id>\n",
 		);
 		expect(JSON.parse(stdout)).toMatchObject({
 			template: null,
@@ -230,6 +230,9 @@ describe("neon functions add and new", { timeout: 60_000 }, () => {
 			config: { path: "neon.ts", action: "created" },
 		});
 		expect(read("neon.ts")).toContain('source: "./functions/notes.ts"');
+		const again = await add(["notes"], UNREACHABLE);
+		expect(again.code).toBe(1);
+		expect(again.stderr).not.toContain("remove notes");
 	});
 
 	test("--template installs under the name, or under its own ID", async () => {
@@ -336,7 +339,7 @@ describe("neon functions add in a terminal", { timeout: 60_000 }, () => {
 			],
 		);
 		expect(empty.code).toBe(0);
-		expect(empty.screen).not.toContain("If you wanted a template");
+		expect(empty.screen).not.toContain("has no template");
 		expect(read("functions/ideas.ts")).toContain("export default");
 
 		const template = await ask(
