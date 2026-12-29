@@ -207,6 +207,7 @@ const todos = createCollection(realtimeCollectionOptions({
   id: "todos",
   client,
   query,
+  refreshQuery: sealTodos,
   getKey: (todo) => todo.id,
   onUpdate: async ({ transaction, collection }) => {
     const todo = transaction.mutations[0].modified;
