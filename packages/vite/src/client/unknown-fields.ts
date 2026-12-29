@@ -18,10 +18,12 @@ export type KnownFields<Given, Taken> = [UnknownField<Given, Taken>] extends [
 					? "undecided"
 					: never];
 
-/** No value has this type. An error shows its name and the fields. */
+/** No value has this type. An error shows its name, the fields and what to do. */
 interface NotTakenByTheEndpoint<Fields> {
-	readonly "~fields": Fields;
-	readonly "~never": never;
+	readonly "Add the fields to the endpoint, or leave them out": [
+		Fields,
+		never,
+	];
 }
 
 /**
