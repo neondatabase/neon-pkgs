@@ -320,19 +320,27 @@ export const handler = async (props: LinkProps): Promise<void> => {
 	await (props.create ? linkAndCreateBranch(target) : runLink(target));
 };
 
+// The CLI runs the whole command again after a login in the middle of it.
+let createdProjectId: string | undefined;
+
 const linkAndCreateBranch = async (props: LinkProps): Promise<void> => {
 	const { contextFile } = props;
 	const inputs = parseInputs(props);
 	const name = branchNameToCreate(props, inputs);
+	validateInputs({ ...inputs, branch: undefined });
 	const existing = readContextFile(contextFile);
 	const describesNewProject = Boolean(inputs.projectName || inputs.regionId);
 	const projectId =
+		createdProjectId ??
 		inputs.projectId ??
 		(describesNewProject ? undefined : existing.projectId);
 
 	// In the project that is linked already, the current pin stays until the branch exists.
-	let linked: LinkResult = { created: false };
-	if (!projectId || projectId !== existing.projectId || inputs.orgId) {
+	const isLinked =
+		projectId !== undefined &&
+		projectId === existing.projectId &&
+		(inputs.orgId === undefined || inputs.orgId === existing.orgId);
+	if (!isLinked) {
 		const result = await runLink({
 			...props,
 			...(projectId ? { projectId } : {}),
@@ -340,30 +348,36 @@ const linkAndCreateBranch = async (props: LinkProps): Promise<void> => {
 			deferEnvPull: true,
 		});
 		if (!result) return;
-		linked = result;
+		if (result.created) {
+			createdProjectId = readContextFile(contextFile).projectId;
+		}
 	}
 
 	const { handler: checkout } = await import("./checkout.js");
-	const { projectId: linkedProject, orgId } = readContextFile(contextFile);
+	const linked = readContextFile(contextFile);
 	// For the pull after a checkout, `config` is the path of a neon.ts.
 	const { config: _offerConfig, ...rest } = props;
 	try {
 		await checkout({
 			...rest,
-			projectId: linkedProject,
-			...(orgId ? { orgId } : {}),
+			projectId: linked.projectId,
+			...(linked.orgId ? { orgId: linked.orgId } : {}),
 			id: name,
 			create: true,
 		});
 	} catch (error) {
-		const pinned = contextBranch(readContextFile(contextFile));
-		if (linked.created && pinned !== name) {
+		const branch = contextBranch(linked);
+		if (
+			createdProjectId &&
+			contextBranch(readContextFile(contextFile)) === branch
+		) {
 			log.info(
-				"Project %s was created and is linked, on its branch %s. Continue with `%s checkout %s --create`. Another `%s link` would create a second project.",
-				linkedProject,
-				pinned,
+				"Project %s was created and is linked, on its branch %s. Continue with `%s checkout %s --create%s`. Another `%s link` would create a second project.",
+				createdProjectId,
+				branch,
 				getCliName(),
 				quoteFlagValue(name),
+				sessionRetryFlags({ ...props, create: false }),
 				getCliName(),
 			);
 		}
@@ -473,7 +487,9 @@ const orgNeedsProjectError = (
 			`  ${getCliName()} link --org-id ${quoteFlagValue(orgId)} --project-id <project-id>${
 				inputs.branch
 					? ` --branch ${quoteFlagValue(inputs.branch)}`
-					: " --branch <name-or-id>"
+					: props.create
+						? ""
+						: " --branch <name-or-id>"
 			}${session}`,
 		].join("\n"),
 	);
@@ -730,8 +746,9 @@ const failWithBranchCandidates = (
 	const orgFlag = props.orgId
 		? ` --org-id ${quoteFlagValue(props.orgId)}`
 		: "";
+	const branchFlag = props.create ? "" : " --branch <name-or-id>";
 	throw new LinkInputError(
-		`${reason}\n  ${getCliName()} link -y${orgFlag} --project-id ${quoteFlagValue(projectId)} --branch <name-or-id>${sessionRetryFlags(props)}`,
+		`${reason}\n  ${getCliName()} link -y${orgFlag} --project-id ${quoteFlagValue(projectId)}${branchFlag}${sessionRetryFlags(props)}`,
 	);
 };
 
