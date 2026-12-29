@@ -222,7 +222,7 @@ describe("with a repository", () => {
 		journal("db", [1001, 1009]);
 		expect(reason(1009)).toBe(
 			`The branch has applied m1002, which was removed from db/.
-Delete m1009, generated without it: its .sql file, its snapshot and its entry in meta/_journal.json.
+Delete m1009, generated without it: its .sql file, its snapshot and its entry in meta/_journal.json. Keep a copy of SQL that you wrote yourself.
 Then restore the same of m1002 as of commit ${added}, and generate your change again.
 To roll back a deploy, revert the code and keep the migrations.`,
 		);

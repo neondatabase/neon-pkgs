@@ -226,7 +226,7 @@ export const removedReason = (
 		: generatedWithout.length === 0
 			? [`Restore ${partsOf(tags)} as of commit ${commit}.`]
 			: [
-					`Delete ${generatedWithout.join(", ")}, generated without ${it}: ${partsOf(generatedWithout)}.`,
+					`Delete ${generatedWithout.join(", ")}, generated without ${it}: ${partsOf(generatedWithout)}. Keep a copy of SQL that you wrote yourself.`,
 					`Then restore the same of ${tags.join(", ")} as of commit ${commit}, and generate your change again.`,
 				];
 	return [
