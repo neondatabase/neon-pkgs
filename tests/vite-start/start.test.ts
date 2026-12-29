@@ -217,11 +217,26 @@ test("a rendered page is compressed as it streams, and kept only when its route 
 test("the files for browsers never include the server, and a failed page is not kept", async () => {
 	const root = await copyFixture();
 	await build(root, {
-		environments: { client: { build: { outDir: "dist" } } },
+		environments: {
+			client: { build: { outDir: "dist" } },
+			ssr: {
+				build: {
+					rolldownOptions: {
+						output: { entryFileNames: "entry/[name].js" },
+					},
+				},
+			},
+		},
 	});
 	const web = await importWeb(root);
 	expect((await open(web, "/robots.txt")).status).toBe(200);
-	expect((await open(web, "/server/server.js")).status).toBe(404);
+	const written = await readdir(join(root, "dist/server"), {
+		recursive: true,
+	});
+	expect(written).toContain(join("entry", "server.js"));
+	for (const name of written) {
+		expect((await open(web, `/server/${name}`)).status).toBe(404);
+	}
 
 	const failed = await open(web, "/failed", navigation);
 	expect(failed.status).toBe(500);
@@ -308,7 +323,7 @@ ${page}export const hello = start.createServerFn().handler(() => "hello");
 		route,
 		`${withServer("server: { middleware: [] }")}// import { createServerFn } from "@tanstack/react-start";
 export const text = \`import { createServerFn } from "@tanstack/react-start";\`;
-export const mine = { server: "https://example.com" };
+export const mine = { server: "https://example.com", handlers: [] };
 `,
 	);
 	await build(root);

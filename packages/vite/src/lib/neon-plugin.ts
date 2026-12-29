@@ -82,7 +82,15 @@ export function neon({
 			...(command === "build" &&
 			(await willUseStart(plugins)) &&
 			hasFrontend(await loadProject(resolve(root), { setupCommand }))
-				? { environments: { ssr: { resolve: { noExternal: true } } } }
+				? {
+						environments: {
+							ssr: {
+								resolve: { noExternal: true },
+								// The warning is about files that browsers load.
+								build: { chunkSizeWarningLimit: Infinity },
+							},
+						},
+					}
 				: {}),
 		}),
 
@@ -207,7 +215,7 @@ export function neon({
 					if (!browserFiles || !entry) return;
 					await writeFrontendFunction({
 						...browserFiles,
-						server: join(directory, entry.fileName),
+						server: { directory, entry: entry.fileName },
 						singlePage: false,
 						target: web.source,
 					});

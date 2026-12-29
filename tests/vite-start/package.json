@@ -10,8 +10,8 @@
 	"devDependencies": {
 		"@neon/config": "link:../../packages/config",
 		"@neon/vite": "link:../../packages/vite",
-		"@tanstack/react-router": "1.172.1",
-		"@tanstack/react-start": "1.170.3",
+		"@tanstack/react-router": "1.171.0",
+		"@tanstack/react-start": "1.170.1",
 		"@types/node": "24.19.5",
 		"@types/react": "19.3.4",
 		"@vitejs/plugin-react": "6.3.1",

@@ -63,26 +63,49 @@ const MENTIONS_ENDPOINT = /createServerFn|\bserver\b/;
 
 function findEndpoint(program: unknown): string | undefined {
 	const names = new Set<string>();
-	const keys = new Set<string>();
-	const visit = (node: unknown): void => {
-		if (typeof node !== "object" || node === null) return;
-		if ("type" in node && node.type === "Identifier")
-			names.add(nameOf(node));
-		if ("type" in node && node.type === "Property" && "key" in node) {
-			keys.add(nameOf(node.key));
+	const variables = new Map<string, unknown>();
+	const servers: unknown[] = [];
+	walk(program, (node) => {
+		if (node.type === "Identifier") names.add(nameOf(node));
+		if (node.type === "VariableDeclarator") {
+			variables.set(nameOf(node.id), node.init);
 		}
-		for (const child of Object.values(node)) visit(child);
-	};
-	visit(program);
+		if (node.type === "Property" && nameOf(node.key) === "server") {
+			servers.push(node.value);
+		}
+	});
 	if (names.has("createServerFn")) return "a server function";
-	// The options can be in a variable, a cast or a call, so their place says little.
 	const isRoute = [...names].some((name) =>
 		/^create(File|Root)Route/.test(name),
 	);
-	return isRoute && keys.has("server") && keys.has("handlers")
-		? "a server route"
-		: undefined;
+	// The options can be in a cast, a call or a variable, so only their names count.
+	const hasHandlers = (value: unknown): boolean => {
+		let found = false;
+		walk(value, (node) => {
+			if (node.type === "Property" && nameOf(node.key) === "handlers") {
+				found = true;
+			}
+			if (node.type !== "Identifier") return;
+			const variable = variables.get(nameOf(node));
+			// Without the entry, a variable that names itself ends here.
+			variables.delete(nameOf(node));
+			if (variable && hasHandlers(variable)) found = true;
+		});
+		return found;
+	};
+	return isRoute && servers.some(hasHandlers) ? "a server route" : undefined;
 }
+
+type Node = Record<string, unknown> & { type: string };
+
+function walk(value: unknown, visit: (node: Node) => void): void {
+	if (typeof value !== "object" || value === null) return;
+	if (isNode(value)) visit(value);
+	for (const child of Object.values(value)) walk(child, visit);
+}
+
+const isNode = (value: object): value is Node =>
+	"type" in value && typeof value.type === "string";
 
 /** The name of an identifier, or the text of a quoted one. */
 function nameOf(node: unknown): string {

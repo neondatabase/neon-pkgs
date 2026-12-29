@@ -26,12 +26,12 @@ export async function writeFrontendFunction({
 }: {
 	directory: string;
 	hashed: ReadonlySet<string>;
-	server?: string | undefined;
+	server?: { directory: string; entry: string } | undefined;
 	singlePage: boolean;
 	target: string;
 }): Promise<void> {
 	const isServerCode = (path: string) =>
-		server !== undefined && isInside(dirname(server), path);
+		server !== undefined && isInside(server.directory, path);
 	if (isServerCode(directory)) {
 		throw new Error(
 			`The build wrote the server and the files for browsers to ${directory}. Give them separate directories, because everybody can read the second one.`,
@@ -57,7 +57,7 @@ export async function writeFrontendFunction({
 		target,
 		server
 			? `import { serveFrontend } from "@neon/vite/frontend";
-import server from ${JSON.stringify(importPath(dirname(target), server))};
+import server from ${JSON.stringify(importPath(dirname(target), join(server.directory, server.entry)))};
 
 const files = ${JSON.stringify(files)};
 
