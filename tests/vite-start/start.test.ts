@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import {
 	cp,
@@ -10,7 +10,8 @@ import {
 } from "node:fs/promises";
 import { type IncomingMessage, request } from "node:http";
 import { connect } from "node:http2";
-import { join } from "node:path";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 import { text } from "node:stream/consumers";
 import { pathToFileURL } from "node:url";
 import { gunzipSync } from "node:zlib";
@@ -34,20 +35,40 @@ const branch = {
 };
 const API = `https://${branch.NEON_BRANCH_ID}-api${branch.NEON_FUNCTION_HOST_SUFFIX}`;
 
+const otherBranch = {
+	DATABASE_URL: "postgres://user:pass@other.example.com/neondb",
+	DATABASE_URL_UNPOOLED: "postgres://user:pass@other-direct.example.com/db",
+	NEON_BRANCH: "other",
+	NEON_BRANCH_ID: "br-other-1",
+	NEON_FUNCTION_HOST_SUFFIX: branch.NEON_FUNCTION_HOST_SUFFIX,
+};
+
+const writeDotenv = (
+	root: string,
+	variables: Record<string, string>,
+	name = ".env.local",
+) =>
+	writeFile(
+		join(root, name),
+		Object.entries(variables)
+			.map(([key, value]) => `${key}="${value}"\n`)
+			.join(""),
+	);
+
+const link = (root: string, name: string) =>
+	writeFile(
+		join(root, ".neon"),
+		JSON.stringify({ projectId: "project-1", branch: name }),
+	);
+
 async function copyFixture() {
 	const root = await mkdtemp(join(import.meta.dirname, "tmp-"));
 	onTestFinished(() =>
 		rm(root, { force: true, maxRetries: 10, recursive: true }),
 	);
 	await cp(join(import.meta.dirname, "fixture"), root, { recursive: true });
-	const variables = Object.entries(branch).map(
-		(pair) => `${pair[0]}="${pair[1]}"`,
-	);
-	await writeFile(join(root, ".env.local"), variables.join("\n"));
-	await writeFile(
-		join(root, ".neon"),
-		JSON.stringify({ projectId: "project-1", branch: "dev" }),
-	);
+	await writeDotenv(root, branch);
+	await link(root, "dev");
 	return root;
 }
 
@@ -704,4 +725,228 @@ export const Route = createFileRoute("/browser")({
 	const failed = await get("/browser");
 	expect(failed.head).toMatchObject({ ":status": 500, "x-page": "browser" });
 	expect(failed.body).toContain("window is not defined.</p>");
+});
+
+/** An app whose Function, page and test all tell which variables they have. */
+async function copyEnvironmentFixture() {
+	const root = await copyFixture();
+	const files = {
+		"vite.config.ts": `import { neon } from "@neon/vite";
+import { tanstackStart } from "@tanstack/react-start/plugin/vite";
+import react from "@vitejs/plugin-react";
+import { loadEnv } from "vite";
+const inConfig = loadEnv("production", import.meta.dirname, "NEON_").NEON_BRANCH;
+export default {
+	define: { "globalThis.inConfig": JSON.stringify(inConfig) },
+	plugins: [tanstackStart({ srcDirectory: "web" }), react(), neon()],
+	test: { include: ["verify.test.ts"], env: loadEnv("test", import.meta.dirname, "") },
+};
+`,
+		"functions/api.ts": `export default { fetch: () => Response.json({ database: process.env.DATABASE_URL, own: process.env.OWN }) };
+`,
+		"web/routes/environment.tsx": `import { createFileRoute } from "@tanstack/react-router";
+export const Route = createFileRoute("/environment")({
+	component: () => <h1>{\`\${globalThis.inConfig} \${globalThis.process?.env.OWN}\`}</h1>,
+});
+`,
+		"verify.test.ts": `import { test } from "vitest";
+test("writes", () => console.log("the test uses", process.env.DATABASE_URL));
+`,
+	};
+	for (const [name, content] of Object.entries(files)) {
+		await writeFile(join(root, name), content);
+	}
+	return root;
+}
+
+const binary = (name: "vite" | "vitest", path: string) =>
+	join(
+		dirname(createRequire(import.meta.url).resolve(`${name}/package.json`)),
+		path,
+	);
+
+/** What a shell exports, without what Start copied into the environment of these tests. */
+const shell = (variables: Record<string, string>) => {
+	const { PATH, HOME } = process.env;
+	return { PATH, HOME, NO_COLOR: "1", ...variables };
+};
+
+function run(
+	root: string,
+	args: string[],
+	variables: Record<string, string> = {},
+) {
+	const { stdout, stderr } = spawnSync(process.execPath, args, {
+		cwd: root,
+		encoding: "utf8",
+		env: shell(variables),
+	});
+	return stdout + stderr;
+}
+
+/** Runs `vite` as `npm run dev` does, from a shell that exported `variables`. */
+async function runDev(root: string, variables: Record<string, string> = {}) {
+	const child = spawn(
+		process.execPath,
+		[binary("vite", "bin/vite.js"), "--port", "0"],
+		{ cwd: root, env: shell(variables) },
+	);
+	onTestFinished(async () => {
+		if (child.exitCode !== null) return;
+		child.kill();
+		await once(child, "exit");
+	});
+	let output = "";
+	for (const stream of [child.stdout, child.stderr]) {
+		stream.on("data", (data: Buffer) => {
+			output += data.toString();
+		});
+	}
+	await vi.waitFor(() => {
+		if (child.exitCode === null) expect(output).toContain("api is on");
+	}, patiently);
+	const url = (pattern: RegExp) => pattern.exec(output)?.[1] ?? "";
+	return {
+		output: () => output,
+		readApi: async (): Promise<unknown> =>
+			(await fetch(url(/api is on (\S+)/))).json(),
+		readPage: async () => {
+			const page = new URL("/environment", url(/Local: +(\S+)/));
+			return /<h1>(.*?)<\/h1>/.exec(
+				await (await fetch(page)).text(),
+			)?.[1];
+		},
+	};
+}
+
+const patiently = { timeout: 15_000, interval: 100 };
+
+test("a running dev server moves to the branch that is checked out, and never answers from the old one", async () => {
+	const root = await copyEnvironmentFixture();
+	await writeDotenv(root, { ...branch, OWN: "first" });
+	const { output, readApi, readPage } = await runDev(root);
+	expect(await readApi()).toEqual({
+		database: branch.DATABASE_URL,
+		own: "first",
+	});
+	expect(await readPage()).toBe("dev first");
+
+	// `neon checkout` links the branch before the variables are there.
+	await link(root, "other");
+	await vi.waitFor(async () => {
+		await expect(readApi()).rejects.toThrow();
+	}, patiently);
+	await vi.waitFor(() => {
+		expect(output()).toContain("belong to branch dev");
+		expect(output()).toContain("The Functions are stopped");
+	}, patiently);
+
+	// Back to the branch that the server was started with, whose variables are still there.
+	await link(root, "dev");
+	await vi.waitFor(async () => {
+		expect(await readApi()).toMatchObject({ own: "first" });
+	}, patiently);
+
+	await link(root, "other");
+	await writeDotenv(root, { ...otherBranch, OWN: "second" });
+	await vi.waitFor(async () => {
+		expect(await readApi()).toEqual({
+			database: otherBranch.DATABASE_URL,
+			own: "second",
+		});
+		expect(await readPage()).toBe("other second");
+	}, patiently);
+
+	// Back, with both files at once.
+	await Promise.all([
+		link(root, "dev"),
+		writeDotenv(root, { ...branch, OWN: "third" }),
+	]);
+	await vi.waitFor(async () => {
+		expect(await readApi()).toEqual({
+			database: branch.DATABASE_URL,
+			own: "third",
+		});
+	}, patiently);
+	expect(output()).not.toContain("environment overrides");
+});
+
+test("a variable that the shell exported still stops a branch switch", async () => {
+	const root = await copyEnvironmentFixture();
+	const { DATABASE_URL } = branch;
+	const { output, readApi } = await runDev(root, { DATABASE_URL });
+	await link(root, "other");
+	await writeDotenv(root, otherBranch);
+	await vi.waitFor(async () => {
+		expect(output()).toContain("Your environment overrides DATABASE_URL");
+		await expect(readApi()).rejects.toThrow();
+	}, patiently);
+});
+
+test("a dotenv file that breaks a restart leaves the server as it was", async () => {
+	const root = await copyEnvironmentFixture();
+	await writeDotenv(root, { ...branch, OWN: "first" });
+	const { output, readApi, readPage } = await runDev(root);
+	await writeDotenv(root, { OWN: "second" });
+	await vi.waitFor(() => {
+		expect(output()).toContain("DATABASE_URL, ");
+	}, patiently);
+	expect(await readApi()).toEqual({
+		database: branch.DATABASE_URL,
+		own: "first",
+	});
+	expect(await readPage()).toContain("dev");
+});
+
+test("NEON_ENV_SOURCE=process names what Start would fill in from a dotenv file", async () => {
+	const root = await copyEnvironmentFixture();
+	const { DATABASE_URL, ...rest } = otherBranch;
+	const variables = { ...rest, NEON_ENV_SOURCE: "process" };
+	const missing = await runDev(root, variables);
+	expect(missing.output()).toContain(
+		"the environment does not set DATABASE_URL.",
+	);
+
+	const { readApi } = await runDev(root, { ...variables, DATABASE_URL });
+	expect(await readApi()).toEqual({ database: DATABASE_URL });
+
+	const { NEON_BRANCH_ID: _, ...incomplete } = variables;
+	expect(
+		run(root, [binary("vite", "bin/vite.js"), "build"], incomplete),
+	).toContain("the environment does not set NEON_BRANCH_ID.");
+});
+
+test("tests never run on two branches, and can have a database of their own", async () => {
+	const root = await copyEnvironmentFixture();
+	const verify = (variables?: Record<string, string>) =>
+		run(root, [binary("vitest", "vitest.mjs"), "run"], variables);
+	expect(verify()).toContain(`the test uses ${branch.DATABASE_URL}`);
+
+	const { NEON_BRANCH_ID, DATABASE_URL } = otherBranch;
+	const mixed = verify({ NEON_BRANCH_ID });
+	expect(mixed).not.toContain("the test uses");
+	expect(mixed).toContain("environment overrides NEON_BRANCH_ID");
+	expect(verify({ NEON_BRANCH_ID, NEON_ENV_SOURCE: "process" })).toContain(
+		"the environment does not set DATABASE_URL,",
+	);
+
+	await writeDotenv(root, { DATABASE_URL }, ".env.test.local");
+	expect(verify()).toContain(`the test uses ${DATABASE_URL}`);
+});
+
+test("a Function gets the values of .env.local as they are, and no other dotenv file", async () => {
+	const root = await copyEnvironmentFixture();
+	await writeDotenv(root, { ...branch, OWN: "a$b" });
+	await writeDotenv(root, { OWN: "other" }, ".env.development");
+	const { readApi } = await runDev(root);
+	expect(await readApi()).toEqual({
+		database: branch.DATABASE_URL,
+		own: "a$b",
+	});
+
+	const { DATABASE_URL } = otherBranch;
+	await writeDotenv(root, { DATABASE_URL }, ".env.development");
+	expect((await runDev(root)).output()).toContain(
+		"A dotenv file other than .env and .env.local sets DATABASE_URL",
+	);
 });
