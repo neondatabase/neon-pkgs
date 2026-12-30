@@ -372,7 +372,7 @@ async function handleError(
 		} else {
 			const serverMessage =
 				spendingLimitErrorMessage(err.data, err) ??
-				rootBranchLimitErrorMessage(err.data) ??
+				rootBranchLimitErrorMessage(err.data, err.requestPath) ??
 				messageFromBody(err.data);
 			if (serverMessage) {
 				log.error(serverMessage);
