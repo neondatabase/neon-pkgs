@@ -364,7 +364,7 @@ await neon.projects.transfer({
 | --- | --- | --- |
 | `list({ projectId, …query })` | **[P]** `Branch` | `query`: `{ search?, sort_by?, sort_order?, include_deleted? }` |
 | `get({ projectId, branchId })` | `Branch` | |
-| `create({ projectId, …input })` | `Branch` | RW compute on by default. `noCompute: true` skips the endpoint. No connection string. Readiness polling on by default. `input`: `{ name?, parent_id?, parent_lsn?, parent_timestamp?, protected?, compute?: { minCu?, maxCu?, suspendTimeoutSeconds? }, noCompute? }` |
+| `create({ projectId, …input })` | `Branch` | RW compute on by default. `noCompute: true` skips the endpoint. No connection string. Readiness polling on by default. `input`: `{ name?, parent_id?, parent_lsn?, parent_timestamp?, init_source?, protected?, compute?: { minCu?, maxCu?, suspendTimeoutSeconds? }, noCompute? }`. `init_source: "schema-only"` copies the schema without rows and needs the compute |
 | `update({ projectId, branchId, …input })` | `Branch` | `input`: `{ name?, protected?, expires_at? }` |
 | `delete({ projectId, branchId })` | `Branch \| null` | The deleted branch as Neon returned it, or `null` when the project has no branch with that id (Neon answers 204). With readiness polling on, a failed cleanup operation resolves the call only if the branch then reads back 404, while other cleanup may still be running; otherwise `NeonOperationError` (`NeonAbortError` if aborted) |
 | `createAndConnect({ projectId, …input, pooled? }, options?)` | **[W]** `{ branch, endpoint, connectionString }` | `input`: `{ name?, parentId?, compute?: { minCu?, maxCu?, suspendTimeoutSeconds? } }`; `pooled` default `true` |
@@ -402,7 +402,7 @@ await neon.branches.create({
   projectId,
   name: "schema-only",
   parent_id: prod?.id,
-  noCompute: true,
+  init_source: "schema-only",
 });
 
 // Branch off it with its own compute — returns a ready connection string
