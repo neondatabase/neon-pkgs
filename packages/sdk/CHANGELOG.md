@@ -1,5 +1,15 @@
 # @neon/sdk
 
+## 8.1.0
+
+### Minor Changes
+
+- 26bce2e: `aiGatewayErrorMessage` from `@neon/sdk/ai-gateway` explains billing-country denials and points unknown model IDs to the branch catalog.
+
+### Patch Changes
+
+- b10bdf0: When a project has no room for another root branch, creating a schema-only branch or restoring a snapshot now fails with a message that says which branches count toward the limit and how to make room. Before, it said only `root branches limit exceeded`. The `branches.delete` tool no longer says that root branches can't be deleted.
+
 ## 8.0.2
 
 ### Patch Changes
