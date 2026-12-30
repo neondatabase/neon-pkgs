@@ -10,23 +10,21 @@ import type {
 import { browserModules } from "./browser-modules.js";
 import { type BrowserUrls, buildUrls } from "./build-urls.js";
 import { checkServer } from "./check-server.js";
-import {
-	noteCopies,
-	readCopies,
-	removeCopies,
-	restoreCopies,
-	shellEnvironment,
-} from "./dotenv-copies.js";
+import { removeCopies, restoreCopies, watchCopies } from "./dotenv-copies.js";
 import { writeFrontendFunction } from "./frontend-function.js";
 import { isPageRequest } from "./is-page-request.js";
 import { type DevFunctions, openDevFunctions } from "./open-dev-functions.js";
 import {
 	assertTestEnvironment,
+	environmentOf,
+	type Files,
 	FRONTEND_FUNCTION,
 	hasFrontend,
+	hasLeftBranch,
+	haveChanged,
 	loadProject,
 	type Project,
-	readFile,
+	readFiles,
 } from "./project.js";
 import { allowedHostsOf } from "./public-server.js";
 import { readHttps } from "./read-https.js";
@@ -59,8 +57,18 @@ export interface NeonOptions {
 	setupCommand?: string;
 }
 
-/** The Functions of the server that is restarting. The new server takes over their ports. */
-const restarting = new AsyncLocalStorage<DevFunctions>();
+/** What a dev server and the ones that replace it on a restart share. */
+interface Session {
+	/** Of the server that runs now. The next one takes over their ports. */
+	functions: DevFunctions;
+	/** What the server that runs now was made from. */
+	files: Files;
+	/** Whether the Functions are closed until a restart works. */
+	isStopped: boolean;
+	restart?: Promise<void>;
+}
+
+const restarting = new AsyncLocalStorage<Session>();
 
 /**
  * Serves every Function in the closest `neon.ts` on its own localhost port, gives the browser
@@ -72,8 +80,7 @@ export function neon({
 	api = "shared/api.ts",
 	setupCommand,
 }: NeonOptions = {}): Plugin[] {
-	const shell = shellEnvironment();
-	let inFiles: Record<string, string> = {};
+	let noteCopies = () => {};
 	let config: ResolvedConfig;
 	let project: Project;
 	let functionUrls: () => Promise<BrowserUrls>;
@@ -140,7 +147,7 @@ export function neon({
 		async configResolved(resolved) {
 			config = resolved;
 			// Start has copied them by now, because its plugins run first.
-			noteCopies(inFiles);
+			noteCopies();
 			project = await loadProject(config.root, { setupCommand });
 			// Pages and workers load the module separately.
 			let urls: BrowserUrls | undefined;
@@ -187,12 +194,21 @@ export function neon({
 			const functions = await openDevFunctions(project, {
 				allowedHosts: allowedHostsOf(config.server),
 				logger: config.logger,
-				previous: restarting.getStore(),
+				previous: restarting.getStore()?.functions,
 				tls: await readHttps(config.server.https),
 			});
+			const running = {
+				functions,
+				files: project.files,
+				isStopped: false,
+			};
+			const session: Session = Object.assign(
+				restarting.getStore() ?? running,
+				running,
+			);
 			onOpen(functions);
 			if (project.usesProcessEnv) {
-				const { NEON_BRANCH, NEON_BRANCH_ID } = process.env;
+				const { NEON_BRANCH, NEON_BRANCH_ID } = environmentOf(project);
 				config.logger.info(
 					`[neon] NEON_ENV_SOURCE is "process", so the Functions use branch ${NEON_BRANCH} (${NEON_BRANCH_ID}) from the environment.`,
 				);
@@ -219,55 +235,63 @@ export function neon({
 				}
 			};
 
-			const { files } = project;
-			const linkPath = join(project.dir, ".neon");
 			const restart = server.restart.bind(server);
-			let current: Promise<boolean> | undefined;
-			let isStopped = false;
+			/** The old Functions would still write to the branch that somebody just left. */
+			const stopAfterCheckout = async () => {
+				if (!hasLeftBranch(project)) return;
+				session.isStopped = true;
+				await functions.close();
+			};
 			/** Whether a new server took over. Vite keeps this one when the new one fails. */
 			const replaceServer = async (forceOptimize?: boolean) => {
 				const { config: before } = server;
+				await stopAfterCheckout();
 				const copies = removeCopies();
-				await restarting.run(functions, () => restart(forceOptimize));
+				await restarting.run(session, () => restart(forceOptimize));
 				if (server.config !== before) return true;
+				removeCopies(); // Of the server that failed.
 				restoreCopies(copies);
-				if (
-					linkPath in files &&
-					readFile(linkPath) !== files[linkPath]
-				) {
-					isStopped = true;
-					await functions.close();
+				await stopAfterCheckout();
+				if (session.isStopped) {
 					config.logger.error(
 						"[neon] The Functions are stopped, because .neon changed and they use the branch that was linked before. They start again once the error above is fixed.",
 					);
 				}
 				return false;
 			};
-			// Vite ignores a restart while another one runs.
-			const restartOnce = (forceOptimize?: boolean) => {
-				current ??= replaceServer(forceOptimize).finally(() => {
-					current = undefined;
-				});
-				return current;
+			const paths = Object.keys(project.files);
+			const replaceUntilCurrent = async (forceOptimize?: boolean) => {
+				let tried: Files;
+				let isReplaced: boolean;
+				do {
+					tried = readFiles([
+						...paths,
+						...config.configFileDependencies,
+					]);
+					isReplaced = await replaceServer(forceOptimize);
+					// A file can change after the new server read it and before it watches it.
+				} while (
+					haveChanged(tried) ||
+					(isReplaced && haveChanged(session.files))
+				);
 			};
-			server.restart = async (forceOptimize) => {
-				await restartOnce(forceOptimize);
-			};
-			const restartForFile = async () => {
-				// The new server may have read this file before it changed.
-				if (current && (await current)) return;
-				await server.restart();
+			server.restart = (forceOptimize) => {
+				session.restart ??= replaceUntilCurrent(forceOptimize).finally(
+					() => {
+						session.restart = undefined;
+					},
+				);
+				return session.restart;
 			};
 
-			const paths = Object.keys(files);
 			server.watcher.add(paths);
 			server.watcher.on("all", (_, path) => {
 				// The watcher also reports files that were written just before the server started.
 				if (
 					paths.includes(path) &&
-					(isStopped || readFile(path) !== files[path])
+					(session.isStopped || haveChanged(project.files))
 				) {
-					void restartForFile();
+					void server.restart();
 				}
 			});
 
@@ -340,11 +364,7 @@ export function neon({
 		config: {
 			order: "pre",
 			handler: ({ root }, { mode }) => {
-				inFiles = readCopies(
-					mode,
-					resolve(root ?? process.cwd()),
-					shell,
-				);
+				noteCopies = watchCopies(mode, resolve(root ?? process.cwd()));
 			},
 		},
 		configureServer: {

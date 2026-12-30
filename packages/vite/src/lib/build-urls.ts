@@ -3,6 +3,7 @@ import { NEON_ENV_VAR_KEYS } from "@neon-internals/env-core/env";
 import { functionBaseUrl } from "@neon-internals/env-core/function-base-url";
 import {
 	branchIdentity,
+	environmentOf,
 	FRONTEND_FUNCTION,
 	hasFrontend,
 	type Project,
@@ -98,11 +99,12 @@ const BRANCH_KINDS = [true, false].flatMap((isDefault) =>
  * its branch owns.
  */
 function customDomains(
-	{ config, dotenv }: Project,
+	project: Project,
 	id: string,
 	neonUrl: string,
 ): Record<string, string> {
-	const name = dotenv[NAME] || process.env[NAME];
+	const { config, dotenv } = project;
+	const name = dotenv[NAME] || environmentOf(project)[NAME];
 	if (config.branch && !name) {
 		throw new Error(
 			`neon.ts has a \`branch\` function, which can choose custom domains by name. Set ${NAME} to the name of the branch.`,

@@ -383,6 +383,17 @@ test("NEON_ENV_SOURCE=process uses only the environment, whatever the files and 
 	expect(lines.join("\n")).toContain("use branch other (br-other-1) from");
 });
 
+test("a variable that vite.config.ts sets reaches the Functions, also after a restart", async () => {
+	const root = await copyFixture();
+	const config = viteConfig(root);
+	stubEnvironment({ GREETING: "Ben" }); // After `neon()` was called.
+	const { client, server } = await startApp(root, config);
+	const url = `${client.functionUrl("api")}/environment`;
+	expect(await json(url)).toMatchObject({ greeting: "hello, Ben" });
+	await server.restart();
+	expect(await json(url)).toMatchObject({ greeting: "hello, Ben" });
+});
+
 test("NEON_ENV_SOURCE=process never fills a gap from a dotenv file", async () => {
 	const root = await copyFixture();
 	const { DATABASE_URL, NEON_BRANCH_ID, ...rest } = otherBranch;

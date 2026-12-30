@@ -14,6 +14,7 @@ import {
 import { NEON_ENV_VAR_KEYS, policyEnvKeys } from "@neon-internals/env-core/env";
 import { withoutOriginsFunction } from "@neon-internals/env-core/realtime-origins";
 import {
+	expandDotenv,
 	removeCopies,
 	restoreCopies,
 	shellEnvironment,
@@ -46,7 +47,7 @@ export interface Project {
 	/** What `.env` and `.env.local` set. */
 	dotenv: Variables;
 	/** The content of every file that this was read from, by path. */
-	files: Record<string, string | undefined>;
+	files: Files;
 	/** The project and branch in `.neon`. */
 	link: { branch?: string };
 	/** The command that prepares a branch, from the options of the plugin. */
@@ -60,7 +61,13 @@ export async function loadProject(
 ): Promise<Project> {
 	const dir = findProjectDir(root);
 	const usesProcessEnv = isEnvironmentComplete();
-	const inFiles = readDotenv(dir);
+	// Read once, before anything uses them, so `files` tells when one has changed since.
+	const contents = readFiles([
+		...CONFIG_FILES.map((name) => join(dir, name)),
+		linkFile(dir),
+		...dotenvFiles(dir),
+	]);
+	const inFiles = parseDotenv(dir, contents);
 	const dotenv = usesProcessEnv ? {} : inFiles;
 	const loaded = await withEnvironment(dotenv, () =>
 		loadConfigFromFile({ cwd: root }),
@@ -81,18 +88,37 @@ export async function loadProject(
 		files: Object.fromEntries(
 			[
 				resolvedPath,
-				...(usesProcessEnv
-					? []
-					: [join(dir, ".neon"), ...dotenvFiles(dir)]),
-			].map((path) => [path, readFile(path)]),
+				...(usesProcessEnv ? [] : [linkFile(dir), ...dotenvFiles(dir)]),
+			].map((path) => [path, contents[path]]),
 		),
-		link: usesProcessEnv ? {} : readLink(dir),
+		link: usesProcessEnv ? {} : parseLink(contents[linkFile(dir)]),
 		setupCommand,
 	};
 }
 
-export const readFile = (path: string): string | undefined =>
+/** The content of files by path, and `undefined` for one that doesn't exist. */
+export type Files = Record<string, string | undefined>;
+
+const readFile = (path: string): string | undefined =>
 	existsSync(path) ? readFileSync(path, "utf8") : undefined;
+
+export const readFiles = (paths: string[]): Files =>
+	Object.fromEntries(paths.map((path) => [path, readFile(path)]));
+
+export const haveChanged = (files: Files): boolean =>
+	Object.entries(files).some(([path, content]) => readFile(path) !== content);
+
+/** Whether `.neon` names another branch or project than when this was loaded. */
+export function hasLeftBranch({ dir, files }: Project): boolean {
+	const path = linkFile(dir);
+	return path in files && readFile(path) !== files[path];
+}
+
+/** Without the copies when only the environment counts. */
+export const environmentOf = ({
+	usesProcessEnv,
+}: Project): NodeJS.ProcessEnv =>
+	usesProcessEnv ? shellEnvironment() : process.env;
 
 /** Every variable of the branch that `neon.ts` implies. */
 export const branchVariables = (project: Project): Variables =>
@@ -113,13 +139,14 @@ export function assertTestEnvironment(
 ): void {
 	const { dir, dotenv, usesProcessEnv } = project;
 	const shell = shellEnvironment();
+	const inFiles = parseDotenv(dir, readFiles(dotenvFiles(dir)));
+	const expanded = expandDotenv(dir);
+	const isFromFiles = (key: string) =>
+		used[key] !== shell[key] &&
+		(used[key] === inFiles[key] || used[key] === expanded[key]);
 	if (usesProcessEnv) {
-		const files = readDotenv(dir);
 		const fromFiles = branchKeys(project).filter(
-			(key) =>
-				used[key] &&
-				used[key] === files[key] &&
-				used[key] !== shell[key],
+			(key) => used[key] && isFromFiles(key),
 		);
 		const missing = fromFiles.filter((key) => shell[key] === undefined);
 		if (missing.length > 0)
@@ -133,8 +160,6 @@ export function assertTestEnvironment(
 	}
 	const { id } = NEON_ENV_VAR_KEYS.branch;
 	const keys = branchKeys(project).filter((key) => dotenv[key]);
-	const isFromFiles = (key: string) =>
-		used[key] === dotenv[key] && shell[key] !== dotenv[key];
 	// A value that only the tests have is on purpose, from `.env.test.local` or `vite.config.ts`.
 	const overridden = keys.filter(
 		(key) =>
@@ -168,16 +193,12 @@ export const branchIdentity = (project: Project): Variables =>
  * one is missing, belongs to a branch other than the linked one, or is overridden by a
  * different value in the environment.
  */
-function readVariables(
-	{ dir, dotenv, link, setupCommand, usesProcessEnv }: Project,
-	keys: readonly string[],
-): Variables {
+function readVariables(project: Project, keys: readonly string[]): Variables {
+	const { dir, dotenv, link, setupCommand, usesProcessEnv } = project;
 	const hasDotenv = Object.keys(dotenv).length > 0;
 	const source: Record<string, string | undefined> = hasDotenv
 		? dotenv
-		: usesProcessEnv
-			? shellEnvironment()
-			: process.env;
+		: environmentOf(project);
 
 	const missing = keys.filter((key) => !source[key]);
 	if (missing.length > 0) {
@@ -207,7 +228,7 @@ function readVariables(
 		const shell = shellEnvironment();
 		if (overridden.every((key) => shell[key] === undefined)) {
 			throw new Error(
-				`A dotenv file other than .env and .env.local sets ${overridden.join(", ")} to another value, or the value has a "$" that Vite replaces. The server that renders the pages would use that value, and the Functions would not. Set it only in .env.local, without a "$".`,
+				`The server that renders the pages would use another value of ${overridden.join(", ")} than the Functions. It is from a dotenv file other than .env and .env.local, from another app that this process serves, or has a "$" that Vite replaces. Set it only in .env.local, without a "$".`,
 			);
 		}
 		throw overrideError(overridden, USE_ENVIRONMENT);
@@ -311,10 +332,12 @@ function findProjectDir(root: string): string {
 const dotenvFiles = (dir: string) =>
 	[".env", ".env.local"].map((name) => join(dir, name));
 
-function readDotenv(dir: string): Variables {
+const linkFile = (dir: string) => join(dir, ".neon");
+
+function parseDotenv(dir: string, contents: Files): Variables {
 	const variables: Variables = {};
 	for (const path of dotenvFiles(dir)) {
-		Object.assign(variables, parseEnv(readFile(path) ?? ""));
+		Object.assign(variables, parseEnv(contents[path] ?? ""));
 	}
 	// Bun and `process.loadEnvFile()` copy a file into the environment, so one in the repository
 	// could turn the checks off for everybody.
@@ -326,8 +349,7 @@ function readDotenv(dir: string): Variables {
 	return variables;
 }
 
-function readLink(dir: string): Project["link"] {
-	const content = readFile(join(dir, ".neon"));
+function parseLink(content: string | undefined): Project["link"] {
 	if (content === undefined) return {};
 	const link: unknown = JSON.parse(content);
 	if (typeof link !== "object" || link === null) return {};

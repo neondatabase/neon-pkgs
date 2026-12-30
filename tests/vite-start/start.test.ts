@@ -871,6 +871,36 @@ test("a running dev server moves to the branch that is checked out, and never an
 	expect(output()).not.toContain("environment overrides");
 });
 
+test("a checkout stops the old branch at once, and one during the restart isn't lost", async () => {
+	const root = await copyEnvironmentFixture();
+	const config = join(root, "neon.ts");
+	const { output, readApi, readPage } = await runDev(root);
+	const slow = `await new Promise((done) => setTimeout(done, 3000));\n${await readFile(config, "utf8")}`;
+	await writeFile(config, slow);
+	await vi.waitFor(async () => {
+		expect(output()).toContain("server restarted");
+		expect(await readApi()).toMatchObject({
+			database: branch.DATABASE_URL,
+		});
+	}, patiently);
+
+	await writeDotenv(root, otherBranch);
+	await link(root, "other");
+	await vi.waitFor(() => expect(readApi()).rejects.toThrow(), {
+		timeout: 1500,
+		interval: 50,
+	});
+	// The new server has read the files by now, and still evaluates neon.ts.
+	await new Promise((done) => setTimeout(done, 1000));
+	const third = { ...otherBranch, NEON_BRANCH: "third", OWN: "third" };
+	await writeDotenv(root, third);
+	await link(root, "third");
+	await vi.waitFor(async () => {
+		expect(await readApi()).toMatchObject({ own: "third" });
+		expect(await readPage()).toBe("third third");
+	}, patiently);
+}, 30_000);
+
 test("a variable that the shell exported still stops a branch switch", async () => {
 	const root = await copyEnvironmentFixture();
 	const { DATABASE_URL } = branch;
@@ -889,13 +919,13 @@ test("a dotenv file that breaks a restart leaves the server as it was", async ()
 	const { output, readApi, readPage } = await runDev(root);
 	await writeDotenv(root, { OWN: "second" });
 	await vi.waitFor(() => {
-		expect(output()).toContain("DATABASE_URL, ");
+		expect(output()).toContain("server restart failed");
 	}, patiently);
 	expect(await readApi()).toEqual({
 		database: branch.DATABASE_URL,
 		own: "first",
 	});
-	expect(await readPage()).toContain("dev");
+	expect(await readPage()).toBe("dev first");
 });
 
 test("NEON_ENV_SOURCE=process names what Start would fill in from a dotenv file", async () => {
@@ -914,6 +944,32 @@ test("NEON_ENV_SOURCE=process names what Start would fill in from a dotenv file"
 	expect(
 		run(root, [binary("vite", "bin/vite.js"), "build"], incomplete),
 	).toContain("the environment does not set NEON_BRANCH_ID.");
+
+	const config = join(root, "neon.ts");
+	const source = await readFile(config, "utf8");
+	await writeFile(
+		config,
+		source.replace(
+			"defineConfig({",
+			"defineConfig({ branch: ({ name }) => ({ functions: { web: { customDomains: [`${name}.example.com`] } } }),",
+		),
+	);
+	const { NEON_BRANCH: __, ...unnamed } = { ...variables, DATABASE_URL };
+	expect(
+		run(root, [binary("vite", "bin/vite.js"), "build"], unnamed),
+	).toContain("Set NEON_BRANCH to the name of the branch");
+});
+
+test("a second app in the same process is refused when its branch is another one", async () => {
+	const first = await startApp(await copyFixture());
+	const root = await copyFixture();
+	await writeDotenv(root, otherBranch);
+	await link(root, "other");
+	await expect(createServer(viteConfig(root))).rejects.toThrow(
+		"from another app that this process serves",
+	);
+	expect((await first("/")).status).toBe(200);
+	expect(process.env.DATABASE_URL).toBe(branch.DATABASE_URL);
 });
 
 test("tests never run on two branches, and can have a database of their own", async () => {
@@ -930,6 +986,18 @@ test("tests never run on two branches, and can have a database of their own", as
 		"the environment does not set DATABASE_URL,",
 	);
 
+	// Vite replaces the name, so the value differs from the text of the file.
+	await writeDotenv(root, {
+		...branch,
+		DEV_DATABASE: branch.DATABASE_URL,
+		DATABASE_URL: "${DEV_DATABASE}",
+	});
+	const { DATABASE_URL: _, ...incomplete } = otherBranch;
+	const filled = verify({ ...incomplete, NEON_ENV_SOURCE: "process" });
+	expect(filled).not.toContain("the test uses");
+	expect(filled).toContain("the environment does not set DATABASE_URL.");
+
+	await writeDotenv(root, branch);
 	await writeDotenv(root, { DATABASE_URL }, ".env.test.local");
 	expect(verify()).toContain(`the test uses ${DATABASE_URL}`);
 });
@@ -947,6 +1015,6 @@ test("a Function gets the values of .env.local as they are, and no other dotenv 
 	const { DATABASE_URL } = otherBranch;
 	await writeDotenv(root, { DATABASE_URL }, ".env.development");
 	expect((await runDev(root)).output()).toContain(
-		"A dotenv file other than .env and .env.local sets DATABASE_URL",
+		"would use another value of DATABASE_URL than the Functions",
 	);
 });
