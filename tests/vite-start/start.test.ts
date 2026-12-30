@@ -951,7 +951,7 @@ test("NEON_ENV_SOURCE=process names what Start would fill in from a dotenv file"
 		config,
 		source.replace(
 			"defineConfig({",
-			"defineConfig({ branch: ({ name }) => ({ functions: { web: { customDomains: [`${name}.example.com`] } } }),",
+			"defineConfig({ branch: ({ name }) => ({ functions: { web: { customDomains: [name + '.example.com'] } } }),",
 		),
 	);
 	const { NEON_BRANCH: __, ...unnamed } = { ...variables, DATABASE_URL };
@@ -990,7 +990,7 @@ test("tests never run on two branches, and can have a database of their own", as
 	await writeDotenv(root, {
 		...branch,
 		DEV_DATABASE: branch.DATABASE_URL,
-		DATABASE_URL: "${DEV_DATABASE}",
+		DATABASE_URL: "$DEV_DATABASE",
 	});
 	const { DATABASE_URL: _, ...incomplete } = otherBranch;
 	const filled = verify({ ...incomplete, NEON_ENV_SOURCE: "process" });
