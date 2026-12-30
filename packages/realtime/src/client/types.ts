@@ -700,6 +700,14 @@ export interface RealtimeClient {
 		query: SealedLiveQuery<Row>,
 		options: RawLiveQueryOptions<NoInferCompat<Row>>,
 	): RawLiveQuerySubscription<Row>;
+	/**
+	 * Open the WebSocket now instead of at the first subscription, so the
+	 * handshake overlaps the request that seals the first query. The socket
+	 * closes again if nothing subscribes within 15 seconds, and a socket that
+	 * fails before then isn't retried until a subscription starts. Does
+	 * nothing while a subscription is active or after `close()`.
+	 */
+	preconnect(): void;
 	/** Permanently close all subscriptions and the underlying WebSocket. */
 	close(): void;
 }

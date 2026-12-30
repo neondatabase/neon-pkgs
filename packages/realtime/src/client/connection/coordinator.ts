@@ -43,6 +43,8 @@ const SOCKET_OPEN = 1;
 const SOCKET_CLOSING = 2;
 const SOCKET_CLOSED = 3;
 const SOCKET_CLOSE_GRACE_MS = 1_000;
+/** How long a socket opened by `preconnect()` waits for a subscription. */
+export const PRECONNECT_IDLE_MS = 15_000;
 const NORMAL_CLOSE = 1_000;
 const APPLICATION_CLOSE = 4_000;
 
@@ -201,6 +203,8 @@ export class ConnectionCoordinator {
 	private readonly heartbeat?: ConnectionHeartbeat;
 	private readonly events: ClientEventSink;
 	private socket?: WebSocketLike;
+	/** Closes a socket that `preconnect()` opened if nothing subscribes. */
+	private preconnectTimer?: ReturnType<typeof setTimeout>;
 	private reconnectTimer?: ReconnectTimer;
 	private reconnectDeadlineTimer?: ReconnectTimer;
 	private stabilityTimer?: ReconnectTimer;
@@ -325,6 +329,7 @@ export class ConnectionCoordinator {
 			});
 		this.managedSubscriptions.add(managed);
 		this.activeSubscriptions.add(managed);
+		this.cancelPreconnect();
 		managed.events.started();
 		if (this.terminalConnection) {
 			this.failSubscription(managed, this.terminalConnection);
@@ -355,9 +360,32 @@ export class ConnectionCoordinator {
 		});
 	}
 
+	/**
+	 * Opens the socket before the first subscription, so its handshake overlaps
+	 * the request that seals the query. Closes it again when nothing subscribes
+	 * within {@link PRECONNECT_IDLE_MS}. A socket that fails or closes before a
+	 * subscription isn't retried: the first subscription connects again.
+	 */
+	preconnect(): void {
+		if (
+			this.disposed ||
+			this.terminalConnection ||
+			this.activeSubscriptions.size > 0
+		)
+			return;
+		this.cancelPreconnect();
+		this.connect();
+		this.preconnectTimer = setTimeout(() => {
+			this.preconnectTimer = undefined;
+			if (this.activeSubscriptions.size === 0)
+				this.closeSocket(NORMAL_CLOSE, "no active subscriptions");
+		}, PRECONNECT_IDLE_MS);
+	}
+
 	close(): void {
 		if (this.disposed) return;
 		this.disposed = true;
+		this.cancelPreconnect();
 		this.cancelReconnectEpisode();
 		const error = new Error("Realtime client is closed");
 		for (const subscription of this.managedSubscriptions) {
@@ -484,6 +512,9 @@ export class ConnectionCoordinator {
 				REALTIME_SUBPROTOCOL,
 			);
 		} catch (error) {
+			// Without a subscription, such as after `preconnect()`, the first
+			// subscription tries again.
+			if (this.activeSubscriptions.size === 0) return;
 			this.noteConnectionLost(error);
 			this.scheduleReconnect();
 			return;
@@ -1384,6 +1415,12 @@ export class ConnectionCoordinator {
 		} finally {
 			this.disconnected();
 		}
+	}
+
+	private cancelPreconnect(): void {
+		if (this.preconnectTimer !== undefined)
+			clearTimeout(this.preconnectTimer);
+		this.preconnectTimer = undefined;
 	}
 
 	private cancelReconnect(): void {

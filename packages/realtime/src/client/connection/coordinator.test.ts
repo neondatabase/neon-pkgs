@@ -10,6 +10,7 @@ import {
 	ConnectionCoordinator,
 	ConnectionCoordinatorError,
 	type ConnectionCoordinatorOptions,
+	PRECONNECT_IDLE_MS,
 } from "./coordinator.js";
 
 type FakeWebSocketListener =
@@ -1078,6 +1079,141 @@ describe("ConnectionCoordinator", () => {
 			} finally {
 				coordinator.close();
 			}
+		});
+	});
+
+	describe("preconnect", () => {
+		it("opens the socket before the first subscription, which then uses it", () => {
+			const coordinator = createCoordinator();
+			coordinator.preconnect();
+			expect(FakeWebSocket.instances).toHaveLength(1);
+			const socket = defined(FakeWebSocket.instances[0]);
+			socket.open();
+			socket.receive({ type: "ready" });
+			expect(socket.sent).toEqual([]);
+
+			const callbacks = target();
+			coordinator.subscribe({ capability: "token" }, callbacks);
+			expect(FakeWebSocket.instances).toHaveLength(1);
+			expect(socket.sent).toEqual([
+				expect.objectContaining({
+					type: "subscribe",
+					authorization: "token",
+				}),
+			]);
+			coordinator.close();
+		});
+
+		it("lets a subscription that starts while the socket connects wait for it", () => {
+			const coordinator = createCoordinator();
+			coordinator.preconnect();
+			coordinator.subscribe({ capability: "token" }, target());
+			expect(FakeWebSocket.instances).toHaveLength(1);
+			const socket = admit();
+			expect(
+				socket.sent.filter((message) => message.type === "subscribe"),
+			).toHaveLength(1);
+			coordinator.close();
+		});
+
+		it("closes the socket when nothing subscribes in time", async () => {
+			vi.useFakeTimers();
+			const coordinator = createCoordinator();
+			coordinator.preconnect();
+			const socket = defined(FakeWebSocket.instances[0]);
+			socket.open();
+			socket.receive({ type: "ready" });
+
+			await vi.advanceTimersByTimeAsync(PRECONNECT_IDLE_MS - 1);
+			expect(socket.readyState).toBe(FakeWebSocket.OPEN);
+			await vi.advanceTimersByTimeAsync(1);
+			expect(socket.readyState).toBe(FakeWebSocket.CLOSED);
+			expect(vi.getTimerCount()).toBe(0);
+
+			// A later subscription opens a socket of its own.
+			coordinator.subscribe({ capability: "token" }, target());
+			expect(FakeWebSocket.instances).toHaveLength(2);
+			coordinator.close();
+		});
+
+		it("keeps the socket of a subscription past the idle time", async () => {
+			vi.useFakeTimers();
+			const coordinator = createCoordinator();
+			coordinator.preconnect();
+			const callbacks = target();
+			coordinator.subscribe({ capability: "token" }, callbacks);
+			const socket = admit();
+
+			await vi.advanceTimersByTimeAsync(PRECONNECT_IDLE_MS * 2);
+			expect(socket.readyState).toBe(FakeWebSocket.OPEN);
+			expect(callbacks.connecting).not.toHaveBeenCalled();
+			coordinator.close();
+		});
+
+		it("doesn't retry a socket that fails before a subscription", async () => {
+			vi.useFakeTimers();
+			const coordinator = createCoordinator();
+			coordinator.preconnect();
+			defined(FakeWebSocket.instances[0]).error();
+
+			await vi.advanceTimersByTimeAsync(PRECONNECT_IDLE_MS);
+			expect(FakeWebSocket.instances).toHaveLength(1);
+			expect(vi.getTimerCount()).toBe(0);
+
+			const callbacks = target();
+			coordinator.subscribe({ capability: "token" }, callbacks);
+			expect(FakeWebSocket.instances).toHaveLength(2);
+			admit();
+			expect(callbacks.admitted).toHaveBeenCalledOnce();
+			coordinator.close();
+		});
+
+		it("doesn't retry when the socket can't be created", async () => {
+			vi.useFakeTimers();
+			let refuse = true;
+			const coordinator = createCoordinator({
+				webSocketFactory: (url, protocols) => {
+					if (refuse) throw new Error("offline");
+					return new FakeWebSocket(url, protocols);
+				},
+			});
+			coordinator.preconnect();
+			await vi.advanceTimersByTimeAsync(PRECONNECT_IDLE_MS);
+			expect(vi.getTimerCount()).toBe(0);
+
+			refuse = false;
+			const callbacks = target();
+			coordinator.subscribe({ capability: "token" }, callbacks);
+			admit();
+			expect(callbacks.admitted).toHaveBeenCalledOnce();
+			coordinator.close();
+		});
+
+		it("does nothing while a subscription is active or after close", async () => {
+			vi.useFakeTimers();
+			const coordinator = createCoordinator();
+			coordinator.subscribe({ capability: "token" }, target());
+			const socket = admit();
+			coordinator.preconnect();
+			await vi.advanceTimersByTimeAsync(PRECONNECT_IDLE_MS);
+			expect(FakeWebSocket.instances).toHaveLength(1);
+			expect(socket.readyState).toBe(FakeWebSocket.OPEN);
+
+			coordinator.close();
+			coordinator.preconnect();
+			expect(FakeWebSocket.instances).toHaveLength(1);
+			expect(vi.getTimerCount()).toBe(0);
+		});
+
+		it("stops waiting for a subscription on close", () => {
+			vi.useFakeTimers();
+			const coordinator = createCoordinator();
+			coordinator.preconnect();
+			coordinator.close();
+			expect(defined(FakeWebSocket.instances[0]).readyState).toBe(
+				FakeWebSocket.CLOSED,
+			);
+			expect(vi.getTimerCount()).toBe(0);
 		});
 	});
 

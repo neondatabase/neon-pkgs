@@ -422,6 +422,10 @@ class RealtimeClientImpl implements RealtimeClient {
 		);
 	}
 
+	preconnect(): void {
+		if (!this.disposed) this.coordinator.preconnect();
+	}
+
 	close(): void {
 		if (this.disposed) return;
 		this.disposed = true;
