@@ -95,7 +95,7 @@ export const createBranchInputSchema = z
 		no_compute: z
 			.boolean()
 			.describe(
-				"Skip the read-write endpoint. Cannot be combined with compute or schema_only.",
+				"Skip the read-write endpoint. Invalid with compute or schema_only.",
 			)
 			.optional(),
 	})
@@ -420,7 +420,7 @@ export const createBranchTool = (options: ToolClientOptions) =>
 			id: publishedId("branches.create"),
 			title: "Create branch",
 			description:
-				"Creates a branch from the parent's latest data, or only its schema with schema_only. For recovery, pass parent_lsn or parent_timestamp within its restore window. Adds a read-write compute unless no_compute and waits until ready. Returns no connection string; use {{postgres.connectionString}}.",
+				"Creates a branch from the parent's latest data, or only its schema with schema_only. For recovery, pass parent_lsn or parent_timestamp within the parent's restore window. Adds a read-write compute unless no_compute and waits until ready. Returns no connection string; use {{postgres.connectionString}}.",
 			inputSchema: createBranchInputSchema,
 			outputSchema: output.Branch,
 			annotations: writeAnnotations,
