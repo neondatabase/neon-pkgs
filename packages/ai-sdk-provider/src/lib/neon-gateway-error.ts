@@ -1,4 +1,8 @@
-import type { FetchFunction } from "@ai-sdk/provider-utils";
+import { APICallError } from "@ai-sdk/provider";
+import {
+	extractResponseHeaders,
+	type FetchFunction,
+} from "@ai-sdk/provider-utils";
 import { aiGatewayErrorMessage } from "@neon/sdk/ai-gateway";
 
 /**
@@ -29,7 +33,7 @@ import { aiGatewayErrorMessage } from "@neon/sdk/ai-gateway";
  * this reads any of the above into one reason and re-emits it in the dialect
  * that route's model expects. Cross-dialect conversion is covered too, since
  * nothing guarantees a given layer answers in the dialect of the route it was
- * reached through. Valid envelopes need rewriting only for model access guidance.
+ * reached through. A body already valid for the target dialect is left alone.
  *
  * None of the models expose an error hook (`OpenAIConfig` has none, and the
  * Anthropic one takes a fixed handler), so this rides on `fetch` — the same
@@ -158,25 +162,7 @@ function emit(
 export function normalizeGatewayErrorBody(
 	body: unknown,
 	dialect: GatewayErrorDialect,
-	status?: number,
 ): unknown | null {
-	if (status !== undefined && isRecord(body) && isRecord(body.error)) {
-		const message = aiGatewayErrorMessage(status, body);
-		if (message) {
-			if (dialect === "openai") {
-				return { ...body, error: { ...body.error, message } };
-			}
-			const type =
-				typeof body.error.type === "string"
-					? body.error.type
-					: undefined;
-			return emit(
-				body,
-				{ message, type, openaiFields: body.error },
-				dialect,
-			);
-		}
-	}
 	const alreadyValid =
 		dialect === "anthropic"
 			? asAnthropicEnvelope(body) !== null
@@ -207,18 +193,32 @@ export function wrapFetchWithGatewayErrorNormalization(
 			return response;
 		}
 
+		let responseBody: string;
 		let parsed: unknown;
 		try {
-			parsed = JSON.parse(await response.clone().text());
+			responseBody = await response.clone().text();
+			parsed = JSON.parse(responseBody);
 		} catch {
 			return response;
 		}
 
-		const normalized = normalizeGatewayErrorBody(
-			parsed,
-			dialect,
-			response.status,
-		);
+		const normalized = normalizeGatewayErrorBody(parsed, dialect);
+		const message = aiGatewayErrorMessage(response.status, parsed);
+		if (message) {
+			// The SDK's error handlers derive both message and responseBody from the same text.
+			throw new APICallError({
+				message,
+				responseBody,
+				data: normalized ?? parsed,
+				statusCode: response.status,
+				responseHeaders: extractResponseHeaders(response),
+				url: input instanceof Request ? input.url : String(input),
+				requestBodyValues:
+					typeof init?.body === "string"
+						? JSON.parse(init.body)
+						: init?.body,
+			});
+		}
 		if (normalized === null) {
 			return response;
 		}

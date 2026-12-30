@@ -1,6 +1,6 @@
 import { APICallError } from "@ai-sdk/provider";
 import { generateText } from "ai";
-import { assert, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
 	CHAT_OK,
 	RESPONSES_OK,
@@ -180,18 +180,37 @@ describe("error surfacing over a real socket", () => {
 		});
 	});
 
-	it("only changes the message on an unknown-model 404", async () => {
-		const error = { message: "Model not found", code: "model_not_found" };
-		const { message, responseBody } = await errorFor(
-			"gpt-5-5",
-			{ error },
-			404,
-		);
-		expect(message).toContain("/v1/models");
-		assert(responseBody);
-		expect(JSON.parse(responseBody)).toEqual({
-			error: { ...error, message },
-		});
+	it.each([
+		{
+			status: 400,
+			model: "nope-not-a-model",
+			error: { ...OPENAI_SHAPED.error, code: null },
+		},
+		{
+			status: 404,
+			model: "gpt-5-5",
+			error: { message: "Model not found", code: "model_not_found" },
+		},
+	])("preserves the unknown-model $status and suggests checking the catalog", async ({
+		status,
+		model,
+		error,
+	}) => {
+		const body = JSON.stringify({ error }, null, 2);
+		for (const stream of [false, true]) {
+			const failure = await errorFor(model, body, status, stream);
+			expect(failure.responseBody).toBe(body);
+			expect(failure.statusCode).toBe(status);
+			expect(failure.url).toContain("/v1/");
+			expect(failure.requestBodyValues).toMatchObject({ model });
+			expect(failure.responseHeaders?.["content-type"]).toBe(
+				"application/json",
+			);
+			expect(failure.message).toContain(error.message);
+			expect(failure.message).toContain("/v1/models");
+			expect(failure.message).toContain("billing country");
+			expect(failure.message).not.toContain("region_restricted");
+		}
 	});
 
 	describe.each([
@@ -217,10 +236,7 @@ describe("error surfacing over a real socket", () => {
 					403,
 					stream,
 				);
-				assert(responseBody);
-				expect(JSON.parse(responseBody)).toMatchObject({
-					error: { ...error, message },
-				});
+				expect(responseBody).toBe(JSON.stringify({ error }));
 				expect(message.startsWith(`${error.message}\n${reason}:`)).toBe(
 					true,
 				);
@@ -249,10 +265,7 @@ describe("error surfacing over a real socket", () => {
 			403,
 		);
 		expect(message.startsWith(`${reason}:`)).toBe(true);
-		assert(responseBody);
-		expect(JSON.parse(responseBody)).toEqual({
-			error: { ...error, message },
-		});
+		expect(responseBody).toBe(JSON.stringify({ error }));
 	});
 
 	it("keeps unrelated denials and non-403 responses unchanged", async () => {
@@ -273,14 +286,6 @@ describe("error surfacing over a real socket", () => {
 				400,
 			),
 		).toBe(error.message);
-	});
-
-	it("keeps the unknown id and suggests checking the branch catalog without diagnosing a restriction", async () => {
-		const message = await messageFor("nope-not-a-model", OPENAI_SHAPED);
-		expect(message).toContain(OPENAI_SHAPED.error.message);
-		expect(message).toContain("/v1/models");
-		expect(message).toContain("billing country");
-		expect(message).not.toContain("region_restricted");
 	});
 
 	it.each<[string, string]>([
