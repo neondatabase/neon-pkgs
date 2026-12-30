@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import type {
 	ProjectBranchLogRecord,
 	ProjectBranchLogSeverity,
@@ -8,7 +9,11 @@ import type yargs from "yargs";
 import { isNeonApiError } from "../api.js";
 import { log } from "../log.js";
 import type { BranchScopeProps } from "../types.js";
-import { branchIdFromProps, fillSingleProject } from "../utils/enrichers.js";
+import {
+	branchIdFromProps,
+	fillSingleProject,
+	resolveSingleProject,
+} from "../utils/enrichers.js";
 import { noPassthrough, single } from "../utils/flags.js";
 import { writer } from "../writer.js";
 import * as loki from "./loki.js";
@@ -76,6 +81,31 @@ const LOG_FIELDS = [
 	"severity_text",
 	"message",
 ] as const satisfies readonly (keyof ProjectBranchLogRecord)[];
+
+const WAIT_POLL_MS = 2_000;
+const DEFAULT_WAIT_SECONDS = 60;
+const MAX_WAIT_SECONDS = 7 * 24 * 60 * 60;
+
+const waitSubstring = (value: unknown): string => {
+	if (typeof value !== "string" || value.length === 0) {
+		throw new Error("--wait-for requires one non-empty literal substring.");
+	}
+	return value;
+};
+
+const waitTimeout = (value: unknown): number => {
+	if (
+		typeof value !== "number" ||
+		!Number.isInteger(value) ||
+		value < 1 ||
+		value > MAX_WAIT_SECONDS
+	) {
+		throw new Error(
+			`--timeout must be a whole number of seconds from 1 to ${MAX_WAIT_SECONDS}.`,
+		);
+	}
+	return value;
+};
 
 export const escapeLogTableCell = (value: string): string =>
 	value.replace(/\p{Cc}/gu, (character) =>
@@ -186,7 +216,11 @@ export const builder = (argv: yargs.Argv) =>
 	argv
 		.usage("$0 logs <sub-command> [options]")
 		.options(scopeOptions)
-		.middleware(fillSingleProject as any)
+		.middleware(async (args) => {
+			if (args.waitFor === undefined) {
+				Object.assign(args, await fillSingleProject(args as any));
+			}
+		})
 		.command(
 			"query",
 			"Query log records with structured filters or LogQL",
@@ -265,9 +299,29 @@ export const builder = (argv: yargs.Argv) =>
 							type: "string",
 							coerce: single("logql"),
 						},
+						"wait-for": {
+							describe:
+								"Poll every 2 seconds for one case-sensitive literal substring of a message logged since invocation. Incompatible with --since, --start-time, --end-time, --cursor, --body-contains (--search), and --logql.",
+							type: "string",
+							coerce: waitSubstring,
+						},
+						timeout: {
+							describe: `Seconds to wait for --wait-for, from 1 to ${MAX_WAIT_SECONDS}. Defaults to ${DEFAULT_WAIT_SECONDS}. Exits nonzero on timeout.`,
+							type: "number",
+							coerce: waitTimeout,
+						},
 					})
 					.conflicts("since", "start-time")
 					.conflicts("logql", [...CONTENT_FILTERS])
+					.conflicts("wait-for", [
+						"since",
+						"start-time",
+						"end-time",
+						"cursor",
+						"body-contains",
+						"logql",
+					])
+					.implies("timeout", "wait-for")
 					.example([
 						[
 							"$0 logs query --since 30m",
@@ -280,6 +334,10 @@ export const builder = (argv: yargs.Argv) =>
 						[
 							'$0 logs query --since 1h --logql \'{entity_type="function"} |= "timeout"\'',
 							"A raw LogQL selection instead of the structured filters",
+						],
+						[
+							'$0 logs query --source function --wait-for "ready" --timeout 30',
+							"Wait for a new function log containing ready",
 						],
 					])
 					.strict()
@@ -417,6 +475,12 @@ const isOptionalString = (value: unknown): value is string | undefined =>
 // release still prints.
 type LogRecord = Omit<ProjectBranchLogRecord, "source"> & { source?: string };
 
+type LogsQueryPage = {
+	logs: LogRecord[];
+	next_cursor?: string;
+	is_truncated: boolean;
+};
+
 const isLogRecord = (value: unknown): value is LogRecord =>
 	isRecord(value) &&
 	typeof value.timestamp === "string" &&
@@ -436,11 +500,9 @@ const isLogRecord = (value: unknown): value is LogRecord =>
 	isOptionalString(value.span_id) &&
 	isRecord(value.attributes);
 
-function assertLogsQueryResponse(value: unknown): asserts value is {
-	logs: LogRecord[];
-	next_cursor?: string;
-	is_truncated: boolean;
-} {
+function assertLogsQueryResponse(
+	value: unknown,
+): asserts value is LogsQueryPage {
 	if (
 		!isRecord(value) ||
 		!Array.isArray(value.logs) ||
@@ -483,17 +545,83 @@ function assertLogFieldValuesResponse(
 	}
 }
 
-const query = async (
-	props: BranchScopeProps & LogsQueryFlags,
-): Promise<void> => {
-	const branchId = await branchIdFromProps(props);
+const queryLogPage = async (
+	props: BranchScopeProps,
+	branchId: string,
+	body: ProjectBranchLogsQueryRequest,
+	signal?: AbortSignal,
+): Promise<LogsQueryPage> => {
 	const { data } = await props.apiClient.queryProjectBranchLogs(
 		props.projectId,
 		branchId,
-		buildLogsQueryBody(props),
+		body,
+		{ signal },
 	);
-
 	assertLogsQueryResponse(data);
+	return data;
+};
+
+const waitForLog = async (
+	props: BranchScopeProps & LogsQueryFlags,
+	substring: string,
+	timeout: number,
+): Promise<LogsQueryPage> => {
+	const deadlineMs = timeout * 1_000;
+	const remainingMs = Math.ceil(deadlineMs - performance.now());
+	const timeoutError = new Error(
+		`Timed out after ${timeout}s waiting for a log matching --wait-for. Check the branch and filters or increase --timeout.`,
+	);
+	if (remainingMs <= 0) throw timeoutError;
+
+	const signal = AbortSignal.timeout(remainingMs);
+	const body = {
+		...buildLogsQueryBody(props),
+		start_time: new Date(performance.timeOrigin).toISOString(),
+		body_contains: substring,
+	};
+	try {
+		// Resolve the scope under the same deadline as the log queries.
+		Object.assign(props, await resolveSingleProject(props, signal));
+		const branchId = await branchIdFromProps(props, signal);
+		while (true) {
+			if (performance.now() >= deadlineMs) throw timeoutError;
+			const page = await queryLogPage(props, branchId, body, signal);
+			if (performance.now() >= deadlineMs) throw timeoutError;
+
+			// Neon applies body_contains before paging. The fixed start and moving
+			// server-side end also let later polls see logs that arrive out of order.
+			const [match] = page.logs;
+			if (match) {
+				return { logs: [match], next_cursor: "", is_truncated: false };
+			}
+			if (page.is_truncated) {
+				throw new Error(
+					"Neon reported matching logs but returned an empty page. Retry the command.",
+				);
+			}
+			await sleep(WAIT_POLL_MS, undefined, { signal });
+		}
+	} catch (error) {
+		throw signal.aborted ? timeoutError : error;
+	}
+};
+
+const query = async (
+	props: BranchScopeProps &
+		LogsQueryFlags & { waitFor?: string; timeout?: number },
+): Promise<void> => {
+	const data =
+		props.waitFor === undefined
+			? await queryLogPage(
+					props,
+					await branchIdFromProps(props),
+					buildLogsQueryBody(props),
+				)
+			: await waitForLog(
+					props,
+					props.waitFor,
+					props.timeout ?? DEFAULT_WAIT_SECONDS,
+				);
 	assertReachableLogsPage(data);
 
 	if (props.output === "json" || props.output === "yaml") {
