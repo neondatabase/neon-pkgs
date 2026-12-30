@@ -1,5 +1,14 @@
 # @neon/auth
 
+## 0.10.1
+
+### Patch Changes
+
+- 691897f: Security: requests to Neon Auth from servers, edge runtimes and workers no longer follow redirects. `createAuthClient()` now uses the browser `fetch` path only on a browser page, where `window` is the global object and has a `document`. In Node.js, Bun, Deno, Cloudflare Workers, Vercel Edge and web workers, a redirect from Neon Auth now goes back to the caller and its target is not requested. The session lookup of the session cache does not follow redirects either.
+- Correct documentation examples: import the `@neon/auth` adapters from the paths that export them.
+- a9483dc: Raise the Better Auth 1.7 patch-range floor to 1.7.31 to match the Neon Auth server.
+  Consumers also get new Zod `^4.6.6` and better-call `~1.4.6` dependency floors.
+
 ## 0.10.0
 
 ### Minor Changes
