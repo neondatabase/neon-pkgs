@@ -207,7 +207,7 @@ Without it, do this in your own code:
 
 ## Build
 
-`vite build` writes static files. The URLs of one Neon branch are part of them, so each branch needs its own build. It uses the variables that `neon env pull` wrote for the linked branch. A dotenv file that sets `NEON_BRANCH_ID` has to agree with `.neon` and the environment. Without one, or with [`NEON_ENV_SOURCE=process`](#variables-from-the-environment), the environment decides, whatever `.neon` says.
+`vite build` writes static files, or a server for an app with [TanStack Start](#tanstack-start). The URLs of one Neon branch are part of them, so each branch needs its own build. It uses the variables that `neon env pull` wrote for the linked branch. A dotenv file that sets `NEON_BRANCH_ID` has to agree with `.neon` and the environment. Without one, or with [`NEON_ENV_SOURCE=process`](#variables-from-the-environment), the environment decides, whatever `.neon` says.
 
 When `neon.ts` declares a Function named `web`, it also writes that Function to its `source`:
 
@@ -222,6 +222,56 @@ functions: {
 `web` serves every file of the build, including images, fonts and `public/`. It compresses text, lets browsers keep hashed files, and answers page requests for unknown paths with `index.html`. An unknown path that ends in an extension, such as `/assets/old.js`, answers 404. So does a route such as `/users/ana.smith`, unless it ends with a slash. The scripts, images and `fetch` calls of a page get 404 for every unknown path, unless they ask for `text/html`. `vite` does the same in development. Build before `neon deploy`, because the deploy uploads that file.
 
 The build fails when browser code imports `neon.ts`, the source of a Function or a file under `server/` or `functions/`, or imports the API definition without `import type`.
+
+### TanStack Start
+
+A [TanStack Start](https://tanstack.com/start) app needs no option. Add `neon()` to its plugins:
+
+```ts
+// vite.config.ts
+import { neon } from "@neon/vite";
+import { tanstackStart } from "@tanstack/react-start/plugin/vite";
+import react from "@vitejs/plugin-react";
+import { defineConfig } from "vite";
+
+export default defineConfig({ plugins: [tanstackStart(), react(), neon()] });
+```
+
+The Function `web` then serves the files and renders the pages. As in a [single-page app](#build), the scripts, images and `fetch` calls of a page get 404 for a path without a file, in development too. A route can end like a file, such as `/users/ana.smith`. A rendered page is compressed while it streams. It has `Cache-Control: no-store`, unless its route sets the header:
+
+```tsx
+import { call } from "@neon/vite/client";
+import { createFileRoute } from "@tanstack/react-router";
+
+export const Route = createFileRoute("/projects/$id")({
+  loader: ({ params }) => call("published.project", { params }),
+  headers: () => ({ "cache-control": "public, max-age=60" }),
+  component: Project,
+});
+```
+
+- **`call` works in a loader**, on the server and in the browser. On the server it requests `api` without the cookies of the visitor, so what it returns is the same for everybody. Render what depends on the user in the browser, with `ssr: false` on the route. After a 429, which Neon sends when an account has too many requests at once, the server tries a `GET` up to twice more within two seconds. Any other method is sent once, because an endpoint can answer 429 itself after a write.
+- **The server renders as if nobody were signed in.** The request that Start gives to your code has no `cookie` and no `authorization` header, also when a proxy in front of `web` or the development server receives them.
+- **Only a whole page is kept.** An answer with an error, 404 included, gets `no-store`, whatever its route says. So does a page with a component that failed on the server: React answers it with 200 and a hole that the browser fills. To know that, a page with a cache header of its own is sent once it is complete, and not while it streams. Data that never arrives delays the whole page.
+- **The build and the development server refuse `createServerFn` and routes with `server.handlers`**, because only `api` gets the session. Add an endpoint there, and request it with `call`. In development the page answers 500, and the terminal names the file. The check finds the usual spellings.
+- **The build loads the server once.** It stops and names the line when a module that every page needs uses something that only a browser has, such as `window` at its top. Any other error there is a warning, because the deployed Function can have variables that the build doesn't.
+- **In development, `curl` shows why a component failed.** A client that sends no `Sec-Fetch-Dest` gets a 500 with the error in the HTML.
+
+[On another host](#on-another-host), the page and `api` share an origin, so the server that renders the page receives the session cookie. By default it keeps the cookie there, server functions and server routes work, and the build says so in one line. For the rules above, set `anonymousPages`:
+
+```ts
+neon({ anonymousPages: true });
+```
+
+This protects from mistakes, and not from code that looks for the cookie on purpose. The host has the original request, and code can still reach it: on Vercel through `globalThis[Symbol.for("@vercel/request-context")]`, and with Nitro in a `server.ts` in the root of the app, or through `useRequest()` with `asyncContext`. A cache rule of the host that ignores the headers of a page also ignores `no-store`.
+
+Add the plugin that Start documents for the host. The server requests `api` at its Neon URL, and the browser on the origin of the page. With the plugin of Cloudflare, `main` in the Wrangler configuration has to name a `server.ts` of the app, next to its router:
+
+```ts
+import handler from "@tanstack/react-start/server-entry";
+
+export default { fetch: (request: Request) => handler.fetch(request) };
+```
 
 ### On another host
 

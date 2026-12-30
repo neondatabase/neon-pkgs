@@ -14,6 +14,8 @@ export interface BrowserUrls {
 	functions: Record<string, string>;
 	/** The URL of `api` for a page on one of these origins. */
 	apiByOrigin: Record<string, string>;
+	/** The URL of `api` for a page while a server renders it, which has no origin yet. */
+	apiOnServer?: string | undefined;
 }
 
 const {
@@ -30,6 +32,7 @@ const {
 export function buildUrls(
 	project: Project,
 	log: (message: string) => void,
+	{ withServer = false }: { withServer?: boolean } = {},
 ): BrowserUrls {
 	const slugs = project.functions
 		.map(({ slug }) => slug)
@@ -38,13 +41,18 @@ export function buildUrls(
 	const functions: Record<string, string> = {};
 	if (!isHosted && slugs.includes("api")) functions.api = "/";
 	const onNeon = slugs.filter((slug) => isHosted || slug !== "api");
-	if (onNeon.length === 0) return { functions, apiByOrigin: {} };
+	const hasServerCalls = withServer && functions.api !== undefined;
+	if (onNeon.length === 0 && !hasServerCalls)
+		return { functions, apiByOrigin: {} };
 
 	const branch = readBranch(project);
 	log(`[neon] The pages call the Functions of branch ${branch[ID]}.`);
 	for (const slug of onNeon) functions[slug] = functionBaseUrl(slug, branch);
 	return {
 		functions,
+		...(withServer && slugs.includes("api")
+			? { apiOnServer: functionBaseUrl("api", branch) }
+			: {}),
 		apiByOrigin:
 			isHosted && functions.api !== undefined
 				? customDomains(project, branch[ID] ?? "", functions.api)

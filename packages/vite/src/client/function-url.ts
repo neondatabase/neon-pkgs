@@ -1,4 +1,4 @@
-import { apiByOrigin, functions } from "virtual:neon/functions";
+import { apiByOrigin, apiOnServer, functions } from "virtual:neon/functions";
 
 /** The host of the page forwards the requests for `api`, so they go to its own origin. */
 const isApiForwarded = functions.api === "/";
@@ -37,5 +37,6 @@ export function takesToken(url: string): boolean {
 export function knownUrl(slug: string): string | undefined {
 	if (slug !== "api") return functions[slug];
 	const origin = globalThis.location?.origin;
+	if (origin === undefined && apiOnServer !== undefined) return apiOnServer;
 	return isApiForwarded ? origin : (apiByOrigin[origin] ?? functions.api);
 }

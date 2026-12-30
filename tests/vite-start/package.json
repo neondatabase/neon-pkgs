@@ -1,0 +1,28 @@
+{
+	"name": "@neon/vite-start-tests",
+	"version": "0.0.0",
+	"private": true,
+	"description": "Tests @neon/vite with a TanStack Start app, which needs a newer Vite than the other tests. Never published.",
+	"type": "module",
+	"scripts": {
+		"test": "vitest run"
+	},
+	"devDependencies": {
+		"@neon/config": "link:../../packages/config",
+		"@neon/vite": "link:../../packages/vite",
+		"@tanstack/react-router": "1.171.0",
+		"@tanstack/react-start": "1.170.1",
+		"@types/node": "24.19.5",
+		"@types/react": "19.3.4",
+		"@vitejs/plugin-react": "6.3.1",
+		"effect": "4.1.2",
+		"react": "19.3.1",
+		"react-dom": "19.3.1",
+		"typescript": "5.9.3",
+		"vite": "8.4.5",
+		"vitest": "4.1.12"
+	},
+	"engines": {
+		"node": ">=22"
+	}
+}

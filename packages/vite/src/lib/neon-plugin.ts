@@ -1,8 +1,15 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { join, resolve } from "node:path";
-import type { Connect, Plugin, ResolvedConfig } from "vite";
+import type {
+	Connect,
+	EnvironmentOptions,
+	Plugin,
+	ResolvedConfig,
+	UserConfig,
+} from "vite";
 import { browserModules } from "./browser-modules.js";
 import { type BrowserUrls, buildUrls } from "./build-urls.js";
+import { checkServer } from "./check-server.js";
 import { writeFrontendFunction } from "./frontend-function.js";
 import { isPageRequest } from "./is-page-request.js";
 import { type DevFunctions, openDevFunctions } from "./open-dev-functions.js";
@@ -16,8 +23,23 @@ import {
 } from "./project.js";
 import { allowedHostsOf } from "./public-server.js";
 import { readHttps } from "./read-https.js";
+import {
+	refuseMissingPages,
+	refuseStartEndpoints,
+	renderAnonymously,
+	reportFailedRenders,
+	startEntries,
+	usesStart,
+	willUseStart,
+} from "./tanstack-start.js";
 
 export interface NeonOptions {
+	/**
+	 * Renders the pages of TanStack Start without the cookies of the visitor, also on another host,
+	 * and refuses server functions and server routes. With a Function `web`, this is always so.
+	 * Default `false`.
+	 */
+	anonymousPages?: boolean;
 	/**
 	 * The module that exports the Effect `HttpApi` of the Function `api`, relative to
 	 * `neon.ts`. `call` needs it. Default `shared/api.ts`.
@@ -39,13 +61,20 @@ const restarting = new AsyncLocalStorage<DevFunctions>();
  * Function, the build also writes it, to serve the frontend.
  */
 export function neon({
+	anonymousPages = false,
 	api = "shared/api.ts",
 	setupCommand,
 }: NeonOptions = {}): Plugin[] {
 	let config: ResolvedConfig;
 	let project: Project;
 	let functionUrls: () => Promise<BrowserUrls>;
-	let onOpen: (origins: Record<string, string>) => void;
+	let onOpen: (functions: DevFunctions) => void;
+	const isStart = () => usesStart(config.plugins);
+	const isAnonymous = () =>
+		isStart() && (anonymousPages || hasFrontend(project));
+	const hasApi = () => project.functions.some(({ slug }) => slug === "api");
+	/** The browser files of a Start app, whose server is built after them. */
+	let browserFiles: { directory: string; hashed: Set<string> } | undefined;
 	const byEnvironment = new WeakMap<object, DevFunctions>();
 	const modules = () =>
 		browserModules({
@@ -59,15 +88,44 @@ export function neon({
 			],
 		});
 
+	/** How to build the server of Start. */
+	const serverOptions = async (
+		user: UserConfig,
+	): Promise<EnvironmentOptions> => {
+		const inWeb = hasFrontend(
+			await loadProject(resolve(user.root ?? process.cwd()), {
+				setupCommand,
+			}),
+		);
+		const sourcemap =
+			user.environments?.ssr?.build?.sourcemap ?? user.build?.sourcemap;
+		return {
+			build: {
+				// The warning is about files that browsers load.
+				...(inWeb ? { chunkSizeWarningLimit: Infinity } : {}),
+				// `checkServer` names the line of an error.
+				...(inWeb || anonymousPages
+					? { sourcemap: sourcemap ?? "hidden" }
+					: {}),
+			},
+			// With its packages in the build, the server contains their production code.
+			// `neon deploy` would add the code of React for development too.
+			...(inWeb ? { resolve: { noExternal: true } } : {}),
+		};
+	};
+
 	const main: Plugin = {
 		name: "neon",
 
-		config: () => ({
+		config: async (user, { command }) => ({
 			// The client imports virtual modules, which only this plugin can resolve.
 			optimizeDeps: { exclude: ["@neon/vite"] },
 			ssr: { noExternal: ["@neon/vite"] },
 			// Vite builds workers without the plugins of the page.
 			worker: { plugins: () => [modules()] },
+			...(command === "build" && (await willUseStart(user.plugins))
+				? { environments: { ssr: await serverOptions(user) } }
+				: {}),
 		}),
 
 		async configResolved(resolved) {
@@ -76,22 +134,28 @@ export function neon({
 			// Pages and workers load the module separately.
 			let urls: BrowserUrls | undefined;
 			functionUrls = async () => {
-				urls ??= buildUrls(project, (message) =>
-					config.logger.info(message),
+				urls ??= buildUrls(
+					project,
+					(message) => config.logger.info(message),
+					{ withServer: isStart() },
 				);
 				return urls;
 			};
 			if (config.command === "serve" && !config.server.middlewareMode) {
 				// A module can load before the ports are open, when the server restarts.
-				const opened = new Promise<Record<string, string>>(
-					(resolve) => {
-						onOpen = resolve;
-					},
-				);
-				functionUrls = async () => ({
-					functions: await opened,
-					apiByOrigin: {},
+				const opened = new Promise<DevFunctions>((resolve) => {
+					onOpen = resolve;
 				});
+				functionUrls = async () => {
+					const { origins, serverOrigins } = await opened;
+					return {
+						functions: origins,
+						apiByOrigin: {},
+						...(isStart()
+							? { apiOnServer: serverOrigins.api }
+							: {}),
+					};
+				};
 			}
 		},
 
@@ -115,7 +179,7 @@ export function neon({
 				previous: restarting.getStore(),
 				tls: await readHttps(config.server.https),
 			});
-			onOpen(functions.origins);
+			onOpen(functions);
 			if (project.usesProcessEnv) {
 				const { NEON_BRANCH, NEON_BRANCH_ID } = process.env;
 				config.logger.info(
@@ -173,21 +237,80 @@ export function neon({
 			order: "post",
 			sequential: true,
 			async handler({ dir }, bundle) {
-				if (this.environment.config.consumer !== "client") return;
 				const web = project.functions.find(
 					({ slug }) => slug === FRONTEND_FUNCTION,
 				);
+				const directory = dir ?? join(config.root, config.build.outDir);
+				if (this.environment.config.consumer !== "client") {
+					if (!isAnonymous()) {
+						const { name } = this.environment;
+						if (isStart() && hasApi() && name === "ssr") {
+							config.logger.info(
+								"[neon] The server that renders the pages gets the session cookie of `api`, so a page that a CDN keeps can show one visitor's data to others. neon({ anonymousPages: true }) removes the cookie first, and refuses server functions.",
+							);
+						}
+						return;
+					}
+					const chunks = Object.values(bundle).filter(
+						(file) => file.type === "chunk",
+					);
+					await checkServer({
+						chunks,
+						directory,
+						entries: startEntries(config),
+						root: config.root,
+						warn: (message) => this.warn(message),
+					});
+					const entry = chunks.find(({ isEntry }) => isEntry);
+					if (!web || !browserFiles || !entry) return;
+					await writeFrontendFunction({
+						...browserFiles,
+						server: { directory, entry: entry.fileName },
+						singlePage: false,
+						target: web.source,
+					});
+					return;
+				}
 				if (!web) return;
+				const hashed = hashedFiles(Object.keys(bundle));
+				if (isStart()) {
+					browserFiles = { directory, hashed };
+					return;
+				}
 				await writeFrontendFunction({
-					directory: dir ?? join(config.root, config.build.outDir),
+					directory,
 					target: web.source,
-					hashed: hashedFiles(Object.keys(bundle)),
+					hashed,
 					singlePage: config.appType === "spa",
 				});
 			},
 		},
 	};
-	return [main, modules()];
+	const start: Plugin = {
+		name: "neon:start",
+		configureServer: {
+			// Start, or the plugin of a host, answers every request that reaches it.
+			order: "pre",
+			handler: (server) => {
+				if (!server.httpServer || !isAnonymous()) return;
+				server.middlewares.use(reportFailedRenders);
+				if (hasFrontend(project)) {
+					return () => refuseMissingPages(server);
+				}
+			},
+		},
+	};
+	const startEndpoints = refuseStartEndpoints(() => ({
+		isAnonymous: isAnonymous(),
+		hasApi: hasApi(),
+	}));
+	return [
+		main,
+		start,
+		modules(),
+		renderAnonymously(isAnonymous),
+		startEndpoints,
+	];
 }
 
 /** Vite answers more requests with the page than the Function `web` does after a deploy. */

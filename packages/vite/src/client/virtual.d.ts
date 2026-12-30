@@ -3,6 +3,8 @@ declare module "virtual:neon/functions" {
 	export const functions: Record<string, string>;
 	/** The URL of `api` for a page on one of these origins. */
 	export const apiByOrigin: Record<string, string>;
+	/** The URL of `api` while a server renders a page. */
+	export const apiOnServer: string | undefined;
 }
 
 declare module "virtual:neon/endpoints" {

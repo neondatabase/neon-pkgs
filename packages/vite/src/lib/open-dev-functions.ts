@@ -14,6 +14,8 @@ import type { AllowedHosts } from "./public-server.js";
 export interface DevFunctions {
 	/** The origin of each Function, by slug. The ports are open before the Functions start. */
 	origins: Record<string, string>;
+	/** The same for a server on this computer, which may not trust the certificate. */
+	serverOrigins: Record<string, string>;
 	start: (appOrigin: string) => Promise<void>;
 	close: () => Promise<void>;
 }
@@ -92,6 +94,12 @@ export async function openDevFunctions(
 
 	return {
 		origins,
+		serverOrigins: Object.fromEntries(
+			Object.entries(ports).map(([slug, port]) => [
+				slug,
+				`http://localhost:${port}`,
+			]),
+		),
 		close,
 		async start(appOrigin) {
 			await Promise.all(

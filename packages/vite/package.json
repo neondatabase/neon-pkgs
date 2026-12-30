@@ -59,6 +59,7 @@
 		"prepare": "npm run build",
 		"test": "pnpm --filter @neon/vite... build && vitest",
 		"test:ci": "vitest run",
+		"test:integration": "cd ../../tests/vite-start && pnpm install --frozen-lockfile && pnpm test",
 		"tsc": "tsc"
 	},
 	"dependencies": {
