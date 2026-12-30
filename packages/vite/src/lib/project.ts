@@ -13,6 +13,11 @@ import {
 } from "@neon/config";
 import { NEON_ENV_VAR_KEYS, policyEnvKeys } from "@neon-internals/env-core/env";
 import { withoutOriginsFunction } from "@neon-internals/env-core/realtime-origins";
+import {
+	removeCopies,
+	restoreCopies,
+	shellEnvironment,
+} from "./dotenv-copies.js";
 
 /** The Function that serves the built frontend. Vite serves the frontend in development. */
 export const FRONTEND_FUNCTION = "web";
@@ -107,17 +112,16 @@ export function assertTestEnvironment(
 	used: NodeJS.Dict<string>,
 ): void {
 	const { dir, dotenv, usesProcessEnv } = project;
+	const shell = shellEnvironment();
 	if (usesProcessEnv) {
 		const files = readDotenv(dir);
 		const fromFiles = branchKeys(project).filter(
 			(key) =>
 				used[key] &&
 				used[key] === files[key] &&
-				used[key] !== process.env[key],
+				used[key] !== shell[key],
 		);
-		const missing = fromFiles.filter(
-			(key) => process.env[key] === undefined,
-		);
+		const missing = fromFiles.filter((key) => shell[key] === undefined);
 		if (missing.length > 0)
 			throw incompleteEnvironment(`does not set ${missing.join(", ")}`);
 		if (fromFiles.length > 0) {
@@ -130,20 +134,18 @@ export function assertTestEnvironment(
 	const { id } = NEON_ENV_VAR_KEYS.branch;
 	const keys = branchKeys(project).filter((key) => dotenv[key]);
 	const isFromFiles = (key: string) =>
-		used[key] === dotenv[key] && process.env[key] !== dotenv[key];
+		used[key] === dotenv[key] && shell[key] !== dotenv[key];
 	// A value that only the tests have is on purpose, from `.env.test.local` or `vite.config.ts`.
 	const overridden = keys.filter(
 		(key) =>
-			used[key] &&
-			used[key] !== dotenv[key] &&
-			used[key] === process.env[key],
+			used[key] && used[key] !== dotenv[key] && used[key] === shell[key],
 	);
 	const isLinkedBranch = used[id] !== undefined && used[id] === dotenv[id];
 	if (overridden.length > 0 && (isLinkedBranch || keys.some(isFromFiles)))
 		throw overrideError(
 			overridden,
 			// The option refuses an environment that lacks one of them.
-			branchKeys(project).every((key) => process.env[key] !== undefined)
+			branchKeys(project).every((key) => shell[key] !== undefined)
 				? USE_ENVIRONMENT
 				: "To test on another database, set it in test.env or in a loaded .env.test.local instead.",
 		);
@@ -173,7 +175,9 @@ function readVariables(
 	const hasDotenv = Object.keys(dotenv).length > 0;
 	const source: Record<string, string | undefined> = hasDotenv
 		? dotenv
-		: process.env;
+		: usesProcessEnv
+			? shellEnvironment()
+			: process.env;
 
 	const missing = keys.filter((key) => !source[key]);
 	if (missing.length > 0) {
@@ -199,7 +203,15 @@ function readVariables(
 	const overridden = keys.filter(
 		(key) => process.env[key] && process.env[key] !== source[key],
 	);
-	if (overridden.length > 0) throw overrideError(overridden, USE_ENVIRONMENT);
+	if (overridden.length > 0) {
+		const shell = shellEnvironment();
+		if (overridden.every((key) => shell[key] === undefined)) {
+			throw new Error(
+				`A dotenv file other than .env and .env.local sets ${overridden.join(", ")} to another value, or the value has a "$" that Vite replaces. The server that renders the pages would use that value, and the Functions would not. Set it only in .env.local, without a "$".`,
+			);
+		}
+		throw overrideError(overridden, USE_ENVIRONMENT);
+	}
 	return Object.fromEntries(keys.map((key) => [key, source[key] ?? ""]));
 }
 
@@ -262,6 +274,7 @@ function withEnvironment<T>(
 	run: () => Promise<T>,
 ): Promise<T> {
 	const evaluate = async () => {
+		const copies = removeCopies();
 		const added = Object.entries({
 			...variables,
 			// The dev server replaces this with its own origin, which is not known yet.
@@ -272,6 +285,7 @@ function withEnvironment<T>(
 			return await run();
 		} finally {
 			for (const [key] of added) delete process.env[key];
+			restoreCopies(copies);
 		}
 	};
 	const result = evaluating.then(evaluate, evaluate);

@@ -10,6 +10,13 @@ import type {
 import { browserModules } from "./browser-modules.js";
 import { type BrowserUrls, buildUrls } from "./build-urls.js";
 import { checkServer } from "./check-server.js";
+import {
+	noteCopies,
+	readCopies,
+	removeCopies,
+	restoreCopies,
+	shellEnvironment,
+} from "./dotenv-copies.js";
 import { writeFrontendFunction } from "./frontend-function.js";
 import { isPageRequest } from "./is-page-request.js";
 import { type DevFunctions, openDevFunctions } from "./open-dev-functions.js";
@@ -65,6 +72,8 @@ export function neon({
 	api = "shared/api.ts",
 	setupCommand,
 }: NeonOptions = {}): Plugin[] {
+	const shell = shellEnvironment();
+	let inFiles: Record<string, string> = {};
 	let config: ResolvedConfig;
 	let project: Project;
 	let functionUrls: () => Promise<BrowserUrls>;
@@ -130,6 +139,8 @@ export function neon({
 
 		async configResolved(resolved) {
 			config = resolved;
+			// Start has copied them by now, because its plugins run first.
+			noteCopies(inFiles);
 			project = await loadProject(config.root, { setupCommand });
 			// Pages and workers load the module separately.
 			let urls: BrowserUrls | undefined;
@@ -208,17 +219,55 @@ export function neon({
 				}
 			};
 
-			const restart = server.restart.bind(server);
-			server.restart = (...args) =>
-				restarting.run(functions, () => restart(...args));
-
 			const { files } = project;
+			const linkPath = join(project.dir, ".neon");
+			const restart = server.restart.bind(server);
+			let current: Promise<boolean> | undefined;
+			let isStopped = false;
+			/** Whether a new server took over. Vite keeps this one when the new one fails. */
+			const replaceServer = async (forceOptimize?: boolean) => {
+				const { config: before } = server;
+				const copies = removeCopies();
+				await restarting.run(functions, () => restart(forceOptimize));
+				if (server.config !== before) return true;
+				restoreCopies(copies);
+				if (
+					linkPath in files &&
+					readFile(linkPath) !== files[linkPath]
+				) {
+					isStopped = true;
+					await functions.close();
+					config.logger.error(
+						"[neon] The Functions are stopped, because .neon changed and they use the branch that was linked before. They start again once the error above is fixed.",
+					);
+				}
+				return false;
+			};
+			// Vite ignores a restart while another one runs.
+			const restartOnce = (forceOptimize?: boolean) => {
+				current ??= replaceServer(forceOptimize).finally(() => {
+					current = undefined;
+				});
+				return current;
+			};
+			server.restart = async (forceOptimize) => {
+				await restartOnce(forceOptimize);
+			};
+			const restartForFile = async () => {
+				// The new server may have read this file before it changed.
+				if (current && (await current)) return;
+				await server.restart();
+			};
+
 			const paths = Object.keys(files);
 			server.watcher.add(paths);
 			server.watcher.on("all", (_, path) => {
 				// The watcher also reports files that were written just before the server started.
-				if (paths.includes(path) && readFile(path) !== files[path]) {
-					void server.restart();
+				if (
+					paths.includes(path) &&
+					(isStopped || readFile(path) !== files[path])
+				) {
+					void restartForFile();
 				}
 			});
 
@@ -288,6 +337,16 @@ export function neon({
 	};
 	const start: Plugin = {
 		name: "neon:start",
+		config: {
+			order: "pre",
+			handler: ({ root }, { mode }) => {
+				inFiles = readCopies(
+					mode,
+					resolve(root ?? process.cwd()),
+					shell,
+				);
+			},
+		},
 		configureServer: {
 			// Start, or the plugin of a host, answers every request that reaches it.
 			order: "pre",

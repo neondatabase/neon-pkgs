@@ -2,6 +2,7 @@ import type { ServerOptions } from "node:https";
 import { resolveFunctionEnv } from "@neon/config";
 import { NEON_DEV_FUNCTION_PORTS } from "@neon-internals/env-core/env";
 import type { Logger } from "vite";
+import { shellEnvironment } from "./dotenv-copies.js";
 import { FunctionServer } from "./function-server.js";
 import {
 	assertServedEnvironment,
@@ -106,7 +107,7 @@ export async function openDevFunctions(
 				servers.map((server) =>
 					server.start({
 						...project.dotenv,
-						...process.env,
+						...shellEnvironment(),
 						...variables,
 						...server.fn.env,
 						...resolveFunctionEnv(server.fn.envVars, "development")
