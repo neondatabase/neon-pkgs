@@ -124,7 +124,9 @@ Realtime, Neon Functions and their triggers, Object Storage, and the AI Gateway 
 Realtime is not available for this project: it is in aws-us-west-2. Realtime runs in aws-us-east-2, aws-us-east-1, aws-eu-central-1, and aws-ap-southeast-1. Create a project in one of those regions to use it. (API error: "Realtime is not available for this project")
 ```
 
-`status`, `code`, and `body` keep the API's values.
+A project that has as many root branches as its plan allows refuses `branches.create` with `init_source: "schema-only"` and `snapshots.restore` with the `code` `ROOT_BRANCHES_LIMIT_EXCEEDED`. The message says which branches count and how to make room.
+
+In both cases, `status`, `code`, and `body` keep the API's values.
 
 ```ts
 const { error } = await neon.branches.get({ projectId: pid, branchId: "nope" });

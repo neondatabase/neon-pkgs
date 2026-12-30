@@ -16,6 +16,7 @@ import {
 	isNeonApiError,
 	messageFromBody,
 	type NeonApiClient,
+	rootBranchLimitErrorMessage,
 	spendingLimitErrorMessage,
 	UnreadableResponseError,
 } from "./api.js";
@@ -371,6 +372,7 @@ async function handleError(
 		} else {
 			const serverMessage =
 				spendingLimitErrorMessage(err.data, err) ??
+				rootBranchLimitErrorMessage(err.data) ??
 				messageFromBody(err.data);
 			if (serverMessage) {
 				log.error(serverMessage);

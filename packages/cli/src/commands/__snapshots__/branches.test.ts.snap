@@ -103,6 +103,8 @@ connection_uris:
 "
 `;
 
+exports[`branches > create schema-only branch at the root branch limit explains how to make room 1`] = `""`;
+
 exports[`branches > create schema-only branch fails with read-only compute 1`] = `""`;
 
 exports[`branches > create schema-only branch fails without compute 1`] = `""`;

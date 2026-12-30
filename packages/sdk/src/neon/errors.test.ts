@@ -248,6 +248,47 @@ describe("toNeonError", () => {
 		expect((error as NeonNetworkError).reason).toBe("ECONNREFUSED");
 		expect(error.cause).toBe(cause);
 	});
+
+	it("explains the root branch limit and keeps the API's values", async () => {
+		const body = {
+			request_id: "req-1",
+			code: "ROOT_BRANCHES_LIMIT_EXCEEDED",
+			message: "root branches limit exceeded",
+		};
+		const neon = createNeonClient({
+			apiKey: "test",
+			throwOnError: true,
+			fetch: async () => Response.json(body, { status: 422 }),
+		});
+
+		const explained = {
+			kind: "api",
+			status: 422,
+			code: body.code,
+			requestId: body.request_id,
+			body,
+			message:
+				"This project has reached its plan's limit on root branches, which are the branches without a parent_id. Schema-only branches and restored snapshots count toward it. To make room, list the branches and ask the user which root branch to delete, or upgrade the plan. The default branch, protected branches, and branches with children can't be deleted. A normal branch doesn't count toward the limit, but it copies the parent's rows, so don't use one in place of a schema-only branch unless the user agrees. Limits per plan: https://neon.com/docs/guides/branching-schema-only (API error: \"root branches limit exceeded\")",
+		};
+		await expect(
+			neon.branches.create({
+				projectId: "p-1",
+				init_source: "schema-only",
+			}),
+		).rejects.toMatchObject(explained);
+		await expect(
+			neon.snapshots.restore({ projectId: "p-1", snapshotId: "snap-1" }),
+		).rejects.toMatchObject(explained);
+	});
+
+	it("keeps the API's message for another 422", () => {
+		const error = toNeonError(
+			{ code: "", message: "cannot delete default branch" },
+			new Response(null, { status: 422 }),
+		);
+
+		expect(error.message).toBe("cannot delete default branch");
+	});
 });
 
 describe("transport failures end to end", () => {
