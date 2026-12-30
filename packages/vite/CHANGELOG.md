@@ -1,5 +1,11 @@
 # @neon/vite
 
+## 0.3.0
+
+### Minor Changes
+
+- 05a79c4: Support TanStack Start apps. The Function `web` serves the files of the build and renders the pages, and `call` works in a loader on the server. Pages render without the session of the visitor, an error or a page with a failed component is never cached, and server functions and server routes of Start are refused. Use an endpoint of `api` instead. On another host, `neon({ anonymousPages: true })` does the same.
+
 ## 0.2.0
 
 ### Minor Changes
