@@ -139,8 +139,10 @@ export async function send(
 		});
 	let response = await request();
 	// On a server, a page would fail because many are rendered at once. Neon answers 429 before
-	// `api` runs, so the request can be sent again.
-	for (const pause of globalThis.location === undefined ? PAUSES : []) {
+	// `api` runs. An endpoint can answer it too, after a write, so only a read is sent again.
+	const isRead = endpoint.method === "GET";
+	const isServer = globalThis.location === undefined;
+	for (const pause of isRead && isServer ? PAUSES : []) {
 		if (response.status !== 429) break;
 		await response.body?.cancel();
 		// The requests that were refused together come back apart.

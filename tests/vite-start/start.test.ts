@@ -325,8 +325,25 @@ export const unused = [Late, Suspense, notFound];
 	expect(await answers(await importServer(root))).toEqual(expected);
 });
 
-test("on the server, call tries again when Neon has too many requests", async () => {
+test("on the server, call tries a read again when Neon has too many requests", async () => {
 	const root = await copyFixture();
+	const api = join(root, "shared/api.ts");
+	const source = await readFile(api, "utf8");
+	await writeFile(
+		api,
+		source.replace(
+			"HttpApiEndpoint.get(",
+			`HttpApiEndpoint.post("visit", "/api/visits"),
+		HttpApiEndpoint.get(`,
+		),
+	);
+	await writeFile(
+		join(root, "web/routes/visits.tsx"),
+		`import { call } from "@neon/vite/client";
+import { createFileRoute } from "@tanstack/react-router";
+export const Route = createFileRoute("/visits")({ loader: () => call("notes.visit") });
+`,
+	);
 	await build(root);
 	const web = await importWeb(root);
 	const errors = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -344,18 +361,22 @@ test("on the server, call tries again when Neon has too many requests", async ()
 			? Response.json({ title: "Note 1", cookie: "none" })
 			: new Response("refused", { status });
 	};
-	const openNote = async (...statuses: number[]) => {
+	const openPage = async (path: string, ...statuses: number[]) => {
 		refusals.splice(0, refusals.length, ...statuses);
 		received.length = 0;
-		const { status } = await open(web, "/notes/1", navigation);
+		const { status } = await open(web, path, navigation);
 		return { status, tries: received.length };
 	};
+	const openNote = (...statuses: number[]) =>
+		openPage("/notes/1", ...statuses);
 	expect(await openNote(429, 429)).toEqual({ status: 200, tries: 3 });
 	const [first = 0, second = 0, third = 0] = received;
 	expect(second - first).toBeGreaterThan(140);
 	expect(third - second).toBeGreaterThan(440);
 	expect(await openNote(429, 429, 429)).toEqual({ status: 500, tries: 3 });
 	expect(await openNote(503)).toEqual({ status: 500, tries: 1 });
+	// The endpoint can have answered 429 itself, after it wrote something.
+	expect(await openPage("/visits", 429)).toEqual({ status: 500, tries: 1 });
 });
 
 test("call works in a loader on the server, without the cookies of the visitor", async () => {
