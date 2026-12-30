@@ -408,6 +408,25 @@ capability has expired and the client is waiting for a replacement. Supply
 call `renew()` yourself. Recoverable connection failures retry with capped jittered
 backoff until the connection recovers or the client is closed.
 
+### Connect while the query is sealed
+
+The WebSocket opens at the first subscription, so a page that fetches its
+sealed query first waits for that request and then for the handshake. Call
+`preconnect()` as soon as you know the URL, and both happen at the same time:
+
+```ts
+const client = createRealtimeClient({ url: realtimeUrl });
+client.preconnect(); // Opens the WebSocket now.
+
+const response = await fetch("/api/messages/live", { method: "POST" });
+const subscription = client.subscribe(await response.json());
+```
+
+The first subscription uses that socket. If nothing subscribes within 15
+seconds, the socket closes again. A socket that fails before then isn't
+retried; the first subscription connects as usual. `preconnect()` does nothing
+while a subscription is active or after `close()`.
+
 ### Seal the initial query automatically
 
 When you have a sealer, pass subscription options directly instead of fetching

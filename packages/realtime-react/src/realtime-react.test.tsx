@@ -730,6 +730,8 @@ class TestClient<Row> implements RealtimeClient {
 		return subscription;
 	}
 
+	preconnect(): void {}
+
 	close(): void {}
 }
 

@@ -1194,6 +1194,8 @@ class TestClient<Row extends object> implements RealtimeClient {
 		return subscription;
 	}
 
+	preconnect(): void {}
+
 	close(): void {}
 }
 
