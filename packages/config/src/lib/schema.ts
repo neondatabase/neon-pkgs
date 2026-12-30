@@ -717,7 +717,8 @@ export const functionDefSchema = z
 			.max(255)
 			.refine((value) => value.trim() !== "", {
 				error: "must contain a non-whitespace character",
-			}),
+			})
+			.optional(),
 		source: z.string().min(1),
 		env: functionEnvSchema.optional(),
 		runtime: runtimeSchema.optional(),
