@@ -115,9 +115,11 @@ const getAppLocation = (location: string, baseUrl: string) => {
 	if (!URL.canParse(location)) return location;
 	const target = new URL(location);
 	const auth = new URL(baseUrl);
+	const authPath = auth.pathname.replace(/\/+$/, "");
 	if (
 		target.origin !== auth.origin ||
-		target.pathname.startsWith(`${auth.pathname}/`)
+		target.pathname === authPath ||
+		target.pathname.startsWith(`${authPath}/`)
 	) {
 		return location;
 	}
