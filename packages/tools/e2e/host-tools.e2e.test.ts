@@ -1353,6 +1353,40 @@ describe.sequential("e2e — @neon/tools SQL tools", () => {
 		}
 		expect((await run("SELECT id FROM recovery")).data.rows).toEqual([]);
 	});
+
+	it("branches.create with schema_only copies tables without rows, at the latest schema or an LSN", async () => {
+		await run("CREATE TABLE schema_only_before AS SELECT 1 AS id");
+		const { data } = await run(
+			"SELECT pg_current_wal_flush_lsn()::text AS lsn",
+		);
+		const { lsn } = data.rows[0];
+		if (typeof lsn !== "string") {
+			throw new Error("Expected an LSN from the parent");
+		}
+		await run("CREATE TABLE schema_only_after AS SELECT 1 AS id");
+		for (const { point, laterTable } of [
+			{ point: {}, laterTable: "schema_only_after" },
+			{ point: { parent_lsn: lsn }, laterTable: null },
+		]) {
+			const { data: branch } = await tools["branches.create"].execute({
+				project_id: projectId,
+				schema_only: true,
+				...point,
+			});
+			expect(branch.parent_id).toBeUndefined();
+			const copied = await tools["sql.run"].execute({
+				project_id: projectId,
+				branch_id: branch.id,
+				sql: "SELECT (SELECT count(*)::int FROM schema_only_before) AS rows, to_regclass('schema_only_after')::text AS later_table",
+			});
+			expect(copied.data.rows).toEqual([
+				{ rows: 0, later_table: laterTable },
+			]);
+		}
+		expect(
+			(await run("SELECT id FROM schema_only_before")).data.rows,
+		).toEqual([{ id: 1 }]);
+	});
 });
 
 describe("e2e — @neon/tools docs and feedback tools", () => {

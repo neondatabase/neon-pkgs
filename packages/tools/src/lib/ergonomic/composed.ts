@@ -32,7 +32,7 @@ const pooledField = z
 const branchCreateFields = zod.zBranchCreateRequest.shape.branch.unwrap().shape;
 
 const parentIdField = branchCreateFields.parent_id.describe(
-	"Parent branch id (br-...). Omit for the project's default branch.",
+	"Parent br-... id. Omit for the default branch.",
 );
 const projectCreateFields = zod.zCreateProjectBody.shape.project.shape;
 
@@ -42,9 +42,7 @@ const computeSettingsSchema = z
 		max_cu: zod.zComputeUnit.optional(),
 		suspend_timeout_seconds: zod.zSuspendTimeoutSeconds.optional(),
 	})
-	.describe(
-		"Autoscaling limits and suspend timeout for the read-write endpoint.",
-	)
+	.describe("Autoscaling limits and suspend timeout.")
 	.optional();
 
 const mapCompute = (
@@ -87,11 +85,17 @@ export const createBranchInputSchema = z
 			.describe(
 				"RFC 3339 time on the parent, e.g. 2026-01-02T03:04:05Z.",
 			),
+		schema_only: z
+			.boolean()
+			.describe(
+				"Copy the schema without rows into a root branch, which has no parent to reset from.",
+			)
+			.optional(),
 		compute: computeSettingsSchema,
 		no_compute: z
 			.boolean()
 			.describe(
-				"Skip the read-write endpoint. Default false. Cannot be combined with compute.",
+				"Skip the read-write endpoint. Cannot be combined with compute or schema_only.",
 			)
 			.optional(),
 	})
@@ -110,6 +114,14 @@ export const createBranchInputSchema = z
 			ctx.addIssue({
 				code: "custom",
 				message: NO_COMPUTE_WITH_COMPUTE,
+				path: ["no_compute"],
+			});
+		}
+		if (value.schema_only === true && value.no_compute === true) {
+			ctx.addIssue({
+				code: "custom",
+				message:
+					"schema_only needs a read-write compute; omit no_compute.",
 				path: ["no_compute"],
 			});
 		}
@@ -408,7 +420,7 @@ export const createBranchTool = (options: ToolClientOptions) =>
 			id: publishedId("branches.create"),
 			title: "Create branch",
 			description:
-				"Creates a branch from the parent's latest data by default. For recovery, pass either parent_lsn or parent_timestamp within the parent's restore window. Adds a read-write compute unless no_compute and waits for readiness. Returns no connection string; use {{postgres.connectionString}}.",
+				"Creates a branch from the parent's latest data, or only its schema with schema_only. For recovery, pass parent_lsn or parent_timestamp within its restore window. Adds a read-write compute unless no_compute and waits until ready. Returns no connection string; use {{postgres.connectionString}}.",
 			inputSchema: createBranchInputSchema,
 			outputSchema: output.Branch,
 			annotations: writeAnnotations,
@@ -422,11 +434,16 @@ export const createBranchTool = (options: ToolClientOptions) =>
 				tags: ["Branch"],
 			},
 		},
-		(neon, { project_id, compute, no_compute, ...branch }, signal) =>
+		(
+			neon,
+			{ project_id, compute, no_compute, schema_only, ...branch },
+			signal,
+		) =>
 			neon.branches.create(
 				{
 					projectId: project_id,
 					...branch,
+					...(schema_only ? { init_source: "schema-only" } : {}),
 					...(no_compute
 						? { noCompute: true }
 						: { compute: mapCompute(compute) }),

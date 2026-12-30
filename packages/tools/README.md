@@ -109,6 +109,16 @@ const { data: branch } = await createBranch.execute({
 });
 ```
 
+Pass `schema_only: true` to copy the parent's schema without its rows, for example when the parent holds personal data. It works with `parent_id`, `parent_lsn`, `parent_timestamp`, and `compute`, and needs a compute, so `no_compute: true` is rejected. The result is a [schema-only branch](https://neon.com/docs/guides/branching-schema-only): a root branch without a parent.
+
+```ts
+await createBranch.execute({
+	project_id: projectId,
+	name: "compliance-dev",
+	schema_only: true,
+});
+```
+
 `incidents.list` (`list_incidents`) is the exception to the credential rule. It reads neonstatus.com, needs no credential, and never sends one, so it works for anonymous agents:
 
 ```ts
