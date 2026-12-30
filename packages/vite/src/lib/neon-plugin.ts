@@ -62,13 +62,16 @@ interface Session {
 	/** Of the server that runs now. The next one takes over their ports. */
 	functions: DevFunctions;
 	/** What the server that runs now was made from. */
-	files: Files;
+	project: Project;
 	/** Whether the Functions are closed until a restart works. */
 	isStopped: boolean;
 	restart?: Promise<void>;
 }
 
 const restarting = new AsyncLocalStorage<Session>();
+
+/** Of every app with Start in this process. They share the environment that Start fills. */
+const openWithStart = new Set<DevFunctions>();
 
 /**
  * Serves every Function in the closest `neon.ts` on its own localhost port, gives the browser
@@ -147,7 +150,7 @@ export function neon({
 		async configResolved(resolved) {
 			config = resolved;
 			// Start has copied them by now, because its plugins run first.
-			noteCopies();
+			if (isStart()) noteCopies();
 			project = await loadProject(config.root, { setupCommand });
 			// Pages and workers load the module separately.
 			let urls: BrowserUrls | undefined;
@@ -197,11 +200,8 @@ export function neon({
 				previous: restarting.getStore()?.functions,
 				tls: await readHttps(config.server.https),
 			});
-			const running = {
-				functions,
-				files: project.files,
-				isStopped: false,
-			};
+			if (isStart()) openWithStart.add(functions);
+			const running = { functions, project, isStopped: false };
 			const session: Session = Object.assign(
 				restarting.getStore() ?? running,
 				running,
@@ -221,6 +221,11 @@ export function neon({
 				const urls = listening.resolvedUrls;
 				const url = urls?.local[0] ?? urls?.network[0];
 				if (url === undefined) throw new Error("Vite reported no URL");
+				// After another checkout. The restart goes on with that branch.
+				if (restarting.getStore() && hasLeftBranch(project)) {
+					session.isStopped = true;
+					return listening;
+				}
 				await functions.start(new URL(url).origin);
 				return listening;
 			};
@@ -238,18 +243,20 @@ export function neon({
 			const restart = server.restart.bind(server);
 			/** The old Functions would still write to the branch that somebody just left. */
 			const stopAfterCheckout = async () => {
-				if (!hasLeftBranch(project)) return;
+				if (!hasLeftBranch(session.project)) return;
 				session.isStopped = true;
-				await functions.close();
+				await session.functions.close();
 			};
 			/** Whether a new server took over. Vite keeps this one when the new one fails. */
 			const replaceServer = async (forceOptimize?: boolean) => {
 				const { config: before } = server;
 				await stopAfterCheckout();
-				const copies = removeCopies();
+				// The pages of another app need them. Then a switch is refused.
+				const areShared = openWithStart.size > 1;
+				const copies = areShared ? {} : removeCopies();
 				await restarting.run(session, () => restart(forceOptimize));
 				if (server.config !== before) return true;
-				removeCopies(); // Of the server that failed.
+				if (!areShared) removeCopies(); // Of the server that failed.
 				restoreCopies(copies);
 				await stopAfterCheckout();
 				if (session.isStopped) {
@@ -272,7 +279,9 @@ export function neon({
 					// A file can change after the new server read it and before it watches it.
 				} while (
 					haveChanged(tried) ||
-					(isReplaced && haveChanged(session.files))
+					(isReplaced &&
+						(session.isStopped ||
+							haveChanged(session.project.files)))
 				);
 			};
 			server.restart = (forceOptimize) => {
@@ -303,7 +312,10 @@ export function neon({
 		},
 
 		async closeBundle() {
-			await byEnvironment.get(this.environment)?.close();
+			const functions = byEnvironment.get(this.environment);
+			if (!functions) return;
+			openWithStart.delete(functions);
+			await functions.close();
 		},
 
 		writeBundle: {

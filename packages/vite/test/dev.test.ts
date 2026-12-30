@@ -383,10 +383,13 @@ test("NEON_ENV_SOURCE=process uses only the environment, whatever the files and 
 	expect(lines.join("\n")).toContain("use branch other (br-other-1) from");
 });
 
-test("a variable that vite.config.ts sets reaches the Functions, also after a restart", async () => {
+test("a variable that another plugin sets reaches the Functions, also after a restart", async () => {
 	const root = await copyFixture();
-	const config = viteConfig(root);
-	stubEnvironment({ GREETING: "Ben" }); // After `neon()` was called.
+	const greet = {
+		name: "greet",
+		config: () => stubEnvironment({ GREETING: "Ben" }),
+	};
+	const config = { plugins: [neon(), greet] };
 	const { client, server } = await startApp(root, config);
 	const url = `${client.functionUrl("api")}/environment`;
 	expect(await json(url)).toMatchObject({ greeting: "hello, Ben" });

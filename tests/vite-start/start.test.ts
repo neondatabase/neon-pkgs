@@ -899,7 +899,27 @@ test("a checkout stops the old branch at once, and one during the restart isn't 
 		expect(await readApi()).toMatchObject({ own: "third" });
 		expect(await readPage()).toBe("third third");
 	}, patiently);
-}, 30_000);
+
+	// The same, but the last branch can't start. Then none may answer.
+	await writeDotenv(root, branch);
+	await link(root, "dev");
+	await new Promise((done) => setTimeout(done, 1500));
+	await link(root, "fourth");
+	await vi.waitFor(() => {
+		expect(output()).toContain("the linked branch is fourth");
+		expect(output()).toContain("The Functions are stopped");
+	}, patiently);
+	for (let i = 0; i < 10; i++) {
+		await expect(readApi()).rejects.toThrow();
+		await new Promise((done) => setTimeout(done, 100));
+	}
+	await link(root, "dev");
+	await vi.waitFor(async () => {
+		expect(await readApi()).toMatchObject({
+			database: branch.DATABASE_URL,
+		});
+	}, patiently);
+}, 60_000);
 
 test("a variable that the shell exported still stops a branch switch", async () => {
 	const root = await copyEnvironmentFixture();
@@ -970,6 +990,22 @@ test("a second app in the same process is refused when its branch is another one
 	);
 	expect((await first("/")).status).toBe(200);
 	expect(process.env.DATABASE_URL).toBe(branch.DATABASE_URL);
+
+	// Nor can it switch later, while the other one uses the old branch.
+	const second = await copyFixture();
+	const lines: string[] = [];
+	const customLogger = {
+		...createLogger("info"),
+		info: () => {},
+		error: (message: string) => void lines.push(message),
+	};
+	await listen({ ...viteConfig(second), customLogger });
+	await writeDotenv(second, otherBranch);
+	await link(second, "other");
+	await vi.waitFor(() => {
+		expect(lines.join("\n")).toContain("The Functions are stopped");
+	}, patiently);
+	expect(process.env.DATABASE_URL).toBe(branch.DATABASE_URL);
 });
 
 test("tests never run on two branches, and can have a database of their own", async () => {
@@ -996,6 +1032,15 @@ test("tests never run on two branches, and can have a database of their own", as
 	const filled = verify({ ...incomplete, NEON_ENV_SOURCE: "process" });
 	expect(filled).not.toContain("the test uses");
 	expect(filled).toContain("the environment does not set DATABASE_URL.");
+
+	await writeDotenv(root, {
+		...branch,
+		OTHER_DATABASE: DATABASE_URL,
+		DATABASE_URL: "$OTHER_DATABASE",
+	});
+	const replaced = verify();
+	expect(replaced).not.toContain("the test uses");
+	expect(replaced).toContain("would use another value of DATABASE_URL");
 
 	await writeDotenv(root, branch);
 	await writeDotenv(root, { DATABASE_URL }, ".env.test.local");

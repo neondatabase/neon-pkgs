@@ -174,7 +174,21 @@ export function assertTestEnvironment(
 				? USE_ENVIRONMENT
 				: "To test on another database, set it in test.env or in a loaded .env.test.local instead.",
 		);
+	// Start's copy of a value that Vite built from other variables.
+	const replaced = keys.filter(
+		(key) =>
+			used[key] !== dotenv[key] &&
+			used[key] === expanded[key] &&
+			used[key] === process.env[key] &&
+			shell[key] === undefined,
+	);
+	if (replaced.length > 0) throw ambiguousError(replaced);
 }
+
+const ambiguousError = (keys: string[]) =>
+	new Error(
+		`The server that renders the pages, and tests, would use another value of ${keys.join(", ")} than the Functions. It is from a dotenv file other than .env and .env.local, from another app that this process serves, or has a "$" that Vite replaces. Set it only in .env.local, without a "$".`,
+	);
 
 const overrideError = (keys: string[], hint: string) =>
 	new Error(
@@ -227,9 +241,7 @@ function readVariables(project: Project, keys: readonly string[]): Variables {
 	if (overridden.length > 0) {
 		const shell = shellEnvironment();
 		if (overridden.every((key) => shell[key] === undefined)) {
-			throw new Error(
-				`The server that renders the pages would use another value of ${overridden.join(", ")} than the Functions. It is from a dotenv file other than .env and .env.local, from another app that this process serves, or has a "$" that Vite replaces. Set it only in .env.local, without a "$".`,
-			);
+			throw ambiguousError(overridden);
 		}
 		throw overrideError(overridden, USE_ENVIRONMENT);
 	}
