@@ -23,18 +23,11 @@ export interface NeonAuthConfig<T extends NeonAuthAdapter> {
 		url: string,
 		fetchOptions?: { headers?: Record<string, string> },
 	) => T;
-	/**
-	 * When true, automatically uses an anonymous token when no user session exists.
-	 * This enables RLS-based data access for users with the anonymous role.
-	 * @default false
-	 */
-	allowAnonymous?: boolean;
 }
 
 /**
  * Extended configuration for createInternalNeonAuth.
- * Includes fetchOptions for SDK identification headers.
- * @internal - Used by neon-js for header injection
+ * @internal - Used by neon-js
  */
 interface NeonAuthConfigInternal<T extends NeonAuthAdapter>
 	extends NeonAuthConfig<T> {
@@ -46,6 +39,8 @@ interface NeonAuthConfigInternal<T extends NeonAuthAdapter>
 	fetchOptions?: {
 		headers?: Record<string, string>;
 	};
+	/** When true, `getJWTToken` returns an anonymous token while no user is signed in. */
+	allowAnonymous?: boolean;
 }
 
 /**

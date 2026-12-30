@@ -254,20 +254,20 @@ The browser client's `oauth2.*` mirrors the full plugin. Neon mounts these endpo
 
 ## Anonymous Access
 
-Enable `allowAnonymous` to let unauthenticated users access data via RLS policies:
+`getAnonymousToken()` returns a JWT for visitors who are not signed in. Use the token of the session when there is one:
 
 ```typescript
 import { createAuthClient } from '@neon/auth';
 
-const auth = createAuthClient('https://your-auth-server.com', {
-  allowAnonymous: true, // Enable anonymous data access
-});
+const auth = createAuthClient('https://your-auth-server.com');
 
-// Get token - returns anonymous token if no user session exists
-const token = await auth.getJWTToken?.();
+const { data: session } = await auth.getSession();
+const token = session?.session.token ?? (await auth.getAnonymousToken()).data?.token;
 ```
 
-This is useful when you want to allow read-only public access to certain data while still enforcing RLS policies.
+The Data API runs a request with the anonymous token as the Postgres role `anonymous`, so visitors read only what your grants and RLS policies give that role.
+
+With `SupabaseAuthAdapter`, `await auth.getJWTToken(true)` does the same in one call. `createClient` from [`@neon/neon-js`](../neon-js#anonymous-access) sends the right token with every request when you set `auth.allowAnonymous`.
 
 ## API Reference
 
@@ -278,7 +278,6 @@ Factory function to create an auth client.
 **Parameters:**
 - `url` - The auth service URL (required)
 - `config.adapter` - Optional adapter factory function (e.g., `SupabaseAuthAdapter()`)
-- `config.allowAnonymous` - When `true`, returns an anonymous token if no user session exists (default: `false`)
 
 **Returns:** The adapter's public API (varies by adapter type)
 
@@ -289,6 +288,7 @@ Factory function to create an auth client.
 - `signUp.email(credentials)` - Create new user
 - `signOut()` - Sign out current user
 - `getSession()` - Get current session
+- `getAnonymousToken()` - Get a JWT for a visitor who is not signed in
 
 ### SupabaseAuthAdapter API
 
@@ -300,6 +300,7 @@ Provides a Supabase-compatible API:
 - `signOut()` - Sign out current user
 - `getSession()` - Get current session
 - `getUser()` - Get current user
+- `getJWTToken(allowAnonymous)` - Get the JWT of the session. Without a session, returns an anonymous JWT for `true` and `null` for `false`
 - `updateUser(attributes)` - Update user metadata
 - `getUserIdentities()` - Get linked OAuth identities
 - `linkIdentity(credentials)` - Link OAuth provider
