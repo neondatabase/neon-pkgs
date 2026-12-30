@@ -1,4 +1,9 @@
-import type { FetchFunction } from "@ai-sdk/provider-utils";
+import { APICallError } from "@ai-sdk/provider";
+import {
+	extractResponseHeaders,
+	type FetchFunction,
+} from "@ai-sdk/provider-utils";
+import { aiGatewayErrorMessage } from "@neon/sdk/ai-gateway";
 
 /**
  * Give every route of this provider the error envelope its model knows how to
@@ -28,12 +33,7 @@ import type { FetchFunction } from "@ai-sdk/provider-utils";
  * this reads any of the above into one reason and re-emits it in the dialect
  * that route's model expects. Cross-dialect conversion is covered too, since
  * nothing guarantees a given layer answers in the dialect of the route it was
- * reached through. A body already valid for the target dialect is left alone,
- * as is any successful response and anything unrecognised.
- *
- * The Anthropic direction is unverified against a live gateway: that endpoint
- * currently answers every request with a plain-text 404, so no JSON envelope
- * can be observed on it at all.
+ * reached through. A body already valid for the target dialect is left alone.
  *
  * None of the models expose an error hook (`OpenAIConfig` has none, and the
  * Anthropic one takes a fixed handler), so this rides on `fetch` — the same
@@ -193,14 +193,32 @@ export function wrapFetchWithGatewayErrorNormalization(
 			return response;
 		}
 
+		let responseBody: string;
 		let parsed: unknown;
 		try {
-			parsed = JSON.parse(await response.clone().text());
+			responseBody = await response.clone().text();
+			parsed = JSON.parse(responseBody);
 		} catch {
 			return response;
 		}
 
 		const normalized = normalizeGatewayErrorBody(parsed, dialect);
+		const message = aiGatewayErrorMessage(response.status, parsed);
+		if (message) {
+			// The SDK's error handlers derive both message and responseBody from the same text.
+			throw new APICallError({
+				message,
+				responseBody,
+				data: normalized ?? parsed,
+				statusCode: response.status,
+				responseHeaders: extractResponseHeaders(response),
+				url: input instanceof Request ? input.url : String(input),
+				requestBodyValues:
+					typeof init?.body === "string"
+						? JSON.parse(init.body)
+						: init?.body,
+			});
+		}
 		if (normalized === null) {
 			return response;
 		}

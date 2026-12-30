@@ -22,17 +22,13 @@ export const aiGatewayModelsUrl = (
 ): string =>
 	`https://console.neon.tech/app/projects/${projectId}/branches/${branchId}/ai-gateway`;
 
-/**
- * Whether the model catalog includes at least one flagship model enabled. Flagship models
- * (Anthropic Opus, OpenAI Codex / `*-pro`) are the first to be held back for an account still
- * ramping up on the beta, so their total absence from a non-empty enabled set is the signal
- * that the account has a reduced model set. Matched by id substring so it survives model
- * version bumps (e.g. `claude-opus-4-8`).
- */
+// Open-weight models such as Kimi also use the -pro suffix.
 export const hasFlagshipModels = (modelIds: readonly string[]): boolean =>
 	modelIds.some(
 		(id) =>
-			id.includes("opus") || id.includes("codex") || id.endsWith("-pro"),
+			id.includes("opus") ||
+			id.includes("codex") ||
+			(id.startsWith("gpt-") && id.endsWith("-pro")),
 	);
 
 export type GatewayCatalog = {
@@ -84,12 +80,12 @@ export const buildAiGatewayNotice = ({
 			: null;
 	}
 	if (!hasFlagshipModels(catalog.enabledIds)) {
+		const hint = catalog.unavailable
+			? `Some AI Gateway models are disabled (${catalog.unavailable.reason}).`
+			: "Some AI Gateway models may be missing because of your organization's billing country.";
 		return {
 			level: "warning",
-			message:
-				"Not every model is enabled for your account " +
-				"yet, so some models are missing from the catalog. Request access to more " +
-				`models here: ${moreModelsUrl}`,
+			message: `${hint} Check model access in the Neon Console: ${moreModelsUrl}`,
 		};
 	}
 	return null;
@@ -98,10 +94,7 @@ export const buildAiGatewayNotice = ({
 const isRecord = (value: unknown): value is Record<string, unknown> =>
 	typeof value === "object" && value !== null;
 
-/**
- * The gateway lists every catalog model, and marks the ones the account can't serve with
- * `enabled: false`, an `unavailable_reason`, and a `recovery_url`.
- */
+/** Country restrictions can omit models entirely. Only listed entries can explain a denial. */
 export const parseGatewayCatalog = (body: unknown): GatewayCatalog | null => {
 	if (!isRecord(body) || !Array.isArray(body.data)) return null;
 	const enabledIds: string[] = [];
@@ -129,11 +122,20 @@ export const parseGatewayCatalog = (body: unknown): GatewayCatalog | null => {
 export const fetchGatewayCatalog = async (
 	baseUrl: string,
 	token: string,
+	onWarning?: (message: string) => void,
 ): Promise<GatewayCatalog | null> => {
 	try {
 		const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/models`, {
 			headers: { Authorization: `Bearer ${token}` },
 		});
+		if (res.status === 403 && onWarning) {
+			const { aiGatewayErrorMessage } = await import(
+				"@neon/sdk/ai-gateway"
+			);
+			const message = aiGatewayErrorMessage(res.status, await res.json());
+			if (message) onWarning(message);
+			return null;
+		}
 		if (!res.ok) return null;
 		return parseGatewayCatalog(await res.json());
 	} catch {
@@ -150,6 +152,7 @@ export const warnAiGateway = async (params: {
 	const catalog = await fetchGatewayCatalog(
 		params.gateway.baseUrl,
 		params.gateway.token,
+		(message) => log.warning(message),
 	);
 	const notice = buildAiGatewayNotice({
 		catalog: catalog ?? undefined,

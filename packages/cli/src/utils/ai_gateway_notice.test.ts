@@ -142,13 +142,51 @@ describe("buildAiGatewayNotice", () => {
 		).toBeNull();
 	});
 
-	it("warns a reduced catalog to request more models", () => {
+	it("links to the branch catalog when no flagship is enabled", () => {
 		const notice = buildAiGatewayNotice({
 			catalog: { enabledIds: ["gpt-5-mini", "claude-haiku-4-5"] },
 			moreModelsUrl: MODELS_URL,
 		});
 		expect(notice?.level).toBe("warning");
 		expect(notice?.message).toContain(MODELS_URL);
+	});
+
+	it("mentions possible omissions even when an open-weight id ends in -pro", () => {
+		const notice = buildAiGatewayNotice({
+			catalog: { enabledIds: ["kimi-k3-1-pro", "gpt-oss-20b"] },
+			moreModelsUrl: MODELS_URL,
+		});
+		expect(notice?.message).toContain("billing country");
+		expect(notice?.message).toContain(MODELS_URL);
+		expect(notice?.message).not.toContain("region_restricted");
+	});
+
+	it("does not infer a restriction from an absent Gemini model alone", () => {
+		expect(
+			buildAiGatewayNotice({
+				catalog: { enabledIds: ["claude-opus-4-8", "gpt-5-5-pro"] },
+				moreModelsUrl: MODELS_URL,
+			}),
+		).toBeNull();
+	});
+
+	it("uses the reported reason when some models are disabled", () => {
+		const catalog = parseGatewayCatalog({
+			data: [
+				{ id: "gemma-3-12b", enabled: true },
+				{
+					id: "gpt-5-5",
+					enabled: false,
+					unavailable_reason: "account_restricted",
+				},
+			],
+		});
+		const notice = buildAiGatewayNotice({
+			catalog: catalog ?? undefined,
+			moreModelsUrl: MODELS_URL,
+		});
+		expect(notice?.message).toContain("account_restricted");
+		expect(notice?.message).not.toContain("billing country");
 	});
 
 	it("stays silent for a full catalog", () => {
@@ -221,6 +259,32 @@ describe("fetchGatewayCatalog", () => {
 		const server = await serve(500, "{}");
 		try {
 			expect(await fetchGatewayCatalog(server.url, "tok")).toBeNull();
+		} finally {
+			await server.close();
+		}
+	});
+
+	it.each([
+		"billing_country_required",
+		"region_restricted",
+	])("turns a catalog 403 with %s into a warning", async (reason) => {
+		const server = await serve(
+			403,
+			JSON.stringify({
+				error: { message: "Unavailable", unavailable_reason: reason },
+			}),
+		);
+		try {
+			const warnings: string[] = [];
+			const result = await fetchGatewayCatalog(
+				server.url,
+				crypto.randomUUID(),
+				(message) => warnings.push(message),
+			);
+			expect(result).toBeNull();
+			expect(warnings).toEqual([
+				expect.stringMatching(new RegExp(`^Unavailable\n${reason}:`)),
+			]);
 		} finally {
 			await server.close();
 		}
