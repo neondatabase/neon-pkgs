@@ -7,15 +7,19 @@ export const isBrowser = (): boolean => {
 };
 
 /**
- * Checks if the code is running on a server.
+ * Checks if the code runs on the main thread of a browser page, where `window` is the
+ * global object and has a `document`.
  *
- * `!isBrowser()` is also true in React Native, which has a `window` but no `document`, and
- * in a web worker, which has a `location` but no `window`. Deno can have a `location` too.
+ * Everything else counts as a server, including runtimes that only look like a browser:
+ * edge and worker runtimes have a `location` or `self` but no `document`, Deno can have
+ * a `window`, and React Native has a `window` but no `document`.
  */
-export const isServer = (): boolean => {
+export const isBrowserPage = (): boolean => {
 	return (
-		"Deno" in globalThis ||
-		(globalThis.window === undefined && globalThis.location === undefined)
+		!("Deno" in globalThis) &&
+		typeof document !== "undefined" &&
+		globalThis.window !== undefined &&
+		globalThis.window === globalThis
 	);
 };
 
