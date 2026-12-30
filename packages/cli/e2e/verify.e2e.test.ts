@@ -212,7 +212,7 @@ describe.sequential("e2e — neon verify against the real API", () => {
 		await expectUntouched(before);
 	});
 
-	describe.sequential("a migration that the branch has applied and the folder lacks", () => {
+	describe.sequential("a folder that differs from what the branch has applied", () => {
 		const ADD_RANK = "ALTER TABLE tasks ADD COLUMN rank int";
 		let app: string;
 
@@ -223,18 +223,22 @@ describe.sequential("e2e — neon verify against the real API", () => {
 			git("commit", "-qm", message);
 			return git("rev-parse", "--short", "HEAD");
 		};
-		/** The folder as drizzle-kit writes it, with one entry a minute. */
-		const generate = (migrations: [string, string][]) => {
+		/** The folder as drizzle-kit writes it, with one entry a minute unless one has its second. */
+		const generate = (migrations: [string, string, number?][]) => {
 			const dir = join(app, "drizzle");
 			rmSync(dir, { recursive: true, force: true });
 			mkdirSync(join(dir, "meta"), { recursive: true });
-			const entries = migrations.map(([tag, sql], idx) => {
+			const entries = migrations.map(([tag, sql, second], idx) => {
 				writeFileSync(join(dir, `${tag}.sql`), sql);
 				writeFileSync(
 					join(dir, "meta", `000${idx}_snapshot.json`),
 					"{}",
 				);
-				return { idx, when: Date.UTC(2026, 0, 2, 10, idx), tag };
+				return {
+					idx,
+					when: Date.UTC(2026, 0, 2, 10, 0, second ?? idx * 60),
+					tag,
+				};
 			});
 			writeFileSync(
 				join(dir, "meta", "_journal.json"),
@@ -330,6 +334,39 @@ tests              inconclusive  not run, because a migration was removed
 			expect(restored.stdout).toBe("No pending migrations.\n");
 			expect(restored.stderr).not.toContain("WARNING");
 			expect(restored.code).toBe(0);
+		});
+
+		it("fails when it has one that is older than the last applied one", async () => {
+			const before = await listBranches();
+			const [, { when, hash }] = generate([
+				["0000_init", "SELECT 1"],
+				["0001_add_due", "ALTER TABLE tasks ADD COLUMN due date", 30],
+				["0001_add_rank", ADD_RANK, 60],
+				["0002_later", "SELECT 2"],
+			]);
+			const { code, stdout, stderr } = await verify();
+			expect(
+				stdout,
+				stderr,
+			).toBe(`skipped migration  FAIL          0001_add_due is in drizzle/, but the branch never applied it. Drizzle skips it, because the branch has applied 0001_add_rank, which is newer.
+                                 To apply it, delete its .sql file and its entry in meta/_journal.json, and generate it again. Keep meta/0001_snapshot.json in the version of 0001_add_rank. Save a copy of SQL that you wrote yourself.
+                                 If the database already has its changes, record it instead:
+                                 INSERT INTO "drizzle"."__drizzle_migrations" (hash, created_at) VALUES ('${hash}', ${when});
+0002_later         inconclusive  not measured, because a migration before it was skipped
+type check         inconclusive  not run, because a migration was skipped
+tests              inconclusive  not run, because a migration was skipped
+`);
+			expect(code).toBe(1);
+			await expectUntouched(before);
+		});
+
+		it("passes older ones that a baseline did not record", async () => {
+			await query(
+				`DELETE FROM drizzle.__drizzle_migrations WHERE created_at < ${Date.UTC(2026, 0, 2, 10, 1)}`,
+			);
+			const { code, stdout, stderr } = await verify("--migration");
+			expect(stdout, stderr).toBe("0002_later  ok\n");
+			expect(code).toBe(0);
 		});
 	});
 

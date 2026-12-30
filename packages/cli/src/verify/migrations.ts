@@ -241,8 +241,13 @@ export const pendingMigrations = (
 	return migrations.filter(({ createdAt = 0 }) => createdAt > last);
 };
 
-const qualified = ({ schema, table }: { schema: string; table: string }) =>
-	`${escapeIdentifier(schema)}.${escapeIdentifier(table)}`;
+export const qualified = ({
+	schema,
+	table,
+}: {
+	schema: string;
+	table: string;
+}): string => `${escapeIdentifier(schema)}.${escapeIdentifier(table)}`;
 
 /** Records them as Drizzle does, so that a test setup that migrates does not apply them again. */
 export const recordMigrations = async (

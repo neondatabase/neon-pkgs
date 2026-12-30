@@ -33,6 +33,7 @@ import {
 import { skippedProjectChecks } from "./project_checks.js";
 import { untilAborted, withChildBranch } from "./rehearsal_branch.js";
 import { breakingReason, type Check } from "./report.js";
+import { skippedMigrations, skippedReason } from "./skipped_migrations.js";
 
 export type RehearseProps = CommonProps & {
 	projectId: string;
@@ -95,6 +96,8 @@ export const rehearsePendingMigrations = async (
 			const pending = pendingMigrations(source, recorded);
 			const removed = checkMissing(source, recorded, pending);
 			if (removed) return { checks: removed, skipped: "was removed" };
+			const skipped = checkSkipped(source, recorded, pending, parent);
+			if (skipped) return { checks: skipped, skipped: "was skipped" };
 			const result = await rehearse(pool, source, pending, limits);
 			if (!next || !result.applied) {
 				return { checks: result.checks, skipped: "was not applied" };
@@ -152,15 +155,44 @@ const checkMissing = (
 			status: "fail",
 			reason: removedReason(cwd, dir, removed),
 		},
-		...pending.map(
-			({ name }): Check => ({
-				name,
-				status: "inconclusive",
-				reason: "not measured, because a migration before it was removed",
-			}),
-		),
+		...notMeasured(pending, "a migration before it was removed"),
 	];
 };
+
+/** Fails when the folder has a migration that Drizzle will never apply to the branch. */
+const checkSkipped = (
+	source: MigrationSource,
+	applied: readonly AppliedMigration[],
+	pending: readonly SourceMigration[],
+	branch: ResolvedBranchRef,
+): Check[] | undefined => {
+	const skipped = skippedMigrations(source.migrations, applied);
+	if (skipped.length === 0) return undefined;
+	return [
+		{
+			name: "skipped migration",
+			status: "fail",
+			reason: skippedReason(
+				process.cwd(),
+				source,
+				skipped,
+				applied,
+				branch,
+			),
+		},
+		...notMeasured(pending, "a migration before it was skipped"),
+	];
+};
+
+const notMeasured = (
+	pending: readonly SourceMigration[],
+	because: string,
+): Check[] =>
+	pending.map(({ name }) => ({
+		name,
+		status: "inconclusive",
+		reason: `not measured, because ${because}`,
+	}));
 
 const changePassword = async (pool: pg.Pool): Promise<string> => {
 	const password = randomBytes(24).toString("hex");
