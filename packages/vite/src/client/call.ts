@@ -68,6 +68,9 @@ export function call(
 	return send(name, input, options);
 }
 
+/** In milliseconds, before each new try. */
+const PAUSES = [300, 900];
+
 /** `call` without its types. */
 export async function send(
 	name: string,
@@ -126,13 +129,25 @@ export async function send(
 		headers.set(key, value);
 	}
 
-	const response = await fetch(url, {
-		body,
-		credentials: "include",
-		headers,
-		method: endpoint.method,
-		signal,
-	});
+	const request = () =>
+		fetch(url, {
+			body,
+			credentials: "include",
+			headers,
+			method: endpoint.method,
+			signal,
+		});
+	let response = await request();
+	// On a server, a page would fail because many are rendered at once. Neon answers 429 before
+	// `api` runs, so the request can be sent again.
+	for (const pause of globalThis.location === undefined ? PAUSES : []) {
+		if (response.status !== 429) break;
+		await response.body?.cancel();
+		// The requests that were refused together come back apart.
+		const wait = pause * (0.5 + Math.random());
+		await new Promise((done) => setTimeout(done, wait));
+		response = await request();
+	}
 	const result = await readBody(response);
 	if (!response.ok) throw new CallError(name, response.status, result);
 	return result;

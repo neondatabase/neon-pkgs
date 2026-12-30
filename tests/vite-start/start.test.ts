@@ -17,7 +17,12 @@ import { gunzipSync } from "node:zlib";
 import { type NeonOptions, neon } from "@neon/vite";
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import react from "@vitejs/plugin-react";
-import { createBuilder, createServer, type InlineConfig } from "vite";
+import {
+	createBuilder,
+	createLogger,
+	createServer,
+	type InlineConfig,
+} from "vite";
 import { expect, onTestFinished, test, vi } from "vitest";
 
 const branch = {
@@ -260,6 +265,99 @@ test("the files for browsers never include the server, and a failed page is not 
 	expect(failed.headers.get("cache-control")).toBe("no-store");
 });
 
+test("a page with an error or a hole is never kept, whatever its route says", async () => {
+	const root = await copyFixture();
+	const kept = `headers: () => ({
+	"cache-control": "public, max-age=60",
+	"vercel-cdn-cache-control": "max-age=600",
+})`;
+	const pages = {
+		whole: "component: () => <h1>Whole</h1>",
+		gone: "loader: () => { throw notFound(); }",
+		error: 'loader: () => { throw new Error("No answer"); }',
+		hole: "component: () => <h1>{window.innerWidth}</h1>",
+		late: "component: () => <Suspense><Late /></Suspense>",
+	};
+	for (const [name, option] of Object.entries(pages)) {
+		await writeFile(
+			join(root, `web/routes/kept.${name}.tsx`),
+			`import { createFileRoute, notFound } from "@tanstack/react-router";
+import { lazy, Suspense } from "react";
+const Late = lazy(async () => {
+	await new Promise((done) => setTimeout(done, 200));
+	return { default: () => <h1>{window.innerWidth}</h1> };
+});
+export const Route = createFileRoute("/kept/${name}")({ ${option}, ${kept} });
+export const unused = [Late, Suspense, notFound];
+`,
+		);
+	}
+	const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+	onTestFinished(() => errors.mockRestore());
+	const answers = async (server: Web) => {
+		const found: Record<string, unknown> = {};
+		for (const name of Object.keys(pages)) {
+			const page = await open(server, `/kept/${name}`, {
+				...navigation,
+				"user-agent": "Mozilla/5.0 Chrome/140.0",
+			});
+			expect(await page.text()).toContain("</html>");
+			found[name] = [
+				page.status,
+				page.headers.get("cache-control"),
+				page.headers.get("vercel-cdn-cache-control"),
+			];
+		}
+		return found;
+	};
+	const expected = {
+		whole: [200, "public, max-age=60", "max-age=600"],
+		gone: [404, "no-store", null],
+		error: [500, "no-store", null],
+		hole: [200, "no-store", null],
+		late: [200, "no-store", null],
+	};
+	await build(root);
+	expect(await answers(await importWeb(root))).toEqual(expected);
+
+	await removeWeb(root);
+	await build(root, {}, { anonymousPages: true });
+	expect(await answers(await importServer(root))).toEqual(expected);
+});
+
+test("on the server, call tries again when Neon has too many requests", async () => {
+	const root = await copyFixture();
+	await build(root);
+	const web = await importWeb(root);
+	const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+	onTestFinished(() => errors.mockRestore());
+	const refusals: number[] = [];
+	const received: number[] = [];
+	const { fetch } = globalThis;
+	onTestFinished(() => {
+		globalThis.fetch = fetch;
+	});
+	globalThis.fetch = async () => {
+		received.push(performance.now());
+		const status = refusals.shift();
+		return status === undefined
+			? Response.json({ title: "Note 1", cookie: "none" })
+			: new Response("refused", { status });
+	};
+	const openNote = async (...statuses: number[]) => {
+		refusals.splice(0, refusals.length, ...statuses);
+		received.length = 0;
+		const { status } = await open(web, "/notes/1", navigation);
+		return { status, tries: received.length };
+	};
+	expect(await openNote(429, 429)).toEqual({ status: 200, tries: 3 });
+	const [first = 0, second = 0, third = 0] = received;
+	expect(second - first).toBeGreaterThan(140);
+	expect(third - second).toBeGreaterThan(440);
+	expect(await openNote(429, 429, 429)).toEqual({ status: 500, tries: 3 });
+	expect(await openNote(503)).toEqual({ status: 500, tries: 1 });
+});
+
 test("call works in a loader on the server, without the cookies of the visitor", async () => {
 	const root = await copyFixture();
 	const dev = await startApp(root);
@@ -386,7 +484,13 @@ const hello = createServerFn().handler(() => "hello");
 export const Route = createFileRoute("/extra")({ loader: () => hello() });
 `,
 	);
-	await build(root);
+	const lines: string[] = [];
+	const customLogger = createLogger("silent");
+	customLogger.info = (line) => void lines.push(line);
+	await build(root, { customLogger });
+	expect(lines.filter((line) => line.includes("anonymousPages"))).toEqual([
+		expect.stringContaining("gets the session cookie of `api`"),
+	]);
 	expect(await readdir(join(root, "dist"))).toEqual(["client", "server"]);
 	expect(await scripts(root, "server")).toContain(API);
 	expect(await scripts(root, "client")).not.toContain(API);
@@ -414,25 +518,14 @@ ${page}export const hello = start.createServerFn().handler(() => "hello");
 	].map((code) => ["a server function", code]);
 	const handlers = "server: { handlers: { GET: () => new Response() } }";
 	const options = (written: string) =>
-		`const options = { ${handlers} };\n${page.replace(/\{ component.*\}/, written)}`;
+		page.replace(/\{ component.*\}/, written);
 	for (const code of [
 		withServer(handlers),
-		withServer("server: { handlers() { return {}; } }"),
-		`const handlers = {}, server = { handlers };\n${withServer("server")}`,
-		`const server = { handlers: {} };
-${withServer("server, loader: () => { const server = 1; return server; }")}`,
-		`function make() { return { handlers: {} }; }\n${withServer("server: make()")}`,
-		`let server;\nserver = { handlers: {} };\n${withServer("server")}`,
-		`const server: any = {};\nserver.handlers = {};\n${withServer("server")}`,
-		`const { server } = { server: { handlers: {} } };\n${withServer("server")}`,
-		options("options"),
-		options("{ ...options }"),
+		withServer("server: { middleware: [], handlers() { return {}; } }"),
+		withServer(
+			"server: { handlers: ({ createHandlers }) => createHandlers({ GET: () => new Response() }) }",
+		),
 		options(`{ ${handlers} } satisfies object`),
-		options(`{ ${handlers} } as any`),
-		options(`((all: object) => all)({ ${handlers} })`),
-		withServer(handlers)
-			.replace("{ createFileRoute }", "{ createFileRoute as route }")
-			.replace("= createFileRoute(", "= route("),
 	]) {
 		refused.push(["a server route", code]);
 	}
@@ -455,15 +548,6 @@ ${withServer("server, loader: () => { const server = 1; return server; }")}`,
 export const text = \`import { createServerFn } from "@tanstack/react-start";\`;
 export const mine = { server: "https://example.com", handlers: [] };
 `,
-	);
-	await build(root);
-
-	// So is a page whose data has that name.
-	await writeFile(
-		route,
-		`const handlers = 2, region = "east";
-const pick = (value: string) => value;
-${page.replace("component:", "loader: () => ({ server: pick(region), count: handlers }), component:")}`,
 	);
 	await build(root);
 });

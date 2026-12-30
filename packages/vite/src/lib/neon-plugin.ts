@@ -72,6 +72,7 @@ export function neon({
 	const isStart = () => usesStart(config.plugins);
 	const isAnonymous = () =>
 		isStart() && (anonymousPages || hasFrontend(project));
+	const hasApi = () => project.functions.some(({ slug }) => slug === "api");
 	/** The browser files of a Start app, whose server is built after them. */
 	let browserFiles: { directory: string; hashed: Set<string> } | undefined;
 	const byEnvironment = new WeakMap<object, DevFunctions>();
@@ -241,7 +242,15 @@ export function neon({
 				);
 				const directory = dir ?? join(config.root, config.build.outDir);
 				if (this.environment.config.consumer !== "client") {
-					if (!isAnonymous()) return;
+					if (!isAnonymous()) {
+						const { name } = this.environment;
+						if (isStart() && hasApi() && name === "ssr") {
+							config.logger.info(
+								"[neon] The server that renders the pages gets the session cookie of `api`, so a page that a CDN keeps can show one visitor's data to others. neon({ anonymousPages: true }) removes the cookie first, and refuses server functions.",
+							);
+						}
+						return;
+					}
 					const chunks = Object.values(bundle).filter(
 						(file) => file.type === "chunk",
 					);
@@ -293,7 +302,7 @@ export function neon({
 	};
 	const startEndpoints = refuseStartEndpoints(() => ({
 		isAnonymous: isAnonymous(),
-		hasApi: project.functions.some(({ slug }) => slug === "api"),
+		hasApi: hasApi(),
 	}));
 	return [
 		main,

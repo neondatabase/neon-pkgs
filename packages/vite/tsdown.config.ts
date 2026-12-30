@@ -23,6 +23,7 @@ export default defineConfig({
 		frontend: "src/frontend.ts",
 		index: "src/index.ts",
 		"function-process": "src/function-process.ts",
+		"start-server": "src/start-server.ts",
 	},
 	external: isExternal,
 	format: "esm",

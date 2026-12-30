@@ -1,10 +1,12 @@
 import { relative } from "node:path";
-import type {
-	Connect,
-	Plugin,
-	PluginOption,
-	ResolvedConfig,
-	ViteDevServer,
+import { fileURLToPath } from "node:url";
+import {
+	type Connect,
+	normalizePath,
+	type Plugin,
+	type PluginOption,
+	type ResolvedConfig,
+	type ViteDevServer,
 } from "vite";
 import { asksForPage } from "./is-page-request.js";
 import { reportFailedRender } from "./report-failed-render.js";
@@ -24,6 +26,11 @@ export async function willUseStart(
 	}
 	return false;
 }
+
+/** An absolute path, because the entry of Start can be in a package that doesn't have this one. */
+const START_SERVER = normalizePath(
+	fileURLToPath(new URL("./start-server.js", import.meta.url)),
+);
 
 /** The files that Start loads for every page: the router of the app and `start.ts`. */
 export const startEntries = ({ resolve }: ResolvedConfig): string[] =>
@@ -56,19 +63,13 @@ export function renderAnonymously(isAnonymous: () => boolean): Plugin {
 		load(id) {
 			if (id !== entry || !isAnonymous()) return;
 			// It keeps the ID of the entry, because hosts find the built file by its name.
-			const path = JSON.stringify(original());
+			const [path, runtime] = [original(), START_SERVER].map((it) =>
+				JSON.stringify(it),
+			);
 			return `import server from ${path};
+import { renderAnonymously } from ${runtime};
 export * from ${path};
-
-export default {
-	...server,
-	fetch({ body, headers, method, signal, url }, ...rest) {
-		const anonymous = new Headers(headers);
-		for (const name of ["authorization", "cookie"]) anonymous.delete(name);
-		const request = new Request(url, { body, duplex: "half", headers: anonymous, method, signal });
-		return server.fetch(request, ...rest);
-	},
-};
+export default renderAnonymously(server);
 `;
 		},
 		generateBundle(_, bundle) {
@@ -80,7 +81,7 @@ export default {
 			);
 			if (isUsed) return;
 			this.error(
-				"The server of this build does not start with the server entry of TanStack Start, so its pages could contain the session of a visitor. Remove `input` from the options of the environment `ssr`, and put your own code into `server.ts` next to the router.",
+				"The server of this build does not start with the server entry of TanStack Start, so its pages could contain the session of a visitor. With the Vite plugin of Cloudflare, `main` in the Wrangler configuration has to name the `server.ts` of the app, next to its router. Otherwise, remove `input` from the options of the environment `ssr`.",
 			);
 		},
 	};
@@ -129,50 +130,24 @@ export function refuseStartEndpoints(pages: () => Pages): Plugin {
 
 const MENTIONS_ENDPOINT = /createServerFn|\bserver\b/;
 
+/** Finds the usual spellings. It is a hint, because the server has no session either way. */
 function findEndpoint(program: unknown): string | undefined {
 	const names = new Set<string>();
-	/** What each name can stand for, in every scope of the file. */
-	const values = new Map<string, unknown[]>();
-	const servers: unknown[] = [];
-	const record = (target: unknown, value: unknown) =>
-		walk(target, (node) => {
-			if (node.type !== "Identifier") return;
-			const name = nameOf(node);
-			values.set(name, [...(values.get(name) ?? []), value]);
-		});
+	let hasHandlers = false;
 	walk(program, (node) => {
 		if (node.type === "Identifier") names.add(nameOf(node));
-		if (node.type === "VariableDeclarator") record(node.id, node.init);
-		if (node.type === "FunctionDeclaration") record(node.id, node.body);
-		if (node.type === "AssignmentExpression") {
-			const { left, right } = node;
-			// `server.handlers = …` sets the option like a property does.
-			const key = isNode(left) ? left.property : undefined;
-			record(left, key ? { type: "Property", key, value: right } : right);
-		}
-		if (node.type === "Property" && nameOf(node.key) === "server") {
-			servers.push(node.value);
-		}
+		if (node.type !== "Property" || nameOf(node.key) !== "server") return;
+		walk(node.value, (inner) => {
+			if (inner.type === "Property" && nameOf(inner.key) === "handlers") {
+				hasHandlers = true;
+			}
+		});
 	});
 	if (names.has("createServerFn")) return "a server function";
 	const isRoute = [...names].some((name) =>
 		/^create(File|Root)Route/.test(name),
 	);
-	const hasHandlers = (value: unknown): boolean => {
-		let found = false;
-		walk(value, (node) => {
-			if (node.type === "Property" && nameOf(node.key) === "handlers") {
-				found = true;
-			}
-			if (node.type !== "Identifier") return;
-			const known = values.get(nameOf(node)) ?? [];
-			// Without the entry, a name that stands for itself ends here.
-			values.delete(nameOf(node));
-			if (known.some(hasHandlers)) found = true;
-		});
-		return found;
-	};
-	return isRoute && servers.some(hasHandlers) ? "a server route" : undefined;
+	return isRoute && hasHandlers ? "a server route" : undefined;
 }
 
 type Node = Record<string, unknown> & { type: string };

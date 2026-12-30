@@ -237,7 +237,7 @@ import { defineConfig } from "vite";
 export default defineConfig({ plugins: [tanstackStart(), react(), neon()] });
 ```
 
-The Function `web` then serves the files and renders the pages. As in a [single-page app](#build), the scripts, images and `fetch` calls of a page get 404 for a path without a file, in development too. A route can end like a file, such as `/users/ana.smith`. A rendered page is compressed while it streams. It has `Cache-Control: no-store`, unless its route sets the header and rendering succeeds:
+The Function `web` then serves the files and renders the pages. As in a [single-page app](#build), the scripts, images and `fetch` calls of a page get 404 for a path without a file, in development too. A route can end like a file, such as `/users/ana.smith`. A rendered page is compressed while it streams. It has `Cache-Control: no-store`, unless its route sets the header:
 
 ```tsx
 import { call } from "@neon/vite/client";
@@ -250,19 +250,28 @@ export const Route = createFileRoute("/projects/$id")({
 });
 ```
 
-- `call` works in a loader, on the server and in the browser. On the server it requests `api` without the cookies of the visitor, so what it returns is the same for everybody. Render what depends on the user in the browser, with `ssr: false` on the route.
-- The server renders as if nobody were signed in. It removes the headers `cookie` and `authorization` from a request before the code of the app runs, also when a proxy in front of `web` or the development server receives them. So a page that a CDN keeps has nothing in it that belongs to the session of one visitor.
-- The build and the development server refuse `createServerFn` and routes with `server.handlers`, because only `api` gets the session. Add an endpoint there, and request it with `call`. In development the page answers 500, and the terminal names the file. Options that a route imports from another file are not checked.
-- The build loads the server once. It stops and names the line when a module that every page needs uses something that only a browser has, such as `window` at its top. Any other error there is a warning, because the deployed Function can have variables that the build doesn't.
-- A component that fails on the server leaves the first HTML of its page empty, and the browser tries again. In development, a client that sends no `Sec-Fetch-Dest`, such as `curl`, gets a 500 with the error in the HTML.
+- **`call` works in a loader**, on the server and in the browser. On the server it requests `api` without the cookies of the visitor, so what it returns is the same for everybody. Render what depends on the user in the browser, with `ssr: false` on the route. After a 429, which Neon sends when an account has too many requests at once, the server tries up to twice more within two seconds.
+- **The server renders as if nobody were signed in.** The request that Start gives to your code has no `cookie` and no `authorization` header, also when a proxy in front of `web` or the development server receives them.
+- **Only a whole page is kept.** An answer with an error, 404 included, gets `no-store`, whatever its route says. So does a page with a component that failed on the server: React answers it with 200 and a hole that the browser fills. To know that, a page with a cache header of its own is sent once it is complete, and not while it streams.
+- **The build and the development server refuse `createServerFn` and routes with `server.handlers`**, because only `api` gets the session. Add an endpoint there, and request it with `call`. In development the page answers 500, and the terminal names the file. The check finds the usual spellings.
+- **The build loads the server once.** It stops and names the line when a module that every page needs uses something that only a browser has, such as `window` at its top. Any other error there is a warning, because the deployed Function can have variables that the build doesn't.
+- **In development, `curl` shows why a component failed.** A client that sends no `Sec-Fetch-Dest` gets a 500 with the error in the HTML.
 
-[On another host](#on-another-host), the page and `api` share an origin, so the server that renders the page receives the session cookie. By default it keeps the cookie there, and server functions and server routes work. For the rules above, set `anonymousPages`:
+[On another host](#on-another-host), the page and `api` share an origin, so the server that renders the page receives the session cookie. By default it keeps the cookie there, server functions and server routes work, and the build says so in one line. For the rules above, set `anonymousPages`:
 
 ```ts
 neon({ anonymousPages: true });
 ```
 
-The build stops when its server starts with another module than the entry of Start, because that one would keep the cookie. Add the plugin that Start documents for the host. The server requests `api` at its Neon URL, and the browser on the origin of the page.
+This protects from mistakes, and not from code that looks for the cookie on purpose. The host has the original request, and code can still reach it: on Vercel through `globalThis[Symbol.for("@vercel/request-context")]`, and with Nitro in a `server.ts` in the root of the app, or through `useRequest()` with `asyncContext`. A cache rule of the host that ignores the headers of a page also ignores `no-store`.
+
+Add the plugin that Start documents for the host. The server requests `api` at its Neon URL, and the browser on the origin of the page. With the plugin of Cloudflare, `main` in the Wrangler configuration has to name a `server.ts` of the app, next to its router:
+
+```ts
+import handler from "@tanstack/react-start/server-entry";
+
+export default { fetch: (request: Request) => handler.fetch(request) };
+```
 
 ### On another host
 
