@@ -43,6 +43,13 @@ export const builder = (argv: yargs.Argv) =>
 				type: "boolean",
 				default: false,
 			},
+			search: {
+				describe:
+					"Also report whether Lakebase Search is installed. Runs SQL on the " +
+					"branch's compute, which wakes it if suspended.",
+				type: "boolean",
+				default: false,
+			},
 		})
 		.middleware(fillSingleProject as any);
 

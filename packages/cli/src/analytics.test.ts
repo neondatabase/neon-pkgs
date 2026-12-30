@@ -189,6 +189,48 @@ describe("getErrorAnalyticsEventProperties", () => {
 		});
 	});
 
+	it("drops what Postgres reported, which can name the user's tables and indexes", () => {
+		const error = new Error(
+			'dropDatabaseExtensions(proj/br-main) failed. Postgres said: "cannot drop extension lakebase_vector because other objects depend on it". Detail: index docs_embedding_idx depends on operator class vector_cosine_ops for access method lakebase_ann. Hint: Use DROP ... CASCADE to drop the dependent objects too. Postgres rolled back the transaction, so nothing changed.',
+		);
+		const properties = getErrorAnalyticsEventProperties(
+			error,
+			"UNKNOWN_ERROR",
+		);
+
+		const expected =
+			"dropDatabaseExtensions(proj/br-main) failed. Postgres said: <redacted>. Postgres rolled back the transaction, so nothing changed.";
+		expect(properties.message).toBe(expected);
+		expect(properties.stack).toContain(expected);
+		expect(properties.stack).not.toContain("docs_embedding_idx");
+	});
+
+	it("drops what the SQL endpoint reported, which can name the user's roles", () => {
+		const properties = getErrorAnalyticsEventProperties(
+			new Error(
+				"createDatabaseExtensions(proj/br-main) failed: the Neon SQL endpoint returned HTTP 500. The SQL endpoint said: \"password authentication failed for user 'app_owner'\".",
+			),
+			"UNKNOWN_ERROR",
+		);
+
+		expect(properties.message).toBe(
+			"createDatabaseExtensions(proj/br-main) failed: the Neon SQL endpoint returned HTTP 500. The SQL endpoint said: <redacted>.",
+		);
+	});
+
+	it("drops a function name that was rejected, and the one suggested for it", () => {
+		const { message, stack } = getErrorAnalyticsEventProperties(
+			new Error(
+				'"acme "crm"" is not a valid function slug: use 1-20 lowercase letters and digits, no hyphens. Try "acmecrm".',
+			),
+			"INVALID_ARGUMENT",
+		);
+		expect(message).toBe(
+			'"<redacted>" is not a valid function slug: use 1-20 lowercase letters and digits, no hyphens.',
+		);
+		expect(stack).not.toContain("acme");
+	});
+
 	it("preserves the existing raw error diagnostics", () => {
 		const error = new Error("Could not connect to the database");
 		const properties = getErrorAnalyticsEventProperties(
@@ -418,6 +460,31 @@ describe("command success extras", () => {
 			agent_setup: "plugin",
 			template: "hono",
 		});
+	});
+
+	it("says whether link was asked to create the branch", () => {
+		for (const create of [true, false]) {
+			expect(
+				getAnalyticsEventProperties({ _: ["link"], create }),
+			).toMatchObject({ create_branch: create });
+		}
+		expect(
+			getAnalyticsEventProperties({ _: ["checkout"], create: true }),
+		).not.toHaveProperty("create_branch");
+	});
+
+	it("sends the ID of a branch and never its name", () => {
+		const branchId = (value: unknown) =>
+			commandSuccessProperties({ _: ["link"], branchId: value }).branchId;
+		expect(branchId("br-cool-lab-a1b2c3d4")).toBe("br-cool-lab-a1b2c3d4");
+		for (const other of [
+			"my-feature",
+			true,
+			123,
+			["br-cool-lab-a1b2c3d4"],
+		]) {
+			expect(branchId(other)).toBeUndefined();
+		}
 	});
 
 	it("builds the success event from recorded extras", () => {

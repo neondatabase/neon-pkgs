@@ -50,15 +50,19 @@ describe("@neon/config public value surface", () => {
 			  "ConfigLoadError",
 			  "ConfigValidationError",
 			  "DATA_API_AUTH_PROVIDERS",
+			  "DEFAULT_PYTHON_ENTRYPOINT",
 			  "ErrorCode",
 			  "FUNCTION_ARCHIVE_ENTRIES",
 			  "FUNCTION_SOURCE_ENTRIES",
+			  "LAKEBASE_SEARCH_EXTENSIONS",
 			  "MissingContextError",
 			  "PartialBranchCreateError",
 			  "PlatformError",
 			  "PushAbortedError",
 			  "PushConflictError",
+			  "assertAuthCredentials",
 			  "assertFunctionEnv",
+			  "authUpdates",
 			  "authoredAiGateway",
 			  "authoredBuckets",
 			  "authoredFunctions",
@@ -109,6 +113,8 @@ describe("@neon/config public value surface", () => {
 	test("the `schemas` namespace is stable", () => {
 		expect(Object.keys(schemas).sort()).toMatchInlineSnapshot(`
 			[
+			  "auth",
+			  "authInput",
 			  "branchTuning",
 			  "bucket",
 			  "computeSettings",

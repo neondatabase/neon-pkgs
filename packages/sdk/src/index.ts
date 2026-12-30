@@ -187,6 +187,7 @@ export type {
 	LokiLabelsParams,
 	LokiLabelsResponse,
 	LokiLabelValuesParams,
+	LokiMetricSeries,
 	LokiQueryRangeParams,
 	LokiQueryRangeResponse,
 	LokiStream,

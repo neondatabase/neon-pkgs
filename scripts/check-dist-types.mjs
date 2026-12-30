@@ -8,7 +8,11 @@
  * not match the real export names still compiles. `--named-exports` also imports every runtime
  * export of each subpath by name, which fails with TS2460 on such files.
  *
- * Usage: node scripts/check-dist-types.mjs packages/<dir> [--named-exports]
+ * `--subpath=<export>` selects one export, and `--skip-lib-check` is an explicit
+ * per-invocation exception for upstream declarations that cannot compile on
+ * their own. The default remains a strict check of every export.
+ *
+ * Usage: node scripts/check-dist-types.mjs packages/<dir> [--named-exports] [--subpath=.] [--skip-lib-check]
  */
 
 import { execFileSync } from "node:child_process";
@@ -18,6 +22,10 @@ import { pathToFileURL } from "node:url";
 
 const [packageDir, ...flags] = process.argv.slice(2);
 const namedExports = flags.includes("--named-exports");
+const skipLibCheck = flags.includes("--skip-lib-check");
+const requestedSubpath = flags
+	.find((flag) => flag.startsWith("--subpath="))
+	?.slice("--subpath=".length);
 if (!packageDir) {
 	console.error(
 		"usage: node scripts/check-dist-types.mjs packages/<dir> [--named-exports]",
@@ -28,7 +36,7 @@ if (!packageDir) {
 const root = resolve(packageDir);
 const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 
-const subpaths = manifest.exports
+const availableSubpaths = manifest.exports
 	? Object.entries(manifest.exports)
 			.filter(
 				([subpath, target]) =>
@@ -42,6 +50,14 @@ const subpaths = manifest.exports
 	: manifest.types
 		? ["."]
 		: [];
+
+if (requestedSubpath && !availableSubpaths.includes(requestedSubpath)) {
+	console.error(`${manifest.name}: no typed export ${requestedSubpath}`);
+	process.exit(2);
+}
+const subpaths = requestedSubpath
+	? [requestedSubpath]
+	: availableSubpaths;
 
 if (subpaths.length === 0) {
 	console.error(
@@ -86,7 +102,7 @@ try {
 			"--noEmit",
 			"--strict",
 			"--skipLibCheck",
-			"false",
+			String(skipLibCheck),
 			"--module",
 			"nodenext",
 			"--moduleResolution",

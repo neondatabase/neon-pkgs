@@ -62,17 +62,25 @@ const LOCKFILES: ReadonlyArray<readonly [file: string, pm: PackageManager]> = [
 	["npm-shrinkwrap.json", "npm"],
 ];
 
+export const LOCKFILE_NAMES = LOCKFILES.map(([file]) => file);
+
+/** The `packageManager` of the package.json in `dir`. */
+export const pinnedPackageManager = (
+	dir: string,
+): PackageManager | undefined => {
+	const pinned = readManifest(dir)?.packageManager;
+	if (typeof pinned !== "string") return undefined;
+	const name = pinned.split("@")[0];
+	return PACKAGE_MANAGERS.find((candidate) => candidate === name);
+};
+
 /**
  * The package manager `dir` is already bound to: its `packageManager` pin, or pnpm for a
  * pnpm workspace or a `node_modules` in pnpm's layout, which npm must never run against.
  */
 const boundPackageManager = (dir: string): PackageManager | undefined => {
-	const pinned = readManifest(dir)?.packageManager;
-	if (typeof pinned === "string") {
-		const name = pinned.split("@")[0];
-		const pm = PACKAGE_MANAGERS.find((candidate) => candidate === name);
-		if (pm !== undefined) return pm;
-	}
+	const pinned = pinnedPackageManager(dir);
+	if (pinned !== undefined) return pinned;
 	return existsSync(join(dir, "pnpm-workspace.yaml")) ||
 		existsSync(join(dir, "node_modules", ".pnpm"))
 		? "pnpm"
@@ -549,6 +557,32 @@ export const formatInstallCommand = (
 	options?: AddOptions,
 ): string => `${pm} ${installArgs(pm, packages, options).join(" ")}`;
 
+/** The command for a script of the project in `dir`, such as `npm run setup`, when it has that script. */
+export const formatScriptCommand = (
+	pm: PackageManager,
+	dir: string,
+	script: string,
+): string | undefined => {
+	const scripts = readManifest(dir)?.scripts;
+	return isRecord(scripts) && typeof scripts[script] === "string"
+		? `${pm} run ${script}`
+		: undefined;
+};
+
+export const dependsOn = (dir: string, name: string): boolean => {
+	const manifest = readManifest(dir);
+	return [manifest?.dependencies, manifest?.devDependencies].some(
+		(section) => isRecord(section) && section[name] !== undefined,
+	);
+};
+
+/** The `name@version` pins whose package `dir` does not declare in any version. */
+export const undeclaredPackages = (
+	dir: string,
+	pins: readonly string[],
+): string[] =>
+	pins.filter((pin) => !dependsOn(dir, pin.slice(0, pin.lastIndexOf("@"))));
+
 export const commandEnv = (
 	overlay: NodeJS.ProcessEnv | undefined,
 	base: NodeJS.ProcessEnv = process.env,
@@ -686,6 +720,11 @@ export const runCommandWithDetail = (
 	args: string[],
 	cwd: string,
 	env?: NodeJS.ProcessEnv,
+	/**
+	 * `shell: false` for a native executable whose path may hold spaces, such as uv.
+	 * `toStderr` keeps the child's output out of a stdout that holds JSON.
+	 */
+	options: { shell?: boolean; toStderr?: boolean } = {},
 ): Promise<CommandResult> =>
 	new Promise((resolvePromise) => {
 		const pipeUnlessTerminal = (stream: NodeJS.WriteStream) =>
@@ -695,10 +734,12 @@ export const runCommandWithDetail = (
 			cwd,
 			stdio: [
 				"inherit",
-				pipeUnlessTerminal(process.stdout),
+				options.toStderr
+					? process.stderr
+					: pipeUnlessTerminal(process.stdout),
 				pipeUnlessTerminal(process.stderr),
 			],
-			shell: process.platform === "win32",
+			shell: options.shell ?? process.platform === "win32",
 			env: commandEnv(env),
 		});
 		let output = "";

@@ -50,19 +50,14 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> =>
 
 const stringifyValue = (value: unknown): string => {
 	if (value === undefined || value === null || value === "") return UNSET;
-	if (typeof value === "string") return value;
-	if (typeof value === "boolean" || typeof value === "number") {
-		return String(value);
-	}
-	return JSON.stringify(value);
+	return typeof value === "object" ? JSON.stringify(value) : String(value);
 };
 
 /**
- * Expand one policy field into flat {@link FieldChange}s. When either side is a
- * plain object (compute settings, Data API settings) it splits into one
- * `field.key` entry per key across both sides, so the diff reads as sorted
- * scalar lines (`computeSettings.autoscalingLimitMaxCu  2 → 4`) rather than an
- * opaque JSON blob. Scalars produce a single entry.
+ * Scalars and lists get one line. Object settings get one `field.key`
+ * line per key across both sides.
+ * Data API settings are a patch against a full snapshot: keys omitted
+ * from the policy stay on the branch.
  */
 const expandField = (
 	field: string,
@@ -72,10 +67,11 @@ const expandField = (
 	if (isPlainObject(current) || isPlainObject(desired)) {
 		const cur = isPlainObject(current) ? current : {};
 		const des = isPlainObject(desired) ? desired : {};
-		const keys = Array.from(
-			new Set([...Object.keys(cur), ...Object.keys(des)]),
-		).sort();
-		return keys.map((key) => ({
+		const keys =
+			field === "dataApi.settings"
+				? Object.keys(des)
+				: [...new Set([...Object.keys(cur), ...Object.keys(des)])];
+		return keys.sort().map((key) => ({
 			field: `${field}.${key}`,
 			...(key in cur ? { current: stringifyValue(cur[key]) } : {}),
 			desired: stringifyValue(des[key]),
@@ -134,6 +130,13 @@ const serviceLabel = (
 	if (identifier === "auth") return "Neon Auth";
 	if (identifier === "dataApi") return "Data API";
 	if (identifier === "realtime") return "Realtime";
+	if (identifier === "search") {
+		const extensions = stringList(details?.extensions);
+		return extensions.length > 0 &&
+			typeof details?.databaseName === "string"
+			? `Lakebase Search (${extensions.join(", ")} in ${details.databaseName})`
+			: "Lakebase Search";
+	}
 	if (identifier.startsWith("bucket:")) {
 		return `bucket ${identifier.slice("bucket:".length)}`;
 	}
@@ -243,7 +246,12 @@ export const renderAppliedChanges = (
 	const services = changes
 		.filter((c) => c.kind === "service")
 		.sort((a, b) => a.identifier.localeCompare(b.identifier));
+	// The receipt records each successful API call, but they configure one Auth integration.
+	const isAuthUpdate = (c: AppliedChange) =>
+		c.identifier === "auth" && c.action === "update";
+	const authUpdates = services.filter(isAuthUpdate);
 	for (const service of services) {
+		if (isAuthUpdate(service) && service !== authUpdates[0]) continue;
 		const label = serviceLabel(service.identifier, service.details);
 		const line =
 			service.action === "create"
@@ -261,9 +269,10 @@ export const renderAppliedChanges = (
 			}`,
 		);
 		if (service.action === "update") {
-			lines.push(
-				...renderFieldLines(serviceFieldChanges(service), paint),
-			);
+			const fields = isAuthUpdate(service)
+				? authUpdates.flatMap(serviceFieldChanges)
+				: serviceFieldChanges(service);
+			lines.push(...renderFieldLines(fields, paint));
 		}
 		if (service.identifier.startsWith("function:")) {
 			lines.push(...functionEnvLines(service, paint));

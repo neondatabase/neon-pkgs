@@ -16,7 +16,7 @@ import {
 	servicesOption,
 } from "./neon_services.js";
 
-/** The env-pull selection, which is the larger of the two allowed subsets. */
+/** The env-pull selection. */
 const envPull = {
 	allowed: ENV_PULL_SERVICES,
 	flag: "--service",
@@ -47,6 +47,13 @@ describe("the service vocabulary", () => {
 		expect(CONFIG_INIT_SERVICES).toContain("realtime");
 		// Every branch has Postgres, so a policy has nothing to declare for it.
 		expect(CONFIG_INIT_SERVICES).not.toContain("postgres");
+		expect(CONFIG_INIT_SERVICES).toContain("search");
+	});
+
+	it("refuses search for env pull, since it contributes no env vars", () => {
+		expect(() => parseServices(["search"], envPull)).toThrow(
+			/search is not something --service can select\./,
+		);
 	});
 });
 
@@ -199,7 +206,7 @@ describe("parseConfigInitServices", () => {
 
 	it("rejects none, which is not a service", () => {
 		expect(() => parseConfigInitServices(["none"])).toThrow(
-			"Unknown service <redacted invalid value>. Supported values: postgres, auth, data-api, functions, object-storage, ai-gateway, realtime.",
+			"Unknown service <redacted invalid value>. Supported values: postgres, auth, data-api, functions, object-storage, ai-gateway, realtime, search.",
 		);
 	});
 
@@ -247,7 +254,7 @@ describe("servicesOption", () => {
 				also: "Omitted: ask.",
 			}).describe,
 		).toBe(
-			"Declare these: postgres, auth, data-api, functions, object-storage, ai-gateway, realtime. " +
+			"Declare these: postgres, auth, data-api, functions, object-storage, ai-gateway, realtime, search. " +
 				"Repeat the flag or comma-separate. Omitted: ask.",
 		);
 	});

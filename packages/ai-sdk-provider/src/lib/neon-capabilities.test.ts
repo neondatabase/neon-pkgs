@@ -135,6 +135,26 @@ describe("applyNeonCapabilities warnings", () => {
 		});
 	});
 
+	it("drops reasoningEffort for Gemini without pointing at Claude's option", () => {
+		const { options, warnings } = applyNeonCapabilities(
+			"gemini-nano-banana-3",
+			{
+				prompt: [],
+				providerOptions: {
+					neon: { reasoningEffort: "high", other: "kept" },
+				},
+			},
+		);
+
+		expect(options.providerOptions).toEqual({ neon: { other: "kept" } });
+		expect(warnings).toHaveLength(1);
+		expect(warnings[0]).toMatchObject({
+			type: "unsupported",
+			feature: "reasoningEffort",
+		});
+		expect(JSON.stringify(warnings)).not.toMatch(/claude|anthropic/i);
+	});
+
 	it("points a Claude caller at the effort option when reasoningEffort is dropped", () => {
 		const [warning] = detailsFor("claude-opus-5", {
 			providerOptions: { neon: { reasoningEffort: "high" } },

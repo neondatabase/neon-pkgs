@@ -1,0 +1,3 @@
+# A project of its own. In the workspace, packages with TanStack Start as an
+# optional peer dependency, such as better-auth, would be tested with it too.
+packages: []

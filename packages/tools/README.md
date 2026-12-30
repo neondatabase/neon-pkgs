@@ -109,6 +109,16 @@ const { data: branch } = await createBranch.execute({
 });
 ```
 
+Pass `schema_only: true` to copy the parent's schema without its rows, for example when the parent holds personal data. It works with `parent_id`, `parent_lsn`, `parent_timestamp`, and `compute`, and needs a compute, so `no_compute: true` is rejected. The result is a [schema-only branch](https://neon.com/docs/guides/branching-schema-only): a root branch without a parent.
+
+```ts
+await createBranch.execute({
+	project_id: projectId,
+	name: "compliance-dev",
+	schema_only: true,
+});
+```
+
 `incidents.list` (`list_incidents`) is the exception to the credential rule. It reads neonstatus.com, needs no credential, and never sends one, so it works for anonymous agents:
 
 ```ts
@@ -132,7 +142,7 @@ Custom tools combine several requests into one call, or call Postgres or neon.co
 | `schema.listTables` | `list_tables_schema` | `{ table_schema, table_name, table_type }` for every table outside `pg_catalog` and `information_schema`. |
 | `schema.describeTable` | `describe_table_schema` | `{ raw, formatted }`: columns, indexes, constraints, and sizes. A missing table, or a name that matches two tables, throws `NeonClientError`. |
 | `branches.describe` | `describe_branches` | `{ branch, console_url, text, database_structure }`, where `database_structure` is `[[], rows]`: one `{ tree_structure }` row per database except Neon's reserved `postgres`, which the other SQL tools reject, then the connected database's schemas and objects, read from the system catalogs in a `READ ONLY` transaction. When that query fails it is `null` and `database_structure_error` says why. |
-| `queries.listSlow` | `list_slow_queries` | `{ slow_queries, total_queries_found }` from `pg_stat_statements`, slowest mean time first. Without the extension it throws `NeonClientError` with the same message `database.inspect` gives: ask the user, then run the `CREATE EXTENSION` statement it names. |
+| `queries.listSlow` | `list_slow_queries` | `{ slow_queries, total_queries_found }` from `pg_stat_statements` for the selected database only, slowest mean time first. Without the extension it throws `NeonClientError` with the same message `database.inspect` gives: ask the user, then run the `CREATE EXTENSION` statement it names. |
 | `database.inspect` | `inspect_database` | One `neon inspect db` check: `{ check, describe, projectId, branchId, databases, fields, totalRowCount, rows, truncated, note? }`. |
 | `migrations.prepare` | `prepare_migrations` | Runs `migration_sql` on a new temporary branch and returns `{ complete, temporary_branch, migration_result }`. `complete` holds exactly the fields `migrations.complete` takes (`migration_id`, `migration_sql`, `database_name`, `project_id`, `temporary_branch_id`, `parent_branch_id`); `temporary_branch` is `{ id, name, parent_id }`; `migration_result` holds each statement's rows. |
 | `migrations.complete` | `complete_migrations` | Applies the migration to the parent unless `apply_changes` is false, deletes the temporary branch, and returns `{ applied, deletedBranchId?, cleanupError?, migrationResult? }`. |
@@ -242,7 +252,7 @@ await tools["sql.run"].execute(
 
 ### Docs and feedback
 
-`docs.search`, `docs.get`, and `feedback.send` call neon.com and the Neon feedback service, not the Neon API, and run without `apiKey`. Each request times out after 10 seconds. `docs.get` rejects slugs that contain `..` or `://` or start with `/`. Configure the endpoints on `createNeonTools`:
+`docs.search`, `docs.get`, and `feedback.send` call neon.com and the Neon feedback service, not the Neon API, and run without `apiKey`. Each request times out after 10 seconds. `docs.get` accepts a slug that starts with a letter or digit and contains only letters, digits, `/`, `-`, `_` and `.`, without `..`; it rejects any other slug with `NeonClientError` before a request. Configure the endpoints on `createNeonTools`:
 
 ```ts
 const tools = createNeonTools({
@@ -421,8 +431,16 @@ These public client methods are not tools: `operations.waitFor`, `postgres.roles
 | --- | --- | --- |
 | `logs.query` | Structured API v2 filters (AND) or raw LogQL (exclusive; one selector, no parsers or aggregations). | Normalized API v2 records; `limit` caps total tool output across pages and is also sent as each page's API limit. |
 | `logs.fields` / `logs.fieldValues` | Advertised low-cardinality stream labels (not every stored attribute) and their values. | Unadvertised names return `unknown_field`; no matches return an empty list. Check `is_truncated`; no cursor. |
-| `logs.loki.queryRange` | Log-stream queries when the caller needs Loki's native `status`/`data` response (stream-only output schema; no metric/volume queries). | No cursor; a result hitting `limit` or carrying `warnings` may be incomplete. Narrow the window or selector to reduce results. |
+| `logs.loki.queryRange` | Log streams or `sum by (...) (count_over_time(...[range]))` histograms when the caller needs Loki's native `status`/`data` response. | Streams use nanosecond timestamp strings; matrices use numeric Unix seconds and count strings. Counts cover the preceding range; set `step` to that range to sum points. No cursor; log results hitting `limit` or carrying `warnings` may be incomplete. |
 | SDK-only `logs.loki.labels` / `logs.loki.labelValues` | Native Loki label discovery. | `labels` ignores query/time inputs; `labelValues` applies them. No cursor; check `warnings` for capped results. |
+
+The Loki tool's `step` input is the spacing between histogram points, as seconds (`60`) or a
+Prometheus duration (`1m`); omit it for automatic spacing. Set it to the `count_over_time`
+range for counts that don't overlap.
+
+After `const result = await tool.execute(input)`, narrow
+`result.data.data.resultType` to `"streams"` or `"matrix"` before reading the
+corresponding `stream` or `metric` labels.
 
 ## Roles
 

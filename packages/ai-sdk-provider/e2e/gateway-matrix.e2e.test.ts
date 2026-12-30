@@ -8,6 +8,7 @@ import {
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { createNeon, neon } from "../src/index.js";
+import type { NeonCatalogModelId } from "../src/lib/neon-chat-options.js";
 import {
 	assertGatewayEnv,
 	expectNoHardFailureWarnings,
@@ -21,6 +22,7 @@ import {
 
 const PROMPT = "Reply with exactly three words.";
 const SYSTEM = "You are a terse assistant. Never use more than three words.";
+const GEMINI_FLASH = "gemini-3-8-flash" satisfies NeonCatalogModelId;
 
 const summarySchema = z.object({
 	topic: z.string(),
@@ -101,15 +103,17 @@ const served = await fetchServedModelIds();
 
 describe("e2e — Neon AI Gateway capability matrix", () => {
 	it("serves every model the matrix pins", () => {
-		const missing = Object.entries(MATRIX_MODELS)
+		const pins = {
+			...MATRIX_MODELS,
+			"Gemini sampling and reasoning": GEMINI_FLASH,
+		};
+		const missing = Object.entries(pins)
 			.filter(([, modelId]) => !served.has(modelId))
-			.map(([family, modelId]) => `${family} (${modelId})`);
+			.map(([probe, modelId]) => `${probe} (${modelId})`);
 		expect(
 			missing,
-			`The gateway no longer serves ${missing.length} of the ${
-				Object.keys(MATRIX_MODELS).length
-			} pinned models, so those families' cases below skipped and proved nothing. ` +
-				"Pick a replacement id per family in e2e/helpers.ts, or restore the account's access.",
+			`Missing from /v1/models: ${missing.join(", ")}. ` +
+				"Restore access or update MATRIX_MODELS (e2e/helpers.ts) or GEMINI_FLASH (this file)",
 		).toEqual([]);
 	});
 
@@ -393,7 +397,7 @@ describe("e2e — Neon AI Gateway capability matrix", () => {
 				dropped: ["frequencyPenalty", "presencePenalty"],
 			},
 			{
-				model: "gemini-3-6-flash",
+				model: GEMINI_FLASH,
 				dropped: [
 					"temperature",
 					"topP",
@@ -448,12 +452,10 @@ describe("e2e — Neon AI Gateway capability matrix", () => {
 	// either way. Asserted live because the claim was about the gateway.
 	describe("reasoningEffort on Gemini", () => {
 		it("changes how much the model reasons", async () => {
-			// gemini-3-6-flash answers `minimal` with a 400 ("Thinking level is
-			// unsupported: THINKING_LEVEL_MINIMAL"), so the low end is `low`.
 			const reason = async (effort: "low" | "high") => {
 				const result = await withRateLimitRetry(() =>
 					generateText({
-						model: neon("gemini-3-6-flash"),
+						model: neon(GEMINI_FLASH),
 						prompt: "A farmer has 17 sheep. All but 9 run away. How many remain? Think it through.",
 						maxOutputTokens: 900,
 						providerOptions: { neon: { reasoningEffort: effort } },

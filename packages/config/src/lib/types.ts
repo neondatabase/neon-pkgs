@@ -163,6 +163,135 @@ export interface ServiceToggle {
  */
 export type ServiceToggleInput = boolean | ServiceToggle;
 
+export interface AuthCredentials extends ServiceToggle {
+	clientId: string | undefined;
+	/** For Apple, supply the PEM contents of the .p8 private key. Neon creates the JWT. Pass `--update-existing` for secret-only rotation because Neon masks the stored value. */
+	clientSecret: string | undefined;
+}
+
+type SocialProvider<Credentials extends AuthCredentials = AuthCredentials> =
+	| Credentials
+	| { enabled: false };
+
+export interface AuthOAuthProviderConfig extends ServiceToggle {
+	loginPage?: string;
+	consentPage?: string;
+	resources?: readonly string[];
+}
+
+export interface AuthMcpConfig extends AuthOAuthProviderConfig {
+	resource: string;
+	allowDynamicClientRegistration?: boolean;
+}
+
+export type AuthPlugins = {
+	emailOTP?: {
+		/** Use a one-time code for email verification (true) or a link (false). */
+		overrideDefaultEmailVerification: boolean;
+	};
+	magicLink?:
+		| boolean
+		| {
+				enabled?: boolean;
+				/** Seconds, 300 to 86400 in multiples of 60. */
+				expiresIn?: number;
+				disableSignUp?: boolean;
+		  };
+	phoneNumber?:
+		| boolean
+		| {
+				enabled?: boolean;
+				/** Seconds, 60 to 600. */
+				expiresIn?: number;
+		  };
+	organization?:
+		| boolean
+		| {
+				enabled?: boolean;
+				organizationLimit?: number;
+				membershipLimit?: number;
+				creatorRole?: "admin" | "owner";
+				sendInvitationEmail?: boolean;
+		  };
+} & (
+	| {
+			oauthProvider?: boolean | AuthOAuthProviderConfig;
+			mcp?: never;
+			cimd?: never;
+	  }
+	| {
+			oauthProvider?: never;
+			mcp: AuthMcpConfig;
+			cimd?: boolean;
+	  }
+);
+
+export interface AuthConfig extends ServiceToggle {
+	appName?: string;
+	allowLocalhost?: boolean;
+	/** Complete list of trusted origins. Omit to preserve the current list. */
+	trustedOrigins?: readonly string[];
+	logsExport?: boolean;
+	emailAndPassword?: {
+		enabled?: boolean;
+		requireEmailVerification?: boolean;
+		disableSignUp?: boolean;
+		revokeSessionsOnPasswordReset?: boolean;
+	};
+	emailVerification?: {
+		sendOnSignUp?: boolean;
+		sendOnSignIn?: boolean;
+		autoSignInAfterVerification?: boolean;
+	};
+	/** Set a provider to `{ enabled: false }` to remove it. */
+	socialProviders?: {
+		/** `true` uses Neon's shared Google credentials. */
+		google?: true | SocialProvider;
+		github?: SocialProvider;
+		discord?: SocialProvider;
+		vercel?: SocialProvider;
+		microsoft?: SocialProvider<
+			AuthCredentials & { tenantId?: string | undefined }
+		>;
+		apple?: SocialProvider<
+			AuthCredentials & {
+				teamId: string | undefined;
+				keyId: string | undefined;
+			}
+		>;
+	};
+	emailProvider?:
+		| "shared"
+		| {
+				host: string | undefined;
+				port: number;
+				username: string | undefined;
+				password: string | undefined;
+				senderEmail: string;
+				senderName?: string;
+		  };
+	plugins?: AuthPlugins;
+	webhooks?:
+		| false
+		| {
+				url: string;
+				events?: readonly AuthWebhookEvent[];
+				timeoutSeconds?: number;
+		  };
+}
+
+export const AUTH_WEBHOOK_EVENTS = [
+	"user.before_create",
+	"user.created",
+	"send.otp",
+	"send.magic_link",
+	"organization.invitation.created",
+	"organization.invitation.accepted",
+	"phone_number.verified",
+] as const;
+export type AuthWebhookEvent = (typeof AUTH_WEBHOOK_EVENTS)[number];
+export type AuthInput = boolean | AuthConfig;
+
 /**
  * Realtime settings for a branch. The object's presence enables Realtime; omit
  * `allowedOrigins` to leave the inherited/current allowlist unchanged.
@@ -172,15 +301,36 @@ export interface RealtimeConfig {
 	allowedOrigins?: readonly string[];
 }
 
+/** Signature of the function form of {@link RealtimeConfigInput.allowedOrigins}. */
+export type RealtimeAllowedOriginsFn = (
+	branch: BranchTarget,
+) => readonly string[];
+
+/** {@link RealtimeConfig} as written in a policy, where the list can depend on the branch. */
+export interface RealtimeConfigInput {
+	/**
+	 * Browser origins allowed to connect, or a function of the branch that returns them.
+	 * `[]` or `["*"]` allows every origin.
+	 *
+	 * The function receives the same {@link BranchTarget} as `branch`. It must return a list
+	 * for every branch and can't be async. It runs when the policy is planned, applied, or
+	 * used to create a branch, possibly more than once.
+	 *
+	 * @example (branch) => branch.isDefault ? ["https://app.example.com"] : ["*"]
+	 */
+	allowedOrigins?: readonly string[] | RealtimeAllowedOriginsFn;
+}
+
 /**
  * How Realtime is managed by a policy.
  *
  * - `true` — enable Realtime without changing allowed origins.
- * - `{ allowedOrigins?: [...] }` — enable Realtime and optionally configure origins.
+ * - `{ allowedOrigins?: [...] | (branch) => [...] }` — enable Realtime and optionally
+ *   configure origins.
  * - `false` — disable Realtime.
  * - omitted (`undefined`) — leave Realtime unmanaged.
  */
-export type RealtimeInput = boolean | RealtimeConfig;
+export type RealtimeInput = boolean | RealtimeConfigInput;
 
 /**
  * Resolve a **static** service toggle (`true` / `false` / `{ enabled?: boolean }` / object /
@@ -313,11 +463,10 @@ export type DataApiConfig = DataApiNeonAuthConfig | DataApiExternalAuthConfig;
 export type DataApiInput = boolean | DataApiConfig;
 
 /**
- * Supported function runtimes. Mirrors the Neon Functions deploy API `runtime` enum.
- * Only `nodejs24` exists today; kept as a union so adding runtimes later is a
- * non-breaking, type-checked change.
+ * Function runtimes. Mirrors the Neon Functions deploy API `runtime` enum. A function's
+ * runtime is fixed for its lifetime: switching between Node and Python means a new function.
  */
-export type FunctionRuntime = "nodejs24";
+export type FunctionRuntime = "nodejs24" | "python314";
 
 /**
  * Local-development settings for a function, used by `neon dev` when it serves every
@@ -430,25 +579,19 @@ export type FunctionEnvVar =
 /** One entry of {@link FunctionDef.env}: a literal string or a {@link FunctionEnvVar}. */
 export type FunctionEnvValue = string | FunctionEnvVar;
 
-/**
- * Static definition of a Neon Function. Declares that the function
- * **exists** on every branch; its branch-unique slug is the **record key** in
- * `functions` (or deprecated {@link PreviewInput.functions}), so slugs are statically enumerable,
- * cannot duplicate, and the `branch` closure can only tune slugs that are declared here.
- * Runtime tuning is **not** here — it varies per branch and lives in the `branch` closure
- * (see {@link FunctionTuning}). Memory is fixed by the platform policy for now and is not
- * user-configurable.
- */
-export interface FunctionDef {
+/** What every function has, whatever its runtime. See {@link FunctionDef}. */
+interface FunctionDefCommon {
 	/** Free-form display name. @example "Hello World" */
 	name: string;
 	/**
 	 * Path to the entry module or source directory, relative to `neon.ts` (or
-	 * absolute). A file is the entry; a directory is searched for `index.ts`,
-	 * then `index.js`, then `index.mjs`. A JS function value has no source path
-	 * for a bundler to resolve.
+	 * absolute). For a Node function, a file is the entry; a directory is searched for
+	 * `index.ts`, then `index.js`, then `index.mjs`. A JS function value has no source path
+	 * for a bundler to resolve. For a Python function, it is the directory holding the
+	 * project's `pyproject.toml`.
 	 * @example "./functions/hello-world.ts"
 	 * @example ".mastra/output"
+	 * @example "./api"
 	 */
 	source: string;
 	/**
@@ -465,6 +608,31 @@ export interface FunctionDef {
 	 * @example { RESEND_API_KEY: { value: process.env.RESEND_API_KEY, required: true }, LOG_LEVEL: "info" }
 	 */
 	env?: Record<string, FunctionEnvValue>;
+	/**
+	 * Local-development settings used by `neon dev` when serving every function from
+	 * `neon.ts`. Ignored at deploy time. See {@link FunctionDevConfig}.
+	 */
+	dev?: FunctionDevConfig;
+	/**
+	 * Customer-owned hostnames that should point at this function.
+	 * v1 only supports functions. Hostnames are unique across functions in the resolved
+	 * policy. Applied after the function is deployed, on the project's default branch.
+	 * Other branches apply a list only when {@link FunctionTuning.customDomains} sets one.
+	 * Domains that exist remotely but are omitted here are left alone — delete with
+	 * `neon function domains delete`.
+	 *
+	 * @example ["docs.example.com"]
+	 */
+	customDomains?: string[];
+}
+
+/** A Node function, bundled with esbuild unless {@link bundler} says otherwise. */
+export interface NodeFunctionDef extends FunctionDefCommon {
+	/**
+	 * The function's runtime. Optional: a function without one is a Node function. It can't
+	 * change once the function is deployed.
+	 */
+	runtime?: "nodejs24";
 	/**
 	 * Ship a dependency's real files into the deployed archive instead of bundling it —
 	 * `sharp` and other packages backed by a native binary.
@@ -537,23 +705,57 @@ export interface FunctionDef {
 	 * @example (fn) => myFrameworkBuild(fn.source)
 	 */
 	bundler?: FunctionBundlerInput;
-	/**
-	 * Local-development settings used by `neon dev` when serving every function from
-	 * `neon.ts`. Ignored at deploy time. See {@link FunctionDevConfig}.
-	 */
-	dev?: FunctionDevConfig;
-	/**
-	 * Customer-owned hostnames that should point at this function.
-	 * v1 only supports functions. Hostnames are unique across functions in the resolved
-	 * policy. Applied after the function is deployed, on the project's default branch.
-	 * Other branches apply a list only when {@link FunctionTuning.customDomains} sets one.
-	 * Domains that exist remotely but are omitted here are left alone — delete with
-	 * `neon function domains delete`.
-	 *
-	 * @example ["docs.example.com"]
-	 */
-	customDomains?: string[];
+	/** Python functions only. */
+	entrypoint?: never;
+	/** Python functions only. */
+	build?: never;
 }
+
+/**
+ * A Python function: a uv project (a `pyproject.toml` and a `uv.lock`) whose ASGI app is
+ * deployed with its dependencies installed for the runtime. Deploys use exactly what is
+ * declared here, and never search the project for the app; `neon functions add` looks at
+ * the project once and writes it in.
+ */
+export interface PythonFunctionDef extends FunctionDefCommon {
+	/** The function's runtime. It can't change once the function is deployed. */
+	runtime: "python314";
+	/**
+	 * The ASGI app to run, as `module:attr`: a module importable from `source` (or from the
+	 * project's installed packages) and a name it defines. Defaults to `"main:app"`, the
+	 * `app` in `main.py` (`DEFAULT_PYTHON_ENTRYPOINT`), like a Node function's
+	 * `index.ts`.
+	 * @default "main:app"
+	 * @example "mysite.asgi:application"
+	 */
+	entrypoint?: string;
+	/**
+	 * A shell command run before deploying, in a copy of the function's directory, through
+	 * `uv run` in the project's environment. Everything it writes into that copy ships with
+	 * the function. The copy has no `node_modules`, and a bundle can't hold the symlinks an
+	 * install leaves, so a frontend build installs and cleans up itself, as in the second
+	 * example.
+	 * @example "python manage.py collectstatic --noinput"
+	 * @example "npm ci && npm run build && rm -rf node_modules"
+	 */
+	build?: string;
+	/** Node functions only. */
+	externalPackages?: never;
+	/** Node functions only. */
+	bundler?: never;
+}
+
+/**
+ * Static definition of a Neon Function. Declares that the function
+ * **exists** on every branch; its branch-unique slug is the **record key** in
+ * `functions` (or deprecated {@link PreviewInput.functions}), so slugs are statically enumerable,
+ * cannot duplicate, and the `branch` closure can only tune slugs that are declared here.
+ * Memory is fixed by the platform policy for now and is not user-configurable.
+ *
+ * A function is a Node function ({@link NodeFunctionDef}) or a Python function
+ * ({@link PythonFunctionDef}, `runtime: "python314"`). Without a `runtime` it is Node.
+ */
+export type FunctionDef = NodeFunctionDef | PythonFunctionDef;
 
 /**
  * A trigger that invokes a function. The trigger name is the record key in
@@ -663,11 +865,14 @@ export interface PreviewInput {
 /**
  * Per-branch deploy tuning for a single function. Returned (per slug) by the `branch`
  * closure. Deliberately **cannot** change the function's existence, source, name, env
- * **keys**, or memory — so the static secret/function set stays sound. Runtime selection
- * and the custom-domain list may vary per branch.
+ * **keys**, memory or runtime — so the static secret/function set stays sound. `runtime`
+ * may only restate the function's own; the custom-domain list may vary per branch.
  */
 export interface FunctionTuning {
-	/** Runtime to execute the function with. Defaults to `"nodejs24"`. */
+	/**
+	 * The function's runtime. A branch can't change it: when set, it must be the function's
+	 * own runtime. Set a Python function's runtime on its definition, not here.
+	 */
 	runtime?: FunctionRuntime;
 	/**
 	 * When present, replaces {@link FunctionDef.customDomains} for this branch.
@@ -782,9 +987,7 @@ export type EnvFilesFn = (branch: BranchTarget) => readonly string[];
  * so existing positional `Config<Auth, DataApi, Preview>` consumers keep compiling.
  */
 export interface Config<
-	Auth extends ServiceToggleInput | undefined =
-		| ServiceToggleInput
-		| undefined,
+	Auth extends AuthInput | undefined = AuthInput | undefined,
 	DataApi extends DataApiInput | undefined = DataApiInput | undefined,
 	Preview extends PreviewInput | undefined = PreviewInput | undefined,
 	Functions extends Record<string, FunctionDef> | undefined =
@@ -797,7 +1000,7 @@ export interface Config<
 		| ServiceToggleInput
 		| undefined,
 > {
-	/** Neon Auth integration toggle (GA). Static — drives `NeonEnv.auth`. */
+	/** Enable Neon Auth and manage only the settings declared here. */
 	auth?: Auth;
 	/**
 	 * Neon Data API integration (GA). Static — drives `NeonEnv.dataApi`. A boolean/toggle, or
@@ -807,9 +1010,16 @@ export interface Config<
 	 */
 	dataApi?: DataApi;
 	/**
-	 * AI Gateway toggle (GA). Static — drives `NeonEnv.aiGateway`. Same shapes as `auth`.
+	 * AI Gateway toggle (GA). Static — drives `NeonEnv.aiGateway`.
 	 */
 	aiGateway?: AiGateway;
+	/**
+	 * Lakebase Search toggle. Enabled installs the `lakebase_vector`
+	 * (with `pgvector`) and `lakebase_text` extensions in the branch's database; `false`
+	 * drops them, which Postgres refuses while a `lakebase_ann` or `lakebase_bm25` index
+	 * depends on them. Omitted leaves the extensions alone. Requires Postgres 16 or later.
+	 */
+	search?: ServiceToggleInput;
 	/**
 	 * Functions to deploy, keyed by branch-unique slug (`^[a-z0-9]{1,20}$`).
 	 */
@@ -1142,6 +1352,13 @@ export interface ResolvedFunctionConfig {
 	 */
 	externalPackages?: ResolvedExternalPackage[];
 	runtime: FunctionRuntime;
+	/**
+	 * {@link PythonFunctionDef.entrypoint}. Always set for a python314 function:
+	 * `DEFAULT_PYTHON_ENTRYPOINT` (`"main:app"`) when neon.ts leaves it out. Absent for Node.
+	 */
+	entrypoint?: string;
+	/** {@link PythonFunctionDef.build}, when set. */
+	build?: string;
 	bundler: FunctionBundlerInput;
 	/**
 	 * Local-development settings, passed through untouched from {@link FunctionDef.dev}
@@ -1220,7 +1437,10 @@ export interface ResolvedBranchConfig {
 	realtimePolicy?: "omitted" | "enabled" | "disabled";
 	/** Realtime options to apply when {@link realtimePolicy} is `"enabled"`. */
 	realtime?: RealtimeConfig;
+	/** Optional for compatibility with hand-built configs. */
+	searchPolicy?: "omitted" | "enabled" | "disabled";
 	authEnabled: boolean;
+	authSettings?: AuthConfig;
 	dataApiEnabled: boolean;
 	/** Optional for compatibility with hand-built configs. */
 	dataApiPolicy?: "omitted" | "enabled" | "disabled";
@@ -1282,6 +1502,7 @@ export interface PushResult {
 	dryRun: boolean;
 	applied: AppliedChange[];
 	conflicts: ConflictReport[];
+	notices?: string[];
 	/**
 	 * Declared custom domains for this branch after the push (or what apply would
 	 * leave in place). `cnameTarget` is omitted when the domain is not registered yet

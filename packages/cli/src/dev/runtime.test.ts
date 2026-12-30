@@ -1,15 +1,14 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { getRequestListener } from "@hono/node-server";
-import { afterEach, describe, expect, it } from "vitest";
-
 import {
 	type FetchHandler,
-	portSelectionFromEnv,
 	resolveFetchHandler,
 	resolveUpgradeHandler,
 	withErrorBoundary,
-} from "./runtime.js";
+} from "@neon-internals/dev-runtime/runtime";
+import { afterEach, describe, expect, it } from "vitest";
+import { portSelectionFromEnv } from "./runtime.js";
 
 describe("resolveFetchHandler", () => {
 	it("picks `export default { fetch }`", async () => {

@@ -381,13 +381,15 @@ test("canceling one shared reader preserves the other reader and releases all pi
 	);
 	await started;
 	const second = seek(reader, 21);
-	// Both planning transactions must acquire protection before abandoning one.
+	// Both planning transactions must acquire protection before abandoning one. A pin is visible
+	// before its reader joins the shared read, which it does once its connection is back.
 	const until = performance.now() + 10000;
 	while (
 		Number(
 			(await direct.query(`SELECT count(*) FROM "${schema}".replay_pins`))
 				.rows[0].count,
-		) < 2
+		) < 2 ||
+		pool.idleCount < pool.totalCount
 	) {
 		if (performance.now() > until)
 			throw new Error("second reader never acquired its pin");

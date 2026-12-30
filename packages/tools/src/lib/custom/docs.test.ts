@@ -186,13 +186,37 @@ describe("docs.get", () => {
 	test.each([
 		"docs/functions/templates/hono\u0000",
 		"docs/\u0000functions/templates/hono.md",
-	])("rejects slug %j with a NUL as the caller's mistake without fetching it", async (slug) => {
+		"docs/guides/prisma%00?x=1",
+		"docs/connect/connection-pooling%00",
+		"%2e%2e/%2e%2e/etc/passwd",
+		"%252e%252e/%252e%252e/etc/passwd",
+		"docs/connect/connection-pooling ",
+		"docs/guides/prisma#setup",
+		"https://evil.com/malicious",
+		"/etc/passwd",
+		"",
+	])("rejects slug %j as the caller's mistake without fetching it", async (slug) => {
 		requests.length = 0;
 		const result = tools["docs.get"].execute({ slug });
 		await expect(result).rejects.toBeInstanceOf(NeonToolCallerError);
-		await expect(result).rejects.toThrow(
-			"Invalid doc slug: NUL characters are not allowed",
-		);
+		await expect(result).rejects.toThrow("Invalid doc slug");
 		expect(requests).toEqual([]);
+	});
+
+	test.each([
+		[
+			"guides/pgAdmin4-hosted-postgres",
+			"/guides/pgAdmin4-hosted-postgres.md",
+		],
+		[
+			"docs/extensions/pg_stat_statements.md",
+			"/docs/extensions/pg_stat_statements.md",
+		],
+	])("fetches slug %j", async (slug, path) => {
+		requests.length = 0;
+		await expect(tools["docs.get"].execute({ slug })).rejects.toThrow(
+			"Doc page not found",
+		);
+		expect(requests).toEqual([path]);
 	});
 });

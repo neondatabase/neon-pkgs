@@ -34,6 +34,11 @@ import {
 	AGENT_SETUP_SKIP_TITLE,
 	AGENT_SKILLS_PICKER_MESSAGE,
 	AGENT_SKILLS_SKIP_MESSAGE,
+	APP_CREATE_DESCRIPTION,
+	APP_CREATE_TITLE,
+	APP_MESSAGE,
+	APP_SKIP_DESCRIPTION,
+	APP_SKIP_TITLE,
 	agentUnusableCommandDescription,
 	CONFIG_CONFIRM_HINT,
 	CONFIG_CONFIRM_MESSAGE,
@@ -83,6 +88,33 @@ const requireInteractive = (): void => {
 
 const aborted = (): never => {
 	throw new InitCancelled();
+};
+
+export const pickCreateAppInteractively = async (): Promise<boolean> => {
+	requireInteractive();
+	const { app } = await prompts({
+		onState: restoreCursorOnAbort,
+		type: "select",
+		name: "app",
+		message: APP_MESSAGE,
+		initial: 0,
+		choices: [
+			{
+				title: APP_CREATE_TITLE,
+				value: true,
+				description: APP_CREATE_DESCRIPTION,
+			},
+			{
+				title: APP_SKIP_TITLE,
+				value: false,
+				description: APP_SKIP_DESCRIPTION,
+			},
+		],
+	});
+	if (typeof app !== "boolean") {
+		return aborted();
+	}
+	return app;
 };
 
 export const pickInitModeInteractively = async (): Promise<InitMode> => {

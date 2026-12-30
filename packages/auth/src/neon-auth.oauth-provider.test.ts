@@ -118,6 +118,20 @@ describe("oauth2 client against Better Auth with the OAuth provider", () => {
 		});
 	});
 
+	test("continue carries the signed query of the page as oauth_query", async () => {
+		vi.stubGlobal("window", { location: { search: SIGNED_SEARCH } });
+		const auth = createAuthClient(local.authUrl);
+		await expect(
+			auth.oauth2.continue({ selected: true }),
+		).rejects.toMatchObject(forgedSignature);
+		const request = local.last();
+		expect(request.path).toBe("/api/auth/oauth2/continue");
+		expect(request.body).toMatchObject({
+			selected: true,
+			oauth_query: EXPECTED_OAUTH_QUERY,
+		});
+	});
+
 	test("sign-in carries the signed query of the page as oauth_query", async () => {
 		vi.stubGlobal("window", { location: { search: SIGNED_SEARCH } });
 		const auth = createAuthClient(local.authUrl);

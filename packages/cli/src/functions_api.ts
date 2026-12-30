@@ -105,6 +105,22 @@ export type DeployParams = {
 	config?: string; // JSON-encoded string-to-string map: patch of the config set
 };
 
+/**
+ * The console reads a deploy's body for up to 5 minutes, then gives its call to
+ * computeplatform up to 6. A 256 MiB archive needs about 7 Mbit/s to upload in 5 minutes.
+ */
+export const CONSOLE_DEPLOY_BUDGET_MS = (5 + 6) * 60_000;
+
+/**
+ * How long a deploy request may take: the console's {@link CONSOLE_DEPLOY_BUDGET_MS}, and a
+ * minute more. The client's clock starts before the console's (connecting, and any proxy)
+ * and the answer still has to travel back, so a deploy that used all of the console's
+ * budget would otherwise be reported as timed out even when it was created. The CLI's
+ * usual 60 s would cut off a 256 MiB upload the service still accepts on any link slower
+ * than about 36 Mbit/s.
+ */
+export const DEPLOY_REQUEST_TIMEOUT_MS = CONSOLE_DEPLOY_BUDGET_MS + 60_000;
+
 export const createDeployment = async (
 	apiClient: ApiClient,
 	projectId: string,
@@ -133,5 +149,6 @@ export const createDeployment = async (
 		type: ContentType.FormData,
 		body: form,
 		secure: true,
+		timeoutMs: DEPLOY_REQUEST_TIMEOUT_MS,
 	});
 };

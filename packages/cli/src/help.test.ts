@@ -145,6 +145,15 @@ describe("help is the answer on stdout", () => {
 		expect(stdout).toContain("neon projects");
 	});
 
+	it.each([
+		["projects", "create"],
+		["vpc", "endpoint"],
+	])("says where the regions are listed in %s %s", async (...command) => {
+		const { stdout } = await runCli([...command, "--help"]);
+		expect(stdout).toContain("--region-id");
+		expect(stdout).toContain("https://neon.com/docs/introduction/regions");
+	});
+
 	it("does not split passthrough mid-word when piped", async () => {
 		const { stdout } = await runCli(["--help"]);
 		expect(stdout).toMatch(/passthrough/);

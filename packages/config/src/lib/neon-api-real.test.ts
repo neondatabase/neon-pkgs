@@ -666,6 +666,43 @@ describe("getNeonDataApi", () => {
 	});
 });
 
+describe("getConnectionUri", () => {
+	test("names the branch, not the database or role, when the lookup fails", async () => {
+		const server = createServer((req, res) => {
+			req.resume();
+			req.on("end", () => {
+				res.statusCode = 404;
+				res.setHeader("content-type", "application/json");
+				res.end(JSON.stringify({ message: "not found" }));
+			});
+		});
+		try {
+			await new Promise<void>((resolve) => server.listen(0, resolve));
+			const address = server.address();
+			if (address === null || typeof address === "string") {
+				throw new Error("test server has no port");
+			}
+			const api = createRealNeonApi({
+				apiKey: "test-key",
+				baseUrl: `http://localhost:${address.port}`,
+			});
+			const failure = api.getConnectionUri("proj-1", {
+				branchId: "br-1",
+				databaseName: "app_db",
+				roleName: "app_owner",
+				pooled: false,
+			});
+			await expect(failure).rejects.toThrow(
+				/^getConnectionUri\(proj-1\/br-1\) failed: /,
+			);
+			await expect(failure).rejects.not.toThrow(/app_db|app_owner/);
+		} finally {
+			server.closeAllConnections();
+			await new Promise((resolve) => server.close(resolve));
+		}
+	});
+});
+
 describe("enableNeonAuth", () => {
 	const AUTH_PATH = "/projects/proj-1/branches/br-1/auth";
 	const API_MESSAGE =
@@ -1036,6 +1073,88 @@ describe("createBranch", () => {
 		} finally {
 			server.closeAllConnections();
 			await new Promise((resolve) => server.close(resolve));
+		}
+	});
+});
+
+describe("function runtime", () => {
+	test("reads the runtime of the active deployment, else the newest one", async () => {
+		const deployment = (id: number, runtime: string) => ({
+			id,
+			status: "completed",
+			memory_mib: 2048,
+			runtime,
+			created_at: "2026-11-26T00:00:00Z",
+		});
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(
+				async () =>
+					new Response(
+						JSON.stringify({
+							functions: [
+								{
+									id: "fn-1",
+									slug: "web",
+									name: "web",
+									invocation_url: "https://web.example.test/",
+									created_at: "2026-11-26T00:00:00Z",
+									active_deployment: deployment(
+										3,
+										"nodejs24",
+									),
+									current_deployment: deployment(
+										4,
+										"nodejs24",
+									),
+								},
+								{
+									id: "fn-2",
+									slug: "api",
+									name: "api",
+									invocation_url: "https://api.example.test/",
+									created_at: "2026-11-26T00:00:00Z",
+									current_deployment: {
+										...deployment(1, "python314"),
+										status: "building",
+									},
+								},
+								{
+									id: "fn-3",
+									slug: "empty",
+									name: "empty",
+									invocation_url:
+										"https://empty.example.test/",
+									created_at: "2026-11-26T00:00:00Z",
+								},
+							],
+						}),
+						{
+							status: 200,
+							headers: { "Content-Type": "application/json" },
+						},
+					),
+			),
+		);
+		try {
+			const api = createRealNeonApi({
+				apiKey: "test-key",
+				baseUrl: "https://api.example.test/api/v2",
+			});
+			const functions = await api.listBranchFunctions(
+				"proj-one",
+				"br-main",
+			);
+			expect(
+				functions.map(({ slug, runtime }) => ({ slug, runtime })),
+			).toEqual([
+				{ slug: "web", runtime: "nodejs24" },
+				{ slug: "api", runtime: "python314" },
+				{ slug: "empty", runtime: undefined },
+			]);
+			expect(functions[2]).not.toHaveProperty("runtime");
+		} finally {
+			vi.unstubAllGlobals();
 		}
 	});
 });

@@ -1,6 +1,7 @@
 import {
 	mkdirSync,
 	mkdtempSync,
+	readFileSync,
 	rmSync,
 	symlinkSync,
 	writeFileSync,
@@ -11,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "fflate";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { FIXTURE_REGISTRY_DIR } from "../test_utils/registry";
 import { MAX_JSON_BYTES } from "./registry";
 import {
 	DEFAULT_GITHUB_RAW_URL,
@@ -19,6 +21,7 @@ import {
 	GITHUB_REGISTRY_URL,
 	githubFileUrl,
 	openRegistry,
+	openViteRegistry,
 	resolveGithubRawBase,
 	resolveRegistrySource,
 } from "./source";
@@ -287,6 +290,46 @@ describe("openRegistry with the default sources", () => {
 				})
 			).official,
 		).toBe(false);
+	});
+
+	it("reads the templates for @neon/vite next to a custom index", async () => {
+		const read = (path: string) =>
+			readFileSync(join(FIXTURE_REGISTRY_DIR, path), "utf8");
+		const custom = await start(
+			Object.fromEntries(
+				[
+					"vite/registry.json",
+					"vite/photo-upload/feature.json",
+					"vite/photo-upload/server/photos.ts",
+					"vite/photo-upload/web/photos.ts",
+				].map((path) => [`/${path}`, read(path)]),
+			),
+		);
+		const own = await openViteRegistry({
+			NEON_FUNCTION_REGISTRY_URL: custom.url("/registry.json"),
+		});
+		const entry = own?.entries.find(({ id }) => id === "photo-upload");
+		if (!own || !entry) throw new Error("photo-upload is missing");
+		expect(own.official).toBe(false);
+		const feature = await own.readFeature(entry);
+		if (!feature) throw new Error("photo-upload is no feature");
+		// The name of the plain template needs none of the files.
+		expect(custom.requests).toHaveLength(2);
+		const files = await own.loadFeatureFiles(entry, feature);
+		expect([...files.keys()]).toEqual(feature.files);
+	});
+
+	it("has no templates for @neon/vite only when the registry has none", async () => {
+		const open = async (routes: Record<string, Reply>) =>
+			openViteRegistry({
+				NEON_FUNCTION_REGISTRY_URL: (await start(routes)).url(
+					"/registry.json",
+				),
+			});
+		expect(await open({})).toBeUndefined();
+		await expect(
+			open({ "/vite/registry.json": { status: 503 } }),
+		).rejects.toThrow("answered 503");
 	});
 
 	it("falls back when the primary source fails", async () => {

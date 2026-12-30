@@ -47,7 +47,7 @@ const { project, connectionString } = data;
 | `throwOnError` | `boolean` | `false` | When `true`, methods return the resource directly and **throw** on error. When `false`, they return `{ data, error }`. **Narrows return types** at the type level. |
 | `waitForReadiness` | `boolean` | unset | Omit to use [per-method defaults](#readiness--workflows). Set `false` to disable polling or `true` to poll on every mutation that returns operations and on the `neon.realtime` mutations. |
 | `wait` | `{ pollIntervalMs?: number; timeoutMs?: number }` | `1000` / `300000` | Tuning for the readiness poller. |
-| `retries` | `number` | `2` | Automatic retries with backoff on always-safe statuses (`423`, `429`, `503`), and on a `GET` whose connection dropped before a response (`ECONNRESET`, `EPIPE`, `UND_ERR_SOCKET`). Mutations are never resent after a dropped connection. Covers each list page and each readiness poll; a poll's retries count against `wait.timeoutMs`. Must be a non-negative integer (`0` disables retries). `NaN`, `Infinity`, a fraction, or a negative throws a `client`-kind error at construction. |
+| `retries` | `number` | `2` | Automatic retries with backoff on always-safe statuses (`423`, `429`, `503`), and on a `GET` whose connection dropped before a response (`ECONNRESET`, `EPIPE`, `UND_ERR_SOCKET`). Mutations are never resent after a dropped connection. A `401` to an OAuth token is retried once, after a second, because the API can reject a valid token for a moment; a `401` to an API key (`napi_…`) is not retried. Covers each list page and each readiness poll; a poll's retries count against `wait.timeoutMs`. Must be a non-negative integer (`0` disables retries). `NaN`, `Infinity`, a fraction, or a negative throws a `client`-kind error at construction. |
 | `requestTimeoutMs` | `number` | — (unbounded) | Deadline for a request **and** its retries. Aborts the request and resolves with a `NeonTimeoutError`. Pass `Infinity` per call to opt out of a client-wide value. Separate from `wait.timeoutMs`. |
 | `orgId` | `string` | — | Default organization for project create/list/count and as the transfer source org. Client-wide — not a `CallOptions` key. Override via method input (`org_id` on list/create/count, `fromOrgId` on transfer). |
 | `baseUrl` | `string` | `https://console.neon.tech/api/v2` | Override the API base URL. |
@@ -364,7 +364,7 @@ await neon.projects.transfer({
 | --- | --- | --- |
 | `list({ projectId, …query })` | **[P]** `Branch` | `query`: `{ search?, sort_by?, sort_order?, include_deleted? }` |
 | `get({ projectId, branchId })` | `Branch` | |
-| `create({ projectId, …input })` | `Branch` | RW compute on by default. `noCompute: true` skips the endpoint. No connection string. Readiness polling on by default. `input`: `{ name?, parent_id?, parent_lsn?, parent_timestamp?, protected?, compute?: { minCu?, maxCu?, suspendTimeoutSeconds? }, noCompute? }` |
+| `create({ projectId, …input })` | `Branch` | RW compute on by default. `noCompute: true` skips the endpoint. No connection string. Readiness polling on by default. `input`: `{ name?, parent_id?, parent_lsn?, parent_timestamp?, init_source?, protected?, compute?: { minCu?, maxCu?, suspendTimeoutSeconds? }, noCompute? }`. `init_source: "schema-only"` copies the schema without rows and needs the compute |
 | `update({ projectId, branchId, …input })` | `Branch` | `input`: `{ name?, protected?, expires_at? }` |
 | `delete({ projectId, branchId })` | `Branch \| null` | The deleted branch as Neon returned it, or `null` when the project has no branch with that id (Neon answers 204). With readiness polling on, a failed cleanup operation resolves the call only if the branch then reads back 404, while other cleanup may still be running; otherwise `NeonOperationError` (`NeonAbortError` if aborted) |
 | `createAndConnect({ projectId, …input, pooled? }, options?)` | **[W]** `{ branch, endpoint, connectionString }` | `input`: `{ name?, parentId?, compute?: { minCu?, maxCu?, suspendTimeoutSeconds? } }`; `pooled` default `true` |
@@ -402,7 +402,7 @@ await neon.branches.create({
   projectId,
   name: "schema-only",
   parent_id: prod?.id,
-  noCompute: true,
+  init_source: "schema-only",
 });
 
 // Branch off it with its own compute — returns a ready connection string
@@ -587,7 +587,9 @@ Branch-scoped Neon Functions (beta).
 | `get({ projectId, branchId, slug })` | `NeonFunction` | |
 | `update({ projectId, branchId, slug, …input })` | `NeonFunction` | `input`: `{ name? }` |
 | `delete({ projectId, branchId, slug })` | **→void** | |
-| `deploy({ projectId, branchId, slug, …input })` | `NeonFunctionDeployment` | multipart — `input`: `{ zip?: Blob \| File, runtime?: "nodejs24" \| "python314", environment?: string, config?: string }` (`environment` patches write-only secret variables and `config` patches config variables the API returns; each is a JSON-encoded `Record<string, string>`) |
+| `deploy({ projectId, branchId, slug, …input })` | `NeonFunctionDeployment` | multipart `input`: `{ zip?: Blob \| File, runtime?: "nodejs24" \| "python314", environment?: string, config?: string, concurrency?: number }` (`environment` patches write-only secret variables and `config` patches config variables the API returns; each is a JSON-encoded `Record<string, string>`) |
+
+On supported projects, `concurrency` limits simultaneous WebSocket connections per instance (1 to 1,000, subject to your project's limit). HTTP requests don't count. After the first deployment, you can send `concurrency` alone to reuse the last successful bundle. Omit it to keep the last successful setting or Neon's default.
 
 ```ts
 // Deploy a bundled index.mjs inside a zip (first deploy must include zip)
@@ -617,6 +619,21 @@ resolves and a certificate is issued on the first request.
 | `list({ projectId, branchId, …query })` | **[P]** `CustomDomain` | `query`: `{ limit? }` |
 | `register({ projectId, branchId, …input })` | `CustomDomain` | `input`: `{ domain, entity_type, entity_id }` |
 | `delete({ projectId, branchId, domain })` | **→void** | |
+
+When transfer protection is enabled, new registrations require an
+organization-owned project. Personal projects receive `422`.
+
+If Neon requires DNS verification, publish this TXT record before calling
+`register` for `docs.example.com`. Replace `<org-id>` with the ID of the
+organization that owns the project.
+
+```dns
+_neon-custom-domain.docs.example.com. IN TXT "neon-custom-domain-verification=org:<org-id>"
+```
+
+Publish the record directly at that name. Neon ignores TXT records at a
+CNAME target. Any eligible project in the organization can claim the hostname
+while it's free. Remove the TXT record to revoke permission for future claims.
 
 ```ts
 const { data: registered } = await neon.functions.customDomains.register(
@@ -858,13 +875,16 @@ The branch's Loki-compatible read API (`/telemetry/v1/projects/{project_id}/bran
 
 | Method | Returns | Notes |
 | --- | --- | --- |
-| `queryRange({ projectId, branchId, query, …params })` | `LokiQueryRangeResponse` | `params`: `{ since?, start?, end?, limit?, direction? }` (default `1h`). Accepts one stream selector with line or string-metadata filters, or a `sum by (...) (count_over_time(...[range]))` volume query (SDK type models streams only). |
+| `queryRange({ projectId, branchId, query, …params })` | `LokiQueryRangeResponse` | `params`: `{ since?, start?, end?, step?, limit?, direction? }` (default `1h`). Accepts one stream selector with line or string-metadata filters, or a `sum by (...) (count_over_time(...[range]))` volume query. |
 | `labels({ projectId, branchId, …params })` | `LokiLabelsResponse` | `params`: `{ since?, start?, end?, query? }` (ignored by the server; returns the same advertised names as `neon.logs.fields`). |
 | `labelValues({ projectId, branchId, name, …params })` | `LokiLabelsResponse` | `params`: `{ since?, start?, end?, query? }` (default `6h`; applied by the server). Unadvertised names return an empty `data` list. |
 
 Check `warnings` for row-cap truncation (a result hitting `limit` or the server cap may be
 incomplete even without warnings; narrow the window or selector to reduce results). A
 volume query exceeding its sample limit returns an error.
+
+`LokiQueryRangeResponse.data` is a union: check `data.resultType` (`"streams"` or
+`"matrix"`) before reading `stream` or `metric` labels.
 
 ```ts
 const logql = '{entity_type="function"} |= "error"';
@@ -883,17 +903,50 @@ const result = await neon.logs.loki.queryRange(
   },
   { throwOnError: true },
 );
-let lines = 0;
-for (const { stream, values } of result.data.result) {
-  for (const [timestamp, line] of values) {
-    console.log(timestamp, stream.service_name, line);
-    lines++;
+if (result.data.resultType === "streams") {
+  let lines = 0;
+  for (const { stream, values } of result.data.result) {
+    for (const [timestamp, line] of values) {
+      console.log(timestamp, stream.service_name, line);
+      lines++;
+    }
+  }
+  if (lines === 100 || result.warnings?.length) {
+    // Possibly incomplete: narrow the time window or selector.
   }
 }
-if (lines === 100 || result.warnings?.length) {
-  // Possibly incomplete: narrow the time window or selector.
+```
+
+Histograms support the narrow form `sum by (<labels>) (count_over_time(<log query>[<duration>]))`,
+where the log query uses supported stream selectors with line or string-metadata filters.
+Grouping labels are
+`service_name`, `severity_text`, `scope_name`, `entity_type`, `level`, and `detected_level`;
+an empty grouping list is also accepted. This is not a general PromQL engine: other metric
+expressions and parser/format stages are unsupported.
+
+```ts
+const histogram = await neon.logs.loki.queryRange(
+  {
+    projectId,
+    branchId,
+    query: 'sum by (severity_text) (count_over_time({entity_type="function"}[1m]))',
+    since: "30m",
+    step: "1m",
+  },
+  { throwOnError: true },
+);
+if (histogram.data.resultType === "matrix") {
+  for (const { metric, values } of histogram.data.result) {
+    // Each sample is [numeric Unix seconds, count string].
+    console.log(metric.severity_text, values);
+  }
 }
 ```
+
+`step` is the spacing between histogram points, as seconds (`60`) or a Prometheus duration
+(`"1m"`); omit it for automatic spacing. Set it to the `count_over_time` range for counts
+that don't overlap. `limit` caps log lines for log queries. A missing sample means no
+matching lines in that range.
 
 ### `neon.snapshots`
 

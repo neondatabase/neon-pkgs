@@ -1,5 +1,29 @@
 # @neon/sdk
 
+## 8.0.2
+
+### Patch Changes
+
+- 6163211: `createNeonClient` with an OAuth access token sends a request answered 401 once more after a second, because the Neon API can reject a valid token for a moment. API keys (`napi_…`) and `retries: 0` still get the 401 at once.
+
+## 8.0.1
+
+### Patch Changes
+
+- aaedecf: Document when `neon.functions.customDomains.register` requires an organization-owned project and how to verify the hostname with a DNS TXT record.
+
+## 8.0.0
+
+### Major Changes
+
+- cccecff: Add `step` to Loki range queries in `neon.logs.loki.queryRange({ step })` and the `logs.loki.queryRange` tool. `LokiQueryRangeResponse.data` is now a union of `streams` and `matrix` results, with histogram series typed as `LokiMetricSeries`; check `data.resultType` (`result.data.data.resultType` for tool results) before reading `stream` or `metric` labels.
+
+## 7.25.0
+
+### Minor Changes
+
+- aabbf16: Set `concurrency` in `neon.functions.deploy()` to limit WebSocket connections per instance on supported projects. Deployment results expose the configured limit, and `OperationAction` includes the steps of a Postgres version upgrade.
+
 ## 7.24.1
 
 ### Patch Changes

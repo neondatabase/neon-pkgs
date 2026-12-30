@@ -1,5 +1,6 @@
 // node-postgres treats an idle-client pool error with no listener as fatal.
 // The pool has already discarded the client; the next checkout replaces it.
+// While a client is checked out, the pool does not listen to it at all.
 
 const PG_ADMIN_SHUTDOWN = "57P01";
 const IDLE_DISCONNECT_CODES = new Set([
@@ -13,6 +14,8 @@ const attached = new WeakSet<object>();
 
 const UNEXPECTED_POOL_ERROR =
 	"attachDatabasePool: unexpected database pool error";
+const CHECKED_OUT_CLIENT_ERROR =
+	"attachDatabasePool: a checked-out client lost its connection";
 const REPORTER_THREW = "attachDatabasePool: onUnexpectedError threw";
 const ALREADY_ATTACHED =
 	"attachDatabasePool() was already called for this pool; this onUnexpectedError is ignored. Pass it on the first call.";
@@ -25,12 +28,35 @@ export type AttachDatabasePoolOptions = {
 	onUnexpectedError?: (err: Error) => unknown;
 };
 
+type ErrorListener = (this: DatabaseClient, err: Error) => void;
+
+type DatabaseClient = {
+	prependListener(event: "error", listener: ErrorListener): unknown;
+	off(event: "error", listener: ErrorListener): unknown;
+	listenerCount(event: "error"): number;
+};
+
+type ClientListener = (client: DatabaseClient) => void;
+type ReleaseListener = (err: unknown, client?: DatabaseClient) => void;
+
+/** A node-postgres pool. It emits these events with the client. */
+type ClientPool = {
+	prependListener(event: "acquire", listener: ClientListener): unknown;
+	prependListener(event: "release", listener: ReleaseListener): unknown;
+};
+
 function isDatabasePool(value: unknown): value is DatabasePool {
 	return (
 		typeof value === "object" &&
 		value !== null &&
 		"on" in value &&
 		typeof value.on === "function"
+	);
+}
+
+function isClientPool(pool: DatabasePool): pool is DatabasePool & ClientPool {
+	return (
+		"prependListener" in pool && typeof pool.prependListener === "function"
 	);
 }
 
@@ -100,23 +126,24 @@ function resolveOnUnexpectedError(
 }
 
 function reportUnexpectedError(
+	message: string,
 	err: Error,
 	onUnexpectedError: ((err: Error) => unknown) | undefined,
 ): void {
 	if (!onUnexpectedError) {
-		console.error(UNEXPECTED_POOL_ERROR, err);
+		console.error(message, err);
 		return;
 	}
 	try {
 		const result = onUnexpectedError(err);
 		if (isPromise(result)) {
 			result.catch((reporterError: unknown) => {
-				console.error(UNEXPECTED_POOL_ERROR, err);
+				console.error(message, err);
 				console.error(REPORTER_THREW, reporterError);
 			});
 		}
 	} catch (reporterError) {
-		console.error(UNEXPECTED_POOL_ERROR, err);
+		console.error(message, err);
 		console.error(REPORTER_THREW, reporterError);
 	}
 }
@@ -137,7 +164,28 @@ export function attachDatabasePool(
 		if (isIdleDisconnect(err)) {
 			return;
 		}
-		reportUnexpectedError(err, onUnexpectedError);
+		reportUnexpectedError(UNEXPECTED_POOL_ERROR, err, onUnexpectedError);
 	});
+
 	attached.add(databasePool);
+	if (!isClientPool(databasePool)) return;
+
+	const dropped = new WeakSet<DatabaseClient>();
+	const onClientError: ErrorListener = function (err) {
+		// A dropped connection emits a second error when its socket closes.
+		if (dropped.has(this)) return;
+		dropped.add(this);
+		// Someone else listens, such as the app or `pool.query`.
+		if (this.listenerCount("error") > 1) return;
+		reportUnexpectedError(CHECKED_OUT_CLIENT_ERROR, err, onUnexpectedError);
+	};
+	// Not `on`: with that, a pool of @neondatabase/serverless stops sending queries over HTTP.
+	databasePool.prependListener("acquire", (client) => {
+		client.off("error", onClientError); // pg-pool before 3.6 has no `release` event.
+		// First, so that a `once` listener of the app still counts.
+		client.prependListener("error", onClientError);
+	});
+	databasePool.prependListener("release", (_err, client) => {
+		client?.off("error", onClientError);
+	});
 }

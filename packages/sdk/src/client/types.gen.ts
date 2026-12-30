@@ -371,7 +371,7 @@ export type OperationsResponse = {
 /**
  * The action performed by the operation
  */
-export type OperationAction = 'create_compute' | 'create_timeline' | 'start_compute' | 'suspend_compute' | 'apply_config' | 'check_availability' | 'delete_timeline' | 'create_branch' | 'import_data' | 'tenant_ignore' | 'tenant_attach' | 'tenant_detach' | 'tenant_detach_safekeepers' | 'tenant_attach_safekeepers' | 'tenant_reattach' | 'replace_safekeeper' | 'disable_maintenance' | 'apply_storage_config' | 'prepare_secondary_pageserver' | 'switch_pageserver' | 'detach_parent_branch' | 'timeline_archive' | 'timeline_unarchive' | 'start_reserved_compute' | 'sync_dbs_and_roles_from_compute' | 'apply_schema_from_branch' | 'timeline_mark_invisible' | 'timeline_update_protected_config' | 'prewarm_replica' | 'promote_replica' | 'set_storage_non_dirty' | 'swap_binding_id' | 'finalize_migration' | 'mark_migration_prepared' | 'update_catalog' | 'epc_sync' | 'epc_endpoint_intent';
+export type OperationAction = 'create_compute' | 'create_timeline' | 'start_compute' | 'suspend_compute' | 'apply_config' | 'check_availability' | 'delete_timeline' | 'create_branch' | 'import_data' | 'tenant_ignore' | 'tenant_attach' | 'tenant_detach' | 'tenant_detach_safekeepers' | 'tenant_attach_safekeepers' | 'tenant_reattach' | 'replace_safekeeper' | 'disable_maintenance' | 'apply_storage_config' | 'prepare_secondary_pageserver' | 'switch_pageserver' | 'detach_parent_branch' | 'timeline_archive' | 'timeline_unarchive' | 'start_reserved_compute' | 'sync_dbs_and_roles_from_compute' | 'apply_schema_from_branch' | 'timeline_mark_invisible' | 'timeline_update_protected_config' | 'prewarm_replica' | 'promote_replica' | 'set_storage_non_dirty' | 'swap_binding_id' | 'finalize_migration' | 'mark_migration_prepared' | 'update_catalog' | 'epc_sync' | 'epc_endpoint_intent' | 'upgrade_pg_version_precheck' | 'upgrade_pg_version_fence' | 'upgrade_pg_version_prepare' | 'upgrade_pg_version_run' | 'upgrade_pg_version_delete_worker' | 'upgrade_pg_version_create_target' | 'upgrade_pg_version_validate_target' | 'upgrade_pg_version_cutover' | 'upgrade_pg_version_restore' | 'upgrade_pg_version_restart_compute' | 'upgrade_pg_version_rollback' | 'upgrade_pg_version_cleanup';
 
 /**
  * Lifecycle state of the operation. `scheduling`: queued, not yet started. `running`: actively executing. `finished`: completed successfully. `failed`: ended with a failure. `error`: ended with a terminal error. `cancelling`: cancellation requested but not yet complete. `cancelled`: stopped before completion. `skipped`: bypassed without executing.
@@ -2244,6 +2244,14 @@ export type Role = {
     updated_at: string;
 };
 
+export type RoleAttributes = {
+    createdb?: boolean;
+    createrole?: boolean;
+    bypassrls?: boolean;
+};
+
+export type RoleMembershipRequest = Array<'neon_superuser'>;
+
 export type RoleCreateRequest = {
     /**
      * Properties of the role to create.
@@ -2263,6 +2271,9 @@ export type RoleCreateRequest = {
 };
 
 export type RoleUpdateRequest = {
+    /**
+     * Authentication type for the role.
+     */
     role: {
         /**
          * Use oidc for token authentication or password for a new password.
@@ -4636,24 +4647,17 @@ export type ProjectBranchLogsQueryRequest = {
      */
     trace_id?: string;
     /**
-     * Escape hatch for selections the structured filters cannot express: a
-     * raw LogQL expression, evaluated against this branch's log stream.
+     * LogQL over this branch's logs: one selector with `=`, `!=`, `=~`,
+     * or `!~` matchers, optional string metadata predicates (`| name="value"`),
+     * and line filters (`|=`, `!=`, `|~`, `!~`). Quote matcher/filter values.
+     * Metadata uses normalized scalar attribute names, for example
+     * `{entity_type="pg_endpoint"} | log_source="postgres"`.
      *
-     * Supported forms include one stream selector with `=`, `!=`, `=~`,
-     * and `!~` matchers, followed by optional line filters using `|=`,
-     * `!=`, `|~`, and `!~`, and string metadata filters in the form
-     * `| label op "value"` using `=`, `!=`, `=~`, and `!~`. Matcher and filter values
-     * must be quoted strings. Repeated filter stages are AND-ed. For example,
-     * `{service_name="postgres"} |= "ERROR"` selects matching log lines
-     * containing `ERROR`. Parser stages such as `| json` and `| logfmt`,
-     * aggregations, formatting stages such as `label_format`, `unwrap`, binary
-     * expressions, and multiple stream selectors are not supported. Unsupported
-     * expressions return `invalid_logql`.
-     *
-     * Supplying this alongside any structured filter is rejected with
-     * `conflicting_filters`. `limit`, `sort_order`, and the time window
-     * still apply. The supported query-language subset may evolve;
-     * prefer structured filters where they suffice.
+     * Parser/formatting stages (`json`, `logfmt`, `label_format`, `unwrap`),
+     * aggregations, binary expressions and multiple selectors return
+     * `invalid_logql`. Combining LogQL with structured filters returns
+     * `conflicting_filters`; time, `limit`, and `sort_order` still apply.
+     * The subset may evolve; prefer structured filters when sufficient.
      *
      */
     logql?: string;
@@ -5162,6 +5166,10 @@ export type NeonFunctionDeployment = {
      */
     status: 'pending' | 'building' | 'completed' | 'failed';
     memory_mib: number;
+    /**
+     * The ceiling set for this deployment, the most WebSocket connections one instance holds at once. Absent means Neon's default applies.
+     */
+    concurrency?: number;
     runtime: string;
     created_at: string;
     /**
@@ -5602,7 +5610,7 @@ export type FunctionDeployRequest = {
      * runtime never changes, so naming a different one is refused.
      * `python314` runs a Python ASGI app from a bundle the Neon CLI
      * builds. It is available only to accounts it is enabled for;
-     * others get HTTP 403.
+     * others get HTTP 403 with code `function_runtime_unavailable`.
      *
      */
     runtime?: 'nodejs24' | 'python314';
@@ -5636,6 +5644,20 @@ export type FunctionDeployRequest = {
      *
      */
     config?: string;
+    /**
+     * Maximum number of WebSocket connections one instance of the
+     * function holds at the same time. A WebSocket stays on the
+     * instance that accepted it until it closes, so this bounds how
+     * many sessions share one instance's CPU, memory and failures.
+     * HTTP requests do not count toward it; Neon sets HTTP
+     * concurrency per instance. If you omit it, Neon keeps the value
+     * you last set on a successful deployment, or applies its
+     * default. Supplying it is rejected with 400 where it is not
+     * available for your project, and so are values above the limit
+     * currently allowed for your project.
+     *
+     */
+    concurrency?: number;
 };
 
 /**

@@ -1,7 +1,16 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { getApiClient, isNeonApiError } from "./api.js";
+import { Agent, Dispatcher } from "undici";
+import {
+	afterAll,
+	afterEach,
+	beforeAll,
+	describe,
+	expect,
+	it,
+	vi,
+} from "vitest";
+import { getApiClient, isNeonApiError, withoutUndiciTimeouts } from "./api.js";
 import { isNetworkError } from "./errors.js";
 import { fromSdkError, getNeonClient } from "./neon_client.js";
 
@@ -93,6 +102,25 @@ describe("a request that times out", () => {
 		}
 	});
 
+	it("times out at request()'s own timeoutMs, ahead of the client's", async () => {
+		const api = getApiClient({ apiKey: "test", apiHost });
+		const started = Date.now();
+		try {
+			await api.request({
+				path: "projects",
+				method: "GET",
+				timeoutMs: 150,
+			});
+			throw new Error("expected the request to time out");
+		} catch (err) {
+			if (!isNeonApiError(err)) throw err;
+			expect(err.code).toBe("ECONNABORTED");
+			expect(err.message).toBe("Request timed out");
+		}
+		// The client's 60 s default would hold the test until Vitest's own timeout.
+		expect(Date.now() - started).toBeLessThan(5_000);
+	});
+
 	it("classifies the @neon/sdk client path the same way", async () => {
 		const neon = getNeonClient({
 			apiKey: "test",
@@ -142,5 +170,165 @@ describe("an invalid requestTimeoutMs", () => {
 				requestTimeoutMs: 2 ** 31 - 1,
 			}),
 		).not.toThrow();
+	});
+
+	it("is refused as a request() timeoutMs too, before anything is sent", async () => {
+		const api = getApiClient({ apiKey: "test", apiHost });
+		for (const timeoutMs of [0, 1.5, 2 ** 31]) {
+			await expect(
+				api.request({ path: "projects", method: "GET", timeoutMs }),
+			).rejects.toThrow(/must be a whole number/);
+		}
+	});
+});
+
+describe("a request() slower than the client's timeout", () => {
+	let slow: Server;
+	let slowHost: string;
+
+	beforeAll(async () => {
+		// Answers, but only after the client's own timeout has passed.
+		slow = createServer((_req, res) => {
+			setTimeout(() => {
+				res.writeHead(200, { "Content-Type": "application/json" });
+				res.end('{"ok":true}');
+			}, 400);
+		});
+		await new Promise<void>((resolve) =>
+			slow.listen(0, "127.0.0.1", resolve),
+		);
+		const { port } = slow.address() as AddressInfo;
+		slowHost = `http://127.0.0.1:${port}`;
+	});
+
+	afterAll(async () => {
+		slow.closeAllConnections?.();
+		await new Promise<void>((resolve, reject) =>
+			slow.close((error) => (error ? reject(error) : resolve())),
+		);
+	});
+
+	it("succeeds when its timeoutMs allows for it", async () => {
+		const api = getApiClient({
+			apiKey: "test",
+			apiHost: slowHost,
+			requestTimeoutMs: 100,
+		});
+		const { data } = await api.request<{ ok: boolean }>({
+			path: "projects",
+			method: "GET",
+			timeoutMs: 5_000,
+		});
+		expect(data).toEqual({ ok: true });
+	});
+
+	it("is answered through the dispatcher a timeout over 5 minutes uses", async () => {
+		// That dispatcher is undici's npm build, while `fetch` is Node's own.
+		const api = getApiClient({
+			apiKey: "test",
+			apiHost: slowHost,
+			requestTimeoutMs: 100,
+		});
+		const { data } = await api.request<{ ok: boolean }>({
+			path: "projects",
+			method: "GET",
+			timeoutMs: 6 * 60_000,
+		});
+		expect(data).toEqual({ ok: true });
+	});
+
+	it("still times out at the client's timeout without one", async () => {
+		// Calibrates the case above: the server really is slower than the client allows.
+		const api = getApiClient({
+			apiKey: "test",
+			apiHost: slowHost,
+			requestTimeoutMs: 100,
+		});
+		await expect(
+			api.request({ path: "projects", method: "GET" }),
+		).rejects.toMatchObject({ code: "ECONNABORTED" });
+	});
+});
+
+describe("the dispatcher a request is sent through", () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	async function dispatcherFor(timeoutMs?: number): Promise<unknown> {
+		const send = vi.fn(
+			async (_input: unknown, _init?: { dispatcher?: unknown }) =>
+				new Response("{}", { status: 200 }),
+		);
+		vi.stubGlobal("fetch", send);
+		const api = getApiClient({ apiKey: "test", apiHost });
+		await api.request({
+			path: "projects",
+			method: "GET",
+			...(timeoutMs === undefined ? {} : { timeoutMs }),
+		});
+		expect(send).toHaveBeenCalledOnce();
+		return send.mock.calls[0][1]?.dispatcher;
+	}
+
+	it("is the global one while undici's own 5-minute timeouts cannot fire first", async () => {
+		expect(await dispatcherFor()).toBeUndefined();
+		expect(await dispatcherFor(300_000)).toBeUndefined();
+	});
+
+	it("turns undici's 5-minute timeouts off for a longer request", async () => {
+		// Otherwise a deploy the console answers after 5 to 6 minutes of work fails with
+		// UND_ERR_HEADERS_TIMEOUT before the request's own timeout.
+		// An Agent, or an EnvHttpProxyAgent when a proxy is configured.
+		const dispatcher = await dispatcherFor(6 * 60_000);
+		expect(dispatcher).toBeInstanceOf(Dispatcher);
+		expect(await dispatcherFor(12 * 60_000)).toBe(dispatcher);
+	});
+});
+
+describe("withoutUndiciTimeouts", () => {
+	let late: Server;
+	let lateUrl: string;
+
+	beforeAll(async () => {
+		// Sends its headers 2 s after the request: undici's timers fire up to about a second
+		// late, so a shorter wait can be answered before the agent's 100 ms timeout fires.
+		late = createServer((_req, res) => {
+			setTimeout(() => {
+				res.writeHead(200, { "Content-Type": "application/json" });
+				res.end('{"ok":true}');
+			}, 2_000);
+		});
+		await new Promise<void>((resolve) =>
+			late.listen(0, "127.0.0.1", resolve),
+		);
+		const { port } = late.address() as AddressInfo;
+		lateUrl = `http://127.0.0.1:${port}/`;
+	});
+
+	afterAll(async () => {
+		late.closeAllConnections?.();
+		await new Promise<void>((resolve, reject) =>
+			late.close((error) => (error ? reject(error) : resolve())),
+		);
+	});
+
+	// Stands in for undici's 300 s default, which is too long to wait out.
+	const impatient = () =>
+		new Agent({ headersTimeout: 100, bodyTimeout: 100 });
+
+	it("overrides the timeouts the agent was built with", async () => {
+		const response = await fetch(lateUrl, {
+			dispatcher: withoutUndiciTimeouts(impatient()),
+		} as RequestInit);
+		expect(await response.json()).toEqual({ ok: true });
+	});
+
+	it("calibration: the agent alone gives up first", async () => {
+		await expect(
+			fetch(lateUrl, { dispatcher: impatient() } as RequestInit),
+		).rejects.toMatchObject({
+			cause: { code: "UND_ERR_HEADERS_TIMEOUT" },
+		});
 	});
 });
