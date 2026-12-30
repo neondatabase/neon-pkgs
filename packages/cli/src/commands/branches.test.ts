@@ -422,10 +422,10 @@ describe("branches", () => {
 				env: { NEON_PROJECT_ID: "another-project" },
 				code: 1,
 				stderr: `ERROR: This project has reached its plan's limit on root branches, which have no parent. Schema-only branches and restored snapshots count toward it.
-To make room, delete a root branch you no longer need, or upgrade the plan. The default branch, protected branches, and branches with children can't be deleted.
-  List branches; root branches have no parent_id: neon branches list --project-id test --output json
+To make room, delete a root branch nobody needs (confirm with its owner first), or upgrade the plan. The default branch, protected branches, and branches with children can't be deleted.
+  List branches (root branches have no parent_id): neon branches list --project-id test --output json
   Delete one: neon branches delete <branch-id> --project-id test
-A branch created without --schema-only doesn't count toward the limit, but it copies the parent's data.
+A normal branch (created without --schema-only) doesn't count toward the limit, but it copies the parent's data.
 Limits per plan: https://neon.com/docs/guides/branching-schema-only`,
 			},
 		);
