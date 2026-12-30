@@ -1,5 +1,15 @@
 # @neon/tools
 
+## 4.1.1
+
+### Patch Changes
+
+- b10bdf0: When a project has no room for another root branch, creating a schema-only branch or restoring a snapshot now fails with a message that says which branches count toward the limit and how to make room. Before, it said only `root branches limit exceeded`. The `branches.delete` tool no longer says that root branches can't be deleted.
+- Updated dependencies [26bce2e]
+- Updated dependencies [b10bdf0]
+  - @neon/sdk@8.1.0
+  - @neon/effect@0.6.3
+
 ## 4.1.0
 
 ### Minor Changes
