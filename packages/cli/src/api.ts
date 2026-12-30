@@ -264,7 +264,7 @@ export const rootBranchLimitErrorMessage = (
 ): string | undefined => {
 	if (codeFromBody(body) !== "ROOT_BRANCHES_LIMIT_EXCEEDED") return undefined;
 	const projectId =
-		requestPath?.match(/\/projects\/([^/]+)\//)?.[1] ?? "<project-id>";
+		requestPath?.match(/\/projects\/([a-z0-9-]+)\//)?.[1] ?? "<project-id>";
 	return [
 		"This project has reached its plan's limit on root branches, which have no parent. Schema-only branches and restored snapshots count toward it.",
 		"To make room, delete a root branch you no longer need, or upgrade the plan. The default branch, protected branches, and branches with children can't be deleted.",
