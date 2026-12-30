@@ -112,6 +112,36 @@ test("editing server code restarts its Function, and a syntax error keeps the la
 	expect(await json(client.functionUrl("chat"))).toMatchObject({ pid });
 });
 
+test("a request sent as soon as Vite sees an edit gets the new code, after edits in a row too", async () => {
+	const root = await copyFixture();
+	const { client, server } = await startApp(root);
+	const api = client.functionUrl("api");
+	const { pid } = await json(client.functionUrl("chat"));
+	const path = join(root, "server/greeting.ts");
+	// Listens after the plugin, which starts the build on the same event.
+	const edit = async (text: string) => {
+		const seen = new Promise<void>((resolve) => {
+			const onEvent = (_: string, file: string) => {
+				if (file !== path) return;
+				server.watcher.off("all", onEvent);
+				resolve();
+			};
+			server.watcher.on("all", onEvent);
+		});
+		await writeFile(path, text);
+		await seen;
+	};
+
+	await edit('export const greeting = "bye";');
+	expect((await json(`${api}/environment`)).greeting).toBe("bye, Ana");
+	// The second edit can arrive while the first one builds.
+	await edit('export const greeting = "one";');
+	await edit('export const greeting = "two";');
+	expect((await json(`${api}/environment`)).greeting).toBe("two, Ana");
+	// Only the Function that imports the file starts again.
+	expect(await json(client.functionUrl("chat"))).toMatchObject({ pid });
+});
+
 test("the browser gets the client modules, and an error for server code", async () => {
 	const root = await copyFixture();
 	const { origin } = await startApp(root);
