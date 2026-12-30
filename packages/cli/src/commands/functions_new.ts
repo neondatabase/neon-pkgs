@@ -8,6 +8,7 @@ import { canPrompt, experimentalEnabled } from "../env.js";
 import { resolveEnvFilePath } from "../env_file.js";
 import { didYouMean, REDACTED_INVALID_VALUE } from "../errors.js";
 import { PromptCancelled, terminalPrompter } from "../functions/add_python.js";
+import { type KeptPackage, keptPackages } from "../functions/kept_packages.js";
 import {
 	type FunctionTemplateOperation,
 	type RegistryIndexEntry,
@@ -88,6 +89,7 @@ const NEW_FUNCTION_FIELDS = [
 	"directory",
 	"config",
 	"dependencies",
+	"kept_dependencies",
 	"installed",
 	"environment",
 	"env_example",
@@ -138,6 +140,8 @@ export type ScaffoldFromTemplateResult =
 				changes: string[];
 			};
 			dependencies: string[];
+			/** Packages of the template that the project already has. */
+			kept: KeptPackage[];
 			packages: string[];
 			packageManager: PackageManager;
 			install: "installed" | "failed" | "skipped";
@@ -438,9 +442,8 @@ export const scaffoldFromTemplate = async (
 		writeFileSync(envExample.path, envExample.contents);
 	}
 	// The app already runs on its own versions, and an exact pin would replace them.
-	const dependencies = vite
-		? undeclaredPackages(projectRoot, template.dependencies)
-		: template.dependencies;
+	const dependencies = undeclaredPackages(projectRoot, template.dependencies);
+	const kept = keptPackages(projectRoot, template.dependencies);
 	const pm = resolvePackageManager(projectRoot);
 	const installHint = (packages: readonly string[], exact = false) =>
 		installCommandFrom(projectRoot, pm, packages, { exact });
@@ -543,6 +546,15 @@ export const scaffoldFromTemplate = async (
 			`Install the template's dependencies: \`${installHint(dependencies, true)}\``,
 		);
 		next.push(installHint(dependencies, true));
+	}
+	const older = kept.filter(({ isOlder }) => isOlder);
+	if (older.length > 0) {
+		const upgrade = installHint(
+			older.map(({ name, pinned }) => `${name}@${pinned}`),
+			true,
+		);
+		nextSteps.push(`If the template needs a newer version: \`${upgrade}\``);
+		next.push(`If the template needs a newer version: ${upgrade}`);
 	}
 	const environment = toSet.map(({ name }) => name);
 	const variables = toSet
@@ -658,7 +670,8 @@ export const scaffoldFromTemplate = async (
 					},
 				}
 			: {}),
-		dependencies: [...dependencies],
+		dependencies,
+		kept,
 		packages,
 		packageManager: pm,
 		install: template.python
@@ -732,6 +745,18 @@ export const formatNewFunctionDone = (result: ScaffoldedTemplate): string => {
 					: result.install === "installed"
 						? `installed with ${result.packageManager}`
 						: "not installed",
+		});
+	}
+	if (result.kept.length > 0) {
+		rows.push({
+			label: "Kept",
+			value: result.kept
+				.map(({ name, version, pinned }) =>
+					version === pinned
+						? `${name} ${version}`
+						: `${name} ${version} (the template has ${pinned})`,
+				)
+				.join(", "),
 		});
 	}
 	if (result.envExample) {
@@ -975,6 +1000,9 @@ const printNewFunction = (
 					? { path: result.config.path, action: result.config.action }
 					: null,
 				dependencies: result.dependencies,
+				kept_dependencies: result.kept.map(
+					({ name, version }) => `${name}@${version}`,
+				),
 				installed: result.install === "installed",
 				environment: result.environment,
 				env_example: result.envExample ?? null,
@@ -1013,6 +1041,7 @@ const printOwnFunction = (
 				action: created ? "created" : "updated",
 			},
 			dependencies: [],
+			kept_dependencies: [],
 			installed: install === "installed",
 			environment: [],
 			env_example: null,
