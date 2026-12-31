@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type {
 	NeonFunctionDeploymentSnapshot,
@@ -118,8 +118,7 @@ export async function readDeployment(
  */
 export async function forgetDeployments(dir: string) {
 	if (!existsSync(dir)) return;
-	await rm(dir, { recursive: true });
-	await mkdir(dir, { mode: 0o700 });
+	for (const name of await readdir(dir)) await rm(join(dir, name));
 }
 
 /** Marks the branch as deployed to, also when the deployment itself can't be recorded. */
