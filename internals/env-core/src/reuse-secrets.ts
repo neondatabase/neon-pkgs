@@ -151,7 +151,7 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
  */
 export function withEnvFile(
 	base: NodeJS.ProcessEnv,
-	file: Record<string, string>,
+	file: NodeJS.ProcessEnv,
 ): NodeJS.ProcessEnv {
 	const { accessKeyId, secretAccessKey } = NEON_ENV_VAR_KEYS.storage;
 	const pair =
