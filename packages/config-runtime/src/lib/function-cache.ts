@@ -46,7 +46,7 @@ export function deploymentDigest(
 	bundleHash: string,
 	functionId: string,
 	deployment: NeonFunctionDeploymentSnapshot,
-	services: Pick<ResolvedBranchConfig, "authEnabled" | "dataApiEnabled">,
+	services: Pick<ResolvedBranchConfig, "authEnabled" | "dataApiPolicy">,
 ): string {
 	// A type change must reach the API even when the value is unchanged. Neon accepts
 	// config to secret and rejects the reverse with secret_reclassified.
@@ -68,7 +68,7 @@ export function deploymentDigest(
 				bundleHash,
 				// Neon injects the variables of these services into the function.
 				services.authEnabled,
-				services.dataApiEnabled,
+				services.dataApiPolicy,
 			]),
 		)
 		.digest("hex");

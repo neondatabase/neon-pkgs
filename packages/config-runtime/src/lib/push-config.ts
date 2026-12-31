@@ -1235,7 +1235,7 @@ async function pickSearchDatabaseName(
 
 interface ApplyContext {
 	api: NeonApi;
-	services: Pick<ResolvedBranchConfig, "authEnabled" | "dataApiEnabled">;
+	services: Pick<ResolvedBranchConfig, "authEnabled" | "dataApiPolicy">;
 	authSettings?: AuthConfig;
 	currentAuth?: RemoteServiceState["authSettings"];
 	remoteProjectId: string;

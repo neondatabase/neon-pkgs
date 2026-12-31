@@ -18,7 +18,7 @@ import {
 	PushConflictError,
 } from "@neon/config";
 import { zipSync } from "fflate";
-import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { FakeNeonApi } from "./fake-neon-api.js";
 import { apply, plan } from "./operations.js";
 import { pushConfig, rewriteFunctionEnvError } from "./push-config.js";
@@ -1901,17 +1901,28 @@ describe("pushConfig", () => {
 			}
 		});
 
-		test("uploads on the retry when a deploy enabled Auth and then failed to bundle", async () => {
+		test.each([
+			["enabled Auth", { auth: true }],
+			["disabled the Data API", { dataApi: false }],
+		] as const)("uploads on the retry when a deploy %s and then failed to bundle", async (_, service) => {
 			const { options, policy, dependency } = setup();
+			const { api, projectId, branchId } = options;
+			await api.enableProjectBranchDataApi(projectId, branchId, "neondb");
 			await apply(policy(), options);
-			const config = defineConfig({ ...policy(), auth: true });
+			const config = defineConfig({ ...policy(), ...service });
 			writeFileSync(dependency, "export default (");
-			await expect(apply(config, options)).rejects.toThrow(
-				/Failed to bundle/,
-			);
-			expect(
-				await options.api.getNeonAuth(options.projectId, "br-main"),
-			).not.toBeNull();
+			await expect(
+				apply(config, { ...options, updateExisting: true }),
+			).rejects.toThrow(/Failed to bundle/);
+			expect({
+				auth: (await api.getNeonAuth(projectId, branchId)) !== null,
+				dataApi:
+					(await api.getNeonDataApi(
+						projectId,
+						branchId,
+						"neondb",
+					)) !== null,
+			}).toMatchObject(service);
 
 			writeFileSync(dependency, `export default "one";`);
 			for (const run of [plan, apply]) {
@@ -2447,15 +2458,19 @@ describe("pushConfig", () => {
 					},
 				},
 			});
+			let builds = 0;
 			const options = {
 				api,
 				projectId,
 				branchId: "br-main",
 				functionCacheDir: join(dir, "cache"),
-				bundleFunction: vi.fn(async () => zip),
+				bundleFunction: async () => {
+					builds++;
+					return zip;
+				},
 			};
 			await apply(policy, options);
-			expect(options.bundleFunction).toHaveBeenCalledTimes(1);
+			expect(builds).toBe(1);
 			const update = expect.objectContaining({
 				identifier: "function:api",
 				action: "update",
@@ -2463,7 +2478,7 @@ describe("pushConfig", () => {
 			expect((await plan(policy, options)).applied).toContainEqual(
 				update,
 			);
-			expect(options.bundleFunction).toHaveBeenCalledTimes(1);
+			expect(builds).toBe(1);
 			expect((await apply(policy, options)).applied).toContainEqual(
 				update,
 			);
