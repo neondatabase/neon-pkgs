@@ -599,7 +599,7 @@ const omittedServicesInUse = async (
 	const enabled: OmittableService[] = [];
 	const skipped: NeonService[] = [];
 	const { projectId, branchId } = branch;
-	const omitted = (service: OmittableService, declared: unknown): boolean =>
+	const omitted = (service: NeonService, declared: unknown): boolean =>
 		declared === undefined && inUse.includes(service);
 
 	if (
