@@ -697,17 +697,17 @@ const authUrlsFor = (
 
 /**
  * The Data API of the database that the saved URL names in its path, since another database's
- * would send the app's writes there. Without a saved URL, that of the default database.
+ * would send the app's writes there. An empty value gets that of the default database, and a
+ * file without the variable stays without it.
  */
 const dataApiUrlFor = (
 	saved: string | undefined,
 	dataApis: readonly BranchDataApi[],
 ): string | undefined => {
+	if (saved === undefined) return undefined;
 	const pathOf = (url: string): string => new URL(url).pathname;
 	return dataApis.find(({ url, isDefault }) =>
-		saved && URL.canParse(saved)
-			? pathOf(url) === pathOf(saved)
-			: isDefault,
+		URL.canParse(saved) ? pathOf(url) === pathOf(saved) : isDefault,
 	)?.url;
 };
 
