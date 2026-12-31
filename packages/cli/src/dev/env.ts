@@ -171,20 +171,19 @@ export class ServiceNotOnBranchError extends Error {
 }
 
 /** What {@link resolveNeonEnvVars} produced, and what it could not. */
-export type ResolvedNeonEnvVars = Omit<ReusedBranchEnv, "keptFromSource"> &
-	Partial<Pick<ReusedBranchEnv, "keptFromSource">> & {
-		/** Keeps implicit resolution failures visible while explicit selections fail directly. */
-		skipped?: readonly NeonService[];
-		/** Services the branch has that {@link DevEnvContext.secretServices} left out. */
-		withheld?: readonly NeonService[];
-		/** Plan identifiers neon.ts declares that the branch lacks; see {@link DevEnvContext.skipUndeployed}. */
-		undeployed?: readonly string[];
-		/**
-		 * Set when the no-`neon.ts` resolution found no buckets on the branch. `failed` is the
-		 * bucket list's error response when it was read as "no buckets".
-		 */
-		noBuckets?: { failed?: PulledBranchConfig["bucketsUnavailable"] };
-	};
+export type ResolvedNeonEnvVars = ReusedBranchEnv & {
+	/** Keeps implicit resolution failures visible while explicit selections fail directly. */
+	skipped?: readonly NeonService[];
+	/** Services the branch has that {@link DevEnvContext.secretServices} left out. */
+	withheld?: readonly NeonService[];
+	/** Plan identifiers neon.ts declares that the branch lacks; see {@link DevEnvContext.skipUndeployed}. */
+	undeployed?: readonly string[];
+	/**
+	 * Set when the no-`neon.ts` resolution found no buckets on the branch. `failed` is the
+	 * bucket list's error response when it was read as "no buckets".
+	 */
+	noBuckets?: { failed?: PulledBranchConfig["bucketsUnavailable"] };
+};
 
 const CLAIMABLE_UNSUPPORTED_SERVICES: ReadonlySet<NeonService> = new Set([
 	"ai-gateway",
@@ -282,13 +281,17 @@ const resolveClaimableServicesSequentially = async (
 		parts.push(await resolveSelectedServices(ctx, [], leftover));
 	}
 	if (parts.length === 0) {
-		return { vars: {}, credential: emptyClaimableCredential() };
+		return {
+			vars: {},
+			unreported: [],
+			credential: emptyClaimableCredential(),
+		};
 	}
 	const vars = Object.assign({}, ...parts.map((part) => part.vars));
 	const skipped = parts.flatMap((part) => part.skipped ?? []);
 	return {
 		vars,
-		keptFromSource: parts.flatMap((part) => part.keptFromSource ?? []),
+		unreported: parts.flatMap((part) => part.unreported),
 		credential: emptyClaimableCredential(),
 		...(skipped.length > 0 ? { skipped } : {}),
 	};
@@ -401,6 +404,7 @@ const resolveClaimableNeonEnvVars = async (
 		if (dropped.services.length === 0 && dropped.envKeys.length === 0) {
 			return {
 				vars: {},
+				unreported: [],
 				credential: emptyClaimableCredential(),
 				...(dropped.skipped.length > 0
 					? { skipped: dropped.skipped }

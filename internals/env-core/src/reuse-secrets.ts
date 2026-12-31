@@ -59,8 +59,8 @@ export interface ReusedBranchEnv {
 	vars: Record<string, string>;
 	/** What happened to the branch credential. */
 	credential: CredentialOutcome;
-	/** The `vars` the API returned empty, whose value comes from the env source instead. */
-	keptFromSource: string[];
+	/** The `vars` the API returned empty. Those the env source has a value for carry that. */
+	unreported: string[];
 }
 
 /** The branch credential's secrets as persisted in an env source. Empty string means absent. */
@@ -259,7 +259,7 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 		{ branch, desired },
 	);
 
-	const { vars, keptFromSource } = preferPersisted(
+	const { vars, unreported } = preferPersisted(
 		toEntries(fetched.env),
 		source,
 	);
@@ -274,7 +274,7 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 	if (!issued) {
 		return {
 			vars,
-			keptFromSource,
+			unreported,
 			credential: {
 				issued: false,
 				keys: secretKeys,
@@ -323,7 +323,7 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 
 	return {
 		vars,
-		keptFromSource,
+		unreported,
 		credential: {
 			issued: true,
 			keys: secretKeys,
@@ -358,17 +358,14 @@ function readPersistedSecrets(source: NodeJS.ProcessEnv): PersistedSecrets {
 function preferPersisted(
 	vars: Record<string, string>,
 	source: NodeJS.ProcessEnv,
-): Pick<ReusedBranchEnv, "vars" | "keptFromSource"> {
+): Pick<ReusedBranchEnv, "vars" | "unreported"> {
 	const out = { ...vars };
-	const keptFromSource: string[] = [];
-	for (const [key, value] of Object.entries(out)) {
-		if (value !== "") continue;
+	const unreported = Object.keys(out).filter((key) => out[key] === "");
+	for (const key of unreported) {
 		const persisted = source[key];
-		if (persisted === undefined || persisted === "") continue;
-		out[key] = persisted;
-		keptFromSource.push(key);
+		if (persisted !== undefined && persisted !== "") out[key] = persisted;
 	}
-	return { vars: out, keptFromSource };
+	return { vars: out, unreported };
 }
 
 /**
