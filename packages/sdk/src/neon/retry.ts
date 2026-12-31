@@ -106,8 +106,18 @@ export function parseRetryAfterMs(
 	return Math.max(0, at - now);
 }
 
-/** Exponential backoff with full jitter: base 250ms, capped at {@link MAX_RETRY_WAIT_MS}. */
-export function backoffMs(attempt: number, random = Math.random): number {
+/** Exponential backoff capped at {@link MAX_RETRY_WAIT_MS}. */
+export function backoffMs(
+	attempt: number,
+	status: number | undefined,
+	random = Math.random,
+): number {
+	// A compute restart can hold the project lock for seconds. Full jitter can
+	// spend both default retries before the operation has a chance to finish.
+	if (status === 423) {
+		const ceiling = Math.min(MAX_RETRY_WAIT_MS, 2_000 * 2 ** attempt);
+		return (ceiling / 2) * (1 + random());
+	}
 	const ceiling = Math.min(MAX_RETRY_WAIT_MS, 250 * 2 ** attempt);
 	return random() * ceiling;
 }
@@ -125,9 +135,10 @@ export function nextRetryDelayMs(
 	attempt: number,
 	retryAfterMs: number | undefined,
 	remainingMs: number,
+	status: number | undefined,
 	random?: () => number,
 ): number | undefined {
-	const wait = retryAfterMs ?? backoffMs(attempt, random);
+	const wait = retryAfterMs ?? backoffMs(attempt, status, random);
 	if (wait > MAX_RETRY_WAIT_MS) return undefined;
 	if (wait >= remainingMs) return undefined;
 	return wait;
@@ -168,6 +179,7 @@ export async function withRetries<T extends RawOutcome>(
 				? Math.max(REJECTED_TOKEN_WAIT_MS, retryAfterMs ?? 0)
 				: retryAfterMs,
 			deadline.remainingMs(),
+			status,
 		);
 		if (wait === undefined) return result;
 
