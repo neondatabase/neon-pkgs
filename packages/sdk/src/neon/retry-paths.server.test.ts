@@ -144,8 +144,8 @@ function rejectToken(key: string, count: number) {
 }
 
 describe("list pages", () => {
-	it("retry a 503 on a single page", async () => {
-		fail("GET /projects", 1);
+	it.each([500, 502, 503])("retry a %i on a single page", async (status) => {
+		fail("GET /projects", 1, status);
 		const neon = createNeonClient({ apiKey: "k", baseUrl, retries: 2 });
 
 		const { data, error } = await neon.projects.list().page();
@@ -178,16 +178,6 @@ describe("list pages", () => {
 		const { error } = await neon.projects.list().page();
 
 		expect(error).toMatchObject({ kind: "api", status: 503 });
-		expect(received).toEqual(["GET /projects"]);
-	});
-
-	it("do not retry a 500", async () => {
-		fail("GET /projects", 1, 500);
-		const neon = createNeonClient({ apiKey: "k", baseUrl, retries: 2 });
-
-		const { error } = await neon.projects.list().page();
-
-		expect(error).toMatchObject({ kind: "api", status: 500 });
 		expect(received).toEqual(["GET /projects"]);
 	});
 
@@ -261,8 +251,10 @@ describe("list pages", () => {
 });
 
 describe("readiness polls", () => {
-	it("retry a 503 on an operation poll after a mutation", async () => {
-		fail("GET /projects/p-1/operations/op-1", 1);
+	it.each([
+		500, 502, 503,
+	])("retry a %i on an operation poll after a mutation", async (status) => {
+		fail("GET /projects/p-1/operations/op-1", 1, status);
 		const neon = createNeonClient({
 			apiKey: "k",
 			baseUrl,
@@ -374,6 +366,80 @@ describe("readiness polls", () => {
 		});
 		expect(Date.now() - started).toBeLessThan(5_000);
 		expect(received).toEqual(["GET /projects/p-1/operations/op-1"]);
+	});
+});
+
+describe("a 5xx other than 503", () => {
+	const read = "GET /projects/p-1/operations/op-1";
+
+	it.each([
+		500, 502,
+	])("is retried on a GET that answered %i", async (status) => {
+		fail(read, 1, status);
+		const neon = createNeonClient({ apiKey: "k", baseUrl });
+
+		const { data, error } = await neon.operations.get({
+			projectId: "p-1",
+			operationId: "op-1",
+		});
+
+		expect(error).toBeUndefined();
+		expect(data?.id).toBe("op-1");
+		expect(received).toEqual([read, read]);
+	});
+
+	it("is returned once another retry would not fit the deadline", async () => {
+		fail(read, 5, 500, "1");
+		const neon = createNeonClient({
+			apiKey: "k",
+			baseUrl,
+			retries: 5,
+			requestTimeoutMs: 1_900,
+		});
+
+		const { error } = await neon.operations.get({
+			projectId: "p-1",
+			operationId: "op-1",
+		});
+
+		expect(error).toMatchObject({ kind: "api", status: 500 });
+		expect(received).toEqual([read, read]);
+	});
+
+	it.each([504, 524])("is not retried when it is a %i", async (status) => {
+		fail(read, 1, status);
+		const neon = createNeonClient({ apiKey: "k", baseUrl });
+
+		const { error } = await neon.operations.get({
+			projectId: "p-1",
+			operationId: "op-1",
+		});
+
+		expect(error).toMatchObject({ kind: "api", status });
+		expect(received).toEqual([read]);
+	});
+
+	it.each([
+		500, 502,
+	])("is not retried on a mutation that answered %i", async (status) => {
+		const mutations = [
+			"POST /projects/p-1/branches",
+			"PATCH /projects/p-1",
+			"DELETE /projects/p-1",
+		];
+		for (const mutation of mutations) fail(mutation, 1, status);
+		const neon = createNeonClient({ apiKey: "k", baseUrl });
+
+		const results = [
+			await neon.branches.create({ projectId: "p-1" }),
+			await neon.projects.update({ projectId: "p-1", name: "new" }),
+			await neon.projects.delete({ projectId: "p-1" }),
+		];
+
+		for (const { error } of results) {
+			expect(error).toMatchObject({ kind: "api", status });
+		}
+		expect(received).toEqual(mutations);
 	});
 });
 

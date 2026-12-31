@@ -1,5 +1,11 @@
 # @neon/durable-streams
 
+## 0.0.5
+
+### Patch Changes
+
+- 5910a30: Require `ws` 8.23.4 or later, which fixes five denial-of-service vulnerabilities.
+
 ## 0.0.4
 
 ### Patch Changes
