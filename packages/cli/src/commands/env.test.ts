@@ -2232,7 +2232,11 @@ describe("env pull with a neon.ts that omits a service the file has", () => {
 
 	it("keeps an AI Gateway token saved without its base URL when credentials cannot be listed", async () => {
 		writePolicy(FUNCTIONS_ONLY_POLICY);
-		writeFileSync(file, "NEON_AI_GATEWAY_TOKEN=nt_live_abc_secret\n");
+		// A pull of only the Postgres variables of another branch leaves the branch id like this.
+		writeFileSync(
+			file,
+			"NEON_BRANCH_ID=br-other\nNEON_AI_GATEWAY_TOKEN=nt_live_abc_secret\n",
+		);
 
 		await pull(baseProps(new UnsupportedCredentialsNeonApi(), cwd), {
 			bundled: true,
@@ -3176,21 +3180,37 @@ describe("env pull with envFiles in neon.ts", () => {
 			).toEqual([otherUrl, unrelatedUrl, ""]);
 		});
 
-		it.each([
-			[
-				"JWKS URL",
-				`NEON_BRANCH_ID=${BRANCH_ID}\nNEON_AUTH_JWKS_URL=${otherUrl}/.well-known/jwks.json\n`,
-			],
-			["branch id", "NEON_BRANCH_ID=br-previous\n"],
-		])("drops a URL saved next to another branch's %s", async (_, saved) => {
+		it("drops a URL saved next to another branch's JWKS URL", async () => {
+			const jwks = `NEON_AUTH_JWKS_URL=${otherUrl}/.well-known/jwks.json\n`;
 			expect(
 				await urlsAfterPull([
-					saved + line(otherUrl),
+					jwks + line(otherUrl),
 					line(unrelatedUrl),
 					"",
 				]),
 			).toEqual(["", unrelatedUrl, ""]);
 		});
+	});
+
+	it.each([
+		["with", `NEON_AUTH_JWKS_URL=${LIVE_AUTH.jwksUrl}\n`],
+		["without", ""],
+	])("keeps a saved Auth URL %s a JWKS URL on a pull of that variable alone when the API reports none", async (_, jwks) => {
+		const { baseUrl, ...withoutUrl } = LIVE_AUTH;
+		const file = join(cwd, "apps/web/.env.local");
+		const saved = `NEON_BRANCH_ID=br-other\nNEON_AUTH_BASE_URL=${baseUrl}\n${jwks}`;
+		writeFileSync(file, saved);
+
+		await pull({
+			...baseProps(
+				new FakeNeonApi({ getNeonAuth: async () => withoutUrl }),
+				cwd,
+			),
+			file: "apps/web/.env.local",
+			envKeys: ["NEON_AUTH_BASE_URL"],
+		});
+
+		expect(readFileSync(file, "utf8")).toBe(saved);
 	});
 
 	it("reuses one branch credential across the files instead of minting per file", async () => {
