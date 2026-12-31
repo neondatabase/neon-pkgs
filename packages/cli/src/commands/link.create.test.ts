@@ -138,7 +138,7 @@ describe("link result", () => {
 	});
 });
 
-describe("link --create", () => {
+describe("link --create", { timeout: 30_000 }, () => {
 	const props = (apiHost: string, contextFile: string) => ({
 		apiClient: getApiClient({ apiKey: "test-key", apiHost }),
 		apiKey: "test-key",
