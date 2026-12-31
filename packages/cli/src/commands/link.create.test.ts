@@ -180,6 +180,55 @@ describe("link --create", { timeout: 30_000 }, () => {
 		expect(readFileSync(ctx, "utf8")).toBe(other);
 	});
 
+	test("offers neon.ts for a project picked in the prompt unless --no-config, and pins nothing yet", async ({
+		runMockServer,
+		tmpContext,
+	}) => {
+		vi.stubEnv("CI", "false");
+		const stdinIsTTY = process.stdin.isTTY;
+		const stdoutIsTTY = process.stdout.isTTY;
+		process.stdin.isTTY = true;
+		process.stdout.isTTY = true;
+		const server = await runMockServer("main");
+		const apiHost = `http://localhost:${(server.address() as AddressInfo).port}`;
+		/** The answers that the link left for later questions. */
+		const answersLeft = async (config: boolean) => {
+			const ctx = tmpContext(`create_offer_${config}`);
+			prompts.inject(["test", false, "end"]);
+			await expect(
+				runLink({
+					...props(apiHost, ctx),
+					yes: false,
+					orgId: "org-2",
+					config,
+				}),
+			).resolves.toEqual({
+				created: false,
+				unpinned: { projectId: "test", orgId: "org-2" },
+			});
+			expect(existsSync(ctx)).toBe(false);
+			const left: unknown[] = [];
+			while (left.at(-1) !== "end") {
+				const { next } = await prompts({
+					type: "text",
+					name: "next",
+					message: "",
+				});
+				left.push(next);
+			}
+			return left;
+		};
+
+		try {
+			expect(await answersLeft(true)).toEqual(["end"]);
+			expect(await answersLeft(false)).toEqual([false, "end"]);
+		} finally {
+			process.stdin.isTTY = stdinIsTTY;
+			process.stdout.isTTY = stdoutIsTTY;
+			vi.unstubAllEnvs();
+		}
+	});
+
 	test("pins nothing in a project that was picked from the list", async ({
 		runMockServer,
 		tmpContext,

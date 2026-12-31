@@ -1186,6 +1186,7 @@ const runInteractive = async (
 	if (action.type === "existing") {
 		if (props.create) {
 			const { projectId } = action;
+			await maybeOfferConfigInit(props);
 			return { created: false, unpinned: { projectId, orgId } };
 		}
 		const existing = readContextFile(props.contextFile);
@@ -1766,7 +1767,7 @@ export const shouldOfferConfigInit = (input: {
 
 const maybeOfferConfigInit = async (
 	props: LinkProps,
-	summary: HumanSummary,
+	summary?: HumanSummary,
 ): Promise<void> => {
 	const dir = projectDir({
 		...(props.cwd ? { cwd: props.cwd } : {}),
@@ -1798,7 +1799,7 @@ const maybeOfferConfigInit = async (
 	// The neon.ts (and its deps) now exist — pull env again so the local .env
 	// reflects the policy, matching how `link` pulls when a project already ships
 	// a neon.ts. Only meaningful when a branch was pinned (same guard as finalize).
-	if (summary.branch && summary.projectId && !props.deferEnvPull) {
+	if (summary?.branch && summary.projectId && !props.deferEnvPull) {
 		const { config: _offerConfig, ...rest } = props;
 		await autoPullEnvAfterPin(
 			{
