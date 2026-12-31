@@ -192,6 +192,8 @@ export {
 	resolveFunctionEnv,
 	splitFunctionEnv,
 } from "./lib/function-env.js";
+export type { FunctionLoad } from "./lib/function-load.js";
+export { checkFunctionLoad } from "./lib/function-load.js";
 export type { LoadConfigOptions, LoadedConfig } from "./lib/loader.js";
 export { loadConfigFromFile } from "./lib/loader.js";
 // ─── NeonApi types (needed by callers implementing their own adapters) ────────

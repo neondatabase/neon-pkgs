@@ -38,6 +38,7 @@ import {
 	type UpdateTriggerInput,
 } from "@neon/config";
 import type { FunctionBundler } from "./function-bundle.js";
+import { deploymentPollDelay, waitForFunctionLoad } from "./function-load.js";
 import { searchDatabaseName } from "./search-database.js";
 
 // Eager loading would evaluate esbuild for callers that provide their own bundler.
@@ -126,10 +127,11 @@ export interface PushConfigOptions {
 	/** Inject to deploy without this package loading esbuild. */
 	bundleFunction?: FunctionBundler;
 	/**
-	 * Wait for every function deployment this push submits to finish building, and throw
+	 * Wait until every function deployment this push submits is built and loads, and throw
 	 * when one fails or does not complete in time. Defaults to `true`. With `false`, the
 	 * push returns once each deployment is accepted, and a new function's URL answers 404
 	 * until its build finishes. Retargeting a custom domain always waits for its function.
+	 * When Neon can't be asked whether a function loads, the push adds a warning.
 	 */
 	waitForFunctionBuilds?: boolean;
 	/** Called once with the function slugs before waiting for their builds. */
@@ -523,6 +525,7 @@ export async function pushConfig(
 		await waitForFunctionBuilds(
 			ctx,
 			branch.id,
+			applied,
 			options.onWaitForFunctionBuilds,
 		);
 	}
@@ -1529,6 +1532,8 @@ function functionSlugFromIdentifier(identifier: string): string | undefined {
 
 type DeploymentOutcome =
 	| { kind: "completed" }
+	/** Built, but nothing says whether the function loads. */
+	| { kind: "unknown"; reason: string }
 	| { kind: "failed"; error?: string }
 	| { kind: "superseded"; currentId: number }
 	| {
@@ -1545,13 +1550,14 @@ async function pollFunctionDeployment(args: {
 	slug: string;
 	deploymentId: number;
 }): Promise<DeploymentOutcome> {
-	const intervalMs =
-		Number(process.env.NEON_FUNCTIONS_POLL_INTERVAL_MS) || 2000;
 	const timeoutMs =
 		Number(process.env.NEON_FUNCTIONS_POLL_TIMEOUT_MS) || 600_000;
 	const deadline = Date.now() + timeoutMs;
+	let attempt = 0;
 	const sleep = () =>
-		new Promise((resolve) => setTimeout(resolve, intervalMs));
+		new Promise((resolve) =>
+			setTimeout(resolve, deploymentPollDelay(attempt++)),
+		);
 	for (;;) {
 		let fn: NeonFunctionSnapshot;
 		try {
@@ -1573,7 +1579,9 @@ async function pollFunctionDeployment(args: {
 			return { kind: "superseded", currentId: dep.id };
 		}
 		if (dep !== undefined && dep.id === args.deploymentId) {
-			if (dep.status === "completed") return { kind: "completed" };
+			if (dep.status === "completed") {
+				return pollFunctionLoad(args, fn.invocationUrl);
+			}
 			if (dep.status === "failed") {
 				return dep.error === undefined
 					? { kind: "failed" }
@@ -1587,6 +1595,36 @@ async function pollFunctionDeployment(args: {
 		}
 		await sleep();
 	}
+}
+
+async function pollFunctionLoad(
+	args: Parameters<typeof pollFunctionDeployment>[0],
+	invocationUrl: string,
+): Promise<DeploymentOutcome> {
+	const { api, get, projectId, branchId, slug, deploymentId } = args;
+	// Empty when the branch has no host for its functions, so no request can reach one.
+	if (invocationUrl === "") return { kind: "completed" };
+	const load = api.checkBranchFunctionLoad;
+	if (!load) {
+		return {
+			kind: "unknown",
+			reason: "this NeonApi adapter does not implement checkBranchFunctionLoad",
+		};
+	}
+	const outcome = await waitForFunctionLoad({
+		deploymentId,
+		load: () => load.call(api, invocationUrl),
+		readDeployment: async () => {
+			try {
+				const fn = await get.call(api, projectId, branchId, slug);
+				return fn.currentDeployment;
+			} catch (err) {
+				if (isTransientReadError(err)) return undefined;
+				throw err;
+			}
+		},
+	});
+	return outcome.kind === "loaded" ? { kind: "completed" } : outcome;
 }
 
 function isTransientReadError(err: unknown): boolean {
@@ -1622,6 +1660,7 @@ async function waitForCompletedFunctionDeployment(args: {
 	const outcome = await pollFunctionDeployment({ ...args, get });
 	switch (outcome.kind) {
 		case "completed":
+		case "unknown":
 			return;
 		case "superseded":
 			throw new PlatformError(
@@ -1642,13 +1681,14 @@ async function waitForCompletedFunctionDeployment(args: {
 }
 
 /**
- * Waits for every deployment this apply submitted to finish building: until then the
- * invocation URL of a new function answers 404, and a failed build would otherwise be
- * reported as applied.
+ * Waits until every deployment this apply submitted is built and loads: until then the
+ * invocation URL of a new function answers 404, and a failed build or a function that
+ * can't load would otherwise be reported as applied.
  */
 async function waitForFunctionBuilds(
 	ctx: ApplyContext,
 	branchId: string,
+	applied: readonly AppliedChange[],
 	onWait: PushConfigOptions["onWaitForFunctionBuilds"],
 ): Promise<void> {
 	if (ctx.deploymentIdBySlug.size === 0) return;
@@ -1691,9 +1731,14 @@ async function waitForFunctionBuilds(
 					},
 				];
 			}
-			return result.value.kind === "completed"
-				? []
-				: [{ slug, deploymentId, outcome: result.value }];
+			if (result.value.kind === "completed") return [];
+			if (result.value.kind === "unknown") {
+				ctx.warnings.push(
+					`Function ${JSON.stringify(slug)} is deployed, but whether it loads is unknown: ${result.value.reason}. Call it to find out, or check its status with \`neon functions get ${slug} --project-id ${ctx.remoteProjectId} --branch ${branchId}\`.`,
+				);
+				return [];
+			}
+			return [{ slug, deploymentId, outcome: result.value }];
 		},
 	);
 	if (unfinished.length === 0) return;
@@ -1708,10 +1753,16 @@ async function waitForFunctionBuilds(
 				({ slug, deploymentId, outcome }) =>
 					`  • ${JSON.stringify(slug)} deployment ${deploymentId} ${describeUnfinished(outcome)}`,
 			),
+			...(unfinished.some(({ outcome }) => outcome.kind === "failed")
+				? [
+						"Fix it and deploy again. If it works locally, check that neon.ts declares every variable it reads, under `env` of the function.",
+					]
+				: []),
 		].join("\n"),
 		{
 			...(firstReadError ? { cause: firstReadError.reason } : {}),
 			details: {
+				applied: applied.filter(({ action }) => action !== "noop"),
 				deployments: unfinished.map(
 					({ slug, deploymentId, outcome }) => ({
 						slug,
@@ -1725,7 +1776,7 @@ async function waitForFunctionBuilds(
 }
 
 type UnfinishedOutcome =
-	| Exclude<DeploymentOutcome, { kind: "completed" }>
+	| Exclude<DeploymentOutcome, { kind: "completed" | "unknown" }>
 	| { kind: "unreadable"; error: string };
 
 type UnfinishedDeployment = {

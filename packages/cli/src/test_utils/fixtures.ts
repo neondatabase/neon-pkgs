@@ -213,7 +213,12 @@ export const test = originalTest.extend<Fixtures>({
 					try {
 						expect(code).toBe(options?.code ?? 0);
 						if (options.snapshot !== false) {
-							expect(output).toMatchSnapshot();
+							// The port of the mock server differs in every run.
+							expect(
+								output
+									.split(apiHost)
+									.join("http://mock-server"),
+							).toMatchSnapshot();
 						}
 						if (options.stderr !== undefined) {
 							expect(

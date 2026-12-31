@@ -2220,7 +2220,8 @@ describe("pushConfig", () => {
 				}),
 			);
 
-			expect(reads).toBe(3);
+			// The last read follows the check that the function loads.
+			expect(reads).toBe(4);
 			expect(
 				result.applied.find((c) => c.identifier === "function:fn1")
 					?.details?.invocationUrl,
@@ -2262,6 +2263,82 @@ describe("pushConfig", () => {
 					return true;
 				}),
 			);
+		});
+
+		test("fails the apply when a built function doesn't load", async () => {
+			const { api, projectId } = seededFake();
+			const error = "deployed bundle failed to load: KEY is not set.";
+			api.checkBranchFunctionLoad = async () => ({
+				kind: "failed",
+				error: "KEY is not set.",
+			});
+			stubFunctionDeploymentReads(api, "fn1", [
+				{ id: 1, status: "completed" },
+				{ id: 1, status: "completed" },
+				{ id: 1, status: "failed", error },
+			]);
+
+			await withFastFunctionPoll(() =>
+				expect(
+					pushConfig(helloConfig(), {
+						api,
+						projectId,
+						branchId: "br-main",
+					}),
+				).rejects.toSatisfy((err: unknown) => {
+					if (!(err instanceof PlatformError)) return false;
+					expect(err.message).toContain(
+						`"fn1" deployment 1 failed: ${error}`,
+					);
+					expect(err.message).toContain("deploy again");
+					expect(err.details).toMatchObject({
+						applied: [{ identifier: "function:fn1" }],
+						deployments: [{ slug: "fn1", kind: "failed", error }],
+					});
+					return true;
+				}),
+			);
+		});
+
+		test("warns when nothing says whether a built function loads", async () => {
+			const { api, projectId } = seededFake();
+			api.checkBranchFunctionLoad = async () => ({
+				kind: "unknown",
+				reason: "the network is closed",
+			});
+
+			const result = await withFastFunctionPoll(
+				() =>
+					pushConfig(helloConfig(), {
+						api,
+						projectId,
+						branchId: "br-main",
+					}),
+				{ timeoutMs: "20" },
+			);
+
+			expect(result.warnings).toEqual([
+				`Function "fn1" is deployed, but whether it loads is unknown: the network is closed. Call it to find out, or check its status with \`neon functions get fn1 --project-id ${projectId} --branch br-main\`.`,
+			]);
+		});
+
+		test("warns when the adapter cannot check whether a function loads", async () => {
+			const { api, projectId } = seededFake();
+			Object.defineProperty(api, "checkBranchFunctionLoad", {
+				value: undefined,
+			});
+
+			const { warnings } = await pushConfig(helloConfig(), {
+				api,
+				projectId,
+				branchId: "br-main",
+			});
+
+			expect(warnings).toEqual([
+				expect.stringContaining(
+					"does not implement checkBranchFunctionLoad",
+				),
+			]);
 		});
 
 		test("fails the apply when the build is still running at the timeout", async () => {
@@ -2307,7 +2384,7 @@ describe("pushConfig", () => {
 				}),
 			);
 
-			expect(reads).toBe(2);
+			expect(reads).toBe(3);
 		});
 
 		test("fails the apply when a status read is refused", async () => {
@@ -2391,7 +2468,7 @@ describe("pushConfig", () => {
 					return true;
 				}),
 			);
-			expect(fn1Reads).toBe(3);
+			expect(fn1Reads).toBe(4);
 		});
 
 		test("fails the apply when a newer deployment replaced this one", async () => {

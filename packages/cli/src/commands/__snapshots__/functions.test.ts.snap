@@ -6,7 +6,7 @@ exports[`functions > delete reports a friendly error when the function is missin
 
 exports[`functions > deploy (table) polls on the default schedule and prints one result without a completed line 1`] = `
 "Function tablefunc
-URL            https://tablefunc.functions.neon.tech
+URL            http://mock-server/function-hosts/tablefunc/
 Deployment ID  2
 Status         completed
 Runtime        nodejs24
@@ -121,7 +121,7 @@ status: completed
 memory_mib: 256
 runtime: nodejs24
 created_at: 2026-06-03T00:00:00Z
-invocation_url: https://newfunc.functions.neon.tech
+invocation_url: http://mock-server/function-hosts/newfunc/
 "
 `;
 
@@ -131,7 +131,7 @@ status: completed
 memory_mib: 256
 runtime: nodejs24
 created_at: 2026-06-03T00:00:00Z
-invocation_url: https://flaky.functions.neon.tech
+invocation_url: http://mock-server/function-hosts/flaky/
 "
 `;
 
@@ -155,7 +155,7 @@ status: completed
 memory_mib: 256
 runtime: nodejs24
 created_at: 2026-06-03T00:00:00Z
-invocation_url: https://redeploy.functions.neon.tech
+invocation_url: http://mock-server/function-hosts/redeploy/
 "
 `;
 

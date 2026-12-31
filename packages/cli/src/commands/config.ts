@@ -321,7 +321,7 @@ export const applyFlags = {
 	},
 	wait: {
 		describe:
-			"Wait for Function builds to finish. Use --no-wait to return once each deployment is accepted",
+			"Wait until each Function is built and loads. Use --no-wait to return once each deployment is accepted",
 		type: "boolean",
 		default: true,
 	},
@@ -2126,7 +2126,15 @@ export const applyCmd = async (props: ConfigProps): Promise<void> => {
 			const applied = err.details.applied;
 			const out = writer(props);
 			if (props.output === "json" || props.output === "yaml") {
-				out.end({ applied, error: err.message }, { fields: [] });
+				const { deployments } = err.details;
+				out.end(
+					{
+						applied,
+						...(deployments ? { deployments } : {}),
+						error: err.message,
+					},
+					{ fields: [] },
+				);
 			} else {
 				out.text(
 					`${renderAppliedChanges(applied, "Applied before failure", { color: props.color !== false })}\n`,
@@ -2424,7 +2432,7 @@ export const applyPolicyOnCreate = async (props: {
 };
 
 function logWaitForFunctionBuilds(slugs: readonly string[]): void {
-	log.info("Waiting for Function builds to finish: %s…", slugs.join(", "));
+	log.info("Waiting for Functions to build and load: %s…", slugs.join(", "));
 }
 
 /**

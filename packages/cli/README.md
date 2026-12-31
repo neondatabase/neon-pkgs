@@ -946,7 +946,14 @@ neon config plan --project-id polished-snowflake-12345678 --output json
 neon deploy --branch my-feature --update-existing
 ```
 
-`apply`, `deploy`, and `checkout` wait for every Function build they start to finish, up to 10 minutes, and print the function URLs only after that. A failed or unfinished build exits 1 with the platform's reason, after the other changes are applied. `--no-wait` on `apply` and `deploy` returns once each deployment is accepted; a new function's URL answers 404 until its build finishes.
+`apply`, `deploy`, and `checkout` wait until every Function they deploy is built, up to 10 minutes, and then check that it loads, with a request that Neon answers itself, so your handler doesn't run. If a Function throws while it loads, for example because a variable is missing, the command exits 1 after the other changes are applied and names each Function with the reason. That takes about 40 seconds, because Neon tries a second time before it goes back to the last deployment that worked:
+
+```text
+ERROR: These function deployments were not confirmed complete; every other plan step was applied:
+  • "feed" deployment 3 failed: deployed bundle failed to load: FEED_KEY is not set.
+```
+
+With `--output json`, stdout then has `applied`, `deployments` (each with `slug`, `deploymentId`, `kind` and `error`) and `error`. When the command can't reach the Function, for example from a network that only allows the Neon API, it exits 0 after 45 seconds with a warning that the result is unknown. `--no-wait` on `apply` and `deploy` returns once each deployment is accepted; a new function's URL answers 404 until its build finishes. `neon functions deploy` waits, checks and exits in the same way.
 
 Function deploys declared under `functions` are bundled with esbuild by default. A directory `source` is discovered as `index.ts`, then `index.js`, then `index.mjs`. Set `bundler: "none"` to ship a prebuilt directory as-is. `neon function deploy --no-bundle` is the same switch without a `neon.ts`.
 
