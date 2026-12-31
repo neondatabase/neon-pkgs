@@ -2171,6 +2171,20 @@ describe("env pull with a neon.ts that omits a service the file has", () => {
 			expect(await pullTwice(first)).toEqual(first);
 		});
 
+		it.each([
+			[
+				"a trailing slash",
+				`${urlOf("app", "ep-previous")}/`,
+				urlOf("app"),
+			],
+			["a reference", "${APP_DATA_API_URL}", "${APP_DATA_API_URL}"],
+		])("does not move a value with %s to another database", async (_, saved, expected) => {
+			const both = ["app", "neondb"];
+			expect(await urlsAfterPull(both, both, [line(saved)])).toEqual([
+				expected,
+			]);
+		});
+
 		it("fills an empty value for neondb or the only database", async () => {
 			expect(
 				await urlsAfterPull(
