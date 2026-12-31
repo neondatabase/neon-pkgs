@@ -569,19 +569,59 @@ export const formatScriptCommand = (
 		: undefined;
 };
 
-export const dependsOn = (dir: string, name: string): boolean => {
+export const dependsOn = (dir: string, name: string): boolean =>
+	declaredRange(dir, name) !== undefined;
+
+/** package.json fields a dependency can be declared in. */
+export const DEPENDENCY_FIELDS = [
+	"dependencies",
+	"devDependencies",
+	"peerDependencies",
+	"optionalDependencies",
+] as const;
+
+/** Where a package manager that runs in `dir` installs to: the nearest package.json at or above. */
+export const manifestDir = (dir: string): string => {
+	if (existsSync(join(dir, "package.json"))) return dir;
+	const parent = dirname(dir);
+	return parent === dir ? dir : manifestDir(parent);
+};
+
+/** What `dir` declares for a package, such as `^1.2.0`. */
+export const declaredRange = (
+	dir: string,
+	name: string,
+): string | undefined => {
 	const manifest = readManifest(dir);
-	return [manifest?.dependencies, manifest?.devDependencies].some(
-		(section) => isRecord(section) && section[name] !== undefined,
-	);
+	for (const field of DEPENDENCY_FIELDS) {
+		const section = manifest?.[field];
+		const range = isRecord(section) ? section[name] : undefined;
+		if (range !== undefined) return String(range);
+	}
+	return undefined;
+};
+
+/** The version in the nearest `node_modules` at or above `dir`. */
+export const installedVersion = (
+	dir: string,
+	name: string,
+): string | undefined => {
+	const version = readManifest(join(dir, "node_modules", name))?.version;
+	if (typeof version === "string") return version;
+	const parent = dirname(dir);
+	return parent === dir ? undefined : installedVersion(parent, name);
 };
 
 /** The `name@version` pins whose package `dir` does not declare in any version. */
 export const undeclaredPackages = (
 	dir: string,
 	pins: readonly string[],
-): string[] =>
-	pins.filter((pin) => !dependsOn(dir, pin.slice(0, pin.lastIndexOf("@"))));
+): string[] => pins.filter((pin) => !dependsOn(dir, splitPin(pin).name));
+
+export const splitPin = (pin: string) => {
+	const at = pin.lastIndexOf("@");
+	return { name: pin.slice(0, at), pinned: pin.slice(at + 1) };
+};
 
 export const commandEnv = (
 	overlay: NodeJS.ProcessEnv | undefined,
