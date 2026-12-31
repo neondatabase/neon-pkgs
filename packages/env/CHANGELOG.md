@@ -1,5 +1,50 @@
 # @neondatabase/env
 
+## 2.2.3
+
+### Patch Changes
+
+- Updated dependencies [d71ce81]
+  - @neon/config@1.20.2
+
+## 2.2.2
+
+### Patch Changes
+
+- @neon/config@1.20.1
+
+## 2.2.1
+
+### Patch Changes
+
+- Updated dependencies [85919da]
+  - @neon/config@1.20.0
+
+## 2.2.0
+
+### Minor Changes
+
+- ec379e0: `neon env pull`, `neon dev`, and `fetchEnv` return `NEON_REALTIME_URL` as `https://`, the same value Neon Functions get, instead of `wss://`. This release of `@neon/realtime` opens either form as `wss://`. With `@neon/realtime` 0.3.0 or earlier, an `https://` URL leaves the client in `connecting` in Chrome before 125, Firefox before 124, and Safari before 17.3: upgrade `@neon/realtime`, or change the scheme to `wss://`.
+
+## 2.1.32
+
+### Patch Changes
+
+- Updated dependencies [0a9b692]
+  - @neon/config@1.19.0
+
+## 2.1.31
+
+### Patch Changes
+
+- @neon/config@1.18.2
+
+## 2.1.30
+
+### Patch Changes
+
+- @neon/config@1.18.1
+
 ## 2.1.29
 
 ### Patch Changes

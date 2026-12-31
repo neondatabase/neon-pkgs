@@ -4775,9 +4775,9 @@ export const operationFactories = {
 				inputSchema: z.strictObject({
 	"project_id": zod.zRegisterProjectBranchCustomDomainPath.shape["project_id"].describe("Project id."),
 	"branch_id": zod.zRegisterProjectBranchCustomDomainPath.shape["branch_id"].describe("A br-... id, not a name."),
-	"domain": zod.zRegisterProjectBranchCustomDomainBody.shape["domain"],
-	"entity_type": zod.zRegisterProjectBranchCustomDomainBody.shape["entity_type"],
-	"entity_id": zod.zRegisterProjectBranchCustomDomainBody.shape["entity_id"].describe("The function slug from {{functions.list}}."),
+	"domain": zod.zRegisterProjectBranchCustomDomainBody.shape["domain"].describe("A hostname you own, e.g. docs.example.com."),
+	"entity_type": zod.zRegisterProjectBranchCustomDomainBody.shape["entity_type"].describe("Use function."),
+	"entity_id": zod.zRegisterProjectBranchCustomDomainBody.shape["entity_id"].describe("The function slug."),
 }),
 				annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
 				requiresApproval: true,

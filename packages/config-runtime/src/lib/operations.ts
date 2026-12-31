@@ -17,7 +17,12 @@ import {
 	type PulledBranchConfig,
 	pullConfig,
 } from "./pull-config.js";
-import { type PushConfigOptions, pushConfig } from "./push-config.js";
+import {
+	assertDeployableAuth,
+	type PushConfigOptions,
+	pushConfig,
+	requireAuthApi,
+} from "./push-config.js";
 
 /**
  * Where to run the operation and how to authenticate. Filesystem- and env-agnostic: the
@@ -54,6 +59,7 @@ export interface ApplyOptions extends ConfigOperationOptions {
 	 * settings) on the selected branch. Without it, drift is reported as a conflict.
 	 */
 	updateExisting?: boolean;
+	resendAuthSecrets?: PushConfigOptions["resendAuthSecrets"];
 	/** Auto-confirm applying to a branch marked `protected` on Neon. */
 	allowProtectedBranch?: boolean;
 	/** Asked before a protected-branch push or an override. See {@link PushConfigOptions.confirm}. */
@@ -76,7 +82,7 @@ export interface ApplyOptions extends ConfigOperationOptions {
  */
 export async function inspect(
 	options: ConfigOperationOptions &
-		Pick<PullConfigOptions, "realtime" | "search">,
+		Pick<PullConfigOptions, "realtime" | "search" | "authSettings">,
 ): Promise<PulledBranchConfig> {
 	return pullConfig({
 		projectId: options.projectId,
@@ -86,6 +92,7 @@ export async function inspect(
 		...(options.apiHost ? { apiHost: options.apiHost } : {}),
 		...(options.realtime === false ? { realtime: false } : {}),
 		...(options.search === true ? { search: true } : {}),
+		...(options.authSettings === true ? { authSettings: true } : {}),
 	});
 }
 
@@ -105,8 +112,6 @@ export async function plan(
 	return pushConfig(config, {
 		...options,
 		dryRun: true,
-		// Surface the full would-apply list as plan steps without mutating anything.
-		updateExisting: true,
 	});
 }
 
@@ -132,6 +137,7 @@ export async function apply(
 		...(options.apiKey ? { apiKey: options.apiKey } : {}),
 		...(options.apiHost ? { apiHost: options.apiHost } : {}),
 		...(options.updateExisting ? { updateExisting: true } : {}),
+		resendAuthSecrets: options.resendAuthSecrets,
 		...(options.allowProtectedBranch ? { allowProtectedBranch: true } : {}),
 		...(options.confirm ? { confirm: options.confirm } : {}),
 		...(options.beforeMutations
@@ -218,6 +224,7 @@ export async function createBranch(
 	config: Config,
 	options: CreateBranchOptions,
 ): Promise<CreateBranchResult> {
+	assertDeployableAuth(config.auth);
 	// A missing required Function env value fails before the branch is created.
 	assertFunctionEnv(config, {
 		name: options.branchName,
@@ -245,6 +252,7 @@ export async function createBranch(
 		name: branchName,
 		exists: false,
 	});
+	if (resolved.authSettings) requireAuthApi(api);
 	const parentId = resolveParentBranchId(
 		resolved.parent,
 		branches,
@@ -303,6 +311,7 @@ export async function createBranch(
 			api,
 			branchExists: false,
 			updateExisting: true,
+			resendAuthSecrets: false,
 			allowProtectedBranch: true,
 			...(options.apiHost ? { apiHost: options.apiHost } : {}),
 			...(options.functionCacheDir

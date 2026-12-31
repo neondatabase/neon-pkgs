@@ -569,8 +569,8 @@ export const pull = async (
  * The function form reads the branch's listing facts (`isDefault`, …), which the id-only
  * ref `link` and `checkout` pass does not carry, so only then is the branch looked up.
  */
-const listedEnvFiles = async (
-	props: EnvPullProps,
+export const listedEnvFiles = async (
+	props: Pick<EnvPullProps, "apiClient" | "projectId">,
 	policy: LoadedConfig,
 	branch: ResolvedBranchRef,
 	passedRef: boolean,
@@ -675,7 +675,7 @@ const isNeonStorageEndpoint = (endpoint: string): boolean =>
 
 /** The other branch whose storage endpoint the file holds, when this pull wrote none. */
 const otherBranchStorage = (
-	existingEnv: Record<string, string>,
+	existingEnv: NodeJS.Dict<string>,
 	neonVars: Record<string, string>,
 	branchId: string,
 ): string | undefined => {
@@ -684,6 +684,20 @@ const otherBranchStorage = (
 	const owner = neonStorageBranch(existingEnv[endpointKey] ?? "");
 	return owner !== undefined && owner !== branchId ? owner : undefined;
 };
+
+/** The keys in `env` that Neon sets for a branch and `neonVars`, resolved for `branchId`, lacks. */
+export const staleBranchKeys = (
+	env: NodeJS.Dict<string>,
+	neonVars: Record<string, string>,
+	branchId: string,
+): string[] =>
+	[
+		...NEON_OWNED_ENV_KEYS,
+		...Object.keys(env).filter(isLegacyFunctionBaseUrlKey),
+		...(otherBranchStorage(env, neonVars, branchId)
+			? STALE_STORAGE_KEYS
+			: []),
+	].filter((key) => env[key] !== undefined && neonVars[key] === undefined);
 
 /**
  * Prevents scoped or unavailable services from pruning values they did not resolve. A pull

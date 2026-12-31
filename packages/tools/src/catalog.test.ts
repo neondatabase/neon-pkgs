@@ -311,6 +311,16 @@ describe("special mappings", () => {
 		});
 
 		expect(result).toEqual({ data: body });
+		expect(tool.outputSchema.safeParse(result.data).success).toBe(true);
+		expect(
+			tool.outputSchema.safeParse({
+				status: "success",
+				data: {
+					resultType: "streams",
+					result: [{ stream: {}, values: [["1", "line", "extra"]] }],
+				},
+			}).success,
+		).toBe(false);
 		const url = new URL(requests[0].url);
 		expect(url.pathname).toBe(
 			"/telemetry/v1/projects/p-1/branches/br-1/loki/api/v1/query_range",
@@ -322,35 +332,51 @@ describe("special mappings", () => {
 		});
 	});
 
-	test("types Loki count matrices in the output schema", async () => {
+	test.each([
+		undefined,
+		60,
+		"1m",
+	])("forwards Loki step %s and types the count matrix", async (step) => {
 		const body = {
 			status: "success",
 			data: {
 				resultType: "matrix",
 				result: [
 					{
-						metric: { severity_text: "INFO" },
-						values: [[1797461410.3326488, "3"]],
+						metric: { severity_text: "ERROR" },
+						values: [
+							[1793491200.5, "9007199254740993"],
+							[1793491320.5, "2"],
+						],
 					},
 				],
 			},
+			warnings: ["partial response"],
 		};
+		const requests: Request[] = [];
 		const tools = createNeonTools({
 			apiKey: "test-key",
 			tools: ["logs.loki.queryRange"] as const,
-			fetch: async () => jsonResponse(body),
+			fetch: async (input, init) => {
+				requests.push(new Request(input, init));
+				return jsonResponse(body);
+			},
 		});
 		const tool = tools["logs.loki.queryRange"];
 		const result = await tool.execute({
 			project_id: "p-1",
 			branch_id: "br-1",
 			query: 'sum by (severity_text) (count_over_time({entity_type="function"}[1m]))',
+			step,
 		});
 
 		expect(result).toEqual({ data: body });
 		expect(tool.outputSchema.safeParse(result.data).success).toBe(true);
+		expect(new URL(requests[0].url).searchParams.get("step")).toBe(
+			step === undefined ? null : String(step),
+		);
 		const reversed = structuredClone(body);
-		reversed.data.result[0].values = [["3", 1797461410.3326488]];
+		reversed.data.result[0].values = [["2", 1793491320.5]];
 		expect(tool.outputSchema.safeParse(reversed).success).toBe(false);
 	});
 

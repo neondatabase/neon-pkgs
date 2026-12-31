@@ -1,5 +1,57 @@
 # @neon/tools
 
+## 4.1.1
+
+### Patch Changes
+
+- b10bdf0: When a project has no room for another root branch, creating a schema-only branch or restoring a snapshot now fails with a message that says which branches count toward the limit and how to make room. Before, it said only `root branches limit exceeded`. The `branches.delete` tool no longer says that root branches can't be deleted.
+- Updated dependencies [26bce2e]
+- Updated dependencies [b10bdf0]
+  - @neon/sdk@8.1.0
+  - @neon/effect@0.6.3
+
+## 4.1.0
+
+### Minor Changes
+
+- fc32a13: `branches.create` accepts `schema_only: true`, which copies the parent's schema without its rows. It works with `parent_id`, `parent_lsn`, `parent_timestamp`, and `compute`, and rejects `no_compute`.
+
+## 4.0.2
+
+### Patch Changes
+
+- 6163211: `resources.search`, `migrations.prepare` and `queryTuning.prepare` now retry their shared-projects and branch-creation requests: on `423`, `429` and `503`, and once when an OAuth token is rejected.
+- Updated dependencies [6163211]
+  - @neon/sdk@8.0.2
+  - @neon/effect@0.6.2
+
+## 4.0.1
+
+### Patch Changes
+
+- aaedecf: The `functions.customDomains.register` tool now explains when an organization-owned project is required and which TXT record to publish before registration if DNS verification is enforced.
+- Updated dependencies [aaedecf]
+  - @neon/sdk@8.0.1
+  - @neon/effect@0.6.1
+
+## 4.0.0
+
+### Major Changes
+
+- cccecff: Add `step` to Loki range queries in `neon.logs.loki.queryRange({ step })` and the `logs.loki.queryRange` tool. `LokiQueryRangeResponse.data` is now a union of `streams` and `matrix` results, with histogram series typed as `LokiMetricSeries`; check `data.resultType` (`result.data.data.resultType` for tool results) before reading `stream` or `metric` labels.
+
+### Patch Changes
+
+- Updated dependencies [cccecff]
+  - @neon/sdk@8.0.0
+  - @neon/effect@0.6.0
+
+## 3.4.2
+
+### Patch Changes
+
+- 1c5c5f9: `schema.describeTable` (`describe_table_schema` over MCP) now lists the indexes of a partitioned table and of a materialized view. It returned an empty `indexes` list for both.
+
 ## 3.4.1
 
 ### Patch Changes

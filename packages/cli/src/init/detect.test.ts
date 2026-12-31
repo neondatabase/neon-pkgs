@@ -1,3 +1,4 @@
+import { PlatformError, ErrorCode as PlatformErrorCode } from "@neon/config";
 import { recordCredentialInputs } from "@neon-internals/cli-core/auth_selection";
 import { describe, expect, test } from "vitest";
 import { NeonApiError } from "../api.js";
@@ -371,6 +372,11 @@ describe("init funnel payloads", () => {
 describe("initErrorCode", () => {
 	test.each([
 		["a plain error", new Error("something unexpected"), "UNKNOWN_ERROR"],
+		[
+			"a config that does not load",
+			new PlatformError(PlatformErrorCode.ConfigLoadFailed, "failed"),
+			"PLATFORM_CONFIG_LOAD_FAILED",
+		],
 		[
 			"a plugins CLI failure",
 			new Error("plugins CLI failed."),

@@ -531,6 +531,49 @@ describe.sequential("e2e — @neon/tools SQL tools", () => {
 		}
 	});
 
+	it("schema.describeTable lists the indexes of a partitioned table, each partition, and a materialized view", async () => {
+		await run(
+			"CREATE TABLE events (id int PRIMARY KEY, kind text) PARTITION BY RANGE (id)",
+		);
+		try {
+			await run(
+				"CREATE TABLE events_1 PARTITION OF events FOR VALUES FROM (0) TO (1000)",
+			);
+			await run("CREATE INDEX events_kind_idx ON events (kind)");
+			await run("CREATE INDEX events_1_only_idx ON events_1 (kind, id)");
+			const indexNames = async (tableName: string) => {
+				const { data } = await tools["schema.describeTable"].execute({
+					project_id: projectId,
+					table_name: tableName,
+				});
+				return data.raw.indexes.map((index) => index.name).sort();
+			};
+
+			expect(await indexNames("events")).toEqual([
+				"events_kind_idx",
+				"events_pkey",
+			]);
+			expect(await indexNames("events_1")).toEqual([
+				"events_1_kind_idx",
+				"events_1_only_idx",
+				"events_1_pkey",
+			]);
+
+			await run(
+				"CREATE MATERIALIZED VIEW event_kinds AS SELECT DISTINCT kind FROM events",
+			);
+			await run(
+				"CREATE INDEX event_kinds_kind_idx ON event_kinds (kind)",
+			);
+			expect(await indexNames("event_kinds")).toEqual([
+				"event_kinds_kind_idx",
+			]);
+		} finally {
+			await run("DROP MATERIALIZED VIEW IF EXISTS event_kinds");
+			await run("DROP TABLE events");
+		}
+	});
+
 	it("schema.describeTable resolves mixed-case names as schema.listTables returns them, and refuses a name two tables match", async () => {
 		await run('CREATE TABLE "User" (id int PRIMARY KEY, email text)');
 		await run('CREATE SCHEMA "Auth"');
@@ -1309,6 +1352,40 @@ describe.sequential("e2e — @neon/tools SQL tools", () => {
 			expect(recovered.data.rows).toEqual([{ id: 1 }]);
 		}
 		expect((await run("SELECT id FROM recovery")).data.rows).toEqual([]);
+	});
+
+	it("branches.create with schema_only copies tables without rows, at the latest schema or an LSN", async () => {
+		await run("CREATE TABLE schema_only_before AS SELECT 1 AS id");
+		const { data } = await run(
+			"SELECT pg_current_wal_flush_lsn()::text AS lsn",
+		);
+		const { lsn } = data.rows[0];
+		if (typeof lsn !== "string") {
+			throw new Error("Expected an LSN from the parent");
+		}
+		await run("CREATE TABLE schema_only_after AS SELECT 1 AS id");
+		for (const { point, laterTable } of [
+			{ point: {}, laterTable: "schema_only_after" },
+			{ point: { parent_lsn: lsn }, laterTable: null },
+		]) {
+			const { data: branch } = await tools["branches.create"].execute({
+				project_id: projectId,
+				schema_only: true,
+				...point,
+			});
+			expect(branch.parent_id).toBeUndefined();
+			const copied = await tools["sql.run"].execute({
+				project_id: projectId,
+				branch_id: branch.id,
+				sql: "SELECT (SELECT count(*)::int FROM schema_only_before) AS rows, to_regclass('schema_only_after')::text AS later_table",
+			});
+			expect(copied.data.rows).toEqual([
+				{ rows: 0, later_table: laterTable },
+			]);
+		}
+		expect(
+			(await run("SELECT id FROM schema_only_before")).data.rows,
+		).toEqual([{ id: 1 }]);
 	});
 });
 

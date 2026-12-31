@@ -1,5 +1,149 @@
 # neon
 
+## 9.26.0
+
+### Minor Changes
+
+- ebbb92e: `neon link --branch <name> --create` links a project and checks out a new branch in one step, also for a project that the same command creates with `--project-name` and `--region-id`.
+
+### Patch Changes
+
+- 8580c63: `neon checkout <name> --create` now creates the branch when none of the variables that your Functions require is set. It applies the rest of `neon.ts`, leaves out the Functions and their triggers, and names the variables in a warning. With `--env`, or with some of the variables set, a missing one is still an error.
+- d3804db: `neon env pull`, `deploy`, `link`, `checkout` and the other commands that pull variables no longer write a `.env` file whose content stays the same. A dev server that watches the file, such as Vite, keeps running, and open pages keep their state.
+- d71ce81: When Realtime isn't available for a project, the error of `neon deploy`, `neon env pull` and other commands names the project's region, says what to do and links to the availability by region, instead of asking you to check the project and the API key.
+- Updated dependencies [d71ce81]
+  - @neon/config@1.20.2
+  - @neon/config-runtime@1.18.4
+
+## 9.25.2
+
+### Patch Changes
+
+- f635bb4: A signed-in command whose request is answered 401 sends it once more after a second, because the Neon API can reject a valid token for a moment. Before, the CLI refreshed the login on the first 401. A 401 to an API key (`napi_…`) is still reported at once.
+- Updated dependencies [6163211]
+  - @neon/sdk@8.0.2
+  - @neon/config@1.20.1
+  - @neon/config-runtime@1.18.3
+
+## 9.25.1
+
+### Patch Changes
+
+- f3618e5: Update `semver` and `diff` to versions that fix published security advisories.
+- f2ff6ec: A prebuilt function (`--no-bundle`, or `bundler: "none"`) whose source has a file over 2 GiB fails with an error that names the file. Before, it failed with `File size (...) is greater than 2 GiB`.
+- Updated dependencies [f2ff6ec]
+  - @neon/config-runtime@1.18.2
+
+## 9.25.0
+
+### Minor Changes
+
+- 85919da: `preview.realtime.allowedOrigins` in `neon.ts` can be a function of the branch that returns the list, such as `(branch) => branch.isDefault ? ["https://app.example.com"] : ["*"]`. With a function, `neon checkout` gives a new branch its own list instead of its parent's.
+
+### Patch Changes
+
+- b6438fc: `neon dev` no longer stops with `Cannot find package 'hono'` when the CLI was installed with `npm install --legacy-peer-deps`.
+- f78d4e4: `neon dev` answers a request with a backslash in its path with 400, instead of passing it to the Function with a slash. This updates `hono` and `@hono/node-server` to versions that fix published security advisories.
+- Updated dependencies [85919da]
+  - @neon/config@1.20.0
+  - @neon/config-runtime@1.18.1
+
+## 9.24.0
+
+### Minor Changes
+
+- ec379e0: `neon env pull`, `neon dev`, and `fetchEnv` return `NEON_REALTIME_URL` as `https://`, the same value Neon Functions get, instead of `wss://`. This release of `@neon/realtime` opens either form as `wss://`. With `@neon/realtime` 0.3.0 or earlier, an `https://` URL leaves the client in `connecting` in Chrome before 125, Firefox before 124, and Safari before 17.3: upgrade `@neon/realtime`, or change the scheme to `wss://`.
+
+### Patch Changes
+
+- Updated dependencies [ec379e0]
+  - @neon/realtime@0.3.1
+
+## 9.23.0
+
+### Minor Changes
+
+- 0a9b692: Configure Managed Better Auth in `neon.ts` with Better Auth options such as `auth.emailAndPassword.requireEmailVerification`. Preview changes with `neon config plan` and apply them with `neon deploy`.
+
+### Patch Changes
+
+- 6b049e3: Avoid repeating billing guidance in spending-limit errors.
+- Updated dependencies [0a9b692]
+  - @neon/config@1.19.0
+  - @neon/config-runtime@1.18.0
+
+## 9.22.5
+
+### Patch Changes
+
+- 0a375f5: `neon mcp --category` now accepts `endpoints`, `snapshots`, `functions`, `storage`, and `realtime`, the five categories mcp.neon.tech serves that the CLI rejected.
+
+## 9.22.4
+
+### Patch Changes
+
+- 1ecac1b: The browser now confirms when you’re signed in to the Neon CLI and makes it clear you can close the tab. A separate, optional prompt helps you set up Neon skills and the Neon MCP Server in your coding agent.
+- 45a4069: `neon functions deploy --no-bundle` and `neon deploy` with `bundler: "none"` now preserve executable files in prebuilt Node.js functions. Mark a bundled tool executable before deploying it. The ZIP stores executable files as `0755` and other files as `0644`, without special permission bits. Redeploy the code to update an existing function.
+
+  In `@neon/config-runtime`, the file map from `bundleAsIs` records each file's mode, and `zipFunctionBundle` and `buildFunctionBundle` write it. Bytes you replace or copy in that map ship without an executable bit, as an inline bundler's files always have.
+
+- 4391f34: Python function deploys now support up to 262,144 files, the same limit as Node.js. The CLI writes ZIP64 archives starting at 65,535 files instead of rejecting them. Files keep their Unix modes as before, so console scripts stay executable.
+- Updated dependencies [45a4069]
+- Updated dependencies [4391f34]
+- Updated dependencies [aaedecf]
+  - @neon/config-runtime@1.17.3
+  - @neon/sdk@8.0.1
+  - @neon/config@1.18.2
+
+## 9.22.3
+
+### Patch Changes
+
+- Updated dependencies [aaa2980]
+- Updated dependencies [aaa2980]
+- Updated dependencies [aaa2980]
+- Updated dependencies [2a8cddc]
+- Updated dependencies [aaa2980]
+- Updated dependencies [aaa2980]
+- Updated dependencies [84cb577]
+- Updated dependencies [84cb577]
+- Updated dependencies [27f64ff]
+- Updated dependencies [080d984]
+- Updated dependencies [aaa2980]
+- Updated dependencies [1c71dec]
+  - @neon/realtime@0.3.0
+
+## 9.22.2
+
+### Patch Changes
+
+- ea8d50d: `neon checkout --project-id` now writes the target project's organization to `.neon` when switching projects and removes the previous organization for personal projects. If `.neon` already lists the wrong organization, run `neon link --project-id <id> --branch <branch> --no-env-pull` to repair it without updating local env files.
+- a9694b2: `neon deploy`, `neon config apply` and `pushConfig` preserve existing Data API settings omitted from `neon.ts` when updating other settings. The CLI confirmation shows only declared settings.
+- 770d2d4: `neon dev` now removes inherited variables such as `constructor` and `toString` when their optional `neon.ts` declarations resolve to an empty or undefined value. `onUndefined: "skip"` keeps the inherited value.
+- 22d352c: `neon env pull` now rejects an empty `--file` argument instead of updating the default dotenv file. The summary keeps paths like `..env` and `..app/.env` relative to the working directory.
+- 91d9565: `neon config init` preserves quotes and backslashes in generated settings. Line breaks in branch and function names no longer prevent `neon.ts` from loading.
+- Updated dependencies [a9694b2]
+  - @neon/config-runtime@1.17.2
+
+## 9.22.1
+
+### Patch Changes
+
+- 54c3cbc: `neon deploy --env` and every other command that reads a dotenv file now drop a `#` comment that follows a value, as dotenv and `node --env-file` do: `KEY="value" # note` reads as `value` and `PORT=587 # TLS` as `587`. A `#` after whitespace starts a comment even right after `=`, so `TITLE=Issue #5` now reads as `Issue` and `COLOR= #fff` as empty; quote the value to keep it (`TITLE="Issue #5"`). A `#` with no whitespace before it stays in an unquoted value, so `p#ss` still reads as `p#ss`.
+
+## 9.22.0
+
+### Minor Changes
+
+- 8ae4276: Add `neon logs loki --step` for the spacing between histogram points, as seconds (`60`) or a Prometheus duration (`1m`).
+
+### Patch Changes
+
+- Updated dependencies [cccecff]
+  - @neon/sdk@8.0.0
+  - @neon/config@1.18.1
+  - @neon/config-runtime@1.17.1
+
 ## 9.21.0
 
 ### Minor Changes

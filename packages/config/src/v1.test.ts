@@ -60,7 +60,9 @@ describe("@neon/config public value surface", () => {
 			  "PlatformError",
 			  "PushAbortedError",
 			  "PushConflictError",
+			  "assertAuthCredentials",
 			  "assertFunctionEnv",
+			  "authUpdates",
 			  "authoredAiGateway",
 			  "authoredBuckets",
 			  "authoredFunctions",
@@ -111,6 +113,8 @@ describe("@neon/config public value surface", () => {
 	test("the `schemas` namespace is stable", () => {
 		expect(Object.keys(schemas).sort()).toMatchInlineSnapshot(`
 			[
+			  "auth",
+			  "authInput",
 			  "branchTuning",
 			  "bucket",
 			  "computeSettings",

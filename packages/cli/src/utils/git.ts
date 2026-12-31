@@ -35,7 +35,7 @@ ${GIT_HOOK_ENV_FLAG}=1 neon git sync --quiet || true
 `;
 
 /** Run a git command, returning trimmed stdout, or `undefined` on any failure. */
-const git = (args: string[], cwd: string): string | undefined => {
+export const git = (args: string[], cwd: string): string | undefined => {
 	try {
 		return execFileSync("git", args, {
 			cwd,

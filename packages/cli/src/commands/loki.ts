@@ -11,6 +11,7 @@ type LokiProps = BranchScopeProps & {
 	since?: string;
 	start?: string;
 	end?: string;
+	step?: string;
 	limit?: number;
 	direction?: "forward" | "backward";
 };
@@ -60,7 +61,7 @@ const validate = (props: LokiProps) => {
 		rangeQuery(props);
 		return;
 	}
-	for (const name of ["limit", "direction"] as const) {
+	for (const name of ["limit", "direction", "step"] as const) {
 		if (props[name] !== undefined) {
 			throw new Error(
 				`--${name} applies only to --endpoint query_range.`,
@@ -112,9 +113,15 @@ export const builder = (argv: yargs.Argv) =>
 				type: "string",
 				coerce: single("end"),
 			},
+			step: {
+				describe:
+					"Spacing between histogram points (query_range only), as seconds (60) or a Prometheus duration (1m); omit for automatic spacing",
+				type: "string",
+				coerce: single("step"),
+			},
 			limit: {
 				describe:
-					"Maximum number of log lines (query_range only); the server enforces its cap",
+					"Maximum log lines for log queries (query_range only); the server enforces its cap",
 				type: "number",
 				coerce: limit,
 			},
@@ -148,6 +155,10 @@ export const builder = (argv: yargs.Argv) =>
 			'$0 logs loki \'{entity_type="function"} |= "error"\' --since 30m --limit 100',
 			"Query function logs with a bounded time window and line count",
 		)
+		.example(
+			"$0 logs loki 'sum by (severity_text) (count_over_time({entity_type=\"function\"}[1m]))' --since 30m --step 1m",
+			"Count function logs by severity at one-minute intervals",
+		)
 		.example("$0 logs loki --endpoint labels", "Discover stream labels")
 		.example(
 			"$0 logs loki --endpoint label/service_name/values --since 6h",
@@ -163,9 +174,9 @@ export const builder = (argv: yargs.Argv) =>
 		)
 		.epilogue(
 			[
-				"query_range requires a LogQL query and accepts --since, --start, --end, --limit and --direction. labels and label/<name>/values accept the time bounds and an optional stream selector without line filters. Use entity_type, not source, in Loki selectors.",
-				"Output: --output json (default) or --output yaml. For log queries, data.result groups lines by stream labels; each values entry is [timestamp, line], with timestamps kept as nanosecond strings. There is no continuation cursor: a result with --limit lines, or the server's cap of 10,000, may be incomplete, and the cap adds no warnings entry. Narrow the time window or selector to retrieve complete results.",
-				'Neon supports stream selectors, line filters and string metadata filters such as {entity_type="pg_endpoint"} | log_source="postgres". The one metric form is sum by (<stream labels>) (count_over_time(<log query>[<interval>])), which returns data.resultType "matrix" with [unix_seconds, "count"] pairs. Each point counts the <interval> before it: size the interval to about 1/60 of the window and read the trend rather than adding points up. Other metric queries, parser stages, live tailing and instant queries are unsupported.',
+				"query_range requires a LogQL query and accepts --since, --start, --end, --step, --limit and --direction. labels and label/<name>/values accept the time bounds and an optional stream selector without line filters. Use entity_type, not source, in Loki selectors.",
+				"Output: --output json (default) or --output yaml. Log queries return data.resultType=streams: data.result groups lines by stream labels with [nanosecond string, line] values. Histograms return data.resultType=matrix with metric labels and [numeric Unix seconds, count string] values. A missing point means no matching lines in the <duration> before it. Log streams have no continuation cursor: a result hitting --limit or the server's cap of 10,000 may be incomplete, even without warnings. Check warnings for row-cap truncation. Narrow the time window or selector to reduce results.",
+				'Neon supports stream selectors, line filters and string-metadata filters such as {entity_type="pg_endpoint"} | log_source="postgres", plus only this histogram form: sum by (<labels>) (count_over_time(<log query>[<duration>])). Grouping labels: service_name, severity_text, scope_name, entity_type, level, detected_level (or an empty list). Each point counts the preceding <duration>. Set --step to the same <duration> for counts that do not overlap and can be added up; without --step the server picks the spacing, so points can overlap or leave time uncounted. Other metric expressions, parser/format stages, live tailing and instant queries are unsupported.',
 				"For structured filters, human-readable tables and cursor pagination, use neon logs query --help.",
 				"Uses /telemetry/v1 on the origin selected by --api-host or NEON_API_HOST. Availability depends on the project's region and telemetry rollout. See https://neon.com/docs/cli/logs#loki-read-api",
 			].join("\n\n"),
@@ -188,6 +199,7 @@ export const handler = async (props: LokiProps) => {
 			? loki.queryRange({
 					...scope,
 					query: rangeQuery(props),
+					step: props.step,
 					limit: props.limit,
 					direction: props.direction,
 				})

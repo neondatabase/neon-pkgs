@@ -383,6 +383,34 @@ describe("functions", () => {
 		);
 	});
 
+	test("deploy reports the target's lower ZIP limit on HTTP 413", async ({
+		testCliCommand,
+	}) => {
+		await testCliCommand(
+			[
+				"functions",
+				"deploy",
+				"oversize",
+				"--src",
+				fnDir,
+				"--project-id",
+				"test-project-123456",
+				"--branch",
+				"main",
+			],
+			{
+				mockDir: "single_org",
+				code: 1,
+				snapshot: false,
+				stdout: "",
+				env: { NEON_ESBUILD_PATH: esbuildBin },
+				stderr: expect.stringContaining(
+					"compressed ZIP exceeds the 32 MiB limit",
+				),
+			},
+		);
+	});
+
 	test("deploy --wait exits 1 when the deployment fails", async ({
 		testCliCommand,
 	}) => {

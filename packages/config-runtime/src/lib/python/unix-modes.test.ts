@@ -1,8 +1,15 @@
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	mkdtempSync,
+	renameSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { bundleMode, runsOnLinux } from "./unix-modes.js";
+import { bundleMode, fileHandleMode, runsOnLinux } from "./unix-modes.js";
 
 let root: string;
 beforeEach(() => {
@@ -59,5 +66,35 @@ describe("bundleMode", () => {
 		await expect(
 			bundleMode(file("mod.py", "x = 1\n", 0o755), "win32"),
 		).resolves.toBe(0o644);
+	});
+});
+
+describe("fileHandleMode", () => {
+	test("on macOS and Linux, takes the mode of the open file, even after its path is replaced", async () => {
+		const path = file("tool", "#!/bin/sh\n", 0o750);
+		const handle = await open(path, "r");
+		try {
+			renameSync(file("data", "plain", 0o600), path);
+			await expect(
+				fileHandleMode(handle, new Uint8Array(), "linux"),
+			).resolves.toBe(0o755);
+		} finally {
+			await handle.close();
+		}
+	});
+
+	test("on Windows, judges by the bytes it is given", async () => {
+		const handle = await open(file("mod", "x = 1\n"), "r");
+		try {
+			const bytes = (text: string) => new TextEncoder().encode(text);
+			await expect(
+				fileHandleMode(handle, bytes("#!/bin/sh\n"), "win32"),
+			).resolves.toBe(0o755);
+			await expect(
+				fileHandleMode(handle, bytes("x = 1\n"), "win32"),
+			).resolves.toBe(0o644);
+		} finally {
+			await handle.close();
+		}
 	});
 });

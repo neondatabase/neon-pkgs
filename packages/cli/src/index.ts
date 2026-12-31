@@ -5,6 +5,7 @@ import {
 	closeAnalytics,
 	initAnalyticsClientMiddleware,
 	isAnalyticsActive,
+	recordCommand,
 	recordCommandSuccessExtras,
 	sendError,
 	takeCommandSuccessExtras,
@@ -15,6 +16,7 @@ import {
 	isNeonApiError,
 	messageFromBody,
 	type NeonApiClient,
+	rootBranchLimitErrorMessage,
 	spendingLimitErrorMessage,
 	UnreadableResponseError,
 } from "./api.js";
@@ -29,13 +31,14 @@ import {
 	envProjectId,
 } from "./context.js";
 import {
+	errorCodeOf,
 	isNetworkError,
-	matchErrorCode,
 	NETWORK_ERROR_MESSAGE,
 } from "./errors.js";
 import {
 	failOnUsageError,
 	isBareParentCommand,
+	matchedCommands,
 	showHelp,
 	showUsageErrorHelp,
 	UsageError,
@@ -112,6 +115,8 @@ const NO_SUBCOMMANDS_VERBS = [
 
 	// alias of `config status`
 	"status",
+
+	"verify",
 ];
 
 // A named profile can record its own hosts, so the defaults depend on the arguments.
@@ -234,6 +239,9 @@ const makeBuilder = (): yargs.Argv => {
 			fillInArgs(args);
 		}, true)
 		.middleware(resolveApiKeyFromEnv, true)
+		.middleware(() => {
+			recordCommand(() => matchedCommands(builder));
+		}, true)
 		.middleware(initAnalyticsClientMiddleware, true)
 		.help(false)
 		.group("help", "Global options:")
@@ -287,7 +295,11 @@ async function handleError(
 	err: unknown,
 	canRetry: boolean,
 ): Promise<boolean> {
-	if (process.argv.some((arg) => arg === "--help" || arg === "-h")) {
+	// What follows `--` belongs to the command that runs there, such as `npm test -h`.
+	const doubleDash = process.argv.indexOf("--");
+	const own =
+		doubleDash === -1 ? process.argv : process.argv.slice(0, doubleDash);
+	if (own.some((arg) => arg === "--help" || arg === "-h")) {
 		await showHelp(builder);
 		process.exit(0);
 	}
@@ -309,7 +321,7 @@ async function handleError(
 		});
 		if (rewritten !== undefined) {
 			const error = new Error(rewritten);
-			sendError(error, matchErrorCode(error.message));
+			sendError(error, errorCodeOf(error));
 			log.error(error.message);
 			return false;
 		}
@@ -360,6 +372,7 @@ async function handleError(
 		} else {
 			const serverMessage =
 				spendingLimitErrorMessage(err.data, err) ??
+				rootBranchLimitErrorMessage(err.data, err.requestPath) ??
 				messageFromBody(err.data);
 			if (serverMessage) {
 				log.error(serverMessage);
@@ -403,7 +416,7 @@ async function handleError(
 	} else {
 		const error =
 			err instanceof Error ? err : new Error(msg || "Unknown error");
-		const code = matchErrorCode(error.message);
+		const code = errorCodeOf(error);
 		sendError(error, code);
 		// The completion summary already reported this failure.
 		if (code !== "NEON_INIT_FAILED") {

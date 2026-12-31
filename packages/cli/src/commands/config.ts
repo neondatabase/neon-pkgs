@@ -13,7 +13,9 @@ import {
 	defineConfig,
 	type FunctionBundle,
 	type HookBranch,
+	isPlatformError,
 	type LoadedConfig,
+	missingFunctionEnv,
 	packagesToStage,
 	previewGaWarningForConfig,
 	type ResolvedFunctionConfig,
@@ -47,10 +49,15 @@ import {
 	asRelativeModulePath,
 	type ConfigEdit,
 	editNeonConfig,
+	hasComputedOrigins,
 	TYPESCRIPT_EXTENSION,
 } from "../config_edit.js";
 import { type NeonConfigView, toNeonConfigView } from "../config_format.js";
-import { declaredNeonServices, declaresSearch } from "../config_services.js";
+import {
+	declaredNeonServices,
+	declaresSearch,
+	realtimeOriginsPolicy,
+} from "../config_services.js";
 import { callsDefineConfig } from "../config_source.js";
 import {
 	type DataApiTemplateChoice,
@@ -304,7 +311,7 @@ export const envFlag = {
 export const applyFlags = {
 	"update-existing": {
 		describe:
-			"Override branch settings that differ from neon.ts without asking",
+			"Override branch settings without asking and resend declared Auth secrets that Neon masks",
 		type: "boolean",
 		default: false,
 	},
@@ -316,7 +323,7 @@ export const applyFlags = {
 	yes: {
 		alias: "y",
 		describe:
-			"Answer yes to every confirmation: --update-existing and --allow-protected",
+			"Approve overrides and protected branch changes without forcing a resend of masked Auth secrets",
 		type: "boolean",
 		default: false,
 	},
@@ -760,20 +767,25 @@ export const installCommandFrom = (
 		...options,
 		dir,
 	});
+	return commandFrom(dir, command);
+};
+
+/** A command to print, prefixed with a `cd` when it has to run in another directory. */
+export const commandFrom = (dir: string, command: string): string => {
 	const rel = relative(process.cwd(), dir);
 	if (rel === "") return command;
 	const target = rel.length <= dir.length ? rel : dir;
 	return `cd ${shellQuote(target)} && ${command}`;
 };
 
-/** Install the config packages the project is missing, or say how to. */
+/** Install the config packages the project is missing, or say how to. False when it still lacks them. */
 export const ensureConfigPackages = async (
 	cwd: string,
 	props: Pick<
 		ConfigInitProps,
 		"install" | "run" | "packageManager" | "requireInstall" | "silent"
 	>,
-): Promise<void> => {
+): Promise<boolean> => {
 	const run = props.run ?? runCommandWithDetail;
 	const missing = missingDependencies(cwd);
 	if (missing.length === 0) {
@@ -783,7 +795,7 @@ export const ensureConfigPackages = async (
 				REQUIRED_PACKAGES.join(" and "),
 			);
 		}
-		return;
+		return true;
 	}
 
 	const pm = props.packageManager ?? resolvePackageManager(cwd);
@@ -796,7 +808,7 @@ export const ensureConfigPackages = async (
 				installHint,
 			);
 		}
-		return;
+		return false;
 	}
 
 	// Without a manifest in cwd, package managers install into the nearest
@@ -843,6 +855,7 @@ export const ensureConfigPackages = async (
 			retry,
 		);
 	}
+	return result.ok;
 };
 
 /**
@@ -959,7 +972,12 @@ export type ConfigAddProps = {
 	/** Edit this file instead of the project's neon.ts. */
 	config?: string;
 	/** Only used when `config add` has to create neon.ts; see {@link ConfigInitProps}. */
-	install?: boolean;
+	install?:
+		| boolean
+		| ((
+				packages: readonly string[],
+				pm: PackageManager,
+		  ) => Promise<boolean>);
 	run?: typeof runCommandWithDetail;
 	packageManager?: PackageManager;
 	/** Take what the CLI finds without asking (`--yes`). */
@@ -973,6 +991,15 @@ export type ConfigAddProps = {
 	inspectPython?: PythonInspector;
 };
 
+/** Undefined when nothing was added. */
+export type AddedToConfig = {
+	edit: ConfigEdit;
+	configPath: string;
+	created: boolean;
+	install: "installed" | "skipped" | "failed";
+	nextSteps: string[];
+};
+
 const SCRIPT_EXTENSION = /\.(?:ts|mts|cts|js|mjs|cjs)$/;
 
 type PlannedAdd = {
@@ -984,7 +1011,7 @@ type PlannedAdd = {
 	next: string;
 };
 
-const shellQuote = (value: string): string =>
+export const shellQuote = (value: string): string =>
 	/^[\w@%+=:,./-]+$/.test(value)
 		? value
 		: `'${value.replace(/'/g, "'\\''")}'`;
@@ -1088,7 +1115,7 @@ const functionNext = (
 		: `Next: \`${cli} dev\` to run it locally, \`${cli} config apply\` to deploy.`;
 };
 
-const assertFunctionSlug = (slug: string): void => {
+export const assertFunctionSlug = (slug: string): void => {
 	if (FUNCTION_SLUG_PATTERN.test(slug)) return;
 	const suggestion = deriveFunctionSlug(slug);
 	throw new Error(
@@ -1231,11 +1258,31 @@ const planFunctionAdd = async (
 };
 
 /**
+ * `--allowed-origin` replaces the list in neon.ts, which would delete a function that chooses
+ * it per branch. The text doesn't show whether a name or a call is one, so the file is loaded.
+ */
+const assertNoOriginsFunction = async (
+	path: string,
+	shownPath: string,
+): Promise<void> => {
+	const { config } = await loadProjectConfig({
+		path,
+		unsetFunctionEnv: "omit",
+	});
+	if (realtimeOriginsPolicy(config) === undefined) return;
+	throw new Error(
+		`preview.realtime.allowedOrigins in ${shownPath} is a function of the branch, so --allowed-origin can't change it. Edit the function to return the new origins for the branches that need them.`,
+	);
+};
+
+/**
  * Declare a service, feature, function, or bucket in the project's `neon.ts` with a text edit that
  * leaves the rest of the file alone, creating the file (and installing the config packages)
  * when the project has none. Local only, like `config init`.
  */
-export const addCmd = async (props: ConfigAddProps): Promise<void> => {
+export const addToConfig = async (
+	props: ConfigAddProps,
+): Promise<AddedToConfig | undefined> => {
 	const cwd = props.cwd ?? process.cwd();
 	const location = {
 		cwd,
@@ -1284,10 +1331,18 @@ export const addCmd = async (props: ConfigAddProps): Promise<void> => {
 		const problem = pythonFunctionsConfigProblem(dirname(configPath));
 		if (problem) throw new Error(problem);
 	}
-	const { source, changes } = editNeonConfig(
-		existing ? readFileSync(existing, "utf8") : renderNeonConfig([]),
-		plan.edit,
-	);
+	const current = existing
+		? readFileSync(existing, "utf8")
+		: renderNeonConfig([]);
+	if (
+		existing &&
+		props.target.kind === "realtime" &&
+		props.target.allowedOrigins !== undefined &&
+		hasComputedOrigins(current)
+	) {
+		await assertNoOriginsFunction(existing, shown(existing));
+	}
+	const { source, changes } = editNeonConfig(current, plan.edit);
 
 	if (changes.length === 0) {
 		if (
@@ -1352,6 +1407,9 @@ export const addCmd = async (props: ConfigAddProps): Promise<void> => {
 		log.warning("%s", warning);
 	for (const note of plan.python?.notes ?? []) log.info("%s", note);
 
+	const projectRoot = dirname(configPath);
+	let install: AddedToConfig["install"] = "skipped";
+	const nextSteps = [plan.next];
 	if (!existing) {
 		if (plan.python) {
 			// The CLI loads neon.ts with its own @neon/config, so a Python-only repository
@@ -1360,10 +1418,39 @@ export const addCmd = async (props: ConfigAddProps): Promise<void> => {
 				"neon.ts needs no packages installed: the CLI brings its own @neon/config.",
 			);
 		} else {
-			await ensureConfigPackages(dirname(configPath), props);
+			const wanted =
+				typeof props.install === "function"
+					? await props.install(
+							missingDependencies(projectRoot),
+							resolvePackageManager(projectRoot),
+						)
+					: props.install !== false;
+			const ready = await ensureConfigPackages(projectRoot, {
+				...props,
+				install: wanted,
+			});
+			const missing = missingDependencies(projectRoot);
+			if (!ready && missing.length > 0) {
+				const pm = resolvePackageManager(projectRoot);
+				nextSteps.unshift(
+					`Install the Neon config packages: \`${installCommandFrom(projectRoot, pm, missing)}\``,
+				);
+			}
+			if (wanted) install = ready ? "installed" : "failed";
 		}
 	}
 	log.info("%s", plan.next);
+	return {
+		edit: plan.edit,
+		configPath,
+		created: !existing,
+		install,
+		nextSteps,
+	};
+};
+
+export const addCmd = async (props: ConfigAddProps): Promise<void> => {
+	await addToConfig(props);
 };
 
 export const command = "config";
@@ -1501,7 +1588,7 @@ export const builder = (argv: yargs.Argv) =>
 						(yargs) =>
 							addSharedOptions(yargs).option("allowed-origin", {
 								describe:
-									'Allowed browser origin (repeatable). "*" allows every origin',
+									'Allowed browser origin (repeatable), for every branch. "*" allows every origin',
 								type: "array",
 								string: true,
 							}),
@@ -1522,7 +1609,9 @@ export const builder = (argv: yargs.Argv) =>
 						"function <slug>",
 						"Declare a Neon Function: a new handler file, or an existing Node or Python project",
 						functionAddBuilder,
-						functionAddHandler,
+						async (args) => {
+							await functionAddHandler(args);
+						},
 					)
 					.command(
 						"bucket <name>",
@@ -2018,6 +2107,7 @@ export const applyCmd = async (props: ConfigProps): Promise<void> => {
 			...(props.updateExisting || props.yes
 				? { updateExisting: true }
 				: {}),
+			resendAuthSecrets: props.updateExisting === true,
 			...(props.allowProtected || props.yes
 				? { allowProtectedBranch: true }
 				: {}),
@@ -2068,6 +2158,17 @@ export const applyCmd = async (props: ConfigProps): Promise<void> => {
 			throw new Error(
 				"The policy conflicts with remote state. --update-existing will not resolve every conflict shown above.",
 			);
+		}
+		if (isPlatformError(err) && Array.isArray(err.details?.applied)) {
+			const applied = err.details.applied;
+			const out = writer(props);
+			if (props.output === "json" || props.output === "yaml") {
+				out.end({ applied, error: err.message }, { fields: [] });
+			} else {
+				out.text(
+					`${renderAppliedChanges(applied, "Applied before failure", { color: props.color !== false })}\n`,
+				);
+			}
 		}
 		throw err;
 	}
@@ -2180,6 +2281,7 @@ const reportPushResult = (
 	// chalk self-detects TTY/NO_COLOR; `--no-color` (props.color === false) forces plain.
 	const color = props.color !== false;
 	const out = writer(props);
+	for (const notice of result.notices ?? []) out.text(`${notice}\n`);
 	const noChanges =
 		appliedChanges.length === 0 && result.conflicts.length === 0;
 
@@ -2217,7 +2319,7 @@ const reportPushResult = (
 		}
 	}
 
-	if (noChanges) {
+	if (noChanges && !result.notices?.length) {
 		log.info(
 			result.warnings.length > 0
 				? "No changes to declared resources."
@@ -2352,6 +2454,7 @@ export const applyPolicyOnCreate = async (props: {
 		...(props.runtimeApi ? { api: props.runtimeApi } : {}),
 		...cache,
 		updateExisting: true,
+		resendAuthSecrets: false,
 		allowProtectedBranch: true,
 		bundleFunction: neonctlBundler({
 			configPath,
@@ -2379,6 +2482,7 @@ const logPolicyResult = (
 	opts: { color: boolean },
 ): void => {
 	const changes = result.applied.filter((c) => c.action !== "noop");
+	for (const notice of result.notices ?? []) log.info("%s", notice);
 	if (changes.length === 0 && result.conflicts.length === 0) {
 		log.info("neon.ts applied — no changes were needed.");
 		const followup = renderCustomDomainFollowup(result, opts);
@@ -2412,6 +2516,47 @@ const logPolicyResult = (
 };
 
 /**
+ * The unset variables because of which the new branch `branchName` gets no Functions. None once
+ * a deploy was prepared, with `--env` or with a variable in the environment: then a missing one
+ * is an error, so that one forgotten secret in CI doesn't skip the deploy.
+ */
+const unpreparedVariables = (
+	config: Config,
+	{ branchName, env: envFile }: { branchName: string; env?: string },
+): string[] => {
+	// Under another name, a short value such as a fallback of "1" would match by accident.
+	const isFromOutside = (key: string, value: string) =>
+		value === process.env[key] ||
+		(value.length >= 8 && Object.values(process.env).includes(value));
+	const prepared =
+		envFile !== undefined ||
+		Object.values(authoredFunctions(config)).some(({ env }) =>
+			Object.entries(env ?? {}).some(([key, entry]) => {
+				const value =
+					typeof entry === "string"
+						? entry
+						: entry.required === true && entry.value;
+				return value ? isFromOutside(key, value) : false;
+			}),
+		);
+	if (prepared) return [];
+	const target = { name: branchName, exists: false };
+	return [
+		...new Set(missingFunctionEnv(config, target).map(({ key }) => key)),
+	];
+};
+
+const authoredFunctions = (config: Config) =>
+	config.functions ?? config.preview?.functions ?? {};
+
+const withoutFunctions = (config: Config): Config => {
+	const { functions: _, triggers: __, preview, ...rest } = config;
+	if (preview === undefined) return rest;
+	const { functions: ___, ...others } = preview;
+	return Object.keys(others).length > 0 ? { ...rest, preview: others } : rest;
+};
+
+/**
  * Create a branch **from** the local `neon.ts` policy. Returns `null` when there is no
  * `neon.ts` on the path from cwd up to the repo root, so `neonctl checkout` can fall back to a
  * bare branch create.
@@ -2422,6 +2567,9 @@ const logPolicyResult = (
  * a policy keyed on `!branch.exists` (the common "only configure new branches" shape) take
  * effect on the very first `checkout` — a bare create + `apply` always saw `exists: true` and
  * skipped that block.
+ *
+ * Applying the policy includes a deploy of its Functions, which {@link unpreparedVariables} can
+ * leave out.
  *
  * A branch that was created but whose policy failed to apply is reported through
  * `policyFailure` rather than thrown: the branch is real, so `checkout` still needs to pin it
@@ -2457,10 +2605,22 @@ export const createBranchFromPolicyOnCheckout = async (props: {
 		throw err;
 	}
 
+	const unset = unpreparedVariables(config, props);
+	const warnFunctionsLeftOut = (branchName: string) => {
+		if (unset.length === 0) return;
+		log.warning(
+			"The Functions in neon.ts (%s) and their triggers were not deployed to branch %s, because these variables are unset: %s. To deploy them, set the variables and run `%s deploy`, with `--env <file>` if they are in a file. Functions inherited from the parent branch keep running with the parent's variables.",
+			Object.keys(authoredFunctions(config)).join(", "),
+			branchName,
+			unset.join(", "),
+			getCliName(),
+		);
+	};
+
 	try {
 		const cache = functionCache(props);
 		const { branchId, branchName, result } = await createBranchFromPolicy(
-			config,
+			unset.length > 0 ? withoutFunctions(config) : config,
 			{
 				projectId: props.projectId,
 				branchName: props.branchName,
@@ -2483,6 +2643,7 @@ export const createBranchFromPolicyOnCheckout = async (props: {
 			branchId,
 		);
 		logPolicyResult(result, { color: props.color !== false });
+		warnFunctionsLeftOut(branchName);
 		await warnDeprecatedPreviewOnCreate(config, {
 			projectId: props.projectId,
 			branchId,
@@ -2502,6 +2663,7 @@ export const createBranchFromPolicyOnCheckout = async (props: {
 				err.branchName,
 				err.branchId,
 			);
+			warnFunctionsLeftOut(err.branchName);
 			await warnDeprecatedPreviewOnCreate(config, {
 				projectId: props.projectId,
 				branchId: err.branchId,

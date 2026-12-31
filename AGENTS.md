@@ -410,9 +410,10 @@ repo imported it. See below.
 Credential reading, profile resolution and config paths are shared by `neon` and `@neon/env`
 from `@neon-internals/cli-core` — the two that read a credential off disk; `@neon/config` takes
 an explicit key and reads nothing. `@neon-internals/env-core` is the second one, holding
-`fetchEnv` and `fetchEnvReusingSecrets`.
+`fetchEnv` and `fetchEnvReusingSecrets`. `@neon-internals/dev-runtime` runs one Function behind
+an HTTP server, for `neon dev` and `@neon/vite`.
 
-Both are `"private": true`, listed in each consumer's **`devDependencies`**, and inlined at
+They are `"private": true`, listed in each consumer's **`devDependencies`**, and inlined at
 build time because `packages/cli` and `packages/env` build with tsdown bundling on. So the code
 is compiled into every `dist` and nothing resolves at runtime. That is the whole reason the
 consumers bundle: a bare `@neon-internals/*` specifier surviving into `dist` would fail to
@@ -443,9 +444,9 @@ Bundled code lands in `dist/_chunks/`, kept off the `neon` tarball's public surf
 `packages/cli/src/package_exports.test.ts` pins it.
 
 **Keep them dependency-free** (`cli-core`: Node builtins only; `env-core`: `@neon/config` and
-nothing else) — they are bundled into each consumer, so anything they import becomes a runtime
+nothing else; `dev-runtime`: `@hono/node-server`, which both of its consumers depend on) — they are bundled into each consumer, so anything they import becomes a runtime
 dependency of every consumer. Keep loggers, yargs and API clients out; take a callback or a
-value instead. `cli-core`'s unit tests live in `packages/cli` and `env-core`'s in
+value instead. The unit tests of `cli-core` and `dev-runtime` live in `packages/cli` and `env-core`'s in
 `packages/env`, so each is covered once; `@neon/env`'s `resolve-api-key.test.ts` additionally
 checks that the two CLIs agree on credential precedence. Nothing re-exports them from a
 published package, so credential paths and ownership checks cannot become someone else's public
@@ -486,7 +487,7 @@ so "reach into an internal" is not a thing it can do.
 
 #### Which commands read `neon.ts`
 
-Only the dev workflow commands load or edit `neon.ts`: `init`, `bootstrap`, `claim create`, `link`, `checkout`, `git sync`, `dev`, `deploy`, `config init`, `config add`, `config plan`, `config apply`, `env pull`, and `functions new`. The API client commands work like the REST API: they act on the resource their arguments name and take the default org, project, and branch from `.neon` (`src/context.ts`).
+Only the dev workflow commands load or edit `neon.ts`: `init`, `bootstrap`, `claim create`, `link`, `checkout`, `git sync`, `dev`, `deploy`, `config init`, `config add`, `config plan`, `config apply`, `env pull`, and `functions add`. The API client commands work like the REST API: they act on the resource their arguments name and take the default org, project, and branch from `.neon` (`src/context.ts`).
 
 - An API client command never evaluates `neon.ts` (including its `branch` callback), fills a missing flag from it, or warns when it can't be loaded.
 - When the user wants what `neon.ts` declares, point to the dev workflow command in help and errors. `neon functions deploy api --src ./api` deploys from its flags; `neon deploy` applies all of `neon.ts`, including every function it declares.

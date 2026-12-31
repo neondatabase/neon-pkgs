@@ -109,6 +109,16 @@ const { data: branch } = await createBranch.execute({
 });
 ```
 
+Pass `schema_only: true` to copy the parent's schema without its rows, for example when the parent holds personal data. It works with `parent_id`, `parent_lsn`, `parent_timestamp`, and `compute`, and needs a compute, so `no_compute: true` is rejected. The result is a [schema-only branch](https://neon.com/docs/guides/branching-schema-only): a root branch without a parent.
+
+```ts
+await createBranch.execute({
+	project_id: projectId,
+	name: "compliance-dev",
+	schema_only: true,
+});
+```
+
 `incidents.list` (`list_incidents`) is the exception to the credential rule. It reads neonstatus.com, needs no credential, and never sends one, so it works for anonymous agents:
 
 ```ts
@@ -421,8 +431,16 @@ These public client methods are not tools: `operations.waitFor`, `postgres.roles
 | --- | --- | --- |
 | `logs.query` | Structured API v2 filters (AND) or raw LogQL (exclusive; one selector, no parsers or aggregations). | Normalized API v2 records; `limit` caps total tool output across pages and is also sent as each page's API limit. |
 | `logs.fields` / `logs.fieldValues` | Advertised low-cardinality stream labels (not every stored attribute) and their values. | Unadvertised names return `unknown_field`; no matches return an empty list. Check `is_truncated`; no cursor. |
-| `logs.loki.queryRange` | Log-stream queries, or `sum by (...) (count_over_time(...))` counts, when the caller needs Loki's native `status`/`data` response (`streams` or `matrix`). | No cursor; a result hitting `limit` or carrying `warnings` may be incomplete. Narrow the window or selector to reduce results. |
+| `logs.loki.queryRange` | Log streams or `sum by (...) (count_over_time(...[range]))` histograms when the caller needs Loki's native `status`/`data` response. | Streams use nanosecond timestamp strings; matrices use numeric Unix seconds and count strings. Counts cover the preceding range; set `step` to that range to sum points. No cursor; log results hitting `limit` or carrying `warnings` may be incomplete. |
 | SDK-only `logs.loki.labels` / `logs.loki.labelValues` | Native Loki label discovery. | `labels` ignores query/time inputs; `labelValues` applies them. No cursor; check `warnings` for capped results. |
+
+The Loki tool's `step` input is the spacing between histogram points, as seconds (`60`) or a
+Prometheus duration (`1m`); omit it for automatic spacing. Set it to the `count_over_time`
+range for counts that don't overlap.
+
+After `const result = await tool.execute(input)`, narrow
+`result.data.data.resultType` to `"streams"` or `"matrix"` before reading the
+corresponding `stream` or `metric` labels.
 
 ## Roles
 

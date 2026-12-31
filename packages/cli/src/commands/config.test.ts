@@ -40,7 +40,7 @@ import type {
 	NeonRoleSnapshot,
 	NeonTriggerSnapshot,
 } from "@neon/config";
-import { resolveConfig } from "@neon/config";
+import { createRealNeonApi, resolveConfig } from "@neon/config";
 import { loadConfigFromFile, type NeonApi, plan } from "@neon/config-runtime";
 import { recordCredentialInputs } from "@neon-internals/cli-core/auth_selection";
 import { unzipSync } from "fflate";
@@ -247,7 +247,7 @@ class FakeNeonApi implements NeonApi {
 		this.realtime = {
 			enabled: true,
 			pending: false,
-			invocationUrl: "wss://realtime.fake.neon.tech/v1",
+			invocationUrl: "https://realtime.fake.neon.tech/v1",
 			...(input?.allowedOrigins !== undefined
 				? { allowedOrigins: [...input.allowedOrigins] }
 				: {}),
@@ -1459,6 +1459,59 @@ describe("config commands", () => {
 			}
 		};
 
+		it("reports the target's lower ZIP limit when the upload returns 413", async () => {
+			const message = "compressed ZIP exceeds the 32 MiB limit";
+			const server = createServer((req, res) => {
+				req.resume();
+				res.writeHead(413, { "content-type": "application/json" });
+				res.end(JSON.stringify({ message }));
+			});
+			await new Promise<void>((resolve) =>
+				server.listen(0, "127.0.0.1", resolve),
+			);
+			try {
+				const { port } = server.address() as AddressInfo;
+				const target = createRealNeonApi({
+					apiKey: "test",
+					baseUrl: `http://127.0.0.1:${port}/api/v2`,
+				});
+				const api = new FakeNeonApi();
+				api.deployBranchFunction =
+					target.deployBranchFunction.bind(target);
+				await expect(
+					applyCmd({
+						...baseProps(api, captureOut().stream),
+						config: writeHelloConfig(),
+					}),
+				).rejects.toThrow(message);
+			} finally {
+				await new Promise<void>((resolve) =>
+					server.close(() => resolve()),
+				);
+			}
+		});
+
+		it("reports the build error even when the upload succeeded", async () => {
+			const api = new FakeNeonApi();
+			const getFunction = api.getBranchFunction.bind(api);
+			api.getBranchFunction = async (...args) => ({
+				...(await getFunction(...args)),
+				currentDeployment: {
+					id: 1,
+					status: "failed",
+					error: "image_too_large: remove unused files",
+				},
+			});
+			await expect(
+				applyCmd({
+					...baseProps(api, captureOut().stream),
+					config: writeHelloConfig(),
+				}),
+			).rejects.toThrow(
+				'"hello" deployment 1 failed: image_too_large: remove unused files',
+			);
+		});
+
 		it("names the functions it waits for, and fails when a build does not finish", async () => {
 			const { stream } = captureOut();
 			const config = writeHelloConfig();
@@ -2024,7 +2077,7 @@ describe("config commands", () => {
 
 		const env = readFileSync(join(cwd, ".env.local"), "utf8");
 		expect(env).toContain(
-			"NEON_REALTIME_URL=wss://realtime.fake.neon.tech/v1",
+			"NEON_REALTIME_URL=https://realtime.fake.neon.tech/v1",
 		);
 		expect(env).toContain(
 			"NEON_REALTIME_SECRET=nrt_live_1_cli-config-test",
@@ -2703,6 +2756,46 @@ describe("applyPolicyOnCreate", () => {
 		expect(api.deployBranchFunctionCalls).toHaveLength(1);
 		expect(api.deployBranchFunctionCalls[0].input.environment).toEqual({
 			resendApiKey: "re_from_file",
+		});
+	});
+
+	it("deploys --env values without the comment that follows them", async () => {
+		const api = new FakeNeonApi();
+		const source = join(cwd, "hello.ts");
+		writeFileSync(
+			source,
+			"export default { fetch() { return new Response('ok'); } };\n",
+		);
+		writeFileSync(
+			join(cwd, "neon.ts"),
+			`export default { preview: { functions: { hello: { name: 'Hello', source: ${JSON.stringify(
+				source,
+			)}, env: { stripe: process.env.STRIPE_SECRET_KEY, port: process.env.SMTP_PORT } } } } };\n`,
+		);
+		const envFile = join(cwd, ".env.local");
+		writeFileSync(
+			envFile,
+			'STRIPE_SECRET_KEY="sk_test_abc123" # test mode key\nSMTP_PORT=587 # TLS\n',
+		);
+		delete process.env.STRIPE_SECRET_KEY;
+		delete process.env.SMTP_PORT;
+
+		try {
+			await applyPolicyOnCreate({
+				projectId: PROJECT_ID,
+				branchId: BRANCH_ID,
+				runtimeApi: api,
+				cwd,
+				env: envFile,
+			});
+		} finally {
+			delete process.env.STRIPE_SECRET_KEY;
+			delete process.env.SMTP_PORT;
+		}
+
+		expect(api.deployBranchFunctionCalls[0].input.environment).toEqual({
+			stripe: "sk_test_abc123",
+			port: "587",
 		});
 	});
 

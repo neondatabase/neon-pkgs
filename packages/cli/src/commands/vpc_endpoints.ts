@@ -9,7 +9,7 @@ import type {
 } from "../types";
 import { fillSingleOrg, fillSingleProject } from "../utils/enrichers.js";
 import { writer } from "../writer.js";
-import { REGIONS } from "./projects.js";
+import { REGION_ID_DESCRIPTION } from "./projects.js";
 
 const VPC_ENDPOINT_FIELDS = ["vpc_endpoint_id", "label"] as const;
 
@@ -41,7 +41,7 @@ export const builder = (argv: yargs.Argv) => {
 							type: "string",
 						},
 						"region-id": {
-							describe: `The region ID. Possible values: ${REGIONS.join(", ")}`,
+							describe: REGION_ID_DESCRIPTION,
 							type: "string",
 						},
 					})

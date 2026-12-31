@@ -692,6 +692,40 @@ describe("resolveDevEnv", () => {
 		);
 	});
 
+	it("tier 1: Realtime's env doesn't depend on allowedOrigins, so its function isn't called", async () => {
+		writeFileSync(
+			join(cwd, "neon.ts"),
+			"export default { preview: { realtime: { allowedOrigins: () => { throw new Error('called'); } } } };\n",
+		);
+		const api = Object.assign(new FakeNeonApi(), {
+			getProjectBranchRealtime: async () => ({
+				enabled: true,
+				pending: false,
+				invocationUrl: "https://realtime.fake.neon.tech/",
+				allowedOrigins: ["https://app.example.com"],
+			}),
+			getProjectBranchRealtimeSecret: async () => ({
+				secret: "realtime-secret",
+				pending: false,
+			}),
+			enableProjectBranchRealtime: async () => {},
+			disableProjectBranchRealtime: async () => {},
+		});
+
+		const result = await resolveNeonEnvVars({
+			cwd,
+			projectId: PROJECT_ID,
+			branchId: BRANCH_ID,
+			api,
+		});
+
+		expect(result.vars.DATABASE_URL).toBeDefined();
+		expect(result.vars.NEON_REALTIME_URL).toBe(
+			"https://realtime.fake.neon.tech/",
+		);
+		expect(result.vars.NEON_REALTIME_SECRET).toBe("realtime-secret");
+	});
+
 	it("tier 1 mismatch: neon.ts enables auth the branch lacks -> throws DevEnvMismatchError", async () => {
 		writeFileSync(join(cwd, "neon.ts"), "export default { auth: {} };\n");
 

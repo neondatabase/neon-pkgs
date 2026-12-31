@@ -480,7 +480,7 @@ export class ConnectionCoordinator {
 		let socket: WebSocketLike;
 		try {
 			socket = this.webSocketFactory(
-				this.options.url,
+				webSocketUrl(this.options.url),
 				REALTIME_SUBPROTOCOL,
 			);
 		} catch (error) {
@@ -1437,6 +1437,14 @@ function reportClientWarning(message: string): void {
 	} catch {
 		// Console implementations must never interrupt live-query delivery.
 	}
+}
+
+/**
+ * Neon's API and `NEON_REALTIME_URL` give the endpoint as `https://`. Older browsers'
+ * WebSocket constructors throw on that scheme, which would retry forever.
+ */
+function webSocketUrl(url: string): string {
+	return url.replace(/^http(?=s?:)/, "ws");
 }
 
 function defaultWebSocketFactory(

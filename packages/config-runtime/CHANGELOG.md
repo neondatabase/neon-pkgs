@@ -1,5 +1,65 @@
 # @neondatabase/config-runtime
 
+## 1.18.4
+
+### Patch Changes
+
+- Updated dependencies [d71ce81]
+  - @neon/config@1.20.2
+
+## 1.18.3
+
+### Patch Changes
+
+- @neon/config@1.20.1
+
+## 1.18.2
+
+### Patch Changes
+
+- f2ff6ec: A prebuilt function (`--no-bundle`, or `bundler: "none"`) whose source has a file over 2 GiB fails with an error that names the file. Before, it failed with `File size (...) is greater than 2 GiB`.
+
+## 1.18.1
+
+### Patch Changes
+
+- Updated dependencies [85919da]
+  - @neon/config@1.20.0
+
+## 1.18.0
+
+### Minor Changes
+
+- 0a9b692: Configure Managed Better Auth in `neon.ts` with Better Auth options such as `auth.emailAndPassword.requireEmailVerification`. Preview changes with `neon config plan` and apply them with `neon deploy`.
+
+### Patch Changes
+
+- Updated dependencies [0a9b692]
+  - @neon/config@1.19.0
+
+## 1.17.3
+
+### Patch Changes
+
+- 45a4069: `neon functions deploy --no-bundle` and `neon deploy` with `bundler: "none"` now preserve executable files in prebuilt Node.js functions. Mark a bundled tool executable before deploying it. The ZIP stores executable files as `0755` and other files as `0644`, without special permission bits. Redeploy the code to update an existing function.
+
+  In `@neon/config-runtime`, the file map from `bundleAsIs` records each file's mode, and `zipFunctionBundle` and `buildFunctionBundle` write it. Bytes you replace or copy in that map ship without an executable bit, as an inline bundler's files always have.
+
+- 4391f34: Python function deploys now support up to 262,144 files, the same limit as Node.js. The CLI writes ZIP64 archives starting at 65,535 files instead of rejecting them. Files keep their Unix modes as before, so console scripts stay executable.
+  - @neon/config@1.18.2
+
+## 1.17.2
+
+### Patch Changes
+
+- a9694b2: `neon deploy`, `neon config apply` and `pushConfig` preserve existing Data API settings omitted from `neon.ts` when updating other settings. The CLI confirmation shows only declared settings.
+
+## 1.17.1
+
+### Patch Changes
+
+- @neon/config@1.18.1
+
 ## 1.17.0
 
 ### Minor Changes

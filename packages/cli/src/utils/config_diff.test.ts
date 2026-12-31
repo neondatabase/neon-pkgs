@@ -136,6 +136,39 @@ describe("renderBranchSettingConflicts", () => {
 });
 
 describe("renderAppliedChanges", () => {
+	it("aligns all Auth updates under one heading without changing the receipt", () => {
+		const changes: AppliedChange[] = [
+			{ kind: "service", action: "create", identifier: "auth" },
+			...["auth.allowLocalhost", "auth.logsExport"].map((field) => ({
+				kind: "service" as const,
+				action: "update" as const,
+				identifier: "auth",
+				details: {
+					changes: [{ field, current: true, desired: false }],
+				},
+			})),
+		];
+		const original = structuredClone(changes);
+		for (const title of [
+			"Planned changes",
+			"Applied changes",
+			"Applied before failure",
+		]) {
+			expect(
+				renderAppliedChanges(changes, title, { color: false }).split(
+					"\n",
+				),
+			).toEqual([
+				title,
+				"  + Neon Auth",
+				"  ~ Neon Auth",
+				"      auth.allowLocalhost  true → false",
+				"      auth.logsExport      true → false",
+			]);
+		}
+		expect(changes).toEqual(original);
+	});
+
 	it("returns empty string when there are no changes", () => {
 		expect(
 			renderAppliedChanges([], "Planned changes", { color: false }),

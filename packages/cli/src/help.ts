@@ -249,6 +249,7 @@ const formatHelp = (help: string) => {
 			});
 		}
 		result.push(ui.toString());
+		if (lines[0]) result.push("");
 	}
 
 	return [...result, ...lines];
@@ -277,6 +278,7 @@ export const showHelp = async (argv: yargs.Argv) => {
  * reaches the caller.
  */
 export class UsageError extends Error {
+	readonly code = "INVALID_ARGUMENT";
 	readonly help: string;
 
 	constructor(message: string, help: string) {
@@ -344,26 +346,34 @@ function assertYargsInternals(argv: object): asserts argv is YargsInternals {
 		typeof argv.getInternalMethods !== "function"
 	) {
 		throw new Error(
-			"yargs no longer exposes getInternalMethods(); update isBareParentCommand for the installed yargs",
+			"yargs no longer exposes getInternalMethods(); update matchedCommands for the installed yargs",
 		);
 	}
 }
 
 /**
+ * The command yargs matched, one name per level as typed: `["branches", "rm"]`. Positionals and
+ * words that match no command are not in it. `@types/yargs` doesn't declare the running
+ * command's context, so this reads yargs 17's internals.
+ */
+export const matchedCommands = (argv: yargs.Argv): string[] => {
+	assertYargsInternals(argv);
+	return argv.getInternalMethods().getContext().commands;
+};
+
+/**
  * True when the command yargs is running groups subcommands and none was given, at any
- * depth: `neon config add`, `neon snapshots schedule`. `@types/yargs` doesn't declare the
- * running command's context, so this reads yargs 17's internals.
+ * depth: `neon config add`, `neon snapshots schedule`.
  */
 export const isBareParentCommand = (
 	argv: yargs.Argv,
 	positionals: readonly (string | number)[],
 ) => {
+	const path = matchedCommands(argv);
 	assertYargsInternals(argv);
-	const internals = argv.getInternalMethods();
-	const path = internals.getContext().commands;
 	return (
 		path.length > 0 &&
 		positionals.length === path.length &&
-		internals.getCommandInstance().getCommands().length > 0
+		argv.getInternalMethods().getCommandInstance().getCommands().length > 0
 	);
 };

@@ -13,6 +13,7 @@
 // the one place HTTP errors are shaped.
 
 import { Readable } from "node:stream";
+import { setTimeout as delay } from "node:timers/promises";
 import * as raw from "@neon/sdk/raw";
 
 import { type Client, createClient, createConfig } from "@neon/sdk/raw";
@@ -233,7 +234,10 @@ export function spendingLimitErrorMessage(
 	const code = codeFromBody(body);
 	const message = messageFromBody(body);
 	if (code === "SPENDING_LIMIT_EXCEEDED") {
-		return `${code}: ${message ?? "Organization spending limit reached."} Ask an Organization Admin to increase or disable the spending limit in Organization Billing. Other restrictions may still apply.`;
+		const detail = message?.trim()
+			? message
+			: "Organization spending limit reached. See Organization Billing.";
+		return `${code}: ${detail}`;
 	}
 	if (code === "INSUFFICIENT_ORG_PERMISSIONS") {
 		return `${code}: ${message ?? "Permission denied."} An Organization Admin must make this change.`;
@@ -249,6 +253,27 @@ export function spendingLimitErrorMessage(
 	}
 	return undefined;
 }
+
+/**
+ * The commands name the project of the failed request: without `--project-id` they would
+ * run on the linked project. `branches list` shows `parent_id` only in JSON.
+ */
+export const rootBranchLimitErrorMessage = (
+	body: unknown,
+	requestPath: string | undefined,
+): string | undefined => {
+	if (codeFromBody(body) !== "ROOT_BRANCHES_LIMIT_EXCEEDED") return undefined;
+	const projectId =
+		requestPath?.match(/\/projects\/([a-z0-9-]+)\//)?.[1] ?? "<project-id>";
+	return [
+		"This project has reached its plan's limit on root branches, which have no parent. Schema-only branches and restored snapshots count toward it.",
+		"To make room, delete a root branch nobody needs (confirm with its owner first), or upgrade the plan. The default branch, protected branches, and branches with children can't be deleted.",
+		`  List branches (root branches have no parent_id): neon branches list --project-id ${projectId} --output json`,
+		`  Delete one: neon branches delete <branch-id> --project-id ${projectId}`,
+		"A normal branch (created without --schema-only) doesn't count toward the limit, but it copies the parent's data.",
+		"Limits per plan: https://neon.com/docs/guides/branching-schema-only",
+	].join("\n");
+};
 
 /**
  * Adapt a WHATWG `ReadableStream` (what `fetch` gives us as `response.body`) to
@@ -533,6 +558,32 @@ export const retryOnLock = async <T>(fn: () => Promise<T>): Promise<T> => {
 	throw errOut;
 };
 
+const REJECTED_TOKEN_DELAY_MS = 1000;
+
+/**
+ * Send again, once, when the API answers 401 to an OAuth token: it can reject a valid one
+ * for a moment, and did not act on the request. A 401 to a Neon API key (`napi_…`) means
+ * the key is wrong or revoked. The same rule as `createNeonClient`'s in `@neon/sdk`, so
+ * keep it out of {@link cliFetch}, which that client sends through.
+ */
+async function resendRejectedToken<
+	T extends { response?: Response; request?: Request },
+>(authorization: string | null, send: () => Promise<T>): Promise<T> {
+	const first = await send();
+	if (
+		first.response?.status !== 401 ||
+		!/^Bearer (?!napi_)/.test(authorization ?? "")
+	) {
+		return first;
+	}
+	log.debug("The Neon API rejected the token; sending the request again");
+	if (!first.response.bodyUsed) await first.response.body?.cancel();
+	await delay(REJECTED_TOKEN_DELAY_MS, undefined, {
+		signal: first.request?.signal,
+	});
+	return send();
+}
+
 function buildUrl(
 	apiHost: string,
 	path: string,
@@ -630,7 +681,7 @@ export const getApiClient = ({
 	): Promise<ApiResponse<T>> {
 		let result: RawResult<T>;
 		try {
-			result = await run();
+			result = await resendRejectedToken(`Bearer ${apiKey}`, run);
 		} catch (err) {
 			throw networkError(err);
 		}
@@ -707,11 +758,16 @@ export const getApiClient = ({
 				: makeTimedFetch(validateRequestTimeout(params.timeoutMs));
 		let response: Response;
 		try {
-			response = await send(url, {
-				method: params.method,
-				headers,
-				...(payload !== undefined ? { body: payload } : {}),
-			});
+			({ response } = await resendRejectedToken(
+				new Headers(headers).get("Authorization"),
+				async () => ({
+					response: await send(url, {
+						method: params.method,
+						headers,
+						...(payload !== undefined ? { body: payload } : {}),
+					}),
+				}),
+			));
 		} catch (err) {
 			throw networkError(err);
 		}
@@ -754,7 +810,8 @@ export const getApiClient = ({
 			call(() => raw.getCurrentUserOrganizations({ client })),
 		getAuthDetails: (options: { signal?: AbortSignal } = {}) =>
 			call(() => raw.getAuthDetails({ client, signal: options.signal })),
-		getActiveRegions: () => call(() => raw.getActiveRegions({ client })),
+		getActiveRegions: (query: { org_id: string }) =>
+			call(() => raw.getActiveRegions({ client, query })),
 
 		// ─── API keys ────────────────────────────────────────────────────────
 		// Account keys reach everything the account can. Org keys can additionally be

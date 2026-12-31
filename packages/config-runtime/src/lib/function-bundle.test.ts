@@ -1,5 +1,11 @@
 import { createHash, randomFillSync } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	mkdirSync,
+	mkdtempSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type {
@@ -26,6 +32,7 @@ import {
 	DEFAULT_ARCHIVE_LIMITS,
 	type NativeTraceDeps,
 } from "./native-packages.js";
+import { unixModes } from "./python/test-utils.js";
 
 let dir: string;
 beforeAll(() => {
@@ -666,6 +673,16 @@ describe("buildFunctionBundle (none bundler)", () => {
 			"studio/index.html",
 		]);
 		expect(textOf(entries["index.mjs"])).toContain("fetch");
+	});
+
+	test("keeps an executable single-file source executable", async () => {
+		const source = buildOutputDir({
+			"index.mjs": "#!/usr/bin/env node\nexport default {};",
+		});
+		const entry = join(source, "index.mjs");
+		chmodSync(entry, 0o700);
+		const zip = await buildFunctionBundle(noneFn(entry));
+		expect(unixModes(zip).get("index.mjs")).toBe(0o755);
 	});
 
 	test("rejects TypeScript with the none bundler wording", async () => {

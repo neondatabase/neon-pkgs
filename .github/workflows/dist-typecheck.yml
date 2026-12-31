@@ -39,7 +39,7 @@ jobs:
               uses: ./.github/actions/affected
               with:
                   workflow: .github/workflows/dist-typecheck.yml
-            # Every published package that ships types, keyed by workspace name. Optional flags:
+            # Every package that ships types and is, or will be, published, keyed by workspace name. Optional flags:
             #   skipConsumerCompile: skip the consumer compile (attw still runs).
             #     @neon/auth: better-auth's own published .d.ts files do not survive a
             #     skipLibCheck:false compile, and Next ships no exports map, so `next/server`
@@ -84,7 +84,9 @@ jobs:
                       {"name": "@neon/auth", "dir": "auth", "skipConsumerCompile": true},
                       {"name": "@neon/postgrest-js", "dir": "postgrest-js"},
                       {"name": "@neon/neon-js", "dir": "neon-js", "skipConsumerCompile": true},
-                      {"name": "@neon/oauth", "dir": "oauth", "namedExports": true}
+                      {"name": "@neon/oauth", "dir": "oauth", "namedExports": true},
+                      {"name": "@neon/vite", "dir": "vite"},
+                      {"name": "@neon/verify", "dir": "verify"}
                   ]
                   JSON
                   )

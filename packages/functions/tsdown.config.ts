@@ -7,6 +7,7 @@ export default defineConfig({
 	dts: true,
 	entry: [
 		"src/index.ts",
+		"src/effect.ts",
 		"src/hono.ts",
 		"src/triggers.ts",
 		"src/lib/**/*.ts",

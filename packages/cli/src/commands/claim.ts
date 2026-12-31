@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import type { Config, NeonApi } from "@neon/config";
-import { loadConfigFromFile } from "@neon/config-runtime";
+import { apply, loadConfigFromFile } from "@neon/config-runtime";
 import { credentialInputs } from "@neon-internals/cli-core/auth_selection";
 import open from "open";
 import prompts from "prompts";
@@ -27,6 +27,7 @@ import {
 	claimableDataApiCreateBody,
 	claimableRealtimeOptions,
 	declaredNeonServices,
+	realtimeOriginsPolicy,
 } from "../config_services.js";
 import { applyContext, contextBranch, readContextFile } from "../context.js";
 import { canPrompt, isCi } from "../env.js";
@@ -67,6 +68,8 @@ type CreateProps = ClaimProps & {
 	envPull: boolean;
 	dataApi?: ClaimableDataApiCreateBody;
 	realtime?: ClaimableRealtimeOptions;
+	/** Applied to the created branch, when a function in neon.ts chooses Realtime's origins. */
+	originsPolicy?: Config;
 	/** Working directory for the dotenv file and `env pull`. Defaults to cwd. */
 	cwd?: string;
 	/** Injected NeonApi adapter (tests). */
@@ -282,6 +285,9 @@ export const builder = (argv: yargs.Argv) =>
 				const realtime = policy
 					? claimableRealtimeOptions(policy.config)
 					: undefined;
+				const originsPolicy = policy
+					? realtimeOriginsPolicy(policy.config)
+					: undefined;
 				const { projectId } = await create({
 					...(args as unknown as CreateProps),
 					services: [
@@ -290,6 +296,7 @@ export const builder = (argv: yargs.Argv) =>
 					...(policy ? { config: policy.path } : {}),
 					...(dataApi ? { dataApi } : {}),
 					...(realtime ? { realtime } : {}),
+					...(originsPolicy ? { originsPolicy } : {}),
 				});
 				log.info(
 					"To keep this project before it expires, run this to get the claim URL and sign in to Neon:\n%s",
@@ -496,9 +503,26 @@ export const create = async (
 
 		const token = await client.exchange(registration.identityAssertion);
 		accessToken = token.accessToken;
+		const apiHost = `${client.origin}/v1`;
+
+		if (
+			props.originsPolicy &&
+			registration.capabilities.some(
+				({ capability, granted }) =>
+					capability === "realtime" && granted,
+			)
+		) {
+			await apply(props.originsPolicy, {
+				projectId: registration.project.id,
+				branchId: registration.project.branchId,
+				apiKey: token.accessToken,
+				apiHost,
+				updateExisting: true,
+				...(props.runtimeApi ? { api: props.runtimeApi } : {}),
+			});
+		}
 
 		if (envFile) {
-			const apiHost = `${client.origin}/v1`;
 			const apiClient =
 				props.apiClient ??
 				getApiClient({

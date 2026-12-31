@@ -10,6 +10,7 @@ import {
 	resolveConfig,
 	resolveFunctionEnv,
 } from "@neon/config";
+import { withoutOriginsFunction } from "@neon-internals/env-core/realtime-origins";
 import { log } from "../log.js";
 import { loadProjectConfig } from "../project.js";
 
@@ -162,7 +163,8 @@ const toPlannedFunction = (
 	const unsetEnv = Object.entries(fn.envVars ?? {})
 		.filter(
 			([key, declaration]) =>
-				!(key in declaredEnv) && declaration.onUndefined !== "skip",
+				!Object.prototype.hasOwnProperty.call(declaredEnv, key) &&
+				declaration.onUndefined !== "skip",
 		)
 		.map(([key]) => key);
 	return {
@@ -211,7 +213,7 @@ const loadNeonConfig = async (
 			...(contextFile ? { contextFile } : {}),
 		});
 		return {
-			config,
+			config: withoutOriginsFunction(config),
 			configDir: dirname(resolvedPath),
 			configPath: resolvedPath,
 		};

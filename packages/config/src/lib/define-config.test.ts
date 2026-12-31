@@ -218,6 +218,138 @@ describe("resolveEnvFiles", () => {
 	});
 });
 
+describe("preview.realtime.allowedOrigins as a function", () => {
+	const main = {
+		name: "main",
+		id: "br-main",
+		exists: true,
+		isDefault: true,
+		isProtected: true,
+	};
+	const preview = {
+		name: "preview/pr-7",
+		id: "br-pr-7",
+		exists: true,
+		parentId: "br-main",
+		isDefault: false,
+		isProtected: false,
+	};
+	const returning = (value: unknown) =>
+		defineConfig({
+			preview: { realtime: { allowedOrigins: () => value as never } },
+		});
+
+	test("resolves to a plain array from a frozen copy of the branch", () => {
+		const seen: unknown[] = [];
+		const production = ["https://app.example.com"];
+		const config = defineConfig({
+			preview: {
+				realtime: {
+					allowedOrigins: (branch) => {
+						seen.push(branch);
+						return branch.isDefault ? production : ["*"];
+					},
+				},
+			},
+		});
+		expect(seen).toEqual([]);
+
+		const resolved = resolveConfig(config, main);
+		expect(resolved.realtimePolicy).toBe("enabled");
+		expect(resolved.realtime).toEqual({
+			allowedOrigins: ["https://app.example.com"],
+		});
+		expect(resolved.realtime?.allowedOrigins).not.toBe(production);
+		expect(resolveConfig(config, preview).realtime).toEqual({
+			allowedOrigins: ["*"],
+		});
+		expect(seen).toEqual([main, preview]);
+		expect(seen.every(Object.isFrozen)).toBe(true);
+		expect(seen[0]).not.toBe(main);
+	});
+
+	test("accepts an empty list, like the static form", () => {
+		expect(resolveConfig(returning([]), main).realtime).toEqual({
+			allowedOrigins: [],
+		});
+	});
+
+	test.each([
+		[
+			["https://app.example.com/path"],
+			'preview.realtime.allowedOrigins[0] for branch "main": expected "*" or an http(s) origin with no path, query, or fragment',
+		],
+		[
+			["*", "https://app.example.com"],
+			'preview.realtime.allowedOrigins for branch "main": "*" cannot be combined with other allowed origins',
+		],
+		[
+			Array(17).fill("https://app.example.com"),
+			'preview.realtime.allowedOrigins for branch "main": Too big: expected array to have <=16 items',
+		],
+		[
+			["https://app.example.com", undefined],
+			'preview.realtime.allowedOrigins[1] for branch "main": Invalid input: expected string, received undefined',
+		],
+		[
+			undefined,
+			'preview.realtime.allowedOrigins for branch "main": the function must return an array of origins, such as ["https://app.example.com"], got undefined',
+		],
+		[
+			"https://app.example.com",
+			'preview.realtime.allowedOrigins for branch "main": the function must return an array of origins, such as ["https://app.example.com"], got a string',
+		],
+		[
+			null,
+			'preview.realtime.allowedOrigins for branch "main": the function must return an array of origins, such as ["https://app.example.com"], got null',
+		],
+	])("rejects a returned %j, naming the branch", (value, issue) => {
+		try {
+			resolveConfig(returning(value), main);
+		} catch (err) {
+			expect(err).toBeInstanceOf(ConfigValidationError);
+			expect((err as ConfigValidationError).issues).toEqual([issue]);
+			return;
+		}
+		throw new Error("expected the returned value to be rejected");
+	});
+
+	test("rejects an async function, also one that rejects", async () => {
+		const unhandled: unknown[] = [];
+		const listener = (reason: unknown) => unhandled.push(reason);
+		process.on("unhandledRejection", listener);
+		try {
+			for (const value of [
+				Promise.resolve(["*"]),
+				Promise.reject(new Error("lookup failed")),
+			]) {
+				expect(() => resolveConfig(returning(value), main)).toThrow(
+					'preview.realtime.allowedOrigins for branch "main": the function must return an array of origins, such as ["https://app.example.com"], got a Promise. It can\'t be async',
+				);
+			}
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			expect(unhandled).toEqual([]);
+		} finally {
+			process.off("unhandledRejection", listener);
+		}
+	});
+
+	test("reports a function that throws with the branch name", () => {
+		const config = defineConfig({
+			preview: {
+				realtime: {
+					allowedOrigins: () => {
+						throw new Error("no origin for this branch");
+					},
+				},
+			},
+		});
+		expect(() => resolveConfig(config, preview)).toThrow(
+			/preview\.realtime\.allowedOrigins threw while evaluating branch "preview\/pr-7"\.\n {2}- no origin for this branch/,
+		);
+	});
+});
+
 describe("resolveConfig", () => {
 	test("records a 4-12 CU always-on compute on the branch", () => {
 		const config = defineConfig({

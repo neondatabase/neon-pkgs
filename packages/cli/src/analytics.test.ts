@@ -218,6 +218,19 @@ describe("getErrorAnalyticsEventProperties", () => {
 		);
 	});
 
+	it("drops a function name that was rejected, and the one suggested for it", () => {
+		const { message, stack } = getErrorAnalyticsEventProperties(
+			new Error(
+				'"acme "crm"" is not a valid function slug: use 1-20 lowercase letters and digits, no hyphens. Try "acmecrm".',
+			),
+			"INVALID_ARGUMENT",
+		);
+		expect(message).toBe(
+			'"<redacted>" is not a valid function slug: use 1-20 lowercase letters and digits, no hyphens.',
+		);
+		expect(stack).not.toContain("acme");
+	});
+
 	it("preserves the existing raw error diagnostics", () => {
 		const error = new Error("Could not connect to the database");
 		const properties = getErrorAnalyticsEventProperties(
@@ -447,6 +460,31 @@ describe("command success extras", () => {
 			agent_setup: "plugin",
 			template: "hono",
 		});
+	});
+
+	it("says whether link was asked to create the branch", () => {
+		for (const create of [true, false]) {
+			expect(
+				getAnalyticsEventProperties({ _: ["link"], create }),
+			).toMatchObject({ create_branch: create });
+		}
+		expect(
+			getAnalyticsEventProperties({ _: ["checkout"], create: true }),
+		).not.toHaveProperty("create_branch");
+	});
+
+	it("sends the ID of a branch and never its name", () => {
+		const branchId = (value: unknown) =>
+			commandSuccessProperties({ _: ["link"], branchId: value }).branchId;
+		expect(branchId("br-cool-lab-a1b2c3d4")).toBe("br-cool-lab-a1b2c3d4");
+		for (const other of [
+			"my-feature",
+			true,
+			123,
+			["br-cool-lab-a1b2c3d4"],
+		]) {
+			expect(branchId(other)).toBeUndefined();
+		}
 	});
 
 	it("builds the success event from recorded extras", () => {

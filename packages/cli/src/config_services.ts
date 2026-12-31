@@ -46,15 +46,31 @@ export const declaresSearch = (config: Config): boolean =>
 
 export type ClaimableRealtimeOptions = { allowed_origins?: string[] };
 
-/** `preview.realtime: true` enables Realtime without touching allowed origins. */
+/**
+ * `preview.realtime: true` enables Realtime without touching allowed origins. Neither does a
+ * function: it needs a branch, so {@link realtimeOriginsPolicy} applies it to the created one.
+ */
 export const claimableRealtimeOptions = (
 	config: Config,
 ): ClaimableRealtimeOptions | undefined => {
 	const realtime = config.preview?.realtime;
-	if (typeof realtime !== "object" || realtime.allowedOrigins === undefined) {
+	if (
+		typeof realtime !== "object" ||
+		realtime.allowedOrigins === undefined ||
+		typeof realtime.allowedOrigins === "function"
+	) {
 		return undefined;
 	}
 	return { allowed_origins: [...realtime.allowedOrigins] };
+};
+
+/** Only the Realtime part of `config`, when a function chooses its allowed origins. */
+export const realtimeOriginsPolicy = (config: Config): Config | undefined => {
+	const realtime = config.preview?.realtime;
+	return typeof realtime === "object" &&
+		typeof realtime.allowedOrigins === "function"
+		? { preview: { realtime } }
+		: undefined;
 };
 
 export type ClaimableDataApiCreateBody = {
