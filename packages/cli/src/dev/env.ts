@@ -587,12 +587,7 @@ export const resolveNeonEnvVars = async (
 /** The services a pull can read back or, for the AI Gateway, that every branch has. */
 type OmittableService = "auth" | "data-api" | "realtime" | "ai-gateway";
 
-/**
- * The services behind {@link DevEnvContext.keysInUse} that neon.ts omits and the branch has,
- * with those `keys`. Object storage is not among them: a pull that does not resolve it leaves
- * its `AWS_*` lines alone.
- * Reads one service at a time, because Claimable Neon does not complete concurrent reads.
- */
+/** Reads one service at a time, because Claimable Neon does not complete concurrent reads. */
 const omittedServicesInUse = async (
 	config: Config,
 	ctx: DevEnvContext,

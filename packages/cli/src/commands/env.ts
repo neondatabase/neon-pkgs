@@ -674,10 +674,11 @@ const authUrlsFor = (
 	return envs.map((env) => {
 		const savedJwksUrl = env[jwksUrl];
 		const savedBranch = env[NEON_ENV_VAR_KEYS.branch.id];
-		const savedForOther =
-			savedJwksUrl && live.jwksUrl
-				? savedJwksUrl !== live.jwksUrl
-				: savedBranch && savedBranch !== live.branchId;
+		// A scoped pull can update the branch id alone, so the JWKS URL counts first. It is
+		// unknown when the pull did not select it.
+		const savedForOther = savedJwksUrl
+			? live.jwksUrl !== undefined && savedJwksUrl !== live.jwksUrl
+			: savedBranch && savedBranch !== live.branchId;
 		return savedForOther ? undefined : env[baseUrl];
 	});
 };
@@ -776,8 +777,8 @@ const managedKeysFor = (
 
 /**
  * Endpoint failure is not evidence that existing values are stale; the gateway host check
- * avoids preserving credentials for a different branch. A token saved without its base URL
- * names no branch, so it stays.
+ * avoids preserving credentials for a different branch. Without a base URL, the file's
+ * branch id tells.
  */
 const unreachedButCurrent = (
 	skipped: readonly NeonService[] | undefined,
@@ -788,7 +789,11 @@ const unreachedButCurrent = (
 	const keep: NeonService[] = [];
 	if (skipped.includes("ai-gateway")) {
 		const baseUrl = existingEnv[NEON_ENV_VAR_KEYS.aiGateway.baseUrl];
-		if (!baseUrl || isBranchGatewayUrl(baseUrl, branchId)) {
+		const savedBranch = existingEnv[NEON_ENV_VAR_KEYS.branch.id];
+		const current = baseUrl
+			? isBranchGatewayUrl(baseUrl, branchId)
+			: !savedBranch || savedBranch === branchId;
+		if (current) {
 			keep.push("ai-gateway");
 		}
 	}

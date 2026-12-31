@@ -2224,17 +2224,22 @@ describe("env pull with a neon.ts that omits a service the file has", () => {
 		);
 	});
 
-	it("keeps an AI Gateway token saved without its base URL when credentials cannot be listed", async () => {
+	it.each([
+		["keeps", "no branch id", "", true],
+		["keeps", "this branch's id", `NEON_BRANCH_ID=${BRANCH_ID}\n`, true],
+		["removes", "another branch's id", "NEON_BRANCH_ID=br-old\n", false],
+	])("%s an AI Gateway token saved with %s and no base URL when credentials cannot be listed", async (_, __, saved, kept) => {
 		writePolicy(FUNCTIONS_ONLY_POLICY);
-		writeFileSync(file, "NEON_AI_GATEWAY_TOKEN=nt_live_abc_secret\n");
+		writeFileSync(
+			file,
+			`${saved}NEON_AI_GATEWAY_TOKEN=nt_live_abc_secret\n`,
+		);
 
 		await pull(baseProps(new UnsupportedCredentialsNeonApi(), cwd), {
 			bundled: true,
 		});
 
-		expect(readEnvFile(file).NEON_AI_GATEWAY_TOKEN).toBe(
-			"nt_live_abc_secret",
-		);
+		expect("NEON_AI_GATEWAY_TOKEN" in readEnvFile(file)).toBe(kept);
 	});
 
 	it("leaves AWS settings alone while it refreshes the other services", async () => {
@@ -3042,6 +3047,25 @@ describe("env pull with envFiles in neon.ts", () => {
 				]),
 			).toEqual(["", unrelatedUrl, ""]);
 		});
+	});
+
+	it("keeps the saved Auth URL on a pull of that variable alone when the API reports none", async () => {
+		const { baseUrl, ...withoutUrl } = LIVE_AUTH;
+		const file = join(cwd, "apps/web/.env.local");
+		// A Postgres-only pull of another branch updated the branch id next to the Auth URLs.
+		const saved = `NEON_BRANCH_ID=br-other\nNEON_AUTH_BASE_URL=${baseUrl}\nNEON_AUTH_JWKS_URL=${LIVE_AUTH.jwksUrl}\n`;
+		writeFileSync(file, saved);
+
+		await pull({
+			...baseProps(
+				new FakeNeonApi({ getNeonAuth: async () => withoutUrl }),
+				cwd,
+			),
+			file: "apps/web/.env.local",
+			envKeys: ["NEON_AUTH_BASE_URL"],
+		});
+
+		expect(readFileSync(file, "utf8")).toBe(saved);
 	});
 
 	it("reuses one branch credential across the files instead of minting per file", async () => {
