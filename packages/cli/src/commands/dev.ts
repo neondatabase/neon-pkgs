@@ -718,8 +718,8 @@ export type RunningUnit = {
 	status: "starting" | "ready" | "error";
 	/** Incremented by every build and by a stop, so an older build knows not to spawn. */
 	generation: number;
-	/** The latest build and start. */
-	work: Promise<boolean> | null;
+	/** Called when a build that no newer one replaced has started or failed. */
+	onSettled: () => void;
 	/** Pending stop of `child`, shared by a reload and a shutdown that overlap. */
 	stopping: Promise<void> | null;
 };
@@ -763,11 +763,20 @@ const runSupervisor = async (
 	};
 
 	/** Resolves to whether this build is now serving. */
-	const bundleAndStart = async (r: RunningUnit): Promise<boolean> => {
+	const build = async (r: RunningUnit): Promise<boolean> => {
 		const generation = ++r.generation;
 		// A child spawned after a shutdown or next to a newer build is one nobody stops.
 		const superseded = () => signal.aborted || r.generation !== generation;
+		const ready = await bundleAndStart(r, superseded);
+		if (superseded()) return false;
+		r.onSettled();
+		return ready;
+	};
 
+	const bundleAndStart = async (
+		r: RunningUnit,
+		superseded: () => boolean,
+	): Promise<boolean> => {
 		await stopChild(r);
 		if (superseded()) return false;
 
@@ -835,8 +844,7 @@ const runSupervisor = async (
 		r.restartTimer = setTimeout(() => {
 			void (async () => {
 				logUnit(r.unit, chalk.dim("change detected, restarting…"));
-				r.work = bundleAndStart(r);
-				if (await r.work) {
+				if (await build(r)) {
 					logUnit(
 						r.unit,
 						chalk.green("ready") + ` ${urlFor(r.boundPort)}`,
@@ -854,13 +862,11 @@ const runSupervisor = async (
 		});
 		if (signal.aborted) return watcher.close();
 		r.watcher = watcher;
-		r.work = bundleAndStart(r);
-		// An edit can replace this build before it is ready. Wait for the one that counts.
-		let work: RunningUnit["work"] = null;
-		while (work !== r.work) {
-			work = r.work;
-			await work;
-		}
+		// An edit can replace this build before it is ready, so wait for whichever one counts.
+		await new Promise<void>((resolveSettled, reject) => {
+			r.onSettled = resolveSettled;
+			build(r).catch(reject);
+		});
 	};
 
 	// Tear a unit down completely: stop its restart timer + watcher, reap its child tree, and
@@ -956,7 +962,7 @@ const makeRunningUnit = (unit: ServedUnit): RunningUnit => ({
 	watcher: null,
 	status: "starting",
 	generation: 0,
-	work: null,
+	onSettled: () => {},
 	stopping: null,
 });
 
@@ -1383,7 +1389,8 @@ const startInputWatcher = async (
 
 	const sync = async (): Promise<void> => {
 		const next = await resolveWatchInputs(source);
-		if (next === null) return;
+		// Adding a file would reopen a watcher that a shutdown has closed.
+		if (next === null || watcher.closed) return;
 		const desired = new Set<string>([source, ...next]);
 		for (const file of desired) {
 			if (!watched.has(file)) {

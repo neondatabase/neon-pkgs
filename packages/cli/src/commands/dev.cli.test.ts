@@ -113,7 +113,6 @@ describe.runIf(process.platform !== "win32")(
 			return run;
 		};
 
-		/** Appends `<name> <pid> <port>` to the file that `processes` reads. */
 		const record = (name: string) =>
 			`process.getBuiltinModule("node:fs").appendFileSync("processes",
 			"${name} " + process.pid + " " + process.env.NEON_DEV_PORT + "\\n");`;
@@ -152,7 +151,6 @@ describe.runIf(process.platform !== "win32")(
 			write("first.ts", source("first"));
 			write("second.ts", source("second", secondSetup));
 		};
-		/** The build of each version waits until the file `built-<version>` exists. */
 		const writeSlowlyBuiltFunction = (version: string) => {
 			write(
 				"neon.ts",
@@ -354,6 +352,22 @@ describe.runIf(process.platform !== "win32")(
 				await waitFor(() =>
 					expect(run.output).toMatch(/app +http:\/\/localhost/),
 				);
+				expect(await get(latest("app").port)).toBe("two");
+				expect(processes()).toHaveLength(1);
+			});
+
+			test("doesn't wait for that build once the replacement serves", async () => {
+				writeSlowlyBuiltFunction("one");
+				const run = startDev();
+				await waitForFile("building-one");
+				write("src/version", "two");
+				await waitForFile("building-two");
+
+				write("built-two");
+				await waitFor(() => expect(run.output).toContain(BANNER));
+
+				write("built-one");
+				await delay(500);
 				expect(await get(latest("app").port)).toBe("two");
 				expect(processes()).toHaveLength(1);
 			});

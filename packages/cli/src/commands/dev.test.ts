@@ -137,7 +137,7 @@ describe("diffUnits", () => {
 			watcher: null,
 			status: "ready",
 			generation: 1,
-			work: null,
+			onSettled: () => {},
 			stopping: null,
 		}));
 
