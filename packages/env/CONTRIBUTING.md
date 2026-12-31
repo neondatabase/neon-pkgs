@@ -7,8 +7,9 @@ published surface at all, or in the private package the CLIs bundle.**
 
 ## One entry point, and what deliberately isn't on it
 
-Everything `@neon/env` publishes is on `src/index.ts`, and none of it has side effects: it
-writes no files, mutates nothing, and creates or destroys nothing on a Neon project. (`parseEnv`
+Everything `@neon/env` publishes is on `src/index.ts`. It writes no files and mutates nothing. The
+only thing it can create on a Neon project is a branch credential, when `fetchEnv` finds none that it
+can read. (`parseEnv`
 reads `process.env`; that is a read, and it is the only one.) That property is what lets an app, a build
 script, or a `neon.ts` policy import this package without wondering what else it might touch.
 Keep it that way.

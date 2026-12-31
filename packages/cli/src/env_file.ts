@@ -62,8 +62,8 @@ export const resolveEnvFilePath = (
  * The files `env pull` writes: `--file`, else every `envFiles` entry resolved for the
  * branch (relative to `neonTs`, already checked to stay inside its directory), else
  * {@link resolveEnvFilePath}'s default. `root` is the neon.ts directory when the files
- * come from `envFiles`. Fails before anything is resolved or created when an entry cannot
- * be written.
+ * come from `envFiles`. Fails before a credential is created for a file that cannot be
+ * written.
  */
 export const resolveEnvFileTargets = (
 	location: ProjectLocation & { cwd: string },
@@ -71,7 +71,14 @@ export const resolveEnvFileTargets = (
 	listed: { entries: readonly string[]; neonTs: string } | undefined,
 ): { files: string[]; root?: string } => {
 	if (file !== undefined || listed === undefined) {
-		return { files: [resolveEnvFilePath(location, file)] };
+		const target = resolveEnvFilePath(location, file);
+		const dir = dirname(target);
+		if (!existsSync(dir)) {
+			throw new Error(
+				`Cannot write ${target}: directory ${dir} does not exist.`,
+			);
+		}
+		return { files: [target] };
 	}
 	const root = dirname(listed.neonTs);
 	const ownFiles = [

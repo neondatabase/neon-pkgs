@@ -2631,42 +2631,54 @@ describe("autoPullEnvAfterPin (bundled into link / checkout)", () => {
 	});
 
 	it.each([
-		["--file", { file: join("my app", ".env.local") }],
-		["--context-file", { contextFile: join("my app", ".neon") }],
-	])("prints a command that replaces the AWS_* variables in the file that %s named", async (_, flags) => {
+		[
+			"--file",
+			{ file: join("my app", ".env.local") },
+			"my app/.env.local",
+			"",
+		],
+		[
+			"--context-file",
+			{ contextFile: join("my app", ".neon") },
+			"my app/.env.local",
+			` --project-id ${PROJECT_ID} --branch ${BRANCH_ID}`,
+		],
+		[
+			"a second --context-file next to .neon",
+			{ contextFile: ".neon.other" },
+			undefined,
+			` --project-id ${PROJECT_ID} --branch ${BRANCH_ID}`,
+		],
+	])("prints a command that replaces the AWS_* variables in the file that %s named", async (_, flags, named, branchFlags) => {
 		mkdirSync(join(cwd, "my app"));
-		const file = join(cwd, "my app", ".env.local");
+		writeFileSync(join(cwd, ".neon"), "{}");
+		const file = join(cwd, named ?? ".env.local");
 		writeFileSync(file, "AWS_PROFILE=work\n");
 		const api = realtimeStorageApi();
-		const props = {
-			...baseProps(api, cwd),
-			...flags,
-			...("contextFile" in flags
-				? { contextFile: join(cwd, flags.contextFile) }
-				: {}),
-		};
 
 		const logged = await captureLog(async () => {
-			await pull(props, { bundled: true });
+			await pull({ ...baseProps(api, cwd), ...flags }, { bundled: true });
 		});
 
-		const printed = /Use `neon env (pull [^`]+)` to replace them/.exec(
-			stripAnsi(logged),
-		)?.[1];
-		expect(printed).toBe(
-			`pull -s object-storage --project-id ${PROJECT_ID} --branch ${BRANCH_ID} --file 'my app/.env.local'`,
+		expect(stripAnsi(logged)).toContain(
+			`Use \`neon env pull -s object-storage${branchFlags}${named ? ` --file '${named}'` : ""}\` to replace them`,
 		);
+		const printed = ["pull", "-s", "object-storage"];
 		await builder(yargs().exitProcess(false)).parseAsync(
-			[
-				...(printed ?? "").split(" --file ")[0].split(" "),
-				"--file",
-				"my app/.env.local",
-			],
+			[...printed, ...(named ? ["--file", named] : [])],
 			baseProps(api, cwd),
 		);
 		expect(readEnvFile(file).AWS_ENDPOINT_URL_S3).toBe(
 			`https://${BRANCH_ID}.storage.fake.neon.tech`,
 		);
+	});
+
+	it("creates no credential for a --file whose directory does not exist", async () => {
+		const api = new StorageNeonApi();
+		await expect(
+			pull({ ...baseProps(api, cwd), file: "missing/.env" }),
+		).rejects.toThrow(/Cannot write .*missing.* does not exist/);
+		expect(api.createCalls).toBe(0);
 	});
 
 	it("fills empty AWS_* placeholders with object storage", async () => {

@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { relative } from "node:path";
+import { relative, resolve } from "node:path";
 import {
 	type BranchTarget,
 	type LoadedConfig,
@@ -14,7 +14,7 @@ import {
 import chalk from "chalk";
 import type yargs from "yargs";
 import { isClaimableEnvTarget } from "../claimable/state.js";
-import { ensureGitignored } from "../context.js";
+import { currentContextFile, ensureGitignored } from "../context.js";
 import {
 	type BranchDataApi,
 	dataApiDatabase,
@@ -584,17 +584,20 @@ export const pull = async (
 		["--project-id", props.projectId],
 		["--branch", branchId],
 	];
-	// From cwd, a pull without flags finds the linked branch and this file. --file and
-	// --context-file can have named others.
+	// From cwd, a pull without flags finds the linked branch and this file, unless --file or
+	// --context-file named others.
 	const [target] = targetFiles;
 	const isFoundFromCwd = target === resolveEnvFilePath({ cwd });
+	const isLinkedFromCwd =
+		!props.contextFile ||
+		resolve(cwd, props.contextFile) === currentContextFile(cwd);
 	process.stderr.write(
 		formatPulledEnv(
 			outcome,
 			displayBase,
 			namedBranch,
 			commandLine("env pull -s object-storage", [
-				...(opts.bundled && isFoundFromCwd ? [] : branchFlags),
+				...(opts.bundled && isLinkedFromCwd ? [] : branchFlags),
 				["--file", isFoundFromCwd ? undefined : relative(cwd, target)],
 			]),
 		),
