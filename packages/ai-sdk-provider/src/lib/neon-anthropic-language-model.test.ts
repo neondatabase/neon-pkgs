@@ -6,6 +6,7 @@ import {
 	MESSAGES_STREAM_OK,
 	startTestGateway,
 } from "../../test/gateway-server.js";
+import { NeonAnthropicLanguageModel } from "./neon-anthropic-language-model.js";
 import { createNeon } from "./provider.js";
 
 // These cases exist to prove a warning is raised, and the AI SDK also prints it.
@@ -33,7 +34,10 @@ afterAll(() => {
  */
 async function sentBodyFor(
 	modelId: string,
-	options: Partial<Record<"temperature" | "topP", number>>,
+	options: Pick<
+		Parameters<typeof generateText>[0],
+		"temperature" | "topP" | "providerOptions"
+	>,
 ): Promise<{ body: Record<string, unknown>; warnings: string[] }> {
 	const gateway = await startTestGateway({ body: MESSAGES_OK });
 	try {
@@ -124,6 +128,75 @@ describe("NeonAnthropicLanguageModel", () => {
 
 		expect(body.temperature).toBe(0.2);
 		expect(warnings).not.toContain("temperature");
+	});
+
+	it("omits block_binding, which the gateway rejects", async () => {
+		for (const id of ["claude-opus-5-6", "claude-sonnet-5-6"]) {
+			const { body } = await sentBodyFor(id, {});
+
+			expect({ id, thinking: body.thinking }).toEqual({
+				id,
+				thinking: { type: "adaptive" },
+			});
+		}
+	});
+
+	it("drops an explicit blockBinding and warns about it", async () => {
+		const blockBinding = { prefixMismatchBehavior: "drop_block" };
+		for (const key of ["anthropic", "neon"]) {
+			const only = await sentBodyFor("claude-haiku-4-5", {
+				providerOptions: { [key]: { thinking: { blockBinding } } },
+			});
+			const withType = await sentBodyFor("claude-sonnet-5-6", {
+				providerOptions: {
+					[key]: { thinking: { type: "adaptive", blockBinding } },
+				},
+			});
+
+			expect(only.body).not.toHaveProperty("thinking");
+			expect(withType.body.thinking).toEqual({ type: "adaptive" });
+			const feature = `providerOptions.${key}.thinking.blockBinding`;
+			expect(only.warnings).toContain(feature);
+			expect(withType.warnings).toContain(feature);
+		}
+	});
+
+	it("omits block_binding when the model is constructed directly", async () => {
+		const gateway = await startTestGateway({
+			body: MESSAGES_STREAM_OK,
+			contentType: "text/event-stream",
+		});
+		try {
+			let token = "first";
+			const model = new NeonAnthropicLanguageModel("claude-opus-5-6", {
+				provider: "neon.anthropic",
+				baseURL: `${gateway.baseURL}/anthropic/v1`,
+				get headers() {
+					return { "x-token": token };
+				},
+				transformRequestBody: (body) => ({
+					...body,
+					service_tier: "auto",
+				}),
+			});
+			await streamText({ model, prompt: "hi" }).consumeStream();
+			token = "rotated";
+			await streamText({ model, prompt: "hi" }).consumeStream();
+
+			expect(gateway.requests[0]?.body).toMatchObject({
+				service_tier: "auto",
+				thinking: { type: "adaptive" },
+			});
+			expect(JSON.stringify(gateway.requests[0]?.body)).not.toContain(
+				"block_binding",
+			);
+			expect(gateway.requests.map((r) => r.headers["x-token"])).toEqual([
+				"first",
+				"rotated",
+			]);
+		} finally {
+			await gateway.close();
+		}
 	});
 
 	it("disables eager tool-input streaming, which the gateway rejects", async () => {

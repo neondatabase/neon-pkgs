@@ -11,6 +11,52 @@ import {
 	mergeStreamStartWarnings,
 } from "./neon-capabilities.js";
 
+type AnthropicConfig = ConstructorParameters<
+	typeof AnthropicMessagesLanguageModel
+>[1];
+
+/**
+ * `@ai-sdk/anthropic` 3.0.149 and later send `thinking.block_binding` for Claude
+ * 5.6 by default, with no option to turn it off. The gateway answers `Extra
+ * inputs are not permitted`.
+ */
+function omitBlockBinding(
+	body: Record<string, unknown>,
+): Record<string, unknown> {
+	const { thinking, ...others } = body;
+	if (
+		typeof thinking !== "object" ||
+		thinking === null ||
+		!("block_binding" in thinking)
+	) {
+		return body;
+	}
+	const { block_binding: _, ...rest } = thinking;
+	return Object.keys(rest).length > 0
+		? { ...others, thinking: rest }
+		: others;
+}
+
+function blockBindingWarnings(
+	providerOptions: LanguageModelV3CallOptions["providerOptions"],
+): SharedV3Warning[] {
+	return ["anthropic", "neon"].flatMap((key) => {
+		const thinking = providerOptions?.[key]?.thinking;
+		return typeof thinking === "object" &&
+			thinking !== null &&
+			"blockBinding" in thinking
+			? [
+					{
+						type: "unsupported" as const,
+						feature: `providerOptions.${key}.thinking.blockBinding`,
+						details:
+							"The gateway rejects it, so the request was sent without it. If a later request fails with `Invalid signature in thinking block`, remove the reasoning parts from earlier assistant messages.",
+					},
+				]
+			: [];
+	});
+}
+
 /**
  * Language model for Anthropic models served via the Neon AI Gateway's native
  * Messages API (`/anthropic/v1/messages`). Unlocks streaming
@@ -33,6 +79,19 @@ export class NeonAnthropicLanguageModel
 	extends AnthropicMessagesLanguageModel
 	implements LanguageModelV3
 {
+	constructor(modelId: string, config: AnthropicConfig) {
+		// Inherits instead of spreading, so header getters stay live.
+		const gatewayConfig: AnthropicConfig = Object.create(config, {
+			transformRequestBody: {
+				value: (body: Record<string, unknown>, betas: Set<string>) =>
+					omitBlockBinding(
+						config.transformRequestBody?.(body, betas) ?? body,
+					),
+			},
+		});
+		super(modelId, gatewayConfig);
+	}
+
 	private withGatewayCompat(options: LanguageModelV3CallOptions): {
 		options: LanguageModelV3CallOptions;
 		warnings: SharedV3Warning[];
@@ -41,6 +100,7 @@ export class NeonAnthropicLanguageModel
 			this.modelId,
 			options,
 		);
+		warnings.push(...blockBindingWarnings(options.providerOptions));
 		const anthropic = adjusted.providerOptions?.anthropic;
 		// Respect an explicit user setting.
 		if (anthropic != null && "toolStreaming" in anthropic) {

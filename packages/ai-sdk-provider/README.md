@@ -76,7 +76,7 @@ These rules apply on the Anthropic Messages and Chat Completions routes. The Res
 | Models | Dropped |
 | --- | --- |
 | Claude 4.7 and newer (`claude-opus-4-7`, `claude-opus-4-8`, `claude-opus-5`, `claude-sonnet-5`, `claude-fable-5`, `claude-fable-5-1`, `claude-fable-5-2`, `claude-haiku-5-5`, `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-opus-5-6`, `claude-sonnet-5-6`) | `temperature`, `topP` |
-| All Claude | `frequencyPenalty`, `presencePenalty`, `seed`, `reasoningEffort`, and `topP` when you set both `temperature` and `topP` (Anthropic accepts only one) |
+| All Claude | `frequencyPenalty`, `presencePenalty`, `seed`, `reasoningEffort`, `providerOptions.anthropic.thinking.blockBinding`, and `topP` when you set both `temperature` and `topP` (Anthropic accepts only one) |
 | `gpt-oss` | `frequencyPenalty`, `presencePenalty`, `seed`, `stopSequences` |
 | Qwen, Gemma | `frequencyPenalty`, `presencePenalty`, `seed` |
 | `glm-5-2`, `glm-5-3`, `glm-5-3-flash`, `glm-5-4`, `kimi-k3`, `kimi-k3-1-pro`, `kimi-k3-1-pro-fast` | `frequencyPenalty`, `presencePenalty` |
@@ -301,6 +301,15 @@ So `store` is only refused on the Responses route; the same option is ignored el
 - The gateway does not offer an image model endpoint, so `generateImage()` throws `NoSuchModelError`. Generate images with a Gemini image model through `generateText` or `streamText`, or with the Responses API's built-in `image_generation` tool through `neon.tools.imageGeneration()`. See [Image generation](#image-generation).
 - Results from provider-executed tools (`neon.tools.imageGeneration`, and the other Responses built-ins) are not replayed to the gateway on a later step — see [Edit a generated image](#edit-a-generated-image).
 - The Responses route is stateless, so the provider sends `store: false` and refuses `store: true`, `store: null`, `previousResponseId`, or `conversation` — see [Errors](#errors).
+- **Claude 5.6 ties its reasoning to the conversation before it.** If you change the system prompt or an earlier message between requests, the next request can fail with `Invalid signature in thinking block`. Remove the reasoning parts from the earlier messages first:
+
+  ```ts
+  const history = messages.map((message) =>
+    message.role === "assistant" && Array.isArray(message.content)
+      ? { ...message, content: message.content.filter((part) => part.type !== "reasoning") }
+      : message,
+  );
+  ```
 
 ## End-to-end tests
 
