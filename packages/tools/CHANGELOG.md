@@ -1,5 +1,11 @@
 # @neon/tools
 
+## 4.1.2
+
+### Patch Changes
+
+- 51fc7be: The `realtime.enable` description says that enabling Realtime deletes no data and that clients briefly disconnect, and asks the agent to confirm first only when the project serves live traffic.
+
 ## 4.1.1
 
 ### Patch Changes
