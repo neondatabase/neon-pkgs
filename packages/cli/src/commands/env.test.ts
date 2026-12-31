@@ -2134,6 +2134,25 @@ describe("env pull with a neon.ts that omits a service the file has", () => {
 		expect(pulled.NEON_AUTH_BASE_URL).toBe(LIVE_AUTH.baseUrl);
 	});
 
+	it.each([
+		["is deployed", FUNCTIONS_ONLY_POLICY],
+		["lacks a bucket", "export default { buckets: { missing: {} } };\n"],
+	])("adds no other variable of a service the file has one of when neon.ts %s", async (_, policy) => {
+		writePolicy(policy);
+		const names = ["NEON_REALTIME_URL", "NEON_AI_GATEWAY_BASE_URL"];
+		writeFileSync(file, names.map((name) => `${name}=old\n`).join(""));
+		const api = new FakeNeonApi(enabled);
+
+		await pull(baseProps(api, cwd), { bundled: true });
+
+		const pulled = readEnvFile(file);
+		expect(pulled.NEON_REALTIME_URL).toContain("realtime.fake.neon.tech");
+		expect(pulled.NEON_AI_GATEWAY_BASE_URL).toContain(BRANCH_ID);
+		expect(pulled).not.toHaveProperty("NEON_REALTIME_SECRET");
+		expect(pulled).not.toHaveProperty("NEON_AI_GATEWAY_TOKEN");
+		expect(api.credentialCreateCalls).toBe(0);
+	});
+
 	it("does not add an enabled service that the file does not have", async () => {
 		writePolicy(FUNCTIONS_ONLY_POLICY);
 
@@ -2984,45 +3003,44 @@ describe("env pull with envFiles in neon.ts", () => {
 			);
 		};
 
+		const line = (url: string): string => `NEON_AUTH_BASE_URL=${url}\n`;
+		const unrelatedUrl = "https://auth.example.com";
+
 		it.each([
 			["declares", "auth: true, "],
 			["omits", ""],
-		])("keeps each file's own URL when neon.ts %s Auth", async (_, policy) => {
-			expect(
-				await urlsAfterPull(
-					[
-						`NEON_AUTH_BASE_URL=${otherUrl}\n`,
-						`NEON_AUTH_BASE_URL=${liveUrl}\n`,
-					],
-					policy,
-				),
-			).toEqual([otherUrl, liveUrl, otherUrl]);
+		])("writes the saved URL that matches the JWKS URL to every file when neon.ts %s Auth", async (_, policy) => {
+			const all = [liveUrl, liveUrl, liveUrl];
+			const live = `${line(liveUrl)}NEON_AUTH_JWKS_URL=${LIVE_AUTH.jwksUrl}\n`;
+			expect(await urlsAfterPull([line(otherUrl), live], policy)).toEqual(
+				all,
+			);
+			expect(await urlsAfterPull([live, line(otherUrl)], policy)).toEqual(
+				all,
+			);
+			expect(await urlsAfterPull([line(""), live], policy)).toEqual(all);
 		});
 
-		it("fills an empty value from a file that has one", async () => {
+		it("keeps each file's own URL when none matches, and copies none", async () => {
+			expect(
+				await urlsAfterPull([line(otherUrl), line(unrelatedUrl), ""]),
+			).toEqual([otherUrl, unrelatedUrl, ""]);
+		});
+
+		it.each([
+			[
+				"JWKS URL",
+				`NEON_BRANCH_ID=${BRANCH_ID}\nNEON_AUTH_JWKS_URL=${otherUrl}/.well-known/jwks.json\n`,
+			],
+			["branch id", "NEON_BRANCH_ID=br-previous\n"],
+		])("drops a URL saved next to another branch's %s", async (_, saved) => {
 			expect(
 				await urlsAfterPull([
-					"NEON_AUTH_BASE_URL=\n",
-					`NEON_AUTH_BASE_URL=${liveUrl}\n`,
+					saved + line(otherUrl),
+					line(unrelatedUrl),
+					"",
 				]),
-			).toEqual([liveUrl, liveUrl, liveUrl]);
-		});
-
-		it("does not carry over a URL saved next to another branch's JWKS URL", async () => {
-			const other = `NEON_AUTH_JWKS_URL=${otherUrl}/.well-known/jwks.json\nNEON_AUTH_BASE_URL=${otherUrl}\n`;
-			const own = `NEON_AUTH_JWKS_URL=${LIVE_AUTH.jwksUrl}\nNEON_AUTH_BASE_URL=${liveUrl}\n`;
-			// A pull of only the Postgres variables updates the branch id next to the old Auth URL.
-			const thisBranch = `NEON_BRANCH_ID=${BRANCH_ID}\n`;
-			const otherBranch = "NEON_BRANCH_ID=br-previous\n";
-
-			expect(
-				await urlsAfterPull([thisBranch + other, otherBranch + own]),
-			).toEqual([liveUrl, liveUrl, liveUrl]);
-			expect(await urlsAfterPull([other, other, other])).toEqual([
-				"",
-				"",
-				"",
-			]);
+			).toEqual(["", unrelatedUrl, ""]);
 		});
 	});
 
