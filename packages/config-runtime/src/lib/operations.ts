@@ -110,8 +110,18 @@ export async function plan(
 		Pick<ApplyOptions, "functionCacheDir" | "bundleFunction">,
 ): Promise<PushResult> {
 	return pushConfig(config, {
-		...options,
+		projectId: options.projectId,
+		branchId: options.branchId,
 		dryRun: true,
+		...(options.api ? { api: options.api } : {}),
+		...(options.apiKey ? { apiKey: options.apiKey } : {}),
+		...(options.apiHost ? { apiHost: options.apiHost } : {}),
+		...(options.functionCacheDir
+			? { functionCacheDir: options.functionCacheDir }
+			: {}),
+		...(options.bundleFunction
+			? { bundleFunction: options.bundleFunction }
+			: {}),
 	});
 }
 

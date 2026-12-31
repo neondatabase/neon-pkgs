@@ -547,8 +547,9 @@ export async function pushConfig(
 			step.kind === "retarget-custom-domain" ? [step.functionSlug] : [],
 		),
 	);
-	// Neon injects the variables of these services when a function instance starts. Without a
-	// new deployment, running instances answer with the old variables until they are evicted.
+	// Neon injects the variables of these services when a function instance starts, and replaces
+	// running instances about 90 seconds after a change. A new deployment has them at once, so a
+	// deploy that changes a service uploads. A service changed elsewhere needs no upload.
 	const injectedEnvChanges = diff.plan.some(
 		(step) =>
 			step.kind === "enable-auth" ||
@@ -1016,10 +1017,6 @@ async function reconcileFunction(
 	};
 }
 
-/**
- * True when `current` is the deployment record `created` returned. Both carry the platform's
- * creation time, so a same-version deployment of a recreated function does not match.
- */
 function isSameDeployment(
 	current: NeonFunctionDeploymentSnapshot | undefined,
 	created: NeonFunctionDeploymentSnapshot,
