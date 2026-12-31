@@ -48,6 +48,7 @@ import {
 	completedDeployment,
 	deploymentDigest,
 	forgetDeployments,
+	type InjectedServices,
 	readDeployment,
 	recordDeployment,
 } from "./function-cache.js";
@@ -554,7 +555,9 @@ export async function pushConfig(
 		(step) =>
 			step.kind === "enable-auth" ||
 			step.kind === "enable-data-api" ||
-			step.kind === "disable-data-api",
+			step.kind === "disable-data-api" ||
+			step.kind === "enable-realtime" ||
+			step.kind === "disable-realtime",
 	);
 	// When a later step fails, the retry sees the service as unchanged and has to upload anyway.
 	if (!dryRun && cacheDir && injectedEnvChanges) {
@@ -1239,7 +1242,7 @@ async function pickSearchDatabaseName(
 
 interface ApplyContext {
 	api: NeonApi;
-	services: Pick<ResolvedBranchConfig, "authEnabled" | "dataApiPolicy">;
+	services: InjectedServices;
 	authSettings?: AuthConfig;
 	currentAuth?: RemoteServiceState["authSettings"];
 	remoteProjectId: string;

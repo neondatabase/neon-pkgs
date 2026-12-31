@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	type BranchTarget,
+	type Config,
 	type DeployFunctionInput,
 	defineConfig,
 	ErrorCode,
@@ -1883,6 +1884,8 @@ describe("pushConfig", () => {
 				defineConfig({ functions, auth: true }),
 				defineConfig({ functions, auth: true, dataApi: true }),
 				defineConfig({ functions, auth: true, dataApi: false }),
+				defineConfig({ functions, preview: { realtime: true } }),
+				defineConfig({ functions, preview: { realtime: false } }),
 			]) {
 				const deploy = { ...options, updateExisting: true };
 				for (const run of [plan, apply]) {
@@ -1902,14 +1905,28 @@ describe("pushConfig", () => {
 		});
 
 		test.each([
-			["enabled Auth", { auth: true }],
-			["disabled the Data API", { dataApi: false }],
-		] as const)("uploads on the retry when a deploy %s and then failed to bundle", async (_, service) => {
+			[
+				"enabled Auth",
+				{ auth: true },
+				(base: Config) => defineConfig({ ...base, auth: true }),
+			],
+			[
+				"disabled the Data API",
+				{ dataApi: false },
+				(base: Config) => defineConfig({ ...base, dataApi: false }),
+			],
+			[
+				"enabled Realtime",
+				{ realtime: true },
+				(base: Config) =>
+					defineConfig({ ...base, preview: { realtime: true } }),
+			],
+		])("uploads on the retry when a deploy %s and then failed to bundle", async (_, enabled, withService) => {
 			const { options, policy, dependency } = setup();
 			const { api, projectId, branchId } = options;
 			await api.enableProjectBranchDataApi(projectId, branchId, "neondb");
 			await apply(policy(), options);
-			const config = defineConfig({ ...policy(), ...service });
+			const config = withService(policy());
 			writeFileSync(dependency, "export default (");
 			await expect(
 				apply(config, { ...options, updateExisting: true }),
@@ -1922,7 +1939,12 @@ describe("pushConfig", () => {
 						branchId,
 						"neondb",
 					)) !== null,
-			}).toMatchObject(service);
+				realtime:
+					(await api.getProjectBranchRealtime(
+						projectId,
+						branchId,
+					)) !== null,
+			}).toMatchObject(enabled);
 
 			writeFileSync(dependency, `export default "one";`);
 			for (const run of [plan, apply]) {

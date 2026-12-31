@@ -82,7 +82,7 @@ export default defineConfig({ functions: { ${functions} } });
 
 		writeMessage("edited");
 		expect((await plan()).applied).toContainEqual(api("update"));
-		writeMessage("mine");
+		expect((await deploy()).applied).toContainEqual(api("update"));
 		expect((await plan()).applied).toContainEqual(api("noop"));
 	});
 

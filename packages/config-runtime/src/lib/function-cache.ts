@@ -10,6 +10,12 @@ import type {
 } from "@neon/config";
 import { type BundleFile, unixMode } from "./function-zip.js";
 
+/** The services whose variables Neon injects into functions once `neon.ts` turns them on. */
+export type InjectedServices = Pick<
+	ResolvedBranchConfig,
+	"authEnabled" | "dataApiPolicy" | "realtimePolicy"
+>;
+
 export function branchCacheDir(
 	root: string,
 	projectId: string,
@@ -47,7 +53,7 @@ export function deploymentDigest(
 	bundleHash: string,
 	functionId: string,
 	deployment: NeonFunctionDeploymentSnapshot,
-	services: Pick<ResolvedBranchConfig, "authEnabled" | "dataApiPolicy">,
+	services: InjectedServices,
 ): string {
 	// A type change must reach the API even when the value is unchanged. Neon accepts
 	// config to secret and rejects the reverse with secret_reclassified.
@@ -67,9 +73,9 @@ export function deploymentDigest(
 				fn.runtime,
 				env,
 				bundleHash,
-				// Neon injects the variables of these services into the function.
 				services.authEnabled,
 				services.dataApiPolicy,
+				services.realtimePolicy,
 			]),
 		)
 		.digest("hex");
