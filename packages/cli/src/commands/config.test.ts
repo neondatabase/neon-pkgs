@@ -3077,13 +3077,13 @@ describe("createBranchFromPolicyOnCheckout", () => {
 				"all of its own are set",
 				"one",
 				"two",
-				". To deploy them, run `neon deploy --env .env.local`. `neon env pull` writes the variables of the branch to that file.",
+				". To deploy them, run `neon deploy --env <file>` with the file that `neon env pull` writes. It has the variables of the branch. Set your own there or in the environment.",
 			],
 			[
 				"none of its own is set",
 				undefined,
 				undefined,
-				", and these variables are unset: NEON_CLI_TEST_FIRST, NEON_CLI_TEST_SECOND. To deploy them, set your own variables and run `neon deploy --env .env.local`.",
+				", and these variables are unset: NEON_CLI_TEST_FIRST, NEON_CLI_TEST_SECOND. To deploy them, run `neon deploy --env <file>` with the file that `neon env pull` writes. It has the variables of the branch. Set your own there or in the environment.",
 			],
 		])("creates the branch without its Functions when %s", async (_, first, second, rest) => {
 			vi.stubEnv("NEON_CLI_TEST_FIRST", first);

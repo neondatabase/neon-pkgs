@@ -80,7 +80,7 @@ import {
 	readContextFile,
 } from "../context.js";
 import { canPrompt, isCi, isInteractiveTerminal } from "../env.js";
-import { loadEnvFileIntoProcess, resolveEnvFilePath } from "../env_file.js";
+import { loadEnvFileIntoProcess } from "../env_file.js";
 import { envServiceKeys } from "../env_services.js";
 import { DetailedError } from "../errors.js";
 import {
@@ -112,7 +112,7 @@ import {
 } from "../project.js";
 import type { BranchScopeProps } from "../types.js";
 import { announceTargetBranch } from "../utils/branch_notice.js";
-import { getCliName, quoteFlagValue } from "../utils/cli_name.js";
+import { getCliName } from "../utils/cli_name.js";
 import {
 	renderAppliedChanges,
 	renderBranchSettingConflicts,
@@ -2592,19 +2592,10 @@ export const createBranchFromPolicyOnCheckout = async (props: {
 
 	const unset = unpreparedVariables(config, props);
 	const leavesOutFunctions = unset.fromBranch.length + unset.own.length > 0;
-	const howToDeploy = ({ fromBranch, own }: typeof unset): string => {
-		const deploy = `${getCliName()} deploy`;
-		if (fromBranch.length === 0) {
-			return `set the variables and run \`${deploy}\`, with \`--env <file>\` if they are in a file`;
-		}
-		const cwd = props.cwd ?? process.cwd();
-		const file = resolveEnvFilePath({
-			cwd,
-			...(props.contextFile ? { contextFile: props.contextFile } : {}),
-		});
-		const set = own.length > 0 ? "set your own variables and " : "";
-		return `${set}run \`${deploy} --env ${quoteFlagValue(relative(cwd, file))}\`. \`${getCliName()} env pull\` writes the variables of the branch to that file`;
-	};
+	const howToDeploy =
+		unset.fromBranch.length === 0
+			? `set the variables and run \`${getCliName()} deploy\`, with \`--env <file>\` if they are in a file`
+			: `run \`${getCliName()} deploy --env <file>\` with the file that \`${getCliName()} env pull\` writes. It has the variables of the branch. Set your own there or in the environment`;
 	const warnFunctionsLeftOut = (branchName: string) => {
 		if (!leavesOutFunctions) return;
 		const { fromBranch, own } = unset;
@@ -2623,7 +2614,7 @@ export const createBranchFromPolicyOnCheckout = async (props: {
 			Object.keys(authoredFunctions(config)).join(", "),
 			branchName,
 			reasons.join(", and "),
-			howToDeploy(unset),
+			howToDeploy,
 		);
 	};
 
