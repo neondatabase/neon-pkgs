@@ -1,4 +1,10 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { apiRequest } from "@neon/e2e-harness";
@@ -105,6 +111,19 @@ describe.sequential("e2e: neon link --branch <name> --create", () => {
 			);
 			expect(branchIn(cwd)).toBe(branch?.id);
 		}
+	});
+
+	it("in a new folder, links nothing when the branch can't be created", async () => {
+		const { cwd, link } = folder();
+		const { code } = await link(
+			"--project-id",
+			projectId,
+			"--branch",
+			"x".repeat(300),
+			"--create",
+		);
+		expect(code).toBe(1);
+		expect(existsSync(join(cwd, ".neon"))).toBe(false);
 	});
 
 	it("in a linked folder, creates the branch in that project and keeps the pin when it can't", async () => {

@@ -247,7 +247,11 @@ export const builder = (argv: yargs.Argv) =>
 		.strict();
 
 /** A verified link. `created` is true when the link created the project it pinned. */
-export type LinkResult = { created: boolean };
+export type LinkResult = {
+	created: boolean;
+	/** With `create`, an existing project is not pinned: the checkout does that with the branch. */
+	unpinned?: { projectId: string; orgId?: string };
+};
 
 /** Resolves to `undefined` when nothing was verified: `--clear`, `--no-checks`, or a declined re-link. */
 export const runLink = async (
@@ -350,7 +354,8 @@ const linkAndCreateBranch = async (props: LinkProps): Promise<void> => {
 		inputs.projectId ??
 		(describesNewProject ? undefined : existing.projectId);
 
-	// In the project that is linked already, the current pin stays until the branch exists.
+	// In an existing project, nothing is pinned until the branch exists.
+	let unpinned: LinkResult["unpinned"];
 	if (projectId && projectId === existing.projectId) {
 		if (inputs.orgId) await resolveOrgForProject(props, inputs, projectId);
 	} else {
@@ -364,17 +369,19 @@ const linkAndCreateBranch = async (props: LinkProps): Promise<void> => {
 		if (result.created) {
 			createdProjectId = readContextFile(contextFile).projectId;
 		}
+		unpinned = result.unpinned;
 	}
 
 	const { handler: checkout } = await import("./checkout.js");
 	const linked = readContextFile(contextFile);
-	const orgId = inputs.orgId ?? linked.orgId;
+	const target = unpinned ?? linked;
+	const orgId = inputs.orgId ?? target.orgId;
 	// For the pull after a checkout, `config` is the path of a neon.ts.
 	const { config: _offerConfig, ...rest } = props;
 	try {
 		await checkout({
 			...rest,
-			projectId: projectId ?? linked.projectId,
+			projectId: projectId ?? target.projectId,
 			...(orgId ? { orgId } : {}),
 			id: name,
 			create: true,
@@ -1029,6 +1036,15 @@ const runNonInteractive = async (
 
 	// Link an explicitly named existing project.
 	if (inputs.projectId) {
+		const { projectId } = inputs;
+		if (props.create) {
+			const { orgId } = await resolveOrgForProject(
+				props,
+				inputs,
+				projectId,
+			);
+			return { created: false, unpinned: { projectId, orgId } };
+		}
 		const listBranches = branchListing(props, inputs.projectId);
 		const { orgId, projectName } = await resolveOrgForProject(
 			props,
@@ -1168,6 +1184,11 @@ const runInteractive = async (
 	});
 
 	if (action.type === "existing") {
+		if (props.create) {
+			const { projectId } = action;
+			await maybeOfferConfigInit(props);
+			return { created: false, unpinned: { projectId, orgId } };
+		}
 		const existing = readContextFile(props.contextFile);
 		const resolved = await resolvePinnedBranch(
 			props,
@@ -1746,7 +1767,7 @@ export const shouldOfferConfigInit = (input: {
 
 const maybeOfferConfigInit = async (
 	props: LinkProps,
-	summary: HumanSummary,
+	summary?: HumanSummary,
 ): Promise<void> => {
 	const dir = projectDir({
 		...(props.cwd ? { cwd: props.cwd } : {}),
@@ -1778,7 +1799,7 @@ const maybeOfferConfigInit = async (
 	// The neon.ts (and its deps) now exist — pull env again so the local .env
 	// reflects the policy, matching how `link` pulls when a project already ships
 	// a neon.ts. Only meaningful when a branch was pinned (same guard as finalize).
-	if (summary.branch && summary.projectId && !props.deferEnvPull) {
+	if (summary?.branch && summary.projectId && !props.deferEnvPull) {
 		const { config: _offerConfig, ...rest } = props;
 		await autoPullEnvAfterPin(
 			{

@@ -171,6 +171,45 @@ export default defineConfig({
 		expect(await branches()).toHaveLength(before.length);
 	});
 
+	it("creates the branch without its Functions while they need a variable of it", async () => {
+		writeFileSync(
+			join(cwd, "neon.ts"),
+			`export default {
+	functions: {
+		api: {
+			name: "API",
+			source: "api.ts",
+			env: {
+				NEON_E2E_FIRST: { value: process.env.NEON_E2E_FIRST, required: true },
+				NEON_REALTIME_URL: { value: process.env.NEON_REALTIME_URL, required: true },
+			},
+		},
+	},
+	preview: { realtime: true },
+};
+`,
+		);
+		const { code, stderr } = await neon(
+			["checkout", "provides", "--create"],
+			{ NEON_E2E_FIRST: "one" },
+		);
+		expect(code, stderr).toBe(0);
+		expect(stderr).toContain(
+			"because they need NEON_REALTIME_URL, which didn't exist before the branch. To deploy them, run `neon deploy --env <file>` with the file that `neon env pull` writes.",
+		);
+		expect(pinned()).toBe("provides");
+		expect(await listed("functions", "provides")).toEqual([]);
+
+		const deployed = await neon(
+			["deploy", "--branch", "provides", "--env", ".env.local"],
+			{ NEON_E2E_FIRST: "one" },
+		);
+		expect(deployed.code, deployed.stderr).toBe(0);
+		expect(await listed("functions", "provides")).toMatchObject([
+			{ slug: "api" },
+		]);
+	});
+
 	it("deploys the Functions when every variable is set, and a branch of it keeps them", async () => {
 		writePolicy("functions", "protected: false");
 		const deployed = await neon([

@@ -8,6 +8,7 @@ import { canPrompt, experimentalEnabled } from "../env.js";
 import { resolveEnvFilePath } from "../env_file.js";
 import { didYouMean, REDACTED_INVALID_VALUE } from "../errors.js";
 import { PromptCancelled, terminalPrompter } from "../functions/add_python.js";
+import type { KeptPackage } from "../functions/kept_packages.js";
 import {
 	type FunctionTemplateOperation,
 	type RegistryIndexEntry,
@@ -49,8 +50,10 @@ import {
 } from "../utils/function_slug.js";
 import {
 	dependsOn,
+	formatInstallCommand,
 	formatScriptCommand,
 	installArgs,
+	manifestDir,
 	type PackageManager,
 	resolvePackageManager,
 	runCommandWithDetail,
@@ -88,6 +91,7 @@ const NEW_FUNCTION_FIELDS = [
 	"directory",
 	"config",
 	"dependencies",
+	"kept_dependencies",
 	"installed",
 	"environment",
 	"env_example",
@@ -138,6 +142,8 @@ export type ScaffoldFromTemplateResult =
 				changes: string[];
 			};
 			dependencies: string[];
+			/** Packages of the template that the project already has. */
+			kept: KeptPackage[];
 			packages: string[];
 			packageManager: PackageManager;
 			install: "installed" | "failed" | "skipped";
@@ -437,10 +443,6 @@ export const scaffoldFromTemplate = async (
 	if (envExample.contents !== undefined) {
 		writeFileSync(envExample.path, envExample.contents);
 	}
-	// The app already runs on its own versions, and an exact pin would replace them.
-	const dependencies = vite
-		? undeclaredPackages(projectRoot, template.dependencies)
-		: template.dependencies;
 	const pm = resolvePackageManager(projectRoot);
 	const installHint = (packages: readonly string[], exact = false) =>
 		installCommandFrom(projectRoot, pm, packages, { exact });
@@ -450,7 +452,23 @@ export const scaffoldFromTemplate = async (
 		registration?.created && !template.python
 			? missingDependencies(projectRoot)
 			: [];
-	const packages = [...configPackages, ...dependencies];
+	const { keptPackages } = await import("../functions/kept_packages.js");
+	// The app already runs on its own versions, and an exact pin would replace them.
+	const planPackages = (installs: boolean) => {
+		// Installing the config packages creates a missing package.json next to neon.ts.
+		const dir =
+			installs && configPackages.length > 0
+				? projectRoot
+				: manifestDir(projectRoot);
+		const dependencies = undeclaredPackages(dir, template.dependencies);
+		return {
+			dir,
+			dependencies,
+			kept: keptPackages(dir, template.dependencies),
+			packages: [...configPackages, ...dependencies],
+		};
+	};
+	let planned = planPackages(options.install ?? interactive);
 	let install = options.install === true;
 	if (options.install === undefined && interactive) {
 		if (template.python) {
@@ -459,14 +477,16 @@ export const scaffoldFromTemplate = async (
 					`Lock its dependencies with uv (\`uv lock\` in ${directory})?`,
 					true,
 				)) === true;
-		} else if (packages.length > 0) {
+		} else if (planned.packages.length > 0) {
 			install =
 				(await confirm(
-					`Install ${packages.join(", ")} with ${pm}?`,
+					`Install ${planned.packages.join(", ")} with ${pm}?`,
 					true,
 				)) === true;
 		}
 	}
+	if (!install) planned = planPackages(false);
+	const { dependencies, kept, packages } = planned;
 	let hasConfigPackages = true;
 	if (configPackages.length > 0) {
 		hasConfigPackages = await ensureConfigPackages(projectRoot, {
@@ -543,6 +563,22 @@ export const scaffoldFromTemplate = async (
 			`Install the template's dependencies: \`${installHint(dependencies, true)}\``,
 		);
 		next.push(installHint(dependencies, true));
+	}
+	if (dependencies.length === 0 && kept.some((one) => !one.isInstalled)) {
+		const command = commandFrom(planned.dir, formatInstallCommand(pm));
+		nextSteps.push(`Install the project's packages: \`${command}\``);
+		next.push(command);
+	}
+	const older = kept.filter(({ isOlder }) => isOlder);
+	if (older.length > 0) {
+		const upgrade = installHint(
+			older.map(({ name, pinned }) => `${name}@${pinned}`),
+			true,
+		);
+		const names = older.map(({ name }) => name).join(", ");
+		const advice = `The template was made for a newer ${names}. If it fails:`;
+		nextSteps.push(`${advice} \`${upgrade}\``);
+		next.push(`${advice} ${upgrade}`);
 	}
 	const environment = toSet.map(({ name }) => name);
 	const variables = toSet
@@ -658,7 +694,8 @@ export const scaffoldFromTemplate = async (
 					},
 				}
 			: {}),
-		dependencies: [...dependencies],
+		dependencies,
+		kept,
 		packages,
 		packageManager: pm,
 		install: template.python
@@ -732,6 +769,19 @@ export const formatNewFunctionDone = (result: ScaffoldedTemplate): string => {
 					: result.install === "installed"
 						? `installed with ${result.packageManager}`
 						: "not installed",
+		});
+	}
+	if (result.kept.length > 0) {
+		rows.push({
+			label: "Kept",
+			value: result.kept
+				.map(({ name, version, pinned }) => {
+					const kept = version ? `${name} ${version}` : name;
+					return version === pinned
+						? kept
+						: `${kept} (the template has ${pinned})`;
+				})
+				.join(", "),
 		});
 	}
 	if (result.envExample) {
@@ -975,6 +1025,9 @@ const printNewFunction = (
 					? { path: result.config.path, action: result.config.action }
 					: null,
 				dependencies: result.dependencies,
+				kept_dependencies: result.kept.map(({ name, version }) =>
+					version ? `${name}@${version}` : name,
+				),
 				installed: result.install === "installed",
 				environment: result.environment,
 				env_example: result.envExample ?? null,
@@ -1013,6 +1066,7 @@ const printOwnFunction = (
 				action: created ? "created" : "updated",
 			},
 			dependencies: [],
+			kept_dependencies: [],
 			installed: install === "installed",
 			environment: [],
 			env_example: null,
