@@ -46,6 +46,18 @@ describe("skippedMigrations", () => {
 			[at(1), at(3)],
 			[],
 		],
+		[
+			"every file with an earlier time",
+			[at(1), at(2, "hash-b"), at(3, "hash-c")],
+			[at(1), at(3, "hash-b"), at(4, "hash-c")],
+			[],
+		],
+		[
+			"merged second, with the time of an applied one",
+			[at(1), at(2), { ...at(2, "hash-c"), name: "other" }, at(4)],
+			[at(1), at(2), at(4)],
+			["other"],
+		],
 		["a baseline, last one recorded", [at(1), at(2), at(3)], [at(3)], []],
 		[
 			"a baseline, recorded at another time",
@@ -87,22 +99,51 @@ describe("skippedMigrations", () => {
 });
 
 describe("skippedReason", () => {
-	const [first, second, third] = [at(1), at(2), at(3)];
-	const source = {
-		dir: "/app/drizzle",
-		oneTransaction: true,
-		appliedTable: { schema: "drizzle", table: "__drizzle_migrations" },
-		migrations: [first, second, third],
+	const main = {
+		branchId: "br-main",
+		branchName: "main",
+		usedDefault: false,
+		isDefault: true,
 	};
+	const dev = {
+		branchId: "br-dev",
+		branchName: "dev",
+		usedDefault: false,
+		isDefault: false,
+		parentId: "br-main",
+	};
+	const named = (time: number, name: string) => ({ ...at(time), name });
+	const reason = (
+		{
+			skipped,
+			pending = [],
+			last,
+		}: {
+			skipped: SourceMigration[];
+			pending?: SourceMigration[];
+			last: ReturnType<typeof at>;
+		},
+		branch = main,
+	) =>
+		skippedReason(
+			"/app",
+			{
+				dir: "/app/drizzle",
+				oneTransaction: true,
+				appliedTable: {
+					schema: "drizzle",
+					table: "__drizzle_migrations",
+				},
+				migrations: [at(1), ...skipped, last, ...pending],
+			},
+			{ skipped, pending, applied: [at(1), last] },
+			"project-a",
+			branch,
+		);
 
 	test("on the default branch, says how to apply it or record it", () => {
 		expect(
-			skippedReason("/app", source, [second], [first, third], {
-				branchId: "br-main",
-				branchName: "main",
-				usedDefault: false,
-				isDefault: true,
-			}),
+			reason({ skipped: [at(2)], last: at(3) }),
 		).toBe(`m2 is in drizzle/, but the branch never applied it. Drizzle skips it, because the branch has applied m3, which is newer.
 To apply it, delete its .sql file, its snapshot and its entry in meta/_journal.json, and generate it again. Save a copy of SQL that you wrote yourself.
 If the database already has its changes, record it instead:
@@ -110,46 +151,38 @@ INSERT INTO "drizzle"."__drizzle_migrations" (hash, created_at) VALUES ('hash-2'
 	});
 
 	test("on another branch, says first how to catch up with the parent", () => {
-		const reason = skippedReason(
-			"/app",
-			source,
-			[second, third],
-			[first, at(4)],
-			{
-				branchId: "br-dev",
-				branchName: "dev",
-				usedDefault: false,
-				isDefault: false,
-				parentId: "br-main",
-			},
-		);
-		expect(reason).toContain(
-			`m2, m3 are in drizzle/, but the branch never applied them. Drizzle skips them, because the branch has applied one that is newer.
+		expect(
+			reason({ skipped: [at(2), at(3)], last: at(4) }, dev),
+		).toBe(`m2, m3 are in drizzle/, but the branch never applied them. Drizzle skips them, because the branch has applied m4, which is newer.
 If the parent of dev has applied them, dev is behind. Reset it, which discards the data and schema changes of dev:
-neon branches reset br-dev --parent
-Otherwise, to apply them, delete their .sql files, `,
-		);
-		expect(reason).toContain("VALUES ('hash-2', 2), ('hash-3', 3);");
+neon branches reset br-dev --parent --project-id project-a
+Otherwise, to apply them, delete their .sql files, their snapshots and their entries in meta/_journal.json, and generate them again. Save a copy of SQL that you wrote yourself.
+If the database already has their changes, record them instead:
+INSERT INTO "drizzle"."__drizzle_migrations" (hash, created_at) VALUES ('hash-2', 2), ('hash-3', 3);`);
 	});
 
-	test("keeps the snapshot file that an applied one with the same number shares", () => {
-		const named = (time: number, name: string) => ({ ...at(time), name });
-		const phone = named(2, "0001_phone");
-		const more = named(3, "0002_phone_type");
-		const topic = named(4, "0001_topic");
-		const advice = (skipped: SourceMigration[]) =>
-			skippedReason(
-				"/app",
-				{ ...source, migrations: [at(1), ...skipped, topic] },
-				skipped,
-				[at(1), at(4)],
-				{ branchId: "br-main", branchName: "main", usedDefault: true },
-			).split("\n")[1];
-		expect(advice([phone])).toBe(
-			"To apply it, delete its .sql file and its entry in meta/_journal.json, and generate it again. Keep meta/0001_snapshot.json in the version of 0001_topic. Save a copy of SQL that you wrote yourself.",
-		);
-		expect(advice([phone, more])).toBe(
-			"To apply them, delete their .sql files, their snapshots and their entries in meta/_journal.json, and generate them again. Keep meta/0001_snapshot.json in the version of 0001_topic. Save a copy of SQL that you wrote yourself.",
+	test.each([
+		[
+			"one number",
+			{ skipped: [named(2, "0001_phone")] },
+			"delete its .sql file and its entry in meta/_journal.json, and generate it again. Keep meta/0001_snapshot.json in the version of 0001_topic. Save",
+		],
+		[
+			"one of two numbers",
+			{ skipped: [named(2, "0001_phone"), named(3, "0002_type")] },
+			"delete their .sql files, their snapshots and their entries in meta/_journal.json, and generate them again. Keep meta/0001_snapshot.json in the version of 0001_topic. Save",
+		],
+		[
+			"a pending one, whose snapshot can have the change",
+			{
+				skipped: [named(2, "0001_phone")],
+				pending: [named(5, "0002_later")],
+			},
+			"delete it and the pending 0002_later: their .sql files, their snapshots and their entries in meta/_journal.json. Then generate your changes again. Keep meta/0001_snapshot.json in the version of 0001_topic. Save",
+		],
+	])("says which snapshot has to stay: %s", (_, folder, advice) => {
+		expect(reason({ ...folder, last: named(4, "0001_topic") })).toContain(
+			`\nTo apply ${folder.skipped.length === 1 ? "it" : "them"}, ${advice}`,
 		);
 	});
 });

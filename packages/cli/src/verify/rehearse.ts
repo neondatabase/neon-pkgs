@@ -96,7 +96,13 @@ export const rehearsePendingMigrations = async (
 			const pending = pendingMigrations(source, recorded);
 			const removed = checkMissing(source, recorded, pending);
 			if (removed) return { checks: removed, skipped: "was removed" };
-			const skipped = checkSkipped(source, recorded, pending, parent);
+			const skipped = checkSkipped(
+				source,
+				recorded,
+				pending,
+				props.projectId,
+				parent,
+			);
 			if (skipped) return { checks: skipped, skipped: "was skipped" };
 			const result = await rehearse(pool, source, pending, limits);
 			if (!next || !result.applied) {
@@ -164,6 +170,7 @@ const checkSkipped = (
 	source: MigrationSource,
 	applied: readonly AppliedMigration[],
 	pending: readonly SourceMigration[],
+	projectId: string,
 	branch: ResolvedBranchRef,
 ): Check[] | undefined => {
 	const skipped = skippedMigrations(source.migrations, applied);
@@ -175,8 +182,8 @@ const checkSkipped = (
 			reason: skippedReason(
 				process.cwd(),
 				source,
-				skipped,
-				applied,
+				{ skipped, pending, applied },
+				projectId,
 				branch,
 			),
 		},

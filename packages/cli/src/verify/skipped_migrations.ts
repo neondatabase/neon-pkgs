@@ -1,4 +1,4 @@
-import { getCliName } from "../utils/cli_name.js";
+import { commandLine } from "../utils/cli_name.js";
 import type { ResolvedBranchRef } from "../utils/enrichers.js";
 import {
 	type AppliedMigration,
@@ -17,87 +17,120 @@ export const skippedMigrations = (
 	migrations: readonly SourceMigration[],
 	applied: readonly AppliedMigration[],
 ): SourceMigration[] => {
-	const times = new Set(applied.map(({ createdAt }) => createdAt));
-	const ownTimes = new Set(migrations.map(({ createdAt }) => createdAt));
-	// The same file with another time, such as after a rebase.
-	const moved = new Set(
-		applied
-			.filter(({ createdAt }) => !ownTimes.has(createdAt))
-			.map(({ hash }) => hash),
-	);
-	const isApplied = ({ createdAt = 0, hash = "" }: SourceMigration) =>
-		times.has(createdAt) || moved.has(hash);
+	const unapplied = withoutApplied(migrations, applied);
+	const timeOf = ({ createdAt = 0 }: SourceMigration) => createdAt;
 	const oldest = Math.min(
-		...migrations.filter(isApplied).map(({ createdAt = 0 }) => createdAt),
+		...migrations.filter((one) => !unapplied.includes(one)).map(timeOf),
 	);
-	const last = Math.max(...times);
-	return migrations.filter(
-		(migration) =>
-			!isApplied(migration) &&
-			(migration.createdAt ?? 0) > oldest &&
-			(migration.createdAt ?? 0) < last,
+	const last = Math.max(...applied.map(({ createdAt }) => createdAt));
+	return unapplied.filter(
+		(one) => timeOf(one) > oldest && timeOf(one) < last,
+	);
+};
+
+/** Each row stands for one migration, which can have another time or content since. */
+const withoutApplied = (
+	migrations: readonly SourceMigration[],
+	applied: readonly AppliedMigration[],
+): SourceMigration[] => {
+	const rows = [...applied];
+	const isSame = [
+		(one: SourceMigration, row: AppliedMigration) =>
+			one.createdAt === row.createdAt && one.hash === row.hash,
+		// Another time, such as after a rebase.
+		(one: SourceMigration, row: AppliedMigration) => one.hash === row.hash,
+		// Another content, such as line endings.
+		(one: SourceMigration, row: AppliedMigration) =>
+			one.createdAt === row.createdAt,
+	];
+	return isSame.reduce<SourceMigration[]>(
+		(left, matches) =>
+			left.filter((one) => {
+				const index = rows.findIndex((row) => matches(one, row));
+				if (index !== -1) rows.splice(index, 1);
+				return index === -1;
+			}),
+		[...migrations],
 	);
 };
 
 export const skippedReason = (
 	cwd: string,
 	{ dir, migrations, appliedTable }: MigrationSource,
-	skipped: readonly SourceMigration[],
-	applied: readonly AppliedMigration[],
+	{
+		skipped,
+		pending,
+		applied,
+	}: {
+		skipped: readonly SourceMigration[];
+		pending: readonly SourceMigration[];
+		applied: readonly AppliedMigration[];
+	},
+	projectId: string,
 	branch: ResolvedBranchRef,
 ): string => {
-	const names = skipped.map(({ name }) => name).join(", ");
-	const [are, it] = skipped.length === 1 ? ["is", "it"] : ["are", "them"];
+	const names = namesOf(skipped);
+	const [are, it, its] =
+		skipped.length === 1 ? ["is", "it", "its"] : ["are", "them", "their"];
 	const last = Math.max(...applied.map(({ createdAt }) => createdAt));
 	const newest = migrations.find(({ createdAt }) => createdAt === last);
 	const because = newest ? `${newest.name}, which` : "one that";
 	const rows = skipped.map(
 		({ hash, createdAt }) => `('${hash}', ${createdAt})`,
 	);
-	const generated = generateAgain(migrations, skipped);
 	const canReset = !branch.isDefault && branch.parentId !== undefined;
 	return [
 		`${names} ${are} in ${folderName(cwd, dir)}, but the branch never applied ${it}. Drizzle skips ${it}, because the branch has applied ${because} is newer.`,
 		...(canReset
 			? [
 					`If the parent of ${branch.branchName} has applied ${it}, ${branch.branchName} is behind. Reset it, which discards the data and schema changes of ${branch.branchName}:`,
-					// The ID, because another project can have a branch with this name.
-					`${getCliName()} branches reset ${branch.branchId} --parent`,
+					commandLine(`branches reset ${branch.branchId} --parent`, [
+						["--project-id", projectId],
+					]),
 				]
 			: []),
-		`${canReset ? "Otherwise, to" : "To"} apply ${it}, ${generated}`,
+		`${canReset ? "Otherwise, to" : "To"} apply ${it}, ${generateAgain(migrations, skipped, pending)}`,
 		...(appliedTable
 			? [
-					`If the database already has ${skipped.length === 1 ? "its" : "their"} changes, record ${it} instead:`,
+					`If the database already has ${its} changes, record ${it} instead:`,
 					`INSERT INTO ${qualified(appliedTable)} (hash, created_at) VALUES ${rows.join(", ")};`,
 				]
 			: []),
 	].join("\n");
 };
 
-/** Two migrations with one number have one snapshot file. The next one is generated from it. */
+const namesOf = (migrations: readonly SourceMigration[]): string =>
+	migrations.map(({ name }) => name).join(", ");
+
+/**
+ * drizzle-kit compares the schema with the newest snapshot. That has to be the one of the last
+ * applied migration, so the pending ones go too: their snapshots can have the skipped changes.
+ */
 const generateAgain = (
 	migrations: readonly SourceMigration[],
 	skipped: readonly SourceMigration[],
+	pending: readonly SourceMigration[],
 ): string => {
+	const removed = [...skipped, ...pending];
 	const numberOf = ({ name }: SourceMigration) => name.split("_")[0];
-	const shared = skipped.flatMap((migration) => {
-		const other = migrations.find(
-			(one) =>
-				!skipped.includes(one) && numberOf(one) === numberOf(migration),
-		);
-		return other === undefined
-			? []
-			: `Keep meta/${numberOf(migration)}_snapshot.json in the version of ${other.name}.`;
-	});
-	const [its, it] = skipped.length === 1 ? ["its", "it"] : ["their", "them"];
+	const snapshots = new Map(removed.map((one) => [numberOf(one), one]));
+	// Two migrations with one number have one snapshot file.
+	const kept = migrations.filter(
+		(one) => !removed.includes(one) && snapshots.has(numberOf(one)),
+	);
+	const one = removed.length === 1;
 	const parts =
-		shared.length === skipped.length
-			? `${its} .sql ${skipped.length === 1 ? "file" : "files"} and ${its} ${skipped.length === 1 ? "entry" : "entries"} in meta/_journal.json`
-			: partsOf(skipped);
+		kept.length === snapshots.size
+			? `${one ? "its .sql file and its entry" : "their .sql files and their entries"} in meta/_journal.json`
+			: partsOf(removed);
 	return [
-		`delete ${parts}, and generate ${it} again.`,
-		...shared,
+		pending.length === 0
+			? `delete ${parts}, and generate ${one ? "it" : "them"} again.`
+			: `delete ${skipped.length === 1 ? "it" : "them"} and the pending ${namesOf(pending)}: ${parts}. Then generate your changes again.`,
+		...kept.map(
+			(migration) =>
+				`Keep meta/${numberOf(migration)}_snapshot.json in the version of ${migration.name}.`,
+		),
 		"Save a copy of SQL that you wrote yourself.",
 	].join(" ");
 };
