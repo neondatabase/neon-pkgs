@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
 	chmodSync,
 	existsSync,
@@ -10,13 +10,16 @@ import {
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { text } from "node:stream/consumers";
 import { pathToFileURL } from "node:url";
 import { spawn as spawnPty } from "node-pty";
 import stripAnsi from "strip-ansi";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { APP_MESSAGE, MODE_MESSAGE } from "../init/copy.js";
+import { test as apiTest } from "../test_utils/fixtures.js";
 
 const CLI = join(process.cwd(), "dist/cli.js");
 const FLAG = { NEON_EXPERIMENTAL: "1" };
@@ -85,6 +88,20 @@ const run = (args: string[], extra: Record<string, string> = {}) => {
 		{ cwd, encoding: "utf8", env: childEnv({ CI: "true", ...extra }) },
 	);
 	return { code: status, stdout, stderr };
+};
+
+/** Unlike `run`, it lets a server in this process answer. */
+const runAsync = async (args: string[], extra: Record<string, string>) => {
+	const child = spawn(process.execPath, [CLI, "--no-analytics", ...args], {
+		cwd,
+		env: childEnv({ CI: "true", ...extra }),
+	});
+	const [stdout, stderr, code] = await Promise.all([
+		text(child.stdout),
+		text(child.stderr),
+		new Promise((resolve) => child.on("close", resolve)),
+	]);
+	return { code, stdout, stderr };
 };
 
 const openTerminal = (args: string[], extra: Record<string, string>) => {
@@ -241,10 +258,55 @@ describe("neon bootstrap with NEON_EXPERIMENTAL=1", { timeout: 60_000 }, () => {
 			'{ "name": "app", "scripts": { "setup": "node setup.js" } }\n',
 		);
 		expect(bootstrap("app")).toMatch(
-			/ install\n\s*neon link\n\s*\w+ run setup\n/,
+			/ install\n\s*neon link\n\s*neon checkout my-feature --create\n\s*\w+ run setup\n/,
 		);
 		expect(bootstrap("app-external")).not.toContain("setup");
 	});
+
+	apiTest(
+		"lists a branch before the setup script once it linked the default one",
+		async ({ runMockServer }) => {
+			const server = await runMockServer("link-yes-one");
+			const { port } = server.address() as AddressInfo;
+			const bootstrap = async (template: string, ...args: string[]) => {
+				const { code, stdout, stderr } = await runAsync(
+					[
+						"bootstrap",
+						template,
+						"--template",
+						template,
+						"-y",
+						"--no-install",
+						"--no-git",
+						"--no-agent-setup",
+						...args,
+					],
+					{
+						...FLAG,
+						NEON_API_KEY: "test-key",
+						NEON_API_HOST: `http://localhost:${port}`,
+					},
+				);
+				expect(code, stderr).toBe(0);
+				expect(stdout).toMatch(/Project +linked/);
+				return stdout.slice(stdout.indexOf("Next"));
+			};
+			write(
+				join(root, "templates/app/package.json"),
+				'{ "name": "app", "scripts": { "setup": "node setup.js" } }\n',
+			);
+			expect(await bootstrap("app")).toMatch(
+				/ install\n\s*neon checkout my-feature --create\n\s*\w+ run setup\n/,
+			);
+			rmSync(join(cwd, "app"), { recursive: true });
+			expect(
+				await bootstrap("app", "--context-file", "my neon.json"),
+			).toContain(
+				"  neon checkout my-feature --create --context-file 'my neon.json'\n",
+			);
+			expect(await bootstrap("app-external")).not.toContain("checkout");
+		},
+	);
 
 	test("lists the templates the manifest names", () => {
 		const { stdout } = run(["bootstrap", "--list-templates"], FLAG);

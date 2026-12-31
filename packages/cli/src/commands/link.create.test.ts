@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -60,10 +60,41 @@ describe("link result", () => {
 
 		await expect(
 			runLink({ ...props(apiHost, ctx), projectId: "test" }),
-		).resolves.toEqual({ created: false });
+		).resolves.toEqual({ created: false, isDefaultBranch: true });
 		await expect(
 			runLink({ ...props(apiHost, ctx), branch: "main" }),
-		).resolves.toEqual({ created: false });
+		).resolves.toEqual({ created: false, isDefaultBranch: true });
+		await expect(
+			runLink({ ...props(apiHost, ctx), branch: "test_branch" }),
+		).resolves.toEqual({ created: false, isDefaultBranch: false });
+	});
+
+	test("envFiles in neon.ts gets every fact about the linked branch", async ({
+		runMockServer,
+		tmpContext,
+	}) => {
+		const server = await runMockServer("main");
+		const apiHost = `http://localhost:${(server.address() as AddressInfo).port}`;
+		const ctx = tmpContext("env_files_facts");
+		writeFileSync(
+			join(ctx, "..", "neon.ts"),
+			"export default { envFiles: ({ isDefault, isProtected }) => ['default-' + isDefault + '-protected-' + isProtected + '/.env'] };",
+		);
+		const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+		try {
+			await runLink({
+				...props(apiHost, ctx),
+				projectId: "test",
+				branch: "protected_branch",
+				envPull: true,
+			});
+			// The folder doesn't exist, so the warning names what the function returned.
+			expect(stderr.mock.calls.join("")).toContain(
+				'"default-false-protected-true/.env"',
+			);
+		} finally {
+			stderr.mockRestore();
+		}
 	});
 
 	test("a created project reports created: true", async ({
@@ -80,7 +111,7 @@ describe("link result", () => {
 				projectName: "test_project",
 				regionId: "aws-us-east-2",
 			}),
-		).resolves.toEqual({ created: true });
+		).resolves.toEqual({ created: true, isDefaultBranch: true });
 	});
 
 	test("an existing project picked interactively reports created: false", async ({
@@ -107,7 +138,7 @@ describe("link result", () => {
 					yes: false,
 					orgId: "org-2",
 				}),
-			).resolves.toEqual({ created: false });
+			).resolves.toEqual({ created: false, isDefaultBranch: true });
 			expect(pickBranchInteractively).toHaveBeenCalled();
 		} finally {
 			process.stdin.isTTY = stdinIsTTY;

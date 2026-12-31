@@ -45,6 +45,7 @@ import { getCliName, quoteFlagValue } from "../utils/cli_name.js";
 import {
 	listAllProjectBranches,
 	type ResolvedBranchRef,
+	refOfListed,
 } from "../utils/enrichers.js";
 import { looksLikeBranchId } from "../utils/formats.js";
 import { helpEpilogue } from "../utils/help_text.js";
@@ -247,7 +248,7 @@ export const builder = (argv: yargs.Argv) =>
 		.strict();
 
 /** A verified link. `created` is true when the link created the project it pinned. */
-export type LinkResult = { created: boolean };
+export type LinkResult = { created: boolean; isDefaultBranch: boolean };
 
 /** Resolves to `undefined` when nothing was verified: `--clear`, `--no-checks`, or a declined re-link. */
 export const runLink = async (
@@ -889,7 +890,7 @@ const pinnedRef = (branch: {
 
 const resolution = (branch: Branch): BranchResolution => ({
 	branch: branchPersistValue(branch),
-	ref: pinnedRef(branch),
+	ref: refOfListed(branch),
 });
 
 /**
@@ -1024,7 +1025,7 @@ const runNonInteractive = async (
 			projectName: created.project.name,
 			regionId: created.project.region_id,
 		});
-		return { created: true };
+		return { created: true, isDefaultBranch: true };
 	}
 
 	// Link an explicitly named existing project.
@@ -1056,7 +1057,10 @@ const runNonInteractive = async (
 			branchRef: resolved.ref,
 			created: false,
 		});
-		return { created: false };
+		return {
+			created: false,
+			isDefaultBranch: resolved.ref.isDefault === true,
+		};
 	}
 
 	// Pin a branch in the already-linked project.
@@ -1089,7 +1093,10 @@ const runNonInteractive = async (
 			branchRef: resolved.ref,
 			created: false,
 		});
-		return { created: false };
+		return {
+			created: false,
+			isDefaultBranch: resolved.ref.isDefault === true,
+		};
 	}
 
 	throw orgNeedsProjectError(props, inputs);
@@ -1158,7 +1165,7 @@ const runInteractive = async (
 			projectName: created.project.name,
 			regionId: created.project.region_id,
 		});
-		return { created: true };
+		return { created: true, isDefaultBranch: true };
 	}
 
 	// Need to ask: existing project or create a new one?
@@ -1191,7 +1198,10 @@ const runInteractive = async (
 			projectName: action.name,
 			regionId: action.regionId,
 		});
-		return { created: false };
+		return {
+			created: false,
+			isDefaultBranch: resolved.ref.isDefault === true,
+		};
 	}
 
 	if (inputs.branch) {
@@ -1226,7 +1236,7 @@ const runInteractive = async (
 		projectName: created.project.name,
 		regionId: created.project.region_id,
 	});
-	return { created: true };
+	return { created: true, isDefaultBranch: true };
 };
 
 const confirmRelinkIfNeeded = async (props: LinkProps): Promise<boolean> => {

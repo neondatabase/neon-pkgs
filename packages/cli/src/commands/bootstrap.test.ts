@@ -885,7 +885,7 @@ describe("bootstrap", () => {
 								options.envLocal,
 							);
 						}
-						return { created: true };
+						return { created: true, isDefaultBranch: true };
 					},
 					...(options.realDeploy
 						? {}
