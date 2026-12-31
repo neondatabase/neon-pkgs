@@ -62,7 +62,7 @@ test("the browser bundle holds URLs and endpoint metadata, and neither Effect no
 	expect(script).toContain(deployed("api"));
 	expect(script).toContain("/projects/:id");
 	expect(script).not.toMatch(/effect|Schema|hello|localhost|DATABASE_URL/);
-	expect(script.length).toBeLessThan(6000);
+	expect(script.length).toBeLessThan(6100);
 });
 
 test("a build refuses variables of a branch that is no longer linked", async () => {

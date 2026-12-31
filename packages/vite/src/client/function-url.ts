@@ -18,7 +18,9 @@ export function functionUrl(slug: string): string {
 	if (url === undefined) {
 		const slugs = Object.keys(functions).join(", ") || "none";
 		throw new TypeError(
-			`functionUrl: neon.ts has no Function "${slug}" that a page calls. Those are: ${slugs}. "web" needs APP_ORIGIN.`,
+			slug === "web"
+				? "functionUrl: the build has no APP_ORIGIN."
+				: `functionUrl: neon.ts has no Function "${slug}" that a page calls. Those are: ${slugs}.`,
 		);
 	}
 	return url;

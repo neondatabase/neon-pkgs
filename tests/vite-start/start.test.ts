@@ -746,8 +746,10 @@ export const startInstance = createStart(() => ({ requestMiddleware: [sitemap] }
 	onTestFinished(() => server.close());
 	await server.listen();
 	const origin = new URL(server.resolvedUrls?.local[0] ?? "").origin;
-	const read = async (path: string) => (await fetch(origin + path)).text();
-	expectPages(await read("/extra"), await read("/sitemap.xml"), origin);
+	const read = async (path: string, headers = {}) =>
+		(await fetch(origin + path, { headers })).text();
+	const xml = { accept: "application/xml, text/xml" }; // As a crawler can ask.
+	expectPages(await read("/extra"), await read("/sitemap.xml", xml), origin);
 
 	const address = "https://app.example.com";
 	vi.stubEnv("APP_ORIGIN", address);
@@ -756,7 +758,7 @@ export const startInstance = createStart(() => ({ requestMiddleware: [sitemap] }
 	const web = await importWeb(root);
 	expectPages(
 		await (await open(web, "/extra", navigation)).text(),
-		await (await open(web, "/sitemap.xml", any)).text(),
+		await (await open(web, "/sitemap.xml", xml)).text(),
 		address,
 	);
 });

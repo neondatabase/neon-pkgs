@@ -42,7 +42,7 @@ export function buildUrls(
 		.filter((slug) => slug !== FRONTEND_FUNCTION);
 	const isHosted = hasFrontend(project);
 	const functions: Record<string, string> = {};
-	const { APP_ORIGIN } = process.env;
+	const APP_ORIGIN = process.env.APP_ORIGIN ?? project.dotenv.APP_ORIGIN;
 	if (APP_ORIGIN) functions[FRONTEND_FUNCTION] = APP_ORIGIN;
 	if (!isHosted && slugs.includes("api")) functions.api = "/";
 	const onNeon = slugs.filter((slug) => isHosted || slug !== "api");

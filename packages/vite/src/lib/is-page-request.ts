@@ -12,9 +12,13 @@ export const isPageRequest = (path: string, asked: Asked): boolean =>
 
 /**
  * Browsers name `text/html` when they open a page. Many other clients accept anything instead, as
- * a script in a page does, but only browsers send `Sec-Fetch-Dest`.
+ * a script in a page does, but only browsers send `Sec-Fetch-Dest`. A crawler can ask for XML, and
+ * a middleware of the app answers with a sitemap or a feed.
  */
 export function asksForPage({ accept, destination }: Asked): boolean {
 	if (accept?.includes("text/html")) return true;
-	return (!accept || accept.includes("*/*")) && destination === undefined;
+	return (
+		(!accept || accept.includes("*/*") || accept.includes("xml")) &&
+		destination === undefined
+	);
 }

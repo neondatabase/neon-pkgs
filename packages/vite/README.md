@@ -107,7 +107,7 @@ const reply = await fetch(`${functionUrl("chat")}/messages`, { method: "POST" })
 | Build, `neon.ts` has a Function `web` | Its URL on the Neon branch | The same. For a page on a [custom domain](#custom-domains) of `web`, the custom domain of `api` | `APP_ORIGIN` |
 | Build, [another host](#on-another-host) serves the pages | Its URL on the Neon branch | The origin of the page | `APP_ORIGIN` |
 
-`functionUrl("web")` is the address of the pages, such as for a canonical link or a sitemap. It throws when the build had no `APP_ORIGIN`, which [`resolveAppOrigin`](#before-a-deploy) returns.
+`functionUrl("web")` is the address of the pages, such as for a canonical link or a sitemap. A build takes it from `APP_ORIGIN`, which [`resolveAppOrigin`](#before-a-deploy) returns.
 
 The examples here use `await` at the top level of a module. With its default `build.target`, Vite 6 refuses that in a build, so put the code in an `async` function there.
 
