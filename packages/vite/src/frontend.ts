@@ -4,7 +4,7 @@
  */
 import { brotliDecompressSync, gzipSync } from "node:zlib";
 import { compressPage } from "./lib/compress-page.js";
-import { asksForPage, isPageRequest } from "./lib/is-page-request.js";
+import { asksForRender, isPageRequest } from "./lib/is-page-request.js";
 
 export interface FrontendFile {
 	/** The `Content-Type`. */
@@ -70,7 +70,7 @@ export function serveFrontend({
 		};
 		const found = find(path);
 		// The server knows its routes, so one of them can end like a file, such as /users/ana.smith.
-		if (!found && render && (path === "/" || asksForPage(asked))) {
+		if (!found && render && (path === "/" || asksForRender(asked))) {
 			return renderPage(request, render);
 		}
 		const file =
@@ -119,7 +119,7 @@ async function renderPage(
 	request: Request,
 	render: RenderedFrontend["render"],
 ): Promise<Response> {
-	// `asksForPage` has decided. A renderer can have a rule of its own for this header.
+	// `asksForRender` has decided. A renderer can have a rule of its own for this header.
 	const headers = new Headers(request.headers);
 	headers.set("accept", "text/html");
 	const page = await render(new Request(request, { headers }));

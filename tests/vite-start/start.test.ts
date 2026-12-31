@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
 import {
+	appendFile,
 	cp,
 	mkdtemp,
 	readdir,
@@ -752,7 +753,7 @@ export const startInstance = createStart(() => ({ requestMiddleware: [sitemap] }
 	expectPages(await read("/extra"), await read("/sitemap.xml", xml), origin);
 
 	const address = "https://app.example.com";
-	vi.stubEnv("APP_ORIGIN", address);
+	await appendFile(join(root, ".env.local"), `\nAPP_ORIGIN="${address}"`);
 	await build(root);
 	process.env.TZ = "UTC"; // As in a Function.
 	const web = await importWeb(root);

@@ -8,7 +8,7 @@ import {
 	type ResolvedConfig,
 	type ViteDevServer,
 } from "vite";
-import { asksForPage } from "./is-page-request.js";
+import { asksForRender } from "./is-page-request.js";
 import { reportFailedRender } from "./report-failed-render.js";
 
 /** Whether TanStack Start renders the pages. Its build has a server and no `index.html`. */
@@ -192,7 +192,7 @@ export function refuseMissingPages(server: ViteDevServer): void {
 		const destination = request.headers["sec-fetch-dest"]?.toString();
 		const isPage =
 			path === base ||
-			asksForPage({ accept: request.headers.accept, destination });
+			asksForRender({ accept: request.headers.accept, destination });
 		if (!isPage) {
 			response.statusCode = 404;
 			response.setHeader("content-type", "text/plain; charset=utf-8");

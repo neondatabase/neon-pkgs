@@ -35,6 +35,7 @@ const requests: [path: string, headers: Headers, answer: Answer][] = [
 	["/", from("empty"), "page"],
 	["/index.html", from("empty"), "page"],
 	["/projects/1", { accept: "application/json" }, 404],
+	["/projects/1", { accept: "application/xml" }, 404],
 	["/projects/1", from("empty"), 404],
 	["/widget", from("script"), 404],
 	["/avatar", from("image", "image/webp,*/*;q=0.8"), 404],
