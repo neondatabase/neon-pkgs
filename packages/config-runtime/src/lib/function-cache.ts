@@ -1,21 +1,21 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type {
 	NeonFunctionDeploymentSnapshot,
 	NeonFunctionSnapshot,
+	ResolvedBranchConfig,
 	ResolvedFunctionConfig,
 } from "@neon/config";
 import { type BundleFile, unixMode } from "./function-zip.js";
 
 export function branchCacheDir(
 	root: string,
-	host: string | undefined,
 	projectId: string,
 	branchId: string,
 ): string {
 	const key = createHash("sha256")
-		.update(JSON.stringify([host, projectId, branchId]))
+		.update(JSON.stringify([projectId, branchId]))
 		.digest("hex");
 	return join(root, key);
 }
@@ -46,6 +46,7 @@ export function deploymentDigest(
 	bundleHash: string,
 	functionId: string,
 	deployment: NeonFunctionDeploymentSnapshot,
+	services: Pick<ResolvedBranchConfig, "authEnabled" | "dataApiEnabled">,
 ): string {
 	// A type change must reach the API even when the value is unchanged. Neon accepts
 	// config to secret and rejects the reverse with secret_reclassified.
@@ -65,6 +66,9 @@ export function deploymentDigest(
 				fn.runtime,
 				env,
 				bundleHash,
+				// Neon injects the variables of these services into the function.
+				services.authEnabled,
+				services.dataApiEnabled,
 			]),
 		)
 		.digest("hex");
@@ -99,13 +103,6 @@ export async function readDeployment(
 			`Could not read the deployment cache for ${remote.slug}: ${error}`,
 		);
 	}
-}
-
-/** Throws when a record can't be deleted: a stale one could skip an upload that is needed. */
-export async function forgetDeployments(dir: string, slugs: string[]) {
-	await Promise.all(
-		slugs.map((slug) => rm(join(dir, `fn-${slug}`), { force: true })),
-	);
 }
 
 export async function recordDeployment(

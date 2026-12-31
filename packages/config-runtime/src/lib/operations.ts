@@ -169,7 +169,7 @@ export interface CreateBranchOptions {
 	branchName: string;
 	/** Neon API key. Falls back to `NEON_API_KEY` / neonctl credentials. Ignored when `api` is set. */
 	apiKey?: string;
-	/** Neon API base URL. Falls back to `NEON_API_HOST`, then production. Ignored when `api` is set. Also keys the deployment cache. */
+	/** Neon API base URL. Defaults to production. Ignored when `api` is set. */
 	apiHost?: string;
 	/** Inject a custom NeonApi adapter (primarily for tests). */
 	api?: NeonApi;

@@ -1926,6 +1926,42 @@ describe("pushConfig", () => {
 			}
 		});
 
+		test.each([
+			"while the function was missing from neon.ts",
+			"from another machine",
+		])("uploads after Auth was enabled %s", async (how) => {
+			const { options } = setup();
+			const functions = { ping: { name: "Ping", source: fnSource } };
+			await apply(defineConfig({ functions }), options);
+			await apply(
+				defineConfig({ auth: true }),
+				how === "from another machine"
+					? {
+							...options,
+							functionCacheDir: join(
+								options.functionCacheDir,
+								"other",
+							),
+						}
+					: options,
+			);
+			for (const run of [plan, apply]) {
+				expect(
+					(
+						await run(
+							defineConfig({ functions, auth: true }),
+							options,
+						)
+					).applied,
+				).toContainEqual(
+					expect.objectContaining({
+						identifier: "function:ping",
+						action: "update",
+					}),
+				);
+			}
+		});
+
 		test("changes nothing when the hook replaced a function with one of another runtime", async () => {
 			const { options, policy } = setup();
 			const { api, projectId, branchId } = options;

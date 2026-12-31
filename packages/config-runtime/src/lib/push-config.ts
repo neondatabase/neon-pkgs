@@ -47,7 +47,6 @@ import {
 	bundleDigest,
 	completedDeployment,
 	deploymentDigest,
-	forgetDeployments,
 	readDeployment,
 	recordDeployment,
 } from "./function-cache.js";
@@ -367,12 +366,7 @@ export async function pushConfig(
 		}),
 	);
 	const cacheDir = options.functionCacheDir
-		? branchCacheDir(
-				options.functionCacheDir,
-				options.apiHost,
-				remoteProject.id,
-				branch.id,
-			)
+		? branchCacheDir(options.functionCacheDir, remoteProject.id, branch.id)
 		: undefined;
 	// Removing the last declaration can remove the entire functions block.
 	const checkFunctions =
@@ -533,6 +527,7 @@ export async function pushConfig(
 	const branchByName = new Map(branches.map((b) => [b.name, b] as const));
 	const ctx: ApplyContext = {
 		api,
+		services: resolved,
 		authSettings: resolved.authSettings,
 		currentAuth: services.authSettings,
 		remoteProjectId: remoteProject.id,
@@ -557,11 +552,6 @@ export async function pushConfig(
 			step.kind === "enable-data-api" ||
 			step.kind === "disable-data-api",
 	);
-	// If a later step fails, the retry sees the service as unchanged. Without the records it
-	// still uploads.
-	if (!dryRun && cacheDir && injectedEnvChanges) {
-		await forgetDeployments(cacheDir, [...declared]);
-	}
 	const runStep = async (step: PlanStep, context: ApplyContext) => {
 		if (step.kind !== "deploy-function") {
 			return dryRun
@@ -950,7 +940,8 @@ async function reconcileFunction(
 		previous &&
 		hash &&
 		running &&
-		previous === deploymentDigest(fn, hash, remote.id, running)
+		previous ===
+			deploymentDigest(fn, hash, remote.id, running, ctx.services)
 	) {
 		return {
 			kind: "service",
@@ -999,7 +990,7 @@ async function reconcileFunction(
 		await recordDeployment(
 			cacheDir,
 			fn.slug,
-			deploymentDigest(fn, hash, named.id, deployment),
+			deploymentDigest(fn, hash, named.id, deployment, ctx.services),
 			ctx.warnings,
 		);
 	}
@@ -1244,6 +1235,7 @@ async function pickSearchDatabaseName(
 
 interface ApplyContext {
 	api: NeonApi;
+	services: Pick<ResolvedBranchConfig, "authEnabled" | "dataApiEnabled">;
 	authSettings?: AuthConfig;
 	currentAuth?: RemoteServiceState["authSettings"];
 	remoteProjectId: string;
