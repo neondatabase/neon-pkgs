@@ -441,6 +441,94 @@ describe("functions", () => {
 		);
 	});
 
+	for (const [slug, output, reason] of [
+		["badsyntax", "json", "Unexpected end of input"],
+		[
+			"noentry",
+			"table",
+			"no entry point in bundle; expected one of: index.mjs, index.js",
+		],
+	] as const) {
+		test(`deploy --wait reports ${slug} while the previous version stays active (${output})`, async ({
+			testCliCommand,
+		}) => {
+			const dir = mkdtempSync(join(tmpdir(), "neonctl-rejected-"));
+			try {
+				// A missing entry is normally rejected locally. Exercise the API's
+				// response independently of the local packaging checks.
+				writeFileSync(
+					join(dir, "index.mjs"),
+					slug === "badsyntax"
+						? "export default {"
+						: "export default () => new Response();",
+				);
+				const { stdout } = await testCliCommand(
+					[
+						"functions",
+						"deploy",
+						slug,
+						"--wait",
+						"--src",
+						dir,
+						"--no-bundle",
+						"--project-id",
+						"test-project-123456",
+						"--branch",
+						"main",
+					],
+					{
+						mockDir: "single_org",
+						code: 1,
+						snapshot: false,
+						output,
+						env: { NEON_FUNCTIONS_POLL_INTERVAL_MS: "1" },
+						stderr: `Function deployment triggered for function ${slug}. ERROR: Function deployment ${slug}/2 failed.`,
+					},
+				);
+				if (output === "json") {
+					expect(JSON.parse(stdout)).toMatchObject({
+						id: 2,
+						status: "failed",
+						error: expect.stringContaining(reason),
+					});
+				} else {
+					expect(stdout).toContain("Deployment error");
+					expect(stdout).toContain(reason);
+				}
+			} finally {
+				rmSync(dir, { recursive: true, force: true });
+			}
+		});
+	}
+
+	test("get preserves the Python import error alongside the active version", async ({
+		testCliCommand,
+	}) => {
+		const { stdout } = await testCliCommand(
+			[
+				"functions",
+				"get",
+				"badapp",
+				"--project-id",
+				"test-project-123456",
+				"--branch",
+				"main",
+			],
+			{ mockDir: "single_org", output: "json", snapshot: false },
+		);
+		expect(JSON.parse(stdout)).toMatchObject({
+			current_deployment: {
+				id: 2,
+				status: "failed",
+				runtime: "python314",
+				error: expect.stringContaining(
+					"can't import the app module 'main'",
+				),
+			},
+			active_deployment: { id: 1, status: "completed" },
+		});
+	});
+
 	test("deploy --wait times out when the deployment never becomes active", async ({
 		testCliCommand,
 	}) => {
