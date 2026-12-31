@@ -280,17 +280,14 @@ const resolveClaimableServicesSequentially = async (
 		parts.push(await resolveSelectedServices(ctx, [], leftover));
 	}
 	if (parts.length === 0) {
-		return {
-			vars: {},
-			unreported: [],
-			credential: emptyClaimableCredential(),
-		};
+		return { vars: {}, credential: emptyClaimableCredential() };
 	}
 	const vars = Object.assign({}, ...parts.map((part) => part.vars));
 	const skipped = parts.flatMap((part) => part.skipped ?? []);
 	return {
 		vars,
-		unreported: parts.flatMap((part) => part.unreported),
+		unreportedAuth: parts.find((part) => part.unreportedAuth)
+			?.unreportedAuth,
 		credential: emptyClaimableCredential(),
 		...(skipped.length > 0 ? { skipped } : {}),
 	};
@@ -403,7 +400,6 @@ const resolveClaimableNeonEnvVars = async (
 		if (dropped.services.length === 0 && dropped.envKeys.length === 0) {
 			return {
 				vars: {},
-				unreported: [],
 				credential: emptyClaimableCredential(),
 				...(dropped.skipped.length > 0
 					? { skipped: dropped.skipped }
@@ -615,7 +611,7 @@ const omittedServicesInUse = async (
 			apiFor(ctx),
 			projectId,
 			branchId,
-			ctx.env?.[urlKey],
+			ctx.env?.[urlKey] ?? "",
 		);
 		if (url !== undefined) vars[urlKey] = url;
 	}
@@ -925,32 +921,30 @@ const readDataApiEnabled = async (
 };
 
 /**
- * The Data API URL of the database that the saved one is for, which its path names. Without
- * a match, that of the default database, else of the first other one that has a Data API.
+ * The branch's Data API URL for the database that the saved one names in its path, since
+ * another database's would send the app's writes there. An empty value names the default one.
  */
 const dataApiUrlInUse = async (
 	api: NeonApi,
 	projectId: string,
 	branchId: string,
-	saved: string | undefined,
+	saved: string,
 ): Promise<string | undefined> => {
 	const pathOf = (url: string): string | undefined =>
 		URL.canParse(url) ? new URL(url).pathname : undefined;
-	const savedPath = pathOf(saved ?? "");
-	const names = (await api.listBranchDatabases(projectId, branchId)).map(
-		({ name }) => name,
-	);
-	let first: string | undefined;
-	for (const name of [
-		...names.filter((candidate) => candidate === NEON_DEFAULT_DATABASE),
-		...names.filter((candidate) => candidate !== NEON_DEFAULT_DATABASE),
-	]) {
+	const savedPath = pathOf(saved);
+	for (const { name } of await api.listBranchDatabases(projectId, branchId)) {
 		const url = (await api.getNeonDataApi(projectId, branchId, name))?.url;
 		if (url === undefined) continue;
-		if (savedPath !== undefined && pathOf(url) === savedPath) return url;
-		first ??= url;
+		if (
+			savedPath === undefined
+				? name === NEON_DEFAULT_DATABASE
+				: pathOf(url) === savedPath
+		) {
+			return url;
+		}
 	}
-	return first;
+	return undefined;
 };
 
 const readAiGatewayAvailable = async (
@@ -1304,6 +1298,10 @@ const fetchAndProject = async (
 		// Deployed functions get NEON_FUNCTION_HOST_SUFFIX whether or not neon.ts declares
 		// any, so local env carries it too.
 		functionHostSuffix: "always",
+		// Only a pull says what its file has, and `dev` would start without any env instead.
+		...(ctx.keysInUse
+			? { realtimeTimeoutMs: realtimePoll().timeoutMs }
+			: {}),
 	});
 	return result;
 };

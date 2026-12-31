@@ -435,7 +435,7 @@ export const pull = async (
 	// `env pull` is an explicit action, so it should error rather than write nothing.
 	const {
 		vars,
-		unreported,
+		unreportedAuth,
 		credential,
 		skipped,
 		withheld,
@@ -488,12 +488,12 @@ export const pull = async (
 		(undeployed ?? []).some((id) => id.startsWith("bucket:"));
 
 	const authUrlKey = NEON_ENV_VAR_KEYS.auth.baseUrl;
-	const savedAuthUrls = unreported.includes(authUrlKey)
-		? authUrlsFor(
-				targets.map((target) => target.env),
-				neonVars[NEON_ENV_VAR_KEYS.auth.jwksUrl],
-			)
-		: undefined;
+	const savedAuthUrls =
+		unreportedAuth &&
+		authUrlsFor(
+			targets.map((target) => target.env),
+			unreportedAuth.jwksUrl,
+		);
 
 	// Reconcile rather than blindly merge: write the branch's current Neon vars and prune any
 	// Neon-owned vars the branch no longer has (e.g. NEON_AUTH_* / NEON_DATA_API_* carried over
@@ -670,20 +670,28 @@ const layerTargetEnvs = (
 
 /**
  * The Auth URL to write to each file when the API reports none: a saved one that the live JWKS
- * URL belongs to, else the file's own, since nothing in the file proves that it is wrong.
+ * URL belongs to, else the file's own, unless it belongs to the other JWKS URL in that file.
  */
 const authUrlsFor = (
 	envs: readonly Record<string, string>[],
-	liveJwksUrl: string | undefined,
+	liveJwksUrl: string,
 ): (string | undefined)[] | undefined => {
-	const urls = envs.map((env) => env[NEON_ENV_VAR_KEYS.auth.baseUrl]);
-	if (!urls.some(Boolean)) return undefined;
-	const matching = urls.find(
-		(url) =>
-			url &&
-			liveJwksUrl === `${url.replace(/\/$/, "")}/.well-known/jwks.json`,
-	);
-	return matching ? urls.map(() => matching) : urls;
+	const { baseUrl, jwksUrl } = NEON_ENV_VAR_KEYS.auth;
+	const saved = envs.map((env) => {
+		const url = env[baseUrl] || undefined;
+		return {
+			url,
+			ownJwksUrl:
+				url && `${url.replace(/\/$/, "")}/.well-known/jwks.json`,
+			savedJwksUrl: env[jwksUrl],
+		};
+	});
+	if (saved.every(({ url }) => url === undefined)) return undefined;
+	const live = saved.find(({ ownJwksUrl }) => ownJwksUrl === liveJwksUrl);
+	return saved.map(({ url, ownJwksUrl, savedJwksUrl }) => {
+		if (live) return live.url;
+		return ownJwksUrl === savedJwksUrl ? undefined : url;
+	});
 };
 
 /**

@@ -3,6 +3,7 @@ import type { Config, NeonBranchSnapshot } from "@neon/config/v1";
 import {
 	createApiFromOptions,
 	credentialEnvKeys,
+	type FetchEnvKeysState,
 	type FetchEnvOptions,
 	type FunctionHostSuffixMode,
 	fetchEnvKeysState,
@@ -34,8 +35,8 @@ export interface ReusedBranchEnv {
 	vars: Record<string, string>;
 	/** What happened to the branch credential. */
 	credential: CredentialOutcome;
-	/** The `vars` the API returned empty. Those the env source has a value for carry that. */
-	unreported: string[];
+	/** See {@link FetchEnvKeysState}. The Auth URL in `vars` then comes from the env source. */
+	unreportedAuth?: FetchEnvKeysState["unreportedAuth"];
 }
 
 /**
@@ -80,6 +81,7 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 		keys?: readonly string[];
 		/** Vars the policy enables that the caller does not want. For a call without `keys`. */
 		omitKeys?: readonly string[];
+		realtimeTimeoutMs?: number;
 		/** `always` adds `NEON_FUNCTION_HOST_SUFFIX` to a branch read that has no policy. */
 		functionHostSuffix?: FunctionHostSuffixMode;
 		/** The target branch, when the caller listed it already. */
@@ -125,17 +127,14 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 		{ branch, desired },
 	);
 
-	const { vars, unreported } = preferPersisted(
-		toEntries(fetched.env),
-		source,
-	);
+	const vars = preferPersisted(toEntries(fetched.env), source);
 	const keys = credentialEnvKeys({
 		storage: true,
 		aiGateway: true,
 	}).filter((key) => policyKeys.includes(key) && isSelected(key));
 	return {
 		vars,
-		unreported,
+		unreportedAuth: fetched.unreportedAuth,
 		credential: {
 			keys,
 			fresh: keys.filter((key) => vars[key] !== source[key]),
@@ -186,12 +185,12 @@ export function savedSecrets(source: NodeJS.ProcessEnv): SavedSecrets {
 function preferPersisted(
 	vars: Record<string, string>,
 	source: NodeJS.ProcessEnv,
-): Pick<ReusedBranchEnv, "vars" | "unreported"> {
+): Record<string, string> {
 	const out = { ...vars };
-	const unreported = Object.keys(out).filter((key) => out[key] === "");
-	for (const key of unreported) {
+	for (const [key, value] of Object.entries(out)) {
+		if (value !== "") continue;
 		const persisted = source[key];
 		if (persisted !== undefined && persisted !== "") out[key] = persisted;
 	}
-	return { vars: out, unreported };
+	return out;
 }

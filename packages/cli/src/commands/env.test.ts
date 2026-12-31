@@ -2093,8 +2093,7 @@ describe("env pull with a neon.ts that omits a service the file has", () => {
 	it.each([
 		["app", ["app"], "app"],
 		["app", ["neondb", "app"], "app"],
-		["other", ["app"], "app"],
-		["other", ["neondb", "app"], "neondb"],
+		["app", ["neondb"], undefined],
 		["app", [], undefined],
 	])("follows the Data API of database %s to a branch that has it on %j", async (saved, withDataApi, expected) => {
 		const urlOf = (name: string, host = "ep-current"): string =>
@@ -2187,13 +2186,36 @@ describe("env pull with a neon.ts that omits a service the file has", () => {
 		expect(readFileSync(file, "utf8")).toBe(before);
 	});
 
+	it("fails when the Realtime secret stays pending", async () => {
+		await pull(baseProps(new FakeNeonApi(enabled), cwd));
+		writePolicy(FUNCTIONS_ONLY_POLICY);
+		const api = new FakeNeonApi({
+			...enabled,
+			getProjectBranchRealtimeSecret: async () => ({
+				secret: "nrt_live_1_previous",
+				pending: true,
+			}),
+		});
+		vi.stubEnv("NEON_REALTIME_POLL_TIMEOUT_MS", "10");
+		try {
+			await expect(
+				pull(baseProps(api, cwd), { bundled: true }),
+			).rejects.toThrow("Timed out waiting for a Realtime change");
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	});
+
 	it("fills a variable that a pull of another branch left empty", async () => {
 		writePolicy(FUNCTIONS_ONLY_POLICY);
-		writeFileSync(file, "NEON_AUTH_BASE_URL=\n");
+		writeFileSync(file, "NEON_AUTH_BASE_URL=\nNEON_DATA_API_URL=\n");
 
 		await pull(baseProps(new FakeNeonApi(enabled), cwd), { bundled: true });
 
-		expect(readEnvFile(file).NEON_AUTH_BASE_URL).toBe(LIVE_AUTH.baseUrl);
+		expect(readEnvFile(file)).toMatchObject({
+			NEON_AUTH_BASE_URL: LIVE_AUTH.baseUrl,
+			NEON_DATA_API_URL: "https://data.fake.neon.tech",
+		});
 	});
 
 	it("removes them when neon.ts sets the service to false", async () => {
@@ -3303,14 +3325,15 @@ describe("env pull with envFiles in neon.ts", () => {
 			["omits", ""],
 		])("writes the saved URL that matches the JWKS URL to every file when neon.ts %s Auth", async (_, policy) => {
 			const all = [liveUrl, liveUrl, liveUrl];
-			const live = `${line(liveUrl)}NEON_AUTH_JWKS_URL=${LIVE_AUTH.jwksUrl}\n`;
-			expect(await urlsAfterPull([line(otherUrl), live], policy)).toEqual(
-				all,
-			);
-			expect(await urlsAfterPull([live, line(otherUrl)], policy)).toEqual(
-				all,
-			);
-			expect(await urlsAfterPull([line(""), live], policy)).toEqual(all);
+			expect(
+				await urlsAfterPull([line(otherUrl), line(liveUrl)], policy),
+			).toEqual(all);
+			expect(
+				await urlsAfterPull([line(liveUrl), line(otherUrl)], policy),
+			).toEqual(all);
+			expect(
+				await urlsAfterPull([line(""), line(liveUrl)], policy),
+			).toEqual(all);
 		});
 
 		it("does not take a URL that is only a prefix of the JWKS URL for the match", async () => {
@@ -3326,6 +3349,16 @@ describe("env pull with envFiles in neon.ts", () => {
 					await urlsAfterPull(saved, "auth: true, ", jwks),
 				).toEqual([match, match, match]);
 			}
+		});
+
+		it("drops a URL that belongs to the other JWKS URL in its file", async () => {
+			const jwks = `NEON_AUTH_JWKS_URL=${otherUrl}/.well-known/jwks.json\n`;
+			expect(
+				await urlsAfterPull([
+					jwks + line(otherUrl),
+					line(unrelatedUrl),
+				]),
+			).toEqual(["", unrelatedUrl, ""]);
 		});
 
 		it("keeps each file's own URL when none matches, and copies none", async () => {
