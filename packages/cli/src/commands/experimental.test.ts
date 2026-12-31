@@ -246,6 +246,48 @@ describe("neon bootstrap with NEON_EXPERIMENTAL=1", { timeout: 60_000 }, () => {
 		expect(bootstrap("app-external")).not.toContain("setup");
 	});
 
+	test("lists the templates the manifest names", () => {
+		const { stdout } = run(["bootstrap", "--list-templates"], FLAG);
+		expect(stdout).toBe(
+			"app — Frontend and API.\napp-external — API only.\n",
+		);
+	});
+
+	test.each([
+		[
+			"",
+			'Template "app" has no public source yet. Set NEON_BOOTSTRAP_MANIFEST_URL to a manifest that lists it.',
+		],
+		[
+			"file:///does/not/exist.yaml",
+			"Can't read the manifest set in NEON_BOOTSTRAP_MANIFEST_URL: ENOENT.",
+		],
+		[
+			"http://127.0.0.1:9/templates.yaml",
+			"Can't read the manifest set in NEON_BOOTSTRAP_MANIFEST_URL: the server did not respond.",
+		],
+	])("fails before writing when the manifest is %j", (url, message) => {
+		const { code, stderr } = run(
+			["bootstrap", "my-app", "--template", "app"],
+			{ ...FLAG, NEON_BOOTSTRAP_MANIFEST_URL: url },
+		);
+		expect(stderr).toBe(`ERROR: ${message}\n`);
+		expect(code).toBe(1);
+		expect(readdirSync(cwd)).toEqual([]);
+	});
+
+	test("names the template a manifest does not list", () => {
+		writeFileSync(manifest, "templates: []\n");
+		const { code, stderr } = run(
+			["bootstrap", "my-app", "--template", "app-external"],
+			FLAG,
+		);
+		expect(stderr).toBe(
+			'ERROR: The manifest set in NEON_BOOTSTRAP_MANIFEST_URL does not list template "app-external".\n',
+		);
+		expect(code).toBe(1);
+	});
+
 	describe("a template with a package-lock.json", () => {
 		const lockfiles = (dir: string) =>
 			readdirSync(dir).filter((name) => /lock/.test(name));
@@ -337,48 +379,6 @@ describe("neon bootstrap with NEON_EXPERIMENTAL=1", { timeout: 60_000 }, () => {
 				await term.close();
 			}
 		});
-	});
-
-	test("lists the templates the manifest names", () => {
-		const { stdout } = run(["bootstrap", "--list-templates"], FLAG);
-		expect(stdout).toBe(
-			"app — Frontend and API.\napp-external — API only.\n",
-		);
-	});
-
-	test.each([
-		[
-			"",
-			'Template "app" has no public source yet. Set NEON_BOOTSTRAP_MANIFEST_URL to a manifest that lists it.',
-		],
-		[
-			"file:///does/not/exist.yaml",
-			"Can't read the manifest set in NEON_BOOTSTRAP_MANIFEST_URL: ENOENT.",
-		],
-		[
-			"http://127.0.0.1:9/templates.yaml",
-			"Can't read the manifest set in NEON_BOOTSTRAP_MANIFEST_URL: the server did not respond.",
-		],
-	])("fails before writing when the manifest is %j", (url, message) => {
-		const { code, stderr } = run(
-			["bootstrap", "my-app", "--template", "app"],
-			{ ...FLAG, NEON_BOOTSTRAP_MANIFEST_URL: url },
-		);
-		expect(stderr).toBe(`ERROR: ${message}\n`);
-		expect(code).toBe(1);
-		expect(readdirSync(cwd)).toEqual([]);
-	});
-
-	test("names the template a manifest does not list", () => {
-		writeFileSync(manifest, "templates: []\n");
-		const { code, stderr } = run(
-			["bootstrap", "my-app", "--template", "app-external"],
-			FLAG,
-		);
-		expect(stderr).toBe(
-			'ERROR: The manifest set in NEON_BOOTSTRAP_MANIFEST_URL does not list template "app-external".\n',
-		);
-		expect(code).toBe(1);
 	});
 });
 
