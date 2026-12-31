@@ -2183,7 +2183,8 @@ describe("env pull with a neon.ts that omits a service the file has", () => {
 				urlOf("app"),
 			],
 			["a reference", "$APP_DATA_API_URL", "$APP_DATA_API_URL"],
-			["a malformed database name", urlOf("app%"), undefined],
+			["a malformed database name", urlOf("app%"), urlOf("app%")],
+			["an encoded name", urlOf("%61pp", "ep-previous"), urlOf("app")],
 			[
 				"a path before the database",
 				"https://ep-previous.fake.neon.tech/proj/app/rest/v1",
@@ -3243,8 +3244,7 @@ describe("env pull with envFiles in neon.ts", () => {
 		});
 
 		it("does not take a URL that is only a prefix of the JWKS URL for the match", async () => {
-			const jwks =
-				"https://auth.fake.neon.tech/neondb/auth/.well-known/jwks.json";
+			const jwks = "https://auth.fake.neon.tech/neondb/auth/jwks.json";
 			const prefix = "https://auth.fake.neon.tech/neondb";
 			const match = `${prefix}/auth`;
 			for (const saved of [

@@ -741,6 +741,7 @@ async function resolveRealtimeEnv(args: {
 	wantsUrl: boolean;
 	wantsSecret: boolean;
 	timeoutMs: number;
+	optional: boolean;
 }): Promise<Partial<NeonRealtimeEnv>> {
 	const getRealtime = args.api.getProjectBranchRealtime;
 	if (!getRealtime) {
@@ -760,6 +761,7 @@ async function resolveRealtimeEnv(args: {
 			args.branch.id,
 		);
 		if (!snapshot.pending) {
+			if (!snapshot.enabled && args.optional) return {};
 			if (!snapshot.enabled) {
 				throw new PlatformError(
 					ErrorCode.NotFound,
@@ -867,8 +869,11 @@ export type FetchEnvKeysOptions = FetchEnvOptions & {
 	 * without converting an unscoped fetch into a static policy-key list.
 	 */
 	omitKeys?: readonly string[];
-	/** Fail when a Realtime change is still pending after this long. Omit to wait for it. */
-	realtimeTimeoutMs?: number;
+	/**
+	 * How a pull treats Realtime. It fails when a change is still pending after `timeoutMs`,
+	 * and with `optional`, leaves out the variables when the change turns Realtime off.
+	 */
+	realtime?: { timeoutMs: number; optional: boolean };
 };
 
 /**
@@ -1080,7 +1085,8 @@ export async function fetchEnvKeysState(
 			branch,
 			wantsUrl: wants(K.realtime.url),
 			wantsSecret: wants(K.realtime.secret),
-			timeoutMs: options.realtimeTimeoutMs ?? Number.POSITIVE_INFINITY,
+			timeoutMs: options.realtime?.timeoutMs ?? Number.POSITIVE_INFINITY,
+			optional: options.realtime?.optional ?? false,
 		});
 		const realtimeEnv: Partial<NeonRealtimeEnv> = {};
 		if (wants(K.realtime.url)) {

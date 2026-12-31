@@ -688,21 +688,17 @@ const authUrlsFor = (
 	liveJwksUrl: string,
 ): (string | undefined)[] | undefined => {
 	const { baseUrl, jwksUrl } = NEON_ENV_VAR_KEYS.auth;
-	const saved = envs.map((env) => {
-		const url = env[baseUrl] || undefined;
-		return {
-			url,
-			ownJwksUrl:
-				url && `${url.replace(/\/$/, "")}/.well-known/jwks.json`,
-			savedJwksUrl: env[jwksUrl],
-		};
-	});
-	if (saved.every(({ url }) => url === undefined)) return undefined;
-	const live = saved.find(({ ownJwksUrl }) => ownJwksUrl === liveJwksUrl);
-	return saved.map(({ url, ownJwksUrl, savedJwksUrl }) => {
-		if (live) return live.url;
-		return ownJwksUrl === savedJwksUrl ? undefined : url;
-	});
+	const urls = envs.map((env) => env[baseUrl] || undefined);
+	if (urls.every((url) => url === undefined)) return undefined;
+	const isUnder = (jwks: string | undefined, url: string): boolean =>
+		["/.well-known/jwks.json", "/jwks.json"].some(
+			(path) => jwks === url.replace(/\/$/, "") + path,
+		);
+	const live = urls.find((url) => url && isUnder(liveJwksUrl, url));
+	if (live) return urls.map(() => live);
+	return urls.map((url, index) =>
+		url && isUnder(envs[index]?.[jwksUrl], url) ? undefined : url,
+	);
 };
 
 /**

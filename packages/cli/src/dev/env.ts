@@ -192,7 +192,7 @@ export type ResolvedNeonEnvVars = ReusedBranchEnv & {
 };
 
 export type BranchDataApi = {
-	/** By database name, encoded as in the URL. */
+	/** By database name. */
 	urls: ReadonlyMap<string, string>;
 	/** `neondb` or the only database, which is the one `fetchEnv` reads. */
 	defaultDatabase: string | undefined;
@@ -524,6 +524,7 @@ export const resolveNeonEnvVars = async (
 					omitKeys: ownedEnvServiceKeys(omitted.enabled).filter(
 						(key) => !omitted.keys.some((used) => used === key),
 					),
+					realtimeOptional: omitted.enabled.includes("realtime"),
 					// The credential behind a gateway token can also back Object Storage keys
 					// that this pull does not rewrite.
 					...(omitted.enabled.includes("ai-gateway")
@@ -546,6 +547,7 @@ export const resolveNeonEnvVars = async (
 				...deployedDeclaredServices(config, undeployed),
 			],
 			omitted.keys,
+			{ realtimeOptional: omitted.enabled.includes("realtime") },
 		);
 		return { ...withOmitted(resolved), undeployed };
 	}
@@ -643,10 +645,10 @@ const omittedServicesInUse = async (
 		: undefined;
 	if (omitted("realtime", config.preview?.realtime)) {
 		const realtime = await absentWhenUnavailable(
-			() => readSettledRealtime(apiFor(ctx), projectId, branchId),
+			() => readRealtime(apiFor(ctx), projectId, branchId),
 			{ enabled: false, pending: false },
 		);
-		if (realtime.enabled) enabled.push("realtime");
+		if (realtime.enabled || realtime.pending) enabled.push("realtime");
 	}
 	if (omitted("ai-gateway", authoredAiGateway(config))) {
 		const unreachable = await credentialsUnreachable(ctx, branch);
@@ -803,6 +805,7 @@ const resolveSelectedServices = async (
 	ctx: DevEnvContext,
 	directServices: readonly NeonService[],
 	envKeys: readonly EnvPullKey[],
+	opts: { realtimeOptional?: boolean } = {},
 ): Promise<ResolvedNeonEnvVars> => {
 	const { projectId, branchId } = ctx;
 	if (!projectId || !branchId) {
@@ -892,6 +895,7 @@ const resolveSelectedServices = async (
 	// persisted secrets name may also back a service it is not resolving. See
 	// `fetchEnvReusingSecrets`'s `revokeSuperseded`.
 	const resolved = await fetchAndProject(config, ctx, {
+		...opts,
 		keys: selectedKeys,
 		revokeSuperseded: false,
 	});
@@ -949,11 +953,17 @@ const readDataApiEnabled = async (
 	return dataApi !== null;
 };
 
-/** The database in a Data API URL, which ends in `/<database>/rest/v1`, as it is encoded there. */
-export const dataApiDatabase = (url: string): string | undefined =>
-	URL.canParse(url)
-		? /([^/]+)\/rest\/v1\/?$/.exec(new URL(url).pathname)?.[1]
-		: undefined;
+/** The database in a Data API URL, which ends in `/<database>/rest/v1`. */
+export const dataApiDatabase = (url: string): string | undefined => {
+	if (!URL.canParse(url)) return undefined;
+	const name = /([^/]+)\/rest\/v1\/?$/.exec(new URL(url).pathname)?.[1];
+	try {
+		return name && decodeURIComponent(name);
+	} catch {
+		// A value with broken escapes names no database.
+		return undefined;
+	}
+};
 
 /** Reads only the databases in use, so that a failure of another one can't fail the pull. */
 const readDataApis = async (
@@ -962,21 +972,20 @@ const readDataApis = async (
 	branchId: string,
 	saved: readonly string[],
 ): Promise<BranchDataApi> => {
-	const databases = (await api.listBranchDatabases(projectId, branchId)).map(
-		({ name }) => ({ name, encoded: encodeURIComponent(name) }),
+	const names = (await api.listBranchDatabases(projectId, branchId)).map(
+		({ name }) => name,
 	);
-	const defaultDatabase = (
-		databases.find(({ name }) => name === NEON_DEFAULT_DATABASE) ??
-		(databases.length === 1 ? databases[0] : undefined)
-	)?.encoded;
+	const defaultDatabase =
+		names.find((name) => name === NEON_DEFAULT_DATABASE) ??
+		(names.length === 1 ? names[0] : undefined);
 	const inUse = saved.map((url) =>
 		url === "" ? defaultDatabase : dataApiDatabase(url),
 	);
 	const urls = new Map<string, string>();
-	for (const { name, encoded } of databases) {
-		if (!inUse.includes(encoded)) continue;
+	for (const name of names) {
+		if (!inUse.includes(name)) continue;
 		const dataApi = await api.getNeonDataApi(projectId, branchId, name);
-		if (dataApi) urls.set(encoded, dataApi.url);
+		if (dataApi) urls.set(name, dataApi.url);
 	}
 	return { urls, defaultDatabase };
 };
@@ -1014,27 +1023,6 @@ const readRealtime = async (
 		);
 	}
 	return await getRealtime.call(api, projectId, branchId);
-};
-
-/** A pending change can turn Realtime off, and `fetchEnv` fails when it does. */
-const readSettledRealtime = async (
-	api: NeonApi,
-	projectId: string,
-	branchId: string,
-): Promise<NeonRealtimeSnapshot> => {
-	const { intervalMs, timeoutMs } = realtimePoll();
-	const deadline = Date.now() + timeoutMs;
-	let realtime = await readRealtime(api, projectId, branchId);
-	while (realtime.pending) {
-		if (Date.now() >= deadline) {
-			throw new Error(
-				`Timed out waiting for a Realtime change on branch ${branchId}. It may still be in progress.`,
-			);
-		}
-		await new Promise((resolve) => setTimeout(resolve, intervalMs));
-		realtime = await readRealtime(api, projectId, branchId);
-	}
-	return realtime;
 };
 
 /** Neon's default database, and the one `fetchEnv` prefers when a branch has several. */
@@ -1316,6 +1304,7 @@ const fetchAndProject = async (
 	opts: {
 		keys?: readonly string[];
 		omitKeys?: readonly string[];
+		realtimeOptional?: boolean;
 		revokeSuperseded?: boolean;
 		resolvedBranch?: NeonBranchSnapshot;
 	} = {},
@@ -1336,7 +1325,12 @@ const fetchAndProject = async (
 		functionHostSuffix: "always",
 		// Only a pull says what its file has, and `dev` would start without any env instead.
 		...(ctx.keysInUse
-			? { realtimeTimeoutMs: realtimePoll().timeoutMs }
+			? {
+					realtime: {
+						timeoutMs: realtimePoll().timeoutMs,
+						optional: opts.realtimeOptional === true,
+					},
+				}
 			: {}),
 	});
 	return result;
