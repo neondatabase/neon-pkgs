@@ -136,6 +136,9 @@ describe("diffUnits", () => {
 			restartTimer: null,
 			watcher: null,
 			status: "ready",
+			generation: 1,
+			work: null,
+			stopping: null,
 		}));
 
 	it("adds a newly declared function and leaves existing ones untouched", () => {
