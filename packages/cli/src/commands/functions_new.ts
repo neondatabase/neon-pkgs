@@ -59,6 +59,7 @@ import {
 	runCommandWithDetail,
 	undeclaredPackages,
 } from "../utils/package_manager.js";
+import { shellQuote } from "../utils/shell_quote.js";
 import { writer } from "../writer.js";
 import {
 	type AddedToConfig,
@@ -67,7 +68,6 @@ import {
 	ensureConfigPackages,
 	installCommandFrom,
 	missingDependencies,
-	shellQuote,
 } from "./config.js";
 import { functionAddHandler } from "./config_add_options.js";
 import { displayPath } from "./env_output.js";

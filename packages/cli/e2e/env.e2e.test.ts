@@ -168,6 +168,46 @@ describe.sequential("e2e — neon env pull against the real API", () => {
 		expect(readFileSync(file, "utf8") === content).toBe(true);
 	});
 
+	it("deploy keeps the variables of enabled services that neon.ts leaves out", async () => {
+		const dir = mkdtempSync(join(cwd, "omitted-"));
+		const file = join(dir, ".env.local");
+		const run = async (...args: string[]) => {
+			const { code, stderr } = await runCli(args, {
+				cwd: dir,
+				contextFile: join(dir, ".neon"),
+				json: false,
+			});
+			expect(code, stderr).toBe(0);
+			return stderr;
+		};
+		await run("link", "--project-id", projectId, "--branch", branchId);
+		await run("neon-auth", "enable");
+		await run("realtime", "enable");
+		await run("env", "pull");
+		const names = Object.keys(readEnvFile(file));
+		expect(names).toEqual(
+			expect.arrayContaining([
+				"NEON_AUTH_BASE_URL",
+				"NEON_REALTIME_URL",
+				"NEON_REALTIME_SECRET",
+				"NEON_AI_GATEWAY_TOKEN",
+			]),
+		);
+		writeFileSync(join(dir, "neon.ts"), "export default {};\n");
+
+		const deployed = await run("deploy");
+
+		expect(Object.keys(readEnvFile(file))).toEqual(names);
+		expect(deployed).not.toMatch(/Removed/);
+
+		await run("realtime", "disable");
+		const pulled = await run("env", "pull");
+		expect(pulled).toMatch(
+			/Removed\s+NEON_REALTIME_URL, NEON_REALTIME_SECRET/,
+		);
+		expect(readEnvFile(file).NEON_AUTH_BASE_URL).toBeDefined();
+	});
+
 	describe.sequential("the pull bundled into link and checkout", () => {
 		const scratch = (): string => mkdtempSync(join(cwd, "bundled-"));
 		const inDir = (dir: string) => ({
@@ -211,7 +251,7 @@ describe.sequential("e2e — neon env pull against the real API", () => {
 			for (const line of own) expect(env).toContain(`${line}\n`);
 			expect(env).toMatch(/^DATABASE_URL=/m);
 			expect(linked.stderr).toMatch(
-				/Not pulled\s+Object Storage, to keep the AWS_\* keys already in \S*\.env\. Use `\S+ env pull -s object-storage` to replace them\./,
+				/Not pulled\s+Object Storage, to keep the AWS_\* variables already in \S*\.env\. Use `\S+ env pull -s object-storage` to replace them\./,
 			);
 		});
 

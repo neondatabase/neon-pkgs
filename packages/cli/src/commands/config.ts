@@ -141,6 +141,7 @@ import {
 	runCommandWithDetail,
 } from "../utils/package_manager.js";
 import { pickServicesInteractively } from "../utils/service_picker.js";
+import { shellQuote } from "../utils/shell_quote.js";
 import { zipBundle } from "../utils/zip.js";
 import { writer } from "../writer.js";
 import { existingApiClient } from "./auth.js";
@@ -997,11 +998,6 @@ type PlannedAdd = {
 	python?: PythonFunctionPlan;
 	next: string;
 };
-
-export const shellQuote = (value: string): string =>
-	/^[\w@%+=:,./-]+$/.test(value)
-		? value
-		: `'${value.replace(/'/g, "'\\''")}'`;
 
 /**
  * `explicitConfig` is the `--config` the user passed. The commands suggested afterwards must
