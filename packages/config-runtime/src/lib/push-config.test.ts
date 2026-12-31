@@ -3149,6 +3149,44 @@ describe("pushConfig", () => {
 		);
 	});
 
+	test("does not retarget onto a function that was built but can't load", async () => {
+		const { api, projectId } = seededFake();
+		api.seedCustomDomain(projectId, "br-main", {
+			domain: "docs.example.com",
+			entityType: "function",
+			entityId: "fn1",
+			cnameTarget: "edge.example",
+		});
+		api.checkBranchFunctionLoad = async (url) =>
+			url.endsWith("/fn2")
+				? { kind: "failed", error: "KEY is not set." }
+				: { kind: "loaded" };
+		const config = defineConfig({
+			functions: {
+				fn1: { name: "Hello", source: fnSource },
+				fn2: {
+					name: "Other",
+					source: fnSource,
+					customDomains: ["docs.example.com"],
+				},
+			},
+		});
+
+		await expect(
+			pushConfig(config, {
+				api,
+				projectId,
+				branchId: "br-main",
+				updateExisting: true,
+			}),
+		).rejects.toThrow(
+			/"fn2" can't load \(KEY is not set\.\); left the previous/,
+		);
+		expect(await api.listBranchCustomDomains(projectId, "br-main")).toEqual(
+			[expect.objectContaining({ entityId: "fn1" })],
+		);
+	});
+
 	test("does not retarget while the replacement deployment is still building", async () => {
 		const { api, projectId } = seededFake();
 		api.seedFunction(projectId, "br-main", {

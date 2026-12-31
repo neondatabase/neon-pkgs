@@ -565,11 +565,14 @@ const redactPostgresDiagnostics = (text: string): string =>
 	text.replace(POSTGRES_DIAGNOSTICS, "$1 said: <redacted>.");
 
 /**
- * What a Function threw while it loaded is text from the user's code and can quote a secret. It
- * can have any number of lines, so everything after it goes too.
+ * Why a Function failed can name the user's files, and what it threw while it loaded can quote a
+ * secret. It can have any number of lines, so everything after it goes too.
  */
-const redactLoadErrors = (text: string): string =>
-	text.replace(/(deployed bundle failed to load: ).*$/s, "$1<redacted>");
+const redactDeployErrors = (text: string): string =>
+	text.replace(
+		/(deployed bundle failed to load: |Function "[^"\n]*" can't load |Function deployment \S+ failed: ).*$/s,
+		"$1<redacted>",
+	);
 
 const redactFunctionNames = (text: string): string =>
 	text.replace(
@@ -591,7 +594,7 @@ export const redactErrorText = (text: string): string => {
 		redactStoredProfileNames(
 			redactCredentialTokenIds(
 				redactFunctionNames(
-					redactLoadErrors(redactPostgresDiagnostics(text)),
+					redactDeployErrors(redactPostgresDiagnostics(text)),
 				),
 			),
 		),

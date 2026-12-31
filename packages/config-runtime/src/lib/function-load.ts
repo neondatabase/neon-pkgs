@@ -5,6 +5,8 @@ import type {
 
 const FIRST_POLL_DELAY_MS = 200;
 const POLL_INTERVAL_MS = 2_000;
+/** From this attempt on, the delay is the steady interval. */
+const STEADY_ATTEMPT = 4;
 
 /**
  * Neon marks a deployment that can't load as `failed` about 36 seconds after the build,
@@ -57,7 +59,7 @@ export async function waitForFunctionLoad({
 
 	const first = await load();
 	let error = loadError(first);
-	for (let attempt = 0; ; attempt += 1) {
+	for (;;) {
 		// Read after the answer, which comes from another deployment once Neon has
 		// rejected or replaced this one.
 		const verdict = verdictOf(await readDeployment(), deploymentId, error);
@@ -65,7 +67,7 @@ export async function waitForFunctionLoad({
 		if (first.kind === "loaded") return first;
 		if (Date.now() >= deadline) break;
 		await new Promise((resolve) =>
-			setTimeout(resolve, deploymentPollDelay(attempt)),
+			setTimeout(resolve, deploymentPollDelay(STEADY_ATTEMPT)),
 		);
 	}
 
