@@ -101,11 +101,13 @@ import { functionUrl } from "@neon/vite/client";
 const reply = await fetch(`${functionUrl("chat")}/messages`, { method: "POST" });
 ```
 
-| Where | `functionUrl("chat")` | `functionUrl("api")` |
-| --- | --- | --- |
-| Development | `http://localhost:8788` | `http://localhost:8787` |
-| Build, `neon.ts` has a Function `web` | Its URL on the Neon branch | The same. For a page on a [custom domain](#custom-domains) of `web`, the custom domain of `api` |
-| Build, [another host](#on-another-host) serves the pages | Its URL on the Neon branch | The origin of the page |
+| Where | `functionUrl("chat")` | `functionUrl("api")` | `functionUrl("web")` |
+| --- | --- | --- | --- |
+| Development | `http://localhost:8788` | `http://localhost:8787` | The origin that Vite serves |
+| Build, `neon.ts` has a Function `web` | Its URL on the Neon branch | The same. For a page on a [custom domain](#custom-domains) of `web`, the custom domain of `api` | `APP_ORIGIN` |
+| Build, [another host](#on-another-host) serves the pages | Its URL on the Neon branch | The origin of the page | `APP_ORIGIN` |
+
+`functionUrl("web")` is the address of the pages, such as for a canonical link or a sitemap. It throws when the build had no `APP_ORIGIN`, which [`resolveAppOrigin`](#before-a-deploy) returns.
 
 The examples here use `await` at the top level of a module. With its default `build.target`, Vite 6 refuses that in a build, so put the code in an `async` function there.
 
@@ -253,8 +255,9 @@ export const Route = createFileRoute("/projects/$id")({
 - **`call` works in a loader**, on the server and in the browser. On the server it requests `api` without the cookies of the visitor, so what it returns is the same for everybody. Render what depends on the user in the browser, with `ssr: false` on the route. After a 429, which Neon sends when an account has too many requests at once, the server tries a `GET` up to twice more within two seconds. Any other method is sent once, because an endpoint can answer 429 itself after a write.
 - **The server renders as if nobody were signed in.** The request that Start gives to your code has no `cookie` and no `authorization` header, also when a proxy in front of `web` or the development server receives them.
 - **Only a whole page is kept.** An answer with an error, 404 included, gets `no-store`, whatever its route says. So does a page with a component that failed on the server: React answers it with 200 and a hole that the browser fills. To know that, a page with a cache header of its own is sent once it is complete, and not while it streams. Data that never arrives delays the whole page.
-- **The build and the development server refuse `createServerFn` and routes with `server.handlers`**, because only `api` gets the session. Add an endpoint there, and request it with `call`. In development the page answers 500, and the terminal names the file. The check finds the usual spellings.
+- **The build and the development server refuse `createServerFn` and routes with `server.handlers`**, because only `api` gets the session. Add an endpoint there, and request it with `call`. For a file such as a sitemap, return a `Response` from a request middleware in `start.ts`. In development the page answers 500, and the terminal names the file. The check finds the usual spellings.
 - **The build loads the server once.** It stops and names the line when a module that every page needs uses something that only a browser has, such as `window` at its top. Any other error there is a warning, because the deployed Function can have variables that the build doesn't.
+- **In development, the time zone is UTC**, as on Neon. A date that is rendered without a `timeZone` then differs from the one in the browser, and React says so before the deploy. The Functions and the times in the terminal are in UTC too.
 - **In development, `curl` shows why a component failed.** A client that sends no `Sec-Fetch-Dest` gets a 500 with the error in the HTML.
 
 [On another host](#on-another-host), the page and `api` share an origin, so the server that renders the page receives the session cookie. By default it keeps the cookie there, server functions and server routes work, and the build says so in one line. For the rules above, set `anonymousPages`:
@@ -286,7 +289,7 @@ The host has to forward `/api/*` to `https://<NEON_BRANCH_ID>-api<NEON_FUNCTION_
 
 - Every path of the API has to start with `/api/`. Vite stops and names an endpoint that does not, also in development.
 - `call` says so when the host answers with a page instead of forwarding. `vite preview` does that, because it does not forward.
-- Long streams, WebSockets and large uploads belong in another Function. The browser calls that one directly, so they don't pass through the host.
+- Long streams and WebSockets belong in another Function. The browser calls that one directly, so they don't pass through the host. A Function takes 10 MiB at most, so larger files go [straight to Object Storage](https://neon.com/docs/storage/overview).
 
 ### Custom domains
 

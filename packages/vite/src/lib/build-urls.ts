@@ -10,7 +10,10 @@ import {
 
 /** What a page needs to know to call the Functions. */
 export interface BrowserUrls {
-	/** By slug. `/` is the origin of the page. */
+	/**
+	 * By slug. `/` is the origin of the page. `web` is where the pages are, also on another host.
+	 * A build that lacks `APP_ORIGIN` leaves it out.
+	 */
 	functions: Record<string, string>;
 	/** The URL of `api` for a page on one of these origins. */
 	apiByOrigin: Record<string, string>;
@@ -39,6 +42,8 @@ export function buildUrls(
 		.filter((slug) => slug !== FRONTEND_FUNCTION);
 	const isHosted = hasFrontend(project);
 	const functions: Record<string, string> = {};
+	const { APP_ORIGIN } = process.env;
+	if (APP_ORIGIN) functions[FRONTEND_FUNCTION] = APP_ORIGIN;
 	if (!isHosted && slugs.includes("api")) functions.api = "/";
 	const onNeon = slugs.filter((slug) => isHosted || slug !== "api");
 	const hasServerCalls = withServer && functions.api !== undefined;

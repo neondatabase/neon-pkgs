@@ -25,6 +25,7 @@ test("each Function has its own port, the branch's variables and the origin Vite
 	const chat = client.functionUrl("chat");
 	expect(api).toMatch(/^http:\/\/localhost:\d+$/);
 	expect(new Set([api, chat, origin]).size).toBe(3);
+	expect(client.functionUrl("web")).toBe(origin);
 
 	const ports = {
 		api: Number(new URL(api).port),

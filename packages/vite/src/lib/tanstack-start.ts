@@ -117,11 +117,15 @@ export function refuseStartEndpoints(pages: () => Pages): Plugin {
 				]);
 				const found = findEndpoint(program);
 				if (!found) return;
+				const file =
+					found === "a server route"
+						? " For a file such as a sitemap, answer in a request middleware in `start.ts`."
+						: "";
 				const api = pages().hasApi
 					? "Add an endpoint to `api`"
 					: "Declare a Function `api` in neon.ts, add an endpoint to it";
 				this.error(
-					`${relative(this.environment.config.root, path)} has ${found}, which can't know who asks, because only the Function \`api\` gets the session. ${api} and request it with \`call\` from @neon/vite/client, which also works in a loader.`,
+					`${relative(this.environment.config.root, path)} has ${found}, which can't know who asks, because only the Function \`api\` gets the session. ${api} and request it with \`call\` from @neon/vite/client, which also works in a loader.${file}`,
 				);
 			},
 		},

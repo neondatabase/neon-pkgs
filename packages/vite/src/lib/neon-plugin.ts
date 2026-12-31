@@ -69,6 +69,7 @@ export function neon({
 	let project: Project;
 	let functionUrls: () => Promise<BrowserUrls>;
 	let onOpen: (functions: DevFunctions) => void;
+	let onListen: (origin: string) => void;
 	const isStart = () => usesStart(config.plugins);
 	const isAnonymous = () =>
 		isStart() && (anonymousPages || hasFrontend(project));
@@ -142,14 +143,22 @@ export function neon({
 				return urls;
 			};
 			if (config.command === "serve" && !config.server.middlewareMode) {
+				// As on Neon and most hosts, so a date without a time zone shows here too.
+				if (isStart()) process.env.TZ = "UTC";
 				// A module can load before the ports are open, when the server restarts.
 				const opened = new Promise<DevFunctions>((resolve) => {
 					onOpen = resolve;
 				});
+				const listening = new Promise<string>((resolve) => {
+					onListen = resolve;
+				});
 				functionUrls = async () => {
 					const { origins, serverOrigins } = await opened;
 					return {
-						functions: origins,
+						functions: {
+							...origins,
+							[FRONTEND_FUNCTION]: await listening,
+						},
 						apiByOrigin: {},
 						...(isStart()
 							? { apiOnServer: serverOrigins.api }
@@ -194,7 +203,9 @@ export function neon({
 				const urls = listening.resolvedUrls;
 				const url = urls?.local[0] ?? urls?.network[0];
 				if (url === undefined) throw new Error("Vite reported no URL");
-				await functions.start(new URL(url).origin);
+				const { origin } = new URL(url);
+				onListen(origin);
+				await functions.start(origin);
 				return listening;
 			};
 
