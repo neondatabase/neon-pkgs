@@ -1,4 +1,10 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	mkdirSync,
+	mkdtempSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -1867,6 +1873,61 @@ describe("pushConfig", () => {
 					}),
 				);
 			}
+		});
+
+		test("deploys unchanged functions again when a service that injects variables changes", async () => {
+			const { options } = setup();
+			const functions = { ping: { name: "Ping", source: fnSource } };
+			await apply(defineConfig({ functions }), options);
+			for (const config of [
+				defineConfig({ functions, auth: true }),
+				defineConfig({ functions, auth: true, dataApi: true }),
+				defineConfig({ functions, auth: true, dataApi: false }),
+			]) {
+				const deploy = { ...options, updateExisting: true };
+				for (const run of [plan, apply]) {
+					expect((await run(config, deploy)).applied).toContainEqual(
+						expect.objectContaining({
+							identifier: "function:ping",
+							action: "update",
+						}),
+					);
+				}
+				expect(
+					(await plan(config, options)).applied.every(
+						(change) => change.action === "noop",
+					),
+				).toBe(true);
+			}
+		});
+
+		test("deploys a prebuilt file again when only its executable bit changes", async () => {
+			const { options } = setup();
+			const source = join(options.functionCacheDir, "..", "dist");
+			const tool = join(source, "tool");
+			mkdirSync(source);
+			writeFileSync(join(source, "index.mjs"), "export default {}");
+			writeFileSync(tool, "#!/bin/sh\n", { mode: 0o644 });
+			const config = defineConfig({
+				functions: { app: { name: "App", source, bundler: "none" } },
+			});
+			await apply(config, options);
+			chmodSync(tool, 0o755);
+			for (const run of [plan, apply]) {
+				expect((await run(config, options)).applied).toContainEqual(
+					expect.objectContaining({
+						identifier: "function:app",
+						action: "update",
+					}),
+				);
+			}
+			// The archive holds 0o755 for any executable file, so this chmod changes nothing in it.
+			chmodSync(tool, 0o700);
+			expect(
+				(await plan(config, options)).applied.every(
+					(change) => change.action === "noop",
+				),
+			).toBe(true);
 		});
 
 		test("compares injected ZIPs by their bytes and uploads them unchanged", async () => {

@@ -1,7 +1,5 @@
 ---
-"@neon/config": patch
-"@neon/config-runtime": patch
 "neon": patch
 ---
 
-`neon config plan` and `neon deploy` check every page of branch functions and skip unchanged bundles when the last local upload is still active. Both commands show a `neon functions delete` command for a function still on the branch after you remove it from `neon.ts`, and note that another app may own it. The next deploy uploads unchanged code again after the deployment cache is deleted.
+`neon config plan` and `neon deploy` show no change for a function whose code, runtime and variables match its last deployment from this machine, and `neon deploy` doesn't upload it again. Both warn about a function that is on the branch but missing from `neon.ts`.

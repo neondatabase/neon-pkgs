@@ -2,10 +2,10 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type {
-	FunctionBundle,
 	NeonFunctionSnapshot,
 	ResolvedFunctionConfig,
 } from "@neon/config";
+import { type BundleFile, unixMode } from "./function-zip.js";
 
 export function branchCacheDir(
 	root: string,
@@ -19,7 +19,9 @@ export function branchCacheDir(
 	return join(root, key);
 }
 
-export function bundleDigest(bundle: FunctionBundle | Uint8Array): string {
+export function bundleDigest(
+	bundle: Record<string, BundleFile> | Uint8Array,
+): string {
 	const hash = createHash("sha256");
 	if (ArrayBuffer.isView(bundle)) {
 		return hash.update("zip:").update(bundle).digest("hex");
@@ -28,6 +30,8 @@ export function bundleDigest(bundle: FunctionBundle | Uint8Array): string {
 	for (const path of Object.keys(bundle).sort()) {
 		const contents = bundle[path];
 		hash.update(`${Buffer.byteLength(path)}:`).update(path);
+		// The ZIP records the executable bit, so `chmod` alone changes what is deployed.
+		hash.update(`${contents[unixMode] ?? ""}:`);
 		hash.update(`${contents.byteLength}:`).update(contents);
 	}
 	return hash.digest("hex");

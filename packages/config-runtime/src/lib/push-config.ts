@@ -546,6 +546,14 @@ export async function pushConfig(
 			step.kind === "retarget-custom-domain" ? [step.functionSlug] : [],
 		),
 	);
+	// Neon injects the variables of these services when a function instance starts. Without a
+	// new deployment, running instances answer with the old variables until they are evicted.
+	const injectedEnvChanges = diff.plan.some(
+		(step) =>
+			step.kind === "enable-auth" ||
+			step.kind === "enable-data-api" ||
+			step.kind === "disable-data-api",
+	);
 	const runStep = async (step: PlanStep, context: ApplyContext) => {
 		if (step.kind !== "deploy-function") {
 			return dryRun
@@ -562,7 +570,7 @@ export async function pushConfig(
 			functions.get(step.fn.slug),
 			cacheDir,
 			dryRun,
-			retargets.has(step.fn.slug),
+			injectedEnvChanges || retargets.has(step.fn.slug),
 		);
 	};
 	if (dryRun) {
@@ -895,7 +903,7 @@ async function reconcileFunction(
 	remote: NeonFunctionSnapshot | undefined,
 	cacheDir: string | undefined,
 	dryRun: boolean,
-	retarget: boolean,
+	forceUpload: boolean,
 ): Promise<AppliedChange> {
 	const { fn, branchId } = step;
 	// Apply must upload what plan couldn't compare without running a build or installing packages.
@@ -904,7 +912,7 @@ async function reconcileFunction(
 		typeof fn.bundler !== "function" &&
 		packagesToStage(fn.externalPackages ?? []).length === 0;
 	const previous =
-		cacheDir && comparable && remote && !step.rename && !retarget
+		cacheDir && comparable && remote && !step.rename && !forceUpload
 			? await readDeployment(cacheDir, remote, ctx.warnings)
 			: undefined;
 	if (dryRun && !previous) {
