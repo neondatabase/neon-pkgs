@@ -2343,52 +2343,7 @@ describe("autoPullEnvAfterPin (bundled into link / checkout)", () => {
 			withheld: ["object-storage"],
 		});
 		expect(stripAnsi(logged)).toContain(
-			"Not pulled      Object Storage, to keep the AWS_* variables already in .env. Use `neon env pull -s object-storage` to replace them.",
-		);
-	});
-
-	it.each([
-		["an AWS profile", "AWS_PROFILE=work\nAWS_REGION=eu-west-1\n"],
-		[
-			"another provider's endpoint",
-			"AWS_ENDPOINT_URL_S3=https://acct.r2.cloudflarestorage.com\nAWS_REGION=auto\n",
-		],
-		[
-			"an AWS access key",
-			"AWS_ACCESS_KEY_ID=AKIAOWNKEY\nAWS_SECRET_ACCESS_KEY=own-secret\n",
-		],
-	])("leaves out object storage when the file has %s", async (_, aws) => {
-		const file = join(cwd, ".env");
-		for (const opts of [{ bundled: true }, { implyAiGateway: true }]) {
-			writeFileSync(file, aws);
-
-			const result = await pull(
-				baseProps(realtimeStorageApi(), cwd),
-				opts,
-			);
-
-			expect(readFileSync(file, "utf8")).toContain(aws);
-			expect(readEnvFile(file).NEON_REALTIME_SECRET).toBeDefined();
-			expect(result).toMatchObject({ withheld: ["object-storage"] });
-		}
-	});
-
-	it("names the --file target in the command that replaces the AWS_* variables", async () => {
-		mkdirSync(join(cwd, "my app"));
-		const file = join("my app", ".env.local");
-		writeFileSync(join(cwd, file), "AWS_PROFILE=work\n");
-		const props = { ...baseProps(realtimeStorageApi(), cwd), file };
-
-		const logged = await captureLog(async () => {
-			await pull(props, { implyAiGateway: true });
-		});
-
-		expect(logged).toContain(
-			"env pull -s object-storage --file 'my app/.env.local'`",
-		);
-		await pull({ ...props, services: ["object-storage"] });
-		expect(readEnvFile(join(cwd, file)).AWS_ENDPOINT_URL_S3).toBe(
-			`https://${BRANCH_ID}.storage.fake.neon.tech`,
+			"Not pulled      Object Storage, to keep the AWS_* keys already in .env. Use `neon env pull -s object-storage` to replace them.",
 		);
 	});
 
@@ -2996,31 +2951,64 @@ describe("env pull with envFiles in neon.ts", () => {
 		}
 	});
 
-	it.each([
-		["declares", "auth: true, "],
-		["omits", ""],
-	])("keeps each file's own Auth URL when the API returns none and neon.ts %s Auth", async (_, auth) => {
-		writePolicy(`${auth}envFiles: ${JSON.stringify(ENV_FILES)}`);
-		const previousUrl = "https://auth-previous.fake.neon.tech";
-		writeFileSync(
-			join(cwd, "apps/web/.env.local"),
-			`NEON_AUTH_BASE_URL=${previousUrl}\n`,
-		);
-		writeFileSync(
-			join(cwd, "apps/api/.env.local"),
-			`NEON_AUTH_BASE_URL=${LIVE_AUTH.baseUrl}\n`,
-		);
-		const { baseUrl: _baseUrl, ...withoutBaseUrl } = LIVE_AUTH;
-		const api = new FakeNeonApi({
-			getNeonAuth: async () => withoutBaseUrl,
+	describe("when the API reports no Auth URL", () => {
+		const otherUrl = "https://auth-other.fake.neon.tech";
+		const { baseUrl: liveUrl, ...withoutUrl } = LIVE_AUTH;
+		const urlsAfterPull = async (
+			saved: readonly string[],
+			policy = "",
+		): Promise<(string | undefined)[]> => {
+			writePolicy(`${policy}envFiles: ${JSON.stringify(ENV_FILES)}`);
+			saved.forEach((content, index) => {
+				writeFileSync(join(cwd, ENV_FILES[index] ?? ""), content);
+			});
+			const api = new FakeNeonApi({
+				getNeonAuth: async () => withoutUrl,
+			});
+			await pull(baseProps(api, cwd), { bundled: true });
+			return ENV_FILES.map(
+				(file) => readEnvFile(join(cwd, file)).NEON_AUTH_BASE_URL,
+			);
+		};
+
+		it.each([
+			["declares", "auth: true, "],
+			["omits", ""],
+		])("keeps each file's own URL when neon.ts %s Auth", async (_, policy) => {
+			expect(
+				await urlsAfterPull(
+					[
+						`NEON_AUTH_BASE_URL=${otherUrl}\n`,
+						`NEON_AUTH_BASE_URL=${liveUrl}\n`,
+					],
+					policy,
+				),
+			).toEqual([otherUrl, liveUrl, otherUrl]);
 		});
 
-		await pull(baseProps(api, cwd), { bundled: true });
+		it("fills an empty value from a file that has one", async () => {
+			expect(
+				await urlsAfterPull([
+					"NEON_AUTH_BASE_URL=\n",
+					`NEON_AUTH_BASE_URL=${liveUrl}\n`,
+				]),
+			).toEqual([liveUrl, liveUrl, liveUrl]);
+		});
 
-		const urls = ENV_FILES.map(
-			(file) => readEnvFile(join(cwd, file)).NEON_AUTH_BASE_URL,
-		);
-		expect(urls).toEqual([previousUrl, LIVE_AUTH.baseUrl, previousUrl]);
+		it("does not carry over a URL saved for another branch", async () => {
+			const other = `NEON_BRANCH_ID=br-previous\nNEON_AUTH_BASE_URL=${otherUrl}\n`;
+			expect(
+				await urlsAfterPull([
+					other,
+					`NEON_BRANCH_ID=${BRANCH_ID}\nNEON_AUTH_BASE_URL=${liveUrl}\n`,
+				]),
+			).toEqual([liveUrl, liveUrl, liveUrl]);
+			expect(await urlsAfterPull([other, other, other])).toEqual([
+				"",
+				"",
+				"",
+			]);
+		});
 	});
 
 	it("reuses one branch credential across the files instead of minting per file", async () => {
