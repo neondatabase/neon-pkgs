@@ -2472,6 +2472,54 @@ describe("pushConfig", () => {
 			}
 		});
 
+		test("creates no trigger on a function that was replaced after its domain was registered", async () => {
+			const { options } = setup();
+			const { api, projectId, branchId } = options;
+			const app = {
+				name: "App",
+				source: fnSource,
+				customDomains: ["app.example.com"],
+			};
+			await apply(
+				defineConfig({
+					functions: { app: { ...app, customDomains: [] } },
+				}),
+				options,
+			);
+			const later = {
+				name: "Later",
+				source: fnSource,
+				bundler: async () => {
+					await api.deployBranchFunction(projectId, branchId, "app", {
+						bundle: zipSync({
+							"index.mjs": Buffer.from("export default {}"),
+						}),
+						runtime: "nodejs24",
+						environment: {},
+					});
+					return { "index.mjs": Buffer.from("export default {}") };
+				},
+			};
+			await expect(
+				apply(
+					defineConfig({
+						functions: { app, later },
+						triggers: {
+							nightly: {
+								type: "schedule",
+								function: "app",
+								cron: "0 0 * * *",
+							},
+						},
+					}),
+					options,
+				),
+			).rejects.toMatchObject({ code: ErrorCode.Conflict });
+			const methods = api.history.map((call) => call.method);
+			expect(methods).toContain("registerBranchCustomDomain");
+			expect(methods).not.toContain("createBranchTrigger");
+		});
+
 		test("does not mistake a branch named like a function for a skipped function", async () => {
 			const { options } = setup();
 			const { api, projectId } = seededFake({

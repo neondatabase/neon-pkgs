@@ -54,10 +54,7 @@ export async function buildFunctionBundle(
 	return ArrayBuffer.isView(files) ? files : zipFunctionFiles(fn, files);
 }
 
-/**
- * The files a function deploys, before they are zipped. A python314 function is already an
- * archive, so it comes back as one.
- */
+/** A python314 function comes back as an archive, because its bundler writes one. */
 export async function buildFunctionFiles(
 	fn: ResolvedFunctionConfig,
 	options: FunctionBundleOptions = {},

@@ -18,7 +18,7 @@ type Result = {
  * The comparison depends on what the live API returns for a deployment: the same creation time
  * from the deploy, the name update and the list, and version 1 again for a recreated function.
  */
-describe.sequential("e2e: neon deploy with unchanged functions", () => {
+describe("e2e: neon deploy with unchanged functions", () => {
 	let projectId: string;
 	let cwd: string;
 	let mine: string;
@@ -75,7 +75,8 @@ export default defineConfig({ functions: { ${functions} } });
 	const api = (action: string) =>
 		expect.objectContaining({ identifier: "function:api", action });
 
-	it("skips the upload until an imported file changes", async () => {
+	it("uploads only what changed, survives a recreated function, and names a removed one", async () => {
+		// Unchanged, then an edited import.
 		expect((await deploy()).applied).toContainEqual(api("create"));
 		expect((await plan()).applied).toContainEqual(api("noop"));
 		expect((await deploy()).applied).toContainEqual(api("noop"));
@@ -84,9 +85,7 @@ export default defineConfig({ functions: { ${functions} } });
 		expect((await plan()).applied).toContainEqual(api("update"));
 		expect((await deploy()).applied).toContainEqual(api("update"));
 		expect((await plan()).applied).toContainEqual(api("noop"));
-	});
 
-	it("uploads again after someone else deleted and redeployed the function", async () => {
 		await neon(["functions", "delete", "api"]);
 		writeMessage("mine");
 		expect((await deploy()).applied).toContainEqual(api("create"));
@@ -100,9 +99,7 @@ export default defineConfig({ functions: { ${functions} } });
 		expect((await plan()).applied).toContainEqual(api("update"));
 		expect((await deploy()).applied).toContainEqual(api("update"));
 		expect((await plan()).applied).toContainEqual(api("noop"));
-	});
 
-	it("names a function that was removed from neon.ts", async () => {
 		writePolicy("");
 		for (const { warnings } of [await plan(), await deploy()]) {
 			expect(warnings).toEqual([

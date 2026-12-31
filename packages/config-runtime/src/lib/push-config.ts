@@ -603,10 +603,10 @@ export async function pushConfig(
 			}
 		}
 	} else {
-		const unchecked = new Set<string>();
+		const skipped = new Set<string>();
 		for (const step of diff.plan) {
 			// A trigger or domain must not reach a function that was replaced since it was skipped.
-			if ("functionSlug" in step && unchecked.delete(step.functionSlug)) {
+			if ("functionSlug" in step && skipped.has(step.functionSlug)) {
 				assertUnchanged(
 					[step.functionSlug],
 					functions,
@@ -622,7 +622,7 @@ export async function pushConfig(
 					step.kind === "deploy-function" &&
 					change.action === "noop"
 				) {
-					unchecked.add(step.fn.slug);
+					skipped.add(step.fn.slug);
 				}
 				if (step.kind === "enable-auth" && resolved.authSettings) {
 					const live = await requireAuthApi(api).get(
