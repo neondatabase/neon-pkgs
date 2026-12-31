@@ -358,7 +358,7 @@ describe("neon bootstrap with NEON_EXPERIMENTAL=1", { timeout: 60_000 }, () => {
 			expect(next).toContain("  pnpm install\n");
 		});
 
-		test("keeps a lockfile that appears while the prompts wait", async () => {
+		test("keeps lockfiles that somebody writes while the prompts wait", async () => {
 			const bin = join(root, "bin");
 			write(join(bin, "pnpm"), "#!/bin/sh\n");
 			chmodSync(join(bin, "pnpm"), 0o755);
@@ -381,9 +381,13 @@ describe("neon bootstrap with NEON_EXPERIMENTAL=1", { timeout: 60_000 }, () => {
 			try {
 				await term.waitFor("Install dependencies with pnpm?");
 				write(join(cwd, "my-app/yarn.lock"), "");
+				write(join(cwd, "my-app/package-lock.json"), "{ }\n");
 				term.write("\r");
 				expect(await term.exited).toBe(0);
-				expect(lockfiles(join(cwd, "my-app"))).toEqual(["yarn.lock"]);
+				expect(lockfiles(join(cwd, "my-app")).sort()).toEqual([
+					"package-lock.json",
+					"yarn.lock",
+				]);
 			} finally {
 				await term.close();
 			}

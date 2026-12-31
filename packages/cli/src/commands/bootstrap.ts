@@ -1,4 +1,4 @@
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import prompts, { type InitialReturnValue } from "prompts";
 import type yargs from "yargs";
@@ -488,7 +488,7 @@ type PackageManagerHints = {
 	 * template is written, whose lockfile is not the choice of the person who starts it.
 	 */
 	inferred: PackageManager | undefined;
-	templateLockfiles: string[];
+	templateLockfiles: TemplateFile[];
 };
 
 /**
@@ -500,11 +500,21 @@ const removeForeignLockfiles = (
 	pm: PackageManager,
 	{ templateLockfiles }: PackageManagerHints,
 ): void => {
-	const removed = foreignLockfiles(templateLockfiles, pm);
+	// Somebody can have installed in the app while a prompt waited.
+	const isUnchanged = (file: TemplateFile): boolean => {
+		const path = join(targetDir, file.path);
+		return (
+			file.kind === "file" &&
+			existsSync(path) &&
+			readFileSync(path).equals(file.bytes)
+		);
+	};
+	const removed = foreignLockfiles(
+		templateLockfiles.filter(isUnchanged).map(({ path }) => path),
+		pm,
+	);
 	if (removed.length === 0) return;
-	for (const name of removed) {
-		rmSync(join(targetDir, name), { force: true });
-	}
+	for (const name of removed) rmSync(join(targetDir, name));
 	log.info(
 		"Removed the template's %s, because this project uses %s.",
 		removed.join(", "),
@@ -562,8 +572,8 @@ const scaffold = async (
 	targetDir: string,
 	configDir: string,
 	afterInit: boolean,
-): Promise<string[]> => {
-	let lockfiles: string[] = [];
+): Promise<TemplateFile[]> => {
+	let lockfiles: TemplateFile[] = [];
 	log.info(
 		"path" in template.source
 			? 'Copying template "%s"…'
@@ -575,9 +585,9 @@ const scaffold = async (
 			log.warning(message);
 		},
 		prepare: (files) => {
-			lockfiles = files
-				.map(({ path }) => path)
-				.filter((path) => LOCKFILE_NAMES.includes(path));
+			lockfiles = files.filter(({ path }) =>
+				LOCKFILE_NAMES.includes(path),
+			);
 			if (!afterInit) return files;
 			// The download took time in which a file could have changed.
 			if (!holdsOnlyInitFiles(configDir, targetDir)) {
