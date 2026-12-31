@@ -64,6 +64,15 @@ const LOCKFILES: ReadonlyArray<readonly [file: string, pm: PackageManager]> = [
 
 export const LOCKFILE_NAMES = LOCKFILES.map(([file]) => file);
 
+/** The lockfiles in `dir`, without those of `except`. */
+export const presentLockfiles = (
+	dir: string,
+	except?: PackageManager,
+): string[] =>
+	LOCKFILES.filter(
+		([file, pm]) => pm !== except && existsSync(join(dir, file)),
+	).map(([file]) => file);
+
 /** The `packageManager` of the package.json in `dir`. */
 export const pinnedPackageManager = (
 	dir: string,
