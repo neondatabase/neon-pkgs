@@ -19,7 +19,10 @@ import {
 	plan,
 	pullConfig,
 } from "@neon/config-runtime";
-import { NEON_ENV_VAR_KEYS } from "@neon-internals/env-core/env";
+import {
+	NEON_ENV_VAR_KEYS,
+	REALTIME_POLL_INTERVAL_MS,
+} from "@neon-internals/env-core/env";
 import { withoutOriginsFunction } from "@neon-internals/env-core/realtime-origins";
 import {
 	type CredentialOutcome,
@@ -618,11 +621,20 @@ const omittedServicesInUse = async (
 		enabled.push("data-api");
 	}
 	if (omitted("realtime", config.preview?.realtime)) {
-		const realtime = await absentWhenUnavailable(
-			() => readRealtime(apiFor(ctx), projectId, branchId),
-			{ enabled: false, pending: false },
-		);
-		if (realtime.enabled || realtime.pending) enabled.push("realtime");
+		const read = () =>
+			absentWhenUnavailable(
+				() => readRealtime(apiFor(ctx), projectId, branchId),
+				{ enabled: false, pending: false },
+			);
+		let realtime = await read();
+		// It can be on its way off, and `fetchEnv` fails for a service that ends up disabled.
+		while (realtime.pending) {
+			await new Promise((resolve) =>
+				setTimeout(resolve, REALTIME_POLL_INTERVAL_MS),
+			);
+			realtime = await read();
+		}
+		if (realtime.enabled) enabled.push("realtime");
 	}
 	if (omitted("ai-gateway", authoredAiGateway(config))) {
 		const unreachable = await credentialsUnreachable(ctx, branch);
