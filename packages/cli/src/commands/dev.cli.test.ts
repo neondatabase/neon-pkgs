@@ -233,16 +233,28 @@ describe.runIf(process.platform !== "win32")(
 			await waitFor(expectNoProcesses);
 		});
 
-		test("a Function that can't be spawned leaves the others running", async () => {
+		// Node throws the first error and emits the second.
+		test.each([
+			{ execPath: "", error: "The argument 'file' cannot be empty" },
+			{ execPath: "/missing", error: "spawn /missing ENOENT" },
+		])("a Function that can't be spawned leaves the others running: $error", async ({
+			execPath,
+			error,
+		}) => {
 			writeSlowlyBuiltFunction("one");
 			write(
 				"neon.ts",
-				readFileSync(join(cwd, "neon.ts"), "utf8").replace(
-					"functions: { app: {",
-					`functions: {
-					first: { name: "First", source: "./first.ts", dev: { port: ${ports[1]} } },
-					app: { env: { TOO_LONG: "x".repeat(3 * 1024 * 1024) },`,
-				),
+				readFileSync(join(cwd, "neon.ts"), "utf8")
+					.replace(
+						"functions: { app: {",
+						`functions: {
+						first: { name: "First", source: "./first.ts", dev: { port: ${ports[1]} } },
+						app: {`,
+					)
+					.replace(
+						"return {",
+						`process.execPath = "${execPath}";\nreturn {`,
+					),
 			);
 			write("first.ts", source("first"));
 			const run = startDev();
@@ -254,7 +266,7 @@ describe.runIf(process.platform !== "win32")(
 			write("built-two");
 
 			await waitFor(() => expect(run.output).toContain(BANNER));
-			expect(run.output).toContain("could not start: spawn E2BIG");
+			expect(run.output).toContain(`could not start: ${error}`);
 			expect(run.output).toMatch(/app +not running/);
 			expect(await get(latest("first").port)).toBe("first");
 			run.dev.kill("SIGTERM");

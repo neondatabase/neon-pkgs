@@ -810,6 +810,11 @@ const runSupervisor = async (
 		}
 		r.child = next;
 
+		// Node throws some spawn errors and emits others.
+		next.on("error", (err) => {
+			r.child = null;
+			failed("could not start", err);
+		});
 		const ready = waitForReady(next);
 		pipeChildOutput(next, r.unit.label);
 
@@ -1242,12 +1247,14 @@ const waitForReady = (child: ChildProcess): Promise<number | null> =>
 			}
 		};
 		child.stdout?.on("data", onData);
-		child.once("exit", () => {
+		const onEnd = (): void => {
 			if (!settled) {
 				settled = true;
 				resolveReady(null);
 			}
-		});
+		};
+		child.once("exit", onEnd);
+		child.once("error", onEnd);
 	});
 
 /**
@@ -1489,8 +1496,8 @@ const isTreeAlive = (child: ChildProcess): boolean => {
 
 /**
  * The child is started `detached`, so on POSIX it leads its own process group and a
- * negative-PID signal reaches the runtime and anything it spawned. On Windows there are no
- * POSIX groups, so SIGKILL shells out to `taskkill /T` to kill the tree.
+ * negative-PID signal reaches the runtime and anything it spawned. Windows has neither
+ * groups nor a SIGTERM that a process can handle, so `taskkill /T` ends the tree at once.
  */
 const signalTree = (child: ChildProcess, name: "SIGTERM" | "SIGKILL"): void => {
 	if (child.pid !== undefined && process.platform !== "win32") {
@@ -1500,9 +1507,9 @@ const signalTree = (child: ChildProcess, name: "SIGTERM" | "SIGKILL"): void => {
 		} catch {
 			// Fall through to a direct kill if the group is already gone.
 		}
-	} else if (child.pid !== undefined && name === "SIGKILL") {
-		spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"]);
-		return;
+	} else if (child.pid !== undefined) {
+		const args = ["/pid", String(child.pid), "/T", "/F"];
+		if (spawnSync("taskkill", args).status === 0) return;
 	}
 	child.kill(name);
 };
