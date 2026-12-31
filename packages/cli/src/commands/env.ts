@@ -12,10 +12,10 @@ import type yargs from "yargs";
 import { isClaimableEnvTarget } from "../claimable/state.js";
 import { ensureGitignored } from "../context.js";
 import {
+	type BranchDataApi,
 	dataApiDatabase,
 	dropClaimableUnsupported,
 	loadNeonConfig,
-	type OmittedInUse,
 	type ResolvedNeonEnvVars,
 	resolveNeonEnvVars,
 } from "../dev/env.js";
@@ -191,7 +191,8 @@ export const builder = (argv: yargs.Argv) =>
 							'`envFiles: (branch) => branch.isProtected ? ["apps/web/.env.local"]',
 							'  : ["apps/web/.env.local", "packages/database/.env"]`.',
 							"env pull without --file, --service, or --env, and the pull in link /",
-							"checkout / deploy, write the same variables to each of them. A file",
+							"checkout / deploy, write the same variables to each of them, except",
+							"those of a service neon.ts leaves out, which stay where they are. A file",
 							"the list leaves out keeps what an earlier pull wrote: when the app's",
 							"framework loads it after a listed file (Next.js loads .env.local over",
 							".env), its old values win, so delete it or list it.",
@@ -509,7 +510,8 @@ export const pull = async (
 			: undefined;
 		const dataApiKey = NEON_ENV_VAR_KEYS.dataApi.url;
 		const dataApiUrl =
-			omitted && dataApiUrlFor(target.env[dataApiKey], omitted);
+			omitted?.dataApi &&
+			dataApiUrlFor(target.env[dataApiKey], omitted.dataApi);
 		const fileVars = Object.fromEntries(
 			Object.entries({
 				...neonVars,
@@ -710,11 +712,11 @@ const authUrlsFor = (
  */
 const dataApiUrlFor = (
 	saved: string | undefined,
-	{ dataApis, defaultDatabase }: OmittedInUse,
+	{ urls, defaultDatabase }: BranchDataApi,
 ): string | undefined => {
 	if (saved === undefined) return undefined;
 	const database = saved === "" ? defaultDatabase : dataApiDatabase(saved);
-	return database === undefined ? saved : dataApis.get(database);
+	return database === undefined ? saved : urls.get(database);
 };
 
 /**

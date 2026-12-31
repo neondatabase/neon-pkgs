@@ -2183,6 +2183,7 @@ describe("env pull with a neon.ts that omits a service the file has", () => {
 				urlOf("app"),
 			],
 			["a reference", "$APP_DATA_API_URL", "$APP_DATA_API_URL"],
+			["a malformed database name", urlOf("app%"), undefined],
 			[
 				"a path before the database",
 				"https://ep-previous.fake.neon.tech/proj/app/rest/v1",
@@ -2342,6 +2343,18 @@ describe("env pull with a neon.ts that omits a service the file has", () => {
 		expect(pulled).not.toHaveProperty("NEON_REALTIME_SECRET");
 		expect(pulled).not.toHaveProperty("NEON_AI_GATEWAY_TOKEN");
 		expect(api.credentialCreateCalls).toBe(0);
+	});
+
+	it.each([
+		["false", undefined],
+		["true", "https://data.fake.neon.tech/neondb/rest/v1"],
+	])("replaces any saved Data API value when neon.ts sets dataApi to %s", async (dataApi, expected) => {
+		writePolicy(`export default { auth: true, dataApi: ${dataApi} };\n`);
+		writeFileSync(file, "NEON_DATA_API_URL=$APP_DATA_API_URL\n");
+
+		await pull(baseProps(new FakeNeonApi(enabled), cwd), { bundled: true });
+
+		expect(readEnvFile(file).NEON_DATA_API_URL).toBe(expected);
 	});
 
 	it("does not write one app's Realtime secret to another app's file", async () => {

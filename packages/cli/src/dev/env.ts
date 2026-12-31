@@ -191,13 +191,18 @@ export type ResolvedNeonEnvVars = ReusedBranchEnv & {
 	omitted?: OmittedInUse;
 };
 
+export type BranchDataApi = {
+	/** By database name, encoded as in the URL. */
+	urls: ReadonlyMap<string, string>;
+	/** `neondb` or the only database, which is the one `fetchEnv` reads. */
+	defaultDatabase: string | undefined;
+};
+
 export type OmittedInUse = {
 	/** Belong only in the files that have them already, since they can be secrets. */
 	keys: readonly string[];
-	/** Data API URLs by database. Each file can use another one, so the caller picks. */
-	dataApis: ReadonlyMap<string, string>;
-	/** `neondb` or the only database, which is the one `fetchEnv` reads. */
-	defaultDatabase: string | undefined;
+	/** Set when neon.ts omits the Data API. Each file can use another database's. */
+	dataApi: BranchDataApi | undefined;
 };
 
 const CLAIMABLE_UNSUPPORTED_SERVICES: ReadonlySet<NeonService> = new Set([
@@ -611,8 +616,7 @@ const omittedServicesInUse = async (
 ): Promise<{
 	enabled: OmittableService[];
 	keys: EnvPullKey[];
-	dataApis: ReadonlyMap<string, string>;
-	defaultDatabase: string | undefined;
+	dataApi: BranchDataApi | undefined;
 	skipped: NeonService[];
 }> => {
 	const keysInUse = ctx.keysInUse ?? [];
@@ -629,14 +633,14 @@ const omittedServicesInUse = async (
 	) {
 		enabled.push("auth");
 	}
-	const dataApis = omitted("data-api", config.dataApi)
+	const dataApi = omitted("data-api", config.dataApi)
 		? await readDataApis(
 				apiFor(ctx),
 				projectId,
 				branchId,
 				ctx.savedDataApiUrls ?? [],
 			)
-		: { dataApis: new Map<string, string>(), defaultDatabase: undefined };
+		: undefined;
 	if (omitted("realtime", config.preview?.realtime)) {
 		const realtime = await absentWhenUnavailable(
 			() => readSettledRealtime(apiFor(ctx), projectId, branchId),
@@ -658,7 +662,7 @@ const omittedServicesInUse = async (
 		keys: keysInUse.filter((key) =>
 			enabled.some((service) => service === serviceForEnvKey(key)),
 		),
-		...dataApis,
+		dataApi,
 		skipped,
 	};
 };
@@ -945,12 +949,11 @@ const readDataApiEnabled = async (
 	return dataApi !== null;
 };
 
-/** The database in a Data API URL, which ends in `/<database>/rest/v1`. */
-export const dataApiDatabase = (url: string): string | undefined => {
-	if (!URL.canParse(url)) return undefined;
-	const name = /([^/]+)\/rest\/v1\/?$/.exec(new URL(url).pathname)?.[1];
-	return name && decodeURIComponent(name);
-};
+/** The database in a Data API URL, which ends in `/<database>/rest/v1`, as it is encoded there. */
+export const dataApiDatabase = (url: string): string | undefined =>
+	URL.canParse(url)
+		? /([^/]+)\/rest\/v1\/?$/.exec(new URL(url).pathname)?.[1]
+		: undefined;
 
 /** Reads only the databases in use, so that a failure of another one can't fail the pull. */
 const readDataApis = async (
@@ -958,22 +961,24 @@ const readDataApis = async (
 	projectId: string,
 	branchId: string,
 	saved: readonly string[],
-): Promise<Pick<OmittedInUse, "dataApis" | "defaultDatabase">> => {
-	const names = (await api.listBranchDatabases(projectId, branchId)).map(
-		({ name }) => name,
+): Promise<BranchDataApi> => {
+	const databases = (await api.listBranchDatabases(projectId, branchId)).map(
+		({ name }) => ({ name, encoded: encodeURIComponent(name) }),
 	);
-	const defaultDatabase =
-		names.find((name) => name === NEON_DEFAULT_DATABASE) ??
-		(names.length === 1 ? names[0] : undefined);
+	const defaultDatabase = (
+		databases.find(({ name }) => name === NEON_DEFAULT_DATABASE) ??
+		(databases.length === 1 ? databases[0] : undefined)
+	)?.encoded;
 	const inUse = saved.map((url) =>
 		url === "" ? defaultDatabase : dataApiDatabase(url),
 	);
-	const dataApis = new Map<string, string>();
-	for (const name of names.filter((candidate) => inUse.includes(candidate))) {
+	const urls = new Map<string, string>();
+	for (const { name, encoded } of databases) {
+		if (!inUse.includes(encoded)) continue;
 		const dataApi = await api.getNeonDataApi(projectId, branchId, name);
-		if (dataApi) dataApis.set(name, dataApi.url);
+		if (dataApi) urls.set(encoded, dataApi.url);
 	}
-	return { dataApis, defaultDatabase };
+	return { urls, defaultDatabase };
 };
 
 const readAiGatewayAvailable = async (
