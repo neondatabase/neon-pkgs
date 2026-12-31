@@ -8,7 +8,7 @@ import {
 	type ResolvedConfig,
 	type ViteDevServer,
 } from "vite";
-import { asksForPage } from "./is-page-request.js";
+import { asksForRender } from "./is-page-request.js";
 import { reportFailedRender } from "./report-failed-render.js";
 
 /** Whether TanStack Start renders the pages. Its build has a server and no `index.html`. */
@@ -117,11 +117,15 @@ export function refuseStartEndpoints(pages: () => Pages): Plugin {
 				]);
 				const found = findEndpoint(program);
 				if (!found) return;
+				const file =
+					found === "a server route"
+						? " For a file such as a sitemap, answer in a request middleware in `start.ts`."
+						: "";
 				const api = pages().hasApi
 					? "Add an endpoint to `api`"
 					: "Declare a Function `api` in neon.ts, add an endpoint to it";
 				this.error(
-					`${relative(this.environment.config.root, path)} has ${found}, which can't know who asks, because only the Function \`api\` gets the session. ${api} and request it with \`call\` from @neon/vite/client, which also works in a loader.`,
+					`${relative(this.environment.config.root, path)} has ${found}, which can't know who asks, because only the Function \`api\` gets the session. ${api} and request it with \`call\` from @neon/vite/client, which also works in a loader.${file}`,
 				);
 			},
 		},
@@ -188,7 +192,7 @@ export function refuseMissingPages(server: ViteDevServer): void {
 		const destination = request.headers["sec-fetch-dest"]?.toString();
 		const isPage =
 			path === base ||
-			asksForPage({ accept: request.headers.accept, destination });
+			asksForRender({ accept: request.headers.accept, destination });
 		if (!isPage) {
 			response.statusCode = 404;
 			response.setHeader("content-type", "text/plain; charset=utf-8");

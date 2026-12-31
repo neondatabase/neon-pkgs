@@ -18,3 +18,11 @@ export function asksForPage({ accept, destination }: Asked): boolean {
 	if (accept?.includes("text/html")) return true;
 	return (!accept || accept.includes("*/*")) && destination === undefined;
 }
+
+/**
+ * The same for an app with a server. A crawler can ask only for XML, and a middleware of the app
+ * answers with a sitemap or a feed.
+ */
+export const asksForRender = (asked: Asked): boolean =>
+	asksForPage(asked) ||
+	(asked.destination === undefined && !!asked.accept?.includes("xml"));

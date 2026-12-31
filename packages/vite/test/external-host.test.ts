@@ -124,7 +124,7 @@ test("on another host, api is on the page's origin and every other Function on i
 		const { functionUrl } = on(origin);
 		expect(functionUrl("api")).toBe(origin);
 		expect(functionUrl("chat")).toBe(onNeon("chat"));
-		expect(() => functionUrl("web")).toThrow('no Function "web"');
+		expect(() => functionUrl("web")).toThrow("the build has no APP_ORIGIN");
 	}
 });
 

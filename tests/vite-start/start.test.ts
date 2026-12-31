@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
 import {
+	appendFile,
 	cp,
 	mkdtemp,
 	readdir,
@@ -556,6 +557,10 @@ ${page}export const hello = start.createServerFn().handler(() => "hello");
 			`web/routes/extra.tsx has ${name}`,
 		);
 	}
+	// A server route is what Start documents for a sitemap.
+	await expect(build(root)).rejects.toThrow(
+		"request middleware in `start.ts`",
+	);
 	const errors = vi.spyOn(console, "error").mockImplementation(() => {});
 	onTestFinished(() => errors.mockRestore());
 	const dev = await startApp(root);
@@ -704,4 +709,58 @@ export const Route = createFileRoute("/browser")({
 	const failed = await get("/browser");
 	expect(failed.head).toMatchObject({ ":status": 500, "x-page": "browser" });
 	expect(failed.body).toContain("window is not defined.</p>");
+});
+
+test("the server knows the address of the pages and renders dates in UTC, as in development", async () => {
+	const root = await copyFixture();
+	await writeFile(
+		join(root, "web/routes/extra.tsx"),
+		`import { functionUrl } from "@neon/vite/client";
+import { createFileRoute } from "@tanstack/react-router";
+export const Route = createFileRoute("/extra")({
+	head: () => ({ links: [{ rel: "canonical", href: functionUrl("web") + "/extra" }] }),
+	component: () => <p>{new Date("2026-12-31T00:30:00Z").toLocaleString("en-US")}</p>,
+});
+`,
+	);
+	await writeFile(
+		join(root, "web/start.ts"),
+		`import { functionUrl } from "@neon/vite/client";
+import { createMiddleware, createStart } from "@tanstack/react-start";
+const sitemap = createMiddleware().server(({ next, request }) =>
+	new URL(request.url).pathname === "/sitemap.xml"
+		? new Response("<loc>" + functionUrl("web") + "/extra</loc>")
+		: next(),
+);
+export const startInstance = createStart(() => ({ requestMiddleware: [sitemap] }));
+`,
+	);
+	const expectPages = (page: string, sitemap: string, address: string) => {
+		expect(page).toContain(`rel="canonical" href="${address}/extra"`);
+		expect(page).toContain("<p>12/31/2026, 12:30:00 AM</p>");
+		expect(sitemap).toBe(`<loc>${address}/extra</loc>`);
+	};
+
+	// Only for the build. In development, the pages are where Vite serves them.
+	const address = "https://app.example.com";
+	await appendFile(join(root, ".env.local"), `\nAPP_ORIGIN="${address}"`);
+	vi.stubEnv("TZ", "America/Los_Angeles");
+	onTestFinished(() => vi.unstubAllEnvs());
+	const server = await createServer(viteConfig(root));
+	onTestFinished(() => server.close());
+	await server.listen();
+	const origin = new URL(server.resolvedUrls?.local[0] ?? "").origin;
+	const read = async (path: string, headers = {}) =>
+		(await fetch(origin + path, { headers })).text();
+	const xml = { accept: "application/xml, text/xml" }; // As a crawler can ask.
+	expectPages(await read("/extra"), await read("/sitemap.xml", xml), origin);
+
+	await build(root);
+	process.env.TZ = "UTC"; // As in a Function.
+	const web = await importWeb(root);
+	expectPages(
+		await (await open(web, "/extra", navigation)).text(),
+		await (await open(web, "/sitemap.xml", xml)).text(),
+		address,
+	);
 });
