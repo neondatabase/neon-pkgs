@@ -1901,6 +1901,59 @@ describe("pushConfig", () => {
 			}
 		});
 
+		test("uploads on the retry when a deploy enabled Auth and then failed to bundle", async () => {
+			const { options, policy, dependency } = setup();
+			await apply(policy(), options);
+			const config = defineConfig({ ...policy(), auth: true });
+			writeFileSync(dependency, "export default (");
+			await expect(apply(config, options)).rejects.toThrow(
+				/Failed to bundle/,
+			);
+			expect(
+				await options.api.getNeonAuth(options.projectId, "br-main"),
+			).not.toBeNull();
+
+			writeFileSync(dependency, `export default "one";`);
+			for (const run of [plan, apply]) {
+				expect(
+					(await run(config, options)).applied.filter(
+						(change) => change.action !== "noop",
+					),
+				).toMatchObject([
+					{ identifier: "function:report", action: "update" },
+					{ identifier: "function:ping", action: "update" },
+				]);
+			}
+		});
+
+		test("changes nothing when the hook replaced a function with one of another runtime", async () => {
+			const { options, policy } = setup();
+			const { api, projectId, branchId } = options;
+			await apply(policy(), options);
+			await expect(
+				apply(defineConfig({ ...policy(), auth: true }), {
+					...options,
+					beforeMutations: async () => {
+						const fn = await api.getBranchFunction(
+							projectId,
+							branchId,
+							"ping",
+						);
+						await api.deleteBranchFunction(
+							projectId,
+							branchId,
+							"ping",
+						);
+						api.seedFunction(projectId, branchId, {
+							...fn,
+							runtime: "python314",
+						});
+					},
+				}),
+			).rejects.toBeInstanceOf(PushConflictError);
+			expect(await api.getNeonAuth(projectId, branchId)).toBeNull();
+		});
+
 		test("deploys a prebuilt file again when only its executable bit changes", async () => {
 			const { options } = setup();
 			const source = join(options.functionCacheDir, "..", "dist");

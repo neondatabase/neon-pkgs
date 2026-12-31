@@ -47,6 +47,7 @@ import {
 	bundleDigest,
 	completedDeployment,
 	deploymentDigest,
+	forgetDeployments,
 	readDeployment,
 	recordDeployment,
 } from "./function-cache.js";
@@ -481,10 +482,12 @@ export async function pushConfig(
 			remote.projectId,
 			branch.id,
 		);
+		const latest = diffConfig(resolved, remote, { updateExisting: true });
+		if (latest.conflicts.length > 0) {
+			throw new PushConflictError(latest.conflicts);
+		}
 		const refreshed = new Map<string, DeployFunctionStep>();
-		for (const step of diffConfig(resolved, remote, {
-			updateExisting: true,
-		}).plan) {
+		for (const step of latest.plan) {
 			if (step.kind === "deploy-function")
 				refreshed.set(step.fn.slug, step);
 		}
@@ -554,6 +557,11 @@ export async function pushConfig(
 			step.kind === "enable-data-api" ||
 			step.kind === "disable-data-api",
 	);
+	// If a later step fails, the retry sees the service as unchanged. Without the records it
+	// still uploads.
+	if (!dryRun && cacheDir && injectedEnvChanges) {
+		await forgetDeployments(cacheDir, [...declared]);
+	}
 	const runStep = async (step: PlanStep, context: ApplyContext) => {
 		if (step.kind !== "deploy-function") {
 			return dryRun

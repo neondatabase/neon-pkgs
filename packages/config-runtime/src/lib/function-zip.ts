@@ -15,7 +15,6 @@ export function zipFunctionFiles(
 	fn: ResolvedFunctionConfig,
 	entries: FunctionBundle,
 ): Promise<Uint8Array> {
-	// Plain esbuild output has always been exempt from the archive limits.
 	if (
 		(fn.bundler === "esbuild" || fn.bundler === undefined) &&
 		packagesToStage(fn.externalPackages ?? []).length === 0

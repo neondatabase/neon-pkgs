@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type {
 	NeonFunctionDeploymentSnapshot,
@@ -99,6 +99,13 @@ export async function readDeployment(
 			`Could not read the deployment cache for ${remote.slug}: ${error}`,
 		);
 	}
+}
+
+/** Throws when a record can't be deleted: a stale one could skip an upload that is needed. */
+export async function forgetDeployments(dir: string, slugs: string[]) {
+	await Promise.all(
+		slugs.map((slug) => rm(join(dir, `fn-${slug}`), { force: true })),
+	);
 }
 
 export async function recordDeployment(
