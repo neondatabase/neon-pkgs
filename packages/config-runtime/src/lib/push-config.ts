@@ -49,6 +49,7 @@ import {
 	deploymentDigest,
 	forgetDeployments,
 	type InjectedServices,
+	markDeployed,
 	readDeployment,
 	recordDeployment,
 } from "./function-cache.js";
@@ -602,7 +603,20 @@ export async function pushConfig(
 			}
 		}
 	} else {
+		let checkedSkipped = false;
 		for (const step of diff.plan) {
+			// Triggers and domains come after the functions they point at.
+			if ("functionSlug" in step && !checkedSkipped) {
+				checkedSkipped = true;
+				const skipped = skippedFunctions(applied);
+				if (skipped.length > 0) {
+					assertUnchanged(
+						skipped,
+						functions,
+						await api.listBranchFunctions(projectId, branch.id),
+					);
+				}
+			}
 			// The pre-create plan has no live defaults. Replace its estimates immediately after provisioning.
 			if (step.kind === "update-auth" && step.onCreate) continue;
 			try {
@@ -988,6 +1002,7 @@ async function reconcileFunction(
 		});
 	}
 	ctx.deploymentIdBySlug.set(fn.slug, deployment.id);
+	if (cacheDir) await markDeployed(cacheDir, ctx.warnings);
 	const named = await applyFunctionName(step, ctx);
 	// Record the upload only when the name update reports the deployment this call created. If
 	// the slug was deleted and recreated in between, the recorded digest would bind this ZIP to
@@ -1684,6 +1699,37 @@ function requireRealtimeApi(api: NeonApi): {
 	};
 }
 
+function skippedFunctions(applied: AppliedChange[]): string[] {
+	return applied.flatMap((change) => {
+		const slug = functionSlugFromIdentifier(change.identifier);
+		return change.action === "noop" && slug !== undefined ? [slug] : [];
+	});
+}
+
+function assertUnchanged(
+	slugs: string[],
+	before: Map<string, NeonFunctionSnapshot>,
+	latest: NeonFunctionSnapshot[],
+): void {
+	for (const slug of slugs) {
+		const previous = before.get(slug);
+		const current = latest.find((fn) => fn.slug === slug);
+		const running = previous && completedDeployment(previous);
+		if (
+			!current ||
+			!running ||
+			current.id !== previous.id ||
+			current.name !== previous.name ||
+			!isSameDeployment(completedDeployment(current), running)
+		) {
+			throw new PlatformError(
+				ErrorCode.Conflict,
+				`Function "${slug}" ${current ? "changed" : "was deleted"} during apply. Review the plan before applying again.`,
+			);
+		}
+	}
+}
+
 async function finalizeFunctions(args: {
 	api: NeonApi;
 	projectId: string;
@@ -1698,7 +1744,7 @@ async function finalizeFunctions(args: {
 		const slug = functionSlugFromIdentifier(change.identifier);
 		return slug === undefined ? [] : [{ slug, change }];
 	});
-	const skipped = changes.filter(({ change }) => change.action === "noop");
+	const skipped = skippedFunctions(applied);
 	let latest = functions;
 	// Builds can outlive the snapshot used for cache hits. Share the final
 	// read with new functions that need their invocation URLs.
@@ -1706,30 +1752,15 @@ async function finalizeFunctions(args: {
 		!dryRun &&
 		(skipped.length || changes.some(({ slug }) => !functions.has(slug)))
 	) {
+		let listed: NeonFunctionSnapshot[] = [];
 		try {
-			const listed = await api.listBranchFunctions(projectId, branchId);
+			listed = await api.listBranchFunctions(projectId, branchId);
 			latest = new Map(listed.map((fn) => [fn.slug, fn]));
 		} catch (error) {
 			// Only URL discovery is best-effort.
 			if (skipped.length) throw error;
 		}
-		for (const { slug } of skipped) {
-			const previous = functions.get(slug);
-			const current = latest.get(slug);
-			const running = previous && completedDeployment(previous);
-			if (
-				!current ||
-				!running ||
-				current.id !== previous.id ||
-				current.name !== previous.name ||
-				!isSameDeployment(completedDeployment(current), running)
-			) {
-				throw new PlatformError(
-					ErrorCode.Conflict,
-					`Function "${slug}" ${current ? "changed" : "was deleted"} during apply. Review the plan before applying again.`,
-				);
-			}
-		}
+		assertUnchanged(skipped, functions, listed);
 	}
 
 	for (const { slug, change } of changes) {

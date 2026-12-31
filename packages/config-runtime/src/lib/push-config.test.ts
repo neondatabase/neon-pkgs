@@ -2414,11 +2414,30 @@ describe("pushConfig", () => {
 				},
 			};
 			await expect(
-				apply(defineConfig({ functions: { first, app } }), options),
+				apply(
+					defineConfig({
+						functions: { first, app },
+						triggers: {
+							nightly: {
+								type: "schedule",
+								function: "app",
+								cron: "0 0 * * *",
+							},
+						},
+					}),
+					options,
+				),
 			).rejects.toMatchObject({
 				code: ErrorCode.Conflict,
 				message: expect.stringContaining('"app"'),
 			});
+			expect(
+				api.history.filter((call) => /Trigger/.test(call.method)),
+			).not.toContainEqual(
+				expect.objectContaining({
+					method: expect.stringMatching(/^create/),
+				}),
+			);
 		});
 
 		test("deploys again when someone else deleted and redeployed the function under the same name", async () => {
@@ -2450,6 +2469,19 @@ describe("pushConfig", () => {
 					}),
 				);
 			}
+		});
+
+		test("remembers the branch when the name of the uploaded function can't be set", async () => {
+			const { options, policy } = setup();
+			options.api.updateBranchFunction = async () => {
+				throw new Error("name service is down");
+			};
+			await expect(apply(policy(), options)).rejects.toThrow(
+				/name service is down/,
+			);
+			expect(
+				(await plan(defineConfig({}), options)).warnings.join("\n"),
+			).toContain("neon functions delete report ");
 		});
 
 		test("does not cache an upload when the slug is recreated before its name is set", async () => {

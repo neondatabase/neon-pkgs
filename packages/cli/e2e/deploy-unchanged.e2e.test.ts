@@ -88,6 +88,11 @@ export default defineConfig({ functions: { ${functions} } });
 
 	it("uploads again after someone else deleted and redeployed the function", async () => {
 		await neon(["functions", "delete", "api"]);
+		writeMessage("mine");
+		expect((await deploy()).applied).toContainEqual(api("create"));
+
+		// Both deployments are version 1 of "api", so only their creation times differ.
+		await neon(["functions", "delete", "api"]);
 		writeMessage("teammate");
 		expect((await deploy(teammate)).applied).toContainEqual(api("create"));
 

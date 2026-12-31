@@ -122,6 +122,15 @@ export async function forgetDeployments(dir: string) {
 	await mkdir(dir, { mode: 0o700 });
 }
 
+/** Marks the branch as deployed to, also when the deployment itself can't be recorded. */
+export async function markDeployed(dir: string, warnings: string[]) {
+	try {
+		await mkdir(dir, { recursive: true, mode: 0o700 });
+	} catch (error) {
+		warnings.push(`Could not create the deployment cache ${dir}: ${error}`);
+	}
+}
+
 export async function recordDeployment(
 	dir: string,
 	slug: string,
@@ -129,7 +138,6 @@ export async function recordDeployment(
 	warnings: string[],
 ) {
 	try {
-		await mkdir(dir, { recursive: true, mode: 0o700 });
 		await writeFile(join(dir, `fn-${slug}`), digest, { mode: 0o600 });
 	} catch (error) {
 		warnings.push(
