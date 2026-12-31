@@ -453,7 +453,7 @@ neon link --clear
 neon link --no-checks --org-id org-abc123 --project-id polished-snowflake-12345678 --branch main
 ```
 
-`--create` links the project first and then does what [`neon checkout <name> --create`](#checkout) does: the branch starts from the parent in `neon.ts` or the default branch, `neon.ts` is applied to it, and its variables are pulled. A branch with that name is checked out unchanged. In a linked folder, `neon link --branch dev --create` creates the branch in the linked project without asking. In any other folder it asks for the project, and for the organization when there are several; without a terminal, add `-y` or pass `--project-id`. When the project was created but the branch wasn't, the output names the `neon checkout` command to continue with.
+`--create` picks the project and then does what [`neon checkout <name> --create`](#checkout) does: the branch starts from the parent in `neon.ts` or the default branch, `neon.ts` is applied to it, and its variables are pulled. A branch with that name is checked out unchanged. In an existing project, `.neon` is written once the branch exists. In a linked folder, `neon link --branch dev --create` creates the branch in the linked project without asking. In any other folder it asks for the project, and for the organization when there are several; without a terminal, add `-y` or pass `--project-id`. When the project was created but the branch wasn't, the output names the `neon checkout` command to continue with.
 
 Every supplied identifier is checked before anything is written, with actionable errors — e.g. `Project '…' was not found, or the Neon account signed in to profile "DEFAULT" cannot access it` (followed by the commands that switch account or credential), `Organization '…' not found, or your API key doesn't have access to it`, `Project '…' belongs to organization 'A', not 'B'`, or `Branch '…' not found in project '…'. Available branches: …`.
 
@@ -525,7 +525,11 @@ Branch **id vs name** is detected automatically (a `br-…` value is treated as 
 - **id** — matched strictly by id. A non-existent id is a hard "not found" error (ids are server-assigned, so checkout never creates one, including with `--create`).
 - **name** — matched by name. If the name doesn't exist, pass `--create` to create it (equivalent to `neon branch create --name <name>`: branched from the project's default branch with a read-write compute, or from `neon.ts` when that file is present), then check it out. When the name already exists, `--create` checks out that branch unchanged and prints a `WARNING:` line saying nothing was created; the exit code stays 0. Without `--create`, an interactive terminal offers to create the branch; in CI or with no TTY the error names `--create`.
 
-Creating a branch from `neon.ts` applies the whole file to it, including a deploy of its Functions. When a variable with `required: true` is unset, it depends on whether you supplied any value:
+Creating a branch from `neon.ts` applies the whole file to it, including a deploy of its Functions.
+
+When the Functions require a variable that the new branch provides, such as `DATABASE_URL` or `NEON_REALTIME_URL`, and it is unset, the branch is created without the Functions and their triggers. A `WARNING:` line names the variable. The checkout pulls it into `.env.local` or the files in `envFiles`. To deploy the Functions, set your own variables and run `neon deploy --env <file>` with that file.
+
+When another variable with `required: true` is unset, it depends on whether you supplied any value:
 
 - **No `--env`, and no variable of a Function has its value from the environment:** the branch is created with its settings and services, without the Functions and their triggers. A `WARNING:` line names the unset variables. To deploy the Functions, set these variables and run `neon deploy`, with `--env <file>` if they are in a file. Functions inherited from the parent branch keep running with the parent's variables.
 - **`--env` is passed, or a variable has its value from the environment:** the command fails and creates no branch, as `neon deploy` fails. A literal string counts when the environment has the same value.
