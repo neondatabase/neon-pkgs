@@ -232,10 +232,14 @@ describe("retries", () => {
 					tools: ["projects.get", "projects.delete"] as const,
 					fetch: async () => {
 						sent += 1;
-						return jsonResponse(
+						const response = jsonResponse(
 							{ message: "failed" },
 							input.status,
 						);
+						if ([423, 429, 503].includes(input.status)) {
+							response.headers.set("Retry-After", "0");
+						}
+						return response;
 					},
 				}),
 				{ retry: input.retry },
