@@ -81,7 +81,7 @@ export async function waitForFunctionLoad({
 		};
 	}
 	// By now Neon can have rejected this deployment, so the one before it can answer.
-	return second.kind === "loaded" && current === undefined
+	return second.kind === "loaded" && current?.id !== deploymentId
 		? { kind: "unknown", reason: "its status could not be read" }
 		: second;
 }

@@ -119,9 +119,11 @@ describe("waitForFunctionLoad", () => {
 		});
 	});
 
-	test("doesn't trust a late answer without the status", async () => {
-		const reads: undefined[] = [undefined];
-		expect((await wait([failed, loaded], reads)).outcome).toEqual({
+	test.each([
+		undefined,
+		{ id: 1, status: "completed" } as const,
+	])("doesn't trust a late answer without the status", async (read) => {
+		expect((await wait([failed, loaded], [read])).outcome).toEqual({
 			kind: "unknown",
 			reason: "its status could not be read",
 		});
