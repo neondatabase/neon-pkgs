@@ -15,6 +15,7 @@ import type yargs from "yargs";
 import { isClaimableEnvTarget } from "../claimable/state.js";
 import { ensureGitignored } from "../context.js";
 import {
+	type BranchDataApi,
 	dropClaimableUnsupported,
 	loadNeonConfig,
 	type ResolvedNeonEnvVars,
@@ -441,6 +442,7 @@ export const pull = async (
 		withheld,
 		undeployed,
 		noBuckets,
+		dataApis,
 	} = await resolveNeonEnvVars({
 		...location,
 		projectId: props.projectId,
@@ -498,15 +500,26 @@ export const pull = async (
 	// Reconcile rather than blindly merge: write the branch's current Neon vars and prune any
 	// Neon-owned vars the branch no longer has (e.g. NEON_AUTH_* / NEON_DATA_API_* carried over
 	// from a previous project/branch). Non-Neon lines are always preserved.
+	const written = new Set<string>();
 	const files = targets.map((target, index): EnvFileWrite => {
 		// Another branch's storage credentials would send the app's writes to that branch's
 		// buckets, so they go when this pull resolves no storage of its own.
 		const staleStorageBranch = storageUnresolved
 			? otherBranchStorage(target.env, neonVars, branchId)
 			: undefined;
-		const fileVars = savedAuthUrls
-			? { ...neonVars, [authUrlKey]: savedAuthUrls[index] ?? "" }
-			: neonVars;
+		const dataApiUrl =
+			dataApis &&
+			dataApiUrlFor(target.env[NEON_ENV_VAR_KEYS.dataApi.url], dataApis);
+		const fileVars = {
+			...neonVars,
+			...(savedAuthUrls
+				? { [authUrlKey]: savedAuthUrls[index] ?? "" }
+				: {}),
+			...(dataApiUrl
+				? { [NEON_ENV_VAR_KEYS.dataApi.url]: dataApiUrl }
+				: {}),
+		};
+		for (const key of Object.keys(fileVars)) written.add(key);
 		const { removed } = mergeEnvFile(target.file, fileVars, {
 			managedKeys: [
 				...managedKeysFor(
@@ -545,7 +558,7 @@ export const pull = async (
 	});
 	const outcome: Extract<PullOutcome, { status: "written" }> = {
 		status: "written",
-		written: Object.keys(neonVars),
+		written: [...written],
 		files,
 		...(credential && credential.keys.length > 0 ? { credential } : {}),
 		...(skipped && skipped.length > 0 ? { skipped } : {}),
@@ -692,6 +705,22 @@ const authUrlsFor = (
 		if (live) return live.url;
 		return ownJwksUrl === savedJwksUrl ? undefined : url;
 	});
+};
+
+/**
+ * The Data API of the database that the saved URL names in its path, since another database's
+ * would send the app's writes there. Without a saved URL, that of the default database.
+ */
+const dataApiUrlFor = (
+	saved: string | undefined,
+	dataApis: readonly BranchDataApi[],
+): string | undefined => {
+	const pathOf = (url: string): string => new URL(url).pathname;
+	return dataApis.find(({ url, isDefault }) =>
+		saved && URL.canParse(saved)
+			? pathOf(url) === pathOf(saved)
+			: isDefault,
+	)?.url;
 };
 
 /**
