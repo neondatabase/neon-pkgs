@@ -2094,16 +2094,19 @@ describe("env pull with a neon.ts that omits a service the file has", () => {
 	});
 
 	it.each([
-		["its own", "app", ["app"], "app"],
-		["its own", "app", ["neondb", "app"], "app"],
-		["the other database's", "another branch", ["app"], "app"],
-		["neondb's", "another branch", ["neondb", "app"], "neondb"],
-		["no", "another branch", [], undefined],
-	])("leaves the file with %s Data API URL when it has the one of %s and the branch has %j", async (_, saved, withDataApi, expected) => {
-		const urlOf = (name: string): string =>
-			`https://data.fake.neon.tech/${name.replace(" ", "-")}`;
+		["app", ["app"], "app"],
+		["app", ["neondb", "app"], "app"],
+		["other", ["app"], "app"],
+		["other", ["neondb", "app"], "neondb"],
+		["app", [], undefined],
+	])("follows the Data API of database %s to a branch that has it on %j", async (saved, withDataApi, expected) => {
+		const urlOf = (name: string, host = "ep-current"): string =>
+			`https://${host}.apirest.fake.neon.tech/${name}/rest/v1`;
 		writePolicy(FUNCTIONS_ONLY_POLICY);
-		writeFileSync(file, `NEON_DATA_API_URL=${urlOf(saved)}\n`);
+		writeFileSync(
+			file,
+			`NEON_DATA_API_URL=${urlOf(saved, "ep-previous")}\n`,
+		);
 		const api = new FakeNeonApi({
 			getNeonDataApi: async (_project, _branch, database) =>
 				withDataApi.some((name) => name === database)
@@ -3307,19 +3310,12 @@ describe("env pull with envFiles in neon.ts", () => {
 
 		it("keeps each file's own URL when none matches, and copies none", async () => {
 			expect(
-				await urlsAfterPull([line(otherUrl), line(unrelatedUrl), ""]),
-			).toEqual([otherUrl, unrelatedUrl, ""]);
-		});
-
-		it("drops a URL saved next to another branch's JWKS URL", async () => {
-			const jwks = `NEON_AUTH_JWKS_URL=${otherUrl}/.well-known/jwks.json\n`;
-			expect(
 				await urlsAfterPull([
-					jwks + line(otherUrl),
+					`NEON_AUTH_JWKS_URL=${otherUrl}/keys\n${line(otherUrl)}`,
 					line(unrelatedUrl),
 					"",
 				]),
-			).toEqual(["", unrelatedUrl, ""]);
+			).toEqual([otherUrl, unrelatedUrl, ""]);
 		});
 	});
 

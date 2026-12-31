@@ -184,8 +184,8 @@ describe.sequential("e2e — neon env pull against the real API", () => {
 		await run("neon-auth", "enable");
 		await run("realtime", "enable");
 		await run("env", "pull");
-		const names = Object.keys(readEnvFile(file));
-		expect(names).toEqual(
+		const before = readEnvFile(file);
+		expect(Object.keys(before)).toEqual(
 			expect.arrayContaining([
 				"NEON_AUTH_BASE_URL",
 				"NEON_REALTIME_URL",
@@ -199,7 +199,12 @@ describe.sequential("e2e — neon env pull against the real API", () => {
 
 		expect(deployed).toMatch(/Pulled \d+ Neon variables into/);
 		expect(deployed).not.toMatch(/Removed/);
-		expect(Object.keys(readEnvFile(file))).toEqual(names);
+		const after = readEnvFile(file);
+		expect(Object.keys(after)).toEqual(Object.keys(before));
+		// Names only, because a failed assertion prints its values.
+		expect(
+			Object.keys(before).filter((name) => after[name] !== before[name]),
+		).toEqual([]);
 
 		await run("realtime", "disable");
 		const pulled = await run("env", "pull");

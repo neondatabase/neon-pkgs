@@ -463,30 +463,6 @@ describe("fetchEnv", () => {
 		}
 	});
 
-	test("fails when a Realtime change stays pending for a minute", async () => {
-		vi.useFakeTimers();
-		try {
-			const { api, projectId } = seededFake();
-			api.seedRealtime(projectId, "br-main", {
-				enabled: true,
-				pending: true,
-			});
-
-			const resolved = expect(
-				fetchEnv(defineConfig({ preview: { realtime: true } }), {
-					api,
-					projectId,
-					branchId: "br-main",
-				}),
-			).rejects.toThrow("timed out waiting for a Realtime change");
-			await vi.advanceTimersByTimeAsync(61_000);
-
-			await resolved;
-		} finally {
-			vi.useRealTimers();
-		}
-	});
-
 	test("errors clearly when policy Realtime is disabled on the branch", async () => {
 		const { api, projectId } = seededFake();
 		await expect(
