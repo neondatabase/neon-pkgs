@@ -30,7 +30,7 @@
  */
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import which from "which";
 import { log } from "../log.js";
@@ -64,13 +64,13 @@ const LOCKFILES: ReadonlyArray<readonly [file: string, pm: PackageManager]> = [
 
 export const LOCKFILE_NAMES = LOCKFILES.map(([file]) => file);
 
-/** The lockfiles in `dir`, without those of `except`. */
-export const presentLockfiles = (
-	dir: string,
-	except?: PackageManager,
+/** Those of `files` that are lockfiles of another package manager than `pm`. */
+export const foreignLockfiles = (
+	files: readonly string[],
+	pm: PackageManager,
 ): string[] =>
 	LOCKFILES.filter(
-		([file, pm]) => pm !== except && existsSync(join(dir, file)),
+		([file, owner]) => owner !== pm && files.includes(file),
 	).map(([file]) => file);
 
 /** The `packageManager` of the package.json in `dir`. */
@@ -143,8 +143,8 @@ const repoRoot = (dir: string): string | undefined => {
  * the symlink's directory, not `repo/packages` — so the walk would leave the
  * repository immediately and never see the root lockfile.
  *
- * A path that doesn't exist yet is fine and keeps its lexical form: `bootstrap`
- * resolves a target directory before creating it. Anything else — a permission
+ * A path that doesn't exist yet is fine and hangs off its nearest existing parent:
+ * `bootstrap` resolves a target directory before creating it. Anything else — a permission
  * error, a symlink loop, a path component that is not a directory — is a broken
  * input rather than a missing one, and silently falling back to the lexical path
  * would pick a package manager off the wrong tree.
@@ -153,7 +153,12 @@ const physicalPath = (dir: string): string => {
 	try {
 		return realpathSync(dir);
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code === "ENOENT") return dir;
+		if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+			const parent = dirname(dir);
+			return parent === dir
+				? dir
+				: join(physicalPath(parent), basename(dir));
+		}
 		throw new Error(
 			`Could not resolve ${dir} while detecting the package manager: ${
 				err instanceof Error ? err.message : String(err)

@@ -349,6 +349,46 @@ describe("neon bootstrap with NEON_EXPERIMENTAL=1", { timeout: 60_000 }, () => {
 			]);
 		});
 
+		test("finds the repository through a link to a directory in it", () => {
+			mkdirSync(join(root, "repo/.git"), { recursive: true });
+			mkdirSync(join(root, "repo/packages"));
+			write(join(root, "repo/pnpm-lock.yaml"), "");
+			symlinkSync(join(root, "repo/packages"), join(cwd, "alias"));
+			const { next } = bootstrap("alias/my-app", "npm/11.0.0");
+			expect(next).toContain("  pnpm install\n");
+		});
+
+		test("keeps a lockfile that appears while the prompts wait", async () => {
+			const bin = join(root, "bin");
+			write(join(bin, "pnpm"), "#!/bin/sh\n");
+			chmodSync(join(bin, "pnpm"), 0o755);
+			const term = openTerminal(
+				[
+					"bootstrap",
+					"my-app",
+					"--template",
+					"app",
+					"--no-git",
+					"--no-link",
+					"--no-agent-setup",
+				],
+				{
+					...FLAG,
+					npm_config_user_agent: "pnpm/11.1.2",
+					PATH: `${bin}:${process.env.PATH ?? ""}`,
+				},
+			);
+			try {
+				await term.waitFor("Install dependencies with pnpm?");
+				write(join(cwd, "my-app/yarn.lock"), "");
+				term.write("\r");
+				expect(await term.exited).toBe(0);
+				expect(lockfiles(join(cwd, "my-app"))).toEqual(["yarn.lock"]);
+			} finally {
+				await term.close();
+			}
+		});
+
 		test("goes by the one that is picked when nothing else says", async () => {
 			const bin = join(root, "bin");
 			for (const name of ["npm", "pnpm"]) {

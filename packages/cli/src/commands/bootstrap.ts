@@ -71,6 +71,7 @@ import { coerceAgentFlag } from "../utils/agent_flag.js";
 import { getCliName } from "../utils/cli_name.js";
 import { helpCsv, helpEpilogue } from "../utils/help_text.js";
 import {
+	foreignLockfiles,
 	formatInstallCommand,
 	formatScriptCommand,
 	inferPackageManager,
@@ -78,7 +79,6 @@ import {
 	installedPackageManagers,
 	LOCKFILE_NAMES,
 	type PackageManager,
-	presentLockfiles,
 	resolvePackageManager,
 	runCommand,
 } from "../utils/package_manager.js";
@@ -328,8 +328,8 @@ export const handler = async (
 	if (!afterInit) {
 		assertTargetUsable(props, template, targetDir, configDir);
 	}
-	const before = describePackageManager(targetDir);
-	await scaffold(
+	const inferred = inferPackageManager(targetDir);
+	const templateLockfiles = await scaffold(
 		props,
 		template,
 		targetDir,
@@ -355,7 +355,7 @@ export const handler = async (
 		template,
 		named,
 		afterInit,
-		before,
+		{ inferred, templateLockfiles },
 	);
 	recordCommandSuccessExtras({ agent_setup: result.agentSetup });
 	return result;
@@ -481,35 +481,30 @@ const describeInitSetup = (
 		: {};
 };
 
-/**
- * What says which package manager to use, read before the template is written: the lockfile that
- * a template ships is not the choice of the person who starts it.
- */
-type PackageManagerBefore = {
-	/** That of the project around the target, else the one that started the CLI. */
-	inferred?: PackageManager;
-	lockfiles: string[];
+/** What there is to choose a package manager by, apart from asking. */
+type PackageManagerHints = {
+	/**
+	 * That of the project around the target, else the one that started the CLI. Read before the
+	 * template is written, whose lockfile is not the choice of the person who starts it.
+	 */
+	inferred: PackageManager | undefined;
+	templateLockfiles: string[];
 };
-
-const describePackageManager = (targetDir: string): PackageManagerBefore => ({
-	inferred: inferPackageManager(targetDir),
-	lockfiles: presentLockfiles(targetDir),
-});
 
 /**
  * Another manager's lockfile would decide for every later command that detects one, and bun reads
  * the registry's addresses from a package-lock.json, which fails behind a company mirror.
  */
-const removeTemplateLockfiles = (
+const removeForeignLockfiles = (
 	targetDir: string,
 	pm: PackageManager,
-	before: PackageManagerBefore,
+	{ templateLockfiles }: PackageManagerHints,
 ): void => {
-	const removed = presentLockfiles(targetDir, pm).filter(
-		(name) => !before.lockfiles.includes(name),
-	);
+	const removed = foreignLockfiles(templateLockfiles, pm);
 	if (removed.length === 0) return;
-	for (const name of removed) rmSync(join(targetDir, name));
+	for (const name of removed) {
+		rmSync(join(targetDir, name), { force: true });
+	}
 	log.info(
 		"Removed the template's %s, because this project uses %s.",
 		removed.join(", "),
@@ -567,7 +562,8 @@ const scaffold = async (
 	targetDir: string,
 	configDir: string,
 	afterInit: boolean,
-): Promise<number> => {
+): Promise<string[]> => {
+	let lockfiles: string[] = [];
 	log.info(
 		"path" in template.source
 			? 'Copying template "%s"…'
@@ -578,30 +574,25 @@ const scaffold = async (
 		onWarn: (message) => {
 			log.warning(message);
 		},
-		...(afterInit
-			? {
-					prepare: (files) => {
-						// The download took time in which a file could have changed.
-						if (!holdsOnlyInitFiles(configDir, targetDir)) {
-							assertTargetUsable(
-								props,
-								template,
-								targetDir,
-								configDir,
-							);
-						}
-						const merged = combineWithInit(targetDir, files);
-						// It locks init's packages only, and a frozen install would refuse it.
-						for (const name of LOCKFILE_NAMES) {
-							rmSync(join(targetDir, name), { force: true });
-						}
-						return merged;
-					},
-				}
-			: {}),
+		prepare: (files) => {
+			lockfiles = files
+				.map(({ path }) => path)
+				.filter((path) => LOCKFILE_NAMES.includes(path));
+			if (!afterInit) return files;
+			// The download took time in which a file could have changed.
+			if (!holdsOnlyInitFiles(configDir, targetDir)) {
+				assertTargetUsable(props, template, targetDir, configDir);
+			}
+			const merged = combineWithInit(targetDir, files);
+			// It locks init's packages only, and a frozen install would refuse it.
+			for (const name of LOCKFILE_NAMES) {
+				rmSync(join(targetDir, name), { force: true });
+			}
+			return merged;
+		},
 	});
 	log.info("Scaffolded %d files into %s.", filesWritten, targetDir);
-	return filesWritten;
+	return lockfiles;
 };
 
 const combineWithInit = (
@@ -653,9 +644,9 @@ const runPostScaffoldSteps = async (
 	template: BootstrapTemplate,
 	named: readonly AgentType[],
 	afterInit: InitSetup | undefined,
-	before: PackageManagerBefore,
+	pmHints: PackageManagerHints,
 ): Promise<NestedBootstrapResult> => {
-	const { inferred } = before;
+	const { inferred } = pmHints;
 	const defaultPm = inferred ?? resolvePackageManager(targetDir);
 	const neonConfig = hasNeonConfig(targetDir);
 
@@ -668,7 +659,7 @@ const runPostScaffoldSteps = async (
 			template,
 			named,
 			afterInit,
-			before,
+			pmHints,
 		);
 	}
 
@@ -684,7 +675,7 @@ const runPostScaffoldSteps = async (
 			hasNeonConfig: neonConfig,
 			named,
 			afterInit,
-			before,
+			pmHints,
 		});
 		finishPostScaffold({
 			heading: "Project scaffolded.",
@@ -736,7 +727,7 @@ const runPostScaffoldSteps = async (
 		hasNeonConfig: neonConfig,
 		named,
 		afterInit,
-		before,
+		pmHints,
 	});
 	finishPostScaffold({
 		heading: "Project scaffolded.",
@@ -765,7 +756,7 @@ const runDefaultSteps = async (
 	template: BootstrapTemplate,
 	named: readonly AgentType[],
 	afterInit: InitSetup | undefined,
-	before: PackageManagerBefore,
+	pmHints: PackageManagerHints,
 ): Promise<NestedBootstrapResult> => {
 	log.info(
 		"Quick start (--default): skipping the template, install, git, and agent pickers. If several organizations or projects exist, link prints IDs and exits.",
@@ -788,7 +779,7 @@ const runDefaultSteps = async (
 		hasNeonConfig: neonConfig,
 		named,
 		afterInit,
-		before,
+		pmHints,
 	});
 	finishPostScaffold({
 		heading: "Project scaffolded.",
@@ -818,7 +809,7 @@ const executePostScaffold = async (
 		hasNeonConfig: boolean;
 		named: readonly AgentType[];
 		afterInit: InitSetup | undefined;
-		before: PackageManagerBefore;
+		pmHints: PackageManagerHints;
 	},
 ): Promise<{
 	installed: boolean;
@@ -833,7 +824,7 @@ const executePostScaffold = async (
 	deployed: boolean;
 	deployNext?: string;
 }> => {
-	removeTemplateLockfiles(targetDir, choices.pm, choices.before);
+	removeForeignLockfiles(targetDir, choices.pm, choices.pmHints);
 	const kids = {
 		// Bootstrap's other output (scaffold messages, the done summary) is hardcoded
 		// human text regardless of --output; matching that, the tooling step's own
