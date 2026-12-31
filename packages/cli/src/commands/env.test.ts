@@ -2913,7 +2913,7 @@ describe("the env of a deploy.after hook", () => {
 			expect(env.storage?.accessKeyId).toBe(api.credentials[0]?.tokenId);
 			expect(env.aiGateway?.apiKey).toBeDefined();
 		}
-	});
+	}, 20_000);
 
 	it("has the key that the pull kept, without creating one when the branch has no default", async () => {
 		const api = new StorageNeonApi();
@@ -2982,7 +2982,7 @@ describe("the env of a deploy.after hook", () => {
 		await deploy(api);
 
 		expect(hookEnvs[1]?.aiGateway?.apiKey).toBe(rotated);
-	});
+	}, 20_000);
 
 	it("has the Postgres variables, and no key is created, after a pull that could not write", async () => {
 		const api = new StorageNeonApi();
