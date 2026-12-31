@@ -1,5 +1,13 @@
 # @neon/tools
 
+## 4.1.2
+
+### Patch Changes
+
+- Updated dependencies [a8e6d48]
+  - @neon/sdk@8.1.1
+  - @neon/effect@0.6.4
+
 ## 4.1.1
 
 ### Patch Changes
