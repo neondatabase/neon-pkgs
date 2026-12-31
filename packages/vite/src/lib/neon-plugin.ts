@@ -91,7 +91,6 @@ export function neon({
 	setupCommand,
 }: NeonOptions = {}): Plugin[] {
 	let noteCopies = () => {};
-	let polling: NodeJS.Timeout | undefined;
 	let config: ResolvedConfig;
 	let project: Project;
 	let functionUrls: () => Promise<BrowserUrls>;
@@ -102,7 +101,10 @@ export function neon({
 	const hasApi = () => project.functions.some(({ slug }) => slug === "api");
 	/** The browser files of a Start app, whose server is built after them. */
 	let browserFiles: { directory: string; hashed: Set<string> } | undefined;
-	const byEnvironment = new WeakMap<object, DevFunctions>();
+	const byEnvironment = new WeakMap<
+		object,
+		{ functions: DevFunctions; polling?: NodeJS.Timeout }
+	>();
 	const modules = () =>
 		browserModules({
 			api: () => ({ name: api, path: resolve(project.dir, api) }),
@@ -121,6 +123,7 @@ export function neon({
 	): Promise<EnvironmentOptions> => {
 		const inWeb = hasFrontend(
 			await loadProject(resolve(user.root ?? process.cwd()), {
+				keepsCopies: areCopiesShared(undefined),
 				setupCommand,
 			}),
 		);
@@ -231,7 +234,6 @@ export function neon({
 					`[neon] NEON_ENV_SOURCE is "process", so the Functions use branch ${NEON_BRANCH} (${NEON_BRANCH_ID}) from the environment.`,
 				);
 			}
-			byEnvironment.set(server.environments.client, functions);
 
 			const listen = server.listen.bind(server);
 			server.listen = async (...args) => {
@@ -265,7 +267,7 @@ export function neon({
 			const stopAfterCheckout = async () => {
 				if (!hasLeftBranch(session.project)) return;
 				session.isStopped = true;
-				await session.functions.close();
+				await session.functions.stop();
 			};
 			/** Whether a new server took over. Vite keeps this one when the new one fails. */
 			const replaceServer = async (forceOptimize?: boolean) => {
@@ -291,10 +293,11 @@ export function neon({
 				let tried: Files;
 				let isReplaced: boolean;
 				do {
-					tried = session.tried = readFiles([
-						...paths,
-						...config.configFileDependencies,
-					]);
+					session.tried = readFiles(paths);
+					tried = {
+						...readFiles(config.configFileDependencies),
+						...session.tried,
+					};
 					isReplaced = await replaceServer(forceOptimize);
 					// A file can change after the new server read it and before it watches it.
 				} while (
@@ -323,7 +326,14 @@ export function neon({
 				if (paths.includes(path)) followFiles();
 			});
 			// The watcher misses a change while it starts, and one within 50 ms of another.
-			polling = setInterval(followFiles, 500).unref();
+			const polling =
+				config.server.watch === null
+					? undefined
+					: setInterval(followFiles, 500).unref();
+			byEnvironment.set(server.environments.client, {
+				functions,
+				polling,
+			});
 
 			if (config.appType !== "spa" || !hasFrontend(project)) return;
 			// Vite adds this after its own fallback to the page.
@@ -333,8 +343,9 @@ export function neon({
 		},
 
 		async closeBundle() {
-			const functions = byEnvironment.get(this.environment);
-			if (!functions) return;
+			const running = byEnvironment.get(this.environment);
+			if (!running) return;
+			const { functions, polling } = running;
 			clearInterval(polling);
 			openWithStart.delete(functions);
 			await functions.close();

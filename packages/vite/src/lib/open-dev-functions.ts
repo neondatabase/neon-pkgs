@@ -18,6 +18,8 @@ export interface DevFunctions {
 	/** The same for a server on this computer, which may not trust the certificate. */
 	serverOrigins: Record<string, string>;
 	start: (appOrigin: string) => Promise<void>;
+	/** Ends the Functions, and keeps their ports. */
+	stop: () => Promise<void>;
 	close: () => Promise<void>;
 }
 
@@ -52,13 +54,8 @@ export async function openDevFunctions(
 	const origins: Record<string, string> = {};
 	const ports: Record<string, number> = {};
 	const servers: FunctionServer[] = [];
-	let closed: Promise<unknown> | undefined;
-	// Every caller waits, because the next Functions use the same ports and directories.
 	const close = async () => {
-		closed ??= Promise.all(
-			servers.splice(0).map((server) => server.close()),
-		);
-		await closed;
+		await Promise.all(servers.map((server) => server.close()));
 	};
 	const reserved = new Set(served.flatMap(({ dev }) => dev?.port ?? []));
 	try {
@@ -106,6 +103,9 @@ export async function openDevFunctions(
 				`http://localhost:${port}`,
 			]),
 		),
+		async stop() {
+			await Promise.all(servers.map((server) => server.stop()));
+		},
 		close,
 		async start(appOrigin) {
 			await Promise.all(

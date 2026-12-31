@@ -822,6 +822,7 @@ async function runDev(root: string, variables: Record<string, string> = {}) {
 	}, patiently);
 	const url = (pattern: RegExp) => pattern.exec(output)?.[1] ?? "";
 	return {
+		apiPort: () => Number(new URL(url(/api is on (\S+)/)).port),
 		output: () => output,
 		readApi: async (): Promise<unknown> =>
 			(await fetch(url(/api is on (\S+)/))).json(),
@@ -839,7 +840,7 @@ const patiently = { timeout: 15_000, interval: 100 };
 test("a running dev server moves to the branch that is checked out, and never answers from the old one", async () => {
 	const root = await copyEnvironmentFixture();
 	await writeDotenv(root, { ...branch, OWN: "first" });
-	const { output, readApi, readPage } = await runDev(root);
+	const { apiPort, output, readApi, readPage } = await runDev(root);
 	expect(await readApi()).toEqual({
 		database: branch.DATABASE_URL,
 		own: "first",
@@ -855,6 +856,11 @@ test("a running dev server moves to the branch that is checked out, and never an
 		expect(output()).toContain("belong to branch dev");
 		expect(output()).toContain("The Functions are stopped");
 	}, patiently);
+
+	// Another app must not get the requests of a page that is still open.
+	const other = createNetServer().listen(apiPort(), "127.0.0.1");
+	const [error] = await once(other, "error");
+	expect(error).toMatchObject({ code: "EADDRINUSE" });
 
 	// Back to the branch that the server was started with, whose variables are still there.
 	await link(root, "dev");
@@ -996,6 +1002,19 @@ test("a checkout of another project needs its variables, also when the branch ha
 	}, patiently);
 }, 30_000);
 
+test("the same when only the shell has the variables", async () => {
+	const root = await copyEnvironmentFixture();
+	await rm(join(root, ".env.local"));
+	const { output, readApi } = await runDev(root, branch);
+	expect(await readApi()).toEqual({ database: branch.DATABASE_URL });
+	await link(root, "dev", "project-2");
+	await vi.waitFor(() => {
+		expect(output()).toContain("belong to the project that was linked");
+		expect(output()).toContain("The Functions are stopped");
+	}, patiently);
+	await expect(readApi()).rejects.toThrow();
+}, 30_000);
+
 test("a variable that the shell exported still stops a branch switch", async () => {
 	const root = await copyEnvironmentFixture();
 	const { DATABASE_URL } = branch;
@@ -1067,6 +1086,15 @@ test("a second app in the same process is refused when its branch is another one
 	await isEvaluated();
 	expect(process.env.DATABASE_URL).toBe(branch.DATABASE_URL);
 	await refused;
+
+	// Nor does a build change what the pages of the first one read.
+	await rm(join(root, "evaluating"));
+	const built = expect(
+		createBuilder(viteConfig(root)).then((builder) => builder.buildApp()),
+	).rejects.toThrow("from another app that this process serves");
+	await isEvaluated();
+	expect(process.env.DATABASE_URL).toBe(branch.DATABASE_URL);
+	await built;
 	expect((await first("/")).status).toBe(200);
 	expect(process.env.DATABASE_URL).toBe(branch.DATABASE_URL);
 

@@ -50,6 +50,8 @@ export interface Project {
 	files: Files;
 	/** The project and branch in `.neon`. */
 	link: { branch?: string; projectId?: string };
+	/** The ID of the branch that the variables are for. */
+	branchId: string | undefined;
 	/** The command that prepares a branch, from the options of the plugin. */
 	setupCommand: string | undefined;
 }
@@ -81,8 +83,11 @@ export async function loadProject(
 	const { resolvedPath } = loaded;
 	const config = withoutOriginsFunction(loaded.config);
 	const { preview } = resolveConfig(config, { name: "local", exists: false });
+	const variables =
+		Object.keys(dotenv).length > 0 ? dotenv : shellEnvironment();
 	return {
 		dir,
+		branchId: variables[NEON_ENV_VAR_KEYS.branch.id],
 		configPath: resolvedPath,
 		config,
 		functions: (preview?.functions ?? []).map((fn) => ({
@@ -203,12 +208,11 @@ const overrideError = (keys: string[], hint: string) =>
 
 /** Fails after a checkout of another project whose branch has the same name. */
 export function assertOwnVariables(project: Project, previous: Project): void {
-	const { id } = NEON_ENV_VAR_KEYS.branch;
-	if (
-		project.link.projectId !== previous.link.projectId &&
-		project.dotenv[id] !== undefined &&
-		project.dotenv[id] === previous.dotenv[id]
-	) {
+	const { projectId } = project.link;
+	const before = previous.link.projectId;
+	const isOtherProject =
+		projectId !== undefined && before !== undefined && projectId !== before;
+	if (isOtherProject && project.branchId === previous.branchId) {
 		throw new Error(
 			`The Neon variables in ${project.dir} belong to the project that was linked before. Run \`neon env pull\`.`,
 		);

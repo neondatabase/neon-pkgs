@@ -41,7 +41,7 @@ const COMMONJS_BANNER =
 export class FunctionServer {
 	#child: ChildProcess | undefined;
 	#build: esbuild.BuildContext | undefined;
-	#closed = false;
+	#stopped: Promise<void> | undefined;
 	#version: string | undefined;
 	#written: Promise<void> = Promise.resolve();
 	#onFirstRun = () => {};
@@ -93,6 +93,7 @@ export class FunctionServer {
 	}
 
 	async start(variables: NodeJS.ProcessEnv): Promise<void> {
+		if (this.#stopped) return;
 		const { bundler, externalPackages = [], source } = this.fn;
 		if (bundler !== "esbuild") {
 			await this.#update(
@@ -143,8 +144,8 @@ export class FunctionServer {
 			sourcemap: "linked",
 			write: false,
 		});
-		// `close` could not stop a build that did not exist yet.
-		if (this.#closed) return this.#build.dispose();
+		// `stop` could not end a build that did not exist yet.
+		if (this.#stopped) return this.#build.dispose();
 		await this.#build.watch();
 		await firstBuild;
 		await this.#started();
@@ -165,9 +166,24 @@ export class FunctionServer {
 		timeout.abort();
 	}
 
+	/** Frees the ports too. */
 	async close(): Promise<void> {
-		this.#closed = true;
 		for (const listener of this.#listeners) listener.close();
+		for (const socket of this.#sockets) socket.destroy();
+		await this.stop();
+	}
+
+	/**
+	 * Ends the process for good. The ports refuse every request but stay taken, because an open
+	 * page still sends to them, and another app could listen there.
+	 */
+	stop(): Promise<void> {
+		this.#stopped ??= this.#stop();
+		return this.#stopped;
+	}
+
+	async #stop(): Promise<void> {
+		this.#onFirstRun();
 		for (const socket of this.#sockets) socket.destroy();
 		await this.#build?.dispose();
 		// First, because a Function that is still loading has no socket yet.
@@ -190,8 +206,8 @@ export class FunctionServer {
 			hash.update(name).update(contents);
 		}
 		const version = hash.digest("hex");
-		// After closing, the directory belongs to the Function that took over the port.
-		if (version === this.#version || this.#closed) return;
+		// After a stop, the directory belongs to the Function that took over the port.
+		if (version === this.#version || this.#stopped) return;
 		this.#version = version;
 
 		this.#written = this.#write(files);
@@ -201,7 +217,7 @@ export class FunctionServer {
 		void stop(this.#child);
 		this.#socketPath = this.#socketPath.then(async () => {
 			await stop(this.#child);
-			return this.#closed ? undefined : this.#run(entry, variables);
+			return this.#stopped ? undefined : this.#run(entry, variables);
 		});
 		this.#onFirstRun();
 	}
@@ -254,6 +270,7 @@ export class FunctionServer {
 	async #newestSocketPath(): Promise<string | undefined> {
 		await this.#firstRun;
 		for (;;) {
+			if (this.#stopped) return undefined;
 			const current = this.#socketPath;
 			const path = await current;
 			if (current === this.#socketPath) return path;
