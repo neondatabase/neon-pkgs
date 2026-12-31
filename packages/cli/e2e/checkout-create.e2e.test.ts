@@ -195,7 +195,7 @@ export default defineConfig({
 		);
 		expect(code, stderr).toBe(0);
 		expect(stderr).toContain(
-			"because the branch had to exist first to provide NEON_REALTIME_URL. To deploy them, run `neon deploy`",
+			"because they need NEON_REALTIME_URL, which didn't exist before the branch. To deploy them, run `neon deploy --env .env.local`.",
 		);
 		expect(pinned()).toBe("provides");
 		expect(await listed("functions", "provides")).toEqual([]);

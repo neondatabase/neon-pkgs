@@ -3073,12 +3073,17 @@ describe("createBranchFromPolicyOnCheckout", () => {
 		});
 
 		it.each([
-			["all of its own are set", "one", "two", ". To deploy them, run"],
+			[
+				"all of its own are set",
+				"one",
+				"two",
+				". To deploy them, run `neon deploy --env .env.local`. `neon env pull` writes the variables of the branch to that file.",
+			],
 			[
 				"none of its own is set",
 				undefined,
 				undefined,
-				", and these variables are unset: NEON_CLI_TEST_FIRST, NEON_CLI_TEST_SECOND. To deploy them, set the variables and run",
+				", and these variables are unset: NEON_CLI_TEST_FIRST, NEON_CLI_TEST_SECOND. To deploy them, set your own variables and run `neon deploy --env .env.local`.",
 			],
 		])("creates the branch without its Functions when %s", async (_, first, second, rest) => {
 			vi.stubEnv("NEON_CLI_TEST_FIRST", first);
@@ -3093,7 +3098,7 @@ describe("createBranchFromPolicyOnCheckout", () => {
 			expect(api.createBranchCalls).toHaveLength(1);
 			expect(api.deployBranchFunctionCalls).toEqual([]);
 			expect(format(...(warning.mock.calls[0] ?? []))).toContain(
-				`because the branch had to exist first to provide NEON_REALTIME_URL, NEON_REALTIME_SECRET${rest} `,
+				`because they need NEON_REALTIME_URL, NEON_REALTIME_SECRET, which didn't exist before the branch${rest}`,
 			);
 		});
 

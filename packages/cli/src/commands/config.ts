@@ -80,7 +80,7 @@ import {
 	readContextFile,
 } from "../context.js";
 import { canPrompt, isCi, isInteractiveTerminal } from "../env.js";
-import { loadEnvFileIntoProcess } from "../env_file.js";
+import { loadEnvFileIntoProcess, resolveEnvFilePath } from "../env_file.js";
 import { envServiceKeys } from "../env_services.js";
 import { DetailedError } from "../errors.js";
 import {
@@ -112,7 +112,7 @@ import {
 } from "../project.js";
 import type { BranchScopeProps } from "../types.js";
 import { announceTargetBranch } from "../utils/branch_notice.js";
-import { getCliName } from "../utils/cli_name.js";
+import { getCliName, quoteFlagValue } from "../utils/cli_name.js";
 import {
 	renderAppliedChanges,
 	renderBranchSettingConflicts,
@@ -2592,13 +2592,26 @@ export const createBranchFromPolicyOnCheckout = async (props: {
 
 	const unset = unpreparedVariables(config, props);
 	const leavesOutFunctions = unset.fromBranch.length + unset.own.length > 0;
+	const howToDeploy = ({ fromBranch, own }: typeof unset): string => {
+		const deploy = `${getCliName()} deploy`;
+		if (fromBranch.length === 0) {
+			return `set the variables and run \`${deploy}\`, with \`--env <file>\` if they are in a file`;
+		}
+		const cwd = props.cwd ?? process.cwd();
+		const file = resolveEnvFilePath({
+			cwd,
+			...(props.contextFile ? { contextFile: props.contextFile } : {}),
+		});
+		const set = own.length > 0 ? "set your own variables and " : "";
+		return `${set}run \`${deploy} --env ${quoteFlagValue(relative(cwd, file))}\`. \`${getCliName()} env pull\` writes the variables of the branch to that file`;
+	};
 	const warnFunctionsLeftOut = (branchName: string) => {
 		if (!leavesOutFunctions) return;
 		const { fromBranch, own } = unset;
 		const reasons = [
 			...(fromBranch.length > 0
 				? [
-						`the branch had to exist first to provide ${fromBranch.join(", ")}`,
+						`they need ${fromBranch.join(", ")}, which didn't exist before the branch`,
 					]
 				: []),
 			...(own.length > 0
@@ -2606,12 +2619,11 @@ export const createBranchFromPolicyOnCheckout = async (props: {
 				: []),
 		];
 		log.warning(
-			"The Functions in neon.ts (%s) and their triggers were not deployed to branch %s, because %s. To deploy them, %srun `%s deploy`, with `--env <file>` if the variables are in a file. Functions inherited from the parent branch keep running with the parent's variables.",
+			"The Functions in neon.ts (%s) and their triggers were not deployed to branch %s, because %s. To deploy them, %s. Functions inherited from the parent branch keep running with the parent's variables.",
 			Object.keys(authoredFunctions(config)).join(", "),
 			branchName,
 			reasons.join(", and "),
-			own.length > 0 ? "set the variables and " : "",
-			getCliName(),
+			howToDeploy(unset),
 		);
 	};
 

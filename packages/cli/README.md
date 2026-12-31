@@ -527,7 +527,7 @@ Branch **id vs name** is detected automatically (a `br-…` value is treated as 
 
 Creating a branch from `neon.ts` applies the whole file to it, including a deploy of its Functions.
 
-When the Functions require a variable that the new branch provides, such as `DATABASE_URL` or `NEON_REALTIME_URL`, and it is unset, the branch is created without the Functions and their triggers. A `WARNING:` line names the variable.
+When the Functions require a variable that the new branch provides, such as `DATABASE_URL` or `NEON_REALTIME_URL`, and it is unset, the branch is created without the Functions and their triggers. A `WARNING:` line names the variable. The checkout pulls it into `.env.local`, so `neon deploy --env .env.local` deploys the Functions.
 
 When another variable with `required: true` is unset, it depends on whether you supplied any value:
 
