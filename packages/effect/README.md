@@ -94,7 +94,7 @@ Every other method returns `Effect<T, NeonEffectError>`, including array results
 
 `logs.loki.queryRange` yields the native Loki response; narrow `response.data.resultType` to `"streams"` or `"matrix"` before reading `stream` or `metric` labels. See the [SDK histogram example](../sdk/README.md#neonlogsloki).
 
-Retries for `423`, `429` and `503` (including `Retry-After` handling), readiness polling, `createAndConnect` and connection-string resolution run through the SDK unchanged.
+Retries for `423`, `429` and `503`, and for `500` and `502` on a `GET` (including `Retry-After` handling), readiness polling, `createAndConnect` and connection-string resolution run through the SDK unchanged.
 
 ## Errors
 

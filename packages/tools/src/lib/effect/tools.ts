@@ -42,8 +42,8 @@ export type NeonEffectTools<
  * Which failures to retry and how. A policy only ever sees failures of
  * read-only tools: the adapter never resends a mutation, and leaves 423, 429,
  * and 503 responses to the SDK, which retries them and honours `Retry-After`.
- * A `NeonNetworkError` can arrive after the SDK already resent a `GET` whose
- * connection dropped.
+ * A 500, a 502, or a `NeonNetworkError` can arrive after the SDK already resent
+ * the `GET` that failed.
  */
 export interface NeonToolRetryPolicy {
 	readonly schedule: Schedule.Schedule<unknown, NeonToolError>;
