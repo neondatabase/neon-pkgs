@@ -15,12 +15,9 @@ Keep it that way.
 
 ### Why `fetchEnvReusingSecrets` is not here
 
-The awkward part of `fetchEnv` is that one of the values it returns cannot actually be
-*fetched*. The Neon API issues a branch credential's `api_token` and `s3_secret_access_key`
-**exactly once**, at mint time — they are not stored server-side, and the credentials list
-endpoint returns metadata only. So "fetch me the storage secrets" means "mint a new
-credential", and a tool that resolves the same branch on every `neon dev` start, `link`,
-`checkout`, and `env pull` would leave a live credential behind each time.
+A branch can have several credentials that all work for Object Storage or the AI Gateway, and
+`fetchEnv` picks the default. A tool that rewrites an env file must not switch an app to another
+credential on every `neon dev` start, `link`, `checkout`, and `env pull`.
 
 Avoiding that requires state: you have to look at the secrets a previous run persisted, work out
 whether they are still usable, and keep them. That is a genuinely different kind of operation, and
@@ -29,8 +26,8 @@ whether they are still usable, and keep them. That is a genuinely different kind
 into this package and into the `neon` CLI.
 
 It was published as `@neon/env/runtime` until 0.16.0. That was the wrong shape: its only
-consumers are our own two CLIs, and a library that revokes your credentials because you imported
-it is a library you cannot safely embed. A subpath export was a way of moving code between two
+consumers are our own two CLIs, and which credential a persisted env file names is a question of
+those tools, not of an app. A subpath export was a way of moving code between two
 packages in this repo, and a private package is what that actually is.
 
 **So: if your change needs an env source, a file path, a previous run's output, or a decision
@@ -44,7 +41,7 @@ you find yourself widening this package's exports so `packages/cli` can reach an
 | --- | --- | --- |
 | `internals/env-core/src/env.ts` | `fetchEnv`, `NEON_ENV_VAR_KEYS`, the `NeonEnv` shapes, `toEntries` | No |
 | `internals/env-core/src/function-base-url.ts` | `functionBaseUrl`, the hostname rule of a Function | Reads `process.env`, mutates nothing |
-| `internals/env-core/src/reuse-secrets.ts` | `fetchEnvReusingSecrets` | Yes — mints and revokes branch credentials |
+| `internals/env-core/src/reuse-secrets.ts` | `fetchEnvReusingSecrets` | Yes — reads an env source, may mint a branch credential |
 | `packages/env/src/lib/parse-env.ts` | `parseEnv` and its zod schemas | Reads `process.env`, mutates nothing |
 | `packages/env/src/index.ts` | The published surface: re-exports the pure parts of the two above | No |
 
