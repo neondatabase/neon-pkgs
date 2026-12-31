@@ -15,9 +15,10 @@ import type yargs from "yargs";
 import { isClaimableEnvTarget } from "../claimable/state.js";
 import { ensureGitignored } from "../context.js";
 import {
-	type BranchDataApi,
+	dataApiDatabase,
 	dropClaimableUnsupported,
 	loadNeonConfig,
+	type OmittedInUse,
 	type ResolvedNeonEnvVars,
 	resolveNeonEnvVars,
 } from "../dev/env.js";
@@ -442,7 +443,7 @@ export const pull = async (
 		withheld,
 		undeployed,
 		noBuckets,
-		dataApis,
+		omitted,
 	} = await resolveNeonEnvVars({
 		...location,
 		projectId: props.projectId,
@@ -456,6 +457,9 @@ export const pull = async (
 		secretServices: implicitSecretServices(existingEnv, opts),
 		keysInUse: NEON_OWNED_ENV_KEYS.filter((key) =>
 			targets.some((target) => target.env[key] !== undefined),
+		),
+		savedDataApiUrls: targets.flatMap(
+			(target) => target.env[NEON_ENV_VAR_KEYS.dataApi.url] ?? [],
 		),
 		...(props.envKeys !== undefined ? { envKeys: props.envKeys } : {}),
 		...(opts.implyAiGateway ? { implyAiGateway: true } : {}),
@@ -507,18 +511,22 @@ export const pull = async (
 		const staleStorageBranch = storageUnresolved
 			? otherBranchStorage(target.env, neonVars, branchId)
 			: undefined;
+		const dataApiKey = NEON_ENV_VAR_KEYS.dataApi.url;
 		const dataApiUrl =
-			dataApis &&
-			dataApiUrlFor(target.env[NEON_ENV_VAR_KEYS.dataApi.url], dataApis);
-		const fileVars = {
-			...neonVars,
-			...(savedAuthUrls
-				? { [authUrlKey]: savedAuthUrls[index] ?? "" }
-				: {}),
-			...(dataApiUrl
-				? { [NEON_ENV_VAR_KEYS.dataApi.url]: dataApiUrl }
-				: {}),
-		};
+			omitted && dataApiUrlFor(target.env[dataApiKey], omitted);
+		const fileVars = Object.fromEntries(
+			Object.entries({
+				...neonVars,
+				...(savedAuthUrls
+					? { [authUrlKey]: savedAuthUrls[index] ?? "" }
+					: {}),
+				...(dataApiUrl ? { [dataApiKey]: dataApiUrl } : {}),
+			}).filter(
+				([key]) =>
+					target.env[key] !== undefined ||
+					!omitted?.keys.includes(key),
+			),
+		);
 		for (const key of Object.keys(fileVars)) written.add(key);
 		const { removed } = mergeEnvFile(target.file, fileVars, {
 			managedKeys: [
@@ -706,20 +714,17 @@ const authUrlsFor = (
 };
 
 /**
- * The Data API of the database that the saved URL names in its path, since another database's
- * would send the app's writes there. An empty value gets that of the default database. A file
- * without the variable stays without it, and a value that is no URL (`${OTHER_VAR}`) stays.
+ * The Data API of the database that the saved URL names, since another database's would send
+ * the app's writes there. An empty value gets that of the default database. A file without the
+ * variable stays without it, and a value that names no database (`${OTHER_VAR}`) stays.
  */
 const dataApiUrlFor = (
 	saved: string | undefined,
-	dataApis: readonly BranchDataApi[],
+	{ dataApis, defaultDatabase }: OmittedInUse,
 ): string | undefined => {
 	if (saved === undefined) return undefined;
-	if (saved === "") return dataApis.find(({ isDefault }) => isDefault)?.url;
-	if (!URL.canParse(saved)) return saved;
-	const databaseOf = (url: string) => new URL(url).pathname.split("/")[1];
-	return dataApis.find(({ url }) => databaseOf(url) === databaseOf(saved))
-		?.url;
+	const database = saved === "" ? defaultDatabase : dataApiDatabase(saved);
+	return database === undefined ? saved : dataApis.get(database);
 };
 
 /**
