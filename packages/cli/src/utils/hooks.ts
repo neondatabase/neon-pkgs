@@ -12,6 +12,7 @@ import { runHook } from "@neon/config-runtime";
 import {
 	type FetchEnvKeysOptions,
 	fetchEnvKeys,
+	NEON_ENV_VAR_KEYS,
 	type ResolvedNeonEnv,
 } from "@neon-internals/env-core/env";
 
@@ -220,8 +221,9 @@ const runAfter = async (
 /**
  * Fetch the branch's resolved Neon env (DATABASE_URL, …) for an `after` hook, shaped into
  * {@link HookEnv}. Resolved in-memory regardless of `--env-pull`, so a migration hook always
- * has a connection string even when no `.env` is written. Returns `undefined` on failure so
- * the caller can skip the hook with a warning rather than crash.
+ * has a connection string even when no `.env` is written. When only the Object Storage or AI
+ * Gateway keys can't be read, the hook runs without them. Returns `undefined` on any other
+ * failure so the caller can skip the hook with a warning rather than crash.
  *
  * `config` is the same policy the checkout/deploy is already working from — it decides
  * which namespaces `fetchEnvKeys` resolves (an empty/default `Config` would resolve
@@ -236,8 +238,33 @@ export const resolveHookEnv = async (
 		return shapeHookEnv(resolved);
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err);
-		log.warning("Could not resolve env for the after hook: %s", message);
-		return undefined;
+		const { storage, aiGateway } = NEON_ENV_VAR_KEYS;
+		const withoutKeys = await fetchEnvKeys(
+			config,
+			{
+				...options,
+				omitKeys: [
+					storage.accessKeyId,
+					storage.secretAccessKey,
+					aiGateway.apiKey,
+				],
+			},
+			null,
+		).catch(() => undefined);
+		if (withoutKeys === undefined) {
+			log.warning(
+				"Could not resolve env for the after hook: %s",
+				message,
+			);
+			return undefined;
+		}
+		if (withoutKeys.storage || withoutKeys.aiGateway) {
+			log.warning(
+				"The after hook runs without Object Storage and AI Gateway variables: %s",
+				message,
+			);
+		}
+		return shapeHookEnv(withoutKeys);
 	}
 };
 

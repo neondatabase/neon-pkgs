@@ -1,6 +1,5 @@
 import {
 	type Config,
-	type CredentialScope,
 	credentialScopesSatisfied,
 	type NeonBranchSnapshot,
 	type NeonCredentialMeta,
@@ -11,7 +10,6 @@ import {
 	credentialEnvKeys,
 	credentialName,
 	defaultAiGatewayCredential,
-	defaultStorageCredential,
 	type FetchEnvOptions,
 	type FunctionHostSuffixMode,
 	fetchEnvKeysState,
@@ -19,6 +17,7 @@ import {
 	NEON_ENV_VAR_KEYS,
 	policyEnvKeys,
 	resolveBranchPolicy,
+	STORAGE_KEY_SCOPES,
 	toEntries,
 } from "./env.js";
 
@@ -27,10 +26,9 @@ import {
  */
 export interface CredentialOutcome {
 	/**
-	 * `true` when secrets were revealed or minted this call — because none were persisted, or
-	 * because the persisted secrets could not be verified as the platform defaults (or, with
-	 * no defaults, as a still-live minted credential). `false` when the persisted secrets
-	 * were verified and kept, and when the policy enables nothing credential-backed.
+	 * `true` when secrets were revealed or minted this call, because none were persisted or
+	 * the persisted ones could not be verified. `false` when the persisted secrets were
+	 * verified and kept, and when the policy enables nothing credential-backed.
 	 */
 	issued: boolean;
 	/**
@@ -40,16 +38,17 @@ export interface CredentialOutcome {
 	keys: string[];
 	/** The subset of {@link CredentialOutcome.keys} whose values this call revealed or minted. */
 	fresh: string[];
+	/** The subset of {@link CredentialOutcome.fresh} that comes from a new credential. */
+	created: string[];
 	/**
 	 * `tokenId`s revoked because this call superseded them. Only ever credentials the persisted
-	 * secrets named *and* that this tool issued; empty otherwise.
+	 * secrets named *and* that this tool issued for the AI Gateway alone. An Object Storage key
+	 * is never revoked: a deployed app or another checkout may use the same one.
 	 */
 	revoked: string[];
 	/**
-	 * `tokenId`s this call superseded but left live, because `revokeSuperseded` was `false`.
-	 * The counterpart to {@link CredentialOutcome.revoked}: exactly the ids that would be
-	 * there instead. Lets a caller name what it orphaned rather than saying that it might
-	 * have orphaned something — always empty on the default path.
+	 * `tokenId`s this call superseded but left live, because they work for Object Storage or
+	 * `revokeSuperseded` was `false`. Lets a caller name what it may have orphaned.
 	 */
 	superseded: string[];
 }
@@ -74,17 +73,16 @@ interface PersistedSecrets {
 /**
  * Resolve a branch's env while keeping secrets the caller already holds.
  *
- * {@link fetchEnvKeys} reveals the platform default credentials (or mints a fallback when a
- * region has none). Calling it on every `neon dev` start would rewrite `.env` with freshly
- * revealed secrets each time. This wrapper looks at what the caller already has, keeps a
- * half when it already *is* that default (storage and gateway are independent credentials),
- * and asks `fetchEnv` for only the rest.
+ * {@link fetchEnvKeys} reveals an existing credential, or mints one when none can be read.
+ * This wrapper looks at what the caller already has, keeps each half that still works
+ * (storage and gateway are independent), and asks `fetchEnv` for only the rest.
  *
  * The check is a real verification, not a presence test. A persisted secret is kept only when
- * it names a credential that still exists on this branch, is not revoked or expired, and —
- * when defaults exist — *is* that default. A leftover `neon-env ${branch}` credential this
- * tool minted is replaced by the defaults and revoked. A `.env.example` placeholder, a
- * credential revoked in the console, or one copied in from another branch fails that check.
+ * it names a credential that still exists on this branch, is not revoked or expired, and has
+ * the scopes. A `.env.example` placeholder, a credential revoked in the console, or one
+ * copied in from another branch fails that check. An AI Gateway token also has to be the
+ * platform default when the branch has one; a leftover `neon-env ${branch}` token is replaced
+ * by it, and revoked unless it also works for Object Storage.
  *
  * None of this needs local bookkeeping, because the secrets carry their own credential id:
  * `AWS_ACCESS_KEY_ID` **is** the credential's `tokenId` (the storage gateway authenticates
@@ -100,7 +98,7 @@ interface PersistedSecrets {
  *     branch: "main",
  *     env: { ...process.env, ...readEnvFile(".env") },
  * });
- * if (credential.issued) console.log(`new values for ${credential.keys.join(", ")}`);
+ * if (credential.issued) console.log(`read again: ${credential.fresh.join(", ")}`);
  * ```
  */
 export async function fetchEnvReusingSecrets<const C extends Config>(
@@ -191,6 +189,7 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 				issued: false,
 				keys: [],
 				fresh: [],
+				created: [],
 				revoked: [],
 				superseded: [],
 			},
@@ -217,20 +216,20 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 			? namedCredentials(listed, persisted)
 			: { storage: null, gateway: null };
 	const now = Date.now();
-	const storageDefault = defaultStorageCredential(listed, now);
 	const gatewayDefault = defaultAiGatewayCredential(listed, now);
 
 	const keepStorage =
 		!storageCredentialSelected ||
 		(storageComplete &&
-			halfReusable(named.storage, storageDefault, [
-				"storage:read",
-				"storage:write",
-			]));
+			named.storage !== null &&
+			credentialScopesSatisfied(
+				named.storage.scopes,
+				STORAGE_KEY_SCOPES,
+			));
 	const keepGateway =
 		!gatewayCredentialSelected ||
 		(gatewayComplete &&
-			halfReusable(named.gateway, gatewayDefault, ["ai_gateway:invoke"]));
+			gatewayTokenReusable(named.gateway, gatewayDefault));
 
 	const keptSecretKeys = credentialEnvKeys({
 		storage: storageCredentialSelected && keepStorage,
@@ -280,6 +279,7 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 				issued: false,
 				keys: secretKeys,
 				fresh: [],
+				created: [],
 				revoked: [],
 				superseded: [],
 			},
@@ -289,10 +289,11 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 	// A replacement was revealed or minted, so revoke leftovers this tool issued: the
 	// `neon-env ${branch}` credentials the old secrets named. Platform defaults are never
 	// revoked. Everything else on the branch is left alone: it may belong to a teammate,
-	// another checkout, or a deployed function.
+	// another checkout, or a deployed function. So may anything with a storage scope, which
+	// every checkout of the branch can have been given.
 	//
 	// Revoked *after* the fetch, so a failed fetch leaves the caller's existing secrets working.
-	const ours = new Set<string>();
+	const replaced = new Map<string, NeonCredentialMeta>();
 	for (const meta of [
 		storageCredentialManaged && !keepStorage ? named.storage : null,
 		gatewayCredentialManaged && !keepGateway ? named.gateway : null,
@@ -300,15 +301,24 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 		if (
 			meta !== null &&
 			meta.principalType === "user" &&
-			meta.name === credentialName(branch.name)
+			meta.name === credentialName(branch.name) &&
+			!namesCredential(readPersistedSecrets(vars), meta)
 		) {
-			ours.add(meta.tokenId);
+			replaced.set(meta.tokenId, meta);
 		}
 	}
-	if (revokeSuperseded) {
-		for (const tokenId of ours) {
-			await api.revokeCredential(options.projectId, branch.id, tokenId);
+	const revoked: string[] = [];
+	const superseded: string[] = [];
+	for (const { tokenId, scopes } of replaced.values()) {
+		if (
+			!revokeSuperseded ||
+			scopes.some((scope) => scope.startsWith("storage:"))
+		) {
+			superseded.push(tokenId);
+			continue;
 		}
+		await api.revokeCredential(options.projectId, branch.id, tokenId);
+		revoked.push(tokenId);
 	}
 
 	return {
@@ -318,8 +328,9 @@ export async function fetchEnvReusingSecrets<const C extends Config>(
 			issued: true,
 			keys: secretKeys,
 			fresh: secretKeys.filter((key) => !keptSecretKeys.includes(key)),
-			revoked: revokeSuperseded ? [...ours] : [],
-			superseded: revokeSuperseded ? [] : [...ours],
+			created: fetched.created.filter((key) => selected.has(key)),
+			revoked,
+			superseded,
 		},
 	};
 }
@@ -395,20 +406,26 @@ function namedCredentials(
 	};
 }
 
+/** Whether one of `secrets` belongs to the credential. */
+function namesCredential(
+	secrets: PersistedSecrets,
+	meta: NeonCredentialMeta,
+): boolean {
+	return (
+		secrets.accessKeyId === meta.tokenId ||
+		gatewayTokenIdShort(secrets.apiToken) === meta.tokenIdShort
+	);
+}
+
 /**
- * Whether a persisted half can be reused.
- *
- * When a platform default exists, only that default is reusable — a leftover
- * `neon-env ${branch}` mint is replaced. When no default exists (mint fallback),
- * any live credential the secrets name is reusable if it still carries the
- * scopes that half needs.
+ * Whether a persisted AI Gateway token can be reused. When the branch has a platform
+ * default, only that is reusable. Without one, any live credential with the scope is.
  */
-function halfReusable(
+function gatewayTokenReusable(
 	named: NeonCredentialMeta | null,
 	defaultMeta: NeonCredentialMeta | null,
-	requiredScopes: CredentialScope[],
 ): boolean {
 	if (named === null) return false;
 	if (defaultMeta !== null) return named.tokenId === defaultMeta.tokenId;
-	return credentialScopesSatisfied(named.scopes, requiredScopes);
+	return credentialScopesSatisfied(named.scopes, ["ai_gateway:invoke"]);
 }

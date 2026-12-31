@@ -252,7 +252,7 @@ describe.sequential("e2e — neon env pull against the real API", () => {
 			for (const line of own) expect(env).toContain(`${line}\n`);
 			expect(env).toMatch(/^DATABASE_URL=/m);
 			expect(linked.stderr).toMatch(
-				/Not pulled\s+Object Storage, to keep the AWS_\* keys already in \S*\.env\. Use `\S+ env pull -s object-storage` to replace them\./,
+				/Not pulled\s+Object Storage, to keep the AWS_\* variables already in \S*\.env\. Use `\S+ env pull -s object-storage` to replace them\./,
 			);
 		});
 
@@ -271,6 +271,49 @@ describe.sequential("e2e — neon env pull against the real API", () => {
 				new RegExp(`^${branchId}\\.`),
 			);
 			expect(env.AWS_ACCESS_KEY_ID).toBeDefined();
+		});
+
+		it("repeated pulls, a second file, and a hook leave the branch's credentials as they are", async () => {
+			const dir = scratch();
+			const listCredentials = async () => {
+				const { credentials } = await apiRequest<{
+					credentials: { token_id: string }[];
+				}>(`/projects/${projectId}/branches/${branchId}/credentials`);
+				return credentials.map((c) => c.token_id).sort();
+			};
+			const before = await listCredentials();
+			writeFileSync(
+				join(dir, "neon.ts"),
+				`import { writeFileSync } from "node:fs";
+				export default {
+					buckets: { uploads: {} },
+					experimental: { hooks: { deploy: { after({ env }) {
+						writeFileSync("hook-key-id", env.storage?.accessKeyId ?? "none");
+					} } } },
+				};\n`,
+			);
+
+			for (const args of [
+				["link", "--project-id", projectId, "--branch", branchId],
+				["env", "pull"],
+				["env", "pull", "--file", ".env.second"],
+				["env", "pull", "-s", "object-storage"],
+				["deploy"],
+			]) {
+				const { code, stderr } = await runCli(args, inDir(dir));
+				expect(code, stderr).toBe(0);
+				expect(stderr).not.toContain("new credential");
+			}
+
+			expect(await listCredentials()).toEqual(before);
+			const keyId = readEnvFile(
+				join(dir, ".env.local"),
+			).AWS_ACCESS_KEY_ID;
+			expect(before).toContain(keyId);
+			expect(
+				readEnvFile(join(dir, ".env.second")).AWS_ACCESS_KEY_ID,
+			).toBe(keyId);
+			expect(readFileSync(join(dir, "hook-key-id"), "utf8")).toBe(keyId);
 		});
 
 		it("checkout moves the Object Storage and AI Gateway variables the file has to the new branch", async () => {

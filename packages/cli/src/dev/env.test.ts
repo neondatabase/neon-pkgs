@@ -360,6 +360,20 @@ class CredentialStoreNeonApi extends FakeNeonApi {
 	override async listCredentials(): Promise<NeonCredentialMeta[]> {
 		return this.credentials.filter((c) => c.revokedAt === undefined);
 	}
+
+	override async revealCredential(
+		_projectId: string,
+		_branchId: string,
+		tokenId: string,
+	): Promise<NeonCredentialReveal> {
+		const found = this.credentials.findIndex((c) => c.tokenId === tokenId);
+		if (found === -1) throw new Error(`unknown credential ${tokenId}`);
+		return {
+			tokenId,
+			apiToken: `nt_live_credfake000${found + 1}_secret`,
+			s3SecretAccessKey: `s3secret${found + 1}`.padEnd(64, "0"),
+		};
+	}
 }
 
 class DefaultCredsNeonApi extends FakeNeonApi {
@@ -464,9 +478,7 @@ describe("resolveDevEnv", () => {
 		expect(api.createCalls).toBe(1);
 	});
 
-	it("mints a credential on every start when it is given nothing to reuse", async () => {
-		// The reason the command layers the dotenv file in: without a source of persisted
-		// secrets, each start issues a credential and cannot name the last one to revoke it.
+	it("reads the credential of the first start again when it is given nothing to reuse", async () => {
 		const api = new CredentialStoreNeonApi();
 		const ctx = {
 			cwd,
@@ -476,10 +488,11 @@ describe("resolveDevEnv", () => {
 			api,
 		};
 
-		await resolveDevEnv(ctx);
-		await resolveDevEnv(ctx);
+		const first = await resolveDevEnv(ctx);
+		const second = await resolveDevEnv(ctx);
 
-		expect(api.createCalls).toBe(2);
+		expect(second.vars).toEqual(first.vars);
+		expect(api.createCalls).toBe(1);
 		expect(api.credentials.filter((c) => c.revokedAt)).toEqual([]);
 	});
 

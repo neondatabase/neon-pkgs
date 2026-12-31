@@ -149,6 +149,7 @@ const realtimeEnv = {
 		issued: false,
 		keys: [],
 		fresh: [],
+		created: [],
 		revoked: [],
 		superseded: [],
 	},

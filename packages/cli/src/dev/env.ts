@@ -203,6 +203,7 @@ const emptyClaimableCredential = (): CredentialOutcome => ({
 	issued: false,
 	keys: [],
 	fresh: [],
+	created: [],
 	revoked: [],
 	superseded: [],
 });

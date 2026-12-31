@@ -95,8 +95,10 @@ export const formatPulledEnv = (
 	/** The cwd, or the neon.ts directory when the files come from `envFiles`. */
 	relativeTo: string,
 	branch?: ResolvedBranchRef,
+	/** ` --file <path>` when the pull had one, for the commands this names. */
+	fileFlag = "",
 ): string => {
-	const fresh = new Set(outcome.credential?.fresh ?? []);
+	const created = new Set(outcome.credential?.created ?? []);
 	const count = outcome.written.length;
 	const source = branch ? ` from ${pulledBranch(branch)}` : "";
 	const files = outcome.files;
@@ -119,7 +121,7 @@ export const formatPulledEnv = (
 			row(
 				group,
 				keys
-					.map((key) => (fresh.has(key) ? `${key}*` : key))
+					.map((key) => (created.has(key) ? `${key}*` : key))
 					.join(", "),
 			),
 		);
@@ -142,8 +144,8 @@ export const formatPulledEnv = (
 		lines.push(
 			row(
 				"Not pulled",
-				`Object Storage, to keep the AWS_* keys already in ${files.map(pathOf).join(", ")}. ` +
-					`Use \`${getCliName()} env pull -s object-storage\` to replace them.`,
+				`Object Storage, to keep the AWS_* variables already in ${files.map(pathOf).join(", ")}. ` +
+					`Use \`${getCliName()} env pull -s object-storage${fileFlag}\` to replace them.`,
 			),
 		);
 	}
@@ -157,8 +159,8 @@ export const formatPulledEnv = (
 			),
 		);
 	}
-	if (fresh.size > 0) {
-		lines.push("  * new credential value");
+	if (created.size > 0) {
+		lines.push("  * new credential, created by this pull");
 	}
 	const credential = outcome.credential;
 	if (credential?.issued && credential.revoked.length > 0) {

@@ -141,6 +141,7 @@ import {
 	runCommandWithDetail,
 } from "../utils/package_manager.js";
 import { pickServicesInteractively } from "../utils/service_picker.js";
+import { shellQuote } from "../utils/shell_quote.js";
 import { zipBundle } from "../utils/zip.js";
 import { writer } from "../writer.js";
 import { existingApiClient } from "./auth.js";
@@ -997,11 +998,6 @@ type PlannedAdd = {
 	python?: PythonFunctionPlan;
 	next: string;
 };
-
-export const shellQuote = (value: string): string =>
-	/^[\w@%+=:,./-]+$/.test(value)
-		? value
-		: `'${value.replace(/'/g, "'\\''")}'`;
 
 /**
  * `explicitConfig` is the `--config` the user passed. The commands suggested afterwards must
@@ -2136,7 +2132,7 @@ export const applyCmd = async (props: ConfigProps): Promise<void> => {
 	// the same bundled convenience as `link` / `checkout`, so the branch is immediately
 	// usable for local dev. `--no-env-pull` opts out; a pull failure degrades to a warning
 	// (the apply already succeeded). See autoPullEnvAfterPin.
-	await autoPullEnvAfterPin(
+	const pulled = await autoPullEnvAfterPin(
 		{ ...props, envPull: props.envPull !== false },
 		branch,
 	);
@@ -2148,6 +2144,7 @@ export const applyCmd = async (props: ConfigProps): Promise<void> => {
 		const env = await resolveHookEnv(config, {
 			projectId: props.projectId,
 			branch: branchId,
+			createCredentials: pulled.status !== "failed",
 			...(props.apiKey ? { apiKey: props.apiKey } : {}),
 			...(props.apiHost ? { apiHost: props.apiHost } : {}),
 			...(props.runtimeApi ? { api: props.runtimeApi } : {}),

@@ -1,4 +1,4 @@
-import { defineConfig } from "@neon/config/v1";
+import { defineConfig, ErrorCode, PlatformError } from "@neon/config/v1";
 import { fetchEnvReusingSecrets } from "@neon-internals/env-core/reuse-secrets";
 import { beforeEach, describe, expect, test } from "vitest";
 import { FakeNeonApi } from "./fake-neon-api.js";
@@ -28,6 +28,19 @@ function mintFallbackFake() {
 	seeded.api.clearBranchCredentials(seeded.projectId, "br-main");
 	return seeded;
 }
+
+const seedDefaults = async (api: FakeNeonApi, projectId: string) => {
+	await api.createCredential(projectId, "br-main", {
+		name: "Default object storage credential",
+		scopes: ["storage:read", "storage:write"],
+		principalType: "user",
+	});
+	await api.createCredential(projectId, "br-main", {
+		name: "Default AI gateway credential",
+		scopes: ["ai_gateway:invoke"],
+		principalType: "user",
+	});
+};
 
 const callsTo = (api: FakeNeonApi, method: string) =>
 	api.history.filter((h) => h.method === method).length;
@@ -60,6 +73,7 @@ describe("fetchEnvReusingSecrets", () => {
 			issued: true,
 			keys: ["NEON_AI_GATEWAY_TOKEN"],
 			fresh: ["NEON_AI_GATEWAY_TOKEN"],
+			created: [],
 			revoked: [],
 			superseded: [],
 		});
@@ -93,6 +107,7 @@ describe("fetchEnvReusingSecrets", () => {
 			issued: false,
 			keys: ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"],
 			fresh: [],
+			created: [],
 			revoked: [],
 			superseded: [],
 		});
@@ -152,6 +167,7 @@ describe("fetchEnvReusingSecrets", () => {
 				"NEON_AI_GATEWAY_TOKEN",
 			],
 			fresh: ["NEON_AI_GATEWAY_TOKEN"],
+			created: [],
 			revoked: [],
 			superseded: [],
 		});
@@ -181,6 +197,7 @@ describe("fetchEnvReusingSecrets", () => {
 			issued: true,
 			keys: ["NEON_AI_GATEWAY_TOKEN"],
 			fresh: ["NEON_AI_GATEWAY_TOKEN"],
+			created: [],
 			revoked: [],
 			superseded: [],
 		});
@@ -307,6 +324,7 @@ describe("fetchEnvReusingSecrets", () => {
 			issued: false,
 			keys: [],
 			fresh: [],
+			created: [],
 			revoked: [],
 			superseded: [],
 		});
@@ -342,6 +360,7 @@ describe("fetchEnvReusingSecrets", () => {
 			issued: false,
 			keys: ["NEON_AI_GATEWAY_TOKEN"],
 			fresh: [],
+			created: [],
 			revoked: [],
 			superseded: [],
 		});
@@ -368,6 +387,7 @@ describe("fetchEnvReusingSecrets", () => {
 			issued: true,
 			keys: ["NEON_AI_GATEWAY_TOKEN"],
 			fresh: ["NEON_AI_GATEWAY_TOKEN"],
+			created: [],
 			revoked: [],
 			superseded: [storageOnly.tokenId],
 		});
@@ -398,6 +418,7 @@ describe("fetchEnvReusingSecrets", () => {
 			issued: false,
 			keys: [],
 			fresh: [],
+			created: [],
 			revoked: [],
 			superseded: [],
 		});
@@ -435,40 +456,148 @@ describe("fetchEnvReusingSecrets", () => {
 		expect(callsTo(api, "createCredential")).toBe(0);
 	});
 
-	test("revokes a leftover neon-env mint once defaults exist", async () => {
+	test("keeps a working storage key when a default appears, and revokes only a gateway-only token", async () => {
 		const { api, projectId } = mintFallbackFake();
-		const minted = await fetchEnvReusingSecrets(storagePolicy, {
+		const saved: Record<string, string> = {};
+		for (const policy of [storagePolicy, gatewayPolicy]) {
+			const { vars } = await fetchEnvReusingSecrets(policy, {
+				api,
+				projectId,
+				branch: "main",
+				env: {},
+			});
+			Object.assign(saved, vars);
+		}
+		expect(callsTo(api, "createCredential")).toBe(2);
+		await seedDefaults(api, projectId);
+
+		const { vars, credential } = await fetchEnvReusingSecrets(bothPolicy, {
 			api,
 			projectId,
 			branch: "main",
+			env: saved,
 		});
-		expect(callsTo(api, "createCredential")).toBe(1);
 
-		const storageDefault = await api.createCredential(
-			projectId,
-			"br-main",
-			{
-				name: "Default object storage credential",
-				scopes: ["storage:read", "storage:write"],
-				principalType: "user",
-			},
+		expect(vars.AWS_ACCESS_KEY_ID).toBe(saved.AWS_ACCESS_KEY_ID);
+		expect(vars.AWS_SECRET_ACCESS_KEY).toBe(saved.AWS_SECRET_ACCESS_KEY);
+		expect(vars.NEON_AI_GATEWAY_TOKEN).not.toBe(
+			saved.NEON_AI_GATEWAY_TOKEN,
 		);
+		expect(credential.created).toEqual([]);
+		expect(credential.revoked).toHaveLength(1);
+		const live = await api.listCredentials(projectId, "br-main");
+		expect(live.map((c) => c.tokenId)).toContain(saved.AWS_ACCESS_KEY_ID);
+	});
 
-		const migrated = await fetchEnvReusingSecrets(storagePolicy, {
+	test("does not revoke a replaced gateway token that also works for storage", async () => {
+		const { api, projectId } = mintFallbackFake();
+		const shared = await fetchEnvReusingSecrets(bothPolicy, {
 			api,
 			projectId,
 			branch: "main",
-			env: { ...process.env, ...minted.vars },
+			env: {},
+		});
+		await seedDefaults(api, projectId);
+
+		const gatewayOnly = await fetchEnvReusingSecrets(gatewayPolicy, {
+			api,
+			projectId,
+			branch: "main",
+			env: { NEON_AI_GATEWAY_TOKEN: shared.vars.NEON_AI_GATEWAY_TOKEN },
+		});
+		expect(gatewayOnly.credential).toMatchObject({
+			revoked: [],
+			superseded: [shared.vars.AWS_ACCESS_KEY_ID],
 		});
 
-		expect(migrated.vars.AWS_ACCESS_KEY_ID).toBe(storageDefault.tokenId);
-		expect(migrated.credential.revoked).toEqual([
-			minted.vars.AWS_ACCESS_KEY_ID,
+		// The same credential is not reported as replaced while its storage half stays in use.
+		const both = await fetchEnvReusingSecrets(bothPolicy, {
+			api,
+			projectId,
+			branch: "main",
+			env: shared.vars,
+		});
+		expect(both.vars.AWS_ACCESS_KEY_ID).toBe(shared.vars.AWS_ACCESS_KEY_ID);
+		expect(both.credential).toMatchObject({ revoked: [], superseded: [] });
+		expect(callsTo(api, "revokeCredential")).toBe(0);
+	});
+
+	test("reads the credential an earlier call created instead of creating one per env source", async () => {
+		const { api, projectId } = mintFallbackFake();
+		const pullFresh = () =>
+			fetchEnvReusingSecrets(bothPolicy, {
+				api,
+				projectId,
+				branch: "main",
+				env: {},
+			});
+
+		const first = await pullFresh();
+		const second = await pullFresh();
+
+		expect(first.credential.created).toEqual([
+			"AWS_ACCESS_KEY_ID",
+			"AWS_SECRET_ACCESS_KEY",
+			"NEON_AI_GATEWAY_TOKEN",
 		]);
-		const live = await api.listCredentials(projectId, "br-main");
-		expect(
-			live.find((c) => c.tokenId === minted.vars.AWS_ACCESS_KEY_ID),
-		).toBeUndefined();
+		expect(second.credential.created).toEqual([]);
+		expect(second.vars).toEqual(first.vars);
+		expect(callsTo(api, "createCredential")).toBe(1);
+	});
+
+	test("creates a credential when Neon can no longer show the existing ones", async () => {
+		const { api, projectId } = seededFake();
+		const unreadable = new Set(
+			(await api.listCredentials(projectId, "br-main")).map(
+				(c) => c.tokenId,
+			),
+		);
+		const reveal = api.revealCredential.bind(api);
+		api.revealCredential = async (project, branch, tokenId) => {
+			if (unreadable.has(tokenId)) {
+				throw new PlatformError(
+					ErrorCode.Conflict,
+					"secret unavailable",
+				);
+			}
+			return await reveal(project, branch, tokenId);
+		};
+		const pullFresh = () =>
+			fetchEnvReusingSecrets(storagePolicy, {
+				api,
+				projectId,
+				branch: "main",
+				env: {},
+			});
+
+		const first = await pullFresh();
+		const second = await pullFresh();
+
+		expect(first.credential.created).toEqual([
+			"AWS_ACCESS_KEY_ID",
+			"AWS_SECRET_ACCESS_KEY",
+		]);
+		expect(second.vars.AWS_ACCESS_KEY_ID).toBe(
+			first.vars.AWS_ACCESS_KEY_ID,
+		);
+		expect(callsTo(api, "createCredential")).toBe(1);
+	});
+
+	test("surfaces any other failure to read a credential instead of creating one", async () => {
+		const { api, projectId } = seededFake();
+		api.revealCredential = async () => {
+			throw new PlatformError(ErrorCode.ServerError, "HTTP 503");
+		};
+
+		await expect(
+			fetchEnvReusingSecrets(storagePolicy, {
+				api,
+				projectId,
+				branch: "main",
+				env: {},
+			}),
+		).rejects.toThrow("HTTP 503");
+		expect(callsTo(api, "createCredential")).toBe(0);
 	});
 
 	test("mints when the branch has no platform defaults", async () => {

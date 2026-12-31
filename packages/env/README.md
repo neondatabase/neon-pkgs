@@ -184,11 +184,11 @@ It throws a `TypeError` for a slug outside `[a-z0-9]{1,20}`, and `PlatformError(
 
 ### The branch credential
 
-Object storage and the AI Gateway are backed by platform default credentials on every branch in a region that has those products (`Default object storage credential`, `Default AI gateway credential`). `fetchEnv` reveals those by exact name. It mints a combined `neon-env ${branch}` credential only when a needed default is missing.
+Object storage and the AI Gateway are backed by platform default credentials on every branch in a region that has those products (`Default object storage credential`, `Default AI gateway credential`). `fetchEnv` reveals those by exact name. Without a default it reveals the newest `neon-env ${branch}` credential that an earlier call created, and it creates one only when neither can be read.
 
-Secrets (`s3_secret_access_key`, `api_token`) are returned from reveal as well as at mint time. Call `fetchEnv` on every `neon dev` start without reusing what you already hold and you re-reveal the same defaults — or, in a region with no defaults, you leave a live minted credential behind each time.
+Secrets (`s3_secret_access_key`, `api_token`) are returned from reveal as well as at mint time. Call `fetchEnv` on every start without reusing what you already hold and you reveal the same credential again each time.
 
-A persisted secret is only reusable if it still names the platform default (when one exists), or a still-live minted credential (when none does). A presence check cannot tell a real secret from a `.env.example` placeholder.
+A persisted Object Storage key is reusable while it names a live credential of the branch with read and write access. A persisted AI Gateway token also has to be the platform default when the branch has one. A presence check cannot tell a real secret from a `.env.example` placeholder.
 
 No local bookkeeping is needed to do it, because the secrets carry their own credential id: `AWS_ACCESS_KEY_ID` **is** the credential's token id, and the AI Gateway token is minted as `nt_live_<tokenIdShort>_<secret>`. So the `.env` you are about to rewrite already records which credential issued it.
 

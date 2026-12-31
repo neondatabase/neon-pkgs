@@ -91,9 +91,13 @@ sidecar file. Don't add one.
 - **Reuse is verified, not assumed.** A persisted secret is kept only when it names a credential
   that still exists on the branch, is not revoked or expired, and carries every scope the policy
   needs. A presence check is not enough: it cannot tell a real secret from a `.env.example`
-  placeholder.
-- **Revocation is deliberately narrow.** Only credentials the persisted secrets named, and only
-  those minted under this package's own `neon-env <branch>` name. Anything else may belong to a
+  placeholder. An AI Gateway token also has to be the platform default when there is one.
+- **Creating is the last resort.** The platform default is revealed first, then the newest
+  `neon-env <branch>` credential. Neon answers a reveal with 409 for credentials older than the
+  endpoint, and only that moves on to the next choice.
+- **Revocation is deliberately narrow.** Only credentials the persisted secrets named, only
+  those minted under this package's own `neon-env <branch>` name, and never one with a storage
+  scope, because every checkout of the branch can hold the same key. Anything else may belong to a
   teammate, another checkout, or a deployed function, and nothing observable distinguishes those
   from an orphan of our own. Widening this needs a very good argument.
 
@@ -107,14 +111,15 @@ const { vars, credential } = await fetchEnvReusingSecrets(config, {
     revokeSuperseded: false, // default: true
 });
 
-// credential.issued     — a new credential was minted
+// credential.issued     — secrets were revealed or minted
 // credential.keys       — the env vars its secrets surface under
+// credential.created    — the subset of those that come from a new credential
 // credential.revoked    — ids it replaced and revoked
-// credential.superseded — ids it replaced but left live (`revokeSuperseded: false`)
+// credential.superseded — ids it replaced but left live
 ```
 
 `revokeSuperseded: false` is for a caller resolving a **subset** of a branch: object storage and
-the AI Gateway share one credential, so revoking the one your persisted secrets name can break a
+the AI Gateway can share one credential, so revoking the one your persisted secrets name can break a
 service the call is not rewriting. The cost is an orphaned credential, which is the safer of the
 two failures, and `credential.superseded` names it so the caller can report it rather than leave
 it invisible. `neon env pull --service` is why it exists.
