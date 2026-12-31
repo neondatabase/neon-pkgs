@@ -184,7 +184,7 @@ It throws a `TypeError` for a slug outside `[a-z0-9]{1,20}`, and `PlatformError(
 
 ### The branch credential
 
-Object storage and the AI Gateway are backed by platform default credentials on every branch in a region that has those products (`Default object storage credential`, `Default AI gateway credential`). `fetchEnv` reveals those by exact name. Without a default it reveals the newest `neon-env ${branch}` credential that an earlier call created, and it creates one only when neither can be read.
+Object storage and the AI Gateway are backed by platform default credentials on every branch in a region that has those products (`Default object storage credential`, `Default AI gateway credential`). `fetchEnv` reveals those by exact name. Without a default it reveals the newest `neon-env ${branch}` credential that an earlier call created for this branch or one it descends from, and it creates one only when neither can be read.
 
 Secrets (`s3_secret_access_key`, `api_token`) are returned from reveal as well as at mint time. Call `fetchEnv` on every start without reusing what you already hold and you reveal the same credential again each time.
 

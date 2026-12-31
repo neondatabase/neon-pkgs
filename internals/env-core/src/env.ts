@@ -1263,8 +1263,10 @@ export const STORAGE_KEY_SCOPES: readonly CredentialScope[] = [
 
 /** The `name` this tool stamps on every credential it mints, so it can recognize its own. */
 export function credentialName(branchName: string): string {
-	return `neon-env ${branchName}`;
+	return `${CREDENTIAL_NAME_PREFIX}${branchName}`;
 }
+
+const CREDENTIAL_NAME_PREFIX = "neon-env ";
 
 /** The env-var keys a branch credential's secrets surface under, in emit order. */
 export function credentialEnvKeys(flags: {
@@ -1366,16 +1368,18 @@ export function defaultAiGatewayCredential(
 	);
 }
 
-/** The newest live credential that this tool created for the branch and that has `scopes`. */
+/**
+ * The newest live credential that this tool created and that has `scopes`. A branch lists the
+ * ones of the branches it was created from too, and they work on it.
+ */
 function newestIssuedCredential(
 	listed: readonly NeonCredentialMeta[],
-	branchName: string,
 	scopes: readonly CredentialScope[],
 	now: number,
 ): NeonCredentialMeta | null {
 	const issued = listed.filter(
 		(meta) =>
-			meta.name === credentialName(branchName) &&
+			meta.name?.startsWith(CREDENTIAL_NAME_PREFIX) === true &&
 			meta.principalType === "user" &&
 			isLiveCredential(meta, now) &&
 			credentialScopesSatisfied(meta.scopes, scopes),
@@ -1424,7 +1428,7 @@ async function resolveBranchCredentialSecrets(args: {
 	): Promise<NeonCredentialReveal | null> => {
 		for (const meta of [
 			platformDefault,
-			newestIssuedCredential(listed, args.branchName, scopes, now),
+			newestIssuedCredential(listed, scopes, now),
 		]) {
 			if (meta === null) continue;
 			try {

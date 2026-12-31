@@ -93,7 +93,7 @@ sidecar file. Don't add one.
   needs. A presence check is not enough: it cannot tell a real secret from a `.env.example`
   placeholder. An AI Gateway token also has to be the platform default when there is one.
 - **Creating is the last resort.** The platform default is revealed first, then the newest
-  `neon-env <branch>` credential. Neon answers a reveal with 409 for credentials older than the
+  `neon-env <branch>` credential, which can be one of a parent branch. Neon answers a reveal with 409 for credentials older than the
   endpoint, and only that moves on to the next choice.
 - **Revocation is deliberately narrow.** Only credentials the persisted secrets named, only
   those minted under this package's own `neon-env <branch>` name, and never one with a storage

@@ -545,6 +545,23 @@ describe("fetchEnvReusingSecrets", () => {
 		expect(callsTo(api, "createCredential")).toBe(1);
 	});
 
+	test("reads a credential created for the parent branch, which the branch lists too", async () => {
+		const { api, projectId } = mintFallbackFake();
+		const inherited = await api.createCredential(projectId, "br-main", {
+			name: "neon-env parent",
+			scopes: ["storage:read", "storage:write"],
+			principalType: "user",
+		});
+
+		const { vars, credential } = await fetchEnvReusingSecrets(
+			storagePolicy,
+			{ api, projectId, branch: "main", env: {} },
+		);
+
+		expect(vars.AWS_ACCESS_KEY_ID).toBe(inherited.tokenId);
+		expect(credential.created).toEqual([]);
+	});
+
 	test("creates a credential when Neon can no longer show the existing ones", async () => {
 		const { api, projectId } = seededFake();
 		const unreadable = new Set(
