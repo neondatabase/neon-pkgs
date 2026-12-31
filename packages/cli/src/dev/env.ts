@@ -592,7 +592,7 @@ export const resolveNeonEnvVars = async (
 };
 
 /** The services a pull can read back or, for the AI Gateway, that every branch has. */
-type OmittableService = "auth" | "data-api" | "realtime" | "ai-gateway";
+type OmittableService = "auth" | "realtime" | "ai-gateway";
 
 /** Reads one service at a time, because Claimable Neon does not complete concurrent reads. */
 const omittedServicesInUse = async (
@@ -602,7 +602,7 @@ const omittedServicesInUse = async (
 ): Promise<{
 	enabled: OmittableService[];
 	keys: EnvPullKey[];
-	/** Values in use that are still right, but that `fetchEnv` would not pick. */
+	/** Resolved here, because `fetchEnv` reads the Data API of one database only. */
 	vars: Record<string, string>;
 	skipped: NeonService[];
 }> => {
@@ -623,18 +623,13 @@ const omittedServicesInUse = async (
 	const vars: Record<string, string> = {};
 	if (omitted("data-api", config.dataApi)) {
 		const urlKey = NEON_ENV_VAR_KEYS.dataApi.url;
-		const url = ctx.env?.[urlKey];
-		if (
-			url &&
-			(await hasDataApiUrl(apiFor(ctx), projectId, branchId, url))
-		) {
-			vars[urlKey] = url;
-		} else if (
-			(await readDataApiEnabled(apiFor(ctx), projectId, branchId)) !==
-			false
-		) {
-			enabled.push("data-api");
-		}
+		const url = await dataApiUrlInUse(
+			apiFor(ctx),
+			projectId,
+			branchId,
+			ctx.env?.[urlKey],
+		);
+		if (url !== undefined) vars[urlKey] = url;
 	}
 	if (omitted("realtime", config.preview?.realtime)) {
 		const realtime = await absentWhenUnavailable(
@@ -674,7 +669,6 @@ const withServices = (
 	return {
 		...config,
 		...(services.includes("auth") ? { auth: true } : {}),
-		...(services.includes("data-api") ? { dataApi: true } : {}),
 		...(Object.keys(preview).length > 0 ? { preview } : {}),
 	};
 };
@@ -950,18 +944,29 @@ const readDataApiEnabled = async (
 	return dataApi !== null;
 };
 
-/** Whether `url` is the Data API of any of the branch's databases, not only the default one. */
-const hasDataApiUrl = async (
+/**
+ * The saved Data API URL while one of the branch's databases serves it, else the URL of the
+ * default database, else of the first other one that has a Data API.
+ */
+const dataApiUrlInUse = async (
 	api: NeonApi,
 	projectId: string,
 	branchId: string,
-	url: string,
-): Promise<boolean> => {
-	for (const { name } of await api.listBranchDatabases(projectId, branchId)) {
+	saved: string | undefined,
+): Promise<string | undefined> => {
+	const names = (await api.listBranchDatabases(projectId, branchId)).map(
+		({ name }) => name,
+	);
+	let first: string | undefined;
+	for (const name of [
+		...names.filter((candidate) => candidate === NEON_DEFAULT_DATABASE),
+		...names.filter((candidate) => candidate !== NEON_DEFAULT_DATABASE),
+	]) {
 		const dataApi = await api.getNeonDataApi(projectId, branchId, name);
-		if (dataApi?.url === url) return true;
+		if (dataApi?.url === saved) return saved;
+		first ??= dataApi?.url;
 	}
-	return false;
+	return first;
 };
 
 const readAiGatewayAvailable = async (
