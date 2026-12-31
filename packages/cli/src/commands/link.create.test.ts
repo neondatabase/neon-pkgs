@@ -78,7 +78,7 @@ describe("link result", () => {
 		const ctx = tmpContext("env_files_facts");
 		writeFileSync(
 			join(ctx, "..", "neon.ts"),
-			"export default { envFiles: ({ isDefault, isProtected }) => [`default-${isDefault}-protected-${isProtected}/.env`] };",
+			"export default { envFiles: ({ isDefault, isProtected }) => ['default-' + isDefault + '-protected-' + isProtected + '/.env'] };",
 		);
 		const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
 		try {
