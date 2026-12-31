@@ -106,21 +106,16 @@ const SUPPORTED_OAUTH_PROVIDERS = [
 	NeonAuthOauthProviderId.Discord,
 ] as const;
 
-const PROVIDERS_WITHOUT_SHARED_APP = [
-	NeonAuthOauthProviderId.Microsoft,
-	NeonAuthOauthProviderId.Apple,
-	NeonAuthOauthProviderId.Discord,
-] as const;
-
-const OWN_CREDENTIALS_NOTE = `${PROVIDERS_WITHOUT_SHARED_APP.slice(0, -1).join(", ")} and ${PROVIDERS_WITHOUT_SHARED_APP.at(-1)} always need your own credentials`;
+const OWN_CREDENTIALS_NOTE =
+	"Only google can run without your own, on Neon's shared OAuth app for development; every other provider needs your own credentials";
 
 const OAUTH_CREDENTIAL_OPTIONS = {
 	"oauth-client-id": {
-		describe: `OAuth client ID from your provider app. For apple, the Services ID. Omit to use Neon's shared OAuth app, where one exists; ${OWN_CREDENTIALS_NOTE}.`,
+		describe: `OAuth client ID from your provider app. For apple, the Services ID. ${OWN_CREDENTIALS_NOTE}.`,
 		type: "string",
 	},
 	"oauth-client-secret": {
-		describe: `OAuth client secret from your provider app. Omit to use Neon's shared OAuth app, where one exists; ${OWN_CREDENTIALS_NOTE}.`,
+		describe: `OAuth client secret from your provider app. ${OWN_CREDENTIALS_NOTE}.`,
 		type: "string",
 	},
 	"oauth-client-secret-file": {

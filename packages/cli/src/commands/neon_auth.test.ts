@@ -513,7 +513,7 @@ describe("neon-auth", () => {
 			]);
 		});
 
-		test("add help lists discord and the providers that need their own credentials", async ({
+		test("add help lists discord and says only google has shared credentials", async ({
 			testCliCommand,
 		}) => {
 			const { stdout } = await testCliCommand(
@@ -523,7 +523,7 @@ describe("neon-auth", () => {
 			const help = stdout.replace(/\s+/g, " ");
 			expect(help).toContain('"discord"');
 			expect(help).toContain(
-				"microsoft, apple and discord always need your own credentials",
+				"Only google can run without your own, on Neon's shared OAuth app for development; every other provider needs your own credentials",
 			);
 		});
 
