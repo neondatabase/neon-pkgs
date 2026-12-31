@@ -1,3 +1,4 @@
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type {
 	Branch,
@@ -336,7 +337,18 @@ export const handler = async (props: LinkProps): Promise<void> => {
 };
 
 // The CLI runs the whole command again after a login in the middle of it.
-let createdProjectId: string | undefined;
+let linked: { projectId?: string; created: boolean } | undefined;
+
+/** Undoes a link to the default branch of a project that was picked from a list. */
+const contextRestorer = (contextFile: string): (() => void) => {
+	const before = existsSync(contextFile)
+		? readFileSync(contextFile, "utf8")
+		: undefined;
+	return () =>
+		before === undefined
+			? rmSync(contextFile, { force: true })
+			: writeFileSync(contextFile, before);
+};
 
 const linkAndCreateBranch = async (props: LinkProps): Promise<void> => {
 	const { contextFile } = props;
@@ -345,55 +357,62 @@ const linkAndCreateBranch = async (props: LinkProps): Promise<void> => {
 	validateInputs({ ...inputs, branch: undefined });
 	const existing = readContextFile(contextFile);
 	const describesNewProject = Boolean(inputs.projectName || inputs.regionId);
-	const projectId =
-		createdProjectId ??
+	const named =
+		linked?.projectId ??
 		inputs.projectId ??
 		(describesNewProject ? undefined : existing.projectId);
 
-	// In the project that is linked already, the current pin stays until the branch exists.
-	if (projectId && projectId === existing.projectId) {
-		if (inputs.orgId) await resolveOrgForProject(props, inputs, projectId);
+	let orgId = inputs.orgId;
+	let restore = () => {};
+	if (named) {
+		// Nothing is pinned until the branch exists. The checkout pins both.
+		if (inputs.orgId || named !== existing.projectId) {
+			({ orgId } = await resolveOrgForProject(props, inputs, named));
+		}
 	} else {
+		restore = contextRestorer(contextFile);
 		const result = await runLink({
 			...props,
-			...(projectId ? { projectId } : {}),
 			// The checkout pulls the variables of the new branch.
 			deferEnvPull: true,
 		});
 		if (!result) return;
-		if (result.created) {
-			createdProjectId = readContextFile(contextFile).projectId;
-		}
+		linked = {
+			projectId: readContextFile(contextFile).projectId,
+			created: result.created,
+		};
 	}
 
 	const { handler: checkout } = await import("./checkout.js");
-	const linked = readContextFile(contextFile);
-	const orgId = inputs.orgId ?? linked.orgId;
+	const context = readContextFile(contextFile);
+	const projectId = named ?? context.projectId;
+	if (projectId === context.projectId) orgId ??= context.orgId;
 	// For the pull after a checkout, `config` is the path of a neon.ts.
 	const { config: _offerConfig, ...rest } = props;
 	try {
 		await checkout({
 			...rest,
-			projectId: projectId ?? linked.projectId,
+			projectId,
 			...(orgId ? { orgId } : {}),
 			id: name,
 			create: true,
 		});
 	} catch (error) {
-		const branch = contextBranch(linked);
-		if (
-			createdProjectId &&
-			contextBranch(readContextFile(contextFile)) === branch
-		) {
-			log.info(
-				"Project %s was created and is linked, on its branch %s. Fix the error below, then run `%s checkout %s --create%s`. The same `%s link` command would create a second project.",
-				createdProjectId,
-				branch,
-				getCliName(),
-				quoteFlagValue(name),
-				sessionRetryFlags({ ...props, create: false }),
-				getCliName(),
-			);
+		const branch = contextBranch(context);
+		if (contextBranch(readContextFile(contextFile)) === branch) {
+			if (linked?.created) {
+				log.info(
+					"Project %s was created and is linked, on its branch %s. Fix the error below, then run `%s checkout %s --create%s`. The same `%s link` command would create a second project.",
+					linked.projectId,
+					branch,
+					getCliName(),
+					quoteFlagValue(name),
+					sessionRetryFlags({ ...props, create: false }),
+					getCliName(),
+				);
+			} else {
+				restore();
+			}
 		}
 		throw error;
 	}

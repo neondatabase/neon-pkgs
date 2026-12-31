@@ -80,6 +80,7 @@ import {
 } from "../context.js";
 import { canPrompt, isCi, isInteractiveTerminal } from "../env.js";
 import { loadEnvFileIntoProcess } from "../env_file.js";
+import { envServiceKeys } from "../env_services.js";
 import { DetailedError } from "../errors.js";
 import {
 	PromptCancelled,
@@ -2472,14 +2473,19 @@ const logPolicyResult = (
 };
 
 /**
- * The unset variables because of which the new branch `branchName` gets no Functions. None once
- * a deploy was prepared, with `--env` or with a variable in the environment: then a missing one
- * is an error, so that one forgotten secret in CI doesn't skip the deploy.
+ * The unset variables because of which the new branch `branchName` gets no Functions. Those that
+ * the branch provides can't be set before it exists. Without them, there are none once a deploy
+ * was prepared, with `--env` or with a variable in the environment: then a missing one is an
+ * error, so that one forgotten secret in CI doesn't skip the deploy.
  */
 const unpreparedVariables = (
 	config: Config,
 	{ branchName, env: envFile }: { branchName: string; env?: string },
-): string[] => {
+): { fromBranch: string[]; own: string[] } => {
+	const provided = envServiceKeys([
+		"postgres",
+		...declaredNeonServices(config),
+	]);
 	// Under another name, a short value such as a fallback of "1" would match by accident.
 	const isFromOutside = (key: string, value: string) =>
 		value === process.env[key] ||
@@ -2488,6 +2494,7 @@ const unpreparedVariables = (
 		envFile !== undefined ||
 		Object.values(authoredFunctions(config)).some(({ env }) =>
 			Object.entries(env ?? {}).some(([key, entry]) => {
+				if (provided.has(key)) return false;
 				const value =
 					typeof entry === "string"
 						? entry
@@ -2495,11 +2502,15 @@ const unpreparedVariables = (
 				return value ? isFromOutside(key, value) : false;
 			}),
 		);
-	if (prepared) return [];
 	const target = { name: branchName, exists: false };
-	return [
+	const missing = [
 		...new Set(missingFunctionEnv(config, target).map(({ key }) => key)),
 	];
+	const fromBranch = missing.filter((key) => provided.has(key));
+	const own = missing.filter((key) => !provided.has(key));
+	return prepared && fromBranch.length === 0
+		? { fromBranch, own: [] }
+		: { fromBranch, own };
 };
 
 const authoredFunctions = (config: Config) =>
@@ -2560,20 +2571,33 @@ export const createBranchFromPolicyOnCheckout = async (props: {
 	}
 
 	const unset = unpreparedVariables(config, props);
+	const leavesOutFunctions = unset.fromBranch.length + unset.own.length > 0;
 	const warnFunctionsLeftOut = (branchName: string) => {
-		if (unset.length === 0) return;
+		if (!leavesOutFunctions) return;
+		const { fromBranch, own } = unset;
+		const reasons = [
+			...(fromBranch.length > 0
+				? [
+						`the branch had to exist first to provide ${fromBranch.join(", ")}`,
+					]
+				: []),
+			...(own.length > 0
+				? [`these variables are unset: ${own.join(", ")}`]
+				: []),
+		];
 		log.warning(
-			"The Functions in neon.ts (%s) and their triggers were not deployed to branch %s, because these variables are unset: %s. To deploy them, set the variables and run `%s deploy`, with `--env <file>` if they are in a file. Functions inherited from the parent branch keep running with the parent's variables.",
+			"The Functions in neon.ts (%s) and their triggers were not deployed to branch %s, because %s. To deploy them, %srun `%s deploy`, with `--env <file>` if the variables are in a file. Functions inherited from the parent branch keep running with the parent's variables.",
 			Object.keys(authoredFunctions(config)).join(", "),
 			branchName,
-			unset.join(", "),
+			reasons.join(", and "),
+			own.length > 0 ? "set the variables and " : "",
 			getCliName(),
 		);
 	};
 
 	try {
 		const { branchId, branchName, result } = await createBranchFromPolicy(
-			unset.length > 0 ? withoutFunctions(config) : config,
+			leavesOutFunctions ? withoutFunctions(config) : config,
 			{
 				projectId: props.projectId,
 				branchName: props.branchName,

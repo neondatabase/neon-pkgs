@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
+import { format } from "node:util";
 import type {
 	ComputeSettings,
 	ConfigureRealtimeInput,
@@ -45,8 +46,9 @@ import { loadConfigFromFile, type NeonApi } from "@neon/config-runtime";
 import { recordCredentialInputs } from "@neon-internals/cli-core/auth_selection";
 import { unzipSync } from "fflate";
 import stripAnsi from "strip-ansi";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { log } from "../log.js";
 import { withTestUserinfo } from "../test_utils/connection_uri.js";
 import type { ConfigProps } from "./config.js";
 import {
@@ -3031,6 +3033,75 @@ describe("createBranchFromPolicyOnCheckout", () => {
 		expect(api.deployBranchFunctionCalls).toHaveLength(1);
 		expect(api.deployBranchFunctionCalls[0].input.environment).toEqual({
 			resendApiKey: "re_from_file",
+		});
+	});
+
+	describe("with variables that the new branch provides", () => {
+		const policy = (services: string) => {
+			writeFileSync(join(cwd, "api.ts"), "export default {};\n");
+			const variables = [
+				"NEON_CLI_TEST_FIRST",
+				"NEON_CLI_TEST_SECOND",
+				"NEON_REALTIME_URL",
+				"NEON_REALTIME_SECRET",
+			].map(
+				(name) =>
+					`${name}: { value: process.env.${name}, required: true }`,
+			);
+			writeFileSync(
+				join(cwd, "neon.ts"),
+				`export default { functions: { api: { name: "API", source: "./api.ts", env: { ${variables.join(", ")} } } }, ${services} };`,
+			);
+		};
+		const create = (api: NeonApi) =>
+			createBranchFromPolicyOnCheckout({
+				projectId: PROJECT_ID,
+				branchName: NEW_BRANCH_NAME,
+				runtimeApi: api,
+				cwd,
+			});
+
+		beforeEach(() => {
+			vi.stubEnv("NEON_CLI_TEST_FIRST", "one");
+			vi.stubEnv("NEON_REALTIME_URL", undefined);
+			vi.stubEnv("NEON_REALTIME_SECRET", undefined);
+		});
+		afterEach(() => {
+			vi.unstubAllEnvs();
+			vi.restoreAllMocks();
+		});
+
+		it.each([
+			["all of its own are set", "two", ". To deploy them, run"],
+			[
+				"one of its own is missing",
+				undefined,
+				", and these variables are unset: NEON_CLI_TEST_SECOND. To deploy them, set the variables and run",
+			],
+		])("creates the branch without its Functions when %s", async (_, second, rest) => {
+			vi.stubEnv("NEON_CLI_TEST_SECOND", second);
+			policy("preview: { realtime: true }");
+			const api = new CreateBranchNeonApi();
+			const warning = vi.spyOn(log, "warning");
+
+			expect(await create(api)).toMatchObject({
+				branchId: NEW_BRANCH_ID,
+			});
+			expect(api.createBranchCalls).toHaveLength(1);
+			expect(api.deployBranchFunctionCalls).toEqual([]);
+			expect(format(...(warning.mock.calls[0] ?? []))).toContain(
+				`because the branch had to exist first to provide NEON_REALTIME_URL, NEON_REALTIME_SECRET${rest} `,
+			);
+		});
+
+		it("creates nothing when neon.ts doesn't turn on their service", async () => {
+			vi.stubEnv("NEON_CLI_TEST_SECOND", "two");
+			policy("");
+			const api = new CreateBranchNeonApi();
+			await expect(create(api)).rejects.toThrow(
+				/"NEON_REALTIME_URL" for function "api"/,
+			);
+			expect(api.createBranchCalls).toEqual([]);
 		});
 	});
 

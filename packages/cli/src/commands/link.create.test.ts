@@ -1,4 +1,10 @@
-import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	writeFileSync,
+} from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,7 +25,7 @@ vi.mock("../utils/branch_picker.js", async (importOriginal) => {
 import { getApiClient } from "../api.js";
 import { test as originalTest } from "../test_utils/fixtures";
 import { branchIdResolve } from "../utils/enrichers.js";
-import { runLink } from "./link.js";
+import { handler, runLink } from "./link.js";
 
 const TEST_TMP = mkdtempSync(join(tmpdir(), "neonctl-link-create-"));
 
@@ -129,6 +135,62 @@ describe("link result", () => {
 				branch: "main",
 			}),
 		).resolves.toBeUndefined();
+	});
+});
+
+describe("link --create", () => {
+	const props = (apiHost: string, contextFile: string) => ({
+		apiClient: getApiClient({ apiKey: "test-key", apiHost }),
+		apiKey: "test-key",
+		apiHost,
+		output: "table" as const,
+		contextFile,
+		yes: true,
+		clear: false,
+		checks: true,
+		envPull: false,
+		config: false,
+		branch: "new_branch",
+		create: true,
+		cwd: join(contextFile, ".."),
+	});
+	const breakPolicy = (contextFile: string) =>
+		writeFileSync(
+			join(contextFile, "..", "neon.ts"),
+			"throw new Error('no policy');",
+		);
+
+	test("pins nothing in the named project when the branch can't be created", async ({
+		runMockServer,
+		tmpContext,
+	}) => {
+		const server = await runMockServer("main");
+		const apiHost = `http://localhost:${(server.address() as AddressInfo).port}`;
+		const ctx = tmpContext("create_refused");
+		breakPolicy(ctx);
+		const link = () =>
+			handler({ ...props(apiHost, ctx), projectId: "test" });
+
+		await expect(link()).rejects.toThrow(/no policy/);
+		expect(existsSync(ctx)).toBe(false);
+
+		const other = JSON.stringify({ projectId: "other", branch: "dev" });
+		writeFileSync(ctx, other);
+		await expect(link()).rejects.toThrow(/no policy/);
+		expect(readFileSync(ctx, "utf8")).toBe(other);
+	});
+
+	test("restores the file when the project was picked from the list", async ({
+		runMockServer,
+		tmpContext,
+	}) => {
+		const server = await runMockServer("link-yes-one");
+		const apiHost = `http://localhost:${(server.address() as AddressInfo).port}`;
+		const ctx = tmpContext("create_refused_picked");
+		breakPolicy(ctx);
+
+		await expect(handler(props(apiHost, ctx))).rejects.toThrow(/no policy/);
+		expect(existsSync(ctx)).toBe(false);
 	});
 });
 
