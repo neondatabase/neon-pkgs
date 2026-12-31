@@ -17,15 +17,15 @@ export const skippedMigrations = (
 	migrations: readonly SourceMigration[],
 	applied: readonly AppliedMigration[],
 ): SourceMigration[] => {
-	const unapplied = withoutApplied(migrations, applied);
-	const timeOf = ({ createdAt = 0 }: SourceMigration) => createdAt;
+	const timeOf = ({ createdAt = 0 }: { createdAt?: number }) => createdAt;
+	const last = Math.max(...applied.map(timeOf));
+	// Drizzle applies the newer ones, so no row stands for one of them.
+	const older = migrations.filter((one) => timeOf(one) <= last);
+	const unapplied = withoutApplied(older, applied);
 	const oldest = Math.min(
-		...migrations.filter((one) => !unapplied.includes(one)).map(timeOf),
+		...older.filter((one) => !unapplied.includes(one)).map(timeOf),
 	);
-	const last = Math.max(...applied.map(({ createdAt }) => createdAt));
-	return unapplied.filter(
-		(one) => timeOf(one) > oldest && timeOf(one) < last,
-	);
+	return unapplied.filter((one) => timeOf(one) > oldest);
 };
 
 /** Each row stands for one migration, which can have another time or content since. */
@@ -113,24 +113,26 @@ const generateAgain = (
 ): string => {
 	const removed = [...skipped, ...pending];
 	const numberOf = ({ name }: SourceMigration) => name.split("_")[0];
-	const snapshots = new Map(removed.map((one) => [numberOf(one), one]));
+	const numbers = new Set(removed.map(numberOf));
 	// Two migrations with one number have one snapshot file.
 	const kept = migrations.filter(
-		(one) => !removed.includes(one) && snapshots.has(numberOf(one)),
+		(one) => !removed.includes(one) && numbers.has(numberOf(one)),
 	);
 	const one = removed.length === 1;
 	const parts =
-		kept.length === snapshots.size
+		kept.length === numbers.size
 			? `${one ? "its .sql file and its entry" : "their .sql files and their entries"} in meta/_journal.json`
 			: partsOf(removed);
+	const it = skipped.length === 1 ? "it" : "them";
 	return [
+		"first save a copy of SQL that you wrote yourself.",
 		pending.length === 0
-			? `delete ${parts}, and generate ${one ? "it" : "them"} again.`
-			: `delete ${skipped.length === 1 ? "it" : "them"} and the pending ${namesOf(pending)}: ${parts}. Then generate your changes again.`,
+			? `Delete ${parts}.`
+			: `Delete ${it} and the pending ${namesOf(pending)}: ${parts}.`,
 		...kept.map(
 			(migration) =>
 				`Keep meta/${numberOf(migration)}_snapshot.json in the version of ${migration.name}.`,
 		),
-		"Save a copy of SQL that you wrote yourself.",
+		`Then generate ${pending.length === 0 ? it : "your changes"} again.`,
 	].join(" ");
 };

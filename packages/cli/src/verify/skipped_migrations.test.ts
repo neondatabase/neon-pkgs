@@ -58,6 +58,12 @@ describe("skippedMigrations", () => {
 			[at(1), at(2), at(4)],
 			["other"],
 		],
+		[
+			"another line ending, and a pending one with the applied SQL",
+			[at(1), at(2, "crlf"), at(3), at(4, "hash-2")],
+			[at(1), at(2), at(3)],
+			[],
+		],
 		["a baseline, last one recorded", [at(1), at(2), at(3)], [at(3)], []],
 		[
 			"a baseline, recorded at another time",
@@ -145,7 +151,7 @@ describe("skippedReason", () => {
 		expect(
 			reason({ skipped: [at(2)], last: at(3) }),
 		).toBe(`m2 is in drizzle/, but the branch never applied it. Drizzle skips it, because the branch has applied m3, which is newer.
-To apply it, delete its .sql file, its snapshot and its entry in meta/_journal.json, and generate it again. Save a copy of SQL that you wrote yourself.
+To apply it, first save a copy of SQL that you wrote yourself. Delete its .sql file, its snapshot and its entry in meta/_journal.json. Then generate it again.
 If the database already has its changes, record it instead:
 INSERT INTO "drizzle"."__drizzle_migrations" (hash, created_at) VALUES ('hash-2', 2);`);
 	});
@@ -156,7 +162,7 @@ INSERT INTO "drizzle"."__drizzle_migrations" (hash, created_at) VALUES ('hash-2'
 		).toBe(`m2, m3 are in drizzle/, but the branch never applied them. Drizzle skips them, because the branch has applied m4, which is newer.
 If the parent of dev has applied them, dev is behind. Reset it, which discards the data and schema changes of dev:
 neon branches reset br-dev --parent --project-id project-a
-Otherwise, to apply them, delete their .sql files, their snapshots and their entries in meta/_journal.json, and generate them again. Save a copy of SQL that you wrote yourself.
+Otherwise, to apply them, first save a copy of SQL that you wrote yourself. Delete their .sql files, their snapshots and their entries in meta/_journal.json. Then generate them again.
 If the database already has their changes, record them instead:
 INSERT INTO "drizzle"."__drizzle_migrations" (hash, created_at) VALUES ('hash-2', 2), ('hash-3', 3);`);
 	});
@@ -165,12 +171,12 @@ INSERT INTO "drizzle"."__drizzle_migrations" (hash, created_at) VALUES ('hash-2'
 		[
 			"one number",
 			{ skipped: [named(2, "0001_phone")] },
-			"delete its .sql file and its entry in meta/_journal.json, and generate it again. Keep meta/0001_snapshot.json in the version of 0001_topic. Save",
+			"Delete its .sql file and its entry in meta/_journal.json. Keep meta/0001_snapshot.json in the version of 0001_topic. Then generate it again.",
 		],
 		[
 			"one of two numbers",
 			{ skipped: [named(2, "0001_phone"), named(3, "0002_type")] },
-			"delete their .sql files, their snapshots and their entries in meta/_journal.json, and generate them again. Keep meta/0001_snapshot.json in the version of 0001_topic. Save",
+			"Delete their .sql files, their snapshots and their entries in meta/_journal.json. Keep meta/0001_snapshot.json in the version of 0001_topic. Then generate them again.",
 		],
 		[
 			"a pending one, whose snapshot can have the change",
@@ -178,11 +184,11 @@ INSERT INTO "drizzle"."__drizzle_migrations" (hash, created_at) VALUES ('hash-2'
 				skipped: [named(2, "0001_phone")],
 				pending: [named(5, "0002_later")],
 			},
-			"delete it and the pending 0002_later: their .sql files, their snapshots and their entries in meta/_journal.json. Then generate your changes again. Keep meta/0001_snapshot.json in the version of 0001_topic. Save",
+			"Delete it and the pending 0002_later: their .sql files, their snapshots and their entries in meta/_journal.json. Keep meta/0001_snapshot.json in the version of 0001_topic. Then generate your changes again.",
 		],
 	])("says which snapshot has to stay: %s", (_, folder, advice) => {
 		expect(reason({ ...folder, last: named(4, "0001_topic") })).toContain(
-			`\nTo apply ${folder.skipped.length === 1 ? "it" : "them"}, ${advice}`,
+			`\nTo apply ${folder.skipped.length === 1 ? "it" : "them"}, first save a copy of SQL that you wrote yourself. ${advice}`,
 		);
 	});
 });
