@@ -526,7 +526,7 @@ describe("functions new", () => {
 		const result = await run({ template: "mailer", install: true });
 		if (result.cancelled) throw new Error("unexpected cancel");
 		const step =
-			/If the template needs a newer version: `?.* -E mailer-sdk@1\.2\.3/;
+			/The template was made for a newer mailer-sdk\. If it fails: `?.* -E mailer-sdk@1\.2\.3/;
 		expect(result.nextSteps.join("\n")).toMatch(step);
 		const text = formatNewFunctionDone(result);
 		expect(text).toContain(

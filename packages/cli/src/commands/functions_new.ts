@@ -8,7 +8,7 @@ import { canPrompt, experimentalEnabled } from "../env.js";
 import { resolveEnvFilePath } from "../env_file.js";
 import { didYouMean, REDACTED_INVALID_VALUE } from "../errors.js";
 import { PromptCancelled, terminalPrompter } from "../functions/add_python.js";
-import { type KeptPackage, keptPackages } from "../functions/kept_packages.js";
+import type { KeptPackage } from "../functions/kept_packages.js";
 import {
 	type FunctionTemplateOperation,
 	type RegistryIndexEntry,
@@ -452,6 +452,7 @@ export const scaffoldFromTemplate = async (
 		registration?.created && !template.python
 			? missingDependencies(projectRoot)
 			: [];
+	const { keptPackages } = await import("../functions/kept_packages.js");
 	// The app already runs on its own versions, and an exact pin would replace them.
 	const planPackages = (installs: boolean) => {
 		// Installing the config packages creates a missing package.json next to neon.ts.
@@ -574,8 +575,10 @@ export const scaffoldFromTemplate = async (
 			older.map(({ name, pinned }) => `${name}@${pinned}`),
 			true,
 		);
-		nextSteps.push(`If the template needs a newer version: \`${upgrade}\``);
-		next.push(`If the template needs a newer version: ${upgrade}`);
+		const names = older.map(({ name }) => name).join(", ");
+		const advice = `The template was made for a newer ${names}. If it fails:`;
+		nextSteps.push(`${advice} \`${upgrade}\``);
+		next.push(`${advice} ${upgrade}`);
 	}
 	const environment = toSet.map(({ name }) => name);
 	const variables = toSet
