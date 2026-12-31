@@ -76,3 +76,25 @@ test("request and memory budgets reject excess work and tolerate repeated releas
 	budget.close();
 	expect(() => budget.acquire(1)).toThrow("capacity");
 });
+
+test("an expired principal fails the next read and releases capacity once", async () => {
+	vi.useFakeTimers();
+	const budget = new ReplayBudget(32);
+	const release = vi.fn(budget.acquire(7));
+	const late = ownedResponseBody(Buffer.from("payload"), {
+		signal: new AbortController().signal,
+		release,
+		timeoutMs: 1000,
+		expiresAt: Date.now() + 5,
+	});
+	vi.setSystemTime(Date.now() + 5);
+	await expect(late.getReader().read()).rejects.toMatchObject({
+		status: 408,
+		code: "RESPONSE_EXPIRED",
+	});
+	expect(release).toHaveBeenCalledTimes(1);
+	expect(budget.activeBytes).toBe(0);
+	expect(budget.activeRequests).toBe(0);
+	await vi.runAllTimersAsync();
+	expect(release).toHaveBeenCalledTimes(1);
+});
