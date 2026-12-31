@@ -495,12 +495,13 @@ export const pull = async (
 		const staleStorageBranch = storageUnresolved
 			? otherBranchStorage(target.env, neonVars, branchId)
 			: undefined;
-		// `neonVars` has one file's value for these, which can be another branch's.
-		const ownValues = (keptFromSource ?? []).flatMap((key) => {
-			const own = target.env[key];
-			return own && neonVars[key] !== undefined ? [[key, own]] : [];
-		});
-		const fileVars = { ...neonVars, ...Object.fromEntries(ownValues) };
+		const authUrlKey = NEON_ENV_VAR_KEYS.auth.baseUrl;
+		const ownAuthUrl = keptFromSource?.includes(authUrlKey)
+			? savedAuthUrl(target.env, branchId)
+			: undefined;
+		const fileVars = ownAuthUrl
+			? { ...neonVars, [authUrlKey]: ownAuthUrl }
+			: neonVars;
 		const { removed } = mergeEnvFile(target.file, fileVars, {
 			managedKeys: [
 				...managedKeysFor(
@@ -627,6 +628,7 @@ export const listedEnvFiles = async (
  * one file: reuse checks only the key id, so a key id from one file and a secret from
  * another would be written out as a working credential. A pair addressing `branchId`'s
  * storage wins, so a file holding another branch's pair does not hide it from reuse.
+ * The Auth URL is the first one saved for `branchId`, see {@link savedAuthUrl}.
  */
 const layerTargetEnvs = (
 	envs: readonly Record<string, string>[],
@@ -636,6 +638,11 @@ const layerTargetEnvs = (
 		{},
 		...[...envs].reverse(),
 	);
+	const authUrlKey = NEON_ENV_VAR_KEYS.auth.baseUrl;
+	if (layered[authUrlKey] !== undefined) {
+		layered[authUrlKey] =
+			envs.map((env) => savedAuthUrl(env, branchId)).find(Boolean) ?? "";
+	}
 	const { accessKeyId, secretAccessKey, endpoint } =
 		NEON_ENV_VAR_KEYS.storage;
 	const holding = envs.filter((env) => (env[accessKeyId] ?? "") !== "");
@@ -652,6 +659,20 @@ const layerTargetEnvs = (
 		else layered[key] = value;
 	}
 	return layered;
+};
+
+/**
+ * The file's Auth URL, unless its `NEON_BRANCH_ID` says that another branch's pull wrote it.
+ * A pull falls back to it for integrations whose URL the API does not report.
+ */
+const savedAuthUrl = (
+	env: Record<string, string>,
+	branchId: string,
+): string | undefined => {
+	const savedFor = env[NEON_ENV_VAR_KEYS.branch.id];
+	return savedFor && savedFor !== branchId
+		? undefined
+		: env[NEON_ENV_VAR_KEYS.auth.baseUrl];
 };
 
 /**

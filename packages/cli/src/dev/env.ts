@@ -625,7 +625,6 @@ const omittedServicesInUse = async (
 	return { enabled, skipped };
 };
 
-/** The same config with services that it omits enabled. */
 const withServices = (
 	config: Config,
 	services: readonly OmittableService[],
