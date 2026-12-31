@@ -91,7 +91,7 @@ export function neon({
 	setupCommand,
 }: NeonOptions = {}): Plugin[] {
 	let noteCopies = () => {};
-	let recheck: NodeJS.Timeout | undefined;
+	let polling: NodeJS.Timeout | undefined;
 	let config: ResolvedConfig;
 	let project: Project;
 	let functionUrls: () => Promise<BrowserUrls>;
@@ -319,14 +319,11 @@ export function neon({
 				void server.restart();
 			};
 			server.watcher.add(paths);
-			server.watcher.once("ready", followFiles);
 			server.watcher.on("all", (_, path) => {
-				if (!paths.includes(path)) return;
-				followFiles();
-				// The watcher drops a change that comes within 50 ms of another one.
-				clearTimeout(recheck);
-				recheck = setTimeout(followFiles, 100);
+				if (paths.includes(path)) followFiles();
 			});
+			// The watcher misses a change while it starts, and one within 50 ms of another.
+			polling = setInterval(followFiles, 500).unref();
 
 			if (config.appType !== "spa" || !hasFrontend(project)) return;
 			// Vite adds this after its own fallback to the page.
@@ -338,7 +335,7 @@ export function neon({
 		async closeBundle() {
 			const functions = byEnvironment.get(this.environment);
 			if (!functions) return;
-			clearTimeout(recheck);
+			clearInterval(polling);
 			openWithStart.delete(functions);
 			await functions.close();
 		},
