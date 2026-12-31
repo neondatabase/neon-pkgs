@@ -144,8 +144,8 @@ function rejectToken(key: string, count: number) {
 }
 
 describe("list pages", () => {
-	it("retry a 503 on a single page", async () => {
-		fail("GET /projects", 1);
+	it.each([500, 502, 503])("retry a %i on a single page", async (status) => {
+		fail("GET /projects", 1, status);
 		const neon = createNeonClient({ apiKey: "k", baseUrl, retries: 2 });
 
 		const { data, error } = await neon.projects.list().page();
@@ -179,17 +179,6 @@ describe("list pages", () => {
 
 		expect(error).toMatchObject({ kind: "api", status: 503 });
 		expect(received).toEqual(["GET /projects"]);
-	});
-
-	it.each([500, 502])("retry a %i on a single page", async (status) => {
-		fail("GET /projects", 1, status);
-		const neon = createNeonClient({ apiKey: "k", baseUrl, retries: 2 });
-
-		const { data, error } = await neon.projects.list().page();
-
-		expect(error).toBeUndefined();
-		expect(data?.items).toEqual([{ id: "p-1" }]);
-		expect(received).toEqual(["GET /projects", "GET /projects"]);
 	});
 
 	it("return the last 503 once retries run out", async () => {
@@ -262,31 +251,9 @@ describe("list pages", () => {
 });
 
 describe("readiness polls", () => {
-	it("retry a 503 on an operation poll after a mutation", async () => {
-		fail("GET /projects/p-1/operations/op-1", 1);
-		const neon = createNeonClient({
-			apiKey: "k",
-			baseUrl,
-			retries: 2,
-			wait: { pollIntervalMs: 1 },
-		});
-
-		const { data, error } = await neon.branches.create({
-			projectId: "p-1",
-		});
-
-		expect(error).toBeUndefined();
-		expect(data?.id).toBe("br-1");
-		expect(received).toEqual([
-			"POST /projects/p-1/branches",
-			"GET /projects/p-1/operations/op-1",
-			"GET /projects/p-1/operations/op-1",
-		]);
-	});
-
 	it.each([
-		500, 502,
-	])("retry a %i on an operation poll without repeating the mutation", async (status) => {
+		500, 502, 503,
+	])("retry a %i on an operation poll after a mutation", async (status) => {
 		fail("GET /projects/p-1/operations/op-1", 1, status);
 		const neon = createNeonClient({
 			apiKey: "k",
