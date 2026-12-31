@@ -49,7 +49,7 @@ export interface Project {
 	/** The content of every file that this was read from, by path. */
 	files: Files;
 	/** The project and branch in `.neon`. */
-	link: { branch?: string };
+	link: { branch?: string; projectId?: string };
 	/** The command that prepares a branch, from the options of the plugin. */
 	setupCommand: string | undefined;
 }
@@ -57,7 +57,13 @@ export interface Project {
 /** Finds the closest `neon.ts` at or above `root` and evaluates it with its variables loaded. */
 export async function loadProject(
 	root: string,
-	{ setupCommand }: Partial<Pick<Project, "setupCommand">> = {},
+	{
+		keepsCopies = false,
+		setupCommand,
+	}: Partial<Pick<Project, "setupCommand">> & {
+		/** Leaves what Start copied in the environment, for another app in this process. */
+		keepsCopies?: boolean;
+	} = {},
 ): Promise<Project> {
 	const dir = findProjectDir(root);
 	const usesProcessEnv = isEnvironmentComplete();
@@ -69,7 +75,7 @@ export async function loadProject(
 	]);
 	const inFiles = parseDotenv(dir, contents);
 	const dotenv = usesProcessEnv ? {} : inFiles;
-	const loaded = await withEnvironment(dotenv, () =>
+	const loaded = await withEnvironment(dotenv, keepsCopies, () =>
 		loadConfigFromFile({ cwd: root }),
 	);
 	const { resolvedPath } = loaded;
@@ -187,13 +193,27 @@ export function assertTestEnvironment(
 
 const ambiguousError = (keys: string[]) =>
 	new Error(
-		`The server that renders the pages, and tests, would use another value of ${keys.join(", ")} than the Functions. It is from a dotenv file other than .env and .env.local, from another app that this process serves, or has a "$" that Vite replaces. Set it only in .env.local, without a "$".`,
+		`The server that renders the pages, and tests, would use another value of ${keys.join(", ")} than the Functions. It is from a dotenv file other than .env and .env.local, from another app that this process serves, or has a "$" that Vite replaces. Set it only in .env.local, without a "$", and serve each app in a process of its own.`,
 	);
 
 const overrideError = (keys: string[], hint: string) =>
 	new Error(
 		`Your environment overrides ${keys.join(", ")} with a value that is not the linked branch's. Unset it, or run \`neon env pull\` when the environment is right. ${hint}`,
 	);
+
+/** Fails after a checkout of another project whose branch has the same name. */
+export function assertOwnVariables(project: Project, previous: Project): void {
+	const { id } = NEON_ENV_VAR_KEYS.branch;
+	if (
+		project.link.projectId !== previous.link.projectId &&
+		project.dotenv[id] !== undefined &&
+		project.dotenv[id] === previous.dotenv[id]
+	) {
+		throw new Error(
+			`The Neon variables in ${project.dir} belong to the project that was linked before. Run \`neon env pull\`.`,
+		);
+	}
+}
 
 /** The variables that the URLs of the branch are made of. */
 export const branchIdentity = (project: Project): Variables =>
@@ -304,10 +324,11 @@ let evaluating: Promise<unknown> = Promise.resolve();
  */
 function withEnvironment<T>(
 	variables: Variables,
+	keepsCopies: boolean,
 	run: () => Promise<T>,
 ): Promise<T> {
 	const evaluate = async () => {
-		const copies = removeCopies();
+		const copies = keepsCopies ? {} : removeCopies();
 		const added = Object.entries({
 			...variables,
 			// The dev server replaces this with its own origin, which is not known yet.
@@ -369,5 +390,8 @@ function parseLink(content: string | undefined): Project["link"] {
 		const value: unknown = Reflect.get(link, key);
 		return typeof value === "string" ? value : undefined;
 	};
-	return { branch: read("branch") ?? read("branchId") };
+	return {
+		branch: read("branch") ?? read("branchId"),
+		projectId: read("projectId"),
+	};
 }

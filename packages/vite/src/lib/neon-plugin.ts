@@ -15,6 +15,7 @@ import { writeFrontendFunction } from "./frontend-function.js";
 import { isPageRequest } from "./is-page-request.js";
 import { type DevFunctions, openDevFunctions } from "./open-dev-functions.js";
 import {
+	assertOwnVariables,
 	assertTestEnvironment,
 	environmentOf,
 	type Files,
@@ -72,6 +73,10 @@ const restarting = new AsyncLocalStorage<Session>();
 
 /** Of every app with Start in this process. They share the environment that Start fills. */
 const openWithStart = new Set<DevFunctions>();
+
+/** Whether the pages of an app other than the one with `own` need what Start copied. */
+const areCopiesShared = (own: DevFunctions | undefined) =>
+	[...openWithStart].some((functions) => functions !== own);
 
 /**
  * Serves every Function in the closest `neon.ts` on its own localhost port, gives the browser
@@ -150,8 +155,13 @@ export function neon({
 		async configResolved(resolved) {
 			config = resolved;
 			// Start has copied them by now, because its plugins run first.
-			if (isStart()) noteCopies();
-			project = await loadProject(config.root, { setupCommand });
+			noteCopies();
+			const session = restarting.getStore();
+			project = await loadProject(config.root, {
+				keepsCopies: areCopiesShared(session?.functions),
+				setupCommand,
+			});
+			if (session) assertOwnVariables(project, session.project);
 			// Pages and workers load the module separately.
 			let urls: BrowserUrls | undefined;
 			functionUrls = async () => {
@@ -221,9 +231,11 @@ export function neon({
 				const urls = listening.resolvedUrls;
 				const url = urls?.local[0] ?? urls?.network[0];
 				if (url === undefined) throw new Error("Vite reported no URL");
-				// After another checkout. The restart goes on with that branch.
-				if (restarting.getStore() && hasLeftBranch(project)) {
+				// After a checkout in the meantime, which the watcher doesn't report.
+				if (hasLeftBranch(project)) {
 					session.isStopped = true;
+					// A restart that is under way goes on with the new branch by itself.
+					if (!restarting.getStore()) void server.restart();
 					return listening;
 				}
 				await functions.start(new URL(url).origin);
@@ -252,7 +264,7 @@ export function neon({
 				const { config: before } = server;
 				await stopAfterCheckout();
 				// The pages of another app need them. Then a switch is refused.
-				const areShared = openWithStart.size > 1;
+				const areShared = areCopiesShared(session.functions);
 				const copies = areShared ? {} : removeCopies();
 				await restarting.run(session, () => restart(forceOptimize));
 				if (server.config !== before) return true;
@@ -300,6 +312,7 @@ export function neon({
 					paths.includes(path) &&
 					(session.isStopped || haveChanged(project.files))
 				) {
+					void stopAfterCheckout();
 					void server.restart();
 				}
 			});
@@ -375,7 +388,8 @@ export function neon({
 		name: "neon:start",
 		config: {
 			order: "pre",
-			handler: ({ root }, { mode }) => {
+			handler: async ({ plugins, root }, { mode }) => {
+				if (!(await willUseStart(plugins))) return;
 				noteCopies = watchCopies(mode, resolve(root ?? process.cwd()));
 			},
 		},

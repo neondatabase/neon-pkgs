@@ -55,11 +55,8 @@ const writeDotenv = (
 			.join(""),
 	);
 
-const link = (root: string, name: string) =>
-	writeFile(
-		join(root, ".neon"),
-		JSON.stringify({ projectId: "project-1", branch: name }),
-	);
+const link = (root: string, name: string, projectId = "project-1") =>
+	writeFile(join(root, ".neon"), JSON.stringify({ projectId, branch: name }));
 
 async function copyFixture() {
 	const root = await mkdtemp(join(import.meta.dirname, "tmp-"));
@@ -921,6 +918,66 @@ test("a checkout stops the old branch at once, and one during the restart isn't 
 	}, patiently);
 }, 60_000);
 
+/** Makes `neon.ts` take a while, and returns how to wait until it is being evaluated. */
+async function slowDown(root: string) {
+	const config = join(root, "neon.ts");
+	const marker = join(root, "evaluating");
+	await writeFile(
+		config,
+		`import { writeFileSync } from "node:fs";
+writeFileSync(${JSON.stringify(marker)}, "");
+await new Promise((done) => setTimeout(done, 3000));
+${await readFile(config, "utf8")}`,
+	);
+	return () => vi.waitFor(() => readFile(marker), patiently);
+}
+
+test("a checkout while neon.ts is evaluated for another change stops the old branch at once", async () => {
+	const root = await copyEnvironmentFixture();
+	const { readApi } = await runDev(root);
+	expect(await readApi()).toEqual({ database: branch.DATABASE_URL });
+	const isEvaluated = await slowDown(root);
+	await isEvaluated();
+	await writeDotenv(root, otherBranch);
+	await link(root, "other");
+	await vi.waitFor(() => expect(readApi()).rejects.toThrow(), {
+		timeout: 1500,
+		interval: 50,
+	});
+	await vi.waitFor(async () => {
+		expect(await readApi()).toEqual({ database: otherBranch.DATABASE_URL });
+	}, patiently);
+}, 30_000);
+
+test("a checkout while the dev server starts isn't missed", async () => {
+	const root = await copyEnvironmentFixture();
+	const isEvaluated = await slowDown(root);
+	const starting = runDev(root);
+	await isEvaluated();
+	await writeDotenv(root, otherBranch);
+	await link(root, "other");
+	const { readApi } = await starting;
+	await vi.waitFor(async () => {
+		expect(await readApi()).toEqual({ database: otherBranch.DATABASE_URL });
+	}, patiently);
+}, 30_000);
+
+test("a checkout of another project needs its variables, also when the branch has the same name", async () => {
+	const root = await copyEnvironmentFixture();
+	const { output, readApi } = await runDev(root);
+	expect(await readApi()).toEqual({ database: branch.DATABASE_URL });
+	await link(root, "dev", "project-2");
+	await vi.waitFor(() => {
+		expect(output()).toContain("belong to the project that was linked");
+		expect(output()).toContain("The Functions are stopped");
+	}, patiently);
+	await expect(readApi()).rejects.toThrow();
+	await writeDotenv(root, { ...otherBranch, NEON_BRANCH: "dev" });
+	await vi.waitFor(async () => {
+		expect(await readApi()).toEqual({ database: otherBranch.DATABASE_URL });
+	}, patiently);
+}, 30_000);
+
 test("a variable that the shell exported still stops a branch switch", async () => {
 	const root = await copyEnvironmentFixture();
 	const { DATABASE_URL } = branch;
@@ -985,9 +1042,13 @@ test("a second app in the same process is refused when its branch is another one
 	const root = await copyFixture();
 	await writeDotenv(root, otherBranch);
 	await link(root, "other");
-	await expect(createServer(viteConfig(root))).rejects.toThrow(
+	const isEvaluated = await slowDown(root);
+	const refused = expect(createServer(viteConfig(root))).rejects.toThrow(
 		"from another app that this process serves",
 	);
+	await isEvaluated();
+	expect(process.env.DATABASE_URL).toBe(branch.DATABASE_URL);
+	await refused;
 	expect((await first("/")).status).toBe(200);
 	expect(process.env.DATABASE_URL).toBe(branch.DATABASE_URL);
 
