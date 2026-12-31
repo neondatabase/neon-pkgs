@@ -287,6 +287,143 @@ describe("neon bootstrap with NEON_EXPERIMENTAL=1", { timeout: 60_000 }, () => {
 		);
 		expect(code).toBe(1);
 	});
+
+	describe("a template with a package-lock.json", () => {
+		const lockfiles = (dir: string) =>
+			readdirSync(dir).filter((name) => /lock/.test(name));
+		const bootstrap = (dir: string, agent: string, ...args: string[]) => {
+			const { code, stdout, stderr } = run(
+				["bootstrap", dir, "--template", "app", ...args],
+				{ ...FLAG, npm_config_user_agent: agent },
+			);
+			expect(code, stderr).toBe(0);
+			return { next: stdout.slice(stdout.indexOf("Next")), stderr };
+		};
+
+		beforeEach(() => {
+			write(
+				join(root, "templates/app/package.json"),
+				'{ "name": "app", "scripts": { "setup": "node setup.js" } }\n',
+			);
+			write(join(root, "templates/app/package-lock.json"), "{}\n");
+		});
+
+		test.each([
+			["npx", "npm/11.0.0 node/v24.0.0", "npm", true],
+			["pnpm dlx", "pnpm/11.1.2 npm/? node/v24.0.0", "pnpm", false],
+			["bunx", "bun/1.4.4 npm/? node/v24.0.0", "bun", false],
+			["a global neon", "", "npm", true],
+		])("goes by %s", (_, agent, pm, keepsLockfile) => {
+			const { next, stderr } = bootstrap("my-app", agent);
+			expect(next).toContain(`  ${pm} install\n`);
+			expect(next).toContain(`  ${pm} run setup\n`);
+			expect(lockfiles(join(cwd, "my-app"))).toEqual(
+				keepsLockfile ? ["package-lock.json"] : [],
+			);
+			expect(stderr.includes("Removed the template's")).toBe(
+				!keepsLockfile,
+			);
+		});
+
+		test("goes by the repository around the app before the tool that started it", () => {
+			mkdirSync(join(cwd, ".git"));
+			write(join(cwd, "pnpm-lock.yaml"), "");
+			const { next } = bootstrap("my-app", "npm/11.0.0");
+			expect(next).toContain("  pnpm install\n");
+			expect(lockfiles(join(cwd, "my-app"))).toEqual([]);
+			expect(lockfiles(cwd)).toEqual(["pnpm-lock.yaml"]);
+		});
+
+		test("removes only the lockfile that the template brought", () => {
+			write(join(cwd, "my-app/bun.lock"), "");
+			write(join(cwd, "my-app/yarn.lock"), "");
+			write(
+				join(cwd, "my-app/package.json"),
+				'{ "packageManager": "bun@1.4.4" }',
+			);
+			const { next } = bootstrap("my-app", "npm/11.0.0", "--force");
+			expect(next).toContain("  bun install\n");
+			expect(lockfiles(join(cwd, "my-app")).sort()).toEqual([
+				"bun.lock",
+				"yarn.lock",
+			]);
+		});
+
+		test("finds the repository through a link to a directory in it", () => {
+			mkdirSync(join(root, "repo/.git"), { recursive: true });
+			mkdirSync(join(root, "repo/packages"));
+			write(join(root, "repo/pnpm-lock.yaml"), "");
+			symlinkSync(join(root, "repo/packages"), join(cwd, "alias"));
+			const { next } = bootstrap("alias/my-app", "npm/11.0.0");
+			expect(next).toContain("  pnpm install\n");
+		});
+
+		test("keeps lockfiles that somebody writes while the prompts wait", async () => {
+			const bin = join(root, "bin");
+			write(join(bin, "pnpm"), "#!/bin/sh\n");
+			chmodSync(join(bin, "pnpm"), 0o755);
+			const term = openTerminal(
+				[
+					"bootstrap",
+					"my-app",
+					"--template",
+					"app",
+					"--no-git",
+					"--no-link",
+					"--no-agent-setup",
+				],
+				{
+					...FLAG,
+					npm_config_user_agent: "pnpm/11.1.2",
+					PATH: `${bin}:${process.env.PATH ?? ""}`,
+				},
+			);
+			try {
+				await term.waitFor("Install dependencies with pnpm?");
+				write(join(cwd, "my-app/yarn.lock"), "");
+				write(join(cwd, "my-app/package-lock.json"), "{ }\n");
+				term.write("\r");
+				expect(await term.exited).toBe(0);
+				expect(lockfiles(join(cwd, "my-app")).sort()).toEqual([
+					"package-lock.json",
+					"yarn.lock",
+				]);
+			} finally {
+				await term.close();
+			}
+		});
+
+		test("goes by the one that is picked when nothing else says", async () => {
+			const bin = join(root, "bin");
+			for (const name of ["npm", "pnpm"]) {
+				write(join(bin, name), "#!/bin/sh\n");
+				chmodSync(join(bin, name), 0o755);
+			}
+			const term = openTerminal(
+				[
+					"bootstrap",
+					"my-app",
+					"--template",
+					"app",
+					"--no-git",
+					"--no-link",
+					"--no-agent-setup",
+				],
+				{ ...FLAG, PATH: `${bin}:${process.env.PATH ?? ""}` },
+			);
+			try {
+				await term.waitFor("Install dependencies?");
+				term.write("\r");
+				await term.waitFor("Which package manager should we use?");
+				term.write("\u001b[B\r");
+				expect(await term.exited).toBe(0);
+				expect(term.text()).toContain("installed with pnpm");
+				expect(lockfiles(join(cwd, "my-app"))).toEqual([]);
+			} finally {
+				await term.close();
+			}
+		});
+	});
 });
 
 describe("neon init with NEON_EXPERIMENTAL=1", { timeout: 60_000 }, () => {
