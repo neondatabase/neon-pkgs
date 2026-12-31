@@ -119,6 +119,14 @@ describe("waitForFunctionLoad", () => {
 		});
 	});
 
+	test("doesn't trust a late answer without the status", async () => {
+		const reads: undefined[] = [undefined];
+		expect((await wait([failed, loaded], reads)).outcome).toEqual({
+			kind: "unknown",
+			reason: "its status could not be read",
+		});
+	});
+
 	test("keeps the reason of the answer when Neon's verdict has none", async () => {
 		expect(
 			(await wait([failed], [completed, { id: 2, status: "failed" }]))

@@ -46,49 +46,58 @@ export type FunctionLoadOutcome =
  * status `failed`, and by then the previous deployment serves requests again. That verdict
  * doesn't always come, so after 45 seconds a second answer decides.
  */
-export async function waitForFunctionLoad(
-	options: WaitForFunctionLoadOptions,
-): Promise<FunctionLoadOutcome> {
+export async function waitForFunctionLoad({
+	deploymentId,
+	load,
+	readDeployment,
+}: WaitForFunctionLoadOptions): Promise<FunctionLoadOutcome> {
 	const limit = Number(process.env.NEON_FUNCTIONS_POLL_TIMEOUT_MS);
 	const deadline =
 		Date.now() + Math.min(limit || LOAD_VERDICT_MS, LOAD_VERDICT_MS);
-	for (let isLast = false; ; isLast = true) {
-		const load = await options.load();
-		const reason =
-			load.kind === "failed"
-				? `deployed bundle failed to load: ${load.error.replace(/\.?$/, ".")}`
-				: undefined;
-		// Read after the answer: once Neon has rejected or replaced this deployment,
-		// another one answers.
-		let verdict = await readVerdict(options, reason);
+
+	const first = await load();
+	let error = loadError(first);
+	for (let attempt = 0; ; attempt += 1) {
+		// Read after the answer, which comes from another deployment once Neon has
+		// rejected or replaced this one.
+		const verdict = verdictOf(await readDeployment(), deploymentId, error);
 		if (verdict) return verdict;
-		if (load.kind === "loaded") return load;
-		for (
-			let attempt = 0;
-			!verdict && !isLast && Date.now() < deadline;
-			attempt += 1
-		) {
-			await new Promise((resolve) =>
-				setTimeout(resolve, deploymentPollDelay(attempt)),
-			);
-			verdict = await readVerdict(options, reason);
-		}
-		if (verdict) return verdict;
-		if (!isLast) continue;
-		if (load.kind === "unknown") return load;
+		if (first.kind === "loaded") return first;
+		if (Date.now() >= deadline) break;
+		await new Promise((resolve) =>
+			setTimeout(resolve, deploymentPollDelay(attempt)),
+		);
+	}
+
+	const second = await load();
+	error = loadError(second) ?? error;
+	const current = await readDeployment();
+	const verdict = verdictOf(current, deploymentId, error);
+	if (verdict) return verdict;
+	if (second.kind === "failed") {
 		return {
 			kind: "failed",
-			error: `${reason} Requests still go to this deployment and fail.`,
+			error: `${error} Requests still go to this deployment and fail.`,
 		};
 	}
+	// By now Neon can have rejected this deployment, so the one before it can answer.
+	return second.kind === "loaded" && current === undefined
+		? { kind: "unknown", reason: "its status could not be read" }
+		: second;
+}
+
+function loadError(load: FunctionLoad): string | undefined {
+	return load.kind === "failed"
+		? `deployed bundle failed to load: ${load.error.replace(/\.?$/, ".")}`
+		: undefined;
 }
 
 /** What the status says, or `undefined` while it is still `completed`. */
-async function readVerdict(
-	{ deploymentId, readDeployment }: WaitForFunctionLoadOptions,
-	loadError: string | undefined,
-): Promise<FunctionLoadOutcome | undefined> {
-	const current = await readDeployment();
+function verdictOf(
+	current: NeonFunctionDeploymentSnapshot | undefined,
+	deploymentId: number,
+	answer: string | undefined,
+): FunctionLoadOutcome | undefined {
 	if (current === undefined || current.id < deploymentId) return undefined;
 	if (current.id > deploymentId) {
 		return {
@@ -97,6 +106,6 @@ async function readVerdict(
 		};
 	}
 	if (current.status !== "failed") return undefined;
-	const error = current.error ?? loadError;
+	const error = current.error ?? answer;
 	return { kind: "failed", ...(error === undefined ? {} : { error }) };
 }

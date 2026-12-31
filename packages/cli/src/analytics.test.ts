@@ -219,24 +219,17 @@ describe("getErrorAnalyticsEventProperties", () => {
 	});
 
 	it("drops what a Function threw while it loaded, which can quote a secret", () => {
-		const threw =
-			"deployed bundle failed to load: Invalid key sk-secret.\nGot: postgres://u:pw@host/db";
-		const messages = [
-			`These function deployments were not confirmed complete:\n  • "a" deployment 1 failed: ${threw}\n  • "b" deployment 2 failed: ${threw}\nFix it and deploy again. If it works locally, check it.`,
-			`Function deployment a/1 failed: ${threw}\nFix it and deploy again. If it works locally, check it.`,
-		];
-		for (const message of messages) {
-			const properties = getErrorAnalyticsEventProperties(
-				new Error(message),
-				"UNKNOWN_ERROR",
-			);
-			expect(properties.message).toBe(
-				message
-					.split(threw)
-					.join("deployed bundle failed to load: <redacted>"),
-			);
-			expect(properties.stack).not.toMatch(/sk-secret|postgres:/);
-		}
+		const properties = getErrorAnalyticsEventProperties(
+			new Error(
+				'  • "a" deployment 1 failed: deployed bundle failed to load: Invalid key sk-secret.\n  • postgres://u:pw@host/db\nFix it and deploy again.',
+			),
+			"UNKNOWN_ERROR",
+		);
+
+		expect(properties.message).toBe(
+			'  • "a" deployment 1 failed: deployed bundle failed to load: <redacted>',
+		);
+		expect(properties.stack).not.toMatch(/sk-secret|postgres:/);
 	});
 
 	it("drops a function name that was rejected, and the one suggested for it", () => {

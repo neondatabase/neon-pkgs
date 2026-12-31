@@ -564,12 +564,12 @@ const POSTGRES_DIAGNOSTICS =
 const redactPostgresDiagnostics = (text: string): string =>
 	text.replace(POSTGRES_DIAGNOSTICS, "$1 said: <redacted>.");
 
-/** What a Function threw while it loaded is text from the user's code and can quote a secret. */
+/**
+ * What a Function threw while it loaded is text from the user's code and can quote a secret. It
+ * can have any number of lines, so everything after it goes too.
+ */
 const redactLoadErrors = (text: string): string =>
-	text.replace(
-		/(deployed bundle failed to load: ).*?(?=\n {2}• |\nFix it and deploy again|$)/gs,
-		"$1<redacted>",
-	);
+	text.replace(/(deployed bundle failed to load: ).*$/s, "$1<redacted>");
 
 const redactFunctionNames = (text: string): string =>
 	text.replace(
