@@ -1,10 +1,12 @@
 import { oauthProviderClient } from "@better-auth/oauth-provider/client";
 import type { BetterAuthClientOptions } from "better-auth/client";
 import {
+	type AdminClientOptions,
 	adminClient,
 	emailOTPClient,
 	jwtClient,
 	magicLinkClient,
+	type OrganizationClientOptions,
 	organizationClient,
 	phoneNumberClient,
 } from "better-auth/client/plugins";
@@ -27,7 +29,20 @@ export interface NeonAuthAdapterCoreAuthOptions
 
 export const FORCE_FETCH_HEADER = "X-Force-Fetch";
 
-const coreBetterAuthClientPlugins = [
+// Every Better Auth plugin type is named through its package export. An inferred
+// type is written out in the declaration file with its own `@better-auth/core`
+// import, and an app that has two copies of that package then loses the plugin
+// methods from the client type. The OAuth provider's type can't be written out.
+const supportedBetterAuthClientPlugins: (
+	| ReturnType<typeof jwtClient>
+	| ReturnType<typeof adminClient<AdminClientOptions>>
+	| ReturnType<typeof organizationClient<OrganizationClientOptions>>
+	| ReturnType<typeof emailOTPClient>
+	| ReturnType<typeof magicLinkClient>
+	| ReturnType<typeof phoneNumberClient>
+	| ReturnType<typeof anonymousTokenClient>
+	| ReturnType<typeof oauthProviderClient>
+)[] = [
 	jwtClient(),
 	adminClient(),
 	organizationClient(),
@@ -35,15 +50,8 @@ const coreBetterAuthClientPlugins = [
 	magicLinkClient(),
 	phoneNumberClient(),
 	anonymousTokenClient(),
-] satisfies BetterAuthClientOptions["plugins"];
-
-// The OAuth provider plugin's inferred type embeds the whole server plugin and
-// cannot be serialized into a declaration file, so the list is annotated to
-// refer to the package export instead.
-const supportedBetterAuthClientPlugins: (
-	| (typeof coreBetterAuthClientPlugins)[number]
-	| ReturnType<typeof oauthProviderClient>
-)[] = [...coreBetterAuthClientPlugins, oauthProviderClient()];
+	oauthProviderClient(),
+];
 
 export type SupportedBetterAuthClientPlugins =
 	typeof supportedBetterAuthClientPlugins;
