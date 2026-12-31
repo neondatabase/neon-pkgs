@@ -106,6 +106,11 @@ export class FakeNeonApi implements NeonApi {
 	>();
 	/** Monotonic per-function deployment counter, keyed by `${projectId}:${branchId}:${slug}`. */
 	private readonly functionDeployments = new Map<string, number>();
+	private readonly functionSecrets = new WeakMap<
+		NeonFunctionSnapshot,
+		Set<string>
+	>();
+	private deploymentRecords = 0;
 	/** Functions a branch lists only through its parent, keyed by `${projectId}:${branchId}:${slug}`. */
 	private readonly inheritedFunctions = new Set<string>();
 	/** Issued credentials (incl. secrets), keyed by `${projectId}:${branchId}`. */
@@ -1183,6 +1188,8 @@ export class FakeNeonApi implements NeonApi {
 			key,
 			list.filter((f) => f.slug !== slug),
 		);
+		// A recreated slug is a new function: its first deployment is version 1 again.
+		this.functionDeployments.delete(`${projectId}:${branchId}:${slug}`);
 	}
 
 	async deployBranchFunction(
@@ -1205,7 +1212,8 @@ export class FakeNeonApi implements NeonApi {
 			// create endpoint — so the fake mirrors that by materializing the function
 			// here instead of throwing. The deploy carries no name, so it defaults to slug.
 			fn = {
-				id: this.allocateId("fn"),
+				// Neon returns the slug as the ID, so a recreated function has the same ID.
+				id: slug,
 				slug,
 				name: slug,
 				invocationUrl: `https://${branchId}.fake.neon.tech/functions/${slug}`,
@@ -1213,6 +1221,26 @@ export class FakeNeonApi implements NeonApi {
 			list.push(fn);
 			this.functions.set(key, list);
 		}
+		const secrets = this.functionSecrets.get(fn) ?? new Set<string>();
+		for (const name of Object.keys(input.config ?? {})) {
+			if (secrets.has(name)) {
+				throw new PlatformError(
+					ErrorCode.Conflict,
+					`Secret ${name} cannot be reclassified as config`,
+					{
+						details: {
+							status: 409,
+							neonCode: "secret_reclassified",
+						},
+					},
+				);
+			}
+		}
+		for (const [name, value] of Object.entries(input.environment)) {
+			if (value === "") secrets.delete(name);
+			else secrets.add(name);
+		}
+		this.functionSecrets.set(fn, secrets);
 		const deployKey = `${projectId}:${branchId}:${slug}`;
 		if (this.inheritedFunctions.delete(deployKey)) {
 			// Neon's first deployment of an inherited function creates the branch's own
@@ -1221,9 +1249,13 @@ export class FakeNeonApi implements NeonApi {
 		}
 		const id = (this.functionDeployments.get(deployKey) ?? 0) + 1;
 		this.functionDeployments.set(deployKey, id);
+		this.deploymentRecords += 1;
+		const createdAt = new Date(
+			Date.UTC(2026, 0, 1) + this.deploymentRecords * 1000,
+		).toISOString();
 		fn.activeDeploymentId = id;
-		fn.currentDeployment = { id, status: "completed" };
-		return { id, status: "completed" };
+		fn.currentDeployment = { id, status: "completed", createdAt };
+		return { id, status: "completed", createdAt };
 	}
 
 	async getBranchFunction(

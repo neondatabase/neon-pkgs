@@ -12,7 +12,6 @@ import {
 	type PushResult,
 	resolveConfig,
 } from "@neon/config";
-import type { FunctionBundler } from "./function-bundle.js";
 import {
 	type PullConfigOptions,
 	type PulledBranchConfig,
@@ -53,6 +52,8 @@ export interface ConfigOperationOptions {
  * Options accepted by {@link apply} on top of {@link ConfigOperationOptions}.
  */
 export interface ApplyOptions extends ConfigOperationOptions {
+	/** See {@link PushConfigOptions.functionCacheDir}. */
+	functionCacheDir?: string;
 	/**
 	 * Auto-confirm overriding existing remote settings (TTL, `protected`, compute
 	 * settings) on the selected branch. Without it, drift is reported as a conflict.
@@ -65,8 +66,8 @@ export interface ApplyOptions extends ConfigOperationOptions {
 	confirm?: PushConfigOptions["confirm"];
 	/** Runs after confirmation, before any change. See {@link PushConfigOptions.beforeMutations}. */
 	beforeMutations?: PushConfigOptions["beforeMutations"];
-	/** Inject to deploy without this package loading esbuild. */
-	bundleFunction?: FunctionBundler;
+	/** See {@link PushConfigOptions.bundleFunction}. */
+	bundleFunction?: PushConfigOptions["bundleFunction"];
 	/** Defaults to `true`. See {@link PushConfigOptions.waitForFunctionBuilds}. */
 	waitForFunctionBuilds?: PushConfigOptions["waitForFunctionBuilds"];
 	/** See {@link PushConfigOptions.onWaitForFunctionBuilds}. */
@@ -105,7 +106,8 @@ export async function inspect(
  */
 export async function plan(
 	config: Config,
-	options: ConfigOperationOptions,
+	options: ConfigOperationOptions &
+		Pick<ApplyOptions, "functionCacheDir" | "bundleFunction">,
 ): Promise<PushResult> {
 	return pushConfig(config, {
 		projectId: options.projectId,
@@ -114,6 +116,12 @@ export async function plan(
 		...(options.api ? { api: options.api } : {}),
 		...(options.apiKey ? { apiKey: options.apiKey } : {}),
 		...(options.apiHost ? { apiHost: options.apiHost } : {}),
+		...(options.functionCacheDir
+			? { functionCacheDir: options.functionCacheDir }
+			: {}),
+		...(options.bundleFunction
+			? { bundleFunction: options.bundleFunction }
+			: {}),
 	});
 }
 
@@ -145,6 +153,9 @@ export async function apply(
 		...(options.beforeMutations
 			? { beforeMutations: options.beforeMutations }
 			: {}),
+		...(options.functionCacheDir
+			? { functionCacheDir: options.functionCacheDir }
+			: {}),
 		...(options.bundleFunction
 			? { bundleFunction: options.bundleFunction }
 			: {}),
@@ -168,10 +179,14 @@ export interface CreateBranchOptions {
 	branchName: string;
 	/** Neon API key. Falls back to `NEON_API_KEY` / neonctl credentials. Ignored when `api` is set. */
 	apiKey?: string;
+	/** Neon API base URL. Defaults to production. Ignored when `api` is set. */
+	apiHost?: string;
 	/** Inject a custom NeonApi adapter (primarily for tests). */
 	api?: NeonApi;
-	/** Inject to deploy without this package loading esbuild. */
-	bundleFunction?: FunctionBundler;
+	/** See {@link PushConfigOptions.bundleFunction}. */
+	bundleFunction?: PushConfigOptions["bundleFunction"];
+	/** See {@link PushConfigOptions.functionCacheDir}. */
+	functionCacheDir?: string;
 	/** See {@link PushConfigOptions.onWaitForFunctionBuilds}. */
 	onWaitForFunctionBuilds?: PushConfigOptions["onWaitForFunctionBuilds"];
 }
@@ -227,10 +242,10 @@ export async function createBranch(
 	});
 	const api =
 		options.api ??
-		createNeonApiFromOptions(
-			"createBranch",
-			options.apiKey ? { apiKey: options.apiKey } : {},
-		);
+		createNeonApiFromOptions("createBranch", {
+			...(options.apiKey ? { apiKey: options.apiKey } : {}),
+			...(options.apiHost ? { apiHost: options.apiHost } : {}),
+		});
 	const { projectId, branchName } = options;
 
 	const branches = await api.listBranches(projectId);
@@ -308,6 +323,10 @@ export async function createBranch(
 			updateExisting: true,
 			resendAuthSecrets: false,
 			allowProtectedBranch: true,
+			...(options.apiHost ? { apiHost: options.apiHost } : {}),
+			...(options.functionCacheDir
+				? { functionCacheDir: options.functionCacheDir }
+				: {}),
 			...(options.bundleFunction
 				? { bundleFunction: options.bundleFunction }
 				: {}),
